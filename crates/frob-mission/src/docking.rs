@@ -1,0 +1,939 @@
+#![forbid(unsafe_code)]
+
+//! Exact backward belief-set observation-game solver for the three-tick docking mission
+//! (`RC2-24`, `BD-129`, `NS-22`, `KA-023`, `KA-025`, `KA-026`, `KA-036`, `KA-098`,
+//! `KA-099`, `KA-103`, `KA-105`, `KA-205`, `KA-224`).
+//!
+//! Carries sets of feasible commands backwards over belief sets as exact unions of rational
+//! intervals (`RatIntervalSet`), never on a grid and never using floating point.
+//! Depends only on `frob-core` (`Ratio`); never touches `frob-lemma` or `frob-cert` (Rule L-1).
+
+use frob_core::proof::Ratio;
+
+use crate::SafeModeOutcome;
+use crate::doc::{DockingSpec, MissionTemplate, QuantifierOrder};
+use crate::rat::{
+    RatError, RatInterval, RatIntervalSet, rat_abs, rat_add, rat_div, rat_inv, rat_midpoint,
+    rat_mul, rat_neg, rat_sub,
+};
+
+/// Exact three-tick command trajectory for one world gain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldTrajectory {
+    pub gain: Ratio,
+    pub commands: [Ratio; 3],
+    pub reading_interval: [Ratio; 2],
+    pub terminal_position: Ratio,
+    pub terminal_velocity: Ratio,
+}
+
+/// Exact causal threshold policy witness for a winning docking cell.
+/// Matches the `frob-lemma` / `frob-cert` `finite-game` profile (`three-tick-docking`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockingPolicyWitness {
+    pub probe: Ratio,
+    pub threshold: Ratio,
+    pub without_packet: [Ratio; 2],
+    pub reading_le: [Ratio; 2],
+    pub reading_gt: [Ratio; 2],
+    /// Exact winning probe set `W_0` (union of rational intervals) discovered by backward search.
+    pub winning_probe_set: RatIntervalSet,
+    /// Per-world trajectories verified by exact three-tick replay.
+    pub trajectories: Vec<WorldTrajectory>,
+    /// Minimum strict separation margin between adjacent reading intervals (when `|G| >= 2`).
+    pub separation_margin: Option<Ratio>,
+}
+
+/// Why no causal controller can dock the admitted world set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AliasReason {
+    /// Packet arrives after decision `k = 1`, so `u_0` and `u_1` are shared across all worlds.
+    LatePacket,
+    /// Observations are merged into one indistinguishable symbol across all worlds.
+    MergedObservations,
+    /// Per-world feasible probe intervals have empty intersection (`I(g_a) ∩ I(g_b) = ∅`).
+    EmptyProbeIntersection,
+    /// For every feasible probe `p ∈ ⋂ I(g)`, reading intervals for `g_a` and `g_b` overlap
+    /// (`|g_b - g_a| * |p| <= 2 * reading_error`).
+    ObservationOverlap,
+}
+
+impl AliasReason {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LatePacket => "late-packet",
+            Self::MergedObservations => "merged-observations",
+            Self::EmptyProbeIntersection => "empty-probe-intersection",
+            Self::ObservationOverlap => "observation-overlap",
+        }
+    }
+}
+
+/// Exact refutation witness for a losing docking cell (feeds `alias-pair` certificate).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockingAliasRefutation {
+    pub reason: AliasReason,
+    pub gain_a: Ratio,
+    pub gain_b: Ratio,
+    /// Probe command `u_0` witnessing aliasing (maximizing `|p|` over `P` when `P != ∅`).
+    pub witness_probe: Ratio,
+    /// Shared reading `r*` lying in both worlds' reading intervals (when `P != ∅`).
+    pub shared_reading: Ratio,
+    pub reading_interval_a: [Ratio; 2],
+    pub reading_interval_b: [Ratio; 2],
+    /// Exact separation residual `(g_b - g_a) * |p*| - 2 * eps` (`<= 0` for overlap; `0` at strict boundary).
+    pub separation_residual: Ratio,
+    /// Exact lower bound `(g_b - g_a) / (g_a + g_b)` on worst-case terminal position error (in m)
+    /// when both worlds share `(u_0, u_1)` and end at rest (`v_3 = 0`).
+    pub worst_case_position_error_lb_m: Ratio,
+    /// Human-readable explanation naming the two indistinguishable worlds.
+    pub explanation: String,
+}
+
+/// Per-world witness used only under reversed quantifiers (`forall worlds exists policy`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerWorldDockingWitness {
+    pub trajectories: Vec<WorldTrajectory>,
+}
+
+/// Exact verdict for one point `(gains, U, eps, t_arr)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DockingPointVerdict {
+    Included(DockingPolicyWitness),
+    IncludedPerWorld(PerWorldDockingWitness),
+    Excluded(DockingAliasRefutation),
+    Undecided { reason: String },
+}
+
+/// One cell of an exact docking parameter partition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockingCell {
+    pub id: String,
+    pub parameter: String,
+    pub interval: RatInterval,
+    /// Fixed point specification represented/evaluated for this cell.
+    pub representative_u: Ratio,
+    pub representative_eps: Ratio,
+    pub packet_arrival_time: Ratio,
+    pub gains: Vec<Ratio>,
+    pub verdict: DockingPointVerdict,
+}
+
+/// Complete exact partition of a docking mission family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockingSolveResult {
+    pub model: String,
+    pub quantifiers: QuantifierOrder,
+    pub quantifier_echo: String,
+    pub included: Vec<DockingCell>,
+    pub excluded: Vec<DockingCell>,
+    pub undecided: Vec<DockingCell>,
+    pub steps_used: usize,
+    pub budget_exhausted: bool,
+    pub safe_mode: Option<SafeModeOutcome>,
+}
+
+/// Per-world exact backward projection of `|u_k| <= U` and `(x_3, v_3) = (1, 0)` onto `u_0`.
+///
+/// Under `v[k+1] = v[k] + g*u[k]`, `x[k+1] = x[k] + v[k] + (1/2)*g*u[k]`:
+/// `v[3] = 0 <=> u_0 + u_1 + u_2 = 0`,
+/// `x[3] = 1 <=> g*(5/2*u_0 + 3/2*u_1 + 1/2*u_2) = 1 <=> 2*u_0 + u_1 = 1/g`,
+/// hence `u_1 = 1/g - 2*u_0` and `u_2 = u_0 - 1/g`.
+pub fn feasible_probe_interval_for_gain(
+    gain: Ratio,
+    command_bound: Ratio,
+) -> Result<Option<RatInterval>, RatError> {
+    let inv_g = rat_inv(gain)?;
+    let two = Ratio::from_int(2);
+    let neg_u = rat_neg(command_bound)?;
+
+    // |u_0| <= U
+    let i0 = RatInterval::closed(neg_u, command_bound).expect("U >= 0");
+    // |1/g - 2*u_0| <= U  <=>  (1/g - U)/2 <= u_0 <= (1/g + U)/2
+    let lo1 = rat_div(rat_sub(inv_g, command_bound)?, two)?;
+    let hi1 = rat_div(rat_add(inv_g, command_bound)?, two)?;
+    let Some(i1) = RatInterval::closed(lo1, hi1) else {
+        return Ok(None);
+    };
+    // |u_0 - 1/g| <= U  <=>  1/g - U <= u_0 <= 1/g + U
+    let lo2 = rat_sub(inv_g, command_bound)?;
+    let hi2 = rat_add(inv_g, command_bound)?;
+    let Some(i2) = RatInterval::closed(lo2, hi2) else {
+        return Ok(None);
+    };
+    Ok(i0.intersect(i1).and_then(|iv| iv.intersect(i2)))
+}
+
+/// Exact three-tick commands `(u_0, u_1, u_2)` for a single gain `g` given first command `probe`.
+pub fn exact_commands_for_gain(gain: Ratio, probe: Ratio) -> Result<[Ratio; 3], RatError> {
+    let inv_g = rat_inv(gain)?;
+    let two_p = rat_add(probe, probe)?;
+    let u1 = rat_sub(inv_g, two_p)?;
+    let u2 = rat_sub(probe, inv_g)?;
+    Ok([probe, u1, u2])
+}
+
+/// Exact three-tick replay from `(x_0, v_0) = (0, 0)` returning `(x_3, v_3)`.
+pub fn replay_three_ticks(gain: Ratio, cmds: &[Ratio; 3]) -> Result<(Ratio, Ratio), RatError> {
+    let half = Ratio::new(1, 2).expect("constant");
+    let mut x = Ratio::zero();
+    let mut v = Ratio::zero();
+    for &u in cmds {
+        let acc = rat_mul(gain, u)?;
+        let half_acc = rat_mul(acc, half)?;
+        x = rat_add(x, rat_add(v, half_acc)?)?;
+        v = rat_add(v, acc)?;
+    }
+    Ok((x, v))
+}
+
+fn position_error_lower_bound(ga: Ratio, gb: Ratio) -> Result<Ratio, RatError> {
+    let diff = rat_abs(rat_sub(gb, ga)?)?;
+    let sum = rat_add(ga, gb)?;
+    rat_div(diff, sum)
+}
+
+fn consume_step(steps_used: &mut usize, budget: Option<usize>) -> bool {
+    if let Some(limit) = budget
+        && *steps_used >= limit
+    {
+        return false;
+    }
+    *steps_used += 1;
+    true
+}
+
+/// Solve a single fixed docking game point by exact backward belief-set interval reachability.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_docking_point(
+    gains_unsorted: &[Ratio],
+    command_bound: Ratio,
+    reading_error: Ratio,
+    packet_arrival_time: Ratio,
+    merge_observations: bool,
+    quantifiers: QuantifierOrder,
+    steps_used: &mut usize,
+    budget: Option<usize>,
+) -> Result<DockingPointVerdict, RatError> {
+    let mut gains = gains_unsorted.to_vec();
+    gains.sort();
+    gains.dedup();
+    if gains.is_empty() {
+        return Ok(DockingPointVerdict::Undecided {
+            reason: "empty gain set".to_owned(),
+        });
+    }
+
+    // Step 1 (Tick 2 -> Tick 1 -> Tick 0 per-world backward interval projection).
+    let mut per_world_intervals: Vec<(Ratio, Option<RatInterval>)> =
+        Vec::with_capacity(gains.len());
+    for &g in &gains {
+        if !consume_step(steps_used, budget) {
+            return Ok(DockingPointVerdict::Undecided {
+                reason: "step budget exhausted during per-world backward reachability".to_owned(),
+            });
+        }
+        per_world_intervals.push((g, feasible_probe_interval_for_gain(g, command_bound)?));
+    }
+
+    // Reversed quantifiers: `forall worlds exists policy` (each world solved independently).
+    if quantifiers == QuantifierOrder::PerWorldExists {
+        let mut trajectories = Vec::with_capacity(gains.len());
+        for &(g, iv_opt) in &per_world_intervals {
+            let Some(iv) = iv_opt else {
+                let lb = Ratio::one();
+                return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
+                    reason: AliasReason::EmptyProbeIntersection,
+                    gain_a: g,
+                    gain_b: g,
+                    witness_probe: Ratio::zero(),
+                    shared_reading: Ratio::zero(),
+                    reading_interval_a: [Ratio::zero(), Ratio::zero()],
+                    reading_interval_b: [Ratio::zero(), Ratio::zero()],
+                    separation_residual: Ratio::zero(),
+                    worst_case_position_error_lb_m: lb,
+                    explanation: format!(
+                        "world gain {g} alone has no feasible three-tick command sequence within |u| <= {command_bound}"
+                    ),
+                }));
+            };
+            let probe = iv.pick_point(iv.lo > Ratio::zero())?;
+            let cmds = exact_commands_for_gain(g, probe)?;
+            let (pos, vel) = replay_three_ticks(g, &cmds)?;
+            let v1 = rat_mul(g, probe)?;
+            let r_lo = rat_sub(v1, reading_error)?;
+            let r_hi = rat_add(v1, reading_error)?;
+            trajectories.push(WorldTrajectory {
+                gain: g,
+                commands: cmds,
+                reading_interval: [r_lo, r_hi],
+                terminal_position: pos,
+                terminal_velocity: vel,
+            });
+        }
+        return Ok(DockingPointVerdict::IncludedPerWorld(
+            PerWorldDockingWitness { trajectories },
+        ));
+    }
+
+    // Joint quantifiers: `exists causal policy forall worlds`.
+    // Intersect per-world probe intervals to form the joint feasible probe set `P = ⋂ I(g)`.
+    let mut joint_probe_opt: Option<RatInterval> = None;
+    let mut first_feasible_gain: Option<(Ratio, RatInterval)> = None;
+    for &(g, iv_opt) in &per_world_intervals {
+        let Some(iv) = iv_opt else {
+            let other = gains.iter().copied().find(|&x| x != g).unwrap_or(g);
+            let (ga, gb) = if g <= other { (g, other) } else { (other, g) };
+            let lb = if ga == gb {
+                Ratio::one()
+            } else {
+                position_error_lower_bound(ga, gb)?
+            };
+            return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
+                reason: AliasReason::EmptyProbeIntersection,
+                gain_a: ga,
+                gain_b: gb,
+                witness_probe: Ratio::zero(),
+                shared_reading: Ratio::zero(),
+                reading_interval_a: [Ratio::zero(), Ratio::zero()],
+                reading_interval_b: [Ratio::zero(), Ratio::zero()],
+                separation_residual: Ratio::zero(),
+                worst_case_position_error_lb_m: lb,
+                explanation: format!(
+                    "world gain {g} has no feasible probe command within |u| <= {command_bound}"
+                ),
+            }));
+        };
+        joint_probe_opt = match joint_probe_opt {
+            None => {
+                first_feasible_gain = Some((g, iv));
+                Some(iv)
+            }
+            Some(cur) => match cur.intersect(iv) {
+                Some(next) => Some(next),
+                None => {
+                    // Find an explicit prior gain whose probe interval is disjoint from `iv`.
+                    let conflict_g = per_world_intervals
+                        .iter()
+                        .find_map(|&(pg, piv)| {
+                            if pg < g && piv.is_some_and(|p| p.intersect(iv).is_none()) {
+                                Some(pg)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or_else(|| first_feasible_gain.map_or(g, |(fg, _)| fg));
+                    let (ga, gb) = if conflict_g <= g {
+                        (conflict_g, g)
+                    } else {
+                        (g, conflict_g)
+                    };
+                    let lb = position_error_lower_bound(ga, gb)?;
+                    return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
+                        reason: AliasReason::EmptyProbeIntersection,
+                        gain_a: ga,
+                        gain_b: gb,
+                        witness_probe: Ratio::zero(),
+                        shared_reading: Ratio::zero(),
+                        reading_interval_a: [Ratio::zero(), Ratio::zero()],
+                        reading_interval_b: [Ratio::zero(), Ratio::zero()],
+                        separation_residual: Ratio::zero(),
+                        worst_case_position_error_lb_m: lb,
+                        explanation: format!(
+                            "no shared probe u_0 satisfies |u_k| <= {command_bound} simultaneously for gains {ga} and {gb}"
+                        ),
+                    }));
+                }
+            },
+        };
+    }
+
+    let joint_probe = joint_probe_opt.expect("non-empty gain set");
+
+    // Singleton world set: no observation separation required; open-loop succeeds.
+    if gains.len() == 1 {
+        let g = gains[0];
+        let probe = joint_probe.pick_point(joint_probe.lo > Ratio::zero())?;
+        let cmds = exact_commands_for_gain(g, probe)?;
+        let (pos, vel) = replay_three_ticks(g, &cmds)?;
+        let v1 = rat_mul(g, probe)?;
+        let r_lo = rat_sub(v1, reading_error)?;
+        let r_hi = rat_add(v1, reading_error)?;
+        let tail = [cmds[1], cmds[2]];
+        return Ok(DockingPointVerdict::Included(DockingPolicyWitness {
+            probe,
+            threshold: v1,
+            without_packet: tail,
+            reading_le: tail,
+            reading_gt: tail,
+            winning_probe_set: RatIntervalSet::from_interval(joint_probe),
+            trajectories: vec![WorldTrajectory {
+                gain: g,
+                commands: cmds,
+                reading_interval: [r_lo, r_hi],
+                terminal_position: pos,
+                terminal_velocity: vel,
+            }],
+            separation_margin: None,
+        }));
+    }
+
+    // Multiple distinct gains: pick sharpest (closest) adjacent pair `(ga, gb)` for refutations.
+    let (tight_a, tight_b) = closest_gain_pair(&gains)?;
+    let max_probe_pt = if rat_abs(joint_probe.hi)? >= rat_abs(joint_probe.lo)? {
+        joint_probe.hi
+    } else {
+        joint_probe.lo
+    };
+
+    // Check observation merging (negative control) or late packet arrival (`t_arr > 1`).
+    // Because `2*u_0 + u_1 = 1/g` is fixed before decision 2, any packet arriving after decision 1
+    // leaves belief `B_1 = G` unsplit, so no causal controller can dock two distinct gains.
+    if merge_observations || packet_arrival_time > Ratio::one() {
+        let reason = if merge_observations {
+            AliasReason::MergedObservations
+        } else {
+            AliasReason::LatePacket
+        };
+        let (ra, rb, shared) = if merge_observations {
+            let merged = rat_midpoint(
+                rat_mul(tight_a, max_probe_pt)?,
+                rat_mul(tight_b, max_probe_pt)?,
+            )?;
+            ([merged, merged], [merged, merged], merged)
+        } else {
+            let va = rat_mul(tight_a, max_probe_pt)?;
+            let vb = rat_mul(tight_b, max_probe_pt)?;
+            let ra = [rat_sub(va, reading_error)?, rat_add(va, reading_error)?];
+            let rb = [rat_sub(vb, reading_error)?, rat_add(vb, reading_error)?];
+            (ra, rb, rat_midpoint(va, vb)?)
+        };
+        let lb = position_error_lower_bound(tight_a, tight_b)?;
+        let explanation = if merge_observations {
+            format!(
+                "merged observations erase the velocity distinction between gains {tight_a} and {tight_b}; worst-case terminal position error is at least {lb} m"
+            )
+        } else {
+            format!(
+                "packet arrives at t={packet_arrival_time} > 1 (after decision 1), so gains {tight_a} and {tight_b} share identical pre-decision-1 histories and cannot both satisfy 2*u_0 + u_1 = 1/g (position error >= {lb} m)"
+            )
+        };
+        return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
+            reason,
+            gain_a: tight_a,
+            gain_b: tight_b,
+            witness_probe: max_probe_pt,
+            shared_reading: shared,
+            reading_interval_a: ra,
+            reading_interval_b: rb,
+            separation_residual: Ratio::zero(),
+            worst_case_position_error_lb_m: lb,
+            explanation,
+        }));
+    }
+
+    // Backward belief-set separation step at tick 1 (`t_arr <= 1`):
+    // Subtract every exact closed aliasing interval `[-2*eps/(g_{i+1}-g_i), +2*eps/(g_{i+1}-g_i)]`
+    // from `W_0 = P`.
+    let mut winning_set = RatIntervalSet::from_interval(joint_probe);
+    let two_eps = rat_add(reading_error, reading_error)?;
+    for pair in gains.windows(2) {
+        if !consume_step(steps_used, budget) {
+            return Ok(DockingPointVerdict::Undecided {
+                reason: "step budget exhausted during belief-set separation".to_owned(),
+            });
+        }
+        let ga = pair[0];
+        let gb = pair[1];
+        let dg = rat_sub(gb, ga)?;
+        let cutoff = rat_div(two_eps, dg)?;
+        let neg_cutoff = rat_neg(cutoff)?;
+        let alias_iv = RatInterval::closed(neg_cutoff, cutoff).expect("cutoff >= 0");
+        winning_set = winning_set.subtract_interval(alias_iv);
+    }
+
+    if winning_set.is_empty() {
+        let dg = rat_sub(tight_b, tight_a)?;
+        let residual = rat_sub(rat_mul(dg, rat_abs(max_probe_pt)?)?, two_eps)?;
+        let va = rat_mul(tight_a, max_probe_pt)?;
+        let vb = rat_mul(tight_b, max_probe_pt)?;
+        let ra = [rat_sub(va, reading_error)?, rat_add(va, reading_error)?];
+        let rb = [rat_sub(vb, reading_error)?, rat_add(vb, reading_error)?];
+        let overlap_lo = ra[0].max(rb[0]);
+        let overlap_hi = ra[1].min(rb[1]);
+        let shared = rat_midpoint(overlap_lo, overlap_hi)?;
+        let lb = position_error_lower_bound(tight_a, tight_b)?;
+        let explanation = format!(
+            "gains {tight_a} and {tight_b} alias at error radius {reading_error} across every feasible probe in {}: at probe {max_probe_pt} reading {shared} lies in both [{}, {}] and [{}, {}] (separation residual {residual} <= 0; terminal position error >= {lb} m)",
+            joint_probe.bracket_string(),
+            ra[0],
+            ra[1],
+            rb[0],
+            rb[1]
+        );
+        return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
+            reason: AliasReason::ObservationOverlap,
+            gain_a: tight_a,
+            gain_b: tight_b,
+            witness_probe: max_probe_pt,
+            shared_reading: shared,
+            reading_interval_a: ra,
+            reading_interval_b: rb,
+            separation_residual: residual,
+            worst_case_position_error_lb_m: lb,
+            explanation,
+        }));
+    }
+
+    // Winning set `W_0` is nonempty: pick an exact canonical rational probe `p* ∈ W_0`.
+    // When `reading_error == 0`, preferring the closed positive lower endpoint produces the
+    // exact canonical KA-023 probe `p* = 1/4` for `U = 3/4, G = {1, 2}`; when `reading_error > 0`,
+    // preferring max `|p|` maximizes separation margin (e.g. `p* = 5/8` for `U = 3/4, eps = 1/4`).
+    let prefer_lower = reading_error.is_zero();
+    let probe = winning_set
+        .pick_point(prefer_lower)?
+        .expect("nonempty winning set");
+
+    let mut trajectories = Vec::with_capacity(gains.len());
+    for &g in &gains {
+        let cmds = exact_commands_for_gain(g, probe)?;
+        let (pos, vel) = replay_three_ticks(g, &cmds)?;
+        let v1 = rat_mul(g, probe)?;
+        trajectories.push(WorldTrajectory {
+            gain: g,
+            commands: cmds,
+            reading_interval: [rat_sub(v1, reading_error)?, rat_add(v1, reading_error)?],
+            terminal_position: pos,
+            terminal_velocity: vel,
+        });
+    }
+
+    // Compute exact threshold separating the two worlds (or extreme worlds when >2).
+    // Sort by true reading `g * probe` so negative probes still route cleanly.
+    let mut by_reading = trajectories.clone();
+    by_reading.sort_by_key(|t| t.reading_interval[0]);
+    let low = &by_reading[0];
+    let high = &by_reading[by_reading.len() - 1];
+    let threshold = rat_midpoint(low.reading_interval[1], high.reading_interval[0])?;
+
+    let mut min_margin: Option<Ratio> = None;
+    for pair in by_reading.windows(2) {
+        let gap = rat_sub(pair[1].reading_interval[0], pair[0].reading_interval[1])?;
+        min_margin = Some(match min_margin {
+            Some(m) => m.min(gap),
+            None => gap,
+        });
+    }
+
+    let reading_le = [low.commands[1], low.commands[2]];
+    let reading_gt = [high.commands[1], high.commands[2]];
+
+    Ok(DockingPointVerdict::Included(DockingPolicyWitness {
+        probe,
+        threshold,
+        without_packet: [Ratio::zero(), Ratio::zero()],
+        reading_le,
+        reading_gt,
+        winning_probe_set: winning_set,
+        trajectories,
+        separation_margin: min_margin,
+    }))
+}
+
+fn closest_gain_pair(sorted_gains: &[Ratio]) -> Result<(Ratio, Ratio), RatError> {
+    let mut best = (sorted_gains[0], sorted_gains[1]);
+    let mut best_gap = rat_sub(best.1, best.0)?;
+    for w in sorted_gains.windows(2) {
+        let gap = rat_sub(w[1], w[0])?;
+        if gap < best_gap {
+            best_gap = gap;
+            best = (w[0], w[1]);
+        }
+    }
+    Ok(best)
+}
+
+/// Exact critical error threshold `eps* = min_i(g_{i+1} - g_i) * max_{p in P(U)} |p| / 2`.
+/// Strict separation holds iff `eps < eps*`; exclusion holds iff `eps >= eps*`.
+pub fn exact_docking_error_threshold(
+    gains_unsorted: &[Ratio],
+    command_bound: Ratio,
+) -> Result<Option<Ratio>, RatError> {
+    let mut gains = gains_unsorted.to_vec();
+    gains.sort();
+    gains.dedup();
+    if gains.len() < 2 {
+        return Ok(None);
+    }
+    let mut joint: Option<RatInterval> = None;
+    for &g in &gains {
+        let Some(iv) = feasible_probe_interval_for_gain(g, command_bound)? else {
+            return Ok(None);
+        };
+        joint = match joint {
+            None => Some(iv),
+            Some(cur) => match cur.intersect(iv) {
+                Some(next) => Some(next),
+                None => return Ok(None),
+            },
+        };
+    }
+    let joint = joint.expect("nonempty");
+    let max_p = rat_abs(joint.lo)?.max(rat_abs(joint.hi)?);
+    let (ga, gb) = closest_gain_pair(&gains)?;
+    let dg = rat_sub(gb, ga)?;
+    Ok(Some(rat_div(rat_mul(dg, max_p)?, Ratio::from_int(2))?))
+}
+
+/// Solve a full docking mission specification (fixed point OR parameter range in `reading_error`
+/// or `command_bound`), partitioning the family into exact certified Included / Excluded /
+/// Undecided cells with explicit open/closed boundaries.
+pub fn solve_docking_family(
+    spec: &DockingSpec,
+    quantifiers: QuantifierOrder,
+    budget_steps: Option<usize>,
+) -> Result<DockingSolveResult, RatError> {
+    let mut steps_used = 0usize;
+    let mut included = Vec::new();
+    let mut excluded = Vec::new();
+    let mut undecided = Vec::new();
+    let mut budget_exhausted = false;
+
+    let mut gains = spec.gains.clone();
+    gains.sort();
+    gains.dedup();
+
+    let push_cell = |cell: DockingCell,
+                     inc: &mut Vec<DockingCell>,
+                     exc: &mut Vec<DockingCell>,
+                     und: &mut Vec<DockingCell>,
+                     exhausted: &mut bool| match &cell.verdict {
+        DockingPointVerdict::Included(_) | DockingPointVerdict::IncludedPerWorld(_) => {
+            inc.push(cell);
+        }
+        DockingPointVerdict::Excluded(_) => exc.push(cell),
+        DockingPointVerdict::Undecided { .. } => {
+            *exhausted = true;
+            und.push(cell);
+        }
+    };
+
+    if spec.reading_error.is_point() && spec.command_bound.is_point() {
+        let u = spec.command_bound.lo;
+        let eps = spec.reading_error.lo;
+        let verdict = solve_docking_point(
+            &gains,
+            u,
+            eps,
+            spec.packet_arrival_time,
+            spec.merge_observations,
+            quantifiers,
+            &mut steps_used,
+            budget_steps,
+        )?;
+        push_cell(
+            DockingCell {
+                id: "dock-0".to_owned(),
+                parameter: "reading_error".to_owned(),
+                interval: RatInterval::point(eps),
+                representative_u: u,
+                representative_eps: eps,
+                packet_arrival_time: spec.packet_arrival_time,
+                gains,
+                verdict,
+            },
+            &mut included,
+            &mut excluded,
+            &mut undecided,
+            &mut budget_exhausted,
+        );
+    } else if !spec.reading_error.is_point() {
+        // Exact parametric split over `reading_error in [eps_lo, eps_hi]` at fixed `U`.
+        let u = spec.command_bound.lo;
+        let range = spec.reading_error.as_closed_interval();
+        if quantifiers == QuantifierOrder::PerWorldExists
+            || gains.len() == 1
+            || spec.merge_observations
+            || spec.packet_arrival_time > Ratio::one()
+        {
+            let verdict = solve_docking_point(
+                &gains,
+                u,
+                range.hi,
+                spec.packet_arrival_time,
+                spec.merge_observations,
+                quantifiers,
+                &mut steps_used,
+                budget_steps,
+            )?;
+            push_cell(
+                DockingCell {
+                    id: "dock-eps-0".to_owned(),
+                    parameter: "reading_error".to_owned(),
+                    interval: range,
+                    representative_u: u,
+                    representative_eps: range.hi,
+                    packet_arrival_time: spec.packet_arrival_time,
+                    gains,
+                    verdict,
+                },
+                &mut included,
+                &mut excluded,
+                &mut undecided,
+                &mut budget_exhausted,
+            );
+        } else if let Some(eps_star) = exact_docking_error_threshold(&gains, u)? {
+            // Included on `[eps_lo, eps_star)` (strictly open at `eps_star`!),
+            // Excluded on `[eps_star, eps_hi]` (closed at `eps_star`!).
+            if let Some(inc_iv) =
+                RatInterval::new(range.lo, eps_star, true, false).and_then(|iv| iv.intersect(range))
+            {
+                let rep_eps = inc_iv.pick_point(true)?;
+                let verdict = solve_docking_point(
+                    &gains,
+                    u,
+                    rep_eps,
+                    spec.packet_arrival_time,
+                    spec.merge_observations,
+                    quantifiers,
+                    &mut steps_used,
+                    budget_steps,
+                )?;
+                push_cell(
+                    DockingCell {
+                        id: "dock-eps-included".to_owned(),
+                        parameter: "reading_error".to_owned(),
+                        interval: inc_iv,
+                        representative_u: u,
+                        representative_eps: rep_eps,
+                        packet_arrival_time: spec.packet_arrival_time,
+                        gains: gains.clone(),
+                        verdict,
+                    },
+                    &mut included,
+                    &mut excluded,
+                    &mut undecided,
+                    &mut budget_exhausted,
+                );
+            }
+            if let Some(exc_iv) =
+                RatInterval::new(eps_star, range.hi, true, true).and_then(|iv| iv.intersect(range))
+            {
+                let rep_eps = exc_iv.lo;
+                let verdict = solve_docking_point(
+                    &gains,
+                    u,
+                    rep_eps,
+                    spec.packet_arrival_time,
+                    spec.merge_observations,
+                    quantifiers,
+                    &mut steps_used,
+                    budget_steps,
+                )?;
+                push_cell(
+                    DockingCell {
+                        id: "dock-eps-excluded".to_owned(),
+                        parameter: "reading_error".to_owned(),
+                        interval: exc_iv,
+                        representative_u: u,
+                        representative_eps: rep_eps,
+                        packet_arrival_time: spec.packet_arrival_time,
+                        gains,
+                        verdict,
+                    },
+                    &mut included,
+                    &mut excluded,
+                    &mut undecided,
+                    &mut budget_exhausted,
+                );
+            }
+        } else {
+            let verdict = solve_docking_point(
+                &gains,
+                u,
+                range.lo,
+                spec.packet_arrival_time,
+                spec.merge_observations,
+                quantifiers,
+                &mut steps_used,
+                budget_steps,
+            )?;
+            push_cell(
+                DockingCell {
+                    id: "dock-eps-excluded".to_owned(),
+                    parameter: "reading_error".to_owned(),
+                    interval: range,
+                    representative_u: u,
+                    representative_eps: range.lo,
+                    packet_arrival_time: spec.packet_arrival_time,
+                    gains,
+                    verdict,
+                },
+                &mut included,
+                &mut excluded,
+                &mut undecided,
+                &mut budget_exhausted,
+            );
+        }
+    } else {
+        // Exact parametric split over `command_bound in [u_lo, u_hi]` at fixed `eps`.
+        // Since feasible probe intervals `I(g)` grow monotonically with `U`, feasibility is
+        // upward-closed in `U`: compute the exact threshold `U*` where `eps*(U*) == eps`.
+        let eps = spec.reading_error.lo;
+        let range = spec.command_bound.as_closed_interval();
+        let u_star = exact_command_bound_threshold(&gains, eps, range)?;
+        match u_star {
+            Some((threshold_u, open_at_threshold)) => {
+                // Excluded on `[u_lo, threshold_u]` (closed at threshold when strictness fails there).
+                if let Some(exc_iv) =
+                    RatInterval::new(range.lo, threshold_u, true, open_at_threshold)
+                        .and_then(|iv| iv.intersect(range))
+                {
+                    let rep_u = exc_iv.pick_point(false)?;
+                    let verdict = solve_docking_point(
+                        &gains,
+                        rep_u,
+                        eps,
+                        spec.packet_arrival_time,
+                        spec.merge_observations,
+                        quantifiers,
+                        &mut steps_used,
+                        budget_steps,
+                    )?;
+                    push_cell(
+                        DockingCell {
+                            id: "dock-u-excluded".to_owned(),
+                            parameter: "command_bound".to_owned(),
+                            interval: exc_iv,
+                            representative_u: rep_u,
+                            representative_eps: eps,
+                            packet_arrival_time: spec.packet_arrival_time,
+                            gains: gains.clone(),
+                            verdict,
+                        },
+                        &mut included,
+                        &mut excluded,
+                        &mut undecided,
+                        &mut budget_exhausted,
+                    );
+                }
+                if let Some(inc_iv) =
+                    RatInterval::new(threshold_u, range.hi, !open_at_threshold, true)
+                        .and_then(|iv| iv.intersect(range))
+                {
+                    let rep_u = inc_iv.pick_point(false)?;
+                    let verdict = solve_docking_point(
+                        &gains,
+                        rep_u,
+                        eps,
+                        spec.packet_arrival_time,
+                        spec.merge_observations,
+                        quantifiers,
+                        &mut steps_used,
+                        budget_steps,
+                    )?;
+                    push_cell(
+                        DockingCell {
+                            id: "dock-u-included".to_owned(),
+                            parameter: "command_bound".to_owned(),
+                            interval: inc_iv,
+                            representative_u: rep_u,
+                            representative_eps: eps,
+                            packet_arrival_time: spec.packet_arrival_time,
+                            gains,
+                            verdict,
+                        },
+                        &mut included,
+                        &mut excluded,
+                        &mut undecided,
+                        &mut budget_exhausted,
+                    );
+                }
+            }
+            None => {
+                let rep_u = range.hi;
+                let verdict = solve_docking_point(
+                    &gains,
+                    rep_u,
+                    eps,
+                    spec.packet_arrival_time,
+                    spec.merge_observations,
+                    quantifiers,
+                    &mut steps_used,
+                    budget_steps,
+                )?;
+                push_cell(
+                    DockingCell {
+                        id: "dock-u-0".to_owned(),
+                        parameter: "command_bound".to_owned(),
+                        interval: range,
+                        representative_u: rep_u,
+                        representative_eps: eps,
+                        packet_arrival_time: spec.packet_arrival_time,
+                        gains,
+                        verdict,
+                    },
+                    &mut included,
+                    &mut excluded,
+                    &mut undecided,
+                    &mut budget_exhausted,
+                );
+            }
+        }
+    }
+
+    let safe_mode = budget_exhausted.then_some(SafeModeOutcome::PreserveUnresolvedRemainder);
+    Ok(DockingSolveResult {
+        model: spec.model.clone(),
+        quantifiers,
+        quantifier_echo: quantifiers
+            .plain_english(MissionTemplate::Docking)
+            .to_owned(),
+        included,
+        excluded,
+        undecided,
+        steps_used,
+        budget_exhausted,
+        safe_mode,
+    })
+}
+
+/// Exact transition `U*` inside `range` where strict observation separation begins for `gains`
+/// at fixed `eps`. For `{g_min, ..., g_max}` with `t_arr <= 1`:
+/// upper endpoint of `P(U)` is `min_g((1/g + U)/2, 1/g + U, U)` = `min((1/g_max + U)/2, U)`,
+/// and `max_p(U) * dg > 2 * eps` is an exact linear inequality in `U`.
+fn exact_command_bound_threshold(
+    gains: &[Ratio],
+    eps: Ratio,
+    range: RatInterval,
+) -> Result<Option<(Ratio, bool)>, RatError> {
+    if gains.len() < 2 {
+        return Ok(None);
+    }
+    let (ga, gb) = closest_gain_pair(gains)?;
+    let dg = rat_sub(gb, ga)?;
+    let req_p = rat_div(rat_add(eps, eps)?, dg)?; // need |p| > req_p
+    let g_max = gains[gains.len() - 1];
+    let inv_g_max = rat_inv(g_max)?;
+    // On [1/2, 1], `hi(U) = min(U, (1/g_max + U)/2)`.
+    // Wait: `(1/g_max + U)/2 > req_p <=> U > 2*req_p - 1/g_max` AND `U > req_p`.
+    let u_from_half = rat_sub(rat_add(req_p, req_p)?, inv_g_max)?;
+    // Also require `P(U)` nonempty: `max_g(1/g - U) <= min_g((1/g + U)/2)`.
+    let g_min = gains[0];
+    let inv_g_min = rat_inv(g_min)?;
+    // `1/g_min - U <= (1/g_max + U)/2 <=> 3/2*U >= 1/g_min - (1/2)/g_max`
+    let u_nonempty = rat_div(
+        rat_sub(rat_add(inv_g_min, inv_g_min)?, inv_g_max)?,
+        Ratio::from_int(3),
+    )?;
+    let u_sep = req_p.max(u_from_half);
+    let u_star = u_sep.max(u_nonempty);
+    if u_star < range.lo || u_star > range.hi {
+        return Ok(None);
+    }
+    // If dominated by strict separation (`u_sep >= u_nonempty`), then at `U == u_star`
+    // residual is 0 -> excluded (closed on excluded side, open on included side).
+    let excluded_closed_at_star = u_sep >= u_nonempty;
+    Ok(Some((u_star, excluded_closed_at_star)))
+}

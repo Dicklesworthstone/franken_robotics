@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.mission.check.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["mission"]},
+  "required": ["mission"],
+  "properties": {
+    "mission": {"type": "string", "minLength": 1, "description": "Path to a .fmission file or inline frob.mission/1 JSON."}
+  },
+  "additionalProperties": false,
+  "examples": [{"mission": "m.fmission"}]
+}

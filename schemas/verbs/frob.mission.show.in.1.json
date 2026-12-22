@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.mission.show.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["answer"]},
+  "required": ["answer"],
+  "properties": {
+    "answer": {"type": "string", "minLength": 1, "description": "Stored answer path (answer.json), answer directory, or answer_id (ma:...)."},
+    "store": {"type": "string", "minLength": 1, "description": "Optional store directory when resolving an answer_id."}
+  },
+  "additionalProperties": false,
+  "examples": [{"answer": "answer.json"}]
+}

@@ -10,13 +10,17 @@ pub mod admit;
 pub mod answer;
 pub mod chance;
 pub mod cost;
+pub mod doc;
+pub mod docking;
 pub mod exact;
 pub mod kernel;
 pub mod lower;
+pub mod rat;
 pub mod refute;
 pub mod revalidate;
 pub mod rules;
 pub mod search;
+pub mod stance;
 
 /// Declared module surface for the Solid and gated Frontier/Moonshot mission fragments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,1713 @@
+//! Exact docking and stance mission verbs (`RC2-24`, `BD-129`, `BD-130`, `BD-133`, `BD-135`,
+//! `BD-140`): `mission.new`, `mission.check`, `mission.synthesize`, `mission.refute`,
+//! `mission.show`, and `mission.separate`.
+//!
+//! Bridges Layer 5 `frob-mission` exact solvers -> Layer 6 `frob-lemma` certificate writers
+//! -> independent Layer 6 `frob-cert` offline auditor (`audit_bytes_with_query`). Every
+//! certificate is audited INSIDE `mission.synthesize` before writing or returning; any
+//! rejected certificate refuses publication (`FROB-REF-819`).
+
+#![allow(clippy::result_large_err)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use frob_cert::limits::COMPILED_LIMITS;
+use frob_core::evidence::{
+    ClaimKind, ClaimProduct, DetClass, EvidenceClass, FlagSet, InputRef, RealityScope, Scope,
+    TierMeet,
+};
+use frob_core::id::hash_blob;
+use frob_core::proof::{OrderedPorts, PortId};
+use frob_core::refusal::{Repair, RetryPolicy};
+use frob_lemma::bundle::docking::{
+    AliasPairReason, AliasPairWitness, DockingBundleInput, DockingContext, DockingExclusionInput,
+    DockingGame, ThresholdPolicy, write_alias_pair_bundle, write_docking_bundle,
+};
+use frob_lemma::bundle::mission::{
+    AffineParameter, FarkasBundleInput, FarkasContext, FarkasRhs, ForceAuthority, ParameterUnit,
+    RationalInterval, WrittenBundle, write_farkas_bundle,
+};
+use frob_lemma::bundle::stance::{
+    LoadBox, StanceBundleInput, StanceContext, StanceVertex, write_stance_bundle,
+};
+use frob_lemma::issue::{AuditorAcceptAttestation, issue_certified_proof_claim};
+use frob_mission::doc::{
+    ExactMissionDoc, MissionBody, MissionDocError, MissionTemplate, QuantifierOrder,
+};
+use frob_mission::docking::{AliasReason, DockingCell, DockingPointVerdict, solve_docking_family};
+use frob_mission::rat::{RatInterval, format_ratio};
+use frob_mission::stance::{StanceCornerWitness, StanceFarkasCertificateSpec, solve_stance_family};
+
+use crate::dispatch::{
+    DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
+};
+use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
+
+const ANSWER_SCHEMA: &str = "frob.mission.answer/1";
+
+pub(super) fn register(table: &mut HandlerTable) {
+    table.register("mission.new", Arc::new(FnHandler(mission_new)));
+    table.register("mission.check", Arc::new(FnHandler(mission_check)));
+    table.register(
+        "mission.synthesize",
+        Arc::new(FnHandler(mission_synthesize)),
+    );
+    table.register("mission.refute", Arc::new(FnHandler(mission_refute)));
+    table.register("mission.show", Arc::new(FnHandler(mission_show)));
+    table.register("mission.separate", Arc::new(FnHandler(mission_separate)));
+}
+
+// ============================================================================
+// Tree and refusal helpers
+// ============================================================================
+
+fn text(s: impl ToString) -> Tree {
+    Tree::Str(s.to_string())
+}
+
+fn num(n: impl ToString) -> Tree {
+    Tree::Num(n.to_string())
+}
+
+fn obj<const N: usize>(entries: [(&str, Tree); N]) -> Tree {
+    Tree::Obj(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
+}
+
+fn arr<I: IntoIterator<Item = Tree>>(items: I) -> Tree {
+    Tree::Arr(items.into_iter().collect())
+}
+
+fn unmapped(e: impl ToString) -> HandlerFault {
+    HandlerFault::Unmapped(e.to_string())
+}
+
+fn refuse_out_of_range(err: MissionDocError) -> HandlerFault {
+    let code = if err.pointer.starts_with("/authorization") {
+        "FROB-REF-816"
+    } else {
+        "FROB-REF-802"
+    };
+    HandlerFault::Refused {
+        code: code.to_owned(),
+        fields: RefusalFields {
+            message: err.message,
+            pointer: err.pointer,
+            observed: err.observed,
+            required: err.required,
+            unit: String::new(),
+            detail: None,
+            affected_claims: vec![],
+            retry: RetryPolicy::AfterChange,
+            repairs: vec![Repair::new(err.repair)],
+        },
+    }
+}
+
+fn refuse_arg(
+    pointer: impl Into<String>,
+    observed: impl Into<String>,
+    required: impl Into<String>,
+    repair: impl Into<String>,
+) -> HandlerFault {
+    let pointer = pointer.into();
+    let observed = observed.into();
+    let required = required.into();
+    HandlerFault::Refused {
+        code: "FROB-REF-802".to_owned(),
+        fields: RefusalFields {
+            message: format!(
+                "invalid argument at {pointer}: observed `{observed}`, required `{required}`"
+            ),
+            pointer,
+            observed,
+            required,
+            unit: String::new(),
+            detail: None,
+            affected_claims: vec![],
+            retry: RetryPolicy::AfterChange,
+            repairs: vec![Repair::new(repair)],
+        },
+    }
+}
+
+fn refuse_cert_rejected(cell_id: &str, rule: &str, path: &str, msg: &str) -> HandlerFault {
+    HandlerFault::Refused {
+        code: "FROB-REF-819".to_owned(),
+        fields: RefusalFields {
+            message: format!(
+                "offline auditor frob-verify rejected candidate certificate for cell `{cell_id}`: {rule} at {path}: {msg}"
+            ),
+            pointer: format!("/certificates/{cell_id}"),
+            observed: format!("reject({rule})"),
+            required: "frob-verify verdict == accept".to_owned(),
+            unit: String::new(),
+            detail: None,
+            affected_claims: vec![],
+            retry: RetryPolicy::AfterChange,
+            repairs: vec![Repair::new(
+                "Inspect the mission parameters and certificate candidate; an unverified certificate is never published.",
+            )],
+        },
+    }
+}
+
+fn default_store_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("FROB_MISSION_STORE")
+        && !custom.trim().is_empty()
+    {
+        return PathBuf::from(custom);
+    }
+    std::env::temp_dir().join("frob-mission-store")
+}
+
+/// Re-join comma-split continuation tokens produced by CLI `parse_arguments` on array flags
+/// like `--set gains=1,33/32,2` -> `["gains=1", "33/32", "2"]` -> `["gains=1,33/32,2"]`.
+fn coalesce_set_tokens(raw: &[String]) -> Result<Vec<String>, HandlerFault> {
+    let mut out: Vec<String> = Vec::new();
+    for token in raw {
+        if token.contains('=') {
+            out.push(token.clone());
+        } else if let Some(last) = out.last_mut() {
+            last.push(',');
+            last.push_str(token);
+        } else {
+            return Err(refuse_arg(
+                "/set",
+                token,
+                "key=value",
+                "Pass --set key=value (for example --set command_bound=3/4)",
+            ));
+        }
+    }
+    Ok(out)
+}
+
+fn load_mission_doc(raw: &str) -> Result<ExactMissionDoc, HandlerFault> {
+    let trimmed = raw.trim();
+    let bytes = if trimmed.starts_with('{') {
+        trimmed.as_bytes().to_vec()
+    } else {
+        fs::read(trimmed).map_err(|e| {
+            refuse_arg(
+                "/mission",
+                trimmed,
+                "readable .fmission file path or inline frob.mission/1 JSON",
+                format!("Create the file first with `frob mission new --template docking --out {trimmed}` (I/O: {e})"),
+            )
+        })?
+    };
+    ExactMissionDoc::parse_json_bytes(&bytes).map_err(refuse_out_of_range)
+}
+
+fn interval_tree(iv: RatInterval) -> Tree {
+    obj([
+        ("bracket", text(iv.bracket_string())),
+        ("lo", text(format_ratio(iv.lo))),
+        ("hi", text(format_ratio(iv.hi))),
+        ("lo_closed", Tree::Bool(iv.lo_closed)),
+        ("hi_closed", Tree::Bool(iv.hi_closed)),
+    ])
+}
+
+fn estimated_envelope(
+    verb: &str,
+    model: &str,
+    body: &Tree,
+    wall_ms: u64,
+) -> Result<Envelope, HandlerFault> {
+    let canon = body.to_canonical().map_err(unmapped)?;
+    let digest = hash_blob(canon.as_bytes());
+    let product = ClaimProduct::estimated(
+        ClaimKind::Proof,
+        InputRef::new(digest, "/result"),
+        Scope::default(),
+        TierMeet::Static,
+        DetClass::D0Exact,
+        RealityScope::NoClaim,
+        FlagSet::new(),
+    );
+    let evidence = EvidenceBlock::from_claim_product(&product, model).map_err(unmapped)?;
+    let mut cost = Cost::ZERO;
+    cost.wall_ms = wall_ms;
+    Envelope::completed(
+        verb,
+        JsonBody::from_term(body).map_err(unmapped)?,
+        evidence,
+        cost,
+    )
+    .map_err(unmapped)
+}
+
+fn certified_envelope(
+    verb: &str,
+    model: &str,
+    body: &Tree,
+    claims: &[ClaimProduct],
+    wall_ms: u64,
+) -> Result<Envelope, HandlerFault> {
+    let product = if claims.is_empty() {
+        let canon = body.to_canonical().map_err(unmapped)?;
+        ClaimProduct::estimated(
+            ClaimKind::Proof,
+            InputRef::new(hash_blob(canon.as_bytes()), "/result"),
+            Scope::default(),
+            TierMeet::Static,
+            DetClass::D0Exact,
+            RealityScope::NoClaim,
+            FlagSet::new(),
+        )
+    } else if claims.len() == 1 {
+        claims[0].clone()
+    } else {
+        ClaimProduct::combine(ClaimKind::Proof, claims).map_err(|r| unmapped(r.message))?
+    };
+    let evidence = EvidenceBlock::from_claim_product(&product, model).map_err(unmapped)?;
+    let mut cost = Cost::ZERO;
+    cost.wall_ms = wall_ms;
+    Envelope::completed(
+        verb,
+        JsonBody::from_term(body).map_err(unmapped)?,
+        evidence,
+        cost,
+    )
+    .map_err(unmapped)
+}
+
+// ============================================================================
+// mission.new & mission.check
+// ============================================================================
+
+fn mission_new(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
+    let template_raw = req
+        .args
+        .get("template")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| {
+            refuse_arg(
+                "/template",
+                "<missing>",
+                "docking | stance",
+                "frob mission new --template docking --json",
+            )
+        })?;
+    let template = MissionTemplate::parse(template_raw).map_err(refuse_out_of_range)?;
+
+    let raw_sets: Vec<String> = req
+        .args
+        .get("set")
+        .and_then(Tree::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Tree::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let overrides = coalesce_set_tokens(&raw_sets)?;
+
+    let doc = ExactMissionDoc::from_template(template, &overrides).map_err(refuse_out_of_range)?;
+    let canon = doc.to_canonical_bytes().map_err(unmapped)?;
+    let digest = hash_blob(canon.as_bytes()).to_hex();
+    let doc_tree = Tree::parse(canon.as_bytes()).map_err(|e| unmapped(e.message))?;
+
+    let out_path = req
+        .args
+        .get("out")
+        .and_then(Tree::as_str)
+        .map(str::to_owned);
+    if let Some(ref p) = out_path {
+        let path = Path::new(p);
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| {
+                refuse_arg(
+                    "/out",
+                    p,
+                    "writable output path",
+                    format!("Choose a writable directory for --out (I/O: {e})"),
+                )
+            })?;
+        }
+        fs::write(path, canon.as_bytes()).map_err(|e| {
+            refuse_arg(
+                "/out",
+                p,
+                "writable output file path",
+                format!("Choose a writable path for --out (I/O: {e})"),
+            )
+        })?;
+    }
+
+    let body = obj([
+        ("schema", text(&doc.schema)),
+        ("template", text(template.as_str())),
+        ("mission_digest", text(&digest)),
+        ("quantifiers", text(doc.quantifiers.code(template))),
+        ("quantifier_echo", text(doc.quantifier_echo())),
+        ("observation_summary", text(doc.observation_summary())),
+        ("out_path", out_path.map_or(Tree::Null, text)),
+        ("document", doc_tree),
+    ]);
+    estimated_envelope(
+        "mission.new",
+        doc.model(),
+        &body,
+        started.elapsed().as_millis() as u64,
+    )
+}
+
+fn mission_check(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
+    let raw = req
+        .args
+        .get("mission")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| {
+            refuse_arg(
+                "/mission",
+                "<missing>",
+                "path to .fmission file or inline JSON",
+                "frob mission check m.fmission --json",
+            )
+        })?;
+    let doc = load_mission_doc(raw)?;
+    let digest = doc.digest().map_err(unmapped)?.to_hex();
+    let tpl = doc.template();
+    let body = obj([
+        ("valid", Tree::Bool(true)),
+        ("template", text(tpl.as_str())),
+        ("family", text(&doc.family)),
+        ("model", text(doc.model())),
+        ("mission_digest", text(digest)),
+        ("quantifiers", text(doc.quantifiers.code(tpl))),
+        ("quantifier_echo", text(doc.quantifier_echo())),
+        ("observation_summary", text(doc.observation_summary())),
+        (
+            "budget_steps",
+            doc.budget_steps.map_or(Tree::Null, |n| num(n)),
+        ),
+    ]);
+    estimated_envelope(
+        "mission.check",
+        doc.model(),
+        &body,
+        started.elapsed().as_millis() as u64,
+    )
+}
+
+// ============================================================================
+// Certificate auditing & storage helpers for mission.synthesize
+// ============================================================================
+
+struct VerifiedArtifact {
+    cell_id: String,
+    kind: &'static str,
+    claim_kind: &'static str,
+    written: WrittenBundle,
+    recomputed: Option<Tree>,
+    claim_product: ClaimProduct,
+}
+
+fn audit_and_issue(
+    cell_id: &str,
+    kind: &'static str,
+    claim_kind: &'static str,
+    written: WrittenBundle,
+) -> Result<VerifiedArtifact, HandlerFault> {
+    let report = frob_cert::audit_bytes_with_query(
+        &written.bundle_bytes,
+        Some(&written.query_bytes),
+        COMPILED_LIMITS,
+        false,
+    );
+    match &report.verdict {
+        frob_cert::Verdict::Accept => {}
+        frob_cert::Verdict::Reject {
+            rule,
+            path,
+            message,
+            ..
+        } => {
+            return Err(refuse_cert_rejected(cell_id, rule, path, message));
+        }
+        frob_cert::Verdict::Unsupported { kind: k, message } => {
+            return Err(refuse_cert_rejected(
+                cell_id,
+                "kind.unsupported",
+                "proof.kind",
+                &format!("{k}: {message}"),
+            ));
+        }
+    }
+    let recomputed = report.recomputed_values.as_ref().and_then(|v| {
+        let s = frob_cert::json::serialize_canonical(v);
+        Tree::parse(s.as_bytes()).ok()
+    });
+    let attestation = AuditorAcceptAttestation {
+        bundle_digest: written.bundle_digest,
+        query_digest: written.query_digest,
+        merkle_root: written.merkle_root,
+        auditor_version: frob_cert::AUDITOR_VERSION.to_owned(),
+        equations_reviewed: false,
+    };
+    let issued = issue_certified_proof_claim(
+        &attestation,
+        TierMeet::Static,
+        DetClass::D0Exact,
+        FlagSet::new(),
+    );
+    Ok(VerifiedArtifact {
+        cell_id: cell_id.to_owned(),
+        kind,
+        claim_kind,
+        written,
+        recomputed,
+        claim_product: issued.claim,
+    })
+}
+
+fn write_verified_artifacts(
+    answer_dir: &Path,
+    artifacts: &[VerifiedArtifact],
+) -> Result<Vec<Tree>, HandlerFault> {
+    fs::create_dir_all(answer_dir).map_err(|e| unmapped(format!("create answer dir: {e}")))?;
+    let mut cert_records = Vec::with_capacity(artifacts.len());
+    for art in artifacts {
+        let safe_id: String = art
+            .cell_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let bundle_path = answer_dir.join(format!("{safe_id}.frobcert"));
+        let query_path = answer_dir.join(format!("{safe_id}.query.json"));
+        fs::write(&bundle_path, &art.written.bundle_bytes)
+            .map_err(|e| unmapped(format!("write bundle: {e}")))?;
+        fs::write(&query_path, &art.written.query_bytes)
+            .map_err(|e| unmapped(format!("write query: {e}")))?;
+        cert_records.push(obj([
+            ("cell_id", text(&art.cell_id)),
+            ("kind", text(art.kind)),
+            ("claim_kind", text(art.claim_kind)),
+            ("verdict", text("accept")),
+            ("claim_class", text("Certified")),
+            ("bundle_path", text(bundle_path.display())),
+            ("query_path", text(query_path.display())),
+            ("bundle_digest", text(art.written.bundle_digest.to_hex())),
+            ("query_digest", text(art.written.query_digest.to_hex())),
+            ("merkle_root", text(art.written.merkle_root.to_hex())),
+            ("recomputed", art.recomputed.clone().unwrap_or(Tree::Null)),
+        ]));
+    }
+    Ok(cert_records)
+}
+
+fn map_alias_reason(r: AliasReason) -> AliasPairReason {
+    match r {
+        AliasReason::LatePacket => AliasPairReason::LatePacket,
+        AliasReason::MergedObservations => AliasPairReason::MergedObservations,
+        AliasReason::EmptyProbeIntersection => AliasPairReason::EmptyProbeIntersection,
+        AliasReason::ObservationOverlap => AliasPairReason::ObservationOverlap,
+    }
+}
+
+fn check_idempotency_receipt(
+    store_dir: &Path,
+    key: &str,
+    req_digest_hex: &str,
+) -> Result<Option<PathBuf>, HandlerFault> {
+    let key_hash = hash_blob(format!("mission.synthesize:{key}").as_bytes()).to_hex();
+    let receipt_path = store_dir.join("keys").join(format!("{key_hash}.json"));
+    if !receipt_path.is_file() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&receipt_path).map_err(|e| unmapped(format!("read key receipt: {e}")))?;
+    let tree = Tree::parse(&bytes).map_err(|e| unmapped(e.message))?;
+    let recorded_digest = tree
+        .get("request_digest")
+        .and_then(Tree::as_str)
+        .unwrap_or("");
+    if recorded_digest != req_digest_hex {
+        return Err(HandlerFault::Refused {
+            code: "FROB-REF-803".to_owned(),
+            fields: RefusalFields {
+                message: format!(
+                    "idempotency key `{key}` was already used for a different mission.synthesize request"
+                ),
+                pointer: "/idempotency_key".to_owned(),
+                observed: req_digest_hex.to_owned(),
+                required: recorded_digest.to_owned(),
+                unit: String::new(),
+                detail: None,
+                affected_claims: vec![],
+                retry: RetryPolicy::AfterChange,
+                repairs: vec![Repair::new(
+                    "Use a fresh --key for the modified mission request, or resend the original request.",
+                )],
+            },
+        });
+    }
+    if let Some(ans_path) = tree.get("answer_path").and_then(Tree::as_str) {
+        let p = PathBuf::from(ans_path);
+        if p.is_file() {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
+fn save_idempotency_receipt(
+    store_dir: &Path,
+    key: &str,
+    req_digest_hex: &str,
+    answer_path: &Path,
+) -> Result<(), HandlerFault> {
+    let keys_dir = store_dir.join("keys");
+    fs::create_dir_all(&keys_dir).map_err(|e| unmapped(format!("create keys dir: {e}")))?;
+    let key_hash = hash_blob(format!("mission.synthesize:{key}").as_bytes()).to_hex();
+    let receipt_path = keys_dir.join(format!("{key_hash}.json"));
+    let receipt = obj([
+        ("key", text(key)),
+        ("request_digest", text(req_digest_hex)),
+        ("answer_path", text(answer_path.display())),
+    ]);
+    let canon = receipt.to_canonical().map_err(unmapped)?;
+    fs::write(&receipt_path, canon.as_bytes())
+        .map_err(|e| unmapped(format!("write key receipt: {e}")))?;
+    Ok(())
+}
+
+// ============================================================================
+// mission.synthesize
+// ============================================================================
+
+fn mission_synthesize(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
+
+    let key = req
+        .common
+        .idempotency_key
+        .as_deref()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| HandlerFault::Refused {
+            code: "FROB-REF-805".to_owned(),
+            fields: RefusalFields {
+                message: "mission.synthesize requires --key <idempotency_key>".to_owned(),
+                pointer: "/idempotency_key".to_owned(),
+                observed: "<absent>".to_owned(),
+                required: "non-empty idempotency key".to_owned(),
+                unit: String::new(),
+                detail: None,
+                affected_claims: vec![],
+                retry: RetryPolicy::AfterChange,
+                repairs: vec![Repair::new("Supply --key <string>")],
+            },
+        })?;
+
+    let raw_mission = req
+        .args
+        .get("mission")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| {
+            refuse_arg(
+                "/mission",
+                "<missing>",
+                "path to .fmission file or inline JSON",
+                "frob mission synthesize m.fmission --key ms-1 --json",
+            )
+        })?;
+    let mut doc = load_mission_doc(raw_mission)?;
+
+    if let Some(b_val) = req.args.get("budget_steps") {
+        let Some(n) = b_val.as_int53() else {
+            return Err(refuse_arg(
+                "/budget_steps",
+                "non-integer",
+                "integer in 0..=1000000",
+                "Pass --budget-steps 100",
+            ));
+        };
+        if !(0..=1_000_000).contains(&n) {
+            return Err(refuse_arg(
+                "/budget_steps",
+                n.to_string(),
+                "0..=1000000",
+                "Pass --budget-steps within 0..=1000000",
+            ));
+        }
+        doc.budget_steps = Some(n as usize);
+    }
+
+    let store_dir = req
+        .args
+        .get("out_dir")
+        .and_then(Tree::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(default_store_dir);
+
+    let mission_digest = doc.digest().map_err(unmapped)?.to_hex();
+    let req_digest_hex = hash_blob(
+        format!(
+            "{}:{}:{}:{:?}",
+            req.digest.to_hex(),
+            mission_digest,
+            store_dir.display(),
+            doc.budget_steps
+        )
+        .as_bytes(),
+    )
+    .to_hex();
+
+    // Idempotent replay check before running solver or writing artifacts.
+    if let Some(existing_answer_path) = check_idempotency_receipt(&store_dir, key, &req_digest_hex)?
+    {
+        let stored_tree = load_stored_answer_tree(&existing_answer_path)?;
+        let mut replay_body = strip_stored_only_fields(&stored_tree);
+        if let Tree::Obj(members) = &mut replay_body {
+            members.push(("replayed_idempotent".to_owned(), Tree::Bool(true)));
+        }
+        return estimated_envelope(
+            "mission.synthesize",
+            doc.model(),
+            &replay_body,
+            started.elapsed().as_millis() as u64,
+        );
+    }
+
+    let answer_id = format!("ma:{}", &req_digest_hex[..16]);
+    let answer_dir = store_dir.join(&answer_id);
+    let answer_path = answer_dir.join("answer.json");
+    let tpl = doc.template();
+
+    let mut verified_artifacts: Vec<VerifiedArtifact> = Vec::new();
+    let included_trees: Vec<Tree>;
+    let excluded_trees: Vec<Tree>;
+    let undecided_trees: Vec<Tree>;
+    let mut exact_boundary_m: Option<String> = None;
+    let mut boundary_included: Option<bool> = None;
+    let steps_used: usize;
+    let budget_exhausted: bool;
+
+    match &doc.body {
+        MissionBody::Docking(spec) => {
+            let solved = solve_docking_family(spec, doc.quantifiers, doc.budget_steps)
+                .map_err(|e| unmapped(format!("docking solver error: {e}")))?;
+            steps_used = solved.steps_used;
+            budget_exhausted = solved.budget_exhausted;
+
+            let mut inc = Vec::new();
+            for cell in &solved.included {
+                let mut cert_id: Option<String> = None;
+                if let DockingPointVerdict::Included(wit) = &cell.verdict
+                    && doc.quantifiers == QuantifierOrder::JointForAllWorlds
+                    && cell.gains.len() <= 2
+                {
+                    let bundle_in = DockingBundleInput {
+                        context: DockingContext {
+                            model: spec.model.clone(),
+                            class: EvidenceClass::Certified,
+                        },
+                        game: DockingGame {
+                            gains: cell.gains.clone(),
+                            command_bound: cell.representative_u,
+                            reading_error: cell.representative_eps,
+                            packet_arrival_time: cell.packet_arrival_time,
+                        },
+                        policy: ThresholdPolicy {
+                            probe: wit.probe,
+                            threshold: wit.threshold,
+                            without_packet: wit.without_packet,
+                            reading_le: wit.reading_le,
+                            reading_gt: wit.reading_gt,
+                        },
+                    };
+                    let written = write_docking_bundle(&bundle_in)
+                        .map_err(|e| unmapped(format!("write docking bundle: {e}")))?;
+                    let cid = format!("{}-finite-game", cell.id);
+                    let art = audit_and_issue(&cid, "finite-game", "family-inclusion", written)?;
+                    cert_id = Some(cid);
+                    verified_artifacts.push(art);
+                }
+                inc.push(docking_cell_tree(cell, cert_id.as_deref()));
+            }
+            included_trees = inc;
+
+            let mut exc = Vec::new();
+            for cell in &solved.excluded {
+                let mut cert_id: Option<String> = None;
+                if let DockingPointVerdict::Excluded(refut) = &cell.verdict
+                    && doc.quantifiers == QuantifierOrder::JointForAllWorlds
+                    && cell.gains.len() >= 2
+                {
+                    let exc_in = DockingExclusionInput {
+                        context: DockingContext {
+                            model: spec.model.clone(),
+                            class: EvidenceClass::Certified,
+                        },
+                        game: DockingGame {
+                            gains: cell.gains.clone(),
+                            command_bound: cell.representative_u,
+                            reading_error: cell.representative_eps,
+                            packet_arrival_time: cell.packet_arrival_time,
+                        },
+                        merged_observations: spec.merge_observations,
+                        witness: AliasPairWitness {
+                            gain_a: refut.gain_a,
+                            gain_b: refut.gain_b,
+                            reason: map_alias_reason(refut.reason),
+                            probe: refut.witness_probe,
+                            shared_reading: refut.shared_reading,
+                        },
+                    };
+                    let written = write_alias_pair_bundle(&exc_in)
+                        .map_err(|e| unmapped(format!("write alias-pair bundle: {e}")))?;
+                    let cid = format!("{}-alias-pair", cell.id);
+                    let art = audit_and_issue(&cid, "alias-pair", "family-exclusion", written)?;
+                    cert_id = Some(cid);
+                    verified_artifacts.push(art);
+                }
+                exc.push(docking_cell_tree(cell, cert_id.as_deref()));
+            }
+            excluded_trees = exc;
+
+            undecided_trees = solved
+                .undecided
+                .iter()
+                .map(|c| docking_cell_tree(c, None))
+                .collect();
+        }
+        MissionBody::Stance(spec) => {
+            let solved = solve_stance_family(spec, doc.quantifiers, doc.budget_steps)
+                .map_err(|e| unmapped(format!("stance solver error: {e}")))?;
+            steps_used = solved.steps_used;
+            budget_exhausted = solved.budget_exhausted;
+            exact_boundary_m = solved.exact_boundary_m.map(format_ratio);
+            boundary_included = solved.boundary_included;
+
+            let ordered_ports = OrderedPorts::new(
+                spec.ports
+                    .iter()
+                    .map(|p| PortId::new(p.clone()))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| unmapped(format!("ordered ports: {e}")))?,
+            )
+            .map_err(|e| unmapped(format!("ordered ports: {e}")))?;
+
+            let mut inc = Vec::new();
+            for reg in &solved.included {
+                let mut cert_ids = Vec::new();
+                if doc.quantifiers == QuantifierOrder::JointForAllWorlds {
+                    let bundle_lo = StanceBundleInput {
+                        context: StanceContext {
+                            model: spec.model.clone(),
+                            ports: ordered_ports.clone(),
+                            authority: ForceAuthority::IndependentNormalForce,
+                            class: EvidenceClass::Certified,
+                        },
+                        coordinates_m: reg.coordinates_m.to_vec(),
+                        capacities_newton: spec.capacities_newton.to_vec(),
+                        force_floors_newton: spec.force_floors_newton.to_vec(),
+                        weight_newton: spec.weight_newton,
+                        load_box: LoadBox {
+                            px: spec.load_px,
+                            py: spec.load_py,
+                        },
+                        vertices: stance_vertices_to_lemma(&reg.vertices),
+                    };
+                    let written_lo = write_stance_bundle(&bundle_lo)
+                        .map_err(|e| unmapped(format!("write stance lp-primal: {e}")))?;
+                    let cid_lo = format!("{}-lp-primal-lo", reg.id);
+                    let art_lo =
+                        audit_and_issue(&cid_lo, "lp-primal", "family-inclusion", written_lo)?;
+                    cert_ids.push(cid_lo);
+                    verified_artifacts.push(art_lo);
+
+                    if let (Some(coords_hi), Some(verts_hi)) = (
+                        &reg.upper_endpoint_coordinates_m,
+                        &reg.upper_endpoint_vertices,
+                    ) {
+                        let bundle_hi = StanceBundleInput {
+                            context: StanceContext {
+                                model: spec.model.clone(),
+                                ports: ordered_ports.clone(),
+                                authority: ForceAuthority::IndependentNormalForce,
+                                class: EvidenceClass::Certified,
+                            },
+                            coordinates_m: coords_hi.to_vec(),
+                            capacities_newton: spec.capacities_newton.to_vec(),
+                            force_floors_newton: spec.force_floors_newton.to_vec(),
+                            weight_newton: spec.weight_newton,
+                            load_box: LoadBox {
+                                px: spec.load_px,
+                                py: spec.load_py,
+                            },
+                            vertices: stance_vertices_to_lemma(verts_hi),
+                        };
+                        let written_hi = write_stance_bundle(&bundle_hi)
+                            .map_err(|e| unmapped(format!("write stance lp-primal upper: {e}")))?;
+                        let cid_hi = format!("{}-lp-primal-hi", reg.id);
+                        let art_hi =
+                            audit_and_issue(&cid_hi, "lp-primal", "family-inclusion", written_hi)?;
+                        cert_ids.push(cid_hi);
+                        verified_artifacts.push(art_hi);
+                    }
+                }
+                inc.push(obj([
+                    ("id", text(&reg.id)),
+                    ("parameter", text(&reg.parameter)),
+                    ("interval", interval_tree(reg.interval)),
+                    (
+                        "witness_half_width_m",
+                        text(format_ratio(reg.witness_half_width_m)),
+                    ),
+                    (
+                        "witness_center_shift_x_m",
+                        text(format_ratio(reg.witness_center_shift_x_m)),
+                    ),
+                    ("vertices", arr(reg.vertices.iter().map(stance_vertex_tree))),
+                    ("certificate_ids", arr(cert_ids.into_iter().map(text))),
+                ]));
+            }
+            included_trees = inc;
+
+            let mut exc = Vec::new();
+            for reg in &solved.excluded {
+                let mut cert_id: Option<String> = None;
+                let (farkas_mode, multipliers, gap_tree, v_iv_tree) = match &reg.farkas {
+                    StanceFarkasCertificateSpec::Fixed {
+                        matrix,
+                        rhs_newton,
+                        multipliers,
+                        gap,
+                    } => {
+                        if doc.quantifiers == QuantifierOrder::JointForAllWorlds {
+                            let fin = FarkasBundleInput {
+                                context: FarkasContext {
+                                    model: spec.model.clone(),
+                                    ports: ordered_ports.clone(),
+                                    authority: ForceAuthority::IndependentNormalForce,
+                                    class: EvidenceClass::Certified,
+                                },
+                                matrix: matrix.clone(),
+                                capacities_newton: spec.capacities_newton.to_vec(),
+                                force_floors_newton: spec.force_floors_newton.to_vec(),
+                                multipliers: multipliers.clone(),
+                                rhs: FarkasRhs::Fixed {
+                                    rhs_newton: rhs_newton.clone(),
+                                },
+                            };
+                            let written = write_farkas_bundle(&fin)
+                                .map_err(|e| unmapped(format!("write fixed lp-farkas: {e}")))?;
+                            let cid = format!("{}-lp-farkas", reg.id);
+                            let art =
+                                audit_and_issue(&cid, "lp-farkas", "family-exclusion", written)?;
+                            cert_id = Some(cid);
+                            verified_artifacts.push(art);
+                        }
+                        (
+                            "fixed",
+                            multipliers.clone(),
+                            text(format_ratio(*gap)),
+                            Tree::Null,
+                        )
+                    }
+                    StanceFarkasCertificateSpec::AffineInverseWidth {
+                        matrix,
+                        parameter_name,
+                        offset,
+                        slope,
+                        v_interval,
+                        multipliers,
+                        gap_at_lower_v,
+                        gap_at_upper_v,
+                    } => {
+                        if doc.quantifiers == QuantifierOrder::JointForAllWorlds {
+                            let fin = FarkasBundleInput {
+                                context: FarkasContext {
+                                    model: spec.model.clone(),
+                                    ports: ordered_ports.clone(),
+                                    authority: ForceAuthority::IndependentNormalForce,
+                                    class: EvidenceClass::Certified,
+                                },
+                                matrix: matrix.clone(),
+                                capacities_newton: spec.capacities_newton.to_vec(),
+                                force_floors_newton: spec.force_floors_newton.to_vec(),
+                                multipliers: multipliers.clone(),
+                                rhs: FarkasRhs::Affine {
+                                    parameter: AffineParameter {
+                                        name: parameter_name.clone(),
+                                        unit: ParameterUnit::InverseMetre,
+                                    },
+                                    offset: offset.clone(),
+                                    slope: slope.clone(),
+                                    domain: RationalInterval {
+                                        lower: v_interval.lo,
+                                        upper: v_interval.hi,
+                                        lower_closed: v_interval.lo_closed,
+                                        upper_closed: v_interval.hi_closed,
+                                    },
+                                },
+                            };
+                            let written = write_farkas_bundle(&fin)
+                                .map_err(|e| unmapped(format!("write affine lp-farkas: {e}")))?;
+                            let cid = format!("{}-lp-farkas-affine", reg.id);
+                            let art =
+                                audit_and_issue(&cid, "lp-farkas", "family-exclusion", written)?;
+                            cert_id = Some(cid);
+                            verified_artifacts.push(art);
+                        }
+                        (
+                            "affine-rhs-interval",
+                            multipliers.clone(),
+                            obj([
+                                ("at_lower_v", text(format_ratio(*gap_at_lower_v))),
+                                ("at_upper_v", text(format_ratio(*gap_at_upper_v))),
+                            ]),
+                            interval_tree(*v_interval),
+                        )
+                    }
+                };
+                exc.push(obj([
+                    ("id", text(&reg.id)),
+                    ("parameter", text(&reg.parameter)),
+                    ("interval", interval_tree(reg.interval)),
+                    (
+                        "failing_load_corner",
+                        arr([
+                            text(format_ratio(reg.failing_load_corner[0])),
+                            text(format_ratio(reg.failing_load_corner[1])),
+                        ]),
+                    ),
+                    ("farkas_mode", text(farkas_mode)),
+                    (
+                        "multipliers",
+                        arr(multipliers.into_iter().map(|m| text(format_ratio(m)))),
+                    ),
+                    ("gap", gap_tree),
+                    ("v_interval", v_iv_tree),
+                    ("explanation", text(&reg.explanation)),
+                    ("certificate_id", cert_id.map_or(Tree::Null, text)),
+                ]));
+            }
+            excluded_trees = exc;
+
+            undecided_trees = solved
+                .undecided
+                .iter()
+                .map(|u| {
+                    obj([
+                        ("id", text(&u.id)),
+                        ("parameter", text(&u.parameter)),
+                        ("interval", interval_tree(u.interval)),
+                        ("reason", text(&u.reason)),
+                    ])
+                })
+                .collect();
+        }
+    }
+
+    // All certificates passed independent `frob-cert` audit -> persist artifacts & stored answer!
+    let cert_records = write_verified_artifacts(&answer_dir, &verified_artifacts)?;
+    let claims: Vec<ClaimProduct> = verified_artifacts
+        .iter()
+        .map(|a| a.claim_product.clone())
+        .collect();
+
+    let answer_core = obj([
+        ("schema", text(ANSWER_SCHEMA)),
+        ("answer_id", text(&answer_id)),
+        ("answer_path", text(answer_path.display())),
+        ("template", text(tpl.as_str())),
+        ("family", text(&doc.family)),
+        ("model", text(doc.model())),
+        ("mission_digest", text(&mission_digest)),
+        ("quantifiers", text(doc.quantifiers.code(tpl))),
+        ("quantifier_echo", text(doc.quantifier_echo())),
+        ("observation_summary", text(doc.observation_summary())),
+        (
+            "exact_boundary_m",
+            exact_boundary_m.clone().map_or(Tree::Null, text),
+        ),
+        (
+            "boundary_included",
+            boundary_included.map_or(Tree::Null, Tree::Bool),
+        ),
+        ("included", arr(included_trees)),
+        ("excluded", arr(excluded_trees)),
+        ("undecided", arr(undecided_trees)),
+        ("certificates", arr(cert_records)),
+        ("all_certificates_verified", Tree::Bool(true)),
+        ("steps_used", num(steps_used)),
+        ("budget_exhausted", Tree::Bool(budget_exhausted)),
+    ]);
+
+    // Persist canonical stored answer with explicit constant-false authorization flags.
+    let mut stored_doc = answer_core.clone();
+    if let Tree::Obj(members) = &mut stored_doc {
+        members.push((
+            "authorization".to_owned(),
+            obj([
+                ("execution_authorized", Tree::Bool(false)),
+                ("hardware_safety_signoff", Tree::Bool(false)),
+                ("sim_to_real_certified", Tree::Bool(false)),
+            ]),
+        ));
+    }
+    let stored_canon = stored_doc.to_canonical().map_err(unmapped)?;
+    fs::write(&answer_path, stored_canon.as_bytes())
+        .map_err(|e| unmapped(format!("write answer.json: {e}")))?;
+    save_idempotency_receipt(&store_dir, key, &req_digest_hex, &answer_path)?;
+
+    let mut response_body = answer_core;
+    if let Tree::Obj(members) = &mut response_body {
+        members.push(("replayed_idempotent".to_owned(), Tree::Bool(false)));
+    }
+    certified_envelope(
+        "mission.synthesize",
+        doc.model(),
+        &response_body,
+        &claims,
+        started.elapsed().as_millis() as u64,
+    )
+}
+
+fn docking_cell_tree(cell: &DockingCell, cert_id: Option<&str>) -> Tree {
+    let mut entries = vec![
+        ("id".to_owned(), text(&cell.id)),
+        ("parameter".to_owned(), text(&cell.parameter)),
+        ("interval".to_owned(), interval_tree(cell.interval)),
+        (
+            "representative_u".to_owned(),
+            text(format_ratio(cell.representative_u)),
+        ),
+        (
+            "representative_eps".to_owned(),
+            text(format_ratio(cell.representative_eps)),
+        ),
+        (
+            "packet_arrival_time".to_owned(),
+            text(format_ratio(cell.packet_arrival_time)),
+        ),
+        (
+            "gains".to_owned(),
+            arr(cell.gains.iter().map(|g| text(format_ratio(*g)))),
+        ),
+        (
+            "certificate_id".to_owned(),
+            cert_id.map_or(Tree::Null, text),
+        ),
+    ];
+    match &cell.verdict {
+        DockingPointVerdict::Included(wit) => {
+            entries.push(("status".to_owned(), text("included")));
+            entries.push((
+                "policy".to_owned(),
+                obj([
+                    ("probe", text(format_ratio(wit.probe))),
+                    ("threshold", text(format_ratio(wit.threshold))),
+                    (
+                        "without_packet",
+                        arr(wit.without_packet.iter().map(|r| text(format_ratio(*r)))),
+                    ),
+                    (
+                        "reading_le",
+                        arr(wit.reading_le.iter().map(|r| text(format_ratio(*r)))),
+                    ),
+                    (
+                        "reading_gt",
+                        arr(wit.reading_gt.iter().map(|r| text(format_ratio(*r)))),
+                    ),
+                    (
+                        "separation_margin",
+                        wit.separation_margin
+                            .map_or(Tree::Null, |m| text(format_ratio(m))),
+                    ),
+                    (
+                        "winning_probe_intervals",
+                        arr(wit
+                            .winning_probe_set
+                            .pieces
+                            .iter()
+                            .map(|&iv| interval_tree(iv))),
+                    ),
+                    (
+                        "trajectories",
+                        arr(wit.trajectories.iter().map(|t| {
+                            obj([
+                                ("gain", text(format_ratio(t.gain))),
+                                (
+                                    "commands",
+                                    arr(t.commands.iter().map(|c| text(format_ratio(*c)))),
+                                ),
+                                (
+                                    "reading_interval",
+                                    arr(t.reading_interval.iter().map(|r| text(format_ratio(*r)))),
+                                ),
+                                ("terminal_position", text(format_ratio(t.terminal_position))),
+                                ("terminal_velocity", text(format_ratio(t.terminal_velocity))),
+                            ])
+                        })),
+                    ),
+                ]),
+            ));
+        }
+        DockingPointVerdict::IncludedPerWorld(pw) => {
+            entries.push(("status".to_owned(), text("included-per-world")));
+            entries.push((
+                "per_world_trajectories".to_owned(),
+                arr(pw.trajectories.iter().map(|t| {
+                    obj([
+                        ("gain", text(format_ratio(t.gain))),
+                        (
+                            "commands",
+                            arr(t.commands.iter().map(|c| text(format_ratio(*c)))),
+                        ),
+                        (
+                            "reading_interval",
+                            arr(t.reading_interval.iter().map(|r| text(format_ratio(*r)))),
+                        ),
+                        ("terminal_position", text(format_ratio(t.terminal_position))),
+                        ("terminal_velocity", text(format_ratio(t.terminal_velocity))),
+                    ])
+                })),
+            ));
+        }
+        DockingPointVerdict::Excluded(refut) => {
+            entries.push(("status".to_owned(), text("excluded")));
+            entries.push((
+                "refutation".to_owned(),
+                obj([
+                    ("reason", text(refut.reason.as_str())),
+                    ("gain_a", text(format_ratio(refut.gain_a))),
+                    ("gain_b", text(format_ratio(refut.gain_b))),
+                    ("witness_probe", text(format_ratio(refut.witness_probe))),
+                    ("shared_reading", text(format_ratio(refut.shared_reading))),
+                    (
+                        "reading_interval_a",
+                        arr([
+                            text(format_ratio(refut.reading_interval_a[0])),
+                            text(format_ratio(refut.reading_interval_a[1])),
+                        ]),
+                    ),
+                    (
+                        "reading_interval_b",
+                        arr([
+                            text(format_ratio(refut.reading_interval_b[0])),
+                            text(format_ratio(refut.reading_interval_b[1])),
+                        ]),
+                    ),
+                    (
+                        "separation_residual",
+                        text(format_ratio(refut.separation_residual)),
+                    ),
+                    (
+                        "worst_case_position_error_lb_m",
+                        text(format_ratio(refut.worst_case_position_error_lb_m)),
+                    ),
+                    ("explanation", text(&refut.explanation)),
+                ]),
+            ));
+        }
+        DockingPointVerdict::Undecided { reason } => {
+            entries.push(("status".to_owned(), text("undecided")));
+            entries.push(("reason".to_owned(), text(reason)));
+        }
+    }
+    Tree::Obj(entries)
+}
+
+fn stance_vertices_to_lemma(verts: &[StanceCornerWitness; 4]) -> [StanceVertex; 4] {
+    std::array::from_fn(|i| StanceVertex {
+        first_moment: verts[i].first_moment,
+        support_torque: verts[i].support_torque,
+        forces_newton: verts[i].forces_newton.to_vec(),
+    })
+}
+
+fn stance_vertex_tree(v: &StanceCornerWitness) -> Tree {
+    obj([
+        (
+            "first_moment",
+            arr([
+                text(format_ratio(v.first_moment[0])),
+                text(format_ratio(v.first_moment[1])),
+            ]),
+        ),
+        (
+            "support_torque",
+            arr([
+                text(format_ratio(v.support_torque[0])),
+                text(format_ratio(v.support_torque[1])),
+                text(format_ratio(v.support_torque[2])),
+            ]),
+        ),
+        (
+            "forces_newton",
+            arr(v.forces_newton.iter().map(|f| text(format_ratio(*f)))),
+        ),
+    ])
+}
+
+// ============================================================================
+// Stored answer readers: mission.show, mission.refute, mission.separate
+// ============================================================================
+
+fn resolve_answer_path(req: &ResolvedRequest) -> Result<PathBuf, HandlerFault> {
+    let raw = req
+        .args
+        .get("answer")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| {
+            refuse_arg(
+                "/answer",
+                "<missing>",
+                "path to answer.json, answer directory, or answer_id (ma:...)",
+                "Pass the answer_path returned by `frob mission synthesize`",
+            )
+        })?;
+    let p = Path::new(raw);
+    if p.is_file() {
+        return Ok(p.to_path_buf());
+    }
+    if p.is_dir() && p.join("answer.json").is_file() {
+        return Ok(p.join("answer.json"));
+    }
+    let store = req
+        .args
+        .get("store")
+        .and_then(Tree::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(default_store_dir);
+    let by_id = store.join(raw).join("answer.json");
+    if by_id.is_file() {
+        return Ok(by_id);
+    }
+    Err(refuse_arg(
+        "/answer",
+        raw,
+        "existing stored mission answer file or answer_id",
+        "Run `frob mission synthesize <mission> --key <k> --json` first and pass its `answer_path`",
+    ))
+}
+
+fn load_stored_answer_tree(path: &Path) -> Result<Tree, HandlerFault> {
+    let bytes = fs::read(path).map_err(|e| {
+        refuse_arg(
+            "/answer",
+            path.display().to_string(),
+            "readable answer.json",
+            format!("Check answer_path (I/O: {e})"),
+        )
+    })?;
+    let tree = Tree::parse(&bytes).map_err(|e| {
+        refuse_arg(
+            "/answer",
+            path.display().to_string(),
+            "valid canonical frob.mission.answer/1 JSON",
+            format!(
+                "Re-run `frob mission synthesize` (parse error: {})",
+                e.message
+            ),
+        )
+    })?;
+    // Enforce constant-false authorization flags on stored answers (FROB-REF-816).
+    let auth = tree
+        .get("authorization")
+        .ok_or_else(|| HandlerFault::Refused {
+            code: "FROB-REF-816".to_owned(),
+            fields: RefusalFields {
+                message: "stored answer is missing authorization flags".to_owned(),
+                pointer: "/authorization".to_owned(),
+                observed: "missing:authorization".to_owned(),
+                required: "all three authorization flags false".to_owned(),
+                unit: String::new(),
+                detail: None,
+                affected_claims: vec![],
+                retry: RetryPolicy::Never,
+                repairs: vec![Repair::new(
+                    "Re-generate the answer via `frob mission synthesize`.",
+                )],
+            },
+        })?;
+    for flag in [
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+    ] {
+        if auth.get(flag).and_then(Tree::as_bool) != Some(false) {
+            return Err(HandlerFault::Refused {
+                code: "FROB-REF-816".to_owned(),
+                fields: RefusalFields {
+                    message: format!("stored answer authorization flag `{flag}` must be false"),
+                    pointer: format!("/authorization/{flag}"),
+                    observed: format!("not-false:{flag}"),
+                    required: "false".to_owned(),
+                    unit: String::new(),
+                    detail: None,
+                    affected_claims: vec![],
+                    retry: RetryPolicy::Never,
+                    repairs: vec![Repair::new(
+                        "Re-generate the answer via `frob mission synthesize`.",
+                    )],
+                },
+            });
+        }
+    }
+    if tree.get("schema").and_then(Tree::as_str) != Some(ANSWER_SCHEMA) {
+        return Err(refuse_arg(
+            "/schema",
+            tree.get("schema")
+                .and_then(Tree::as_str)
+                .unwrap_or("<missing>"),
+            ANSWER_SCHEMA,
+            "Pass a stored answer produced by `frob mission synthesize`",
+        ));
+    }
+    Ok(tree)
+}
+
+fn strip_stored_only_fields(tree: &Tree) -> Tree {
+    let Some(members) = tree.as_object() else {
+        return tree.clone();
+    };
+    Tree::Obj(
+        members
+            .iter()
+            .filter(|(k, _)| k != "authorization")
+            .cloned()
+            .collect(),
+    )
+}
+
+fn mission_show(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
+    let path = resolve_answer_path(req)?;
+    let stored = load_stored_answer_tree(&path)?;
+    let model = stored
+        .get("model")
+        .and_then(Tree::as_str)
+        .unwrap_or("mission:stored");
+    let body = strip_stored_only_fields(&stored);
+    estimated_envelope(
+        "mission.show",
+        model,
+        &body,
+        started.elapsed().as_millis() as u64,
+    )
+}
+
+fn mission_refute(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
+    let path = resolve_answer_path(req)?;
+    let stored = load_stored_answer_tree(&path)?;
+    let model = stored
+        .get("model")
+        .and_then(Tree::as_str)
+        .unwrap_or("mission:stored");
+    let excluded = stored
+        .get("excluded")
+        .and_then(Tree::as_array)
+        .unwrap_or(&[]);
+    let certs = stored
+        .get("certificates")
+        .and_then(Tree::as_array)
+        .unwrap_or(&[]);
+
+    let mut refutations = Vec::with_capacity(excluded.len());
+    for cell in excluded {
+        let cid = cell.get("certificate_id").and_then(Tree::as_str);
+        let cert = cid.and_then(|id| {
+            certs
+                .iter()
+                .find(|c| c.get("cell_id").and_then(Tree::as_str) == Some(id))
+                .cloned()
+        });
+        refutations.push(obj([
+            ("cell", cell.clone()),
+            ("certificate", cert.unwrap_or(Tree::Null)),
+        ]));
+    }
+
+    let body = obj([
+        (
+            "answer_id",
+            stored.get("answer_id").cloned().unwrap_or(Tree::Null),
+        ),
+        (
+            "template",
+            stored.get("template").cloned().unwrap_or(Tree::Null),
+        ),
+        (
+            "quantifiers",
+            stored.get("quantifiers").cloned().unwrap_or(Tree::Null),
+        ),
+        (
+            "quantifier_echo",
+            stored.get("quantifier_echo").cloned().unwrap_or(Tree::Null),
+        ),
+        (
+            "exact_boundary_m",
+            stored
+                .get("exact_boundary_m")
+                .cloned()
+                .unwrap_or(Tree::Null),
+        ),
+        ("has_refutations", Tree::Bool(!refutations.is_empty())),
+        ("excluded_count", num(refutations.len())),
+        ("refutations", arr(refutations)),
+    ]);
+    estimated_envelope(
+        "mission.refute",
+        model,
+        &body,
+        started.elapsed().as_millis() as u64,
+    )
+}
+
+fn mission_separate(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    _: &HandlerContext<'_>,
+    _: &mut dyn ProgressEmit,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
+    let path = resolve_answer_path(req)?;
+    let stored = load_stored_answer_tree(&path)?;
+    let model = stored
+        .get("model")
+        .and_then(Tree::as_str)
+        .unwrap_or("mission:stored");
+    let template = stored
+        .get("template")
+        .and_then(Tree::as_str)
+        .unwrap_or("docking");
+    let included = stored
+        .get("included")
+        .and_then(Tree::as_array)
+        .unwrap_or(&[]);
+    let excluded = stored
+        .get("excluded")
+        .and_then(Tree::as_array)
+        .unwrap_or(&[]);
+
+    let mut separable_cells = Vec::new();
+    for cell in included {
+        if template == "docking" {
+            separable_cells.push(obj([
+                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+                (
+                    "interval",
+                    cell.get("interval").cloned().unwrap_or(Tree::Null),
+                ),
+                (
+                    "probe",
+                    cell.get("policy")
+                        .and_then(|p| p.get("probe"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "threshold",
+                    cell.get("policy")
+                        .and_then(|p| p.get("threshold"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "separation_margin",
+                    cell.get("policy")
+                        .and_then(|p| p.get("separation_margin"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "trajectories",
+                    cell.get("policy")
+                        .and_then(|p| p.get("trajectories"))
+                        .or_else(|| cell.get("per_world_trajectories"))
+                        .cloned()
+                        .unwrap_or_else(|| Tree::Arr(Vec::new())),
+                ),
+            ]));
+        } else {
+            separable_cells.push(obj([
+                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+                (
+                    "interval",
+                    cell.get("interval").cloned().unwrap_or(Tree::Null),
+                ),
+                ("observed_before_decision", arr([text("P_x"), text("P_y")])),
+                (
+                    "witness_half_width_m",
+                    cell.get("witness_half_width_m")
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+            ]));
+        }
+    }
+
+    let mut blocked_cells = Vec::new();
+    for cell in excluded {
+        if template == "docking" {
+            let r = cell.get("refutation");
+            blocked_cells.push(obj([
+                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+                (
+                    "interval",
+                    cell.get("interval").cloned().unwrap_or(Tree::Null),
+                ),
+                (
+                    "reason",
+                    r.and_then(|x| x.get("reason"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "alias_pair",
+                    arr([
+                        r.and_then(|x| x.get("gain_a"))
+                            .cloned()
+                            .unwrap_or(Tree::Null),
+                        r.and_then(|x| x.get("gain_b"))
+                            .cloned()
+                            .unwrap_or(Tree::Null),
+                    ]),
+                ),
+                (
+                    "witness_probe",
+                    r.and_then(|x| x.get("witness_probe"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "shared_reading",
+                    r.and_then(|x| x.get("shared_reading"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "separation_residual",
+                    r.and_then(|x| x.get("separation_residual"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "worst_case_position_error_lb_m",
+                    r.and_then(|x| x.get("worst_case_position_error_lb_m"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "explanation",
+                    r.and_then(|x| x.get("explanation"))
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+            ]));
+        } else {
+            blocked_cells.push(obj([
+                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+                (
+                    "interval",
+                    cell.get("interval").cloned().unwrap_or(Tree::Null),
+                ),
+                (
+                    "failing_load_corner",
+                    cell.get("failing_load_corner")
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ),
+                (
+                    "multipliers",
+                    cell.get("multipliers").cloned().unwrap_or(Tree::Null),
+                ),
+                ("gap", cell.get("gap").cloned().unwrap_or(Tree::Null)),
+                (
+                    "explanation",
+                    cell.get("explanation").cloned().unwrap_or(Tree::Null),
+                ),
+            ]));
+        }
+    }
+
+    let body = obj([
+        (
+            "answer_id",
+            stored.get("answer_id").cloned().unwrap_or(Tree::Null),
+        ),
+        ("template", text(template)),
+        (
+            "quantifiers",
+            stored.get("quantifiers").cloned().unwrap_or(Tree::Null),
+        ),
+        (
+            "quantifier_echo",
+            stored.get("quantifier_echo").cloned().unwrap_or(Tree::Null),
+        ),
+        (
+            "observation_summary",
+            stored
+                .get("observation_summary")
+                .cloned()
+                .unwrap_or(Tree::Null),
+        ),
+        (
+            "exact_boundary_m",
+            stored
+                .get("exact_boundary_m")
+                .cloned()
+                .unwrap_or(Tree::Null),
+        ),
+        ("separable_cells", arr(separable_cells)),
+        ("blocked_cells", arr(blocked_cells)),
+    ]);
+    estimated_envelope(
+        "mission.separate",
+        model,
+        &body,
+        started.elapsed().as_millis() as u64,
+    )
+}

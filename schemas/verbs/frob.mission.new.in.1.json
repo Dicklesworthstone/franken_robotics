@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.mission.new.in/1",
+  "type": "object",
+  "required": ["template"],
+  "properties": {
+    "template": {"type": "string", "enum": ["docking", "stance"], "description": "Mission template: docking (NS-22) or stance (NS-13)."},
+    "set": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Exact-rational key=value overrides (repeatable)."},
+    "out": {"type": "string", "minLength": 1, "description": "Optional output path to write the canonical .fmission document."}
+  },
+  "additionalProperties": false,
+  "examples": [{"template": "docking", "set": ["command_bound=3/4"]}]
+}

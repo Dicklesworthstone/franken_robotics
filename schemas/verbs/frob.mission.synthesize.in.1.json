@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.mission.synthesize.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["mission"]},
+  "required": ["mission"],
+  "properties": {
+    "mission": {"type": "string", "minLength": 1, "description": "Path to a .fmission file or inline frob.mission/1 JSON."},
+    "out_dir": {"type": "string", "minLength": 1, "description": "Directory for the stored answer and .frobcert/.query.json artifacts."},
+    "budget_steps": {"type": "integer", "minimum": 0, "maximum": 1000000, "description": "Optional exact solver step budget; stops cleanly with undecided remainder."}
+  },
+  "additionalProperties": false,
+  "examples": [{"mission": "m.fmission"}]
+}

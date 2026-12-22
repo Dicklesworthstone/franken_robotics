@@ -16,11 +16,14 @@ rank = 4
 frob-algebra = { path = "../frob-algebra", optional = true }
 frob-analyze = { path = "../frob-analyze", optional = true, default-features = false }
 frob-arena = { path = "../frob-arena", optional = true }
+frob-cert = { path = "../frob-cert", optional = true }
 frob-control = { path = "../frob-control", optional = true }
 frob-core = { path = "../frob-core" }
 frob-chronicle = { path = "../frob-chronicle", optional = true }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }
 frob-learn = { path = "../frob-learn", optional = true }
+frob-lemma = { path = "../frob-lemma", optional = true }
+frob-mission = { path = "../frob-mission", optional = true }
 frob-weights = { path = "../frob-weights", optional = true }
 frob-worldmodel = { path = "../frob-worldmodel", optional = true }
 
@@ -36,7 +39,7 @@ frob-core = { path = "../frob-core" }
 # verb/operator/xtask/weights/worldmodel builds compile no volatile `../frankensim` crate.
 default = ["handlers"]
 registry-only = []
-handlers = ["dep:frob-algebra", "dep:frob-analyze", "dep:frob-weights", "dep:frob-worldmodel"]
+handlers = ["dep:frob-algebra", "dep:frob-analyze", "dep:frob-cert", "dep:frob-lemma", "dep:frob-mission", "dep:frob-weights", "dep:frob-worldmodel"]
 meter = ["dep:frob-chronicle"]
 referee = ["handlers", "meter", "dep:frob-fsim", "frob-fsim/referee", "dep:frob-arena", "dep:frob-control", "dep:frob-learn"]
 frontier-equivariant = ["referee", "frob-learn/frontier-equivariant"]

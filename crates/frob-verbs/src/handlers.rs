@@ -17,6 +17,8 @@ mod algebra;
 mod control;
 #[cfg(feature = "referee")]
 pub(crate) use control::symmetry::check_budget as check_event_budget;
+#[path = "verbs/mission.rs"]
+mod mission;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
 #[cfg(feature = "referee")]
@@ -46,6 +48,7 @@ pub fn handler_table() -> HandlerTable {
     algebra::register(&mut table);
     #[cfg(feature = "referee")]
     control::register(&mut table);
+    mission::register(&mut table);
     sim_run::register(&mut table);
     #[cfg(feature = "referee")]
     train::register(&mut table);

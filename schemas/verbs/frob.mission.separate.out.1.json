@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.mission.separate.out/1",
+  "type": "object",
+  "required": ["answer_id", "template", "quantifiers", "quantifier_echo", "observation_summary", "separable_cells", "blocked_cells"],
+  "properties": {
+    "answer_id": {"type": "string", "minLength": 1},
+    "template": {"type": "string", "enum": ["docking", "stance"]},
+    "quantifiers": {"type": "string", "minLength": 1},
+    "quantifier_echo": {"type": "string", "minLength": 1},
+    "observation_summary": {"type": "string", "minLength": 1},
+    "exact_boundary_m": {"type": ["string", "null"]},
+    "separable_cells": {"type": "array"},
+    "blocked_cells": {"type": "array"}
+  },
+  "additionalProperties": false,
+  "examples": [{"answer_id": "ma:0000000000000000", "template": "docking", "quantifiers": "exists-policy-forall-worlds", "quantifier_echo": "One causal controller for every admitted world.", "observation_summary": "One velocity sample at t=1.", "exact_boundary_m": null, "separable_cells": [], "blocked_cells": []}]
+}

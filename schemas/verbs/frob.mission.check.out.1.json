@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.mission.check.out/1",
+  "type": "object",
+  "required": ["valid", "template", "family", "model", "mission_digest", "quantifiers", "quantifier_echo", "observation_summary"],
+  "properties": {
+    "valid": {"type": "boolean"},
+    "template": {"type": "string", "enum": ["docking", "stance"]},
+    "family": {"type": "string", "minLength": 1},
+    "model": {"type": "string", "minLength": 1},
+    "mission_digest": {"type": "string", "minLength": 64},
+    "quantifiers": {"type": "string", "minLength": 1},
+    "quantifier_echo": {"type": "string", "minLength": 1},
+    "observation_summary": {"type": "string", "minLength": 1},
+    "budget_steps": {"type": ["integer", "null"]}
+  },
+  "additionalProperties": false,
+  "examples": [{"valid": true, "template": "docking", "family": "docking-three-tick", "model": "docking:three-tick-rail-1d", "mission_digest": "0000000000000000000000000000000000000000000000000000000000000000", "quantifiers": "exists-policy-forall-worlds", "quantifier_echo": "One causal controller for every admitted world.", "observation_summary": "One velocity sample at t=1.", "budget_steps": null}]
+}

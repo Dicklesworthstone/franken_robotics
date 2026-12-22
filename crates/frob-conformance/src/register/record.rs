@@ -1087,7 +1087,16 @@ fn record_gate_with_staging(
             projected_controls = Some(Controls::parse_str(&serialized, "controls.toml").map_err(
                 |e| RecordRefusal::custom("controls-invalid", e.to_string(), "Fix controls.toml"),
             )?);
-            controls_bytes = Some(serialized.into_bytes());
+            // Change only the `last_seen` lines, so the file's comments survive.
+            let spliced = controls_before
+                .as_deref()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|text| splice_last_seen(text, ctrls.all(), &updated_rows))
+                .filter(|text| {
+                    Controls::parse_str(text, "controls.toml")
+                        .is_ok_and(|c| serialize_controls_file(c.all()) == serialized)
+                });
+            controls_bytes = Some(spliced.unwrap_or(serialized).into_bytes());
         }
     }
 
@@ -1136,7 +1145,13 @@ fn record_gate_with_staging(
     let registry_bytes = if matching_part.is_some() {
         reg_bytes.clone()
     } else {
-        candidate_reg.print_toml().into_bytes()
+        write::splice_recorded(
+            &reg_bytes,
+            &candidate_reg,
+            &gate.id,
+            &candidate_part.milestone,
+        )
+        .unwrap_or_else(|| candidate_reg.print_toml().into_bytes())
     };
     let registry_write = RecordingWrite {
         path: registry_path,
@@ -1783,6 +1798,38 @@ fn claim_to_gate_class(c: Claim) -> GateClass {
         Claim::Reality => GateClass::Reality,
         Claim::Performance => GateClass::Performance,
     }
+}
+
+/// Rewrite the `last_seen` line of every control whose only change is `last_seen`.
+/// `None` when another field changed or a control's lines cannot be found; the caller
+/// then writes the whole canonical file.
+fn splice_last_seen(original: &str, before: &[Control], after: &[Control]) -> Option<String> {
+    if before.len() != after.len() {
+        return None;
+    }
+    let mut text = original.to_owned();
+    for (old, new) in before.iter().zip(after) {
+        if old == new {
+            continue;
+        }
+        let mut same_but_seen = old.clone();
+        same_but_seen.last_seen.clone_from(&new.last_seen);
+        if same_but_seen != *new || new.last_seen.is_none() {
+            return None;
+        }
+        let printed = crate::controls::serialize_control(new);
+        let line = printed
+            .split_inclusive('\n')
+            .find(|l| l.starts_with("last_seen = "))?;
+        text = crate::register::splice::splice_control_line(
+            &text,
+            &new.id,
+            "last_seen",
+            "expect",
+            line,
+        )?;
+    }
+    Some(text)
 }
 
 fn update_controls_last_seen(

@@ -97,7 +97,18 @@ fn compiled_frob_binary_runs_live_wm_audit_physics_and_weights_help() {
     let suite_path = repo_root.join("fixtures/wm/nexar_12_scenarios/suite.toml");
 
     // 1. Live `frob wm audit-physics nexar-1b --clips <suite.toml> --key cli-e2e-1 --json`
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let scratch_store = std::env::temp_dir()
+        .join(format!(
+            "frob-cli-conformance-{}-{nanos}",
+            std::process::id()
+        ))
+        .join("ledger.db");
     let out = Command::new(bin)
+        .env("FROB_STORE", &scratch_store)
         .args([
             "wm",
             "audit-physics",

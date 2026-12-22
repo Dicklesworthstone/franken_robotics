@@ -9,6 +9,7 @@
 
 pub mod augur;
 pub mod bets;
+pub mod claim_ids;
 pub mod counts;
 pub mod habitat;
 pub mod kill;
@@ -25,6 +26,7 @@ mod rows;
 pub mod sensorium;
 pub mod skel;
 pub mod spark;
+pub mod splice;
 pub mod validate;
 pub mod write;
 

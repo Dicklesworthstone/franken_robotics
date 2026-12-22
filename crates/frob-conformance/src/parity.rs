@@ -214,16 +214,15 @@ pub(crate) const RULE: &str = "INV-GAUNT-01";
 
 /// Bind the known-answer claim to the registered test, its invariant and
 /// the exact threshold text. No physical claim is made about a design.
+/// This is the register-wide derivation of `register::claim_ids` for this row.
 pub(crate) fn hygiene_id(statement: &str) -> Result<String, String> {
-    use frob_core::evidence::{Scope, ScopeDomain};
-    use frob_core::graph_id::ClaimId;
-    let scope = Scope {
-        validity_region: ScopeDomain::Named("G2:host".into()),
-        ..Scope::default()
-    };
-    ClaimId::compute(ClaimKind::KnownAnswer, [GATE, RULE], statement, scope)
-        .map(|id| id.to_string())
-        .map_err(|e| e.to_string())
+    debug_assert_eq!(crate::register::claim_ids::defining_rule(GATE), Some(RULE));
+    crate::register::claim_ids::derive(
+        GATE,
+        ClaimKind::KnownAnswer.as_str(),
+        statement,
+        &["G2:host"],
+    )
 }
 
 pub(crate) const REQUIRED_ENTRIES: [&str; 3] = [

@@ -737,3 +737,81 @@ fn remove_toml_block(text: &str, header: &str, needle: &str) -> String {
     assert!(removed, "expected block with `{needle}` not found");
     kept.join(&marker)
 }
+
+/// RC2-08: filling in the derived ClaimId, over a placeholder or over the invariant link, is not
+/// a redefinition. A threshold edit is still one, and so is a `claim_id` bound to any other claim.
+#[test]
+fn derived_gate_claim_id_is_not_a_redefinition() {
+    use frob_conformance::register::claim_ids::derive;
+    let subs = SubsystemsRegistry::load(&checkout_root()).expect("load subsystems");
+    let row = |id: &str, claim_id: &str, threshold: &str| {
+        format!(
+            "\n[[gate]]\nid = \"{id}\"\nclaim = \"known-answer\"\nclaim_id = \"{claim_id}\"\nsection = \"38.15\"\nthreshold = \"{threshold}\"\nmilestone = \"M0\"\ntier = [\"G0:host\"]\n"
+        )
+    };
+    let doc =
+        |rows: &[String]| format!("# synthetic\nschema = \"frob.gates/1\"\n{}", rows.concat());
+    let derived = |id: &str, threshold: &str| {
+        derive(id, "known-answer", threshold, &["G0:host"]).expect("derive")
+    };
+    let violations = |base: &str, cur: &str| {
+        let base =
+            extract_registry_records("registries/gates.toml", base.as_bytes()).expect("parse base");
+        let cur =
+            extract_registry_records("registries/gates.toml", cur.as_bytes()).expect("parse cur");
+        diff_records(
+            "registries/gates.toml",
+            &base,
+            &cur,
+            &BTreeMap::new(),
+            &subs,
+            true,
+        )
+    };
+    let redefined = |v: &[frob_conformance::identifiers::IdViolation], id: &str| {
+        v.iter()
+            .any(|x| x.kind == ViolationKind::Redefined && x.id == id)
+    };
+
+    let before = doc(&[
+        row("GATE-GAUNT-01", "INV-GAUNT-02", "t1"),
+        row("GATE-GAUNT-08", "GATE-GAUNT-08", "t8"),
+    ]);
+    let filled = doc(&[
+        row("GATE-GAUNT-01", &derived("GATE-GAUNT-01", "t1"), "t1"),
+        row("GATE-GAUNT-08", &derived("GATE-GAUNT-08", "t8"), "t8"),
+    ]);
+    let v = violations(&before, &filled);
+    assert!(
+        v.is_empty(),
+        "filling in derived ids is not a redefinition: {v:?}"
+    );
+
+    let edited = doc(&[
+        row("GATE-GAUNT-01", &derived("GATE-GAUNT-01", "t1"), "t1"),
+        row(
+            "GATE-GAUNT-08",
+            &derived("GATE-GAUNT-08", "t8 edited"),
+            "t8 edited",
+        ),
+    ]);
+    let v = violations(&filled, &edited);
+    assert!(
+        redefined(&v, "GATE-GAUNT-08"),
+        "a threshold edit stays a redefinition: {v:?}"
+    );
+    assert!(!redefined(&v, "GATE-GAUNT-01"), "{v:?}");
+
+    let rebound = doc(&[
+        row("GATE-GAUNT-01", "INV-GAUNT-07", "t1"),
+        row("GATE-GAUNT-08", &derived("GATE-GAUNT-08", "t8"), "t8"),
+    ]);
+    for base in [&before, &filled] {
+        let v = violations(base, &rebound);
+        assert!(
+            redefined(&v, "GATE-GAUNT-01"),
+            "a claim_id bound to another claim stays a defining field: {v:?}"
+        );
+        assert!(!redefined(&v, "GATE-GAUNT-08"), "{v:?}");
+    }
+}

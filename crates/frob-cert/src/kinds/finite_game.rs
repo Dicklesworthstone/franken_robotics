@@ -1,8 +1,9 @@
 //! Independent exact replay of the three-tick docking observation game.
 
 use super::common::{
-    MISSION_QUANTIFIERS, closed_all, ensure, is_fixed_singleton_cell, is_fixed_singleton_domain,
-    rational_slash_json, rej, rejected, req_arr, required_named, same_canon, str_at,
+    MISSION_QUANTIFIERS, closed_all, ensure, err, is_fixed_singleton_cell,
+    is_fixed_singleton_domain, rational_slash_json, rej, rejected, req_arr, required_named,
+    same_canon, str_at,
 };
 use crate::json::{JsonValue, parse_canonical};
 use crate::kinds::lp_farkas::ExactWork;
@@ -32,7 +33,7 @@ pub const MAX_WORLDS: usize = 64;
 pub const MAX_EXACT_WORK: usize = super::lp_farkas::MAX_EXACT_WORK;
 
 const UNKNOWN_MSG: &str = "field is outside the three-tick docking profile";
-const GAME_KEYS: &[&str] = &[
+pub(super) const GAME_KEYS: &[&str] = &[
     "gain_support",
     "gain_persistence",
     "command_bound",
@@ -134,24 +135,69 @@ fn closed(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), RuleReject
     closed_all(value, keys, path, UNKNOWN_MSG)
 }
 
-fn payload_shape(payload: &JsonValue) -> Result<(), RuleRejection> {
-    closed(
+pub(super) fn check_docking_shape(
+    payload: &JsonValue,
+    expected_schema: &str,
+    third_key: &str,
+    third_keys: &[&str],
+    allow_obs_channel: bool,
+    unknown_msg: &str,
+) -> Result<(), RuleRejection> {
+    closed_all(
         payload,
-        &["schema", "profile", "game", "policy"],
+        &["schema", "profile", "game", third_key],
         "proof.payload",
+        unknown_msg,
     )?;
-    ensure!(str_at(payload, "schema") == Some(PAYLOAD_SCHEMA) => SchemaUnknown,
-        "proof.payload.schema", "expected the finite-game payload schema");
+    ensure!(str_at(payload, "schema") == Some(expected_schema) => SchemaUnknown,
+        "proof.payload.schema", "unexpected docking payload schema");
     ensure!(str_at(payload, "profile") == Some(PROFILE) => KindOutOfScope,
         "proof.payload.profile", "only three-tick docking is supported");
     let game = required_named(payload, "game", "proof.payload.game")?;
-    closed(game, GAME_KEYS, "proof.payload.game")?;
-    ensure!(str_at(game, "gain_persistence") == Some("fixed-per-execution") && str_at(game, "terminal_comparator") == Some("==") =>
-        KindOutOfScope, "proof.payload.game", "the profile requires a persistent gain and exact terminal equalities");
-    closed(
-        required_named(payload, "policy", "proof.payload.policy")?,
+    if allow_obs_channel {
+        let entries = game.as_obj().ok_or_else(|| {
+            rej(
+                RuleId::SchemaFieldType,
+                "proof.payload.game",
+                "expected an object",
+            )
+        })?;
+        for (i, (key, _)) in entries.iter().enumerate() {
+            ensure!(GAME_KEYS.contains(&key.as_str()) || key == "observation_channel" =>
+                SchemaUnknownField, format!("proof.payload.game.{key}"), unknown_msg);
+            ensure!(!entries[..i].iter().any(|(prev, _)| prev == key) =>
+                JsonDuplicateKey, "proof.payload.game", "duplicate field");
+        }
+        for key in GAME_KEYS {
+            required_named(game, key, &format!("proof.payload.game.{key}"))?;
+        }
+        if let Some(ch) = game.get("observation_channel") {
+            ensure!(ch.as_str() == Some("merged") => KindOutOfScope,
+                "proof.payload.game.observation_channel", "observation_channel may only be \"merged\"");
+        }
+    } else {
+        closed_all(game, GAME_KEYS, "proof.payload.game", unknown_msg)?;
+    }
+    ensure!(str_at(game, "gain_persistence") == Some("fixed-per-execution")
+        && str_at(game, "terminal_comparator") == Some("==") =>
+        KindOutOfScope, "proof.payload.game", "persistent gain and exact terminal equalities required");
+    let third_path = format!("proof.payload.{third_key}");
+    closed_all(
+        required_named(payload, third_key, &third_path)?,
+        third_keys,
+        &third_path,
+        unknown_msg,
+    )
+}
+
+fn payload_shape(payload: &JsonValue) -> Result<(), RuleRejection> {
+    check_docking_shape(
+        payload,
+        PAYLOAD_SCHEMA,
+        "policy",
         POLICY_KEYS,
-        "proof.payload.policy",
+        false,
+        UNKNOWN_MSG,
     )
 }
 
@@ -164,10 +210,14 @@ pub(crate) fn validate_raw_domain(domain: &JsonValue, path: &str) -> Result<(), 
     Ok(())
 }
 
-fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
-    payload_shape(&bundle.proof.payload)?;
+pub(super) fn bind_docking_statement(
+    bundle: &Bundle,
+    limits: &Limits,
+    claim_kind: &str,
+    unknown_msg: &str,
+) -> Result<(), RuleRejection> {
     ensure!(
-        bundle.claim.kind == "family-inclusion"
+        bundle.claim.kind == claim_kind
             && bundle.claim.horizon == HORIZON
             && bundle.claim.quantifiers.iter().map(String::as_str).eq(QUANTIFIERS.iter().copied())
             && bundle.claim.cost_bounds.is_none()
@@ -175,7 +225,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             && bundle.assumptions.is_empty()
             && bundle.lineage.alpha_spend.is_empty()
         => KindOutOfScope, "claim",
-        "only the explicit robust docking inclusion under the exact causal mission prefix is established"
+        "only the explicit three-tick docking claim under the exact causal mission prefix is established"
     );
     ensure!(
         bundle.proof.side_conditions.is_empty()
@@ -194,7 +244,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
     );
     let query = parse_canonical(bundle.query.bytes.as_bytes(), limits)
         .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
-    closed(
+    closed_all(
         &query,
         &[
             "schema",
@@ -206,6 +256,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             "statement",
         ],
         "query.bytes",
+        unknown_msg,
     )?;
     ensure!(
         str_at(&query, "schema") == Some("frob.mission.query/1")
@@ -217,17 +268,23 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
         "the complete model, mission prefix and empty assumptions must match the docking statement"
     );
     let statement = required_named(&query, "statement", "query.statement")?;
-    closed(statement, &["schema", "profile", "game"], "query.statement")?;
+    closed_all(
+        statement,
+        &["schema", "profile", "game"],
+        "query.statement",
+        unknown_msg,
+    )?;
     for key in ["schema", "profile", "game"] {
         ensure!(same_canon(required_named(statement, key, "query.statement")?, required_named(&bundle.proof.payload, key, "proof.payload")?) =>
             QueryMismatch, format!("proof.payload.{key}"),
             "the entire game must equal the query, including all worlds, timing and exact terminal predicates");
     }
     let pc = required_named(&query, "policy_class", "query.policy_class")?;
-    closed(
+    closed_all(
         pc,
         &["kind", "indexing", "decision_makers", "randomization"],
         "query.policy_class",
+        unknown_msg,
     )?;
     ensure!(
         str_at(pc, "kind") == Some("causal")
@@ -246,11 +303,18 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
     Ok(())
 }
 
-struct Game {
-    gains: Vec<Rational>,
-    bound: Rational,
-    error: Rational,
-    arrived: [bool; 2],
+fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
+    payload_shape(&bundle.proof.payload)?;
+    bind_docking_statement(bundle, limits, "family-inclusion", UNKNOWN_MSG)
+}
+
+pub(super) struct DockingGame {
+    pub(super) gains: Vec<Rational>,
+    pub(super) bound: Rational,
+    pub(super) error: Rational,
+    pub(super) arrival: Rational,
+    pub(super) arrived: [bool; 2],
+    pub(super) half: Rational,
 }
 
 struct Policy {
@@ -261,7 +325,7 @@ struct Policy {
     reading_gt: [Rational; 2],
 }
 
-fn scalar(
+pub(super) fn scalar(
     v: &JsonValue,
     key: &str,
     path: &str,
@@ -271,18 +335,32 @@ fn scalar(
     work.parse(required_named(v, key, &p)?, &p)
 }
 
-fn le(a: &Rational, b: &Rational, work: &mut ExactWork, path: &str) -> Result<bool, RuleRejection> {
+pub(super) fn le(
+    a: &Rational,
+    b: &Rational,
+    work: &mut ExactWork,
+    path: &str,
+) -> Result<bool, RuleRejection> {
     Ok(!work.sub(a, b, path)?.num().is_positive())
 }
 
-fn parse_game(value: &JsonValue, work: &mut ExactWork) -> Result<Game, RuleRejection> {
+pub(super) fn parse_docking_game(
+    value: &JsonValue,
+    work: &mut ExactWork,
+    fail_rule: RuleId,
+) -> Result<DockingGame, RuleRejection> {
     let path = "proof.payload.game";
     let support = req_arr(required_named(value, "gain_support", path)?, path)?;
     let mut gains = Vec::with_capacity(support.len());
     for (i, g) in support.iter().enumerate() {
         let g = work.parse(g, &format!("{path}.gain_support[{i}]"))?;
-        ensure!(g.num().is_positive() && !gains.iter().any(|prev| prev == &g) =>
-            FiniteGameCheckFailed, path, "gain support must contain unique positive gains");
+        if !g.num().is_positive() || gains.iter().any(|prev| prev == &g) {
+            return err(
+                fail_rule,
+                path,
+                "gain support must contain unique positive gains",
+            );
+        }
         gains.push(g);
     }
     let bound = scalar(value, "command_bound", path, work)?;
@@ -300,16 +378,21 @@ fn parse_game(value: &JsonValue, work: &mut ExactWork) -> Result<Game, RuleRejec
     let half = work.parse(&JsonValue::Str("1/2".into()), path)?;
     ensure!(le(&half, &bound, work, path)? && le(&bound, &Rational::one(), work, path)? =>
         KindOutOfScope, path, "the docking fixture requires 1/2 <= command_bound <= 1");
-    ensure!(!error.num().is_negative() => FiniteGameCheckFailed, path, "reading error radius must be nonnegative");
+    if error.num().is_negative() {
+        return err(fail_rule, path, "reading error radius must be nonnegative");
+    }
     ensure!(le(&sample, &arrival, work, path)? => KindOutOfScope, path, "the packet cannot arrive before it is sampled");
-    Ok(Game {
+    let arrived = [
+        le(&arrival, &Rational::one(), work, path)?,
+        le(&arrival, &Rational::from_i64(2), work, path)?,
+    ];
+    Ok(DockingGame {
         gains,
         bound,
         error,
-        arrived: [
-            le(&arrival, &Rational::one(), work, path)?,
-            le(&arrival, &Rational::from_i64(2), work, path)?,
-        ],
+        arrival,
+        arrived,
+        half,
     })
 }
 
@@ -340,7 +423,7 @@ fn check_cmd(
 
 fn parse_policy(
     value: &JsonValue,
-    game: &Game,
+    game: &DockingGame,
     work: &mut ExactWork,
 ) -> Result<Policy, RuleRejection> {
     let path = "proof.payload.policy";
@@ -369,7 +452,7 @@ fn parse_policy(
     Ok(policy)
 }
 
-fn commands(game: &Game, policy: &Policy, lower: bool) -> [Rational; 3] {
+fn commands(game: &DockingGame, policy: &Policy, lower: bool) -> [Rational; 3] {
     let obs = if lower {
         &policy.reading_le
     } else {
@@ -424,7 +507,7 @@ pub fn recompute_game(payload: &JsonValue, limits: &Limits) -> Result<GameReplay
     ensure!(2 * (gains.len() + 16) <= limits.max_numeric_entries.min(COMPILED_LIMITS.max_numeric_entries) =>
         LimitsExceeded, "proof.payload", "docking payload exceeds the numeric-entry limit");
     let mut work = ExactWork::new(limits);
-    let game = parse_game(raw_game, &mut work)?;
+    let game = parse_docking_game(raw_game, &mut work, RuleId::FiniteGameCheckFailed)?;
     let policy = parse_policy(
         required_named(payload, "policy", "proof.payload.policy")?,
         &game,

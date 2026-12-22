@@ -11,7 +11,8 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::register::validate::{
-    Part, Register, ValidationContext, Violation, load_with_context, validate,
+    Part, Register, ValidationContext, Violation, load_with_context, parse_register_bytes,
+    print_part_toml, validate,
 };
 
 /// Apply `part` to `gate_id` on an in-memory clone of `register` and validate every rule
@@ -74,9 +75,37 @@ pub fn record(
     ctx: &ValidationContext,
 ) -> Result<Register, Vec<Violation>> {
     let current = load_with_context(path, ctx)?;
+    let milestone = part.milestone.clone();
     let updated = record_in_memory(&current, gate_id, part, ctx)?;
-    write_atomic(path, &updated.print_toml())?;
+    let original = fs::read(path).unwrap_or_default();
+    let bytes = splice_recorded(&original, &updated, gate_id, &milestone)
+        .unwrap_or_else(|| updated.print_toml().into_bytes());
+    write_atomic(path, &String::from_utf8_lossy(&bytes))?;
     Ok(updated)
+}
+
+/// The register file with only the recorded part of `gate_id` changed (`RC2-08`).
+///
+/// `None` when the part's lines cannot be found unambiguously or the edited text does
+/// not read back as `updated`; the caller then prints the whole register, which drops
+/// the file's comments.
+#[must_use]
+pub fn splice_recorded(
+    original: &[u8],
+    updated: &Register,
+    gate_id: &str,
+    milestone: &str,
+) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(original).ok()?;
+    let part = updated
+        .get(gate_id)?
+        .parts
+        .iter()
+        .find(|p| p.milestone == milestone)?;
+    let printed = print_part_toml(part);
+    let spliced = crate::register::splice::splice_gate_part(text, gate_id, milestone, &printed)?;
+    let reread = parse_register_bytes(spliced.as_bytes(), "registries/gates.toml").ok()?;
+    (reread.print_toml() == updated.print_toml()).then(|| spliced.into_bytes())
 }
 
 fn write_atomic(path: &Path, content: &str) -> Result<(), Vec<Violation>> {

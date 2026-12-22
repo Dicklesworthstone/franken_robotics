@@ -237,20 +237,14 @@ impl RuleGates {
         let mut section_to_gates: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for g in gates.all() {
             let cid = g.claim_id.trim();
-            // The content-addressed hygiene claim includes the original
-            // invariant as a subject. Preserve that lookup on regeneration.
-            if g.id == crate::parity::GATE
-                && g.claim == "known-answer"
-                && crate::parity::hygiene_id(&g.threshold).as_deref() == Ok(cid)
+            // A derived ClaimId names the defining invariant as a subject, not as
+            // text. Preserve that lookup on regeneration through the same table.
+            if let Some(rule) = crate::register::claim_ids::defining_rule(&g.id) {
+                add_rule_gate(&mut map, gates, rule, &g.id, "gates.toml:claim_id");
+            } else if !cid.is_empty()
+                && cid != g.id
+                && !cid.starts_with(frob_core::graph_id::ClaimId::PREFIX)
             {
-                add_rule_gate(
-                    &mut map,
-                    gates,
-                    crate::parity::RULE,
-                    &g.id,
-                    "gates.toml:claim_id",
-                );
-            } else if !cid.is_empty() && cid != g.id {
                 add_rule_gate(&mut map, gates, cid, &g.id, "gates.toml:claim_id");
             }
             let sec = g.section.trim().trim_start_matches('§').trim();

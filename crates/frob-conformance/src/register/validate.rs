@@ -436,50 +436,8 @@ impl Register {
             }
 
             for p in &g.parts {
-                out.push_str("\n[[gate.part]]\n");
-                push_kv_str(&mut out, "milestone", &p.milestone);
-                if let Some(ref sc) = p.scope {
-                    push_kv_str(&mut out, "scope", sc);
-                }
-                push_kv_str(&mut out, "status", p.status.as_str());
-                push_kv_str(&mut out, "measured", &p.measured);
-                if !p.commit.is_empty() {
-                    push_kv_str(&mut out, "commit", &p.commit);
-                }
-                if !p.command.is_empty() {
-                    push_kv_str(&mut out, "command", &p.command);
-                }
-                if !p.receipt.is_empty() {
-                    push_kv_str(&mut out, "receipt", &p.receipt);
-                }
-                if !p.fingerprint.is_empty() {
-                    push_kv_str(&mut out, "fingerprint", &p.fingerprint);
-                }
-                if !p.seed.is_empty() {
-                    push_kv_str(&mut out, "seed", &p.seed);
-                }
-                out.push_str("evidence = ");
-                push_str_array(&mut out, &p.evidence);
                 out.push('\n');
-                out.push_str("recorded = { date = ");
-                push_str(&mut out, &p.recorded.date);
-                out.push_str(", session = ");
-                push_str(&mut out, &p.recorded.session);
-                out.push_str(", implemented_by = ");
-                push_str(&mut out, &p.recorded.implemented_by);
-                out.push_str(" }\n");
-                if let Some(ref kg) = p.kill_gate {
-                    push_kv_str(&mut out, "kill_gate", kg);
-                }
-                if let Some(ref fb) = p.fallback {
-                    push_kv_str(&mut out, "fallback", fb);
-                }
-                if let Some(ref oq) = p.open_question {
-                    push_kv_str(&mut out, "open_question", oq);
-                }
-                if let Some(ref d) = p.detail {
-                    push_kv_str(&mut out, "detail", d);
-                }
+                push_part_toml(&mut out, p);
             }
         }
         for a in &self.amendments {
@@ -496,6 +454,62 @@ impl Register {
             push_kv_str(&mut out, "lost", &fb.lost);
         }
         out
+    }
+}
+
+/// Print one `[[gate.part]]` block exactly as [`Register::print_toml`] prints it, header
+/// included, ending in a newline (`RC2-08`: a recording rewrites only this block).
+#[must_use]
+pub fn print_part_toml(p: &Part) -> String {
+    let mut out = String::new();
+    push_part_toml(&mut out, p);
+    out
+}
+
+fn push_part_toml(out: &mut String, p: &Part) {
+    out.push_str("[[gate.part]]\n");
+    push_kv_str(out, "milestone", &p.milestone);
+    if let Some(ref sc) = p.scope {
+        push_kv_str(out, "scope", sc);
+    }
+    push_kv_str(out, "status", p.status.as_str());
+    push_kv_str(out, "measured", &p.measured);
+    if !p.commit.is_empty() {
+        push_kv_str(out, "commit", &p.commit);
+    }
+    if !p.command.is_empty() {
+        push_kv_str(out, "command", &p.command);
+    }
+    if !p.receipt.is_empty() {
+        push_kv_str(out, "receipt", &p.receipt);
+    }
+    if !p.fingerprint.is_empty() {
+        push_kv_str(out, "fingerprint", &p.fingerprint);
+    }
+    if !p.seed.is_empty() {
+        push_kv_str(out, "seed", &p.seed);
+    }
+    out.push_str("evidence = ");
+    push_str_array(out, &p.evidence);
+    out.push('\n');
+    out.push_str("recorded = { date = ");
+    push_str(out, &p.recorded.date);
+    out.push_str(", session = ");
+    push_str(out, &p.recorded.session);
+    out.push_str(", implemented_by = ");
+    push_str(out, &p.recorded.implemented_by);
+    out.push_str(" }\n");
+    if let Some(ref kg) = p.kill_gate {
+        push_kv_str(out, "kill_gate", kg);
+    }
+    if let Some(ref fb) = p.fallback {
+        push_kv_str(out, "fallback", fb);
+    }
+    if let Some(ref oq) = p.open_question {
+        push_kv_str(out, "open_question", oq);
+    }
+    if let Some(ref d) = p.detail {
+        push_kv_str(out, "detail", d);
     }
 }
 

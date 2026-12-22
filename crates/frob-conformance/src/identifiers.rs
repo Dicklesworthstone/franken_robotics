@@ -930,7 +930,13 @@ pub fn extract_registry_records(
                 continue;
             }
             let has_amendment = table_has_amendment(tbl);
-            let defining_digest = compute_defining_digest(tbl, id_key, defining_keys);
+            let row_keys = if registry_path == "registries/gates.toml" && claim_id_follows_row(tbl)
+            {
+                Some(GATE_KEYS_WITHOUT_CLAIM_ID)
+            } else {
+                defining_keys
+            };
+            let defining_digest = compute_defining_digest(tbl, id_key, row_keys);
             records.insert(
                 id.clone(),
                 SeriesRecord {
@@ -943,6 +949,32 @@ pub fn extract_registry_records(
         }
     }
     Ok(records)
+}
+
+/// The defining fields of a gate whose `claim_id` follows from the row.
+const GATE_KEYS_WITHOUT_CLAIM_ID: &[&str] = &["claim", "section", "threshold", "milestone"];
+
+/// A gate's `claim_id` adds nothing to its definition when it is a placeholder (the gate's
+/// own id), the invariant [`crate::register::claim_ids::DEFINING_RULES`] names for it, or the
+/// `ClaimId` derived from the row (`RC2-08`). The claim, section, threshold and milestone then
+/// define the gate, and filling in the derived id is not a redefinition. Any other value
+/// binds the gate to a claim of its own and stays a defining field.
+fn claim_id_follows_row(tbl: &Table) -> bool {
+    use crate::register::claim_ids::{defining_rule, derive};
+    let text = |key: &str| tbl.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (id, claim_id) = (text("id"), text("claim_id"));
+    if claim_id.is_empty() {
+        return false;
+    }
+    if claim_id == id || defining_rule(id) == Some(claim_id) {
+        return true;
+    }
+    let tiers: Vec<&str> = tbl
+        .get("tier")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|t| t.value.as_str()).collect())
+        .unwrap_or_default();
+    derive(id, text("claim"), text("threshold"), &tiers).as_deref() == Ok(claim_id)
 }
 
 fn table_has_amendment(tbl: &Table) -> bool {

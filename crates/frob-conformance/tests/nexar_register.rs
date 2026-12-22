@@ -16,6 +16,7 @@ use frob_conformance::bets::{
 };
 use frob_conformance::controls::{self, ControlReason};
 use frob_conformance::gates_v0::GateRegistry;
+use frob_conformance::register::claim_ids;
 use frob_conformance::register::counts::{GATE_COUNTS_PATH, GateCountsExpectation};
 use frob_conformance::register::kill::{
     AmendmentField, KillMode, SeededKillRow, format_introduce_inline_table,
@@ -316,7 +317,25 @@ fn nexar_gate_rows_validate_not_run() {
             "{id} must be convergence"
         );
         assert_eq!(g.claim, Some(expected_claim), "{id} claim mismatch");
-        assert_eq!(g.claim_id.as_deref(), Some(id), "{id} claim_id");
+        // RC2-08: an M0/M1 row holds the ClaimId derived from its claim, threshold and tiers;
+        // a later row keeps its own id until its milestone joins REQUIRED_MILESTONES.
+        let milestone = g.milestone.as_deref().unwrap_or_default();
+        let expected_claim_id = if claim_ids::REQUIRED_MILESTONES.contains(&milestone) {
+            claim_ids::derive(
+                id,
+                expected_claim.as_str(),
+                g.threshold.as_deref().unwrap_or_default(),
+                g.tier.as_slice(),
+            )
+            .unwrap_or_else(|e| panic!("{id}: {e}"))
+        } else {
+            id.to_owned()
+        };
+        assert_eq!(
+            g.claim_id.as_deref(),
+            Some(expected_claim_id.as_str()),
+            "{id} claim_id"
+        );
         assert_eq!(g.section, expected_section, "{id} section");
         assert!(
             is_numeric_section(&g.section),

@@ -463,15 +463,16 @@ impl InProcess {
             Some(Preflight::Replay(_)) => unreachable!("replay returned before admission"),
         }));
 
-        let mut env = match outcome {
+        let env = match outcome {
             Ok(Ok(e)) if e.verb() == resolved.verb => e,
             Ok(Ok(_)) | Err(_) => fault(),
             Ok(Err(err)) => map_handler_fault(err),
         };
         #[cfg(feature = "meter")]
-        if let Some(run) = run {
-            env = run.finish(cx, env)?;
-        }
+        let env = match run {
+            Some(run) => run.finish(cx, env)?,
+            None => env,
+        };
 
         finalize_env(env, sink)
     }

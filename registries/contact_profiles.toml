@@ -1,0 +1,214 @@
+# FrankenRobotics contact profiles (schema frob.contact-profiles/1, RC2-12).
+#
+# A profile is every setting of the contact solve that changes an answer: friction cone, solver,
+# iterations and tolerance, impratio, no-slip passes, soft-contact time constant, step, and the
+# smallest radius a fixed edge may have. Every run uses `default` unless it names another profile,
+# and reports the profile's name and digest (crates/frob-fsim/src/referee/profile.rs).
+#
+# Decimals are quoted strings, because the registry TOML subset has no floats. `step` is an exact
+# fraction of a second. `failing_laws` lists the laws of crates/frob-fsim/tests/engine_truth.rs that
+# the profile fails at its own step; that test checks each list against a fresh run.
+# Written strictly in the frob-core::registry::toml subset (N34p2-01).
+schema = "frob.contact-profiles/1"
+default = "round-pgs-noslip"
+
+[[profile]]
+name = "mjcf-silent"
+cone = "pyramidal"
+solver = "newton"
+iterations = 100
+tolerance = "1e-8"
+impratio = "1"
+noslip_iterations = 0
+contact_timeconst_s = "0.02"
+step = "1/500"
+min_edge_radius_m = "0"
+failing_laws = []
+note = "What an MJCF file that names no settings gets. Kept as a negative control, never as a default."
+
+[[profile]]
+name = "round-newton"
+cone = "elliptic"
+solver = "newton"
+iterations = 100
+tolerance = "1e-8"
+impratio = "1"
+noslip_iterations = 0
+contact_timeconst_s = "0.02"
+step = "1/500"
+min_edge_radius_m = "0.002"
+failing_laws = []
+note = "The round cone with the MJCF defaults otherwise."
+
+[[profile]]
+name = "round-newton-impratio100"
+cone = "elliptic"
+solver = "newton"
+iterations = 100
+tolerance = "1e-8"
+impratio = "100"
+noslip_iterations = 0
+contact_timeconst_s = "0.02"
+step = "1/500"
+min_edge_radius_m = "0.002"
+failing_laws = []
+note = "Stiffer friction than normal force, so that sticking contacts creep less."
+
+[[profile]]
+name = "round-pgs-noslip"
+cone = "elliptic"
+solver = "pgs"
+iterations = 100
+tolerance = "1e-8"
+impratio = "1"
+noslip_iterations = 20
+contact_timeconst_s = "0.02"
+step = "1/500"
+min_edge_radius_m = "0.002"
+failing_laws = []
+note = "Projected Gauss-Seidel with twenty no-slip passes, which remove the creep of sticking contacts."
+
+# The laws of crates/frob-fsim/tests/engine_truth.rs, each with the largest accepted difference from
+# its closed form: `%` relative to the expected value, any other unit absolute. A law whose expected
+# value is zero states an absolute allowance. An allowance wider than 2 % (3 mm for a lip, 5 % for a
+# spinning box) needs a reason.
+
+[[law]]
+id = "free-fall"
+allowance = "0.5"
+unit = "%"
+
+[[law]]
+id = "projectile"
+allowance = "0.5"
+unit = "%"
+
+[[law]]
+id = "momentum"
+allowance = "1e-6"
+unit = "N s"
+
+[[law]]
+id = "pendulum-amplitude"
+allowance = "1"
+unit = "%"
+
+[[law]]
+id = "rest.weight"
+allowance = "0.5"
+unit = "%"
+
+[[law]]
+id = "rest.stack-force"
+allowance = "0.5"
+unit = "%"
+
+[[law]]
+id = "rest.stack-height"
+allowance = "1"
+unit = "%"
+
+[[law]]
+id = "friction.stop-0"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "friction.stop-22.5"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "friction.stop-45"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "friction.bend-22.5"
+allowance = "0.5"
+unit = "deg"
+
+[[law]]
+id = "friction.lift-off"
+allowance = "0.5"
+unit = "mm"
+
+[[law]]
+id = "slope.slide"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "slope.hold"
+allowance = "1"
+unit = "mm"
+
+[[law]]
+id = "slope.creep"
+allowance = "0.1"
+unit = "mm/s"
+
+[[law]]
+id = "spin.square"
+allowance = "5"
+unit = "%"
+
+[[law]]
+id = "spin.long"
+allowance = "5"
+unit = "%"
+
+[[law]]
+id = "roll.cylinder"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "lip.front-0.4"
+allowance = "3"
+unit = "mm"
+
+[[law]]
+id = "lip.front-0.7"
+allowance = "3"
+unit = "mm"
+
+[[law]]
+id = "lip.front-1.0"
+allowance = "3"
+unit = "mm"
+
+[[law]]
+id = "track.straight"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "track.turn"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "joint.spring-period"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "joint.spring-damping"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "joint.gear"
+allowance = "2"
+unit = "%"
+
+[[law]]
+id = "impact.no-gain"
+allowance = "0.01"
+unit = "J"
+
+[[law]]
+id = "balance.tip"
+allowance = "2"
+unit = "%"

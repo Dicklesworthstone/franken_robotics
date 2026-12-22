@@ -11,6 +11,7 @@ use std::fmt;
 use crate::groups::{Group, GroupAbsent};
 
 pub mod digest;
+pub mod profile;
 
 #[cfg(feature = "referee")]
 mod dynamics;

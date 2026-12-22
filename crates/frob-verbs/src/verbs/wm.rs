@@ -2959,7 +2959,6 @@ fn prepare_probe_latent(
             cache_path_opt.as_deref(),
             doc_opt,
             loaded_manifest,
-            controls_list,
             want_random_init,
         )
     })))
@@ -2974,7 +2973,6 @@ fn run_probe_latent(
     cache_path_opt: Option<&str>,
     doc_opt: Option<Tree>,
     loaded_manifest: Option<frob_worldmodel::WorldModelManifest>,
-    controls_list: Vec<String>,
     want_random_init: bool,
 ) -> Result<Envelope, HandlerFault> {
     cx.checkpoint()
@@ -3993,8 +3991,7 @@ fn prepare_export_audit(
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?
-        .to_owned();
+        .ok_or_else(|| bad_arg("model", "missing model"))?;
     let audit_path = req
         .args
         .get("audit")
@@ -5319,8 +5316,7 @@ fn prepare_head_refine(
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?
-        .to_owned();
+        .ok_or_else(|| bad_arg("model", "missing model"))?;
     let head_path = req
         .args
         .get("head")

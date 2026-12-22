@@ -7,9 +7,11 @@
 //!
 //! Three rules hold here and are tested in `tests/scene_contact.rs`:
 //!
-//! - **The friction cone is always stated.** The engine gives a file that names no cone the
-//!   pyramidal one, whose friction depends on the direction of sliding. [`SceneOptions::cone`]
-//!   decides instead, and overriding the file is reported in [`RefereeScene::import_notes`].
+//! - **The contact settings are always stated.** The engine gives a file that names no cone the
+//!   pyramidal one, whose friction depends on the direction of sliding, and its other defaults let
+//!   sticking contacts creep. [`SceneOptions::profile`] decides every contact setting instead (see
+//!   [`super::profile`]), and each setting that differs from the file's is reported in
+//!   [`RefereeScene::import_notes`].
 //! - **No contact is lost silently.** The engine skips a pair of shapes it cannot collide and only
 //!   raises a counter. [`RefereeScene::step`] turns that into a refusal, and the scene then refuses
 //!   to go on until [`RefereeScene::restore`]. Contacts that the engine merges because a pair has
@@ -20,7 +22,7 @@
 
 use fs_contact::broad_phase::MAX_SWEEP_ITEMS;
 use fs_ga::{Quat, Se3, So3, Vec3};
-use fs_io::mjcf::{MjcfKeyframe, parse_mjcf_str};
+use fs_io::mjcf::{MjcfKeyframe, MjcfOption, MjcfSolRef, parse_mjcf_str};
 use fs_io::urdf::UrdfParseOptions;
 use fs_mbd::articulated::JointKind;
 use fs_mbd_material::robot_import::{RobotImportOptions, import_urdf_str};
@@ -32,6 +34,8 @@ use fs_runtime::robotics_world::{
     ContactOutcome, ContactRegime, WorldCommand, WorldGeom, WorldShape, WorldStepReport,
 };
 
+use super::profile::ContactProfile;
+pub use super::profile::FrictionCone;
 use super::{Rational, RefereeRefusal, RefereeRefusalKind, RefereeState, digest};
 
 /// Error, in rad or m, at which a servo from [`RefereeScene::add_effort_servos`] gives full effort.
@@ -74,31 +78,12 @@ impl SceneRobot {
     }
 }
 
-/// Shape of the friction limit in the contact solve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FrictionCone {
-    /// The same friction in every direction of sliding.
-    Elliptic,
-    /// Four flat sides; friction then depends on the direction of sliding.
-    Pyramidal,
-}
-
-impl FrictionCone {
-    /// The keyword MJCF uses.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Elliptic => "elliptic",
-            Self::Pyramidal => "pyramidal",
-        }
-    }
-}
-
 /// Choices the caller makes when loading a scene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneOptions {
-    /// Friction cone to solve with, whatever the file says.
-    pub cone: FrictionCone,
+    /// Contact settings to solve with, whatever the file says. The registry's default unless a run
+    /// names another profile.
+    pub profile: ContactProfile,
     /// URDF only: attach the root link to the world by a free joint. MJCF states this itself.
     pub floating_base: bool,
 }
@@ -106,7 +91,7 @@ pub struct SceneOptions {
 impl Default for SceneOptions {
     fn default() -> Self {
         Self {
-            cone: FrictionCone::Elliptic,
+            profile: ContactProfile::default_profile(),
             floating_base: true,
         }
     }
@@ -138,6 +123,8 @@ pub struct SceneFacts {
     pub gravity_m_s2: [f64; 3],
     /// Step length the file asks for.
     pub file_step_s: f64,
+    /// Step length of the contact profile, which a run uses.
+    pub step_s: f64,
     pub cone: FrictionCone,
 }
 
@@ -223,25 +210,16 @@ pub struct RefereeScene {
     notes: Vec<ImportNote>,
     servos: Vec<Servo>,
     fault: Option<RefereeRefusal>,
+    profile: ContactProfile,
 }
 
 impl RefereeScene {
     /// Load an MJCF text.
     pub fn from_mjcf(xml: &str, options: &SceneOptions) -> Result<Self, RefereeRefusal> {
         let mut doc = parse_mjcf_str(xml).map_err(|e| import_refusal("mjcf", &e))?;
+        let file_step_s = doc.option.timestep_s;
         let mut notes = Vec::new();
-        if !doc.option.cone.eq_ignore_ascii_case(options.cone.as_str()) {
-            notes.push(ImportNote {
-                kind: "cone-override",
-                item: "option.cone".to_owned(),
-                detail: format!(
-                    "the file gives or defaults to {}; solved with {}",
-                    doc.option.cone,
-                    options.cone.as_str()
-                ),
-            });
-            doc.option.cone = options.cone.as_str().to_owned();
-        }
+        apply_profile(&mut doc.option, &options.profile, &mut notes)?;
         let mut scene = LoadedRoboticsScene::from_mjcf_doc(
             &doc,
             &RobotImportOptions::default(),
@@ -249,7 +227,7 @@ impl RefereeScene {
         )
         .map_err(|e| import_refusal("mjcf", &e))?;
         convert_keyframes(&mut scene, &doc.keyframes)?;
-        Self::finish(scene, options.cone, notes)
+        Self::finish(scene, &options.profile, file_step_s, notes)
     }
 
     /// Load a URDF text. A URDF has no ground and no actuators: see [`Self::add_ground`] and
@@ -261,17 +239,20 @@ impl RefereeScene {
         };
         let mut imported = import_urdf_str(xml, &UrdfParseOptions::default(), &import)
             .map_err(|e| import_refusal("urdf", &e))?;
-        // A URDF states no cone; the engine would fall back to MJCF's pyramidal default.
-        imported.option.cone = options.cone.as_str().to_owned();
+        // A URDF states no contact settings; the engine would fall back to MJCF's defaults, the
+        // pyramidal cone among them. Nothing of the file is overridden, so nothing is noted.
+        let file_step_s = imported.option.timestep_s;
+        apply_profile(&mut imported.option, &options.profile, &mut Vec::new())?;
         let scene =
             LoadedRoboticsScene::from_imported(&imported, &RoboticsImportOptions::default())
                 .map_err(|e| import_refusal("urdf", &e))?;
-        Self::finish(scene, options.cone, Vec::new())
+        Self::finish(scene, &options.profile, file_step_s, Vec::new())
     }
 
     fn finish(
         scene: LoadedRoboticsScene,
-        cone: FrictionCone,
+        profile: &ContactProfile,
+        file_step_s: f64,
         mut notes: Vec<ImportNote>,
     ) -> Result<Self, RefereeRefusal> {
         let model = scene.world.model();
@@ -293,8 +274,9 @@ impl RefereeScene {
             link_names: model.links().iter().map(|l| l.name().to_owned()).collect(),
             mass_kg: model.links().iter().map(|l| l.inertia().mass()).sum(),
             gravity_m_s2: gravity,
-            file_step_s: scene.default_dt_s,
-            cone,
+            file_step_s,
+            step_s: scene.default_dt_s,
+            cone: profile.cone,
         };
         Ok(Self {
             scene,
@@ -302,12 +284,19 @@ impl RefereeScene {
             notes,
             servos: Vec::new(),
             fault: None,
+            profile: profile.clone(),
         })
     }
 
     #[must_use]
     pub fn facts(&self) -> &SceneFacts {
         &self.facts
+    }
+
+    /// The contact settings this scene solves with.
+    #[must_use]
+    pub fn profile(&self) -> &ContactProfile {
+        &self.profile
     }
 
     /// Everything the import changed, inferred or left out. Belongs in the verb's envelope.
@@ -740,6 +729,93 @@ fn convert_keyframes(
             u.copy_from_slice(&[turned.x, turned.y, turned.z]);
         }
     }
+    Ok(())
+}
+
+/// Put the profile's settings over the file's, and note each one that differs from the file's.
+fn apply_profile(
+    option: &mut MjcfOption,
+    profile: &ContactProfile,
+    notes: &mut Vec<ImportNote>,
+) -> Result<(), RefereeRefusal> {
+    profile.check().map_err(|reason| {
+        RefereeRefusal::new(
+            RefereeRefusalKind::InvalidParameter { field: "profile" },
+            reason,
+        )
+    })?;
+    let mut note = |kind: &'static str, item: &str, file: String, used: String| {
+        notes.push(ImportNote {
+            kind,
+            item: item.to_owned(),
+            detail: format!(
+                "the file gives or defaults to {file}; solved with {used} (profile {})",
+                profile.name
+            ),
+        });
+    };
+    if !option.cone.eq_ignore_ascii_case(profile.cone.as_str()) {
+        note(
+            "cone-override",
+            "option.cone",
+            option.cone.clone(),
+            profile.cone.as_str().to_owned(),
+        );
+    }
+    if !option.solver.eq_ignore_ascii_case(profile.solver.as_mjcf()) {
+        let used = profile.solver.as_mjcf().to_owned();
+        note(
+            "profile-override",
+            "option.solver",
+            option.solver.clone(),
+            used,
+        );
+    }
+    let numbers = [
+        (
+            "option.iterations",
+            option.iterations as f64,
+            f64::from(profile.iterations),
+        ),
+        ("option.tolerance", option.tolerance, profile.tolerance),
+        ("option.impratio", option.impratio, profile.impratio),
+        (
+            "option.noslip_iterations",
+            option.noslip_iterations as f64,
+            f64::from(profile.noslip_iterations),
+        ),
+        ("option.timestep", option.timestep_s, profile.step_s()),
+    ];
+    for (item, file, used) in numbers {
+        if file.to_bits() != used.to_bits() {
+            note("profile-override", item, file.to_string(), used.to_string());
+        }
+    }
+    let solref = MjcfSolRef::TimeConstDampRatio {
+        timeconst_s: profile.contact_timeconst_s,
+        dampratio: 1.0,
+    };
+    if let Some(file) = option.o_solref.filter(|s| *s != solref) {
+        note(
+            "profile-override",
+            "option.o_solref",
+            format!("{file:?}"),
+            format!("{solref:?}"),
+        );
+    }
+    option.cone = profile.cone.as_str().to_owned();
+    option.solver = profile.solver.as_mjcf().to_owned();
+    option.iterations = profile.iterations as usize;
+    option.tolerance = profile.tolerance;
+    option.impratio = profile.impratio;
+    option.noslip_iterations = profile.noslip_iterations as usize;
+    option.timestep_s = profile.step_s();
+    // With the override flag the engine replaces the `solref` of every contact, and nothing else:
+    // margin, `solimp` and friction stay the file's while their override fields are empty.
+    option
+        .flags
+        .insert("override".to_owned(), "enable".to_owned());
+    option.o_solref = Some(solref);
     Ok(())
 }
 

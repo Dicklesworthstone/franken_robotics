@@ -5,15 +5,20 @@
 
 #![forbid(unsafe_code)]
 
+use frob_fsim::referee::profile::ContactProfile;
 use frob_fsim::referee::scene::{FrictionCone, RefereeScene, SceneOptions, SceneRobot};
 use frob_fsim::referee::{Rational, RefereeRefusalKind};
 
 const G: f64 = 9.81;
 const H: Rational = Rational::from_raw(1, 500);
 
+/// Load with the default profile, its friction cone replaced by `cone`.
 fn load(xml: &str, cone: FrictionCone) -> RefereeScene {
     let options = SceneOptions {
-        cone,
+        profile: ContactProfile {
+            cone,
+            ..ContactProfile::default_profile()
+        },
         ..SceneOptions::default()
     };
     RefereeScene::from_mjcf(xml, &options).unwrap_or_else(|e| panic!("load: {e}\n{xml}"))

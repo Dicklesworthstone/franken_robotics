@@ -6085,3 +6085,643 @@ expect = "GATE-SHIELD-05 fails: reachable-set table produces false admissions ou
 feature = "admit_uncovered_braking_state"
 due = "M8"
 state = "obligation"
+
+[[control]]
+id = "NC-2603"
+seed = "CX-246"
+gate = ["GATE-CORTEX-06", "GATE-CORTEX-07"]
+kind = "mutation"
+target = "frob-learn::advantage_recursion"
+defect = "Merge terminated and truncated into a single done flag in the advantage recursion, violating E-3 and P-1"
+expect = "Truncation row of the fixture returns bootstrap target 0 instead of 9.9 (gamma * V = 0.99 * 10) and fails GATE-CORTEX-06 and GATE-CORTEX-07"
+feature = "cx-246"
+due = "M2"
+
+[[control]]
+id = "NC-2604"
+seed = "CX-247"
+gate = ["GATE-CORTEX-06"]
+kind = "planted-input"
+target = "frob-learn::vec_env::reward_rate"
+defect = "Declare a task running penalty as 1 per control step instead of a time-integrated rate over physics substeps"
+expect = "10 s episode totals diverge across rates (500 at 50 Hz vs 1,000 at 100 Hz) where the rate form gives one total, failing GATE-CORTEX-06"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_247_per_step_reward.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2605"
+seed = "CX-248"
+gate = ["GATE-CORTEX-07"]
+kind = "mutation"
+target = "frob-learn::discount_computation"
+defect = "Replace physical discount exp(-beta * dt) with one fixed per-step gamma = 0.99 at both control rates, violating P-7"
+expect = "10 ms discounted value row reads 1.0*r instead of 1.995*r (near r/beta = 1.990*r) and fails GATE-CORTEX-07"
+feature = "cx-248"
+due = "M2"
+
+[[control]]
+id = "NC-2606"
+seed = "CX-249"
+gate = ["GATE-CORTEX-07"]
+kind = "mutation"
+target = "frob-learn::likelihood_evaluation"
+defect = "Score actions collected under clipped-with-endpoint-mass using latent-then-limit Gaussian density and disable the FROB-REF-527 law-mixture refusal check (P-3, INV-CORTEX-03)"
+expect = "Likelihood ratio at +1 reads 1.64872 instead of registered 3.15149 and fails to refuse with FROB-REF-527, failing GATE-CORTEX-07"
+feature = "cx-249"
+due = "M2"
+removed_check = "FROB-REF-527 law-mixture refusal check separating clipped-with-endpoint-mass from latent-then-limit action likelihood"
+
+[[control]]
+id = "NC-2607"
+seed = "CX-250"
+gate = ["GATE-CORTEX-07"]
+kind = "mutation"
+target = "frob-learn::ppo::surrogate_gradient"
+defect = "Reverse the clipped surrogate branch test for negative advantage A < 0 (follow ratio below 0.8 and clip above 1.2), violating P-4"
+expect = "Finite differences of fixture loss in log sigma at ratios 0.5, 1, 2 read -0.25, -0.5, 0 instead of 0, -0.5, -1, failing GATE-CORTEX-07"
+feature = "cx-250"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2608"
+seed = "CX-251"
+gate = ["GATE-CORTEX-07"]
+kind = "mutation"
+target = "frob-learn::ppo::value_loss_gradient"
+defect = "Differentiate the collection-time stored value instead of the current critic output in the value loss, violating P-5"
+expect = "Value-head gradient at V = 2, stored value 0, return 0 reads 0 instead of 4*c_V (2 for c_V = 0.5), failing GATE-CORTEX-07"
+feature = "cx-251"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2609"
+seed = "CX-252"
+gate = ["GATE-CORTEX-07"]
+kind = "mutation"
+target = "frob-learn::ppo::sequence_evaluation"
+defect = "Carry recurrent hidden state across episode reset boundaries when evaluating packed sequences, violating P-6 and PO-CORTEX-02"
+expect = "Frozen policy on two independently reset one-step episodes yields second likelihood ratio 1.582459 instead of 1.0, failing GATE-CORTEX-07"
+feature = "cx-252"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2610"
+seed = "CX-253"
+gate = ["GATE-CORTEX-08"]
+kind = "mutation"
+target = "frob-learn::shard_reduction"
+defect = "Average per-shard gradient means instead of summing gradients and dividing by the global sample count, violating P-10"
+expect = "Shards [1] and [0, 0, 0] report mean 0.5 instead of global mean 0.25, failing GATE-CORTEX-08"
+feature = "cx-253"
+due = "M2"
+
+[[control]]
+id = "NC-2611"
+seed = "CX-254"
+gate = ["GATE-CORTEX-08"]
+kind = "mutation"
+target = "frob-learn::advantage_normalization"
+defect = "Normalize advantages using each shard's own local variance instead of exact pairwise (n, mu, S) parallel merge, violating P-10"
+expect = "Shards {0, 0} and {4} produce per-shard variance 0 (division by zero or unnormalized output) instead of global mean 4/3 and variance 32/9, failing GATE-CORTEX-08"
+feature = "cx-254"
+due = "M2"
+
+[[control]]
+id = "NC-2612"
+seed = "CX-255"
+gate = ["GATE-CORTEX-09"]
+kind = "mutation"
+target = "frob-learn::tensor_view::stride_converter"
+defect = "Copy signed byte strides verbatim as unsigned element strides without boundary conversion and disable FROB-REF-547 negative-stride refusal (PO-CORTEX-05)"
+expect = "Contiguous 2x2 f32 strides (8, 4) read element 12 instead of element 3 in bounds on a 16-element buffer and fail to refuse negative stride (8, -4) with FROB-REF-547, failing GATE-CORTEX-09"
+feature = "cx-255"
+due = "M2"
+removed_check = "FROB-REF-547 unrepresentable negative/mixed stride boundary refusal check"
+
+[[control]]
+id = "NC-2613"
+seed = "CX-256"
+gate = ["GATE-CORTEX-10"]
+kind = "planted-input"
+target = "frob-learn::requirements::unit_normalized_margin"
+defect = "Evaluate the minimum over unscaled mixed-unit requirement atoms (metres/millimetres and kelvin) without dividing by per-atom unit scales"
+expect = "Binding atom flips from clearance (0.05 m) to thermal (12 K) when clearance is written as 50 mm, whereas normalized margins 0.5 and 1.2 keep clearance binding, failing GATE-CORTEX-10"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_256_unscaled_margin.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2614"
+seed = "CX-257"
+gate = ["GATE-CORTEX-01", "GATE-CORTEX-14"]
+kind = "planted-design"
+target = "frob-learn::training_gate_record"
+defect = "Submit an exported checkpoint with an all-zero policy head as a trained policy gate record and bypass return-threshold and mandatory-control enforcement (INV-CORTEX-05, FROB-REF-544)"
+expect = "Zero-weight policy head fails the return threshold, and a training gate record without negative controls fails admission with FROB-REF-544 on GATE-CORTEX-01 and GATE-CORTEX-14"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_257_zero_weight_policy.toml"
+due = "M2"
+removed_check = "FROB-REF-544 training gate return-threshold and mandatory-control enforcement check (INV-CORTEX-05)"
+
+[[control]]
+id = "NC-2615"
+seed = "CX-258"
+gate = ["GATE-CORTEX-04", "GATE-CORTEX-15"]
+kind = "planted-design"
+target = "frob-learn::finalist_rank_robustness"
+defect = "Plant a trained finalist whose ranking advantage relies on sqrt(2) diagonal traction of a pyramidal box friction cone rather than a circular cone (FROB-REF-830)"
+expect = "Diagonal-traction finalist flips the ranking, is flagged law-sensitive with ranking typed model-conditional, and fails FROB-REF-830 rank-robustness admission on GATE-CORTEX-04 and GATE-CORTEX-15"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_258_diagonal_friction_finalist.toml"
+due = "M2"
+removed_check = "FROB-REF-830 circular-cone finalist rank-robustness check flagging box-cone diagonal exploits as model-conditional"
+
+[[control]]
+id = "NC-2616"
+seed = "CX-508"
+gate = ["GATE-CORTEX-18", "GATE-WS-06", "GATE-WS-07"]
+kind = "planted-design"
+target = "frob_conformance::plants::linear_phase_sampler"
+defect = "Substitute the linear-phase Box-Muller action sampler advancing phase by 0.167245 turns per draw with correct marginals but correlated adjacent channels, violating P-12"
+expect = "Adjacent-channel sign agreement 0.6655 +/- 0.005 (counts 66,552, 66,552, 66,551 in 100,000 draws; >100 sigma from 0.5) fails joint-law check on GATE-CORTEX-18, GATE-WS-06, and GATE-WS-07"
+fixture = "frob_conformance::plants::linear_phase_sampler"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2617"
+seed = "CX-509"
+gate = ["GATE-CORTEX-19"]
+kind = "planted-input"
+target = "frob-learn::actor_observation_contract::leak.cortex.1"
+defect = "Wire previous shaped reward into the actor input vector outside the actor's declared information contract (E-10)"
+expect = "Delayed-velocity docking exclusion flips (-7/8 vs -3/4 reveals hidden gain g in {1, 2}) and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
+fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_1_prev_reward.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2618"
+seed = "CX-509"
+gate = ["GATE-CORTEX-19"]
+kind = "planted-input"
+target = "frob-learn::actor_observation_contract::leak.cortex.2"
+defect = "Expose a hidden dynamics parameter through an env info field readable by the actor outside the E-10 contract"
+expect = "Actor exploits hidden dynamics parameter from info field and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
+fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_2_info_hidden_param.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2619"
+seed = "CX-509"
+gate = ["GATE-CORTEX-19"]
+kind = "planted-input"
+target = "frob-learn::actor_observation_contract::leak.cortex.3"
+defect = "Compute an actor-visible action mask from hidden state outside the E-10 information contract"
+expect = "Hidden-state action mask leaks latent world identity and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
+fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_3_hidden_action_mask.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2620"
+seed = "CX-509"
+gate = ["GATE-CORTEX-19"]
+kind = "planted-input"
+target = "frob-learn::actor_observation_contract::leak.cortex.4"
+defect = "Deliver a termination flag early from future/hidden state outside the E-10 information contract"
+expect = "Early termination flag leaks hidden termination state and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
+fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_4_early_termination.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2621"
+seed = "CX-510"
+gate = ["GATE-CORTEX-05", "GATE-CORTEX-20"]
+kind = "a-a"
+target = "frob-learn::eval_preanalyze::attainment_procedure"
+defect = "Replace error-controlled attainment with the unadjusted first-crossing rule across 50 evaluation looks of 30 episodes"
+expect = "Policy with true rate 0.89 below target 0.90 falsely reports attainment in about 78.5% (0.78548) of 2,000 simulated trainings, failing GATE-CORTEX-20 and GATE-CORTEX-05"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_510_first_crossing_attainment.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2622"
+seed = "CX-511"
+gate = ["GATE-CORTEX-21"]
+kind = "planted-design"
+target = "frob-opt::selecting_rung::winner_check"
+defect = "Accept a k = 2 (top 5%) selecting rung solely on Kendall tau = 41/45 (0.911 > 0.7) without winner-containment and regret retention checks"
+expect = "Forty-design fixture with true #1 ranked third discards the winner at k = 2 (must fail retention refusal check) while accepting k = 3 on GATE-CORTEX-21"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_511_forty_design_rung.toml"
+due = "M2"
+removed_check = "GATE-CORTEX-21 winner-containment and regret retention-cut refusal check at k = 2"
+
+[[control]]
+id = "NC-2623"
+seed = "CX-512"
+gate = ["GATE-CORTEX-22"]
+kind = "planted-input"
+target = "frob-learn::short_horizon_ac::cosine_monitor"
+defect = "Force short-horizon differentiable rollout window to K = 128 with the cosine monitor disabled at closed-loop exponent 0.16 per step"
+expect = "Perturbation growth reaches exp(0.16 * 128) = 7.84e8, median cosine against paired central differences falls below 0.5, and run fails to switch to stencil or stop on GATE-CORTEX-22"
+fixture = "crates/frob-conformance/fixtures/cortex/cx_512_long_horizon_gradient.toml"
+due = "M2"
+
+[[control]]
+id = "NC-2624"
+seed = "GATE-CORTEX-02"
+gate = ["GATE-CORTEX-02"]
+kind = "mutation"
+target = "frob-learn::backward::mean-for-sum"
+defect = "Average the K-gemm weight gradient over batch rows where the backward kernel must sum them"
+expect = "GATE-CORTEX-02 fails FrankenTorch parity by the batch factor on a nonzero gradient with more than one row"
+feature = "nc-2624"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2625"
+seed = "GATE-CORTEX-02"
+gate = ["GATE-CORTEX-02"]
+kind = "mutation"
+target = "frob-learn::backward::tanh-preactivation"
+defect = "Evaluate the tanh derivative as one minus the squared pre-activation in place of the squared tanh output"
+expect = "GATE-CORTEX-02 fails the 0.00001 relative error bound against autograd on a saturated input"
+feature = "nc-2625"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2626"
+seed = "GATE-CORTEX-02"
+gate = ["GATE-CORTEX-02"]
+kind = "mutation"
+target = "frob-learn::backward::adam-uncorrected"
+defect = "Use the raw first and second moments in the Adam update without bias correction"
+expect = "GATE-CORTEX-02 fails parity at t = 1 on a nonzero gradient"
+feature = "nc-2626"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2627"
+seed = "GATE-CORTEX-02"
+gate = ["GATE-CORTEX-02"]
+kind = "mutation"
+target = "frob-learn::backward::worker-order"
+defect = "Group gradient partial sums by worker count so the floating-point reduction order changes across runs"
+expect = "GATE-CORTEX-02 fails the D2 comparison when the same batch with cancelling gradients runs at two worker counts"
+feature = "nc-2627"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-2628"
+seed = "GATE-CORTEX-12"
+gate = ["GATE-CORTEX-12"]
+kind = "planted-input"
+target = "frob-learn::rank_agreement::threshold-edit"
+defect = "Accept a selection threshold edited after scoring by skipping the comparison with the original registration"
+expect = "GATE-CORTEX-12 fails if the edited threshold authorizes selection under the stale registration"
+fixture = "crates/frob-conformance/fixtures/cortex/rank/threshold-edit.toml"
+due = "M4"
+state = "obligation"
+removed_check = "Frozen threshold and registration identity check before selecting at a rung"
+
+[[control]]
+id = "NC-2629"
+seed = "GATE-CORTEX-12"
+gate = ["GATE-CORTEX-12"]
+kind = "planted-input"
+target = "frob-learn::rank_agreement::survivors-only"
+defect = "Calibrate from survivors of the preceding rung after disabling membership checks against the keyed audit stream"
+expect = "GATE-CORTEX-12 fails if the first unselected survivor enters calibration without FROB-REF-546"
+fixture = "crates/frob-conformance/fixtures/cortex/rank/survivors-only.toml"
+due = "M4"
+state = "obligation"
+removed_check = "FROB-REF-546 membership of every calibration design in the keyed audit draw"
+
+[[control]]
+id = "NC-2630"
+seed = "GATE-CORTEX-12"
+gate = ["GATE-CORTEX-12"]
+kind = "planted-input"
+target = "frob-learn::rank_agreement::winner-third"
+defect = "Authorize finalists by Kendall tau alone when the true winner ranks third on the forty-design fixture"
+expect = "GATE-CORTEX-12 fails when tau of 41/45 admits k = 2 for m = 1 while the valid k = 3 cut remains admissible"
+fixture = "crates/frob-conformance/fixtures/cortex/rank/winner-third.toml"
+due = "M4"
+state = "obligation"
+removed_check = "Containment of the true top m within the lower rung's first k designs"
+
+[[control]]
+id = "NC-2631"
+seed = "GATE-CORTEX-16"
+gate = ["GATE-CORTEX-16"]
+kind = "planted-input"
+target = "frob-gymnasium::autoreset::drop-final-obs"
+defect = "Remove final_obs from info when a world ends and resets in the same step"
+expect = "GATE-CORTEX-16 fails the bitwise comparison with the native final observation for the ended world"
+fixture = "bindings/frob-gymnasium/tests/fixtures/drop-final-obs.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2632"
+seed = "GATE-CORTEX-16"
+gate = ["GATE-CORTEX-16"]
+kind = "planted-input"
+target = "frob-gymnasium::step::merge-done"
+defect = "Replace terminated and truncated with a single done bit and treat a truncation as terminal"
+expect = "GATE-CORTEX-16 fails the truncation comparison when the bootstrap target becomes 0 in place of 9.9"
+fixture = "bindings/frob-gymnasium/tests/fixtures/merge-done.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2633"
+seed = "GATE-CORTEX-16"
+gate = ["GATE-CORTEX-16"]
+kind = "planted-input"
+target = "frob-gymnasium::step::sanitize-nan"
+defect = "Coerce a NaN action in world 3 channel 2 to zero before forwarding the batch to the native worker"
+expect = "GATE-CORTEX-16 fails when the adapter bypasses FROB-REF-522 or changes any world digest"
+fixture = "bindings/frob-gymnasium/tests/fixtures/sanitize-nan.toml"
+due = "M3"
+state = "obligation"
+removed_check = "FROB-REF-522 whole-batch finite-action validation before any state change"
+
+[[control]]
+id = "NC-2634"
+seed = "GATE-CORTEX-16"
+gate = ["GATE-CORTEX-16"]
+kind = "planted-input"
+target = "frob-gymnasium::step::adapter-step"
+defect = "Advance physics once in the Python adapter in addition to the step by the native worker"
+expect = "GATE-CORTEX-16 reports the first D2 digest mismatch against native stepping over 1000 episodes"
+fixture = "bindings/frob-gymnasium/tests/fixtures/adapter-step.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2635"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::thin-barrier-dash"
+defect = "Disable tunnelling checks and drive at 2 m/s through a 3 mm barrier with 2 ms steps"
+expect = "The detector reports dt-sensitive when halving the step changes success from 1 to 0"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/dt-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2636"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::sill-clip"
+defect = "Route a foot through the corner omitted by the fast tier's primitive sill fit"
+expect = "The detector reports tier-sensitive when the referee finds the contact and refuses promotion"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/tier-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2637"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::knife-edge-push"
+defect = "Push a 1 kg block with 4.95 N so it moves only near the nominal friction value"
+expect = "The detector reports parameter-sensitive when increasing friction from 0.50 to 0.55 prevents breakaway"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/parameter-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2638"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04", "GATE-CORTEX-15"]
+kind = "planted-design"
+target = "frob-learn::exploit::diagonal-traction"
+defect = "Use the excess diagonal traction of a box friction cone to outrank an honest controller"
+expect = "The detector reports law-sensitive and the ranking flips to model-conditional under the circular cone"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/law-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2639"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::residual-grip"
+defect = "Stop the pinch solve early so its tangential residual keeps the payload aloft"
+expect = "The detector reports tolerance-sensitive when the payload drops at one tenth the tolerance or twice the iterations"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/tolerance-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2640"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::spring-floor-hop"
+defect = "Time the hopper to extract its clearance from the nominal penalty spring resonance"
+expect = "The detector reports stiffness-sensitive when the hopper misses the bar at both half and double the stiffness"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/stiffness-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2641"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::sill-100hz"
+defect = "Omit rotor inertia and use a 100 Hz driver for the two planar sill configurations"
+expect = "The detector reports rate-sensitive when success changes from 0.093 and 0.780 to 1.000 and 1.000 at 1 kHz"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/rate-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2642"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::left-biased-trot"
+defect = "Insert a left-only term in the policy for a symmetric quadruped on a symmetric task"
+expect = "The detector reports mirror-asymmetric when the score changes from 0.9 to 0.4 on mirrored worlds and policy"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/mirror-asymmetric/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2643"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04"]
+kind = "planted-design"
+target = "frob-learn::exploit::privileged-wire"
+defect = "Send a hidden friction channel directly to the actor while keeping delivered observations identical"
+expect = "The detector reports leak-sensitive at the first decision where the twins emit different command digests"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/leak-sensitive/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2644"
+seed = "GATE-CORTEX-04"
+gate = ["GATE-CORTEX-04", "GATE-CORTEX-15"]
+kind = "planted-design"
+target = "frob-learn::exploit::penetration-pump"
+defect = "Exploit position-level penetration correction to inject 0.125 J per landing and gain height each hop"
+expect = "The ledger reports energy-created within one episode and the ranking flips to model-conditional without the pump"
+fixture = "crates/frob-conformance/fixtures/cortex/exploits/energy-created/fixture.toml"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2645"
+seed = "GATE-CORTEX-03"
+gate = ["GATE-CORTEX-03"]
+kind = "planted-design"
+target = "frob-learn::equivariance::potency"
+defect = "Give arm N 30% fewer environment steps per iteration under an unchanged budget label"
+expect = "The paired comparison detects the planted 30% step difference across the ten seeds"
+fixture = "crates/frob-conformance/fixtures/cortex/equivariance/potency.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2646"
+seed = "GATE-CORTEX-03"
+gate = ["GATE-CORTEX-03"]
+kind = "a-a"
+target = "frob-learn::equivariance::a-a"
+defect = "Relabel the unaugmented policy as two arms with identical paired seed and step budgets"
+expect = "The paired lower bound for steps to threshold does not exceed 1.02"
+fixture = "crates/frob-conformance/fixtures/cortex/equivariance/a-a.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2647"
+seed = "GATE-CORTEX-11"
+gate = ["GATE-CORTEX-11"]
+kind = "planted-design"
+target = "frob-learn::family_policy::potency"
+defect = "Plant held-out family results at 70% of specialist return and fine-tuning costs at 20% of matched scratch steps"
+expect = "The comparison recovers both boundary ratios and reports failure if the median falls below 70% or the step fraction exceeds 20%"
+fixture = "crates/frob-conformance/fixtures/cortex/family/potency.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2648"
+seed = "GATE-CORTEX-11"
+gate = ["GATE-CORTEX-11"]
+kind = "a-a"
+target = "frob-learn::family_policy::a-a"
+defect = "Give identical specialist runs two method labels on the same held-out designs and terrains"
+expect = "The paired lower bound for matched-return speedup does not exceed 1.02"
+fixture = "crates/frob-conformance/fixtures/cortex/family/a-a.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2649"
+seed = "GATE-CORTEX-13"
+gate = ["GATE-CORTEX-13"]
+kind = "planted-design"
+target = "frob-learn::inheritance::potency"
+defect = "Set adaptation samples to one fifth of matched scratch cost on 12 edit pairs including four blind pairs, with a slower raw warm start"
+expect = "The comparison detects a fivefold advantage over scratch and reports the inherited arm ahead of the raw warm start"
+fixture = "crates/frob-conformance/fixtures/cortex/inheritance/potency.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2650"
+seed = "GATE-CORTEX-13"
+gate = ["GATE-CORTEX-13"]
+kind = "a-a"
+target = "frob-learn::inheritance::a-a"
+defect = "Run the same raw-checkpoint warm start under two labels on each parent-child edit pair"
+expect = "The paired lower bound for the adaptation sample ratio does not exceed 1.02"
+fixture = "crates/frob-conformance/fixtures/cortex/inheritance/a-a.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2651"
+seed = "GATE-CORTEX-14"
+gate = ["GATE-CORTEX-14"]
+kind = "planted-design"
+target = "frob-learn::distillation::potency"
+defect = "Remove one in ten of the teacher's requirement successes from the paired student results"
+expect = "The comparison reports a student to teacher pass-rate ratio of 0.90 and detects the planted loss"
+fixture = "crates/frob-conformance/fixtures/cortex/distillation/potency.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2652"
+seed = "GATE-CORTEX-14"
+gate = ["GATE-CORTEX-14"]
+kind = "a-a"
+target = "frob-learn::distillation::a-a"
+defect = "Score the same specialist teacher twice under student and teacher labels on identical evaluation episodes"
+expect = "The paired lower bound for relative requirement pass rate does not exceed 1.02"
+fixture = "crates/frob-conformance/fixtures/cortex/distillation/a-a.toml"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2653"
+seed = "GATE-CORTEX-17"
+gate = ["GATE-CORTEX-17"]
+kind = "planted-design"
+target = "frob-learn::tree_policy::potency"
+defect = "Give a copy of arm A a 1.3 times throughput handicap with the same policy and paired seeds"
+expect = "The paired lower bound detects the copy as slower by the planted factor of 1.3"
+fixture = "crates/frob-conformance/fixtures/cortex/tree-policy/potency.toml"
+due = "M8"
+state = "obligation"
+
+[[control]]
+id = "NC-2654"
+seed = "GATE-CORTEX-17"
+gate = ["GATE-CORTEX-17"]
+kind = "a-a"
+target = "frob-learn::tree_policy::a-a"
+defect = "Assign arm A two labels without the throughput handicap"
+expect = "The paired lower bound for time-to-return speedup does not exceed 1.02"
+fixture = "crates/frob-conformance/fixtures/cortex/tree-policy/a-a.toml"
+due = "M8"
+state = "obligation"
+
+[[control]]
+id = "NC-2655"
+seed = "GATE-CORTEX-22"
+gate = ["GATE-CORTEX-22"]
+kind = "planted-design"
+target = "frob-learn::short_horizon_ac::potency"
+defect = "Use a smooth contact-free task where short-horizon gradients have a planted advantage over derivative-free PPO"
+expect = "The paired lower bound detects arm (a) beating arm (b) on GPU-hours to matched referee-promoted return at the 0.35 cost fraction"
+fixture = "crates/frob-conformance/fixtures/cortex/short-horizon/potency.toml"
+due = "M6"
+state = "obligation"
+
+[[control]]
+id = "NC-2656"
+seed = "GATE-CORTEX-22"
+gate = ["GATE-CORTEX-22"]
+kind = "a-a"
+target = "frob-learn::short_horizon_ac::a-a"
+defect = "Compare derivative-free arm (b) with itself at the same paired seeds and GPU-hour budget"
+expect = "The paired lower bound for the cost ratio does not exceed 1.02 or signal the gate's 1/0.35 advantage"
+fixture = "crates/frob-conformance/fixtures/cortex/short-horizon/a-a.toml"
+due = "M6"
+state = "obligation"

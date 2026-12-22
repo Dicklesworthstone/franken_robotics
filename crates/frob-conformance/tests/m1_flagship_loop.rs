@@ -29,13 +29,17 @@ use frob_analyze::{DesignCheckInput, run_design_check_8_stage};
 use frob_arena::VerdictKind;
 use frob_arena::metrics::EpisodeOutcome;
 use frob_arena::registry::SplitPartition;
-use frob_arena::runner::issue_tested_scorecard_claim;
+use frob_arena::runner::{
+    DoorwayRefusalCode, RecordedEpisode, RecordedScorecard, RunId, RunSource, RunSourceError,
+    StoredEpisodeRecord, StoredRunRecord, WorldAddress, issue_tested_scorecard_claim,
+};
 use frob_arena::scorecard::Scorecard;
 use frob_arena::study::eprocess_mlmc::{EProcessVerdict, OnsBettingEProcess};
 use frob_cert::{Verdict, audit_bytes, audit_bytes_with_query, limits::COMPILED_LIMITS};
 use frob_contact::{ContactProblem, solve_lorentz_socp};
 use frob_control::{QuadrupedStanceController, RightInvariantEkf, Se23State};
 use frob_core::evidence::{DetClass, EvidenceClass, FlagSet, TierMeet};
+use frob_core::id::hash_blob;
 use frob_core::proof::{OrderedPorts, PortId, Ratio};
 use frob_core::qty::{Current, Energy, Resistance, TorqueConstant, Voltage};
 use frob_dyn::{
@@ -187,20 +191,59 @@ fn threshold_cart_60mm_vs_75mm_either_design_can_lose_and_8_stage_design_check()
     );
     assert_eq!(scorecard.total_episodes, 3);
     assert_eq!(scorecard.total_infeasible, 1);
+    assert!(!scorecard.authorization.execution_authorized.as_bool());
 
-    let issued = issue_tested_scorecard_claim(
-        scorecard,
+    // RC2-06: hand-typed outcomes without recorded ledger runs cannot obtain a Tested claim.
+    struct EmptyRunSource;
+    impl RunSource for EmptyRunSource {
+        fn lookup_run(&self, _: &RunId) -> Result<Option<StoredRunRecord>, RunSourceError> {
+            Ok(None)
+        }
+        fn lookup_episode(
+            &self,
+            _: &RunId,
+            _: WorldAddress,
+        ) -> Result<Option<StoredEpisodeRecord>, RunSourceError> {
+            Ok(None)
+        }
+    }
+
+    let unrecorded_run = RunId::new("r:unrecorded-hand-typed-cart").expect("run id");
+    let recorded_episodes: Vec<RecordedEpisode> = outcomes
+        .iter()
+        .enumerate()
+        .map(|(idx, &outcome)| RecordedEpisode {
+            run: unrecorded_run.clone(),
+            world: WorldAddress::recorded(1, idx as u32, 0),
+            trace_digest: hash_blob(format!("invented-cart-trace-{idx}").as_bytes()),
+            outcome,
+        })
+        .collect();
+    let recorded = RecordedScorecard::build(
+        "m1-threshold-cart-60-vs-75",
+        "threshold-cart-60",
+        "c:invented-controller",
+        &[(
+            "lip-12mm-high-load",
+            SplitPartition::ConfirmHeldOut,
+            &recorded_episodes,
+        )],
+        false,
+    );
+    let refusal = issue_tested_scorecard_claim(
+        recorded,
+        &EmptyRunSource,
         TierMeet::Static,
         DetClass::D1CrossBackend,
         FlagSet::new(),
-    );
-    assert_eq!(issued.claim.class(), EvidenceClass::Tested);
-    assert!(
-        !issued
-            .scorecard
-            .authorization
-            .execution_authorized
-            .as_bool()
+    )
+    .expect_err("hand-typed outcomes without ledger runs must be refused");
+    assert_eq!(refusal.code, DoorwayRefusalCode::MissingRun);
+    assert_eq!(refusal.task_name, "lip-12mm-high-load");
+    assert_eq!(refusal.row_index, 0);
+    assert_eq!(
+        refusal.run_id.as_deref(),
+        Some("r:unrecorded-hand-typed-cart")
     );
 }
 

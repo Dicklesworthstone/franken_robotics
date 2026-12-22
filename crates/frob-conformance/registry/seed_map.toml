@@ -199,6 +199,71 @@ plant = "N22a-26:planted_acceptance_request"
 nc = "NC-2587"
 
 [[entry]]
+seed = "CX-246"
+plant = "N23a-07:cx-246"
+nc = "NC-2603"
+
+[[entry]]
+seed = "CX-247"
+plant = "BD-192:cx-247"
+nc = "NC-2604"
+
+[[entry]]
+seed = "CX-248"
+plant = "N23a-07:cx-248"
+nc = "NC-2605"
+
+[[entry]]
+seed = "CX-249"
+plant = "N23a-08:cx-249"
+nc = "NC-2606"
+
+[[entry]]
+seed = "CX-250"
+plant = "BD-197:cx-250"
+nc = "NC-2607"
+
+[[entry]]
+seed = "CX-251"
+plant = "BD-197:cx-251"
+nc = "NC-2608"
+
+[[entry]]
+seed = "CX-252"
+plant = "BD-197:cx-252"
+nc = "NC-2609"
+
+[[entry]]
+seed = "CX-253"
+plant = "N23a-19:cx-253"
+nc = "NC-2610"
+
+[[entry]]
+seed = "CX-254"
+plant = "N23a-19:cx-254"
+nc = "NC-2611"
+
+[[entry]]
+seed = "CX-255"
+plant = "BD-193:cx-255"
+nc = "NC-2612"
+
+[[entry]]
+seed = "CX-256"
+plant = "N23a-05:cx-256"
+nc = "NC-2613"
+
+[[entry]]
+seed = "CX-257"
+plant = "BD-198:cx-257"
+nc = "NC-2614"
+
+[[entry]]
+seed = "CX-258"
+plant = "N23b-08:cx-258"
+nc = "NC-2615"
+
+[[entry]]
 seed = "CX-326"
 plant = "BD-389:cx-326"
 nc = "NC-1459"
@@ -267,6 +332,46 @@ nc = "NC-1858"
 seed = "CX-383"
 plant = "N36p1-02:full-referee-coverage-claim"
 nc = "NC-2557"
+
+[[entry]]
+seed = "CX-508"
+plant = "N33c-37:linear_phase_sampler"
+nc = "NC-2616"
+
+[[entry]]
+seed = "CX-509"
+plant = "N23b-32:leak.cortex.1"
+nc = "NC-2617"
+
+[[entry]]
+seed = "CX-509"
+plant = "N23b-32:leak.cortex.2"
+nc = "NC-2618"
+
+[[entry]]
+seed = "CX-509"
+plant = "N23b-32:leak.cortex.3"
+nc = "NC-2619"
+
+[[entry]]
+seed = "CX-509"
+plant = "N23b-32:leak.cortex.4"
+nc = "NC-2620"
+
+[[entry]]
+seed = "CX-510"
+plant = "N23b-34:cx-510"
+nc = "NC-2621"
+
+[[entry]]
+seed = "CX-511"
+plant = "N23b-35:cx-511"
+nc = "NC-2622"
+
+[[entry]]
+seed = "CX-512"
+plant = "N23b-39:cx-512"
+nc = "NC-2623"
 
 [[entry]]
 seed = "CX-513"

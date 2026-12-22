@@ -57,6 +57,7 @@ else
 fi
 
 for needle in \
+  'e2e_plant skip-verdict-check' \
   'eval run two-latch' \
   'verdict-mismatch' \
   'trace-digest-mismatch' \

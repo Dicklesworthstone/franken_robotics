@@ -37,18 +37,15 @@ export CARGO_TARGET_DIR
 
 claim_tool=(cargo run --quiet --config profile.dev.debug=0 -j 1 -p frob-chronicle --example claim_scorecard --)
 
-if [ "${E2E_PLANT:-}" = "skip-verdict-check" ]; then
-  e2e_step plant "Planted negative control: remove verdict check via rc2-06-skip-verdict-check"
-  e2e_expect_caught plant_wrong_verdict -- \
-    cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
-    --features rc2-06-skip-verdict-check --test tested_claim_doorway \
-    wrong_verdict_is_refused_and_names_exact_row -- --test-threads=1
-  exit 0
+arena_extra_args=()
+if e2e_plant skip-verdict-check; then
+  arena_extra_args=(--features rc2-06-skip-verdict-check)
 fi
 
 e2e_step unit "Run frob-arena & frob-chronicle doorway tests, compile-fail barriers, and negative control"
 e2e_cmd --name arena_doorway_unit -- \
   cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
+  ${arena_extra_args[@]+"${arena_extra_args[@]}"} \
   --test tested_claim_doorway -- --test-threads=1
 for case_name in \
   accept_verified_referee_runs_mints_tested_claim \
@@ -63,6 +60,9 @@ for case_name in \
   e2e_assert_eq "unit_${case_name}" \
     "$(awk -v n="$case_name" '$1=="test" && $2==n && $NF=="ok"{found++}END{print found+0}' "$E2E_LAST_STDOUT")" 1
 done
+if e2e_plant skip-verdict-check; then
+  exit 1
+fi
 
 e2e_cmd --name bare_scorecard_compile_fail -- \
   cargo test --config profile.test.debug=0 -j 1 -p frob-arena \

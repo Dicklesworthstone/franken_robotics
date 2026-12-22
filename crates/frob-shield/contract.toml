@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-shield (RCB-19, RCB-09, N34-08).
+# Machine-readable crate contract for frob-shield (RCB-19, RCB-09, N34-08, N22c-49).
 
 [crate]
 name = "frob-shield"
@@ -7,7 +7,15 @@ rank = 1
 plane = "decision"
 determinism = "D1"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-SHIELD-01",
+  "GATE-SHIELD-02",
+  "GATE-SHIELD-03",
+  "GATE-SHIELD-04",
+  "GATE-SHIELD-05",
+  "GATE-SHIELD-06",
+  "GATE-SHIELD-07",
+]
 refusals = []
 
 [budgets]
@@ -23,3 +31,131 @@ on_calibration = "reference-path"
 [api.float_ok]
 "cbf_guard" = "Discrete-time CBF barrier margin h(x), decay rate alpha, optimal-transport probability marginals, Sinkhorn cost matrices, and <30 ns CBF-QP projection (RCB-15, RCB-19)."
 "sos_synth" = "Compiled O(d^2) SOS quadratic barrier weights, class-K gamma, Wasserstein-1 DRO radius, CVaR_alpha quantiles, and .fenergy barrier margin (RCB-15)."
+
+# Reflex shield chapter (§22.18, §22.21, §22.25, §40) owner declarations registered by N22c-49.
+# Kill-gate owner declarations (KILL-ENERGY, KILL-SHIELD, KILL-TUBE) are written by their
+# deciding beads (N22b-16, N22b-28, N22b-36) per N22c-49 §3 and N40-30.
+
+[[gate]]
+id = "GATE-SHIELD-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["10000", "0", "5", "1"]
+criterion = "Energy tier: the worked card reproduces; no exceedance over 10⁴ randomized contact sequences with μ in [0, 5], restitution in [0, 1] and every contact law; a budget with a planted unlisted spring is refused; a payload-only budget shows an exceedance."
+criteria = [
+  { quantity = "randomized_contact_sequences", unit = "count", op = ">=", value = "10000", site = "referee" },
+  { quantity = "energy_exceedances", unit = "count", op = "=", value = "0", site = "referee" },
+  { quantity = "friction_upper_bound", unit = "ratio", op = "=", value = "5", site = "referee" },
+  { quantity = "restitution_upper_bound", unit = "ratio", op = "=", value = "1", site = "referee" },
+]
+measured_by = ["N22b-15", "BD-337"]
+script = "scripts/e2e/gate_shield_01.sh"
+kill = "KILL-ENERGY"
+bet = "BET-25"
+notes = "N22b-15 runs the campaign and records the row; capstone BD-337 closes on its receipt and records nothing. Due at M4 per register resolution (RES-MS-12); read by KILL-ENERGY (N22b-16)."
+
+[[gate]]
+id = "GATE-SHIELD-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1", "0.5"]
+criterion = "The single-row projection equals the exact minimizer with zero box violations; the worked example gives (1, 0.5); a planted non-convergent multi-row instance invokes the backup; no command leaves the filter without passing the optimality check or coming from the backup."
+criteria = [
+  { quantity = "worked_example_u1", unit = "value", op = "=", value = "1", site = "host" },
+  { quantity = "worked_example_u2", unit = "value", op = "=", value = "0.5", site = "host" },
+]
+measured_by = ["BD-338"]
+script = "scripts/e2e/shield_runtime.sh"
+notes = "Reflex §22.18 single-row exact projection and optimality-checked backup (PO-SHIELD-02, PO-SHIELD-03); carrier BD-338."
+
+[[gate]]
+id = "GATE-SHIELD-03"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["5000", "85", "5"]
+criterion = "5,000 in-envelope and 5,000 shifted-world episodes with independent breach labels: in-envelope violations within the stated bound; shifted results reported separately; at least 85% of unshielded return; at most 5% added step cost."
+criteria = [
+  { quantity = "episodes_per_regime", unit = "count", op = ">=", value = "5000", site = "lockstep" },
+  { quantity = "unshielded_return_retained_pct", unit = "percent", op = ">=", value = "85", site = "lockstep" },
+  { quantity = "added_step_cost_pct", unit = "percent", op = "<=", value = "5", site = "lockstep" },
+]
+measured_by = ["BD-339"]
+script = "scripts/e2e/gate_shield_03.sh"
+kill = "KILL-SHIELD"
+bet = "BET-25"
+notes = "Reflex §22.18 runtime shield evaluation with independent breach labels (BET-25); carrier BD-339; read by KILL-SHIELD (N22b-28, scope_kind = morphology)."
+
+[[gate]]
+id = "GATE-SHIELD-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1", "0.01", "10000"]
+criterion = "Measured margin: empirical coverage at least 1 − α − 0.01 on 10⁴ held-out episodes of the calibrated family; a planted change of policy trips FROB-REF-457; a planted drift trips the alarm."
+criteria = [
+  { quantity = "coverage_unity_term", unit = "ratio", op = "=", value = "1", site = "lockstep" },
+  { quantity = "coverage_slack", unit = "ratio", op = "<=", value = "0.01", site = "lockstep" },
+  { quantity = "held_out_episodes", unit = "count", op = ">=", value = "10000", site = "lockstep" },
+]
+measured_by = ["BD-340"]
+script = "scripts/e2e/gate_shield_04.sh"
+notes = "Reflex §22.18 conformal measured-margin shield and policy-change refusal FROB-REF-457; carrier BD-340."
+
+[[gate]]
+id = "GATE-SHIELD-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M8: whole"]
+threshold_numbers = ["5000"]
+criterion = "Reachable-set table: zero false admissions in 5,000 in-envelope episodes on the braking fixture; `uncovered` outside the table."
+criteria = [
+  { quantity = "in_envelope_braking_episodes", unit = "count", op = ">=", value = "5000", site = "referee" },
+]
+measured_by = ["N22b-35"]
+script = "scripts/e2e/shield_table_braking.sh"
+kill = "KILL-TUBE"
+notes = "Reflex §22.18 reachable-set braking table [M]; carrier N22b-35; read by KILL-TUBE (N22b-36)."
+
+[[gate]]
+id = "GATE-SHIELD-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1000", "1", "3", "0.3", "0.8", "2", "10000"]
+criterion = "On the referee and on the `strict` profile, over 1,000 paired episodes with v₀ drawn from [1, 3] m/s and friction pairs from [0.3, 0.8]: the two transcripts are bit-equal before the first braking tick in every pair. Arm 1 violates in the low-friction world in every episode whose stopping distance exceeds its trigger range, with the overshoot within 1 mm of the closed form. Arm 2 has no violation in 10⁴ episodes. The mutant without the inter-sample term produces at least one violation, none larger than v₀·Δt. `shield.fit` refuses Arm 1's monitored-assumption listing and prints both admitting changes."
+criteria = [
+  { quantity = "paired_episodes", unit = "count", op = ">=", value = "1000", site = "referee" },
+  { quantity = "v0_min_and_overshoot_tol", unit = "m/s|mm", op = "=", value = "1", site = "referee" },
+  { quantity = "v0_max", unit = "m/s", op = "=", value = "3", site = "referee" },
+  { quantity = "friction_low", unit = "ratio", op = "=", value = "0.3", site = "referee" },
+  { quantity = "friction_high", unit = "ratio", op = "=", value = "0.8", site = "referee" },
+  { quantity = "arm_two_index", unit = "count", op = "=", value = "2", site = "referee" },
+  { quantity = "arm_two_zero_violation_episodes", unit = "count", op = ">=", value = "10000", site = "referee" },
+]
+measured_by = ["N22c-29"]
+script = "scripts/e2e/gate_shield_06.sh"
+bet = "BET-25"
+notes = "Reflex §22.21 pre-slip aliasing and inter-sample margin gate (late gate, N40-10); carrier N22c-29."
+
+[[gate]]
+id = "GATE-SHIELD-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["300", "10", "1", "100", "10000", "0", "1000"]
+criterion = "The four sampled-damping rows are exact. `shield.fit` refuses 300 N·s/m at 10 ms on an inertia of 1 kg and admits 100 N·s/m. Over 10⁴ random triples (M̄, K_d, h) with 2·M̄ − h·K_d ⪰ 0 the ledger's stored energy at ticks never increases, and each of 10³ planted violations shows an increase. The continuous-time identity remains a theorem card."
+criteria = [
+  { quantity = "refused_damping_gain", unit = "N*s/m", op = "=", value = "300", site = "host" },
+  { quantity = "sample_period", unit = "ms", op = "=", value = "10", site = "host" },
+  { quantity = "slider_inertia", unit = "kg", op = "=", value = "1", site = "host" },
+  { quantity = "admitted_damping_gain", unit = "N*s/m", op = "=", value = "100", site = "host" },
+  { quantity = "admitted_random_triples", unit = "count", op = ">=", value = "10000", site = "host" },
+  { quantity = "energy_increase_upper_bound", unit = "J", op = "<=", value = "0", site = "host" },
+  { quantity = "planted_violation_triples", unit = "count", op = ">=", value = "1000", site = "host" },
+]
+measured_by = ["N22c-46"]
+script = "scripts/e2e/gate_shield_07.sh"
+notes = "Reflex §22.25 sampled damping and held-work passivity gate (late gate, N40-10); carrier N22c-46."

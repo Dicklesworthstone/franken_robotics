@@ -285,11 +285,11 @@ say what a gate has recorded.
 | GATE-FOUNDRY-13           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-FOUNDRY-14           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-FOUNDRY-15           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-GAIT-01              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-GAIT-02              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-GAIT-03              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-GAIT-04              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-GAIT-01              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAIT-02              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAIT-03              | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAIT-04              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-GAUNT-01             | known-answer      | M0                                  | open                   |              | 0 of 7 caught       | —            |
 | GATE-GAUNT-02             | known-answer      | M0                                  | open                   |              | 0 of 10 caught      | —            |
 | GATE-GAUNT-03             | known-answer      | M2                                  | open                   |              | 0 of 43 caught      | —            |
@@ -375,17 +375,17 @@ say what a gate has recorded.
 | GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | 0 of 5 caught       | —            |
 | GATE-QUAL-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-QUAL-03              | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | **none registered** | —            |
-| GATE-REFLEX-02            | design-comparison | M3                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-03            | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-04            | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
-| GATE-REFLEX-05            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-06            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-07            | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-REFLEX-08            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-09            | design-comparison | M8                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-10            | design-comparison | M6                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-11            | fidelity          | M3                                  | open                   |              | **none registered** | —            |
+| GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-02            | design-comparison | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-03            | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-04            | design-comparison | M3 (M3, M4)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-05            | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-06            | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-07            | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-REFLEX-08            | known-answer      | M4                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-REFLEX-09            | design-comparison | M8                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-10            | design-comparison | M6                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-11            | fidelity          | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SAFE-01              | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SAFE-02              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SAFE-03              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
@@ -414,13 +414,13 @@ say what a gate has recorded.
 | GATE-SENS-16              | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SENS-17              | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SENS-18              | known-answer      | M2                                  | open                   |              | 0 of 4 caught       | —            |
-| GATE-SHIELD-01            | known-answer      | M4                                  | open                   |              | 0 of 3 caught       | —            |
-| GATE-SHIELD-02            | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-SHIELD-03            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-SHIELD-04            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-SHIELD-05            | known-answer      | M8                                  | open                   |              | **none registered** | —            |
-| GATE-SHIELD-06            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-SHIELD-07            | known-answer      | M4                                  | open                   |              | **none registered** | —            |
+| GATE-SHIELD-01            | known-answer      | M4                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-SHIELD-02            | known-answer      | M4                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-SHIELD-03            | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SHIELD-04            | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SHIELD-05            | known-answer      | M8                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SHIELD-06            | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-SHIELD-07            | known-answer      | M4                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-SINEW-01             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SINEW-02             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 5 caught       | —            |
 | GATE-SINEW-03             | fidelity          | M2                                  | open                   |              | **none registered** | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 238)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 218)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

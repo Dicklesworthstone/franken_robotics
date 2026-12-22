@@ -18,6 +18,7 @@ pub mod ledger;
 pub mod milestones;
 pub mod print;
 pub mod record;
+pub mod reflex;
 pub mod row;
 #[cfg(test)]
 mod rows;
@@ -92,6 +93,13 @@ pub use print::{
     contains_forbidden_verified_word, first_differing_line, parse_generated_registry,
     parse_register_view, print_register, print_register_bytes, readme_table, readme_table_checked,
     rubric, verify_pass_bead_logs,
+};
+pub use reflex::{
+    REFLEX_CONTRACT_PATHS, REFLEX_CX_IDS, REFLEX_GATE_IDS, REFLEX_GATE_SPECS, REFLEX_KILL_IDS,
+    REFLEX_KILL_SPECS, REFLEX_LATE_GATE_IDS, REFLEX_LATE_KILL_IDS, REFLEX_REPORT_SCHEMA,
+    ReflexCrateDecl, ReflexFinding, ReflexGateSpec, ReflexGatesReport, ReflexKillSpec,
+    ReflexPartSpec, ReflexRowStatus, check_reflex_gates, load_reflex_declarations,
+    measured_contains_target_wording,
 };
 pub use row::{
     BaseDocument, BaseKind, BaseRowError, Claim, GATES_SCHEMA, GateBase, KILL_FORBIDDEN_FIELDS,

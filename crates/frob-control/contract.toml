@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-control (RCB-07C, RCB-19, N34-08).
+# Machine-readable crate contract for frob-control (RCB-07C, RCB-19, N34-08, N22c-49).
 
 [crate]
 name = "frob-control"
@@ -7,7 +7,19 @@ rank = 2
 plane = "decision"
 determinism = "D1"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-REFLEX-01",
+  "GATE-REFLEX-02",
+  "GATE-REFLEX-03",
+  "GATE-REFLEX-04",
+  "GATE-REFLEX-05",
+  "GATE-REFLEX-06",
+  "GATE-REFLEX-07",
+  "GATE-REFLEX-08",
+  "GATE-REFLEX-09",
+  "GATE-REFLEX-10",
+  "GATE-REFLEX-11",
+]
 refusals = ["FROB-REF-443", "FROB-REF-461", "FROB-REF-464", "FROB-REF-802"]
 
 [budgets]
@@ -28,3 +40,191 @@ on_calibration = "reference-path"
 "cart_ctrl" = "Threshold Cart differential-drive reference speed/torque controller state (RCB-07C)."
 "quad_ctrl" = "Quadruped stance/swing PD joint controller state (RCB-07C)."
 "schrodinger_morph" = "Log-domain Sinkhorn-Knopp optimal-transport cost matrices, entropic regularization eps, and probability marginals (RCB-19)."
+
+# Reflex chapter (§22.18, §22.20, §22.22, §40) owner declarations registered by N22c-49.
+# Kill-gate owner declarations (KILL-BASELINE, KILL-RESIDUAL, KILL-MPC, KILL-SKILL,
+# KILL-SOILLIFT, KILL-MPCRECORD) are written by their deciding beads (N22c-14, N22c-15,
+# N22c-16, N22b-08, N22c-26, N22c-34) per N22c-49 §3 and N40-30.
+
+[[gate]]
+id = "GATE-REFLEX-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: referee", "M2: `batch-cpu`", "M3: all but tracked and hybrid", "M4: whole"]
+threshold_numbers = ["10", "5"]
+criterion = "Each archetype stands for 10 s and traverses 5 m of flat ground under its baseline controller: at M1 the first archetypes (`quad-mammal`, `humanoid`, `diff-drive`, `mecanum`) on `referee` only, restricted to those whose contact law exists at M1 and whose contact count fits the referee's 21-contact cap; at M2 the same set on `batch-cpu`; at M3 all eighteen on `batch-cpu`, except tracked and hybrid archetypes, which follow at M4 with their contact laws."
+criteria = [
+  { quantity = "baseline_stand_duration", unit = "s", op = ">=", value = "10", site = "referee" },
+  { quantity = "flat_ground_traversal_distance", unit = "m", op = ">=", value = "5", site = "referee" },
+]
+measured_by = ["BD-118", "N22c-01", "N22c-47", "BD-247", "N22a-21", "N22c-48"]
+script = "scripts/e2e/control_synth_first_archetypes.sh"
+notes = "M1: BD-118 with N22c-01 (scripts/e2e/control_synth_first_archetypes.sh); M2: N22c-47 (scripts/e2e/gate_reflex_01_batch_cpu.sh); M3: BD-247 (scripts/e2e/reflex_baselines_all.sh), legged-predictive row lifted once by N22a-21 (scripts/e2e/control_predictive_legged.sh); M4: N22c-48 (scripts/e2e/gate_reflex_01_tracked_hybrid.sh)."
+
+[[gate]]
+id = "GATE-REFLEX-02"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["80", "5", "95"]
+criterion = "At least 80% of corpus designs that pass `design check` traverse 5 m, as a paired 95% lower bound. Potency control: every corpus design with a planted control-relevant defect fails."
+criteria = [
+  { quantity = "corpus_traversal_rate_pct", unit = "percent", op = ">=", value = "80", site = "lockstep" },
+  { quantity = "traversal_distance", unit = "m", op = ">=", value = "5", site = "lockstep" },
+  { quantity = "paired_lower_bound_confidence_pct", unit = "percent", op = "=", value = "95", site = "lockstep" },
+]
+measured_by = ["BD-249"]
+script = "scripts/e2e/reflex_corpus_baseline.sh"
+kill = "KILL-BASELINE"
+bet = "BET-06"
+notes = "Reflex §22.18 corpus baseline traversal gate (BET-06); carrier BD-249; read by KILL-BASELINE (N22c-14)."
+
+[[gate]]
+id = "GATE-REFLEX-03"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = ["2"]
+criterion = "Filter consistency inside χ² bounds on the simulated IMU; position drift under 2% of distance on a flat trot, scored by the gauge rule; the filter's linearization has the four-dimensional null space of position and yaw; the comparator's `overconfident` flag fires on a planted bias."
+criteria = [
+  { quantity = "flat_trot_position_drift_pct", unit = "percent", op = "<", value = "2", site = "referee" },
+]
+measured_by = ["N22a-05", "BD-114"]
+script = "scripts/e2e/control_estimate.sh"
+notes = "N22a-05 (scripts/e2e/control_estimate.sh, referee recorder) on BD-114's library-level measurement of the synthetic fixture; PO-REFLEX-01."
+
+[[gate]]
+id = "GATE-REFLEX-04"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M3: legged, wheeled", "M4: tracked, hybrid"]
+threshold_numbers = ["30", "40", "95", "0.7", "0.5"]
+criterion = "Rank agreement of the baseline rung with trained specialists on 30 to 40 designs per morphology class and task family, thresholds fixed before data: a Kendall τ whose lower 95% bound is at least 0.7 lets the rung select; at least 0.5 lets it discard the bottom half; below 0.5 the rung removes only designs that fail outright and its results are labelled `baseline-only: unranked`."
+criteria = [
+  { quantity = "calibration_designs_min", unit = "count", op = ">=", value = "30", site = "lockstep" },
+  { quantity = "calibration_designs_max", unit = "count", op = "<=", value = "40", site = "lockstep" },
+  { quantity = "kendall_tau_confidence_pct", unit = "percent", op = "=", value = "95", site = "lockstep" },
+  { quantity = "kendall_tau_select_lower_bound", unit = "ratio", op = ">=", value = "0.7", site = "lockstep" },
+  { quantity = "kendall_tau_discard_lower_bound", unit = "ratio", op = ">=", value = "0.5", site = "lockstep" },
+]
+measured_by = ["BD-328"]
+script = "scripts/e2e/rank_agreement_rungs.sh"
+notes = "Round-4 note #1 disposition: BD-328 (M4, scripts/e2e/rank_agreement_rungs.sh) records both the M3 (legged, wheeled) and M4 (tracked, hybrid) parts at M4 on our engine; M3 pilot BD-310 provides pre-M4 incumbent pilot evidence without setting a gate part, and N22a-17 enforces fail-closed Standing without writing a gate row. Register fixes thresholds 0.7 and 0.5 (OPEN-REFLEX-2 / N22c-51)."
+
+[[gate]]
+id = "GATE-REFLEX-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["0"]
+criterion = "A zero residual reproduces the baseline's digests; every command has a layer record; a planted infeasible program yields a certificate that checks exactly and a fallback event; a run that needs commands beyond the envelope is marked `actuator-infeasible`."
+criteria = [
+  { quantity = "zero_residual_digest_mismatch", unit = "count", op = "=", value = "0", site = "referee" },
+]
+measured_by = ["BD-251"]
+script = "scripts/e2e/reflex_control_programs.sh"
+notes = "Reflex §22.18 control-program layer and zero-residual parity (PO-REFLEX-02, PO-REFLEX-03); carrier BD-251."
+
+[[gate]]
+id = "GATE-REFLEX-06"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["60", "1", "20", "6", "0.5"]
+criterion = "Sampling controller on the pilot design set: success at least 60% within three episodes; median at most 1 GPU-minute per 20 s quadruped episode and 6 per humanoid episode; Kendall τ against specialists at least 0.5; FROB-REF-817 fires on a planted acceptance request that has no frozen planner record; the controlled world's digest does not change with the fork count."
+criteria = [
+  { quantity = "pilot_success_rate_pct", unit = "percent", op = ">=", value = "60", site = "cuda" },
+  { quantity = "quadruped_median_gpu_min", unit = "min", op = "<=", value = "1", site = "cuda" },
+  { quantity = "episode_duration", unit = "s", op = "=", value = "20", site = "cuda" },
+  { quantity = "humanoid_median_gpu_min", unit = "min", op = "<=", value = "6", site = "cuda" },
+  { quantity = "specialist_kendall_tau", unit = "ratio", op = ">=", value = "0.5", site = "cuda" },
+]
+measured_by = ["BD-331"]
+script = "scripts/e2e/reflex_mpc_gate.sh"
+kill = "KILL-MPC"
+bet = "BET-27"
+notes = "Reflex §22.18 sampling-controller gate (BET-27); carrier BD-331; read by KILL-MPC (N22c-16)."
+
+[[gate]]
+id = "GATE-REFLEX-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["4"]
+criterion = "Planted asymmetries (side slope, off-centre payload, front-only sensor, one-sided patch) remove exactly the expected generators; the two-latch fixture passes in law and fails tied; the event identity holds within tolerance on regular landings and is flagged on grazing ones."
+criteria = [
+  { quantity = "planted_asymmetry_fixtures", unit = "count", op = "=", value = "4", site = "host" },
+]
+measured_by = ["BD-327"]
+script = "scripts/e2e/control_symmetry.sh"
+notes = "Reflex §22.18 usable symmetry group Gamma_use and two-latch fixture; carrier BD-327."
+
+[[gate]]
+id = "GATE-REFLEX-08"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["4"]
+criterion = "Skill exact layer: both hand fixtures reproduce; 4 of 4 infeasible bodies are refused with certificates that check exactly; feasible witnesses replay; the {stable, fall} refinement is refused."
+criteria = [
+  { quantity = "infeasible_bodies_refused", unit = "count", op = "=", value = "4", site = "host" },
+]
+measured_by = ["BD-336"]
+script = "scripts/e2e/skill_exact_layer.sh"
+notes = "Reflex §22.18 skill exact layer and alternating-simulation refinement; carrier BD-336."
+
+[[gate]]
+id = "GATE-REFLEX-09"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M8: whole"]
+threshold_numbers = ["18", "20", "3"]
+criterion = "Learned residual transport: at least 18 of 20 feasible unseen bodies within 3 percentage points of tuned baselines with no adaptation, both cost denominators reported."
+criteria = [
+  { quantity = "unseen_bodies_within_margin", unit = "count", op = ">=", value = "18", site = "lockstep" },
+  { quantity = "unseen_bodies_total", unit = "count", op = "=", value = "20", site = "lockstep" },
+  { quantity = "baseline_margin_pp", unit = "percentage-points", op = "<=", value = "3", site = "lockstep" },
+]
+measured_by = ["N22b-07"]
+script = "scripts/e2e/skill_transport.sh"
+kill = "KILL-SKILL"
+notes = "Reflex §22.18 learned residual skill transport [M]; carrier N22b-07; read by KILL-SKILL (N22b-08)."
+
+[[gate]]
+id = "GATE-REFLEX-10"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["1/1000000000", "0.25", "0.5", "95", "0.93", "1000", "10", "100"]
+criterion = "Linear recovery to 10⁻⁹; the absolute-value control returns 0.25 against 0.5 and that fit is denied admission; empirical coverage of the simultaneous 95% band at least 0.93 on 1,000 held-out trajectories; closed-loop tracking error with the lifted planner within 10% of the compiled-model planner's on 100 episodes paired by world address; planner cost per tick at least ten times lower at that accuracy; every out-of-regime query refused."
+criteria = [
+  { quantity = "linear_recovery_tol", unit = "ratio", op = "<=", value = "1/1000000000", site = "host" },
+  { quantity = "abs_control_prediction", unit = "value", op = "=", value = "0.25", site = "host" },
+  { quantity = "abs_control_truth", unit = "value", op = "=", value = "0.5", site = "host" },
+  { quantity = "simultaneous_band_nominal_pct", unit = "percent", op = "=", value = "95", site = "host" },
+  { quantity = "simultaneous_band_empirical_coverage", unit = "ratio", op = ">=", value = "0.93", site = "referee" },
+  { quantity = "held_out_trajectories", unit = "count", op = "=", value = "1000", site = "referee" },
+  { quantity = "closed_loop_tracking_error_pct", unit = "percent", op = "<=", value = "10", site = "referee" },
+  { quantity = "paired_episodes", unit = "count", op = "=", value = "100", site = "referee" },
+]
+measured_by = ["N22c-25"]
+script = "scripts/e2e/gate_reflex_10.sh"
+kill = "KILL-SOILLIFT"
+notes = "Reflex §22.20 lifted soil-regime planning gate (late gate, N40-10); carrier N22c-25; read by KILL-SOILLIFT (N22c-26)."
+
+[[gate]]
+id = "GATE-REFLEX-11"
+role = "owner"
+claim = "fidelity"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["0.612", "1", "99"]
+criterion = "The cart: the privileged run is refused as evidence, and the nominal-model planner overruns by 0.612 m within 1% on the slippery draws. On the M3 corpus, every delivered-controller verdict on the fast tier survives promotion to the referee plant or is labelled `tier-sensitive`; the measured 99th-percentile planning time fits the control period on the named computer in at least 99% of ticks; the phase ledger prints the lane's cost beside the cost of training once."
+criteria = [
+  { quantity = "cart_nominal_overrun", unit = "m", op = "=", value = "0.612", site = "host" },
+  { quantity = "cart_overrun_rel_tol_pct", unit = "percent", op = "<=", value = "1", site = "host" },
+  { quantity = "planning_time_deadline_ticks_pct", unit = "percent", op = ">=", value = "99", site = "referee" },
+]
+measured_by = ["N22c-33"]
+script = "scripts/e2e/gate_reflex_11.sh"
+kill = "KILL-MPCRECORD"
+notes = "Owner claim confirmation (N22c-49): promotion to the referee plant (fidelity) governs GATE-REFLEX-11 with the cart overrun as its known-answer precondition; N40-10 enters claim = fidelity and row is not blocked: claim reading. Carrier N22c-33; read by KILL-MPCRECORD (N22c-34)."

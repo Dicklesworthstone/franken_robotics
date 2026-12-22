@@ -139,6 +139,66 @@ plant = "BD-215:draw-order-noise"
 nc = "NC-1500"
 
 [[entry]]
+seed = "CX-234"
+plant = "N22a-02:score_with_similarity_fit"
+nc = "NC-2576"
+
+[[entry]]
+seed = "CX-235"
+plant = "N22c-02:unconverged_reported_infeasible"
+nc = "NC-2577"
+
+[[entry]]
+seed = "CX-236"
+plant = "N22b-02:space_frame_rows_as_point_jacobian"
+nc = "NC-2578"
+
+[[entry]]
+seed = "CX-237"
+plant = "N22a-32:monodromy_on_fixed_subspace"
+nc = "NC-2579"
+
+[[entry]]
+seed = "CX-238"
+plant = "N22a-34:forced_impact_order"
+nc = "NC-2580"
+
+[[entry]]
+seed = "CX-239"
+plant = "N22b-11:payload_only_kinetic_term"
+nc = "NC-2581"
+
+[[entry]]
+seed = "CX-240"
+plant = "N22b-22:project_then_clip"
+nc = "NC-2582"
+
+[[entry]]
+seed = "CX-241"
+plant = "N22b-26:self_labelled_miss_rate"
+nc = "NC-2583"
+
+[[entry]]
+seed = "CX-242"
+plant = "N22b-04:refine_by_selecting_branch"
+nc = "NC-2584"
+
+[[entry]]
+seed = "CX-243"
+plant = "N22b-05:fixed_base_pullback_on_floating_base"
+nc = "NC-2585"
+
+[[entry]]
+seed = "CX-244"
+plant = "N22b-37:tie_under_gamma_mech"
+nc = "NC-2586"
+
+[[entry]]
+seed = "CX-245"
+plant = "N22a-26:planted_acceptance_request"
+nc = "NC-2587"
+
+[[entry]]
 seed = "CX-326"
 plant = "BD-389:cx-326"
 nc = "NC-1459"
@@ -207,6 +267,51 @@ nc = "NC-1858"
 seed = "CX-383"
 plant = "N36p1-02:full-referee-coverage-claim"
 nc = "NC-2557"
+
+[[entry]]
+seed = "CX-513"
+plant = "N22c-23:admit_on_training_residual"
+nc = "NC-2588"
+
+[[entry]]
+seed = "CX-514"
+plant = "N22c-27:list_untimely_assumption_as_monitored"
+nc = "NC-2589"
+
+[[entry]]
+seed = "CX-515"
+plant = "N22c-27:drop_intersample_term"
+nc = "NC-2590"
+
+[[entry]]
+seed = "CX-516"
+plant = "N22c-32:privileged_run_offered"
+nc = "NC-2591"
+
+[[entry]]
+seed = "CX-517"
+plant = "N22c-36:stroboscopic_on_autonomous_loop"
+nc = "NC-2592"
+
+[[entry]]
+seed = "CX-518"
+plant = "N22c-41:per_mode_multiplier_test"
+nc = "NC-2593"
+
+[[entry]]
+seed = "CX-519"
+plant = "N22c-44:damping_gain_above_bound"
+nc = "NC-2594"
+
+[[entry]]
+seed = "CX-520"
+plant = "N22c-45:work_as_initial_power"
+nc = "NC-2595"
+
+[[entry]]
+seed = "CX-521"
+plant = "N22c-44:undelayed_bound_on_delayed_loop"
+nc = "NC-2596"
 
 [[entry]]
 seed = "CX-530"

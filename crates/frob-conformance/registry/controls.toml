@@ -5775,3 +5775,313 @@ expect = "GATE-FID-08 fails: planted between-tier reversal inflates type-I error
 feature = "planted-between-tier-reversal"
 due = "M3"
 state = "obligation"
+
+[[control]]
+id = "NC-2576"
+seed = "CX-234"
+gate = ["GATE-REFLEX-03"]
+kind = "mutation"
+target = "frob-control::estimator_scoring::gauge_align"
+defect = "Fit a similarity scale factor alongside translation and yaw during estimator trajectory alignment and bypass FROB-REF-464"
+expect = "On truth (s, 0, 0) vs estimate (2s, 0, 0) for s in [0, 1] m, similarity fit reports 0 m drift instead of 1 m and fails to refuse with FROB-REF-464 on GATE-REFLEX-03"
+feature = "score_with_similarity_fit"
+due = "M1"
+removed_check = "FROB-REF-464 four-parameter rigid-gauge (translation + yaw only) alignment refusal check"
+
+[[control]]
+id = "NC-2577"
+seed = "CX-235"
+gate = ["GATE-REFLEX-05"]
+kind = "mutation"
+target = "frob-control::cone_solver::certificate_audit"
+defect = "Report an unconverged cone solver run as infeasible without a verified rational dual certificate y in K* satisfying y^T b < 0 (PO-REFLEX-03)"
+expect = "Unconverged solver output is labelled infeasible without a valid rational certificate (unlike y = (0.5, -1) with y^T b = -5 N) and fails GATE-REFLEX-05"
+feature = "unconverged_reported_infeasible"
+due = "M3"
+
+[[control]]
+id = "NC-2578"
+seed = "CX-236"
+gate = ["GATE-REFLEX-08"]
+kind = "mutation"
+target = "frob-control::skill_map::point_jacobian"
+defect = "Substitute the lower linear rows of the space-frame screw Jacobian for the tool-point Jacobian in the wrench-to-torque map"
+expect = "Two-link arm wrench bound disagrees with exact 25/3 N (8.3333 N) from J_p = [[-0.3, -0.3], [0.4, 0.0]] and fails GATE-REFLEX-08"
+feature = "space_frame_rows_as_point_jacobian"
+due = "M4"
+
+[[control]]
+id = "NC-2579"
+seed = "CX-237"
+gate = ["GATE-GAIT-01"]
+kind = "mutation"
+target = "frob-gait::floquet::monodromy"
+defect = "Assemble the gait monodromy solely on the symmetric subspace Fix(K) and omit the antisymmetric isotypic block (PO-GAIT-01)"
+expect = "At T = 1 reports stable with multiplier exp(-1) = 0.367879 while missing the unstable antisymmetric multiplier exp(+1) = 2.718282 and failing to mark the restricted result incomplete on GATE-GAIT-01"
+feature = "monodromy_on_fixed_subspace"
+due = "M4"
+
+[[control]]
+id = "NC-2580"
+seed = "CX-238"
+gate = ["GATE-GAIT-02"]
+kind = "mutation"
+target = "frob-gait::impact::simultaneous_solve"
+defect = "Resolve simultaneous multi-contact impacts sequentially in a fixed support order instead of solving the coupled LCP"
+expect = "Uniform bar fixture at beta = 1/3 reports rocking with first-end speed v/4 and energy ratio 1/16 instead of rest and fails GATE-GAIT-02"
+feature = "forced_impact_order"
+due = "M4"
+
+[[control]]
+id = "NC-2581"
+seed = "CX-239"
+gate = ["GATE-SHIELD-01"]
+kind = "mutation"
+target = "frob-shield::budget::kinetic_upper_bound"
+defect = "Compute T_ub from payload translational inertia (8 kg) alone and omit the 50 kg reflected rotor inertia from the mass matrix"
+expect = "Energy budget omits 50 kg reflected rotor mass against the 8 kg cart and shows an unbudgeted kinetic-energy exceedance on GATE-SHIELD-01"
+feature = "payload_only_kinetic_term"
+due = "M4"
+
+[[control]]
+id = "NC-2582"
+seed = "CX-240"
+gate = ["GATE-SHIELD-02"]
+kind = "mutation"
+target = "frob-shield::projection::single_row_box"
+defect = "Project u_pi onto the unconstrained half-space and post-clip to the actuator box instead of solving the exact breakpoint dual (PO-SHIELD-02)"
+expect = "Returns (1, 0.25) with u_1 + u_2 = 1.25 < 1.5 instead of exact breakpoint minimizer (1, 0.5) at lambda = 0.5 and fails GATE-SHIELD-02"
+feature = "project_then_clip"
+due = "M4"
+
+[[control]]
+id = "NC-2583"
+seed = "CX-241"
+gate = ["GATE-SHIELD-03", "GATE-SHIELD-04"]
+kind = "mutation"
+target = "frob-shield::violation_bound::miss_rate_estimator"
+defect = "Estimate monitor miss rate delta_1 from the monitor's own alarm log instead of independent simulator hidden-state breach labels"
+expect = "Blind-monitor fixture reports delta_1 = 0 with 0 silent breaches instead of the independent hidden-state miss rate and fails GATE-SHIELD-03 and GATE-SHIELD-04"
+feature = "self_labelled_miss_rate"
+due = "M4"
+
+[[control]]
+id = "NC-2584"
+seed = "CX-242"
+gate = ["GATE-REFLEX-08"]
+kind = "mutation"
+target = "frob-control::skill_refinement::alternating_sim"
+defect = "Accept skill refinement existentially when any one target successor matches instead of quantifying universally over every target successor and bypass FROB-REF-444"
+expect = "Target with successors {stable, fall} is admitted as refining {stable} without raising FROB-REF-444 on uncovered successor fall and fails GATE-REFLEX-08"
+feature = "refine_by_selecting_branch"
+due = "M4"
+removed_check = "FROB-REF-444 universal-successor alternating-simulation refinement check"
+
+[[control]]
+id = "NC-2585"
+seed = "CX-243"
+gate = ["GATE-REFLEX-08"]
+kind = "mutation"
+target = "frob-control::skill_map::floating_base_pullback"
+defect = "Use fixed-base pullback tau = J^T F on a floating-base robot and ignore the floor contact friction cone reaction limit"
+expect = "Admits a 50 N horizontal push on the 10 kg mu_min = 0.4 floor fixture where floor friction caps reaction at 39.24 N (50 > 39.24) and fails GATE-REFLEX-08"
+feature = "fixed_base_pullback_on_floating_base"
+due = "M4"
+
+[[control]]
+id = "NC-2586"
+seed = "CX-244"
+gate = ["GATE-REFLEX-07"]
+kind = "mutation"
+target = "frob-control::symmetry::usable_group"
+defect = "Tie controller weights under the mechanical group Gamma_mech instead of the stabilizer intersection Gamma_use and bypass FROB-REF-461"
+expect = "Tied deterministic controller fails the two-latch symmetry-breaking fixture and loses return on the one-sided slippery patch without raising FROB-REF-461 on GATE-REFLEX-07"
+feature = "tie_under_gamma_mech"
+due = "M4"
+removed_check = "FROB-REF-461 usable symmetry group Gamma_use stabilizer-intersection check"
+
+[[control]]
+id = "NC-2587"
+seed = "CX-245"
+gate = ["GATE-REFLEX-06"]
+kind = "planted-input"
+target = "frob-control::mpc_sample::acceptance_admission"
+defect = "Submit un-frozen mpc-sample screening episodes as a formal acceptance qualification request with the FROB-REF-817 lane guard disabled"
+expect = "Acceptance qualification admits un-frozen mpc-sample screening episodes (299-episode cost trap) instead of refusing with FROB-REF-817 on GATE-REFLEX-06"
+fixture = "crates/frob-conformance/fixtures/reflex/cx_245_planted_acceptance_request.toml"
+due = "M4"
+removed_check = "FROB-REF-817 admission check refusing sampling-controller episodes as acceptance evidence without a frozen planner record"
+
+[[control]]
+id = "NC-2588"
+seed = "CX-513"
+gate = ["GATE-REFLEX-10"]
+kind = "mutation"
+target = "frob-control::control_lift::admission"
+defect = "Admit a lifted bilinear planning model solely on zero training residual without checking the held-out error band inside one contact mode"
+expect = "Fit (0, 0, 1) with zero residual on {-1, 0, 1} is admitted despite predicting 0.25 vs truth 0.5 at x = 0.5 and fails GATE-REFLEX-10"
+feature = "admit_on_training_residual"
+due = "M6"
+
+[[control]]
+id = "NC-2589"
+seed = "CX-514"
+gate = ["GATE-SHIELD-06"]
+kind = "mutation"
+target = "frob-shield::pre_slip::assumption_quantifier"
+defect = "Permit an untimely friction assumption to be listed as monitored instead of quantified over the world family"
+expect = "Cart at 2.0 m/s braking at s <= 0.45 m in the mu = 0.3 world crosses at 1.162 m/s and stops 0.2296 m beyond the line, failing GATE-SHIELD-06"
+feature = "list_untimely_assumption_as_monitored"
+due = "M4"
+
+[[control]]
+id = "NC-2590"
+seed = "CX-515"
+gate = ["GATE-SHIELD-06"]
+kind = "mutation"
+target = "frob-shield::pre_slip::barrier_margin"
+defect = "Drop the inter-sample margin term L*dt from the discrete-tick barrier check"
+expect = "At s = 0.70 m, dt = 0.02 s, barrier h = 0.0204 permits coasting to s = 0.66 m and braking stops 0.0196 m beyond the line (within v*dt = 0.04 m), failing GATE-SHIELD-06"
+feature = "drop_intersample_term"
+due = "M4"
+
+[[control]]
+id = "NC-2591"
+seed = "CX-516"
+gate = ["GATE-REFLEX-11"]
+kind = "planted-input"
+target = "frob-arena::delivered_lane::admission"
+defect = "Offer episodes from a model-privileged planner that reads the plant friction draw as delivered-controller acceptance evidence with the FROB-REF-817 lane condition 1 check disabled"
+expect = "Admits 299 privileged episodes (0 failures) for a nominal-mu controller that overruns by 0.612 m on every mu = 0.2 world instead of refusing with FROB-REF-817 on GATE-REFLEX-11"
+fixture = "crates/frob-conformance/fixtures/reflex/cx_516_privileged_run_offered.toml"
+due = "M3"
+removed_check = "FROB-REF-817 lane condition 1 (not model-privileged) check refusing privileged-planner episodes as acceptance evidence"
+
+[[control]]
+id = "NC-2592"
+seed = "CX-517"
+gate = ["GATE-GAIT-04"]
+kind = "mutation"
+target = "frob-gait::autonomous::phase_source"
+defect = "Run the fixed-period stroboscopic fold test on an autonomous limit cycle and bypass the FROB-REF-802 phase-source refusal"
+expect = "Reports det(I - M) = 0 as a false fold on the planar autonomous loop instead of refusing fixed-period shooting with FROB-REF-802 and using the section multiplier exp(-2*pi*mu) on GATE-GAIT-04"
+feature = "stroboscopic_on_autonomous_loop"
+due = "M4"
+removed_check = "FROB-REF-802 phase-source refusal of fixed-period stroboscopic shooting on autonomous loops"
+
+[[control]]
+id = "NC-2593"
+seed = "CX-518"
+gate = ["GATE-GAIT-05"]
+kind = "mutation"
+target = "frob-gait::stride_sequence::stability"
+defect = "Certify switched stride-sequence stability from per-mode spectral radii rho(A) = rho(B) = 1/2 alone without evaluating cycle products or a common quadratic norm"
+expect = "Labels the alternating (A, B) sequence stable despite cycle-product eigenvalue 3/4 + 1/sqrt(2) = 1.457107 (growth 1.2071 per stride) and fails GATE-GAIT-05"
+feature = "per_mode_multiplier_test"
+due = "M4"
+
+[[control]]
+id = "NC-2594"
+seed = "CX-519"
+gate = ["GATE-SHIELD-07"]
+kind = "mutation"
+target = "frob-shield::sampled_damping::passivity_bound"
+defect = "Accept sampled damping gain K_d without enforcing 2*M_bar - h*K_d >= 0"
+expect = "Admits K_d = 300 N*s/m at h = 10 ms on m = 1 kg (2 - 3 = -1 < 0), driving v to -2 m/s and increasing kinetic energy by +1.5 J (0.5 J -> 2.0 J) and failing GATE-SHIELD-07"
+feature = "damping_gain_above_bound"
+due = "M4"
+removed_check = "sampled damping passivity bound 2*M_bar - h*K_d >= 0 refusal check"
+
+[[control]]
+id = "NC-2595"
+seed = "CX-520"
+gate = ["GATE-SHIELD-07"]
+kind = "mutation"
+target = "frob-shield::held_work::work_bound"
+defect = "Compute held-command work as initial power F*v*h and omit the quadratic impulse term F^2*h^2/(2*m)"
+expect = "Predicts -3 J instead of +1.5 J (= -3 + 4.5 J) on the 1 kg slider with F = -300 N, v = +1 m/s, h = 10 ms and fails GATE-SHIELD-07"
+feature = "work_as_initial_power"
+due = "M4"
+
+[[control]]
+id = "NC-2596"
+seed = "CX-521"
+gate = ["GATE-SHIELD-07"]
+kind = "mutation"
+target = "frob-shield::sampled_damping::delayed_passivity"
+defect = "Apply the undelayed passivity bound kappa < 2 to a loop with one tick of actuation latency instead of enforcing kappa < 1"
+expect = "Admits kappa = 3/2 under one tick of actuation latency where companion matrix [[1, -kappa], [1, 0]] diverges with spectral radius sqrt(3/2) = 1.224745 and fails GATE-SHIELD-07"
+feature = "undelayed_bound_on_delayed_loop"
+due = "M4"
+
+[[control]]
+id = "NC-2597"
+seed = "GATE-REFLEX-01"
+gate = ["GATE-REFLEX-01"]
+kind = "mutation"
+target = "frob-control::synth::zero_baseline_torque"
+defect = "Zero synthesized baseline actuator torques on flat-ground archetype stand and 5 m traversal checks"
+expect = "GATE-REFLEX-01 fails: first archetypes collapse before 10 s stand or travel 0 m < 5 m on referee and batch-cpu"
+feature = "zero_baseline_torque"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2598"
+seed = "GATE-REFLEX-02"
+gate = ["GATE-REFLEX-02"]
+kind = "mutation"
+target = "frob-control::synth::ignore_corpus_potency_defect"
+defect = "Suppress the planted control-relevant potency defect in the corpus traversal harness so defective designs pass"
+expect = "GATE-REFLEX-02 fails: potency control passes a corpus design carrying a planted control-relevant defect instead of failing it"
+feature = "ignore_corpus_potency_defect"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2599"
+seed = "GATE-REFLEX-04"
+gate = ["GATE-REFLEX-04"]
+kind = "mutation"
+target = "frob-control::standing::invert_stratum_baseline_scores"
+defect = "Invert baseline rung scores relative to specialist scores across one morphology stratum while still granting select standing"
+expect = "GATE-REFLEX-04 fails: Kendall tau lower 95% bound drops below 0.5 and standing must degrade to baseline-only: unranked"
+feature = "invert_stratum_baseline_scores"
+due = "M3"
+state = "obligation"
+
+[[control]]
+id = "NC-2600"
+seed = "GATE-REFLEX-09"
+gate = ["GATE-REFLEX-09"]
+kind = "mutation"
+target = "frob-control::skill_transport::drop_residual_cost_denominator"
+defect = "Perturb learned residual transport outputs by >5 pp below tuned baselines and omit one of the two required cost denominators"
+expect = "GATE-REFLEX-09 fails: fewer than 18 of 20 feasible unseen bodies stay within 3 percentage points of tuned baselines"
+feature = "drop_residual_cost_denominator"
+due = "M8"
+state = "obligation"
+
+[[control]]
+id = "NC-2601"
+seed = "GATE-GAIT-03"
+gate = ["GATE-GAIT-03"]
+kind = "mutation"
+target = "frob-gait::continuation::scramble_orbit_cot_ranking"
+defect = "Scramble orbit cost-of-transport scores across the calibration set before computing Kendall tau against specialists"
+expect = "GATE-GAIT-03 fails: continuation orbit cost-of-transport Kendall tau against specialists drops below 0.5"
+feature = "scramble_orbit_cot_ranking"
+due = "M4"
+state = "obligation"
+
+[[control]]
+id = "NC-2602"
+seed = "GATE-SHIELD-05"
+gate = ["GATE-SHIELD-05"]
+kind = "mutation"
+target = "frob-shield::reachable_table::admit_uncovered_braking_state"
+defect = "Admit out-of-table braking states as safe instead of labelling them uncovered on the reachable-set braking fixture"
+expect = "GATE-SHIELD-05 fails: reachable-set table produces false admissions outside its table domain instead of returning uncovered"
+feature = "admit_uncovered_braking_state"
+due = "M8"
+state = "obligation"

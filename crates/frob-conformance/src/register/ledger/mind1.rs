@@ -20,6 +20,7 @@ pub const KILL_FAMILY: &str = "KILL-FAMILY";
 pub const KILL_DISTILL: &str = "KILL-DISTILL";
 pub const KILL_INHERIT: &str = "KILL-INHERIT";
 pub const KILL_ENERGY: &str = "KILL-ENERGY";
+pub const KILL_SHIELD: &str = "KILL-SHIELD";
 
 /// The seventeen seeded rows of the group (`N40-25` step 1), in ledger order.
 pub const SEEDS: &[LedgerSeed] = &[
@@ -219,8 +220,12 @@ pub const SEEDS: &[LedgerSeed] = &[
     },
 ];
 
-/// The one row of the group decided per scope: KILL-ALTALGO, per algorithm.
-pub const SCOPE_KINDS: &[(&str, ScopeKind)] = &[(KILL_ALTALGO, ScopeKind::Algorithm)];
+/// The scoped rows of the group: KILL-ALTALGO (per algorithm) and KILL-SHIELD (per morphology class,
+/// `N40-03` Note #3 / `N22c-49` Round-4 Note #2).
+pub const SCOPE_KINDS: &[(&str, ScopeKind)] = &[
+    (KILL_ALTALGO, ScopeKind::Algorithm),
+    (KILL_SHIELD, ScopeKind::Morphology),
+];
 
 /// The `scope_kind` a row of the group carries, if any.
 #[must_use]
@@ -645,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             SEEDS.iter().filter(|s| scope_kind(s.id).is_some()).count(),
-            1
+            2
         );
         let text = gates_text();
         let entries = [
@@ -686,6 +691,45 @@ mod tests {
             &ValidationContext::default(),
         )
         .expect_err("family scope refused");
+        assert!(
+            errs.iter().any(|e| e.starts_with("decision-scope-invalid")),
+            "{errs:?}"
+        );
+    }
+
+    /// `N22c-49` Round-4 Note #2 / `N40-03` Note #3: KILL-SHIELD carries `scope_kind = "morphology"`
+    /// so `N22b-28` can record per-class decisions (`morphology:wheeled`, `morphology:legged`).
+    #[test]
+    fn shield_per_morphology() {
+        let reg = committed();
+        assert_eq!(
+            reg.get(KILL_SHIELD).expect("row").kill.scope_kind,
+            Some(ScopeKind::Morphology)
+        );
+        let text = gates_text();
+        let entries = [
+            entry(KILL_SHIELD, "M4", "morphology:wheeled", "not-fired"),
+            entry(KILL_SHIELD, "M4", "morphology:legged", "fired"),
+        ];
+        let planted = with_decisions(&text, KILL_SHIELD, &entries);
+        let r = load(&planted, &ValidationContext::default())
+            .expect("per-morphology KILL-SHIELD entries load");
+        let force = decisions_in_force(r.get(KILL_SHIELD).expect("row"), &r);
+        assert_eq!(force.len(), 2);
+        assert_eq!(
+            force[&Some("morphology:wheeled".to_owned())].outcome,
+            KillOutcome::NotFired
+        );
+        assert_eq!(
+            force[&Some("morphology:legged".to_owned())].outcome,
+            KillOutcome::Fired
+        );
+        let bad = [entry(KILL_SHIELD, "M4", "morphology:flying", "fired")];
+        let errs = load(
+            &with_decisions(&text, KILL_SHIELD, &bad),
+            &ValidationContext::default(),
+        )
+        .expect_err("unknown morphology class refused");
         assert!(
             errs.iter().any(|e| e.starts_with("decision-scope-invalid")),
             "{errs:?}"

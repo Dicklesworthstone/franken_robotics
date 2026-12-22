@@ -1,4 +1,4 @@
-# Machine-readable crate contract for frob-gait (§22, N22a/N22c, N34-08).
+# Machine-readable crate contract for frob-gait (§22, N22a/N22c, N34-08, N22c-49).
 
 [crate]
 name = "frob-gait"
@@ -7,7 +7,13 @@ rank = 3
 plane = "decision"
 determinism = "D1"
 evidence = "Tested"
-gates = []
+gates = [
+  "GATE-GAIT-01",
+  "GATE-GAIT-02",
+  "GATE-GAIT-03",
+  "GATE-GAIT-04",
+  "GATE-GAIT-05",
+]
 refusals = ["FROB-REF-802"]
 
 [budgets]
@@ -25,3 +31,89 @@ on_calibration = "reference-path"
 "impact" = "Simultaneous coupled 2-contact plastic impact LCP solver preventing forced-order rocking (N22a-34)."
 "autonomous" = "Autonomous limit-cycle phase-source guard refusing stroboscopic fixed-period shooting with FROB-REF-802 and evaluating transverse Poincaré section multipliers (N22c-36)."
 "stride_sequence" = "Switched stride-sequence cycle-product spectral radius verifier rejecting per-mode-only stability claims (N22c-41)."
+
+# Reflex gait chapter (§22.18, §22.23, §22.24, §40) owner declarations registered by N22c-49.
+# Kill-gate owner declarations (KILL-GAIT, KILL-FREEPERIOD, KILL-STRIDESEQ) are written
+# by their deciding beads (N22c-17, N22c-39, N22c-43) per N22c-49 §3 and N40-30.
+
+[[gate]]
+id = "GATE-GAIT-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1/1000000"]
+criterion = "Rimless-wheel fixed point and multiplier within 10⁻⁶; compass-gait multipliers within 10⁻⁶ of an independent high-precision computation; the planted transverse instability is found and the restricted computation is marked incomplete; the monodromy assembled from the twisted factor equals the direct Jacobian of the full stride."
+criteria = [
+  { quantity = "floquet_multiplier_tol", unit = "ratio", op = "<=", value = "1/1000000", site = "referee" },
+]
+measured_by = ["BD-333", "N22a-38"]
+script = "scripts/e2e/gait_orbit.sh"
+bet = "BET-26"
+notes = "BD-333 with N22a-38 (N22a-38 is the part's one recorder from its tier run's receipt); PO-GAIT-01."
+
+[[gate]]
+id = "GATE-GAIT-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["72", "80", "0.95", "20"]
+criterion = "On a 100-case suite: in at least 72 of 80 regular cases the gradient's cosine against central differences is at least 0.95; all 20 grazing and fold controls are labelled or refused; no case is refused for simultaneity alone; the bar fixture returns rest, v/4 and the sign of the coupling term."
+criteria = [
+  { quantity = "regular_cases_passing", unit = "count", op = ">=", value = "72", site = "referee" },
+  { quantity = "regular_cases_total", unit = "count", op = "=", value = "80", site = "referee" },
+  { quantity = "gradient_cosine_min", unit = "ratio", op = ">=", value = "0.95", site = "referee" },
+  { quantity = "grazing_and_fold_controls", unit = "count", op = "=", value = "20", site = "referee" },
+]
+measured_by = ["BD-334", "N22a-39"]
+script = "scripts/e2e/gait_gradient.sh"
+notes = "BD-334 with N22a-39 (N22a-39 is the part's one recorder from its tier run's receipt)."
+
+[[gate]]
+id = "GATE-GAIT-03"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["50", "10", "0.5"]
+criterion = "Continuation succeeds on at least 50% of 10% design perturbations; median solve at most 10 minutes of CPU; Kendall τ of at least 0.5 between orbit cost of transport and specialists on the calibration set; the measured solve cost is recorded beside the published range."
+criteria = [
+  { quantity = "continuation_success_pct", unit = "percent", op = ">=", value = "50", site = "host" },
+  { quantity = "median_cpu_solve_min", unit = "min", op = "<=", value = "10", site = "host" },
+  { quantity = "orbit_cot_kendall_tau", unit = "ratio", op = ">=", value = "0.5", site = "lockstep" },
+]
+measured_by = ["BD-335"]
+script = "scripts/e2e/gait_orbit_screening_gate.sh"
+kill = "KILL-GAIT"
+bet = "BET-26"
+notes = "Reflex §22.18 gait orbit continuation and screening gate (BET-26); carrier BD-335; read by KILL-GAIT (N22c-17)."
+
+[[gate]]
+id = "GATE-GAIT-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["1/1000000000"]
+criterion = "On the planar loop the section and bordered forms agree with the closed forms to 10⁻⁹ on the multiplier, on dr*/dμ and on dT*/dμ; a stroboscopic solve of the same loop is refused, and is not reported as a fold. The rimless wheel and the compass gait pass through the autonomous path with the trivial multiplier removed and listed."
+criteria = [
+  { quantity = "autonomous_loop_closed_form_tol", unit = "ratio", op = "<=", value = "1/1000000000", site = "host" },
+]
+measured_by = ["N22c-38"]
+script = "scripts/e2e/gate_gait_04.sh"
+kill = "KILL-FREEPERIOD"
+notes = "Reflex §22.23 autonomous limit-cycle section/bordered gate (late gate, N40-10); carrier N22c-38; read by KILL-FREEPERIOD (N22c-39)."
+
+[[gate]]
+id = "GATE-GAIT-05"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["3/4", "1/1000000000000", "1.2071"]
+criterion = "The counterexample returns the eigenvalue 3/4 + 1/√2 to 10⁻¹², the per-stride bound 1.2071 and the word (A, B); a pair of commuting contractions returns `stable-under-switching` with a common matrix that the checker verifies in exact rationals; a mutant that tests each mode alone labels the counterexample stable and fails."
+criteria = [
+  { quantity = "cycle_eigenvalue_rational_part", unit = "value", op = "=", value = "3/4", site = "host" },
+  { quantity = "cycle_eigenvalue_tol", unit = "ratio", op = "<=", value = "1/1000000000000", site = "host" },
+  { quantity = "per_stride_growth_bound", unit = "ratio", op = "=", value = "1.2071", site = "host" },
+]
+measured_by = ["N22c-42"]
+script = "scripts/e2e/gate_gait_05.sh"
+kill = "KILL-STRIDESEQ"
+notes = "Reflex §22.24 switched stride-sequence stability gate (late gate, N40-10); carrier N22c-42; read by KILL-STRIDESEQ (N22c-43)."

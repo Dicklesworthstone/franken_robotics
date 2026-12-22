@@ -477,5 +477,32 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2573 | GATE-KIN-07 | GATE-KIN-07 | mutation | M2 | obligation | — | BD-212:suppress-degraded-overflow-flag |
 | NC-2574 | GATE-FID-04 | GATE-FID-04 | mutation | M3 | obligation | — | BD-265:shuffle-stratum-rank-order |
 | NC-2575 | GATE-FID-08 | GATE-FID-08 | mutation | M3 | obligation | — | BD-264:planted-between-tier-reversal |
+| NC-2576 | CX-234 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimator_scoring::gauge_align |
+| NC-2577 | CX-235 | GATE-REFLEX-05 | mutation | M3 | runnable | — | frob-control::cone_solver::certificate_audit |
+| NC-2578 | CX-236 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-control::skill_map::point_jacobian |
+| NC-2579 | CX-237 | GATE-GAIT-01 | mutation | M4 | runnable | — | frob-gait::floquet::monodromy |
+| NC-2580 | CX-238 | GATE-GAIT-02 | mutation | M4 | runnable | — | frob-gait::impact::simultaneous_solve |
+| NC-2581 | CX-239 | GATE-SHIELD-01 | mutation | M4 | runnable | — | frob-shield::budget::kinetic_upper_bound |
+| NC-2582 | CX-240 | GATE-SHIELD-02 | mutation | M4 | runnable | — | frob-shield::projection::single_row_box |
+| NC-2583 | CX-241 | GATE-SHIELD-03, GATE-SHIELD-04 | mutation | M4 | runnable | — | frob-shield::violation_bound::miss_rate_estimator |
+| NC-2584 | CX-242 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-control::skill_refinement::alternating_sim |
+| NC-2585 | CX-243 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-control::skill_map::floating_base_pullback |
+| NC-2586 | CX-244 | GATE-REFLEX-07 | mutation | M4 | runnable | — | frob-control::symmetry::usable_group |
+| NC-2587 | CX-245 | GATE-REFLEX-06 | planted-input | M4 | runnable | — | frob-control::mpc_sample::acceptance_admission |
+| NC-2588 | CX-513 | GATE-REFLEX-10 | mutation | M6 | runnable | — | frob-control::control_lift::admission |
+| NC-2589 | CX-514 | GATE-SHIELD-06 | mutation | M4 | runnable | — | frob-shield::pre_slip::assumption_quantifier |
+| NC-2590 | CX-515 | GATE-SHIELD-06 | mutation | M4 | runnable | — | frob-shield::pre_slip::barrier_margin |
+| NC-2591 | CX-516 | GATE-REFLEX-11 | planted-input | M3 | runnable | — | frob-arena::delivered_lane::admission |
+| NC-2592 | CX-517 | GATE-GAIT-04 | mutation | M4 | runnable | — | frob-gait::autonomous::phase_source |
+| NC-2593 | CX-518 | GATE-GAIT-05 | mutation | M4 | runnable | — | frob-gait::stride_sequence::stability |
+| NC-2594 | CX-519 | GATE-SHIELD-07 | mutation | M4 | runnable | — | frob-shield::sampled_damping::passivity_bound |
+| NC-2595 | CX-520 | GATE-SHIELD-07 | mutation | M4 | runnable | — | frob-shield::held_work::work_bound |
+| NC-2596 | CX-521 | GATE-SHIELD-07 | mutation | M4 | runnable | — | frob-shield::sampled_damping::delayed_passivity |
+| NC-2597 | GATE-REFLEX-01 | GATE-REFLEX-01 | mutation | M1 | obligation | — | frob-control::synth::zero_baseline_torque |
+| NC-2598 | GATE-REFLEX-02 | GATE-REFLEX-02 | mutation | M3 | obligation | — | frob-control::synth::ignore_corpus_potency_defect |
+| NC-2599 | GATE-REFLEX-04 | GATE-REFLEX-04 | mutation | M3 | obligation | — | frob-control::standing::invert_stratum_baseline_scores |
+| NC-2600 | GATE-REFLEX-09 | GATE-REFLEX-09 | mutation | M8 | obligation | — | frob-control::skill_transport::drop_residual_cost_denominator |
+| NC-2601 | GATE-GAIT-03 | GATE-GAIT-03 | mutation | M4 | obligation | — | frob-gait::continuation::scramble_orbit_cot_ranking |
+| NC-2602 | GATE-SHIELD-05 | GATE-SHIELD-05 | mutation | M8 | obligation | — | frob-shield::reachable_table::admit_uncovered_braking_state |
 
-Summary: 472 controls (obligation: 153, runnable: 319; history records: 0).
+Summary: 499 controls (obligation: 159, runnable: 340; history records: 0).

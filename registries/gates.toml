@@ -3096,8 +3096,8 @@ claim_id = "GATE-REFLEX-01"
 section = "22.18"
 threshold = "Each archetype stands for 10 s and traverses 5 m of flat ground under its baseline controller: at M1 the first archetypes, on `referee` only, restricted to those whose contact law exists at M1 and whose contact count fits the referee's 21-contact cap (§16.6); at M2 the same set on `batch-cpu`; at M3 all eighteen on `batch-cpu`, except tracked and hybrid archetypes, which follow at M4 with their contact laws."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee", "G1:lockstep"]
+controls = ["NC-2597"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3138,8 +3138,8 @@ claim_id = "GATE-REFLEX-02"
 section = "22.18"
 threshold = "BET-06: at least 80% of corpus designs that pass `design check` traverse 5 m, as a paired 95% lower bound. Potency control: every corpus design with a planted control-relevant defect fails."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:lockstep"]
+controls = ["NC-2598"]
 
 [[gate.part]]
 milestone = "M3"
@@ -3156,8 +3156,8 @@ claim_id = "GATE-REFLEX-03"
 section = "22.18"
 threshold = "Filter consistency inside χ² bounds on the simulated IMU; position drift under 2% of distance on a flat trot, scored by the gauge rule; PO-REFLEX-01; the comparator's `overconfident` flag fires on a planted bias."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2576"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3174,8 +3174,8 @@ claim_id = "GATE-REFLEX-04"
 section = "22.18"
 threshold = "Rank agreement of the baseline rung with trained specialists on 30 to 40 designs per morphology class and task family, thresholds fixed before data: a Kendall τ lower 95% bound of at least 0.7 lets the rung select; at least 0.5 lets it discard the bottom half; below 0.5 it removes outright failures only (`baseline-only: unranked`)."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:lockstep"]
+controls = ["NC-2599"]
 
 [[gate.part]]
 milestone = "M3"
@@ -3201,8 +3201,8 @@ claim_id = "GATE-REFLEX-05"
 section = "22.18"
 threshold = "PO-REFLEX-02; every command has a layer record; a planted infeasible program yields a certificate that checks exactly and a fallback event; a run that needs commands beyond the envelope is marked `actuator-infeasible`."
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G5:referee", "G5:strict"]
+controls = ["NC-2577"]
 
 [[gate.part]]
 milestone = "M3"
@@ -3219,8 +3219,8 @@ claim_id = "GATE-REFLEX-06"
 section = "22.18"
 threshold = "Sampling controller on the pilot design set: success at least 60% within three episodes; median at most 1 GPU-minute per 20 s quadruped episode and 6 per humanoid episode (the thresholds of BET-27); Kendall τ against specialists at least 0.5; FROB-REF-817 fires on a planted acceptance request that has no frozen planner record; the digest does not change with the fork count."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda"]
+controls = ["NC-2587"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3237,8 +3237,8 @@ claim_id = "GATE-REFLEX-07"
 section = "22.18"
 threshold = "Planted asymmetries (side slope, off-centre payload, front-only sensor, one-sided patch) remove exactly the expected generators; the two-latch fixture passes in law and fails tied; the event identity holds on regular landings and is flagged on grazing ones."
 milestone = "M4"
-tier = ["G1:host"]
-controls = ["NC-1270"]
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-1270", "NC-2586"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3255,8 +3255,8 @@ claim_id = "GATE-REFLEX-08"
 section = "22.18"
 threshold = "Skill exact layer: both hand fixtures reproduce; 4 of 4 infeasible bodies are refused with certificates that check exactly; feasible witnesses replay; the {stable, fall} refinement is refused."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:auditor"]
+controls = ["NC-2578", "NC-2584", "NC-2585"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3273,8 +3273,8 @@ claim_id = "GATE-REFLEX-09"
 section = "22.18"
 threshold = "Learned residual transport [M]: at least 18 of 20 feasible unseen bodies within 3 percentage points of tuned baselines with no adaptation, both cost denominators reported."
 milestone = "M8"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:lockstep"]
+controls = ["NC-2600"]
 
 [[gate.part]]
 milestone = "M8"
@@ -3291,8 +3291,8 @@ claim_id = "GATE-GAIT-01"
 section = "22.18"
 threshold = "Rimless-wheel fixed point and multiplier within 10⁻⁶; compass-gait multipliers within 10⁻⁶ of an independent high-precision computation; the planted transverse instability is found and the restricted computation is marked incomplete; PO-GAIT-01."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee", "G2:referee"]
+controls = ["NC-2579"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3309,8 +3309,8 @@ claim_id = "GATE-GAIT-02"
 section = "22.18"
 threshold = "100-case suite: in at least 72 of 80 regular cases the gradient's cosine against central differences is at least 0.95; all 20 grazing and fold controls labeled or refused; no case refused for simultaneity alone; the bar fixture returns rest, v/4 and the sign of the coupling term."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee", "G1:strict"]
+controls = ["NC-2580"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3327,8 +3327,8 @@ claim_id = "GATE-GAIT-03"
 section = "22.18"
 threshold = "Continuation succeeds on at least 50% of 10% design perturbations; median solve at most 10 minutes of CPU; Kendall τ of at least 0.5 between orbit cost of transport and specialists on the calibration set; the measured solve cost is recorded beside the published range."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:lockstep"]
+controls = ["NC-2601"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3345,8 +3345,8 @@ claim_id = "GATE-SHIELD-01"
 section = "22.18"
 threshold = "Energy tier: the worked card reproduces; no exceedance over 10⁴ randomized contact sequences with μ in [0, 5], restitution in [0, 1] and every contact law; a budget with a planted unlisted spring is refused; a payload-only budget shows an exceedance."
 milestone = "M4"
-tier = ["unassigned"]
-controls = ["NC-1421", "NC-1422", "NC-1526"]
+tier = ["G1:host", "G1:auditor", "G1:referee"]
+controls = ["NC-1421", "NC-1422", "NC-1526", "NC-2581"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3363,8 +3363,8 @@ claim_id = "GATE-SHIELD-02"
 section = "22.18"
 threshold = "PO-SHIELD-02 with zero box violations; the worked example gives (1, 0.5); a planted non-convergent multi-row instance invokes the backup; PO-SHIELD-03."
 milestone = "M4"
-tier = ["unassigned"]
-controls = ["NC-1423", "NC-1424"]
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-1423", "NC-1424", "NC-2582"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3381,8 +3381,8 @@ claim_id = "GATE-SHIELD-03"
 section = "22.18"
 threshold = "5,000 in-envelope and 5,000 shifted-world episodes with independent breach labels: in-envelope violations within the stated bound; shifted results reported separately; at least 85% of unshielded return; at most 5% added step cost."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:lockstep"]
+controls = ["NC-2583"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3399,8 +3399,8 @@ claim_id = "GATE-SHIELD-04"
 section = "22.18"
 threshold = "Measured margin: empirical coverage at least 1 − α − 0.01 on 10⁴ held-out episodes of the calibrated family; a planted change of policy trips FROB-REF-457; a planted drift trips the alarm."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:lockstep"]
+controls = ["NC-2583"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3417,8 +3417,8 @@ claim_id = "GATE-SHIELD-05"
 section = "22.18"
 threshold = "Reachable-set table [M]: zero false admissions in 5,000 in-envelope episodes on the braking fixture; `uncovered` outside the table."
 milestone = "M8"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2602"]
 
 [[gate.part]]
 milestone = "M8"
@@ -7844,6 +7844,7 @@ fallback = "The energy tier stays; barrier rows become reward penalties and alar
 decided = "M4"
 mode = "exit"
 reads = ["GATE-SHIELD-03", "PILOT-C-31-shield"]
+scope_kind = "morphology"
 
 [[gate]]
 id = "KILL-SKILL"
@@ -8827,8 +8828,8 @@ claim_id = "GATE-REFLEX-11"
 section = "22.22"
 threshold = "The cart: the privileged run is refused as evidence, and the nominal-model planner overruns by 0.612 m within 1% on the slippery draws. On the M3 corpus, every delivered-controller verdict on the fast tier survives promotion to the referee plant or is labelled `tier-sensitive`; the measured 99th-percentile planning time fits the control period on the named computer in at least 99% of ticks; the phase ledger prints the lane's cost beside the cost of training once"
 milestone = "M3"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G2:referee"]
+controls = ["NC-2591"]
 
 [[gate.part]]
 milestone = "M3"
@@ -9162,8 +9163,8 @@ claim_id = "GATE-SHIELD-06"
 section = "22.21"
 threshold = "On the referee and on the `strict` profile, over 1,000 paired episodes with v₀ drawn from [1, 3] m/s and friction pairs from [0.3, 0.8]: the two transcripts are bit-equal before the first braking tick in every pair. Arm 1 violates in the low-friction world in every episode whose stopping distance exceeds its trigger range, with the overshoot within 1 mm of the closed form. Arm 2 has no violation in 10⁴ episodes. The mutant without the inter-sample term produces at least one violation, none larger than v₀·Δt. `shield.fit` refuses Arm 1's monitored-assumption listing and prints both admitting changes."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee", "G1:strict"]
+controls = ["NC-2589", "NC-2590"]
 
 [[gate.part]]
 milestone = "M4"
@@ -9180,8 +9181,8 @@ claim_id = "GATE-SHIELD-07"
 section = "22.25"
 threshold = "The four rows are exact. `shield.fit` refuses 300 N·s/m at 10 ms on an inertia of 1 kg and admits 100 N·s/m. Over 10⁴ random triples (M̄, K_d, h) with 2·M̄ − h·K_d ⪰ 0 the ledger's stored energy at ticks never increases, and each of 10³ planted violations shows an increase. The continuous-time identity remains a theorem card."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2594", "NC-2595", "NC-2596"]
 
 [[gate.part]]
 milestone = "M4"
@@ -9198,8 +9199,8 @@ claim_id = "GATE-GAIT-04"
 section = "22.23"
 threshold = "On the planar loop the section and bordered forms agree with the closed forms to 10⁻⁹ on the multiplier, on dr*/dμ and on dT*/dμ; a stroboscopic solve of the same loop is refused, and is not reported as a fold. The rimless wheel and the compass gait of GATE-GAIT-01 pass through the autonomous path with the trivial multiplier removed and listed."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2592"]
 
 [[gate.part]]
 milestone = "M4"
@@ -9216,8 +9217,8 @@ claim_id = "GATE-GAIT-05"
 section = "22.24"
 threshold = "The counterexample returns the eigenvalue 3/4 + 1/√2 to 10⁻¹², the per-stride bound 1.2071 and the word (A, B); a pair of commuting contractions returns `stable-under-switching` with a common matrix that the checker verifies in exact rationals; a mutant that tests each mode alone labels the counterexample stable and fails."
 milestone = "M4"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2593"]
 
 [[gate.part]]
 milestone = "M4"
@@ -9462,8 +9463,8 @@ claim_id = "GATE-REFLEX-10"
 section = "22.20"
 threshold = "Linear recovery to 10⁻⁹; the absolute-value control returns 0.25 against 0.5 and that fit is denied admission; empirical coverage of the simultaneous 95% band at least 0.93 on 1,000 held-out trajectories; closed-loop tracking error with the lifted planner within 10% of the compiled-model planner's on 100 episodes paired by world address; planner cost per tick at least ten times lower at that accuracy; every out-of-regime query refused."
 milestone = "M6"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2588"]
 
 [[gate.part]]
 milestone = "M6"

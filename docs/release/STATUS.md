@@ -104,8 +104,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-MARROW-02 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-MARROW-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-PROG-SCHEDULE | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-03 | known-answer | open |  | **none registered** | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-10 | known-answer | open |  | 0 of 1 caught | — |
@@ -223,7 +223,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PHYLUM-03 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-04 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-09 | performance | blocked: claim reading |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-06 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-07 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SENS-01 | known-answer | open |  | 0 of 2 caught | — |
@@ -372,11 +372,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PHYLUM-07 | known-answer | open |  | **none registered** | — |
 | GATE-QUAL-01 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-QUAL-02 | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-02 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-04 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-05 | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-11 | fidelity | open |  | **none registered** | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-02 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-04 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-05 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-11 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-SAFE-02 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-04 | known-answer | open |  | 0 of 1 caught | — |
@@ -509,11 +509,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-CORTEX-13 | design-comparison | open |  | **none registered** | — |
 | GATE-CORTEX-14 | design-comparison | open |  | **none registered** | — |
 | GATE-FID-09 | known-answer | open |  | 0 of 5 caught | — |
-| GATE-GAIT-01 | known-answer | open |  | **none registered** | — |
-| GATE-GAIT-02 | known-answer | open |  | **none registered** | — |
-| GATE-GAIT-03 | design-comparison | open |  | **none registered** | — |
-| GATE-GAIT-04 | known-answer | open |  | **none registered** | — |
-| GATE-GAIT-05 | known-answer | open |  | **none registered** | — |
+| GATE-GAIT-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-GAIT-02 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-GAIT-03 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-GAIT-04 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-GAIT-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-11 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-LEMMA-04 | proof | open |  | **none registered** | — |
@@ -521,18 +521,18 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-NEMESIS-07 | known-answer | open |  | **none registered** | — |
 | GATE-PHYLUM-06 | design-comparison | open |  | **none registered** | — |
 | GATE-PHYLUM-08 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-04 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-06 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-07 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-REFLEX-08 | known-answer | open |  | **none registered** | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-04 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-06 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-07 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-REFLEX-08 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SENS-17 | design-comparison | open |  | 0 of 1 caught | — |
-| GATE-SHIELD-01 | known-answer | open |  | 0 of 3 caught | — |
-| GATE-SHIELD-02 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-SHIELD-03 | design-comparison | open |  | **none registered** | — |
-| GATE-SHIELD-04 | known-answer | open |  | **none registered** | — |
-| GATE-SHIELD-06 | known-answer | open |  | **none registered** | — |
-| GATE-SHIELD-07 | known-answer | open |  | **none registered** | — |
+| GATE-SHIELD-01 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-SHIELD-02 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-SHIELD-03 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-SHIELD-04 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SHIELD-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-SHIELD-07 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SKEL-10 | design-comparison | open |  | **none registered** | — |
 | GATE-SPARK-13 | performance | open |  | 0 of 1 caught | — |
 | GATE-SPARK-14 | performance | open |  | 0 of 1 caught | — |
@@ -668,7 +668,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-HAB-09 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-HAB-15 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-KIN-10 | design-comparison | open |  | 0 of 2 caught | — |
-| GATE-REFLEX-10 | design-comparison | open |  | **none registered** | — |
+| GATE-REFLEX-10 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
 | GATE-TRAC-09 | fidelity | open |  | **none registered** | — |
 | GATE-WM-02 | design-comparison | open |  | **none registered** | — |
@@ -729,8 +729,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-FOUNDRY-11 | known-answer | open |  | **none registered** | — |
 | GATE-KIN-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
-| GATE-REFLEX-09 | design-comparison | open |  | **none registered** | — |
-| GATE-SHIELD-05 | known-answer | open |  | **none registered** | — |
+| GATE-REFLEX-09 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-SHIELD-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
 
 ### Kill decisions

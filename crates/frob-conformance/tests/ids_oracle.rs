@@ -3,8 +3,8 @@
 //! # Sibling forms observed directly at the checkout (`../asupersync/franken_kernel/src/lib.rs`)
 //!
 //! - Sibling repository: `../asupersync` (`franken-kernel` v0.7.0, 1,801 lines, `Cargo.toml` edition 2024).
-//! - `franken-stack.lock` pin (`FD-FKER`): `d07d88811f40b19bcba407f32753bb20d2386431`; live checkout HEAD read:
-//!   `7a794753250f00c122b8f5e525a34435769db95d` (2026-12-03).
+//! - `franken-stack.lock` pin (`FD-FKER`): `4a12520dedb342dc2810cbe8af877efaa77e858e`
+//!   (git tree `1f6d6421ccb5f4df40343f268be3e01ffcab29a9`, re-read 2026-12-22).
 //! - `franken_kernel::TraceId`:
 //!   - 128-bit `u128` (`high 48 bits = ts_ms` saturated at `(1 << 48) - 1`, `low 80 bits = random`, `src/lib.rs:70-151`).
 //!   - `Display`: `"{:032x}"` (32 lower-case hexadecimal digits, `src/lib.rs:159-163`).

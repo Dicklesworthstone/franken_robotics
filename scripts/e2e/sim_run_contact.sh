@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# e2e: bead=RC2-01 milestone=M1 labels=m1,referee,contact,verb:sim.run gates= seed=0 timeout_s=300 needs=cpu plants=loose-joints,no-floor,changed-pose
+# e2e: bead=RC2-01 milestone=M1 labels=m1,referee,contact,verb:sim.run gates= seed=0 timeout_s=300 needs=cpu plants=loose-joints,no-floor,changed-pose,floor-priority
 # A robot stands on the ground through the built CLI: the G1, a quadruped from MJCF and the same one
 # from URDF. Two processes give the same digests, and what cannot run is refused by name.
-# Needs a frob built with --features referee.
+# Needs a frob built with --features referee. RC2-49: provide FROB_FLOOR_MUTANT (a debug frob
+# with referee,frob-verbs/planted) for --verify-plants. An explicit FROB_MCP_BIN with the referee
+# linked also checks that the same request through MCP gives the same motion and ground report.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
+referee_mcp="${FROB_MCP_BIN:-}"
 e2e_init sim_run_contact RC2-01 "$@"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ] || [ ! -x "${FROB_BIN}" ]; then
@@ -19,13 +22,18 @@ HOME_POSE="FL_hip=0,FL_thigh=0.8,FL_calf=-1.6,FR_hip=0,FR_thigh=0.8,FR_calf=-1.6
 HOME_POSE="${HOME_POSE},RL_hip=0,RL_thigh=0.8,RL_calf=-1.6,RR_hip=0,RR_thigh=0.8,RR_calf=-1.6"
 
 # Robot files are named by relative paths, so every command runs in the work directory.
-cd "${E2E_WORK_DIR}"
+cd "${E2E_WORK_DIR}" || exit 1
 cp "${ASSETS}/quadruped12.xml" "${ASSETS}/quadruped12.urdf" .
+
+record_load() {
+  e2e_metric "$1_load_average" "$(python3 -c 'import os; print(os.getloadavg()[0])')" load --observe
+}
 
 # sim NAME LEDGER ARGS...: one run in its own process under its own key.
 sim() {
   local name="$1" ledger="$2"
   shift 2
+  record_load "${name}"
   e2e_cmd --name "${name}" -- env "FROB_STORE=${E2E_WORK_DIR}/${ledger}" \
     "${FROB_BIN}" sim run "$@" --tier referee --key "${name}" --json
   local losses
@@ -47,7 +55,75 @@ stands() {
   e2e_assert_json "$1_contact_profile" /result/scene/contact_profile/name round-newton
 }
 
+# A 2 kg box launched at 2 m/s. It has no material setting of its own. With the old
+# priority-zero floor both surfaces participate and the engine chooses max(1, mu).
+slide() {
+  local name="$1" mu="$2" asked least most distance expected
+  local source=floor solved="${mu}"
+  local -a run=("${FROB_BIN}")
+  record_load "${name}"
+  e2e_assert_file "${name}_input" slider.xml
+  if e2e_plant floor-priority; then
+    : "${FROB_FLOOR_MUTANT:?provide the referee debug frob with frob-verbs/planted}"
+    run=(env FROB_PLANTED=frob-verbs/nc-2692 "${FROB_FLOOR_MUTANT}")
+    source=both
+    solved=1
+  fi
+  e2e_cmd --name "${name}" -- env "FROB_STORE=${E2E_WORK_DIR}/slides.db" \
+    "${run[@]}" sim run slider.xml --scene "flat:${mu}" --hold home --seconds 1.5 \
+    --tier referee --key "${name}" --json --no-daemon
+  asked="$(e2e_get /result/scene/ground/friction)"
+  least="$(e2e_get /result/scene/ground/solved_friction/least)"
+  most="$(e2e_get /result/scene/ground/solved_friction/most)"
+  distance="$(e2e_get /result/scene/base/displacement_xy_m)"
+  expected="$(python3 -c 'import sys; print(2.0**2 / (2 * float(sys.argv[1]) * 9.81))' "${mu}")"
+  e2e_metric "${name}_requested" "${asked}" ratio --observe
+  e2e_metric "${name}_solved_least" "${least}" ratio --observe
+  e2e_metric "${name}_solved_most" "${most}" ratio --observe
+  e2e_metric "${name}_distance" "${distance}" m --observe
+  e2e_metric "${name}_closed_form" "${expected}" m --observe
+  e2e_assert_eq "${name}_requested" "${asked}" "${mu}"
+  e2e_assert_eq "${name}_least" "${least}" "${solved}"
+  e2e_assert_eq "${name}_most" "${most}" "${solved}"
+  e2e_assert_json "${name}_source" /result/scene/ground/decided_by "${source}"
+  # Only the distance law may go red under the plant. Check its physical cause as well.
+  if e2e_plant floor-priority; then
+    e2e_assert_close "${name}_old_distance" "${distance}" 0.2038735983690112 rel 0.02 m
+  fi
+  e2e_assert_close "${name}_distance:floor-priority" "${distance}" "${expected}" rel 0.02 m
+}
+
+if [ -z "${E2E_PLANT_FAILURE:-}" ] || e2e_plant floor-priority; then
+  e2e_step friction "The sliding box stops at v squared over twice mu g on two added floors"
+  cp "${E2E_REPO_ROOT}/crates/frob-verbs/tests/fixtures/slider.xml" .
+  slide ice 0.2
+  slide smooth 0.4
+  if e2e_plant floor-priority; then
+    exit 0
+  fi
+  if [ -n "${referee_mcp}" ]; then
+    digest="$(e2e_get /result/final_state_digest)"
+    record_load smooth_mcp
+    e2e_assert_file smooth_mcp_input slider.xml
+    request='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sim_run","arguments":{"design":"slider.xml","tier":"referee","scene":"flat:0.4","hold":"home","seconds":"1.5","idempotency_key":"mcp-smooth"}}}'
+    e2e_cmd --name smooth_mcp -- env "FROB_STORE=${E2E_WORK_DIR}/mcp.db" "${referee_mcp}" --stdio-once "${request}"
+    e2e_assert_json mcp_ok /result/isError false
+    e2e_assert_json mcp_solved /result/structuredContent/result/scene/ground/solved_friction/least 0.4
+    e2e_assert_json mcp_most /result/structuredContent/result/scene/ground/solved_friction/most 0.4
+    e2e_assert_json mcp_source /result/structuredContent/result/scene/ground/decided_by floor
+    e2e_assert_json mcp_digest /result/structuredContent/result/final_state_digest "${digest}"
+  fi
+  sed 's/<geom /<geom priority="2" friction="0.5 0.005 0.0001" /' slider.xml > rubber.xml
+  record_load rubber
+  e2e_assert_file rubber_input rubber.xml
+  e2e_cmd --name rubber -- env "FROB_STORE=${E2E_WORK_DIR}/slides.db" \
+    "${FROB_BIN}" sim run rubber.xml --scene flat --hold home --seconds 0.1 --tier referee --key rubber --no-daemon
+  e2e_assert_eq rubber_notice "$(tail -n 1 "${E2E_LAST_STDOUT}")" \
+    "Requested floor friction 0.8. Contacts used 0.5 (robot)."
+fi
+
 e2e_step g1 "The G1 stands on a flat floor for 2 s"
+e2e_assert_file g1_input "${ASSETS}/g1.urdf"
 g1_args=(g1 --scene flat --hold home)
 if e2e_plant loose-joints; then
   g1_args=(g1 --scene flat)
@@ -59,6 +135,8 @@ stands g1
 g1_digest="$(e2e_get /result/final_state_digest)"
 
 e2e_step quadruped "A quadruped stands, from MJCF and from URDF"
+e2e_assert_file mjcf_input quadruped12.xml
+e2e_assert_file urdf_input quadruped12.urdf
 sim mjcf a.db quadruped12.xml --hold home
 stands mjcf
 mjcf_digest="$(e2e_get /result/final_state_digest)"
@@ -107,6 +185,7 @@ refuse_clean() {
   shift 4
   local db="${E2E_WORK_DIR}/${ledger}"
   local before after got_code
+  record_load "${name}"
   before="$(meter_rows "${db}")"
   e2e_expect_refusal "${code}" "${want_exit}" -- env "FROB_STORE=${db}" \
     "${FROB_BIN}" sim run "$@" --tier referee --json
@@ -121,6 +200,7 @@ refuse_clean() {
 
 e2e_step refusals "What cannot run is refused by name and leaves no ledger or meter rows"
 printf '<mujoco><worldbody>' > broken.xml
+e2e_assert_file broken_input broken.xml
 ln -s quadruped12.xml link.xml
 refuse_clean broken_xml FROB-REF-802 3 c.db broken.xml --key refused
 refuse_clean urdf_no_home FROB-REF-802 3 c.db quadruped12.urdf --key refused --hold home

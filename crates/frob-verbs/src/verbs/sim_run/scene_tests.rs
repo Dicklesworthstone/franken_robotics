@@ -7,6 +7,7 @@ use crate::registry::{lookup, lookup_schema};
 
 const QUADRUPED_XML: &str = include_str!("../../../../frob-fsim/assets/quadruped12.xml");
 const QUADRUPED_URDF: &str = include_str!("../../../../frob-fsim/assets/quadruped12.urdf");
+const SLIDER: &str = include_str!("../../../tests/fixtures/slider.xml");
 
 fn request(args: &[(&str, &str)], key: Option<&str>) -> ResolvedRequest {
     let entry = lookup("sim.run").unwrap();
@@ -41,38 +42,45 @@ fn try_run(dir: &Path, args: &[(&str, &str)]) -> Result<Envelope, HandlerFault> 
     execute_at(&DispatchCx::new(), &request, &dir.join("ledger.db"), dir)
 }
 
+#[track_caller]
 fn result(envelope: &Envelope) -> &Tree {
-    let Outcome::Completed { result, .. } = envelope.outcome() else {
-        panic!("not completed: {envelope:?}")
-    };
-    result.tree()
+    match envelope.outcome() {
+        Outcome::Completed { result, .. } => Ok(result.tree()),
+        other => Err(other),
+    }
+    .expect("expected a completed scene")
 }
 
+#[track_caller]
 fn at<'a>(tree: &'a Tree, path: &str) -> &'a Tree {
-    path.split('/').fold(tree, |t, key| {
-        t.get(key).unwrap_or_else(|| panic!("no {key} in {path}"))
-    })
+    path.split('/')
+        .try_fold(tree, |t, key| t.get(key).ok_or((key, path)))
+        .expect("missing response member")
 }
 
+#[track_caller]
 fn number(tree: &Tree, path: &str) -> f64 {
-    let Tree::Num(n) = at(tree, path) else {
-        panic!("{path} is not a number")
-    };
-    n.parse().unwrap()
+    at(tree, path)
+        .as_f64()
+        .ok_or(path)
+        .expect("expected a finite number")
 }
 
+#[track_caller]
 fn string<'a>(tree: &'a Tree, path: &str) -> &'a str {
-    at(tree, path).as_str().unwrap()
+    at(tree, path).as_str().ok_or(path).expect("expected text")
 }
 
 /// Code, pointer, observed value and message of a refusal.
+#[track_caller]
 fn refusal(outcome: Result<Envelope, HandlerFault>) -> (String, String, String, String) {
-    match outcome {
-        Err(HandlerFault::Refused { code, fields }) => {
-            (code, fields.pointer, fields.observed, fields.message)
+    match outcome.expect_err("expected the scene to be refused") {
+        HandlerFault::Refused { code, fields } => {
+            Ok((code, fields.pointer, fields.observed, fields.message))
         }
-        other => panic!("not refused: {other:?}"),
+        other => Err(other),
     }
+    .expect("expected a typed refusal")
 }
 
 fn assert_stands(result: &Tree) {
@@ -83,6 +91,124 @@ fn assert_stands(result: &Tree) {
     assert!(number(result, "scene/contacts/end") >= 4.0);
 }
 
+fn check_floor(result: &Tree, asked: f64, least: f64, most: f64, source: &str) {
+    let ground = at(result, "scene/ground");
+    assert_eq!(number(ground, "friction"), asked);
+    assert_eq!(number(ground, "solved_friction/least"), least);
+    assert_eq!(number(ground, "solved_friction/most"), most);
+    assert_eq!(string(ground, "decided_by"), source);
+}
+
+#[test]
+fn the_requested_floor_sets_the_stopping_distance_unless_the_robot_wins() {
+    let dir = scratch();
+    fs::write(dir.join("slider.xml"), SLIDER).unwrap();
+    let rubber = SLIDER.replace(
+        "<geom ",
+        r#"<geom priority="2" friction="0.5 0.005 0.0001" "#,
+    );
+    fs::write(dir.join("rubber.xml"), rubber).unwrap();
+    for (file, scene, asked, actual, source) in [
+        ("slider.xml", "flat:0.2", 0.2, 0.2, "floor"),
+        ("slider.xml", "flat:0.4", 0.4, 0.4, "floor"),
+        ("slider.xml", "flat", 0.8, 0.8, "floor"),
+        ("rubber.xml", "flat", 0.8, 0.5, "robot"),
+    ] {
+        let args = [
+            ("design", file),
+            ("scene", scene),
+            ("hold", "home"),
+            ("seconds", "1.5"),
+        ];
+        let answer = try_run(&dir, &args).unwrap();
+        let result = result(&answer);
+        let distance = number(result, "scene/base/displacement_xy_m");
+        let expected = 2.0 * 2.0 / (2.0 * actual * 9.81);
+        assert!(
+            (distance / expected - 1.0).abs() < 0.02,
+            "{file} {scene} travelled {distance} m, expected {expected} m"
+        );
+        check_floor(result, asked, actual, actual, source);
+        assert!(
+            at(result, "recorded_command")
+                .as_array()
+                .unwrap()
+                .windows(2)
+                .any(|a| a == [text("--scene"), text(scene)])
+        );
+    }
+}
+
+#[test]
+fn floor_contacts_report_mixed_priorities_and_each_replaced_impedance() {
+    let dir = scratch();
+    let xml = r#"<mujoco><worldbody><body name="foot"><freejoint/>
+        <geom name="heel" pos="-0.2 0 0" type="sphere" size="0.05" mass="1"
+              solimp="0.2 0.8 0.01 0.5 2"/>
+        <geom name="pad" type="sphere" size="0.05" mass="1" solimp="0.3 0.9 0.02 0.5 2"/>
+        <geom name="toe" pos="0.2 0 0" type="sphere" size="0.05" mass="1"
+              priority="2" friction="0.5 0 0" solimp="0.4 0.9 0.01 0.5 2"/>
+      </body></worldbody></mujoco>"#;
+    fs::write(dir.join("foot.xml"), xml).unwrap();
+    let args = [
+        ("design", "foot.xml"),
+        ("scene", "flat"),
+        ("seconds", "0.1"),
+    ];
+    let answer = try_run(&dir, &args).unwrap();
+    let result = result(&answer);
+    check_floor(result, 0.8, 0.5, 0.8, "both");
+    let losses: std::collections::BTreeMap<_, _> = at(result, "import_loss")
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| string(n, "kind") == "floor-solimp")
+        .map(|n| (string(n, "item"), string(n, "detail")))
+        .collect();
+    assert_eq!(losses.len(), 2);
+    assert!(losses["heel"].contains("0.2 0.8 0.01"));
+    assert!(losses["pad"].contains("0.3 0.9 0.02"));
+}
+
+#[test]
+fn a_floor_without_contacts_does_not_claim_a_solved_coefficient() {
+    let dir = scratch();
+    let xml = SLIDER.replace("<geom ", r#"<geom contype="2" conaffinity="2" "#);
+    fs::write(dir.join("masked.xml"), xml).unwrap();
+    let args = [
+        ("design", "masked.xml"),
+        ("scene", "flat:0.4"),
+        ("seconds", "0.1"),
+    ];
+    let answer = try_run(&dir, &args).unwrap();
+    let result = result(&answer);
+    assert_eq!(number(result, "scene/contacts/most"), 0.0);
+    assert_eq!(number(result, "scene/ground/friction"), 0.4);
+    assert_eq!(at(result, "scene/ground/solved_friction"), &Tree::Null);
+    assert_eq!(at(result, "scene/ground/decided_by"), &Tree::Null);
+    let entry = lookup("sim.run").unwrap();
+    let schema = lookup_schema(entry.output_schema.as_str()).unwrap();
+    let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
+    schema.validate(result).unwrap();
+}
+
+#[test]
+fn out_of_range_floor_friction_is_refused_before_the_ledger_opens() {
+    let dir = scratch();
+    for scene in [
+        format!("flat:1{}", "0".repeat(310)),
+        format!("flat:0.{}1", "0".repeat(330)),
+    ] {
+        let args = [("design", "g1"), ("scene", &scene[..])];
+        let (code, pointer, observed, message) = refusal(try_run(&dir, &args));
+        assert_eq!(code, "FROB-REF-802");
+        assert_eq!(pointer, "/scene");
+        assert_eq!(observed, scene);
+        assert!(message.contains("finite"));
+        assert!(!dir.join("ledger.db").exists());
+    }
+}
+
 #[test]
 fn g1_stands_on_the_floor_and_the_answer_fits_its_schema() {
     let dir = scratch();
@@ -90,6 +216,7 @@ fn g1_stands_on_the_floor_and_the_answer_fits_its_schema() {
     let envelope = try_run(&dir, &args).unwrap();
     let result = result(&envelope);
     assert_stands(result);
+    check_floor(result, 0.8, 0.8, 0.8, "floor");
     assert_eq!(envelope.exit().code(), 0);
     assert_eq!(string(result, "scene/cone"), "elliptic");
     let profile = frob_fsim::referee::profile::ContactProfile::default_profile();
@@ -134,6 +261,8 @@ fn a_quadruped_stands_from_the_catalog_from_mjcf_and_from_urdf() {
     for envelope in [&catalog, &mjcf, &urdf] {
         assert_stands(result(envelope));
     }
+    assert_eq!(at(result(&mjcf), "scene/ground"), &Tree::Null);
+    check_floor(result(&urdf), 0.8, 0.8, 0.8, "floor");
     // The catalog robot is the same file, so it moves the same way under another name.
     let digest = |e| string(result(e), "final_state_digest").to_owned();
     assert_eq!(digest(&catalog), digest(&mjcf));
@@ -142,6 +271,124 @@ fn a_quadruped_stands_from_the_catalog_from_mjcf_and_from_urdf() {
         string(result(&mjcf), "run")
     );
     assert!(string(result(&mjcf), "scene/design").starts_with("file:"));
+}
+
+#[test]
+fn an_old_flat_episode_is_preserved_without_a_determinism_finding() {
+    use super::super::stack_guard::{encode_episode_row, stack_identity_tree};
+    use m0::TableId;
+
+    let dir = scratch();
+    let path = dir.join("ledger.db");
+    fs::write(dir.join("slider.xml"), SLIDER).unwrap();
+    let args = [
+        ("design", "slider.xml"),
+        ("scene", "flat"),
+        ("hold", "home"),
+        ("seconds", "0.1"),
+    ];
+    let SceneOrReplay::Checked(current) = prepare_at(&request(&args, None), &path, &dir).unwrap()
+    else {
+        panic!("unexpected replay in an empty directory")
+    };
+    // Recreate the pre-RC2-49 manifest independently, then actually solve the old mix.
+    let mut old = prepare(SLIDER, true, false, None, Some("home")).unwrap();
+    old.scene.add_ground_with_priority(-0.05, 0.8, 0).unwrap();
+    let stack = stack_identity_tree(&BUILT_UNDER);
+    let ground = object([("height_m", num(-0.05)), ("friction", num(0.8))]);
+    let profile = old.scene.profile();
+    let manifest = object([
+        ("design", text(&current.name)),
+        ("model_id", text(&current.model_id)),
+        ("tier", text("referee")),
+        ("h", Tree::Arr(vec![num(1), num(500)])),
+        ("steps", num(50)),
+        ("chunk_steps", num(m0::CHUNK_STEPS)),
+        ("seed", text(0)),
+        ("foundation_pin", text(&current.pin)),
+        ("kernel", text("frob-fsim/referee:scene")),
+        ("cone", text("elliptic")),
+        (
+            "contact_profile",
+            object([
+                ("name", text(&profile.name)),
+                ("digest", text(profile.digest())),
+            ]),
+        ),
+        ("ground", ground.clone()),
+        ("start_digest", text(old.scene.state_digest())),
+        ("control", Tree::Arr(vec![])),
+        (
+            "servo",
+            object([("full_effort_at", num(0.3)), ("damping_time_s", num(0.03))]),
+        ),
+        ("stack", stack.clone()),
+        ("stack_receipt", text(BUILT_UNDER.receipt)),
+        ("execution_authorized", Tree::Bool(false)),
+        ("hardware_safety_signoff", Tree::Bool(false)),
+        ("sim_to_real_certified", Tree::Bool(false)),
+    ]);
+    let digest = hash_blob(manifest.to_canonical().unwrap().as_bytes());
+    let id = format!("r:{digest}");
+    let row = object([
+        ("run_id", text(&id)),
+        ("manifest_hash", text(digest)),
+        ("manifest", manifest),
+        ("stack", stack),
+        ("state", text("completed")),
+    ])
+    .to_canonical()
+    .unwrap();
+    for _ in 0..50 {
+        old.scene.step(&old.control, current.h).unwrap();
+    }
+    let end = old.scene.state_digest();
+    let chunk = object([
+        ("index", num(0)),
+        ("tick_range", Tree::Arr(vec![num(0), num(50)])),
+        ("state_digest", text(&end)),
+    ]);
+    let episode = encode_episode_row(
+        &id,
+        &current.model_id,
+        BUILT_UNDER,
+        50,
+        0,
+        Tree::Arr(vec![num(1), num(10)]),
+        Tree::Arr(vec![chunk]),
+        &end,
+        object([("ground", ground)]),
+    )
+    .unwrap();
+    let key = m0::episode_key(&id);
+    {
+        let mut ledger = m0::open(&path).unwrap();
+        let mut txn = ledger.begin().unwrap();
+        txn.put(TableId::Run, id.as_bytes(), row.as_bytes())
+            .unwrap();
+        txn.put(TableId::Episode, key.as_bytes(), episode.as_bytes())
+            .unwrap();
+        txn.commit().unwrap();
+    }
+    let answer = try_run(&dir, &args).unwrap();
+    assert_eq!(answer.exit().code(), 0);
+    let new = result(&answer);
+    assert_ne!(string(new, "run"), id);
+    assert_ne!(string(new, "final_state_digest"), end);
+    assert_eq!(at(new, "findings"), &Tree::Arr(vec![]));
+    assert_eq!(at(new, "reproduced"), &Tree::Bool(false));
+    let mut repeat = args;
+    repeat[1] = ("scene", "flat:0.8");
+    let again = try_run(&dir, &repeat).unwrap();
+    assert_eq!(at(result(&again), "run"), at(new, "run"));
+    assert_eq!(at(result(&again), "reproduced"), &Tree::Bool(true));
+    let ledger = m0::open(&path).unwrap();
+    for (table, key, expected) in [
+        (TableId::Run, id.as_bytes(), row.as_bytes()),
+        (TableId::Episode, key.as_bytes(), episode.as_bytes()),
+    ] {
+        assert_eq!(ledger.get_committed(table, key).unwrap().unwrap(), expected);
+    }
 }
 
 #[test]

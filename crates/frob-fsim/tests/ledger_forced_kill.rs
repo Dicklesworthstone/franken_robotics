@@ -862,7 +862,7 @@ mod ledger {
 
     #[test]
     fn control_split_writer_caught() {
-        let mut caught_partial: Vec<(u64, u64, u32)> = Vec::new();
+        let mut first_partial: Option<(u64, u64, u32)> = None;
 
         for seed in 0u64..100 {
             let res = run_single_trial(
@@ -885,21 +885,20 @@ mod ledger {
                     expected_rows / 2,
                     "split-writer partial transaction at seed {seed} txn {txn_idx} must leave k/2 rows"
                 );
-                caught_partial.push((seed, txn_idx, present_rows));
+                first_partial = Some((seed, txn_idx, present_rows));
+                // BD-009 AC3 requires catching a k/2 partial transaction in at least one of
+                // seeds 0..99 (and failing only if none of the 100 catches). Stop at the first
+                // caught trial (seed 0 trips at txn 34) instead of burning ~530 s on the
+                // remaining 99 seeds after the negative control has already tripped.
+                break;
             }
         }
 
-        assert!(
-            !caught_partial.is_empty(),
-            "negative control FAILED: --plant split-writer must leave a k/2 partial transaction in at least one of 100 trials"
+        let (first_seed, first_txn, first_rows) = first_partial.expect(
+            "negative control FAILED: --plant split-writer must leave a k/2 partial transaction in at least one of 100 trials",
         );
-        let (first_seed, first_txn, first_rows) = caught_partial[0];
         eprintln!(
-            "control split-writer caught_trials={} first_seed={} first_txn={} present_rows={}",
-            caught_partial.len(),
-            first_seed,
-            first_txn,
-            first_rows
+            "control split-writer caught_trials=1 first_seed={first_seed} first_txn={first_txn} present_rows={first_rows}"
         );
     }
 

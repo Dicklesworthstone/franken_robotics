@@ -352,12 +352,15 @@ impl RefereeScene {
         }
     }
 
-    /// Add a horizontal ground plane at height `z_m`.
+    /// Add a horizontal ground plane at height `z_m`. Its material is fixed when added.
+    /// For a different friction, start a fresh scene: mixed soles may require explicit
+    /// contact pairs whose coefficients a later edit to just the plane would not change.
     pub fn add_ground(&mut self, z_m: f64, friction: f64) -> Result<(), RefereeRefusal> {
         self.add_ground_with_priority(z_m, friction, FLOOR_PRIORITY)
     }
 
     /// Add a plane with a stated material priority. Equal priorities use the engine's mix rule.
+    /// Like [`Self::add_ground`], changing friction requires a fresh scene.
     pub fn add_ground_with_priority(
         &mut self,
         z_m: f64,
@@ -421,7 +424,9 @@ impl RefereeScene {
                 )
                 .map_err(upstream)?;
                 pair.condim = old.condim;
-                pair.friction[2..].copy_from_slice(&old.friction[2..]);
+                if matches!(old.condim, ContactDim::Spin4 | ContactDim::Roll6) {
+                    pair.friction[2..].copy_from_slice(&old.friction[2..]);
+                }
                 pair.adhesion_n = old.adhesion_n;
                 if foot.solimp != slide.solimp {
                     losses.insert(id, foot.solimp);
@@ -433,7 +438,9 @@ impl RefereeScene {
             }
             pairs.push((id, foot, pair));
         }
-        let id = world.add_geom(plane.with_material(material)).map_err(upstream)?;
+        let id = world
+            .add_geom(plane.with_material(material))
+            .map_err(upstream)?;
         for (other, foot, pair) in pairs {
             // Homogeneous feet use the plane directly. Don't transfer a six-dimensional
             // foot's drag to a three-dimensional foot or a different six-dimensional foot.
@@ -450,7 +457,9 @@ impl RefereeScene {
                     gap_m: pair.gap_m,
                     adhesion_n: pair.adhesion_n,
                 };
-                world.add_pair_override(id, other, exact).map_err(upstream)?;
+                world
+                    .add_pair_override(id, other, exact)
+                    .map_err(upstream)?;
             }
         }
         if !losses.is_empty() {
@@ -460,13 +469,23 @@ impl RefereeScene {
                 .iter()
                 .map(|(name, id)| (*id, name))
                 .collect();
+            let values = |imp: SolverImp| {
+                format!(
+                    "{} {} {} {} {}",
+                    imp.dmin, imp.dmax, imp.width_m, imp.midpoint, imp.power
+                )
+            };
             for (shape, imp) in losses {
+                let item = names
+                    .get(&shape)
+                    .map_or_else(|| format!("geom[{shape}]"), |s| s.to_string());
                 self.notes.push(ImportNote {
                     kind: "floor-solimp",
-                    item: names.get(&shape).map_or_else(|| format!("geom[{shape}]"), |s| s.to_string()),
+                    item,
                     detail: format!(
-                        "floor priority {priority} replaces geom[{shape}] solimp {imp:?} with {:?} at floor contacts",
-                        slide.solimp
+                        "floor priority {priority} replaces geom[{shape}] solimp [{}] with [{}] at floor contacts",
+                        values(imp),
+                        values(slide.solimp)
                     ),
                 });
             }
@@ -1252,6 +1271,88 @@ mod tests {
             for contact in scene.scene.world.last_contacts() {
                 assert_eq!(contact.condim, ContactDim::Slide3);
             }
+        }
+    }
+
+    #[test]
+    fn a_six_dimensional_foot_keeps_its_spin_down_time() {
+        let xml = r#"<mujoco><worldbody><body name="foot" pos="0 0 0.05"><freejoint/>
+            <geom type="sphere" size="0.05" mass="2" condim="6" friction="0.4 0.01 0.002"/>
+          </body></worldbody></mujoco>"#;
+        let spin_down = |original: bool| {
+            let mut scene = RefereeScene::from_mjcf(xml, &SceneOptions::default()).unwrap();
+            if original {
+                // The previous floor had no explicit material. Don't use the new mixer as
+                // its own oracle. Equal sliding coefficients isolate the rotational modes.
+                let plane = WorldGeom::new(
+                    None,
+                    Se3::from_parts(So3::identity(), Vec3::new(0.0, 0.0, 0.0)).unwrap(),
+                    WorldShape::Primitive(ColliderShape::Plane),
+                    0.4,
+                );
+                scene.scene.world.add_geom(plane).unwrap();
+            } else {
+                scene.add_ground(0.0, 0.4).unwrap();
+                let floor = scene.scene.world.geom(1).unwrap();
+                assert_eq!(floor.condim, ContactDim::Roll6);
+            }
+            let world = &mut scene.scene.world;
+            let q = world.qpos().to_vec();
+            world
+                .reset_state(0.0, &q, &[0.0, 0.0, 0.0, 0.0, 0.0, 12.0])
+                .unwrap();
+            for step in 1..=500 {
+                scene.step(&[], Rational::from_raw(1, 500)).unwrap();
+                if scene.link_motion("foot").unwrap().angular_rad_s[2].abs() < 3.0 {
+                    let contact = &scene.scene.world.last_contacts()[0];
+                    assert_eq!(contact.condim, ContactDim::Roll6);
+                    assert_eq!(&contact.friction[2..], &[0.01, 0.002, 0.002]);
+                    return step;
+                }
+            }
+            panic!("the foot did not spin down from 12 to 3 rad/s in one second")
+        };
+        let before = spin_down(true);
+        assert!(before > 1);
+        assert_eq!(spin_down(false), before);
+    }
+
+    #[test]
+    fn a_mixed_sole_keeps_each_shapes_rotation_and_collision_mask() {
+        let xml = r#"<mujoco><worldbody><body name="shoe"><freejoint/>
+            <geom name="heel" pos="-0.2 0 0" type="sphere" size="0.05" mass="1"
+                  condim="6" friction="1 0.01 0.002"/>
+            <geom name="toe" pos="0.2 0 0" type="sphere" size="0.05" mass="1"
+                  condim="6" friction="1 0.02 0.003"/>
+            <geom name="sole" type="sphere" size="0.05" mass="1" condim="3"/>
+            <geom name="masked" pos="0 0.2 0" type="sphere" size="0.05" mass="1"
+                  contype="2" conaffinity="2" condim="4" solimp="0.2 0.8 0.01"/>
+          </body></worldbody></mujoco>"#;
+        let mut scene = RefereeScene::from_mjcf(xml, &SceneOptions::default()).unwrap();
+        scene.add_ground(-0.05, 0.2).unwrap();
+        assert!(
+            !scene
+                .import_notes()
+                .iter()
+                .any(|n| n.kind == "floor-solimp")
+        );
+        for _ in 0..5 {
+            scene.step(&[], Rational::from_raw(1, 500)).unwrap();
+        }
+        let contacts = scene.scene.world.last_contacts();
+        assert_eq!(contacts.len(), 3);
+        let by_name = |name: &str| {
+            let id = scene.scene.geom_id_by_name[name];
+            contacts
+                .iter()
+                .find(|c| c.geom_a == Some(id) || c.geom_b == Some(id))
+        };
+        assert!(by_name("masked").is_none());
+        assert_eq!(by_name("sole").unwrap().condim, ContactDim::Slide3);
+        for (name, spin, roll) in [("heel", 0.01, 0.002), ("toe", 0.02, 0.003)] {
+            let c = by_name(name).unwrap();
+            assert_eq!(c.condim, ContactDim::Roll6);
+            assert_eq!(c.friction, [0.2, 0.2, spin, roll, roll]);
         }
     }
 

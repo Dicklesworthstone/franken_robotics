@@ -173,6 +173,10 @@ fn m0_run_input_contract() {
     };
     for json in [
         r#"{"design":"g1","tier":"referee","seconds":"1/48","seed":"18446744073709551615"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:0"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:0.4"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:1.25"}"#,
         r#"{"design":"g1","tier":"batch-cpu"}"#,
     ] {
         assert!(validate(json), "{json}");
@@ -180,6 +184,11 @@ fn m0_run_input_contract() {
     for json in [
         r#"{"design":"g1","tier":"refere"}"#,
         r#"{"design":"g1","tier":"referee","seconds":"0"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:-1"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:NaN"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:1e2"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"flat:01"}"#,
         r#"{"design":"g1","tier":"referee","seed":"-1"}"#,
         r#"{"design":"g1","tier":"referee","fixture":"g1"}"#,
         r#"{"design":"g1","tier":"referee","sync_wait_ms":30001}"#,
@@ -190,4 +199,65 @@ fn m0_run_input_contract() {
         validate(r#"{"design":"g1","tier":"referee","perturb_ulp":"q0"}"#),
         cfg!(feature = "conformance")
     );
+}
+
+// The NC-2692 runner selects these laws in a debug build with referee and planted.
+// Measure translation through the shared dispatcher before inspecting any reported mu.
+#[cfg(feature = "referee")]
+fn slider_distance(mu: f64) {
+    use frob_chronicle::m0;
+    use frob_verbs::dispatch::{
+        CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+
+    let entry = lookup("sim.run").unwrap();
+    let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+    let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+    let registry = embedded_registry().unwrap();
+    let schema = InputSchema::compile_for(entry, &merged, registry).unwrap();
+    let pipeline = Pipeline::new(
+        vec![*entry],
+        [(entry.name.to_owned(), schema)].into(),
+        registry.clone(),
+    );
+    let trace = m0::new_trace(m0::unix_ms()).unwrap();
+    let store = std::env::temp_dir().join(format!("frob-slider-{trace}.db"));
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(store);
+    let json = format!(
+        r#"{{"design":"tests/fixtures/slider.xml","tier":"referee","scene":"flat:{mu}","hold":"home","seconds":"1.5"}}"#
+    );
+    let req =
+        Request::new(entry.name, Tree::parse(json.as_bytes()).unwrap()).with_common(CommonArgs {
+            idempotency_key: Some(format!("slider-{mu}")),
+            ..Default::default()
+        });
+    let stream = runner.submit(&DispatchCx::new(), &req).unwrap();
+    let (_, env) = stream.into_parts().unwrap();
+    assert_eq!(env.exit().code(), 0, "{}", env.as_str());
+    let scene = env.tree().get("result").unwrap().get("scene").unwrap();
+    let distance = scene
+        .get("base")
+        .unwrap()
+        .get("displacement_xy_m")
+        .unwrap()
+        .as_f64()
+        .unwrap();
+    let expected = 2.0 * 2.0 / (2.0 * mu * 9.81);
+    assert!(
+        (distance / expected - 1.0).abs() < 0.02,
+        "sliding box on floor {mu} stopped at {distance} m, expected {expected} m"
+    );
+}
+
+#[cfg(feature = "referee")]
+#[test]
+fn flat_floor_priority_at_point_two() {
+    slider_distance(0.2);
+}
+
+#[cfg(feature = "referee")]
+#[test]
+fn flat_floor_priority_at_point_four() {
+    slider_distance(0.4);
 }

@@ -544,7 +544,8 @@ fn planted_permuted_sum(xs: &[f64]) -> f64 {
 #[test]
 fn bedrock_fs_simd_control() {
     // Non-associative 1,024-value pattern: 256 repetitions of [1e16, 1.0, -1e16, 1.0].
-    // Sequential accumulation absorbs the first 1.0 of each quad -> 256.0.
+    // Sequential accumulation absorbs the first 1.0 of each quad, and the next 1e16
+    // absorbs the 1.0 carried over from the quad before -> 1.0.
     // The planted reordered helper cancels 1e16 with -1e16 first -> 512.0.
     let mut pattern = Vec::with_capacity(1024);
     for _ in 0..256 {
@@ -552,7 +553,7 @@ fn bedrock_fs_simd_control() {
     }
     let sequential = fs_simd::scalar::sum(&pattern);
     let violated = planted_permuted_sum(&pattern);
-    assert_eq!(sequential.to_bits(), 256.0_f64.to_bits());
+    assert_eq!(sequential.to_bits(), 1.0_f64.to_bits());
     assert_eq!(violated.to_bits(), 512.0_f64.to_bits());
     assert_ne!(
         violated.to_bits(),

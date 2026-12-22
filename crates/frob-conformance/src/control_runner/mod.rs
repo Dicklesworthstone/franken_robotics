@@ -957,6 +957,25 @@ where
     lines
 }
 
+/// Concurrency budget for runtime-planted control execution (`1..=8`, Rule 4 machine envelope).
+///
+/// Honors `FROB_PLANTED_JOBS` first, then `CARGO_BUILD_JOBS` (so `scripts/test_product.sh`
+/// keeps each parallel test slot inside 1 core when running 8 slots concurrently), defaulting
+/// to 8 for standalone runs.
+#[must_use]
+pub(crate) fn planted_jobs() -> usize {
+    let parse_var = |key: &str| {
+        env::var(key)
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+    };
+    parse_var("FROB_PLANTED_JOBS")
+        .or_else(|| parse_var("CARGO_BUILD_JOBS"))
+        .unwrap_or(8)
+        .clamp(1, 8)
+}
+
 fn precompute_planted_mutations(
     gate_id: &str,
     gate_controls: &[&Control],
@@ -998,7 +1017,7 @@ fn precompute_planted_mutations(
             config.cargo_target_dir.as_deref(),
             config.offline,
             config.allow_m0_host_standin,
-            8,
+            planted_jobs(),
         );
         for (ctrl, ev) in batch_ctrls.into_iter().zip(evals) {
             precomputed.insert(ctrl.id.clone(), ev);

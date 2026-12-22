@@ -67,6 +67,24 @@ fn isolated_target_dir(label: &str) -> PathBuf {
     dir
 }
 
+fn shared_planted_target_dir(label: &str) -> PathBuf {
+    if let Some(dir) = env::var_os("FROB_PLANTED_TARGET_DIR").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(dir);
+        fs::create_dir_all(&p).expect("create shared planted target dir");
+        if let Some(prod) = env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
+            let prod_p = PathBuf::from(prod);
+            let p_canon = p.canonicalize().unwrap_or_else(|_| p.clone());
+            let prod_canon = prod_p.canonicalize().unwrap_or(prod_p);
+            assert_ne!(
+                p_canon, prod_canon,
+                "FROB_PLANTED_TARGET_DIR must not share the product run's CARGO_TARGET_DIR"
+            );
+        }
+        return p;
+    }
+    isolated_target_dir(label)
+}
+
 /// Build a tiny self-contained std-only scratch Cargo workspace with `frob-conformance`
 /// (having `gauntlet-mutations` and a `g1_known_answers` test target) and one owning
 /// crate `<crate_name>` declaring `<feature_block>` and `<lib_rs>`.
@@ -192,7 +210,7 @@ fn mutation_caught_wheel_loop() {
     let (controls, _) = Controls::load(&root).expect("load real controls.toml");
     let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
     cfg.allow_m0_host_standin = false;
-    cfg.cargo_target_dir = Some(isolated_target_dir("wheel-loop"));
+    cfg.cargo_target_dir = Some(shared_planted_target_dir("wheel-loop"));
     let verdict = run_controls_for_gate_default("GATE-ARENA-04", true, &controls, &cfg);
     assert_eq!(verdict.lines.len(), 1);
     assert_eq!(verdict.lines[0].id, "NC-0412");
@@ -469,6 +487,7 @@ fn mutation_targets_follow_the_isolated_run() {
             .env("E2E_RUN_ID", run)
             .env("CARGO_TARGET_DIR", &parent)
             .env("CARGO_BUILD_BUILD_DIR", &parent)
+            .env_remove("FROB_PLANTED_TARGET_DIR")
             .env_remove("FROB_TEST_TARGET_EXPECTED");
         if shared {
             child.env("FROB_TEST_TARGET_EXPECTED", parent.join("control-runner"));

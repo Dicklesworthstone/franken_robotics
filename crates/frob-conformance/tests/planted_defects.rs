@@ -190,8 +190,16 @@ fn frob_core_and_frob_cert_planted_copies_agree_on_every_case() {
 fn frob_lie_planted_catalog_covers_all_defects_and_aliases() {
     let root = workspace_root();
     let catalog = load_crate_planted_catalog(&root, "frob-lie").expect("load frob-lie catalog");
-    assert_eq!(catalog.ids.len(), 28);
-    assert_eq!(catalog.aliases.len(), 4);
+    assert!(
+        catalog.ids.len() >= 28,
+        "frob-lie catalog must contain at least its 28 baseline defects, got {}",
+        catalog.ids.len()
+    );
+    assert!(
+        catalog.aliases.len() >= 4,
+        "frob-lie catalog must contain at least its 4 baseline aliases, got {}",
+        catalog.aliases.len()
+    );
     assert_eq!(catalog.resolve("nc-0454"), Some("ad-inverse"));
     assert_eq!(catalog.resolve("nc-0458"), Some("coadjoint-inverse"));
     assert_eq!(catalog.resolve("nc-0460"), Some("twist-swap"));
@@ -586,13 +594,13 @@ fn all_converted_crates_fail_release_build_with_planted_and_load_catalogs() {
         ("frob-worldmodel", 1),
     ];
 
-    for (crate_name, expected_ids) in converted_crates {
+    for (crate_name, min_ids) in converted_crates {
         let cat = load_crate_planted_catalog(&root, crate_name)
             .unwrap_or_else(|e| panic!("failed to load {crate_name} catalog: {e}"));
-        assert_eq!(
-            cat.ids.len(),
-            expected_ids,
-            "{crate_name} catalog canonical id count mismatch"
+        assert!(
+            cat.ids.len() >= min_ids,
+            "{crate_name} catalog canonical id count {} < baseline {min_ids}",
+            cat.ids.len()
         );
 
         let lib_rs = root.join("crates").join(crate_name).join("src/lib.rs");

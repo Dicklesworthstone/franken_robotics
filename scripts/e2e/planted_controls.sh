@@ -259,8 +259,8 @@ for _spec in \
       _lock_drift=1
     fi
     e2e_assert_eq "cargo_tree_${_pkg}_failure_is_lock_drift_only" "${_lock_drift}" "1" --gate "GATE-GAUNT-01"
-    e2e_cmd --name "metadata_closure_${_pkg}" -- \
-      python3 -B - "${MANIFEST}" "${_pkg}" <<'PY'
+    _closure_py="${E2E_WORK_DIR}/check_metadata_closure.py"
+    cat > "${_closure_py}" <<'PY'
 import json, subprocess, sys
 raw = subprocess.check_output(
     ["cargo", "metadata", "--manifest-path", sys.argv[1], "--offline", "--locked", "--no-deps", "--format-version", "1"],
@@ -292,6 +292,8 @@ if bad:
     raise SystemExit(f"forbidden features in {sys.argv[2]}: {bad}")
 print(f"clean closure: {sys.argv[2]} ({len(seen)} feature nodes)")
 PY
+    e2e_cmd --name "metadata_closure_${_pkg}" -- \
+      python3 -B "${_closure_py}" "${MANIFEST}" "${_pkg}"
     e2e_assert_eq "metadata_closure_${_pkg}_clean" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   fi
 done

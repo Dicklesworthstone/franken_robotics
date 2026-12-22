@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 
 use frob_core::canon::{CanonError, Canonical, Value};
-use frob_core::testkit::registry::{Controls, KaStatus, Observed, Row, assert_ka};
+use frob_core::testkit::registry::{Control, Controls, KaStatus, Observed, Row, assert_ka};
 use frob_core::testkit::{GateOutcome, GateReport, Threshold};
 
 use super::runner::{RunData, canonical_gate_line_str};
@@ -14,7 +14,7 @@ use super::{
     TierTable,
 };
 use crate::control_runner::{
-    ControlRunnerConfig, evaluate_control_default, mutation::MUTATION_CHILD, run_control_lines,
+    ControlRunnerConfig, mutation::MUTATION_CHILD, run_control_lines_default,
 };
 use crate::known_answers::{
     Eligibility, RowReport, ValidationOptions, chapter_for_row, load_and_validate, row_key,
@@ -449,32 +449,13 @@ fn observe(
     result
 }
 
-fn run_control(
-    id: &str,
-    table: Option<&TierTable>,
-    controls: Option<&Controls>,
-    config: &ControlRunnerConfig,
-    ctx: &mut Ctx,
-) -> ReceiptControl {
+fn run_callback_control(id: &str, table: Option<&TierTable>, ctx: &mut Ctx) -> ReceiptControl {
     let mut receipt = ReceiptControl {
         id: id.to_owned(),
         gate: GATE.to_owned(),
         outcome: ControlRunOutcome::Stale,
     };
-    if let Some(registry) = controls {
-        let Some(control) = registry.get(id) else {
-            return receipt;
-        };
-        let Some(gate) = control.gate.first() else {
-            return receipt;
-        };
-        let lines = run_control_lines(gate, vec![control], config, |c, cfg| {
-            evaluate_control_default(c, gate, cfg)
-        });
-        if let Some(line) = lines.first() {
-            receipt = line.to_receipt_control();
-        }
-    } else if let Some(callback) = table.and_then(|t| t.controls().iter().find(|c| c.id == id)) {
+    if let Some(callback) = table.and_then(|t| t.controls().iter().find(|c| c.id == id)) {
         receipt.gate = callback.gate.into();
         receipt.outcome = (callback.run)(ctx);
     }
@@ -517,10 +498,19 @@ pub(super) fn execute(
         requested_count: None,
         target_count: None,
     };
+    struct EligibleRow<'a> {
+        start: usize,
+        end: usize,
+        tier: Tier,
+        last_site: Site,
+        controls: &'a [String],
+    }
+
     let mut selected = known.all().iter().collect::<Vec<_>>();
     selected.sort_by_key(|row| row_key(row));
     let mutation_child =
         cfg!(feature = "gauntlet-mutations") && env::var_os(MUTATION_CHILD).is_some();
+    let mut eligible_rows: Vec<EligibleRow<'_>> = Vec::new();
     for row in selected {
         let key = row_key(row);
         let due = Milestone::parse(&row.due)
@@ -571,29 +561,115 @@ pub(super) fn execute(
                 &opts.devices,
             ));
         }
-        let current = &mut entries[start..];
+        let end = entries.len();
         if row_report.is_conditional() {
             account.conditional += 1;
             continue;
         }
         if !row_report.is_eligible() {
             account.pending(row_report, due);
-            counts.obligations += current.len() as u64;
+            counts.obligations += (end - start) as u64;
             continue;
         }
         account.eligible += 1;
+        eligible_rows.push(EligibleRow {
+            start,
+            end,
+            tier,
+            last_site: ctx.site,
+            controls: row.control.nc.as_slice(),
+        });
+    }
+    if account.due == 0 {
+        return Err(RunError::Selection(super::SelectError::EmptySelection {
+            filter: filter.into(),
+        }));
+    }
+    // Batch every due control for the selected eligible rows and GATE-GAUNT-02's own plants
+    // through `run_control_lines_default`, so runtime-planted controls build each test binary
+    // once and execute concurrently (up to `planted_jobs()`, RC2-43). Never recursively launch
+    // another mutation from inside a mutation build.
+    if !mutation_child {
+        if let Some(reg) = controls {
+            let mut requested: BTreeMap<String, String> = BTreeMap::new();
+            for er in &eligible_rows {
+                for id in er.controls {
+                    requested
+                        .entry(id.clone())
+                        .or_insert_with(|| er.tier.target_name().to_owned());
+                }
+            }
+            let default_tier = table.tier().target_name().to_owned();
+            for c in reg.for_gate(GATE) {
+                if c.seed == GATE && !crate::control_runner::is_not_yet_due(c, milestone) {
+                    requested
+                        .entry(c.id.clone())
+                        .or_insert_with(|| default_tier.clone());
+                }
+            }
+            let mut batches: BTreeMap<(String, String), Vec<&Control>> = BTreeMap::new();
+            for (id, tier_target) in requested {
+                let Some(control) = reg.get(&id) else {
+                    checks.insert(
+                        id.clone(),
+                        ReceiptControl {
+                            id,
+                            gate: GATE.to_owned(),
+                            outcome: ControlRunOutcome::Stale,
+                        },
+                    );
+                    continue;
+                };
+                let Some(gate) = control.gate.first() else {
+                    checks.insert(
+                        id.clone(),
+                        ReceiptControl {
+                            id,
+                            gate: GATE.to_owned(),
+                            outcome: ControlRunOutcome::Stale,
+                        },
+                    );
+                    continue;
+                };
+                batches
+                    .entry((gate.clone(), tier_target))
+                    .or_default()
+                    .push(control);
+            }
+            for ((gate, tier_target), batch) in batches {
+                config.tier_target = tier_target;
+                for line in run_control_lines_default(&gate, batch, &config) {
+                    checks.insert(line.id.clone(), line.to_receipt_control());
+                }
+            }
+        } else {
+            for er in &eligible_rows {
+                let carrier = std::iter::once(table)
+                    .chain(peers)
+                    .find(|t| t.tier() == er.tier);
+                ctx.tier = er.tier;
+                ctx.site = er.last_site;
+                for id in er.controls {
+                    checks
+                        .entry(id.clone())
+                        .or_insert_with(|| run_callback_control(id, carrier, &mut ctx));
+                }
+            }
+        }
+    }
+    for er in eligible_rows {
         let mut missed = Vec::new();
-        config.tier_target = tier.target_name().into();
         if !mutation_child {
-            for id in &row.control.nc {
-                let check = checks
-                    .entry(id.clone())
-                    .or_insert_with(|| run_control(id, carrier, controls, &config, &mut ctx));
-                if check.outcome != ControlRunOutcome::Caught {
+            for id in er.controls {
+                if checks
+                    .get(id)
+                    .is_none_or(|c| c.outcome != ControlRunOutcome::Caught)
+                {
                     missed.push(id.as_str());
                 }
             }
         }
+        let current = &mut entries[er.start..er.end];
         for result in current.iter_mut() {
             if !missed.is_empty() && result.outcome == "pass" {
                 result.outcome = "control-missed".into();
@@ -611,24 +687,6 @@ pub(super) fn execute(
             account.passed += 1;
         } else {
             account.failed += 1;
-        }
-    }
-    if account.due == 0 {
-        return Err(RunError::Selection(super::SelectError::EmptySelection {
-            filter: filter.into(),
-        }));
-    }
-    // Also exercise the gate's own plants (seeded directly by `GATE-GAUNT-02`),
-    // once per run; row-seeded controls run with their selected rows above. Never
-    // recursively launch another mutation from inside a mutation build.
-    if !mutation_child && let Some(reg) = controls {
-        config.tier_target = table.tier().target_name().into();
-        for c in reg.for_gate(GATE) {
-            if c.seed == GATE && !crate::control_runner::is_not_yet_due(c, milestone) {
-                checks.entry(c.id.clone()).or_insert_with(|| {
-                    run_control(&c.id, Some(table), controls, &config, &mut ctx)
-                });
-            }
         }
     }
     account.skipped_sites = counts.skipped;

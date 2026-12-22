@@ -17,7 +17,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 if [ "${1:-}" = --dry-run ]; then export E2E_DRY_RUN=1; shift; fi
 e2e_init product_suite frob-wp-84-rc-bridge-se9as.48 "$@"
 if [ "${E2E_DRY_RUN:-0}" = 1 ]; then exit 77; fi
-cd "${E2E_REPO_ROOT}"
+cd "${E2E_REPO_ROOT}" || exit 1
 
 scratch="$(frob_scratch_dir "product-suite-$$-${RANDOM}")"
 mkdir -p "$scratch"

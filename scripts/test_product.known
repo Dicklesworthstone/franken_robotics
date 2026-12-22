@@ -18,4 +18,5 @@ skip frob-conformance/cx_marrow starts a cargo build per planted mutant
 skip frob-conformance/g0_laws starts a cargo build per planted mutant
 skip frob-conformance/g1_known_answers starts a cargo build per planted mutant
 skip frob-conformance/g3_metamorphic starts a cargo build per planted mutant
+skip frob-conformance/ka_controls_part0_8 starts a cargo build per planted mutant, sharing one target dir per process
 skip xtask/plants starts cargo builds on scratch trees; two of its tests wait on frob-bd-004-nuv (check-stack must find nothing on the real tree)

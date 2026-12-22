@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -202,6 +203,35 @@ class Classification(unittest.TestCase):
         self.assertEqual(out.status, "not-run")
         self.assertIn("timed out", out.reason)
 
+    def test_timeout_kill_survives_eperm_from_killpg(self):
+        # macOS answers killpg with EPERM when the group holds a zombie; the leader is killed instead.
+        real = tpr.os.killpg
+
+        def refuse(pgid, sig):
+            raise PermissionError(1, "Operation not permitted")
+
+        tpr.os.killpg = refuse
+        try:
+            out = self.outcome("sleep", timeout=1.0)
+        finally:
+            tpr.os.killpg = real
+        self.assertEqual(out.status, "not-run")
+        self.assertIn("timed out", out.reason)
+
+    def test_runner_error_in_one_test_is_that_test_not_run(self):
+        real = tpr.run_test
+
+        def broken(*_args):
+            raise RuntimeError("boom")
+
+        tpr.run_test = broken
+        try:
+            b = tpr.Binary("p", "0.1.0", "t", "test", "/nonexistent", str(self.d))
+            out = tpr.run_test_guarded(b, "one", {}, 1.0, self.logs)
+        finally:
+            tpr.run_test = real
+        self.assertEqual((out.status, out.reason), ("not-run", "runner error: RuntimeError: boom"))
+
     def test_exit_without_result_line_is_not_run(self):
         self.assertEqual(self.outcome("silent").status, "not-run")
 
@@ -293,6 +323,39 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("KNOWN LIST names p/bad gone, but the binary does not list it", r.stdout)
         self.assertIn("KNOWN LIST names p/good c, but the binary marks it ignored", r.stdout)
+
+    def test_sigterm_kills_running_tests_and_starts_no_more(self):
+        # Two sleepers fill both job slots and record their pids; a third would start after them.
+        pids = self.d / "pids"
+        sleeper = program(self.d, "sleeper", f'''if [ "$1" = --list ]; then
+  [ "$4" = --ignored ] && exit 0
+  printf 's1: test\\ns2: test\\ns3: test\\n'; exit 0
+fi
+echo $$ >> {pids}
+sleep 60
+''')
+        self.artifacts.write_text(artifact("p", "sleeper", "test", sleeper, str(self.d)) + "\n"
+                                  + json.dumps({"reason": "build-finished", "success": True}) + "\n")
+        runner = subprocess.Popen([sys.executable, str(RUNNER), "--artifacts", str(self.artifacts), "--root",
+                                   str(self.d), "--known", "/dev/null", "--jobs", "2", "--timeout", "120",
+                                   "--log-dir", str(self.d / "logs"), "--summary", str(self.d / "s.json")],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and (not pids.exists() or len(pids.read_text().split()) < 2):
+            time.sleep(0.1)
+        started = pids.read_text().split()
+        self.assertEqual(len(started), 2, "both slots should be running a sleeper")
+        runner.terminate()  # the runner only: each test sits in a process group of its own
+        out, err = runner.communicate(timeout=30)
+        self.assertEqual(runner.returncode, 2, out + err)
+        self.assertIn("stopped by signal 15", err)
+        time.sleep(0.5)
+        for pid in started:
+            with self.assertRaises(ProcessLookupError, msg=f"test process {pid} outlived the runner"):
+                os.kill(int(pid), 0)
+        self.assertEqual(len(pids.read_text().split()), 2, "a test started after the signal")
+        s = self.summary()
+        self.assertEqual((s["tests_passed"], s["tests_not_run"]), (0, 3))
 
     def test_truncated_capture_and_missing_executables_are_refused(self):
         whole = self.artifacts.read_text()

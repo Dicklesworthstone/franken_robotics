@@ -35,6 +35,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,33 @@ RESULT_RE = re.compile(
 FAILED_RE = re.compile(r"^test (\S+) \.\.\. FAILED$")
 SECTION_RE = re.compile(r"^---- (\S+) stdout ----$")
 LIST_TIMEOUT_S = 300.0
+
+# Each test runs in a process group of its own, so a signal to the runner does not reach it. On
+# SIGTERM or SIGINT the runner kills every live group, starts no further test, and exits 2.
+_LIVE: set[int] = set()
+_LIVE_LOCK = threading.Lock()
+_STOP: list[int] = []
+
+
+def _stop(signum, _frame) -> None:
+    with _LIVE_LOCK:
+        _STOP.append(signum)
+        for pgid in list(_LIVE):
+            _kill_group(pgid)
+
+
+def _kill_group(pgid: int) -> None:
+    """SIGKILL a test's process group. macOS refuses killpg with EPERM when the group holds a
+    process it cannot signal (a zombie among them); then the leader alone is killed."""
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            os.kill(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 @dataclass
@@ -259,6 +287,15 @@ def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
     return Plan(b, [t for t in listed if t not in skip], ignored)
 
 
+def run_test_guarded(b: Binary, test: str, base_env: dict[str, str], timeout: float,
+                     log_dir: Path) -> TestOutcome:
+    """run_test, with any runner error recorded as that test not run instead of ending the run."""
+    try:
+        return run_test(b, test, base_env, timeout, log_dir)
+    except Exception as e:  # noqa: BLE001 - one test's runner error must not lose every other result
+        return TestOutcome(b, test, "not-run", f"runner error: {type(e).__name__}: {e}")
+
+
 def safe_name(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:-]", "_", s) or "main"
 
@@ -269,23 +306,36 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
     cmd = [b.executable] if test == "" else [b.executable, "--exact", test]
     start = time.monotonic()
     with open(log, "w") as out:
-        try:
-            proc = subprocess.Popen(cmd, cwd=b.manifest_dir, env=binary_env(b, base_env), stdin=subprocess.DEVNULL,
-                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-        except OSError as e:
-            return TestOutcome(b, test, "not-run", f"could not start: {e}", log=str(log))
+        with _LIVE_LOCK:
+            if _STOP:
+                return TestOutcome(b, test, "not-run", f"run stopped by signal {_STOP[0]}", log=str(log))
+            try:
+                proc = subprocess.Popen(cmd, cwd=b.manifest_dir, env=binary_env(b, base_env),
+                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+            except OSError as e:
+                return TestOutcome(b, test, "not-run", f"could not start: {e}", log=str(log))
+            _LIVE.add(proc.pid)
         try:
             rc = proc.wait(timeout=timeout)
             reason = ""
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+            _kill_group(proc.pid)
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                pass
             rc, reason = None, f"timed out after {timeout:.0f} s"
+        finally:
+            with _LIVE_LOCK:
+                _LIVE.discard(proc.pid)
     secs = time.monotonic() - start
     text = log.read_text(errors="replace")
     o = TestOutcome(b, test, "passed", "", "", secs, str(log))
     if rc is None:
         o.status, o.reason = "not-run", reason
+        if parse_output(text)[3]:
+            o.reason += " (its output has a result line: the tests ended, the process did not exit)"
     elif rc < 0:
         o.status, o.reason = "not-run", f"killed by signal {-rc}"
     elif test == "":
@@ -336,11 +386,14 @@ def main() -> int:
     args.log_dir.mkdir(parents=True, exist_ok=True)
     base_env = cargo_env(args.root)
     started = time.monotonic()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, _stop)
     plans = [Plan(b, reason=f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
     with ThreadPoolExecutor(args.jobs) as pool:
         plans += list(pool.map(lambda b: plan_binary(b, base_env), [b for b in binaries if b.key not in skips]))
         units = [(p.binary, t) for p in plans if not p.reason for t in p.tests]
-        outcomes = list(pool.map(lambda u: run_test(u[0], u[1], base_env, args.timeout, args.log_dir), units))
+        outcomes = list(pool.map(lambda u: run_test_guarded(u[0], u[1], base_env, args.timeout, args.log_dir),
+                                 units))
     wall = time.monotonic() - started
 
     by_key: dict[str, list[TestOutcome]] = {}
@@ -413,6 +466,10 @@ def main() -> int:
         print(f"  KNOWN FAILURE NOW PASSES {line}: remove it from the known list")
     for line in unexpected:
         print(f"  {line}")
+    if _STOP:
+        print(f"test_product: stopped by signal {_STOP[0]}; the tests above that did not run were never started "
+              f"or were killed", file=sys.stderr)
+        return 2
     return 1 if unexpected or now_passing else 0
 
 

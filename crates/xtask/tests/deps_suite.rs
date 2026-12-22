@@ -1360,6 +1360,53 @@ fn on_by_default_lists_are_explicit() {
         "frob-scene enabling geometry must pass, got {:?}",
         out.findings
     );
+
+    // Unlisted `frob-gait` enabling `frob-fsim/default` (either via `features = ["default"]`
+    // or through `[features] sneaky = ["frob-fsim/default"]` with `default-features = false`)
+    // must still be refused for all three default airlock groups (`referee`, `geometry`, `ledger`).
+    for (tag, toml) in [
+        (
+            "dep-default",
+            "[dependencies]\nfrob-fsim = { path = \"../frob-fsim\", default-features = false, features = [\"default\"] }\n",
+        ),
+        (
+            "feat-default",
+            "[dependencies]\nfrob-fsim = { path = \"../frob-fsim\", default-features = false }\n\n[features]\ndefault = []\nsneaky = [\"frob-fsim/default\"]\n",
+        ),
+    ] {
+        let env_def = SynthEnv::new(&format!("default-list-gait-{tag}"));
+        env_def.write_workspace(&["crates/*"], false);
+        env_def.install_real_contract_frob_fsim(
+            "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+        );
+        env_def.write_crate("crates/frob-gait", "frob-gait", "4", 3, toml, None);
+        env_def.write_stack_lock("=0.6.2", "");
+        env_def.generate_lockfile();
+        let out_def =
+            check_deps(&env_def.repo, &[WorkspaceRoot::core(&env_def.repo)]).expect("check_deps");
+        assert_eq!(
+            rules_of(&out_def.findings),
+            vec![
+                RULE_FSIM_GROUP_NOT_ALLOWED,
+                RULE_FSIM_GROUP_NOT_ALLOWED,
+                RULE_FSIM_GROUP_NOT_ALLOWED
+            ],
+            "unlisted frob-gait ({tag}) enabling frob-fsim/default must fail on all 3 default groups, got {:?}",
+            out_def.findings
+        );
+        let joined: String = out_def
+            .findings
+            .iter()
+            .map(|f| f.subject.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        for dg in ["geometry", "ledger", "referee"] {
+            assert!(
+                joined.contains(dg),
+                "missing default group `{dg}` in {joined}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1535,6 +1582,55 @@ fn optional_group_default_on() {
         out_dev.findings.is_empty(),
         "dev-only optimize usage must not false-positive on child group optimize-race, got {:?}",
         out_dev.findings
+    );
+
+    // 7. Cross-crate default-on activation (`frob-verbs` enabling `frob-opt/airlock-optimize`
+    //    on its plain dependency) MUST fail with `fsim.optional-default-on` naming `frob-verbs`
+    //    and `optimize`, EVEN WHEN another member (`frob-conformance`) legitimately enables
+    //    `optimize` in `[dev-dependencies]`.
+    let env_cross = SynthEnv::new("opt-cross-crate-not-masked-by-dev");
+    env_cross.write_workspace(&["crates/*"], false);
+    env_cross.install_real_contract_frob_fsim(
+        "[\"referee\", \"geometry\", \"ledger\", \"mode-inproc\"]",
+    );
+    env_cross.write_crate(
+        "crates/frob-opt",
+        "frob-opt",
+        "4",
+        7,
+        "[dependencies]\nfrob-fsim = { path = \"../frob-fsim\", default-features = false }\n\n[features]\ndefault = []\nairlock-optimize = [\"frob-fsim/optimize\"]\n",
+        None,
+    );
+    env_cross.write_crate(
+        "crates/frob-conformance",
+        "frob-conformance",
+        "7",
+        4,
+        "[dev-dependencies]\nfrob-fsim = { path = \"../frob-fsim\", default-features = false, features = [\"optimize\"] }\n",
+        None,
+    );
+    env_cross.write_crate(
+        "crates/frob-verbs",
+        "frob-verbs",
+        "6",
+        4,
+        "[dependencies]\nfrob-opt = { path = \"../frob-opt\", features = [\"airlock-optimize\"] }\n",
+        None,
+    );
+    env_cross.write_stack_lock("=0.6.2", "");
+    env_cross.generate_lockfile();
+    let out_cross = check_deps(&env_cross.repo, &[WorkspaceRoot::core(&env_cross.repo)])
+        .expect("check_deps cross-crate optional-default-on");
+    assert_eq!(
+        rules_of(&out_cross.findings),
+        vec![RULE_FSIM_OPTIONAL_DEFAULT_ON],
+        "cross-crate default activation must produce exactly one fsim.optional-default-on finding even with dev-dep present, got {:?}",
+        out_cross.findings
+    );
+    let mc = &out_cross.findings[0].message;
+    assert!(
+        mc.contains("frob-verbs") && mc.contains("optimize") && mc.contains("airlock-optimize"),
+        "cross-crate finding must name frob-verbs, optimize, and airlock-optimize: {mc}"
     );
 }
 

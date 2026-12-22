@@ -693,10 +693,11 @@ pub fn evaluate_airlock_groups(
         .unwrap_or_else(|| normalize_rel_path(&contract_path));
 
     // Rule 3b: `fsim.default-set` on `frob-fsim` itself.
+    let fsim_pkg = declared_members.iter().find(|m| m.name == "frob-fsim");
     let mut default_set_bad_groups: BTreeSet<String> = BTreeSet::new();
-    if let Some(fsim_pkg) = declared_members.iter().find(|m| m.name == "frob-fsim") {
+    if let Some(fsim) = fsim_pkg {
         check_fsim_default_set(
-            fsim_pkg,
+            fsim,
             &contract_rel,
             &groups,
             &mut default_set_bad_groups,
@@ -705,7 +706,12 @@ pub fn evaluate_airlock_groups(
     }
 
     // Rule 3a & 3c: every consumer member's `frob-fsim` dependencies and feature forwardings.
-    let mut attributed_optional_groups: BTreeSet<String> = BTreeSet::new();
+    let mut eval_ctx = AirlockEvalCtx {
+        groups: &groups,
+        fsim_features: fsim_pkg.map(|p| &p.features),
+        reported_optional_groups: BTreeSet::new(),
+        dev_only_optional_groups: BTreeSet::new(),
+    };
     for member in declared_members {
         if member.name == "frob-fsim" {
             continue;
@@ -715,8 +721,7 @@ pub fn evaluate_airlock_groups(
             &member.rel_manifest,
             &member.dependencies,
             &member.features,
-            &groups,
-            &mut attributed_optional_groups,
+            &mut eval_ctx,
             findings,
         );
         if !enabled.is_empty() {
@@ -724,42 +729,25 @@ pub fn evaluate_airlock_groups(
         }
     }
 
-    // Propagate attributed and default-set-bad groups to child groups implied either by
-    // `frob-fsim`'s local `[features]` graph (e.g. `optimize = ["optimize-race", ...]`)
+    // Cross-crate normal/build default-feature propagation: catches a workspace member
+    // turning a listed consumer's opt-in optional airlock feature on by default even when
+    // another member legitimately enables the same optional group in `[dev-dependencies]`.
+    evaluate_cross_crate_optional_fsim_default_on(
+        declared_members,
+        fsim_pkg,
+        &default_set_bad_groups,
+        &mut eval_ctx,
+        findings,
+    );
+
+    // Propagate attributed, dev-only, and default-set-bad groups to child groups implied
+    // either by `frob-fsim`'s local `[features]` graph (e.g. `optimize = ["optimize-race", ...]`)
     // or by `parent_group` links in `crates/frob-fsim/contract.toml`, so a single defect
     // or legitimate dev-only usage is never double-reported on a child group.
-    let mut covered_groups: BTreeSet<String> = default_set_bad_groups
-        .union(&attributed_optional_groups)
-        .cloned()
-        .collect();
-    if let Some(fsim_pkg) = declared_members.iter().find(|m| m.name == "frob-fsim") {
-        let seeds: Vec<String> = covered_groups.iter().cloned().collect();
-        for seed in seeds {
-            let closure = expand_local_feature_closure(&fsim_pkg.features, &seed);
-            for feat in closure.keys() {
-                if groups.contains_key(feat) {
-                    covered_groups.insert(feat.clone());
-                }
-            }
-        }
-    }
-    loop {
-        let mut added = false;
-        for (name, rec) in &groups {
-            if !covered_groups.contains(name)
-                && rec
-                    .parent_group
-                    .as_deref()
-                    .is_some_and(|parent| covered_groups.contains(parent))
-            {
-                covered_groups.insert(name.clone());
-                added = true;
-            }
-        }
-        if !added {
-            break;
-        }
-    }
+    let mut seed_groups: BTreeSet<String> = default_set_bad_groups;
+    seed_groups.extend(eval_ctx.reported_optional_groups);
+    seed_groups.extend(eval_ctx.dev_only_optional_groups);
+    let covered_groups = expand_group_children(&seed_groups, fsim_pkg, &groups);
 
     // Belt-and-suspenders check on the default-feature resolved feature set of `frob-fsim`:
     // if an off-by-default non-dev-only group is active in default resolution and wasn't
@@ -862,14 +850,18 @@ pub fn check_airlock_manifest_file(
     }
 
     let mut findings = Vec::new();
-    let mut attributed = BTreeSet::new();
+    let mut eval_ctx = AirlockEvalCtx {
+        groups,
+        fsim_features: None,
+        reported_optional_groups: BTreeSet::new(),
+        dev_only_optional_groups: BTreeSet::new(),
+    };
     check_member_airlock_usage(
         &pkg_name,
         rel_manifest,
         &deps,
         &features,
-        groups,
-        &mut attributed,
+        &mut eval_ctx,
         &mut findings,
     );
     findings.sort();
@@ -1003,6 +995,392 @@ fn check_fsim_default_set(
     }
 }
 
+struct AirlockEvalCtx<'a> {
+    groups: &'a BTreeMap<String, AirlockGroupRecord>,
+    fsim_features: Option<&'a BTreeMap<String, Vec<String>>>,
+    reported_optional_groups: BTreeSet<String>,
+    dev_only_optional_groups: BTreeSet<String>,
+}
+
+fn expand_group_children(
+    seeds: &BTreeSet<String>,
+    fsim_pkg: Option<&PackageMeta>,
+    groups: &BTreeMap<String, AirlockGroupRecord>,
+) -> BTreeSet<String> {
+    let mut covered = seeds.clone();
+    if let Some(fsim) = fsim_pkg {
+        let initial: Vec<String> = covered.iter().cloned().collect();
+        for seed in initial {
+            let closure = expand_local_feature_closure(&fsim.features, &seed);
+            for feat in closure.keys() {
+                if groups.contains_key(feat) {
+                    covered.insert(feat.clone());
+                }
+            }
+        }
+    }
+    loop {
+        let mut added = false;
+        for (name, rec) in groups {
+            if !covered.contains(name)
+                && rec
+                    .parent_group
+                    .as_deref()
+                    .is_some_and(|parent| covered.contains(parent))
+            {
+                covered.insert(name.clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    covered
+}
+
+/// Resolve a feature name requested on `frob-fsim` to the airlock group(s) it activates:
+/// - Registered group names return themselves directly (one finding per defect).
+/// - `"default"` expands to every default airlock group (closes `features = ["default"]`
+///   and `frob-fsim/default` bypasses when `default-features = false`).
+/// - Any other non-group feature expands through `frob-fsim`'s own `[features]` closure
+///   when available (leaving non-group modes such as `conformance` / `mode-inproc` empty).
+fn resolve_fsim_feature_to_groups(
+    feat: &str,
+    groups: &BTreeMap<String, AirlockGroupRecord>,
+    default_groups: &BTreeSet<String>,
+    fsim_features: Option<&BTreeMap<String, Vec<String>>>,
+) -> Vec<String> {
+    if groups.contains_key(feat) {
+        return vec![feat.to_owned()];
+    }
+    if feat == "default" {
+        return default_groups.iter().cloned().collect();
+    }
+    if let Some(ff) = fsim_features {
+        let closure = expand_local_feature_closure(ff, feat);
+        return closure
+            .keys()
+            .filter(|k| groups.contains_key(*k))
+            .cloned()
+            .collect();
+    }
+    Vec::new()
+}
+
+fn evaluate_cross_crate_optional_fsim_default_on(
+    declared_members: &[PackageMeta],
+    fsim_pkg: Option<&PackageMeta>,
+    default_set_bad_groups: &BTreeSet<String>,
+    ctx: &mut AirlockEvalCtx<'_>,
+    findings: &mut Vec<Finding>,
+) {
+    let members_by_name: BTreeMap<&str, &PackageMeta> = declared_members
+        .iter()
+        .map(|m| (m.name.as_str(), m))
+        .collect();
+    if !members_by_name.contains_key("frob-fsim") {
+        return;
+    }
+
+    type PkgItemKey = (String, String);
+    type ActivationTrace = (String, Vec<String>);
+    type ActivationEntry = (PkgItemKey, ActivationTrace);
+
+    // Map `(pkg_name, feat_name) -> (origin_member, shortest_chain)` over normal+build edges only.
+    let mut active_feats: BTreeMap<PkgItemKey, ActivationTrace> = BTreeMap::new();
+    // Map `(pkg_name, dep_alias) -> (origin_member, shortest_chain)` for activated optional deps.
+    let mut active_opt_deps: BTreeMap<PkgItemKey, ActivationTrace> = BTreeMap::new();
+
+    let insert_shorter = |map: &mut BTreeMap<PkgItemKey, ActivationTrace>,
+                          key: PkgItemKey,
+                          origin: String,
+                          chain: Vec<String>|
+     -> bool {
+        match map.get(&key) {
+            Some((prev_orig, prev_chain))
+                if (prev_chain.len(), prev_orig.as_str(), prev_chain.as_slice())
+                    <= (chain.len(), origin.as_str(), chain.as_slice()) =>
+            {
+                false
+            }
+            _ => {
+                map.insert(key, (origin, chain));
+                true
+            }
+        }
+    };
+
+    // Seed each non-airlock workspace member's own default features and plain normal/build deps.
+    for member in declared_members {
+        if member.name == "frob-fsim" {
+            continue;
+        }
+        let default_closure = expand_local_feature_closure(&member.features, "default");
+        for (feat, local_chain) in default_closure {
+            let mut chain = Vec::with_capacity(local_chain.len());
+            for (idx, f) in local_chain.into_iter().enumerate() {
+                if idx == 0 {
+                    chain.push(format!("{}/{f}", member.name));
+                } else {
+                    chain.push(f);
+                }
+            }
+            insert_shorter(
+                &mut active_feats,
+                (member.name.clone(), feat),
+                member.name.clone(),
+                chain,
+            );
+        }
+        for dep in &member.dependencies {
+            if dep.kind == DepKind::Dev || dep.optional {
+                continue;
+            }
+            if !members_by_name.contains_key(dep.name.as_str()) {
+                continue;
+            }
+            for f in &dep.features {
+                insert_shorter(
+                    &mut active_feats,
+                    (dep.name.clone(), f.clone()),
+                    member.name.clone(),
+                    vec![member.name.clone(), format!("{}/{f}", dep.name)],
+                );
+            }
+            if dep.uses_default_features
+                && dep.name != "frob-fsim"
+                && members_by_name
+                    .get(dep.name.as_str())
+                    .is_some_and(|p| p.features.contains_key("default"))
+            {
+                insert_shorter(
+                    &mut active_feats,
+                    (dep.name.clone(), "default".to_owned()),
+                    member.name.clone(),
+                    vec![member.name.clone(), format!("{}/default", dep.name)],
+                );
+            }
+        }
+    }
+
+    // Monotone fixed-point propagation over normal+build edges only (never dev-dependencies).
+    loop {
+        let mut changed = false;
+        let snapshot: Vec<ActivationEntry> = active_feats
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+
+        for ((pkg_name, feat_name), (origin, chain)) in snapshot {
+            let Some(pkg) = members_by_name.get(pkg_name.as_str()) else {
+                continue;
+            };
+            let Some(items) = pkg.features.get(&feat_name) else {
+                continue;
+            };
+            for item in items {
+                if let Some((dep_key, weak, target_feat)) = split_dep_feature_ref(item) {
+                    for dep in &pkg.dependencies {
+                        if dep.kind == DepKind::Dev || dep_alias(dep) != dep_key {
+                            continue;
+                        }
+                        if !members_by_name.contains_key(dep.name.as_str()) {
+                            continue;
+                        }
+                        let opt_is_active = !dep.optional
+                            || !weak
+                            || active_opt_deps
+                                .contains_key(&(pkg_name.clone(), dep_key.to_owned()));
+                        if !opt_is_active {
+                            continue;
+                        }
+                        if dep.optional && !weak {
+                            let mut opt_chain = chain.clone();
+                            opt_chain.push(format!("dep:{dep_key}"));
+                            if insert_shorter(
+                                &mut active_opt_deps,
+                                (pkg_name.clone(), dep_key.to_owned()),
+                                origin.clone(),
+                                opt_chain,
+                            ) {
+                                changed = true;
+                            }
+                        }
+                        let mut next_chain = chain.clone();
+                        next_chain.push(format!("{}/{target_feat}", dep.name));
+                        if insert_shorter(
+                            &mut active_feats,
+                            (dep.name.clone(), target_feat.to_owned()),
+                            origin.clone(),
+                            next_chain,
+                        ) {
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
+                if let Some(opt_alias) = item.strip_prefix("dep:") {
+                    for dep in &pkg.dependencies {
+                        if dep.kind == DepKind::Dev
+                            || !dep.optional
+                            || dep_alias(dep) != opt_alias
+                            || !members_by_name.contains_key(dep.name.as_str())
+                        {
+                            continue;
+                        }
+                        let mut opt_chain = chain.clone();
+                        opt_chain.push(item.clone());
+                        if insert_shorter(
+                            &mut active_opt_deps,
+                            (pkg_name.clone(), opt_alias.to_owned()),
+                            origin.clone(),
+                            opt_chain,
+                        ) {
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
+                if pkg.features.contains_key(item) {
+                    let mut next_chain = chain.clone();
+                    next_chain.push(format!("{pkg_name}/{item}"));
+                    if insert_shorter(
+                        &mut active_feats,
+                        (pkg_name.clone(), item.clone()),
+                        origin.clone(),
+                        next_chain,
+                    ) {
+                        changed = true;
+                    }
+                } else {
+                    for dep in &pkg.dependencies {
+                        if dep.kind == DepKind::Dev
+                            || !dep.optional
+                            || dep_alias(dep) != item
+                            || !members_by_name.contains_key(dep.name.as_str())
+                        {
+                            continue;
+                        }
+                        let mut opt_chain = chain.clone();
+                        opt_chain.push(format!("dep:{item}"));
+                        if insert_shorter(
+                            &mut active_opt_deps,
+                            (pkg_name.clone(), item.clone()),
+                            origin.clone(),
+                            opt_chain,
+                        ) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Any activated optional workspace dependency also enables its declared `features`
+        // (and `"default"` if `uses_default_features`).
+        let opt_snapshot: Vec<ActivationEntry> = active_opt_deps
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for ((pkg_name, opt_alias), (origin, chain)) in opt_snapshot {
+            let Some(pkg) = members_by_name.get(pkg_name.as_str()) else {
+                continue;
+            };
+            for dep in &pkg.dependencies {
+                if dep.kind == DepKind::Dev
+                    || !dep.optional
+                    || dep_alias(dep) != opt_alias
+                    || !members_by_name.contains_key(dep.name.as_str())
+                {
+                    continue;
+                }
+                for f in &dep.features {
+                    let mut next_chain = chain.clone();
+                    next_chain.push(format!("{}/{f}", dep.name));
+                    if insert_shorter(
+                        &mut active_feats,
+                        (dep.name.clone(), f.clone()),
+                        origin.clone(),
+                        next_chain,
+                    ) {
+                        changed = true;
+                    }
+                }
+                if dep.uses_default_features
+                    && dep.name != "frob-fsim"
+                    && members_by_name
+                        .get(dep.name.as_str())
+                        .is_some_and(|p| p.features.contains_key("default"))
+                {
+                    let mut next_chain = chain.clone();
+                    next_chain.push(format!("{}/default", dep.name));
+                    if insert_shorter(
+                        &mut active_feats,
+                        (dep.name.clone(), "default".to_owned()),
+                        origin.clone(),
+                        next_chain,
+                    ) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    let mut already_seeds: BTreeSet<String> = default_set_bad_groups
+        .union(&ctx.reported_optional_groups)
+        .cloned()
+        .collect();
+    let mut already_reported = expand_group_children(&already_seeds, fsim_pkg, ctx.groups);
+
+    // Sort shortest-chain first so parent groups (e.g. `optimize`) are reported before
+    // child groups they imply (e.g. `optimize-race`), yielding one finding per defect.
+    let mut candidates: Vec<(usize, String, String, Vec<String>)> = active_feats
+        .into_iter()
+        .filter_map(|((pkg_name, feat_name), (origin, chain))| {
+            if pkg_name != "frob-fsim" {
+                return None;
+            }
+            let rec = ctx.groups.get(&feat_name)?;
+            if rec.default || rec.dev_only {
+                return None;
+            }
+            Some((chain.len(), feat_name, origin, chain))
+        })
+        .collect();
+    candidates.sort();
+
+    for (_, group_name, origin_member, chain) in candidates {
+        if already_reported.contains(&group_name) {
+            continue;
+        }
+        let rel_manifest = members_by_name
+            .get(origin_member.as_str())
+            .map_or_else(|| "Cargo.toml".to_owned(), |m| m.rel_manifest.clone());
+        let chain_str = chain.join(" -> ");
+        findings.push(Finding {
+            rule: RULE_FSIM_OPTIONAL_DEFAULT_ON,
+            subject: format!("{origin_member} -> frob-fsim/{group_name}"),
+            path: rel_manifest.clone(),
+            line: None,
+            message: format!(
+                "workspace member `{origin_member}` enables optional airlock group `{group_name}` by default via `{chain_str}` (INV-SUITE-01)"
+            ),
+            repair: format!(
+                "remove the default opt-in along `{chain_str}` in `{rel_manifest}` so optional airlock group `{group_name}` stays off by default"
+            ),
+        });
+        ctx.reported_optional_groups.insert(group_name.clone());
+        already_seeds.insert(group_name);
+        already_reported = expand_group_children(&already_seeds, fsim_pkg, ctx.groups);
+    }
+}
+
 #[derive(Default)]
 struct GroupUsage {
     via_normal_or_build: bool,
@@ -1016,8 +1394,7 @@ fn check_member_airlock_usage(
     rel_manifest: &str,
     deps: &[DeclaredDep],
     features: &BTreeMap<String, Vec<String>>,
-    groups: &BTreeMap<String, AirlockGroupRecord>,
-    attributed_optional_groups: &mut BTreeSet<String>,
+    ctx: &mut AirlockEvalCtx<'_>,
     findings: &mut Vec<Finding>,
 ) -> Vec<String> {
     let fsim_deps: Vec<&DeclaredDep> = deps.iter().filter(|d| d.name == "frob-fsim").collect();
@@ -1025,6 +1402,8 @@ fn check_member_airlock_usage(
         return Vec::new();
     }
 
+    let groups = ctx.groups;
+    let fsim_features = ctx.fsim_features;
     let default_groups: BTreeSet<String> = groups
         .values()
         .filter(|g| g.default)
@@ -1066,10 +1445,13 @@ fn check_member_airlock_usage(
             entry.2 = true;
         }
 
-        // Explicit `features = [...]` on the dependency declaration.
+        // Explicit `features = [...]` on the dependency declaration (including `"default"`
+        // or non-group `frob-fsim` aliases that imply airlock groups).
         for feat in &dep.features {
-            if groups.contains_key(feat) {
-                let u = usage.entry(feat.clone()).or_default();
+            for group_name in
+                resolve_fsim_feature_to_groups(feat, groups, &default_groups, fsim_features)
+            {
+                let u = usage.entry(group_name).or_default();
                 if is_dev {
                     u.via_dev = true;
                 } else {
@@ -1097,7 +1479,7 @@ fn check_member_airlock_usage(
         }
     }
 
-    // Feature-table forwarding (`<alias>/<group>` or `<alias>?/<group>`).
+    // Feature-table forwarding (`<alias>/<group>` or `<alias>?/<group>`, including `"default"`).
     for (feat_name, items) in features {
         for item in items {
             let Some((dep_key, weak, target_feat)) = split_dep_feature_ref(item) else {
@@ -1106,21 +1488,25 @@ fn check_member_airlock_usage(
             let Some(&(has_nb, has_dev, active_by_default)) = aliases.get(dep_key) else {
                 continue;
             };
-            if !groups.contains_key(target_feat) {
+            let resolved_groups =
+                resolve_fsim_feature_to_groups(target_feat, groups, &default_groups, fsim_features);
+            if resolved_groups.is_empty() {
                 continue;
             }
-            let u = usage.entry(target_feat.to_owned()).or_default();
-            if has_nb {
-                u.via_normal_or_build = true;
-            }
-            if has_dev {
-                u.via_dev = true;
-            }
-            if let Some(chain) = default_closure.get(feat_name) {
-                // Non-weak `<alias>/<group>` activates `<alias>` even if optional; weak `<alias>?/<group>`
-                // activates the group by default only if `<alias>` is active by default.
-                if has_nb && (!weak || active_by_default) {
-                    u.default_feature_chains.push(chain.clone());
+            for group_name in resolved_groups {
+                let u = usage.entry(group_name).or_default();
+                if has_nb {
+                    u.via_normal_or_build = true;
+                }
+                if has_dev {
+                    u.via_dev = true;
+                }
+                if let Some(chain) = default_closure.get(feat_name) {
+                    // Non-weak `<alias>/<group>` activates `<alias>` even if optional; weak `<alias>?/<group>`
+                    // activates the group by default only if `<alias>` is active by default.
+                    if has_nb && (!weak || active_by_default) {
+                        u.default_feature_chains.push(chain.clone());
+                    }
                 }
             }
         }
@@ -1142,7 +1528,7 @@ fn check_member_airlock_usage(
         };
 
         if !allowed {
-            attributed_optional_groups.insert(group_name.clone());
+            ctx.reported_optional_groups.insert(group_name.clone());
             let allowed_desc = if rec.dev_only {
                 format!(
                     "dev-dependencies of {:?} only (dev_only = true)",
@@ -1177,7 +1563,7 @@ fn check_member_airlock_usage(
         // non-dev-only group on for every default build.
         if !rec.default && !rec.dev_only {
             if u.plain_normal_or_build {
-                attributed_optional_groups.insert(group_name.clone());
+                ctx.reported_optional_groups.insert(group_name.clone());
                 findings.push(Finding {
                     rule: RULE_FSIM_OPTIONAL_DEFAULT_ON,
                     subject: format!("{member_name} -> frob-fsim/{group_name}"),
@@ -1191,7 +1577,7 @@ fn check_member_airlock_usage(
                     ),
                 });
             } else if !u.default_feature_chains.is_empty() {
-                attributed_optional_groups.insert(group_name.clone());
+                ctx.reported_optional_groups.insert(group_name.clone());
                 let mut chains = u.default_feature_chains;
                 chains.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
                 let chain = &chains[0];
@@ -1211,9 +1597,10 @@ fn check_member_airlock_usage(
                 });
             } else if u.via_dev && !u.via_normal_or_build {
                 // Legitimate dev-only usage in a listed consumer/test_consumer activates the
-                // feature in `cargo metadata`'s unified workspace resolve; do not misreport it
-                // as a default normal-build leak.
-                attributed_optional_groups.insert(group_name.clone());
+                // feature in `cargo metadata`'s unified workspace resolve; record separately
+                // so it suppresses only the resolved-graph fallback and never masks a normal
+                // cross-crate default-on activation.
+                ctx.dev_only_optional_groups.insert(group_name.clone());
             }
         }
     }

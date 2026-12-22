@@ -24,7 +24,7 @@
 #      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of
 #      registries/compute_envelope.toml, e.g. R-E0-LONG-KITCHEN-2026-12-11; needed for WALL_S above 3600).
 #      BUN_JSC_useWasmFastMemory defaults to false on Linux, as in shift_batch.ts.
-#      For MEM_GIB=2 world runs, BUN_JSC_forceRAMSize defaults to 512 MiB for GC sizing.
+#      For 2 and 3 GiB world runs, BUN_JSC_forceRAMSize defaults to 512 MiB for GC sizing.
 # Prints the run's report (web/src/kitchen/shift_report.ts) and exits with the runner's status.
 # Never deletes files.
 set -eu
@@ -51,11 +51,11 @@ case "$physics" in world|planar) ;; *) printf 'PHYSICS must be world or planar, 
 if [ "$(uname -s)" = Linux ]; then
   export BUN_JSC_useWasmFastMemory="${BUN_JSC_useWasmFastMemory-false}"
 fi
-# With a large host heap, JSC can grow past 2 GiB before collecting even the
-# first minute of service. Leave room for Wasm. The envelope still limits RSS.
-if [ "$physics" = world ] && [ "$mem" = 2 ]; then
-  export BUN_JSC_forceRAMSize="${BUN_JSC_forceRAMSize-536870912}"
-fi
+# Host-sized GC intervals can exhaust a small worker before the board handoff.
+# Leave room for Wasm. The envelope still enforces the requested RSS limit.
+case "$physics:$mem" in
+  world:2|world:3) export BUN_JSC_forceRAMSize="${BUN_JSC_forceRAMSize-536870912}" ;;
+esac
 mkdir -p "$out"
 name="${menu}-${mode}-${physics}"
 [ "$physics" = world ] && name="${name}-d${delay}"

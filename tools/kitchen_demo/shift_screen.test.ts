@@ -80,6 +80,7 @@ function d2Milestone(job: "wash" | "board") {
     encoding: "utf8", timeout: (wall + 30) * 1000,
   });
   expect(run.status, run.stderr + readFileSync(paths.err, "utf8")).toBe(0);
+  expect(read(paths.meta).jscRamSize).toBe(process.env.BUN_JSC_forceRAMSize ?? "536870912");
   const shift = summarizeShift(readFileSync(paths.log, "utf8"));
   expect(shift).toMatchObject({ readDelayTicks: 2, outcome: "milestone", witnessedJob: job, falls: [], qpFailures: 0 });
   return shift;
@@ -145,13 +146,13 @@ test("a coupled D2 shift records each motor on all three robots or identifies th
   }
 }, 240_000);
 
-test("a 2 GiB world shift keeps its first reading and the same motion with a smaller heap", () => {
+test.each(["2", "3"])("a %s GiB world shift keeps its first reading and the same motion with a smaller heap", mem => {
   const { BUN_JSC_forceRAMSize: _, ...env } = process.env;
   function run(hint?: string) {
     const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-world-d2-1s");
     const child = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
       "world", "2", "1", "--floor-zones", "shift", ...worldModule], {
-      env: { ...env, ...(hint && { BUN_JSC_forceRAMSize: hint }), WALL_S: "180", MEM_GIB: "2", CORES: "1" },
+      env: { ...env, ...(hint && { BUN_JSC_forceRAMSize: hint }), WALL_S: "180", MEM_GIB: mem, CORES: "1" },
       encoding: "utf8", timeout: 210_000,
     });
     expect(child.status, child.stderr + (existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "")).toBe(0);
@@ -166,6 +167,19 @@ test("a 2 GiB world shift keeps its first reading and the same motion with a sma
   }
   expect(run()).toBe(run("402653184"));
 }, 430_000);
+
+test("a 3 GiB planar shift leaves the host heap default alone", () => {
+  const { BUN_JSC_forceRAMSize: _, ...env } = process.env;
+  const dir = scratch(), paths = shiftPaths(dir, "minestrone-hybrid-planar-1s");
+  const run = runChild("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+    "planar", "0", "1"], {
+    env: { ...env, WALL_S: "180", MEM_GIB: "3", CORES: "1" }, encoding: "utf8", timeout: 210_000,
+  });
+  expect(run.status, run.stderr + (existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "")).toBe(0);
+  const meta = read(paths.meta);
+  expect(meta).toMatchObject({ exit: 0, physics: "planar", outcome: "limit" });
+  expect(meta.jscRamSize).toBeUndefined();
+}, 240_000);
 
 test("partial factor files produce runnable world and planar jobs without pins for absent factors", () => {
   const dir = scratch(), path = join(dir, "labour.json");

@@ -780,7 +780,7 @@ fn cx_registry_skel_complete_impl(root: &Path) -> Result<String, String> {
     // Exercise selection on the same table as the binary, without running
     // any selected entry recursively. An exact leaf must stay a single test.
     use frob_conformance::tiers::{RunOptions, select_entries};
-    let table = crate::g0_table().map_err(|e| e.to_string())?;
+    let table = super::table().map_err(|e| e.to_string())?;
     let select = |filter: &str| {
         let mut opts = RunOptions::for_scratch(root.into(), root.join("receipts"));
         opts.filter = Some(filter.to_owned());

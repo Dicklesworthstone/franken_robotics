@@ -21,40 +21,19 @@ use frob_conformance::tiers::{
 mod adopted;
 #[path = "support/algebra.rs"]
 mod algebra;
-#[path = "support/c01.rs"]
-pub mod c01;
-#[path = "support/c02.rs"]
-mod c02;
-#[path = "support/c05.rs"]
-pub mod c05;
-#[path = "support/c12.rs"]
-pub mod c12;
-#[path = "support/c14.rs"]
-pub mod c14;
-#[path = "support/c15.rs"]
-pub mod c15;
-#[path = "support/construction_cayley.rs"]
-mod construction_cayley;
-#[path = "support/construction_contact.rs"]
-mod construction_contact;
-#[path = "support/construction_mechanics.rs"]
-mod construction_mechanics;
-#[path = "support/construction_missions.rs"]
-mod construction_missions;
-#[path = "support/construction_monitors.rs"]
-mod construction_monitors;
 #[path = "support/construction_orbits.rs"]
 mod construction_orbits;
-#[path = "support/construction_scaling.rs"]
-mod construction_scaling;
-#[path = "support/ka_conventions_to_skeleton.rs"]
-mod ka_conventions_to_skeleton;
-#[path = "support/ka_decide.rs"]
-mod ka_decide;
+#[path = "support/g0_table.rs"]
+pub mod g0_table;
 #[path = "support/ka_doctrine.rs"]
 pub mod ka_doctrine;
 #[path = "support/ka_part0_8_controls.rs"]
 mod ka_part0_8_controls;
+
+use g0_table::{
+    c01, c02, c05, c12, c14, c15, construction_mechanics, construction_missions,
+    construction_monitors, construction_scaling, ka_conventions_to_skeleton, ka_decide,
+};
 
 fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
     let g1 = builtins::g1_table()
@@ -76,21 +55,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(shortcuts::extend)
         .and_then(adopted::extend)
         .and_then(control_matrix::extend_g1_table)?;
-    let g0 = builtins::g0_table()
-        .and_then(c01::extend)
-        .and_then(c02::extend)
-        .and_then(c05::extend)
-        .and_then(c12::extend)
-        .and_then(c14::extend)
-        .and_then(c15::extend)
-        .and_then(construction_mechanics::extend)
-        .and_then(construction_missions::extend)
-        .and_then(construction_scaling::extend)
-        .and_then(construction_cayley::extend)
-        .and_then(construction_contact::extend)
-        .and_then(construction_monitors::extend)
-        .and_then(ka_conventions_to_skeleton::extend_g0)
-        .and_then(ka_decide::extend_g0)?;
+    let g0 = g0_table::table()?;
     let g2 = builtins::g2_table()
         .and_then(c14::extend)
         .and_then(ka_doctrine::extend)

@@ -153,7 +153,13 @@ def create_db(path: pathlib.Path):
     return db
 
 def put_row(db, kind, logical_key, doc):
-    tbl = {"run": "scenarios", "execution": "scenarios", "episode": "constraints", "meta": "requirements"}[kind]
+    tbl = {
+        "run": "scenarios",
+        "execution": "scenarios",
+        "envelope_meter": "scenarios",
+        "episode": "constraints",
+        "meta": "requirements",
+    }[kind]
     raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     h_hex = lv.blake3_hex(raw)
     h_bytes = bytes.fromhex(h_hex)
@@ -490,6 +496,49 @@ snap_ts_mut.write_text(json.dumps(run_v("snapshot", str(ts_mut_db)), sort_keys=T
 diff_ts = run_v("diff-snapshots", str(snap1), str(snap_ts_mut))
 assert diff_ts["unchanged"] is False, f"created_at mutation MUST fail unchanged: {diff_ts}"
 assert any("requirements:" in d and rk_name in d for d in diff_ts["diffs"]), diff_ts
+
+# 3n. RC2-47 envelope_meter separation & immutability checks:
+#     - Meter receipt rows (frob/v0/envelope_meter/*) and meter meta keys
+#       (envelope_meter/1/index, envelope_meter/1/worlds_stepped) are counted apart
+#       from run meta rows so verify-ledger passes on referee+meter ledgers.
+#     - A bogus envelope_meter/* meta key still fails verify-ledger.
+#     - A refusal/replay that adds an envelope_meter row MUST still fail diff-snapshots.
+meter_db = scratch / "meter_ok.db"
+shutil.copy2(good_db, meter_db)
+db = sqlite3.connect(meter_db)
+put_row(db, "envelope_meter", "t:meter-1", {"schema": "frob.envelope_meter/1", "outcome": "completed"})
+put_row(db, "envelope_meter", "t:meter-2", {"schema": "frob.envelope_meter/1", "outcome": "completed"})
+put_row(db, "meta", "envelope_meter/1/index", {"pending": [], "spent": {"adhoc": {"rows": 2, "device_us": 100}}})
+put_row(db, "meta", "envelope_meter/1/worlds_stepped", 1920)
+db.commit()
+db.close()
+ok_meter = run_v("verify-ledger", str(meter_db), exp_receipt, exp_lock, "local", *specs)
+assert ok_meter["meta"] == 2 and ok_meter["envelope_meter"] == 2 and ok_meter["meter_meta"] == 2, ok_meter
+assert ok_meter["keyed_rows"] is True and ok_meter["origins_ok"] is True and ok_meter["linkages_ok"] is True, ok_meter
+assert ok_meter["failures"] == [], ok_meter
+
+bogus_meter_meta_db = scratch / "meter_bogus_meta.db"
+shutil.copy2(meter_db, bogus_meter_meta_db)
+db = sqlite3.connect(bogus_meter_meta_db)
+put_row(db, "meta", "envelope_meter/1/unexpected", {"bogus": True})
+db.commit()
+db.close()
+bad_meter_meta = run_v("verify-ledger", str(bogus_meter_meta_db), exp_receipt, exp_lock, "local", *specs)
+assert bad_meter_meta["keyed_rows"] is False and bad_meter_meta["meta"] == 3, bad_meter_meta
+
+meter_leaked_db = scratch / "meter_leaked.db"
+shutil.copy2(meter_db, meter_leaked_db)
+db = sqlite3.connect(meter_leaked_db)
+put_row(db, "envelope_meter", "t:meter-3-leaked", {"schema": "frob.envelope_meter/1", "outcome": "failed"})
+db.commit()
+db.close()
+snap_m1 = scratch / "snap_m1.json"
+snap_m2 = scratch / "snap_m2.json"
+snap_m1.write_text(json.dumps(run_v("snapshot", str(meter_db)), sort_keys=True), encoding="utf-8")
+snap_m2.write_text(json.dumps(run_v("snapshot", str(meter_leaked_db)), sort_keys=True), encoding="utf-8")
+diff_m = run_v("diff-snapshots", str(snap_m1), str(snap_m2))
+assert diff_m["unchanged"] is False, diff_m
+assert diff_m["before_meter_rows"] == 2 and diff_m["after_meter_rows"] == 3, diff_m
 print("PY_UNIT_CHECKS_OK")
 PY
 pass "isolated_verifier_and_negative_controls"
@@ -625,7 +674,13 @@ def read_row(db, kind, logical_key):
     return doc
 
 def put_row(db, kind, logical_key, doc):
-    tbl = {"run": "scenarios", "execution": "scenarios", "episode": "constraints", "meta": "requirements"}[kind]
+    tbl = {
+        "run": "scenarios",
+        "execution": "scenarios",
+        "envelope_meter": "scenarios",
+        "episode": "constraints",
+        "meta": "requirements",
+    }[kind]
     raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     h_hex = lv.blake3_hex(raw)
     db.execute(
@@ -777,6 +832,15 @@ put_row(db, "execution", trace_id, {
     "trace": trace_id,
     "stack": stack,
 })
+put_row(db, "envelope_meter", f"meter-{seq}", {
+    "schema": "frob.envelope_meter/1",
+    "outcome": "completed",
+})
+put_row(db, "meta", "envelope_meter/1/index", {
+    "pending": [],
+    "spent": {"adhoc": {"rows": seq, "device_us": seq * 1000}},
+})
+put_row(db, "meta", "envelope_meter/1/worlds_stepped", seq * 960)
 db.commit()
 db.close()
 emit({"ok": True, "evidence": dict(ev_base), "result": result}, 2 if perturbed else 0)

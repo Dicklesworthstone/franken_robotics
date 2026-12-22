@@ -38,5 +38,7 @@ pub mod conformance_controls_print;
 mod conformance_register_print;
 #[path = "../../frob-conformance/src/e2e/json.rs"]
 pub mod e2e_json;
+#[path = "../../frob-conformance/src/register/claim_ids.rs"]
+pub mod gate_claim_ids;
 #[path = "../../frob-conformance/src/review_log.rs"]
 pub mod review_log;

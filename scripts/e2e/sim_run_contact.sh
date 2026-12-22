@@ -77,13 +77,59 @@ fi
 sim urdf_again b.db quadruped12.urdf --scene flat --hold "${HOME_POSE}"
 e2e_assert_json urdf_same_digest:changed-pose /result/final_state_digest "${urdf_digest}"
 
-e2e_step refusals "What cannot run is refused by name"
+meter_rows() {
+  local db="$1"
+  if [ ! -f "${db}" ]; then
+    printf '0\n'
+    return 0
+  fi
+  python3 - "${db}" <<'PY'
+import pathlib, sqlite3, sys
+p = pathlib.Path(sys.argv[1]).absolute()
+con = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)
+has_tbl = con.execute(
+    "select 1 from sqlite_master where type='table' and name='scenarios'"
+).fetchone()
+if not has_tbl:
+    print(0)
+else:
+    n = con.execute(
+        "select count(*) from scenarios where name like 'frob/v0/envelope_meter/%'"
+    ).fetchone()[0]
+    print(int(n))
+con.close()
+PY
+}
+
+refuse_clean() {
+  local name="$1" code="$2" want_exit="$3" ledger="$4"
+  shift 4
+  local db="${E2E_WORK_DIR}/${ledger}"
+  local before after got_code
+  before="$(meter_rows "${db}")"
+  e2e_expect_refusal "${code}" "${want_exit}" -- env "FROB_STORE=${db}" \
+    "${FROB_BIN}" sim run "$@" --tier referee --json
+  after="$(meter_rows "${db}")"
+  got_code="$(e2e_get /refusal/code)"
+  e2e_metric "${name}_meter_rows_before" "${before}" count --observe
+  e2e_metric "${name}_meter_rows_after" "${after}" count --observe
+  e2e_assert_eq "${name}_refusal_code" "${got_code}" "${code}"
+  e2e_assert_eq "${name}_meter_rows_unchanged" "${after}" "${before}"
+  e2e_assert_eq "${name}_no_ledger_created" "$([ ! -e "${db}" ] && printf true || printf false)" true
+}
+
+e2e_step refusals "What cannot run is refused by name and leaves no ledger or meter rows"
 printf '<mujoco><worldbody>' > broken.xml
 ln -s quadruped12.xml link.xml
-e2e_expect_refusal FROB-REF-802 3 -- env "FROB_STORE=${E2E_WORK_DIR}/c.db" "${FROB_BIN}" sim run broken.xml --key refused --tier referee --json
-e2e_expect_refusal FROB-REF-802 3 -- env "FROB_STORE=${E2E_WORK_DIR}/c.db" "${FROB_BIN}" sim run quadruped12.urdf --key refused --hold home --tier referee --json
-e2e_expect_refusal FROB-REF-734 5 -- env "FROB_STORE=${E2E_WORK_DIR}/c.db" "${FROB_BIN}" sim run link.xml --key refused --tier referee --json
-e2e_expect_refusal FROB-REF-734 5 -- env "FROB_STORE=${E2E_WORK_DIR}/c.db" "${FROB_BIN}" sim run ../quadruped12.xml --key refused --tier referee --json
-# A refused request leaves its key free: the corrected one runs under the same key.
+refuse_clean broken_xml FROB-REF-802 3 c.db broken.xml --key refused
+refuse_clean urdf_no_home FROB-REF-802 3 c.db quadruped12.urdf --key refused --hold home
+refuse_clean symlink_escape FROB-REF-734 5 c.db link.xml --key refused
+refuse_clean parent_escape FROB-REF-734 5 c.db ../quadruped12.xml --key refused
+# A refused request leaves its key free: the corrected one runs under the same key and settles 1 meter row.
+before_corrected="$(meter_rows "${E2E_WORK_DIR}/c.db")"
 sim refused c.db quadruped12.xml --hold home --seconds 0.1
+after_corrected="$(meter_rows "${E2E_WORK_DIR}/c.db")"
+e2e_metric refused_corrected_meter_rows_before "${before_corrected}" count --observe
+e2e_metric refused_corrected_meter_rows_after "${after_corrected}" count --observe
 e2e_assert_json refused_key_is_free /result/reproduced false
+e2e_assert_eq refused_corrected_meter_row_settled "${after_corrected}" 1

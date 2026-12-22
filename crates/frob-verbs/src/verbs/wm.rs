@@ -55,7 +55,8 @@ use frob_worldmodel::{
 };
 
 use crate::dispatch::{
-    DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
+    DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
+    in_process::{CheckedHandler, FnHandler},
 };
 use crate::envelope::{
     Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree, Warning,
@@ -64,15 +65,36 @@ use crate::operator::argument_fields;
 
 pub(super) fn register(table: &mut HandlerTable) {
     table.register("wm.load", Arc::new(FnHandler(load)));
-    table.register("wm.infer", Arc::new(FnHandler(infer)));
-    table.register("wm.audit-physics", Arc::new(FnHandler(audit_physics)));
-    table.register("wm.probe-latent", Arc::new(FnHandler(probe_latent)));
-    table.register("wm.dream-vs-referee", Arc::new(FnHandler(dream_vs_referee)));
-    table.register("wm.decode-check", Arc::new(FnHandler(decode_check)));
-    table.register("wm.rollout", Arc::new(FnHandler(rollout)));
-    table.register("wm.head-refine", Arc::new(FnHandler(head_refine)));
-    table.register("wm.export-audit", Arc::new(FnHandler(export_audit)));
-    table.register("wm.render-set", Arc::new(FnHandler(render_set)));
+    table.register("wm.infer", Arc::new(CheckedHandler(prepare_infer)));
+    table.register(
+        "wm.audit-physics",
+        Arc::new(CheckedHandler(prepare_audit_physics)),
+    );
+    table.register(
+        "wm.probe-latent",
+        Arc::new(CheckedHandler(prepare_probe_latent)),
+    );
+    table.register(
+        "wm.dream-vs-referee",
+        Arc::new(CheckedHandler(prepare_dream_vs_referee)),
+    );
+    table.register(
+        "wm.decode-check",
+        Arc::new(CheckedHandler(prepare_decode_check)),
+    );
+    table.register("wm.rollout", Arc::new(CheckedHandler(prepare_rollout)));
+    table.register(
+        "wm.head-refine",
+        Arc::new(CheckedHandler(prepare_head_refine)),
+    );
+    table.register(
+        "wm.export-audit",
+        Arc::new(CheckedHandler(prepare_export_audit)),
+    );
+    table.register(
+        "wm.render-set",
+        Arc::new(CheckedHandler(prepare_render_set)),
+    );
 }
 
 fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
@@ -1238,7 +1260,8 @@ mod inference_admission_tests {
         let runner = InProcess::new(
             Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
             crate::handlers::handler_table(),
-        );
+        )
+        .with_store_path(unique_cli_scratch_dir().join("ledger.db"));
         let mut args: Vec<_> = args
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value))
@@ -1802,7 +1825,8 @@ mod inference_admission_tests {
         let runner = InProcess::new(
             Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
             crate::handlers::handler_table(),
-        );
+        )
+        .with_store_path(unique_cli_scratch_dir().join("ledger.db"));
         let mut args: Vec<_> = args
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value))
@@ -1959,14 +1983,7 @@ fn load(
     completed_envelope("wm.load", &body, DetClass::D0Exact)
 }
 
-fn infer(
-    cx: &DispatchCx,
-    req: &ResolvedRequest,
-    _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+fn prepare_infer(req: &ResolvedRequest, _: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     let model_arg = req
         .args
         .get("model")
@@ -1976,7 +1993,8 @@ fn infer(
         .args
         .get("clip")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("clip", "missing clip path"))?;
+        .ok_or_else(|| bad_arg("clip", "missing clip path"))?
+        .to_owned();
     let seed = req
         .args
         .get("seed")
@@ -1986,7 +2004,8 @@ fn infer(
         .args
         .get("backend")
         .and_then(Tree::as_str)
-        .unwrap_or("synthetic");
+        .unwrap_or("synthetic")
+        .to_owned();
     let pad_policy = match req.args.get("pad_policy").and_then(Tree::as_str) {
         None | Some("refuse-short") => PadPolicy::RefuseShort,
         Some("repeat-first") => PadPolicy::RepeatFirst,
@@ -2006,7 +2025,7 @@ fn infer(
                 .collect()
         });
 
-    match backend_name {
+    match backend_name.as_str() {
         "synthetic" | "track-a" => {}
         "track-b" => return Err(unavailable_mode("backend", "track-b", "synthetic|track-a")),
         other => {
@@ -2017,7 +2036,7 @@ fn infer(
         }
     }
 
-    let model = resolve_inference_model(model_arg, backend_name, pad_policy)?;
+    let model = resolve_inference_model(model_arg, &backend_name, pad_policy)?;
     let synthetic = model.worker_model_dir.is_none();
     let tap_layers: Vec<String> = explicit_taps.unwrap_or_else(|| model.default_tap_layers());
     if !synthetic
@@ -2040,16 +2059,33 @@ fn infer(
             .map_err(wm_fault)?;
     }
 
-    let clip_doc = load_json_tree(clip_path, "clip")?;
-    // A verified bundle may name raw `.npy` frames (for example `(16, H, W, 3)` uint8 for
-    // BADAS 3.0 live inference) that its worker reads as they are. A clip that also gives
-    // `frame_axis` names a prepared tensor instead, whose layout is checked here.
+    let clip_doc = load_json_tree(&clip_path, "clip")?;
     let raw_bundle_frames = model.loaded.is_some()
         && clip_doc.get("frames_npy").is_some()
         && clip_doc.get("frame_axis").is_none();
 
-    let mut cache_warning = None;
-    let (output, taps) = if backend_name == "track-a" {
+    enum PreparedInferPlan {
+        TrackARaw {
+            cache_dir: PathBuf,
+            clip_id: String,
+            scope: DatasetScope,
+            raw_bytes: Vec<u8>,
+            pool_tokens: bool,
+            init_mode: String,
+            init_seed: u64,
+        },
+        TrackAClip {
+            cache_dir: PathBuf,
+            clip: InferenceInput,
+            worker_script: PathBuf,
+            device: Option<String>,
+        },
+        Synthetic {
+            frames: FrameWindowInput,
+        },
+    }
+
+    let plan = if backend_name == "track-a" {
         let expected_script_b3 = model
             .loaded
             .as_ref()
@@ -2060,9 +2096,7 @@ fn infer(
             .and_then(Tree::as_str)
             .map(PathBuf::from)
             .unwrap_or_else(|| env::temp_dir().join("frob-wm-cli-cache"));
-        let scratch_dir = unique_cli_scratch_dir();
-
-        if raw_bundle_frames && let Some(loaded) = model.loaded.as_ref() {
+        if raw_bundle_frames && model.loaded.is_some() {
             if ["frames", "frame_count", "frame_dim"]
                 .iter()
                 .any(|field| clip_doc.get(field).is_some())
@@ -2090,33 +2124,26 @@ fn infer(
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| bad_arg("clip", "frames_npy must name a local NPY file"))?;
             let raw_bytes = read_local_npy_under_parent(
-                clip_path,
+                &clip_path,
                 npy_rel,
                 MAX_ARRAY_BYTES,
                 "clip",
                 "frames_npy must name a readable local relative regular NPY file within size cap",
             )?;
-            let cfg = build_track_a_subprocess_config(
-                model.worker_model_dir.as_deref(),
-                expected_script_b3,
-                model.latent_dim,
-                model.model_weight_id.clone(),
-                model.spec.clone(),
-                scratch_dir,
-                None,
-            )?;
-            let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
             let pool_tokens = clip_doc
                 .get("pool_tokens")
                 .and_then(Tree::as_bool)
                 .unwrap_or(true);
             let init_mode = match clip_doc.get("init_mode") {
-                None | Some(Tree::Null) => "pretrained",
-                Some(v) => v.as_str().ok_or_else(|| {
-                    wm_fault(WorldModelError::ManifestCorrupt {
-                        detail: "clip `init_mode` must be `pretrained` or `random`".to_owned(),
-                    })
-                })?,
+                None | Some(Tree::Null) => "pretrained".to_owned(),
+                Some(v) => v
+                    .as_str()
+                    .ok_or_else(|| {
+                        wm_fault(WorldModelError::ManifestCorrupt {
+                            detail: "clip `init_mode` must be `pretrained` or `random`".to_owned(),
+                        })
+                    })?
+                    .to_owned(),
             };
             let init_seed = match clip_doc.get("init_seed") {
                 None | Some(Tree::Null) => 0u64,
@@ -2130,156 +2157,223 @@ fn infer(
                     }
                 }
             };
-            let (out, taps_opt, _measured) = worker
-                .infer_raw_npy_window_with_init(
-                    &loaded.manifest,
-                    &loaded.mark(),
-                    &clip_id,
-                    &scope,
-                    &raw_bytes,
-                    &tap_layers,
-                    seed,
-                    pool_tokens,
-                    init_mode,
-                    init_seed,
-                )
-                .map_err(wm_fault)?;
-            cache_warning = worker.take_cache_corruption();
-            (out, taps_opt)
+            PreparedInferPlan::TrackARaw {
+                cache_dir,
+                clip_id,
+                scope,
+                raw_bytes,
+                pool_tokens,
+                init_mode,
+                init_seed,
+            }
         } else {
-            let clip = inference_input(clip_path, &clip_doc, &model, backend_name)?;
+            let clip = inference_input(&clip_path, &clip_doc, &model, &backend_name)?;
             let worker_script = resolve_worker_script(expected_script_b3)?;
-            let mut args = inference_worker_args(&worker_script, &model);
-            if !synthetic {
-                args.extend(["--device".to_owned(), resolve_worker_device()?]);
-            }
-            // A bundle that pins its worker script is served over persistent IPC, behind
-            // the describe handshake.
-            let use_serve = model
-                .loaded
-                .as_ref()
-                .is_some_and(|l| l.manifest.release_facts.worker_script_blake3.is_some());
-            if use_serve {
-                args.push("--serve".to_owned());
-            }
-            let (program, args) = resolve_worker_invocation(!synthetic, args);
-            let cfg = SubprocessWorkerConfig {
-                program,
-                args,
-                model_weight_id: model.model_weight_id.clone(),
-                window_spec: model.spec.clone(),
-                scratch_dir,
-                watchdog_timeout_ms: if synthetic { 15_000 } else { 300_000 },
-                verify_d2_tolerance: Some(1e-5),
+            let device = if !synthetic {
+                Some(resolve_worker_device()?)
+            } else {
+                None
             };
-            let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
-            if use_serve && let Some(ref loaded) = model.loaded {
-                let cached = match &clip {
-                    InferenceInput::Frames(frames) => worker
-                        .has_cached_window(frames, &tap_layers, seed)
-                        .map_err(wm_fault)?,
-                    InferenceInput::Prepared(_) => false,
-                };
-                if !cached {
-                    let desc = worker.describe().map_err(wm_fault)?;
-                    let _ = verify_describe_handshake(&loaded.manifest, &desc).map_err(wm_fault)?;
-                }
+            PreparedInferPlan::TrackAClip {
+                cache_dir,
+                clip,
+                worker_script,
+                device,
             }
-            let result = match &clip {
-                InferenceInput::Frames(frames) => worker.infer_window(frames, &tap_layers, seed),
-                InferenceInput::Prepared(tensor) => {
-                    worker.infer_prepared_window(tensor, &tap_layers, seed)
-                }
-            }
-            .map_err(wm_fault)?;
-            cache_warning = worker.take_cache_corruption();
-            result
         }
     } else {
-        let clip = inference_input(clip_path, &clip_doc, &model, backend_name)?;
-        let InferenceInput::Frames(frames) = &clip else {
+        let clip = inference_input(&clip_path, &clip_doc, &model, &backend_name)?;
+        let InferenceInput::Frames(frames) = clip else {
             return Err(bad_arg(
                 "backend",
                 "prepared NPY tensor inputs require track-a",
             ));
         };
-        let backend = SyntheticMockWorldModel::new(model.spec.clone(), model.latent_dim);
-        backend
-            .infer_window(frames, &tap_layers, seed)
-            .map_err(wm_fault)?
+        PreparedInferPlan::Synthetic { frames }
     };
 
-    let det_str = output.determinism.as_str();
-    if output.synthetic_label != synthetic || output.model_weight_id != model.model_weight_id {
-        return Err(wm_fault(WorldModelError::WorkerFault {
-            detail: "inference result does not match the selected model identity and mode"
-                .to_owned(),
-        }));
-    }
-    let speed_mps = output.speed_mps.ok_or_else(|| {
-        wm_fault(WorldModelError::WorkerFault {
-            detail: "inference response omitted required scalar speed head".to_owned(),
-        })
-    })?;
-    let collision_risk = output.collision_risk.ok_or_else(|| {
-        wm_fault(WorldModelError::WorkerFault {
-            detail: "inference response omitted required scalar collision-risk head".to_owned(),
-        })
-    })?;
-    let det_class = match output.determinism {
-        WmDeterminism::D0 => DetClass::D0Exact,
-        WmDeterminism::D2 => DetClass::D2PerBackend,
-    };
-    let tapped_names: Vec<Tree> = taps
-        .map(|b| b.layers.keys().cloned().map(Tree::Str).collect())
-        .unwrap_or_default();
-
-    let body = object([
-        ("model_id", Tree::Str(model.model_id)),
-        (
-            "model_weight_id",
-            Tree::Str(output.model_weight_id.as_str().to_owned()),
-        ),
-        ("backend", Tree::Str(backend_name.to_owned())),
-        ("synthetic_label", Tree::Bool(output.synthetic_label)),
-        ("cache_hit", Tree::Bool(output.cache_hit)),
-        ("latent_cache_key", Tree::Str(output.latent_cache_key_hex)),
-        ("padded_window", Tree::Bool(output.padded_window)),
-        ("clip_digest", Tree::Str(output.clip_digest_hex)),
-        ("predicted_speed_mps", num_f64(speed_mps)?),
-        ("collision_risk_prob", num_f64(collision_risk)?),
-        (
-            "waypoint_count",
-            Tree::Num(output.ego_path_xy.len().to_string()),
-        ),
-        ("tapped_layers", Tree::Arr(tapped_names)),
-        ("determinism_class", Tree::Str(det_str.to_owned())),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    let mut reply = completed_envelope("wm.infer", &body, det_class)?;
-    if let Some((key, reason)) = cache_warning {
-        let warning = Warning::new("cache-corrupt", &format!("key={key} {reason}"))
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
             .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
-        reply = reply.with_warning(warning);
-    }
-    Ok(reply)
+        let mut cache_warning = None;
+        let (output, taps) = match plan {
+            PreparedInferPlan::TrackARaw {
+                cache_dir,
+                clip_id,
+                scope,
+                raw_bytes,
+                pool_tokens,
+                init_mode,
+                init_seed,
+            } => {
+                let loaded = model
+                    .loaded
+                    .as_ref()
+                    .ok_or_else(|| HandlerFault::Unmapped("missing loaded bundle".to_owned()))?;
+                let expected_script_b3 = loaded
+                    .manifest
+                    .release_facts
+                    .worker_script_blake3
+                    .as_deref();
+                let scratch_dir = unique_cli_scratch_dir();
+                let cfg = build_track_a_subprocess_config(
+                    model.worker_model_dir.as_deref(),
+                    expected_script_b3,
+                    model.latent_dim,
+                    model.model_weight_id.clone(),
+                    model.spec.clone(),
+                    scratch_dir,
+                    None,
+                )?;
+                let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
+                let (out, taps_opt, _measured) = worker
+                    .infer_raw_npy_window_with_init(
+                        &loaded.manifest,
+                        &loaded.mark(),
+                        &clip_id,
+                        &scope,
+                        &raw_bytes,
+                        &tap_layers,
+                        seed,
+                        pool_tokens,
+                        &init_mode,
+                        init_seed,
+                    )
+                    .map_err(wm_fault)?;
+                cache_warning = worker.take_cache_corruption();
+                (out, taps_opt)
+            }
+            PreparedInferPlan::TrackAClip {
+                cache_dir,
+                clip,
+                worker_script,
+                device,
+            } => {
+                let scratch_dir = unique_cli_scratch_dir();
+                let mut args = inference_worker_args(&worker_script, &model);
+                if let Some(dev) = device {
+                    args.extend(["--device".to_owned(), dev]);
+                }
+                let use_serve = model
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|l| l.manifest.release_facts.worker_script_blake3.is_some());
+                if use_serve {
+                    args.push("--serve".to_owned());
+                }
+                let (program, args) = resolve_worker_invocation(!synthetic, args);
+                let cfg = SubprocessWorkerConfig {
+                    program,
+                    args,
+                    model_weight_id: model.model_weight_id.clone(),
+                    window_spec: model.spec.clone(),
+                    scratch_dir,
+                    watchdog_timeout_ms: if synthetic { 15_000 } else { 300_000 },
+                    verify_d2_tolerance: Some(1e-5),
+                };
+                let worker = SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?;
+                if use_serve && let Some(ref loaded) = model.loaded {
+                    let cached = match &clip {
+                        InferenceInput::Frames(frames) => worker
+                            .has_cached_window(frames, &tap_layers, seed)
+                            .map_err(wm_fault)?,
+                        InferenceInput::Prepared(_) => false,
+                    };
+                    if !cached {
+                        let desc = worker.describe().map_err(wm_fault)?;
+                        let _ =
+                            verify_describe_handshake(&loaded.manifest, &desc).map_err(wm_fault)?;
+                    }
+                }
+                let result = match &clip {
+                    InferenceInput::Frames(frames) => {
+                        worker.infer_window(frames, &tap_layers, seed)
+                    }
+                    InferenceInput::Prepared(tensor) => {
+                        worker.infer_prepared_window(tensor, &tap_layers, seed)
+                    }
+                }
+                .map_err(wm_fault)?;
+                cache_warning = worker.take_cache_corruption();
+                result
+            }
+            PreparedInferPlan::Synthetic { frames } => {
+                let backend = SyntheticMockWorldModel::new(model.spec.clone(), model.latent_dim);
+                backend
+                    .infer_window(&frames, &tap_layers, seed)
+                    .map_err(wm_fault)?
+            }
+        };
+
+        let det_str = output.determinism.as_str();
+        if output.synthetic_label != synthetic || output.model_weight_id != model.model_weight_id {
+            return Err(wm_fault(WorldModelError::WorkerFault {
+                detail: "inference result does not match the selected model identity and mode"
+                    .to_owned(),
+            }));
+        }
+        let speed_mps = output.speed_mps.ok_or_else(|| {
+            wm_fault(WorldModelError::WorkerFault {
+                detail: "inference response omitted required scalar speed head".to_owned(),
+            })
+        })?;
+        let collision_risk = output.collision_risk.ok_or_else(|| {
+            wm_fault(WorldModelError::WorkerFault {
+                detail: "inference response omitted required scalar collision-risk head".to_owned(),
+            })
+        })?;
+        let det_class = match output.determinism {
+            WmDeterminism::D0 => DetClass::D0Exact,
+            WmDeterminism::D2 => DetClass::D2PerBackend,
+        };
+        let tapped_names: Vec<Tree> = taps
+            .map(|b| b.layers.keys().cloned().map(Tree::Str).collect())
+            .unwrap_or_default();
+
+        let body = object([
+            ("model_id", Tree::Str(model.model_id)),
+            (
+                "model_weight_id",
+                Tree::Str(output.model_weight_id.as_str().to_owned()),
+            ),
+            ("backend", Tree::Str(backend_name)),
+            ("synthetic_label", Tree::Bool(output.synthetic_label)),
+            ("cache_hit", Tree::Bool(output.cache_hit)),
+            ("latent_cache_key", Tree::Str(output.latent_cache_key_hex)),
+            ("padded_window", Tree::Bool(output.padded_window)),
+            ("clip_digest", Tree::Str(output.clip_digest_hex)),
+            ("predicted_speed_mps", num_f64(speed_mps)?),
+            ("collision_risk_prob", num_f64(collision_risk)?),
+            (
+                "waypoint_count",
+                Tree::Num(output.ego_path_xy.len().to_string()),
+            ),
+            ("tapped_layers", Tree::Arr(tapped_names)),
+            ("determinism_class", Tree::Str(det_str.to_owned())),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        let mut reply = completed_envelope("wm.infer", &body, det_class)?;
+        if let Some((key, reason)) = cache_warning {
+            let warning = Warning::new("cache-corrupt", &format!("key={key} {reason}"))
+                .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+            reply = reply.with_warning(warning);
+        }
+        Ok(reply)
+    })))
 }
 
-fn audit_physics(
-    cx: &DispatchCx,
+fn prepare_audit_physics(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let clips_path = req
         .args
         .get("clips")
@@ -2297,7 +2391,12 @@ fn audit_physics(
         })
         .transpose()?;
 
-    let scores: Vec<(String, PhysicsLawfulnessScore)> = if Path::new(clips_path)
+    enum AuditInput {
+        Trajectories(Vec<(String, Vec<TrajectoryPoint>, VehicleKinematics, f64)>),
+        Suite(Vec<frob_worldmodel::StressScenario>),
+    }
+
+    let input = if Path::new(clips_path)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
     {
@@ -2314,7 +2413,7 @@ fn audit_physics(
             return Err(bad_arg("clips", "trajectory default mu must be > 0"));
         }
         let default_dt = opt_finite_f64(&doc, "dt_s", 0.1)?;
-        let mut out = Vec::with_capacity(traj_arr.len());
+        let mut parsed = Vec::with_capacity(traj_arr.len());
         for (idx, item) in traj_arr.iter().enumerate() {
             let id = item
                 .get("id")
@@ -2381,11 +2480,9 @@ fn audit_physics(
                     "trajectory entry missing `points_xy` or `points`",
                 ));
             };
-            let score = audit_trajectory(&id, &pts, &vehicle, item_mu, STANDARD_GRAVITY_MPS2)
-                .map_err(wm_fault)?;
-            out.push((id, score));
+            parsed.push((id, pts, vehicle, item_mu));
         }
-        out
+        AuditInput::Trajectories(parsed)
     } else {
         let mut scenarios = load_scenario_suite(clips_path).map_err(wm_fault)?;
         if let Some(mu) = mu_override {
@@ -2393,62 +2490,82 @@ fn audit_physics(
                 s.mu = mu;
             }
         }
-        let results = evaluate_suite(&scenarios).map_err(wm_fault)?;
-        results
-            .into_iter()
-            .map(|r| (r.scenario.id, r.score))
-            .collect()
+        AuditInput::Suite(scenarios)
     };
 
-    let impossible_stop_count = scores.iter().filter(|(_, s)| s.impossible_stop).count();
-    let phantom_cornering_count = scores.iter().filter(|(_, s)| s.phantom_cornering).count();
-    let ackermann_infeasible_count = scores
-        .iter()
-        .filter(|(_, s)| s.ackermann_infeasible)
-        .count();
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let scores: Vec<(String, PhysicsLawfulnessScore)> = match input {
+            AuditInput::Trajectories(parsed) => {
+                let mut out = Vec::with_capacity(parsed.len());
+                for (id, pts, vehicle, item_mu) in parsed {
+                    let score =
+                        audit_trajectory(&id, &pts, &vehicle, item_mu, STANDARD_GRAVITY_MPS2)
+                            .map_err(wm_fault)?;
+                    out.push((id, score));
+                }
+                out
+            }
+            AuditInput::Suite(scenarios) => {
+                let results = evaluate_suite(&scenarios).map_err(wm_fault)?;
+                results
+                    .into_iter()
+                    .map(|r| (r.scenario.id, r.score))
+                    .collect()
+            }
+        };
 
-    let mut items = Vec::with_capacity(scores.len());
-    for (id, score) in &scores {
-        items.push(object([
-            ("id", Tree::Str(id.clone())),
-            ("mu", num_f64(score.mu)?),
+        let impossible_stop_count = scores.iter().filter(|(_, s)| s.impossible_stop).count();
+        let phantom_cornering_count = scores.iter().filter(|(_, s)| s.phantom_cornering).count();
+        let ackermann_infeasible_count = scores
+            .iter()
+            .filter(|(_, s)| s.ackermann_infeasible)
+            .count();
+
+        let mut items = Vec::with_capacity(scores.len());
+        for (id, score) in &scores {
+            items.push(object([
+                ("id", Tree::Str(id.clone())),
+                ("mu", num_f64(score.mu)?),
+                (
+                    "max_friction_violation_mps2",
+                    num_f64(score.max_friction_violation_mps2)?,
+                ),
+                (
+                    "max_curvature_violation_inv_m",
+                    num_f64(score.max_curvature_violation_inv_m)?,
+                ),
+                ("impossible_stop", Tree::Bool(score.impossible_stop)),
+                ("phantom_cornering", Tree::Bool(score.phantom_cornering)),
+                (
+                    "ackermann_infeasible",
+                    Tree::Bool(score.ackermann_infeasible),
+                ),
+            ]));
+        }
+        let body = object([
+            ("model", Tree::Str(model)),
+            ("scenario_count", Tree::Num(scores.len().to_string())),
             (
-                "max_friction_violation_mps2",
-                num_f64(score.max_friction_violation_mps2)?,
+                "impossible_stop_count",
+                Tree::Num(impossible_stop_count.to_string()),
             ),
             (
-                "max_curvature_violation_inv_m",
-                num_f64(score.max_curvature_violation_inv_m)?,
+                "phantom_cornering_count",
+                Tree::Num(phantom_cornering_count.to_string()),
             ),
-            ("impossible_stop", Tree::Bool(score.impossible_stop)),
-            ("phantom_cornering", Tree::Bool(score.phantom_cornering)),
             (
-                "ackermann_infeasible",
-                Tree::Bool(score.ackermann_infeasible),
+                "ackermann_infeasible_count",
+                Tree::Num(ackermann_infeasible_count.to_string()),
             ),
-        ]));
-    }
-    let body = object([
-        ("model", Tree::Str(model.to_owned())),
-        ("scenario_count", Tree::Num(scores.len().to_string())),
-        (
-            "impossible_stop_count",
-            Tree::Num(impossible_stop_count.to_string()),
-        ),
-        (
-            "phantom_cornering_count",
-            Tree::Num(phantom_cornering_count.to_string()),
-        ),
-        (
-            "ackermann_infeasible_count",
-            Tree::Num(ackermann_infeasible_count.to_string()),
-        ),
-        ("scenarios", Tree::Arr(items)),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    completed_envelope("wm.audit-physics", &body, DetClass::D0Exact)
+            ("scenarios", Tree::Arr(items)),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        completed_envelope("wm.audit-physics", &body, DetClass::D0Exact)
+    })))
 }
 
 fn parse_f64_3d(node: &Tree, field: &str) -> Result<Vec<Vec<Vec<f64>>>, HandlerFault> {
@@ -2699,26 +2816,31 @@ fn parse_grouped_probe_samples(
     Ok(out)
 }
 
-fn probe_latent(
-    cx: &DispatchCx,
+fn prepare_probe_latent(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let mode = req
         .args
         .get("mode")
         .and_then(Tree::as_str)
-        .unwrap_or("decode");
-    let cache_path_opt = req.args.get("cache").and_then(Tree::as_str);
-    let doc_opt = match cache_path_opt {
+        .unwrap_or("decode")
+        .to_owned();
+    if !matches!(mode.as_str(), "decode" | "causal" | "domain-gap") {
+        return Err(bad_arg("mode", "expected decode, causal, or domain-gap"));
+    }
+    let cache_path_opt = req
+        .args
+        .get("cache")
+        .and_then(Tree::as_str)
+        .map(str::to_owned);
+    let doc_opt = match cache_path_opt.as_deref() {
         Some(path) => Some(load_json_tree(path, "cache")?),
         None => None,
     };
@@ -2726,8 +2848,8 @@ fn probe_latent(
     // When `model` points to a bundle directory with a sectioned `model_manifest.toml`,
     // enforce UWM-01 §2 / UWM-02 release-fact pre-flight checks BEFORE running the probe.
     let loaded_manifest = {
-        let man_path = Path::new(model).join("model_manifest.toml");
-        if Path::new(model).is_dir() && fs::symlink_metadata(&man_path).is_ok() {
+        let man_path = Path::new(&model).join("model_manifest.toml");
+        if Path::new(&model).is_dir() && fs::symlink_metadata(&man_path).is_ok() {
             let bytes =
                 read_bounded_regular(&man_path, MAX_MANIFEST_BYTES, "model").map_err(|_| {
                     wm_fault(WorldModelError::ManifestCorrupt {
@@ -2770,7 +2892,7 @@ fn probe_latent(
     if let Some(ref man) = loaded_manifest
         && !man.release_facts.sources.is_empty()
     {
-        match mode {
+        match mode.as_str() {
             "causal" => man
                 .release_facts
                 .require_for_verb("wm.probe-latent:causal", true)
@@ -2792,6 +2914,71 @@ fn probe_latent(
             _ => {}
         }
     }
+    match mode.as_str() {
+        "causal" => {
+            if doc_opt.is_none() {
+                return Err(bad_arg("cache", "missing causal probe dataset path"));
+            }
+        }
+        "domain-gap" => {
+            let real_arg = req.args.get("real").and_then(Tree::as_str);
+            let render_arg = req.args.get("render").and_then(Tree::as_str);
+            match (real_arg, render_arg) {
+                (Some(_), None) | (None, Some(_)) => {
+                    return Err(bad_arg(
+                        "real",
+                        "domain-gap requires both `--real` and `--render` when either is provided",
+                    ));
+                }
+                (None, None) if doc_opt.is_none() => {
+                    return Err(bad_arg(
+                        "cache",
+                        "domain-gap requires either `--real` + `--render` or `--cache`",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        "decode" => {
+            if doc_opt.is_none() {
+                return Err(bad_arg("cache", "missing probe dataset path"));
+            }
+            if let Some(raw_sb) = req.args.get("split_by").and_then(Tree::as_str) {
+                GroupSplitKey::parse(raw_sb).map_err(wm_fault)?;
+            }
+        }
+        _ => unreachable!(),
+    }
+
+    Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
+        run_probe_latent(
+            cx,
+            req,
+            &model,
+            &mode,
+            cache_path_opt.as_deref(),
+            doc_opt,
+            loaded_manifest,
+            controls_list,
+            want_random_init,
+        )
+    })))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_probe_latent(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    model: &str,
+    mode: &str,
+    cache_path_opt: Option<&str>,
+    doc_opt: Option<Tree>,
+    loaded_manifest: Option<frob_worldmodel::WorldModelManifest>,
+    controls_list: Vec<String>,
+    want_random_init: bool,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
 
     if mode == "causal" {
         let cache_path =
@@ -3798,19 +3985,16 @@ fn probe_latent(
     completed_envelope("wm.probe-latent", &body, DetClass::D0Exact)
 }
 
-fn export_audit(
-    cx: &DispatchCx,
+fn prepare_export_audit(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let audit_path = req
         .args
         .get("audit")
@@ -3820,7 +4004,8 @@ fn export_audit(
         .args
         .get("out")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("out", "missing output directory"))?;
+        .ok_or_else(|| bad_arg("out", "missing output directory"))?
+        .to_owned();
     let redact_private = req
         .args
         .get("redact_private")
@@ -4079,7 +4264,7 @@ fn export_audit(
             linked_patch_ids.push(pid.to_owned());
         }
     }
-    let mut yaw_t1_report = if let Some(t1_node) = doc
+    let yaw_t1_report = if let Some(t1_node) = doc
         .get("yaw_t1_report")
         .or_else(|| doc.get("tail_hypothesis_t1_yaw_residual"))
         .filter(|n| !matches!(n, Tree::Null))
@@ -4125,6 +4310,50 @@ fn export_audit(
     } else {
         None
     };
+
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        run_export_audit(
+            cx,
+            doc,
+            model_id,
+            model_weight_id,
+            license_id,
+            dataset_scope,
+            physics_scores,
+            probe_reports,
+            yaw_t1_report,
+            linked_patch_ids,
+            metadata,
+            contains_raw_frames,
+            contains_derived_tensors,
+            redact_private,
+            opts,
+            out_dir,
+        )
+    })))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_export_audit(
+    cx: &DispatchCx,
+    doc: Tree,
+    model_id: String,
+    model_weight_id: WeightId,
+    license_id: String,
+    dataset_scope: DatasetScope,
+    physics_scores: Vec<PhysicsLawfulnessScore>,
+    probe_reports: Vec<LatentProbeReport>,
+    mut yaw_t1_report: Option<YawEquivarianceReport>,
+    linked_patch_ids: Vec<String>,
+    metadata: BTreeMap<String, String>,
+    contains_raw_frames: bool,
+    contains_derived_tensors: bool,
+    redact_private: bool,
+    mut opts: ExportDoorOptions,
+    out_dir: String,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
 
     // Live UWM-02 held-out Tail Hypothesis T1 computation when raw paired train/test matrices are provided.
     if let Some(t1_data) = doc.get("yaw_t1_data").filter(|n| !matches!(n, Tree::Null)) {
@@ -4436,12 +4665,12 @@ fn export_audit(
         redact_private,
     };
     let bundle = build_partner_audit_bundle_with_options(&input, &opts).map_err(wm_fault)?;
-    write_bundle_to_dir(&bundle, out_dir).map_err(wm_fault)?;
+    write_bundle_to_dir(&bundle, &out_dir).map_err(wm_fault)?;
 
     let body = object([
         ("schema", Tree::Str("frob.nexar.audit/1".to_owned())),
         ("bundle_digest", Tree::Str(bundle.bundle_digest_hex)),
-        ("out_dir", Tree::Str(out_dir.to_owned())),
+        ("out_dir", Tree::Str(out_dir)),
         ("dataset_scope", Tree::Str(dataset_scope.as_str())),
         ("execution_authorized", Tree::Bool(false)),
         ("hardware_safety_signoff", Tree::Bool(false)),
@@ -4450,14 +4679,10 @@ fn export_audit(
     completed_envelope("wm.export-audit", &body, DetClass::D0Exact)
 }
 
-fn render_set(
-    cx: &DispatchCx,
+fn prepare_render_set(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let mode = req
         .args
         .get("mode")
@@ -4486,29 +4711,34 @@ fn render_set(
                 }
             }
         };
-        let families = load_families_config(families_path).map_err(wm_fault)?;
-        let camera = load_camera_config(camera_path).map_err(wm_fault)?;
-        let plan = plan_renderset(&families, &camera, seed).map_err(wm_fault)?;
         let out_dir = match req.args.get("out") {
             None | Some(Tree::Null) => None,
             Some(v) => Some(
                 v.as_str()
-                    .ok_or_else(|| bad_arg("out", "expected path string"))?,
+                    .ok_or_else(|| bad_arg("out", "expected path string"))?
+                    .to_owned(),
             ),
         };
-        if let Some(out_dir) = out_dir {
-            write_plan_to_dir(&plan, out_dir).map_err(wm_fault)?;
-        }
-        let body = object([
-            ("mode", Tree::Str("plan".to_owned())),
-            ("frame_count", Tree::Num(plan.total_frames.to_string())),
-            ("set_digest", Tree::Str(plan.plan_digest_hex)),
-            ("is_data_not_observation", Tree::Bool(true)),
-            ("execution_authorized", Tree::Bool(false)),
-            ("hardware_safety_signoff", Tree::Bool(false)),
-            ("sim_to_real_certified", Tree::Bool(false)),
-        ]);
-        return completed_envelope("wm.render-set", &body, DetClass::D0Exact);
+        let families = load_families_config(families_path).map_err(wm_fault)?;
+        let camera = load_camera_config(camera_path).map_err(wm_fault)?;
+        return Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+            cx.checkpoint()
+                .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+            let plan = plan_renderset(&families, &camera, seed).map_err(wm_fault)?;
+            if let Some(out_dir) = out_dir.as_deref() {
+                write_plan_to_dir(&plan, out_dir).map_err(wm_fault)?;
+            }
+            let body = object([
+                ("mode", Tree::Str("plan".to_owned())),
+                ("frame_count", Tree::Num(plan.total_frames.to_string())),
+                ("set_digest", Tree::Str(plan.plan_digest_hex)),
+                ("is_data_not_observation", Tree::Bool(true)),
+                ("execution_authorized", Tree::Bool(false)),
+                ("hardware_safety_signoff", Tree::Bool(false)),
+                ("sim_to_real_certified", Tree::Bool(false)),
+            ]);
+            completed_envelope("wm.render-set", &body, DetClass::D0Exact)
+        })));
     }
 
     if mode == "import" {
@@ -4516,20 +4746,23 @@ fn render_set(
             .args
             .get("frames")
             .and_then(Tree::as_str)
-            .ok_or_else(|| bad_arg("frames", "mode=import requires --frames <dir>"))?;
+            .ok_or_else(|| bad_arg("frames", "mode=import requires --frames <dir>"))?
+            .to_owned();
         let plan_path = req
             .args
             .get("plan")
             .and_then(Tree::as_str)
-            .ok_or_else(|| bad_arg("plan", "mode=import requires --plan <dir-or-file>"))?;
+            .ok_or_else(|| bad_arg("plan", "mode=import requires --plan <dir-or-file>"))?
+            .to_owned();
         let out_dir = req
             .args
             .get("out")
             .and_then(Tree::as_str)
-            .ok_or_else(|| bad_arg("out", "mode=import requires --out <dir>"))?;
+            .ok_or_else(|| bad_arg("out", "mode=import requires --out <dir>"))?
+            .to_owned();
         let degrade_path = match req.args.get("degrade") {
             None | Some(Tree::Null) => None,
-            Some(v) => Some(Path::new(
+            Some(v) => Some(PathBuf::from(
                 v.as_str()
                     .ok_or_else(|| bad_arg("degrade", "expected path string"))?,
             )),
@@ -4548,28 +4781,61 @@ fn render_set(
                 }
             }
         };
-        let imported =
-            import_renderset_from_dir(plan_path, frames_dir, degrade_path, seed_override, out_dir)
-                .map_err(wm_fault)?;
-        let body = object([
-            ("mode", Tree::Str("import".to_owned())),
-            (
-                "frame_count",
-                Tree::Num(imported.receipt.frame_count.to_string()),
-            ),
-            (
-                "set_digest",
-                Tree::Str(imported.receipt.computed_set_digest_hex),
-            ),
-            (
-                "is_data_not_observation",
-                Tree::Bool(imported.receipt.is_data_not_observation),
-            ),
-            ("execution_authorized", Tree::Bool(false)),
-            ("hardware_safety_signoff", Tree::Bool(false)),
-            ("sim_to_real_certified", Tree::Bool(false)),
-        ]);
-        return completed_envelope("wm.render-set", &body, DetClass::D0Exact);
+        let p_meta = fs::symlink_metadata(&plan_path).map_err(|e| {
+            wm_fault(WorldModelError::Io {
+                context: format!("stat plan {plan_path}"),
+                detail: e.to_string(),
+            })
+        })?;
+        if p_meta.file_type().is_symlink() {
+            return Err(bad_arg(
+                "plan",
+                "plan path must be a regular file or directory, not a symlink",
+            ));
+        }
+        let f_meta = fs::symlink_metadata(&frames_dir).map_err(|e| {
+            wm_fault(WorldModelError::Io {
+                context: format!("stat frames {frames_dir}"),
+                detail: e.to_string(),
+            })
+        })?;
+        if f_meta.file_type().is_symlink() || !f_meta.file_type().is_dir() {
+            return Err(bad_arg(
+                "frames",
+                "frames path must be a regular directory, not a symlink",
+            ));
+        }
+        return Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+            cx.checkpoint()
+                .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+            let imported = import_renderset_from_dir(
+                &plan_path,
+                &frames_dir,
+                degrade_path.as_deref(),
+                seed_override,
+                &out_dir,
+            )
+            .map_err(wm_fault)?;
+            let body = object([
+                ("mode", Tree::Str("import".to_owned())),
+                (
+                    "frame_count",
+                    Tree::Num(imported.receipt.frame_count.to_string()),
+                ),
+                (
+                    "set_digest",
+                    Tree::Str(imported.receipt.computed_set_digest_hex),
+                ),
+                (
+                    "is_data_not_observation",
+                    Tree::Bool(imported.receipt.is_data_not_observation),
+                ),
+                ("execution_authorized", Tree::Bool(false)),
+                ("hardware_safety_signoff", Tree::Bool(false)),
+                ("sim_to_real_certified", Tree::Bool(false)),
+            ]);
+            completed_envelope("wm.render-set", &body, DetClass::D0Exact)
+        })));
     }
 
     if mode != "check" {
@@ -4729,20 +4995,24 @@ fn render_set(
         declared_set_digest_hex,
         pair_base_digests,
     };
-    let receipt = check_renderset(&record).map_err(wm_fault)?;
-    let body = object([
-        ("mode", Tree::Str("check".to_owned())),
-        ("frame_count", Tree::Num(receipt.frame_count.to_string())),
-        ("set_digest", Tree::Str(receipt.computed_set_digest_hex)),
-        (
-            "is_data_not_observation",
-            Tree::Bool(receipt.is_data_not_observation),
-        ),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    completed_envelope("wm.render-set", &body, DetClass::D0Exact)
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let receipt = check_renderset(&record).map_err(wm_fault)?;
+        let body = object([
+            ("mode", Tree::Str("check".to_owned())),
+            ("frame_count", Tree::Num(receipt.frame_count.to_string())),
+            ("set_digest", Tree::Str(receipt.computed_set_digest_hex)),
+            (
+                "is_data_not_observation",
+                Tree::Bool(receipt.is_data_not_observation),
+            ),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        completed_envelope("wm.render-set", &body, DetClass::D0Exact)
+    })))
 }
 
 fn parse_f64_1d(doc: &Tree, field: &str) -> Result<Vec<f64>, HandlerFault> {
@@ -4784,19 +5054,16 @@ fn parse_f64_2d(doc: &Tree, field: &str) -> Result<Vec<Vec<f64>>, HandlerFault> 
     Ok(rows)
 }
 
-fn dream_vs_referee(
-    cx: &DispatchCx,
+fn prepare_dream_vs_referee(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let clips_path = req
         .args
         .get("clips")
@@ -4909,57 +5176,59 @@ fn dream_vs_referee(
     }
 
     let kin = parse_vehicle_profile(doc.get("vehicle_profile"), "clips")?;
-    let rep = evaluate_dream_vs_referee(model, &candidates, &referee, &kin, mu, &horizons, tol_m)
-        .map_err(wm_fault)?;
-    let mut horizon_items = Vec::with_capacity(rep.per_horizon.len());
-    for hm in rep.per_horizon {
-        let mut m = vec![
-            ("horizon_s".into(), num_f64(hm.horizon_s)?),
-            ("status".into(), Tree::Str(hm.status)),
-        ];
-        if let Some(v) = hm.ade_m {
-            m.push(("ade_m".into(), num_f64(v)?));
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let rep =
+            evaluate_dream_vs_referee(&model, &candidates, &referee, &kin, mu, &horizons, tol_m)
+                .map_err(wm_fault)?;
+        let mut horizon_items = Vec::with_capacity(rep.per_horizon.len());
+        for hm in rep.per_horizon {
+            let mut m = vec![
+                ("horizon_s".into(), num_f64(hm.horizon_s)?),
+                ("status".into(), Tree::Str(hm.status)),
+            ];
+            if let Some(v) = hm.ade_m {
+                m.push(("ade_m".into(), num_f64(v)?));
+            }
+            if let Some(v) = hm.best_of_k_fde_m {
+                m.push(("best_of_k_fde_m".into(), num_f64(v)?));
+            }
+            if let Some(v) = hm.expected_fde_m {
+                m.push(("expected_fde_m".into(), num_f64(v)?));
+            }
+            if let Some(v) = hm.friction_circle_excess_mps2 {
+                m.push(("friction_circle_excess_mps2".into(), num_f64(v)?));
+            }
+            if let Some(v) = hm.feasibility_gap {
+                m.push(("feasibility_gap".into(), num_f64(v)?));
+            }
+            horizon_items.push(Tree::Obj(m));
         }
-        if let Some(v) = hm.best_of_k_fde_m {
-            m.push(("best_of_k_fde_m".into(), num_f64(v)?));
-        }
-        if let Some(v) = hm.expected_fde_m {
-            m.push(("expected_fde_m".into(), num_f64(v)?));
-        }
-        if let Some(v) = hm.friction_circle_excess_mps2 {
-            m.push(("friction_circle_excess_mps2".into(), num_f64(v)?));
-        }
-        if let Some(v) = hm.feasibility_gap {
-            m.push(("feasibility_gap".into(), num_f64(v)?));
-        }
-        horizon_items.push(Tree::Obj(m));
-    }
 
-    let body = object([
-        ("model", Tree::Str(rep.model_id)),
-        ("trust_horizon_s", num_f64(rep.trust_horizon_s)?),
-        ("tolerance_m", num_f64(rep.tolerance_m)?),
-        ("per_horizon", Tree::Arr(horizon_items)),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    completed_envelope("wm.dream-vs-referee", &body, DetClass::D0Exact)
+        let body = object([
+            ("model", Tree::Str(rep.model_id)),
+            ("trust_horizon_s", num_f64(rep.trust_horizon_s)?),
+            ("tolerance_m", num_f64(rep.tolerance_m)?),
+            ("per_horizon", Tree::Arr(horizon_items)),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        completed_envelope("wm.dream-vs-referee", &body, DetClass::D0Exact)
+    })))
 }
 
-fn decode_check(
-    cx: &DispatchCx,
+fn prepare_decode_check(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let clip_path = req
         .args
         .get("clip")
@@ -4973,8 +5242,8 @@ fn decode_check(
 
     let clip_doc = load_json_tree(clip_path, "clip")?;
     let pert_doc = load_json_tree(pert_path, "perturbations")?;
-    let manifest_has_decoder = if Path::new(model).is_dir() {
-        let man_path = Path::new(model).join("model_manifest.toml");
+    let manifest_has_decoder = if Path::new(&model).is_dir() {
+        let man_path = Path::new(&model).join("model_manifest.toml");
         if fs::symlink_metadata(&man_path).is_ok() {
             let man_bytes = read_bounded_regular(&man_path, MAX_MANIFEST_BYTES, "model")?;
             let man = parse_world_model_manifest_toml(&man_bytes).map_err(wm_fault)?;
@@ -5015,42 +5284,43 @@ fn decode_check(
     let max_cosmetic_l2 = opt_finite_f64(&pert_doc, "max_cosmetic_l2", 0.05)?;
     let min_causal_l2 = opt_finite_f64(&pert_doc, "min_causal_l2", 0.15)?;
 
-    let rep = run_decode_check(
-        model,
-        has_decoder,
-        &base_decoded,
-        &cosmetic_decoded,
-        &causal_decoded,
-        max_cosmetic_l2,
-        min_causal_l2,
-    )
-    .map_err(wm_fault)?;
-    let body = object([
-        ("model", Tree::Str(rep.model_id)),
-        ("cosmetic_invariant", Tree::Bool(rep.cosmetic_invariant)),
-        ("cosmetic_delta_l2", num_f64(rep.cosmetic_delta_l2)?),
-        ("causal_delta_l2", num_f64(rep.causal_delta_l2)?),
-        ("separation_ratio", num_f64(rep.separation_ratio)?),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    completed_envelope("wm.decode-check", &body, DetClass::D0Exact)
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let rep = run_decode_check(
+            &model,
+            has_decoder,
+            &base_decoded,
+            &cosmetic_decoded,
+            &causal_decoded,
+            max_cosmetic_l2,
+            min_causal_l2,
+        )
+        .map_err(wm_fault)?;
+        let body = object([
+            ("model", Tree::Str(rep.model_id)),
+            ("cosmetic_invariant", Tree::Bool(rep.cosmetic_invariant)),
+            ("cosmetic_delta_l2", num_f64(rep.cosmetic_delta_l2)?),
+            ("causal_delta_l2", num_f64(rep.causal_delta_l2)?),
+            ("separation_ratio", num_f64(rep.separation_ratio)?),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        completed_envelope("wm.decode-check", &body, DetClass::D0Exact)
+    })))
 }
 
-fn head_refine(
-    cx: &DispatchCx,
+fn prepare_head_refine(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let head_path = req
         .args
         .get("head")
@@ -5102,6 +5372,14 @@ fn head_refine(
     let tikhonov_lambda = opt_finite_f64(&spec, "tikhonov_lambda", 1e-4)?;
     let max_anchor_leakage = opt_finite_f64(&spec, "max_anchor_leakage", 0.05)?;
     let gain = opt_finite_f64(&spec, "gain", 1.0)?;
+    let out_path = match spec.get("out") {
+        None | Some(Tree::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .ok_or_else(|| bad_arg("suite", "`out` must be a path string"))?
+                .to_owned(),
+        ),
+    };
 
     let hreq = HeadRefineRequest {
         model_id: model.to_owned(),
@@ -5115,48 +5393,46 @@ fn head_refine(
         max_anchor_leakage,
         gain,
     };
-    let rep = run_head_refine(&head_archive, &hreq).map_err(wm_fault)?;
-    let mut members = vec![
-        ("model".into(), Tree::Str(rep.model_id)),
-        (
-            "parent_weight_id".into(),
-            Tree::Str(rep.parent_weight_id.as_str().to_owned()),
-        ),
-        (
-            "refined_weight_id".into(),
-            Tree::Str(rep.refined_weight_id.as_str().to_owned()),
-        ),
-        (
-            "patch_id".into(),
-            Tree::Str(rep.patch_id.as_str().to_owned()),
-        ),
-        (
-            "max_anchor_leakage".into(),
-            num_f64(rep.max_anchor_leakage)?,
-        ),
-        (
-            "ulp_retained_ratio".into(),
-            num_f64(rep.ulp_retained_ratio)?,
-        ),
-        ("execution_authorized".into(), Tree::Bool(false)),
-        ("hardware_safety_signoff".into(), Tree::Bool(false)),
-        ("sim_to_real_certified".into(), Tree::Bool(false)),
-    ];
-    match spec.get("out") {
-        None | Some(Tree::Null) => {}
-        Some(v) => {
-            let out_path = v
-                .as_str()
-                .ok_or_else(|| bad_arg("suite", "`out` must be a path string"))?;
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let rep = run_head_refine(&head_archive, &hreq).map_err(wm_fault)?;
+        let mut members = vec![
+            ("model".into(), Tree::Str(rep.model_id)),
+            (
+                "parent_weight_id".into(),
+                Tree::Str(rep.parent_weight_id.as_str().to_owned()),
+            ),
+            (
+                "refined_weight_id".into(),
+                Tree::Str(rep.refined_weight_id.as_str().to_owned()),
+            ),
+            (
+                "patch_id".into(),
+                Tree::Str(rep.patch_id.as_str().to_owned()),
+            ),
+            (
+                "max_anchor_leakage".into(),
+                num_f64(rep.max_anchor_leakage)?,
+            ),
+            (
+                "ulp_retained_ratio".into(),
+                num_f64(rep.ulp_retained_ratio)?,
+            ),
+            ("execution_authorized".into(), Tree::Bool(false)),
+            ("hardware_safety_signoff".into(), Tree::Bool(false)),
+            ("sim_to_real_certified".into(), Tree::Bool(false)),
+        ];
+        if let Some(out_path) = out_path {
             let encoded = rep
                 .refined_archive
                 .encode_canonical()
                 .map_err(|e| bad_arg("suite", &e.to_string()))?;
-            write_regular_no_symlink(out_path, &encoded, "suite")?;
-            members.push(("out_path".into(), Tree::Str(out_path.to_owned())));
+            write_regular_no_symlink(&out_path, &encoded, "suite")?;
+            members.push(("out_path".into(), Tree::Str(out_path)));
         }
-    }
-    completed_envelope("wm.head-refine", &Tree::Obj(members), DetClass::D0Exact)
+        completed_envelope("wm.head-refine", &Tree::Obj(members), DetClass::D0Exact)
+    })))
 }
 
 struct ResolvedRolloutBackend {
@@ -5232,19 +5508,16 @@ impl RolloutArm {
     }
 }
 
-fn rollout(
-    cx: &DispatchCx,
+fn prepare_rollout(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let model = req
         .args
         .get("model")
         .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("model", "missing model"))?;
+        .ok_or_else(|| bad_arg("model", "missing model"))?
+        .to_owned();
     let head_path = req
         .args
         .get("head")
@@ -5315,7 +5588,8 @@ fn rollout(
         .args
         .get("render_browser")
         .and_then(Tree::as_str)
-        .unwrap_or("chromium");
+        .unwrap_or("chromium")
+        .to_owned();
     let explicit_render_width = match req.args.get("render_width") {
         None => None,
         Some(node) => {
@@ -5483,7 +5757,7 @@ fn rollout(
 
     let resolved = match backend_mode {
         RolloutBackendMode::TrackA => {
-            if !Path::new(model).is_dir() {
+            if !Path::new(&model).is_dir() {
                 return Err(rollout_unavailable(
                     "/model",
                     "wm.rollout.track-a-checkpoint",
@@ -5494,7 +5768,7 @@ fn rollout(
                 ));
             }
             let loaded =
-                load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+                load_and_verify_bundle(&model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
             if loaded.manifest.backend_hint != "track-a" {
                 return Err(wm_fault(WorldModelError::ManifestCorrupt {
                     detail: "manifest backend_hint must be track-a for track-a rollout".to_owned(),
@@ -5546,9 +5820,9 @@ fn rollout(
             }
         }
         RolloutBackendMode::DiagnosticPooled => {
-            if Path::new(model).is_dir() {
+            if Path::new(&model).is_dir() {
                 let loaded =
-                    load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+                    load_and_verify_bundle(&model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
                 let spec = FrameWindowSpec {
                     num_frames: loaded.manifest.num_frames,
                     fps_num: loaded.manifest.fps_num,
@@ -5577,9 +5851,9 @@ fn rollout(
             }
         }
         RolloutBackendMode::DiagnosticSynthetic => {
-            if Path::new(model).is_dir() {
+            if Path::new(&model).is_dir() {
                 let loaded =
-                    load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+                    load_and_verify_bundle(&model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
                 let spec = FrameWindowSpec {
                     num_frames: loaded.manifest.num_frames,
                     fps_num: loaded.manifest.fps_num,
@@ -5657,6 +5931,54 @@ fn rollout(
     if let Some((backend, taps)) = attached_backend {
         ctrl = ctrl.with_backend(backend, taps, seed);
     }
+
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        run_rollout(
+            cx,
+            ctrl,
+            ticks,
+            seed,
+            model,
+            design_profile,
+            kinematics,
+            target_speed_mps,
+            task,
+            arm,
+            use_visual_renderer,
+            &render_browser,
+            eff_render_width,
+            eff_render_height,
+            model_source,
+            inference_backend,
+            diagnostic_warning_msg,
+            has_attached_backend,
+        )
+    })))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_rollout(
+    cx: &DispatchCx,
+    mut ctrl: WorldModelController,
+    ticks: u64,
+    seed: u64,
+    requested_model: String,
+    design_profile: &'static str,
+    kinematics: VehicleKinematics,
+    target_speed_mps: f64,
+    task: RolloutTask,
+    arm: RolloutArm,
+    use_visual_renderer: bool,
+    render_browser: &str,
+    eff_render_width: u32,
+    eff_render_height: u32,
+    model_source: &'static str,
+    inference_backend: &'static str,
+    diagnostic_warning_msg: &'static str,
+    has_attached_backend: bool,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
 
     let seed_lat = if seed == 0 {
         0.0
@@ -5764,7 +6086,7 @@ fn rollout(
     let physically_lawful = gym_rep.physics_score.is_physically_lawful(1e-6);
 
     let body = object([
-        ("requested_model", Tree::Str(model.to_owned())),
+        ("requested_model", Tree::Str(requested_model)),
         ("model", Tree::Str(gym_rep.rollout.model_id)),
         ("model_source", Tree::Str(model_source.to_owned())),
         ("inference_backend", Tree::Str(inference_backend.to_owned())),

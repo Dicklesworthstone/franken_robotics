@@ -8,6 +8,21 @@ use frob_verbs::registry::{
     lookup_tool, parse_arguments,
 };
 
+fn scratch_meter_store() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    std::env::temp_dir()
+        .join(format!(
+            "frob-cluster-wm-meter-{}-{nanos}-{seq}",
+            std::process::id()
+        ))
+        .join("ledger.db")
+}
+
 fn wm_rows() -> impl Iterator<Item = &'static VerbEntry> {
     VERBS.iter().filter(|entry| entry.cluster == "wm")
 }
@@ -370,7 +385,7 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -744,7 +759,7 @@ fn live_wm_export_blocks_non_string_pii_wires_probe_and_renderset_validates_pair
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -875,7 +890,7 @@ fn live_wm_head_refine_blocks_pascalcase_backbone_under_kill_and_dream_refuses_e
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -975,7 +990,7 @@ fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -1172,7 +1187,7 @@ fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -1641,7 +1656,7 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -2082,7 +2097,7 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -2461,7 +2476,7 @@ fn wm_rollout_prevents_silent_substitution_and_wires_task_arm() {
         InputSchema::compile_for(entry, &merged, registry).unwrap(),
     );
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |args: Tree| {

@@ -47,7 +47,8 @@ use frob_weights::xray::{
 use frob_weights::{PatchId, TensorDtype, WeightId, WeightsError};
 
 use crate::dispatch::{
-    DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
+    DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
+    in_process::{CheckedHandler, FnHandler},
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::operator::argument_fields;
@@ -59,13 +60,13 @@ use crate::weights_harness::{
 pub(super) fn register(table: &mut HandlerTable) {
     table.register("weights.inspect", Arc::new(FnHandler(inspect)));
     table.register("weights.diff", Arc::new(FnHandler(diff)));
-    table.register("weights.xray", Arc::new(FnHandler(xray)));
-    table.register("weights.dormant", Arc::new(FnHandler(dormant)));
+    table.register("weights.xray", Arc::new(CheckedHandler(prepare_xray)));
+    table.register("weights.dormant", Arc::new(CheckedHandler(prepare_dormant)));
     table.register("weights.patch", Arc::new(FnHandler(patch)));
     table.register("weights.compose", Arc::new(FnHandler(compose)));
-    table.register("weights.bisect", Arc::new(FnHandler(bisect)));
+    table.register("weights.bisect", Arc::new(CheckedHandler(prepare_bisect)));
     if current_weights_gauntlet_mode() != WeightsGauntletMode::Unavailable {
-        table.register("weights.eval", Arc::new(FnHandler(eval)));
+        table.register("weights.eval", Arc::new(CheckedHandler(prepare_eval)));
         table.register("weights.promote", Arc::new(FnHandler(promote)));
     }
 }
@@ -895,14 +896,7 @@ fn xray_head(
     Ok(Some(MlpHead { layers }))
 }
 
-fn xray(
-    cx: &DispatchCx,
-    req: &ResolvedRequest,
-    _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+fn prepare_xray(req: &ResolvedRequest, _: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     let weight_path = req
         .args
         .get("weight")
@@ -968,45 +962,45 @@ fn xray(
             "expected finite number >= 0",
         ));
     }
-    let report = compute_xray(
-        weight_id,
-        &fail,
-        &pass,
-        head.as_ref(),
-        anchor_spectral_floor,
-        dtype,
-        None,
-    )
-    .map_err(weights_fault)?;
-    let brief_json = report.to_agent_brief_json().map_err(weights_fault)?;
-    let mut svs = Vec::new();
-    for &sv in report.singular_values.iter().take(top_k) {
-        svs.push(num_f64(sv)?);
-    }
-    let body = object([
-        ("weight_id", Tree::Str(report.weight_id.as_str().to_owned())),
-        ("top_singular_values", Tree::Arr(svs)),
-        (
-            "jacobian_condition_number",
-            num_f64(report.jacobian_condition_number)?,
-        ),
-        ("agent_brief_bytes", Tree::Num(brief_json.len().to_string())),
-        ("agent_brief_json", Tree::Str(brief_json)),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    completed_envelope("weights.xray", &body)
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let report = compute_xray(
+            weight_id,
+            &fail,
+            &pass,
+            head.as_ref(),
+            anchor_spectral_floor,
+            dtype,
+            None,
+        )
+        .map_err(weights_fault)?;
+        let brief_json = report.to_agent_brief_json().map_err(weights_fault)?;
+        let mut svs = Vec::new();
+        for &sv in report.singular_values.iter().take(top_k) {
+            svs.push(num_f64(sv)?);
+        }
+        let body = object([
+            ("weight_id", Tree::Str(report.weight_id.as_str().to_owned())),
+            ("top_singular_values", Tree::Arr(svs)),
+            (
+                "jacobian_condition_number",
+                num_f64(report.jacobian_condition_number)?,
+            ),
+            ("agent_brief_bytes", Tree::Num(brief_json.len().to_string())),
+            ("agent_brief_json", Tree::Str(brief_json)),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        completed_envelope("weights.xray", &body)
+    })))
 }
 
-fn dormant(
-    cx: &DispatchCx,
+fn prepare_dormant(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let weight_path = req
         .args
         .get("weight")
@@ -1029,7 +1023,11 @@ fn dormant(
         })?;
     let archive = load_archive(weight_path, "weight")?;
     let doc = load_json_tree(strata_path, "strata")?;
-    let layer_name = doc.get("layer").and_then(Tree::as_str).unwrap_or("head.w1");
+    let layer_name = doc
+        .get("layer")
+        .and_then(Tree::as_str)
+        .unwrap_or("head.w1")
+        .to_owned();
     let strata_obj = doc
         .get("strata")
         .and_then(Tree::as_object)
@@ -1038,8 +1036,23 @@ fn dormant(
     for (name, samples) in strata_obj {
         map.insert(name.clone(), tree_f64_matrix_rows(samples, name)?);
     }
-    let receipt = scan_stratified_dormancy(archive.compute_weight_id(), layer_name, &map, eps)
-        .map_err(weights_fault)?;
+    let weight_id = archive.compute_weight_id();
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        run_dormant(cx, weight_id, &layer_name, &map, eps)
+    })))
+}
+
+fn run_dormant(
+    cx: &DispatchCx,
+    weight_id: WeightId,
+    layer_name: &str,
+    map: &BTreeMap<String, Vec<Vec<f64>>>,
+    eps: f64,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    let receipt =
+        scan_stratified_dormancy(weight_id, layer_name, map, eps).map_err(weights_fault)?;
     let body = object([
         (
             "weight_id",
@@ -1632,14 +1645,10 @@ fn compose(
     )
 }
 
-fn bisect(
-    cx: &DispatchCx,
+fn prepare_bisect(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+) -> Result<Preflight, HandlerFault> {
     let weight_path = req
         .args
         .get("weight")
@@ -1693,40 +1702,44 @@ fn bisect(
             ));
         }
     };
-    let res = bisect_patches_with_bank(&archive, &patches, bank.as_ref(), |cand| {
-        cand.tensors
-            .get(&probe_tensor)
-            .and_then(|t| t.to_f64_vec().ok())
-            .is_some_and(|vals| vals.iter().all(|v| v.abs() <= max_abs_threshold))
-    })
-    .map_err(weights_fault)?;
-    let mut body = object([
-        (
-            "parent_weight_id",
-            Tree::Str(archive.compute_weight_id().as_str().to_owned()),
-        ),
-        ("stack_len", Tree::Num(patches.len().to_string())),
-        ("evaluations", Tree::Num(res.evaluations.to_string())),
-        (
-            "excision_restores_pass",
-            Tree::Bool(res.excision_restores_pass),
-        ),
-        (
-            "offending_index",
-            res.offending_index
-                .map_or(Tree::Null, |i| Tree::Num(i.to_string())),
-        ),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    if let (Tree::Obj(members), Some(digest)) = (
-        &mut body,
-        patches.first().and_then(|p| p.anchor_bank_digest),
-    ) {
-        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
-    }
-    completed_envelope("weights.bisect", &body)
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        cx.checkpoint()
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        let res = bisect_patches_with_bank(&archive, &patches, bank.as_ref(), |cand| {
+            cand.tensors
+                .get(&probe_tensor)
+                .and_then(|t| t.to_f64_vec().ok())
+                .is_some_and(|vals| vals.iter().all(|v| v.abs() <= max_abs_threshold))
+        })
+        .map_err(weights_fault)?;
+        let mut body = object([
+            (
+                "parent_weight_id",
+                Tree::Str(archive.compute_weight_id().as_str().to_owned()),
+            ),
+            ("stack_len", Tree::Num(patches.len().to_string())),
+            ("evaluations", Tree::Num(res.evaluations.to_string())),
+            (
+                "excision_restores_pass",
+                Tree::Bool(res.excision_restores_pass),
+            ),
+            (
+                "offending_index",
+                res.offending_index
+                    .map_or(Tree::Null, |i| Tree::Num(i.to_string())),
+            ),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        if let (Tree::Obj(members), Some(digest)) = (
+            &mut body,
+            patches.first().and_then(|p| p.anchor_bank_digest),
+        ) {
+            members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
+        }
+        completed_envelope("weights.bisect", &body)
+    })))
 }
 
 fn parse_weight_id_str(raw: &str, field: &str) -> Result<WeightId, HandlerFault> {
@@ -2414,14 +2427,7 @@ fn parse_eval_receipt_tree(tree: &Tree) -> Result<GauntletEvalReport, HandlerFau
     })
 }
 
-fn eval(
-    cx: &DispatchCx,
-    req: &ResolvedRequest,
-    _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    cx.checkpoint()
-        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+fn prepare_eval(req: &ResolvedRequest, _: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     require_interim_gauntlet_harness("weights.eval")?;
 
     let weight_arg = req
@@ -2435,7 +2441,11 @@ fn eval(
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("suite", "missing suite path or name"))?;
     let parent_arg = req.args.get("parent_weight").and_then(Tree::as_str);
-    let out_receipt = req.args.get("out_receipt").and_then(Tree::as_str);
+    let out_receipt = req
+        .args
+        .get("out_receipt")
+        .and_then(Tree::as_str)
+        .map(str::to_owned);
     let alpha_override = match req.args.get("alpha_den") {
         None => None,
         Some(node) => {
@@ -2467,13 +2477,7 @@ fn eval(
     )?
     .bind(bank.as_ref())
     .map_err(weights_fault)?;
-
-    let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
-    let receipt_json = report.to_canonical_receipt_json();
-    let receipt_tree = Tree::parse(receipt_json.as_bytes()).map_err(|e| {
-        HandlerFault::Unmapped(format!("canonical eval receipt parse: {}", e.message))
-    })?;
-    if let Some(dest) = out_receipt {
+    if let Some(dest) = out_receipt.as_deref() {
         check_output(
             req,
             dest,
@@ -2489,6 +2493,26 @@ fn eval(
             .into_iter()
             .flatten(),
         )?;
+    }
+
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        run_eval(cx, greq, out_receipt)
+    })))
+}
+
+fn run_eval(
+    cx: &DispatchCx,
+    greq: GauntletRequest,
+    out_receipt: Option<String>,
+) -> Result<Envelope, HandlerFault> {
+    cx.checkpoint()
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
+    let receipt_json = report.to_canonical_receipt_json();
+    let receipt_tree = Tree::parse(receipt_json.as_bytes()).map_err(|e| {
+        HandlerFault::Unmapped(format!("canonical eval receipt parse: {}", e.message))
+    })?;
+    if let Some(dest) = out_receipt.as_deref() {
         write_regular_no_symlink(dest, receipt_json.as_bytes(), "out_receipt")?;
     }
 
@@ -2626,7 +2650,7 @@ fn eval(
         }
     }
     if let Some(dest) = out_receipt {
-        members.push(("receipt_path".into(), Tree::Str(dest.to_owned())));
+        members.push(("receipt_path".into(), Tree::Str(dest)));
     }
     completed_envelope("weights.eval", &Tree::Obj(members))
 }

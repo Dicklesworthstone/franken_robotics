@@ -28,6 +28,20 @@ _KIND_TABLE = {
     "episode": "constraints",
     "meta": "requirements",
 }
+_METER_META_KEYS = frozenset({
+    "envelope_meter/1/index",
+    "envelope_meter/1/worlds_stepped",
+})
+
+
+def _count_meter_rows(db: sqlite3.Connection) -> int:
+    if not table_exists(db, "scenarios"):
+        return 0
+    return int(
+        db.execute(
+            "select count(*) from scenarios where name like 'frob/v0/envelope_meter/%'"
+        ).fetchone()[0]
+    )
 
 
 def _rotr32(x: int, n: int) -> int:
@@ -323,11 +337,13 @@ def cmd_snapshot(args):
             ).fetchone()
             if seq_row is not None:
                 commit_seq = json.loads(seq_row[0]).get("commit_seq")
+        meter_rows = _count_meter_rows(db)
     payload = {
         "artifacts": artifacts,
         "artifact_chunks": chunks,
         "commit_seq": commit_seq,
         "counts": counts,
+        "meter_rows": meter_rows,
         "other_tables": other_tables,
         "rows": rows,
     }
@@ -378,6 +394,8 @@ def cmd_diff_snapshots(args):
         "after_digest": after.get("digest"),
         "before_commit_seq": before.get("commit_seq"),
         "after_commit_seq": after.get("commit_seq"),
+        "before_meter_rows": before.get("meter_rows", 0),
+        "after_meter_rows": after.get("meter_rows", 0),
         "diffs": diffs,
     }, sort_keys=True))
 
@@ -395,6 +413,7 @@ def cmd_call_record(args):
     )
     stored = {
         "store_present": False,
+        "meter_rows": 0,
         "request_key": m0_request_key(principal, cli_key) if cli_key else None,
         "meta_origin": None,
         "meta_run": None,
@@ -407,6 +426,7 @@ def cmd_call_record(args):
     if db_path and pathlib.Path(db_path).is_file():
         stored["store_present"] = True
         with open_ro(db_path) as db:
+            stored["meter_rows"] = _count_meter_rows(db)
             meta_run = None
             meta_trace = None
             if cli_key:
@@ -499,11 +519,14 @@ def cmd_verify_ledger(args):
     counts = {}
     actual_names = {}
     stored_origins = {}
+    meter_rows = 0
+    meter_meta_keys = []
     keyed_rows = not failures
     origins_ok = not failures
     linkages_ok = not failures
 
     with open_ro(db_path) as db:
+        meter_rows = _count_meter_rows(db)
         for kind, tbl in _KIND_TABLE.items():
             if not table_exists(db, tbl):
                 actual_names[kind] = set()
@@ -516,6 +539,14 @@ def cmd_verify_ledger(args):
                 (f"frob/v0/{kind}/%",),
             ).fetchall()
             names = {r[0] for r in rows}
+            if kind == "meta":
+                meter_meta_names = {
+                    n for n in names if decode_ext_key("meta", n) in _METER_META_KEYS
+                }
+                meter_meta_keys = sorted(
+                    decode_ext_key("meta", n) for n in meter_meta_names
+                )
+                names = names - meter_meta_names
             actual_names[kind] = names
             counts[kind] = len(names)
             missing = sorted(expected_names[kind] - names)
@@ -624,6 +655,9 @@ def cmd_verify_ledger(args):
         "episode": counts["episode"],
         "execution": counts["execution"],
         "meta": counts["meta"],
+        "envelope_meter": meter_rows,
+        "meter_meta": len(meter_meta_keys),
+        "meter_meta_keys": meter_meta_keys,
         "keyed_rows": keyed_rows,
         "origins_ok": origins_ok,
         "linkages_ok": linkages_ok,
@@ -775,12 +809,15 @@ snap_before_refusals="${E2E_SCRATCH_DIR}/snap_before_refusals.json"
 snapshot_ledger before_refusals "${store}" "${snap_before_refusals}"
 e2e_expect_refusal FROB-REF-724 5 -- env -i "FROB_STORE=${store}" \
   "${bin}" sim run g1 --tier batch-cpu --key run-m0-tier --json
+log_call_record refuse_tier clean refusal "${E2E_LAST_STDOUT}" "${E2E_LAST_EXIT}" "${store}" run-m0-tier
 e2e_expect_refusal FROB-REF-802 3 -- env -i "FROB_STORE=${store}" \
   "${bin}" sim run g1 --tier refere --key run-m0-typo --json
 e2e_assert_json typo_pointer /refusal/pointer /tier
+log_call_record refuse_typo clean refusal "${E2E_LAST_STDOUT}" "${E2E_LAST_EXIT}" "${store}" run-m0-typo
 e2e_expect_refusal FROB-REF-802 3 -- env -i "FROB_STORE=${store}" \
   "${bin}" sim run g1 --tier referee --seconds 0.01 --key run-m0-seconds --json
 e2e_assert_json seconds_pointer /refusal/pointer /seconds
+log_call_record refuse_seconds clean refusal "${E2E_LAST_STDOUT}" "${E2E_LAST_EXIT}" "${store}" run-m0-seconds
 e2e_expect_refusal FROB-REF-803 7 -- env -i "FROB_STORE=${store}" \
   "${bin}" sim run g1 --tier referee --seconds 1 --key run-m0 --json
 e2e_assert_json conflict_pointer /refusal/pointer /idempotency_key

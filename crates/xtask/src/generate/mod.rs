@@ -231,6 +231,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         run: run_refusal_codes,
     },
     GeneratorRow {
+        name: "gate-claim-ids",
+        input_globs: &["registries/gates.toml"],
+        output_globs: &[],
+        mode: GeneratorMode::Authored,
+        run: run_gate_claim_ids,
+    },
+    GeneratorRow {
         name: "honest-status-table",
         input_globs: &["registries/gates.toml"],
         output_globs: &["README.md"],
@@ -1044,6 +1051,55 @@ fn run_refusal_codes(
         marker: ExpectedMarker::LinePrefix("// @generated"),
         bytes: rendered.into_bytes(),
     }]))
+}
+
+// ============================================================================
+// Gate ClaimIds (`RC2-08`): every M0/M1 row holds the id derived from its claim
+// ============================================================================
+
+/// Repair command printed with a stale or self-named `claim_id`.
+pub const GATE_CLAIM_IDS_REPAIR: &str = "run `cargo run -p frob-conformance --example gate_claim_ids -- --write`, which rewrites only the claim_id lines";
+
+fn run_gate_claim_ids(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    use crate::gate_claim_ids::{GATES_PATH, check};
+    let error = |rule, subject: String, message| GeneratorError {
+        rule,
+        subject,
+        path: GATES_PATH.to_owned(),
+        message,
+        repair: GATE_CLAIM_IDS_REPAIR.to_owned(),
+    };
+    let bytes = fs::read(repo_root.join(GATES_PATH)).map_err(|e| {
+        error(
+            RULE_MISSING,
+            "gate-claim-ids".to_owned(),
+            format!("cannot read {GATES_PATH}: {e}"),
+        )
+    })?;
+    let found =
+        check(&bytes).map_err(|e| error(RULE_STATUS_INVALID, "gate-claim-ids".to_owned(), e))?;
+    let Some(first) = found.first() else {
+        return Ok(GeneratorOutput::Authored(vec![GATES_PATH.to_owned()]));
+    };
+    let listed: Vec<String> = found.iter().take(8).map(|m| m.describe()).collect();
+    let more = found.len().saturating_sub(listed.len());
+    let tail = if more == 0 {
+        String::new()
+    } else {
+        format!("; and {more} more")
+    };
+    Err(error(
+        RULE_DIFFERS,
+        first.gate.clone(),
+        format!(
+            "{} gate rows do not hold the ClaimId derived from their claim, threshold and tiers: {}{tail}",
+            found.len(),
+            listed.join("; ")
+        ),
+    ))
 }
 
 // ============================================================================

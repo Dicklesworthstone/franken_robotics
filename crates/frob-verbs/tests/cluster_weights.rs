@@ -7,6 +7,21 @@ use frob_verbs::registry::{
     Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Tier, VERBS, VerbEntry, lookup_schema, lookup_tool,
 };
 
+fn scratch_meter_store() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    std::env::temp_dir()
+        .join(format!(
+            "frob-cluster-weights-meter-{}-{nanos}-{seq}",
+            std::process::id()
+        ))
+        .join("ledger.db")
+}
+
 fn weights_rows() -> impl Iterator<Item = &'static VerbEntry> {
     VERBS.iter().filter(|entry| entry.cluster == "weights")
 }
@@ -381,7 +396,8 @@ fn weights_patch_pins_measured_bank_before_writing() {
     let runner = InProcess::new(
         Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
         handler_table(),
-    );
+    )
+    .with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
     let submit = |verb: &str, key: &str, supplied: bool| {
         let (parameter, file) = match verb {
@@ -601,7 +617,7 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -762,7 +778,8 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
         let prod_runner = InProcess::new(
             Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
             handler_table(),
-        );
+        )
+        .with_store_path(scratch_meter_store());
         let mut s_eval = prod_runner
             .submit(
                 &cx,
@@ -796,7 +813,8 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
             let typo_runner = InProcess::new(
                 Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
                 handler_table(),
-            );
+            )
+            .with_store_path(scratch_meter_store());
             let mut s_typo = typo_runner
                 .submit(
                     &cx,
@@ -831,7 +849,8 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
             let interim_runner = InProcess::new(
                 Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
                 handler_table(),
-            );
+            )
+            .with_store_path(scratch_meter_store());
             let exec_i = |verb: &str, args: Tree| {
                 let mut stream = interim_runner
                     .submit(&cx, &Request::new(verb, args))
@@ -997,7 +1016,7 @@ fn live_weights_compose_reports_real_cosine_and_procrustes_enforces_509() {
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -1205,7 +1224,7 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -1311,7 +1330,8 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
             let interim_runner = InProcess::new(
                 Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
                 handler_table(),
-            );
+            )
+            .with_store_path(scratch_meter_store());
             let exec_i = |verb: &str, args: Tree| {
                 let mut stream = interim_runner
                     .submit(&cx, &Request::new(verb, args))
@@ -1420,7 +1440,7 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
         );
     }
     let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table());
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
     let exec = |verb: &str, args: Tree| {
@@ -1632,7 +1652,8 @@ fn bank_runner()
     let runner = InProcess::new(
         Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
         handler_table(),
-    );
+    )
+    .with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
     move |verb, key, paths| {
         let mut args = vec![("idempotency_key".into(), Tree::Str(key.to_owned()))];
@@ -3448,7 +3469,8 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
         let runner = InProcess::new(
             Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
             handler_table(),
-        );
+        )
+        .with_store_path(scratch_meter_store());
         let exec = |verb: &str, args: Tree| {
             let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
             match stream.next_frame(&cx).unwrap().unwrap() {
@@ -4130,7 +4152,8 @@ fn weights_promote_persists_cumulative_bank_lineage_idempotency_and_blocks_undoi
         let runner = InProcess::new(
             Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
             handler_table(),
-        );
+        )
+        .with_store_path(scratch_meter_store());
         let exec = |verb: &str, args: Tree| {
             let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
             match stream.next_frame(&cx).unwrap().unwrap() {

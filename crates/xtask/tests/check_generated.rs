@@ -976,3 +976,75 @@ fn repeated_generator_flags_run_all_selected_rows_in_canonical_order() {
         .collect();
     assert_eq!(row_names, vec!["refusal-codes", "refusal-printout"]);
 }
+
+/// Replace the `claim_id` line of gate `gate` in a register's text.
+fn with_claim_id(text: &str, gate: &str, value: &str) -> String {
+    let row = text
+        .find(&format!("[[gate]]\nid = \"{gate}\"\n"))
+        .unwrap_or_else(|| panic!("{gate} row"));
+    let at = row + text[row..].find("\nclaim_id = \"").expect("claim_id line") + 1;
+    let end = at + text[at..].find('\n').expect("line end");
+    format!("{}claim_id = \"{value}\"{}", &text[..at], &text[end..])
+}
+
+fn gate_claim_id_findings(dir: &Path) -> Vec<(String, String)> {
+    run_check(dir, BUILTIN_GENERATORS, false)
+        .expect("check")
+        .findings
+        .into_iter()
+        .filter(|f| f.path == "registries/gates.toml" && f.rule == RULE_DIFFERS)
+        .map(|f| (f.subject, f.message))
+        .collect()
+}
+
+/// RC2-08: every M0/M1 row holds the ClaimId derived from its claim, threshold and tiers. One
+/// word of a threshold changed without regenerating, or a gate's own name in place of its id,
+/// fails `check-generated` and names the row.
+#[test]
+fn gate_claim_ids_name_a_stale_or_self_named_row() {
+    let dir = build_scratch_repo("gate_claim_ids");
+    let gates = dir.join("registries/gates.toml");
+    let orig = fs::read_to_string(&gates).expect("read gates.toml");
+    assert!(
+        gate_claim_id_findings(&dir).is_empty(),
+        "the committed register holds every derived id"
+    );
+
+    let edited = orig.replacen(
+        "threshold = \"Oracle hygiene: every fixture has a pin",
+        "threshold = \"Oracle hygiene: each fixture has a pin",
+        1,
+    );
+    assert_ne!(edited, orig, "GATE-GAUNT-05's threshold was edited");
+    fs::write(&gates, &edited).expect("write edited threshold");
+    let found = gate_claim_id_findings(&dir);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "GATE-GAUNT-05");
+    assert!(
+        found[0]
+            .1
+            .contains("GATE-GAUNT-05: claim_id is `clm:81dfb372"),
+        "{}",
+        found[0].1
+    );
+
+    // Negative control: a gate's own name in place of its ClaimId.
+    fs::write(
+        &gates,
+        with_claim_id(&orig, "GATE-GAUNT-08", "GATE-GAUNT-08"),
+    )
+    .expect("write");
+    let found = gate_claim_id_findings(&dir);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "GATE-GAUNT-08");
+    assert!(
+        found[0]
+            .1
+            .contains("GATE-GAUNT-08: claim_id is `GATE-GAUNT-08`, derived `clm:"),
+        "{}",
+        found[0].1
+    );
+
+    fs::write(&gates, &orig).expect("restore");
+    assert!(gate_claim_id_findings(&dir).is_empty());
+}

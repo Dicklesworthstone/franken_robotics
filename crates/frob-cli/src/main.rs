@@ -508,7 +508,30 @@ fn render(
     {
         writeln!(out, "{}", result.to_canonical()?.as_str())?;
     }
+    if !json && let Some(line) = answer.tree().get("result").and_then(ground_friction_notice) {
+        writeln!(out, "{line}")?;
+    }
     Ok(answer.exit().code())
+}
+
+/// Only the human views gain a notice. The wire envelope already carries both numbers.
+fn ground_friction_notice(result: &Tree) -> Option<String> {
+    let ground = result.get("scene")?.get("ground")?;
+    let asked = ground.get("friction")?.as_f64()?;
+    let solved = ground.get("solved_friction")?;
+    let least = solved.get("least")?.as_f64()?;
+    let most = solved.get("most")?.as_f64()?;
+    let source = ground.get("decided_by")?.as_str()?;
+    let actual = if least.to_bits() != most.to_bits() {
+        format!("{least} to {most}")
+    } else if least.to_bits() != asked.to_bits() {
+        least.to_string()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "Requested floor friction {asked}. Contacts used {actual} ({source})."
+    ))
 }
 
 fn render_help(
@@ -559,9 +582,29 @@ fn render_help(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SESSION_TOKEN_BYTES, read_session_token_file};
+    use super::{MAX_SESSION_TOKEN_BYTES, Tree, ground_friction_notice, read_session_token_file};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn human_floor_notice_distinguishes_an_override_a_range_and_no_contacts() {
+        let notice = |solved: &str, source: &str| {
+            let raw = format!(
+                r#"{{"scene":{{"ground":{{"friction":0.8,"solved_friction":{solved},"decided_by":{source}}}}}}}"#
+            );
+            ground_friction_notice(&Tree::parse(raw.as_bytes()).unwrap())
+        };
+        assert_eq!(notice("null", "null"), None);
+        assert_eq!(notice(r#"{"least":0.8,"most":0.8}"#, r#""floor""#), None);
+        assert_eq!(
+            notice(r#"{"least":0.5,"most":0.5}"#, r#""robot""#).as_deref(),
+            Some("Requested floor friction 0.8. Contacts used 0.5 (robot).")
+        );
+        assert_eq!(
+            notice(r#"{"least":0.8,"most":1}"#, r#""both""#).as_deref(),
+            Some("Requested floor friction 0.8. Contacts used 0.8 to 1 (both).")
+        );
+    }
 
     #[test]
     fn session_token_file_bounds_size_and_rejects_directories() {

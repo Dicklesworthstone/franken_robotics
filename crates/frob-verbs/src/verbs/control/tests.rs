@@ -242,6 +242,34 @@ fn same_world_strip_comparison_and_single_simulation_replay() {
 }
 
 #[test]
+fn a_fixture_cannot_silently_discard_the_requested_floor() {
+    let path = store();
+    for scene in ["flat", "flat:0.4"] {
+        let req = request(
+            "sim.run",
+            object([
+                ("design", text("two-latch")),
+                ("controller", text("fixture:latch-in-law")),
+                ("task", text("two-latch")),
+                ("tier", text("referee")),
+                ("scene", text(scene)),
+            ]),
+            Some("floor"),
+        );
+        let Err(HandlerFault::Refused { code, fields }) =
+            run::execute_at(&DispatchCx::new(), &req, &path)
+        else {
+            panic!("controller fixture accepted {scene}");
+        };
+        assert_eq!(code, "FROB-REF-802");
+        assert_eq!(fields.pointer, "/scene");
+        assert_eq!(fields.observed, scene);
+        assert!(fields.required.contains("omit --scene"));
+        assert!(!path.exists());
+    }
+}
+
+#[test]
 fn unregistered_law_wrong_task_and_partial_horizon_fail_before_execution() {
     let path = store();
     let cx = DispatchCx::new();

@@ -209,6 +209,17 @@ pub fn resolve_mutation_route(
 
     let (crate_name, feature) = resolve_crate_and_feature(control)?;
 
+    // The added-floor law needs both the verb and a linked referee. The generic
+    // conformance tier links the registry alone and cannot exercise this mutation.
+    if control.id == "NC-2692" && crate_name == "frob-verbs" && feature == "nc-2692" {
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "cluster_sim".to_owned(),
+            test_name: Some("flat_floor_priority_at_point_".to_owned()),
+        });
+    }
+
     if gate_id == relations::GATE {
         let (rows, _) = Relations::load(workspace_root).map_err(|e| e.to_string())?;
         let mut parents = rows.all().iter().filter(|r| {
@@ -941,7 +952,10 @@ fn route_build_spec(
             test_target,
             test_name,
         } => {
-            let feats = if runtime_planted {
+            let slider_law = crate_name == "frob-verbs" && test_target == "cluster_sim";
+            let feats = if runtime_planted && slider_law {
+                "planted,referee".to_owned()
+            } else if runtime_planted {
                 "planted".to_owned()
             } else if crate_name == "frob-conformance" || crate_name == "frob-cert" {
                 format!("gauntlet-mutations,{feature}")

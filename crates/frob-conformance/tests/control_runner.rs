@@ -161,6 +161,42 @@ fn parse_controls(raw: &str) -> Controls {
     Controls::parse_str(raw, CONTROLS_PATH).expect("parse scratch controls.toml")
 }
 
+#[test]
+fn flat_floor_control_runs_the_slider_laws_with_the_referee_linked() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let controls = parse_controls(&fs::read_to_string(root.join(CONTROLS_PATH)).unwrap());
+    let control = controls.all().iter().find(|c| c.id == "NC-2692").unwrap();
+    let gate = "GATE-TRAC-01";
+    assert!(control.gate.iter().any(|g| g == gate));
+    let gates = parse_gates(&fs::read_to_string(root.join(GATES_PATH)).unwrap());
+    let row = gates.all().iter().find(|g| g.id == gate).unwrap();
+    assert!(row.controls.contains(&control.id));
+    let route = resolve_mutation_route(root, control, gate, "g1_known_answers", false).unwrap();
+    let args = inspect_cargo_args(root, &route, false);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    assert!(
+        args.ends_with(&[
+            "-p",
+            "frob-verbs",
+            "--features",
+            "planted,referee",
+            "--test",
+            "cluster_sim",
+            "--",
+            "flat_floor_priority_at_point_",
+        ]),
+        "{args:?}"
+    );
+    assert!(!expect_matches(
+        &control.expect,
+        "could not open the input file"
+    ));
+}
+
 fn parse_gates(raw: &str) -> GateRegistry {
     GateRegistry::parse_str(raw, GATES_PATH).expect("parse scratch gates.toml")
 }

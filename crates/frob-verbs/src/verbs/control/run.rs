@@ -61,6 +61,13 @@ impl Plan {
                 "a fixture run without estimates or perturbations",
             ));
         }
+        if sim && let Some(scene) = req.args.get("scene").and_then(Tree::as_str) {
+            return Err(invalid(
+                "scene",
+                scene,
+                "omit --scene because the controller fixture supplies its own world",
+            ));
+        }
         if sim && !covers_fixture_horizon(arg(req, "seconds")) {
             return Err(invalid(
                 "seconds",

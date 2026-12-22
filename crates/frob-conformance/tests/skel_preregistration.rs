@@ -284,9 +284,10 @@ fn pass_without_control_rejected() {
     let (mut gate_reg, decls, pilots, open_reg, known_beads) = load_live();
     let defaults = SkelPreflightDefaults::default();
 
-    // Plant `status = "pass"` on GATE-SKEL-01 whose `controls` list is empty.
+    // Plant `status = "pass"` on GATE-SKEL-01 with its `controls` list emptied (the live row
+    // lists NC-1907).
     let row = gate_reg.get_mut("GATE-SKEL-01").expect("GATE-SKEL-01");
-    assert!(row.controls.is_empty());
+    row.controls.clear();
     row.parts[0].status = Status::Pass;
     row.parts[0].measured = "FK error 1e-11 m over 10^4 configs".to_owned();
 

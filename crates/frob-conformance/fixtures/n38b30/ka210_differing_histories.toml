@@ -1,4 +1,5 @@
-# synthetic fixture: KA-210 owner first negative control (N12-KA / N38b-30, NC-1878)
+# synthetic
+# Fixture: KA-210 owner first negative control (N12-KA / N38b-30, NC-1878)
 # Late-packet docking exclusion bundle whose two worlds' received packet histories
 # differ in one packet; the exclusion witness must be rejected.
 fixture_kind = "synthetic"

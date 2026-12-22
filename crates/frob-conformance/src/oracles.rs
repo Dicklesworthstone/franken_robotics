@@ -1666,8 +1666,11 @@ pub fn verify_fixture_change_against_baseline(
 /// Non-oracle synthetic fixtures under `crates/frob-conformance/fixtures/`
 /// explicitly owned by other conformance suites (still checked to begin with
 /// `# synthetic` and never claim `kind = "oracle"`).
-const REGISTERED_SYNTHETIC_FIXTURES: &[&str] =
-    &["crates/frob-conformance/fixtures/tether/exit_table.toml"];
+const REGISTERED_SYNTHETIC_FIXTURES: &[&str] = &[
+    "crates/frob-conformance/fixtures/n38b30/ka210_differing_histories.toml",
+    "crates/frob-conformance/fixtures/n38b30/ka210_edited_arrival_on_time.toml",
+    "crates/frob-conformance/fixtures/tether/exit_table.toml",
+];
 
 /// Exact set of seventy N40-CX (`CX-438..=CX-507`) scratch-copy edit scripts under
 /// `crates/frob-conformance/fixtures/register_controls/`. Every file is verified for exact

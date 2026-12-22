@@ -175,19 +175,26 @@ BASELINE_FAILED_COUNT=0
 # Planted negative-control hooks (for --verify-plants)
 # ---------------------------------------------------------------------------
 if e2e_plant "misspelled-id"; then
-  e2e_step "plant_misspelled_id" "Verify misspelled FROB_PLANTED id is reported as error (exit 97), never an outcome"
-  e2e_cmd --name "plant_misspelled_id_check" --expect-exit "0,97,101" -- \
+  e2e_step "plant_misspelled-id" "Verify misspelled FROB_PLANTED id is reported as error (exit 97), never an outcome"
+  e2e_cmd --name "plant_misspelled-id_check" --expect-exit "0,97,101" -- \
     env "FROB_PLANTED=frob-lie/nc-0464-typo" \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
       -p frob-lie --features planted --test laws_c01 -- s2_closure_and_class --exact
+  # Confirm exit 97 / frob-planted diagnostic fired (not a compile error) before failing on the plant assertion.
+  _saw_97=0
+  if [ "${E2E_LAST_EXIT}" = "97" ] \
+    || grep -Eq 'frob-planted:|\(exit status: 97\)' "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" 2>/dev/null; then
+    _saw_97=1
+  fi
+  e2e_assert_eq "plant_misspelled-id_exit_97_diagnostic" "${_saw_97}" "1" --gate "GATE-GAUNT-01"
   # Plant expects pass (0); exit 97/101 proves misspelled id is caught!
-  e2e_assert_eq "plant_misspelled_id_ignored" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_misspelled-id_ignored" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   exit 0
 fi
 
 if e2e_plant "noop-defect"; then
-  e2e_step "plant_noop_defect" "Verify no-op planted defect produces missed outcome"
-  e2e_cmd --name "plant_noop_defect_check" --expect-exit "0,101" -- \
+  e2e_step "plant_noop-defect" "Verify no-op planted defect produces missed outcome"
+  e2e_cmd --name "plant_noop-defect_check" --expect-exit "0,101" -- \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
       -p frob-conformance --test planted_defects -- negative_control_noop_and_baseline_failed_force_gate_failure --exact
   # Confirm the real test actually executed (never a 0-test false catch) before inverted check.
@@ -195,36 +202,36 @@ if e2e_plant "noop-defect"; then
   if grep -q '1 passed' "${E2E_LAST_STDOUT}"; then
     _ran_one=1
   fi
-  e2e_assert_eq "plant_noop_defect_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
-  e2e_assert_eq "plant_noop_defect_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_noop-defect_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_noop-defect_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
   exit 0
 fi
 
 if e2e_plant "broken-baseline"; then
-  e2e_step "plant_broken_baseline" "Verify broken baseline test produces baseline-failed outcome"
-  e2e_cmd --name "plant_broken_baseline_check" --expect-exit "0,101" -- \
+  e2e_step "plant_broken-baseline" "Verify broken baseline test produces baseline-failed outcome"
+  e2e_cmd --name "plant_broken-baseline_check" --expect-exit "0,101" -- \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
       -p frob-conformance --test planted_defects -- negative_control_noop_and_baseline_failed_force_gate_failure --exact
   _ran_one=0
   if grep -q '1 passed' "${E2E_LAST_STDOUT}"; then
     _ran_one=1
   fi
-  e2e_assert_eq "plant_broken_baseline_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
-  e2e_assert_eq "plant_broken_baseline_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_broken-baseline_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_broken-baseline_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
   exit 0
 fi
 
 if e2e_plant "product-planted"; then
-  e2e_step "plant_product_planted" "Verify enabling planted in a product binary is refused by mutation guard"
-  e2e_cmd --name "plant_product_planted_check" --expect-exit "0,101" -- \
+  e2e_step "plant_product-planted" "Verify enabling planted in a product binary is refused by mutation guard"
+  e2e_cmd --name "plant_product-planted_check" --expect-exit "0,101" -- \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
       -p frob-conformance --test planted_defects -- negative_control_product_binary_with_planted_rejected_by_guard --exact
   _ran_one=0
   if grep -q '1 passed' "${E2E_LAST_STDOUT}"; then
     _ran_one=1
   fi
-  e2e_assert_eq "plant_product_planted_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
-  e2e_assert_eq "plant_product_planted_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_product-planted_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "plant_product-planted_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
   exit 0
 fi
 
@@ -373,8 +380,10 @@ def run_one(item):
         outcome = "baseline-failed"
     elif b_zero or m_zero:
         outcome = "stale"
-    elif m.returncode != 0:
+    elif m.returncode == 101 and f"test {fn} ... FAILED" in m.stdout:
         outcome = "caught"
+    elif m.returncode != 0:
+        outcome = f"error:exit-{m.returncode}"
     else:
         outcome = "missed"
     return (nc, spec, fn, b.returncode, m.returncode, outcome)

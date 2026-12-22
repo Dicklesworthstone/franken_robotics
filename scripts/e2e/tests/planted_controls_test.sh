@@ -77,6 +77,7 @@ else
 fi
 
 # Source build-free helpers and verify catalog enumeration + outcome classification.
+# shellcheck disable=SC1090
 FROB_E2E_LIB_ONLY=1 source "${TARGET}"
 
 _lie_rows="$(_enumerate_planted_crate_catalog "${REPO_ROOT}" "frob-lie")"
@@ -120,6 +121,59 @@ if grep -Fq '[dry-run] step 1 (product_hygiene)' "${WORK}/dry.out" \
 else
   bad "--dry-run missing planned steps"
 fi
+
+# Verify all 4 plants satisfy run-all.sh --verify-plants' exact audit_plant_failed_asserts rule:
+# exit == 1, >= 1 failed assert, 0 unrelated failed asserts (every failed assert carries the
+# exact hyphenated plant name).
+STUB_BIN="${WORK}/stub-bin"
+mkdir -p "${STUB_BIN}"
+cat > "${STUB_BIN}/cargo" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${FROB_PLANTED:-}" = "frob-lie/nc-0464-typo" ]; then
+  printf 'frob-planted: unknown or malformed selection: FROB_PLANTED=frob-lie/nc-0464-typo (crate `frob-lie`; exit 97)\n' >&2
+  printf 'Caused by:\n  process exited with (exit status: 97)\n' >&2
+  exit 101
+fi
+printf 'running 1 test\ntest stub_probe ... ok\ntest result: ok. 1 passed; 0 failed;\n'
+exit 0
+STUB
+chmod +x "${STUB_BIN}/cargo"
+
+for _pl in misspelled-id noop-defect broken-baseline product-planted; do
+  _plogs="${WORK}/plant-${_pl}-logs"
+  _pscratch="${WORK}/plant-${_pl}-scratch"
+  mkdir -p "${_plogs}" "${_pscratch}"
+  _prc=0
+  PATH="${STUB_BIN}:${PATH}" \
+    E2E_PLANT_FAILURE="${_pl}" \
+    E2E_LOGS_ROOT="${_plogs}" \
+    E2E_SCRATCH_ROOT="${_pscratch}" \
+    /bin/bash "${TARGET}" >"${WORK}/plant_${_pl}.out" 2>"${WORK}/plant_${_pl}.err" || _prc=$?
+  _pndjson="$(find "${_plogs}" -name '*.ndjson' | head -n 1)"
+  if [ "${_prc}" -eq 1 ] && [ -n "${_pndjson}" ] && python3 -B - "${_pndjson}" "${_pl}" <<'PY'
+import json, sys
+total = 0
+unrelated = 0
+with open(sys.argv[1], encoding="utf-8") as fh:
+    for line in fh:
+        line = line.strip()
+        if not line:
+            continue
+        obj = json.loads(line)
+        if obj.get("event") == "assert" and obj.get("status") == "fail":
+            total += 1
+            name = obj.get("name", "")
+            if sys.argv[2] not in name:
+                unrelated += 1
+assert total >= 1 and unrelated == 0, f"plant={sys.argv[2]} total={total} unrelated={unrelated}"
+PY
+  then
+    ok "--verify-plants audit passes for plant=${_pl} (exit=1, plant_named=1, unrelated_fails=0)"
+  else
+    bad "--verify-plants audit failed for plant=${_pl} (rc=${_prc}, log=${_pndjson})"
+  fi
+done
 
 printf '\nSummary: %d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

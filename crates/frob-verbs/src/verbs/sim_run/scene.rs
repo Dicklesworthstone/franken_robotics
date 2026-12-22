@@ -135,7 +135,7 @@ fn prepare_at(
     let flat = string("scene") == Some("flat");
     let hold = string("hold");
     let Prepared {
-        scene,
+        mut scene,
         control,
         ground,
         servos,

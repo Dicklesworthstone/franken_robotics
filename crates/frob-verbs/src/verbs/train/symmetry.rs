@@ -2,6 +2,7 @@
 //! the calibrated layout and rediscovered before predicting its effect.
 
 use super::*;
+use crate::dispatch::{DispatchCx, ProgressEmit};
 use frob_algebra::{
     SignedPermOp,
     group::context::{Anchor, Frame, Placement},

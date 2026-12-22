@@ -15,8 +15,9 @@ use frob_mission::doc::{
     StanceSpec,
 };
 use frob_mission::docking::{
-    AliasReason, DockingPointVerdict, exact_commands_for_gain, exact_docking_error_threshold,
-    replay_three_ticks, solve_docking_family, solve_docking_point,
+    AliasReason, DockingPointVerdict, TwoBranchThreshold, exact_command_bound_threshold,
+    exact_commands_for_gain, exact_docking_error_threshold, replay_three_ticks,
+    solve_docking_family, solve_docking_point, verify_emitted_policy,
 };
 use frob_mission::rat::{rat_abs, rat_add, rat_div, rat_mul, rat_sub};
 use frob_mission::stance::{
@@ -98,6 +99,8 @@ fn docking_solver_matches_brute_force_grid_and_exact_strictness_boundary() {
             );
             assert_eq!(solver_ok, bf_ok, "brute-force mismatch at U={u}, eps={eps}");
             if let DockingPointVerdict::Included(wit) = v {
+                verify_emitted_policy(&gains, u, eps, q(1, 1), &wit)
+                    .expect("emitted policy must replay cleanly for every gain and error endpoint");
                 for traj in &wit.trajectories {
                     let (pos, vel) = replay_three_ticks(traj.gain, &traj.commands).unwrap();
                     assert_eq!(pos, Ratio::one());
@@ -443,4 +446,152 @@ fn mission_doc_refuses_out_of_range_inputs_without_clamping_and_roundtrips() {
     let parsed = ExactMissionDoc::parse_json_bytes(bytes.as_bytes()).unwrap();
     assert_eq!(doc, parsed);
     assert!(matches!(parsed.body, MissionBody::Stance(_)));
+}
+
+#[test]
+fn docking_three_gain_policy_uses_three_branches_and_rejects_bogus_two_branch() {
+    // Regression for MistyBirch counterexample #1: gains {1, 3/2, 2}, U=3/4, eps=0, on-time.
+    // A 2-branch threshold policy CANNOT dock all 3 gains (middle reading 3/8 fails replay).
+    let gains = [q(1, 1), q(3, 2), q(2, 1)];
+    let u = q(3, 4);
+    let eps = q(0, 1);
+    let mut steps = 0;
+    let verdict = solve_docking_point(
+        &gains,
+        u,
+        eps,
+        q(1, 1),
+        false,
+        QuantifierOrder::JointForAllWorlds,
+        &mut steps,
+        None,
+    )
+    .unwrap();
+    let DockingPointVerdict::Included(wit) = verdict else {
+        panic!("3-gain on-time eps=0 docking must be mathematically solvable with 3 branches");
+    };
+    assert!(
+        wit.two_branch.is_none(),
+        "must never emit a 2-branch threshold policy for 3 distinct gains"
+    );
+    assert_eq!(wit.branches.len(), 3);
+    verify_emitted_policy(&gains, u, eps, q(1, 1), &wit).unwrap();
+    // Execute emitted policy directly on all 3 gains (including middle reading g=3/2 -> r=3/8).
+    for &g in &gains {
+        let r = rat_mul(g, wit.probe).unwrap();
+        let cmds = wit.commands_for_reading(r, q(1, 1));
+        assert!(cmds.iter().all(|&c| rat_abs(c).unwrap() <= u));
+        assert_eq!(replay_three_ticks(g, &cmds).unwrap(), (q(1, 1), q(0, 1)));
+    }
+    // Constructing a bogus 2-branch witness on {1, 3/2, 2} MUST be rejected by verify_emitted_policy!
+    let mut bogus = wit;
+    bogus.two_branch = Some(TwoBranchThreshold {
+        threshold: q(3, 8),
+        without_packet: [q(0, 1), q(0, 1)],
+        reading_le: [q(1, 2), q(-3, 4)],
+        reading_gt: [q(0, 1), q(-1, 4)],
+    });
+    assert!(
+        verify_emitted_policy(&gains, u, eps, q(1, 1), &bogus).is_err(),
+        "bogus 2-branch policy on {{1, 3/2, 2}} must fail emitted-policy verification"
+    );
+}
+
+#[test]
+fn docking_command_bound_range_enforces_singleton_and_multi_gain_lower_bounds() {
+    // Regression for MistyBirch counterexample #2a: singleton gain {3/4}, U in [1/2, 3/4], eps=0.
+    // Exact threshold is U >= 1/(2*g) = 2/3 (excluded [1/2, 2/3) open, included [2/3, 3/4] closed).
+    let (u_star_s, exc_closed_s) =
+        exact_command_bound_threshold(&[q(3, 4)], q(0, 1), QuantifierOrder::JointForAllWorlds)
+            .unwrap();
+    assert_eq!(u_star_s, q(2, 3));
+    assert!(!exc_closed_s);
+
+    let mut singleton_spec = DockingSpec::default_fixture();
+    singleton_spec.gains = vec![q(3, 4)];
+    singleton_spec.command_bound = ParamRange::new(q(1, 2), q(3, 4), "/u").unwrap();
+    singleton_spec.reading_error = ParamRange::point(q(0, 1));
+    let s_res =
+        solve_docking_family(&singleton_spec, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(s_res.excluded.len(), 1);
+    assert_eq!(s_res.included.len(), 1);
+    assert_eq!(s_res.excluded[0].interval.lo, q(1, 2));
+    assert_eq!(s_res.excluded[0].interval.hi, q(2, 3));
+    assert!(s_res.excluded[0].interval.lo_closed);
+    assert!(!s_res.excluded[0].interval.hi_closed);
+    assert_eq!(s_res.included[0].interval.lo, q(2, 3));
+    assert_eq!(s_res.included[0].interval.hi, q(3, 4));
+    assert!(s_res.included[0].interval.lo_closed);
+    assert!(s_res.included[0].interval.hi_closed);
+    assert_eq!(s_res.included[0].representative_u, q(2, 3));
+
+    // Regression for MistyBirch counterexample #2b: multi-gain {3/4, 1}, U in [1/2, 3/4], eps=0.
+    // Here 1/(2*g_min) = 2/3 strictly exceeds (2/g_min - 1/g_max)/3 = 5/9.
+    let (u_star_m, exc_closed_m) = exact_command_bound_threshold(
+        &[q(3, 4), q(1, 1)],
+        q(0, 1),
+        QuantifierOrder::JointForAllWorlds,
+    )
+    .unwrap();
+    assert_eq!(u_star_m, q(2, 3));
+    assert!(!exc_closed_m);
+
+    let mut multi_spec = DockingSpec::default_fixture();
+    multi_spec.gains = vec![q(3, 4), q(1, 1)];
+    multi_spec.command_bound = ParamRange::new(q(1, 2), q(3, 4), "/u").unwrap();
+    multi_spec.reading_error = ParamRange::point(q(0, 1));
+    let m_res =
+        solve_docking_family(&multi_spec, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(m_res.excluded.len(), 1);
+    assert_eq!(m_res.included.len(), 1);
+    assert_eq!(m_res.excluded[0].interval.hi, q(2, 3));
+    assert!(!m_res.excluded[0].interval.hi_closed);
+    assert_eq!(m_res.included[0].interval.lo, q(2, 3));
+    assert!(m_res.included[0].interval.lo_closed);
+    assert_eq!(m_res.included[0].representative_u, q(2, 3));
+
+    // Verify grid points across [1/2, 3/4] agree with U >= 2/3 for both singleton and {3/4, 1}.
+    for k in 12..=18_i128 {
+        let u = q(k, 24);
+        let mut st1 = 0;
+        let v1 = solve_docking_point(
+            &[q(3, 4)],
+            u,
+            q(0, 1),
+            q(1, 1),
+            false,
+            QuantifierOrder::JointForAllWorlds,
+            &mut st1,
+            None,
+        )
+        .unwrap();
+        assert_eq!(matches!(v1, DockingPointVerdict::Included(_)), u >= q(2, 3));
+        let mut st2 = 0;
+        let v2 = solve_docking_point(
+            &[q(3, 4), q(1, 1)],
+            u,
+            q(0, 1),
+            q(1, 1),
+            false,
+            QuantifierOrder::JointForAllWorlds,
+            &mut st2,
+            None,
+        )
+        .unwrap();
+        assert_eq!(matches!(v2, DockingPointVerdict::Included(_)), u >= q(2, 3));
+    }
+
+    // Polarity dominance check on reading_error range [0, 1/4]: single emitted policy works at
+    // BOTH eps=0 and eps=1/4 (representative must be 1/4, never 0!).
+    let mut eps_range = DockingSpec::default_fixture();
+    eps_range.reading_error = ParamRange::new(q(0, 1), q(1, 4), "/eps").unwrap();
+    let er_res =
+        solve_docking_family(&eps_range, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(er_res.included.len(), 1);
+    assert_eq!(er_res.included[0].representative_eps, q(1, 4));
+    let DockingPointVerdict::Included(wit) = &er_res.included[0].verdict else {
+        panic!("expected included policy");
+    };
+    verify_emitted_policy(&[q(1, 1), q(2, 1)], q(3, 4), q(1, 4), q(1, 1), wit).unwrap();
+    verify_emitted_policy(&[q(1, 1), q(2, 1)], q(3, 4), q(0, 1), q(1, 1), wit).unwrap();
 }

@@ -27,21 +27,163 @@ pub struct WorldTrajectory {
     pub terminal_velocity: Ratio,
 }
 
-/// Exact causal threshold policy witness for a winning docking cell.
-/// Matches the `frob-lemma` / `frob-cert` `finite-game` profile (`three-tick-docking`).
+/// One causal observation-feedback branch mapping readings `<= max_reading` (or all remaining
+/// readings when `max_reading` is `None`) to tick-1 and tick-2 commands `[u_1, u_2]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DockingPolicyWitness {
-    pub probe: Ratio,
+pub struct ObservationBranch {
+    pub max_reading: Option<Ratio>,
+    pub commands: [Ratio; 2],
+}
+
+/// Exact 2-branch causal threshold policy matching the `frob-lemma` / `frob-cert`
+/// `finite-game/1` profile (`three-tick-docking`). Present only when `|G| <= 2`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwoBranchThreshold {
     pub threshold: Ratio,
     pub without_packet: [Ratio; 2],
     pub reading_le: [Ratio; 2],
     pub reading_gt: [Ratio; 2],
+}
+
+/// Exact causal policy witness for a winning docking cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockingPolicyWitness {
+    pub probe: Ratio,
+    /// Complete ordered causal branch table covering every admitted world gain.
+    pub branches: Vec<ObservationBranch>,
+    /// Populated only for `|G| <= 2` where the `finite-game/1` two-branch threshold profile
+    /// faithfully represents the entire policy.
+    pub two_branch: Option<TwoBranchThreshold>,
     /// Exact winning probe set `W_0` (union of rational intervals) discovered by backward search.
     pub winning_probe_set: RatIntervalSet,
     /// Per-world trajectories verified by exact three-tick replay.
     pub trajectories: Vec<WorldTrajectory>,
     /// Minimum strict separation margin between adjacent reading intervals (when `|G| >= 2`).
     pub separation_margin: Option<Ratio>,
+}
+
+impl DockingPolicyWitness {
+    /// Evaluate the emitted causal policy directly for a given tick-1 velocity reading.
+    #[must_use]
+    pub fn commands_for_reading(&self, reading: Ratio, packet_arrival_time: Ratio) -> [Ratio; 3] {
+        let arrived_t1 = packet_arrival_time <= Ratio::one();
+        let arrived_t2 = packet_arrival_time <= Ratio::from_int(2);
+        if let Some(tb) = &self.two_branch {
+            let obs = if reading <= tb.threshold {
+                tb.reading_le
+            } else {
+                tb.reading_gt
+            };
+            return [
+                self.probe,
+                if arrived_t1 {
+                    obs[0]
+                } else {
+                    tb.without_packet[0]
+                },
+                if arrived_t2 {
+                    obs[1]
+                } else {
+                    tb.without_packet[1]
+                },
+            ];
+        }
+        let branch = self
+            .branches
+            .iter()
+            .find(|b| b.max_reading.is_none_or(|cut| reading <= cut))
+            .or_else(|| self.branches.last())
+            .expect("non-empty observation branches");
+        let fallback = self.branches[0].commands;
+        [
+            self.probe,
+            if arrived_t1 {
+                branch.commands[0]
+            } else {
+                fallback[0]
+            },
+            if arrived_t2 {
+                branch.commands[1]
+            } else {
+                fallback[1]
+            },
+        ]
+    }
+}
+
+/// Independently execute the emitted policy `wit` on every gain `g in gains` and every reading
+/// endpoint (`g*p - eps`, `g*p`, `g*p + eps`), verifying `|u_k| <= command_bound` and exact
+/// terminal docking `(x_3, v_3) == (1, 0)`.
+pub fn verify_emitted_policy(
+    gains: &[Ratio],
+    command_bound: Ratio,
+    reading_error: Ratio,
+    packet_arrival_time: Ratio,
+    wit: &DockingPolicyWitness,
+) -> Result<(), String> {
+    if gains.is_empty() {
+        return Err("empty gain set".to_owned());
+    }
+    if wit.branches.is_empty() {
+        return Err("emitted policy has no branches".to_owned());
+    }
+    if rat_abs(wit.probe).map_err(|e| e.to_string())? > command_bound {
+        return Err(format!(
+            "probe {} exceeds command_bound {command_bound}",
+            wit.probe
+        ));
+    }
+    let arrived_t1 = packet_arrival_time <= Ratio::one();
+    let arrived_t2 = packet_arrival_time <= Ratio::from_int(2);
+    for &g in gains {
+        let v1 = rat_mul(g, wit.probe).map_err(|e| e.to_string())?;
+        let r_lo = rat_sub(v1, reading_error).map_err(|e| e.to_string())?;
+        let r_hi = rat_add(v1, reading_error).map_err(|e| e.to_string())?;
+        for reading in [r_lo, v1, r_hi] {
+            let cmds = wit.commands_for_reading(reading, packet_arrival_time);
+            for (k, &u) in cmds.iter().enumerate() {
+                if rat_abs(u).map_err(|e| e.to_string())? > command_bound {
+                    return Err(format!(
+                        "gain {g} reading {reading} tick {k} command {u} exceeds bound {command_bound}"
+                    ));
+                }
+            }
+            let (pos, vel) = replay_three_ticks(g, &cmds).map_err(|e| e.to_string())?;
+            if pos != Ratio::one() || vel != Ratio::zero() {
+                return Err(format!(
+                    "emitted policy fails replay for gain {g} at reading {reading}: ended at ({pos}, {vel}), required (1, 0)"
+                ));
+            }
+            // Also verify branch table agrees with two_branch when both are present.
+            if wit.two_branch.is_some() {
+                let b = wit
+                    .branches
+                    .iter()
+                    .find(|b| b.max_reading.is_none_or(|cut| reading <= cut))
+                    .ok_or_else(|| "branch table missing catch-all branch".to_owned())?;
+                let fallback = wit.branches[0].commands;
+                let branch_cmds = [
+                    wit.probe,
+                    if arrived_t1 {
+                        b.commands[0]
+                    } else {
+                        fallback[0]
+                    },
+                    if arrived_t2 {
+                        b.commands[1]
+                    } else {
+                        fallback[1]
+                    },
+                ];
+                if branch_cmds != cmds {
+                    return Err(format!(
+                        "branch table disagrees with two_branch policy for gain {g} at reading {reading}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Why no causal controller can dock the admitted world set.
@@ -361,12 +503,18 @@ pub fn solve_docking_point(
         let r_lo = rat_sub(v1, reading_error)?;
         let r_hi = rat_add(v1, reading_error)?;
         let tail = [cmds[1], cmds[2]];
-        return Ok(DockingPointVerdict::Included(DockingPolicyWitness {
+        let wit = DockingPolicyWitness {
             probe,
-            threshold: v1,
-            without_packet: tail,
-            reading_le: tail,
-            reading_gt: tail,
+            branches: vec![ObservationBranch {
+                max_reading: None,
+                commands: tail,
+            }],
+            two_branch: Some(TwoBranchThreshold {
+                threshold: v1,
+                without_packet: tail,
+                reading_le: tail,
+                reading_gt: tail,
+            }),
             winning_probe_set: RatIntervalSet::from_interval(joint_probe),
             trajectories: vec![WorldTrajectory {
                 gain: g,
@@ -376,7 +524,17 @@ pub fn solve_docking_point(
                 terminal_velocity: vel,
             }],
             separation_margin: None,
-        }));
+        };
+        if let Err(reason) = verify_emitted_policy(
+            &gains,
+            command_bound,
+            reading_error,
+            packet_arrival_time,
+            &wit,
+        ) {
+            return Ok(DockingPointVerdict::Undecided { reason });
+        }
+        return Ok(DockingPointVerdict::Included(wit));
     }
 
     // Multiple distinct gains: pick sharpest (closest) adjacent pair `(ga, gb)` for refutations.
@@ -509,36 +667,67 @@ pub fn solve_docking_point(
         });
     }
 
-    // Compute exact threshold separating the two worlds (or extreme worlds when >2).
+    // Build exact ordered multi-branch causal policy over all sorted reading intervals.
     // Sort by true reading `g * probe` so negative probes still route cleanly.
     let mut by_reading = trajectories.clone();
     by_reading.sort_by_key(|t| t.reading_interval[0]);
-    let low = &by_reading[0];
-    let high = &by_reading[by_reading.len() - 1];
-    let threshold = rat_midpoint(low.reading_interval[1], high.reading_interval[0])?;
 
     let mut min_margin: Option<Ratio> = None;
-    for pair in by_reading.windows(2) {
-        let gap = rat_sub(pair[1].reading_interval[0], pair[0].reading_interval[1])?;
-        min_margin = Some(match min_margin {
-            Some(m) => m.min(gap),
-            None => gap,
+    let mut branches = Vec::with_capacity(by_reading.len());
+    for (idx, traj) in by_reading.iter().enumerate() {
+        let max_reading = if idx + 1 < by_reading.len() {
+            let next = &by_reading[idx + 1];
+            let gap = rat_sub(next.reading_interval[0], traj.reading_interval[1])?;
+            min_margin = Some(match min_margin {
+                Some(m) => m.min(gap),
+                None => gap,
+            });
+            Some(rat_midpoint(
+                traj.reading_interval[1],
+                next.reading_interval[0],
+            )?)
+        } else {
+            None
+        };
+        branches.push(ObservationBranch {
+            max_reading,
+            commands: [traj.commands[1], traj.commands[2]],
         });
     }
 
-    let reading_le = [low.commands[1], low.commands[2]];
-    let reading_gt = [high.commands[1], high.commands[2]];
+    // Only publish a 2-branch `finite-game/1` threshold witness when `|G| <= 2`.
+    // For `|G| >= 3`, distinct gains require `|G|` distinct tails, so a 2-branch threshold
+    // policy is provably impossible by pigeonhole principle and must never be fabricated.
+    let two_branch = if by_reading.len() == 2 {
+        let threshold = branches[0].max_reading.expect("2-branch cut");
+        Some(TwoBranchThreshold {
+            threshold,
+            without_packet: [Ratio::zero(), Ratio::zero()],
+            reading_le: branches[0].commands,
+            reading_gt: branches[1].commands,
+        })
+    } else {
+        None
+    };
 
-    Ok(DockingPointVerdict::Included(DockingPolicyWitness {
+    let wit = DockingPolicyWitness {
         probe,
-        threshold,
-        without_packet: [Ratio::zero(), Ratio::zero()],
-        reading_le,
-        reading_gt,
+        branches,
+        two_branch,
         winning_probe_set: winning_set,
         trajectories,
         separation_margin: min_margin,
-    }))
+    };
+    if let Err(reason) = verify_emitted_policy(
+        &gains,
+        command_bound,
+        reading_error,
+        packet_arrival_time,
+        &wit,
+    ) {
+        return Ok(DockingPointVerdict::Undecided { reason });
+    }
+    Ok(DockingPointVerdict::Included(wit))
 }
 
 fn closest_gain_pair(sorted_gains: &[Ratio]) -> Result<(Ratio, Ratio), RatError> {
@@ -657,10 +846,19 @@ pub fn solve_docking_family(
             || spec.merge_observations
             || spec.packet_arrival_time > Ratio::one()
         {
+            // By polarity (KA-103): exclusion is hardest at `range.lo`, inclusion at `range.hi`.
+            let rep_eps = if quantifiers == QuantifierOrder::JointForAllWorlds
+                && gains.len() >= 2
+                && (spec.merge_observations || spec.packet_arrival_time > Ratio::one())
+            {
+                range.lo
+            } else {
+                range.hi
+            };
             let verdict = solve_docking_point(
                 &gains,
                 u,
-                range.hi,
+                rep_eps,
                 spec.packet_arrival_time,
                 spec.merge_observations,
                 quantifiers,
@@ -673,7 +871,7 @@ pub fn solve_docking_family(
                     parameter: "reading_error".to_owned(),
                     interval: range,
                     representative_u: u,
-                    representative_eps: range.hi,
+                    representative_eps: rep_eps,
                     packet_arrival_time: spec.packet_arrival_time,
                     gains,
                     verdict,
@@ -689,7 +887,10 @@ pub fn solve_docking_family(
             if let Some(inc_iv) =
                 RatInterval::new(range.lo, eps_star, true, false).and_then(|iv| iv.intersect(range))
             {
-                let rep_eps = inc_iv.pick_point(true)?;
+                // By polarity (KA-103), inclusion is hardest at the largest `eps`: pick upper
+                // closed endpoint (or interior midpoint > 0 on an open upper boundary) so the
+                // emitted policy dominates the entire included interval.
+                let rep_eps = inc_iv.pick_point(false)?;
                 let verdict = solve_docking_point(
                     &gains,
                     u,
@@ -778,81 +979,74 @@ pub fn solve_docking_family(
         }
     } else {
         // Exact parametric split over `command_bound in [u_lo, u_hi]` at fixed `eps`.
-        // Since feasible probe intervals `I(g)` grow monotonically with `U`, feasibility is
-        // upward-closed in `U`: compute the exact threshold `U*` where `eps*(U*) == eps`.
+        // Since feasible probe intervals `I(g, U)` grow monotonically with `U`, feasibility is
+        // upward-closed in `U`: compute the exact threshold `U*` covering singletons (`1/(2*g)`),
+        // multi-gain nonemptiness (`max(1/(2*g_min), (2/g_min - 1/g_max)/3)`), strict observation
+        // separation (`max(2*eps/dg, 4*eps/dg - 1/g_max)`), late/merged channels, and quantifiers.
         let eps = spec.reading_error.lo;
         let range = spec.command_bound.as_closed_interval();
-        let u_star = exact_command_bound_threshold(&gains, eps, range)?;
-        match u_star {
-            Some((threshold_u, open_at_threshold)) => {
-                // Excluded on `[u_lo, threshold_u]` (closed at threshold when strictness fails there).
-                if let Some(exc_iv) =
-                    RatInterval::new(range.lo, threshold_u, true, open_at_threshold)
+        if quantifiers == QuantifierOrder::JointForAllWorlds
+            && gains.len() >= 2
+            && (spec.merge_observations || spec.packet_arrival_time > Ratio::one())
+        {
+            // Every U in range is excluded; certify at hardest U (`range.hi`).
+            let rep_u = range.hi;
+            let verdict = solve_docking_point(
+                &gains,
+                rep_u,
+                eps,
+                spec.packet_arrival_time,
+                spec.merge_observations,
+                quantifiers,
+                &mut steps_used,
+                budget_steps,
+            )?;
+            push_cell(
+                DockingCell {
+                    id: "dock-u-excluded".to_owned(),
+                    parameter: "command_bound".to_owned(),
+                    interval: range,
+                    representative_u: rep_u,
+                    representative_eps: eps,
+                    packet_arrival_time: spec.packet_arrival_time,
+                    gains,
+                    verdict,
+                },
+                &mut included,
+                &mut excluded,
+                &mut undecided,
+                &mut budget_exhausted,
+            );
+        } else {
+            let (threshold_u, exc_closed_at_threshold) =
+                exact_command_bound_threshold(&gains, eps, quantifiers)?;
+            // Excluded on `(-inf, threshold_u]` (closed if strict separation fails at `U*`,
+            // open if feasibility starts closed at `U* = U_nonempty`).
+            let exc_iv_opt = if threshold_u < range.lo
+                || (threshold_u == range.lo && !exc_closed_at_threshold)
+            {
+                None
+            } else if threshold_u > range.hi {
+                Some(range)
+            } else {
+                RatInterval::new(range.lo, threshold_u, true, exc_closed_at_threshold)
+                    .and_then(|iv| iv.intersect(range))
+            };
+            // Included on `[threshold_u, +inf)` (open if strict separation fails at `U*`,
+            // closed if feasibility starts closed at `U* = U_nonempty`).
+            let inc_iv_opt =
+                if threshold_u > range.hi || (threshold_u == range.hi && exc_closed_at_threshold) {
+                    None
+                } else if threshold_u < range.lo {
+                    Some(range)
+                } else {
+                    RatInterval::new(threshold_u, range.hi, !exc_closed_at_threshold, true)
                         .and_then(|iv| iv.intersect(range))
-                {
-                    let rep_u = exc_iv.pick_point(false)?;
-                    let verdict = solve_docking_point(
-                        &gains,
-                        rep_u,
-                        eps,
-                        spec.packet_arrival_time,
-                        spec.merge_observations,
-                        quantifiers,
-                        &mut steps_used,
-                        budget_steps,
-                    )?;
-                    push_cell(
-                        DockingCell {
-                            id: "dock-u-excluded".to_owned(),
-                            parameter: "command_bound".to_owned(),
-                            interval: exc_iv,
-                            representative_u: rep_u,
-                            representative_eps: eps,
-                            packet_arrival_time: spec.packet_arrival_time,
-                            gains: gains.clone(),
-                            verdict,
-                        },
-                        &mut included,
-                        &mut excluded,
-                        &mut undecided,
-                        &mut budget_exhausted,
-                    );
-                }
-                if let Some(inc_iv) =
-                    RatInterval::new(threshold_u, range.hi, !open_at_threshold, true)
-                        .and_then(|iv| iv.intersect(range))
-                {
-                    let rep_u = inc_iv.pick_point(false)?;
-                    let verdict = solve_docking_point(
-                        &gains,
-                        rep_u,
-                        eps,
-                        spec.packet_arrival_time,
-                        spec.merge_observations,
-                        quantifiers,
-                        &mut steps_used,
-                        budget_steps,
-                    )?;
-                    push_cell(
-                        DockingCell {
-                            id: "dock-u-included".to_owned(),
-                            parameter: "command_bound".to_owned(),
-                            interval: inc_iv,
-                            representative_u: rep_u,
-                            representative_eps: eps,
-                            packet_arrival_time: spec.packet_arrival_time,
-                            gains,
-                            verdict,
-                        },
-                        &mut included,
-                        &mut excluded,
-                        &mut undecided,
-                        &mut budget_exhausted,
-                    );
-                }
-            }
-            None => {
-                let rep_u = range.hi;
+                };
+
+            if let Some(exc_iv) = exc_iv_opt {
+                // Polarity (KA-103): exclusion is hardest at largest U (`pick_point(false)`).
+                let rep_u = exc_iv.pick_point(false)?;
                 let verdict = solve_docking_point(
                     &gains,
                     rep_u,
@@ -865,9 +1059,40 @@ pub fn solve_docking_family(
                 )?;
                 push_cell(
                     DockingCell {
-                        id: "dock-u-0".to_owned(),
+                        id: "dock-u-excluded".to_owned(),
                         parameter: "command_bound".to_owned(),
-                        interval: range,
+                        interval: exc_iv,
+                        representative_u: rep_u,
+                        representative_eps: eps,
+                        packet_arrival_time: spec.packet_arrival_time,
+                        gains: gains.clone(),
+                        verdict,
+                    },
+                    &mut included,
+                    &mut excluded,
+                    &mut undecided,
+                    &mut budget_exhausted,
+                );
+            }
+            if let Some(inc_iv) = inc_iv_opt {
+                // Polarity (KA-103): inclusion is hardest at smallest U (`pick_point(true)`),
+                // so a witness at `lo` dominates the entire closed interval `[lo, hi]`.
+                let rep_u = inc_iv.pick_point(true)?;
+                let verdict = solve_docking_point(
+                    &gains,
+                    rep_u,
+                    eps,
+                    spec.packet_arrival_time,
+                    spec.merge_observations,
+                    quantifiers,
+                    &mut steps_used,
+                    budget_steps,
+                )?;
+                push_cell(
+                    DockingCell {
+                        id: "dock-u-included".to_owned(),
+                        parameter: "command_bound".to_owned(),
+                        interval: inc_iv,
                         representative_u: rep_u,
                         representative_eps: eps,
                         packet_arrival_time: spec.packet_arrival_time,
@@ -899,41 +1124,51 @@ pub fn solve_docking_family(
     })
 }
 
-/// Exact transition `U*` inside `range` where strict observation separation begins for `gains`
-/// at fixed `eps`. For `{g_min, ..., g_max}` with `t_arr <= 1`:
-/// upper endpoint of `P(U)` is `min_g((1/g + U)/2, 1/g + U, U)` = `min((1/g_max + U)/2, U)`,
-/// and `max_p(U) * dg > 2 * eps` is an exact linear inequality in `U`.
-fn exact_command_bound_threshold(
-    gains: &[Ratio],
+/// Exact global feasibility threshold `(U*, excluded_closed_at_threshold)` in `command_bound`
+/// for sorted nonempty `gains` at fixed `eps` (when on-time and unmerged, or for singletons /
+/// reversed quantifiers):
+/// - Singleton or `PerWorldExists`: `I(g, U) != ∅` iff `U >= 1/(2*g_min)` (closed on included side).
+/// - Multi-gain joint:
+///   - `P(U) = ⋂ I(g, U) != ∅` iff `U >= max(1/(2*g_min), (2/g_min - 1/g_max)/3)` (closed).
+///   - Strict separation `max_{p in P(U)} |p| * dg > 2*eps` iff
+///     `U > max(2*eps/dg, 4*eps/dg - 1/g_max)` (strictly open when `eps > 0`, automatic for `eps == 0`).
+pub fn exact_command_bound_threshold(
+    gains_unsorted: &[Ratio],
     eps: Ratio,
-    range: RatInterval,
-) -> Result<Option<(Ratio, bool)>, RatError> {
-    if gains.len() < 2 {
-        return Ok(None);
-    }
-    let (ga, gb) = closest_gain_pair(gains)?;
-    let dg = rat_sub(gb, ga)?;
-    let req_p = rat_div(rat_add(eps, eps)?, dg)?; // need |p| > req_p
-    let g_max = gains[gains.len() - 1];
-    let inv_g_max = rat_inv(g_max)?;
-    // On [1/2, 1], `hi(U) = min(U, (1/g_max + U)/2)`.
-    // Wait: `(1/g_max + U)/2 > req_p <=> U > 2*req_p - 1/g_max` AND `U > req_p`.
-    let u_from_half = rat_sub(rat_add(req_p, req_p)?, inv_g_max)?;
-    // Also require `P(U)` nonempty: `max_g(1/g - U) <= min_g((1/g + U)/2)`.
+    quantifiers: QuantifierOrder,
+) -> Result<(Ratio, bool), RatError> {
+    let mut gains = gains_unsorted.to_vec();
+    gains.sort();
+    gains.dedup();
     let g_min = gains[0];
     let inv_g_min = rat_inv(g_min)?;
-    // `1/g_min - U <= (1/g_max + U)/2 <=> 3/2*U >= 1/g_min - (1/2)/g_max`
-    let u_nonempty = rat_div(
+    // `1/g_min - U <= U <=> U >= 1 / (2 * g_min)`.
+    let u_single = rat_div(inv_g_min, Ratio::from_int(2))?;
+    if gains.len() < 2 || quantifiers == QuantifierOrder::PerWorldExists {
+        return Ok((u_single, false));
+    }
+    let g_max = gains[gains.len() - 1];
+    let inv_g_max = rat_inv(g_max)?;
+    // `1/g_min - U <= (1/g_max + U)/2 <=> U >= (2/g_min - 1/g_max) / 3`.
+    let u_pair = rat_div(
         rat_sub(rat_add(inv_g_min, inv_g_min)?, inv_g_max)?,
         Ratio::from_int(3),
     )?;
-    let u_sep = req_p.max(u_from_half);
-    let u_star = u_sep.max(u_nonempty);
-    if u_star < range.lo || u_star > range.hi {
-        return Ok(None);
+    let u_nonempty = u_single.max(u_pair);
+    if eps.is_zero() {
+        // At `eps == 0`, any positive `U >= u_nonempty` has `max |p| = min(U, (1/g_max+U)/2) > 0`,
+        // so strict separation holds at `U == u_nonempty` (closed on included side).
+        return Ok((u_nonempty, false));
     }
-    // If dominated by strict separation (`u_sep >= u_nonempty`), then at `U == u_star`
-    // residual is 0 -> excluded (closed on excluded side, open on included side).
-    let excluded_closed_at_star = u_sep >= u_nonempty;
-    Ok(Some((u_star, excluded_closed_at_star)))
+    let (ga, gb) = closest_gain_pair(&gains)?;
+    let dg = rat_sub(gb, ga)?;
+    let req_p = rat_div(rat_add(eps, eps)?, dg)?;
+    // `min(U, (1/g_max + U)/2) > req_p <=> U > req_p && U > 2*req_p - 1/g_max`.
+    let u_from_half = rat_sub(rat_add(req_p, req_p)?, inv_g_max)?;
+    let u_sep = req_p.max(u_from_half);
+    if u_sep >= u_nonempty {
+        Ok((u_sep, true))
+    } else {
+        Ok((u_nonempty, false))
+    }
 }

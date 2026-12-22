@@ -712,6 +712,7 @@ fn mission_synthesize(
     let included_trees: Vec<Tree>;
     let excluded_trees: Vec<Tree>;
     let undecided_trees: Vec<Tree>;
+    let mut uncertified_decided_cells: usize = 0;
     let mut exact_boundary_m: Option<String> = None;
     let mut boundary_included: Option<bool> = None;
     let steps_used: usize;
@@ -725,85 +726,124 @@ fn mission_synthesize(
             budget_exhausted = solved.budget_exhausted;
 
             let mut inc = Vec::new();
-            for cell in &solved.included {
-                let mut cert_id: Option<String> = None;
-                if let DockingPointVerdict::Included(wit) = &cell.verdict
-                    && doc.quantifiers == QuantifierOrder::JointForAllWorlds
-                    && cell.gains.len() <= 2
-                {
-                    let bundle_in = DockingBundleInput {
-                        context: DockingContext {
-                            model: spec.model.clone(),
-                            class: EvidenceClass::Certified,
-                        },
-                        game: DockingGame {
-                            gains: cell.gains.clone(),
-                            command_bound: cell.representative_u,
-                            reading_error: cell.representative_eps,
-                            packet_arrival_time: cell.packet_arrival_time,
-                        },
-                        policy: ThresholdPolicy {
-                            probe: wit.probe,
-                            threshold: wit.threshold,
-                            without_packet: wit.without_packet,
-                            reading_le: wit.reading_le,
-                            reading_gt: wit.reading_gt,
-                        },
-                    };
-                    let written = write_docking_bundle(&bundle_in)
-                        .map_err(|e| unmapped(format!("write docking bundle: {e}")))?;
-                    let cid = format!("{}-finite-game", cell.id);
-                    let art = audit_and_issue(&cid, "finite-game", "family-inclusion", written)?;
-                    cert_id = Some(cid);
-                    verified_artifacts.push(art);
-                }
-                inc.push(docking_cell_tree(cell, cert_id.as_deref()));
-            }
-            included_trees = inc;
-
             let mut exc = Vec::new();
-            for cell in &solved.excluded {
-                let mut cert_id: Option<String> = None;
-                if let DockingPointVerdict::Excluded(refut) = &cell.verdict
-                    && doc.quantifiers == QuantifierOrder::JointForAllWorlds
-                    && cell.gains.len() >= 2
-                {
-                    let exc_in = DockingExclusionInput {
-                        context: DockingContext {
-                            model: spec.model.clone(),
-                            class: EvidenceClass::Certified,
-                        },
-                        game: DockingGame {
-                            gains: cell.gains.clone(),
-                            command_bound: cell.representative_u,
-                            reading_error: cell.representative_eps,
-                            packet_arrival_time: cell.packet_arrival_time,
-                        },
-                        merged_observations: spec.merge_observations,
-                        witness: AliasPairWitness {
-                            gain_a: refut.gain_a,
-                            gain_b: refut.gain_b,
-                            reason: map_alias_reason(refut.reason),
-                            probe: refut.witness_probe,
-                            shared_reading: refut.shared_reading,
-                        },
-                    };
-                    let written = write_alias_pair_bundle(&exc_in)
-                        .map_err(|e| unmapped(format!("write alias-pair bundle: {e}")))?;
-                    let cid = format!("{}-alias-pair", cell.id);
-                    let art = audit_and_issue(&cid, "alias-pair", "family-exclusion", written)?;
-                    cert_id = Some(cid);
-                    verified_artifacts.push(art);
-                }
-                exc.push(docking_cell_tree(cell, cert_id.as_deref()));
-            }
-            excluded_trees = exc;
-
-            undecided_trees = solved
+            let mut und: Vec<Tree> = solved
                 .undecided
                 .iter()
                 .map(|c| docking_cell_tree(c, None))
                 .collect();
+
+            for cell in &solved.included {
+                if doc.quantifiers == QuantifierOrder::JointForAllWorlds {
+                    if let DockingPointVerdict::Included(wit) = &cell.verdict {
+                        if let Some(tb) = &wit.two_branch {
+                            let bundle_in = DockingBundleInput {
+                                context: DockingContext {
+                                    model: spec.model.clone(),
+                                    class: EvidenceClass::Certified,
+                                },
+                                game: DockingGame {
+                                    gains: cell.gains.clone(),
+                                    command_bound: cell.representative_u,
+                                    reading_error: cell.representative_eps,
+                                    packet_arrival_time: cell.packet_arrival_time,
+                                },
+                                policy: ThresholdPolicy {
+                                    probe: wit.probe,
+                                    threshold: tb.threshold,
+                                    without_packet: tb.without_packet,
+                                    reading_le: tb.reading_le,
+                                    reading_gt: tb.reading_gt,
+                                },
+                            };
+                            let written = write_docking_bundle(&bundle_in)
+                                .map_err(|e| unmapped(format!("write docking bundle: {e}")))?;
+                            let cid = format!("{}-finite-game", cell.id);
+                            let art =
+                                audit_and_issue(&cid, "finite-game", "family-inclusion", written)?;
+                            verified_artifacts.push(art);
+                            inc.push(docking_cell_tree(cell, Some(&cid)));
+                        } else {
+                            // `|G| > 2` k-branch policy has no `finite-game/1` certificate checker;
+                            // leave unresolved rather than publishing an uncertified inclusion.
+                            let undecided_cell = DockingCell {
+                                verdict: DockingPointVerdict::Undecided {
+                                    reason: format!(
+                                        "k-branch causal docking policy for {} gains is outside finite-game/1 (2-branch threshold policies only); kept undecided rather than marking an uncertified inclusion",
+                                        cell.gains.len()
+                                    ),
+                                },
+                                ..cell.clone()
+                            };
+                            und.push(docking_cell_tree(&undecided_cell, None));
+                        }
+                    } else {
+                        uncertified_decided_cells += 1;
+                        inc.push(docking_cell_tree(cell, None));
+                    }
+                } else {
+                    uncertified_decided_cells += 1;
+                    inc.push(docking_cell_tree(cell, None));
+                }
+            }
+            included_trees = inc;
+
+            for cell in &solved.excluded {
+                if doc.quantifiers == QuantifierOrder::JointForAllWorlds {
+                    if let DockingPointVerdict::Excluded(refut) = &cell.verdict {
+                        if cell.gains.len() >= 2 {
+                            let exc_in = DockingExclusionInput {
+                                context: DockingContext {
+                                    model: spec.model.clone(),
+                                    class: EvidenceClass::Certified,
+                                },
+                                game: DockingGame {
+                                    gains: cell.gains.clone(),
+                                    command_bound: cell.representative_u,
+                                    reading_error: cell.representative_eps,
+                                    packet_arrival_time: cell.packet_arrival_time,
+                                },
+                                merged_observations: spec.merge_observations,
+                                witness: AliasPairWitness {
+                                    gain_a: refut.gain_a,
+                                    gain_b: refut.gain_b,
+                                    reason: map_alias_reason(refut.reason),
+                                    probe: refut.witness_probe,
+                                    shared_reading: refut.shared_reading,
+                                },
+                            };
+                            let written = write_alias_pair_bundle(&exc_in)
+                                .map_err(|e| unmapped(format!("write alias-pair bundle: {e}")))?;
+                            let cid = format!("{}-alias-pair", cell.id);
+                            let art =
+                                audit_and_issue(&cid, "alias-pair", "family-exclusion", written)?;
+                            verified_artifacts.push(art);
+                            exc.push(docking_cell_tree(cell, Some(&cid)));
+                        } else {
+                            // `alias-pair/1` requires at least 2 distinct gains; keep singleton
+                            // infeasibility undecided rather than publishing an uncertified exclusion.
+                            let undecided_cell = DockingCell {
+                                verdict: DockingPointVerdict::Undecided {
+                                    reason: format!(
+                                        "singleton gain exclusion ({}) has no alias-pair/1 certificate (alias-pair/1 requires >= 2 distinct gains); kept undecided rather than claiming certified exclusion",
+                                        refut.explanation
+                                    ),
+                                },
+                                ..cell.clone()
+                            };
+                            und.push(docking_cell_tree(&undecided_cell, None));
+                        }
+                    } else {
+                        uncertified_decided_cells += 1;
+                        exc.push(docking_cell_tree(cell, None));
+                    }
+                } else {
+                    uncertified_decided_cells += 1;
+                    exc.push(docking_cell_tree(cell, None));
+                }
+            }
+            excluded_trees = exc;
+            undecided_trees = und;
         }
         MissionBody::Stance(spec) => {
             let solved = solve_stance_family(spec, doc.quantifiers, doc.budget_steps)
@@ -880,6 +920,8 @@ fn mission_synthesize(
                         cert_ids.push(cid_hi);
                         verified_artifacts.push(art_hi);
                     }
+                } else {
+                    uncertified_decided_cells += 1;
                 }
                 inc.push(obj([
                     ("id", text(&reg.id)),
@@ -932,6 +974,8 @@ fn mission_synthesize(
                                 audit_and_issue(&cid, "lp-farkas", "family-exclusion", written)?;
                             cert_id = Some(cid);
                             verified_artifacts.push(art);
+                        } else {
+                            uncertified_decided_cells += 1;
                         }
                         (
                             "fixed",
@@ -984,6 +1028,8 @@ fn mission_synthesize(
                                 audit_and_issue(&cid, "lp-farkas", "family-exclusion", written)?;
                             cert_id = Some(cid);
                             verified_artifacts.push(art);
+                        } else {
+                            uncertified_decided_cells += 1;
                         }
                         (
                             "affine-rhs-interval",
@@ -1037,10 +1083,15 @@ fn mission_synthesize(
 
     // All certificates passed independent `frob-cert` audit -> persist artifacts & stored answer!
     let cert_records = write_verified_artifacts(&answer_dir, &verified_artifacts)?;
-    let claims: Vec<ClaimProduct> = verified_artifacts
-        .iter()
-        .map(|a| a.claim_product.clone())
-        .collect();
+    let all_certs_verified = !cert_records.is_empty() && uncertified_decided_cells == 0;
+    let claims: Vec<ClaimProduct> = if all_certs_verified {
+        verified_artifacts
+            .iter()
+            .map(|a| a.claim_product.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let answer_core = obj([
         ("schema", text(ANSWER_SCHEMA)),
@@ -1065,7 +1116,7 @@ fn mission_synthesize(
         ("excluded", arr(excluded_trees)),
         ("undecided", arr(undecided_trees)),
         ("certificates", arr(cert_records)),
-        ("all_certificates_verified", Tree::Bool(true)),
+        ("all_certificates_verified", Tree::Bool(all_certs_verified)),
         ("steps_used", num(steps_used)),
         ("budget_exhausted", Tree::Bool(budget_exhausted)),
     ]);
@@ -1129,56 +1180,71 @@ fn docking_cell_tree(cell: &DockingCell, cert_id: Option<&str>) -> Tree {
     match &cell.verdict {
         DockingPointVerdict::Included(wit) => {
             entries.push(("status".to_owned(), text("included")));
-            entries.push((
-                "policy".to_owned(),
-                obj([
-                    ("probe", text(format_ratio(wit.probe))),
-                    ("threshold", text(format_ratio(wit.threshold))),
-                    (
-                        "without_packet",
-                        arr(wit.without_packet.iter().map(|r| text(format_ratio(*r)))),
-                    ),
-                    (
-                        "reading_le",
-                        arr(wit.reading_le.iter().map(|r| text(format_ratio(*r)))),
-                    ),
-                    (
-                        "reading_gt",
-                        arr(wit.reading_gt.iter().map(|r| text(format_ratio(*r)))),
-                    ),
-                    (
-                        "separation_margin",
-                        wit.separation_margin
-                            .map_or(Tree::Null, |m| text(format_ratio(m))),
-                    ),
-                    (
-                        "winning_probe_intervals",
-                        arr(wit
-                            .winning_probe_set
-                            .pieces
-                            .iter()
-                            .map(|&iv| interval_tree(iv))),
-                    ),
-                    (
-                        "trajectories",
-                        arr(wit.trajectories.iter().map(|t| {
-                            obj([
-                                ("gain", text(format_ratio(t.gain))),
-                                (
-                                    "commands",
-                                    arr(t.commands.iter().map(|c| text(format_ratio(*c)))),
-                                ),
-                                (
-                                    "reading_interval",
-                                    arr(t.reading_interval.iter().map(|r| text(format_ratio(*r)))),
-                                ),
-                                ("terminal_position", text(format_ratio(t.terminal_position))),
-                                ("terminal_velocity", text(format_ratio(t.terminal_velocity))),
-                            ])
-                        })),
-                    ),
-                ]),
+            let mut pol = vec![
+                ("probe".to_owned(), text(format_ratio(wit.probe))),
+                (
+                    "branches".to_owned(),
+                    arr(wit.branches.iter().map(|b| {
+                        obj([
+                            (
+                                "max_reading",
+                                b.max_reading.map_or(Tree::Null, |r| text(format_ratio(r))),
+                            ),
+                            (
+                                "commands",
+                                arr(b.commands.iter().map(|c| text(format_ratio(*c)))),
+                            ),
+                        ])
+                    })),
+                ),
+            ];
+            if let Some(tb) = &wit.two_branch {
+                pol.push(("threshold".to_owned(), text(format_ratio(tb.threshold))));
+                pol.push((
+                    "without_packet".to_owned(),
+                    arr(tb.without_packet.iter().map(|r| text(format_ratio(*r)))),
+                ));
+                pol.push((
+                    "reading_le".to_owned(),
+                    arr(tb.reading_le.iter().map(|r| text(format_ratio(*r)))),
+                ));
+                pol.push((
+                    "reading_gt".to_owned(),
+                    arr(tb.reading_gt.iter().map(|r| text(format_ratio(*r)))),
+                ));
+            }
+            pol.push((
+                "separation_margin".to_owned(),
+                wit.separation_margin
+                    .map_or(Tree::Null, |m| text(format_ratio(m))),
             ));
+            pol.push((
+                "winning_probe_intervals".to_owned(),
+                arr(wit
+                    .winning_probe_set
+                    .pieces
+                    .iter()
+                    .map(|&iv| interval_tree(iv))),
+            ));
+            pol.push((
+                "trajectories".to_owned(),
+                arr(wit.trajectories.iter().map(|t| {
+                    obj([
+                        ("gain", text(format_ratio(t.gain))),
+                        (
+                            "commands",
+                            arr(t.commands.iter().map(|c| text(format_ratio(*c)))),
+                        ),
+                        (
+                            "reading_interval",
+                            arr(t.reading_interval.iter().map(|r| text(format_ratio(*r)))),
+                        ),
+                        ("terminal_position", text(format_ratio(t.terminal_position))),
+                        ("terminal_velocity", text(format_ratio(t.terminal_velocity))),
+                    ])
+                })),
+            ));
+            entries.push(("policy".to_owned(), Tree::Obj(pol)));
         }
         DockingPointVerdict::IncludedPerWorld(pw) => {
             entries.push(("status".to_owned(), text("included-per-world")));

@@ -739,4 +739,101 @@ fn acceptance_2_and_negative_controls_mutations_idempotency_budget_and_refusals(
             .is_empty()
     );
     verify_all_certificates(&bud);
+
+    // Regression 1: 3-gain feasible docking `{1, 3/2, 2}`, U=3/4, eps=0 MUST NOT be marked
+    // certified (finite-game/1 only certifies 2-branch policies) -> kept honestly in undecided!
+    let (_, e3g) = new_and_synth(
+        &d,
+        &dir,
+        "three-gain-uncertifiable",
+        "docking",
+        &["gains=1,3/2,2", "command_bound=3/4", "reading_error=0"],
+        "k-3g",
+    );
+    assert_eq!(e3g.get("ok").and_then(Tree::as_bool), Some(true));
+    assert_eq!(
+        e3g.get("evidence")
+            .and_then(|e| e.get("class"))
+            .and_then(Tree::as_str),
+        Some("Estimated")
+    );
+    let r3g = e3g.get("result").unwrap();
+    assert!(
+        r3g.get("included")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .is_empty(),
+        "uncertifiable 3-gain policy must not appear in certified included list"
+    );
+    assert_eq!(
+        r3g.get("undecided").and_then(Tree::as_array).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        r3g.get("all_certificates_verified").and_then(Tree::as_bool),
+        Some(false)
+    );
+
+    // Regression 2a: singleton `{3/4}`, U in [1/2, 3/4], eps=0 splits at exact U=2/3;
+    // `[2/3, 3/4]` is certified by finite-game at U=2/3, `[1/2, 2/3)` is NOT falsely included!
+    let (_, esing) = new_and_synth(
+        &d,
+        &dir,
+        "singleton-u-split",
+        "docking",
+        &["gains=3/4", "command_bound=1/2..3/4", "reading_error=0"],
+        "k-sing",
+    );
+    let csing = verify_all_certificates(&esing);
+    assert_eq!(csing.len(), 1);
+    assert_eq!(csing[0].0, "finite-game");
+    let rsing = esing.get("result").unwrap();
+    let inc_s = rsing.get("included").and_then(Tree::as_array).unwrap();
+    assert_eq!(inc_s.len(), 1);
+    assert_eq!(
+        inc_s[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("[2/3, 3/4]")
+    );
+    let und_s = rsing.get("undecided").and_then(Tree::as_array).unwrap();
+    assert_eq!(und_s.len(), 1);
+    assert_eq!(
+        und_s[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("[1/2, 2/3)")
+    );
+
+    // Regression 2b: multi-gain `{3/4, 1}`, U in [1/2, 3/4], eps=0 splits at exact U=2/3
+    // with BOTH cells certified by frob-cert (`alias-pair` on `[1/2, 2/3)`, `finite-game` on `[2/3, 3/4]`)!
+    let (_, emul) = new_and_synth(
+        &d,
+        &dir,
+        "multi-u-lower-bound",
+        "docking",
+        &["gains=3/4,1", "command_bound=1/2..3/4", "reading_error=0"],
+        "k-mul",
+    );
+    let cmul = verify_all_certificates(&emul);
+    assert_eq!(cmul.len(), 2);
+    assert!(cmul.iter().any(|(k, _, _)| k == "finite-game"));
+    assert!(cmul.iter().any(|(k, _, _)| k == "alias-pair"));
+    let rmul = emul.get("result").unwrap();
+    assert_eq!(
+        rmul.get("included").and_then(Tree::as_array).unwrap()[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("[2/3, 3/4]")
+    );
+    assert_eq!(
+        rmul.get("excluded").and_then(Tree::as_array).unwrap()[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("[1/2, 2/3)")
+    );
 }

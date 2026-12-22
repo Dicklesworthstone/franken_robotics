@@ -18,7 +18,7 @@ fn build_alias_bundle(
     probe: &str,
     shared_reading: &str,
 ) -> (Vec<u8>, Vec<u8>) {
-    let mut game_fields = vec![
+    let mut game_fields: Vec<(String, JsonValue)> = vec![
         ("command_bound".into(), JsonValue::Str(bound.into())),
         (
             "gain_persistence".into(),

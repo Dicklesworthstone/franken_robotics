@@ -488,7 +488,7 @@ impl StanceSpec {
 /// Template-specific mission body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissionBody {
-    Docking(DockingSpec),
+    Docking(Box<DockingSpec>),
     Stance(Box<StanceSpec>),
 }
 
@@ -514,7 +514,7 @@ impl ExactMissionDoc {
                 family: "docking-three-tick".to_owned(),
                 quantifiers: QuantifierOrder::JointForAllWorlds,
                 budget_steps: None,
-                body: MissionBody::Docking(DockingSpec::default_fixture()),
+                body: MissionBody::Docking(Box::new(DockingSpec::default_fixture())),
             },
             MissionTemplate::Stance => Self {
                 schema: MISSION_DOC_SCHEMA.to_owned(),
@@ -971,14 +971,14 @@ impl ExactMissionDoc {
                     .get("merge_observations")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                MissionBody::Docking(DockingSpec {
+                MissionBody::Docking(Box::new(DockingSpec {
                     model,
                     gains,
                     command_bound,
                     reading_error,
                     packet_arrival_time,
                     merge_observations,
-                })
+                }))
             }
             MissionTemplate::Stance => {
                 let s = root.get("stance").ok_or_else(|| {

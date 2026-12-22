@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_cert::audit_bytes_with_query;
 use frob_cert::limits::COMPILED_LIMITS;
@@ -160,7 +160,6 @@ fn new_and_synth(
 fn acceptance_1_all_ten_known_answers_and_stance_boundary_through_verbs() {
     let d = dispatch();
     let dir = temp_dir("ka10");
-    let started = Instant::now();
 
     // 1. KA-023: docking on-time, U=3/4, eps=0 -> included, probe=1/4, Certified finite-game.
     let (_, e23) = new_and_synth(
@@ -400,12 +399,19 @@ fn acceptance_1_all_ten_known_answers_and_stance_boundary_through_verbs() {
         Some("3/14")
     );
 
-    // Acceptance 4: total runtime for ALL 10 KAs + stance is far under 10 seconds!
-    assert!(
-        started.elapsed().as_secs_f64() < 10.0,
-        "all templates must answer in well under 10s, took {:?}",
-        started.elapsed()
-    );
+    // Deterministic solver work bounds (load-independent; wall-clock < 10 s per template is
+    // enforced in `scripts/e2e/exact_missions.sh` so heavy debug-build CI load never flakes).
+    for (label, env) in [("docking-ka023", &e23), ("stance-ns13", &est)] {
+        let steps = env
+            .get("result")
+            .and_then(|r| r.get("steps_used"))
+            .and_then(Tree::as_int53)
+            .expect("steps_used integer");
+        assert!(
+            steps > 0 && steps <= 128,
+            "{label} exceeded bounded solver work budget: steps_used={steps}"
+        );
+    }
 }
 
 #[test]
@@ -835,5 +841,43 @@ fn acceptance_2_and_negative_controls_mutations_idempotency_budget_and_refusals(
             .and_then(|iv| iv.get("bracket"))
             .and_then(Tree::as_str),
         Some("[1/2, 2/3)")
+    );
+
+    // Regression 3 (MistyBirch #54538): open lower U boundary `(7/10, 1]` at `eps = 3/10`
+    // splits cleanly into certified excluded `[1/2, 7/10]`, honest undecided `(7/10, 17/20)`,
+    // and certified uniform included `[17/20, 1]` (zero false witnesses at interior U = 3/4!).
+    let (_, euopen) = new_and_synth(
+        &d,
+        &dir,
+        "open-u-lower-boundary",
+        "docking",
+        &["command_bound=1/2..1", "reading_error=3/10"],
+        "k-uopen",
+    );
+    let cuopen = verify_all_certificates(&euopen);
+    assert_eq!(cuopen.len(), 2);
+    assert!(cuopen.iter().any(|(k, _, _)| k == "finite-game"));
+    assert!(cuopen.iter().any(|(k, _, _)| k == "alias-pair"));
+    let ruopen = euopen.get("result").unwrap();
+    assert_eq!(
+        ruopen.get("excluded").and_then(Tree::as_array).unwrap()[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("[1/2, 7/10]")
+    );
+    assert_eq!(
+        ruopen.get("undecided").and_then(Tree::as_array).unwrap()[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("(7/10, 17/20)")
+    );
+    assert_eq!(
+        ruopen.get("included").and_then(Tree::as_array).unwrap()[0]
+            .get("interval")
+            .and_then(|iv| iv.get("bracket"))
+            .and_then(Tree::as_str),
+        Some("[17/20, 1]")
     );
 }

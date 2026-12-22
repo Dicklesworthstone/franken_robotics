@@ -400,10 +400,7 @@ fn mission_check(
         ("quantifiers", text(doc.quantifiers.code(tpl))),
         ("quantifier_echo", text(doc.quantifier_echo())),
         ("observation_summary", text(doc.observation_summary())),
-        (
-            "budget_steps",
-            doc.budget_steps.map_or(Tree::Null, |n| num(n)),
-        ),
+        ("budget_steps", doc.budget_steps.map_or(Tree::Null, num)),
     ]);
     estimated_envelope(
         "mission.check",

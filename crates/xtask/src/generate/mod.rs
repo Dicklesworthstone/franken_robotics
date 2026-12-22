@@ -14,6 +14,8 @@ pub mod ev_matrix;
 pub mod glossary;
 #[path = "../../../frob-conformance/src/goals.rs"]
 pub mod goals;
+#[path = "../../../frob-conformance/src/nongoals.rs"]
+pub mod nongoals;
 pub mod routes_not_taken;
 pub mod sources_summary;
 
@@ -380,6 +382,13 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &["docs/registers/HYPOTHESES.md"],
         mode: GeneratorMode::Regenerate,
         run: run_hypotheses_printout,
+    },
+    GeneratorRow {
+        name: "scope-doc",
+        input_globs: &[nongoals::NONGOALS_REGISTRY_PATH],
+        output_globs: &[nongoals::SCOPE_DOC_PATH],
+        mode: GeneratorMode::Regenerate,
+        run: run_scope_doc,
     },
 ];
 
@@ -2150,6 +2159,31 @@ fn run_hypotheses_printout(
         rel_path: OUT_REL.to_owned(),
         kind: OutputKind::WholeFile,
         marker: ExpectedMarker::LinePrefix("<!-- @generated"),
+        bytes: md.into_bytes(),
+    }]))
+}
+
+// ============================================================================
+// Row 15: scope-doc (`N00-23` -> `docs/SCOPE.md`)
+// ============================================================================
+
+fn run_scope_doc(repo_root: &Path, _inputs: &[PathBuf]) -> Result<GeneratorOutput, GeneratorError> {
+    let src_path = repo_root.join(nongoals::NONGOALS_REGISTRY_PATH);
+    if !src_path.is_file() && !repo_root.join(nongoals::SCOPE_DOC_PATH).exists() {
+        return Ok(GeneratorOutput::Regenerated(Vec::new()));
+    }
+    let loaded = nongoals::NongoalRegister::load_from_path(&src_path).map_err(|e| GeneratorError {
+        rule: RULE_DIFFERS,
+        subject: "scope-doc".to_owned(),
+        path: nongoals::NONGOALS_REGISTRY_PATH.to_owned(),
+        message: e.to_string(),
+        repair: "Fix registries/nongoals.toml so it conforms to frob.nongoals/1 and re-run `cargo xtask check-generated --generator scope-doc --write`.".to_owned(),
+    })?;
+    let md = nongoals::render_scope_markdown(&loaded);
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: nongoals::SCOPE_DOC_PATH.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix(nongoals::SCOPE_DOC_MARKER),
         bytes: md.into_bytes(),
     }]))
 }

@@ -1,0 +1,156 @@
+# Program non-goal register (`N00-23`, §6.2, `NONGOAL-01`..`NONGOAL-16`).
+#
+# Records what FrankenRobotics excludes from default scope, what is admitted in
+# bounded form behind Frontier or Moonshot feature flags (or an annex), why each
+# boundary exists, and the concrete mechanical guard + owner enforcing it.
+# Moving something into scope requires editing this registry with an ADR; a
+# Frontier or Moonshot feature without its kill gate is refused by
+# `cargo xtask check-contracts` (`N34-08`).
+#
+# Generated human-readable view: `docs/SCOPE.md` (`cargo xtask check-generated --generator scope-doc --write`).
+
+schema = "frob.nongoals/1"
+
+[[nongoal]]
+id = "NONGOAL-01"
+not_in_scope = "A photorealistic renderer"
+change = "unchanged"
+admitted = { summary = "None; hero images come from FrankenSim's path tracer offline", tier = "none", milestone = "", features = [] }
+reason = "Unchanged. Sensors need geometry-correct depth, timing and labels first. Hero images come from FrankenSim's path tracer offline."
+guard = { kind = "check-deps-core-forbidden", locator = "crates/xtask/src/workspaces.rs::FORBIDDEN_CORE_PACKAGES (core.forbidden-package, nongoal = NONGOAL-01)", due_milestone = "M0", tests = ["crates/frob-conformance/tests/nongoals.rs::rendering_crate_in_core_graph_denied"] }
+guard_owner = ["N00-23", "N34p4-02"]
+
+[[nongoal]]
+id = "NONGOAL-02"
+not_in_scope = "Full-room fluid, granular or cloth simulation inside every training world, and soft robots as primary bodies"
+change = "narrowed"
+admitted = { summary = "Cosserat rods and cables, cloth, films advected by the robot, slosh and coupled multiphysics islands at Frontier or Moonshot tier behind flags (M6); Solid counterparts (film-friction law and rigid proxies) live in core; islands run on the CPU referee for finalists only", tier = "F and M", milestone = "M6", features = [{ crate = "frob-dyn", feature = "frontier-rods", tier = "F", due_milestone = "M6" }, { crate = "frob-dyn", feature = "moonshot-cloth", tier = "M", due_milestone = "M6" }, { crate = "frob-scene", feature = "frontier-advected-film", tier = "F", due_milestone = "M6" }, { crate = "frob-scene", feature = "frontier-slosh", tier = "F", due_milestone = "M6" }, { crate = "frob-scene", feature = "moonshot-islands", tier = "M", due_milestone = "M6" }] }
+reason = "Narrowed. Bounded multiphysics mechanisms are admitted behind Frontier/Moonshot flags; full-room fluid is out of memory by orders of magnitude."
+guard = { kind = "tier-default-off-and-feature-map", locator = "crates/xtask/src/check_deps_airlock.rs (tier.default-on, N34-03), crates/xtask/src/check_contracts.rs (contract.features-mismatch, N34-08), crates/frob-conformance/src/nongoals.rs::validate_admitted_features", due_milestone = "M6", tests = ["crates/frob-conformance/tests/nongoals.rs::admitted_feature_missing_after_due_fails"] }
+guard_owner = ["N00-23", "N34-03", "N34-08", "N19a-01"]
+
+[[nongoal]]
+id = "NONGOAL-03"
+not_in_scope = "Full aerodynamics, and swimming robots"
+change = "narrowed"
+admitted = { summary = "Compact rotor port for flight at Moonshot tier (M6) behind flag", tier = "M", milestone = "M6", features = [{ crate = "frob-dyn", feature = "moonshot-rotor-port", tier = "M", due_milestone = "M6" }] }
+reason = "Narrowed. A compact rotor port for flight is admitted at Moonshot tier (M6); the flight aerodynamic crates in FrankenSim (fs-airflow, fs-airfoil, fs-airscrew, fs-wing) remain excluded from the core lockfile (FORBIDDEN_CORE_PACKAGES). Low-Mach aeroacoustics (fs-aeroac) enters the lockfile only transitively through fs-couple under frob-fsim's optional multiphysics group (admitted behind a flag under NONGOAL-02, off in every default build per fsim.default-set and tier.default-on) and is denied as a direct dependency in FORBIDDEN_DIRECT_NAMES."
+guard = { kind = "check-deps-core-forbidden-and-feature-map", locator = "crates/xtask/src/workspaces.rs::FORBIDDEN_CORE_PACKAGES (core.forbidden-package, nongoal = NONGOAL-03), crates/xtask/src/check_deps.rs::FORBIDDEN_DIRECT_NAMES (L-5.forbidden for fs-aeroac, nongoal = NONGOAL-03), fsim.default-set and tier.default-on (N34-03)", due_milestone = "M0", tests = ["crates/frob-conformance/tests/nongoals.rs::aero_crate_in_core_graph_denied", "crates/frob-conformance/tests/nongoals.rs::aeroac_direct_dependency_denied", "crates/frob-conformance/tests/nongoals.rs::multiphysics_group_off_by_default", "crates/frob-conformance/tests/nongoals.rs::aero_rows_name_frankensim_members"] }
+guard_owner = ["N00-23", "N34p4-02", "N34-03", "N34-08"]
+
+[[nongoal]]
+id = "NONGOAL-04"
+not_in_scope = "Motor actuation, safety-rated board support, hardware sign-off, ROS integration, and any real-time or hardware-in-the-loop claim"
+change = "narrowed"
+admitted = { summary = "Firmware export at Moonshot tier (M8) as an exported artifact behind a caller-owned hardware interface carrying no-authorization flags (all false); bench measurements enter only as imported data", tier = "M", milestone = "M8", features = [{ crate = "frob-foundry", feature = "moonshot-firmware-export", tier = "M", due_milestone = "M8" }] }
+reason = "Narrowed. Safety and scope require that nothing in the product can command hardware or pull hardware-I/O or ROS crates; firmware export ships strictly as an offline non-authorizing artifact."
+guard = { kind = "check-deps-l5-forbidden-and-feature-map", locator = "crates/xtask/src/check_deps.rs::FORBIDDEN_DIRECT_NAMES (L-5.forbidden, nongoal = NONGOAL-04) and tier.default-on (N34-03)", due_milestone = "M0", tests = ["crates/frob-conformance/tests/nongoals.rs::ros_client_dependency_denied", "crates/frob-conformance/tests/nongoals.rs::serial_crate_denied_anywhere"] }
+guard_owner = ["N00-23", "BD-003", "N34-03", "N34-08", "N31a-46"]
+
+[[nongoal]]
+id = "NONGOAL-05"
+not_in_scope = "A general Python API for authoring designs or driving the studio"
+change = "narrowed"
+admitted = { summary = "Optional Gymnasium-compatible environment adapter under bindings/frob-gymnasium so rival learning stacks in the ten-fold test can drive this environment; Rust VecEnv remains primary", tier = "S", milestone = "M3", features = [] }
+reason = "Narrowed. The Rust VecEnv is primary; bindings/frob-gymnasium exposes only the environment API and nothing of the design or studio verbs."
+guard = { kind = "python-binding-boundary", locator = "crates/xtask/src/check_deps.rs (L-5.python-outside-bindings, BD-003) and crates/frob-conformance/src/nongoals.rs::validate_binding_exports", due_milestone = "M0", tests = ["crates/frob-conformance/tests/nongoals.rs::binding_exports_only_env_api"] }
+guard_owner = ["N00-23", "BD-003"]
+
+[[nongoal]]
+id = "NONGOAL-06"
+not_in_scope = "Windows"
+change = "unchanged"
+admitted = { summary = "None; targets are strictly Linux x86-64 (x86_64-unknown-linux-gnu) and macOS on Apple silicon (aarch64-apple-darwin)", tier = "none", milestone = "", features = [] }
+reason = "Unchanged. Supported targets are Linux x86-64 and macOS on Apple silicon only; no cfg(windows) block or third target triple is admitted."
+guard = { kind = "target-and-cfg-windows-scan", locator = "Cargo.toml [workspace.metadata.frob].supported_targets, crates/xtask/src/workspaces.rs::SUPPORTED_TARGETS, crates/frob-conformance/src/nongoals.rs::scan_windows_cfg", due_milestone = "M0", tests = ["crates/frob-conformance/tests/nongoals.rs::third_target_triple_rejected", "crates/frob-conformance/tests/nongoals.rs::cfg_windows_block_rejected"] }
+guard_owner = ["N00-23"]
+
+[[nongoal]]
+id = "NONGOAL-07"
+not_in_scope = "Dexterous in-hand manipulation benchmarks"
+change = "narrowed"
+admitted = { summary = "Mobile-manipulation reach and carry tasks at M4 and tactile hands at Moonshot tier (M6); in-hand manipulation benchmarks stay out", tier = "M", milestone = "M6", features = [{ crate = "frob-sense", feature = "moonshot-tactile-hands", tier = "M", due_milestone = "M6" }] }
+reason = "Narrowed. Mobile-manipulation reach and carry tasks and Moonshot tactile hands are admitted; dexterous in-hand manipulation benchmarks remain out of scope."
+guard = { kind = "delegated-admission-refusal", locator = "task-family registry admission refuses task class in-hand (N24a-23, M1)", due_milestone = "M1", tests = ["crates/frob-arena/tests/task_families.rs::in_hand_task_class_refused"] }
+guard_owner = ["N24a-23", "N00-23"]
+
+[[nongoal]]
+id = "NONGOAL-08"
+not_in_scope = "General-purpose formal verification of robot controllers; full-order barrier certificates; unbounded proofs about contact chaos or learning convergence"
+change = "unchanged"
+admitted = { summary = "None beyond Lemma kernels, a short list of theorem cards, family certificates on small sub-boxes, and reduced-order shields classed Tested", tier = "none", milestone = "", features = [] }
+reason = "Unchanged in substance. Proof-kind registry restricts auditor acceptance to admitted kinds, and shields can emit only class Tested."
+guard = { kind = "delegated-auditor-proof-kind", locator = "proof-kind registry in frob-cert (N12-02, M0) rejects unlisted kinds; shields emit Tested only", due_milestone = "M0", tests = ["crates/frob-cert/tests/registry.rs::unknown_kind_rejects", "crates/frob-core/tests/proof_objects.rs::proof_kinds_match_cert_kinds_registry_doc"] }
+guard_owner = ["N12-02"]
+
+[[nongoal]]
+id = "NONGOAL-09"
+not_in_scope = "Hardware certification or authorization of any kind"
+change = "new"
+admitted = { summary = "None; every exported artifact states in machine-readable form that it authorizes nothing", tier = "none", milestone = "", features = [] }
+reason = "New. No-authorization flags serialize strictly as false and gate every exporting verb (GATE-SAFE-01)."
+guard = { kind = "delegated-no-authorization-flags", locator = "GATE-SAFE-01 no-authorization unit types and export-verb gate (frob-cert, frob-core)", due_milestone = "M0", tests = ["crates/frob-cert/tests/schema.rs::cx_115_authorization_flags_missing_or_true_rejects", "crates/frob-conformance/tests/glossary_content.rs::no_authorization_flags_are_four"] }
+guard_owner = ["GATE-SAFE-01", "N37-01"]
+
+[[nongoal]]
+id = "NONGOAL-10"
+not_in_scope = "One universal policy across all morphologies"
+change = "new"
+admitted = { summary = "None; family policies are trained and applied strictly per morphology class", tier = "none", milestone = "", features = [] }
+reason = "New. Out of reach at an affordable pretraining budget; family policies are scoped per morphology class only."
+guard = { kind = "delegated-refusal", locator = "train.family and policy.apply refuse cross-class designs with FROB-REF-534 (BD-320, M4)", due_milestone = "M4", tests = ["crates/frob-learn/tests/family_class_bound.rs::cross_class_design_declined_534"] }
+guard_owner = ["BD-320"]
+
+[[nongoal]]
+id = "NONGOAL-11"
+not_in_scope = "Certified isotropic paving of a high-dimensional design box"
+change = "new"
+admitted = { summary = "None; family answers are built per constraint within the split-set cap", tier = "none", milestone = "", features = [] }
+reason = "New. Out of reach beyond a split set of about six parameters; region-certificate lane refuses split sets above --split-cap and reports the weak-variable enclosure instead."
+guard = { kind = "delegated-refusal", locator = "region-certificate lane enforces --split-cap and reports weak-variable enclosure (N25e-24, M4)", due_milestone = "M4", tests = ["crates/frob-mission/tests/region_split_cap.rs::split_set_above_cap_refused"] }
+guard_owner = ["N25e-24"]
+
+[[nongoal]]
+id = "NONGOAL-12"
+not_in_scope = "Half-precision or tensor-core arithmetic for contact"
+change = "new"
+admitted = { summary = "None; refuted (kernel dialect has no 16-bit float type)", tier = "none", milestone = "", features = [] }
+reason = "New. Refuted; half-precision and tensor-core arithmetic are excluded from contact kernels and rejected by the shared kernel dialect lint."
+guard = { kind = "delegated-dialect-lint", locator = "frob-kernels shared dialect lint rejects 16-bit float types (BD-013 M0, completed by N21a-10 M2)", due_milestone = "M0", tests = ["crates/frob-kernels/tests/prelude.rs::prelude_bad_dialect_fixtures_all_rejected", "crates/frob-kernels/tests/prelude.rs::dialect_sources_are_clean"] }
+guard_owner = ["BD-013", "N21a-10"]
+
+[[nongoal]]
+id = "NONGOAL-13"
+not_in_scope = "Per-design kernel specialization as the default path"
+change = "new"
+admitted = { summary = "Survivors only behind Frontier feature flag if M2 profile share is at least one third (KILL-SPECIALIZE)", tier = "F", milestone = "M4", features = [{ crate = "frob-kernels", feature = "frontier-specialize", tier = "F", due_milestone = "M4" }] }
+reason = "New. Recursion-only specialization is capped near 1.2x; default step plan stays data-driven unless our own M2 profile justifies specialization (>= 1/3 share)."
+guard = { kind = "delegated-profile-gate-and-tier-default-off", locator = "tier.default-on (N34-03) and profile-share >= 1/3 condition on specialize (N21c-16, N21c-18 KILL-SPECIALIZE, M4)", due_milestone = "M4", tests = ["crates/frob-kernels/tests/specialize_gate.rs::specialize_requires_one_third_profile_share"] }
+guard_owner = ["N34-03", "N21c-16", "N21c-18"]
+
+[[nongoal]]
+id = "NONGOAL-14"
+not_in_scope = "Sampling-based control as a stand-in evaluator for a trained policy. The delivered-controller lane is the one exception"
+change = "new"
+admitted = { summary = "Delivered-controller lane only with a frozen planner record (BET-27, GATE-REFLEX-06)", tier = "S", milestone = "M4", features = [] }
+reason = "New. Sampling control costs thousands of policy rollouts per simulated second; acceptance requests citing sampling episodes without a frozen planner record are refused (FROB-REF-817)."
+guard = { kind = "delegated-refusal", locator = "acceptance request without frozen planner record refused with FROB-REF-817 (GATE-REFLEX-06, BET-27, M4)", due_milestone = "M4", tests = ["crates/frob-control/tests/sampling_acceptance.rs::sampling_without_frozen_planner_refused_817"] }
+guard_owner = ["BET-27", "GATE-REFLEX-06"]
+
+[[nongoal]]
+id = "NONGOAL-15"
+not_in_scope = "Gradients through contact in the rigid core before M6"
+change = "carried"
+admitted = { summary = "Step adjoints at Moonshot tier (M6) behind flag if rigid legged co-design shows contact gradients beating population methods", tier = "M", milestone = "M6", features = [{ crate = "frob-dyn", feature = "moonshot-step-adjoint", tier = "M", due_milestone = "M6" }] }
+reason = "Carried from the parked list. Revisited at M6 behind feature flag; no core verb returns a derivative through a contact event without a validity label."
+guard = { kind = "delegated-validity-label-and-tier-default-off", locator = "tier.default-on (N34-03), doctrine D-15 derivative validity label (N10a-04 M2), and reverse-sweep labels (N16c-25 M6)", due_milestone = "M2", tests = ["crates/frob-conformance/tests/doctrine_d15.rs::contact_derivative_requires_validity_label"] }
+guard_owner = ["N34-03", "N10a-04", "N16c-25"]
+
+[[nongoal]]
+id = "NONGOAL-16"
+not_in_scope = "Simulated humans as validated agents; browser-based CAD sculpting"
+change = "new"
+admitted = { summary = "Scripted kinematic humans appear as scenario dressing only; no requirement may quantify over a human's response", tier = "none", milestone = "", features = [] }
+reason = "New. Scene actors of kind human are strictly kinematic and labelled scripted; claims quantifying over human responses are refused."
+guard = { kind = "delegated-refusal", locator = "requirement atom, metric, or column whose subject is an actor refused with actor-subject-claim (N38a-33, M6)", due_milestone = "M6", tests = ["crates/frob-conformance/tests/actor_subject.rs::human_actor_subject_claim_refused"] }
+guard_owner = ["N38a-33"]

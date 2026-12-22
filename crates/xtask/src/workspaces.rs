@@ -67,6 +67,11 @@ const LEGACY_STEP1_TOOLCHAIN_REPLACEMENT: &str =
 pub const ROUTES_NOT_TAKEN_PATH: &str = "registries/routes_not_taken.toml";
 pub const NONGOALS_PATH: &str = "registries/nongoals.toml";
 
+/// Closed set of supported target triples (`N00-23`, `NONGOAL-06`).
+///
+/// Linux x86-64 and macOS on Apple silicon only; Windows and any third triple are rejected.
+pub const SUPPORTED_TARGETS: &[&str] = &["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"];
+
 /// One Rust workspace row in the repository's closed workspace table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceRow {
@@ -310,23 +315,38 @@ impl ForbiddenPackage {
 /// keep no second deny list anywhere.
 pub const FORBIDDEN_CORE_PACKAGES: &[ForbiddenPackage] = &[
     ForbiddenPackage::route("ash", "ROUTE-SPARK-WGPU"),
+    ForbiddenPackage::nongoal("bevy*", "NONGOAL-01"),
     ForbiddenPackage::annex("block", "spark-metal"),
     ForbiddenPackage::route("burn*", "ROUTE-SPARK-RUSTGPU-BURN"),
     ForbiddenPackage::annex("cpython", "bindings"),
     ForbiddenPackage::route("cubecl*", "ROUTE-SPARK-RUSTGPU-BURN"),
     ForbiddenPackage::annex("cudarc", "spark-cuda"),
+    // FrankenSim flight/aerodynamics crates (N00-23, NONGOAL-03). Note: `fs-aeroac` is
+    // low-Mach aeroacoustics (not flight aerodynamics) and enters the core Cargo.lock only
+    // transitively via `fs-couple` under `frob-fsim`'s optional `multiphysics` airlock group
+    // (N33a-11, off in every default build). Direct use of `fs-aeroac` by any workspace crate
+    // is denied in `crates/xtask/src/check_deps.rs::FORBIDDEN_DIRECT_NAMES` (`NONGOAL-03`).
+    ForbiddenPackage::nongoal("fs-airflow", "NONGOAL-03"),
+    ForbiddenPackage::nongoal("fs-airfoil", "NONGOAL-03"),
+    ForbiddenPackage::nongoal("fs-airscrew", "NONGOAL-03"),
+    ForbiddenPackage::nongoal("fs-wing", "NONGOAL-03"),
     ForbiddenPackage::annex("fsym-*", "derive"),
     ForbiddenPackage::annex("ft-kernel-metal", "spark-metal"),
+    ForbiddenPackage::nongoal("glium", "NONGOAL-01"),
+    ForbiddenPackage::nongoal("glow", "NONGOAL-01"),
+    ForbiddenPackage::nongoal("kiss3d", "NONGOAL-01"),
     ForbiddenPackage::annex("metal", "spark-metal"),
     ForbiddenPackage::annex("numpy", "bindings"),
     ForbiddenPackage::annex("objc2-metal", "spark-metal"),
     ForbiddenPackage::route("opencl3", "ROUTE-SPARK-WGPU"),
     ForbiddenPackage::annex("pyo3", "bindings"),
     ForbiddenPackage::annex("pyo3-*", "bindings"),
+    ForbiddenPackage::nongoal("rend3*", "NONGOAL-01"),
     ForbiddenPackage::annex("rustpython*", "bindings"),
     ForbiddenPackage::route("shader-slang*", "ROUTE-SPARK-SLANG"),
     ForbiddenPackage::route("slang-*", "ROUTE-SPARK-SLANG"),
     ForbiddenPackage::route("spirv-std", "ROUTE-SPARK-RUSTGPU-BURN"),
+    ForbiddenPackage::nongoal("three-d", "NONGOAL-01"),
     ForbiddenPackage::route("vulkano", "ROUTE-SPARK-WGPU"),
     ForbiddenPackage::route("wgpu", "ROUTE-SPARK-WGPU"),
     ForbiddenPackage::route("wgpu-*", "ROUTE-SPARK-WGPU"),

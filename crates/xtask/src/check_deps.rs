@@ -832,6 +832,75 @@ pub const FORBIDDEN_DIRECT_NAMES: &[ForbiddenNameRow] = &[
         pattern: "nalgebra-lapack",
         reason: "L-5:blas-lapack",
     },
+    // Hardware-I/O crates for serial, CAN, GPIO, and USB devices (N00-23, NONGOAL-04).
+    ForbiddenNameRow {
+        pattern: "serialport",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "tokio-serial",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "mio-serial",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "socketcan",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "rppal",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "gpio-cdev",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "i2cdev",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "spidev",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "linux-embedded-hal",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "rusb",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "hidapi",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    // ROS client crates (N00-23, NONGOAL-04).
+    ForbiddenNameRow {
+        pattern: "rclrs",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "r2r",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "ros2-client",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    ForbiddenNameRow {
+        pattern: "rosrust",
+        reason: "nongoal = \"NONGOAL-04\"",
+    },
+    // Low-Mach aeroacoustics crate (N00-23, NONGOAL-03 delegated decision): enters the core
+    // Cargo.lock only transitively via fs-couple under frob-fsim's optional `multiphysics`
+    // group (off by default), and is denied as a direct dependency by any workspace crate.
+    ForbiddenNameRow {
+        pattern: "fs-aeroac",
+        reason: "nongoal = \"NONGOAL-03\"",
+    },
 ];
 
 /// Python interpreter and numpy binding patterns permitted only in `bindings/frob-gymnasium`.
@@ -2285,9 +2354,16 @@ pub fn pattern_matches(pattern: &str, name: &str) -> bool {
 
 #[must_use]
 pub fn match_forbidden_direct_name(name: &str) -> Option<&'static ForbiddenNameRow> {
+    // Prefer exact-name entries over prefix wildcards so specific non-goal rows
+    // (such as `tokio-serial` under NONGOAL-04) report their exact reason before `tokio-*`.
     FORBIDDEN_DIRECT_NAMES
         .iter()
-        .find(|row| pattern_matches(row.pattern, name))
+        .find(|row| !row.pattern.ends_with('*') && row.pattern == name)
+        .or_else(|| {
+            FORBIDDEN_DIRECT_NAMES
+                .iter()
+                .find(|row| row.pattern.ends_with('*') && pattern_matches(row.pattern, name))
+        })
 }
 
 #[must_use]

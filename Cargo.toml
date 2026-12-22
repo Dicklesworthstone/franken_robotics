@@ -43,6 +43,10 @@ asupersync = { path = "../asupersync" }
 unsafe_code = "deny"
 deprecated = "deny"
 
+# Supported target triples (N00-23, NONGOAL-06: Linux x86-64 and macOS on Apple silicon only).
+[workspace.metadata.frob]
+supported_targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
 # Rule L-7 (N34-05): library crates never print or leak debug output.
 # Console-owning binary roots explicitly allow print_stdout/print_stderr at crate root.
 [workspace.lints.clippy]

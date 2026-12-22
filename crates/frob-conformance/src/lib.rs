@@ -136,6 +136,7 @@ pub mod known_answers;
 pub mod late_review;
 #[cfg(feature = "launch")]
 pub mod launch;
+pub mod nongoals;
 pub mod obligations;
 pub mod oracle;
 pub mod oracles;

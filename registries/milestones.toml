@@ -33,6 +33,8 @@ stop_rule = "Re-plan before M1 if INT-FSIM-01 cannot pass within two weeks and t
 started = ""
 exited = ""
 exit_record = ""
+needs_note = "Nothing is relied on. The one toolchain T is chosen. FrankenSim, asupersync, FrankenSQLite, FrankenTorch's Metal gateway, `cudarc`, FrankenSymPy, fastmcp_rust and franken_numpy are admitted. The two P0 upstream work items are done in their repositories: FD-FMCP-01 (fastmcp_rust onto T) and FD-ASUP-01 (one asupersync version)"
+if_missing = { text = "A failed admission is the result, and its fallback is decided here", routes = ["KILL-FSIM", "KILL-MCP"] }
 
 [[milestone]]
 id = "M1"
@@ -47,6 +49,8 @@ stop_rule = "The schedule gate (BET-12). Beyond it: re-plan the mission chapter 
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "CLI only; no kernel certificates. The mission slice is unaffected, because `frob-verify` uses the standard library alone", routes = ["KILL-FSIM", "KILL-MCP"] }
 
 [[milestone]]
 id = "M2"
@@ -61,6 +65,8 @@ stop_rule = "Stop feature work on the device tier and redo thesis arithmetic wit
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "The no-GPU variant of M2; KILL-KIR; KILL-METAL", routes = ["variant:no-gpu", "KILL-KIR", "KILL-METAL"] }
 
 [[milestone]]
 id = "M3"
@@ -75,6 +81,8 @@ stop_rule = "The partial gate decides by the rule written before it runs. A meas
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "Local implementations against the same known answers; KILL-MCP; KILL-TUI; plain Three.js", routes = ["KILL-MCP", "KILL-TUI"] }
 
 [[milestone]]
 id = "M4"
@@ -89,6 +97,8 @@ stop_rule = "If KILL-RANK fires for every class and KILL-FAMILY fires as well, r
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "The numerical lane of KILL-SYNTH-LINKAGE; policies are exchanged in the native checkpoint format only", routes = ["KILL-SYNTH-LINKAGE"] }
 
 [[milestone]]
 id = "M5"
@@ -103,6 +113,8 @@ stop_rule = "Nothing here stops the program: every lane has a fallback that ship
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "KILL-LEMMA; KILL-REFLECT; KILL-INGEST; the Foundry kill gates", routes = ["KILL-LEMMA", "KILL-REFLECT", "KILL-INGEST"] }
 
 [[milestone]]
 id = "M6"
@@ -117,6 +129,8 @@ stop_rule = "An epic stops when its pilot falsifier holds or its kill gate fires
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "The epic is not funded", routes = ["epic:unfunded"] }
 
 [[milestone]]
 id = "M7"
@@ -131,6 +145,8 @@ stop_rule = "A tournament is not stopped by an interim number. It is voided and 
 started = ""
 exited = ""
 exit_record = ""
+needs_note = "Every pin and T frozen for the length of the tournament"
+if_missing = { text = "A pin move or a toolchain train voids the runs it spans", routes = ["freeze:void-spanning-runs"] }
 
 [[milestone]]
 id = "M8"
@@ -145,3 +161,5 @@ stop_rule = "Per epic, by its stop rule. Pauses whenever M4 or M7 is slipping."
 started = ""
 exited = ""
 exit_record = ""
+needs_note = ""
+if_missing = { text = "The epic is not funded", routes = ["epic:unfunded"] }

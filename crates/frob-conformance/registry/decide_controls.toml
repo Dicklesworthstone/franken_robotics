@@ -247,7 +247,7 @@ second_disposition = "first-control"
 second_nc = ""
 counting_row = false
 date = "2026-12-22"
-note = "Overcounting wheel kinetic energy at body-equivalent mass gives 0.360 + 0.144 = 0.504 J > 0.471 J."
+note = "Counting 2 kg of equivalent mass per wheel at 0.30 m/s adds 4 × 0.5 × 2 × 0.30² = 0.360 J of spin energy to 0.360 J of translation, giving 0.720 J > 0.471 J."
 
 [[row]]
 ka = "KA-611"

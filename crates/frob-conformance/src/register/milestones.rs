@@ -209,6 +209,13 @@ impl fmt::Display for RationalWeeks {
     }
 }
 
+/// Missing-foundation policy recorded on a milestone row (`N40-07`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IfMissingPolicy {
+    pub text: String,
+    pub routes: Vec<String>,
+}
+
 /// One `[[milestone]]` row of `registries/milestones.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MilestoneRow {
@@ -224,6 +231,8 @@ pub struct MilestoneRow {
     pub started: String,
     pub exited: String,
     pub exit_record: String,
+    pub needs_note: String,
+    pub if_missing: IfMissingPolicy,
 }
 
 /// One append-only `[[amendment]]` overriding a milestone's planning estimate (`N40-06`).
@@ -601,6 +610,38 @@ impl MilestoneRegistry {
 
         Ok(())
     }
+
+    /// Validate that every milestone row carries `N40-07`'s `needs_note` and `if_missing`
+    /// metadata (`M0` and `M7` non-empty `needs_note`, the other seven empty; all nine
+    /// non-empty `if_missing.text`).
+    pub fn validate_firewall_fields(&self) -> Result<(), MilestoneError> {
+        for row in &self.milestones {
+            let id = row.id;
+            let expects_note = matches!(id, MilestoneId::M0 | MilestoneId::M7);
+            if expects_note && row.needs_note.trim().is_empty() {
+                return Err(MilestoneError::Schema {
+                    context: id.as_str().to_owned(),
+                    field: "needs_note".to_owned(),
+                    message: format!("milestone `{id}` must declare a non-empty `needs_note`"),
+                });
+            }
+            if !expects_note && !row.needs_note.trim().is_empty() {
+                return Err(MilestoneError::Schema {
+                    context: id.as_str().to_owned(),
+                    field: "needs_note".to_owned(),
+                    message: format!("milestone `{id}` must have an empty `needs_note`"),
+                });
+            }
+            if row.if_missing.text.trim().is_empty() {
+                return Err(MilestoneError::Schema {
+                    context: id.as_str().to_owned(),
+                    field: "if_missing.text".to_owned(),
+                    message: format!("milestone `{id}` must declare non-empty `if_missing.text`"),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Top-level convenience loader (`register::milestones::load`).
@@ -728,6 +769,25 @@ fn parse_milestone_row(tbl: Table, idx: usize) -> Result<MilestoneRow, Milestone
     let exit_record = f
         .require_str("exit_record")
         .map_err(|e| MilestoneError::Toml(e.to_string()))?;
+    let needs_note = f
+        .opt_str("needs_note")
+        .map_err(|e| MilestoneError::Toml(e.to_string()))?
+        .unwrap_or_default();
+    let if_missing = match f
+        .opt_table("if_missing")
+        .map_err(|e| MilestoneError::Toml(e.to_string()))?
+    {
+        Some(im_tbl) => {
+            let im_ctx = format!("{row_ctx}.if_missing");
+            let mut im = Fields::new(im_tbl, &im_ctx);
+            let text = require_non_empty(&mut im, "text", &im_ctx)?;
+            let routes = require_str_array(&mut im, "routes", &im_ctx)?;
+            im.finish()
+                .map_err(|e| MilestoneError::Toml(e.to_string()))?;
+            IfMissingPolicy { text, routes }
+        }
+        None => IfMissingPolicy::default(),
+    };
     f.finish()
         .map_err(|e| MilestoneError::Toml(e.to_string()))?;
 
@@ -760,6 +820,8 @@ fn parse_milestone_row(tbl: Table, idx: usize) -> Result<MilestoneRow, Milestone
         started,
         exited,
         exit_record,
+        needs_note,
+        if_missing,
     })
 }
 
@@ -1434,5 +1496,41 @@ controls = ["NC-0001"]
                     && v.gate_id.as_deref() == Some("GATE-TEST-01")),
             "expected threshold-cites-weeks naming GATE-TEST-01, got {errs2:?}"
         );
+    }
+
+    #[test]
+    fn firewall_fields_present() {
+        let reg = committed_registry();
+        reg.validate_firewall_fields().expect(
+            "committed milestones.toml must declare needs_note and if_missing on all 9 rows",
+        );
+        assert!(!reg.row(MilestoneId::M0).needs_note.is_empty());
+        assert!(!reg.row(MilestoneId::M7).needs_note.is_empty());
+        for m in [
+            MilestoneId::M1,
+            MilestoneId::M2,
+            MilestoneId::M3,
+            MilestoneId::M4,
+            MilestoneId::M5,
+            MilestoneId::M6,
+            MilestoneId::M8,
+        ] {
+            assert!(reg.row(m).needs_note.is_empty());
+        }
+        assert!(
+            reg.row(MilestoneId::M2)
+                .if_missing
+                .routes
+                .contains(&"variant:no-gpu".to_owned())
+        );
+
+        // Negative control: empty M0 needs_note fails validate_firewall_fields.
+        let mut bad = reg;
+        bad.milestones[MilestoneId::M0.index()].needs_note.clear();
+        let err = bad.validate_firewall_fields().unwrap_err();
+        assert!(matches!(
+            err,
+            MilestoneError::Schema { ref field, .. } if field == "needs_note"
+        ));
     }
 }

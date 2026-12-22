@@ -226,6 +226,73 @@ fn wheel_loop_host_standin_row() {
     assert!(res.is_ok(), "{}", res.unwrap_err());
 }
 
+#[test]
+fn fixture_one_controls_require_the_complete_failed_measurement() {
+    // Compute the mutant readings from the fixture, independently of the seven
+    // G1 evaluators. In particular, 222.22 alone occurs in the clean row too.
+    let (controls, _) = Controls::load(&workspace_root()).expect("load real controls.toml");
+    let ratio = 75.0 / 60.0;
+    let mass = 5.0 + 2.2 + 2.0 * 0.2 * (1.0 + ratio);
+    let force = |mm: u32| 0.2 * 6.0 * 1000.0 / f64::from(mm);
+    let slope = 2.0 * 0.2 * 2.0 / 0.060_f64.powi(2);
+    let lever = |mm: u32| (2.0 * f64::from(mm) * 12.0).sqrt();
+    let energy = 0.5 * (8.0 + 4.0 * 2.0) * 0.30_f64.powi(2);
+    let wrong_sign = 20 - 4 + 16;
+    let cases = [
+        ("NC-2662", "KA-602", "host", format!(
+            "mass roll-up reported A=8.000 kg, B={mass:.3} kg, ratio={ratio:.4} against 8.000 kg, 8.225 kg, 1.5625"
+        ), "B=8.100", "B=8.225"),
+        ("NC-2663", "KA-603", "referee", format!(
+            "tread force cap reported {:.0} N and {:.0} N against 40 N and 32 N (one driven wheel)",
+            force(60), force(75)
+        ), "16 N", "32 N"),
+        ("NC-2664", "KA-604", "referee", format!(
+            "force slope reported {slope:.2} and {slope:.2} N/(m/s) against 222.22 and 142.22"
+        ), "and 222.22", "and 142.22"),
+        ("NC-2665", "KA-605", "host", format!(
+            "lip lever reported {:.3} mm and {:.3} mm against 36.000 mm and 40.694 mm (h^2 dropped)",
+            lever(60), lever(75)
+        ), "42.426", "42.427"),
+        ("NC-2666", "KA-608", "host",
+            "creep-feasible minimum offset reported 0.00 mm against 23.0 mm (trailing-axle term omitted, wider set)".to_owned(),
+            "0.00 mm", "10.00 mm"),
+        ("NC-2667", "KA-609", "host", format!(
+            "available energy {energy:.3} J vs needed 0.471 J (exact 0.378 J; wheel spin overcounted)"
+        ), "0.471", "0.4711"),
+        ("NC-2668", "KA-611", "host", format!(
+            "power ledger did not close (bus=3/8 A, V_t=8 V, imbalance={wrong_sign} W != 0)"
+        ), "32 W", "-32 W"),
+    ];
+    for (id, ka, site, detail, measured, other) in cases {
+        let control = controls.get(id).unwrap();
+        assert_eq!(control.seed, ka);
+        let header = format!("tier=G1 filter={ka} seed=0");
+        let entry = format!("entry ka:{ka}@{site} [{site}]: fail diff={ka} failed: {detail}");
+        let counts = "counts: pass=0 fail=1 refused=0 skipped=0 obligations=0";
+        let run = format!("{header}\n  {entry}\n{counts}\n");
+        assert_eq!(control.expect, entry);
+        assert!(expect_matches(&control.expect, &run), "{id}: {run}");
+        let logged = format!("{run}receipt: run.json\n");
+        assert!(expect_matches(&control.expect, &logged), "{id}: {logged}");
+        for unrelated in [
+            entry,
+            run.replacen(measured, other, 1),
+            run.replace("filter=", "filter=another-"),
+            run.replace(&format!("@{site}"), "@other"),
+            run.replace("fail diff=", "pass diff="),
+            run.replace("fail=1", "fail=2"),
+            run.replace("  entry", "panic quoting entry"),
+            format!("{run}{run}"),
+            format!("{logged}unexpected panic\n"),
+        ] {
+            assert!(
+                !expect_matches(&control.expect, &unrelated),
+                "{id}: {unrelated}"
+            );
+        }
+    }
+}
+
 // ============================================================================
 // 1. Five control kinds: real physics/math evaluators
 // ============================================================================
@@ -258,19 +325,28 @@ fn mutation_caught_wheel_loop() {
     // its KA-610 host row, independently of the M0 analytic stand-in above.
     let root = workspace_root();
     let (controls, _) = Controls::load(&root).expect("load real controls.toml");
+    let gates = GateRegistry::load(&root).expect("load real gates.toml");
+    let gate = gates.get("GATE-ARENA-04").expect("Fixture 1 gate");
     let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
     cfg.allow_m0_host_standin = false;
     cfg.cargo_target_dir = Some(shared_planted_target_dir("wheel-loop"));
-    let verdict = run_controls_for_gate_default("GATE-ARENA-04", true, &controls, &cfg);
-    assert_eq!(verdict.lines.len(), 1);
-    assert_eq!(verdict.lines[0].id, "NC-0412");
-    assert_eq!(
-        verdict.lines[0].status,
-        ControlStatus::Caught,
-        "NC-0412 must be caught by the actuator-backed G1 row: {:?}",
-        verdict.lines[0]
-    );
-    let observed = &verdict.lines[0].observed;
+    let verdict = run_controls_for_gate_default(&gate.id, true, &controls, &cfg);
+    // Fixture 1 also exercises the other Arena laws. Check the entire sorted
+    // roster against the gate before inspecting the wheel-loop measurement.
+    let mut registered: Vec<_> = gate.controls.iter().collect();
+    registered.sort_unstable();
+    let emitted: Vec<_> = verdict.lines.iter().map(|line| &line.id).collect();
+    assert_eq!(emitted, registered);
+    for line in &verdict.lines {
+        assert_eq!(line.gate, gate.id);
+        assert_eq!(line.status, ControlStatus::Caught, "{line:?}");
+    }
+    let wheel = verdict
+        .lines
+        .iter()
+        .find(|line| line.id == "NC-0412")
+        .expect("Fixture 1 must exercise the actuator-backed wheel-loop control");
+    let observed = &wheel.observed;
     assert!(observed.contains("ka:KA-610@host"), "{observed}");
     assert!(observed.contains("spectral radius 1.497"), "{observed}");
     assert!(

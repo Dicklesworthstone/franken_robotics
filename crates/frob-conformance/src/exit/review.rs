@@ -23,10 +23,16 @@ use frob_core::registry::toml::{self, Table, Value as TomlValue};
 use crate::doctrine::d6::moonshot_cap_status;
 use crate::e2e::json::{JsonValue, obj};
 use crate::exit::close_audit::normalize_close_reason;
+use crate::exit::firewall::{
+    FirewallEvalOptions, STACK_LOCK_PATH, evaluate_workspace_firewall, parse_campaign_runs_json,
+};
 use crate::exit::open::{self, DueReading, Milestone};
 use crate::exit::risks;
+use crate::gates_v0::GATES_PATH;
 use crate::register::is_session_implementer;
-use crate::register::milestones::{MilestoneEvent, MilestoneId, MilestoneRegistry};
+use crate::register::milestones::{
+    MILESTONES_PATH, MilestoneEvent, MilestoneId, MilestoneRegistry,
+};
 use crate::verbs::{parse_json_strict, to_canonical_json};
 
 /// Schema identifier of `scripts/exit/checks.toml` (`N40-05` §5a).
@@ -1001,9 +1007,53 @@ pub fn eval_firewall_over_graph(
     }
 }
 
-/// Scan workspace `crates/*/Cargo.toml` manifests under `root` and evaluate `firewall(Mn)`.
+fn milestone_to_id(m: Milestone) -> MilestoneId {
+    match m {
+        Milestone::M0 => MilestoneId::M0,
+        Milestone::M1 => MilestoneId::M1,
+        Milestone::M2 => MilestoneId::M2,
+        Milestone::M3 => MilestoneId::M3,
+        Milestone::M4 => MilestoneId::M4,
+        Milestone::M5 => MilestoneId::M5,
+        Milestone::M6 => MilestoneId::M6,
+        Milestone::M7 => MilestoneId::M7,
+        Milestone::M8 => MilestoneId::M8,
+    }
+}
+
+/// Evaluate `firewall(Mn)` over `root`: when `franken-stack.lock`, `registries/milestones.toml`,
+/// and `registries/gates.toml` are present, runs the full six-step `N40-07` dependency firewall
+/// (`exit::firewall::evaluate_workspace_firewall`); otherwise falls back to scanning workspace
+/// `crates/*/Cargo.toml` manifests via [`eval_firewall_over_graph`].
 #[must_use]
 pub fn eval_firewall_workspace(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
+    if root.join(STACK_LOCK_PATH).is_file()
+        && root.join(MILESTONES_PATH).is_file()
+        && root.join(GATES_PATH).is_file()
+    {
+        let opts = FirewallEvalOptions::default();
+        return match evaluate_workspace_firewall(
+            root,
+            milestone_to_id(milestone),
+            None,
+            None,
+            &opts,
+            false,
+        ) {
+            Ok(report) => report.to_attached_check_payload(),
+            Err(err) => AttachedCheckPayload {
+                check: "firewall".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Dependency firewall evaluation failed: {err}"),
+                blocks: vec![CheckBlock {
+                    id: "firewall".into(),
+                    reason: err,
+                }],
+                warnings: Vec::new(),
+            },
+        };
+    }
+
     let mut graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let crates_dir = root.join("crates");
     if let Ok(rd) = fs::read_dir(&crates_dir) {
@@ -1577,10 +1627,26 @@ pub fn run_cli<W1: Write, W2: Write>(
     let Some(sub) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "usage: exit_review <run|check-moonshot-cap|check-risks-complete|check-open-complete|check-firewall|check-owner-calendar> <M0..M8> [--root <dir>] [--reviewer <session>] [--checks <path>] [--out-dir <dir>] [--json]"
+            "usage: exit_review <run|check-moonshot-cap|check-risks-complete|check-open-complete|check-firewall|firewall-report|check-owner-calendar|hash-blake3> <M0..M8|path> [--root <dir>] [--reviewer <session>] [--checks <path>] [--out-dir <dir>] [--metadata <path>] [--target-crates <csv>] [--campaign-runs <path>] [--skip-delegate] [--skip-missing-route] [--json]"
         );
         return Err(2);
     };
+    if sub == "hash-blake3" {
+        let Some(p) = args.get(1) else {
+            let _ = writeln!(err, "exit_review hash-blake3: missing <path>");
+            return Err(2);
+        };
+        return match fs::read(p) {
+            Ok(bytes) => {
+                let _ = writeln!(out, "{}", hash_blob(&bytes).to_hex());
+                Ok(())
+            }
+            Err(e) => {
+                let _ = writeln!(err, "exit_review hash-blake3 `{p}`: {e}");
+                Err(2)
+            }
+        };
+    }
     let Some(ms_raw) = args.get(1) else {
         let _ = writeln!(err, "exit_review {sub}: missing milestone <M0..M8>");
         return Err(2);
@@ -1597,6 +1663,11 @@ pub fn run_cli<W1: Write, W2: Write>(
     let mut reviewer = std::env::var("FROB_SESSION").unwrap_or_else(|_| "fresh-reviewer".into());
     let mut checks_path: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
+    let mut metadata_path: Option<PathBuf> = None;
+    let mut target_crates: Option<Vec<String>> = None;
+    let mut campaign_runs_path: Option<PathBuf> = None;
+    let mut skip_delegate = false;
+    let mut skip_missing_route = false;
     let mut json_mode = false;
     let mut i = 2usize;
     while i < args.len() {
@@ -1633,6 +1704,38 @@ pub fn run_cli<W1: Write, W2: Write>(
                 };
                 out_dir = Some(PathBuf::from(v));
             }
+            "--metadata" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--metadata requires a JSON file path");
+                    return Err(2);
+                };
+                metadata_path = Some(PathBuf::from(v));
+            }
+            "--target-crates" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--target-crates requires a comma-separated list");
+                    return Err(2);
+                };
+                target_crates = Some(
+                    v.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+            "--campaign-runs" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--campaign-runs requires a JSON file path");
+                    return Err(2);
+                };
+                campaign_runs_path = Some(PathBuf::from(v));
+            }
+            "--skip-delegate" => skip_delegate = true,
+            "--skip-missing-route" => skip_missing_route = true,
             "--json" => json_mode = true,
             other => {
                 let _ = writeln!(err, "exit_review: unknown option `{other}`");
@@ -1651,6 +1754,61 @@ pub fn run_cli<W1: Write, W2: Write>(
             emit_payload(&eval_open_complete_check(&root, milestone), out, err)
         }
         "check-firewall" => emit_payload(&eval_firewall_workspace(&root, milestone), out, err),
+        "firewall-report" => {
+            let mut opts = FirewallEvalOptions {
+                skip_missing_foundation_step: skip_missing_route,
+                ..FirewallEvalOptions::default()
+            };
+            if let Some(ref cp) = campaign_runs_path {
+                let bytes = match fs::read(cp) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let _ = writeln!(err, "read --campaign-runs `{}`: {e}", cp.display());
+                        return Err(2);
+                    }
+                };
+                match parse_campaign_runs_json(&bytes) {
+                    Ok(runs) => opts.campaign_runs = runs,
+                    Err(e) => {
+                        let _ = writeln!(err, "parse --campaign-runs: {e}");
+                        return Err(2);
+                    }
+                }
+            }
+            match evaluate_workspace_firewall(
+                &root,
+                milestone_to_id(milestone),
+                metadata_path.as_deref(),
+                target_crates.as_deref(),
+                &opts,
+                skip_delegate,
+            ) {
+                Ok(report) => {
+                    if json_mode {
+                        match report.to_canonical_json() {
+                            Ok(j) => {
+                                let _ = writeln!(out, "{j}");
+                            }
+                            Err(e) => {
+                                let _ = writeln!(err, "encode firewall report JSON: {e}");
+                                return Err(9);
+                            }
+                        }
+                    } else {
+                        let _ = write!(
+                            out,
+                            "{}",
+                            crate::exit::firewall::render_foundations_section(&report)
+                        );
+                    }
+                    if report.passed() { Ok(()) } else { Err(3) }
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "firewall-report: {e}");
+                    Err(3)
+                }
+            }
+        }
         "check-owner-calendar" => {
             emit_payload(&eval_owner_calendar_check(&root, milestone), out, err)
         }

@@ -23,6 +23,7 @@ use frob_conformance::exit::fallback_exits::{
     ALL_DEFAULTS_MILESTONES, EXPECTED_FALLBACK_EXIT_COUNT, EXPECTED_REHEARSAL_COUNT,
     canonical_fallback_exit_rows, validate_fallback_exit_table,
 };
+use frob_conformance::exit::firewall::{STACK_LOCK_PATH, StackLockView, firewall_view};
 use frob_conformance::exit::open::{self, OPEN_PATH};
 use frob_conformance::exit::query::{
     EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
@@ -181,8 +182,8 @@ pub struct RegisterKaBinding {
 
 impl RegisterKaBinding {
     /// Evaluate this row against `root`, distinguishing real passes, honest `Unbound` rows whose
-    /// pinning implementation is absent (`KA-863`/N40-05, `KA-866`/N40-07, `KA-868`/N40-08,
-    /// `KA-869`/N40-08, `KA-873`/N40-11, `KA-878`/N40-35), and real failures.
+    /// pinning implementation is absent (`KA-863`/N40-05, `KA-868`/N40-08, `KA-869`/N40-08,
+    /// `KA-873`/N40-11, `KA-878`/N40-35), and real failures. `KA-866`/N40-07 is bound live.
     #[must_use]
     pub fn eval_checked(&self, root: &Path) -> RowEval {
         match self.id {
@@ -1326,33 +1327,41 @@ pub fn eval_ka_865(root: &Path) -> Result<String, String> {
     ))
 }
 
-/// Evaluate `KA-866` (`N40-07`, dependency firewall rows) honestly against `root`:
-/// validates all 9 milestone rows in `root/registries/milestones.toml` (failing immediately if
-/// any milestone row is missing or invalid), and reports honest `RowEval::Unbound` while
-/// pinning bead `N40-07` (`crates/frob-conformance/src/exit/firewall.rs`) is still open.
+/// Evaluate `KA-866` (`N40-07`, dependency firewall rows) live against `root`:
+/// validates all 9 milestone rows and `needs_note`/`if_missing` in `root/registries/milestones.toml`,
+/// loads `root/franken-stack.lock`, renders the nine-row by-milestone view via
+/// `frob_conformance::exit::firewall::firewall_view`, and verifies `FD-FMCP` at `M7` renders
+/// under `"uses if admitted"` (optional) rather than `"needs"`.
 #[must_use]
 pub fn eval_ka_866_checked(root: &Path) -> RowEval {
     let ms = match MilestoneRegistry::load(&root.join(MILESTONES_PATH)) {
         Ok(m) => m,
         Err(e) => return RowEval::Fail(format!("load `{MILESTONES_PATH}`: {e}")),
     };
-    if MilestoneId::ALL.len() != 9 {
-        return RowEval::Fail("expected 9 milestone firewall rows".to_owned());
+    if let Err(e) = ms.validate_firewall_fields() {
+        return RowEval::Fail(format!("validate `{MILESTONES_PATH}` firewall fields: {e}"));
     }
-    for id in MilestoneId::ALL {
-        let _row = ms.row(id);
+    let lock = match StackLockView::load(&root.join(STACK_LOCK_PATH)) {
+        Ok(l) => l,
+        Err(e) => return RowEval::Fail(format!("load `{STACK_LOCK_PATH}`: {e}")),
+    };
+    let rows = firewall_view(&lock, &ms);
+    if rows.len() != 9 {
+        return RowEval::Fail(format!(
+            "expected 9 rendered milestone firewall rows, found {}",
+            rows.len()
+        ));
     }
-    let firewall_rs = root.join("crates/frob-conformance/src/exit/firewall.rs");
-    if !firewall_rs.is_file() {
-        return RowEval::Unbound {
-            bead: "N40-07",
-            detail: format!(
-                "N40-07 (frob-n40-07-9bdd) dependency firewall (`exit/firewall.rs` and `needs_note`/`if_missing` rows) absent under `{}`; 9 milestones in {MILESTONES_PATH} validated live",
-                root.display()
-            ),
-        };
+    let m7 = &rows[MilestoneId::M7.index()];
+    if m7.needs.iter().any(|e| e.fd == "FD-FMCP")
+        || !m7.uses_if_admitted.iter().any(|e| e.fd == "FD-FMCP")
+    {
+        return RowEval::Fail(
+            "FD-FMCP (fastmcp_rust) at M7 must render under `uses if admitted`, not `needs`"
+                .to_owned(),
+        );
     }
-    RowEval::Pass("9 firewall rows (M0..M8)".to_owned())
+    RowEval::Pass("9 firewall rows (M0..M8); fastmcp_rust optional at M7".to_owned())
 }
 
 pub fn eval_ka_866(root: &Path) -> Result<String, String> {

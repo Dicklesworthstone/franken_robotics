@@ -579,6 +579,30 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     if exp == "expected Reject(kind.unknown, FROB-REF-823), got Accept" {
         return obs.lines().any(|line| line.trim() == exp);
     }
+    // A filtered G1 run can print the same number in the measured and
+    // reference columns. When a control specifies the full failed entry,
+    // compare that entry verbatim in a single-law run, never just a decimal.
+    if let Some(entry) = exp.strip_prefix("entry ka:") {
+        let Some((ka, row)) = entry.split_once('@') else {
+            return false;
+        };
+        let Some((site, _)) = row.split_once(' ') else {
+            return false;
+        };
+        if !row.starts_with(&format!("{site} [{site}]: fail diff={ka} failed: ")) {
+            return false;
+        }
+        let mut lines = obs.lines().map(str::trim);
+        return lines
+            .next()
+            .is_some_and(|line| line.starts_with(&format!("tier=G1 filter={ka} ")))
+            && lines.next() == Some(exp)
+            && lines.next() == Some("counts: pass=0 fail=1 refused=0 skipped=0 obligations=0")
+            && lines
+                .next()
+                .is_none_or(|line| line.starts_with("receipt: "))
+            && lines.next().is_none();
+    }
     // NC-2692 runs two sliding laws. The first decimal in the expectation is an
     // input, so a refusal quoting it or a failure of just one law proves nothing.
     if exp == "The sliding box stops short of the closed form on floors of friction 0.2 and 0.4" {

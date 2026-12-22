@@ -217,16 +217,10 @@ fn all_rows_pinned() {
     }
 
     let (expected_due, expected_unbound): (usize, &[&str]) = match ms {
-        Milestone::M0 => (23, &["KA-863", "KA-866", "KA-878"]),
-        Milestone::M1 => (29, &["KA-863", "KA-866", "KA-873", "KA-878"]),
-        Milestone::M2 | Milestone::M3 => (
-            31,
-            &["KA-863", "KA-866", "KA-868", "KA-869", "KA-873", "KA-878"],
-        ),
-        _ => (
-            32,
-            &["KA-863", "KA-866", "KA-868", "KA-869", "KA-873", "KA-878"],
-        ),
+        Milestone::M0 => (23, &["KA-863", "KA-878"]),
+        Milestone::M1 => (29, &["KA-863", "KA-873", "KA-878"]),
+        Milestone::M2 | Milestone::M3 => (31, &["KA-863", "KA-868", "KA-869", "KA-873", "KA-878"]),
+        _ => (32, &["KA-863", "KA-868", "KA-869", "KA-873", "KA-878"]),
     };
     assert_eq!(
         due_unbound.as_slice(),
@@ -244,8 +238,8 @@ fn all_rows_pinned() {
     );
     assert_eq!(due_passed + due_unbound.len() + not_yet_due, N40_KA_COUNT);
 
-    // Verify every open-pinning M0 row (`KA-863`/N40-05, `KA-866`/N40-07, `KA-878`/N40-35) in the
-    // G0 TierTable carries its own dedicated control and returns Outcome::Obligation (never Pass).
+    // Verify `ka:KA-866@host` (N40-07, now bound) carries NC-0638 and returns Outcome::Pass, while
+    // every still-open M0 row (`KA-863`/N40-05, `KA-878`/N40-35) returns Outcome::Obligation.
     let mut ctx = Ctx {
         seed: 0,
         tier: Tier::G0Laws,
@@ -255,9 +249,18 @@ fn all_rows_pinned() {
         requested_count: None,
         target_count: None,
     };
+    let ka866_entry = g0
+        .entries()
+        .iter()
+        .find(|e| e.id == "ka:KA-866@host")
+        .expect("ka:KA-866@host entry present");
+    assert_eq!(ka866_entry.controls, &["NC-0638"]);
+    assert!(
+        matches!((ka866_entry.run)(&mut ctx), Outcome::Pass { .. }),
+        "ka:KA-866@host must pass once N40-07 dependency firewall is bound"
+    );
     for (entry_id, exp_ctrl, exp_bead) in [
         ("ka:KA-863@host", "NC-0622", "N40-05"),
-        ("ka:KA-866@host", "NC-0638", "N40-07"),
         ("ka:KA-878@host", "NC-0650", "N40-35"),
     ] {
         let entry = g0
@@ -684,6 +687,7 @@ fn all_controls_bite() {
     copy_rel(&root, &tmp, CONTROLS_PATH);
     copy_rel(&root, &tmp, "docs/derivations/gate-register.md");
     copy_rel(&root, &tmp, MILESTONES_PATH);
+    copy_rel(&root, &tmp, "franken-stack.lock");
     copy_rel(&root, &tmp, EV_MATRIX_REL);
     copy_rel(&root, &tmp, OPEN_PATH);
     copy_adrs(&root, &tmp);
@@ -726,8 +730,8 @@ fn all_controls_bite() {
     );
     assert_eq!(
         unbound_ids,
-        vec!["KA-863", "KA-866", "KA-868", "KA-869", "KA-873", "KA-878"],
-        "only the six open pinning beads (N40-05/07/08/11/35) may be unbound on the GATE-LEMMA-06 drop scratch tree"
+        vec!["KA-863", "KA-868", "KA-869", "KA-873", "KA-878"],
+        "only the five remaining open pinning beads (N40-05/08/11/35) may be unbound on the GATE-LEMMA-06 drop scratch tree"
     );
     assert_eq!(
         failed_ids.len() + unbound_ids.len() + passed_ids.len(),

@@ -25,6 +25,7 @@ use crate::report::FactValue;
 use crate::stack::admission::{
     self, ADMISSION_KIND_TO_RULE, RULE_ADMISSION, RULE_ADMISSION_RECORD,
 };
+use crate::stack::facts;
 use crate::stack::firewall::{self, FirewallLockHook, RULE_FIREWALL};
 use crate::stack::guard;
 use crate::stack::lifts;
@@ -1169,6 +1170,45 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
                 }
             }
         }
+    }
+
+    // Sibling facts read at the pin (`stale-fact`, RC2-04): each `read.rev` of
+    // `sibling_facts.toml` must name the commit the lock pins for that sibling.
+    let fact_pins: BTreeMap<String, Option<String>> = stack_lock
+        .foundations
+        .iter()
+        .map(|row| {
+            let pin = match &row.git_rev {
+                Some(GitRev::Commit(c)) => Some(c.clone()),
+                _ => None,
+            };
+            (row.name.clone(), pin)
+        })
+        .collect();
+    let facts_bytes = fs::read(repo_root.join(facts::FACTS_REL)).ok();
+    for sf in facts::stale_facts(facts_bytes.as_deref(), &fact_pins) {
+        let fd = stack_lock
+            .foundations
+            .iter()
+            .find(|row| row.name == sf.repo)
+            .map(|row| row.id.as_str().to_owned());
+        failing.push((
+            Finding {
+                rule: RULE_SIBLING,
+                subject: sf.fact,
+                path: facts::FACTS_REL.to_owned(),
+                line: sf.line,
+                message: sf.message,
+                repair: "re-read the fact at the pin (`cargo run -p frob-conformance --example sibling_facts -- check`), then record its value, date and the pinned revision".to_owned(),
+            },
+            KindRecord {
+                rule: RULE_SIBLING,
+                kind: sf.kind.to_owned(),
+                fd,
+                class: None,
+                fails: true,
+            },
+        ));
     }
 
     // 7. Admission record validity (rules 1–8) and never-inherited check (N33a-07).

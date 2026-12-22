@@ -69,7 +69,7 @@ elif plant == "misspelled-gate":
     edited = raw[:s] + raw[s:e].replace('GATE-KIN-04', 'GATE-KIN-999', 1) + raw[e:]
 elif plant == "relabelled-design":
     edited = raw.replace(
-        'label = "FACT fs-contact/src/sustained/solve.rs MAX_CONTACTS = 21 (BD-035 INT-FSIM-04)"',
+        'label = "FACT fs-contact/src/sustained/solve.rs MAX_CONTACTS is 256 at a6633996 (21 at 483d09c682; BD-035 INT-FSIM-04, SF-FSIM-007)"',
         'label = "DESIGN"',
         1,
     )

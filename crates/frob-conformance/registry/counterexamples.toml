@@ -2426,7 +2426,7 @@ due = "M1"
 [[cx]]
 id = "CX-151"
 shortcut = "The referee can adjudicate every scenario the fast tiers run"
-case = "FrankenSim's solve admits at most 21 contacts. A sole with eight samples per foot fits when standing (16) and overflows in a fall or a crawl; six feet down with four samples each need 24; a tracked robot with patch samples along two belts overflows in normal driving"
+case = "Every contact step has a capacity. FrankenSim's sustained solve admitted 21 contacts at 483d09c682, where a sole with eight samples per foot fit when standing (16) and overflowed in a fall or a crawl, and six feet down with four samples each needed 24; at a6633996 it admits 256, while fs-mbd's articulated frictional event still caps at 21, and M1 steps contact with fs-runtime (ADR-WS-12). A tracked robot with patch samples along two belts, or a pile of parts, still meets whatever capacity the referee states"
 numeric = true
 plan_case = "numbers"
 case_supplied_by = ""
@@ -2434,7 +2434,7 @@ rule = "FROB-REF-721 (a named capacity refusal, never a truncated contact set); 
 rule_ids = ["FROB-REF-721", "GATE-FID-03"]
 defined_in = "§16.10"
 same_as = ""
-label = "FACT fs-contact/src/sustained/solve.rs MAX_CONTACTS = 21 (BD-035 INT-FSIM-04)"
+label = "FACT fs-contact/src/sustained/solve.rs MAX_CONTACTS is 256 at a6633996 (21 at 483d09c682; BD-035 INT-FSIM-04, SF-FSIM-007)"
 rerun = false
 rerun_receipt = ""
 control_kind = "mutation"

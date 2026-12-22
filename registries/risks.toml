@@ -723,22 +723,22 @@ retired_by = ""
 
 [[risk]]
 id = "RISK-31"
-title = "The referee cannot complete the scenes where decisions are made: the upstream sustained solve admits at most 21 contacts and keeps fixed witnesses (FACT)"
+title = "The referee cannot complete the scenes where decisions are made: the upstream contact step runs out of capacity or mishandles witnesses (FACT at a6633996: fs-contact's sustained solve admits 256 contacts; M1 steps contact with fs-runtime, ADR-WS-12)"
 severity = "high"
 owner = "Kinesis lead"
 signal = "Referee coverage per robot class under 80% at GATE-FID-03 (gate register governs at 90% per BET-34)"
 detector = { kind = "gate", ref = "GATE-FID-03" }
 mitigation = [
   { kind = "mechanism", text = "The transactional step with witness migration and the `strict` profile as named adjudicator wherever referee coverage falls below GATE-FID-03's governing 90% threshold (BET-34)", gate = "GATE-FID-03" },
-  { kind = "mechanism", text = "GATE-KIN-04 verifies contact-witness handling and refuses silent truncation past the 21-contact limit", gate = "GATE-KIN-04" }
+  { kind = "mechanism", text = "GATE-KIN-04 verifies contact-witness handling and refuses silent truncation past the referee's stated contact capacity", gate = "GATE-KIN-04" }
 ]
 upstream = [
   { id = "FD-FSIM-12", interim_posture = "Transactional step with witness migration above the airlock and `strict` profile as named adjudicator under GATE-FID-03 / BET-34" },
-  { id = "FD-FSIM-13", interim_posture = "Refuse >21-contact sets cleanly without truncation and adjudicate with the `strict` double-precision CPU profile under GATE-FID-03 / BET-34" }
+  { id = "FD-FSIM-13", interim_posture = "Refuse contact sets over the stated capacity cleanly without truncation and adjudicate with the `strict` double-precision CPU profile under GATE-FID-03 / BET-34" }
 ]
 detects = ["GATE-FID-03", "GATE-KIN-04", "GATE-TRAC-06"]
 beads = ["BD-081", "BD-082", "BD-083", "BD-161", "BD-213", "N16a-20", "N33a-14", "FD-FSIM-12", "FD-FSIM-13", "BET-34"]
-planted = { slug = "risk-31-22-contact-refusal", text = "A 22-contact set offered to the referee is refused with the limit 21 named, never truncated. Further observation, bound at M2: a class whose coverage figure is 70% is printed by `fidelity.coverage` with its causes and its named adjudicator.", due = "M1", state = "declared" }
+planted = { slug = "risk-31-22-contact-refusal", text = "A contact set one over the referee's stated capacity is refused with that capacity named, never truncated. Further observation, bound at M2: a class whose coverage figure is 70% is printed by `fidelity.coverage` with its causes and its named adjudicator.", due = "M1", state = "declared" }
 first_readable = "M1"
 status = "open"
 retired_by = ""

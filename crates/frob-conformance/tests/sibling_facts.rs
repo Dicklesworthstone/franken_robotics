@@ -20,7 +20,7 @@ use frob_conformance::sibling_facts::git::{GitReadError, ReadSource};
 use frob_conformance::sibling_facts::{
     AdmissionLinkStatus, DispositionKind, FactRegistry, FactStatus, LoadError, PinMoveDisposition,
     ProbeError, ProbeOptions, ProbeReceipt, RepoPin, SIBLING_FACTS_REPORT_SCHEMA, SUITE_SEED_ROWS,
-    audit_pin_move, extract_consequence_refs, probe_all_with_options, run_cli,
+    audit_pin_move, check_failures, extract_consequence_refs, probe_all_with_options, run_cli,
     validate_suite_seeds, verify_append_only,
 };
 use frob_core::json::{self, Limits};
@@ -505,6 +505,54 @@ consequence = "Deleted file must be unreadable, never unchanged."
 }
 
 #[test]
+fn manifest_recorded_missing_reads_unchanged_until_it_comes_back() {
+    let repo = MiniGitRepo::init("manifest-missing");
+    repo.write("README.md", "the crate was folded into another\n");
+    let gone = repo.commit("no fs-g1-train");
+    let fact = |value: &str| {
+        single_fact_toml(&format!(
+            r#"
+[[fact]]
+id = "SF-FSIM-017"
+repo = "frankensim"
+kind = "manifest-field"
+path = "crates/fs-g1-train/Cargo.toml"
+pattern = "dependencies.libm"
+read = {{ value = "{value}", date = "2026-12-21", rev = "483d09c682f2" }}
+cited_by = ["ADR-SUITE-01"]
+sheet = "suite"
+label = "FACT"
+consequence = "A removed manifest is recorded as missing, or it is unreadable."
+"#
+        ))
+    };
+    let read = |value: &str, pin: &str| {
+        let receipt = receipt_for("frankensim", "FD-FSIM", &repo.dir, pin);
+        let report = probe_all_with_options(&fact(value), &receipt, &ProbeOptions::default())
+            .expect("probe");
+        (report.facts[0].status, report.facts[0].observed.clone())
+    };
+
+    assert_eq!(
+        read("missing", &gone),
+        (FactStatus::Unchanged, "missing".to_owned())
+    );
+    // Recorded with a value, the absent manifest is still unreadable, never unchanged.
+    assert_eq!(read("0.2", &gone).0, FactStatus::Unreadable);
+
+    repo.write(
+        "crates/fs-g1-train/Cargo.toml",
+        "[package]\nname = \"fs-g1-train\"\n\n[dependencies]\nlibm = \"0.2\"\n",
+    );
+    let back = repo.commit("fs-g1-train is back");
+    assert_eq!(
+        read("missing", &back),
+        (FactStatus::Changed, "present".to_owned())
+    );
+    assert_eq!(read("0.2", &back).0, FactStatus::Unchanged);
+}
+
+#[test]
 fn line_count_flag_threshold() {
     let make_lines = |n: usize| -> String {
         let mut s = String::with_capacity(n * 8);
@@ -678,6 +726,35 @@ consequence = "No splitting or subset-simulation code exists in FrankenSim."
         "expected subset_sim.rs in observed: {}",
         rep_added.facts[0].observed
     );
+
+    // Once reviewed, the fact is re-recorded as found; it reads unchanged while the text stays
+    // where it was, and changes again when the text leaves.
+    let reviewed = single_fact_toml(
+        r#"
+[[fact]]
+id = "SF-FSIM-031"
+repo = "frankensim"
+kind = "text-absent"
+path = "crates/fs-uq"
+pattern = "subset_sim"
+read = { value = "found: crates/fs-uq/src/subset_sim.rs", date = "2026-12-21", rev = "483d09c682f2" }
+cited_by = ["INT-FSIM-01"]
+sheet = "foundation"
+label = "FACT"
+consequence = "Subset simulation exists in FrankenSim."
+"#,
+    );
+    let read = |rev: &str| {
+        let report = probe_all_with_options(
+            &reviewed,
+            &receipt_for("frankensim", "FD-FSIM", &repo.dir, rev),
+            &ProbeOptions::default(),
+        )
+        .expect("probe reviewed");
+        report.facts[0].status
+    };
+    assert_eq!(read(&rev_added), FactStatus::Unchanged);
+    assert_eq!(read(&rev_clean), FactStatus::Changed);
 }
 
 #[test]
@@ -1131,6 +1208,99 @@ consequence = ""
 }
 
 #[test]
+fn check_fails_on_a_fact_that_no_longer_reads_as_recorded_and_names_both_values() {
+    let work = scratch_dir("check-cli");
+    let repo = MiniGitRepo::init("check-cli-repo");
+    repo.write(
+        "crates/fs-contact/src/sustained/solve.rs",
+        "pub const MAX_CONTACTS: usize = 256;\n",
+    );
+    let pin = repo.commit("capacity 256");
+    let lock_path = work.join("franken-stack.lock");
+    fs::write(
+        &lock_path,
+        format!(
+            "toolchain = \"nightly-2026-08-31\"\n\n[[foundation]]\nid = \"FD-FSIM\"\nname = \"frankensim\"\npath = \"{}\"\ngit_rev = \"{pin}\"\n",
+            repo.dir.display()
+        ),
+    )
+    .expect("write synthetic lock");
+    let registry = |value: &str| {
+        let path = work.join(format!("sibling_facts_{value}.toml"));
+        fs::write(
+            &path,
+            format!(
+                r#"schema = "frob.sibling-facts/1"
+
+[[fact]]
+id = "SF-FSIM-007"
+repo = "frankensim"
+kind = "constant"
+path = "crates/fs-contact/src/sustained/solve.rs"
+pattern = "pub const MAX_CONTACTS: usize = (\\d+)"
+read = {{ value = "{value}", date = "2026-12-21", rev = "{}" }}
+cited_by = ["INT-FSIM-04"]
+sheet = "suite"
+label = "FACT"
+consequence = "Check-mode test."
+"#,
+                &pin[..12]
+            ),
+        )
+        .expect("write registry");
+        path
+    };
+    let run = |mode: &str, reg: &Path| {
+        run_cli([
+            mode,
+            "--registry",
+            reg.to_str().unwrap(),
+            "--lock",
+            lock_path.to_str().unwrap(),
+        ])
+    };
+
+    let current = registry("256");
+    let out = run("check", &current).expect("a fact read as recorded passes check");
+    let parsed = json::admit(out.as_bytes(), &Limits::default()).expect("check prints the report");
+    assert_eq!(
+        parsed.value().get("schema").and_then(|v| v.as_str()),
+        Some(SIBLING_FACTS_REPORT_SCHEMA)
+    );
+
+    // Negative control: the recorded value set back to 21.
+    let stale = registry("21");
+    run("report", &stale).expect("report still exits 0 on a changed fact");
+    let (code, msg) = run("check", &stale).expect_err("check must fail on a changed fact");
+    assert_eq!(code, 1, "{msg}");
+    assert!(msg.contains("1 of 1 facts"), "{msg}");
+    assert!(
+        msg.contains("SF-FSIM-007 changed") && msg.contains("recorded `21`"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("read `256`") && msg.contains(&pin[..12]),
+        "{msg}"
+    );
+
+    // A fact that cannot be read at the pin fails too: never a pass.
+    let unreadable_reg = work.join("sibling_facts_unreadable.toml");
+    fs::write(
+        &unreadable_reg,
+        fs::read_to_string(&current)
+            .unwrap()
+            .replace("sustained/solve.rs\"", "sustained/gone.rs\""),
+    )
+    .unwrap();
+    let (code, msg) = run("check", &unreadable_reg).expect_err("unreadable fact fails check");
+    assert_eq!(code, 1);
+    assert!(msg.contains("SF-FSIM-007 unreadable"), "{msg}");
+
+    let (code, _) = run("verify", &current).expect_err("unknown mode is a usage error");
+    assert_eq!(code, 3);
+}
+
+#[test]
 fn registry_ids_append_only() {
     let live = FactRegistry::load_file(&live_registry_path()).expect("live registry loads");
     validate_suite_seeds(&live).expect("live registry preserves all committed suite seed IDs");
@@ -1332,15 +1502,12 @@ fn live_frankensim_probe_when_sibling_present() {
     assert_eq!(fsim_only.facts.len(), 28);
     let report = probe_all_with_options(&fsim_only, &lock, &ProbeOptions::default())
         .expect("probe live pinned frankensim");
-    let unreadable: Vec<_> = report
-        .facts
-        .iter()
-        .filter(|f| f.status == FactStatus::Unreadable)
-        .map(|f| format!("{}: {}", f.id, f.observed))
-        .collect();
+    // Every FrankenSim fact is recorded as it reads at the pin the lock names, so a pin move that
+    // leaves the facts behind fails here (RC2-04).
+    let failures = check_failures(&report);
     assert!(
-        unreadable.is_empty(),
-        "every pinned FrankenSim fact must be readable, got unreadable:\n{}",
-        unreadable.join("\n")
+        failures.is_empty(),
+        "every pinned FrankenSim fact must read at the pin as recorded; re-read them:\n{}",
+        failures.join("\n")
     );
 }

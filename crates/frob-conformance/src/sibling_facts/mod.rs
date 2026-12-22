@@ -1762,23 +1762,56 @@ fn is_consequence_ref(tok: &str) -> bool {
     false
 }
 
+/// One line per fact that `check` does not accept: anything but a value read at the pin equal to
+/// the recorded one. A behaviour row passes when its admission outcome is the recorded value.
+#[must_use]
+pub fn check_failures(report: &FactReport) -> Vec<String> {
+    report
+        .facts
+        .iter()
+        .filter(|f| match f.kind {
+            FactKind::Behaviour => f.observed.trim() != f.read_value.trim(),
+            _ => f.status != FactStatus::Unchanged,
+        })
+        .map(|f| {
+            let pin = &f.pin[..f.pin.len().min(12)];
+            format!(
+                "{} {} ({} `{}`): recorded `{}` at {}, read `{}` at {pin}",
+                f.id,
+                f.status.as_str(),
+                f.repo,
+                f.path,
+                f.read_value,
+                f.read_rev,
+                f.observed
+            )
+        })
+        .collect()
+}
+
 /// Thin CLI driver for `crates/frob-conformance/examples/sibling_facts.rs`:
-/// `sibling_facts report [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>]`
-/// Prints one `frob.sibling-facts.report/1` JSON object on stdout and exits 0 even when
-/// facts are `changed` or `moved`; exits non-zero only on usage, load, or unknown-pin errors.
+/// `sibling_facts report|check [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>]`
+/// `report` prints one `frob.sibling-facts.report/1` JSON object on stdout and exits 0 even when
+/// facts are `changed` or `moved`; it exits non-zero only on usage, load, or unknown-pin errors.
+/// `check` prints the same object when every fact reads at the pin as recorded, and otherwise
+/// exits 1 naming each other fact with both values ([`check_failures`]).
 pub fn run_cli<I, S>(args: I) -> Result<String, (i32, String)>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     let argv: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
-    if argv.is_empty() || argv[0] != "report" {
-        return Err((
-            3,
-            "usage: sibling_facts report [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>]"
-                .into(),
-        ));
-    }
+    let check = match argv.first().map(String::as_str) {
+        Some("report") => false,
+        Some("check") => true,
+        _ => {
+            return Err((
+                3,
+                "usage: sibling_facts report|check [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>]"
+                    .into(),
+            ));
+        }
+    };
 
     let mut sheet: Option<String> = None;
     let mut lock_path: Option<PathBuf> = None;
@@ -1842,6 +1875,20 @@ where
     };
     let report =
         probe_all_with_options(&registry, &receipt, &opts).map_err(|e| (3, e.to_string()))?;
+    if check {
+        let failures = check_failures(&report);
+        if !failures.is_empty() {
+            return Err((
+                1,
+                format!(
+                    "{} of {} facts do not read at the pin as recorded:\n{}",
+                    failures.len(),
+                    report.facts.len(),
+                    failures.join("\n")
+                ),
+            ));
+        }
+    }
     let bytes = report
         .to_canonical_bytes()
         .map_err(|e| (2, format!("canonical JSON write error: {e}")))?;

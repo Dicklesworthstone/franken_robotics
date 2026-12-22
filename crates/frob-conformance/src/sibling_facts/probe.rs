@@ -219,13 +219,31 @@ fn probe_manifest_field(
     row: &FactRow,
     reader: &RepoReader,
 ) -> Result<SingleProbeOutcome, ProbeError> {
+    let recorded_missing = row.read.value.trim() == "missing";
     let Some(text) = reader.read_text(&row.path)? else {
-        return Ok(SingleProbeOutcome {
-            observed: format!("unreadable: missing `{}`", row.path),
-            status: FactStatus::Unreadable,
-            moved_to: None,
+        // A manifest the sibling removed can be recorded as `missing`, as `file-exists` rows are.
+        // Recorded with a value, an absent manifest stays unreadable, never unchanged.
+        return Ok(if recorded_missing {
+            SingleProbeOutcome {
+                observed: "missing".to_owned(),
+                status: FactStatus::Unchanged,
+                moved_to: None,
+            }
+        } else {
+            SingleProbeOutcome {
+                observed: format!("unreadable: missing `{}`", row.path),
+                status: FactStatus::Unreadable,
+                moved_to: None,
+            }
         });
     };
+    if recorded_missing {
+        return Ok(SingleProbeOutcome {
+            observed: "present".to_owned(),
+            status: FactStatus::Changed,
+            moved_to: None,
+        });
+    }
     let field_spec = row.pattern.as_deref().unwrap_or("").trim();
     let Some(observed) = extract_manifest_field(&text, field_spec) else {
         return Ok(SingleProbeOutcome {
@@ -501,32 +519,34 @@ fn probe_text_absent(row: &FactRow, reader: &RepoReader) -> Result<SingleProbeOu
     let re = Regex::new(pat)
         .map_err(|e| ProbeError::InvalidPattern(format!("row `{}` regex `{pat}`: {e}", row.id)))?;
     let files = reader.list_files_under(&row.path);
+    // The fact is the last reading: `not found at this commit`, or `found: <path>` once the text
+    // has appeared and the posture was reviewed. Any other reading is a change.
+    let outcome = |observed: String| {
+        let status = if observed == row.read.value.trim() {
+            FactStatus::Unchanged
+        } else {
+            FactStatus::Changed
+        };
+        Ok(SingleProbeOutcome {
+            observed,
+            status,
+            moved_to: None,
+        })
+    };
     // First check file paths themselves (catches e.g. `subset_sim.rs` immediately).
     for &fpath in &files {
         if re.is_match(fpath) {
-            return Ok(SingleProbeOutcome {
-                observed: format!("found: {fpath}"),
-                status: FactStatus::Changed,
-                moved_to: None,
-            });
+            return outcome(format!("found: {fpath}"));
         }
     }
     // Then scan file contents in deterministic path order.
     let blobs = reader.read_many_texts(&files)?;
     for (fpath, content) in &blobs {
         if re.is_match(content) {
-            return Ok(SingleProbeOutcome {
-                observed: format!("found: {fpath}"),
-                status: FactStatus::Changed,
-                moved_to: None,
-            });
+            return outcome(format!("found: {fpath}"));
         }
     }
-    Ok(SingleProbeOutcome {
-        observed: "not found at this commit".into(),
-        status: FactStatus::Unchanged,
-        moved_to: None,
-    })
+    outcome("not found at this commit".into())
 }
 
 fn probe_symbol_exists(

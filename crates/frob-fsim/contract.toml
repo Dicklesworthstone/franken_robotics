@@ -144,3 +144,49 @@ consumers = []
 test_consumers = ["frob-fsim", "frob-conformance"]
 first_milestone = "M0"
 gate = "INT-FSIM-01"
+
+# Single data authority for bedrock-direct FrankenSim crates usable outside the airlock
+# (N33a-12, rule L-2, INV-SUITE-01). Read dynamically by `xtask check-deps`.
+# Adding an eleventh crate requires an ADR path cited in `adr` or `rules.<crate>.adr`.
+[bedrock_direct]
+crates = ["fs-ga", "fs-math", "fs-qty", "fs-rand", "fs-blake3", "fs-ivl", "fs-simd", "fs-exec", "fs-evidence", "fs-ad"]
+
+[bedrock_direct.rules.fs-ga]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-math]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-qty]
+features_allowed = []
+import_rule = "frob-core,frob-fsim"
+
+[bedrock_direct.rules.fs-rand]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-blake3]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-ivl]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-simd]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-exec]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-evidence]
+features_allowed = []
+import_rule = "any"
+
+[bedrock_direct.rules.fs-ad]
+features_allowed = []
+import_rule = "any"

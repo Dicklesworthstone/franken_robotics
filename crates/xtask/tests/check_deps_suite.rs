@@ -144,10 +144,21 @@ impl SuiteEnv {
         write_file(&self.base.join(".cargo/config.toml"), &cfg);
     }
 
+    fn ensure_fsim_contract(&self) {
+        let contract_dst = self.repo.join("crates/frob-fsim/contract.toml");
+        if !contract_dst.is_file() {
+            let real_contract =
+                fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
+                    .expect("read real crates/frob-fsim/contract.toml");
+            write_file(&contract_dst, &real_contract);
+        }
+    }
+
     fn copy_real_stack_lock(&self) {
         let src = fs::read_to_string(repo_root().join("franken-stack.lock"))
             .expect("read real franken-stack.lock");
         write_file(&self.repo.join("franken-stack.lock"), &src);
+        self.ensure_fsim_contract();
     }
 
     fn copy_real_siblings_register(&self) {
@@ -158,6 +169,7 @@ impl SuiteEnv {
 
     fn write_stack_lock_raw(&self, toml_src: &str) {
         write_file(&self.repo.join("franken-stack.lock"), toml_src);
+        self.ensure_fsim_contract();
     }
 
     fn generate_lockfile(&self, ws_dir: &Path) {

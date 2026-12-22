@@ -188,18 +188,20 @@ impl WriteReason {
     }
 }
 
-/// Output report mode selected via `cargo xtask check-stack --report <mode>` (`N33b-01`).
+/// Output report mode selected via `cargo xtask check-stack --report <mode>` (`N33b-01`, `N40-07`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportMode {
     Firewall,
+    NeverInherited,
 }
 
 impl ReportMode {
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw {
             "firewall" => Ok(Self::Firewall),
+            "never-inherited" => Ok(Self::NeverInherited),
             other => Err(format!(
-                "invalid `--report` value `{other}` (expected `firewall`)"
+                "invalid `--report` value `{other}` (expected `firewall` or `never-inherited`)"
             )),
         }
     }
@@ -213,6 +215,7 @@ pub struct CheckStackArgs {
     pub gate: Option<GateRef>,
     pub report: Option<ReportMode>,
     pub milestone: Option<Milestone>,
+    pub uses_file: Option<PathBuf>,
 }
 
 /// Optional inputs supplied by callers/tests (e.g. admitted gates from `N33a-07`).
@@ -256,6 +259,9 @@ impl KindRecord {
 /// CLI handler registered in `src/main.rs`'s static `COMMANDS` array.
 pub fn run_command(ctx: &CheckContext) -> Result<CheckOutcome, CheckError> {
     let parsed = parse_check_stack_args(&ctx.extra_args).map_err(CheckError::Usage)?;
+    if let Some(ReportMode::NeverInherited) = parsed.report {
+        return admission::run_never_inherited_report(&ctx.repo_root, parsed.uses_file.as_deref());
+    }
     if let Some(ReportMode::Firewall) = parsed.report {
         let milestone = match parsed.milestone {
             Some(m) => Some(m),
@@ -329,6 +335,18 @@ pub fn parse_check_stack_args(extra: &[String]) -> Result<CheckStackArgs, String
         } else if let Some(val) = arg.strip_prefix("--milestone=") {
             out.milestone = Some(Milestone::parse(val, "--milestone").map_err(|e| e.message)?);
             i += 1;
+        } else if arg == "--uses-file" {
+            let Some(val) = extra.get(i + 1) else {
+                return Err("`--uses-file` requires a JSON file path".to_owned());
+            };
+            out.uses_file = Some(PathBuf::from(val));
+            i += 2;
+        } else if let Some(val) = arg.strip_prefix("--uses-file=") {
+            if val.is_empty() {
+                return Err("`--uses-file` requires a JSON file path".to_owned());
+            }
+            out.uses_file = Some(PathBuf::from(val));
+            i += 1;
         } else {
             return Err(format!("unknown check-stack flag `{arg}`"));
         }
@@ -339,8 +357,11 @@ pub fn parse_check_stack_args(extra: &[String]) -> Result<CheckStackArgs, String
     if out.write_receipt && out.report.is_some() {
         return Err("`--report` cannot be combined with `--write-receipt`".to_owned());
     }
-    if out.milestone.is_some() && out.report.is_none() {
+    if out.milestone.is_some() && out.report != Some(ReportMode::Firewall) {
         return Err("`--milestone` requires `--report firewall`".to_owned());
+    }
+    if out.uses_file.is_some() && out.report != Some(ReportMode::NeverInherited) {
+        return Err("`--uses-file` requires `--report never-inherited`".to_owned());
     }
     Ok(out)
 }
@@ -2862,5 +2883,30 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
             assert_eq!(before, mid, "verify run 1 mutated fixture on step {step}");
             assert_eq!(mid, after, "verify run 2 mutated fixture on step {step}");
         }
+    }
+
+    #[test]
+    fn parse_never_inherited_report_flags() {
+        let parsed = parse_check_stack_args(&[
+            "--report".to_owned(),
+            "never-inherited".to_owned(),
+            "--uses-file".to_owned(),
+            "/tmp/uses.json".to_owned(),
+        ])
+        .expect("valid never-inherited flags");
+        assert_eq!(parsed.report, Some(ReportMode::NeverInherited));
+        assert_eq!(parsed.uses_file, Some(PathBuf::from("/tmp/uses.json")));
+
+        let err_missing_report =
+            parse_check_stack_args(&["--uses-file".to_owned(), "/tmp/uses.json".to_owned()])
+                .expect_err("--uses-file without --report never-inherited must fail");
+        assert!(err_missing_report.contains("--report never-inherited"));
+
+        let err_wrong_report = parse_check_stack_args(&[
+            "--report=firewall".to_owned(),
+            "--uses-file=/tmp/uses.json".to_owned(),
+        ])
+        .expect_err("--uses-file with --report firewall must fail");
+        assert!(err_wrong_report.contains("--report never-inherited"));
     }
 }

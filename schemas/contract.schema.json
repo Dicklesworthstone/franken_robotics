@@ -183,6 +183,49 @@
         }
       }
     },
+    "bedrock_direct": {
+      "type": "object",
+      "required": ["crates"],
+      "additionalProperties": false,
+      "properties": {
+        "crates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "adr": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["features_allowed", "import_rule"],
+            "additionalProperties": false,
+            "properties": {
+              "features_allowed": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "import_rule": {
+                "type": "string",
+                "minLength": 1
+              },
+              "adr": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
     "gate": {
       "type": "array",
       "description": "Machine-readable [[gate]] declarations owned or consumed by this crate (N34x-02).",

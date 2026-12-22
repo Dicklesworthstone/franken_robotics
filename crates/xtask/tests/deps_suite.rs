@@ -221,6 +221,13 @@ impl SynthEnv {
              {extra_foundations}\n"
         );
         write_file(&self.repo.join("franken-stack.lock"), &lock_toml);
+        let contract_dst = self.repo.join("crates/frob-fsim/contract.toml");
+        if !contract_dst.is_file() {
+            let real_contract =
+                fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
+                    .expect("read real crates/frob-fsim/contract.toml");
+            write_file(&contract_dst, &real_contract);
+        }
     }
 
     fn generate_lockfile(&self) {

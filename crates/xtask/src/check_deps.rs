@@ -28,6 +28,7 @@ use frob_core::registry::toml::{self, Fields, Table, Value};
 
 use crate::check_deps_airlock::{
     self, BinaryAsupFact, RULE_ASUP_DUPLICATE as AIRLOCK_RULE_ASUP_DUPLICATE,
+    RULE_FSIM_BEDROCK_FEATURE as AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
     RULE_FSIM_DEFAULT_SET as AIRLOCK_RULE_FSIM_DEFAULT_SET,
     RULE_FSIM_GROUP_NOT_ALLOWED as AIRLOCK_RULE_FSIM_GROUP_NOT_ALLOWED,
     RULE_FSIM_OPTIONAL_DEFAULT_ON as AIRLOCK_RULE_FSIM_OPTIONAL_DEFAULT_ON,
@@ -74,10 +75,12 @@ use crate::metadata::{
 };
 
 pub use crate::check_deps_airlock::{
-    AirlockGroupRecord, AsupInstance, BinaryAsupFact as BinaryAsupersyncFact, RULE_ASUP_DUPLICATE,
+    AirlockGroupRecord, AsupInstance, BedrockCrateRule, BedrockDirectConfig,
+    BinaryAsupFact as BinaryAsupersyncFact, RULE_ASUP_DUPLICATE, RULE_FSIM_BEDROCK_FEATURE,
     RULE_FSIM_DEFAULT_SET, RULE_FSIM_GROUP_NOT_ALLOWED, RULE_FSIM_OPTIONAL_DEFAULT_ON,
     RULE_RESOLVE_ALL_FEATURES, RULE_TIER_DEFAULT_ON, RULE_TIER_UNNAMED,
-    check_airlock_manifest_file, load_airlock_groups, parse_airlock_groups_bytes,
+    check_airlock_manifest_file, load_airlock_groups, load_bedrock_direct,
+    parse_airlock_groups_bytes, parse_bedrock_direct_bytes,
 };
 pub use crate::check_deps_cert::{
     CERT_LINE_CAP, CERT_SHARED_RUN_THRESHOLD, RULE_CERT_AMBIENT_ACCESS,
@@ -105,8 +108,7 @@ pub use crate::check_deps_spark::{
 use crate::report::FactValue;
 use crate::stack::lock::{self, Foundation, LockHook, RelPath, StackLock};
 use crate::stack::posture::{
-    BEDROCK_DIRECT_CRATES, DepSpec, EdgeDecision, EdgeDenial, EdgeKind, Posture, check_edge,
-    edge_allowed, is_exact_semver,
+    DepSpec, EdgeDecision, EdgeDenial, EdgeKind, Posture, check_edge, edge_allowed, is_exact_semver,
 };
 use crate::workspaces::{self, ForbiddenReason};
 
@@ -169,6 +171,7 @@ pub const OWNED_RULES: &[&str] = &[
     RULE_SUITE_EGG,
     RULE_CORE_FORBIDDEN_PACKAGE,
     AIRLOCK_RULE_ASUP_DUPLICATE,
+    AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
     AIRLOCK_RULE_FSIM_GROUP_NOT_ALLOWED,
     AIRLOCK_RULE_FSIM_DEFAULT_SET,
     AIRLOCK_RULE_FSIM_OPTIONAL_DEFAULT_ON,
@@ -912,6 +915,14 @@ pub fn check_deps_with_config(
         .validate(stack_lock)
         .map_err(|err| CheckError::Fault(format!("invalid [json_library] in stack lock: {err}")))?;
 
+    // N33a-12: Single authoritative bedrock-direct list read from `crates/frob-fsim/contract.toml`.
+    // Missing table or missing file when `FD-FSIM` is declared exits 3 (Usage) naming the file.
+    let bedrock = check_deps_airlock::load_workspace_bedrock_direct(
+        repo_root,
+        find_fsim_foundation(stack_lock).is_some(),
+    )
+    .map_err(CheckError::Usage)?;
+
     let mut findings = Vec::new();
     let mut checked_workspaces = Vec::new();
     let mut absent_workspaces = Vec::new();
@@ -1040,6 +1051,7 @@ pub fn check_deps_with_config(
             &declared.members,
             &resolved,
             stack_lock,
+            &bedrock,
             siblings.as_ref(),
             crate_map,
             proof_boundary_edges,
@@ -1259,6 +1271,7 @@ fn evaluate_workspace(
     members: &[PackageMeta],
     resolved: &ResolvedWorkspace,
     stack_lock: &StackLock,
+    bedrock: &BedrockDirectConfig,
     siblings: Option<&SiblingsRegister>,
     crate_map: &[CrateRow],
     proof_boundary_edges: &[ForbiddenEdgeRow],
@@ -1270,8 +1283,12 @@ fn evaluate_workspace(
     for pkg in members {
         // Step 1c: L-2.airlock-reexport source scan on `frob-fsim`.
         if pkg.name == "frob-fsim" {
-            scan_airlock_reexports(pkg, findings);
+            scan_airlock_reexports(pkg, bedrock, findings);
         }
+
+        // Step 1d: N33a-12 restricted bedrock-direct `use`/`extern crate` import rules
+        // (e.g. `use fs_qty::...` outside `frob-core` and `frob-fsim`).
+        scan_restricted_bedrock_imports(pkg, bedrock, findings);
 
         // Step 5a: L-9.cert-has-deps on `frob-cert` (any normal/dev/build entry).
         if pkg.name == "frob-cert" {
@@ -1397,27 +1414,87 @@ fn evaluate_workspace(
                 continue;
             }
 
-            // Step 1: Rule L-2 (FrankenSim volatile confinement and `fs-qty` confinement).
+            // Step 1: Rule L-2 (FrankenSim volatile confinement, bedrock-direct rules from
+            // `crates/frob-fsim/contract.toml`, and `fs-qty` confinement; N33a-12).
             if is_frankensim_dep(dep, fsim_row) {
-                if dep.name == "fs-qty" && pkg.name != "frob-core" && pkg.name != "frob-fsim" {
-                    findings.push(Finding {
-                        rule: RULE_L2_FS_QTY_DIRECT,
-                        subject: format!("{} -> fs-qty", pkg.name),
-                        path: pkg.rel_manifest.clone(),
-                        line: None,
-                        message: format!(
-                            "crate `{}` has a direct {} dependency on `fs-qty`; only `frob-core` and `frob-fsim` may depend on `fs-qty` directly (rule L-2)",
-                            pkg.name, dep.kind
-                        ),
-                        repair: format!(
-                            "remove `fs-qty` from `{}` and import quantities through `frob_core::qty`",
-                            pkg.name
-                        ),
-                    });
-                    continue;
-                }
+                if bedrock.contains(&dep.name) {
+                    if let Some(allowed_importers) = bedrock.import_allowed_in(&dep.name)
+                        && !allowed_importers.contains(&pkg.name.as_str())
+                    {
+                        let rule = if dep.name == "fs-qty" {
+                            RULE_L2_FS_QTY_DIRECT
+                        } else {
+                            RULE_FSIM_VOLATILE_EDGE
+                        };
+                        let repair = if dep.name == "fs-qty" {
+                            format!(
+                                "remove `fs-qty` from `{}` and import quantities through `frob_core::qty`",
+                                pkg.name
+                            )
+                        } else {
+                            format!(
+                                "remove `{}` from `{}`; its `[bedrock_direct.rules]` restricts direct imports to {:?}",
+                                dep.name, pkg.name, allowed_importers
+                            )
+                        };
+                        findings.push(Finding {
+                            rule,
+                            subject: format!("{} -> {}", pkg.name, dep.name),
+                            path: pkg.rel_manifest.clone(),
+                            line: None,
+                            message: format!(
+                                "crate `{}` has a direct {} dependency on `{}`; `[bedrock_direct.rules]` allows only {:?} (rule L-2, N33a-12)",
+                                pkg.name, dep.kind, dep.name, allowed_importers
+                            ),
+                            repair,
+                        });
+                        continue;
+                    }
 
-                if !BEDROCK_DIRECT_CRATES.contains(&dep.name.as_str()) && pkg.name != "frob-fsim" {
+                    if from_is_core {
+                        let allowed_feats = bedrock.features_allowed(&dep.name);
+                        let mut feature_violation = false;
+                        if dep.uses_default_features {
+                            feature_violation = true;
+                            findings.push(Finding {
+                                rule: AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
+                                subject: format!("{} -> {} [default-features]", pkg.name, dep.name),
+                                path: pkg.rel_manifest.clone(),
+                                line: None,
+                                message: format!(
+                                    "core crate `{}` depends ({}) on bedrock-direct crate `{}` with default features enabled; all bedrock-direct dependencies require `default-features = false` (N33a-12)",
+                                    pkg.name, dep.kind, dep.name
+                                ),
+                                repair: format!(
+                                    "set `default-features = false` on `{}` in `{}`",
+                                    dep.name, pkg.rel_manifest
+                                ),
+                            });
+                        }
+                        for feat in &dep.features {
+                            if !allowed_feats.iter().any(|allowed| allowed == feat) {
+                                feature_violation = true;
+                                findings.push(Finding {
+                                    rule: AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
+                                    subject: format!("{} -> {} [{feat}]", pkg.name, dep.name),
+                                    path: pkg.rel_manifest.clone(),
+                                    line: None,
+                                    message: format!(
+                                        "core crate `{}` enables disallowed feature `{feat}` on bedrock-direct crate `{}` (allowed features in `crates/frob-fsim/contract.toml`: {:?}; N33a-12)",
+                                        pkg.name, dep.name, allowed_feats
+                                    ),
+                                    repair: format!(
+                                        "remove feature `{feat}` from `{}` in `{}` (features absent from `[bedrock_direct.rules.{}.features_allowed]` are forbidden in core manifests)",
+                                        dep.name, pkg.rel_manifest, dep.name
+                                    ),
+                                });
+                            }
+                        }
+                        if feature_violation {
+                            continue;
+                        }
+                    }
+                } else if pkg.name != "frob-fsim" {
                     let src_desc = dep
                         .sibling_rel_path
                         .as_deref()
@@ -1485,6 +1562,7 @@ fn evaluate_workspace(
                 from_id,
                 from_is_core,
                 stack_lock,
+                bedrock,
                 findings,
             );
         }
@@ -1555,6 +1633,7 @@ fn is_admitted_xtask_tooling_dep(pkg: &PackageMeta, dep: &DeclaredDep) -> bool {
             .any(|&(name, kind)| dep.name == name && dep.kind == kind)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_foundation_and_third_party(
     repo_root: &Path,
     pkg: &PackageMeta,
@@ -1562,12 +1641,13 @@ fn check_foundation_and_third_party(
     from_id: &str,
     from_is_core: bool,
     stack_lock: &StackLock,
+    bedrock: &BedrockDirectConfig,
     findings: &mut Vec<Finding>,
 ) {
     if from_is_core && is_admitted_xtask_tooling_dep(pkg, dep) {
         return;
     }
-    let Some(row) = match_foundation_row(dep, stack_lock) else {
+    let Some(row) = match_foundation_row(dep, stack_lock, bedrock) else {
         if dep.path.is_some() {
             findings.push(Finding {
                 rule: RULE_L4_FOUNDATION_CONFINED,
@@ -1626,7 +1706,7 @@ fn check_foundation_and_third_party(
 
     let edge_kind = to_edge_kind(dep.kind);
     let spec = build_dep_spec(dep, row);
-    let is_bedrock_target = BEDROCK_DIRECT_CRATES.contains(&dep.name.as_str());
+    let is_bedrock_target = bedrock.contains(&dep.name);
 
     let mut any_spec_denial: Option<EdgeDenial> = None;
     let mut first_confinement_denial: Option<EdgeDenial> = None;
@@ -1922,6 +2002,7 @@ fn is_frankensim_dep(dep: &DeclaredDep, fsim_row: Option<&Foundation>) -> bool {
 fn match_foundation_row<'a>(
     dep: &DeclaredDep,
     stack_lock: &'a StackLock,
+    bedrock: &BedrockDirectConfig,
 ) -> Option<&'a Foundation> {
     // 1. Sibling path prefix match (pick the longest / most-specific `row.path` so
     //    `../asupersync/franken_kernel` matches `FD-FKER` rather than `FD-ASUP` `../asupersync`).
@@ -1982,7 +2063,7 @@ fn match_foundation_row<'a>(
     }
 
     // 4. FrankenSim bedrock/fs-* crate referenced via git or registry maps to FD-FSIM.
-    if BEDROCK_DIRECT_CRATES.contains(&dep.name.as_str()) {
+    if bedrock.contains(&dep.name) {
         return find_fsim_foundation(stack_lock);
     }
 
@@ -2218,7 +2299,11 @@ pub fn matches_any_pattern(name: &str, patterns: &[&str]) -> bool {
 // Step 1c: L-2.airlock-reexport source scan on `frob-fsim`
 // ============================================================================
 
-fn scan_airlock_reexports(pkg: &PackageMeta, findings: &mut Vec<Finding>) {
+fn scan_airlock_reexports(
+    pkg: &PackageMeta,
+    bedrock: &BedrockDirectConfig,
+    findings: &mut Vec<Finding>,
+) {
     let src_dir = pkg.crate_dir().join("src");
     let mut rs_files = Vec::new();
     collect_rs_files(&src_dir, &mut rs_files);
@@ -2241,7 +2326,7 @@ fn scan_airlock_reexports(pkg: &PackageMeta, findings: &mut Vec<Finding>) {
             })
             .unwrap_or_else(|| normalize_rel_path(&file_path));
 
-        for (line, crate_ident) in find_volatile_reexports(&src) {
+        for (line, crate_ident) in find_volatile_reexports(&src, bedrock) {
             findings.push(Finding {
                 rule: RULE_L2_AIRLOCK_REEXPORT,
                 subject: format!("frob-fsim::{crate_ident}"),
@@ -2256,6 +2341,164 @@ fn scan_airlock_reexports(pkg: &PackageMeta, findings: &mut Vec<Finding>) {
             });
         }
     }
+}
+
+/// Scan `pkg/src/**/*.rs` for `use [::]<crate>...;` and `extern crate <crate>` statements
+/// importing any bedrock-direct crate whose `[bedrock_direct.rules.<crate>].import_rule`
+/// excludes `pkg.name` (e.g., `use fs_qty::Length;` outside `frob-core` and `frob-fsim`; `N33a-12`).
+///
+/// Bare path references (`fs_qty::Length` without a `use` or `extern crate` statement) stay
+/// informational in `facts["fs_qty_path_hints"]` (`N33c-03`).
+fn scan_restricted_bedrock_imports(
+    pkg: &PackageMeta,
+    bedrock: &BedrockDirectConfig,
+    findings: &mut Vec<Finding>,
+) {
+    let mut restricted: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
+    for crate_name in &bedrock.crates {
+        if let Some(allowed) = bedrock.import_allowed_in(crate_name)
+            && !allowed.contains(&pkg.name.as_str())
+        {
+            restricted.insert(
+                normalize_pkg_ident(crate_name),
+                (crate_name.clone(), allowed),
+            );
+        }
+    }
+    if restricted.is_empty() {
+        return;
+    }
+
+    let src_dir = pkg.crate_dir().join("src");
+    let mut rs_files = Vec::new();
+    collect_rs_files(&src_dir, &mut rs_files);
+    rs_files.sort();
+
+    for file_path in rs_files {
+        let Ok(src) = fs::read_to_string(&file_path) else {
+            continue;
+        };
+        let rel_file = file_path
+            .strip_prefix(pkg.crate_dir())
+            .ok()
+            .map(|r| {
+                let sub = normalize_rel_path(r);
+                if pkg.rel_dir.is_empty() {
+                    sub
+                } else {
+                    format!("{}/{sub}", pkg.rel_dir)
+                }
+            })
+            .unwrap_or_else(|| normalize_rel_path(&file_path));
+
+        for (line, crate_ident) in find_direct_crate_imports(&src, &restricted) {
+            let Some((crate_name, allowed)) = restricted.get(&crate_ident) else {
+                continue;
+            };
+            let rule = if crate_name == "fs-qty" {
+                RULE_L2_FS_QTY_DIRECT
+            } else {
+                RULE_FSIM_VOLATILE_EDGE
+            };
+            let repair = if crate_name == "fs-qty" {
+                format!(
+                    "replace `use {crate_ident}::...` in `{rel_file}` with `use frob_core::qty::...`"
+                )
+            } else {
+                format!(
+                    "remove `use {crate_ident}::...` from `{rel_file}`; only {:?} may import `{crate_name}` directly",
+                    allowed
+                )
+            };
+            findings.push(Finding {
+                rule,
+                subject: format!("{} -> {crate_name}", pkg.name),
+                path: rel_file.clone(),
+                line: Some(line),
+                message: format!(
+                    "crate `{}` directly imports `{crate_ident}` in `{rel_file}`; `[bedrock_direct.rules]` allows direct imports only in {:?} (rule L-2, N33a-12)",
+                    pkg.name, allowed
+                ),
+                repair,
+            });
+        }
+    }
+}
+
+fn find_direct_crate_imports(
+    src: &str,
+    restricted: &BTreeMap<String, (String, Vec<&str>)>,
+) -> Vec<(u32, String)> {
+    let tokens = lex_rust_tokens(src);
+    let mut leaves: Vec<ReexportLeaf> = Vec::new();
+    let mut i = 0usize;
+
+    while i < tokens.len() {
+        let mut cur = i;
+        if let (_, Tok::Ident(word)) = &tokens[cur]
+            && word == "pub"
+        {
+            cur += 1;
+            if matches!(tokens.get(cur), Some((_, Tok::Punct('(')))) {
+                let mut depth = 1usize;
+                cur += 1;
+                while cur < tokens.len() && depth > 0 {
+                    match tokens[cur].1 {
+                        Tok::Punct('(') => depth += 1,
+                        Tok::Punct(')') => depth -= 1,
+                        _ => {}
+                    }
+                    cur += 1;
+                }
+            }
+        }
+
+        if matches!(tokens.get(cur), Some((_, Tok::Ident(w))) if w == "use") {
+            let line = tokens[cur].0;
+            let mut next_i =
+                collect_reexport_use_tree(&tokens, cur + 1, &[], false, line, &mut leaves);
+            if matches!(tokens.get(next_i), Some((_, Tok::Punct(';')))) {
+                next_i += 1;
+            }
+            i = next_i.max(cur + 1);
+            continue;
+        }
+
+        if matches!(tokens.get(cur), Some((_, Tok::Ident(w))) if w == "extern")
+            && matches!(tokens.get(cur + 1), Some((_, Tok::Ident(w))) if w == "crate")
+            && let Some((_, Tok::Ident(crate_ident))) = tokens.get(cur + 2)
+        {
+            let line = tokens[cur].0;
+            let mut next_i = cur + 3;
+            if matches!(tokens.get(next_i), Some((_, Tok::Ident(w))) if w == "as")
+                && matches!(tokens.get(next_i + 1), Some((_, Tok::Ident(_))))
+            {
+                next_i += 2;
+            }
+            leaves.push(ReexportLeaf {
+                is_pub: false,
+                line,
+                segments: vec![crate_ident.clone()],
+                alias: None,
+            });
+            i = next_i;
+            continue;
+        }
+
+        i += 1;
+    }
+
+    let mut hits = Vec::new();
+    let mut seen: BTreeSet<(u32, String)> = BTreeSet::new();
+    for leaf in &leaves {
+        if let Some(first) = leaf.segments.first()
+            && restricted.contains_key(first)
+            && seen.insert((leaf.line, first.clone()))
+        {
+            hits.push((leaf.line, first.clone()));
+        }
+    }
+    hits
 }
 
 pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -2294,7 +2537,7 @@ enum Tok {
 /// imports re-exported as `pub use alias::...`) and `pub extern crate fs_<name>` re-exports
 /// of volatile FrankenSim crates (or `fs_qty`) in Rust source, ignoring comments/strings
 /// and restricted `pub(...)` visibility.
-fn find_volatile_reexports(src: &str) -> Vec<(u32, String)> {
+fn find_volatile_reexports(src: &str, bedrock: &BedrockDirectConfig) -> Vec<(u32, String)> {
     let tokens = lex_rust_tokens(src);
     let mut leaves: Vec<ReexportLeaf> = Vec::new();
     let mut i = 0usize;
@@ -2363,7 +2606,7 @@ fn find_volatile_reexports(src: &str) -> Vec<(u32, String)> {
             let Some(first) = leaf.segments.first() else {
                 continue;
             };
-            let origin = if is_forbidden_reexport_crate(first) {
+            let origin = if is_forbidden_reexport_crate(first, bedrock) {
                 Some(first.clone())
             } else {
                 alias_to_crate.get(first).cloned()
@@ -2399,7 +2642,7 @@ fn find_volatile_reexports(src: &str) -> Vec<(u32, String)> {
         let Some(first) = leaf.segments.first() else {
             continue;
         };
-        let resolved = if is_forbidden_reexport_crate(first) {
+        let resolved = if is_forbidden_reexport_crate(first, bedrock) {
             Some(first.clone())
         } else {
             alias_to_crate.get(first).cloned()
@@ -2562,13 +2805,13 @@ pub fn find_fs_qty_path_hints(repo_root: &Path) -> Vec<String> {
     hits
 }
 
-fn is_forbidden_reexport_crate(ident: &str) -> bool {
+fn is_forbidden_reexport_crate(ident: &str, bedrock: &BedrockDirectConfig) -> bool {
     if !ident.starts_with("fs_") {
         return false;
     }
     let kebab = ident.replace('_', "-");
     // Any volatile FrankenSim crate (not in bedrock-direct) plus `fs-qty` (owned by frob-core::qty).
-    kebab == "fs-qty" || !BEDROCK_DIRECT_CRATES.contains(&kebab.as_str())
+    kebab == "fs-qty" || !bedrock.contains(&kebab)
 }
 
 fn lex_rust_tokens(src: &str) -> Vec<(u32, Tok)> {
@@ -3564,7 +3807,12 @@ mod tests {
             "pub(crate) use fs_rigid::Internal;\n",
             "pub use fs_math::Scalar;\n",
         );
-        let hits = find_volatile_reexports(src);
+        let bedrock = parse_bedrock_direct_bytes(
+            include_bytes!("../../frob-fsim/contract.toml"),
+            "crates/frob-fsim/contract.toml",
+        )
+        .expect("parse real crates/frob-fsim/contract.toml [bedrock_direct]");
+        let hits = find_volatile_reexports(src, &bedrock);
         let crates: Vec<&str> = hits.iter().map(|(_, c)| c.as_str()).collect();
         assert!(crates.contains(&"fs_rigid"), "{hits:?}");
         assert!(crates.contains(&"fs_qty"), "{hits:?}");

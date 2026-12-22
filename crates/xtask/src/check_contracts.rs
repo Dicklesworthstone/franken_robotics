@@ -132,7 +132,15 @@ pub const REQUIRED_CONTRACT_SECTIONS: &[&str] = &[
 ];
 
 /// Schema keys read by `check-contracts` (cross-checked against `schemas/contract.schema.json`).
-pub const SCHEMA_TOP_KEYS: &[&str] = &["crate", "budgets", "safe_mode", "features", "api", "gate"];
+pub const SCHEMA_TOP_KEYS: &[&str] = &[
+    "crate",
+    "budgets",
+    "safe_mode",
+    "features",
+    "api",
+    "bedrock_direct",
+    "gate",
+];
 pub const SCHEMA_CRATE_KEYS: &[&str] = &[
     "name",
     "layer",
@@ -314,6 +322,41 @@ pub const KEYS: &[KeySpec] = &[
         path: "api.float_ok",
         required: false,
         owner: "N34-08",
+    },
+    KeySpec {
+        path: "bedrock_direct",
+        required: false,
+        owner: "N33a-12",
+    },
+    KeySpec {
+        path: "bedrock_direct.crates",
+        required: true,
+        owner: "N33a-12",
+    },
+    KeySpec {
+        path: "bedrock_direct.adr",
+        required: false,
+        owner: "N33a-12",
+    },
+    KeySpec {
+        path: "bedrock_direct.rules",
+        required: false,
+        owner: "N33a-12",
+    },
+    KeySpec {
+        path: "bedrock_direct.rules.*.features_allowed",
+        required: true,
+        owner: "N33a-12",
+    },
+    KeySpec {
+        path: "bedrock_direct.rules.*.import_rule",
+        required: true,
+        owner: "N33a-12",
+    },
+    KeySpec {
+        path: "bedrock_direct.rules.*.adr",
+        required: false,
+        owner: "N33a-12",
     },
     KeySpec {
         path: "gate",
@@ -1870,6 +1913,8 @@ fn check_contract_toml(
     let safe_mode_tbl = take_required_table(&mut top, "safe_mode", &pkg.name, rel_path, findings);
     let features_tbl = take_optional_table(&mut top, "features", &pkg.name, rel_path, findings);
     let api_tbl = take_optional_table(&mut top, "api", &pkg.name, rel_path, findings);
+    let bedrock_tbl =
+        take_optional_table(&mut top, "bedrock_direct", &pkg.name, rel_path, findings);
     // Acknowledge optional `[[gate]]` array here; the single shared parser
     // `frob_core::contract::read_gate_decls_str_all` owns all validation of its contents (N34x-02).
     let _ = top.take("gate");
@@ -1923,6 +1968,11 @@ fn check_contract_toml(
     let mut float_ok_count = 0usize;
     if let Some(tbl) = api_tbl {
         float_ok_count = check_api_section(&pkg.name, rel_path, tbl, findings);
+    }
+
+    // Validate optional `[bedrock_direct]` table (N33a-12).
+    if let Some(tbl) = bedrock_tbl {
+        check_bedrock_direct_section(&pkg.name, rel_path, tbl, findings);
     }
 
     // Validate `[[gate]]` declaration blocks strictly via `frob_core::contract` (N34x-02).
@@ -2686,6 +2736,203 @@ fn check_api_section(
         }
     }
     count
+}
+
+fn check_bedrock_direct_section(
+    crate_name: &str,
+    rel_path: &str,
+    tbl: Table,
+    findings: &mut Vec<Finding>,
+) {
+    const BASELINE_BEDROCK_COUNT: usize = 10;
+    let mut fields = Fields::new(tbl, rel_path);
+    let mut seen_crates = BTreeSet::new();
+    let mut crates_line: Option<u32> = None;
+    if let Some((crates_arr, line)) =
+        take_required_array(&mut fields, "crates", crate_name, rel_path, findings)
+    {
+        crates_line = Some(line);
+        if crates_arr.is_empty() {
+            push_schema_err(
+                crate_name,
+                rel_path,
+                Some(line),
+                "`[bedrock_direct].crates` must not be empty".to_owned(),
+                findings,
+            );
+        }
+        for sp in crates_arr {
+            match sp.value.as_str() {
+                Some(s) if !s.trim().is_empty() => {
+                    if !seen_crates.insert(s.to_owned()) {
+                        push_schema_err(
+                            crate_name,
+                            rel_path,
+                            Some(sp.line),
+                            format!("`[bedrock_direct].crates` contains duplicate crate `{s}`"),
+                            findings,
+                        );
+                    }
+                }
+                Some(_) => push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(sp.line),
+                    "`[bedrock_direct].crates` entries must be non-empty strings".to_owned(),
+                    findings,
+                ),
+                None => push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(sp.line),
+                    format!(
+                        "`[bedrock_direct].crates` expected string, found {}",
+                        sp.value.type_name()
+                    ),
+                    findings,
+                ),
+            }
+        }
+    }
+    let mut has_top_adr = false;
+    if let Some((adr, line)) = take_optional_str(&mut fields, "adr", crate_name, rel_path, findings)
+    {
+        if adr.trim().is_empty() {
+            push_schema_err(
+                crate_name,
+                rel_path,
+                Some(line),
+                "`[bedrock_direct].adr` must be a non-empty string".to_owned(),
+                findings,
+            );
+        } else {
+            has_top_adr = true;
+        }
+    }
+    let mut rule_adr_count = 0usize;
+    if let Some(rules_tbl) =
+        take_optional_table(&mut fields, "rules", crate_name, rel_path, findings)
+    {
+        for (rule_crate, sp) in rules_tbl.into_inner() {
+            if !seen_crates.is_empty() && !seen_crates.contains(&rule_crate) {
+                push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(sp.line),
+                    format!(
+                        "`[bedrock_direct.rules.{rule_crate}]` references a crate absent from `[bedrock_direct].crates`"
+                    ),
+                    findings,
+                );
+            }
+            let Value::Table(rtbl) = sp.value else {
+                push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(sp.line),
+                    format!(
+                        "`[bedrock_direct.rules.{rule_crate}]` expected table, found {}",
+                        sp.value.type_name()
+                    ),
+                    findings,
+                );
+                continue;
+            };
+            let mut rfields = Fields::new(rtbl, rel_path);
+            if let Some((feats, _)) = take_required_array(
+                &mut rfields,
+                "features_allowed",
+                crate_name,
+                rel_path,
+                findings,
+            ) {
+                for fsp in feats {
+                    match fsp.value.as_str() {
+                        Some(s) if !s.trim().is_empty() => {}
+                        Some(_) => push_schema_err(
+                            crate_name,
+                            rel_path,
+                            Some(fsp.line),
+                            format!(
+                                "`[bedrock_direct.rules.{rule_crate}].features_allowed` entries must be non-empty strings"
+                            ),
+                            findings,
+                        ),
+                        None => push_schema_err(
+                            crate_name,
+                            rel_path,
+                            Some(fsp.line),
+                            format!(
+                                "`[bedrock_direct.rules.{rule_crate}].features_allowed` expected string, found {}",
+                                fsp.value.type_name()
+                            ),
+                            findings,
+                        ),
+                    }
+                }
+            }
+            if let Some((imp, line)) =
+                take_required_str(&mut rfields, "import_rule", crate_name, rel_path, findings)
+                && imp.trim().is_empty()
+            {
+                push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(line),
+                    format!("`[bedrock_direct.rules.{rule_crate}].import_rule` must not be empty"),
+                    findings,
+                );
+            }
+            if let Some((adr, line)) =
+                take_optional_str(&mut rfields, "adr", crate_name, rel_path, findings)
+            {
+                if adr.trim().is_empty() {
+                    push_schema_err(
+                        crate_name,
+                        rel_path,
+                        Some(line),
+                        format!("`[bedrock_direct.rules.{rule_crate}].adr` must not be empty"),
+                        findings,
+                    );
+                } else {
+                    rule_adr_count += 1;
+                }
+            }
+            if let Err(err) = rfields.finish() {
+                push_schema_err(
+                    crate_name,
+                    rel_path,
+                    Some(err.line),
+                    err.to_string(),
+                    findings,
+                );
+            }
+        }
+    }
+    if seen_crates.len() > BASELINE_BEDROCK_COUNT
+        && !has_top_adr
+        && rule_adr_count < (seen_crates.len() - BASELINE_BEDROCK_COUNT)
+    {
+        push_schema_err(
+            crate_name,
+            rel_path,
+            crates_line,
+            format!(
+                "`[bedrock_direct].crates` lists {} crates (> {BASELINE_BEDROCK_COUNT}); adding a crate beyond the ten bedrock-direct crates requires citing an ADR (`adr = \"ADR-...\"`) in `{rel_path}` (N33a-12)",
+                seen_crates.len()
+            ),
+            findings,
+        );
+    }
+    if let Err(err) = fields.finish() {
+        push_schema_err(
+            crate_name,
+            rel_path,
+            Some(err.line),
+            err.to_string(),
+            findings,
+        );
+    }
 }
 
 fn push_schema_err(

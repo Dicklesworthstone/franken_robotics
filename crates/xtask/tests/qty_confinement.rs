@@ -110,6 +110,10 @@ fn make_synth_repo(tag: &str, frob_lie_deps: &str, frob_lie_src: &str) -> PathBu
         "toolchain = \"nightly-2026-07-06\"\n\n[[foundation]]\nid = \"FD-FSIM\"\nname = \"frankensim\"\nposture = \"consume-path\"\npath = \"../frankensim\"\ngit_rev = \"{SAMPLE_GIT_REV}\"\ntoolchain = \"nightly-2026-07-06\"\nfeatures = [\"referee\"]\nconfined_to = [\"frob-fsim\", \"bedrock-direct\"]\nadmission_gate = \"INT-FSIM-01\"\nreceipt = \"{SAMPLE_RECEIPT}\"\nfallback = \"synthetic\"\n"
     );
     write_file(&repo.join("franken-stack.lock"), &lock_toml);
+    copy_file(
+        &repo_root().join("crates/frob-fsim/contract.toml"),
+        &repo.join("crates/frob-fsim/contract.toml"),
+    );
 
     let out = Command::new("cargo")
         .current_dir(&repo)

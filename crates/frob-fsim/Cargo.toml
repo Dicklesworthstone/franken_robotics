@@ -240,5 +240,17 @@ name = "threshold_cart"
 path = "tests/threshold_cart.rs"
 required-features = ["referee"]
 
+[dev-dependencies]
+# Remaining eight bedrock-direct FrankenSim crates exercised by `tests/bedrock_admission.rs` (N33a-12).
+# (`fs-blake3` and `fs-ga` are already regular dependencies above.)
+fs-ad = { path = "../../../frankensim/crates/fs-ad", default-features = false }
+fs-evidence = { path = "../../../frankensim/crates/fs-evidence", default-features = false }
+fs-exec = { path = "../../../frankensim/crates/fs-exec", default-features = false }
+fs-ivl = { path = "../../../frankensim/crates/fs-ivl", default-features = false }
+fs-math = { path = "../../../frankensim/crates/fs-math", default-features = false }
+fs-qty = { path = "../../../frankensim/crates/fs-qty", default-features = false }
+fs-rand = { path = "../../../frankensim/crates/fs-rand", default-features = false }
+fs-simd = { path = "../../../frankensim/crates/fs-simd", default-features = false }
+
 [lints]
 workspace = true

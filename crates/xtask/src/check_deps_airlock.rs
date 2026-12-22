@@ -37,6 +37,57 @@ pub const RULE_TIER_DEFAULT_ON: &str = "tier.default-on";
 pub const RULE_TIER_UNNAMED: &str = "tier.unnamed";
 /// Rule identifier for a workspace failing `--all-features` offline resolution (`N34-03`).
 pub const RULE_RESOLVE_ALL_FEATURES: &str = "resolve.all-features";
+/// Rule identifier for a bedrock-direct FrankenSim dependency enabling default features or
+/// an unlisted non-default feature (e.g., `fs-ad/torch-bridge`, `N33a-12`).
+pub const RULE_FSIM_BEDROCK_FEATURE: &str = "fsim.bedrock-feature";
+
+/// Per-crate rules declared under `[bedrock_direct.rules.<crate>]` in `crates/frob-fsim/contract.toml` (`N33a-12`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BedrockCrateRule {
+    pub features_allowed: Vec<String>,
+    pub import_rule: String,
+    pub adr: Option<String>,
+}
+
+/// Authoritative `[bedrock_direct]` list loaded dynamically from `crates/frob-fsim/contract.toml` (`N33a-12`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BedrockDirectConfig {
+    pub crates: Vec<String>,
+    pub adr: Option<String>,
+    pub rules: BTreeMap<String, BedrockCrateRule>,
+}
+
+impl BedrockDirectConfig {
+    /// True if `crate_name` is listed in `[bedrock_direct].crates`.
+    #[must_use]
+    pub fn contains(&self, crate_name: &str) -> bool {
+        self.crates.iter().any(|c| c == crate_name)
+    }
+
+    /// Allowed non-default Cargo features for `crate_name` (empty if none declared).
+    #[must_use]
+    pub fn features_allowed(&self, crate_name: &str) -> &[String] {
+        self.rules
+            .get(crate_name)
+            .map_or(&[], |r| r.features_allowed.as_slice())
+    }
+
+    /// Restricted importer allow-list for `crate_name` (`None` means any crate may import it).
+    #[must_use]
+    pub fn import_allowed_in(&self, crate_name: &str) -> Option<Vec<&str>> {
+        let rule = self.rules.get(crate_name)?;
+        let raw = rule.import_rule.trim();
+        if raw.is_empty() || raw.eq_ignore_ascii_case("any") {
+            return None;
+        }
+        Some(
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect(),
+        )
+    }
+}
 
 /// Canonical default airlock groups of `frob-fsim` (excluding non-group build-mode features such as `mode-inproc`).
 const CANONICAL_DEFAULT_AIRLOCK_GROUPS: [&str; 3] = ["geometry", "ledger", "referee"];
@@ -666,6 +717,234 @@ pub fn locate_frob_fsim_contract(
     }
     let fallback = repo_root.join("crates/frob-fsim/contract.toml");
     fallback.is_file().then_some(fallback)
+}
+
+/// Strictly load `[bedrock_direct]` from `contract_path` (`N33a-12`).
+///
+/// Missing `[bedrock_direct]` is always an error naming `contract_path`, never an empty list.
+pub fn load_bedrock_direct(contract_path: &Path) -> Result<BedrockDirectConfig, String> {
+    let bytes = fs::read(contract_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", contract_path.display()))?;
+    parse_bedrock_direct_bytes(&bytes, &contract_path.display().to_string())
+}
+
+/// Strictly parse `[bedrock_direct]` from `crates/frob-fsim/contract.toml` bytes (`N33a-12`).
+pub fn parse_bedrock_direct_bytes(
+    bytes: &[u8],
+    source_label: &str,
+) -> Result<BedrockDirectConfig, String> {
+    let root = toml::parse(bytes).map_err(|e| format!("{source_label}: TOML parse error: {e}"))?;
+    let Some(Value::Table(bd_tbl)) = root.get("bedrock_direct") else {
+        return Err(format!(
+            "{source_label}: missing required `[bedrock_direct]` table (N33a-12)"
+        ));
+    };
+
+    for (key, _) in bd_tbl.iter() {
+        if !matches!(key.as_str(), "crates" | "adr" | "rules") {
+            return Err(format!(
+                "{source_label}: unknown key `{key}` in `[bedrock_direct]` (allowed: `crates`, `adr`, `rules`)"
+            ));
+        }
+    }
+
+    let Some(crates_val) = bd_tbl.get("crates") else {
+        return Err(format!(
+            "{source_label}: `[bedrock_direct]` missing required `crates` array"
+        ));
+    };
+    let Some(crates_arr) = crates_val.as_array() else {
+        return Err(format!(
+            "{source_label}: `[bedrock_direct].crates` expected array, found {}",
+            crates_val.type_name()
+        ));
+    };
+    let mut crates = Vec::with_capacity(crates_arr.len());
+    let mut seen = BTreeSet::new();
+    for item in crates_arr {
+        let Some(s) = item.value.as_str() else {
+            return Err(format!(
+                "{source_label}: `[bedrock_direct].crates` element expected string, found {}",
+                item.value.type_name()
+            ));
+        };
+        if s.trim().is_empty() {
+            return Err(format!(
+                "{source_label}: `[bedrock_direct].crates` contains an empty crate name"
+            ));
+        }
+        if !seen.insert(s.to_owned()) {
+            return Err(format!(
+                "{source_label}: `[bedrock_direct].crates` contains duplicate crate `{s}`"
+            ));
+        }
+        crates.push(s.to_owned());
+    }
+
+    if crates.is_empty() {
+        return Err(format!(
+            "{source_label}: `[bedrock_direct].crates` must not be empty"
+        ));
+    }
+
+    let adr = match bd_tbl.get("adr") {
+        None => None,
+        Some(v) => {
+            let Some(s) = v.as_str() else {
+                return Err(format!(
+                    "{source_label}: `[bedrock_direct].adr` expected string, found {}",
+                    v.type_name()
+                ));
+            };
+            if s.trim().is_empty() {
+                return Err(format!(
+                    "{source_label}: `[bedrock_direct].adr` must not be empty"
+                ));
+            }
+            Some(s.to_owned())
+        }
+    };
+
+    let mut rules = BTreeMap::new();
+    let mut rule_adr_count = 0usize;
+    if let Some(rules_val) = bd_tbl.get("rules") {
+        let Some(rules_tbl) = rules_val.as_table() else {
+            return Err(format!(
+                "{source_label}: `[bedrock_direct.rules]` expected table, found {}",
+                rules_val.type_name()
+            ));
+        };
+        for (crate_name, sp) in rules_tbl.iter() {
+            if !seen.contains(crate_name) {
+                return Err(format!(
+                    "{source_label}: `[bedrock_direct.rules.{crate_name}]` references a crate absent from `[bedrock_direct].crates`"
+                ));
+            }
+            let Value::Table(rtbl) = &sp.value else {
+                return Err(format!(
+                    "{source_label}: `[bedrock_direct.rules.{crate_name}]` expected table, found {}",
+                    sp.value.type_name()
+                ));
+            };
+            for (rkey, _) in rtbl.iter() {
+                if !matches!(rkey.as_str(), "features_allowed" | "import_rule" | "adr") {
+                    return Err(format!(
+                        "{source_label}: unknown key `{rkey}` in `[bedrock_direct.rules.{crate_name}]` (allowed: `features_allowed`, `import_rule`, `adr`)"
+                    ));
+                }
+            }
+            let features_allowed = match rtbl.get("features_allowed") {
+                None => {
+                    return Err(format!(
+                        "{source_label}: `[bedrock_direct.rules.{crate_name}]` missing `features_allowed`"
+                    ));
+                }
+                Some(v) => {
+                    let Some(arr) = v.as_array() else {
+                        return Err(format!(
+                            "{source_label}: `[bedrock_direct.rules.{crate_name}].features_allowed` expected array, found {}",
+                            v.type_name()
+                        ));
+                    };
+                    let mut feats = Vec::with_capacity(arr.len());
+                    for fitem in arr {
+                        let Some(fs) = fitem.value.as_str() else {
+                            return Err(format!(
+                                "{source_label}: `[bedrock_direct.rules.{crate_name}].features_allowed` element expected string, found {}",
+                                fitem.value.type_name()
+                            ));
+                        };
+                        feats.push(fs.to_owned());
+                    }
+                    feats
+                }
+            };
+            let import_rule = match rtbl.get("import_rule") {
+                None => {
+                    return Err(format!(
+                        "{source_label}: `[bedrock_direct.rules.{crate_name}]` missing `import_rule`"
+                    ));
+                }
+                Some(v) => {
+                    let Some(s) = v.as_str() else {
+                        return Err(format!(
+                            "{source_label}: `[bedrock_direct.rules.{crate_name}].import_rule` expected string, found {}",
+                            v.type_name()
+                        ));
+                    };
+                    if s.trim().is_empty() {
+                        return Err(format!(
+                            "{source_label}: `[bedrock_direct.rules.{crate_name}].import_rule` must not be empty"
+                        ));
+                    }
+                    s.to_owned()
+                }
+            };
+            let rule_adr = match rtbl.get("adr") {
+                None => None,
+                Some(v) => {
+                    let Some(s) = v.as_str() else {
+                        return Err(format!(
+                            "{source_label}: `[bedrock_direct.rules.{crate_name}].adr` expected string, found {}",
+                            v.type_name()
+                        ));
+                    };
+                    if s.trim().is_empty() {
+                        return Err(format!(
+                            "{source_label}: `[bedrock_direct.rules.{crate_name}].adr` must not be empty"
+                        ));
+                    }
+                    rule_adr_count += 1;
+                    Some(s.to_owned())
+                }
+            };
+            rules.insert(
+                crate_name.clone(),
+                BedrockCrateRule {
+                    features_allowed,
+                    import_rule,
+                    adr: rule_adr,
+                },
+            );
+        }
+    }
+
+    const BASELINE_BEDROCK_COUNT: usize = 10;
+    if crates.len() > BASELINE_BEDROCK_COUNT
+        && adr.is_none()
+        && rule_adr_count < (crates.len() - BASELINE_BEDROCK_COUNT)
+    {
+        return Err(format!(
+            "{source_label}: `[bedrock_direct].crates` lists {} crates (> {BASELINE_BEDROCK_COUNT}); adding a crate beyond the ten bedrock-direct crates requires citing an ADR (`adr = \"ADR-...\"`) (N33a-12)",
+            crates.len()
+        ));
+    }
+
+    Ok(BedrockDirectConfig { crates, adr, rules })
+}
+
+/// Load `[bedrock_direct]` for a repository root (`N33a-12`).
+///
+/// - If `crates/frob-fsim/contract.toml` exists, it MUST contain `[bedrock_direct]`.
+/// - If `FD-FSIM` is declared in `franken-stack.lock`, `crates/frob-fsim/contract.toml`
+///   MUST exist and carry `[bedrock_direct]`.
+/// - Only synthetic workspaces with neither `FD-FSIM` nor `crates/frob-fsim/contract.toml`
+///   receive an empty config (never a built-in list copy).
+pub fn load_workspace_bedrock_direct(
+    repo_root: &Path,
+    has_fsim_foundation: bool,
+) -> Result<BedrockDirectConfig, String> {
+    let contract_path = repo_root.join("crates/frob-fsim/contract.toml");
+    if contract_path.is_file() {
+        return load_bedrock_direct(&contract_path);
+    }
+    if has_fsim_foundation {
+        return Err(format!(
+            "missing `{}` with `[bedrock_direct]` table required by `FD-FSIM` in franken-stack.lock (N33a-12)",
+            contract_path.display()
+        ));
+    }
+    Ok(BedrockDirectConfig::default())
 }
 
 /// Evaluate airlock feature-group rules (`fsim.default-set`, `fsim.group-not-allowed`,

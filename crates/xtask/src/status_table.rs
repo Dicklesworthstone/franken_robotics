@@ -1300,9 +1300,14 @@ pub fn validate_contract_toml(bytes: &[u8]) -> Result<(), StatusTableError> {
     let api_tbl_opt = rf
         .opt_table("api")
         .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;
+    let has_bedrock_direct = rf.take("bedrock_direct").is_some();
     let has_gate_blocks = rf.take("gate").is_some();
     rf.finish()
         .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;
+    if has_bedrock_direct {
+        crate::check_deps_airlock::parse_bedrock_direct_bytes(bytes, "contract.toml")
+            .map_err(|e| StatusTableError::new("contract.toml", e))?;
+    }
     if has_gate_blocks {
         let src = std::str::from_utf8(bytes)
             .map_err(|e| StatusTableError::new("contract.toml", e.to_string()))?;

@@ -175,3 +175,45 @@ In-process adapter `frob_fsim::referee::InProcRefereeDynamics` over FrankenSim's
   - **No adjoints / automatic differentiation** (plain `f64` only, not generic over a differentiation scalar; no articulated adjoints).
   - **`f64` only** and single-world unbatched execution; the underlying Lie-midpoint integrator is neither energy-exact nor variational/symplectic.
   - Full `FROB-REF-792` upstream refusal mapping lands in `N33a-13`; compiled design lowering lands in `BD-061`; worker-process remote serving lands in `BD-038`/`N33c-11`.
+
+## Bedrock-direct dependencies (`N33a-12`)
+
+The single authoritative bedrock-direct list lives in `crates/frob-fsim/contract.toml` under
+`[bedrock_direct]` and is read dynamically by `xtask check-deps` (rule `L-2`, `INV-SUITE-01`,
+gate `INT-FSIM-01`). Every core crate that uses one of these ten mathematical-vocabulary
+crates copies its exact manifest line below (path to the pinned sibling `../frankensim`,
+`default-features = false`, and only features explicitly allowed in `[bedrock_direct.rules]`):
+
+```toml
+# Copy-paste manifest lines for crates under `crates/<name>/Cargo.toml`:
+fs-ga       = { path = "../../../frankensim/crates/fs-ga",       default-features = false }
+fs-math     = { path = "../../../frankensim/crates/fs-math",     default-features = false }
+fs-qty      = { path = "../../../frankensim/crates/fs-qty",      default-features = false } # frob-core and frob-fsim ONLY
+fs-rand     = { path = "../../../frankensim/crates/fs-rand",     default-features = false }
+fs-blake3   = { path = "../../../frankensim/crates/fs-blake3",   default-features = false }
+fs-ivl      = { path = "../../../frankensim/crates/fs-ivl",      default-features = false }
+fs-simd     = { path = "../../../frankensim/crates/fs-simd",     default-features = false }
+fs-exec     = { path = "../../../frankensim/crates/fs-exec",     default-features = false }
+fs-evidence = { path = "../../../frankensim/crates/fs-evidence", default-features = false }
+fs-ad       = { path = "../../../frankensim/crates/fs-ad",       default-features = false } # NEVER enable `torch-bridge` in core
+```
+
+| Crate | Allowed non-default features (`features_allowed`) | Import rule (`import_rule`) | Special constraints |
+|---|---|---|---|
+| `fs-ga` | `[]` | `any` | Path dep at `FD-FSIM` pin; `default-features = false` |
+| `fs-math` | `[]` | `any` | Path dep at `FD-FSIM` pin; `default-features = false` |
+| `fs-qty` | `[]` | `frob-core,frob-fsim` | All other crates import quantities strictly through `frob_core::qty` (`L-2.fs-qty-direct`) |
+| `fs-rand` | `[]` | `any` | Path dep at `FD-FSIM` pin; `default-features = false` |
+| `fs-blake3` | `[]` | `any` | Path dep at `FD-FSIM` pin; `default-features = false` |
+| `fs-ivl` | `[]` | `any` | Quantity-typed items consumed via `frob_core::qty` aliases |
+| `fs-simd` | `[]` | `any` | `frontier-sme2` is off unless explicitly added to `features_allowed` |
+| `fs-exec` | `[]` | `any` | Brings `asupersync` by path; core graph must resolve exactly one `asupersync` package (`INV-SUITE-02`) |
+| `fs-evidence` | `[]` | `any` | Quantity-typed items consumed via `frob_core::qty` aliases |
+| `fs-ad` | `[]` | `any` | `torch-bridge` (pulls FrankenTorch `ft-*` crates) is unconditionally refused in every core manifest (`fsim.bedrock-feature`) |
+
+- **Adding an 11th crate:** requires a dedicated ADR cited in `[bedrock_direct].adr` (or
+  `[bedrock_direct.rules.<crate>].adr`) stating crate size, `fs-qty` coupling, and what leaves
+  FrankenSim; without an ADR, both `check-contracts` and `check-deps` reject the addition.
+- **Admission & closure audit:** exercised by `crates/frob-fsim/tests/bedrock_admission.rs`
+  (10 known answers, 10 negative controls, `fs_qty_length_plus_time_fails` compile-fail check,
+  and transitive closure audit recorded in `tests/admission/int_fsim_01_bedrock_input.json`).

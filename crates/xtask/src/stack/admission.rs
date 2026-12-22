@@ -45,6 +45,9 @@ use crate::stack::receipt::{self, DriftClass, DriftReason, StackReceipt, WORKSPA
 /// Schema identifier for admission records (`N33a-07`).
 pub const ADMISSION_SCHEMA: &str = "frob.admission/1";
 
+/// Schema identifier emitted in `facts.schema` for `cargo xtask check-stack --report never-inherited` (`N40-07`).
+pub const NEVER_INHERITED_FACTS_SCHEMA: &str = "frob.check-stack.never-inherited/1";
+
 /// Maximum length in bytes of `output_excerpt` (`4 KiB`).
 pub const MAX_EXCERPT_BYTES: usize = 4096;
 
@@ -1021,6 +1024,7 @@ pub struct CoveringRecordRef {
     pub hash: String,
     pub repo_rev: String,
     pub sibling_rev: Option<String>,
+    pub toolchain: String,
     pub date: String,
     pub status: AdmissionStatus,
 }
@@ -1714,6 +1718,7 @@ pub fn never_inherited(
                 hash: s.hash.clone(),
                 repo_rev: s.record.repo_rev.clone(),
                 sibling_rev: s.record.sibling_rev.clone(),
+                toolchain: s.record.toolchain.clone(),
                 date: s.record.recorded.date.clone(),
                 status: s.record.status,
             })
@@ -1984,6 +1989,7 @@ pub fn status(repo_root: &Path) -> Result<StackAdmissionStatus, String> {
                     hash: stored.hash.clone(),
                     repo_rev: stored.record.repo_rev.clone(),
                     sibling_rev: stored.record.sibling_rev.clone(),
+                    toolchain: stored.record.toolchain.clone(),
                     date: stored.record.recorded.date.clone(),
                     status: stored.record.status,
                 });
@@ -2692,6 +2698,175 @@ fn rel_posix(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+fn use_target_parts(target: &UseTarget) -> (&'static str, &str, &str) {
+    match target {
+        UseTarget::Crate { fd, crate_name } => ("crate", fd.as_str(), crate_name.as_str()),
+        UseTarget::Group { fd, group } => ("group", fd.as_str(), group.as_str()),
+        UseTarget::Tool { fd, tool } => ("tool", fd.as_str(), tool.as_str()),
+    }
+}
+
+/// Parse a JSON array of `{ "kind": "crate"|"group"|"tool", "fd": "FD-...", "name": "..." }`
+/// entries for `cargo xtask check-stack --report never-inherited --uses-file <path>` (`N40-07`).
+pub fn parse_uses_json(bytes: &[u8]) -> Result<Vec<UseTarget>, String> {
+    let admitted = json::admit(bytes, &Limits::default())
+        .map_err(|e| format!("parse uses JSON failed: {e}"))?;
+    let arr = admitted
+        .value()
+        .as_array()
+        .ok_or_else(|| "uses JSON root must be an array".to_owned())?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let kind = item
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("uses[{idx}] missing string `kind`"))?;
+        let fd = item
+            .get("fd")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("uses[{idx}] missing string `fd`"))?
+            .to_owned();
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("uses[{idx}] missing string `name`"))?
+            .to_owned();
+        let target = match kind {
+            "crate" => UseTarget::Crate {
+                fd,
+                crate_name: name,
+            },
+            "group" => UseTarget::Group { fd, group: name },
+            "tool" => UseTarget::Tool { fd, tool: name },
+            other => {
+                return Err(format!(
+                    "uses[{idx}] unknown kind `{other}` (expected crate, group, or tool)"
+                ));
+            }
+        };
+        out.push(target);
+    }
+    Ok(out)
+}
+
+/// Run `cargo xtask check-stack --report never-inherited [--uses-file <path>] --json`
+/// so downstream tools (`N40-07` `frob-conformance::exit::firewall`) delegate directly to
+/// [`never_inherited`] without duplicating any admission-pin or coverage logic.
+pub fn run_never_inherited_report(
+    repo_root: &Path,
+    uses_file: Option<&Path>,
+) -> Result<crate::cli::CheckOutcome, crate::cli::CheckError> {
+    use crate::cli::{CheckError, CheckOutcome};
+    use crate::report::FactValue;
+
+    let lock_path = repo_root.join("franken-stack.lock");
+    let stack_lock = lock::load(&lock_path)
+        .map_err(|e| CheckError::Usage(format!("failed to load franken-stack.lock: {e}")))?;
+
+    let restrict_uses = match uses_file {
+        Some(path) => {
+            let bytes = fs::read(path).map_err(|e| {
+                CheckError::Usage(format!("read `--uses-file` `{}`: {e}", path.display()))
+            })?;
+            Some(parse_uses_json(&bytes).map_err(CheckError::Usage)?)
+        }
+        None => None,
+    };
+
+    let report = never_inherited(repo_root, &stack_lock, restrict_uses.as_deref())
+        .map_err(|e| CheckError::Fault(format!("never_inherited failed: {e}")))?;
+
+    let findings: Vec<crate::report::Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.fails)
+        .map(AdmissionFinding::to_xtask_finding)
+        .collect();
+
+    let admission_findings: Vec<FactValue> = report
+        .findings
+        .iter()
+        .map(|f| {
+            let mut obj = BTreeMap::new();
+            obj.insert("rule".to_owned(), FactValue::str(f.rule));
+            obj.insert("kind".to_owned(), FactValue::str(f.kind));
+            obj.insert("subject".to_owned(), FactValue::str(&f.subject));
+            obj.insert("path".to_owned(), FactValue::str(&f.path));
+            obj.insert("message".to_owned(), FactValue::str(&f.message));
+            obj.insert("repair".to_owned(), FactValue::str(&f.repair));
+            obj.insert(
+                "fd".to_owned(),
+                f.fd.as_deref().map_or(FactValue::Null, FactValue::str),
+            );
+            obj.insert("fails".to_owned(), FactValue::Bool(f.fails));
+            FactValue::Object(obj)
+        })
+        .collect();
+
+    let covering_records: Vec<FactValue> = report
+        .covering_records
+        .iter()
+        .map(|(target, refs)| {
+            let (kind, fd, name) = use_target_parts(target);
+            let recs: Vec<FactValue> = refs
+                .iter()
+                .map(|r| {
+                    let mut rec = BTreeMap::new();
+                    rec.insert("gate".to_owned(), FactValue::str(&r.gate));
+                    rec.insert("hash".to_owned(), FactValue::str(&r.hash));
+                    rec.insert("repo_rev".to_owned(), FactValue::str(&r.repo_rev));
+                    rec.insert(
+                        "sibling_rev".to_owned(),
+                        r.sibling_rev
+                            .as_deref()
+                            .map_or(FactValue::Null, FactValue::str),
+                    );
+                    rec.insert("toolchain".to_owned(), FactValue::str(&r.toolchain));
+                    rec.insert("date".to_owned(), FactValue::str(&r.date));
+                    rec.insert("status".to_owned(), FactValue::str(r.status.as_str()));
+                    FactValue::Object(rec)
+                })
+                .collect();
+            let mut obj = BTreeMap::new();
+            obj.insert("kind".to_owned(), FactValue::str(kind));
+            obj.insert("fd".to_owned(), FactValue::str(fd));
+            obj.insert("name".to_owned(), FactValue::str(name));
+            obj.insert("records".to_owned(), FactValue::Array(recs));
+            FactValue::Object(obj)
+        })
+        .collect();
+
+    let uses: Vec<FactValue> = report
+        .uses
+        .iter()
+        .map(|u| {
+            let (kind, fd, name) = use_target_parts(&u.target);
+            let mut obj = BTreeMap::new();
+            obj.insert("kind".to_owned(), FactValue::str(kind));
+            obj.insert("fd".to_owned(), FactValue::str(fd));
+            obj.insert("name".to_owned(), FactValue::str(name));
+            FactValue::Object(obj)
+        })
+        .collect();
+
+    let mut facts = BTreeMap::new();
+    facts.insert(
+        "schema".to_owned(),
+        FactValue::str(NEVER_INHERITED_FACTS_SCHEMA),
+    );
+    facts.insert(
+        "admission_findings".to_owned(),
+        FactValue::Array(admission_findings),
+    );
+    facts.insert(
+        "covering_records".to_owned(),
+        FactValue::Array(covering_records),
+    );
+    facts.insert("uses".to_owned(), FactValue::Array(uses));
+
+    Ok(CheckOutcome { findings, facts })
 }
 
 // ============================================================================
@@ -3655,5 +3830,90 @@ ft-nn = { path = \"../../../frankentorch/crates/ft-nn\" }\n",
                 );
             }
         }
+    }
+
+    #[test]
+    fn run_never_inherited_report_emits_structured_json() {
+        let fx = build_fixture("ni_report_json");
+        let uses_path = fx.base.join("uses.json");
+        fs::write(
+            &uses_path,
+            r#"[{"kind":"group","fd":"FD-FSIM","name":"stats"}]"#,
+        )
+        .expect("write uses json");
+
+        // 1. No covering record -> emits `unadmitted-use` finding from `never_inherited`.
+        let out_missing =
+            run_never_inherited_report(&fx.repo, Some(&uses_path)).expect("report missing");
+        assert_eq!(
+            out_missing.facts.get("schema"),
+            Some(&crate::report::FactValue::str(NEVER_INHERITED_FACTS_SCHEMA))
+        );
+        assert!(
+            out_missing
+                .findings
+                .iter()
+                .any(|f| f.rule == RULE_ADMISSION && f.message.contains("unadmitted-use")),
+            "expected unadmitted-use finding, got {:?}",
+            out_missing.findings
+        );
+
+        // 2. Valid record at current pin -> zero findings and covering record carries toolchain.
+        let mut rec = valid_fsim01_record(&fx);
+        rec.gate = "INT-FSIM-14".to_owned();
+        rec.covers = AdmissionCovers {
+            crates: Vec::new(),
+            groups: vec!["stats".to_owned()],
+            tool: None,
+        };
+        let stored = store_record(&fx.repo, &rec);
+        let out_ok = run_never_inherited_report(&fx.repo, Some(&uses_path)).expect("report ok");
+        assert!(
+            out_ok.findings.is_empty(),
+            "expected zero findings when stats is covered at current pin, got {:?}",
+            out_ok.findings
+        );
+        let covering = match out_ok.facts.get("covering_records") {
+            Some(crate::report::FactValue::Array(arr)) => arr,
+            other => panic!("expected covering_records array, got {other:?}"),
+        };
+        assert_eq!(covering.len(), 1);
+        let entry = match &covering[0] {
+            crate::report::FactValue::Object(m) => m,
+            other => panic!("expected covering object, got {other:?}"),
+        };
+        let recs = match entry.get("records") {
+            Some(crate::report::FactValue::Array(arr)) => arr,
+            other => panic!("expected records array, got {other:?}"),
+        };
+        assert_eq!(recs.len(), 1);
+        let rec0 = match &recs[0] {
+            crate::report::FactValue::Object(m) => m,
+            other => panic!("expected record object, got {other:?}"),
+        };
+        assert_eq!(
+            rec0.get("hash"),
+            Some(&crate::report::FactValue::str(&stored.hash))
+        );
+        assert_eq!(
+            rec0.get("toolchain"),
+            Some(&crate::report::FactValue::str(&rec.toolchain))
+        );
+
+        // 3. Move FD-FSIM pin -> emits `admission-stale` finding from `never_inherited`.
+        let lock_path = fx.repo.join("franken-stack.lock");
+        let orig = fs::read_to_string(&lock_path).expect("read lock");
+        let new_pin = "d".repeat(40);
+        fs::write(&lock_path, orig.replace(&fx.sib_rev, &new_pin)).expect("move pin");
+        let out_stale =
+            run_never_inherited_report(&fx.repo, Some(&uses_path)).expect("report stale");
+        assert!(
+            out_stale
+                .findings
+                .iter()
+                .any(|f| f.rule == RULE_ADMISSION && f.message.contains("admission-stale")),
+            "expected admission-stale finding, got {:?}",
+            out_stale.findings
+        );
     }
 }

@@ -1,0 +1,132 @@
+{
+  "foundation": "FD-FSIM",
+  "workspace": "core",
+  "covers": {
+    "crates": [
+      "fs-ga",
+      "fs-math",
+      "fs-qty",
+      "fs-rand",
+      "fs-blake3",
+      "fs-ivl",
+      "fs-simd",
+      "fs-exec",
+      "fs-evidence",
+      "fs-ad"
+    ],
+    "groups": [],
+    "tool": null
+  },
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "frob-fsim",
+    "--test",
+    "bedrock_admission"
+  ],
+  "measured": [
+    {
+      "name": "bedrock_known_answers_passed",
+      "value": 10,
+      "unit": "crates",
+      "threshold": 10,
+      "relation": "=="
+    },
+    {
+      "name": "bedrock_controls_caught",
+      "value": 10,
+      "unit": "controls",
+      "threshold": 10,
+      "relation": "=="
+    },
+    {
+      "name": "bedrock_closure_crates",
+      "value": 17,
+      "unit": "crates",
+      "threshold": 10,
+      "relation": ">="
+    },
+    {
+      "name": "bedrock_closure_lib_lines",
+      "value": 196892,
+      "unit": "lines",
+      "threshold": 1,
+      "relation": ">="
+    }
+  ],
+  "controls": [
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-blake3-bit-flip",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-rand-key-change",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-math-100ulp-perturbation",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-qty-length-plus-time-compile-fail",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-ivl-inward-rounding-mutant",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-simd-ordering-permutation-mutant",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-exec-context-ignoring-timeout",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-evidence-optimistic-composition-mutant",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-ad-missing-factor-derivative",
+      "caught": true
+    },
+    {
+      "id": "NC-INT-FSIM-01-bedrock-fs-ga-reversed-motor-order",
+      "caught": true
+    }
+  ],
+  "facts_reread": [
+    {
+      "fact": "bedrock_closure_fsim_crate_count",
+      "path": "crates/frob-fsim/contract.toml",
+      "value": "17 FrankenSim crates in transitive closure of the 10 bedrock-direct crates (fs-ad, fs-alloc, fs-blake3, fs-detaudit, fs-evidence, fs-exec, fs-ga, fs-ivl, fs-la, fs-math, fs-obs, fs-qty, fs-rand, fs-simd, fs-soa, fs-soa-derive, fs-substrate); baseline 16 (+6.25% > 5% threshold recorded as finding); 0 production airlock group crates (fs-la and fs-detaudit belong only to dev-only harness)"
+    },
+    {
+      "fact": "bedrock_closure_lib_lines",
+      "path": "../frankensim/crates",
+      "value": "194648 library .rs lines across the 17 closure crates at exact FD-FSIM pin a6633996dbf760bef8ff164f0538180fd8b51eb8 (+20.90% vs 161000 baseline); 196892 lines on fast-forward host checkout 0ebecd4c (+22.29% vs baseline, same 17 crates); both exceed the 5% drift threshold and are recorded as findings"
+    },
+    {
+      "fact": "bedrock_closure_asupersync_and_frankentorch",
+      "path": "Cargo.lock",
+      "value": "1 asupersync package (0.7.0, path ../asupersync) and 0 FrankenTorch (ft-*) crates in the 10-crate bedrock-direct closure"
+    },
+    {
+      "fact": "bedrock_public_apis_exercised_at_pin",
+      "path": "crates/frob-fsim/tests/bedrock_admission.rs",
+      "value": "fs_blake3::hash_bytes; fs_rand::{StreamKey, Stream::{at, next_u64}}; fs_math::det::{sin, SIN_ULP_BUDGET}; fs_qty::{Length, Time, Area, Dims, QtyAny} + frob_core::qty::{Length, Time, Area, Checked}; fs_ivl::interval::Interval::{new, contains, encloses}; fs_simd::{ops, scalar::sum}; fs_exec::{TilePool::for_host, CancelGate, TileKernel, TilePlan, Cx::checkpoint, RunError::Cancelled}; fs_evidence::{Evidence::{exact, combine, certified}, NumericalCertificate::estimate, NumericalKind, Op, ProvenanceHash}; fs_ad::Dual64::{variable}; fs_ga::pga::{Motor::{identity, rotor, translator, compose, transform_point, unit_defect}, Point}"
+    }
+  ],
+  "host": {
+    "class": "m5-ultra",
+    "fingerprint": null
+  },
+  "recorded": {
+    "date": "2026-12-22T00:00:00Z",
+    "session": "",
+    "implemented_by": "WhiteShore"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "foundation": "FD-FSIM",
+  "workspace": "core",
+  "covers": {
+    "crates": ["fs-runtime"],
+    "groups": [],
+    "tool": null
+  },
+  "command": ["cargo", "test", "--locked", "-p", "frob-fsim", "--features", "referee", "--test", "scene_contact", "-j", "4", "--", "--nocapture"],
+  "measured": [
+    {"name": "scene_contact_tests_passed", "value": 19, "unit": "tests", "threshold": 19, "relation": "=="},
+    {"name": "controls_missing_their_answer", "value": 5, "unit": "tests", "threshold": 5, "relation": "=="},
+    {"name": "registry_packages_added", "value": 0, "unit": "packages", "threshold": 0, "relation": "=="},
+    {"name": "fs_runtime_versions", "value": 1, "unit": "packages", "threshold": 1, "relation": "=="},
+    {"name": "unsafe_in_fs_runtime_src", "value": 0, "unit": "occurrences", "threshold": 0, "relation": "=="}
+  ],
+  "controls": [
+    {"id": "NC-ADMIT-FS-RUNTIME-no-gravity", "caught": true},
+    {"id": "NC-ADMIT-FS-RUNTIME-no-friction", "caught": true},
+    {"id": "NC-ADMIT-FS-RUNTIME-pyramidal-cone", "caught": true},
+    {"id": "NC-ADMIT-FS-RUNTIME-loose-joints", "caught": true},
+    {"id": "NC-ADMIT-FS-RUNTIME-changed-target", "caught": true}
+  ],
+  "facts_reread": [
+    {"fact": "followed_requirement", "path": "crates/frob-fsim/Cargo.toml", "value": "fs-runtime = { path = \"../../../frankensim/crates/fs-runtime\", default-features = false, features = [\"robotics-import\"], optional = true }, enabled only by the referee feature; no other manifest of the workspace names it"},
+    {"fact": "lockfile_packages", "path": "Cargo.lock", "value": "405 packages before 5031efa9 (RC2-01), 409 after; none removed or moved. Added, all FrankenSim path crates at the pin: fs-gas 0.0.1, fs-porous 0.0.1, fs-runtime 0.0.1, fs-viz 0.0.1; no registry package"},
+    {"fact": "admitted_items_exercised", "path": "crates/frob-fsim/src/referee/scene.rs", "value": "fs_runtime::robotics_import::{LoadedRoboticsScene, RoboticsImportOptions, RoboticsSceneCheckpoint} and fs_runtime::robotics_world::{ContactOutcome, ContactRegime, WorldCommand, WorldGeom, WorldShape, WorldStepReport}; no other source file of the workspace uses fs_runtime"},
+    {"fact": "fs_runtime_closure", "path": "../frankensim/crates", "value": "76 crates, 2840518 lines for the referee set with fs-runtime (SF-FSIM-027, reread at a6633996 in this room: unchanged)"},
+    {"fact": "engine_body_limit", "path": "../frankensim/crates/fs-contact/src/broad_phase.rs", "value": "MAX_SWEEP_ITEMS = 1 << 16 (SF-FSIM-028, reread at a6633996 in this room: unchanged); RefereeScene refuses a larger scene by name (FROB-REF-802)"},
+    {"fact": "unsafe_code", "path": "../frankensim/crates/fs-runtime/src/lib.rs", "value": "#![deny(unsafe_code)]; the word unsafe appears nowhere else in fs-runtime/src (85135 lines of .rs)"},
+    {"fact": "licence", "path": "../frankensim/Cargo.toml", "value": "license-file = \"LICENSE\": MIT License (with OpenAI/Anthropic Rider), inherited by fs-runtime (license-file.workspace = true)"},
+    {"fact": "contact_profile_per_law", "path": "crates/frob-fsim/tests/scene_contact.rs", "value": "the slope hold at friction 0.5 on 20 degrees, the closed-form slide at friction 0.2 and their no-friction control run under round-newton-impratio100; every other law of the command runs under the default round-newton (elliptic cone; the pyramidal control replaces only the cone)"},
+    {"fact": "default_profile_creeps", "path": "registries/contact_profiles.toml", "value": "the default profile round-newton lists slope.hold and slope.creep among its failing_laws, and round-newton-impratio100 does not: the slope hold is supported under round-newton-impratio100 only. Under the default, the box on 20 degrees at friction 0.5 creeps -1.11, -1.80 and -3.16 mm at 0.5, 1 and 2 s (measured by MistyBirch, Agent Mail 55354; not re-measured for this record). The default profile is the subject of RC2-12 and RC2-48"}
+  ],
+  "host": {"class": "m5-ultra", "fingerprint": null}
+}

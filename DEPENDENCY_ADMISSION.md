@@ -51,6 +51,7 @@ A foundation (a sibling library or external crate consumed by FrankenRobotics) i
 | `INT-FJAX-01` | `FD-FJAX` | not run | — | — | — |
 | `INT-FTX-01` | `FD-FTX` | not run | — | — | — |
 | `ADMIT-CAP-STD` | `FD-FMCP` | pass | added_packages_not_locked_by_fastmcp_rust=0 packages (target == 0 packages); cap_std_versions=1 packages (target == 1 packages); cap_primitives_versions=1 packages (target == 1 packages); rustix_versions=1 packages (target == 1 packages); probes_passed=9 probes (target == 9 probes) | `c385f4818122` (`59de6f3517b9`) | `2026-12-22T09:02:58Z` |
+| `ADMIT-FS-RUNTIME` | `FD-FSIM` | pass | scene_contact_tests_passed=19 tests (target == 19 tests); controls_missing_their_answer=5 tests (target == 5 tests); registry_packages_added=0 packages (target == 0 packages); fs_runtime_versions=1 packages (target == 1 packages); unsafe_in_fs_runtime_src=0 occurrences (target == 0 occurrences) | `9861aaaf8921` (`3594396dccf3`) | `2026-12-22T15:17:56Z` |
 
 ## Admission Records
 
@@ -126,6 +127,115 @@ warning: `fs-qty` (lib) generated 1 warning
    Compiling frob-analyze v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-analyze)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 19.42s
      Running tests/admit_cap_std.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-verbs/849e4dfb548d3fb4/out/admit_cap_std-849e4dfb548d3fb4)
+```
+
+### ADMIT-FS-RUNTIME — `9861aaaf8921` (pass, gate scope)
+
+- **Foundation:** `FD-FSIM`
+- **Record file:** `receipts/admissions/ADMIT-FS-RUNTIME/9861aaaf892179ebba698bd265507317710aa2d6b1d9ac2c3bbe3e3edc1f520d.json`
+- **Status:** `pass`
+- **Date:** `2026-12-22T15:17:56Z`
+- **Attribution:** session=`VioletFox`, implemented_by=`AmberForest`
+- **Repository commit / workspace:** `d6db381b2031426f63cf56d69b76075a99a8e470` (`core`)
+- **Stack receipt:** `sr:3594396dccf3eaa2a15d447355892890af4ae2d1926a6fe8617da0a6f263f108`
+- **Sibling pin:** `a6633996dbf760bef8ff164f0538180fd8b51eb8`
+- **Toolchain:** `nightly-2026-08-31`
+- **Harness receipt:** `null`
+- **Covers:** crates=[fs-runtime], groups=[], tool=none
+- **Command (exit 0):** `cargo test --locked -p frob-fsim --features referee --test scene_contact -j 4 -- --nocapture`
+- **Output blob:** `receipts/outputs/6d243e2479bfab0db9207b6dc8f37700498be652d531dccbcbba62eefa055e11.txt`
+- **Measured:** scene_contact_tests_passed=19 tests (target == 19 tests); controls_missing_their_answer=5 tests (target == 5 tests); registry_packages_added=0 packages (target == 0 packages); fs_runtime_versions=1 packages (target == 1 packages); unsafe_in_fs_runtime_src=0 occurrences (target == 0 occurrences)
+- **Controls:** `NC-ADMIT-FS-RUNTIME-no-gravity` (caught=true), `NC-ADMIT-FS-RUNTIME-no-friction` (caught=true), `NC-ADMIT-FS-RUNTIME-pyramidal-cone` (caught=true), `NC-ADMIT-FS-RUNTIME-loose-joints` (caught=true), `NC-ADMIT-FS-RUNTIME-changed-target` (caught=true)
+- **Re-read facts:**
+  - `followed_requirement` (`crates/frob-fsim/Cargo.toml`): `fs-runtime = { path = "../../../frankensim/crates/fs-runtime", default-features = false, features = ["robotics-import"], optional = true }, enabled only by the referee feature; no other manifest of the workspace names it`
+  - `lockfile_packages` (`Cargo.lock`): `405 packages before 5031efa9 (RC2-01), 409 after; none removed or moved. Added, all FrankenSim path crates at the pin: fs-gas 0.0.1, fs-porous 0.0.1, fs-runtime 0.0.1, fs-viz 0.0.1; no registry package`
+  - `admitted_items_exercised` (`crates/frob-fsim/src/referee/scene.rs`): `fs_runtime::robotics_import::{LoadedRoboticsScene, RoboticsImportOptions, RoboticsSceneCheckpoint} and fs_runtime::robotics_world::{ContactOutcome, ContactRegime, WorldCommand, WorldGeom, WorldShape, WorldStepReport}; no other source file of the workspace uses fs_runtime`
+  - `fs_runtime_closure` (`../frankensim/crates`): `76 crates, 2840518 lines for the referee set with fs-runtime (SF-FSIM-027, reread at a6633996 in this room: unchanged)`
+  - `engine_body_limit` (`../frankensim/crates/fs-contact/src/broad_phase.rs`): `MAX_SWEEP_ITEMS = 1 << 16 (SF-FSIM-028, reread at a6633996 in this room: unchanged); RefereeScene refuses a larger scene by name (FROB-REF-802)`
+  - `unsafe_code` (`../frankensim/crates/fs-runtime/src/lib.rs`): `#![deny(unsafe_code)]; the word unsafe appears nowhere else in fs-runtime/src (85135 lines of .rs)`
+  - `licence` (`../frankensim/Cargo.toml`): `license-file = "LICENSE": MIT License (with OpenAI/Anthropic Rider), inherited by fs-runtime (license-file.workspace = true)`
+  - `contact_profile_per_law` (`crates/frob-fsim/tests/scene_contact.rs`): `the slope hold at friction 0.5 on 20 degrees, the closed-form slide at friction 0.2 and their no-friction control run under round-newton-impratio100; every other law of the command runs under the default round-newton (elliptic cone; the pyramidal control replaces only the cone)`
+  - `default_profile_creeps` (`registries/contact_profiles.toml`): `the default profile round-newton lists slope.hold and slope.creep among its failing_laws, and round-newton-impratio100 does not: the slope hold is supported under round-newton-impratio100 only. Under the default, the box on 20 degrees at friction 0.5 creeps -1.11, -1.80 and -3.16 mm at 0.5, 1 and 2 s (measured by MistyBirch, Agent Mail 55354; not re-measured for this record). The default profile is the subject of RC2-12 and RC2-48`
+
+```text
+ases: Vec<EquilibriumPhaseState>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:54:5
+   |
+54 |     pub section: ConcentricTorsionalSection,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:55:5
+   |
+55 |     pub twist_rad: f64,
+   |     ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:56:5
+   |
+56 |     pub stiffness_nm_rad: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:57:5
+   |
+57 |     pub viscous_resistance_nm_s: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:58:5
+   |
+58 |     pub generalized_torque_nm: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:59:5
+   |
+59 |     pub elastic_energy_j: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:60:5
+   |
+60 |     pub dissipated_power_w: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:13:5
+   |
+13 |     pub properties: Vec<LayerRelaxationProperties>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:14:5
+   |
+14 |     pub initial_spring_twists_rad: Vec<f64>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:23:5
+   |
+23 |     pub branches: Vec<LayerRelaxationBranch>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:24:5
+   |
+24 |     pub spring_twists_rad: Vec<f64>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `fs-mbd` (lib) generated 2358 warnings (run `cargo fix --lib -p fs-mbd` to apply 1 suggestion)
+warning: `fs-mbd-material` (lib) generated 357 warnings
+   Compiling fs-fsim v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-fsim)
+   Compiling fs-ir v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-ir)
+   Compiling fs-runtime v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-runtime)
+   Compiling fs-session v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-session)
+   Compiling frob-fsim v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/vf/room/franken_robotics/crates/frob-fsim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 05s
+     Running tests/scene_contact.rs (/Volumes/SANDISK_SSD/tmp/claude-501/vf/target8/debug/build/frob-fsim/fe7582a299f0ac95/out/scene_contact-fe7582a299f0ac95)
 ```
 
 ### INT-FSIM-01 — `62f6b8c686d2` (pass, gate scope)

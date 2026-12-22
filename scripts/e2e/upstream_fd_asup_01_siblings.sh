@@ -61,7 +61,16 @@ V_PACKAGED_FILES="1349"
 
 FRANKENSIM_SURVEY_PRE_REV="d02ad9c170d5932667d15359cd362d3198ac4806"
 FRANKENSIM_PRE_REV="3caefa4814d76be323555e717fb3b1cbd0c45abe"
-FRANKENSIM_LANDED_REV="${FROB_NFP4_FSIM_REV:-HEAD}"
+FRANKENSIM_LANDED_REV="${FROB_NFP4_FSIM_REV:-1d245ed6ecb05041297455565bbb2871fa0f5c52}"
+
+# Immutable sibling commits whose Cargo.toml versions satisfy FrankenSim's locked
+# Cargo.lock at FRANKENSIM_LANDED_REV (prevents bit-rot when sibling main advances).
+FSIM_STAGE_ASUP_REV="813074de7bbafb27544ae03df15d4f925f05de76"
+FSIM_STAGE_FSQL_REV="bfca9bffa83202d5115e9f1ea7e47885953d2d5e"
+FSIM_STAGE_FNX_REV="d44946cc88fe76cfac18e0d1a1f48d0dc7a1b127"
+FSIM_STAGE_FNP_REV="aadb4b00984c444bb80f932011a463ba447fe553"
+FSIM_STAGE_FSCI_REV="fda9a55b3381848738ed2a5e9591355e9bc66273"
+FSIM_STAGE_FT_REV="7e8b953b4dc8f99859930b20d1f240e18b19136b"
 
 FRANKENTORCH_PRE_REV="e6752e8ffec95a56c584e202c722d3c617960abc"
 FRANKENTORCH_LANDED_REV="6d9adb75a401e409d0d9dbf2534f79908fbd4c35"
@@ -519,15 +528,15 @@ e2e_assert_eq "nc2_manifest_bump_fails" "${NC2_OK}" "0"
 FSIM_STAGE="${EXPORTS_ROOT}/fsim-after"
 FSIM_DIR="${FSIM_STAGE}/frankensim"
 mkdir -p "${FSIM_STAGE}"
-export_repo_rev "asupersync" "origin/main" "${FSIM_STAGE}/asupersync" \
+export_repo_rev "asupersync" "${FSIM_STAGE_ASUP_REV}" "${FSIM_STAGE}/asupersync" \
   Cargo.toml Cargo.lock build.rs src asupersync-macros asupersync-browser-core \
   asupersync-tokio-compat asupersync-zstd conformance franken_kernel \
   franken_evidence franken_decision frankenlab drop_unwrap_finder
-export_repo_rev "frankensqlite" "origin/main" "${FSIM_STAGE}/frankensqlite" Cargo.toml Cargo.lock crates LICENSE
-export_repo_rev "franken_networkx" "origin/main" "${FSIM_STAGE}/franken_networkx" Cargo.toml Cargo.lock crates LICENSE
-export_repo_rev "franken_numpy" "origin/main" "${FSIM_STAGE}/franken_numpy" Cargo.toml Cargo.lock crates LICENSE
-export_repo_rev "frankenscipy" "origin/main" "${FSIM_STAGE}/frankenscipy" Cargo.toml Cargo.lock crates LICENSE
-export_repo_rev "frankentorch" "origin/main" "${FSIM_STAGE}/frankentorch" Cargo.toml Cargo.lock crates LICENSE
+export_repo_rev "frankensqlite" "${FSIM_STAGE_FSQL_REV}" "${FSIM_STAGE}/frankensqlite" Cargo.toml Cargo.lock crates LICENSE
+export_repo_rev "franken_networkx" "${FSIM_STAGE_FNX_REV}" "${FSIM_STAGE}/franken_networkx" Cargo.toml Cargo.lock crates LICENSE
+export_repo_rev "franken_numpy" "${FSIM_STAGE_FNP_REV}" "${FSIM_STAGE}/franken_numpy" Cargo.toml Cargo.lock crates LICENSE
+export_repo_rev "frankenscipy" "${FSIM_STAGE_FSCI_REV}" "${FSIM_STAGE}/frankenscipy" Cargo.toml Cargo.lock crates LICENSE
+export_repo_rev "frankentorch" "${FSIM_STAGE_FT_REV}" "${FSIM_STAGE}/frankentorch" Cargo.toml Cargo.lock crates LICENSE
 
 if [ "${FRANKENSIM_LANDED_REV}" = "WORKTREE" ]; then
   # Pre-commit validation mode: export committed base and overlay our 25 NFp4-01 files.

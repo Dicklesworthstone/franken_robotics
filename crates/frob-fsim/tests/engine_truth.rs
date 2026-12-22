@@ -6,9 +6,11 @@
 //!
 //! - `cargo test -p frob-fsim --test engine_truth` runs every law under the registry's default
 //!   profile at its step, and checks that profile's `failing_laws` both ways.
+//! - With `FROB_ENGINE_TRUTH_PROFILES=1` each law also runs under every profile at that profile's
+//!   step, and every profile's `failing_laws` is checked.
 //! - With `FROB_ENGINE_TRUTH_FULL=1` each law also runs under every profile at 2, 1, 0.5 and
-//!   0.25 ms, prints one `engine-truth` line per law, profile and step, and checks every profile's
-//!   `failing_laws` at its own step.
+//!   0.25 ms, and every profile's `failing_laws` is checked at its own step.
+//! - Every run prints one `engine-truth` line per law, profile and step.
 //! - `control_*` tests plant a known defect (the pyramidal cone, a sharp edge, gravity 9.0, friction
 //!   reported 10 % low) and require a law to catch it.
 //!
@@ -172,13 +174,13 @@ const FAMILIES: &[(&str, Law, &[&str])] = &[
     ("balance", balance, &["balance.tip"]),
 ];
 
-fn full_sweep() -> bool {
-    std::env::var("FROB_ENGINE_TRUTH_FULL").is_ok_and(|v| v == "1")
+fn switched_on(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v == "1")
 }
 
-/// Run one family under the default profile, and under every profile and step with
-/// `FROB_ENGINE_TRUTH_FULL=1`. Each profile's `failing_laws` must be exactly the laws of this family
-/// it fails at its own step.
+/// Run one family under the default profile, and under every profile at its own step
+/// (`FROB_ENGINE_TRUTH_PROFILES=1`) or at every step (`FROB_ENGINE_TRUTH_FULL=1`). Each profile's
+/// `failing_laws` must be exactly the laws of this family it fails at its own step.
 fn check_family(name: &str) {
     let (_, law, ids) = FAMILIES
         .iter()
@@ -187,9 +189,18 @@ fn check_family(name: &str) {
     let registry = ContactProfiles::builtin();
     let mut runs: Vec<(ContactProfile, bool)> =
         vec![(registry.default_row().profile.clone(), true)];
-    if full_sweep() {
+    let (full, profiles) = (
+        switched_on("FROB_ENGINE_TRUTH_FULL"),
+        switched_on("FROB_ENGINE_TRUTH_PROFILES"),
+    );
+    if full || profiles {
         for row in &registry.profiles {
-            for step in STEPS {
+            let steps = if full {
+                STEPS.to_vec()
+            } else {
+                vec![row.profile.step]
+            };
+            for step in steps {
                 let own = step == row.profile.step;
                 if own && row.profile.name == registry.default {
                     continue;
@@ -1012,7 +1023,8 @@ fn balance(s: &Setup) -> Vec<Measure> {
     let expected = (half[0] / half[2]).atan().to_degrees();
     let mu = s.mu(1.5);
     let z = rest_height(s, half, 1.0, mu);
-    let grid: Vec<f64> = (-6..=6).map(|k| expected + 0.25 * f64::from(k)).collect();
+    // Steps of 0.1 degree, so that the grid's own error (0.05) is small beside the allowance (0.37).
+    let grid: Vec<f64> = (-15..=15).map(|k| expected + 0.1 * f64::from(k)).collect();
     let upright: Vec<bool> = grid
         .iter()
         .map(|&deg| {

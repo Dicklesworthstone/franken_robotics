@@ -88,11 +88,16 @@ fn control_without_gravity_the_plane_carries_nothing() {
 }
 
 /// Displacement down a 20 degree slope after `t` seconds, and the speed there.
+///
+/// The contact profile replaces every contact setting of the file (RC2-12), so the impratio of 100
+/// that keeps a sticking box from creeping comes from the profile, not from `<option>`.
 fn on_slope(mu: f64, t: f64) -> (f64, f64) {
-    let mut s = load(
-        &box_xml(slope(20.0), mu, 0.05, r#"impratio="100""#),
-        FrictionCone::Elliptic,
-    );
+    let options = SceneOptions {
+        profile: ContactProfile::named("round-newton-impratio100").expect("a registry profile"),
+        ..SceneOptions::default()
+    };
+    let xml = box_xml(slope(20.0), mu, 0.05, "");
+    let mut s = RefereeScene::from_mjcf(&xml, &options).unwrap_or_else(|e| panic!("load: {e}"));
     run(&mut s, &[], t);
     let m = s.link_motion("box").unwrap();
     (m.position_m[0], m.linear_m_s[0])

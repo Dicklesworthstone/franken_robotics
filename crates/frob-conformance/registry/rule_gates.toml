@@ -300,6 +300,11 @@ gates = ["GATE-GAUNT-08"]
 source = "doctrine"
 
 [[rule]]
+id = "FROB-REF-168"
+gates = ["GATE-SKEL-04"]
+source = "N13-04"
+
+[[rule]]
 id = "INV-GAUNT-01"
 gates = ["GATE-GAUNT-05"]
 source = "gates.toml:claim_id"

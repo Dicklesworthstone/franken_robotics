@@ -1565,7 +1565,7 @@ defined_in = "§11.5"
 same_as = ""
 label = "DESIGN"
 control_kind = "planted-design"
-plant = [{ id = "N13-04:cx-101", fixture = "fixtures/gauntlet/cx101_enclosure.toml" }]
+plant = [{ id = "N13-04:cx-101", fixture = "fixtures/gauntlet/cx101_enclosure.toml", removed_check = "solid-fill plausibility bound of the part class (FROB-REF-168)" }]
 due = "M1"
 
 [[cx]]

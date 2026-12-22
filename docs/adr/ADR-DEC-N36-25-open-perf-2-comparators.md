@@ -1,7 +1,7 @@
 # ADR-DEC-N36-25: Frozen Incumbent Comparator Set & Warm Configurations (`OPEN-PERF-2` / `OPEN-GAUNT-4` Comparator Half)
 
 - **ID:** `ADR-DEC-N36-25`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N36-25` (`frob-n36-25-boin`)
 - **Open questions:** `OPEN-PERF-2` (blocks `GATE-SPARK-21`) and comparator half of `OPEN-GAUNT-4` (`N38b-35`, blocks `GATE-GAUNT-05`)
 - **Downstream impact:** 2,349 open beads
@@ -40,3 +40,9 @@ Matches `registries/open.toml` row `OPEN-PERF-2`: `GATE-SPARK-21` carries `block
 ## Revisit when
 
 - A major incumbent release changes steady-state parity by >15% between completed milestone studies (requires `[[pin_move]]` + full re-pairing).
+
+## Ratification (2026-12-21)
+
+**The incumbent set, the strongest-warm-configuration rule and the freeze rule are accepted.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21.
+
+The version numbers in the list above are not a freeze. An arm is frozen when `comparators.toml` holds its exact revision and container digest, resolved from the source register on the day of the record. Until then the arm reports `not run`.

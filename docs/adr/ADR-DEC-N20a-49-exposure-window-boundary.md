@@ -1,7 +1,7 @@
 # ADR-DEC-N20a-49: Exposure-Window Half-Open Boundary Convention (`[open, close)`)
 
 - **ID:** `ADR-DEC-N20a-49`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N20a-49` (`frob-n20a-49-51hr`)
 - **Downstream impact:** 2,537 open beads
 - **First milestone:** `M0`
@@ -40,3 +40,7 @@ No accumulator in `frob-sense` or oracle in `N12-42` hard-codes an inline inequa
 ## Revisit when
 
 - `N20a-49`'s executable referee replication reveals any non-causality in event-guard ordering at step boundaries.
+
+## Ratification (2026-12-21)
+
+**Accepted as recommended: `[open, close)` everywhere, through one membership function.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21. `KA-204`, `CX-104` and row 4 of `N13-06` change to match. The rows that already say `[open, close)` do not.

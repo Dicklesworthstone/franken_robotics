@@ -1,7 +1,7 @@
 # ADR-DEC-N13-09: Rotation Quaternion Sign Convention (`OPEN-MARROW-1`)
 
 - **ID:** `ADR-DEC-N13-09`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N13-09` (`frob-n13-09-e4q`)
 - **Open question:** `OPEN-MARROW-1` (blocks `GATE-MARROW-01`)
 - **Downstream impact:** 2,652 open beads
@@ -39,3 +39,7 @@ Matches `registries/open.toml` row `OPEN-MARROW-1`: raw batched state remains co
 ## Revisit when
 
 - `GATE-MARROW-01` is measured at M1 if raw device digests without boundary canonicalization prove a measurable bottleneck.
+
+## Ratification (2026-12-21)
+
+**Accepted as recommended.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21. The `open.toml` row changes with `N13-09`, together with the tests that Bead names.

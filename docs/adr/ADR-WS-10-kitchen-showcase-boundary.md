@@ -34,3 +34,11 @@ At the same time, `tools/kitchen_demo/` already implements genuinely valuable em
 
 - `scripts/e2e/bridge_docs_sync.sh` verifies this ADR is linked from `README.md` and `docs/provenance/REVIEW_LOG.md`, `.rch/config.toml` excludes `web/out/kitchen/badas/` and `web/node_modules/`, and `cd web && bun run tsc --noEmit` exits 0 without deleting any Kitchen tests.
 - `scripts/e2e/rcb_swarm_frontier.sh` (`RCB-10`) verifies all Kitchen beads are deterministically quarantined from M0/M1 product-spine assignments.
+
+## Reaffirmed (2026-12-21)
+
+**The freeze holds.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21. Eighteen commits touched `web/` or `tools/kitchen_demo/` between 2026-12-18 and 2026-12-20, so the boundary is restated:
+
+- Kitchen Beads already in `batch_pending` or `rework` on 2026-12-21 may be finished and closed.
+- No other Kitchen Bead is claimed until `RC2-01` (a robot stands on the ground) and `RC2-02` (the README's wheel question) are closed. Crash, build and security fixes stay exempt.
+- After that the Kitchen moves onto the same `frob-fsim` contact adapter (`ADR-WS-12`), so there is one contact model to keep right.

@@ -1,7 +1,7 @@
 # ADR-DEC-N21c-35: Compute Envelope Classes E0–E3 & Convention 14 Enforcement (`OPEN-SPARK-2`)
 
 - **ID:** `ADR-DEC-N21c-35`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N21c-35` (`frob-n21c-35-03kr`)
 - **Open question:** `OPEN-SPARK-2` (blocks `GATE-SPARK-03`, `GATE-SPARK-04`, `GATE-SPARK-20`, `GATE-SPARK-21`)
 - **Downstream impact:** 2,555 open beads
@@ -45,3 +45,9 @@
 ## Revisit when
 
 - Host hardware fleet changes or a cumulative E2/E3 campaign exceeds 80% of its ratified ceiling.
+
+## Ratification (2026-12-21)
+
+**The four classes, their ceilings and the scope rule are accepted. No compute above `E0` is approved.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21.
+
+`in_force = "E0"` stays, and every run above it still needs its own row approved by the owner in writing before it starts (`AGENTS.md`, rules 4 and 5). The delegated session did not use its mandate to approve any.

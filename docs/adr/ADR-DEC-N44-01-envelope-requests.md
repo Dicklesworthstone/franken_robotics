@@ -1,7 +1,7 @@
 # ADR-DEC-N44-01: Consolidated Work-Package Compute Envelope Requests (`R1..R11`, Reserved `R12..R28`, `R29+`)
 
 - **ID:** `ADR-DEC-N44-01`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N44-01` (`frob-n44-01-57mp`)
 - **Downstream impact:** 2,461 open beads
 - **First milestone:** `M0`
@@ -47,3 +47,9 @@ All rows remain `status = "requested"` with `approved_by = ""` and `date = ""`; 
 ## Revisit when
 
 - Owner ratifies `R1`/`R2`/`R11` for M0/M1 hardware parity runs, or any reserved `R12..R28` row files its estimate.
+
+## Ratification (2026-12-21)
+
+**The consolidated ledger, its row numbering and the fallbacks are accepted. Every request row stays `requested`.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21.
+
+Approving a row spends the owner's machines, so it stays with the owner. M0 and M1 go ahead on the `E0` fallbacks in the table.

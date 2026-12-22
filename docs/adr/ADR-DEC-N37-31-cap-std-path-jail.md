@@ -1,7 +1,7 @@
 # ADR-DEC-N37-31: Admit `cap-std = "=4.0.3"` in `frob-verbs` for Handle-Relative Path Jail
 
 - **ID:** `ADR-DEC-N37-31`
-- **Status:** `proposed (ready for owner ratification — FAST-TRACK: 0 open blockers)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N37-31` (`frob-n37-31-mrz1`)
 - **Downstream impact:** 2,387 open beads (M0/M1 chokepoint)
 - **First milestone:** `M0`
@@ -42,3 +42,11 @@
 ## Revisit when
 
 - Rust `std::fs` stabilizes safe handle-relative directory open APIs (`Dir::open_file` / `openat` equivalent).
+
+## Ratification (2026-12-21)
+
+**Option A is accepted as recommended.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21.
+
+- The exception is one triple: crate `frob-verbs`, package `cap-std`, version `=4.0.3`. A second exception needs its own ADR.
+- `cap-fs-ext`, which `fastmcp_rust` also uses, is not admitted here.
+- The interim posture above stays in force until the admission record of `N37-31` exists with status `pass`. This decision is not that record.

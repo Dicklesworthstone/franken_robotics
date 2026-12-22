@@ -1,7 +1,7 @@
 # ADR-DEC-N34-27: Schema-Named Files Beyond the Thirteen Canonical Formats (`formats` vs `records`)
 
 - **ID:** `ADR-DEC-N34-27`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N34-27` (`frob-n34-27-jik2`)
 - **Downstream impact:** 2,478 open beads
 - **First milestone:** `M0` / `M1`
@@ -37,3 +37,7 @@ No chapter adds ad-hoc rows to `registries/formats.toml` or bypasses `schemas/` 
 ## Revisit when
 
 - Any milestone exit introduces a new cross-run content-addressed artifact cited by multiple subsystems.
+
+## Ratification (2026-12-21)
+
+**Accepted as recommended: thirteen formats, and every other schema-named file is a record.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21.

@@ -1,7 +1,7 @@
 # ADR-DEC-N38b-35: Pinned Development-Oracle Release & Comparator Link (`OPEN-GAUNT-4`)
 
 - **ID:** `ADR-DEC-N38b-35`
-- **Status:** `proposed (ready for owner ratification)`
+- **Status:** `accepted (2026-12-21)`
 - **Governing bead:** `N38b-35` (`frob-n38b-35-8b7q`)
 - **Open question:** `OPEN-GAUNT-4` (blocks `GATE-GAUNT-05` and pre-M1 dynamics pilots)
 - **Downstream impact:** 2,321 open beads
@@ -42,3 +42,10 @@ Matches `registries/open.toml` row `OPEN-GAUNT-4`: `no development oracle`; pre-
 ## Revisit when
 
 - FrankenRobotics M1 CPU referee (`frob-fsim` + `frob-dyn`) passes `GATE-GAUNT-01` and retires the pre-M1 development oracle for pilot runs.
+
+## Ratification (2026-12-21)
+
+**Accepted as recommended.** The project owner delegated the open reality-check decisions to the session `AmberForest` on 2026-12-21.
+
+- The oracle is the MuJoCo release pinned in `scripts/admission/requirements-oracle.lock`, whatever number other documents give.
+- `RC2-37` compares the M1 referee with it and reports the differences. That comparison supports no gate either.

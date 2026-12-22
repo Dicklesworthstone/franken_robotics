@@ -261,7 +261,7 @@ define_registry! {
     "orbit-count" => (Certified, false, Solid, "N12-18", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "Orbit representatives and counts");
     "group-enumeration" => (Certified, false, Frontier, "N12-18", SCOPE_KERNEL_ANALYSIS, &[], KindStatus::NotImplemented, "The subgroup lattice of a small group");
     "energy-budget" => (Certified, true, Solid, "N12-17", SCOPE_KERNEL_ANALYSIS_MISSION, &[], KindStatus::NotImplemented, "The energy-budget inequality with its error bounds and its list of sources");
-    "alias-pair" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::NotImplemented, "Two exact replays with identical packet histories and disjoint success sets");
+    "alias-pair" => (Certified, false, Solid, "BD-132", SCOPE_MISSION, &[], KindStatus::Enabled, "Two exact replays with identical packet histories and disjoint success sets");
     "product-unreachable" => (Certified, false, Frontier, "N12-17", SCOPE_MISSION, &[], KindStatus::NotImplemented, "Exact case analysis or enclosure of a product model's outcome pairs");
     "alpha-root" => (Certified, false, Moonshot, "N12p1-01", SCOPE_KERNEL_ANALYSIS, &["smale-assumption"], ALPHA_ROOT_STATUS, "The alpha bound of a rational point, with Smale's theorem as a named assumption");
     "lean-capsule" => (Proved, false, Frontier, "BD-381", SCOPE_KERNEL_ANALYSIS, &["sealed-capsule"], KindStatus::NotImplemented, "The hash of a sealed FrankenLean capsule and the statement it proves; the capsule is checked by fln");
@@ -421,6 +421,7 @@ fn dispatch_in_table(
         (KindStatus::Enabled, "rational-ldlt", 1) => Ok(&super::rational_ldlt::CHECKER),
         (KindStatus::Enabled, "interval-box", 1) => Ok(&super::interval_box::CHECKER),
         (KindStatus::Enabled, "finite-game", 1) => Ok(&super::finite_game::CHECKER),
+        (KindStatus::Enabled, "alias-pair", 1) => Ok(&super::alias_pair::CHECKER),
         (KindStatus::Enabled, "lp-farkas", 1) => Ok(&super::lp_farkas::CHECKER),
         (KindStatus::Enabled, "lp-primal", 1) => Ok(&super::lp_primal::CHECKER),
         (KindStatus::Enabled, "weight-patch-audit", 1) => Ok(&super::weight_patch_audit::CHECKER),

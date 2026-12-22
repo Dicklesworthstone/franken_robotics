@@ -13,7 +13,7 @@ use crate::kinds::registry::{
     lookup_version, scope_for_claim_kind,
 };
 use crate::kinds::rules::RuleId;
-use crate::kinds::{finite_game, interval_box, lp_farkas_interval};
+use crate::kinds::{alias_pair, finite_game, interval_box, lp_farkas_interval};
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
 
@@ -486,6 +486,7 @@ pub fn validate_bundle_value(
         Some("lp-farkas") => Some("frob.cert.payload.lp-farkas/1"),
         Some("interval-box") => Some(interval_box::PAYLOAD_SCHEMA),
         Some("finite-game") => Some(finite_game::PAYLOAD_SCHEMA),
+        Some("alias-pair") => Some(alias_pair::PAYLOAD_SCHEMA),
         _ => None,
     };
     if let (Some(exp), Some(schema)) = (expected_bounded, payload_schema) {
@@ -505,7 +506,9 @@ pub fn validate_bundle_value(
         proof_kind == Some("interval-box") && ps_str == Some(interval_box::PAYLOAD_SCHEMA);
     let finite_game_p =
         proof_kind == Some("finite-game") && ps_str == Some(finite_game::PAYLOAD_SCHEMA);
-    let bounded_profile = bounded_lp || interval_box_p || finite_game_p;
+    let alias_pair_p =
+        proof_kind == Some("alias-pair") && ps_str == Some(alias_pair::PAYLOAD_SCHEMA);
+    let bounded_profile = bounded_lp || interval_box_p || finite_game_p || alias_pair_p;
 
     let claim_val = val.get("claim").unwrap();
     let claim_basic = parse_claim_structure(claim_val)?;
@@ -540,6 +543,9 @@ pub fn validate_bundle_value(
         }
         if finite_game_p {
             finite_game::validate_raw_domain(val.get("domain").unwrap(), "domain")?;
+        }
+        if alias_pair_p {
+            alias_pair::validate_raw_domain(val.get("domain").unwrap(), "domain")?;
         }
         Some(parse_domain(val.get("domain").unwrap(), "domain")?)
     };
@@ -636,8 +642,8 @@ pub fn validate_bundle_value(
         format!("proof kind {:?} v{} is disabled-pending-cause", proof.kind, proof.version));
 
     // RULE 4: Query match (FROB-REF-826).
-    let prebound_domain =
-        (affine_lp || interval_box_p || finite_game_p).then(|| val.get("domain").unwrap());
+    let prebound_domain = (affine_lp || interval_box_p || finite_game_p || alias_pair_p)
+        .then(|| val.get("domain").unwrap());
     let domain = match domain {
         Some(d) => d,
         None if interval_box_p => parse_bound_interval_box_domain(
@@ -690,7 +696,12 @@ pub fn validate_bundle_value(
             SchemaUnknownField, "proof.receipt", "a receipt is outside the single-constraint interval profile");
         if matches!(
             kind_row.name(),
-            "rational-ldlt" | "poly-identity" | "lp-primal" | "lp-farkas" | "finite-game"
+            "rational-ldlt"
+                | "poly-identity"
+                | "lp-primal"
+                | "lp-farkas"
+                | "finite-game"
+                | "alias-pair"
         ) {
             for key in ["equations_dag", "receipt"] {
                 ensure!(raw_proof.get(key).is_none() => SchemaUnknownField, format!("proof.{key}"),

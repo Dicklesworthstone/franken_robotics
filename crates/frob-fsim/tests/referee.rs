@@ -997,9 +997,19 @@ fn sha256_hex(data: &[u8]) -> String {
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
     let mut w = [0_u32; 64];
-    for chunk in padded.chunks_exact(64) {
-        for (slot, word) in w.iter_mut().zip(chunk.chunks_exact(4)) {
-            *slot = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+    let (blocks, rem) = padded.as_chunks::<64>();
+    assert!(
+        rem.is_empty(),
+        "SHA-256 padded input must be a multiple of 64 bytes"
+    );
+    for chunk in blocks {
+        let (words, word_rem) = chunk.as_chunks::<4>();
+        assert!(
+            word_rem.is_empty(),
+            "64-byte SHA-256 block must divide into 4-byte words"
+        );
+        for (slot, &word) in w.iter_mut().zip(words) {
+            *slot = u32::from_be_bytes(word);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

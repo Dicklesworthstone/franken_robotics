@@ -239,28 +239,28 @@ say what a gate has recorded.
 | GATE-CHRON-12             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-13             | performance       | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-14             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
-| GATE-CORTEX-01            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-02            | parity            | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-03            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-04            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-05            | performance       | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-06            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-07            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-08            | parity            | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-09            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-10            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-CORTEX-11            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-12            | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
-| GATE-CORTEX-13            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-14            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-15            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-16            | parity            | M3                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-17            | design-comparison | M8                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-18            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-19            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-20            | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-21            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-CORTEX-22            | design-comparison | M6                                  | open                   |              | **none registered** | —            |
+| GATE-CORTEX-01            | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-02            | parity            | M2                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-CORTEX-03            | design-comparison | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-CORTEX-04            | known-answer      | M3                                  | open                   |              | 0 of 11 caught      | —            |
+| GATE-CORTEX-05            | performance       | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-06            | known-answer      | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-CORTEX-07            | known-answer      | M2                                  | open                   |              | 0 of 6 caught       | —            |
+| GATE-CORTEX-08            | parity            | M2                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-CORTEX-09            | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-10            | known-answer      | M3                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-CORTEX-11            | design-comparison | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-CORTEX-12            | design-comparison | M3 (M3, M4)                         | open                   |              | 0 of 3 caught       | —            |
+| GATE-CORTEX-13            | design-comparison | M4                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-CORTEX-14            | design-comparison | M4                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-CORTEX-15            | known-answer      | M3                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-CORTEX-16            | parity            | M3                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-CORTEX-17            | design-comparison | M8                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-CORTEX-18            | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-19            | known-answer      | M2                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-CORTEX-20            | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-21            | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-CORTEX-22            | design-comparison | M6                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-FID-01               | fidelity          | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-FID-02               | fidelity          | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-FID-03               | fidelity          | M2                                  | open                   |              | 0 of 1 caught       | —            |
@@ -515,8 +515,8 @@ say what a gate has recorded.
 | GATE-WS-03                | known-answer      | M1                                  | open                   |              | **none registered** | —            |
 | GATE-WS-04                | performance       | M0                                  | open                   |              | **none registered** | —            |
 | GATE-WS-05                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| GATE-WS-06                | known-answer      | M0 (M0, M2)                         | open                   |              | **none registered** | —            |
-| GATE-WS-07                | known-answer      | M0 (M0, M2, M3)                     | open                   |              | **none registered** | —            |
+| GATE-WS-06                | known-answer      | M0 (M0, M2)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-WS-07                | known-answer      | M0 (M0, M2, M3)                     | open                   |              | 0 of 1 caught       | —            |
 | GATE-WS-08                | known-answer      | M1                                  | open                   |              | **none registered** | —            |
 | GATE-WS-09                | known-answer      | M0 (M0, M2)                         | open                   |              | **none registered** | —            |
 | GATE-WSP-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
@@ -725,7 +725,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 218)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 195)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

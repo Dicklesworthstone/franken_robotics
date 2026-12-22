@@ -2,7 +2,7 @@
 
 - **Registry version:** `frob.cert.kinds/1`
 - **Registered proof kinds:** `28`
-- **Enabled checkers in this build:** `7`
+- **Enabled checkers in this build:** `8`
 - **Determinism class:** `D0`
 - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.
 
@@ -32,7 +32,7 @@
 | `orbit-count` | 1 | Certified | S | kernel, analysis | `not-implemented` | N12-18 | - | Orbit representatives and counts |
 | `group-enumeration` | 1 | Certified | F | kernel, analysis | `not-implemented` | N12-18 | - | The subgroup lattice of a small group |
 | `energy-budget` | 1 | Certified, capped by inputs | S | kernel, analysis, mission | `not-implemented` | N12-17 | - | The energy-budget inequality with its error bounds and its list of sources |
-| `alias-pair` | 1 | Certified | S | mission | `not-implemented` | BD-132 | - | Two exact replays with identical packet histories and disjoint success sets |
+| `alias-pair` | 1 | Certified | S | mission | `enabled` | BD-132 | - | Two exact replays with identical packet histories and disjoint success sets |
 | `product-unreachable` | 1 | Certified | F | mission | `not-implemented` | N12-17 | - | Exact case analysis or enclosure of a product model's outcome pairs |
 | `alpha-root` | 1 | Certified | M | kernel, analysis | `not-implemented` | N12p1-01 | smale-assumption | The alpha bound of a rational point, with Smale's theorem as a named assumption |
 | `lean-capsule` | 1 | Proved | F | kernel, analysis | `not-implemented` | BD-381 | sealed-capsule | The hash of a sealed FrankenLean capsule and the statement it proves; the capsule is checked by fln |

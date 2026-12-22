@@ -774,3 +774,114 @@ purpose = "Plan, import, or check an offline synthetic render set (data, never o
 use_when = "Building or validating counterfactual synthetic clips for world-model probing."
 owner = "frob-worldmodel"
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+# VERBS-mission (RC2-24, BD-129, BD-130, BD-133, BD-135, BD-140).
+[[verb]]
+name = "mission.new"
+cluster = "mission"
+kind = "mutate"
+tier = "S"
+capabilities = ["mission:write"]
+key_optional = true
+input_schema = "frob.mission.new.in/1"
+output_schema = "frob.mission.new.out/1"
+refusals = ["FROB-REF-816"]
+idempotent = false
+cost_model = "static: construct canonical frob.mission/1 document with exact rationals"
+first_milestone = "M1"
+task_clusters = ["mission"]
+examples = ["frob mission new --template docking --set command_bound=3/4 --json", "frob mission new --template stance --set half_width=1/6..3/10 --json"]
+purpose = "Create a canonical exact-rational .fmission document from the docking or stance template."
+use_when = "Authoring a quantified docking or stance family query with exact rational ranges."
+owner = "frob-mission"
+
+[[verb]]
+name = "mission.check"
+cluster = "mission"
+kind = "read"
+tier = "S"
+capabilities = ["mission:read"]
+input_schema = "frob.mission.check.in/1"
+output_schema = "frob.mission.check.out/1"
+refusals = ["FROB-REF-816"]
+idempotent = true
+cost_model = "static: validate exact rational ranges, worlds, and quantifier order"
+first_milestone = "M1"
+task_clusters = ["mission"]
+examples = ["frob mission check m.fmission --json"]
+purpose = "Validate an .fmission document and echo its quantifier order in plain English."
+use_when = "Checking parameter bounds and quantifier wording before synthesis."
+owner = "frob-mission"
+
+[[verb]]
+name = "mission.synthesize"
+cluster = "mission"
+kind = "run"
+tier = "S"
+capabilities = ["mission:run"]
+input_schema = "frob.mission.synthesize.in/1"
+output_schema = "frob.mission.synthesize.out/1"
+refusals = ["FROB-REF-816", "FROB-REF-819"]
+idempotent = false
+cost_model = "static: exact rational belief-set or parametric LP synthesis plus offline frob-verify check"
+first_milestone = "M1"
+task_clusters = ["mission"]
+examples = ["frob mission synthesize m.fmission --key ms-1 --json"]
+purpose = "Solve a docking or stance mission exactly, emit certificates, and verify each before returning."
+use_when = "Partitioning a design family into certified included, excluded, and undecided cells."
+owner = "frob-mission"
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
+name = "mission.refute"
+cluster = "mission"
+kind = "read"
+tier = "S"
+capabilities = ["mission:read"]
+input_schema = "frob.mission.refute.in/1"
+output_schema = "frob.mission.refute.out/1"
+refusals = ["FROB-REF-816"]
+idempotent = true
+cost_model = "static: read stored mission answer and format exact refutation witnesses"
+first_milestone = "M1"
+task_clusters = ["mission"]
+examples = ["frob mission refute answer.json --json"]
+purpose = "Inspect excluded regions and exact alias-pair or Farkas refutations from a stored answer."
+use_when = "Explaining why designs cannot meet the mission and retrieving exclusion certificates."
+owner = "frob-mission"
+
+[[verb]]
+name = "mission.show"
+cluster = "mission"
+kind = "read"
+tier = "S"
+capabilities = ["mission:read"]
+input_schema = "frob.mission.show.in/1"
+output_schema = "frob.mission.show.out/1"
+refusals = ["FROB-REF-816"]
+idempotent = true
+cost_model = "static: read stored mission answer and certificate digests"
+first_milestone = "M1"
+task_clusters = ["mission"]
+examples = ["frob mission show answer.json --json"]
+purpose = "Show a stored mission answer with its partition, quantifier echo, and certificate digests."
+use_when = "Reviewing a completed synthesis partition and its verified certificates."
+owner = "frob-mission"
+
+[[verb]]
+name = "mission.separate"
+cluster = "mission"
+kind = "read"
+tier = "S"
+capabilities = ["mission:read"]
+input_schema = "frob.mission.separate.in/1"
+output_schema = "frob.mission.separate.out/1"
+refusals = ["FROB-REF-816"]
+idempotent = true
+cost_model = "static: read stored mission answer and extract observation or boundary separation"
+first_milestone = "M1"
+task_clusters = ["mission"]
+examples = ["frob mission separate answer.json --json"]
+purpose = "Show which observations separate worlds, or which alias pair or constraint blocks separation."
+use_when = "Inspecting observation separation margins, indistinguishable world pairs, or stance boundaries."
+owner = "frob-mission"

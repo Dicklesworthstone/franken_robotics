@@ -28,8 +28,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-WS-01 | known-answer | open |  | **none registered** | — |
 | GATE-WS-04 | performance | open |  | **none registered** | — |
 | GATE-WS-05 | known-answer | open |  | **none registered** | — |
-| GATE-WS-06 | known-answer | open |  | **none registered** | — |
-| GATE-WS-07 | known-answer | open |  | **none registered** | — |
+| GATE-WS-06 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WS-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WS-09 | known-answer | open |  | **none registered** | — |
 | GATE-WSP-01 | known-answer | open |  | **none registered** | — |
 | GATE-WSP-02 | known-answer | open |  | **none registered** | — |
@@ -187,16 +187,16 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-CHRON-12 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-13 | performance | open |  | **none registered** | — |
 | GATE-CHRON-14 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-01 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-02 | parity | open |  | **none registered** | — |
-| GATE-CORTEX-05 | performance | open |  | **none registered** | — |
-| GATE-CORTEX-06 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-07 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-08 | parity | open |  | **none registered** | — |
-| GATE-CORTEX-09 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-18 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-19 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-20 | known-answer | open |  | **none registered** | — |
+| GATE-CORTEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-CORTEX-02 | parity | open |  | 0 of 4 caught | — |
+| GATE-CORTEX-05 | performance | open |  | 0 of 1 caught | — |
+| GATE-CORTEX-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-CORTEX-07 | known-answer | open |  | 0 of 6 caught | — |
+| GATE-CORTEX-08 | parity | open |  | 0 of 2 caught | — |
+| GATE-CORTEX-09 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-CORTEX-18 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-CORTEX-19 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-CORTEX-20 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-FID-01 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-FID-03 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-FID-06 | known-answer | open |  | 0 of 2 caught | — |
@@ -269,8 +269,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TRAC-12 | known-answer | open |  | **none registered** | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-03 | parity | open |  | **none registered** | — |
-| GATE-WS-06 | known-answer | open |  | **none registered** | — |
-| GATE-WS-07 | known-answer | open |  | **none registered** | — |
+| GATE-WS-06 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WS-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WS-09 | known-answer | open |  | **none registered** | — |
 | INT-ASUP-02 | known-answer | open |  | **none registered** | — |
 | INT-FJAX-01 | known-answer | open |  | **none registered** | — |
@@ -336,12 +336,12 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUTOPSY-06 | known-answer | open |  | **none registered** | — |
 | GATE-AUTOPSY-09 | design-comparison | blocked: claim reading |  | **none registered** | — |
 | GATE-CHRON-09 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-04 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-10 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-CORTEX-12 | design-comparison | open |  | **none registered** | — |
-| GATE-CORTEX-15 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-16 | parity | open |  | **none registered** | — |
-| GATE-CORTEX-21 | known-answer | open |  | **none registered** | — |
+| GATE-CORTEX-04 | known-answer | open |  | 0 of 11 caught | — |
+| GATE-CORTEX-10 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-CORTEX-12 | design-comparison | open |  | 0 of 3 caught | — |
+| GATE-CORTEX-15 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-CORTEX-16 | parity | open |  | 0 of 4 caught | — |
+| GATE-CORTEX-21 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-FID-02 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-FID-04 | fidelity | open |  | 0 of 1 caught | — |
 | GATE-FID-05 | known-answer | open |  | 0 of 1 caught | — |
@@ -412,7 +412,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TETHER-16 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-05 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-07 | known-answer | open |  | **none registered** | — |
-| GATE-WS-07 | known-answer | open |  | **none registered** | — |
+| GATE-WS-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WSP-03 | design-comparison | open |  | **none registered** | — |
 | INT-F3D-01 | known-answer | open |  | **none registered** | — |
 | INT-FDGR-01 | known-answer | open |  | **none registered** | — |
@@ -503,11 +503,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-34 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-35 | known-answer | open |  | **none registered** | — |
 | GATE-AUTOPSY-08 | design-comparison | open |  | **none registered** | — |
-| GATE-CORTEX-03 | design-comparison | open |  | **none registered** | — |
-| GATE-CORTEX-11 | design-comparison | open |  | **none registered** | — |
-| GATE-CORTEX-12 | design-comparison | open |  | **none registered** | — |
-| GATE-CORTEX-13 | design-comparison | open |  | **none registered** | — |
-| GATE-CORTEX-14 | design-comparison | open |  | **none registered** | — |
+| GATE-CORTEX-03 | design-comparison | open |  | 0 of 2 caught | — |
+| GATE-CORTEX-11 | design-comparison | open |  | 0 of 2 caught | — |
+| GATE-CORTEX-12 | design-comparison | open |  | 0 of 3 caught | — |
+| GATE-CORTEX-13 | design-comparison | open |  | 0 of 2 caught | — |
+| GATE-CORTEX-14 | design-comparison | open |  | 0 of 3 caught | — |
 | GATE-FID-09 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-GAIT-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-GAIT-02 | known-answer | open |  | 0 of 1 caught | — |
@@ -661,7 +661,7 @@ This document is the gate-status half of the release rubric. For the full releas
 |---|---|---|---|---|---|
 | GATE-AUGUR-20 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-21 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-22 | design-comparison | open |  | **none registered** | — |
+| GATE-CORTEX-22 | design-comparison | open |  | 0 of 3 caught | — |
 | GATE-FOUNDRY-12 | fidelity | open |  | **none registered** | — |
 | GATE-HAB-07 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-HAB-08 | known-answer | open |  | 0 of 1 caught | — |
@@ -724,7 +724,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-23 | design-comparison | open |  | **none registered** | — |
 | GATE-AUGUR-24 | design-comparison | open |  | **none registered** | — |
 | GATE-AUGUR-25 | known-answer | open |  | **none registered** | — |
-| GATE-CORTEX-17 | design-comparison | open |  | **none registered** | — |
+| GATE-CORTEX-17 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-FID-09 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-FOUNDRY-11 | known-answer | open |  | **none registered** | — |
 | GATE-KIN-09 | known-answer | open |  | 0 of 1 caught | — |

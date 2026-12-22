@@ -504,5 +504,59 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2600 | GATE-REFLEX-09 | GATE-REFLEX-09 | mutation | M8 | obligation | — | frob-control::skill_transport::drop_residual_cost_denominator |
 | NC-2601 | GATE-GAIT-03 | GATE-GAIT-03 | mutation | M4 | obligation | — | frob-gait::continuation::scramble_orbit_cot_ranking |
 | NC-2602 | GATE-SHIELD-05 | GATE-SHIELD-05 | mutation | M8 | obligation | — | frob-shield::reachable_table::admit_uncovered_braking_state |
+| NC-2603 | CX-246 | GATE-CORTEX-06, GATE-CORTEX-07 | mutation | M2 | runnable | — | frob-learn::advantage_recursion |
+| NC-2604 | CX-247 | GATE-CORTEX-06 | planted-input | M2 | runnable | — | frob-learn::vec_env::reward_rate |
+| NC-2605 | CX-248 | GATE-CORTEX-07 | mutation | M2 | runnable | — | frob-learn::discount_computation |
+| NC-2606 | CX-249 | GATE-CORTEX-07 | mutation | M2 | runnable | — | frob-learn::likelihood_evaluation |
+| NC-2607 | CX-250 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::ppo::surrogate_gradient |
+| NC-2608 | CX-251 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::ppo::value_loss_gradient |
+| NC-2609 | CX-252 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::ppo::sequence_evaluation |
+| NC-2610 | CX-253 | GATE-CORTEX-08 | mutation | M2 | runnable | — | frob-learn::shard_reduction |
+| NC-2611 | CX-254 | GATE-CORTEX-08 | mutation | M2 | runnable | — | frob-learn::advantage_normalization |
+| NC-2612 | CX-255 | GATE-CORTEX-09 | mutation | M2 | runnable | — | frob-learn::tensor_view::stride_converter |
+| NC-2613 | CX-256 | GATE-CORTEX-10 | planted-input | M2 | runnable | — | frob-learn::requirements::unit_normalized_margin |
+| NC-2614 | CX-257 | GATE-CORTEX-01, GATE-CORTEX-14 | planted-design | M2 | runnable | — | frob-learn::training_gate_record |
+| NC-2615 | CX-258 | GATE-CORTEX-04, GATE-CORTEX-15 | planted-design | M2 | runnable | — | frob-learn::finalist_rank_robustness |
+| NC-2616 | CX-508 | GATE-CORTEX-18, GATE-WS-06, GATE-WS-07 | planted-design | M2 | obligation | — | frob_conformance::plants::linear_phase_sampler |
+| NC-2617 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.1 |
+| NC-2618 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.2 |
+| NC-2619 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.3 |
+| NC-2620 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.4 |
+| NC-2621 | CX-510 | GATE-CORTEX-05, GATE-CORTEX-20 | a-a | M2 | runnable | — | frob-learn::eval_preanalyze::attainment_procedure |
+| NC-2622 | CX-511 | GATE-CORTEX-21 | planted-design | M2 | runnable | — | frob-opt::selecting_rung::winner_check |
+| NC-2623 | CX-512 | GATE-CORTEX-22 | planted-input | M2 | runnable | — | frob-learn::short_horizon_ac::cosine_monitor |
+| NC-2624 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::mean-for-sum |
+| NC-2625 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::tanh-preactivation |
+| NC-2626 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::adam-uncorrected |
+| NC-2627 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::worker-order |
+| NC-2628 | GATE-CORTEX-12 | GATE-CORTEX-12 | planted-input | M4 | obligation | — | frob-learn::rank_agreement::threshold-edit |
+| NC-2629 | GATE-CORTEX-12 | GATE-CORTEX-12 | planted-input | M4 | obligation | — | frob-learn::rank_agreement::survivors-only |
+| NC-2630 | GATE-CORTEX-12 | GATE-CORTEX-12 | planted-input | M4 | obligation | — | frob-learn::rank_agreement::winner-third |
+| NC-2631 | GATE-CORTEX-16 | GATE-CORTEX-16 | planted-input | M3 | obligation | — | frob-gymnasium::autoreset::drop-final-obs |
+| NC-2632 | GATE-CORTEX-16 | GATE-CORTEX-16 | planted-input | M3 | obligation | — | frob-gymnasium::step::merge-done |
+| NC-2633 | GATE-CORTEX-16 | GATE-CORTEX-16 | planted-input | M3 | obligation | — | frob-gymnasium::step::sanitize-nan |
+| NC-2634 | GATE-CORTEX-16 | GATE-CORTEX-16 | planted-input | M3 | obligation | — | frob-gymnasium::step::adapter-step |
+| NC-2635 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::thin-barrier-dash |
+| NC-2636 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::sill-clip |
+| NC-2637 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::knife-edge-push |
+| NC-2638 | GATE-CORTEX-04 | GATE-CORTEX-04, GATE-CORTEX-15 | planted-design | M3 | obligation | — | frob-learn::exploit::diagonal-traction |
+| NC-2639 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::residual-grip |
+| NC-2640 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::spring-floor-hop |
+| NC-2641 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::sill-100hz |
+| NC-2642 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::left-biased-trot |
+| NC-2643 | GATE-CORTEX-04 | GATE-CORTEX-04 | planted-design | M3 | obligation | — | frob-learn::exploit::privileged-wire |
+| NC-2644 | GATE-CORTEX-04 | GATE-CORTEX-04, GATE-CORTEX-15 | planted-design | M3 | obligation | — | frob-learn::exploit::penetration-pump |
+| NC-2645 | GATE-CORTEX-03 | GATE-CORTEX-03 | planted-design | M4 | obligation | — | frob-learn::equivariance::potency |
+| NC-2646 | GATE-CORTEX-03 | GATE-CORTEX-03 | a-a | M4 | obligation | — | frob-learn::equivariance::a-a |
+| NC-2647 | GATE-CORTEX-11 | GATE-CORTEX-11 | planted-design | M4 | obligation | — | frob-learn::family_policy::potency |
+| NC-2648 | GATE-CORTEX-11 | GATE-CORTEX-11 | a-a | M4 | obligation | — | frob-learn::family_policy::a-a |
+| NC-2649 | GATE-CORTEX-13 | GATE-CORTEX-13 | planted-design | M4 | obligation | — | frob-learn::inheritance::potency |
+| NC-2650 | GATE-CORTEX-13 | GATE-CORTEX-13 | a-a | M4 | obligation | — | frob-learn::inheritance::a-a |
+| NC-2651 | GATE-CORTEX-14 | GATE-CORTEX-14 | planted-design | M4 | obligation | — | frob-learn::distillation::potency |
+| NC-2652 | GATE-CORTEX-14 | GATE-CORTEX-14 | a-a | M4 | obligation | — | frob-learn::distillation::a-a |
+| NC-2653 | GATE-CORTEX-17 | GATE-CORTEX-17 | planted-design | M8 | obligation | — | frob-learn::tree_policy::potency |
+| NC-2654 | GATE-CORTEX-17 | GATE-CORTEX-17 | a-a | M8 | obligation | — | frob-learn::tree_policy::a-a |
+| NC-2655 | GATE-CORTEX-22 | GATE-CORTEX-22 | planted-design | M6 | obligation | — | frob-learn::short_horizon_ac::potency |
+| NC-2656 | GATE-CORTEX-22 | GATE-CORTEX-22 | a-a | M6 | obligation | — | frob-learn::short_horizon_ac::a-a |
 
-Summary: 499 controls (obligation: 159, runnable: 340; history records: 0).
+Summary: 553 controls (obligation: 196, runnable: 357; history records: 0).

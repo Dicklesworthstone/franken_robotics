@@ -50,6 +50,7 @@ A foundation (a sibling library or external crate consumed by FrankenRobotics) i
 | `INT-FDGR-01` | `FD-FDGR` | not run | — | — | — |
 | `INT-FJAX-01` | `FD-FJAX` | not run | — | — | — |
 | `INT-FTX-01` | `FD-FTX` | not run | — | — | — |
+| `ADMIT-CAP-STD` | `FD-FMCP` | not run | — | — | — |
 
 ## Admission Records
 

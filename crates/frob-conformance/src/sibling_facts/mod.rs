@@ -987,7 +987,13 @@ impl ProbeReceipt {
         // The probe reads only the foundation rows. The other root keys of `frob.stack-lock/1`
         // (xtask's `stack::lock::TOP_LEVEL_KEYS`) are xtask's to validate; any key outside that
         // closed set is still refused by `finish`.
-        for key in ["toolchain", "freeze", "json_library", "auditor"] {
+        for key in [
+            "toolchain",
+            "freeze",
+            "json_library",
+            "auditor",
+            "exception",
+        ] {
             let _ = root.take(key);
         }
         let foundations = root

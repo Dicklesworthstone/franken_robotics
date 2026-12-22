@@ -115,6 +115,9 @@ pub const KIND_TO_RULE: &[(&str, &str)] = &[
     ("missing-receipt", RULE_LOCK_SCHEMA),
     ("missing-receipt-file", RULE_LOCK_SCHEMA),
     ("empty-fallback", RULE_LOCK_SCHEMA),
+    ("unknown-foundation", RULE_LOCK_SCHEMA),
+    ("duplicate-exception", RULE_LOCK_SCHEMA),
+    ("invalid-exception", RULE_LOCK_SCHEMA),
     ("lock-parse-error", RULE_LOCK_SCHEMA),
     ("lifts.parse", RULE_LIFT),
     ("lifts.record.missing-file", RULE_LIFT),
@@ -440,7 +443,7 @@ pub fn verify_repo(repo_root: &Path, opts: &VerifyOptions) -> Result<CheckOutcom
                     path: "franken-stack.lock".to_owned(),
                     line: None,
                     message: err.to_string(),
-                    repair: "fix franken-stack.lock to satisfy frob.stack-lock/1 rules 1-11"
+                    repair: "fix franken-stack.lock to satisfy frob.stack-lock/1 rules 1-12"
                         .to_owned(),
                 },
                 KindRecord {

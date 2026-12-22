@@ -13,6 +13,9 @@ layer = 6
 rank = 4
 
 [dependencies]
+# ADR-DEC-N37-31: the one named exception to rule L-5. Only `src/jail/` may name it; the row in
+# franken-stack.lock and its admission record govern it, and the version follows FD-FMCP's own pin.
+cap-std = { version = "=4.0.3", default-features = false, optional = true }
 frob-algebra = { path = "../frob-algebra", optional = true }
 frob-analyze = { path = "../frob-analyze", optional = true, default-features = false }
 frob-arena = { path = "../frob-arena", optional = true }
@@ -39,7 +42,7 @@ frob-core = { path = "../frob-core" }
 # verb/operator/xtask/weights/worldmodel builds compile no volatile `../frankensim` crate.
 default = ["handlers"]
 registry-only = []
-handlers = ["dep:frob-algebra", "dep:frob-analyze", "dep:frob-cert", "dep:frob-lemma", "dep:frob-mission", "dep:frob-weights", "dep:frob-worldmodel"]
+handlers = ["dep:cap-std", "dep:frob-algebra", "dep:frob-analyze", "dep:frob-cert", "dep:frob-lemma", "dep:frob-mission", "dep:frob-weights", "dep:frob-worldmodel"]
 meter = ["dep:frob-chronicle"]
 referee = ["handlers", "meter", "dep:frob-fsim", "frob-fsim/referee", "dep:frob-arena", "dep:frob-control", "dep:frob-learn"]
 frontier-equivariant = ["referee", "frob-learn/frontier-equivariant"]

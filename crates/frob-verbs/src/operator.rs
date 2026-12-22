@@ -10,7 +10,10 @@ use frob_core::{
     },
     id::hash_blob,
     refusal::{Repair, RetryPolicy},
-    registry::refusals::{RefusalRegistry, RefusalRow},
+    registry::{
+        refusals::{RefusalRegistry, RefusalRow},
+        toml,
+    },
     stack::BUILT_UNDER,
 };
 
@@ -197,6 +200,38 @@ pub mod doctor {
         }
     }
 
+    /// The stack lock this binary was built with.
+    const STACK_LOCK: &[u8] = include_bytes!("../../../franken-stack.lock");
+
+    /// The named exceptions to rule L-5 whose row cites an admission record (`N37-31`).
+    pub(super) fn admitted_third_party(lock: &[u8]) -> Result<Tree, HandlerFault> {
+        let lock = toml::parse(lock).map_err(unmapped)?;
+        let rows = lock.get("exception").and_then(toml::Value::as_array);
+        let mut admitted = Vec::new();
+        for row in rows.unwrap_or_default() {
+            let toml::Value::Table(row) = &row.value else {
+                return Err(unmapped("an [[exception]] row is not a table"));
+            };
+            let field = |key| row.get(key).and_then(toml::Value::as_str);
+            let Some(record) = field("record") else {
+                continue;
+            };
+            let known = |key| {
+                field(key).ok_or_else(|| unmapped(format!("an [[exception]] row has no `{key}`")))
+            };
+            admitted.push(object([
+                ("package", text(known("package")?)),
+                ("version", text(known("version")?)),
+                (
+                    "confined_to",
+                    text(format!("{}::{}", known("confined_to")?, known("module")?)),
+                ),
+                ("record", text(record)),
+            ]));
+        }
+        Ok(Tree::Arr(admitted))
+    }
+
     struct StackLockAxis;
     impl DoctorSection for StackLockAxis {
         fn name(&self) -> &'static str {
@@ -211,6 +246,10 @@ pub mod doctor {
                         text(format!("sl:{}", BUILT_UNDER.lock.to_hex())),
                     ),
                     ("dev_mode".into(), Tree::Bool(BUILT_UNDER.dev)),
+                    (
+                        "admitted_third_party".into(),
+                        admitted_third_party(STACK_LOCK)?,
+                    ),
                     (
                         "repairs".into(),
                         array([text("frob doctor --section stack_receipt --json")]),
@@ -826,4 +865,32 @@ fn schema_with_example(doc: Tree) -> Result<Tree, HandlerFault> {
         .validate(&example)
         .map_err(|_| unmapped("schema example is invalid"))?;
     Ok(object([("schema", doc), ("example", example)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doctor_lists_only_recorded_exceptions() {
+        let row = |package: &str, record: &str| {
+            format!(
+                "[[exception]]\npackage = \"{package}\"\nversion = \"=4.0.3\"\nconfined_to = \"frob-verbs\"\nmodule = \"jail\"\n{record}\n"
+            )
+        };
+        let lock = row("cap-std", "record = \"ab12\"") + &row("waiting", "");
+        let expected = object([
+            ("package", text("cap-std")),
+            ("version", text("=4.0.3")),
+            ("confined_to", text("frob-verbs::jail")),
+            ("record", text("ab12")),
+        ]);
+        assert_eq!(
+            doctor::admitted_third_party(lock.as_bytes()).unwrap(),
+            array([expected])
+        );
+        assert_eq!(doctor::admitted_third_party(b"").unwrap(), array([]));
+        let broken = lock.replace("module = \"jail\"", "");
+        assert!(doctor::admitted_third_party(broken.as_bytes()).is_err());
+    }
 }

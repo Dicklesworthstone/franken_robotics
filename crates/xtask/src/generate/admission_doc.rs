@@ -12,6 +12,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::check_deps_exception::NAMED_EXCEPTIONS;
 use crate::stack::admission::{
     ADMISSION_GATES, AdmissionRecord, AdmissionStatus, StoredAdmission, load_all_records,
 };
@@ -99,11 +100,12 @@ pub fn render_from_records(records: &[StoredAdmission]) -> String {
         if let Some(stored) = own_by_gate.get(spec.id) {
             write_status_row(&mut out, &stored.record, &stored.hash);
         } else {
-            let _ = writeln!(
-                out,
-                "| `{}` | `{}` | not run | — | — | — |",
-                spec.id, spec.foundation
-            );
+            write_not_run_row(&mut out, spec.id, spec.foundation);
+        }
+    }
+    for x in NAMED_EXCEPTIONS {
+        if !extra_gates.contains_key(x.admission_gate) {
+            write_not_run_row(&mut out, x.admission_gate, x.follows);
         }
     }
     for stored in extra_gates.values() {
@@ -184,6 +186,10 @@ pub fn first_differing_line(actual: &str, expected: &str) -> usize {
             _ => return line_no,
         }
     }
+}
+
+fn write_not_run_row(out: &mut String, gate: &str, foundation: &str) {
+    let _ = writeln!(out, "| `{gate}` | `{foundation}` | not run | — | — | — |");
 }
 
 fn write_status_row(out: &mut String, rec: &AdmissionRecord, hash: &str) {
@@ -475,14 +481,27 @@ mod tests {
     #[test]
     fn generator_prints_not_run() {
         let rendered = render_from_records(&[]);
-        for spec in ADMISSION_GATES {
-            let expected_row = format!("| `{}` | `{}` | not run |", spec.id, spec.foundation);
+        let register = ADMISSION_GATES.iter().map(|g| (g.id, g.foundation));
+        let exceptions = NAMED_EXCEPTIONS
+            .iter()
+            .map(|x| (x.admission_gate, x.follows));
+        for (gate, foundation) in register.chain(exceptions) {
+            let expected_row = format!("| `{gate}` | `{foundation}` | not run |");
             assert!(
                 rendered.contains(&expected_row),
-                "missing not-run row for `{}`",
-                spec.id
+                "missing not-run row for `{gate}`"
             );
         }
+        let recorded =
+            render_from_records(&[sample_record("ADMIT-CAP-STD", AdmissionStatus::Pass)]);
+        let rows: Vec<&str> = recorded
+            .lines()
+            .filter(|l| l.starts_with("| `ADMIT-CAP-STD` |"))
+            .collect();
+        assert!(
+            matches!(rows[..], [row] if row.contains("| pass |")),
+            "a recorded exception prints its record only: {rows:?}"
+        );
         assert!(
             !rendered.contains("| pass |"),
             "no gate may print as pass when zero records exist"

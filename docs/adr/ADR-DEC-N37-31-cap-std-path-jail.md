@@ -36,7 +36,8 @@
 
 ## Enforced by
 
-- `crates/xtask/src/check_deps.rs` (`L-5.third-party` narrow allowlist for `frob-verbs` only).
+- `crates/xtask/src/check_deps_exception.rs`: `cargo xtask check-deps` admits the pair only with its `[[exception]]` row in `franken-stack.lock` and a valid passing record at the present `FD-FMCP` pin. It also reports `cap_std` named outside `crates/frob-verbs/src/jail/`.
+- `crates/frob-verbs/tests/admit_cap_std.rs`: the nine probes, and a check-then-open control that must leak.
 - `N37-11` TOCTOU symlink-swap negative controls under `GATE-SAFE-10`.
 
 ## Revisit when
@@ -50,3 +51,15 @@
 - The exception is one triple: crate `frob-verbs`, package `cap-std`, version `=4.0.3`. A second exception needs its own ADR.
 - `cap-fs-ext`, which `fastmcp_rust` also uses, is not admitted here.
 - The interim posture above stays in force until the admission record of `N37-31` exists with status `pass`. This decision is not that record.
+
+## What the admission found (2026-12-21)
+
+- The core graph did not already hold these packages, as the Bead had supposed. `surface/frob-mcp` is a separate workspace, so the core lockfile grows from 409 to 430 packages. All 21 are at the version and checksum that `fastmcp_rust` locks at its pin. Ten of them are for Windows and are not compiled here.
+- `cap-std`, `cap-primitives` and `rustix` occur once each. `io-lifetimes` occurs twice (2.0.4 and 3.0.1), as it does in the MCP library's lockfile.
+- Exchanging a directory for a link takes two renames, and the path does not exist between them. With that recipe the check-then-open control leaked nothing in 1,000 calls, so it proved nothing. The probe also replaces one link by another, which is a single rename, and there the control leaks.
+- On Linux with ext4, a create through a link that is being replaced can land in the directory that holds the link instead of the link's target: `R/out-7` in place of `R/a/out-7`. The call succeeds and the file is inside `R`. It happened in 237 of 146,008 creates with `cap-std`, and also with `std::fs` alone. It did not happen on tmpfs, nor on ext4 while a second hard link kept each replaced link alive, so the likely cause is that the kernel clears a freed link's target while a lookup still reads it. The probe counts these files separately (`at_root`).
+- Two consequences for `N37-11`. Its rule that no component of a write path may be a link also rules this out for writes, so that rule must not be relaxed to "links that stay beneath the root". A `read` that follows links can, during a swap, return a file of the same name from the link's own directory; it is still a file inside the root.
+
+## Withdrawal
+
+The row is removed, and the interim posture returns, if a probe fails on a supported platform at the pinned version, if the MCP library drops `cap-std` and the owner does not re-affirm it, or if a published defect in the pinned version reopens the swapped-link case.

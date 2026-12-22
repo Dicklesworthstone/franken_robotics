@@ -1,5 +1,5 @@
 //! Strict `franken-stack.lock` (`frob.stack-lock/1`) schema, typed model,
-//! parser, validation rules 1–11, canonical serializer, stack-lock digest
+//! parser, validation rules 1–12, canonical serializer, stack-lock digest
 //! (`fs-blake3`), admission checks, and Draft 2020-12 JSON Schema emitter
 //! (bead `N33a-03`).
 //!
@@ -43,6 +43,7 @@ pub const TOP_LEVEL_KEYS: &[&str] = &[
     "freeze",
     "json_library",
     "auditor",
+    "exception",
 ];
 
 /// Closed `[[foundation]]` row keys accepted by `frob.stack-lock/1`.
@@ -77,8 +78,21 @@ pub const AUDITOR_KEYS: &[&str] = &["stable"];
 pub const FREEZE_KEYS: &[&str] = &["campaign", "receipt", "opened", "closed", "reason"];
 /// Closed keys accepted inside `[json_library]` (`N34-04`).
 pub const JSON_LIBRARY_KEYS: &[&str] = &["package", "version", "allowed_in", "features"];
+/// Closed keys accepted inside each `[[exception]]` row (`N37-31`).
+pub const EXCEPTION_KEYS: &[&str] = &[
+    "package",
+    "version",
+    "purpose",
+    "confined_to",
+    "module",
+    "follows",
+    "admission_gate",
+    "record",
+    "fallback",
+    "adr",
+];
 
-/// Structured validation or load error (`rule`: `1..=11`; `0` for I/O, TOML syntax, or a
+/// Structured validation or load error (`rule`: `1..=12`; `0` for I/O, TOML syntax, or a
 /// canonical form larger than the reader's 16 MiB limit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockError {
@@ -403,6 +417,28 @@ pub struct JsonLibraryTable {
     pub features: BTreeMap<String, Vec<String>>,
 }
 
+/// One named exception to rule L-5: a third-party package in one module of one core crate
+/// (`N37-31`, rule 12). The row admits nothing without a passing record (`check-deps`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExceptionRow {
+    pub package: String,
+    pub version: ExactVersion,
+    pub purpose: String,
+    /// The one crate that may depend on the package.
+    pub confined_to: String,
+    /// The one module directory (`src/<module>/`) of that crate that may name it.
+    pub module: String,
+    /// The foundation whose own requirement on the package fixes `version`.
+    pub follows: FdId,
+    /// The rowless admission gate (`ADMIT-…`).
+    pub admission_gate: String,
+    /// Hash of the admission record under `receipts/admissions/<admission_gate>/`.
+    pub record: Option<Blake3Hex>,
+    pub fallback: String,
+    /// Repository-relative path of the decision.
+    pub adr: String,
+}
+
 /// One `[[foundation]]` row of `franken-stack.lock` (`frob.stack-lock/1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Foundation {
@@ -452,9 +488,11 @@ pub struct StackLock {
     pub auditor: Option<AuditorTable>,
     pub freeze: Option<FreezeTable>,
     pub json_library: Option<JsonLibraryTable>,
+    /// Named exceptions to rule L-5, sorted by package (`N37-31`).
+    pub exceptions: Vec<ExceptionRow>,
 }
 
-/// Extension hook run after core rules 1–11 pass (`N33b-01`, `N33b-03`, `N34-04`, `N34-25`).
+/// Extension hook run after core rules 1–12 pass (`N33b-01`, `N33b-03`, `N34-04`, `N34-25`).
 pub trait LockHook {
     fn validate(&self, lock: &StackLock) -> Result<(), LockError>;
 }
@@ -502,6 +540,9 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<StackLock, LockError> {
     let raw_auditor = fields
         .opt_table("auditor")
         .map_err(|e| toml_err_to_lock(e, "<root>", "auditor"))?;
+    let raw_exceptions = fields
+        .opt_array("exception")
+        .map_err(|e| toml_err_to_lock(e, "<root>", "exception"))?;
 
     // Finish Fields BEFORE domain checks so unknown keys/tables always report rule 1.
     fields
@@ -568,12 +609,14 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<StackLock, LockError> {
     }
 
     foundations.sort_by(|a, b| a.id.cmp(&b.id));
+    let exceptions = parse_exception_rows(raw_exceptions.unwrap_or_default(), &foundations)?;
     let lock = StackLock {
         toolchain,
         foundations,
         auditor,
         freeze,
         json_library,
+        exceptions,
     };
 
     // The canonical form can be longer than the accepted input (a `posture` row is written
@@ -645,6 +688,24 @@ impl StackLock {
                 push_toml_str_array(&mut out, feats);
                 out.push('\n');
             }
+        }
+
+        let mut exceptions: Vec<&ExceptionRow> = self.exceptions.iter().collect();
+        exceptions.sort_by(|a, b| a.package.cmp(&b.package));
+        for x in exceptions {
+            out.push_str("\n[[exception]]\n");
+            push_kv_str(&mut out, "package", &x.package);
+            push_kv_str(&mut out, "version", x.version.as_str());
+            push_kv_str(&mut out, "purpose", &x.purpose);
+            push_kv_str(&mut out, "confined_to", &x.confined_to);
+            push_kv_str(&mut out, "module", &x.module);
+            push_kv_str(&mut out, "follows", x.follows.as_str());
+            push_kv_str(&mut out, "admission_gate", &x.admission_gate);
+            if let Some(r) = &x.record {
+                push_kv_str(&mut out, "record", r.as_str());
+            }
+            push_kv_str(&mut out, "fallback", &x.fallback);
+            push_kv_str(&mut out, "adr", &x.adr);
         }
 
         let mut rows: Vec<&Foundation> = self.foundations.iter().collect();
@@ -732,9 +793,16 @@ impl StackLock {
     }
 
     /// Domain-tagged BLAKE3 stack-lock digest under `"frob.stack-lock/1"`.
+    ///
+    /// It leaves out the `record` of an [`ExceptionRow`]. That record cites a stack receipt written
+    /// beside this digest, so naming the record in its row must not change the digest.
     #[must_use]
     pub fn digest(&self) -> [u8; 32] {
-        *fs_blake3::hash_domain(STACK_LOCK_SCHEMA, &self.canonical_bytes()).as_bytes()
+        let mut resolved = self.clone();
+        for row in &mut resolved.exceptions {
+            row.record = None;
+        }
+        *fs_blake3::hash_domain(STACK_LOCK_SCHEMA, &resolved.canonical_bytes()).as_bytes()
     }
 
     /// Check external-state parts of rules 5 and 10 (`admitted` set and `receipts_dir`).
@@ -820,7 +888,8 @@ pub fn json_schema() -> Vec<u8> {
     "foundation": { "type": "array", "items": { "$ref": "#/$defs/foundation" } },
     "freeze": { "$ref": "#/$defs/freeze" },
     "json_library": { "$ref": "#/$defs/json_library" },
-    "auditor": { "$ref": "#/$defs/auditor" }
+    "auditor": { "$ref": "#/$defs/auditor" },
+    "exception": { "type": "array", "items": { "$ref": "#/$defs/exception" } }
   },
   "$defs": {
     "posture": { "type": "string", "enum": [__POSTURES__] },
@@ -904,6 +973,23 @@ pub fn json_schema() -> Vec<u8> {
           "then": { "required": ["version"] }
         }
       ]
+    },
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package", "version", "purpose", "confined_to", "module", "follows", "admission_gate", "fallback", "adr"],
+      "properties": {
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "$ref": "#/$defs/exact_version" },
+        "purpose": { "type": "string", "minLength": 1 },
+        "confined_to": { "type": "string", "minLength": 1 },
+        "module": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "follows": { "$ref": "#/$defs/fd_id" },
+        "admission_gate": { "type": "string", "pattern": "^ADMIT-[A-Z0-9]+(?:-[A-Z0-9]+)*$" },
+        "record": { "$ref": "#/$defs/blake3_hex" },
+        "fallback": { "type": "string", "minLength": 1 },
+        "adr": { "type": "string", "pattern": "^docs/adr/[A-Za-z0-9_-]+\\.md$" }
+      }
     },
     "auditor": {
       "type": "object",
@@ -1125,6 +1211,127 @@ fn parse_json_library_table(table: Table) -> Result<JsonLibraryTable, LockError>
         version,
         allowed_in,
         features,
+    })
+}
+
+/// Parse the `[[exception]]` rows (rule 12). Each package has one row, and each row its own ADR,
+/// so a second exception cannot ride on the decision of the first.
+fn parse_exception_rows(
+    items: Vec<Spanned<Value>>,
+    foundations: &[Foundation],
+) -> Result<Vec<ExceptionRow>, LockError> {
+    let mut rows: Vec<ExceptionRow> = Vec::with_capacity(items.len());
+    for (idx, sp) in items.into_iter().enumerate() {
+        let fallback_row = format!("exception[{idx}]");
+        let Value::Table(table) = sp.value else {
+            return Err(LockError::new(
+                1,
+                "invalid-row",
+                fallback_row,
+                "exception",
+                format!("expected table, found {}", sp.value.type_name()),
+            ));
+        };
+        let row = parse_exception_row(table, &fallback_row)?;
+        if !foundations.iter().any(|f| f.id == row.follows) {
+            return Err(LockError::new(
+                12,
+                "unknown-foundation",
+                &row.package,
+                "follows",
+                format!("`{}` names no [[foundation]] row", row.follows),
+            ));
+        }
+        for (key, clash) in [
+            ("package", rows.iter().any(|r| r.package == row.package)),
+            ("adr", rows.iter().any(|r| r.adr == row.adr)),
+        ] {
+            if clash {
+                return Err(LockError::new(
+                    12,
+                    "duplicate-exception",
+                    &row.package,
+                    key,
+                    format!("two [[exception]] rows share one `{key}`; each needs its own"),
+                ));
+            }
+        }
+        rows.push(row);
+    }
+    rows.sort_by(|a, b| a.package.cmp(&b.package));
+    Ok(rows)
+}
+
+fn parse_exception_row(table: Table, fallback_row: &str) -> Result<ExceptionRow, LockError> {
+    let mut f = Fields::new(table, fallback_row);
+    let mut raw: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    for &key in EXCEPTION_KEYS {
+        let value = f
+            .opt_str(key)
+            .map_err(|e| toml_err_to_lock(e, fallback_row, key))?;
+        raw.insert(key, value);
+    }
+    f.finish()
+        .map_err(|e| finish_err_to_rule1(e, fallback_row))?;
+
+    let record = raw.remove("record").flatten();
+    let mut take = |row: &str, key: &str| {
+        require_non_empty(raw.remove(key).flatten(), row, key, 12)
+            .map(|s| s.nfc().collect::<String>())
+    };
+    let package = take(fallback_row, "package")?;
+    let row = package.as_str();
+    let version = ExactVersion::parse(&take(row, "version")?, row)?;
+    let purpose = take(row, "purpose")?;
+    let confined_to = take(row, "confined_to")?;
+    let module = take(row, "module")?;
+    let follows = FdId::parse(&take(row, "follows")?, row)?;
+    let admission_gate = take(row, "admission_gate")?;
+    let fallback = take(row, "fallback")?;
+    let adr = take(row, "adr")?;
+    let record = record
+        .map(|r| Blake3Hex::parse(&r, row, "record"))
+        .transpose()?;
+
+    let word = |s: &str, ok: fn(u8) -> bool| !s.is_empty() && s.bytes().all(ok);
+    let module_ok = module.starts_with(|c: char| c.is_ascii_lowercase())
+        && word(&module, |b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+        });
+    let gate_ok = admission_gate.strip_prefix("ADMIT-").is_some_and(|rest| {
+        rest.split('-')
+            .all(|p| word(p, |b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+    });
+    let adr_ok = adr
+        .strip_prefix("docs/adr/")
+        .and_then(|rest| rest.strip_suffix(".md"))
+        .is_some_and(|stem| word(stem, |b| b.is_ascii_alphanumeric() || b"-_".contains(&b)));
+    for (key, value, ok, expected) in [
+        ("module", &module, module_ok, "a lower-case module name"),
+        ("admission_gate", &admission_gate, gate_ok, "`ADMIT-<NAME>`"),
+        ("adr", &adr, adr_ok, "`docs/adr/<name>.md`"),
+    ] {
+        if !ok {
+            return Err(LockError::new(
+                12,
+                "invalid-exception",
+                row,
+                key,
+                format!("`{key}` is `{value}`, expected {expected}"),
+            ));
+        }
+    }
+    Ok(ExceptionRow {
+        package,
+        version,
+        purpose,
+        confined_to,
+        module,
+        follows,
+        admission_gate,
+        record,
+        fallback,
+        adr,
     })
 }
 
@@ -2270,14 +2477,102 @@ uses = [\n\
 [json_library]\npackage = \"serde_json\"\nversion = \"1.0.154\"\nallowed_in = [\"frob-io\"]\n\n\
 [json_library.features]\nfrob = [\"std\"]\nfrob-verify = []\n\n\
 [[foundation]]\nid = \"FD-FSQL\"\nname = \"frankensqlite\"\nversion = \"=0.5.1\"\nadmission_gate = \"INT-FSQL-01\"\nfallback = \"JSONL\"\nfirst_needed = \"M0\"\ncritical_path = true\nnote = \"ledger\"\nrequired_at = [\"M1\"]\noptional_at = [\"M4\"]\nfirewall_cells = {{ M0 = \"admit\", M1 = \"ledger\" }}\n\n\
-[[foundation.uses]]\nposture = \"consume\"\npurpose = \"ledger\"\nconfined_to = [\"frob-chronicle\"]\ntier = \"solid\"\n",
-            template_toml()
+[[foundation.uses]]\nposture = \"consume\"\npurpose = \"ledger\"\nconfined_to = [\"frob-chronicle\"]\ntier = \"solid\"\n\n{}",
+            template_toml(),
+            exception_toml()
         );
         let parsed = parse_bytes(rich.as_bytes()).expect("rich parses");
+        assert_eq!(parsed.exceptions.len(), 1);
         let canon = parsed.canonical_bytes();
         let reparsed = parse_bytes(&canon).expect("canon reparses");
         assert_eq!(reparsed, parsed);
         assert_eq!(reparsed.canonical_bytes(), canon);
+    }
+
+    fn exception_toml() -> String {
+        format!(
+            "[[exception]]\npackage = \"cap-std\"\nversion = \"=4.0.3\"\npurpose = \"paths\"\n\
+confined_to = \"frob-verbs\"\nmodule = \"jail\"\nfollows = \"FD-ASUP\"\n\
+admission_gate = \"ADMIT-CAP-STD\"\nrecord = \"{SAMPLE_RECEIPT}\"\n\
+fallback = \"none\"\nadr = \"docs/adr/ADR-X.md\"\n"
+        )
+    }
+
+    #[test]
+    fn lock_exception_rows_are_strict() {
+        let schema = mini_json::parse(std::str::from_utf8(&json_schema()).unwrap()).unwrap();
+        let read = |exceptions: &str| {
+            let doc = format!("{}\n{exceptions}", template_toml());
+            let json = toml_table_to_json(&toml::parse(doc.as_bytes()).expect("toml"));
+            (
+                parse_bytes(doc.as_bytes()).map_err(|e| (e.rule, e.kind, e.key)),
+                mini_json::validate(&json, &schema, &schema).is_ok(),
+            )
+        };
+        let good = exception_toml();
+        let (lock, schema_ok) = read(&good);
+        assert_eq!(lock.expect("a full row parses").exceptions.len(), 1);
+        assert!(schema_ok);
+        let unrecorded = good.replace(&format!("record = \"{SAMPLE_RECEIPT}\"\n"), "");
+        let lock = read(&unrecorded).0.expect("a row may wait for its record");
+        assert_eq!(lock.exceptions[0].record, None);
+        let recorded = read(&good).0.expect("the recorded row loads");
+        assert_ne!(lock.canonical_bytes(), recorded.canonical_bytes());
+        assert_eq!(lock.digest(), recorded.digest());
+        let moved = read(&good.replace("=4.0.3", "=4.0.4"))
+            .0
+            .expect("another version loads");
+        assert_ne!(moved.digest(), recorded.digest());
+
+        for (from, to, rule, kind, key) in [
+            ("\"=4.0.3\"", "\"4.0\"", 6, "invalid-version", "version"),
+            ("\"jail\"", "\"../jail\"", 12, "invalid-exception", "module"),
+            (
+                "ADMIT-CAP-STD",
+                "INT-CAP-01",
+                12,
+                "invalid-exception",
+                "admission_gate",
+            ),
+            (
+                "docs/adr/ADR-X.md",
+                "docs/adr/../x.md",
+                12,
+                "invalid-exception",
+                "adr",
+            ),
+            (SAMPLE_RECEIPT, "abc", 10, "invalid-receipt", "record"),
+            ("fallback = \"none\"\n", "", 12, "missing-field", "fallback"),
+            (
+                "fallback = ",
+                "fall_back = ",
+                1,
+                "unknown-field",
+                "fall_back",
+            ),
+        ] {
+            let bad = good.replace(from, to);
+            assert_ne!(bad, good, "the edit of `{key}` must apply");
+            let (parsed, schema_ok) = read(&bad);
+            assert_eq!(parsed.expect_err(key), (rule, kind, key.to_owned()));
+            assert!(!schema_ok, "the schema must refuse the bad `{key}` too");
+        }
+
+        // Rules between rows are the parser's alone.
+        let stranger = good.replace("FD-ASUP", "FD-NONE");
+        assert_eq!(
+            read(&stranger).0.expect_err("follows").1,
+            "unknown-foundation"
+        );
+        for (second, key) in [
+            (good.replace("cap-std", "other"), "adr"),
+            (good.clone(), "package"),
+        ] {
+            assert_eq!(
+                read(&format!("{good}\n{second}")).0.expect_err(key),
+                (12, "duplicate-exception", key.to_owned())
+            );
+        }
     }
 
     #[test]
@@ -2300,6 +2595,7 @@ uses = [\n\
             ("auditor", AUDITOR_KEYS),
             ("freeze", FREEZE_KEYS),
             ("json_library", JSON_LIBRARY_KEYS),
+            ("exception", EXCEPTION_KEYS),
         ] {
             let props = defs
                 .get(def)

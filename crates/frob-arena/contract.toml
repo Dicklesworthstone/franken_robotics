@@ -37,6 +37,7 @@ nc-0521 = { tier = "S", dev_only = true }
 nc-0522 = { tier = "S", dev_only = true }
 nc-0523 = { tier = "S", dev_only = true }
 nc-0524 = { tier = "S", dev_only = true }
+rc2-06-skip-verdict-check = { tier = "S", dev_only = true }
 
 [api.float_ok]
 "metrics" = "Dimensionless pass rates, robustness margins, and empirical time-to-verdict quantiles (RCB-07D)."

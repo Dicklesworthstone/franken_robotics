@@ -39,6 +39,7 @@ nc-0521 = ["conformance"]
 nc-0522 = ["conformance"]
 nc-0523 = ["conformance"]
 nc-0524 = ["conformance"]
+rc2-06-skip-verdict-check = ["conformance"]
 
 [lints]
 workspace = true

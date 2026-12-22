@@ -5,11 +5,13 @@
 //! the infinitesimal coadjoint `coad` (ADR-MARROW-05), and generic `fs_ad::Real`
 //! reference kernels (`BD-010`).
 //!
-//! # Mutation guard (N38b-04)
+//! # Mutation guard (N38b-04, RC2-43)
 //!
-//! Negative-control mutation features (`twist-swap`, `ad-inverse`,
-//! `bracket-swap`, `coadjoint-inverse`) imply `conformance`, are never enabled
-//! by default, and fail compilation under release builds (`not(debug_assertions)`).
+//! Negative-control defects (`twist-swap`, `ad-inverse`, `bracket-swap`,
+//! `coadjoint-inverse`, and later Marrow controls) are compiled only under the
+//! opt-in `planted` feature (which implies `conformance`, selected at runtime
+//! via `FROB_PLANTED=frob-lie/<id>`), are never enabled by default, and fail
+//! compilation under release builds (`not(debug_assertions)`).
 
 #[cfg(all(
     any(feature = "conformance", feature = "planted"),
@@ -24,7 +26,6 @@ pub mod connection;
 pub mod extended;
 pub mod frames;
 pub mod isometry;
-#[cfg(feature = "planted")]
 #[cfg(feature = "planted")]
 pub mod planted;
 pub mod predicates;

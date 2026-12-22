@@ -114,45 +114,431 @@ fn declarations(path: &str) -> &'static [&'static str] {
     }
 }
 
-// Compare identifiers and punctuation, so e.g. 'pub x' and 'pubx' cannot
-// match. Fail closed for unseen declarations even inside private modules.
-fn tokens(source: &str) -> Vec<&str> {
+fn type_declarations(path: &str) -> &'static [&'static str] {
+    match path {
+        "connection.rs" => &[
+            "type AlgebraOf<G, S> = <<G as LieGroup>::Algebra as ConnectionAlgebra>::Coordinates<S>;",
+        ],
+        "frames.rs" => &[
+            "type In<F> = PhantomData<fn(F) -> F>;",
+            "type AdjointMap<A, B> = TwistMap<A, B>;",
+        ],
+        "predicates.rs" => &["type Sign = Ordering;"],
+        "subgroups.rs" => &[
+            "type Screw = [Q; 6];",
+            "type Direction = [Q; 3];",
+            "type Constants = Vec<Vec<Vec<Q>>>;",
+        ],
+        _ => &[],
+    }
+}
+
+// Lex Rust source while stripping `//` line comments, nested `/* ... */` block
+// comments, string/raw-string/byte-string literals, and char literals so a `//`
+// inside a block comment or doc string cannot hide a declaration.
+fn lex_words(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
     let mut words = Vec::new();
-    for line in source.lines() {
-        let mut text = line.split_once("//").map_or(line, |(s, _)| s).trim_start();
-        while let Some(c) = text.chars().next() {
-            let len = text
-                .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
-                .unwrap_or(text.len());
-            let (token, rest) = text.split_at(len.max(c.len_utf8()));
-            words.push(token);
-            text = rest.trim_start();
+
+    while i < len {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            let mut depth = 1usize;
+            i += 2;
+            while i < len && depth > 0 {
+                if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        let raw_prefix = if b == b'r' {
+            Some(i + 1)
+        } else if (b == b'b' || b == b'c') && i + 1 < len && bytes[i + 1] == b'r' {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(mut j) = raw_prefix {
+            let mut hashes = 0usize;
+            while j < len && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < len && bytes[j] == b'"' {
+                i = j + 1;
+                while i < len {
+                    if bytes[i] == b'"' {
+                        let mut k = 0usize;
+                        while k < hashes && i + 1 + k < len && bytes[i + 1 + k] == b'#' {
+                            k += 1;
+                        }
+                        if k == hashes {
+                            i += 1 + hashes;
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                words.push("<lit>".to_owned());
+                continue;
+            }
+        }
+        if b == b'"' || ((b == b'b' || b == b'c') && i + 1 < len && bytes[i + 1] == b'"') {
+            i += if b == b'"' { 1 } else { 2 };
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            words.push("<lit>".to_owned());
+            continue;
+        }
+        if b == b'b' && i + 1 < len && bytes[i + 1] == b'\'' {
+            i += 2;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\'' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            words.push("<lit>".to_owned());
+            continue;
+        }
+        if b == b'\'' {
+            if i + 1 < len && bytes[i + 1] == b'\\' {
+                i += 2;
+                while i < len {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                words.push("<lit>".to_owned());
+                continue;
+            }
+            if let Some(ch) = source[i + 1..].chars().next() {
+                let after = i + 1 + ch.len_utf8();
+                if after < len && bytes[after] == b'\'' {
+                    i = after + 1;
+                    words.push("<lit>".to_owned());
+                    continue;
+                }
+            }
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            words.push(source[start..i].to_owned());
+            continue;
+        }
+        if b == b'r'
+            && i + 2 < len
+            && bytes[i + 1] == b'#'
+            && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_')
+        {
+            let start = i;
+            i += 3;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            words.push(source[start..i].to_owned());
+            continue;
+        }
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            words.push(source[start..i].to_owned());
+            continue;
+        }
+        if let Some(ch) = source[i..].chars().next() {
+            words.push(ch.to_string());
+            i += ch.len_utf8();
+        } else {
+            break;
         }
     }
     words
 }
 
-fn check(path: &str, source: &str) -> Result<(), String> {
-    let mut allowed: Vec<_> = declarations(path).iter().map(|s| tokens(s)).collect();
-    let words = tokens(source);
-    for (i, &word) in words.iter().enumerate() {
-        if word != "struct" && !(word == "in_frame" && words.get(i + 1) == Some(&"!")) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockKind {
+    TraitOrImpl,
+    Other,
+}
+
+fn find_matching_brace(words: &[String], open_idx: usize) -> usize {
+    let mut depth = 0usize;
+    for (idx, word) in words.iter().enumerate().skip(open_idx) {
+        if word == "{" {
+            depth += 1;
+        } else if word == "}" {
+            depth -= 1;
+            if depth == 0 {
+                return idx;
+            }
+        }
+    }
+    words.len().saturating_sub(1)
+}
+
+fn is_ident_word(word: &str) -> bool {
+    let s = word.strip_prefix("r#").unwrap_or(word);
+    s.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+}
+
+fn contains_raw_float_spatial_storage(slice: &[String]) -> bool {
+    let mut float_count = 0usize;
+    for (idx, word) in slice.iter().enumerate() {
+        if word == "f64" || word == "f32" {
+            float_count += 1;
+            if idx > 0
+                && slice[idx - 1] == "["
+                && slice.get(idx + 1).map(String::as_str) == Some(";")
+                && let Some(len_word) = slice.get(idx + 2)
+                && len_word.parse::<usize>().is_ok_and(|n| n >= 2)
+            {
+                return true;
+            }
+        }
+    }
+    float_count >= 2
+}
+
+fn check_enum_variants(path: &str, enum_name: &str, body: &[String]) -> Result<(), String> {
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i <= body.len() {
+        let at_end = i == body.len();
+        let at_comma = !at_end && depth == 0 && body[i] == ",";
+        if !at_end && !at_comma {
+            match body[i].as_str() {
+                "(" | "{" | "[" => depth += 1,
+                ")" | "}" | "]" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
             continue;
         }
-        let tail = &words[i..];
-        let Some(index) = allowed.iter().position(|sig| tail.starts_with(sig)) else {
+        let variant = &body[start..i];
+        if !variant.is_empty() && contains_raw_float_spatial_storage(variant) {
             return Err(format!(
-                "{path}: unrecognized declaration {:?}",
-                &tail[..tail.len().min(14)]
+                "{path}: enum `{enum_name}` variant carries raw float spatial storage {:?}",
+                &variant[..variant.len().min(14)]
             ));
+        }
+        i += 1;
+        start = i;
+    }
+    Ok(())
+}
+
+fn check_impl(path: &str, source: &str, require_all_types: bool) -> Result<(), String> {
+    let mut allowed: Vec<Vec<String>> = declarations(path).iter().map(|s| lex_words(s)).collect();
+    let mut allowed_types: Vec<Vec<String>> = type_declarations(path)
+        .iter()
+        .map(|s| lex_words(s))
+        .collect();
+    let words = lex_words(source);
+
+    let mut block_stack: Vec<BlockKind> = Vec::new();
+    let mut pending_trait_or_impl = false;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+
+    for (i, word) in words.iter().enumerate() {
+        let prev = if i > 0 {
+            Some(words[i - 1].as_str())
+        } else {
+            None
         };
-        allowed.swap_remove(index);
+        let preceded_by_access = matches!(prev, Some("." | ":"));
+        match word.as_str() {
+            "(" => {
+                paren_depth += 1;
+                continue;
+            }
+            ")" => {
+                paren_depth = paren_depth.saturating_sub(1);
+                continue;
+            }
+            "[" => {
+                bracket_depth += 1;
+                continue;
+            }
+            "]" => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                continue;
+            }
+            "{" => {
+                let kind = if pending_trait_or_impl {
+                    BlockKind::TraitOrImpl
+                } else {
+                    BlockKind::Other
+                };
+                block_stack.push(kind);
+                pending_trait_or_impl = false;
+                continue;
+            }
+            "}" => {
+                block_stack.pop();
+                pending_trait_or_impl = false;
+                continue;
+            }
+            ";" if paren_depth == 0 && bracket_depth == 0 => {
+                pending_trait_or_impl = false;
+                continue;
+            }
+            "trait" if paren_depth == 0 && bracket_depth == 0 && !preceded_by_access => {
+                pending_trait_or_impl = true;
+                continue;
+            }
+            "impl"
+                if paren_depth == 0
+                    && bracket_depth == 0
+                    && matches!(
+                        prev,
+                        None | Some(";" | "}" | "{" | "]" | "unsafe" | "default")
+                    ) =>
+            {
+                pending_trait_or_impl = true;
+                continue;
+            }
+            "fn" if paren_depth == 0 && bracket_depth == 0 => {
+                pending_trait_or_impl = false;
+                continue;
+            }
+            _ => {}
+        }
+
+        if word == "struct"
+            || (word == "in_frame" && words.get(i + 1).map(String::as_str) == Some("!"))
+        {
+            pending_trait_or_impl = false;
+            let tail = &words[i..];
+            let Some(index) = allowed.iter().position(|sig| tail.starts_with(sig)) else {
+                return Err(format!(
+                    "{path}: unrecognized declaration {:?}",
+                    &tail[..tail.len().min(14)]
+                ));
+            };
+            allowed.swap_remove(index);
+            continue;
+        }
+
+        if word == "union"
+            && !matches!(prev, Some("." | ":" | "fn" | "let"))
+            && words.get(i + 1).is_some_and(|w| is_ident_word(w))
+        {
+            return Err(format!(
+                "{path}: forbidden union declaration {:?}",
+                &words[i..words.len().min(i + 8)]
+            ));
+        }
+
+        if word == "enum" && !preceded_by_access {
+            pending_trait_or_impl = false;
+            let enum_name = words.get(i + 1).map_or("<anon>", String::as_str);
+            let mut j = i + 1;
+            while j < words.len() && words[j] != "{" && words[j] != ";" {
+                j += 1;
+            }
+            if j < words.len() && words[j] == "{" {
+                let close = find_matching_brace(&words, j);
+                check_enum_variants(path, enum_name, &words[j + 1..close])?;
+            }
+            continue;
+        }
+
+        if word == "type" && !preceded_by_access {
+            let in_trait_or_impl = block_stack.last() == Some(&BlockKind::TraitOrImpl);
+            if in_trait_or_impl {
+                let mut semi = i + 1;
+                let mut nest = 0usize;
+                while semi < words.len() {
+                    match words[semi].as_str() {
+                        "[" | "(" | "{" => nest += 1,
+                        "]" | ")" | "}" => nest = nest.saturating_sub(1),
+                        ";" if nest == 0 => break,
+                        _ => {}
+                    }
+                    semi += 1;
+                }
+                if let Some(eq_off) = words[i + 1..semi].iter().position(|w| w == "=") {
+                    let rhs = &words[i + 1 + eq_off + 1..semi];
+                    if contains_raw_float_spatial_storage(rhs) {
+                        return Err(format!(
+                            "{path}: associated type carries raw float spatial storage {:?}",
+                            &words[i..semi.min(i + 14)]
+                        ));
+                    }
+                }
+            } else {
+                let tail = &words[i..];
+                let Some(index) = allowed_types.iter().position(|sig| tail.starts_with(sig)) else {
+                    return Err(format!(
+                        "{path}: unrecognized type alias {:?}",
+                        &tail[..tail.len().min(14)]
+                    ));
+                };
+                allowed_types.swap_remove(index);
+            }
+        }
     }
-    if allowed.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("{path}: stale declarations {allowed:?}"))
+
+    if !allowed.is_empty() {
+        return Err(format!("{path}: stale declarations {allowed:?}"));
     }
+    if require_all_types && !allowed_types.is_empty() {
+        return Err(format!("{path}: stale type declarations {allowed_types:?}"));
+    }
+    Ok(())
+}
+
+fn check(path: &str, source: &str) -> Result<(), String> {
+    check_impl(path, source, false)
 }
 
 pub fn assert_host_storage() {
@@ -164,7 +550,7 @@ pub fn assert_host_storage() {
                 n += visit(root, &path);
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let name = path.strip_prefix(root).unwrap().to_str().unwrap();
-                check(name, &fs::read_to_string(&path).expect("read source"))
+                check_impl(name, &fs::read_to_string(&path).expect("read source"), true)
                     .expect("ADR-MARROW-01: storage declaration");
                 n += 1;
             }
@@ -182,8 +568,37 @@ fn rejects_private_storage_and_disguised_replacements() {
         "#[repr(C)] pub(crate) struct\nQuat { w: f64, xyz: [f64;3] }",
         "mod hidden { pub struct Pose(Se3); }",
         "in_frame!(FakeIn, [f64; 3]);",
+        // Bypass shapes: `//` inside a block comment or doc string, raw idents, unions,
+        // type aliases, and enums carrying raw float spatial storage.
+        "/* // */ pub struct FakeVec([f64; 3]);",
+        "#[doc = \"https://example.com\"] pub struct FakeVec([f64; 3]);",
+        "pub struct r#Vec3([f64; 3]);",
+        "pub union FakeQuat { q: [f64; 4] }",
+        "pub type FakeVec = [f64; 3];",
+        "type FakeQuat = (f64, f64, f64, f64);",
+        "mod hidden { pub type FakePose = ([f64; 4], [f64; 3]); }",
+        "pub fn f(x: impl Copy) -> impl Copy { type FakeVec = [f64; 3]; x }",
+        "impl Foo for Bar { type Vec = [f64; 3]; }",
+        "pub enum FakePose { Rt([f64; 4], [f64; 3]) }",
+        "pub enum FakeVec { V(f64, f64, f64) }",
+        "pub enum FakeQuat { Q { w: f64, x: f64, y: f64, z: f64 } }",
     ] {
-        assert!(check("other.rs", source).is_err());
+        assert!(
+            check("other.rs", source).is_err(),
+            "ADR-MARROW-01 scanner missed disguised storage: {source}"
+        );
+    }
+    // Positive controls: comments, strings, single-scalar enums, and non-spatial associated types.
+    for clean in [
+        "/* struct NotCode([f64; 3]);\n   type NotAlias = [f64; 3]; */",
+        "const DOC: &str = \"struct NotCode([f64; 3]);\";",
+        "pub enum ScalarOnly { Unit, Scalar(f64) }",
+        "impl LieGroup for So3 { type Algebra = So3Tangent; }",
+    ] {
+        assert!(
+            check("other.rs", clean).is_ok(),
+            "ADR-MARROW-01 scanner false-positived on clean source: {clean}"
+        );
     }
     let iso = declarations("isometry.rs").join("\n");
     check("isometry.rs", &iso).unwrap();

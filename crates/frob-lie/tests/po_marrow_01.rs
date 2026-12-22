@@ -933,3 +933,55 @@ fn fallible_ops_refuse() {
     assert!(matches!(se3_cay_err, LieError::ChartCut(_)));
     assert_eq!(se3_cay_err.refusal_code(), Some("FROB-REF-213"));
 }
+
+#[cfg(feature = "planted")]
+#[test]
+fn po_marrow_01_catches_all_four_planted_controls() {
+    use std::env;
+    use std::process::Command;
+
+    // Return immediately when invoked recursively or by the control runner under FROB_PLANTED.
+    if env::var_os(frob_core::planted::ENV_VAR).is_some() {
+        return;
+    }
+
+    let test_bin = env::current_exe().expect("current test executable path");
+    assert!(
+        test_bin.is_absolute(),
+        "test executable path must be absolute"
+    );
+    for (defect, expected_field_prefix) in [
+        ("twist-swap", "xi."),
+        ("ad-inverse", "ad_g_xi."),
+        ("bracket-swap", "bracket_xi_eta."),
+        ("coadjoint-inverse", "coad_g_w."),
+        ("nc-0454", "ad_g_xi."),
+    ] {
+        let spec = format!("frob-lie/{defect}");
+        let output = Command::new(&test_bin)
+            .args(["--exact", "po_marrow_01_bit_parity", "--nocapture"])
+            .env(frob_core::planted::ENV_VAR, &spec)
+            .output()
+            .unwrap_or_else(|e| panic!("failed spawning test binary for {spec}: {e}"));
+        assert!(
+            !output.status.success(),
+            "planted control `{spec}` must fail po_marrow_01_bit_parity"
+        );
+        assert_ne!(
+            output.status.code(),
+            Some(frob_core::planted::INVALID_EXIT_CODE),
+            "planted control `{spec}` exited with INVALID_EXIT_CODE (97): {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            combined.contains("PO-MARROW-01 bit-parity mismatch")
+                && combined.contains(expected_field_prefix),
+            "planted control `{spec}` failed without expected `{expected_field_prefix}` mismatch:\n{combined}"
+        );
+    }
+}

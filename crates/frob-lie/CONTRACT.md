@@ -70,7 +70,7 @@ The `Isometry` design action (N13-02) retains the declared determinant separatel
 - **Exponential coefficient evaluation:** the reference maps and the SE(3) coupling use twelve-term even series through degree eleven in `theta^2` on `theta^2 <= 4`. Outside that interval they use deterministic elementary functions and normalized angular axes. SO(3) host differentials retain `fs-ga`'s coefficient policy. The reference maps remain raw mathematical kernels; production input and output admission belongs to the host methods.
 - **Explicit chart coordinates:** the four bases are identity and the three axial half-turns. A coordinate represents `b^-1 g`; restoring the original element multiplies by `b`. For SE(3), chart changes rotate the translation too. The largest absolute quaternion component chooses a chart with local angle at most `2*pi/3`, with deterministic tie order.
 - **Zero `unsafe` and zero stdout/stderr printing (L-7):** `#![forbid(unsafe_code)]`; pure compute-plane library.
-- **Release mutation guard (N38b-04):** Enabling `conformance` or any negative-control feature (`twist-swap`, `ad-inverse`, `bracket-swap`, `coadjoint-inverse`) fails compilation under release builds (`not(debug_assertions)`).
+- **Release mutation guard (N38b-04, RC2-43):** Enabling `conformance` or `planted` (which selects negative-control defects including `twist-swap`, `ad-inverse`, `bracket-swap`, and `coadjoint-inverse` at runtime via `FROB_PLANTED=frob-lie/<id>`) fails compilation under release builds (`not(debug_assertions)`).
 
 ## Refusals
 

@@ -119,10 +119,36 @@ fn capture_tool_depends_on_fs_ga_and_not_frob_lie() {
         deps.contains_key("fs-ga"),
         "capture tool must depend directly on fs-ga"
     );
-    assert!(
-        !deps.contains_key("frob-lie"),
-        "capture tool must NEVER depend on frob-lie (INV-GAUNT-01)"
-    );
+    // Verify capture tool has no frob-lie dependency in any dependency table.
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(tbl) = root.get(section).and_then(Value::as_table) {
+            assert!(
+                !tbl.contains_key("frob-lie"),
+                "capture tool [{section}] must NEVER depend on frob-lie (INV-GAUNT-01)"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "planted")]
+#[test]
+fn planted_catalog_resolves_bd010_controls_and_aliases() {
+    for (name, canonical) in [
+        ("twist-swap", "twist-swap"),
+        ("ad-inverse", "ad-inverse"),
+        ("bracket-swap", "bracket-swap"),
+        ("coadjoint-inverse", "coadjoint-inverse"),
+        ("nc-0454", "ad-inverse"),
+        ("nc-0458", "coadjoint-inverse"),
+        ("nc-0460", "twist-swap"),
+        ("nc-0461", "bracket-swap"),
+    ] {
+        assert_eq!(
+            frob_lie::planted::CATALOG.resolve(name),
+            Some(canonical),
+            "frob_lie::planted::CATALOG must resolve `{name}` -> `{canonical}`"
+        );
+    }
 }
 
 #[test]

@@ -1369,7 +1369,9 @@ fn ka_529_strict_predicate_2p24_f32_rounding() {
     let n0: u32 = 16_777_216;
     let n1: u32 = 16_777_217;
     assert!(n0 < n1);
-    assert!(!(black_box(n0 as f32) < black_box(n1 as f32)));
+    let f0 = black_box(n0 as f32);
+    let f1 = black_box(n1 as f32);
+    assert!(!f0.is_nan() && !f1.is_nan() && f0 >= f1);
 }
 
 #[test]

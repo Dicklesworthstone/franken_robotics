@@ -278,13 +278,24 @@ fn ka_781_wrong_digest_fails_even_before_admission() {
 // 2. Named N34-KA Registry, Seeding, Binding, and Negative-Control Tests
 // ============================================================================
 
+type ExpectedWorkspaceRow<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a [&'a str],
+    &'a str,
+    &'a str,
+);
+
 #[test]
 fn four_rows_present() {
     let root = active_root();
     let (ka, exists) = KnownAnswers::load(&root).expect("load known_answers.toml");
     assert!(exists, "known_answers.toml must exist");
 
-    let expected: &[(&str, &str, &str, &str, &str, &[&str], &str, &str)] = &[
+    let expected: &[ExpectedWorkspaceRow<'_>] = &[
         (
             "KA-781",
             "§34.9",

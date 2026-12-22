@@ -86,17 +86,13 @@ fn extract_recorded_fixture_digests(deriv_text: &str) -> Vec<(String, String)> {
     for line in deriv_text.lines() {
         if let Some(start) = line.find("crates/frob-conformance/fixtures/tenfold/") {
             let rest = &line[start..];
-            let end = rest
-                .find(|c: char| matches!(c, '`' | ')' | ' ' | ','))
-                .unwrap_or(rest.len());
+            let end = rest.find(['`', ')', ' ', ',']).unwrap_or(rest.len());
             pending_fixture = Some(rest[..end].to_owned());
         }
         if let Some(pos) = line.find("fixture_blake3 = blake3:") {
             let hash_start = pos + "fixture_blake3 = ".len();
             let rest = &line[hash_start..];
-            let end = rest
-                .find(|c: char| matches!(c, '`' | ')' | ' ' | ','))
-                .unwrap_or(rest.len());
+            let end = rest.find(['`', ')', ' ', ',']).unwrap_or(rest.len());
             if let Some(fix) = pending_fixture.take() {
                 out.push((fix, rest[..end].to_owned()));
             }
@@ -409,8 +405,7 @@ mod registry {
             let te_val = parse_non_canonical(&te_bytes, &COMPILED_LIMITS)
                 .expect("parse two_estimands_25.json");
             let JsonValue::Arr(te_pairs) = json_obj_field(&te_val, "pairs").expect("pairs") else {
-                assert!(false, "two_estimands_25 pairs must be array");
-                return;
+                panic!("two_estimands_25 pairs must be array");
             };
             assert_eq!(te_pairs.len(), 25);
             let (mut sum_tb, mut sum_ta, mut acc_b, mut acc_a) = (0_i64, 0_i64, 0_i64, 0_i64);
@@ -491,8 +486,7 @@ mod registry {
                     "GATE-TENFOLD-10" => owner_10 += 1,
                     "GATE-TENFOLD-13" => owner_13 += 1,
                     "" => owner_empty += 1,
-                    other => assert!(
-                        false,
+                    other => panic!(
                         "{id}: unexpected owner `{other}` (expected GATE-TENFOLD-03/-10/-13 or empty)"
                     ),
                 }
@@ -887,8 +881,9 @@ mod registry {
             );
 
             // Guard at m = 4: 4 of 4 has tail 1/16 > 1/20.
-            assert_eq!(binom_upper_tail_num(4, 4), 1);
-            assert!(1_u128 * 20 > (1_u128 << 4));
+            let num4 = binom_upper_tail_num(4, 4);
+            assert_eq!(num4, 1);
+            assert!(num4 * 20 > (1_u128 << 4));
 
             // KA-1020: Holm levels at k = 3 are 1/60, 1/40, 1/20.
             assert_eq!(r(1, 20) / ri(3), r(1, 60));

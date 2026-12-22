@@ -445,11 +445,7 @@ fn ka_phylum_cohort_and_reuse() {
 
     let schedules = |ticks: u32, limit: u32| {
         (0..ticks)
-            .map(|i| {
-                (0..ticks)
-                    .filter(|&j| 1 + u32::from(i == j) <= limit)
-                    .count()
-            })
+            .map(|i| (0..ticks).filter(|&j| u32::from(i == j) < limit).count())
             .sum::<usize>()
     };
     assert_eq!((schedules(1, 1), schedules(2, 1)), (0, 2));
@@ -527,7 +523,7 @@ fn ka_phylum_stencil() {
 #[test]
 fn ka_phylum_generator_and_map() {
     let mut masses = [0usize; 4];
-    let production = |i: usize| 2 * (i / 4) + usize::from(i % 4 != 0);
+    let production = |i: usize| 2 * (i / 4) + usize::from(!i.is_multiple_of(4));
     let split = |i: usize| i.min(3 - i);
     for i in 0..8 {
         let leaf = production(i);

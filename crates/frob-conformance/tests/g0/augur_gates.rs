@@ -277,9 +277,7 @@ recorded = { date = "", session = "", implemented_by = "" }
         ));
     }
 
-    Ok(format!(
-        "24 gates + 18 kills + 15 late pointers verified; 4 negative controls caught"
-    ))
+    Ok("24 gates + 18 kills + 15 late pointers verified; 4 negative controls caught".to_owned())
 }
 
 fn claim_reconciliation_impl(root: &Path) -> Result<String, String> {

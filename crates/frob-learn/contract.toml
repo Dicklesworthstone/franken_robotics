@@ -7,7 +7,30 @@ rank = 5
 plane = "decision"
 determinism = "D0"
 evidence = "Estimated"
-gates = []
+gates = [
+  "GATE-CORTEX-01",
+  "GATE-CORTEX-02",
+  "GATE-CORTEX-03",
+  "GATE-CORTEX-04",
+  "GATE-CORTEX-05",
+  "GATE-CORTEX-06",
+  "GATE-CORTEX-07",
+  "GATE-CORTEX-08",
+  "GATE-CORTEX-09",
+  "GATE-CORTEX-10",
+  "GATE-CORTEX-11",
+  "GATE-CORTEX-12",
+  "GATE-CORTEX-13",
+  "GATE-CORTEX-14",
+  "GATE-CORTEX-15",
+  "GATE-CORTEX-16",
+  "GATE-CORTEX-17",
+  "GATE-CORTEX-18",
+  "GATE-CORTEX-19",
+  "GATE-CORTEX-20",
+  "GATE-CORTEX-21",
+  "GATE-CORTEX-22",
+]
 refusals = ["FROB-REF-161", "FROB-REF-531", "FROB-REF-598"]
 
 [budgets]
@@ -29,3 +52,222 @@ diagnostic-overrides = { tier = "S", dev_only = true, kill = "KILL-EQUIV" }
 "rollout" = "Dimensionless RL rollout state/action feature vectors, scalar reward shaping signals, and value baselines (RCB-08)."
 "policy" = "Dimensionless neural MLP weight matrices, biases, tanh activations, and linear policy parameters emitting Proposed<TorqueCmd> (RCB-08)."
 "gae" = "Dimensionless discount factor gamma, GAE trace decay lambda, TD residuals, advantages, and return targets (RCB-08)."
+
+# Cortex gates (§23.23, §23.25 to §23.29; N23b-16). `criterion` is the full threshold; registries/gates.toml
+# holds the brief. The nine kill gates are declared by the Beads that decide them.
+
+[[gate]]
+id = "GATE-CORTEX-01"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = []
+criterion = "PPO on the reference quadruped's flat velocity task reaches the return threshold on `batch-cpu` and on each GPU backend; a zero-weight policy and a random policy both fail the same threshold; the exported checkpoint, reloaded on `batch-cpu`, reproduces the return inside the D3 envelope, and its policy head is not zero"
+measured_by = ["BD-198"]
+notes = "The record has the form of N23b-15."
+
+[[gate]]
+id = "GATE-CORTEX-02"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0.00001", "1000"]
+criterion = "On-device backward kernels match FrankenTorch autograd within 10⁻⁵ relative on 10³ random batches"
+measured_by = ["BD-196"]
+kill = "KILL-LEARNKERN"
+
+[[gate]]
+id = "GATE-CORTEX-03"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["0.7"]
+criterion = "The three-arm equivariance experiment (equivariant policy; ordinary policy with augmentation; unaugmented baseline), ten paired seeds with intervals: the equivariant arm reaches the return in at most 0.7 times the steps of the unaugmented arm with no loss of final return; the one-sided slippery patch is passed; the comparison with the augmented arm is reported, whichever wins"
+measured_by = ["BD-326"]
+kill = "KILL-EQUIV"
+
+[[gate]]
+id = "GATE-CORTEX-04"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []
+criterion = "Each exploitation detector flags its planted exploit and passes an honest policy"
+measured_by = ["BD-267"]
+
+[[gate]]
+id = "GATE-CORTEX-05"
+role = "owner"
+claim = "performance"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1.25", "410"]
+criterion = "Wall-clock to the return threshold of GATE-CORTEX-01 on one RTX 4090 is at most 1.25 times an incumbent's wall-clock for the comparable task, re-measured on the same card under the disclosure block; published context about 410 s; parity, not advantage. Amended: time to threshold is scored by the attainment procedure, the same rule on the same stream sizes for both arms"
+measured_by = ["BD-218"]
+kill = "KILL-LEARNKERN"
+notes = "Time to threshold is scored by the attainment rule of GATE-CORTEX-20, with the same stream sizes in both arms."
+
+[[gate]]
+id = "GATE-CORTEX-06"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["0", "9.9", "500", "1000"]
+criterion = "Environment rules E-1 to E-9 each pass their fixture; the final observation is retrievable in both reset modes; the 0 and 9.9 bootstrap fixture; the 500 against 1,000 reward fixture is invariant under rate terms"
+measured_by = ["BD-192"]
+
+[[gate]]
+id = "GATE-CORTEX-07"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["3"]
+criterion = "The PPO battery P-1 to P-11 passes for our implementation, and three planted defects that reproduce the sibling's errors (reversed clip branch, stored-value critic gradient, packed sequences across a reset) each fail it. Rule P-12 (the joint law of sampled actions) is added to the battery and measured by GATE-CORTEX-18"
+measured_by = ["BD-197"]
+notes = "Rule P-12, the joint law of sampled actions, is measured by GATE-CORTEX-18."
+
+[[gate]]
+id = "GATE-CORTEX-08"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["1000", "0.25", "32/9", "1.25", "5", "1.6"]
+criterion = "Two-shard and one-device updates agree inside the D3 envelope on 10³ random batches, an empty shard included; the 0.25 and 32/9 fixtures; strong scaling of at least 1.25 times at constant global workload and equal task quality (1.6 is the ambition and the funding threshold of the sharding kill gate)"
+measured_by = ["N23a-19", "BD-199"]
+notes = "N23a-19 measures the parity clauses and the fixtures, BD-199 the scaling clause. The register governs the claim kind: parity."
+
+[[gate]]
+id = "GATE-CORTEX-09"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["3"]
+criterion = "The stride fixture reads element 3; the negative-stride view is materialized or refused; a stale-epoch read is refused"
+measured_by = ["BD-193"]
+
+[[gate]]
+id = "GATE-CORTEX-10"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["10000"]
+criterion = "Streaming past-time robustness equals offline evaluation on 10⁴ random traces; the mixed-unit fixture binds on the clearance in both unit systems; a future-time online reward is refused"
+measured_by = ["BD-255"]
+
+[[gate]]
+id = "GATE-CORTEX-11"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["0.70", "0.20", "0.95", "0.80"]
+criterion = "Family policy in one class on held-out parametric designs: median return with no adaptation at least 70% of a specialist's; fine-tuning reaches specialist return in at most 20% of the steps of a from-scratch run stopped at 95% of its final return, on the task family's terrain set including stairs, slopes and wet patches; out-of-class designs are declined; re-described robots keep at least 80% of return"
+measured_by = ["BD-321"]
+kill = "KILL-FAMILY"
+
+[[gate]]
+id = "GATE-CORTEX-12"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M3: pilot: PILOT-RANK-01", "M4: on ours"]
+threshold_numbers = ["10"]
+criterion = "The rank-agreement experiment is run and its consequence applied: Kendall τ, top-10 recall and intervals are recorded per class and task family, and a rung without a record is refused. The gate passes when the record exists and the rule is enforced, whatever τ is"
+measured_by = ["BD-328"]
+notes = "The M3 part is read from the pilot register, where BD-310 runs PILOT-RANK-01; no Bead records it."
+
+[[gate]]
+id = "GATE-CORTEX-13"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["12", "4", "0.20", "0.95", "0.05", "10"]
+criterion = "Inheritance on 12 parent-child edit pairs, 4 of them blind: median adaptation samples for parameter edits at most 20% of a from-scratch run stopped at 95% of its final return, and fewer than a raw-checkpoint warm start needs; the inherited child more than 5% worse in at most 20% of edits; a chain of 10 edits shows no decline under scheduled resets, with the audit twin within 5%. Topology edits are reported, not required"
+measured_by = ["BD-322"]
+kill = "KILL-INHERIT"
+
+[[gate]]
+id = "GATE-CORTEX-14"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M4: whole"]
+threshold_numbers = ["0.90"]
+criterion = "The shuffled-label control fails; a student of a baseline or specialist teacher reaches at least 90% of the teacher's requirement pass rate; the figure for a sampling-controller teacher is recorded with its cost"
+measured_by = ["BD-323"]
+kill = "KILL-DISTILL"
+notes = "The shuffled-label control is a known answer among this gate's controls; the claim stays a comparison."
+
+[[gate]]
+id = "GATE-CORTEX-15"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["0.10"]
+criterion = "Planted box-cone and penetration-energy exploits flip a planted ranking and are typed `model-conditional`; a genuine winner stays `model-robust`; the cost is at most 10% of the campaign; FROB-REF-830 fires"
+measured_by = ["BD-266", "N23b-08"]
+notes = "KA-591's planted finalists; recorded by N23b-08."
+
+[[gate]]
+id = "GATE-CORTEX-16"
+role = "owner"
+claim = "parity"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["1000"]
+criterion = "10³ episodes driven through the adapter and natively have equal digests (D2); the final observation is in `info` in every autoreset mode; an external PPO reaches the threshold of GATE-CORTEX-01 through it"
+measured_by = ["BD-301", "N23b-13"]
+kill = "KILL-GYMADAPT"
+
+[[gate]]
+id = "GATE-CORTEX-17"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M8: whole"]
+threshold_numbers = ["1.3"]
+criterion = "Geometric-algebra tree policy: arm B or C is at least 1.3 times faster than arm A to the return threshold at equal wall-clock, or better with no adaptation beyond seed spread"
+measured_by = ["N23bx-02"]
+kill = "KILL-GATREE"
+notes = "N23bx-01 builds the arms."
+
+[[gate]]
+id = "GATE-CORTEX-18"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["2", "12", "29", "100000", "64", "0.005", "0.6655"]
+criterion = "For action dimensions 2, 12 and 29, N = 10⁵ decisions and 64 worlds: every channel-pair, consecutive-decision and adjacent-world sign agreement lies in ½ ± 0.005; every off-diagonal entry of the standardized covariance is below 4/√N in magnitude; the planted linear-phase sampler is rejected with an agreement of 0.6655 ± 0.005"
+measured_by = ["N23b-30"]
+
+[[gate]]
+id = "GATE-CORTEX-19"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["100"]
+criterion = "Each of the four planted leaks fails `sense.causal-test` in 100 of 100 seeds; the docking exclusion holds with reward hidden and flips with reward delivered, on `VecEnv` and on the adapter; a contract change alters the `TaskId` and invalidates the cached exclusion"
+measured_by = ["N23b-32", "BD-301"]
+notes = "BD-301 adds the adapter's rows when the adapter is released."
+
+[[gate]]
+id = "GATE-CORTEX-20"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M2: whole"]
+threshold_numbers = ["2000", "0.89", "50", "30", "0.785", "3", "0.05", "0.01", "36", "46", "74", "103"]
+criterion = "In 2,000 simulated trainings of an unchanged policy at true success 0.89, with 50 looks of 30 episodes, the first-crossing rule reports attainment in 78.5% ± 3 points and the spending rule in at most 5% (exact one-sided test at the 1% level); the four episode counts 36, 46, 74 and 103 are reproduced exactly"
+measured_by = ["N23b-34"]
+
+[[gate]]
+id = "GATE-CORTEX-21"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = ["41/45", "0", "2", "3", "1"]
+criterion = "On the forty-design fixture `eval.rank-agreement` returns τ = 41/45 on the true top ten, top-1 recall 0 at k = 2, containment rank 3 for m = 1 and positive regret at k = 2; a request to select with k = 2 is refused and the same request with k = 3 is accepted"
+measured_by = ["N23b-35"]
+
+[[gate]]
+id = "GATE-CORTEX-22"
+role = "owner"
+claim = "design-comparison"
+milestone_parts = ["M6: whole"]
+threshold_numbers = ["0.35", "0.5", "0.60"]
+criterion = "Short-horizon gradient training, the pilot's comparison on both tasks: matched referee-promoted return in at most 0.35 of the derivative-free arm's GPU-hours; cosine at least 0.5 on at least 60% of monitored windows; every reported design re-scored by the ladder, none promoted on a gradient"
+measured_by = ["N23b-39"]
+kill = "KILL-SHORTGRAD"

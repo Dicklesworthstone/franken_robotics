@@ -67,6 +67,21 @@ def plant_missing_fallback(text: str) -> str:
     return text[:part] + replacement + text[end:]
 
 
+def decision_section(key: str, text: str, scope: str | None) -> str:
+    """N40-03 step 6 puts all algorithms for one exit in the same document."""
+    sections = re.split(r"(?m)^## Scope:[ \t]*(.+)$", text)
+    if scope is None:
+        require(len(sections) == 1, key, "unexpected ADR scope")
+        return text
+    matches = [
+        body
+        for heading, body in zip(sections[1::2], sections[2::2], strict=True)
+        if heading.strip().strip("`") == scope
+    ]
+    require(len(matches) == 1, key, f"missing or repeated ADR scope {scope}")
+    return matches[0]
+
+
 def verify_adr(root: Path, row: dict, entry: dict) -> None:
     key = row["id"]
     outcome = entry["outcome"]
@@ -80,8 +95,37 @@ def verify_adr(root: Path, row: dict, entry: dict) -> None:
     require(entry["adr"] == adr, key, "non-canonical ADR")
     path = root / adr
     require(path.is_file(), key, f"missing {adr}")
-    text = " ".join(path.read_text(encoding="utf-8").split())
-    require(" ".join(row["trigger"].split()) in text, key, "trigger missing from ADR")
+    text = decision_section(key, path.read_text(encoding="utf-8"), entry.get("scope"))
+
+    # Read the named fields of TEMPLATE-KILL-DECISION.md. A mention in the
+    # alternatives or downstream changes does not state the decision.
+    def field(label: str, problem: str) -> str:
+        prefix = f"- **{label}:**"
+        values = [
+            line.strip().removeprefix(prefix).strip()
+            for line in text.splitlines()
+            if line.strip().startswith(prefix)
+        ]
+        require(len(values) == 1, key, problem)
+        return values[0]
+
+    actual = field("Outcome", "missing or repeated outcome")
+    require(
+        actual == f"`{outcome}`" or actual.startswith(f"`{outcome}` ("),
+        key,
+        "outcome disagrees with ADR",
+    )
+    session = entry["session"].strip()
+    recorded = field("Recording session", "missing or repeated recording session")
+    excluded = field("Implementer sessions excluded", "missing or repeated exclusions")
+    require(
+        recorded == f"`{session}`"
+        and session not in {s.strip() for s in excluded.strip("`").split(",")},
+        key,
+        "invalid ADR recording session",
+    )
+    trigger = field("Trigger as registered", "trigger missing or repeated in ADR")
+    require(trigger == f"`{row['trigger']}`", key, "trigger missing or changed in ADR")
     if outcome == "fired":
         fallback = entry.get("fallback_form", row["fallback"])
         require(
@@ -91,7 +135,10 @@ def verify_adr(root: Path, row: dict, entry: dict) -> None:
             key,
             "unknown fallback",
         )
-        require(" ".join(fallback.split()) in text, key, "fallback missing from ADR")
+        adopted = field(
+            "Fallback in force (if `fired`)", "fallback missing or repeated in ADR"
+        )
+        require(adopted == f"`{fallback}`", key, "fallback missing or changed in ADR")
     else:
         require("fallback_form" not in entry, key, "fallback without a fired decision")
     # N40-03 allows decisions without a measurement to omit receipts entirely.
@@ -115,8 +162,11 @@ def verify_adr(root: Path, row: dict, entry: dict) -> None:
             key,
             "unresolved receipt",
         )
-        if outcome == "not-fired":
-            require(digest in text, key, "ADR does not cite its measurement")
+        require(
+            re.search(rf"\b{digest}\b", text) is not None,
+            key,
+            "ADR does not cite its measurement",
+        )
 
 
 def inspect(

@@ -284,11 +284,27 @@ mod gates_cortex {
             )
             .findings
             .iter()
-            .filter(|f| f.gate_id.starts_with("GATE-CORTEX-"))
+            .filter(|f| {
+                f.gate_id.starts_with("GATE-CORTEX-") || KILLS.iter().any(|k| k.0 == f.gate_id)
+            })
             .map(|f| format!("{} {}", f.gate_id, f.field))
             .collect()
         };
         assert_eq!(findings(&collected), Vec::<String>::new());
+        // N40-30 permits an owner to be pending before the decision is due.
+        // The agreement check rejects duplicates even then. A decision that
+        // has already been recorded must have its owner's declaration.
+        for (id, _, _) in KILLS {
+            if !row(&reg, id).kill.decisions.is_empty() {
+                assert!(
+                    collected
+                        .decls
+                        .iter()
+                        .any(|d| d.decl.id == id && d.decl.is_owner()),
+                    "{id} decided without an owner"
+                );
+            }
+        }
         let declared = owners(&root);
         assert_eq!(
             declared.keys().cloned().collect::<BTreeSet<_>>(),
@@ -337,11 +353,12 @@ mod gates_cortex {
         assert_eq!(r12.parts[0].status, Status::NotRun);
         assert_eq!(r12.parts[1].pilot_scope_id(), None);
         assert_eq!(r12.parts[1].scope.as_deref(), Some("on ours"));
+        let declared = owners(&workspace_root());
+        assert_eq!(declared["GATE-CORTEX-12"].chapter.measured_by, ["BD-328"]);
+        // BD-301 measures adapter rows after the M2 milestone.
         assert_eq!(
-            owners(&workspace_root())["GATE-CORTEX-12"]
-                .chapter
-                .measured_by,
-            ["BD-328"]
+            declared["GATE-CORTEX-19"].chapter.measured_by,
+            ["N23b-32", "BD-301"]
         );
         let mut recorded = reg.clone();
         recorded.get_mut("GATE-CORTEX-12").expect("rank").parts[0].status = Status::Pass;
@@ -378,10 +395,20 @@ mod gates_cortex {
             .filter(|r| r.id.starts_with("GATE-CORTEX-"))
         {
             for (part, expected) in r.parts.iter().zip(&row(&applied, &r.id).parts) {
-                if part.status == Status::Killed
-                    && (expected.status != Status::Killed
-                        || part.kill_gate != expected.kill_gate
-                        || part.fallback != expected.fallback)
+                if part.status != Status::Killed {
+                    continue;
+                }
+                // N40-01 permits a stored decision in detail alone. If the
+                // structured fields are present, they must agree with replay.
+                let detail = part.detail.as_deref().unwrap_or_default();
+                let agrees = |stored: Option<&str>, wanted: Option<&str>| {
+                    wanted.is_some_and(|value| {
+                        stored.map_or_else(|| detail.contains(value), |s| s == value)
+                    })
+                };
+                if expected.status != Status::Killed
+                    || !agrees(part.kill_gate.as_deref(), expected.kill_gate.as_deref())
+                    || !agrees(part.fallback.as_deref(), expected.fallback.as_deref())
                 {
                     unsupported.push(r.id.clone());
                 }
@@ -431,18 +458,20 @@ mod gates_cortex {
                         {
                             continue;
                         }
-                        if old.status == Status::Fail || old.status == Status::Killed {
+                        if old.status == Status::Fail {
                             assert_eq!(new.status, Status::Killed, "{id} reads {read}");
                             assert_eq!(new.kill_gate.as_deref(), Some(id), "{read}");
                             assert_eq!(new.fallback.as_deref(), Some(fallback.as_str()), "{read}");
+                        } else {
+                            assert_eq!(old.status, new.status, "{id} reads {read}");
+                        }
+                        if new.status == Status::Killed {
                             assert!(
                                 new.detail
                                     .as_deref()
                                     .is_some_and(|d| d.contains(&decision.adr)),
                                 "{read}"
                             );
-                        } else {
-                            assert_eq!(old.status, new.status, "{id} reads {read}");
                         }
                     }
                 }
@@ -487,6 +516,15 @@ mod gates_cortex {
         );
         assert_eq!(row(&applied, untouched).parts[0].status, Status::NotRun);
         assert!(unsupported_kills(&applied).is_empty());
+        let mut stored = applied.clone();
+        let part = &mut stored.get_mut(target).expect("stored decision").parts[0];
+        part.kill_gate = None;
+        part.fallback = None;
+        assert!(unsupported_kills(&stored).is_empty());
+        stored.get_mut(target).expect("stored decision").parts[0].fallback =
+            Some("different fallback".to_owned());
+        assert_eq!(unsupported_kills(&stored), [target]);
+
         let mut orphaned = applied.clone();
         orphaned
             .get_mut(kernel)
@@ -843,5 +881,10 @@ mod gates_cortex {
             .clone()
             .unwrap_or_default();
         assert_eq!(missing_brief_numbers(&brief, &loose), ["1.25"]);
+        let loose_row = brief.replace("1.25", "1.5");
+        assert_eq!(
+            missing_brief_numbers(&loose_row, &five.threshold_numbers),
+            ["1.5"]
+        );
     }
 }

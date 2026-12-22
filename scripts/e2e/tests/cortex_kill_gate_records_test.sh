@@ -29,6 +29,17 @@ raw_seeds = Path("crates/frob-conformance/tests/fixtures/kill_ledger/cortex.ids"
 seeds = check.read_seeds(raw_seeds)
 
 
+def adr_text(gate, outcome="fired", session="synthetic-review", excluded="synthetic-author"):
+    # The fields checked by this reader, in docs/adr/TEMPLATE-KILL-DECISION.md form.
+    text = (f"- **Recording session:** `{session}`\n"
+            f"- **Implementer sessions excluded:** `{excluded}`\n"
+            f"- **Trigger as registered:** `{gate['trigger']}`\n"
+            f"- **Outcome:** `{outcome}`\n")
+    if outcome == "fired":
+        text += f"- **Fallback in force (if `fired`):** `{gate['fallback']}`\n"
+    return text
+
+
 class DecisionTests(unittest.TestCase):
     def setUp(self):
         self.root = scratch / self._testMethodName
@@ -45,7 +56,7 @@ class DecisionTests(unittest.TestCase):
         self.entry = dict(outcome="fired", adr=self.adr.relative_to(self.root).as_posix(),
                           date="2026-12-21", session="synthetic-review", receipts=[])
         self.gate["decision"] = self.entry
-        self.adr.write_text(self.gate["trigger"] + "\n" + self.gate["fallback"], encoding="utf-8")
+        self.adr.write_text(adr_text(self.gate), encoding="utf-8")
 
     def inspect(self):
         return check.inspect(self.root, self.rows, self.seeds)[self.key]
@@ -101,10 +112,43 @@ class DecisionTests(unittest.TestCase):
 
     def test_fired_requires_both_quotes(self):
         self.assertEqual(self.inspect(), ["fired"])
-        for only, missing in (("trigger", "fallback"), ("fallback", "trigger")):
-            self.adr.write_text(self.gate[only], encoding="utf-8")
+        for missing in ("trigger", "fallback"):
+            # A quotation elsewhere in the file cannot repair an edited decision.
+            changed = dict(self.gate)
+            changed[missing] += " edited"
+            self.adr.write_text(adr_text(changed) + self.gate[missing], encoding="utf-8")
             with self.assertRaisesRegex(ValueError, f"{missing} missing"):
                 self.inspect()
+
+    def test_outcome_and_session_must_match_the_decision(self):
+        for text, problem in (
+            (adr_text(self.gate, "not-fired") + self.gate["fallback"], "outcome"),
+            (adr_text(self.gate) + "- **Outcome:** `not-fired`\n", "outcome"),
+            (adr_text(self.gate, session="other"), "recording session"),
+            (adr_text(self.gate, excluded="other, synthetic-review"), "recording session"),
+        ):
+            with self.subTest(problem=problem):
+                self.adr.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, problem):
+                    self.inspect()
+
+    def test_altalgo_reads_only_its_own_scope(self):
+        key = "KILL-ALTALGO"
+        gate = self.index[key]
+        path = "docs/adr/ADR-KILL-ALTALGO-M4.md"
+        gate["decision"] = [dict(self.entry, adr=path, scope="algorithm:sac"),
+                            dict(self.entry, adr=path, scope="algorithm:td3", outcome="not-reached")]
+        base = "## Scope: algorithm:sac\n" + adr_text(gate)
+        other = "## Scope: algorithm:td3\n" + adr_text(gate, "not-reached")
+        def read(body):
+            (self.root / path).write_text(body, encoding="utf-8")
+            return check.inspect(self.root, [gate], {key: seeds[key]})[key]
+        self.assertEqual(read(other + base), ["fired", "not-reached"])
+        for text in (other, other + base + base, other + base.replace("sac", "sac-extra")):
+            with self.assertRaisesRegex(ValueError, "scope"):
+                read(text)
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            read(other.replace("not-reached", "fired") + base)
 
     def test_missing_or_unmatched_adr(self):
         self.entry["adr"] = "elsewhere.md"
@@ -119,12 +163,14 @@ class DecisionTests(unittest.TestCase):
         for outcome in ("fired", "not-reached", "deferred"):
             with self.subTest(outcome=outcome):
                 self.entry["outcome"] = outcome
+                self.adr.write_text(adr_text(self.gate, outcome), encoding="utf-8")
                 if outcome == "deferred":
                     self.entry.update(deferred_to="M3", reason="synthetic")
                 self.assertEqual(self.inspect(), [outcome])
         self.entry.pop("deferred_to")
         self.entry.pop("reason")
         self.entry["outcome"] = "not-fired"
+        self.adr.write_text(adr_text(self.gate, "not-fired"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "no supporting receipt"):
             self.inspect()
         self.entry["receipts"] = "0" * 64
@@ -141,11 +187,13 @@ class DecisionTests(unittest.TestCase):
         self.entry["fallback_form"] = self.gate["fallback"]
         self.assertEqual(self.inspect(), ["fired"])
         self.entry["outcome"] = "not-reached"
+        self.adr.write_text(adr_text(self.gate, "not-reached"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "fallback without a fired decision"):
             self.inspect()
 
     def test_receipt_citation_and_contents(self):
         self.entry["outcome"] = "not-fired"
+        self.adr.write_text(adr_text(self.gate, "not-fired"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "no supporting receipt"):
             self.inspect()
         for kind in ("gates", "pilots"):
@@ -159,11 +207,25 @@ class DecisionTests(unittest.TestCase):
             path.write_bytes(body)
             with self.assertRaisesRegex(ValueError, "does not cite"):
                 self.inspect()
-            self.adr.write_text(self.gate["trigger"] + "\n" + digest, encoding="utf-8")
+            self.adr.write_text(adr_text(self.gate, "not-fired") + digest, encoding="utf-8")
             self.assertEqual(self.inspect(), ["not-fired"])
             path.write_bytes(body + b" ")
             with self.assertRaisesRegex(ValueError, "unresolved receipt"):
                 self.inspect()
+
+    def test_fired_cites_any_measurement_it_uses(self):
+        body = b'{"kind":"synthetic"}'
+        digest = check.hash_hex(body)
+        path = self.root / "receipts" / "gates" / f"{digest}.json"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(body)
+        self.entry["receipts"] = [digest]
+        for suffix in ("", digest + "a"):
+            self.adr.write_text(adr_text(self.gate) + suffix, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not cite"):
+                self.inspect()
+        self.adr.write_text(adr_text(self.gate) + "b3:" + digest, encoding="utf-8")
+        self.assertEqual(self.inspect(), ["fired"])
 
     def test_self_certification_in_either_input(self):
         for name in self.gate["reads"]:
@@ -174,6 +236,7 @@ class DecisionTests(unittest.TestCase):
             part["recorded"] = {}
 
     def test_every_reading_checked(self):
+        self.adr.write_text(adr_text(self.gate, "deferred"), encoding="utf-8")
         self.gate["decision"] = [
             dict(self.entry, outcome="deferred", deferred_to="M3", reason="synthetic"),
             dict(self.entry, outcome="not-reached", exit="M3", adr="docs/adr/ADR-KILL-LEARNKERN-M3.md"),
@@ -181,7 +244,7 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing docs/adr"):
             self.inspect()
         later = self.root / self.gate["decision"][1]["adr"]
-        later.write_text(self.gate["trigger"], encoding="utf-8")
+        later.write_text(adr_text(self.gate, "not-reached"), encoding="utf-8")
         self.assertEqual(self.inspect(), ["deferred", "not-reached"])
         self.gate["decision"][0]["outcome"] = "typo"
         with self.assertRaisesRegex(ValueError, "unknown outcome"):

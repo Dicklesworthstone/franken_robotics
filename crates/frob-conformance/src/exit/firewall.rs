@@ -3931,7 +3931,14 @@ reason = "CUDA throughput rows: no admitted, ratified device"
         let rows = firewall_view(&lock, &milestones);
         assert_eq!(rows.len(), 9, "must render all 9 milestones M0..=M8");
 
-        let expected: &[(MilestoneId, &[&str], &[&str], &str, &[&str])] = &[
+        type ExpectedViewRow<'a> = (
+            MilestoneId,
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a str,
+            &'a [&'a str],
+        );
+        let expected: &[ExpectedViewRow<'_>] = &[
             (
                 MilestoneId::M0,
                 &[],
@@ -4713,9 +4720,9 @@ reason = "CUDA throughput rows: no admitted, ratified device"
         );
     }
 
-    fn synthetic_gates_with_overrides(
-        overrides: &[(&str, &str, &str, Option<&str>, Option<&str>)],
-    ) -> GateStatusSnapshot {
+    type GateOverride<'a> = (&'a str, &'a str, &'a str, Option<&'a str>, Option<&'a str>);
+
+    fn synthetic_gates_with_overrides(overrides: &[GateOverride<'_>]) -> GateStatusSnapshot {
         let mut out =
             String::from("schema = \"frob.gates/1\"\nretired_ids = [\"INT-FSIM-12\"]\n\n");
         let all_ids = [

@@ -33,7 +33,7 @@ A foundation (a sibling library or external crate consumed by FrankenRobotics) i
 | `INT-FSIM-18` | `FD-FSIM` | not run | — | — | — |
 | `INT-ASUP-01` | `FD-ASUP` | not run | — | — | — |
 | `INT-ASUP-02` | `FD-ASUP` | not run | — | — | — |
-| `INT-FSQL-01` | `FD-FSQL` | not run | — | — | — |
+| `INT-FSQL-01` | `FD-FSQL` | pass | forced_kill_trials_passed=100 trials (target == 100 trials); kill_during_recovery_trials_passed=10 trials (target == 10 trials) | `e58ab471a977` (`bd868d9723ae`) | `2026-12-22T20:47:06Z` |
 | `INT-FSQL-02` | `FD-FSQL` | not run | — | — | — |
 | `INT-FT-01` | `FD-FT` | not run | — | — | — |
 | `INT-FT-02` | `FD-FT` | not run | — | — | — |
@@ -727,4 +727,128 @@ warning: `fs-mbd-material` (lib) generated 357 warnings
    Compiling frob-fsim v0.0.1 (/private/tmp/frob-amberforest/room/rec_vf/crates/frob-fsim)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 42s
      Running tests/bedrock_admission.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-fsim/416dccd6bf9d612a/out/bedrock_admission-416dccd6bf9d612a)
+```
+
+### INT-FSQL-01 — `e58ab471a977` (pass, gate scope)
+
+- **Foundation:** `FD-FSQL`
+- **Record file:** `receipts/admissions/INT-FSQL-01/e58ab471a97769fd20e2f168265a5bbb7ee5a6abf21f695beba5e6f0d8c947b6.json`
+- **Status:** `pass`
+- **Date:** `2026-12-22T20:47:06Z`
+- **Attribution:** session=`VioletFox`, implemented_by=`BrownHeron, WhiteShore`
+- **Repository commit / workspace:** `7d11bf59d98eb85d21c3f46e8f5cad4f0cf22445` (`core`)
+- **Stack receipt:** `sr:bd868d9723ae5bcba5f25872355981d2cd207eb7746c1997a507229b065be947`
+- **Sibling pin:** `e4d0f499f56de08c4c65c1a53b13ffe33ea69612`
+- **Toolchain:** `nightly-2026-08-31`
+- **Harness receipt:** `null`
+- **Covers:** crates=[fs-ledger, fsqlite, fsqlite-ast, fsqlite-btree, fsqlite-core, fsqlite-error, fsqlite-ext-fts5, fsqlite-ext-icu, fsqlite-ext-json, fsqlite-ext-misc, fsqlite-ext-rtree, fsqlite-func, fsqlite-mvcc, fsqlite-observability, fsqlite-pager, fsqlite-parser, fsqlite-planner, fsqlite-types, fsqlite-vdbe, fsqlite-vfs, fsqlite-wal], groups=[], tool=none
+- **Command (exit 0):** `cargo test -p frob-fsim --test ledger_forced_kill -- --ignored forced_kill_100`
+- **Output blob:** `receipts/outputs/3f62d6d886f7fd6609d36b94bf1cc7df3c6dd780d5021a616bd43ab7e85977b7.txt`
+- **Measured:** forced_kill_trials_passed=100 trials (target == 100 trials); kill_during_recovery_trials_passed=10 trials (target == 10 trials)
+- **Controls:** `NC-INT-FSQL-01-split-writer` (caught=true), `NC-INT-FSQL-01-row-swap-skip-chain` (caught=true)
+- **Re-read facts:**
+  - `journal_mode_at_pin` (`../frankensim/crates/fs-ledger/src/lib.rs`): `PRAGMA journal_mode=WAL (applied in fs_ledger::Ledger::open at line 3725, FD-FSIM pin a6633996dbf760bef8ff164f0538180fd8b51eb8)`
+  - `synchronous_level_at_pin` (`../frankensim/crates/fs-ledger/src/lib.rs`): `PRAGMA synchronous=FULL (fsync-before-publish durability applied in fs_ledger::Ledger::open at line 3726; SIGKILL tests process death only, no power-loss claim at M0)`
+  - `busy_timeout_and_foreign_keys_at_pin` (`../frankensim/crates/fs-ledger/src/lib.rs`): `PRAGMA busy_timeout=5000 and PRAGMA foreign_keys=ON (lines 3727-3728); frob_fsim::ledger enforces single-writer exclusion via OS file lock + process mutex honoring OpenOptions::busy_timeout`
+  - `fs_ledger_schema_version` (`../frankensim/crates/fs-ledger/src/schema.rs`): `SCHEMA_VERSION = 21 (refuses newer PRAGMA user_version before writing; frob_fsim::ledger additionally stores and enforces M0 SchemaVersion before any write)`
+  - `frankensqlite_revision_and_version` (`../frankensqlite/crates/fsqlite/Cargo.toml`): `fsqlite 0.6.0 (20 fsqlite* packages in Cargo.lock); franken-stack.lock FD-FSQL pin e4d0f499f56de08c4c65c1a53b13ffe33ea69612; workspace toolchain nightly-2026-08-31; 20 dev opt-level=1 overrides in root Cargo.toml`
+  - `asupersync_observation_fd_asup_01` (`Cargo.lock`): `1 asupersync package resolved in core Cargo.lock with feature ledger enabled: 0.7.0 (path ../asupersync, FD-ASUP pin 4a12520dedb342dc2810cbe8af877efaa77e858e); satisfies single-asupersync observation for BD-009 / gate INT-ASUP-01`
+  - `uninterrupted_reference_digest_seed_0` (`tests/admission/recompute_int_fsql_01_chain.py`): `seed=0, N=200, k=8 golden BLAKE3 chain digest 622fea544d7e709ed724e853d5a25c356584618a00b9e0d02bcd3395d5994b53 (independently verified against b3sum)`
+
+```text
+t field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/speed.rs:96:5
+   |
+96 |     pub next_state: SpeedControllerState,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/speed.rs:97:5
+   |
+97 |     pub achievable_torque_nm: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/speed.rs:98:5
+   |
+98 |     pub achievable_shaft_power_w: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an associated function
+   --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/speed.rs:140:5
+    |
+140 |     pub fn new(parameters: SpeedControllerParameters) -> Result<Self, ControlError> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/speed.rs:186:5
+    |
+186 |     pub fn parameters(&self) -> SpeedControllerParameters {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:33:5
+   |
+33 |     pub full_output_temperature_k: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:34:5
+   |
+34 |     pub trip_temperature_k: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:35:5
+   |
+35 |     pub reset_temperature_k: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:42:5
+   |
+42 |     pub tripped: bool,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:49:5
+   |
+49 |     pub next_state: ThermalDeratingState,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:58:5
+   |
+58 |     pub trip_started: bool,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:59:5
+   |
+59 |     pub reset_accepted: bool,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:60:5
+   |
+60 |     pub reset_blocked: bool,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an associated function
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:79:5
+   |
+79 |     pub fn new(bands: &'a [ThermalDeratingBand]) -> Result<Self, ControlError> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /Volumes/SANDISK_SSD/tmp/claude-501/vf/room/frankensim/crates/fs-control/src/thermal.rs:100:5
+    |
+100 |     pub fn bands(&self) -> &'a [ThermalDeratingBand] {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `fs-voi` (lib) generated 8 warnings
+warning: `fs-govern` (lib) generated 71 warnings
+warning: `fs-control` (lib) generated 27 warnings
+    Finished `test` profile [unoptimized] target(s) in 2.44s
+     Running tests/ledger_forced_kill.rs (/Volumes/VioletFoxBuild/target9/debug/build/frob-fsim/c78dcd158d9bbdbe/out/ledger_forced_kill-c78dcd158d9bbdbe)
 ```

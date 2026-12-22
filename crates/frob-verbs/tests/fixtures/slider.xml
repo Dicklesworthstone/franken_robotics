@@ -1,4 +1,5 @@
 <mujoco>
+  <!-- fixture: synthetic. RC2-49: one 2 kg box that starts at 2 m/s on a floor whose friction the scene states. -->
   <option timestep="0.002" cone="elliptic"/>
   <worldbody>
     <body name="box">

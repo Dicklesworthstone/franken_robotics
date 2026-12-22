@@ -482,7 +482,9 @@ fn clusters_filter_matches_advertised_bounded_clusters_and_validates_params() {
         .expect("run --clusters weights-read");
     assert!(inspect_out.status.success());
     let inspect_doc = Tree::parse(inspect_out.stdout.as_slice().trim_ascii()).expect("parse reply");
-    let inspect_tools: Vec<&str> = inspect_doc
+    // `tools/list` lists a cluster's tools in registry (`VERBS`) order, not in the order the
+    // cluster names them, so the comparison is of the sets.
+    let mut inspect_tools: Vec<&str> = inspect_doc
         .get("result")
         .and_then(|r| r.get("tools"))
         .and_then(Tree::as_array)
@@ -490,13 +492,14 @@ fn clusters_filter_matches_advertised_bounded_clusters_and_validates_params() {
         .iter()
         .filter_map(|t| t.get("name").and_then(Tree::as_str))
         .collect();
+    inspect_tools.sort_unstable();
     assert_eq!(
         inspect_tools,
         vec![
-            "weights_inspect",
             "weights_diff",
-            "weights_xray",
-            "weights_dormant"
+            "weights_dormant",
+            "weights_inspect",
+            "weights_xray"
         ],
         "bounded cluster `weights-read` must list its exact 4 advertised tools"
     );

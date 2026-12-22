@@ -67,17 +67,93 @@ else
 fi
 
 R_C09="$(_resolve_construction_control_route "SPEC-C-09:ka-071" "mutation" "frob-algebra/ka-071" "KA-071")"
-if [ "${R_C09}" = "$(printf 'law-suite\tfrob-algebra\tlaws_c09\t\tka-071')" ]; then
-  pass "SPEC-C-09:ka-071 routes to frob-algebra laws_c09 matching control_runner::mutation"
+if [ "${R_C09}" = "$(printf 'law-suite\tfrob-algebra\tlaws_c09\t-\tka-071')" ]; then
+  pass "SPEC-C-09:ka-071 routes to frob-algebra laws_c09 with '-' empty-filter placeholder"
 else
   fail "unexpected SPEC-C-09:ka-071 route: ${R_C09}"
 fi
 
 R_C03="$(_resolve_construction_control_route "SPEC-C-03:ka-045" "mutation" "frob-algebra/ka-045" "KA-045")"
-if [ "${R_C03}" = "$(printf 'law-suite\tfrob-algebra\tlaws_c03\t\tka-045')" ]; then
-  pass "SPEC-C-03:ka-045 routes to frob-algebra laws_c03 matching control_runner::mutation"
+if [ "${R_C03}" = "$(printf 'law-suite\tfrob-algebra\tlaws_c03\t-\tka-045')" ]; then
+  pass "SPEC-C-03:ka-045 routes to frob-algebra laws_c03 with '-' empty-filter placeholder"
 else
   fail "unexpected SPEC-C-03:ka-045 route: ${R_C03}"
+fi
+
+# Regression test (RC2-43 #55169): verify Bash `IFS=$'\t' read` does NOT collapse an empty
+# filter field into `_rfeats` for KA-045, KA-071, or a suite-wide law target without `::fn`.
+_empty_filter_ok=1
+for _case in \
+  "SPEC-C-03:ka-045|frob-algebra/ka-045|KA-045|frob-algebra|laws_c03|ka-045|frob-algebra/ka-045" \
+  "SPEC-C-09:ka-071|frob-algebra/ka-071|KA-071|frob-algebra|laws_c09|ka-071|frob-algebra/ka-071" \
+  "frob-lie::tests::laws_c01|nc-0464|KA-039|frob-lie|laws_c01|nc-0464|frob-lie/nc-0464"; do
+  IFS='|' read -r _ctgt _cfeat _cka _cexp_crate _cexp_suite _cexp_rfeats _cexp_spec <<< "${_case}"
+  _cline="$(_resolve_construction_control_route "${_ctgt}" "mutation" "${_cfeat}" "${_cka}")"
+  IFS="$(printf '\t')" read -r _tkind _tcrate _tsuite _tfilter _tfeats <<< "${_cline}"
+  _tpargs="$(_resolve_construction_planted_args "${REPO_ROOT}" "${_tcrate}" "${_tfeats}")"
+  IFS="$(printf '\t')" read -r _tcfeats _tpspec <<< "${_tpargs}"
+  if [ "${_tkind}" != "law-suite" ] \
+    || [ "${_tcrate}" != "${_cexp_crate}" ] \
+    || [ "${_tsuite}" != "${_cexp_suite}" ] \
+    || [ "${_tfilter}" != "-" ] \
+    || [ "${_tfeats}" != "${_cexp_rfeats}" ] \
+    || [ "${_tcfeats}" != "planted" ] \
+    || [ "${_tpspec}" != "${_cexp_spec}" ]; then
+    fail "empty-filter IFS read regression on ${_cka}: got (${_tkind}, ${_tcrate}, ${_tsuite}, ${_tfilter}, ${_tfeats}) planted=(${_tcfeats}, ${_tpspec})"
+    _empty_filter_ok=0
+  fi
+done
+if [ "${_empty_filter_ok}" = "1" ]; then
+  pass "empty-filter routes (KA-045, KA-071, suite-wide law target) survive Bash IFS-tab read intact"
+fi
+
+# Regression test (RC2-43 #55169): _mutation_output_proves_runtime_catch accepts only real
+# runtime test/tier failures and rejects compile errors, exit-97 aborts, and 0-test runs.
+_SCRATCH_CATCH="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/ka-controls-constructions-test-$$"
+mkdir -p "${_SCRATCH_CATCH}"
+cat > "${_SCRATCH_CATCH}/law_real_fail.out" <<'EOF'
+running 7 tests
+test s3_mass_support_equality ... FAILED
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+error: test failed, to rerun pass `-p frob-algebra --test laws_c03`
+EOF
+cat > "${_SCRATCH_CATCH}/law_compile_err.out" <<'EOF'
+error[E0425]: cannot find value `x` in this scope
+error: could not compile `frob-algebra` (test "laws_c03") due to 1 previous error
+EOF
+cat > "${_SCRATCH_CATCH}/law_exit97.out" <<'EOF'
+running 7 tests
+frob-planted: unknown or malformed selection: FROB_PLANTED=frob-algebra/ (crate `frob-algebra`; exit 97)
+error: test failed, to rerun pass `-p frob-algebra --test laws_c03`
+Caused by:
+  process didn't exit successfully: `target/debug/deps/laws_c03` (exit status: 97)
+EOF
+cat > "${_SCRATCH_CATCH}/law_zero_tests.out" <<'EOF'
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out
+EOF
+cat > "${_SCRATCH_CATCH}/g1_real_fail.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-067@host [host]: fail projector not idempotent
+receipt: target/gauntlet/receipts/0000.json
+error: test failed, to rerun pass `-p frob-conformance --test g1_known_answers`
+EOF
+cat > "${_SCRATCH_CATCH}/g1_wrong_ka.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-999@host [host]: fail unrelated
+receipt: target/gauntlet/receipts/0000.json
+EOF
+
+if _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_real_fail.out" \
+  && ! _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_compile_err.out" \
+  && ! _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_exit97.out" \
+  && ! _mutation_output_proves_runtime_catch "law-suite" "0" "KA-045" "${_SCRATCH_CATCH}/law_zero_tests.out" \
+  && _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_real_fail.out" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/law_compile_err.out" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_wrong_ka.out"; then
+  pass "_mutation_output_proves_runtime_catch requires real test/tier failure and rejects compile errors and exit 97"
+else
+  fail "_mutation_output_proves_runtime_catch misclassified one or more synthetic outputs"
 fi
 
 R_C06="$(_resolve_construction_control_route "SPEC-C-06:ka-056" "mutation" "frob-algebra/ka-056" "KA-056")"
@@ -144,7 +220,10 @@ for line in enum_raw.splitlines():
          "_", target, kind, feat, ka],
         text=True,
     ).strip()
-    rkind, rcrate, rsuite, _rfilter, rfeats = route_raw.split("\t")
+    assert "\t\t" not in route_raw, f"{nc} ({ka}): consecutive tabs collapse under Bash IFS-tab read: {route_raw!r}"
+    parts_route = route_raw.split("\t")
+    assert len(parts_route) == 5 and all(parts_route), f"{nc} ({ka}): empty field in route: {parts_route!r}"
+    rkind, rcrate, rsuite, rfilter, rfeats = parts_route
     test_file = repo / "crates" / rcrate / "tests" / f"{rsuite}.rs"
     assert test_file.is_file(), f"{nc} ({ka}): missing test target {test_file}"
     planted_raw = subprocess.check_output(
@@ -159,13 +238,17 @@ for line in enum_raw.splitlines():
             f"{nc} ({ka}): malformed FROB_PLANTED={planted_spec}"
         )
         p_crate, p_id = planted_spec.split("/", 1)
+        assert p_crate and p_id, f"{nc} ({ka}): empty crate or defect in FROB_PLANTED={planted_spec}"
         assert p_crate in catalog_index.catalogs and catalog_index.catalogs[p_crate].contains(p_id), (
             f"{nc} ({ka}): FROB_PLANTED={planted_spec} missing from crates/{p_crate}/src/planted.rs"
         )
-    # Verify SPEC-C-09:ka-071 specifically does NOT fall through to g1-tier,
+    # Verify SPEC-C-09:ka-071 and SPEC-C-03:ka-045 emit `-` placeholder for empty filter,
     # and KA-067 / KA-075 / KA-078 resolve to clean FROB_PLANTED specs without gauntlet-mutations.
+    if nc == "NC-2524":
+        assert (rkind, rcrate, rsuite, rfilter, rfeats) == ("law-suite", "frob-algebra", "laws_c03", "-", "ka-045"), route_raw
+        assert (cargo_feats, planted_spec) == ("planted", "frob-algebra/ka-045"), planted_raw
     if nc == "NC-1272":
-        assert (rkind, rcrate, rsuite, rfeats) == ("law-suite", "frob-algebra", "laws_c09", "ka-071"), route_raw
+        assert (rkind, rcrate, rsuite, rfilter, rfeats) == ("law-suite", "frob-algebra", "laws_c09", "-", "ka-071"), route_raw
         assert (cargo_feats, planted_spec) == ("planted", "frob-algebra/ka-071"), planted_raw
     if nc == "NC-1268":
         assert (cargo_feats, planted_spec) == ("planted", "frob-conformance/ka-067"), planted_raw

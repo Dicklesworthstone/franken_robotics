@@ -216,8 +216,8 @@ for raw in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         row["id"],
         row["kind"],
         row["status"],
-        row["earliest"],
-        row["carrier"],
+        row["earliest"] or "-",
+        row["carrier"] or "-",
         str(row["control_count"]),
     ]))
 PY
@@ -228,11 +228,11 @@ _rows_no_carrier=0
 while IFS="$(printf '\t')" read -r _rid _rkind _rstatus _rearliest _rcarrier _rctrls; do
   [ -n "${_rid}" ] || continue
   _rows_seen=$((_rows_seen + 1))
-  if [ -z "${_rcarrier}" ]; then
+  if [ -z "${_rcarrier}" ] || [ "${_rcarrier}" = "-" ]; then
     _rows_no_carrier=$((_rows_no_carrier + 1))
   fi
   _has_carrier="0"
-  if [ -n "${_rcarrier}" ]; then
+  if [ -n "${_rcarrier}" ] && [ "${_rcarrier}" != "-" ]; then
     _has_carrier="1"
   fi
   _summary="kind=${_rkind}|status=${_rstatus}|earliest=${_rearliest}|carrier=${_rcarrier}|controls=${_rctrls}"

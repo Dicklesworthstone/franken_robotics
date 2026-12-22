@@ -109,8 +109,8 @@ counts = data.get("counts", {})
 gates = data.get("gates", [])
 gate0_line = gates[0]["line"] if gates else ""
 print(
-    f"{digest}\t{data.get('schema','')}\t{data.get('stack_receipt','')}\t"
-    f"{str(data.get('stack_dev','')).lower()}\t{data.get('build_identity','')}\t"
+    f"{digest}\t{data.get('schema') or '-'}\t{data.get('stack_receipt') or '-'}\t"
+    f"{str(data.get('stack_dev', '')).lower() or '-'}\t{data.get('build_identity') or '-'}\t"
     f"{counts.get('pass',0)}\t{counts.get('fail',0)}\t{counts.get('skipped',0)}\t{gate0_line}"
 )
 PY

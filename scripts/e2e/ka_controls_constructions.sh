@@ -63,11 +63,11 @@ if feat_crate == "frob-conformance" and (target, feat_name) in {
     raise SystemExit(0)
 
 if feat_crate == "frob-algebra" and feat_name in {"ka-043", "ka-044", "ka-045", "ka-046"} and target == f"SPEC-C-03:{feat_name}":
-    print(f"law-suite\tfrob-algebra\tlaws_c03\t\t{feat_name}")
+    print(f"law-suite\tfrob-algebra\tlaws_c03\t-\t{feat_name}")
     raise SystemExit(0)
 
 if feat_crate == "frob-algebra" and feat_name in {"ka-066", "ka-068", "ka-069", "ka-070", "ka-071", "cx-032"} and target == f"SPEC-C-09:{feat_name}":
-    print(f"law-suite\tfrob-algebra\tlaws_c09\t\t{feat_name}")
+    print(f"law-suite\tfrob-algebra\tlaws_c09\t-\t{feat_name}")
     raise SystemExit(0)
 
 if feat_crate == "frob-algebra" and target == f"SPEC-C-06:{feat_name}":
@@ -103,7 +103,7 @@ if not m_law:
 if m_law:
     crate = m_law.group(1).replace("_", "-")
     suite = m_law.group(2)
-    fn_name = m_law.group(3) or ""
+    fn_name = m_law.group(3) or "-"
     if crate in {"frob-conformance", "frob-cert"}:
         feats = f"gauntlet-mutations,{feat_name}"
     else:
@@ -192,8 +192,9 @@ for row in spec["row"]:
         state = c.get("state", "runnable")
         feat = c.get("feature", "") or "-"
         gate = (c.get("gate") or ["-"])[0]
+        target_val = c.get("target", "") or "-"
         c_due = c.get("due", due)
-        print(f"{kid}\tregistered\t{row['owner_bead']}\t{row['owner_milestone']}\t{c_due}\t{c['id']}\t{state}\t{c['kind']}\t{c['target']}\t{feat}\t{gate}")
+        print(f"{kid}\tregistered\t{row['owner_bead']}\t{row['owner_milestone']}\t{c_due}\t{c['id']}\t{state}\t{c['kind']}\t{target_val}\t{feat}\t{gate}")
     alt_nc = row.get("alternate_nc")
     if row["disposition"] == "registered" and alt_nc:
         for c in seeded:
@@ -201,8 +202,9 @@ for row in spec["row"]:
                 state = c.get("state", "runnable")
                 feat = c.get("feature", "") or "-"
                 gate = (c.get("gate") or ["-"])[0]
+                target_val = c.get("target", "") or "-"
                 c_due = c.get("due", due)
-                print(f"{kid}\talternate\t{row['owner_bead']}\t{row['owner_milestone']}\t{c_due}\t{c['id']}\t{state}\t{c['kind']}\t{c['target']}\t{feat}\t{gate}")
+                print(f"{kid}\talternate\t{row['owner_bead']}\t{row['owner_milestone']}\t{c_due}\t{c['id']}\t{state}\t{c['kind']}\t{target_val}\t{feat}\t{gate}")
 PY
 }
 
@@ -236,13 +238,60 @@ _combined_output_file() {
   fi
 }
 
+_cargo_output_has_compile_error() {
+  local out_file="$1"
+  [ -f "${out_file}" ] || return 1
+  # Single-process awk (no pipe, so set -o pipefail cannot mask a match).
+  # Reject rustc compilation failures and frob-planted exit-97 aborts while
+  # allowing Cargo's anchored runtime test-failure footer.
+  awk '
+    /^error: test failed, to rerun pass `/ { next }
+    /^error:/ || /^error\[E[0-9]+\]:/ || /could not compile `/ || /aborting due to [0-9]+ previous error/ || /failed to compile/ || /frob-planted:/ || /\(exit status: 97\)/ {
+      found = 1
+      exit 0
+    }
+    END { exit(found ? 0 : 1) }
+  ' "${out_file}"
+}
+
 _plant_output_proves_catch() {
   local exit_code="$1" test_fn="$2" expected_diag="$3" out_file="$4"
   [ "${exit_code}" = "101" ] || return 1
   [ -f "${out_file}" ] || return 1
+  if _cargo_output_has_compile_error "${out_file}"; then
+    return 1
+  fi
   grep -Fq "test ${test_fn} ... FAILED" "${out_file}" || return 1
   grep -Fq "${expected_diag}" "${out_file}" || return 1
   return 0
+}
+
+# Verify a mutation run compiled and failed at runtime in an actual test (`law-suite`)
+# or tier entry (`g1-tier`), never counting a compile error or exit-97 abort as caught.
+_mutation_output_proves_runtime_catch() {
+  local route_kind="$1" exit_code="$2" ka_id="$3" out_file="$4"
+  [ "${exit_code}" = "101" ] || return 1
+  [ -f "${out_file}" ] || return 1
+  if _cargo_output_has_compile_error "${out_file}"; then
+    return 1
+  fi
+  case "${route_kind}" in
+    law-suite)
+      grep -Eq '^running [1-9][0-9]* tests?$' "${out_file}" || return 1
+      grep -Eq '^test .+ \.\.\. FAILED$' "${out_file}" || return 1
+      grep -Eq '^test result: FAILED\. [0-9]+ passed; [1-9][0-9]* failed;' "${out_file}" || return 1
+      return 0
+      ;;
+    g1-tier)
+      grep -Eq '^tier=G[0-5] ' "${out_file}" || return 1
+      grep -Eq "^  entry .*${ka_id}.*: fail" "${out_file}" || return 1
+      grep -Eq '^receipt: ' "${out_file}" || return 1
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
 }
 
 _make_scratch_root() {
@@ -505,28 +554,50 @@ while IFS="$(printf '\t')" read -r _ka _role _owner _oms _due _nc _state _kind _
   # Mutation control: build the owning law suite or G1 tier target. Converted crates
   # declaring `planted` use `--features planted` + `FROB_PLANTED=<owner>/<defect>` (RC2-43);
   # compile-time exceptions and unconverted crates retain their per-control feature.
+  if [ -z "${_rfeats}" ] || [ "${_rfeats}" = "-" ]; then
+    _controls_missed=$((_controls_missed + 1))
+    _e2e_emit_assert "control_${_ka}_${_nc}_caught" negative-control fail --caught false \
+      --nc "${_nc}" --gate "GATE-GAUNT-01" \
+      --observed "missed:${_nc}:empty_route_features" \
+      --expected "caught:${_nc}:${_target}"
+    continue
+  fi
   _planted_env=()
   _cargo_feats="${_rfeats}"
   _planted_args="$(_resolve_construction_planted_args "${E2E_REPO_ROOT}" "${_rcrate}" "${_rfeats}")"
   IFS="$(printf '\t')" read -r _cargo_feats _planted_spec <<< "${_planted_args}"
   if [ "${_planted_spec}" != "-" ]; then
+    case "${_planted_spec}" in
+      */|/*|"")
+        _controls_missed=$((_controls_missed + 1))
+        _e2e_emit_assert "control_${_ka}_${_nc}_caught" negative-control fail --caught false \
+          --nc "${_nc}" --gate "GATE-GAUNT-01" \
+          --observed "missed:${_nc}:malformed_planted_spec=${_planted_spec}" \
+          --expected "caught:${_nc}:${_target}"
+        continue
+        ;;
+    esac
     _planted_env=("FROB_PLANTED=${_planted_spec}")
   fi
   _mut_cmd=(cargo test --manifest-path "${MANIFEST}" --offline -j 1
     --config profile.dev.debug=0 --config profile.test.debug=0
     -p "${_rcrate}" --features "${_cargo_feats}" --test "${_rsuite}")
-  if [ -n "${_rfilter}" ]; then
+  if [ -n "${_rfilter}" ] && [ "${_rfilter}" != "-" ]; then
     _mut_cmd=( "${_mut_cmd[@]}" -- "${_rfilter}" )
   fi
 
   e2e_cmd --name "plant_${_nc}_${_ka}" --expect-exit "101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
+        "FROB_MILESTONE=${TARGET_MILESTONE}" \
+        "FROB_GAUNTLET_RECEIPTS_DIR=${E2E_WORK_DIR}/receipts_${_nc}" \
         "CARGO_TARGET_DIR=${MUT_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
         "CARGO_TERM_COLOR=never" \
         ${_planted_env[@]+"${_planted_env[@]}"} \
     "${_mut_cmd[@]}" || true
-  if [ "${E2E_LAST_EXIT}" = "101" ]; then
+  _mut_out="${E2E_WORK_DIR}/mut_${_nc}.combined.out"
+  _combined_output_file "${_mut_out}"
+  if _mutation_output_proves_runtime_catch "${_rkind}" "${E2E_LAST_EXIT}" "${_ka}" "${_mut_out}"; then
     _controls_caught=$((_controls_caught + 1))
     _e2e_emit_assert "control_${_ka}_${_nc}_caught" negative-control pass --caught true \
       --nc "${_nc}" --gate "GATE-GAUNT-01" \

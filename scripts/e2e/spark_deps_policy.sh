@@ -173,8 +173,8 @@ print(
             str(repo),
             str(lock_ws),
             str(cfg["expected_exit"]),
-            cfg["expected_rule"],
-            cfg["expected_substring"],
+            cfg["expected_rule"] or "-",
+            cfg["expected_substring"] or "-",
         ]
     )
 )
@@ -184,6 +184,8 @@ PY
   IFS=$'\t' read -r _cid _base _repo _lock_ws _exp_exit _exp_rule _exp_sub <<EOF
 ${_meta}
 EOF
+  [ "${_exp_rule}" = "-" ] && _exp_rule=""
+  [ "${_exp_sub}" = "-" ] && _exp_sub=""
 
   e2e_step "fixture_${_cid}" "Check fixture workspace ${_cid} (expected exit=${_exp_exit}, rule=${_exp_rule:-none})"
 
@@ -215,8 +217,8 @@ matched_rule = "NONE"
 matched_path = "NONE"
 for f in doc.get("findings", []):
     if f.get("rule") == want_rule and (not want_sub or want_sub in f.get("message", "") or want_sub in f.get("subject", "")):
-        matched_rule = f.get("rule", "NONE")
-        matched_path = f.get("subject", "NONE")
+        matched_rule = f.get("rule") or "NONE"
+        matched_path = f.get("subject") or "NONE"
         break
 print(f"{matched_rule}\t{matched_path}")
 PY

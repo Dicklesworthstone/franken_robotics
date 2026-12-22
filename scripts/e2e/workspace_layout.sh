@@ -108,14 +108,15 @@ import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 with open(sys.argv[2], "w", encoding="utf-8") as fh:
     for w in data["workspaces"]:
-        fh.write(f'{w["name"]}\t{w["root_dir"]}\t{w["lockfile"]}\t{w["kind"]}\n')
+        root_dir = w["root_dir"] or "-"
+        fh.write(f'{w["name"]}\t{root_dir}\t{w["lockfile"]}\t{w["kind"]}\n')
 PY
 
 PRESENT_COUNT=0
 ABSENT_COUNT=0
 
 while IFS="$(printf '\t')" read -r ws_name ws_root ws_lock ws_kind; do
-  if [ -z "${ws_root}" ]; then
+  if [ -z "${ws_root}" ] || [ "${ws_root}" = "-" ]; then
     manifest="${E2E_REPO_ROOT}/Cargo.toml"
     lock_abs="${E2E_REPO_ROOT}/${ws_lock}"
   else

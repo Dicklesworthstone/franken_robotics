@@ -299,7 +299,7 @@ for r in ka_rows:
         deriv_cache[r["derivation"]] = tomllib.loads(fm)
     fm = deriv_cache[r["derivation"]]
     entry = next(e for e in fm.get("row", []) if e["id"] == key)
-    owners = entry.get("carrier", "")
+    owners = entry.get("carrier", "") or "-"
     tol = r["tolerance"]["kind"]
     if tol == "gate":
         tol = f"gate({r['tolerance']['id']})"
@@ -309,7 +309,7 @@ for r in ka_rows:
         tol = "to set"
     ctrl_yes = "yes" if r["control"]["text"].strip() and not r["control"]["text"].strip().lower().startswith("none stated") else "no"
     elig = elig_map.get(key, "obligation")
-    print(key, r["due"], r["tier"], ",".join(r["sites"]), tol, owners, elig, ctrl_yes, sep="\t")
+    print(key, r["due"], r["tier"], ",".join(r["sites"]) or "-", tol, owners, elig, ctrl_yes, sep="\t")
 PY
 )"
 
@@ -330,7 +330,7 @@ while IFS=$'\t' read -r key due tier sites tol owners elig ctrl_yes; do
   [ -n "${key}" ] || continue
   if [[ "${key}" == KA-* ]]; then
     numbered_count=$((numbered_count + 1))
-    if [ -n "${owners}" ]; then
+    if [ -n "${owners}" ] && [ "${owners}" != "-" ]; then
       numbered_with_owner=$((numbered_with_owner + 1))
     fi
   else

@@ -24,6 +24,7 @@ fail() {
 # 1. Bash syntax check on all exit scripts + E2E script.
 for rel in \
   scripts/exit/review.sh \
+  scripts/exit/demo-step3.sh \
   scripts/exit/firewall.sh \
   scripts/exit/risks-complete.sh \
   scripts/exit/owner-calendar.sh \
@@ -37,7 +38,7 @@ for rel in \
   fi
 done
 
-# 2. Verify scripts/exit/checks.toml schema, 4 required checks, and register-agreement (N40-09, step 5, M1).
+# 2. Verify scripts/exit/checks.toml schema, 4 required checks, demo-step3 (AC3), and register-agreement (N40-09, step 5, M1).
 if python3 - "${REPO_ROOT}/scripts/exit/checks.toml" <<'PY'
 import sys, tomllib
 from pathlib import Path
@@ -46,12 +47,15 @@ assert doc.get("schema") == "frob.exitchecks/1", doc.get("schema")
 by_id = {c["id"]: c for c in doc.get("check", [])}
 for req in ("firewall", "risk-review", "owner-calendar", "moonshot-cap"):
     assert req in by_id, f"missing required check {req}"
+ds = by_id["demo-step3"]
+assert ds["owner"] == "N40-05" and ds["step"] == 3 and ds["since"] == "M0", ds
+assert ds["command"] == "scripts/exit/demo-step3.sh", ds
 ra = by_id["register-agreement"]
 assert ra["owner"] == "N40-09" and ra["step"] == 5 and ra["since"] == "M1", ra
 assert ra["command"] == "scripts/exit/register-agreement.sh", ra
 PY
 then
-  ok "scripts/exit/checks.toml schema + 4 required checks + N40-09 M1 step 5 valid"
+  ok "scripts/exit/checks.toml schema + 4 required checks + demo-step3 (AC3) + N40-09 M1 step 5 valid"
 else
   fail "scripts/exit/checks.toml validation failed"
 fi
@@ -69,15 +73,16 @@ fi
 
 # 4. Run full build-free positive + negative controls lane (--fast-offline).
 if bash "${REPO_ROOT}/scripts/e2e/exit_protocol.sh" --fast-offline >/dev/null 2>&1; then
-  ok "exit_protocol.sh --fast-offline passed (M0/M1 clean + 4 controls caught)"
+  ok "exit_protocol.sh --fast-offline passed (M0/M1 clean + 7 controls caught incl. RC-18 GATE-GROUND-01)"
 else
   fail "exit_protocol.sh --fast-offline failed"
 fi
 
-# 5. Verify all 4 planted negative controls fail closed (exit 1).
-for plant in self-cert nonzero-check-as-pass missing-required-check register-agreement-rc31; do
+# 5. Verify all 5 planted negative controls fail closed (exit 1), isolating plant logs from clean log lint.
+PLANT_LOGS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/frob-exit-plant-logs.XXXXXX")"
+for plant in self-cert nonzero-check-as-pass missing-required-check register-agreement-rc31 demo-mcp-unreachable; do
   set +e
-  E2E_PLANT_FAILURE="${plant}" bash "${REPO_ROOT}/scripts/e2e/exit_protocol.sh" --fast-offline >/dev/null 2>&1
+  E2E_LOGS_ROOT="${PLANT_LOGS_DIR}" E2E_PLANT_FAILURE="${plant}" bash "${REPO_ROOT}/scripts/e2e/exit_protocol.sh" --fast-offline >/dev/null 2>&1
   PRC=$?
   set -e
   if [ "${PRC}" -eq 1 ]; then
@@ -128,9 +133,24 @@ else
   fail "RC-62 non-executable attached check failed (exit ${RC62_EXIT})"
 fi
 
-# 7. Lint newest exit_protocol NDJSON log via real frob-e2e.
+# 7. Verify missing demo_runs.json causes demo-step3.sh to fail closed (exit 3 -> not-run, never pass).
+DM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/frob-exit-demo-missing.XXXXXX")"
+mkdir -p "${DM_DIR}/registries"
+cp "${REPO_ROOT}/registries/verbs.toml" "${DM_DIR}/registries/verbs.toml"
+set +e
+FROB_DEMO_STEP3_FAST_CHECK=1 bash "${REPO_ROOT}/scripts/exit/demo-step3.sh" M0 --root "${DM_DIR}" --json >/dev/null 2>&1
+DM_EXIT=$?
+set -e
+if [ "${DM_EXIT}" -eq 3 ]; then
+  ok "demo-step3 missing run record fails closed (exit 3 -> not-run)"
+else
+  fail "demo-step3 missing run record exited ${DM_EXIT} (expected 3)"
+fi
+
+# 8. Lint newest exit_protocol NDJSON log via real frob-e2e (honor E2E_LOGS_ROOT when set).
 if [ -x "${REPO_ROOT}/target/debug/frob-e2e" ]; then
-  NEWEST="$(find "${REPO_ROOT}/target/e2e-logs/exit_protocol" -maxdepth 1 -name '*.ndjson' 2>/dev/null | sort | tail -n 1 || true)"
+  LOGS_BASE="${E2E_LOGS_ROOT:-${REPO_ROOT}/target/e2e-logs}"
+  NEWEST="$(find "${LOGS_BASE}/exit_protocol" -maxdepth 1 -name '*.ndjson' 2>/dev/null | sort | tail -n 1 || true)"
   if [ -n "${NEWEST}" ] && "${REPO_ROOT}/target/debug/frob-e2e" lint "${NEWEST}" >/dev/null 2>&1; then
     ok "frob-e2e lint passed on exit_protocol log"
   else

@@ -283,6 +283,6 @@ e2e_assert_json "evidence_determinism" "/determinism" "D0" --gate "GATE-GAUNT-10
 e2e_assert_json "evidence_seed" "/seed" "0" --gate "GATE-GAUNT-10"
 
 if [ "${_unbound_rows}" -gt 0 ]; then
-  e2e_skip "N40-KA (${MILESTONE}): passed=${_passed_rows} unbound=${_unbound_rows} not_yet_due=${_not_due_rows} (KA-863 exit protocol pending open pinning bead N40-05)"
+  e2e_skip "N40-KA (${MILESTONE}): passed=${_passed_rows} unbound=${_unbound_rows} not_yet_due=${_not_due_rows} (remaining open pinning bead(s), e.g. KA-878 / N40-35)"
   exit 77
 fi

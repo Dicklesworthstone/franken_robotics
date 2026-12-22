@@ -12,9 +12,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use frob_core::id::hash_blob;
 use frob_core::registry::ev_matrix::{EV_MATRIX_REL, load as load_ev_matrix};
@@ -33,7 +33,16 @@ use crate::register::is_session_implementer;
 use crate::register::milestones::{
     MILESTONES_PATH, MilestoneEvent, MilestoneId, MilestoneRegistry,
 };
-use crate::verbs::{parse_json_strict, to_canonical_json};
+use crate::verbs::{
+    RegistryDoc, load_registry as load_verbs_registry, parse_json_strict, to_canonical_json,
+};
+
+/// Repository-relative path of the verb registry used by step-3 MCP reachability checks (`N40-05` AC3).
+pub const VERBS_REGISTRY_PATH: &str = "registries/verbs.toml";
+
+/// Closed reason slug emitted when a demonstration passes through the CLI while an MCP-exposed
+/// registry verb it invokes is unreachable through `frob-mcp` (`N40-05` AC3).
+pub const REASON_DEMO_MCP_UNREACHABLE: &str = "demo-mcp-unreachable";
 
 /// Schema identifier of `scripts/exit/checks.toml` (`N40-05` §5a).
 pub const EXIT_CHECKS_SCHEMA: &str = "frob.exitchecks/1";
@@ -41,10 +50,161 @@ pub const EXIT_CHECKS_SCHEMA: &str = "frob.exitchecks/1";
 /// Schema identifier of the generated milestone exit record (`N40-05` AC12).
 pub const EXIT_RECORD_SCHEMA: &str = "frob.exitrecord/1";
 
-/// Exact known-answer counts of the exit protocol (`N40-KA` R-14 / `KA-863`).
-pub const EXIT_REQUIREMENTS_COUNT: usize = 5;
-pub const EXIT_PROCEDURE_STEPS_COUNT: usize = 12;
-pub const EXIT_DISPOSITIONS_COUNT: usize = 6;
+/// One of the five formal requirements of a milestone exit (`N40-05` §1, `N40-KA` R-14 / `KA-863`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitRequirement {
+    pub id: &'static str,
+    pub summary: &'static str,
+}
+
+/// The five milestone exit requirements (`N40-05` §1), rendered into every exit record.
+pub const EXIT_REQUIREMENTS: [ExitRequirement; 5] = [
+    ExitRequirement {
+        id: "gates-recorded",
+        summary: "Every gate of the milestone has a recorded value (or ADR-backed kill fallback)",
+    },
+    ExitRequirement {
+        id: "demos-cli-and-mcp",
+        summary: "Every demonstration runs cleanly through `frob --json` and through `frob-mcp` where exposed",
+    },
+    ExitRequirement {
+        id: "gate-gaunt-01",
+        summary: "Every passing gate has a registered negative control that it catches (`GATE-GAUNT-01`)",
+    },
+    ExitRequirement {
+        id: "reality-line",
+        summary: "Every report prints its `reality:` line (`GATE-GROUND-01`, `no-claim` without dataset)",
+    },
+    ExitRequirement {
+        id: "risks-and-open-read",
+        summary: "The risk register has been read and due open questions are answered or defaulted",
+    },
+];
+
+/// One of the twelve numbered steps of the milestone exit procedure (`N40-05` §3, `KA-863`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitProcedureStep {
+    pub step: u8,
+    pub phase: &'static str,
+    pub summary: &'static str,
+}
+
+/// The twelve numbered steps of the exit procedure (steps 1..=6 runner, steps 7..=12 reviewer),
+/// rendered into every exit record.
+pub const EXIT_PROCEDURE_STEPS: [ExitProcedureStep; 12] = [
+    ExitProcedureStep {
+        step: 1,
+        phase: "runner",
+        summary: "Start fresh-context session and refuse implementer self-certification",
+    },
+    ExitProcedureStep {
+        step: 2,
+        phase: "runner",
+        summary: "Clone exit candidate commit into an empty directory and build on pinned toolchain",
+    },
+    ExitProcedureStep {
+        step: 3,
+        phase: "runner",
+        summary: "Run every milestone demonstration through `frob --json` and `frob-mcp` where exposed",
+    },
+    ExitProcedureStep {
+        step: 4,
+        phase: "runner",
+        summary: "Re-run recurring gates at the candidate commit and execute the full control sweep",
+    },
+    ExitProcedureStep {
+        step: 5,
+        phase: "runner",
+        summary: "Regenerate gate report and README status table and run `firewall(Mn)`",
+    },
+    ExitProcedureStep {
+        step: 6,
+        phase: "runner",
+        summary: "List kill decisions, shared close reasons, uncaught controls, and non-passing parts",
+    },
+    ExitProcedureStep {
+        step: 7,
+        phase: "reviewer",
+        summary: "Read every due part receipt (or receipt-set members) and record one of the six dispositions",
+    },
+    ExitProcedureStep {
+        step: 8,
+        phase: "reviewer",
+        summary: "Check due kill gates against registered triggers, amendments, and fallback ADRs",
+    },
+    ExitProcedureStep {
+        step: 9,
+        phase: "reviewer",
+        summary: "Read the risk register and record outcomes for every fired signal (`risk-review`)",
+    },
+    ExitProcedureStep {
+        step: 10,
+        phase: "reviewer",
+        summary: "Check due open questions and record answers or fail-closed default ADRs (`owner-calendar`)",
+    },
+    ExitProcedureStep {
+        step: 11,
+        phase: "reviewer",
+        summary: "Verify at most four active Moonshot `[M]` items (`moonshot-cap`)",
+    },
+    ExitProcedureStep {
+        step: 12,
+        phase: "reviewer",
+        summary: "Demonstrate exit line, apply stop-or-re-plan rule, record `started`/`exited`, write `EXIT.md`",
+    },
+];
+
+/// Closed six-element enumeration of disposition kinds backing [`Disposition::parse`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DispositionKind {
+    AcceptedPass,
+    AcceptedKill,
+    RecordedFailBlocks,
+    NoClaim,
+    NotRun,
+    Rejected,
+}
+
+impl DispositionKind {
+    /// All six disposition kinds in canonical protocol order (`N40-05` §3 step 7, `KA-863`).
+    pub const ALL: [Self; 6] = [
+        Self::AcceptedPass,
+        Self::AcceptedKill,
+        Self::RecordedFailBlocks,
+        Self::NoClaim,
+        Self::NotRun,
+        Self::Rejected,
+    ];
+
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::AcceptedPass => "accepted-pass",
+            Self::AcceptedKill => "accepted-kill",
+            Self::RecordedFailBlocks => "recorded-fail: blocks",
+            Self::NoClaim => "no-claim",
+            Self::NotRun => "not-run",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    #[must_use]
+    pub const fn sample_wire(self) -> &'static str {
+        match self {
+            Self::AcceptedPass => "accepted-pass",
+            Self::AcceptedKill => "accepted-kill: worker-process",
+            Self::RecordedFailBlocks => "recorded-fail: blocks",
+            Self::NoClaim => "no-claim",
+            Self::NotRun => "not-run: no-gpu variant",
+            Self::Rejected => "rejected: receipt-set-member",
+        }
+    }
+}
+
+/// Exact known-answer counts derived directly from the live exit-protocol definitions (`KA-863`).
+pub const EXIT_REQUIREMENTS_COUNT: usize = EXIT_REQUIREMENTS.len();
+pub const EXIT_PROCEDURE_STEPS_COUNT: usize = EXIT_PROCEDURE_STEPS.len();
+pub const EXIT_DISPOSITIONS_COUNT: usize = DispositionKind::ALL.len();
 
 /// The four attached check identifiers required at every milestone exit (`N40-05` §5a).
 pub const REQUIRED_ATTACHED_CHECKS: &[&str] =
@@ -69,45 +229,73 @@ pub enum Disposition {
 }
 
 impl Disposition {
-    /// Parse strictly against the closed six-disposition vocabulary; rejects `"ok"` and
-    /// any malformed or empty parameter payload.
+    /// All six disposition kinds, consulted directly by [`Disposition::parse`].
+    pub const ALL: [DispositionKind; 6] = DispositionKind::ALL;
+
+    #[must_use]
+    pub const fn kind(&self) -> DispositionKind {
+        match self {
+            Self::AcceptedPass => DispositionKind::AcceptedPass,
+            Self::AcceptedKill { .. } => DispositionKind::AcceptedKill,
+            Self::RecordedFailBlocks => DispositionKind::RecordedFailBlocks,
+            Self::NoClaim => DispositionKind::NoClaim,
+            Self::NotRun { .. } => DispositionKind::NotRun,
+            Self::Rejected { .. } => DispositionKind::Rejected,
+        }
+    }
+
+    /// Parse strictly against [`Disposition::ALL`]; rejects `"ok"` and any malformed or empty
+    /// parameter payload.
     pub fn parse(raw: &str) -> Result<Self, String> {
         let s = raw.trim();
-        if s == "accepted-pass" {
-            return Ok(Self::AcceptedPass);
-        }
-        if s == "recorded-fail: blocks" {
-            return Ok(Self::RecordedFailBlocks);
-        }
-        if s == "no-claim" {
-            return Ok(Self::NoClaim);
-        }
-        if let Some(rest) = s.strip_prefix("accepted-kill:") {
-            let fb = rest.trim();
-            if fb.is_empty() {
-                return Err("`accepted-kill:` requires a non-empty fallback name".into());
+        for &kind in &Self::ALL {
+            match kind {
+                DispositionKind::AcceptedPass if s == kind.tag() => {
+                    return Ok(Self::AcceptedPass);
+                }
+                DispositionKind::RecordedFailBlocks if s == kind.tag() => {
+                    return Ok(Self::RecordedFailBlocks);
+                }
+                DispositionKind::NoClaim if s == kind.tag() => {
+                    return Ok(Self::NoClaim);
+                }
+                DispositionKind::AcceptedKill => {
+                    if let Some(rest) = s.strip_prefix("accepted-kill:") {
+                        let fb = rest.trim();
+                        if fb.is_empty() {
+                            return Err(
+                                "`accepted-kill:` requires a non-empty fallback name".into()
+                            );
+                        }
+                        return Ok(Self::AcceptedKill {
+                            fallback: fb.to_owned(),
+                        });
+                    }
+                }
+                DispositionKind::NotRun => {
+                    if let Some(rest) = s.strip_prefix("not-run:") {
+                        let detail = rest.trim();
+                        if detail.is_empty() {
+                            return Err("`not-run:` requires a non-empty variant and reason".into());
+                        }
+                        return Ok(Self::NotRun {
+                            variant_and_reason: detail.to_owned(),
+                        });
+                    }
+                }
+                DispositionKind::Rejected => {
+                    if let Some(rest) = s.strip_prefix("rejected:") {
+                        let reason = rest.trim();
+                        if reason.is_empty() {
+                            return Err("`rejected:` requires a non-empty reason".into());
+                        }
+                        return Ok(Self::Rejected {
+                            reason: reason.to_owned(),
+                        });
+                    }
+                }
+                _ => {}
             }
-            return Ok(Self::AcceptedKill {
-                fallback: fb.to_owned(),
-            });
-        }
-        if let Some(rest) = s.strip_prefix("not-run:") {
-            let detail = rest.trim();
-            if detail.is_empty() {
-                return Err("`not-run:` requires a non-empty variant and reason".into());
-            }
-            return Ok(Self::NotRun {
-                variant_and_reason: detail.to_owned(),
-            });
-        }
-        if let Some(rest) = s.strip_prefix("rejected:") {
-            let reason = rest.trim();
-            if reason.is_empty() {
-                return Err("`rejected:` requires a non-empty reason".into());
-            }
-            return Ok(Self::Rejected {
-                reason: reason.to_owned(),
-            });
         }
         Err(format!(
             "invalid disposition `{s}` (allowed: accepted-pass, accepted-kill: <fallback>, recorded-fail: blocks, no-claim, not-run: <variant and reason>, rejected: <reason>)"
@@ -130,6 +318,96 @@ impl Disposition {
     pub const fn blocks_exit(&self) -> bool {
         matches!(self, Self::RecordedFailBlocks | Self::Rejected { .. })
     }
+}
+
+/// Validate the live exit-protocol definition tables (`EXIT_REQUIREMENTS`,
+/// `EXIT_PROCEDURE_STEPS`, `Disposition::ALL`) against `KA-863`'s structural invariants:
+/// 5 distinct requirements, 12 consecutive steps (`1..=6` runner, `7..=12` reviewer), and
+/// 6 distinct disposition kinds each round-tripping through [`Disposition::parse`] while `"ok"`
+/// is rejected. Dropping any entry from any slice fails immediately.
+pub fn verify_exit_protocol_tables(
+    requirements: &[ExitRequirement],
+    steps: &[ExitProcedureStep],
+    dispositions: &[DispositionKind],
+) -> Result<String, String> {
+    if requirements.len() != 5 {
+        return Err(format!(
+            "exit protocol requirements count mismatch: observed {}, expected 5",
+            requirements.len()
+        ));
+    }
+    let mut req_ids = BTreeSet::new();
+    for req in requirements {
+        if req.id.trim().is_empty() || req.summary.trim().is_empty() {
+            return Err("exit requirement entry has empty id or summary".into());
+        }
+        if !req_ids.insert(req.id) {
+            return Err(format!("duplicate exit requirement id `{}`", req.id));
+        }
+    }
+
+    if steps.len() != 12 {
+        return Err(format!(
+            "exit protocol procedure steps count mismatch: observed {}, expected 12",
+            steps.len()
+        ));
+    }
+    for (idx, st) in steps.iter().enumerate() {
+        let expected_step = (idx + 1) as u8;
+        if st.step != expected_step {
+            return Err(format!(
+                "exit procedure step index {idx}: observed step {}, expected {expected_step}",
+                st.step
+            ));
+        }
+        let expected_phase = if expected_step <= 6 {
+            "runner"
+        } else {
+            "reviewer"
+        };
+        if st.phase != expected_phase || st.summary.trim().is_empty() {
+            return Err(format!(
+                "exit procedure step {}: expected phase `{expected_phase}` and non-empty summary",
+                st.step
+            ));
+        }
+    }
+
+    if dispositions.len() != 6 {
+        return Err(format!(
+            "exit protocol dispositions count mismatch: observed {}, expected 6",
+            dispositions.len()
+        ));
+    }
+    let mut seen_disp = BTreeSet::new();
+    for &kind in dispositions {
+        if !seen_disp.insert(kind) {
+            return Err(format!("duplicate disposition kind `{}`", kind.tag()));
+        }
+        let parsed = Disposition::parse(kind.sample_wire()).map_err(|e| {
+            format!(
+                "disposition kind `{}` failed Disposition::parse: {e}",
+                kind.tag()
+            )
+        })?;
+        if parsed.kind() != kind {
+            return Err(format!(
+                "disposition kind `{}` parsed as `{}`",
+                kind.tag(),
+                parsed.kind().tag()
+            ));
+        }
+    }
+    if Disposition::parse("ok").is_ok() {
+        return Err("Disposition::parse unexpectedly accepted invalid token `ok`".into());
+    }
+
+    Ok(format!(
+        "{} requirements, {} steps, {} dispositions",
+        requirements.len(),
+        steps.len(),
+        dispositions.len()
+    ))
 }
 
 impl fmt::Display for Disposition {
@@ -1517,6 +1795,38 @@ impl ExitRecord {
             ),
             ("warnings", JsonValue::Array(warnings)),
             (
+                "protocol",
+                obj(vec![
+                    (
+                        "requirements",
+                        JsonValue::Array(
+                            EXIT_REQUIREMENTS
+                                .iter()
+                                .map(|r| JsonValue::String(r.id.into()))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "steps",
+                        JsonValue::Array(
+                            EXIT_PROCEDURE_STEPS
+                                .iter()
+                                .map(|s| JsonValue::String(format!("{}:{}", s.step, s.phase)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "dispositions",
+                        JsonValue::Array(
+                            Disposition::ALL
+                                .iter()
+                                .map(|d| JsonValue::String(d.tag().into()))
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            ),
+            (
                 "stop_rule_reading",
                 JsonValue::String(self.stop_rule_reading.clone()),
             ),
@@ -1595,10 +1905,496 @@ impl ExitRecord {
         out.push_str(&format!("- Stop rule: {}\n", self.stop_rule_text));
         out.push_str(&format!("- Reading: {}\n\n", self.stop_rule_reading));
 
-        out.push_str("## 5. Verdict\n\n");
+        out.push_str("## 5. Protocol checklist\n\n");
+        out.push_str(&format!(
+            "### Requirements ({})\n\n",
+            EXIT_REQUIREMENTS.len()
+        ));
+        for req in &EXIT_REQUIREMENTS {
+            out.push_str(&format!("- `{}`: {}\n", req.id, req.summary));
+        }
+        out.push_str(&format!(
+            "\n### Procedure steps ({})\n\n",
+            EXIT_PROCEDURE_STEPS.len()
+        ));
+        for st in &EXIT_PROCEDURE_STEPS {
+            out.push_str(&format!("{}. [{}] {}\n", st.step, st.phase, st.summary));
+        }
+        out.push_str(&format!(
+            "\n### Closed dispositions ({})\n\n",
+            Disposition::ALL.len()
+        ));
+        let disp_tags: Vec<&str> = Disposition::ALL.iter().map(|d| d.tag()).collect();
+        out.push_str(&format!("- {}\n\n", disp_tags.join(", ")));
+
+        out.push_str("## 6. Verdict\n\n");
         out.push_str(&format!("- Verdict: `{}`\n", self.verdict()));
         out
     }
+}
+
+/// Step 3 (`N40-05` AC3): one recorded demonstration command execution across CLI and MCP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemoCommandRun {
+    pub demo_id: String,
+    pub command: String,
+    pub cli_passed: bool,
+    pub mcp_reachable: bool,
+    pub mcp_error: Option<String>,
+}
+
+/// Step 3 (`N40-05` AC3): one blocking finding when a demonstration fails CLI execution or
+/// passes through the CLI while its registry-exposed MCP tool is unreachable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemoReachabilityFinding {
+    pub demo_id: String,
+    pub command: String,
+    pub verb: String,
+    pub mcp_tool: String,
+    pub reason: String,
+}
+
+/// Extract the longest matching verb name registered in `registry` from a demonstration command
+/// line (e.g. `"frob sim run g1 --json"` -> `Some("sim.run")`, `"frob doctor --json"` ->
+/// `Some("doctor")`). Returns `None` for commands that do not invoke a registered verb.
+#[must_use]
+pub fn extract_verb_from_demo_command(command: &str, registry: &RegistryDoc) -> Option<String> {
+    let mut iter = command.split_whitespace();
+    let first = iter.next()?;
+    let is_frob_bin = first == "frob" || first.ends_with("/frob");
+    if !is_frob_bin {
+        return None;
+    }
+    let mut positional = Vec::new();
+    for tok in iter {
+        if tok.starts_with('-') {
+            break;
+        }
+        positional.push(tok);
+        if positional.len() == 3 {
+            break;
+        }
+    }
+    for len in (1..=positional.len()).rev() {
+        let candidate = positional[..len].join(".");
+        if registry.find(&candidate).is_some() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Step 3 (`N40-05` AC3): verify that every demonstration command passes through the CLI and,
+/// whenever `registries/verbs.toml` exposes the invoked verb to agents on MCP, is also
+/// reachable through `frob-mcp`.
+#[must_use]
+pub fn check_demo_cli_and_mcp_reachability(
+    registry: &RegistryDoc,
+    runs: &[DemoCommandRun],
+) -> Vec<DemoReachabilityFinding> {
+    let mut findings = Vec::new();
+    for run in runs {
+        let resolved = extract_verb_from_demo_command(&run.command, registry);
+        let (verb, mcp_tool) = match resolved.as_deref().and_then(|v| registry.find(v)) {
+            Some(row) => (row.name.clone(), row.mcp_tool_name()),
+            None => (String::new(), String::new()),
+        };
+        if !run.cli_passed {
+            findings.push(DemoReachabilityFinding {
+                demo_id: run.demo_id.clone(),
+                command: run.command.clone(),
+                verb: verb.clone(),
+                mcp_tool: mcp_tool.clone(),
+                reason: format!(
+                    "demo-cli-failed: demonstration `{}` command `{}` failed on CLI",
+                    run.demo_id, run.command
+                ),
+            });
+            continue;
+        }
+        if !verb.is_empty() && !run.mcp_reachable {
+            let detail = run
+                .mcp_error
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" ({s})"))
+                .unwrap_or_default();
+            findings.push(DemoReachabilityFinding {
+                demo_id: run.demo_id.clone(),
+                command: run.command.clone(),
+                verb: verb.clone(),
+                mcp_tool: mcp_tool.clone(),
+                reason: format!(
+                    "{REASON_DEMO_MCP_UNREACHABLE}: demonstration `{}` command `{}` passed CLI but MCP tool `{mcp_tool}` for registry-exposed verb `{verb}` is unreachable{detail}",
+                    run.demo_id, run.command
+                ),
+            });
+        }
+    }
+    findings
+}
+
+/// Parse recorded step-3 demonstration runs from strict JSON (`[...]` or `{"runs": [...]}`).
+/// Refuses empty run lists so a placeholder file can never silently pass step 3.
+pub fn parse_demo_runs_json(bytes: &[u8]) -> Result<Vec<DemoCommandRun>, String> {
+    let doc = parse_json_strict(bytes).map_err(|e| format!("parse demo runs JSON: {e}"))?;
+    let items = if let Some(arr) = doc.as_array() {
+        arr
+    } else if let Some(arr) = doc.get("runs").and_then(JsonValue::as_array) {
+        arr
+    } else {
+        return Err("demo runs JSON must be an array or an object with a `runs` array".into());
+    };
+    if items.is_empty() {
+        return Err("demo runs record must list at least one demonstration command".into());
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let demo_id = item
+            .get("demo_id")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("runs[{idx}] missing non-empty string `demo_id`"))?
+            .to_owned();
+        let command = item
+            .get("command")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("runs[{idx}] missing non-empty string `command`"))?
+            .to_owned();
+        let cli_passed = item
+            .get("cli_passed")
+            .and_then(JsonValue::as_bool)
+            .ok_or_else(|| format!("runs[{idx}] missing boolean `cli_passed`"))?;
+        let mcp_reachable = item
+            .get("mcp_reachable")
+            .and_then(JsonValue::as_bool)
+            .ok_or_else(|| format!("runs[{idx}] missing boolean `mcp_reachable`"))?;
+        let mcp_error = item
+            .get("mcp_error")
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned);
+        out.push(DemoCommandRun {
+            demo_id,
+            command,
+            cli_passed,
+            mcp_reachable,
+            mcp_error,
+        });
+    }
+    Ok(out)
+}
+
+/// Step 3 (`N40-05` AC3): load `root/registries/verbs.toml` and evaluate demonstration CLI and
+/// MCP reachability as an attached check payload whose blocks propagate into the exit verdict.
+#[must_use]
+pub fn eval_demo_step3_check(
+    root: &Path,
+    milestone: Milestone,
+    runs: &[DemoCommandRun],
+) -> AttachedCheckPayload {
+    let verbs_path = root.join(VERBS_REGISTRY_PATH);
+    let registry = match load_verbs_registry(&verbs_path) {
+        Ok(reg) => reg,
+        Err(e) => {
+            return AttachedCheckPayload {
+                check: "demo-step3".into(),
+                milestone: milestone.as_str().into(),
+                section: format!("Failed to load `{VERBS_REGISTRY_PATH}`: {e}"),
+                blocks: vec![CheckBlock {
+                    id: "demo-step3".into(),
+                    reason: format!("failed to load `{VERBS_REGISTRY_PATH}`: {e}"),
+                }],
+                warnings: Vec::new(),
+            };
+        }
+    };
+    let findings = check_demo_cli_and_mcp_reachability(&registry, runs);
+    let mut blocks = Vec::with_capacity(findings.len());
+    let mut lines = vec![format!(
+        "Step-3 demonstrations at {}: {} command(s) checked, {} finding(s).",
+        milestone.as_str(),
+        runs.len(),
+        findings.len()
+    )];
+    for f in findings {
+        let item_id = if f.verb.is_empty() {
+            f.demo_id.clone()
+        } else {
+            format!("{}:{}", f.demo_id, f.verb)
+        };
+        lines.push(format!("- BLOCK `{item_id}`: {}", f.reason));
+        blocks.push(CheckBlock {
+            id: item_id,
+            reason: f.reason,
+        });
+    }
+    AttachedCheckPayload {
+        check: "demo-step3".into(),
+        milestone: milestone.as_str().into(),
+        section: lines.join("\n"),
+        blocks,
+        warnings: Vec::new(),
+    }
+}
+
+/// Format Unix epoch seconds as strict UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`, D0 deterministic).
+#[must_use]
+pub fn format_unix_utc_iso8601(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let hour = sod / 3_600;
+    let minute = (sod % 3_600) / 60;
+    let second = sod % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (proleptic Gregorian calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Streaming reader variant of [`find_first_in_progress_bead_in_jsonl`]. Pre-filters lines
+/// containing `"in_progress"` before invoking the strict JSON parser so large `.beads/issues.jsonl`
+/// snapshots (~77 MiB) are scanned in O(1) working memory without loading the full blob.
+pub fn find_first_in_progress_bead_in_reader<R: BufRead>(
+    mut reader: R,
+    milestone: MilestoneId,
+) -> Result<Option<String>, String> {
+    let want_label = milestone.as_str().to_ascii_lowercase();
+    let mut matched = Vec::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("read .beads/issues.jsonl stream: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if !line.contains("\"in_progress\"") {
+            continue;
+        }
+        let trimmed = line.trim();
+        let Ok(doc) = parse_json_strict(trimmed.as_bytes()) else {
+            continue;
+        };
+        if doc.get("status").and_then(JsonValue::as_str) != Some("in_progress") {
+            continue;
+        }
+        let has_label = doc
+            .get("labels")
+            .and_then(JsonValue::as_array)
+            .is_some_and(|arr| {
+                arr.iter().any(|v| {
+                    v.as_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(&want_label))
+                })
+            });
+        if has_label && let Some(id) = doc.get("id").and_then(JsonValue::as_str) {
+            matched.push(id.to_owned());
+        }
+    }
+    matched.sort();
+    Ok(matched.into_iter().next())
+}
+
+/// Find the deterministically first bead ID in a `.beads/issues.jsonl` snapshot whose `status`
+/// is `"in_progress"` and whose `labels` array carries the lowercase milestone tag (`"m0"`..`"m8"`).
+#[must_use]
+pub fn find_first_in_progress_bead_in_jsonl(jsonl: &str, milestone: MilestoneId) -> Option<String> {
+    find_first_in_progress_bead_in_reader(Cursor::new(jsonl.as_bytes()), milestone)
+        .ok()
+        .flatten()
+}
+
+/// Step 12 (`N40-05` Round-4 Note #1, slice S-29): derive a milestone's `started` event from the
+/// earliest git commit of `.beads/issues.jsonl` in which a bead labelled `m<n>` has status
+/// `in_progress`, together with that commit's UTC committer timestamp.
+///
+/// Cost: scans commits touching `.beads/issues.jsonl` in chronological order (`--reverse`) and
+/// stops at the first matching commit. Each commit's blob is streamed line-by-line from
+/// `git show` with a `"in_progress"` substring pre-filter (O(1) RAM, never buffering the full
+/// ~77 MiB snapshot); a milestone that has never had an `in_progress` bead scans every commit of
+/// `.beads/issues.jsonl` linearly.
+pub fn derive_milestone_started_from_git(
+    repo_root: &Path,
+    milestone: MilestoneId,
+) -> Result<Option<MilestoneEvent>, String> {
+    let log_out = Command::new("git")
+        .current_dir(repo_root)
+        .args([
+            "log",
+            "--reverse",
+            "--format=%H %ct",
+            "--",
+            ".beads/issues.jsonl",
+        ])
+        .output()
+        .map_err(|e| format!("run git log for .beads/issues.jsonl: {e}"))?;
+    if !log_out.status.success() {
+        return Err(format!(
+            "git log .beads/issues.jsonl failed: {}",
+            String::from_utf8_lossy(&log_out.stderr).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&log_out.stdout);
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(commit) = parts.next() else {
+            continue;
+        };
+        let Some(epoch_raw) = parts.next() else {
+            continue;
+        };
+        let Ok(epoch_secs) = epoch_raw.parse::<i64>() else {
+            continue;
+        };
+        let mut child = Command::new("git")
+            .current_dir(repo_root)
+            .args(["show", &format!("{commit}:.beads/issues.jsonl")])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("spawn git show {commit}:.beads/issues.jsonl: {e}"))?;
+        let found = if let Some(pipe) = child.stdout.take() {
+            find_first_in_progress_bead_in_reader(BufReader::new(pipe), milestone)?
+        } else {
+            None
+        };
+        let status = child
+            .wait()
+            .map_err(|e| format!("wait git show {commit}:.beads/issues.jsonl: {e}"))?;
+        if !status.success() {
+            continue;
+        }
+        if let Some(bead) = found {
+            return Ok(Some(MilestoneEvent::InProgress {
+                milestone,
+                bead,
+                commit: commit.to_owned(),
+                utc_ts: format_unix_utc_iso8601(epoch_secs),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// Surgically update `started`, `exited`, and `exit_record` for `milestone` in raw
+/// `registries/milestones.toml` text while preserving all comments and other rows verbatim.
+pub fn update_milestone_times_toml(
+    raw_toml: &str,
+    milestone: MilestoneId,
+    started: &str,
+    exited: &str,
+    exit_record: &str,
+) -> Result<String, String> {
+    let target_id_line = format!("id = \"{}\"", milestone.as_str());
+    let mut in_target = false;
+    let mut saw_target = false;
+    let mut replaced_started = false;
+    let mut replaced_exited = false;
+    let mut replaced_exit_record = false;
+    let mut out = String::with_capacity(raw_toml.len() + 128);
+
+    for line in raw_toml.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[[milestone]]" || trimmed == "[[amendment]]" {
+            in_target = false;
+        } else if trimmed == target_id_line {
+            in_target = true;
+            saw_target = true;
+        }
+
+        if in_target && trimmed.starts_with("started =") {
+            out.push_str(&format!("started = \"{started}\"\n"));
+            replaced_started = true;
+        } else if in_target && trimmed.starts_with("exited =") {
+            out.push_str(&format!("exited = \"{exited}\"\n"));
+            replaced_exited = true;
+        } else if in_target && trimmed.starts_with("exit_record =") {
+            out.push_str(&format!("exit_record = \"{exit_record}\"\n"));
+            replaced_exit_record = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+
+    if !saw_target {
+        return Err(format!(
+            "milestone `{}` not found in milestones.toml",
+            milestone.as_str()
+        ));
+    }
+    if !(replaced_started && replaced_exited && replaced_exit_record) {
+        return Err(format!(
+            "milestone `{}` missing expected started/exited/exit_record fields",
+            milestone.as_str()
+        ));
+    }
+    Ok(out)
+}
+
+/// Step 12 (`N40-05` Round-4 Note #1, `N40-06`): write `started`, `exited`, and `exit_record`
+/// for `milestone` into `milestones_toml_path`, validating the candidate registry with
+/// `MilestoneRegistry::times_supported` (`RC-21`) before writing a single byte to disk.
+pub fn apply_step12_milestone_times(
+    milestones_toml_path: &Path,
+    milestone: MilestoneId,
+    started_event: &MilestoneEvent,
+    exit_event: &MilestoneEvent,
+) -> Result<MilestoneRegistry, String> {
+    let (s_commit, s_ts) = match started_event {
+        MilestoneEvent::InProgress {
+            milestone: ev_m,
+            commit,
+            utc_ts,
+            ..
+        } if *ev_m == milestone => (commit.as_str(), utc_ts.as_str()),
+        _ => {
+            return Err(format!(
+                "started_event must be MilestoneEvent::InProgress for `{milestone}`"
+            ));
+        }
+    };
+    let (e_path, e_commit, e_ts) = match exit_event {
+        MilestoneEvent::ExitRecord {
+            milestone: ev_m,
+            path,
+            commit,
+            utc_ts,
+        } if *ev_m == milestone => (path.as_str(), commit.as_str(), utc_ts.as_str()),
+        _ => {
+            return Err(format!(
+                "exit_event must be MilestoneEvent::ExitRecord for `{milestone}`"
+            ));
+        }
+    };
+
+    let raw = fs::read_to_string(milestones_toml_path)
+        .map_err(|e| format!("read `{}`: {e}", milestones_toml_path.display()))?;
+    let started_val = format!("{s_commit} {s_ts}");
+    let exited_val = format!("{e_commit} {e_ts}");
+    let updated = update_milestone_times_toml(&raw, milestone, &started_val, &exited_val, e_path)?;
+    let reg = MilestoneRegistry::parse_bytes(updated.as_bytes())
+        .map_err(|e| format!("updated milestones.toml failed parse: {e}"))?;
+    let events = [started_event.clone(), exit_event.clone()];
+    reg.times_supported(milestone, &events)
+        .map_err(|e| format!("step-12 milestone timestamp unsupported: {e}"))?;
+    fs::write(milestones_toml_path, updated.as_bytes())
+        .map_err(|e| format!("write `{}`: {e}", milestones_toml_path.display()))?;
+    Ok(reg)
 }
 
 /// Step 12 (`N40-05` Round-4 Note #1, `N40-06`): verify a candidate milestone row's `started`
@@ -1627,7 +2423,7 @@ pub fn run_cli<W1: Write, W2: Write>(
     let Some(sub) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "usage: exit_review <run|check-moonshot-cap|check-risks-complete|check-open-complete|check-firewall|firewall-report|check-owner-calendar|hash-blake3> <M0..M8|path> [--root <dir>] [--reviewer <session>] [--checks <path>] [--out-dir <dir>] [--metadata <path>] [--target-crates <csv>] [--campaign-runs <path>] [--skip-delegate] [--skip-missing-route] [--json]"
+            "usage: exit_review <run|check-demo-step3|check-moonshot-cap|check-risks-complete|check-open-complete|check-firewall|firewall-report|check-owner-calendar|step12-times|hash-blake3> <M0..M8|path> [--root <dir>] [--reviewer <session>] [--implementers <csv>] [--checks <path>] [--out-dir <dir>] [--runs <path>] [--reality <line>] [--metadata <path>] [--target-crates <csv>] [--campaign-runs <path>] [--exit-commit <sha>] [--exit-ts <utc>] [--exit-record <path>] [--milestones <path>] [--dry-run] [--skip-delegate] [--skip-missing-route] [--json]"
         );
         return Err(2);
     };
@@ -1661,11 +2457,19 @@ pub fn run_cli<W1: Write, W2: Write>(
 
     let mut root = PathBuf::from(".");
     let mut reviewer = std::env::var("FROB_SESSION").unwrap_or_else(|_| "fresh-reviewer".into());
+    let mut implementers: Vec<String> = Vec::new();
     let mut checks_path: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
+    let mut demo_runs_path: Option<PathBuf> = None;
+    let mut reality_line: String = "reality: no-claim".into();
     let mut metadata_path: Option<PathBuf> = None;
     let mut target_crates: Option<Vec<String>> = None;
     let mut campaign_runs_path: Option<PathBuf> = None;
+    let mut exit_commit: Option<String> = None;
+    let mut exit_ts: Option<String> = None;
+    let mut exit_record_rel: Option<String> = None;
+    let mut milestones_path: Option<PathBuf> = None;
+    let mut dry_run = false;
     let mut skip_delegate = false;
     let mut skip_missing_route = false;
     let mut json_mode = false;
@@ -1688,6 +2492,19 @@ pub fn run_cli<W1: Write, W2: Write>(
                 };
                 reviewer = v.clone();
             }
+            "--implementers" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--implementers requires a comma-separated list");
+                    return Err(2);
+                };
+                implementers = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
             "--checks" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
@@ -1703,6 +2520,22 @@ pub fn run_cli<W1: Write, W2: Write>(
                     return Err(2);
                 };
                 out_dir = Some(PathBuf::from(v));
+            }
+            "--runs" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--runs requires a JSON file path");
+                    return Err(2);
+                };
+                demo_runs_path = Some(PathBuf::from(v));
+            }
+            "--reality" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--reality requires a value");
+                    return Err(2);
+                };
+                reality_line = v.clone();
             }
             "--metadata" => {
                 i += 1;
@@ -1734,6 +2567,39 @@ pub fn run_cli<W1: Write, W2: Write>(
                 };
                 campaign_runs_path = Some(PathBuf::from(v));
             }
+            "--exit-commit" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--exit-commit requires a commit hash");
+                    return Err(2);
+                };
+                exit_commit = Some(v.clone());
+            }
+            "--exit-ts" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--exit-ts requires a UTC ISO-8601 timestamp");
+                    return Err(2);
+                };
+                exit_ts = Some(v.clone());
+            }
+            "--exit-record" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--exit-record requires a repo-relative path");
+                    return Err(2);
+                };
+                exit_record_rel = Some(v.clone());
+            }
+            "--milestones" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(err, "--milestones requires a path");
+                    return Err(2);
+                };
+                milestones_path = Some(PathBuf::from(v));
+            }
+            "--dry-run" => dry_run = true,
             "--skip-delegate" => skip_delegate = true,
             "--skip-missing-route" => skip_missing_route = true,
             "--json" => json_mode = true,
@@ -1746,6 +2612,42 @@ pub fn run_cli<W1: Write, W2: Write>(
     }
 
     match sub {
+        "check-demo-step3" => {
+            let runs_file = demo_runs_path
+                .or_else(|| {
+                    std::env::var_os("FROB_DEMO_STEP3_RUNS")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                })
+                .unwrap_or_else(|| {
+                    root.join("target/exit")
+                        .join(milestone.as_str())
+                        .join("demo_runs.json")
+                });
+            let bytes = match fs::read(&runs_file) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = writeln!(
+                        err,
+                        "check-demo-step3: missing demonstration run record `{}` ({e}); reporting not-run",
+                        runs_file.display()
+                    );
+                    return Err(3);
+                }
+            };
+            let runs = match parse_demo_runs_json(&bytes) {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = writeln!(
+                        err,
+                        "check-demo-step3: invalid demonstration run record `{}`: {e}",
+                        runs_file.display()
+                    );
+                    return Err(3);
+                }
+            };
+            emit_payload(&eval_demo_step3_check(&root, milestone, &runs), out, err)
+        }
         "check-moonshot-cap" => emit_payload(&eval_moonshot_cap_check(&root, milestone), out, err),
         "check-risks-complete" => {
             emit_payload(&eval_risks_complete_check(&root, milestone), out, err)
@@ -1812,7 +2714,123 @@ pub fn run_cli<W1: Write, W2: Write>(
         "check-owner-calendar" => {
             emit_payload(&eval_owner_calendar_check(&root, milestone), out, err)
         }
+        "step12-times" => {
+            let ms_id = milestone_to_id(milestone);
+            let started_ev = match derive_milestone_started_from_git(&root, ms_id) {
+                Ok(Some(ev)) => ev,
+                Ok(None) => {
+                    let _ = writeln!(
+                        err,
+                        "step12-times: no .beads/issues.jsonl commit found with `{}` in_progress",
+                        ms_id.as_str()
+                    );
+                    return Err(3);
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "step12-times: {e}");
+                    return Err(3);
+                }
+            };
+            let Some(ec) = exit_commit else {
+                let _ = writeln!(err, "step12-times: --exit-commit <sha> is required");
+                return Err(2);
+            };
+            let Some(ets) = exit_ts else {
+                let _ = writeln!(err, "step12-times: --exit-ts <utc> is required");
+                return Err(2);
+            };
+            let erel = exit_record_rel
+                .unwrap_or_else(|| format!("docs/delivery/exits/{}/EXIT.md", ms_id.as_str()));
+            let exit_ev = MilestoneEvent::ExitRecord {
+                milestone: ms_id,
+                path: erel.clone(),
+                commit: ec.clone(),
+                utc_ts: ets.clone(),
+            };
+            let ms_file = milestones_path.unwrap_or_else(|| root.join(MILESTONES_PATH));
+            let MilestoneEvent::InProgress {
+                bead: s_bead,
+                commit: s_commit,
+                utc_ts: s_ts,
+                ..
+            } = &started_ev
+            else {
+                let _ = writeln!(err, "step12-times: derived event was not InProgress");
+                return Err(3);
+            };
+            let (s_commit, s_ts, s_bead) = (s_commit.clone(), s_ts.clone(), s_bead.clone());
+            if dry_run {
+                let raw = match fs::read_to_string(&ms_file) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let _ = writeln!(err, "step12-times: read `{}`: {e}", ms_file.display());
+                        return Err(3);
+                    }
+                };
+                let started_val = format!("{s_commit} {s_ts}");
+                let exited_val = format!("{ec} {ets}");
+                let updated = match update_milestone_times_toml(
+                    &raw,
+                    ms_id,
+                    &started_val,
+                    &exited_val,
+                    &erel,
+                ) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        let _ = writeln!(err, "step12-times: {e}");
+                        return Err(3);
+                    }
+                };
+                let reg = match MilestoneRegistry::parse_bytes(updated.as_bytes()) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let _ = writeln!(err, "step12-times: parse updated milestones: {e}");
+                        return Err(3);
+                    }
+                };
+                if let Err(e) = reg.times_supported(ms_id, &[started_ev, exit_ev]) {
+                    let _ = writeln!(err, "step12-times: {e}");
+                    return Err(3);
+                }
+            } else if let Err(e) =
+                apply_step12_milestone_times(&ms_file, ms_id, &started_ev, &exit_ev)
+            {
+                let _ = writeln!(err, "step12-times: {e}");
+                return Err(3);
+            }
+            if json_mode {
+                let val = obj(vec![
+                    ("milestone", JsonValue::String(ms_id.as_str().into())),
+                    ("started_bead", JsonValue::String(s_bead)),
+                    ("started", JsonValue::String(format!("{s_commit} {s_ts}"))),
+                    ("exited", JsonValue::String(format!("{ec} {ets}"))),
+                    ("exit_record", JsonValue::String(erel)),
+                    ("dry_run", JsonValue::Bool(dry_run)),
+                ]);
+                match to_canonical_json(&val) {
+                    Ok(j) => {
+                        let _ = writeln!(out, "{j}");
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "encode step12-times JSON: {e}");
+                        return Err(9);
+                    }
+                }
+            } else {
+                let _ = writeln!(
+                    out,
+                    "milestone={} started=\"{s_commit} {s_ts}\" (bead {s_bead}) exited=\"{ec} {ets}\" exit_record=\"{erel}\"",
+                    ms_id.as_str()
+                );
+            }
+            Ok(())
+        }
         "run" => {
+            if let Err(e) = check_reviewer_not_implementer(&reviewer, &implementers) {
+                let _ = writeln!(err, "exit_review: {e}");
+                return Err(3);
+            }
             let checks_file = checks_path.unwrap_or_else(|| root.join("scripts/exit/checks.toml"));
             let table = match ChecksTable::load(&checks_file) {
                 Ok(t) => t,
@@ -1835,8 +2853,8 @@ pub fn run_cli<W1: Write, W2: Write>(
                 milestone,
                 commit,
                 reviewer_session: reviewer,
-                implementer_sessions: Vec::new(),
-                reality_line: "reality: no-claim".into(),
+                implementer_sessions: implementers,
+                reality_line,
                 gate_report_digest: format!("blake3:{}", "0".repeat(64)),
                 due_parts: Vec::new(),
                 attached_checks: attached,
@@ -2243,7 +3261,8 @@ mod tests {
             |b| b.reason.contains("foundation-outside-firewall") && b.reason.contains("cudarc")
         ));
 
-        // Case 4: Owner-calendar check propagates silent due open-question block through runner.
+        // Case 4: Owner-calendar check propagates silent due open-question block through runner,
+        // and lists a defaulted question with its removed capability without blocking.
         let dir_cal = scratch("owner_calendar_prop");
         let script_path = dir_cal.join("scripts/exit/cal.sh");
         write_exec_script(
@@ -2263,6 +3282,64 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].item_id, "OPEN-TEST-1");
         assert_eq!(blocks[0].owner, "N40-35");
+
+        // Real eval_owner_calendar_check: silent M0 OPEN-SPARK-2 blocks; once defaulted with an
+        // ADR naming the removed capability, OPEN-SPARK-2 no longer blocks and lists the removal.
+        let dir_cal_real = scratch("owner_calendar_real_default");
+        fs::create_dir_all(dir_cal_real.join("registries")).expect("mkdir registries");
+        fs::create_dir_all(dir_cal_real.join("docs/adr")).expect("mkdir docs/adr");
+        for adr_entry in fs::read_dir(root.join("docs/adr")).expect("read docs/adr") {
+            let p = adr_entry.expect("adr entry").path();
+            if p.is_file()
+                && let Some(name) = p.file_name()
+            {
+                let _ = fs::copy(&p, dir_cal_real.join("docs/adr").join(name));
+            }
+        }
+        let open_raw = fs::read_to_string(root.join(open::OPEN_PATH)).expect("read open.toml");
+        fs::write(dir_cal_real.join(open::OPEN_PATH), &open_raw).expect("write open.toml");
+        let cal_silent = eval_owner_calendar_check(&dir_cal_real, Milestone::M0);
+        assert!(
+            cal_silent.blocks.iter().any(|b| b.id == "OPEN-SPARK-2"),
+            "silent OPEN-SPARK-2 at M0 must block owner-calendar"
+        );
+
+        let default_adr_rel = "docs/adr/ADR-DEFAULT-OPEN-SPARK-2-M0.md";
+        fs::write(
+            dir_cal_real.join(default_adr_rel),
+            "# ADR-DEFAULT-OPEN-SPARK-2-M0\n\n- **Capability or claim removed:** above-E0 compute envelope campaigns\n",
+        )
+        .expect("write default adr");
+        let marker = "id = \"OPEN-SPARK-2\"";
+        let pos = open_raw.find(marker).expect("OPEN-SPARK-2 present");
+        let next_row = open_raw[pos..]
+            .find("\n[[open]]")
+            .map_or(open_raw.len(), |off| pos + off);
+        let row_slice = &open_raw[pos..next_row];
+        let patched_row = row_slice
+            .replacen("status = \"open\"", "status = \"defaulted\"", 1)
+            .replacen("adr = \"\"", &format!("adr = \"{default_adr_rel}\""), 1);
+        assert_ne!(patched_row, row_slice, "OPEN-SPARK-2 row must be patched");
+        let patched_open = format!(
+            "{}{}{}",
+            &open_raw[..pos],
+            patched_row,
+            &open_raw[next_row..]
+        );
+        fs::write(dir_cal_real.join(open::OPEN_PATH), patched_open).expect("write defaulted open");
+        let cal_defaulted = eval_owner_calendar_check(&dir_cal_real, Milestone::M0);
+        assert!(
+            !cal_defaulted.blocks.iter().any(|b| b.id == "OPEN-SPARK-2"),
+            "defaulted OPEN-SPARK-2 must not block owner-calendar"
+        );
+        assert!(
+            cal_defaulted.section.contains("OPEN-SPARK-2")
+                && cal_defaulted
+                    .section
+                    .contains("above-E0 compute envelope campaigns"),
+            "defaulted OPEN-SPARK-2 must list removed capability in section: {}",
+            cal_defaulted.section
+        );
     }
 
     #[test]
@@ -2529,6 +3606,70 @@ after = "a"
             .validate()
             .expect_err("empty stop_rule_reading must fail");
         assert!(errs.iter().any(|e| e.contains("stop_rule_reading")));
+
+        // RC-18 / GATE-GROUND-01 via real CLI `run --reality ""`: refuses with exit 3.
+        let dir = scratch("rc18_missing_reality");
+        let pass_sh = dir.join("scripts/exit/pass.sh");
+        write_exec_script(
+            &pass_sh,
+            "#!/usr/bin/env bash\nprintf '{\"check\":\"pass\",\"milestone\":\"M0\",\"section\":\"ok\",\"blocks\":[],\"warnings\":[]}\\n'\n",
+        );
+        let checks = dir.join("scripts/exit/checks.toml");
+        fs::write(
+            &checks,
+            r#"schema = "frob.exitchecks/1"
+[[check]]
+id = "firewall"
+owner = "N40-07"
+step = 5
+command = "scripts/exit/pass.sh"
+since = "M0"
+[[check]]
+id = "risk-review"
+owner = "N41-01"
+step = 9
+command = "scripts/exit/pass.sh"
+since = "M0"
+[[check]]
+id = "owner-calendar"
+owner = "N40-35"
+step = 10
+command = "scripts/exit/pass.sh"
+since = "M0"
+[[check]]
+id = "moonshot-cap"
+owner = "N10a-02"
+step = 11
+command = "scripts/exit/pass.sh"
+since = "M0"
+"#,
+        )
+        .expect("write checks.toml");
+        let args = vec![
+            "run".into(),
+            "M0".into(),
+            "--root".into(),
+            dir.display().to_string(),
+            "--reviewer".into(),
+            "session:fresh".into(),
+            "--checks".into(),
+            checks.display().to_string(),
+            "--reality".into(),
+            String::new(),
+            "--json".into(),
+        ];
+        let mut out_buf = Vec::new();
+        let mut err_buf = Vec::new();
+        assert_eq!(
+            run_cli(&args, &mut out_buf, &mut err_buf),
+            Err(3),
+            "empty --reality line must fail exit_review run with RC-18 / GATE-GROUND-01"
+        );
+        let out_text = String::from_utf8(out_buf).expect("utf8");
+        assert!(
+            out_text.contains("GATE-GROUND-01") && out_text.contains("RC-18"),
+            "expected GATE-GROUND-01 / RC-18 block in exit_review JSON, got: {out_text}"
+        );
     }
 
     #[test]
@@ -2540,6 +3681,349 @@ after = "a"
             &[],
         )
         .expect("empty started/exited on committed milestones.toml passes");
+    }
+
+    #[test]
+    fn demo_cli_without_mcp_fails_step3() {
+        let root = repo_root();
+        let registry =
+            load_verbs_registry(&root.join(VERBS_REGISTRY_PATH)).expect("load verbs.toml");
+
+        // 1. CLI passes and MCP reachable -> clean.
+        let ok_runs = vec![DemoCommandRun {
+            demo_id: "ns-01".into(),
+            command: "frob sim run g1 --tier referee --key demo --json".into(),
+            cli_passed: true,
+            mcp_reachable: true,
+            mcp_error: None,
+        }];
+        assert!(
+            check_demo_cli_and_mcp_reachability(&registry, &ok_runs).is_empty(),
+            "CLI+MCP reachable demo must pass step 3"
+        );
+        let ok_payload = eval_demo_step3_check(&root, Milestone::M0, &ok_runs);
+        assert!(ok_payload.blocks.is_empty());
+
+        // 2. AC3: CLI passes, registry exposes `sim.run` (`sim_run`), MCP unreachable -> FAILS.
+        let cli_only_runs = vec![DemoCommandRun {
+            demo_id: "ns-01".into(),
+            command: "frob sim run g1 --tier referee --key demo --json".into(),
+            cli_passed: true,
+            mcp_reachable: false,
+            mcp_error: Some("tool sim_run missing from tools/list".into()),
+        }];
+        let findings = check_demo_cli_and_mcp_reachability(&registry, &cli_only_runs);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].verb, "sim.run");
+        assert_eq!(findings[0].mcp_tool, "sim_run");
+        assert!(findings[0].reason.contains(REASON_DEMO_MCP_UNREACHABLE));
+
+        // Propagates into ExitRecord verdict as `not exited`.
+        let step3_payload = eval_demo_step3_check(&root, Milestone::M0, &cli_only_runs);
+        let rec = ExitRecord {
+            schema: EXIT_RECORD_SCHEMA.into(),
+            milestone: Milestone::M0,
+            commit: "abc".into(),
+            reviewer_session: "session:fresh".into(),
+            implementer_sessions: vec![],
+            reality_line: "reality: no-claim".into(),
+            gate_report_digest: format!("blake3:{}", "0".repeat(64)),
+            due_parts: vec![],
+            attached_checks: vec![AttachedCheckRun {
+                id: "demo-step3".into(),
+                owner: "N40-05".into(),
+                step: 3,
+                status: AttachedCheckStatus::Ran(step3_payload),
+            }],
+            shared_close_reasons: vec![],
+            stop_rule_text: "stop if broken".into(),
+            stop_rule_reading: "no trigger met".into(),
+            beads_opened: vec![],
+        };
+        assert!(
+            rec.verdict().starts_with("not exited:")
+                && rec.verdict().contains(REASON_DEMO_MCP_UNREACHABLE),
+            "CLI-only demo for MCP-exposed verb must force `not exited`, got: {}",
+            rec.verdict()
+        );
+
+        // 3. Non-registry helper command does not spuriously demand MCP exposure.
+        let helper_runs = vec![DemoCommandRun {
+            demo_id: "helper-01".into(),
+            command: "scripts/demo/helper.sh --check".into(),
+            cli_passed: true,
+            mcp_reachable: false,
+            mcp_error: None,
+        }];
+        assert!(check_demo_cli_and_mcp_reachability(&registry, &helper_runs).is_empty());
+
+        // 4. CLI failure fails step 3 regardless of MCP reachability.
+        let cli_fail = vec![DemoCommandRun {
+            demo_id: "ns-01".into(),
+            command: "frob doctor --json".into(),
+            cli_passed: false,
+            mcp_reachable: true,
+            mcp_error: None,
+        }];
+        let fail_findings = check_demo_cli_and_mcp_reachability(&registry, &cli_fail);
+        assert_eq!(fail_findings.len(), 1);
+        assert!(fail_findings[0].reason.contains("demo-cli-failed"));
+
+        // 5. Real CLI subcommand `check-demo-step3`: missing run record -> non-zero (`not-run`),
+        //    clean record -> empty blocks, unreachable MCP record -> `demo-mcp-unreachable` block.
+        let dir_cli = scratch("demo_step3_cli");
+        let missing_args = vec![
+            "check-demo-step3".into(),
+            "M0".into(),
+            "--root".into(),
+            root.display().to_string(),
+            "--runs".into(),
+            dir_cli.join("absent.json").display().to_string(),
+            "--json".into(),
+        ];
+        let mut out_buf = Vec::new();
+        let mut err_buf = Vec::new();
+        assert_eq!(
+            run_cli(&missing_args, &mut out_buf, &mut err_buf),
+            Err(3),
+            "missing demonstration run record must exit non-zero (not-run, never a pass)"
+        );
+
+        let ok_file = dir_cli.join("ok_runs.json");
+        fs::write(
+            &ok_file,
+            r#"[{"demo_id":"ns-01","command":"frob sim run g1 --tier referee --key demo --json","cli_passed":true,"mcp_reachable":true}]"#,
+        )
+        .expect("write ok_runs.json");
+        let ok_args = vec![
+            "check-demo-step3".into(),
+            "M0".into(),
+            "--root".into(),
+            root.display().to_string(),
+            "--runs".into(),
+            ok_file.display().to_string(),
+            "--json".into(),
+        ];
+        out_buf.clear();
+        err_buf.clear();
+        assert!(
+            run_cli(&ok_args, &mut out_buf, &mut err_buf).is_ok(),
+            "clean demo runs record must succeed"
+        );
+        let ok_parsed = AttachedCheckPayload::parse_json(
+            std::str::from_utf8(&out_buf).expect("utf8"),
+            "demo-step3",
+        )
+        .expect("parse clean payload");
+        assert!(ok_parsed.blocks.is_empty());
+
+        let bad_file = dir_cli.join("bad_runs.json");
+        fs::write(
+            &bad_file,
+            r#"[{"demo_id":"ns-01","command":"frob sim run g1 --tier referee --key demo --json","cli_passed":true,"mcp_reachable":false,"mcp_error":"tool sim_run missing"}]"#,
+        )
+        .expect("write bad_runs.json");
+        let bad_args = vec![
+            "check-demo-step3".into(),
+            "M0".into(),
+            "--root".into(),
+            root.display().to_string(),
+            "--runs".into(),
+            bad_file.display().to_string(),
+            "--json".into(),
+        ];
+        out_buf.clear();
+        err_buf.clear();
+        assert!(
+            run_cli(&bad_args, &mut out_buf, &mut err_buf).is_ok(),
+            "attached check exits 0 and reports block when demo MCP is unreachable"
+        );
+        let bad_parsed = AttachedCheckPayload::parse_json(
+            std::str::from_utf8(&out_buf).expect("utf8"),
+            "demo-step3",
+        )
+        .expect("parse blocking payload");
+        assert!(
+            bad_parsed
+                .blocks
+                .iter()
+                .any(|b| b.id == "ns-01:sim.run" && b.reason.contains(REASON_DEMO_MCP_UNREACHABLE)),
+            "expected demo-mcp-unreachable block for ns-01:sim.run, got: {:?}",
+            bad_parsed.blocks
+        );
+
+        // 6. Verify real protocol checklist tables pass `verify_exit_protocol_tables` and dropping
+        //    any entry from requirements, steps, or Disposition::ALL fails.
+        assert!(
+            verify_exit_protocol_tables(
+                &EXIT_REQUIREMENTS,
+                &EXIT_PROCEDURE_STEPS,
+                &Disposition::ALL
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_exit_protocol_tables(
+                &EXIT_REQUIREMENTS[..4],
+                &EXIT_PROCEDURE_STEPS,
+                &Disposition::ALL
+            )
+            .is_err()
+        );
+        assert!(
+            verify_exit_protocol_tables(
+                &EXIT_REQUIREMENTS,
+                &EXIT_PROCEDURE_STEPS[..11],
+                &Disposition::ALL
+            )
+            .is_err()
+        );
+        assert!(
+            verify_exit_protocol_tables(
+                &EXIT_REQUIREMENTS,
+                &EXIT_PROCEDURE_STEPS,
+                &Disposition::ALL[..5]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn step12_derives_and_writes_supported_milestone_times() {
+        assert_eq!(format_unix_utc_iso8601(0), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            format_unix_utc_iso8601(1_766_400_000),
+            "2025-12-22T10:40:00Z"
+        );
+
+        let root = repo_root();
+        let dir = scratch("step12_git_times");
+        fs::create_dir_all(dir.join(".beads")).expect("mkdir .beads");
+        fs::create_dir_all(dir.join("registries")).expect("mkdir registries");
+        fs::create_dir_all(dir.join("docs/delivery/exits/M0")).expect("mkdir exits/M0");
+        fs::copy(root.join(MILESTONES_PATH), dir.join(MILESTONES_PATH)).expect("copy milestones");
+
+        let git = |args: &[&str], date: &str| -> String {
+            let out = Command::new("git")
+                .current_dir(&dir)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .env("GIT_AUTHOR_DATE", date)
+                .env("GIT_COMMITTER_DATE", date)
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+
+        git(&["init", "-q", "-b", "main"], "2026-11-24T00:00:00Z");
+
+        // Commit 1: m0 bead still open (must NOT be selected as started).
+        fs::write(
+            dir.join(".beads/issues.jsonl"),
+            "{\"id\":\"frob-m0-a\",\"status\":\"open\",\"labels\":[\"m0\"]}\n",
+        )
+        .expect("write c1");
+        git(
+            &["add", ".beads/issues.jsonl", "registries/milestones.toml"],
+            "2026-11-24T01:00:00Z",
+        );
+        git(&["commit", "-q", "-m", "open m0"], "2026-11-24T01:00:00Z");
+
+        // Commit 2: first commit where an m0 bead moves to in_progress -> MUST be selected.
+        fs::write(
+            dir.join(".beads/issues.jsonl"),
+            "{\"id\":\"frob-m0-a\",\"status\":\"in_progress\",\"labels\":[\"m0\"]}\n",
+        )
+        .expect("write c2");
+        git(&["add", ".beads/issues.jsonl"], "2026-11-25T12:30:00Z");
+        git(&["commit", "-q", "-m", "start m0"], "2026-11-25T12:30:00Z");
+        let start_sha = git(&["rev-parse", "HEAD"], "2026-11-25T12:30:00Z");
+
+        // Commit 3: later in_progress bead + EXIT.md record.
+        fs::write(
+            dir.join(".beads/issues.jsonl"),
+            "{\"id\":\"frob-m0-a\",\"status\":\"closed\",\"labels\":[\"m0\"]}\n{\"id\":\"frob-m0-b\",\"status\":\"in_progress\",\"labels\":[\"m0\"]}\n",
+        )
+        .expect("write c3");
+        fs::write(
+            dir.join("docs/delivery/exits/M0/EXIT.md"),
+            "# M0 Exit Record\n",
+        )
+        .expect("write exit md");
+        git(
+            &[
+                "add",
+                ".beads/issues.jsonl",
+                "docs/delivery/exits/M0/EXIT.md",
+            ],
+            "2026-12-08T18:00:00Z",
+        );
+        git(&["commit", "-q", "-m", "m0 exit"], "2026-12-08T18:00:00Z");
+        let exit_sha = git(&["rev-parse", "HEAD"], "2026-12-08T18:00:00Z");
+
+        let started_ev = derive_milestone_started_from_git(&dir, MilestoneId::M0)
+            .expect("derive started")
+            .expect("started event found");
+        assert_eq!(
+            started_ev,
+            MilestoneEvent::InProgress {
+                milestone: MilestoneId::M0,
+                bead: "frob-m0-a".into(),
+                commit: start_sha.clone(),
+                utc_ts: "2026-11-25T12:30:00Z".into(),
+            }
+        );
+
+        let exit_ev = MilestoneEvent::ExitRecord {
+            milestone: MilestoneId::M0,
+            path: "docs/delivery/exits/M0/EXIT.md".into(),
+            commit: exit_sha.clone(),
+            utc_ts: "2026-12-08T18:00:00Z".into(),
+        };
+
+        let ms_file = dir.join(MILESTONES_PATH);
+        let updated_reg =
+            apply_step12_milestone_times(&ms_file, MilestoneId::M0, &started_ev, &exit_ev)
+                .expect("apply_step12_milestone_times must succeed and pass times_supported");
+        assert_eq!(
+            updated_reg.row(MilestoneId::M0).started,
+            format!("{start_sha} 2026-11-25T12:30:00Z")
+        );
+        assert_eq!(
+            updated_reg.row(MilestoneId::M0).exited,
+            format!("{exit_sha} 2026-12-08T18:00:00Z")
+        );
+        assert_eq!(
+            updated_reg.row(MilestoneId::M0).exit_record,
+            "docs/delivery/exits/M0/EXIT.md"
+        );
+        verify_step12_milestone_times(&ms_file, MilestoneId::M0, &[started_ev.clone(), exit_ev])
+            .expect("persisted milestones.toml passes times_supported");
+
+        // Negative control (RC-21): unsupported timestamp must be rejected by times_supported.
+        let fake_exit = MilestoneEvent::ExitRecord {
+            milestone: MilestoneId::M0,
+            path: "docs/delivery/exits/M0/EXIT.md".into(),
+            commit: exit_sha,
+            utc_ts: "2026-12-09T00:00:00Z".into(),
+        };
+        let err =
+            verify_step12_milestone_times(&ms_file, MilestoneId::M0, &[started_ev, fake_exit])
+                .expect_err("mismatched exit timestamp must fail times_supported");
+        assert!(
+            err.contains("exit-time-unsupported"),
+            "expected exit-time-unsupported, got: {err}"
+        );
     }
 
     #[test]

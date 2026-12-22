@@ -31,6 +31,7 @@ use frob_conformance::exit::query::{
     EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
     EXPECTED_EXIT_REREAD_COUNTS, EXPECTED_KILL_LOAD, compute_load_table,
 };
+use frob_conformance::exit::review::{Disposition, EXIT_PROCEDURE_STEPS, EXIT_REQUIREMENTS};
 use frob_conformance::gates_v0::GATES_PATH;
 use frob_conformance::known_answers::coverage::{
     CoveragePlanTime, check_changes_are_dated, load_plan_time_seed,
@@ -62,8 +63,9 @@ use frob_core::testkit::registry::{
 use support::{
     COMPILED_CONVERGENCE_TABLES, ELEVEN_SCOPE_KINDS, N40_KA_COUNT, N40_KA_FIRST, N40_KA_LAST,
     PLAN_INTRODUCED_KILLS, REGISTER_KA_BINDINGS, RowEval, active_milestone, active_root,
-    compiled_convergence_rows, eval_ka_853, eval_ka_863_checked, eval_ka_868_checked,
-    eval_ka_869_checked, eval_ka_878_checked, load_register, stated_ka_854_convergence_sum,
+    compiled_convergence_rows, eval_ka_853, eval_ka_863_checked, eval_ka_863_with_protocol,
+    eval_ka_868_checked, eval_ka_869_checked, eval_ka_878_checked, load_register,
+    stated_ka_854_convergence_sum,
 };
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -217,10 +219,10 @@ fn all_rows_pinned() {
     }
 
     let (expected_due, expected_unbound): (usize, &[&str]) = match ms {
-        Milestone::M0 => (23, &["KA-863", "KA-878"]),
-        Milestone::M1 => (29, &["KA-863", "KA-873", "KA-878"]),
-        Milestone::M2 | Milestone::M3 => (31, &["KA-863", "KA-868", "KA-869", "KA-873", "KA-878"]),
-        _ => (32, &["KA-863", "KA-868", "KA-869", "KA-873", "KA-878"]),
+        Milestone::M0 => (23, &["KA-878"]),
+        Milestone::M1 => (29, &["KA-873", "KA-878"]),
+        Milestone::M2 | Milestone::M3 => (31, &["KA-868", "KA-869", "KA-873", "KA-878"]),
+        _ => (32, &["KA-868", "KA-869", "KA-873", "KA-878"]),
     };
     assert_eq!(
         due_unbound.as_slice(),
@@ -238,8 +240,8 @@ fn all_rows_pinned() {
     );
     assert_eq!(due_passed + due_unbound.len() + not_yet_due, N40_KA_COUNT);
 
-    // Verify `ka:KA-866@host` (N40-07, now bound) carries NC-0638 and returns Outcome::Pass, while
-    // every still-open M0 row (`KA-863`/N40-05, `KA-878`/N40-35) returns Outcome::Obligation.
+    // Verify `ka:KA-863@host` (N40-05, now bound) and `ka:KA-866@host` (N40-07, now bound)
+    // return Outcome::Pass, while still-open M0 row `KA-878` (N40-35) returns Outcome::Obligation.
     let mut ctx = Ctx {
         seed: 0,
         tier: Tier::G0Laws,
@@ -249,38 +251,36 @@ fn all_rows_pinned() {
         requested_count: None,
         target_count: None,
     };
-    let ka866_entry = g0
-        .entries()
-        .iter()
-        .find(|e| e.id == "ka:KA-866@host")
-        .expect("ka:KA-866@host entry present");
-    assert_eq!(ka866_entry.controls, &["NC-0638"]);
-    assert!(
-        matches!((ka866_entry.run)(&mut ctx), Outcome::Pass { .. }),
-        "ka:KA-866@host must pass once N40-07 dependency firewall is bound"
-    );
-    for (entry_id, exp_ctrl, exp_bead) in [
-        ("ka:KA-863@host", "NC-0622", "N40-05"),
-        ("ka:KA-878@host", "NC-0650", "N40-35"),
-    ] {
+    for (entry_id, exp_ctrl) in [("ka:KA-863@host", "NC-0622"), ("ka:KA-866@host", "NC-0638")] {
         let entry = g0
             .entries()
             .iter()
             .find(|e| e.id == entry_id)
             .unwrap_or_else(|| panic!("{entry_id} entry present"));
         assert_eq!(entry.controls, &[exp_ctrl]);
-        match (entry.run)(&mut ctx) {
-            Outcome::Obligation { reason } => {
-                assert!(
-                    reason.contains("unbound") && reason.contains(exp_bead),
-                    "expected unbound {exp_bead} obligation for {entry_id}, got: {reason}"
-                );
-            }
-            other => {
-                panic!(
-                    "{entry_id} must report unbound Obligation while {exp_bead} is absent, got: {other:?}"
-                )
-            }
+        assert!(
+            matches!((entry.run)(&mut ctx), Outcome::Pass { .. }),
+            "{entry_id} must pass once its pinning bead is bound"
+        );
+    }
+    let (entry_id, exp_ctrl, exp_bead) = ("ka:KA-878@host", "NC-0650", "N40-35");
+    let entry = g0
+        .entries()
+        .iter()
+        .find(|e| e.id == entry_id)
+        .unwrap_or_else(|| panic!("{entry_id} entry present"));
+    assert_eq!(entry.controls, &[exp_ctrl]);
+    match (entry.run)(&mut ctx) {
+        Outcome::Obligation { reason } => {
+            assert!(
+                reason.contains("unbound") && reason.contains(exp_bead),
+                "expected unbound {exp_bead} obligation for {entry_id}, got: {reason}"
+            );
+        }
+        other => {
+            panic!(
+                "{entry_id} must report unbound Obligation while {exp_bead} is absent, got: {other:?}"
+            )
         }
     }
 }
@@ -515,15 +515,17 @@ fn all_controls_bite() {
         "expected pass-without-control, got: {err_853_noctrl}"
     );
 
-    // 6. Plant KA-863 failing binding (real D-6 Moonshot cap + NC-0622 + honest N40-05 unbound):
-    //    (a) Clean root reports `RowEval::Unbound` citing open pinning bead N40-05 (never Pass).
-    assert!(
-        matches!(
-            eval_ka_863_checked(&root),
-            RowEval::Unbound { bead: "N40-05", .. }
-        ),
-        "clean KA-863 must report Unbound(N40-05) while N40-05 is absent"
-    );
+    // 6. Plant KA-863 failing binding (real D-6 Moonshot cap + NC-0622 + bound N40-05 exit protocol):
+    //    (a) Clean root passes live with 5 requirements, 12 steps, 6 dispositions, cap 4.
+    match eval_ka_863_checked(&root) {
+        RowEval::Pass(obs) => {
+            assert!(
+                obs.contains("5 requirements, 12 steps, 6 dispositions, cap 4"),
+                "unexpected KA-863 observation: {obs}"
+            );
+        }
+        other => panic!("clean KA-863 must pass once N40-05 is bound, got: {other:?}"),
+    }
     //    (b) Planting a 5th active Moonshot in a scratch copy of registries/ev_matrix.toml
     //        (with non-empty `adr` so the loader's queue-change check passes and D-6's cap check
     //        fires) makes `eval_ka_863_checked` FAIL with D-6 CapExceeded (not Unbound / Pass).
@@ -584,6 +586,35 @@ fn all_controls_bite() {
     );
     assert_eq!(verdict_622.caught_count(), 1);
     assert_eq!(verdict_622.missed_count(), 0);
+    //    (d) Negative control on real protocol tables: dropping one entry from EXIT_REQUIREMENTS,
+    //        EXIT_PROCEDURE_STEPS, or Disposition::ALL MUST fail KA-863.
+    match eval_ka_863_with_protocol(
+        &root,
+        &EXIT_REQUIREMENTS[..4],
+        &EXIT_PROCEDURE_STEPS,
+        &Disposition::ALL,
+    ) {
+        RowEval::Fail(msg) => assert!(msg.contains("requirements"), "got: {msg}"),
+        other => panic!("dropping one exit requirement must fail KA-863, got: {other:?}"),
+    }
+    match eval_ka_863_with_protocol(
+        &root,
+        &EXIT_REQUIREMENTS,
+        &EXIT_PROCEDURE_STEPS[..11],
+        &Disposition::ALL,
+    ) {
+        RowEval::Fail(msg) => assert!(msg.contains("steps"), "got: {msg}"),
+        other => panic!("dropping one exit step must fail KA-863, got: {other:?}"),
+    }
+    match eval_ka_863_with_protocol(
+        &root,
+        &EXIT_REQUIREMENTS,
+        &EXIT_PROCEDURE_STEPS,
+        &Disposition::ALL[..5],
+    ) {
+        RowEval::Fail(msg) => assert!(msg.contains("dispositions"), "got: {msg}"),
+        other => panic!("dropping one disposition kind must fail KA-863, got: {other:?}"),
+    }
 
     // 7. Plant KA-878 unchanged-count shifted-date control (TealCastle audit):
     //    (a) Clean root reports honest `Unbound(N40-35)` after validating live open.toml.
@@ -690,6 +721,8 @@ fn all_controls_bite() {
     copy_rel(&root, &tmp, "franken-stack.lock");
     copy_rel(&root, &tmp, EV_MATRIX_REL);
     copy_rel(&root, &tmp, OPEN_PATH);
+    copy_rel(&root, &tmp, "scripts/exit/review.sh");
+    copy_rel(&root, &tmp, "scripts/exit/checks.toml");
     copy_adrs(&root, &tmp);
     copy_rel(&root, &tmp, "fixtures/gauntlet/own_gaunt10_status.toml");
     copy_rel(&root, &tmp, frob_conformance::bets::BETS_REGISTRY_PATH);
@@ -730,8 +763,8 @@ fn all_controls_bite() {
     );
     assert_eq!(
         unbound_ids,
-        vec!["KA-863", "KA-868", "KA-869", "KA-873", "KA-878"],
-        "only the five remaining open pinning beads (N40-05/08/11/35) may be unbound on the GATE-LEMMA-06 drop scratch tree"
+        vec!["KA-868", "KA-869", "KA-873", "KA-878"],
+        "only the four remaining open pinning beads (N40-08/11/35) may be unbound on the GATE-LEMMA-06 drop scratch tree"
     );
     assert_eq!(
         failed_ids.len() + unbound_ids.len() + passed_ids.len(),

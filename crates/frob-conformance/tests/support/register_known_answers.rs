@@ -29,6 +29,10 @@ use frob_conformance::exit::query::{
     EXPECTED_ADMISSION_LOAD, EXPECTED_CONVERGENCE_LOAD, EXPECTED_CONVERGENCE_PRINTED_TABLE,
     EXPECTED_EXIT_REREAD_COUNTS, EXPECTED_KILL_LOAD, compute_load_table,
 };
+use frob_conformance::exit::review::{
+    ChecksTable, Disposition, DispositionKind, EXIT_PROCEDURE_STEPS, EXIT_REQUIREMENTS,
+    ExitProcedureStep, ExitRequirement, REQUIRED_ATTACHED_CHECKS, verify_exit_protocol_tables,
+};
 use frob_conformance::gates_v0::GATES_PATH;
 use frob_conformance::known_answers::{ValidationOptions, load_and_validate};
 use frob_conformance::reasons::{HarnessReason, workspace_root};
@@ -182,8 +186,9 @@ pub struct RegisterKaBinding {
 
 impl RegisterKaBinding {
     /// Evaluate this row against `root`, distinguishing real passes, honest `Unbound` rows whose
-    /// pinning implementation is absent (`KA-863`/N40-05, `KA-868`/N40-08, `KA-869`/N40-08,
-    /// `KA-873`/N40-11, `KA-878`/N40-35), and real failures. `KA-866`/N40-07 is bound live.
+    /// pinning implementation is absent (`KA-868`/N40-08, `KA-869`/N40-08,
+    /// `KA-873`/N40-11, `KA-878`/N40-35), and real failures. `KA-863`/N40-05 and `KA-866`/N40-07
+    /// are bound live.
     #[must_use]
     pub fn eval_checked(&self, root: &Path) -> RowEval {
         match self.id {
@@ -1197,15 +1202,16 @@ pub fn eval_ka_862(root: &Path) -> Result<String, String> {
 }
 
 /// Evaluate `KA-863` (`R-14`, the exit protocol: 5 requirements, 12 steps, 6 dispositions,
-/// `<= 4` active Moonshot items) honestly against `root`:
-/// 1. Runs the real landed Doctrine D-6 check (`moonshot_cap` on `root/registries/ev_matrix.toml`)
-///    and verifies a planted 5th active Moonshot is rejected (`CapExceeded`). Any live D-6 cap
-///    violation fails immediately (`RowEval::Fail`).
-/// 2. Checks whether `N40-05` (`scripts/exit/review.sh` and `scripts/exit/checks.toml`) is
-///    implemented under `root`. While pinning bead `N40-05` (`frob-n40-05-2ed6`) is open/absent,
-///    honestly reports `RowEval::Unbound` rather than fabricating a pass.
+/// `<= 4` active Moonshot items) against `root` using explicit protocol definition tables
+/// (`requirements`, `steps`, `dispositions`) so negative controls can drop an entry and prove
+/// `KA-863` catches it immediately.
 #[must_use]
-pub fn eval_ka_863_checked(root: &Path) -> RowEval {
+pub fn eval_ka_863_with_protocol(
+    root: &Path,
+    requirements: &[ExitRequirement],
+    steps: &[ExitProcedureStep],
+    dispositions: &[DispositionKind],
+) -> RowEval {
     let ev_path = root.join(EV_MATRIX_REL);
     let ev = match load_ev_matrix(&ev_path) {
         Ok(ev) => ev,
@@ -1250,7 +1256,7 @@ pub fn eval_ka_863_checked(root: &Path) -> RowEval {
     }
 
     // N40-05 (frob-n40-05-2ed6) owns the exit protocol (5 requirements, 12 steps, 6 dispositions,
-    // `scripts/exit/review.sh`, `scripts/exit/checks.toml`). Never fabricate a pass while absent.
+    // `scripts/exit/review.sh`, `scripts/exit/checks.toml`).
     let review_sh = root.join("scripts/exit/review.sh");
     let checks_toml = root.join("scripts/exit/checks.toml");
     if !review_sh.is_file() || !checks_toml.is_file() {
@@ -1262,11 +1268,42 @@ pub fn eval_ka_863_checked(root: &Path) -> RowEval {
             ),
         };
     }
-    RowEval::Unbound {
-        bead: "N40-05",
-        detail: "N40-05 exit-protocol verification hook must bind KA-863 once N40-05 lands"
-            .to_owned(),
+    let proto_summary = match verify_exit_protocol_tables(requirements, steps, dispositions) {
+        Ok(s) => s,
+        Err(e) => return RowEval::Fail(e),
+    };
+    let table = match ChecksTable::load(&checks_toml) {
+        Ok(t) => t,
+        Err(e) => {
+            return RowEval::Fail(format!("load `{}`: {e}", checks_toml.display()));
+        }
+    };
+    let present: BTreeSet<&str> = table.checks.iter().map(|c| c.id.as_str()).collect();
+    for &req in REQUIRED_ATTACHED_CHECKS {
+        if !present.contains(req) {
+            return RowEval::Fail(format!(
+                "scripts/exit/checks.toml missing required check `{req}`"
+            ));
+        }
     }
+    if !present.contains("demo-step3") {
+        return RowEval::Fail("scripts/exit/checks.toml missing step-3 check `demo-step3`".into());
+    }
+    RowEval::Pass(format!(
+        "{proto_summary}, cap {MAX_MOONSHOT_CAP} ({active_now}/{MAX_MOONSHOT_CAP} active)"
+    ))
+}
+
+/// Evaluate `KA-863` (`R-14`) live against `root` using the real compiled protocol tables
+/// (`EXIT_REQUIREMENTS`, `EXIT_PROCEDURE_STEPS`, `Disposition::ALL`).
+#[must_use]
+pub fn eval_ka_863_checked(root: &Path) -> RowEval {
+    eval_ka_863_with_protocol(
+        root,
+        &EXIT_REQUIREMENTS,
+        &EXIT_PROCEDURE_STEPS,
+        &Disposition::ALL,
+    )
 }
 
 pub fn eval_ka_863(root: &Path) -> Result<String, String> {

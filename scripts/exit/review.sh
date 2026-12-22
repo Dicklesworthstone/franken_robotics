@@ -39,6 +39,7 @@ REVIEWER="${FROB_SESSION:-fresh-reviewer}"
 IMPLEMENTERS=""
 CHECKS_PATH=""
 OUT_DIR=""
+REALITY="reality: no-claim"
 JSON_MODE=0
 FAST_CHECK=0
 
@@ -67,6 +68,11 @@ while [ $# -gt 0 ]; do
     --out-dir)
       [ $# -ge 2 ] || { printf 'review.sh: --out-dir requires a directory\n' >&2; exit 2; }
       OUT_DIR="$2"
+      shift 2
+      ;;
+    --reality)
+      [ $# -ge 2 ] || { printf 'review.sh: --reality requires a value\n' >&2; exit 2; }
+      REALITY="$2"
       shift 2
       ;;
     --json)
@@ -115,7 +121,7 @@ fi
 
 # Direct Python evaluator for `--fast-check` (build-free execution of attached check table).
 if [ "${FAST_CHECK}" = "1" ]; then
-  python3 - "${MILESTONE}" "${ROOT}" "${REVIEWER}" "${CHECKS_PATH}" "${OUT_DIR}" "${JSON_MODE}" <<'PY'
+  python3 - "${MILESTONE}" "${ROOT}" "${REVIEWER}" "${CHECKS_PATH}" "${OUT_DIR}" "${JSON_MODE}" "${REALITY}" <<'PY'
 import json
 import shlex
 import subprocess
@@ -123,7 +129,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-milestone, root_s, reviewer, checks_s, out_s, json_mode_s = sys.argv[1:7]
+milestone, root_s, reviewer, checks_s, out_s, json_mode_s, reality_line = sys.argv[1:8]
 root = Path(root_s)
 checks_path = Path(checks_s)
 out_dir = Path(out_s)
@@ -267,6 +273,14 @@ for req_id, req_owner, req_step in REQUIRED:
         blocks.append({"check": req_id, "owner": req_owner, "id": req_id, "reason": msg})
         sections.append((req_id, req_owner, req_step, f"NOT RUN: {msg}"))
 
+if not reality_line.strip():
+    blocks.append({
+        "check": "exit-record",
+        "owner": "N40-05",
+        "id": "record-0",
+        "reason": "missing `reality:` line (GATE-GROUND-01 / RC-18)",
+    })
+
 verdict = "exited" if not blocks else "not exited: " + "; ".join(
     f"{b['check']}[{b['owner']}]/{b['id']}: {b['reason']}" for b in blocks
 )
@@ -275,7 +289,7 @@ record = {
     "schema": "frob.exitrecord/1",
     "milestone": milestone,
     "reviewer_session": reviewer,
-    "reality": "reality: no-claim",
+    "reality": reality_line,
     "checks_run": checks_run,
     "blocks": blocks,
     "warnings": warnings,
@@ -288,7 +302,7 @@ md_lines = [
     f"# Milestone {milestone} Exit Record",
     "",
     f"- Reviewer: `{reviewer}`",
-    "- Reality: `reality: no-claim`",
+    f"- Reality: `{reality_line}`",
     f"- Checks run: {', '.join(checks_run)}",
     "",
 ]
@@ -311,7 +325,10 @@ PY
   exit $?
 fi
 
-RUN_ARGS=(run "${MILESTONE}" --root "${ROOT}" --reviewer "${REVIEWER}" --checks "${CHECKS_PATH}" --out-dir "${OUT_DIR}")
+RUN_ARGS=(run "${MILESTONE}" --root "${ROOT}" --reviewer "${REVIEWER}" --checks "${CHECKS_PATH}" --out-dir "${OUT_DIR}" --reality "${REALITY}")
+if [ -n "${IMPLEMENTERS}" ]; then
+  RUN_ARGS+=(--implementers "${IMPLEMENTERS}")
+fi
 if [ "${JSON_MODE}" = "1" ]; then
   RUN_ARGS+=(--json)
 fi

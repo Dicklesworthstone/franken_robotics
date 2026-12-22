@@ -6,8 +6,18 @@
 # 0 whenever it ran (whatever it found). A check that is absent, exits non-zero, or emits invalid
 # JSON is recorded as `not-run` (`attached-check-not-run`, RC-62) and forces verdict `not exited`.
 # Required at every exit: `firewall`, `risk-review`, `owner-calendar`, `moonshot-cap`.
+# Downstream beads attach their own checks when they land (including `schedule-gate`, owner
+# `N40-11`, step 12, since `M1`, reading the `started`/`exited` timestamps written at step 12).
 
 schema = "frob.exitchecks/1"
+
+[[check]]
+id = "demo-step3"
+owner = "N40-05"
+step = 3
+command = "scripts/exit/demo-step3.sh"
+since = "M0"
+after = ""
 
 [[check]]
 id = "firewall"

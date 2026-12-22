@@ -9,7 +9,7 @@
     "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Requires the matching task."},
     "task": {"type": "string", "minLength": 1},
     "tier": {"enum": ["referee", "batch-cpu", "gpu-cuda", "gpu-metal"]},
-    "scene": {"enum": ["flat"], "description": "flat adds a level floor with friction 0.8 under the robot's lowest point. Leave it out for a file that brings its own floor."},
+    "scene": {"type": "string", "pattern": "^flat(:(0|[1-9][0-9]*)([.][0-9]+)?)?$", "description": "flat adds a level floor under the robot's lowest point. Its sliding friction defaults to 0.8. Use flat:0.4 to request 0.4. Robot materials of priority 1 share the decision and higher priorities override it. Omit scene for a file with its own floor."},
     "hold": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Pose to start in and hold: home, or joint=value pairs separated by commas, in rad or m. Joints not named start at 0. Without hold the joints are loose and the file's controls stay at 0."},
     "seconds": {
       "type": "string",

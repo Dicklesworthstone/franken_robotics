@@ -71,8 +71,19 @@
         "ground": {
           "description": "The floor that scene flat added.",
           "type": ["object", "null"],
-          "required": ["height_m", "friction"],
-          "properties": {"height_m": {"type": "number"}, "friction": {"type": "number", "minimum": 0}},
+          "required": ["height_m", "friction", "solved_friction", "decided_by"],
+          "properties": {
+            "height_m": {"type": "number"},
+            "friction": {"type": "number", "minimum": 0, "description": "Requested sliding friction of the added floor."},
+            "solved_friction": {
+              "type": ["object", "null"],
+              "description": "Sliding friction across all solved contacts with the added floor, or null if there were none.",
+              "required": ["least", "most"],
+              "properties": {"least": {"type": "number", "minimum": 0}, "most": {"type": "number", "minimum": 0}},
+              "additionalProperties": false
+            },
+            "decided_by": {"enum": ["floor", "robot", "both", null], "description": "Material with higher priority. Both means equal priority or different winners during the run. Null means no floor contacts."}
+          },
           "additionalProperties": false
         },
         "servos": {
@@ -104,6 +115,7 @@
             "height_start_m": {"type": "number"},
             "height_end_m": {"type": "number"},
             "rise_m": {"type": "number"},
+            "displacement_xy_m": {"type": "number", "minimum": 0, "description": "Distance from the initial position to the final position in the world xy plane."},
             "tilt_change_deg": {"type": "number", "minimum": 0}
           },
           "additionalProperties": false

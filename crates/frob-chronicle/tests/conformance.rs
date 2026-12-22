@@ -55,7 +55,7 @@ fn scene_manifest_separates_every_field() {
         seed: 0,
         cone: "elliptic",
         contact_profile: ("round-newton", "profile-digest"),
-        ground: Some((-0.8, 0.8)),
+        ground: Some((-0.8, 0.8, 1)),
         start_digest: "start",
         control: &control,
         servo: Some((0.3, 0.03)),
@@ -101,7 +101,11 @@ fn scene_manifest_separates_every_field() {
             ..base()
         },
         SceneManifest {
-            ground: Some((-0.8, 0.7)),
+            ground: Some((-0.8, 0.7, 1)),
+            ..base()
+        },
+        SceneManifest {
+            ground: Some((-0.8, 0.8, 0)),
             ..base()
         },
         SceneManifest {
@@ -123,6 +127,23 @@ fn scene_manifest_separates_every_field() {
         .collect();
     assert_eq!(digests.len(), changed.len());
     assert_eq!(base().digest().unwrap(), base().digest().unwrap());
+    let flat = to_canonical(&base()).unwrap();
+    assert!(
+        flat.as_str()
+            .contains(r#""kernel":"frob-fsim/referee:scene-flat-v2""#)
+    );
+    assert!(flat.as_str().contains(r#""priority":1"#));
+    let own_floor = to_canonical(&SceneManifest {
+        ground: None,
+        ..base()
+    })
+    .unwrap();
+    assert!(
+        own_floor
+            .as_str()
+            .contains(r#""kernel":"frob-fsim/referee:scene""#)
+    );
+    assert!(!own_floor.as_str().contains(r#""ground":"#));
     let row = base().run_row("r:fixture", "completed").unwrap();
     let digest = base().digest().unwrap().to_hex().to_string();
     assert!(row.as_str().contains(&digest));

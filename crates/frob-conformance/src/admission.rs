@@ -211,9 +211,11 @@ const KNOWN_GATES: &[GateDefault] = &[
         required_thresholds: &[],
     },
     GateDefault {
+        // BD-009: INT-FSQL-01 covers `fs-ledger` plus every `fsqlite*` package in the
+        // tracked lockfile (matching `xtask::stack::admission::ADMISSION_GATES`).
         id: "INT-FSQL-01",
         foundation: "FD-FSQL",
-        own_crates: &["fsqlite"],
+        own_crates: &[],
         own_groups: &[],
         own_tool: None,
         required_thresholds: &[],

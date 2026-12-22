@@ -76,8 +76,8 @@ pub struct SceneManifest<'a> {
     /// Name and digest of the contact profile the run was solved with (RC2-12). The digest covers
     /// every setting of the contact solve, the step included.
     pub contact_profile: (&'a str, &'a str),
-    /// Height in m and friction of the floor that `--scene flat` adds.
-    pub ground: Option<(f64, f64)>,
+    /// Height in m, requested sliding friction and contact priority of an added floor.
+    pub ground: Option<(f64, f64, i32)>,
     /// Digest of the state at time 0.
     pub start_digest: &'a str,
     /// Name and constant value of every control input.
@@ -101,16 +101,24 @@ impl Canonical for SceneManifest<'_> {
             o.int53("chunk_steps", CHUNK_STEPS)?;
             o.u64str("seed", self.seed)?;
             o.str("foundation_pin", self.foundation_pin)?;
-            o.str("kernel", "frob-fsim/referee:scene")?;
+            // A pre-RC2-49 floor used implicit priority zero. Never replay its answer as
+            // a priority-one solve. Scenes with their own surroundings retain their identity.
+            let kernel = if self.ground.is_some() {
+                "frob-fsim/referee:scene-flat-v2"
+            } else {
+                "frob-fsim/referee:scene"
+            };
+            o.str("kernel", kernel)?;
             o.str("cone", self.cone)?;
             o.object("contact_profile", |p| {
                 p.str("name", self.contact_profile.0)?;
                 p.str("digest", self.contact_profile.1)
             })?;
-            if let Some((height, friction)) = self.ground {
+            if let Some((height, friction, priority)) = self.ground {
                 o.object("ground", |g| {
                     g.f64_shortest("height_m", height)?;
-                    g.f64_shortest("friction", friction)
+                    g.f64_shortest("friction", friction)?;
+                    g.int53("priority", i64::from(priority))
                 })?;
             }
             o.str("start_digest", self.start_digest)?;

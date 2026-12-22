@@ -247,9 +247,12 @@ pub const ADMISSION_GATES: &[AdmissionGateSpec] = &[
         required_thresholds: &[],
     },
     AdmissionGateSpec {
+        // BD-009: INT-FSQL-01 covers `fs-ledger` plus every `fsqlite*` package in the
+        // tracked lockfile (whose exact crate list evolves with FrankenSQLite), so any
+        // `FD-FSQL` record filed under `INT-FSQL-01` is gate-own-scope.
         id: "INT-FSQL-01",
         foundation: "FD-FSQL",
-        own_crates: &["fsqlite"],
+        own_crates: &[],
         own_groups: &[],
         own_tool: None,
         required_thresholds: &[],
@@ -3332,6 +3335,38 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
         assert_eq!(
             admitted,
             BTreeSet::from([GateRef::parse("INT-FSIM-01", "t").expect("g")])
+        );
+    }
+
+    #[test]
+    fn int_fsql_01_lockfile_scope_is_gate_own_scope() {
+        let fx = build_fixture("int_fsql_01_scope");
+        let mut fsql_rec = valid_fsim01_record(&fx);
+        fsql_rec.gate = "INT-FSQL-01".to_owned();
+        fsql_rec.foundation = "FD-FSQL".to_owned();
+        fsql_rec.covers.crates = vec![
+            "fs-ledger".to_owned(),
+            "fsqlite".to_owned(),
+            "fsqlite-core".to_owned(),
+            "fsqlite-wal".to_owned(),
+        ];
+        assert!(
+            fsql_rec.is_gate_own_scope(),
+            "BD-009 INT-FSQL-01 lockfile crate set must classify as gate-own-scope"
+        );
+
+        let mut wrong_fd = fsql_rec.clone();
+        wrong_fd.foundation = "FD-FSIM".to_owned();
+        assert!(
+            !wrong_fd.is_gate_own_scope(),
+            "INT-FSQL-01 record with non-FD-FSQL foundation must not classify as own-scope"
+        );
+
+        let mut single_crate = fsql_rec;
+        single_crate.covers.crates = vec!["fsqlite".to_owned()];
+        assert!(
+            single_crate.is_gate_own_scope(),
+            "single-crate INT-FSQL-01 record must also classify as own-scope"
         );
     }
 

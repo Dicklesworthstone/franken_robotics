@@ -17,8 +17,8 @@ use frob_core::json::INT53_MAX;
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::BUILT_UNDER;
 use frob_fsim::referee::scene::{
-    LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions,
-    SceneRobot,
+    FLOOR_PRIORITY, FrictionSource, GroundFriction, LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S,
+    SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions, SceneRobot,
 };
 use frob_fsim::referee::{Rational, RefereeRefusal, RefereeRefusalKind};
 
@@ -43,11 +43,10 @@ struct CheckedScene {
     name: String,
     model_id: String,
     pin: String,
-    flat: bool,
     hold: Option<String>,
     scene: RefereeScene,
     control: Vec<f64>,
-    ground: Option<(f64, f64)>,
+    ground: Option<(f64, f64, i32)>,
     servos: bool,
     facts: SceneFacts,
     num_s: i64,
@@ -132,14 +131,14 @@ fn prepare_at(
         "m:{}",
         hash_blob(model.to_canonical().map_err(unmapped)?.as_bytes())
     );
-    let flat = string("scene") == Some("flat");
+    let floor = string("scene").map(floor_friction).transpose()?;
     let hold = string("hold");
     let Prepared {
         mut scene,
         control,
         ground,
         servos,
-    } = prepare(&file, is_mjcf, robot == Some(SceneRobot::G1), flat, hold)?;
+    } = prepare(&file, is_mjcf, robot == Some(SceneRobot::G1), floor, hold)?;
 
     let facts = scene.facts().clone();
     // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
@@ -203,7 +202,6 @@ fn prepare_at(
         name,
         model_id,
         pin,
-        flat,
         hold: hold.map(str::to_owned),
         scene,
         control,
@@ -235,7 +233,6 @@ fn finish_scene(
         name,
         model_id,
         pin,
-        flat,
         hold,
         mut scene,
         control,
@@ -308,6 +305,9 @@ fn finish_scene(
                 support.pop_front();
             }
             support.push_back(dot(scene.support_force_n(), up));
+            if let Some(actual) = scene.ground_friction() {
+                totals.friction = Some(totals.friction.map_or(actual, |old| old.combine(actual)));
+            }
             totals.contacts_end = step.contacts;
             totals.contacts_most = totals.contacts_most.max(step.contacts);
             totals.merged += step.contacts_merged;
@@ -357,8 +357,24 @@ fn finish_scene(
         ),
         (
             "ground",
-            ground.map_or(Tree::Null, |(height, friction)| {
-                object([("height_m", num(height)), ("friction", num(friction))])
+            ground.map_or(Tree::Null, |(height, friction, _)| {
+                let (solved, source) = match totals.friction {
+                    Some(actual) => (
+                        object([("least", num(actual.least)), ("most", num(actual.most))]),
+                        text(match actual.decided_by {
+                            FrictionSource::Floor => "floor",
+                            FrictionSource::Robot => "robot",
+                            FrictionSource::Both => "both",
+                        }),
+                    ),
+                    None => (Tree::Null, Tree::Null),
+                };
+                object([
+                    ("height_m", num(height)),
+                    ("friction", num(friction)),
+                    ("solved_friction", solved),
+                    ("decided_by", source),
+                ])
             }),
         ),
         (
@@ -399,6 +415,11 @@ fn finish_scene(
                 ("height_start_m", num(from)),
                 ("height_end_m", num(to)),
                 ("rise_m", num(to - from)),
+                (
+                    "displacement_xy_m",
+                    num((end.position_m[0] - start.position_m[0])
+                        .hypot(end.position_m[1] - start.position_m[1])),
+                ),
                 (
                     "tilt_change_deg",
                     num(cos_tilt.clamp(-1.0, 1.0).acos().to_degrees()),
@@ -451,8 +472,8 @@ fn finish_scene(
     argv.extend(["--seconds", &seconds]);
     let seed_text = seed.to_string();
     argv.extend(["--seed", &seed_text, "--worlds", "1"]);
-    if flat {
-        argv.extend(["--scene", "flat"]);
+    if let Some(name) = req.args.get("scene").and_then(Tree::as_str) {
+        argv.extend(["--scene", name]);
     }
     if let Some(hold) = hold.as_deref() {
         argv.extend(["--hold", hold]);
@@ -505,6 +526,7 @@ fn finish_scene(
 
 #[derive(Default)]
 struct Totals {
+    friction: Option<GroundFriction>,
     contacts_end: usize,
     contacts_most: usize,
     merged: usize,
@@ -556,12 +578,32 @@ fn step_length(step_s: f64) -> Result<(i64, i64, Rational), HandlerFault> {
         })
 }
 
+/// Reject overflow and a positive decimal that underflows to zero.
+fn floor_friction(scene: &str) -> Result<f64, HandlerFault> {
+    if scene == "flat" {
+        return Ok(FLOOR_FRICTION);
+    }
+    let value = scene.strip_prefix("flat:").unwrap_or_default();
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|mu| mu.is_finite() && *mu >= 0.0)
+        .filter(|mu| *mu != 0.0 || value.bytes().all(|b| matches!(b, b'0' | b'.')))
+        .ok_or_else(|| {
+            bad_input(
+                "scene",
+                scene,
+                "flat or flat:<finite non-negative friction>",
+            )
+        })
+}
+
 /// A scene in its starting pose, and the constant control that goes with it.
 struct Prepared {
     scene: RefereeScene,
     control: Vec<f64>,
-    /// Height and friction of the added floor.
-    ground: Option<(f64, f64)>,
+    /// Height, friction and priority of the added floor.
+    ground: Option<(f64, f64, i32)>,
     /// Whether servos were added, because the file has no controls of its own.
     servos: bool,
 }
@@ -570,7 +612,7 @@ fn prepare(
     file: &str,
     is_mjcf: bool,
     stands_as_loaded: bool,
-    flat: bool,
+    floor: Option<f64>,
     hold: Option<&str>,
 ) -> Result<Prepared, HandlerFault> {
     let options = SceneOptions::default();
@@ -623,7 +665,7 @@ fn prepare(
     }
 
     let mut ground = None;
-    if flat {
+    if let Some(friction) = floor {
         if scene.has_fixed_shapes() {
             return Err(bad_input(
                 "scene",
@@ -639,8 +681,15 @@ fn prepare(
                 "a robot whose file has collision shapes",
             )
         })?;
-        scene.add_ground(height, FLOOR_FRICTION).map_err(refuse)?;
-        ground = Some((height, FLOOR_FRICTION));
+        let priority = if frob_core::planted!(crate::planted::CATALOG, "nc-2692") {
+            0
+        } else {
+            FLOOR_PRIORITY
+        };
+        scene
+            .add_ground_with_priority(height, friction, priority)
+            .map_err(refuse)?;
+        ground = Some((height, friction, priority));
     }
     Ok(Prepared {
         scene,

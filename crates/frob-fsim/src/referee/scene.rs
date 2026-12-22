@@ -21,6 +21,8 @@
 //!   are converted on loading.
 
 use fs_contact::broad_phase::MAX_SWEEP_ITEMS;
+use fs_contact::impedance::combine_contact_materials_with_policy;
+use fs_contact::primal_proximal::ContactDim;
 use fs_ga::{Quat, Se3, So3, Vec3};
 use fs_io::mjcf::{MjcfKeyframe, MjcfOption, MjcfSolRef, parse_mjcf_str};
 use fs_io::urdf::UrdfParseOptions;
@@ -31,7 +33,8 @@ use fs_runtime::robotics_import::{
     LoadedRoboticsScene, RoboticsImportOptions, RoboticsSceneCheckpoint,
 };
 use fs_runtime::robotics_world::{
-    ContactOutcome, ContactRegime, WorldCommand, WorldGeom, WorldShape, WorldStepReport,
+    ContactMaterial, ContactOutcome, ContactPairOverride, ContactRegime, SolverImp, SolverRef,
+    WorldCommand, WorldGeom, WorldShape, WorldStepReport,
 };
 
 use super::profile::ContactProfile;
@@ -44,6 +47,8 @@ pub const SERVO_FULL_EFFORT_AT: f64 = 0.3;
 pub const SERVO_DAMPING_TIME_S: f64 = 0.03;
 /// The importer stands in a huge number for an effort limit the file does not state.
 const UNSTATED_EFFORT: f64 = 1.0e6;
+/// An added floor wins over an ordinary shape (priority zero). Explicit robot priorities still count.
+pub const FLOOR_PRIORITY: i32 = 1;
 
 /// The robots that come with the product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +142,38 @@ pub struct SceneCapacity {
     pub contacts_per_pair: usize,
 }
 
+/// Whose material decided the sliding friction. A tie mixes both materials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrictionSource {
+    Floor,
+    Robot,
+    Both,
+}
+
+/// Extremes of the sliding coefficients actually used at contacts with the added floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundFriction {
+    pub least: f64,
+    pub most: f64,
+    pub decided_by: FrictionSource,
+}
+
+impl GroundFriction {
+    /// Combine contacts within a step or across steps, including changes in who decides.
+    #[must_use]
+    pub fn combine(self, other: Self) -> Self {
+        Self {
+            least: self.least.min(other.least),
+            most: self.most.max(other.most),
+            decided_by: if self.decided_by == other.decided_by {
+                self.decided_by
+            } else {
+                FrictionSource::Both
+            },
+        }
+    }
+}
+
 /// One solved contact point.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SceneContact {
@@ -206,6 +243,7 @@ pub struct SceneCheckpoint(RoboticsSceneCheckpoint);
 /// A loaded, steppable scene.
 pub struct RefereeScene {
     scene: LoadedRoboticsScene,
+    ground_geoms: Vec<usize>,
     facts: SceneFacts,
     notes: Vec<ImportNote>,
     servos: Vec<Servo>,
@@ -280,6 +318,7 @@ impl RefereeScene {
         };
         Ok(Self {
             scene,
+            ground_geoms: Vec::new(),
             facts,
             notes,
             servos: Vec::new(),
@@ -315,8 +354,26 @@ impl RefereeScene {
 
     /// Add a horizontal ground plane at height `z_m`.
     pub fn add_ground(&mut self, z_m: f64, friction: f64) -> Result<(), RefereeRefusal> {
+        self.add_ground_with_priority(z_m, friction, FLOOR_PRIORITY)
+    }
+
+    /// Add a plane with a stated material priority. Equal priorities use the engine's mix rule.
+    pub fn add_ground_with_priority(
+        &mut self,
+        z_m: f64,
+        friction: f64,
+        priority: i32,
+    ) -> Result<(), RefereeRefusal> {
         finite("ground.z_m", &[z_m])?;
         finite("ground.friction", &[friction])?;
+        if friction < 0.0 {
+            return Err(RefereeRefusal::new(
+                RefereeRefusalKind::InvalidParameter {
+                    field: "ground.friction",
+                },
+                format!("ground friction must be non-negative, got {friction}"),
+            ));
+        }
         let pose = Se3::from_parts(So3::identity(), Vec3::new(0.0, 0.0, z_m)).map_err(upstream)?;
         let plane = WorldGeom::new(
             None,
@@ -324,9 +381,140 @@ impl RefereeScene {
             WorldShape::Primitive(ColliderShape::Plane),
             friction,
         );
-        self.scene.world.add_geom(plane).map_err(upstream)?;
+        // A priority selects the whole material. Keep the profile's normal solve and retain
+        // spin and roll from the old equal-priority mix for each foot independently.
+        let slide = ContactMaterial::from_sliding_mu(friction)
+            .with_priority(priority)
+            .with_condim(ContactDim::Slide3)
+            .with_solref(SolverRef::Standard {
+                timeconst_s: self.profile.contact_timeconst_s,
+                dampratio: 1.0,
+            })
+            .with_solimp(SolverImp::default());
+        let world = &mut self.scene.world;
+        let policy = world.config().contact_mix_policy();
+        let mut material = slide;
+        let mut pairs = Vec::new();
+        let mut losses = std::collections::BTreeMap::new();
+        for id in 0..world.geom_count() {
+            let Some(g) = world.geom(id) else { continue };
+            // Explicit pairs bypass collision masks, so never create one for a filtered shape.
+            if !g.enabled
+                || g.link.is_none()
+                || (g.contype & plane.conaffinity == 0 && plane.contype & g.conaffinity == 0)
+            {
+                continue;
+            }
+            let foot = g.material.unwrap_or_else(|| {
+                ContactMaterial::from_sliding_mu(g.friction_mu)
+                    .with_condim(g.condim)
+                    .with_margin_m(g.margin_m)
+            });
+            let mut pair = combine_contact_materials_with_policy(&foot, &slide, None, policy)
+                .map_err(upstream)?;
+            if foot.priority < priority {
+                let old = combine_contact_materials_with_policy(
+                    &foot,
+                    &slide.with_priority(0),
+                    None,
+                    policy,
+                )
+                .map_err(upstream)?;
+                pair.condim = old.condim;
+                pair.friction[2..].copy_from_slice(&old.friction[2..]);
+                pair.adhesion_n = old.adhesion_n;
+                if foot.solimp != slide.solimp {
+                    losses.insert(id, foot.solimp);
+                }
+            }
+            if pair.condim as usize > material.condim as usize {
+                material.condim = pair.condim;
+                material.friction[2..].copy_from_slice(&pair.friction[2..]);
+            }
+            pairs.push((id, foot, pair));
+        }
+        let id = world.add_geom(plane.with_material(material)).map_err(upstream)?;
+        for (other, foot, pair) in pairs {
+            // Homogeneous feet use the plane directly. Don't transfer a six-dimensional
+            // foot's drag to a three-dimensional foot or a different six-dimensional foot.
+            let common = combine_contact_materials_with_policy(&foot, &material, None, policy)
+                .map_err(upstream)?;
+            if common != pair {
+                let exact = ContactPairOverride {
+                    condim: pair.condim,
+                    friction: pair.friction,
+                    solref: pair.solref,
+                    solref_friction: pair.solref_friction,
+                    solimp: pair.solimp,
+                    margin_m: pair.margin_m,
+                    gap_m: pair.gap_m,
+                    adhesion_n: pair.adhesion_n,
+                };
+                world.add_pair_override(id, other, exact).map_err(upstream)?;
+            }
+        }
+        if !losses.is_empty() {
+            let names: std::collections::BTreeMap<_, _> = self
+                .scene
+                .geom_id_by_name
+                .iter()
+                .map(|(name, id)| (*id, name))
+                .collect();
+            for (shape, imp) in losses {
+                self.notes.push(ImportNote {
+                    kind: "floor-solimp",
+                    item: names.get(&shape).map_or_else(|| format!("geom[{shape}]"), |s| s.to_string()),
+                    detail: format!(
+                        "floor priority {priority} replaces geom[{shape}] solimp {imp:?} with {:?} at floor contacts",
+                        slide.solimp
+                    ),
+                });
+            }
+        }
+        self.ground_geoms.push(id);
         self.facts.geoms += 1;
         Ok(())
+    }
+
+    /// Read the solver's last contact records. Robot self-contacts and static shapes imported
+    /// from a file are not evidence of a contact with an added plane.
+    #[must_use]
+    pub fn ground_friction(&self) -> Option<GroundFriction> {
+        if self.ground_geoms.is_empty() {
+            return None;
+        }
+        let world = &self.scene.world;
+        let priority = |id| world.geom(id).map(|g| g.material.map_or(0, |m| m.priority));
+        world
+            .last_contacts()
+            .iter()
+            .filter_map(|c| {
+                let (a, b) = (c.geom_a?, c.geom_b?);
+                let (floor, robot) = match (
+                    self.ground_geoms.contains(&a),
+                    self.ground_geoms.contains(&b),
+                ) {
+                    (true, false) => (a, b),
+                    (false, true) => (b, a),
+                    _ => return None,
+                };
+                let decided_by = match priority(floor)?.cmp(&priority(robot)?) {
+                    std::cmp::Ordering::Greater => FrictionSource::Floor,
+                    std::cmp::Ordering::Less => FrictionSource::Robot,
+                    std::cmp::Ordering::Equal => FrictionSource::Both,
+                };
+                let (x, y) = if c.condim == ContactDim::Normal1 {
+                    (0.0, 0.0)
+                } else {
+                    (c.friction[0], c.friction[1])
+                };
+                Some(GroundFriction {
+                    least: x.min(y),
+                    most: x.max(y),
+                    decided_by,
+                })
+            })
+            .reduce(GroundFriction::combine)
     }
 
     /// Add a position servo to a hinge or slide joint: `effort = kp (target - q) - kd v`, solved
@@ -965,6 +1153,134 @@ fn upstream(error: impl std::fmt::Display) -> RefereeRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // URDF has no initial velocity. Give its free joint the same launch as the MJCF box.
+    const BOX_URDF: &str = r#"<robot name="slider"><link name="box">
+        <inertial><mass value="2"/>
+          <inertia ixx="0.008333333333333333" iyy="0.008333333333333333" izz="0.013333333333333334"
+                   ixy="0" ixz="0" iyz="0"/>
+        </inertial>
+        <collision><geometry><box size="0.2 0.2 0.1"/></geometry></collision>
+      </link></robot>"#;
+    const BOX_MJCF: &str = r#"<mujoco><worldbody><body name="box"><freejoint/>
+        <geom type="box" size="0.1 0.1 0.05" mass="2"/>
+      </body></worldbody></mujoco>"#;
+
+    fn sliding_box_on_added_floor(mu: f64) {
+        const SPEED: f64 = 2.0;
+        let options = SceneOptions::default();
+        for (format, mut scene) in [
+            ("URDF", RefereeScene::from_urdf(BOX_URDF, &options).unwrap()),
+            ("MJCF", RefereeScene::from_mjcf(BOX_MJCF, &options).unwrap()),
+        ] {
+            scene.add_ground(-0.05, mu).unwrap();
+            let world = &mut scene.scene.world;
+            let q = world.qpos().to_vec();
+            world
+                .reset_state(0.0, &q, &[SPEED, 0.0, 0.0, 0.0, 0.0, 0.0])
+                .unwrap();
+            let start = scene.link_motion("box").unwrap();
+            assert!((start.linear_m_s[0] - SPEED).abs() < 1e-12);
+            for _ in 0..750 {
+                scene.step(&[], Rational::from_raw(1, 500)).unwrap();
+            }
+            let end = scene.link_motion("box").unwrap();
+            let distance = end.position_m[0] - start.position_m[0];
+            let expected = SPEED * SPEED / (2.0 * mu * 9.81);
+            assert!(
+                (distance / expected - 1.0).abs() < 0.02,
+                "{format} floor {mu}: slid {distance} m, expected {expected} m"
+            );
+            assert!(end.linear_m_s[0].abs() < 1e-3, "{format}: {end:?}");
+            assert_eq!(
+                scene.ground_friction(),
+                Some(GroundFriction {
+                    least: mu,
+                    most: mu,
+                    decided_by: FrictionSource::Floor,
+                }),
+                "{format}: floor {mu}"
+            );
+        }
+    }
+
+    #[test]
+    fn sliding_box_stops_on_added_floor_at_point_four() {
+        sliding_box_on_added_floor(0.4);
+    }
+
+    #[test]
+    fn sliding_box_stops_on_added_floor_at_point_two() {
+        sliding_box_on_added_floor(0.2);
+    }
+
+    #[test]
+    fn sliding_box_stops_on_added_floor_at_point_eight() {
+        sliding_box_on_added_floor(0.8);
+    }
+
+    #[test]
+    fn added_floor_respects_priorities_and_reports_the_solved_coefficients() {
+        use FrictionSource::{Both, Floor, Robot};
+
+        for (robot, floor, mu, expected, source) in [
+            (0, 0, 0.4, 0.5, Both),
+            (0, 1, 0.4, 0.4, Floor),
+            (1, 1, 0.4, 0.5, Both),
+            (1, 1, 0.8, 0.8, Both),
+            (2, 1, 0.8, 0.5, Robot),
+        ] {
+            let xml = BOX_MJCF.replace(
+                "<geom ",
+                &format!(r#"<geom priority="{robot}" friction="0.5 0 0" "#),
+            );
+            let mut scene = RefereeScene::from_mjcf(&xml, &SceneOptions::default()).unwrap();
+            scene.add_ground_with_priority(-0.05, mu, floor).unwrap();
+            assert_eq!(scene.ground_friction(), None);
+            for _ in 0..10 {
+                scene.step(&[], Rational::from_raw(1, 500)).unwrap();
+            }
+            assert_eq!(
+                scene.ground_friction(),
+                Some(GroundFriction {
+                    least: expected,
+                    most: expected,
+                    decided_by: source,
+                }),
+                "robot priority {robot}, floor priority {floor}, floor friction {mu}"
+            );
+            for contact in scene.scene.world.last_contacts() {
+                assert_eq!(contact.condim, ContactDim::Slide3);
+            }
+        }
+    }
+
+    #[test]
+    fn added_floor_uses_the_profile_and_refuses_invalid_friction_before_insertion() {
+        let options = SceneOptions {
+            profile: ContactProfile::named("round-pgs-noslip-stiff").unwrap(),
+            ..SceneOptions::default()
+        };
+        let mut scene = RefereeScene::from_urdf(BOX_URDF, &options).unwrap();
+        let before = scene.facts().geoms;
+        for mu in [-0.01, f64::NAN, f64::INFINITY] {
+            assert!(scene.add_ground(-0.05, mu).is_err());
+        }
+        assert_eq!(scene.facts().geoms, before);
+        scene.add_ground(-0.05, 0.0).unwrap();
+        let floor = scene.scene.world.geom(before as usize).unwrap();
+        let material = floor.material.unwrap();
+        assert_eq!(material.priority, 1);
+        assert_eq!(material.condim, ContactDim::Slide3);
+        assert_eq!(material.solimp, SolverImp::default());
+        assert_eq!(
+            material.solref,
+            SolverRef::Standard {
+                timeconst_s: options.profile.contact_timeconst_s,
+                dampratio: 1.0,
+            }
+        );
+    }
 
     #[test]
     fn capacity_refusal_names_both_numbers() {

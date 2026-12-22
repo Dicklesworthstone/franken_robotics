@@ -7228,3 +7228,15 @@ feature = "frob-conformance/nc-2691"
 due = "M4"
 state = "runnable"
 registered = true
+
+[[control]]
+id = "NC-2692"
+seed = "GATE-TRAC-01"
+gate = ["GATE-TRAC-01"]
+kind = "mutation"
+target = "frob-verbs::handlers::sim_run::scene::prepare"
+defect = "Leave the added flat floor at priority zero so a robot's default friction wins"
+expect = "The sliding box stops short of the closed form on floors of friction 0.2 and 0.4"
+feature = "frob-verbs/nc-2692"
+due = "M2"
+state = "runnable"

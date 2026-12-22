@@ -650,13 +650,13 @@ crates = [\"fs-ga\", \"fs-math\", \"fs-qty\", \"fs-rand\", \"fs-blake3\", \"fs-i
             // 3. Bedrock crate with a non-default feature absent from `features_allowed` -> refused.
             let unlisted = BedrockEnv::new("feat-unlisted");
             unlisted.write_workspace(&["crates/*"]);
-            unlisted.write_sibling_crate("fs-simd", "[features]\nfrontier-sme2 = []\n");
+            unlisted.write_sibling_crate("fs-simd", "[features]\nwide-lanes = []\n");
             unlisted.write_crate(
                 "crates/frob-lie",
                 "frob-lie",
                 1,
                 1,
-                "[dependencies]\nfs-simd = { path = \"../../../frankensim/crates/fs-simd\", default-features = false, features = [\"frontier-sme2\"] }\n",
+                "[dependencies]\nfs-simd = { path = \"../../../frankensim/crates/fs-simd\", default-features = false, features = [\"wide-lanes\"] }\n",
                 "",
             );
             unlisted.write_stack_lock();
@@ -669,7 +669,7 @@ crates = [\"fs-ga\", \"fs-math\", \"fs-qty\", \"fs-rand\", \"fs-blake3\", \"fs-i
                 vec![RULE_FSIM_BEDROCK_FEATURE]
             );
             assert!(
-                out_unlisted.findings[0].message.contains("frontier-sme2"),
+                out_unlisted.findings[0].message.contains("wide-lanes"),
                 "finding must name unlisted feature: {:?}",
                 out_unlisted.findings[0]
             );
@@ -679,7 +679,7 @@ crates = [\"fs-ga\", \"fs-math\", \"fs-qty\", \"fs-rand\", \"fs-blake3\", \"fs-i
                 .expect("read real contract.toml");
             let listed = real.replace(
                 "[bedrock_direct.rules.fs-simd]\nfeatures_allowed = []",
-                "[bedrock_direct.rules.fs-simd]\nfeatures_allowed = [\"frontier-sme2\"]",
+                "[bedrock_direct.rules.fs-simd]\nfeatures_allowed = [\"wide-lanes\"]",
             );
             assert_ne!(listed, real, "must update fs-simd features_allowed");
             unlisted.write_fsim_contract(&listed);

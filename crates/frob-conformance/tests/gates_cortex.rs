@@ -132,9 +132,11 @@ fn live() -> Register {
     load_register(&workspace_root().join(GATES_REL)).expect("load registries/gates.toml")
 }
 
+#[track_caller]
 fn row<'a>(reg: &'a Register, id: &str) -> &'a GateRow {
     reg.get(id)
-        .unwrap_or_else(|| panic!("{id} missing from {GATES_REL}"))
+        .ok_or(id)
+        .expect("gate missing from registries/gates.toml")
 }
 
 /// The Cortex owner declarations, by gate, each of which must be in `frob-learn`.
@@ -292,6 +294,16 @@ mod gates_cortex {
             declared.keys().cloned().collect::<BTreeSet<_>>(),
             GATES.iter().map(|g| gate_id(g.0)).collect()
         );
+        // The general agreement check compares only the milestone names.
+        // Keep the scope too, including the pilot reference on the M3 part.
+        for (id, decl) in &declared {
+            let parts: Vec<_> = row(&reg, id)
+                .parts
+                .iter()
+                .map(|p| format!("{}: {}", p.milestone, p.scope.as_deref().unwrap_or("whole")))
+                .collect();
+            assert_eq!(decl.milestone_parts, parts, "{id}");
+        }
 
         // A declaration that moves a milestone is a finding.
         let mut moved = collected.clone();
@@ -344,6 +356,40 @@ mod gates_cortex {
         }
     }
 
+    // A syntactically complete 'killed' part can outlive the decision that
+    // authorized it. Replay from the failed parts so a missing, superseded or
+    // differently scoped decision cannot justify a withdrawal.
+    fn unsupported_kills(reg: &Register) -> Vec<String> {
+        let mut replay = reg.clone();
+        for r in &mut replay.gates {
+            if r.id.starts_with("GATE-CORTEX-") {
+                for part in &mut r.parts {
+                    if part.status == Status::Killed {
+                        part.status = Status::Fail;
+                    }
+                }
+            }
+        }
+        let applied = apply_decisions(&replay);
+        let mut unsupported = Vec::new();
+        for r in reg
+            .gates
+            .iter()
+            .filter(|r| r.id.starts_with("GATE-CORTEX-"))
+        {
+            for (part, expected) in r.parts.iter().zip(&row(&applied, &r.id).parts) {
+                if part.status == Status::Killed
+                    && (expected.status != Status::Killed
+                        || part.kill_gate != expected.kill_gate
+                        || part.fallback != expected.fallback)
+                {
+                    unsupported.push(r.id.clone());
+                }
+            }
+        }
+        unsupported
+    }
+
     #[test]
     fn decisions_and_status_agree() {
         let reg = live();
@@ -364,6 +410,7 @@ mod gates_cortex {
             })
             .collect();
         assert!(violations.is_empty(), "{violations:?}");
+        assert_eq!(unsupported_kills(&reg), Vec::<String>::new());
 
         // N40-03 step 7 applies only to failing parts of the current reading.
         // A withdrawn capability must name the fallback and the deciding ADR.
@@ -439,6 +486,15 @@ mod gates_cortex {
                 .is_some_and(|d| d.contains(&fired.adr))
         );
         assert_eq!(row(&applied, untouched).parts[0].status, Status::NotRun);
+        assert!(unsupported_kills(&applied).is_empty());
+        let mut orphaned = applied.clone();
+        orphaned
+            .get_mut(kernel)
+            .expect("decision")
+            .kill
+            .decisions
+            .clear();
+        assert_eq!(unsupported_kills(&orphaned), [target]);
         trial
             .get_mut(kernel)
             .expect("kernel decision")
@@ -455,6 +511,8 @@ mod gates_cortex {
             row(&apply_decisions(&trial), target).parts[0].status,
             Status::Fail
         );
+        trial.get_mut(target).expect("backward parity").parts[0] = killed.clone();
+        assert_eq!(unsupported_kills(&trial), [target]);
     }
 
     #[test]
@@ -711,20 +769,31 @@ mod gates_cortex {
     }
 
     /// The numbers the chapter's table states and a recording session reads, by gate.
-    const NUMBERS: [(u32, &[&str]); 14] = [
+    const NUMBERS: [(u32, &[&str]); 20] = [
         (2, &["0.00001", "1000"]),
         (3, &["0.7"]),
         (5, &["1.25"]),
-        (8, &["0.25", "32/9", "1.25", "1.6"]),
+        (6, &["0", "9.9", "500", "1000"]),
+        (7, &["3"]),
+        (8, &["1000", "0.25", "32/9", "1.25", "1.6"]),
+        (9, &["3"]),
         (10, &["10000"]),
         (11, &["0.70", "0.20", "0.95", "0.80"]),
+        (12, &["10"]),
         (13, &["12", "4", "0.20", "0.95", "0.05", "10"]),
         (14, &["0.90"]),
         (15, &["0.10"]),
+        (16, &["1000"]),
         (17, &["1.3"]),
-        (18, &["0.005", "0.6655", "100000", "64"]),
+        (18, &["2", "12", "29", "0.005", "0.6655", "100000", "64"]),
         (19, &["100"]),
-        (21, &["41/45"]),
+        (
+            20,
+            &[
+                "2000", "0.89", "50", "30", "0.785", "3", "0.05", "0.01", "36", "46", "74", "103",
+            ],
+        ),
+        (21, &["41/45", "0", "2", "3", "1"]),
         (22, &["0.35", "0.5", "0.60"]),
     ];
 
@@ -747,11 +816,6 @@ mod gates_cortex {
                 assert!(have.iter().any(|h| h == x), "{}: {x}", gate_id(n));
             }
         }
-        let twenty = &owners["GATE-CORTEX-20"].threshold_numbers;
-        for x in ["0.785", "3", "0.05", "36", "46", "74", "103"] {
-            assert!(twenty.iter().any(|h| h == x), "GATE-CORTEX-20: {x}");
-        }
-
         // The register's brief and the full criterion hold no number the declaration omits.
         let reg = live();
         for (id, decl) in &owners {

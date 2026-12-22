@@ -503,6 +503,48 @@ fn mutation_targets_follow_the_isolated_run() {
     probe("frob-ka1-run2", "run2", "nc-0534", true);
     probe("frob-ka1-run1", "run2", "nc-0534", false);
     probe("global", "", "nc-0534", false);
+
+    // FROB_PLANTED_TARGET_DIR shares one isolated target/planted directory across suites
+    // when distinct from CARGO_TARGET_DIR, and refuses when equal to CARGO_TARGET_DIR.
+    let prod_dir = base.join("product-run");
+    let planted_dir = prod_dir.join("planted");
+    let ok_shared = std::process::Command::new(env::current_exe().unwrap())
+        .args(["--exact", "mutation_targets_follow_the_isolated_run"])
+        .env("FROB_TEST_TARGET_PROBE", "nc-0534")
+        .env("RCH_TARGET_BASE", &base)
+        .env("E2E_RUN_ID", "")
+        .env("CARGO_TARGET_DIR", &prod_dir)
+        .env("CARGO_BUILD_BUILD_DIR", &prod_dir)
+        .env("FROB_PLANTED_TARGET_DIR", &planted_dir)
+        .env("FROB_TEST_TARGET_EXPECTED", &planted_dir)
+        .output()
+        .unwrap();
+    assert!(
+        ok_shared.status.success()
+            && String::from_utf8_lossy(&ok_shared.stdout).contains("1 passed"),
+        "distinct FROB_PLANTED_TARGET_DIR must be honored: {ok_shared:?}"
+    );
+
+    let refused_equal = std::process::Command::new(env::current_exe().unwrap())
+        .args(["--exact", "mutation_targets_follow_the_isolated_run"])
+        .env("FROB_TEST_TARGET_PROBE", "nc-0534")
+        .env("RCH_TARGET_BASE", &base)
+        .env("E2E_RUN_ID", "")
+        .env("CARGO_TARGET_DIR", &prod_dir)
+        .env("CARGO_BUILD_BUILD_DIR", &prod_dir)
+        .env("FROB_PLANTED_TARGET_DIR", &prod_dir)
+        .env("FROB_TEST_TARGET_EXPECTED", &prod_dir)
+        .output()
+        .unwrap();
+    let refused_out = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&refused_equal.stdout),
+        String::from_utf8_lossy(&refused_equal.stderr)
+    );
+    assert!(
+        !refused_equal.status.success() && refused_out.contains("must not share"),
+        "FROB_PLANTED_TARGET_DIR equal to CARGO_TARGET_DIR must be refused: {refused_out}"
+    );
 }
 
 // ============================================================================

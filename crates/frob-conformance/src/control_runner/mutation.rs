@@ -803,7 +803,8 @@ pub fn build_test_executable_once(
     cmd.args(["-p", package, "--features", features, "--test", test_target])
         .env("CARGO_TARGET_DIR", target_dir)
         .env("CARGO_BUILD_BUILD_DIR", target_dir)
-        .env("CARGO_TERM_COLOR", "never");
+        .env("CARGO_TERM_COLOR", "never")
+        .env_remove(PLANTED_ENV_VAR);
 
     let output = cmd.output().map_err(|e| {
         format!("failed to spawn cargo --no-run for `{package}/{test_target}`: {e}")
@@ -1019,6 +1020,12 @@ pub fn inspect_cargo_args(
     args
 }
 
+fn same_target_dir(a: &Path, b: &Path) -> bool {
+    let norm =
+        |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.components().collect::<PathBuf>());
+    norm(a) == norm(b)
+}
+
 // A tier process lasts one selector. For an isolated E2E run, keep the
 // compiled dependencies across selectors, never the result of a test.
 // Require the run's own target, not a user's global Cargo directory.
@@ -1034,6 +1041,25 @@ fn mutation_target() -> PathBuf {
         && env::var_os("CARGO_BUILD_BUILD_DIR").is_none_or(|dir| Path::new(&dir) == parent)
     {
         return parent.join("control-runner");
+    }
+    if let Some(shared) = env::var_os("FROB_PLANTED_TARGET_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+            if let Some(prod) = env::var_os(key)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+            {
+                assert!(
+                    !same_target_dir(&shared, &prod),
+                    "FROB_PLANTED_TARGET_DIR ({}) must not share the product run's {key} ({})",
+                    shared.display(),
+                    prod.display()
+                );
+            }
+        }
+        return shared;
     }
     let base = env::var_os("RCH_TARGET_BASE")
         .or_else(|| env::var_os("TMPDIR"))

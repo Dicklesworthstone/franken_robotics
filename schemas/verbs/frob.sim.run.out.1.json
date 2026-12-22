@@ -72,6 +72,9 @@
           "description": "The floor that scene flat added.",
           "type": ["object", "null"],
           "required": ["height_m", "friction", "solved_friction", "decided_by"],
+          "if": {"properties": {"solved_friction": {"type": "null"}}},
+          "then": {"properties": {"decided_by": {"type": "null"}}},
+          "else": {"properties": {"decided_by": {"type": "string"}}},
           "properties": {
             "height_m": {"type": "number"},
             "friction": {"type": "number", "minimum": 0, "description": "Requested sliding friction of the added floor."},

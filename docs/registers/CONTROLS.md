@@ -593,5 +593,6 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2689 | KA-703 | GATE-ATEL-13 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_703 |
 | NC-2690 | KA-703 | GATE-ATEL-13 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_703 |
 | NC-2691 | KA-706 | GATE-ATEL-09 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_706 |
+| NC-2692 | GATE-TRAC-01 | GATE-TRAC-01 | mutation | M2 | runnable | — | frob-verbs::handlers::sim_run::scene::prepare |
 
-Summary: 588 controls (obligation: 317, runnable: 271; history records: 0).
+Summary: 589 controls (obligation: 317, runnable: 272; history records: 0).

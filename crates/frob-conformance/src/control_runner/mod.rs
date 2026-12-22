@@ -579,6 +579,30 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     if exp == "expected Reject(kind.unknown, FROB-REF-823), got Accept" {
         return obs.lines().any(|line| line.trim() == exp);
     }
+    // NC-2692 runs two sliding laws. The first decimal in the expectation is an
+    // input, so a refusal quoting it or a failure of just one law proves nothing.
+    if exp == "The sliding box stops short of the closed form on floors of friction 0.2 and 0.4" {
+        let old_stop = 2.0_f64.powi(2) / (2.0 * 9.81); // old mix chose mu = 1
+        return [0.2, 0.4].into_iter().all(|mu| {
+            let prefix = format!("sliding box on floor {mu} stopped at ");
+            obs.lines().any(|line| {
+                let Some((measured, expected)) = line
+                    .trim()
+                    .strip_prefix(&prefix)
+                    .and_then(|s| s.strip_suffix(" m"))
+                    .and_then(|s| s.split_once(" m, expected "))
+                else {
+                    return false;
+                };
+                let (Ok(distance), Ok(target)) = (measured.parse::<f64>(), expected.parse::<f64>())
+                else {
+                    return false;
+                };
+                (distance / old_stop - 1.0).abs() < 0.02
+                    && (target / (old_stop / mu) - 1.0).abs() < 1e-12
+            })
+        });
+    }
     let exp_lower = exp.to_ascii_lowercase();
     let obs_lower = obs.to_ascii_lowercase();
 

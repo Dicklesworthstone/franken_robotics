@@ -191,10 +191,24 @@ fn flat_floor_control_runs_the_slider_laws_with_the_referee_linked() {
         ]),
         "{args:?}"
     );
-    assert!(!expect_matches(
-        &control.expect,
-        "could not open the input file"
-    ));
+    let ice =
+        "sliding box on floor 0.2 stopped at 0.20240873989224922 m, expected 1.019367991845056 m";
+    let smooth =
+        "sliding box on floor 0.4 stopped at 0.20240873989224922 m, expected 0.509683995922528 m";
+    let both = format!("test output\n{smooth}\n\n{ice}\n");
+    assert!(expect_matches(&control.expect, &both));
+    for incomplete in [
+        "could not open the input file",
+        "refused floor 0.2 and floor 0.4",
+        ice,
+        smooth,
+        &format!("{ice}\n{ice}"),
+        &both.replacen("0.20240873989224922", "0.9", 1),
+        &both.replace("0.509683995922528", "0.1"),
+        &both.replace("0.20240873989224922", "NaN"),
+    ] {
+        assert!(!expect_matches(&control.expect, incomplete), "{incomplete}");
+    }
 }
 
 fn parse_gates(raw: &str) -> GateRegistry {

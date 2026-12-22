@@ -96,7 +96,15 @@ To put a robot on the ground, name a scene and a pose to hold, or give a robot f
 ```sh
 frob sim run g1 --tier referee --scene flat --hold home --key stand-g1 --json
 frob sim run my_robot.urdf --tier referee --scene flat --key my-robot --json
+frob sim run my_robot.urdf --tier referee --scene flat:0.4 --key low-friction --json
 ```
+
+`--scene flat` requests a sliding friction coefficient of 0.8. Use `flat:0.4` to request 0.4.
+The added floor has contact priority 1. A robot shape at the same priority shares the decision
+and a higher priority wins. In `result.scene.ground`, compare the requested `friction` with
+`solved_friction.least` and `solved_friction.most` across the run. `decided_by` identifies the
+floor, the robot or both. With no floor contacts, `solved_friction` and `decided_by` are null.
+Omit `--scene` for a file with its own floor. In that case `ground` is null.
 
 `g1` and `quadruped-12` are built in. A robot file is MJCF (`.xml`) or URDF (`.urdf`), named by a path
 inside the working directory. In the answer, `result.scene.support` compares the force the floor
@@ -557,7 +565,7 @@ say what a gate has recorded.
 | GATE-TETHER-14            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TETHER-15            | design-comparison | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TETHER-16            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 3 caught       | —            |
+| GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-TRAC-02              | parity            | M1                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-03              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-04              | known-answer      | M2                                  | open                   |              | 0 of 4 caught       | —            |

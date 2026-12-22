@@ -201,6 +201,31 @@ fn m0_run_input_contract() {
     );
 }
 
+#[test]
+fn ground_reports_a_decision_only_with_a_solved_friction() {
+    let row = lookup("sim.run").unwrap();
+    let raw = lookup_schema(row.output_schema.as_str()).unwrap();
+    let doc = Tree::parse(raw.as_bytes()).unwrap();
+    let ground = ["properties", "scene", "properties", "ground"]
+        .into_iter()
+        .fold(&doc, |tree, key| tree.get(key).unwrap());
+    let schema = Schema::compile(ground.clone()).unwrap();
+    schema.validate(&Tree::Null).unwrap();
+    let solved = r#"{"least":0.4,"most":0.4}"#;
+    for (value, source, valid) in [
+        ("null", "null", true),
+        (solved, r#""floor""#, true),
+        (solved, "null", false),
+        ("null", r#""floor""#, false),
+    ] {
+        let json = format!(
+            r#"{{"height_m":0,"friction":0.4,"solved_friction":{value},"decided_by":{source}}}"#
+        );
+        let result = schema.validate(&Tree::parse(json.as_bytes()).unwrap());
+        assert_eq!(result.is_ok(), valid, "{json} {result:?}");
+    }
+}
+
 // The NC-2692 runner selects these laws in a debug build with referee and planted.
 // Measure translation through the shared dispatcher before inspecting any reported mu.
 #[cfg(feature = "referee")]

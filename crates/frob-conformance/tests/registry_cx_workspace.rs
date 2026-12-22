@@ -1191,6 +1191,13 @@ fn boundary_is_not_a_control() {
         .iter_mut()
         .find(|r| r.id == "CX-359")
         .expect("CX-359");
+    assert!(
+        cx359_r5.plant[0]
+            .removed_check
+            .as_deref()
+            .is_some_and(|check| !check.trim().is_empty()),
+        "CX-359 must name the check before the Rule 5 plant removes it"
+    );
     cx359_r5.plant[0].removed_check = None;
     cx359_r5.plant[0].expect = Some("request is refused at the limit".to_owned());
     let tmp2 = scratch_dir("boundary_rule5");

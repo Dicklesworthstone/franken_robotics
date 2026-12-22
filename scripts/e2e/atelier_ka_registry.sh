@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N28-KA milestone=M1 labels=atelier,registry gates=GATE-GAUNT-02,GATE-ATEL-02,GATE-ATEL-05 seed=0 timeout_s=1800 needs=cpu plants=edited-truth,private-file,broken-equivalence
+# e2e: bead=N28-KA milestone=M1 labels=atelier,registry gates=GATE-GAUNT-02,GATE-ATEL-02,GATE-ATEL-05 seed=0 timeout_s=1800 needs=cpu plants=edited-truth,private-file,broken-equivalence,changed-bundle,missing-receipt
 #
 # End-to-end verification of the Atelier known-answer registry (N28-KA, KA-680..=KA-706).
 # Never mutates committed files or deletes files/dirs (Rule 6).
@@ -33,6 +33,7 @@ import pathlib, shutil, sys
 src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 for rel in [
     "crates/frob-conformance/registry/known_answers.toml",
+    "crates/frob-conformance/registry/pilots.toml",
     "crates/frob-conformance/registry/allocations.toml",
     "registries/gates.toml",
 ]:
@@ -55,7 +56,7 @@ PY
 _apply_n28_ka_plant() {
   local plant="$1" root="$2"
   python3 -B - "${plant}" "${root}" <<'PY'
-import pathlib, sys
+import pathlib, sys, tomllib
 plant, root = sys.argv[1], pathlib.Path(sys.argv[2])
 ka_p = root / "crates/frob-conformance/registry/known_answers.toml"
 raw = ka_p.read_text(encoding="utf-8")
@@ -73,6 +74,18 @@ elif plant == "broken-equivalence":
     nxt = raw.index('[[ka]]', s + 1)
     edited = raw[:s] + raw[s:nxt].replace('same_as = "KA-113"', 'same_as = ""', 1) + raw[nxt:]
     ka_p.write_text(edited, encoding="utf-8")
+elif plant == "changed-bundle":
+    path = root / "docs/derivations/atelier-camera-revalidate.md"
+    body = path.read_text(encoding="utf-8")
+    start = body.index("sha256:") + len("sha256:")
+    path.write_text(body[:start] + "0" * 64 + body[start + 64:], encoding="utf-8")
+elif plant == "missing-receipt":
+    # Keep PT-01 intact. KA-682 also needs PT-02 to support the spring loads.
+    path = ka_p.with_name("pilots.toml")
+    body = path.read_text(encoding="utf-8")
+    stance = next(p for p in tomllib.loads(body)["pilot"] if p["id"] == "PILOT-PT-02")
+    digest = stance["result"][0]["receipt"]
+    path.write_text(body.replace(digest, "blake3:" + "0" * 64, 1), encoding="utf-8")
 else:
     raise SystemExit(f"unknown plant: {plant}")
 PY
@@ -80,10 +93,14 @@ PY
 
 _audit_n28_ka_rows() {
   local root="$1"
-  python3 -B - "${root}" <<'PY'
-import math, pathlib, sys, tomllib
+  python3 -I -B - "${root}" "${E2E_REPO_ROOT}" <<'PY'
+import hashlib, json, pathlib, re, sys, tomllib, zipfile
 
 root = pathlib.Path(sys.argv[1])
+repo = pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(repo / "tools/oracle/design_canon"))
+from blake3_ref import hash_hex
+
 errors = []
 
 if (root / "crates/frob-conformance/registry/known_answers/atelier.toml").exists():
@@ -95,8 +112,56 @@ by_id = {r["id"]: r for r in ka_rows}
 
 equivs = {"KA-683": "KA-113", "KA-684": "KA-154", "KA-686": "KA-610", "KA-693": "KA-612", "KA-698": "KA-127"}
 no_ctrl = {"KA-694", "KA-703", "KA-706"}
-fact_rows = {"KA-682", "KA-686", "KA-699", "KA-701"}
+fact_rows = {
+    "KA-682": (("PILOT-PT-01", "PILOT-PT-02"), "mor/repro/P01-results.json"),
+    "KA-686": (("PILOT-PT-17",), "followups/wheel_sample.txt"),
+    "KA-699": (("PILOT-PT-11",), "information/reuse_check.txt"),
+    "KA-701": (("PILOT-PT-07",), "followups/docking_support.txt"),
+}
 removed_check_rows = {"KA-680", "KA-682", "KA-687"}
+pilot_file = root / "crates/frob-conformance/registry/pilots.toml"
+pilots = {p["id"]: p for p in tomllib.loads(pilot_file.read_text(encoding="utf-8"))["pilot"]}
+with zipfile.ZipFile(repo / "planning/astra-10x-reproduction.zip") as archive:
+    bundles = {path: hashlib.sha256(archive.read(path)).hexdigest() for _, path in fact_rows.values()}
+
+
+def reproduced(rid, derivation):
+    before = len(errors)
+    sources, member = fact_rows[rid]
+    text = derivation.read_text(encoding="utf-8")
+    front = tomllib.loads(text.split("+++", 2)[1])
+    if front.get("pilot") != sources[0]:
+        errors.append(f"{rid}: wrong source pilot")
+    digest = "sha256:" + bundles[member]
+    confirmed = True
+    for source in sources:
+        p = pilots[source]
+        if source not in text or member not in text or digest not in text or p["bundle_receipt"] != digest:
+            errors.append(f"changed-bundle: {rid} does not bind {source} to {member}")
+        if p["status"] != "reproduced":
+            confirmed = False
+            continue
+        protocol = "blake3:" + hash_hex((repo / p["protocol"]["path"]).read_bytes())
+        results = p.get("result", [])
+        if protocol != p["protocol"]["blake3"] or not any(r["archive_revision"] == p["tool"]["pin"] for r in results):
+            errors.append(f"{rid}: stale protocol or missing cited revision for {source}")
+        for result in results:
+            h = result["receipt"].removeprefix("blake3:")
+            path = repo / "receipts/pilots" / f"{h}.json"
+            if not re.fullmatch("[0-9a-f]{64}", h) or not path.is_file():
+                errors.append(f"missing-receipt: {rid} {source} {h}")
+                continue
+            raw = path.read_bytes()
+            receipt = json.loads(raw)
+            fields = ("archive_revision", "archive_digest", "bead", "protocol_blake3")
+            if (hash_hex(raw) != h or result["verdict"] != "reproduced"
+                    or result["protocol_blake3"] != protocol
+                    or any(receipt[k] != result[k] for k in fields)
+                    or receipt["values"] != {v["name"]: v["observed"] for v in result["values"]}):
+                errors.append(f"{rid}: {source} disagrees with receipt {h}")
+            if source == "PILOT-PT-11" and receipt["driver_stdout_sha256"]["reuse_check"] != bundles[member]:
+                errors.append(f"changed-bundle: {rid} camera replay does not match the per-state counts")
+    return confirmed and len(errors) == before
 
 for n in range(680, 707):
     rid = f"KA-{n}"
@@ -125,7 +190,7 @@ for n in range(680, 707):
     missing = []
     if is_no_ctrl or not ctrl.get("nc"):
         missing.append("control")
-    if is_fact:
+    if rid in fact_rows and (not dp.is_file() or not reproduced(rid, dp)):
         missing.append("rerun")
     elig = "obligation:" + "+".join(missing) if missing else "eligible"
     cls = "no_ctrl" if is_no_ctrl else ("fact" if is_fact else "design")
@@ -156,6 +221,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ -n "${FROB_N28_KA_BUILD_FREE:-}" ]; then export E2E_SMALL=1; fi
 e2e_init "atelier_ka_registry" "N28-KA"
 e2e_gate "GATE-GAUNT-02"
 e2e_gate "GATE-ATEL-02"
@@ -191,14 +257,17 @@ _run_verify_plant() {
   local rc=0
   _audit_n28_ka_rows "${pdir}" >"${pout}" 2>&1 || rc=$?
   local caught=0
-  if [ "${rc}" -ne 0 ] && grep -q -- "${plant}" "${pout}"; then
+  if [ "${rc}" -eq 1 ] && grep -q -- "^FAIL: ${plant}:" "${pout}"; then
     caught=1
   fi
   e2e_assert_eq "plant_${plant}_caught" "${caught}" "0"
-  exit 1
+  # The assertion must cause the failure. A missed plant must exit cleanly
+  # so the verifier can distinguish it from a detected fault.
+  exit 0
 }
 
-for _p in edited-truth private-file broken-equivalence; do
+PLANTS=(edited-truth private-file broken-equivalence changed-bundle missing-receipt)
+for _p in "${PLANTS[@]}"; do
   if e2e_plant "${_p}"; then
     _run_verify_plant "${_p}"
   fi
@@ -237,6 +306,7 @@ if [ "${DRY}" != "1" ]; then
 
   ROWS_TOTAL=0
   DESIGN_STATED_TOTAL=0
+  FACT_TOTAL=0
   FACT_RERUN_TOTAL=0
   NO_CTRL_TOTAL=0
   ELIGIBLE_LIVE_TOTAL=0
@@ -246,7 +316,10 @@ if [ "${DRY}" != "1" ]; then
     ROWS_TOTAL=$((ROWS_TOTAL + 1))
     case "${cls}" in
       design) DESIGN_STATED_TOTAL=$((DESIGN_STATED_TOTAL + 1)) ;;
-      fact) FACT_RERUN_TOTAL=$((FACT_RERUN_TOTAL + 1)) ;;
+      fact)
+        FACT_TOTAL=$((FACT_TOTAL + 1))
+        if [[ "$elig" == *rerun* ]]; then FACT_RERUN_TOTAL=$((FACT_RERUN_TOTAL + 1)); fi
+        ;;
       no_ctrl) NO_CTRL_TOTAL=$((NO_CTRL_TOTAL + 1)) ;;
       *) exit 2 ;;
     esac
@@ -259,7 +332,8 @@ if [ "${DRY}" != "1" ]; then
   done < "${AUDIT_TSV}"
   e2e_metric "entries_total" "${ROWS_TOTAL}" "count" "==" "27" --gate "GATE-GAUNT-02"
   e2e_metric "stated_control_design_rows" "${DESIGN_STATED_TOTAL}" "count" "==" "20" --gate "GATE-ATEL-02"
-  e2e_metric "fact_rerun_rows" "${FACT_RERUN_TOTAL}" "count" "==" "4" --gate "GATE-ATEL-02"
+  e2e_metric "fact_rows" "${FACT_TOTAL}" "count" "==" "4" --gate "GATE-ATEL-02"
+  e2e_metric "fact_rerun_rows" "${FACT_RERUN_TOTAL}" count --observe
   e2e_metric "no_stated_control_rows" "${NO_CTRL_TOTAL}" "count" "==" "3" --gate "GATE-ATEL-05"
   e2e_metric "eligible_live_rows" "${ELIGIBLE_LIVE_TOTAL}" count --observe
   e2e_metric "obligation_live_rows" "${OBLIGATIONS_LIVE_TOTAL}" count --observe
@@ -269,14 +343,14 @@ e2e_step "planted_defects" "Verify all 3 planted Atelier KA defects fail closed"
 PLANTS_CAUGHT=0
 PLANTS_FAILED=0
 if [ "${DRY}" != "1" ]; then
-  for _plant in edited-truth private-file broken-equivalence; do
+  for _plant in "${PLANTS[@]}"; do
     _pdir="${E2E_WORK_DIR}/inline-plant-${_plant}"
     _stage_scratch_tree "${E2E_REPO_ROOT}" "${_pdir}"
     _apply_n28_ka_plant "${_plant}" "${_pdir}"
     _pout="${E2E_WORK_DIR}/inline_plant_${_plant}.out"
     _prc=0
     _audit_n28_ka_rows "${_pdir}" >"${_pout}" 2>&1 || _prc=$?
-    if [ "${_prc}" -ne 0 ] && grep -q -- "${_plant}" "${_pout}"; then
+    if [ "${_prc}" -eq 1 ] && grep -q -- "^FAIL: ${_plant}:" "${_pout}"; then
       PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
       _e2e_emit_assert "caught_${_plant}_gaunt" negative-control pass \
         --caught true --gate "GATE-GAUNT-02" \
@@ -294,7 +368,7 @@ if [ "${DRY}" != "1" ]; then
         --observed "exit=${_prc}" --expected "exit!=0:${_plant}"
     fi
   done
-  e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count" "==" "3" --gate "GATE-GAUNT-02"
+  e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count" "==" "${#PLANTS[@]}" --gate "GATE-GAUNT-02"
   e2e_assert_eq "registry_untouched" "$(_file_sha256 "${KA_LIVE}")" "${KA_BEFORE}" --gate "GATE-GAUNT-02"
 fi
 

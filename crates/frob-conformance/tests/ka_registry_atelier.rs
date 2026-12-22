@@ -25,7 +25,9 @@ use frob_conformance::known_answers::{
     Eligibility, KNOWN_ANSWERS_PATH, ValidationOptions, derivation_body_hash, is_boundary_only,
     is_no_stated_control, load_and_validate, load_derivation_file, scan_second_files,
 };
-use frob_conformance::pilots::load_register as load_pilots;
+use frob_conformance::pilots::{
+    PilotRegister, RerunStatus, load_register as load_pilots, rerun_status_in,
+};
 use frob_core::testkit::registry::{COUNTEREXAMPLES_PATH, KnownAnswers, RELATIONS_PATH};
 
 const EQUIV_PAIRS: [(&str, &str); 5] = [
@@ -37,6 +39,24 @@ const EQUIV_PAIRS: [(&str, &str); 5] = [
 ];
 
 const NO_CONTROL_ROWS: [&str; 3] = ["KA-694", "KA-703", "KA-706"];
+
+// The first pilot is the derivation's source. The two stance records check
+// different fields of the same bundle, so both must reproduce.
+const FACT_PILOTS: [(&str, &[&str]); 4] = [
+    ("KA-682", &["PILOT-PT-01", "PILOT-PT-02"]),
+    ("KA-686", &["PILOT-PT-17"]),
+    ("KA-699", &["PILOT-PT-11"]),
+    ("KA-701", &["PILOT-PT-07"]),
+];
+
+fn rerun_owed(id: &str, pilots: &PilotRegister, root: &Path) -> bool {
+    FACT_PILOTS.iter().any(|(row, sources)| {
+        *row == id
+            && sources.iter().any(|pilot| {
+                rerun_status_in(pilots, pilot, Some(root), None) != Some(RerunStatus::Reproduced)
+            })
+    })
+}
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -119,6 +139,31 @@ fn conformal_index(n: usize, alpha_num: u64, alpha_den: u64) -> Option<usize> {
 }
 
 #[test]
+fn fact_derivations_pin_their_pilot_bundles() {
+    let root = active_root();
+    let (kas, _) = KnownAnswers::load(&root).expect("known answers");
+    let pilots = load_pilots(&root).expect("pilot register");
+    for (id, sources) in FACT_PILOTS {
+        let row = kas.get(id).expect("FACT row");
+        let file = load_derivation_file(&root, &row.derivation)
+            .expect("parse derivation")
+            .expect("derivation exists");
+        assert_eq!(file.front_matter.pilot.as_deref(), Some(sources[0]), "{id}");
+        let text = fs::read_to_string(root.join(&row.derivation)).expect("read derivation");
+        for &source in sources {
+            let receipt = pilots
+                .get(source)
+                .expect("registered pilot")
+                .bundle_receipt
+                .as_deref()
+                .expect("pilot bundle receipt");
+            assert!(text.contains(source), "{id} omits {source}");
+            assert!(text.contains(receipt), "{id} missing bundle for {source}");
+        }
+    }
+}
+
+#[test]
 fn ka_rows_load_27() {
     let root = active_root();
     assert!(
@@ -130,6 +175,7 @@ fn ka_rows_load_27() {
     let (_, report) =
         load_and_validate(&root, &opts).expect("N38a-12 loader accepts known_answers");
     let (kas, _) = KnownAnswers::load(&root).expect("load known_answers");
+    let pilots = load_pilots(&root).expect("pilot register");
 
     let atel_rows: Vec<_> = kas
         .all()
@@ -168,8 +214,6 @@ fn ka_rows_load_27() {
                 row.id
             );
         } else {
-            const FACT_PILOT_ROWS: &[&str] = &["KA-682", "KA-686", "KA-699", "KA-701"];
-            let is_fact_pilot = FACT_PILOT_ROWS.contains(&row.id.as_str());
             assert!(!is_no_stated_control(&row.control));
             assert!(
                 !is_boundary_only(&row.control),
@@ -184,56 +228,41 @@ fn ka_rows_load_27() {
                 row.id,
                 rrep.states
             );
-            if is_fact_pilot {
-                assert!(
-                    rrep.has_state(&Eligibility::ObligationRerun),
-                    "{}: FACT planning-pilot row must carry ObligationRerun until re-run (states={:?})",
-                    row.id,
-                    rrep.states
-                );
-                if row.control.nc.is_empty() {
-                    assert!(
-                        rrep.has_state(&Eligibility::ObligationControl),
-                        "{}: unseeded FACT row must also carry ObligationControl (states={:?})",
-                        row.id,
-                        rrep.states
-                    );
-                }
+            let owes_rerun = rerun_owed(&row.id, &pilots, &root);
+            assert_eq!(
+                rrep.has_state(&Eligibility::ObligationRerun),
+                owes_rerun,
+                "{} rerun obligation disagrees with its pilot receipts",
+                row.id
+            );
+            assert_eq!(
+                rrep.has_state(&Eligibility::ObligationControl),
+                row.control.nc.is_empty(),
+                "{} control status changed with pilot status",
+                row.id
+            );
+            let expected = if row.control.nc.is_empty() {
+                Eligibility::ObligationControl
+            } else if owes_rerun {
+                Eligibility::ObligationRerun
             } else {
-                assert!(
-                    !rrep.has_state(&Eligibility::ObligationRerun),
-                    "{}: DESIGN row must not carry ObligationRerun (states={:?})",
-                    row.id,
-                    rrep.states
-                );
-                let expected = if row.control.nc.is_empty() {
-                    Eligibility::ObligationControl
-                } else {
-                    Eligibility::Eligible
-                };
-                assert_eq!(
-                    rrep.eligibility, expected,
-                    "{}: expected {expected:?} on live tree (states={:?})",
-                    row.id, rrep.states
-                );
-            }
+                Eligibility::Eligible
+            };
+            assert_eq!(rrep.eligibility, expected, "{}: {:?}", row.id, rrep.states);
         }
     }
 
-    // Seeding on scratch populates control.nc on all 24 rows with a stated control: the 20 DESIGN
-    // rows become strictly Eligible, while the 4 FACT planning-pilot rows drop ObligationControl
-    // and retain honest ObligationRerun until re-run.
+    // Seeding fills control.nc on all 24 stated controls. It cannot supply a missing rerun.
     let scratch = scratch_dir("atel-seed");
     stage_registry_tree(&root, &scratch);
-    let pilots = load_pilots(&scratch).ok();
-    let _first = seed_tree(&scratch, pilots.as_ref()).expect("first seed_tree");
-    let second = seed_tree(&scratch, pilots.as_ref()).expect("second seed_tree");
+    let seeded_pilots = load_pilots(&scratch).expect("staged pilot register");
+    let _first = seed_tree(&scratch, Some(&seeded_pilots)).expect("first seed_tree");
+    let second = seed_tree(&scratch, Some(&seeded_pilots)).expect("second seed_tree");
     assert!(second.is_noop(), "second seed_tree must be a no-op");
     let mut seeded_opts = ValidationOptions::for_root(&scratch);
     seeded_opts.check_second_files = false;
     let (seeded_kas, seeded_report) =
         load_and_validate(&scratch, &seeded_opts).expect("validate seeded known_answers");
-    const FACT_PILOT_ROWS: &[&str] = &["KA-682", "KA-686", "KA-699", "KA-701"];
     for n in 680..=706 {
         let id = format!("KA-{n}");
         let row = seeded_kas.get(&id).expect("seeded row");
@@ -249,7 +278,7 @@ fn ka_rows_load_27() {
                 Eligibility::ObligationControl,
                 "{id} without stated control must stay obligation after seeding"
             );
-        } else if FACT_PILOT_ROWS.contains(&id.as_str()) {
+        } else {
             assert!(
                 !row.control.nc.is_empty(),
                 "{id} must have seeded control.nc"
@@ -259,23 +288,15 @@ fn ka_rows_load_27() {
                 "{id} must drop ObligationControl after seeding (states={:?})",
                 srep.states
             );
-            assert_eq!(
-                srep.eligibility,
-                Eligibility::ObligationRerun,
-                "{id} FACT planning pilot must retain ObligationRerun after seeding (states={:?})",
-                srep.states
-            );
-        } else {
-            assert!(
-                !row.control.nc.is_empty(),
-                "{id} must have seeded control.nc"
-            );
-            assert_eq!(
-                srep.eligibility,
-                Eligibility::Eligible,
-                "{id} must be strictly Eligible after seeding (states={:?})",
-                srep.states
-            );
+            let owed = rerun_owed(&id, &pilots, &root);
+            assert_eq!(rerun_owed(&id, &seeded_pilots, &scratch), owed, "{id}");
+            assert_eq!(srep.has_state(&Eligibility::ObligationRerun), owed, "{id}");
+            let expected = if owed {
+                Eligibility::ObligationRerun
+            } else {
+                Eligibility::Eligible
+            };
+            assert_eq!(srep.eligibility, expected, "{id}: {:?}", srep.states);
         }
     }
 }

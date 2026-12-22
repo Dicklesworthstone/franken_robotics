@@ -44,8 +44,10 @@ assert block and block.group(1) != "21", "SF-FSIM-007 is not recorded as a numbe
 start, end = block.span(1)
 pathlib.Path(sys.argv[2]).write_text(text[:start] + "21" + text[end:], encoding="utf-8")
 PY
+FACT21_TAG=""
 if e2e_plant fact-back-to-21; then
   REGISTRY="${STALE_REGISTRY}"
+  FACT21_TAG="fact-back-to-21:"
 fi
 
 CLONES="${E2E_WORK_DIR}/siblings"
@@ -133,7 +135,11 @@ PY
   FACTS=0
   while IFS=$'\t' read -r id status recorded rev observed pin; do
     FACTS=$((FACTS + 1))
-    e2e_assert_eq "fact_${id}" "${status}: read \`${observed}\` at ${pin}" "unchanged: read \`${recorded}\` at ${rev}"
+    assert_name="fact_${id}"
+    if [ -n "${FACT21_TAG}" ] && [ "${id}" = "SF-FSIM-007" ]; then
+      assert_name="${FACT21_TAG}${assert_name}"
+    fi
+    e2e_assert_eq "${assert_name}" "${status}: read \`${observed}\` at ${pin}" "unchanged: read \`${recorded}\` at ${rev}"
   done <"${ROWS}"
   e2e_assert_num facts_read "${FACTS}" ">=" 30
 fi
@@ -141,7 +147,7 @@ fi
 e2e_step check "The probe's check mode accepts the registry"
 CHECK_RC=0
 probe check --lock "${READ_LOCK}" --registry "${REGISTRY}" >"${E2E_WORK_DIR}/check.json" 2>"${E2E_WORK_DIR}/check.err" || CHECK_RC=$?
-e2e_assert_eq check_exit "${CHECK_RC}" 0
+e2e_assert_eq "${FACT21_TAG}check_exit" "${CHECK_RC}" 0
 
 e2e_step negative_control "SF-FSIM-007 set back to 21 fails the check and names both values"
 NEG_RC=0

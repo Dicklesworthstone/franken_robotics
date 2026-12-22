@@ -68,6 +68,34 @@ min_edge_radius_m = "0.002"
 failing_laws = []
 note = "Projected Gauss-Seidel with twenty no-slip passes, which remove the creep of sticking contacts."
 
+[[profile]]
+name = "round-newton-impratio100-stiff"
+cone = "elliptic"
+solver = "newton"
+iterations = 100
+tolerance = "1e-8"
+impratio = "100"
+noslip_iterations = 0
+contact_timeconst_s = "0.01"
+step = "1/500"
+min_edge_radius_m = "0.002"
+failing_laws = []
+note = "As round-newton-impratio100, with a contact half as soft: a quarter of the sinking."
+
+[[profile]]
+name = "round-pgs-noslip-stiff"
+cone = "elliptic"
+solver = "pgs"
+iterations = 100
+tolerance = "1e-8"
+impratio = "1"
+noslip_iterations = 20
+contact_timeconst_s = "0.01"
+step = "1/500"
+min_edge_radius_m = "0.002"
+failing_laws = []
+note = "As round-pgs-noslip, with a contact half as soft: a quarter of the sinking."
+
 # The laws of crates/frob-fsim/tests/engine_truth.rs, each with the largest accepted difference from
 # its closed form: `%` relative to the expected value, any other unit absolute. A law whose expected
 # value is zero states an absolute allowance. An allowance wider than 2 % (3 mm for a lip, 5 % for a

@@ -395,11 +395,15 @@ pub fn evaluate(root: &Path, ka_key: &str, fixture_text: &str) -> ControlEval {
 pub fn run_tier_control(ka_key: &str, ctx: &mut Ctx) -> ControlRunOutcome {
     match evaluate_row_mutant(&ctx.workspace_root, ka_key) {
         ControlEval::Failed { .. } => ControlRunOutcome::Caught,
-        ControlEval::DidNotFail { .. } => ControlRunOutcome::Missed,
+        ControlEval::DidNotFail { .. } | ControlEval::BaselineFailed { .. } => {
+            ControlRunOutcome::Missed
+        }
         ControlEval::Stale { .. } => ControlRunOutcome::Stale,
         ControlEval::DriverLine(line) => match line.status {
             ControlStatus::Caught => ControlRunOutcome::Caught,
-            ControlStatus::Missed | ControlStatus::CaughtUnexpected => ControlRunOutcome::Missed,
+            ControlStatus::Missed
+            | ControlStatus::CaughtUnexpected
+            | ControlStatus::BaselineFailed => ControlRunOutcome::Missed,
             ControlStatus::Stale | ControlStatus::NotYetDue | ControlStatus::Obligation => {
                 ControlRunOutcome::Stale
             }

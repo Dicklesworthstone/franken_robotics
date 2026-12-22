@@ -421,6 +421,7 @@ state = "runnable"
             stack_receipt: BUILT_UNDER.receipt.to_string(),
             stack_dev: false,
             build_identity: "depgraph-receipt".to_owned(),
+            planted: None,
         };
         write_receipt(&self.root.join("target/gauntlet/receipts"), &receipt)
             .map_err(|e| format!("write scratch receipt: {e}"))

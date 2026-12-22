@@ -54,6 +54,182 @@ def region(readme, name):
     return readme.split(start)[1].split(end)[0]
 
 
+def workspace_metadata(root=ROOT):
+    raw = subprocess.check_output(
+        [
+            "cargo",
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+            "--manifest-path",
+            str(root / "Cargo.toml"),
+        ],
+        cwd=root,
+        text=True,
+        timeout=30,
+    )
+    meta = json.loads(raw)
+    ws_ids = set(meta["workspace_members"])
+    return {pkg["name"]: pkg for pkg in meta["packages"] if pkg["id"] in ws_ids}
+
+
+def reachability_closure(pkgs, root_name, root_features):
+    if root_name not in pkgs:
+        return set()
+    enabled = {
+        root_name: {
+            feat
+            for feat in root_features
+            if feat != "default" or "default" in pkgs[root_name].get("features", {})
+        }
+    }
+    changed = True
+    while changed:
+        changed = False
+        for name in list(enabled):
+            pkg = pkgs[name]
+            feats = set(enabled[name])
+            work = list(feats)
+            dep_act = {}
+            while work:
+                feat = work.pop()
+                for item in pkg.get("features", {}).get(feat, []):
+                    if item.startswith("dep:"):
+                        dep_act.setdefault(item[4:], [False, set()])[0] = True
+                    elif "/" in item:
+                        lhs, rhs = item.split("/", 1)
+                        weak = lhs.endswith("?")
+                        dep_key = lhs[:-1] if weak else lhs
+                        entry = dep_act.setdefault(dep_key, [False, set()])
+                        if not weak:
+                            entry[0] = True
+                        entry[1].add(rhs)
+                    elif item in pkg.get("features", {}):
+                        if item not in feats:
+                            feats.add(item)
+                            work.append(item)
+                    else:
+                        dep_act.setdefault(item, [False, set()])[0] = True
+            if feats != enabled[name]:
+                enabled[name] = feats
+                changed = True
+            for dep in pkg["dependencies"]:
+                if dep.get("kind") is not None or dep["name"] not in pkgs:
+                    continue
+                dep_key = dep.get("rename") or dep["name"]
+                opt_act, extra_feats = dep_act.get(dep_key, (False, set()))
+                if dep.get("optional") and not opt_act:
+                    continue
+                newly_added = dep["name"] not in enabled
+                child_feats = enabled.setdefault(dep["name"], set())
+                before = len(child_feats)
+                if dep.get("uses_default_features", True) and "default" in pkgs[dep["name"]].get("features", {}):
+                    child_feats.add("default")
+                child_feats.update(dep.get("features", []))
+                child_feats.update(extra_feats)
+                if newly_added or len(child_feats) != before:
+                    changed = True
+    return set(enabled)
+
+
+def expected_crate_rows(pkgs):
+    def_cli = reachability_closure(pkgs, "frob-cli", ["default"])
+    ref_cli = (
+        reachability_closure(pkgs, "frob-cli", ["default", "referee"])
+        if "frob-cli" in pkgs and "referee" in pkgs["frob-cli"].get("features", {})
+        else set()
+    )
+    def_mcp = reachability_closure(pkgs, "frob-mcp", ["default"])
+    ref_mcp = (
+        reachability_closure(pkgs, "frob-mcp", ["default", "referee"])
+        if "frob-mcp" in pkgs and "referee" in pkgs["frob-mcp"].get("features", {})
+        else set()
+    )
+    expected = {}
+    for name, pkg in sorted(pkgs.items()):
+        bins = sorted(t["name"] for t in pkg.get("targets", []) if "bin" in t.get("kind", []))
+        in_dc, in_rc, in_dm, in_rm = name in def_cli, name in ref_cli, name in def_mcp, name in ref_mcp
+        if in_dc or in_rc or in_dm or in_rm:
+            via = []
+            if in_dc:
+                via.append("frob")
+            if in_dm:
+                via.append("frob-mcp")
+            if not in_dc and in_rc:
+                via.append("frob --features referee")
+            if not in_dm and in_rm:
+                via.append("frob-mcp --features referee")
+            level = "runs from frob"
+        elif name in ("xtask", "frob-conformance") or bins:
+            via = bins
+            level = "registry and tooling"
+        else:
+            via = []
+            level = "library with tests, not reachable yet"
+        reached_cell = ", ".join(f"`{s}`" for s in via) if via else "—"
+        expected[name] = (level, reached_cell)
+    return expected
+
+
+def check_crate_table(readme, root=ROOT, log_rows=True):
+    """Compare README's generated crate table with `cargo metadata` and log each row."""
+    block = region(readme, "crates")
+    pkgs = workspace_metadata(root)
+    expected = expected_crate_rows(pkgs)
+
+    parsed_rows = [
+        [cell.strip() for cell in line.split("|")[1:-1]]
+        for line in block.splitlines()
+        if line.startswith("|")
+    ]
+    if len(parsed_rows) < 2 or parsed_rows[0] != ["Crate", "Level", "Reached by", "Linked verbs"]:
+        raise ValueError("README crates block missing expected header row")
+
+    seen = {}
+    default_verbs = []
+    referee_verbs = []
+    for row in parsed_rows[2:]:
+        if len(row) != 4 or not (row[0].startswith("`") and row[0].endswith("`")):
+            raise ValueError(f"malformed crate status row: {row!r}")
+        name = row[0][1:-1]
+        if name in seen:
+            raise ValueError(f"duplicate crate row in README: {name}")
+        seen[name] = (row[1], row[2], row[3])
+        if row[3] != "—":
+            for item in [part.strip() for part in row[3].split(",")]:
+                match = re.fullmatch(r"`([^`]+)`( \(referee\))?", item)
+                if not match:
+                    raise ValueError(f"malformed linked verb cell for {name}: {row[3]!r}")
+                verb_name, is_ref = match.group(1), bool(match.group(2))
+                referee_verbs.append(verb_name)
+                if not is_ref:
+                    default_verbs.append(verb_name)
+
+    missing = sorted(set(expected) - set(seen))
+    extra = sorted(set(seen) - set(expected))
+    if missing or extra:
+        raise ValueError(f"README crates table membership drift: missing={missing} extra={extra}")
+
+    for name, (exp_level, exp_reached) in sorted(expected.items()):
+        obs_level, obs_reached, obs_verbs = seen[name]
+        if obs_level != exp_level or obs_reached != exp_reached:
+            raise ValueError(
+                f"crate {name} mismatch: observed=({obs_level!r}, {obs_reached!r}) "
+                f"expected=({exp_level!r}, {exp_reached!r})"
+            )
+        if obs_level != "runs from frob" and obs_verbs != "—":
+            raise ValueError(f"unreachable crate {name} lists linked verbs: {obs_verbs!r}")
+        if log_rows:
+            print(
+                f"crate={name} level={obs_level!r} reached_by={obs_reached!r} linked_verbs={obs_verbs!r}",
+                flush=True,
+            )
+
+    return sorted(default_verbs), sorted(referee_verbs)
+
+
 def check_prose(text):
     # The original editions and target layout have their own historical crate counts.
     text = re.sub(r"## Where v1.0 came from.*?## The design loop", "", text, flags=re.DOTALL)
@@ -190,8 +366,9 @@ class FirstRun(unittest.TestCase):
         cls.question = (ROOT / "web/src/chapters/question.ts").read_text()
         cls.gates = registry("registries/gates.toml")["gate"]
         cls.status = region(cls.readme, "status")
+        cls.crates = region(cls.readme, "crates")
         cls.prose = cls.readme
-        for name in ("status", "bets", "goals"):
+        for name in ("crates", "status", "bets", "goals"):
             cls.prose = cls.prose.replace(region(cls.readme, name), "")
 
     def test_workspace_and_tracker(self):
@@ -202,9 +379,12 @@ class FirstRun(unittest.TestCase):
             for d in ROOT.glob(pattern)
             if (d / "Cargo.toml").is_file() and str(d.relative_to(ROOT)) not in workspace["exclude"]
         }
-        listed = self.prose.split("## Honest status")[1].split("The generated tables")[0]
-        binaries = {"frob-e2e", "frob-verify", "frob-tenfold"}
-        self.assertEqual(members, set(re.findall(r"`(frob-[\w-]+|xtask)`", listed)) - binaries)
+        default_verbs, referee_verbs = check_crate_table(self.readme, ROOT, log_rows=True)
+        self.assertEqual(members, set(workspace_metadata(ROOT)))
+        self.assertNotIn("lossless", self.readme.lower())
+        self.assertIn("URDF and MJCF import with a loss report", self.readme)
+        self.assertIn("RC2-01", self.readme)
+        self.assertIn("RC2-02", self.readme)
         self.assertTrue((ROOT / ".beads/issues.jsonl").stat().st_size)
         features = registry("crates/frob-cli/Cargo.toml")["features"]
         self.assertNotIn("referee", features["default"])
@@ -221,7 +401,22 @@ class FirstRun(unittest.TestCase):
             "scripts/e2e/sim_run_referee_g1.sh",
         ):
             self.assertIn(item, self.prose)
-        print(f"workspace={len(members)} tracker=.beads/issues.jsonl CLI features={features}")
+        print(
+            f"workspace={len(members)} tracker=.beads/issues.jsonl "
+            f"linked_verbs_default={len(default_verbs)} linked_verbs_referee={len(referee_verbs)} "
+            f"CLI features={features}"
+        )
+
+    def test_crate_table_negative_control(self):
+        mutated = self.readme.replace(
+            "| `frob-io` | library with tests, not reachable yet | — | — |",
+            "| `frob-io` | runs from frob | `frob` | — |",
+            1,
+        )
+        self.assertNotEqual(mutated, self.readme)
+        with self.assertRaises(ValueError) as ctx:
+            check_crate_table(mutated, ROOT, log_rows=False)
+        self.assertIn("frob-io", str(ctx.exception))
 
     def test_bets_and_goals(self):
         for key, path in (("bet", "crates/frob-conformance/registry/bets.toml"), ("goal", "registries/goals.toml")):
@@ -457,7 +652,7 @@ def checkout_revision(root=ROOT):
     return os.getenv("RCH_BUILD_SOURCE", "").strip() or "no-git-checkout"
 
 
-def examples(binary, features):
+def examples(binary, features, expected_linked_verbs=None):
     """Exercise a specified central build in an empty ledger. No local or PATH fallback."""
     binary = Path(binary).absolute()
     scratch = os.getenv("BIG_SCRATCH") or tempfile.gettempdir()
@@ -502,6 +697,10 @@ def examples(binary, features):
         verify.assertIsInstance(row["linked"], bool)
         verify.assertEqual(row["status"], "partial" if row["linked"] else "not-in-build")
     verify.assertTrue(next(v["linked"] for v in verbs if v["verb"] == "sim.run"))
+    if expected_linked_verbs is not None:
+        observed_linked = sorted(v["verb"] for v in verbs if v["linked"])
+        verify.assertEqual(observed_linked, sorted(expected_linked_verbs))
+        print(f"verified linked_verbs={len(observed_linked)} features={features} matches README crates table", flush=True)
     if features == "default":
         refusal = run(G1, 5)["refusal"]
         verify.assertEqual((refusal["code"], refusal["pointer"]), ("FROB-REF-790", "foundation/referee/compiled"))
@@ -544,13 +743,17 @@ if __name__ == "__main__":
     readme_digest = hashlib.sha256((ROOT / "README.md").read_bytes()).hexdigest()
     print(f"checkout={revision} README.sha256={readme_digest}", flush=True)
     if sys.argv[1:] == ["--first-run"]:
+        default_verbs, referee_verbs = check_crate_table((ROOT / "README.md").read_text(), ROOT, log_rows=True)
         missing = False
-        for build, var in (("default", "FROB_DEFAULT_BIN"), ("referee", "FROB_REFEREE_BIN")):
+        for build, var, expected_verbs in (
+            ("default", "FROB_DEFAULT_BIN", default_verbs),
+            ("referee", "FROB_REFEREE_BIN", referee_verbs),
+        ):
             path = os.getenv(var)
             if not path or not Path(path).is_file() or not os.access(path, os.X_OK):
                 print(f"UNTESTED features={build} missing executable {var} commands={DISCOVER!r}, {G1!r}")
                 missing = True
             else:
-                examples(path, build)
+                examples(path, build, expected_linked_verbs=expected_verbs)
         sys.exit(77 if missing else 0)
     unittest.main(verbosity=2)

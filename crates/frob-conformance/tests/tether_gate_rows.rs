@@ -801,6 +801,7 @@ fn make_tether_03_receipt(commit: &str, controls: Vec<ReceiptControl>) -> Gauntl
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: false,
         build_identity: "depgraph-receipt".to_owned(),
+        planted: None,
     }
 }
 

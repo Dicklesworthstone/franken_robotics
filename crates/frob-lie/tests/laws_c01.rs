@@ -10,19 +10,19 @@ use c01::*;
 use std::io::Write as _;
 
 fn plant() -> Defect {
-    if cfg!(feature = "cx-019") {
+    if frob_core::planted!(frob_lie::planted::CATALOG, "cx-019") {
         Defect::Count
-    } else if cfg!(feature = "nc-0464") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0464") {
         Defect::DropLinear
-    } else if cfg!(feature = "nc-0465") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0465") {
         Defect::SwapLinear
-    } else if cfg!(feature = "nc-0466") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0466") {
         Defect::IgnorePitch
-    } else if cfg!(feature = "nc-0467") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0467") {
         Defect::ForceLattice
-    } else if cfg!(feature = "nc-0468") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0468") {
         Defect::ForgetOrder
-    } else if cfg!(feature = "nc-0470") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0470") {
         Defect::BadConstant
     } else {
         Defect::None
@@ -127,7 +127,7 @@ fn s3_subgroup_composition() {
                         class,
                         coordinates(),
                         coordinates(),
-                        cfg!(feature = "nc-0469")
+                        frob_core::planted!(frob_lie::planted::CATALOG, "nc-0469")
                     ),
                     "exact {class:?} at pair {i}"
                 );

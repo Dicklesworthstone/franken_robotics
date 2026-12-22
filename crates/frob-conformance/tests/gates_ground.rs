@@ -775,6 +775,7 @@ fn make_ground_01_receipt(commit: &str, controls: Vec<ReceiptControl>) -> Gauntl
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: false,
         build_identity: "depgraph-receipt".to_owned(),
+        planted: None,
     }
 }
 
@@ -2235,6 +2236,7 @@ state = "runnable"
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: false,
         build_identity: "depgraph-receipt".to_owned(),
+        planted: None,
     };
 
     let (_, syn_hash) = repo.write_receipt(&make_syn_receipt(Tier::G1KnownAnswers));

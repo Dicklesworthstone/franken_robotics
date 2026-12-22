@@ -255,6 +255,91 @@ fn run_check_with_known_owners(
                                 });
                             }
                         }
+                        OutputKind::ReadmeCratesBlock => {
+                            let expected_block = String::from_utf8(gf.bytes).map_err(|e| {
+                                CheckError::Fault(format!("non-UTF-8 crates block: {e}"))
+                            })?;
+                            if !abs.is_file() {
+                                findings.push(Finding {
+                                    rule: RULE_MISSING,
+                                    subject: row.name.to_owned(),
+                                    path: gf.rel_path.clone(),
+                                    line: None,
+                                    message: format!(
+                                        "target file `{}` is missing for generator `{}`",
+                                        gf.rel_path, row.name
+                                    ),
+                                    repair: "restore README.md with `<!-- crates:begin -->` and `<!-- crates:end -->` markers".to_owned(),
+                                });
+                                continue;
+                            }
+                            let readme_text = fs::read_to_string(&abs).map_err(|e| {
+                                CheckError::Fault(format!("failed reading `{}`: {e}", gf.rel_path))
+                            })?;
+                            let Ok((before, actual_block, after, first_inner_line)) =
+                                crate::generate::crate_status::split_readme_crates_block(
+                                    &readme_text,
+                                )
+                            else {
+                                findings.push(Finding {
+                                    rule: RULE_MARKER_MISSING,
+                                    subject: row.name.to_owned(),
+                                    path: gf.rel_path.clone(),
+                                    line: Some(1),
+                                    message: format!(
+                                        "`{}` is missing valid `<!-- crates:begin -->` / `<!-- crates:end -->` markers",
+                                        gf.rel_path
+                                    ),
+                                    repair: "restore the `<!-- crates:begin -->` and `<!-- crates:end -->` markers in README.md".to_owned(),
+                                });
+                                continue;
+                            };
+                            if write_mode {
+                                let mut updated = String::with_capacity(
+                                    before.len() + expected_block.len() + after.len(),
+                                );
+                                updated.push_str(before);
+                                updated.push_str(&expected_block);
+                                updated.push_str(after);
+                                atomic_write_bytes(&abs, updated.as_bytes()).map_err(|e| {
+                                    CheckError::Fault(format!(
+                                        "failed writing `{}`: {e}",
+                                        gf.rel_path
+                                    ))
+                                })?;
+                                written_files.push(gf.rel_path.clone());
+                            } else if actual_block != expected_block {
+                                let offset = first_diff_offset_str(actual_block, &expected_block);
+                                let line_no =
+                                    u32::try_from(first_inner_line + offset).unwrap_or(u32::MAX);
+                                let diff_crates =
+                                    crate::generate::crate_status::differing_crate_names(
+                                        actual_block,
+                                        &expected_block,
+                                    );
+                                let detail = if diff_crates.is_empty() {
+                                    String::new()
+                                } else {
+                                    let joined = diff_crates
+                                        .iter()
+                                        .map(|c| format!("`{c}`"))
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    format!(" (crates: {joined})")
+                                };
+                                findings.push(Finding {
+                                    rule: RULE_DIFFERS,
+                                    subject: row.name.to_owned(),
+                                    path: gf.rel_path.clone(),
+                                    line: Some(line_no),
+                                    message: format!(
+                                        "generated crate status block in `{}` differs from workspace metadata at line {line_no}{detail}",
+                                        gf.rel_path
+                                    ),
+                                    repair: "do not edit the README crate status block by hand; run `cargo xtask check-generated --generator crate-status-table --write`".to_owned(),
+                                });
+                            }
+                        }
                         OutputKind::ReadmeBetsBlock => {
                             let expected_block = String::from_utf8(gf.bytes).map_err(|e| {
                                 CheckError::Fault(format!("non-UTF-8 bets block: {e}"))
@@ -644,6 +729,9 @@ fn has_expected_marker(bytes: &[u8], marker: &ExpectedMarker) -> bool {
         ExpectedMarker::ReadmeStatusMarkers => {
             status_table::split_readme_status_block(text).is_ok()
         }
+        ExpectedMarker::ReadmeCratesMarkers => {
+            crate::generate::crate_status::split_readme_crates_block(text).is_ok()
+        }
         ExpectedMarker::ReadmeBetsMarkers => crate::bets::split_readme_bets_block(text).is_ok(),
         ExpectedMarker::ReadmeGoalsMarkers => {
             crate::generate::goals::print::split_readme_goals_block(text).is_ok()
@@ -806,6 +894,37 @@ mod tests {
                 && review_log.contains("WP-82")
                 && review_log.contains("WP-83"),
             "REVIEW_LOG.md must record the 2026-11-29 implementation-stage review and WP-81/WP-82/WP-83"
+        );
+    }
+
+    #[test]
+    fn readme_crate_status_matches_workspace_and_drops_lossless_import() {
+        let root = repo_root();
+        let crate_row = BUILTIN_GENERATORS
+            .iter()
+            .copied()
+            .find(|r| r.name == crate::generate::crate_status::CRATE_STATUS_GENERATOR)
+            .expect("crate-status-table generator must be registered");
+        let outcome = run_check_with_known_owners(&root, &[crate_row], BUILTIN_GENERATORS, false)
+            .expect("crate-status-table check must succeed");
+        assert!(
+            outcome.findings.is_empty(),
+            "README crate status table diverged from workspace metadata: {:?}",
+            outcome.findings
+        );
+
+        let readme = fs::read_to_string(root.join("README.md")).expect("read README.md");
+        assert!(
+            !readme.to_ascii_lowercase().contains("lossless"),
+            "README.md must not describe import as lossless"
+        );
+        assert!(
+            readme.contains("URDF and MJCF import with a loss report"),
+            "README.md must describe URDF and MJCF import with a loss report"
+        );
+        assert!(
+            readme.contains("RC2-01") && readme.contains("RC2-02"),
+            "README.md must state the reaffirmed kitchen freeze boundary (RC2-01 and RC2-02)"
         );
     }
 }

@@ -86,6 +86,9 @@ pub struct EvidenceRecord {
     pub seed: u64,
     pub determinism: Option<String>,
     pub synthetic: bool,
+    /// Active `FROB_PLANTED=<crate>/<id>` defect tag when emitted under a planted defect (`RC2-43`).
+    /// Omitted in NDJSON when `None`; records with `Some(_)` can never count as clean results.
+    pub planted: Option<String>,
 }
 
 impl EvidenceRecord {
@@ -113,6 +116,7 @@ impl EvidenceRecord {
                 .unwrap_or(0),
             determinism: None,
             synthetic: false,
+            planted: crate::planted::active_spec().map(str::to_owned),
         }
     }
 
@@ -138,10 +142,14 @@ impl EvidenceRecord {
         o.push_str(&self.seed.to_string());
         kv(&mut o, "determinism", self.determinism.as_deref(), false);
         o.push_str(if self.synthetic {
-            ",\"synthetic\":true}"
+            ",\"synthetic\":true"
         } else {
-            ",\"synthetic\":false}"
+            ",\"synthetic\":false"
         });
+        if let Some(ref planted) = self.planted {
+            kv(&mut o, "planted", Some(planted.as_str()), false);
+        }
+        o.push('}');
         o
     }
 }

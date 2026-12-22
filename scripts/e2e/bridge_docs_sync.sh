@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=UBR-05 milestone=M0 labels=docs,m0,solid,web,workspace,adr,bridge,confinement,wp-84 gates=GATE-WS-01 seed=1 timeout_s=600 needs=cpu plants=hand-edited-gate-pass,stale-readme-claim
+# e2e: bead=UBR-05 milestone=M0 labels=docs,m0,solid,web,workspace,adr,bridge,confinement,wp-84 gates=GATE-WS-01 seed=1 timeout_s=600 needs=cpu plants=hand-edited-gate-pass,stale-readme-claim,hand-edited-crate-status
 #
 # End-to-end documentation, provenance, web honesty, and WP-84 bridge sync verification (UBR-05 + RCB-06):
 #   - check_generated: runs `xtask check-generated --json` and asserts exit 0 / ok=true (unless --rcb06-offline)
@@ -90,6 +90,12 @@ def check_readme_text(readme_path: Path, review_log_path: Path) -> None:
     ):
         if stale in low:
             sys.exit(f"stale README status claim present: {stale}")
+    if re.search(r"lossless[^\n]*(?:urdf|mjcf|import)|(?:urdf|mjcf|import)[^\n]*lossless", low):
+        sys.exit("README still describes URDF/MJCF import as lossless")
+    if "URDF and MJCF import with a loss report" not in readme:
+        sys.exit("README missing honest 'URDF and MJCF import with a loss report' description")
+    if "RC2-01" not in readme or "RC2-02" not in readme:
+        sys.exit("README missing reaffirmed kitchen freeze boundary (RC2-01 and RC2-02)")
 
     review_log = review_log_path.read_text(encoding="utf-8")
     adrs = sorted(
@@ -134,6 +140,30 @@ def stage_hand_edited_readme(dst: Path) -> None:
     if planted == readme:
         sys.exit("failed planting PASS into README status table")
     (dst / "README.md").write_text(planted, encoding="utf-8")
+
+
+def stage_hand_edited_crate_status(dst: Path) -> None:
+    stage_repo = dst / "repo"
+    stage_repo.mkdir(parents=True, exist_ok=True)
+    # Link sibling checkouts beside `dst/repo` so relative `../frankensim/...` paths in Cargo.toml resolve.
+    for sib in sorted(repo.parent.iterdir()):
+        if sib.name == repo.name or not sib.is_dir():
+            continue
+        sib_link = dst / sib.name
+        if not sib_link.exists():
+            sib_link.symlink_to(sib)
+    shutil.copy2(repo / "Cargo.toml", stage_repo / "Cargo.toml")
+    for sub in ("crates", "surface", "registries"):
+        link = stage_repo / sub
+        if not link.exists():
+            link.symlink_to(repo / sub)
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    target = "| `frob-io` | library with tests, not reachable yet | — | — |"
+    replacement = "| `frob-io` | runs from frob | `frob` | — |"
+    planted = readme.replace(target, replacement, 1)
+    if planted == readme:
+        sys.exit("failed planting reachable frob-io into README crates table")
+    (stage_repo / "README.md").write_text(planted, encoding="utf-8")
 
 
 def check_rcb06(
@@ -264,6 +294,9 @@ elif cmd == "check-web":
 elif cmd == "stage-hand-edit":
     stage_hand_edited_readme(Path(sys.argv[3]))
     print("STAGED_OK")
+elif cmd == "stage-hand-edit-crate-status":
+    stage_hand_edited_crate_status(Path(sys.argv[3]))
+    print("STAGED_CRATE_OK")
 elif cmd == "stage-stale-readme":
     dst = Path(sys.argv[3])
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -306,6 +339,17 @@ if e2e_plant "stale-readme-claim"; then
   e2e_cmd --name "check_docs_stale-readme-claim" -- \
     python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-docs "${STALE_README}" "${E2E_REPO_ROOT}/docs/provenance/REVIEW_LOG.md"
   e2e_assert_eq "check_docs_exit_zero_stale-readme-claim" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "hand-edited-crate-status"; then
+  e2e_step "plant_hand_edited_crate_status" "Plant frob-io reachable edit in scratch README.md and run xtask check-generated"
+  SCRATCH_CRATE_PLANT="${E2E_WORK_DIR}/plant_hand_edit_crate"
+  e2e_cmd --name "stage_plant_hand_edit_crate" -- \
+    python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" stage-hand-edit-crate-status "${SCRATCH_CRATE_PLANT}"
+  e2e_cmd --name "xtask_check_generated_hand-edited-crate-status" -- \
+    "${XTASK_BIN}" check-generated --root "${SCRATCH_CRATE_PLANT}/repo" --generator crate-status-table --json
+  e2e_assert_eq "xtask_check_generated_exit_zero_hand-edited-crate-status" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
@@ -484,4 +528,14 @@ if [ "${RCB06_OFFLINE}" = "0" ]; then
 
   e2e_expect_caught "hand-edited-gate-pass" --gate "GATE-WS-01" -- \
     "${XTASK_BIN}" check-generated --root "${SCRATCH_NC}" --generator honest-status-table --json
+
+  SCRATCH_CRATE_NC="${E2E_WORK_DIR}/nc_hand_edit_crate"
+  e2e_cmd --name "stage_nc_hand_edit_crate" -- \
+    python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" stage-hand-edit-crate-status "${SCRATCH_CRATE_NC}"
+  e2e_assert_eq "stage_nc_hand_edit_crate_exit" "${E2E_LAST_EXIT}" "0"
+
+  e2e_expect_caught "hand-edited-crate-status" --gate "GATE-WS-01" -- \
+    "${XTASK_BIN}" check-generated --root "${SCRATCH_CRATE_NC}/repo" --generator crate-status-table --json
+  _cc="0"; grep -qsF "frob-io" "${E2E_LAST_STDOUT}" && _cc="1"
+  e2e_assert_eq "nc_crate_status_names_frob_io" "${_cc}" "1" --gate "GATE-WS-01"
 fi

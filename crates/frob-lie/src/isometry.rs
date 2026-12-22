@@ -234,7 +234,7 @@ impl Isometry {
     fn axial_sign(self) -> i8 {
         // N13-18 M4 / CX-100. Test the dual and primal together, including
         // a separate point-force moment so the two sign errors cannot cancel.
-        if cfg!(feature = "cx-100") {
+        if frob_core::planted!(crate::planted::CATALOG, "cx-100") {
             1
         } else {
             self.det.sign()
@@ -311,10 +311,11 @@ impl Isometry {
 
     pub fn inverse(self) -> Result<Self, IsometryError> {
         let p = self.p.transpose();
-        #[cfg(feature = "group-inverse")]
-        let t = self.t.scale(-1.);
-        #[cfg(not(feature = "group-inverse"))]
-        let t = p.apply(self.t).scale(-1.);
+        let t = if frob_core::planted!(crate::planted::CATALOG, "group-inverse") {
+            self.t.scale(-1.)
+        } else {
+            p.apply(self.t).scale(-1.)
+        };
         if !finite(t) {
             return Err(IsometryError::NonFinite);
         }
@@ -419,7 +420,8 @@ impl Isometry {
             AxisConvention::Prismatic => (self.polar(axis), JointSign::Keep),
             AxisConvention::PolarRevolute => {
                 // CX-124 is independent of the axial vector mutation M4.
-                let reverse = self.det == Parity::Improper && !cfg!(feature = "cx-124");
+                let reverse = self.det == Parity::Improper
+                    && !frob_core::planted!(crate::planted::CATALOG, "cx-124");
                 (
                     self.polar(axis),
                     if reverse {

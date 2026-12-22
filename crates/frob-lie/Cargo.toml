@@ -28,49 +28,8 @@ default = []
 testkit = ["dep:fs-rand"]
 # Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
 conformance = []
-# Frame-map controls in the planar arm and moment-arm consumers (BD-047).
-gauntlet-mutations = ["conformance"]
-cx-099 = ["gauntlet-mutations"]
-cx-117 = ["gauntlet-mutations"]
-# N13-18 M4 and the independent wrong choice of joint coordinate.
-cx-100 = ["gauntlet-mutations"]
-cx-124 = ["gauntlet-mutations"]
-# Negative-control defect (i) / N13-18 M5: angular and linear twist parts exchanged.
-twist-swap = ["conformance"]
-# Negative-control defect (ii) / plant BD-010:ad-inverse: Ad_g replaced by Ad_{g^-1}.
-ad-inverse = ["conformance"]
-# Negative-control defect (iii) / N13-18 M6: Lie bracket arguments exchanged.
-bracket-swap = ["conformance"]
-# Negative-control defect (iv) / N13-18 M2: group coadjoint replaced by its inverse.
-coadjoint-inverse = ["conformance"]
-# N38b-30 KA-239 first control: SE(3) inverse leaves translation unrotated, (R^T, -p).
-group-inverse = ["conformance"]
-# C-01. Independent mutations, never enabled together by the tier runner.
-cx-019 = ["conformance"]
-nc-0464 = ["conformance"]
-nc-0465 = ["conformance"]
-nc-0466 = ["conformance"]
-nc-0467 = ["conformance"]
-nc-0468 = ["conformance"]
-nc-0469 = ["conformance"]
-nc-0470 = ["conformance"]
-# C-02. Each feature is built alone by spec_c02.sh.
-nc-0454 = ["ad-inverse"]
-cx-020 = ["conformance"]
-nc-0456 = ["conformance"]
-nc-0457 = ["conformance"]
-nc-0458 = ["coadjoint-inverse"]
-nc-0459 = ["conformance"]
-nc-0460 = ["twist-swap"]
-nc-0461 = ["bracket-swap"]
-nc-0462 = ["conformance"]
-# C-05. Isolated by scripts/e2e/spec_c05.sh.
-nc-0471 = ["conformance"]
-nc-0472 = ["conformance"]
-nc-0473 = ["conformance"]
-nc-0474 = ["conformance"]
-cx-025 = ["conformance"]
-nc-0476 = ["conformance"]
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-lie/<id>.
+planted = ["conformance"]
 
 [lints]
 workspace = true

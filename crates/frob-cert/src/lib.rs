@@ -22,6 +22,7 @@ pub mod interval;
 pub mod json;
 pub mod kinds;
 pub mod limits;
+pub mod planted;
 pub mod rational;
 pub mod schema;
 

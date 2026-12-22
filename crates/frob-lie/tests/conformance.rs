@@ -64,13 +64,7 @@ fn contract_files_exist_and_match_layer_map() {
         .get("features")
         .and_then(Value::as_table)
         .expect("[features] table must exist");
-    for feat in [
-        "conformance",
-        "twist-swap",
-        "ad-inverse",
-        "bracket-swap",
-        "coadjoint-inverse",
-    ] {
+    for feat in ["conformance", "planted"] {
         let f_tbl = features_tbl
             .get(feat)
             .and_then(Value::as_table)
@@ -79,6 +73,21 @@ fn contract_files_exist_and_match_layer_map() {
             f_tbl.get("tier").and_then(Value::as_str),
             Some("S"),
             "feature `{feat}` must have tier S"
+        );
+    }
+
+    // Verify planted defect catalog declares the core BD-010 defects (RC2-43).
+    let planted_rs = fs::read_to_string(manifest_dir.join("src/planted.rs"))
+        .expect("crates/frob-lie/src/planted.rs must exist");
+    for defect in [
+        "twist-swap",
+        "ad-inverse",
+        "bracket-swap",
+        "coadjoint-inverse",
+    ] {
+        assert!(
+            planted_rs.contains(&format!("\"{defect}\"")),
+            "src/planted.rs missing defect `{defect}`"
         );
     }
 

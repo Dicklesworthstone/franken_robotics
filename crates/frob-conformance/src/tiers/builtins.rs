@@ -381,6 +381,7 @@ pub fn run_receipt_tamper_chaos_host(ctx: &mut Ctx) -> Outcome {
         stack_receipt: frob_core::stack::BUILT_UNDER.receipt.to_string(),
         stack_dev: frob_core::stack::BUILT_UNDER.dev,
         build_identity: frob_core::stack::BUILD_IDENTITY_MODE.to_owned(),
+        planted: None,
     };
     let bytes = match sample.to_canonical_bytes() {
         Ok(b) => b,

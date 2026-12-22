@@ -108,30 +108,77 @@ pose is not walking: no controller for that is built in.
 ## Honest status
 
 **Status.** Building M0, the bootstrap milestone (§43; FACT, synced with `registries/gates.toml`). The Cargo
-workspace runs on one toolchain. Its [members](Cargo.toml) include `frob-core` (identities, canonical JSON, claims, refusals,
-units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(2), SO(3), and SE(3) over FrankenSim's `fs-ga`),
-`frob-algebra` (finite-group representations and Reynolds/isotypic solvers), `frob-kir` and `frob-kernels` (kernel dialect
-lint and prelude), `frob-design`, `frob-model`, and `frob-io` (`.fbot` parser, typed bidirectional edit lenses, validated
-rigid-body trees, and lossless URDF/MJCF import), `frob-actuate` and `frob-scene` (actuator and scene foundations),
-`frob-dyn`, `frob-contact`, `frob-phylum`, and `frob-sense` (Featherstone ABA dynamics, discrete Noether energy audit, 3D Lorentz-cone contact, morphology phylum taxonomy, and deterministic IMU/encoder/contact sensors),
-`frob-control`, `frob-gait`, `frob-analyze`, `frob-learn`, and `frob-opt` (SE2(3) right-invariant EKF, torque safety shield, Schrodinger-bridge policy morphing, Floquet monodromy and plastic-impact gait analysis, design checks, failure taxonomy, reachability, reward-free rollout/policy learning, and lineage bisection/selecting-rung optimization), `frob-arena` and `frob-spec` (requirement and mission schemas),
-`frob-mission`, `frob-shield`, `frob-synth`, `frob-nemesis`, and `frob-autopsy` (mission queries, discrete-time CBF runtime supervision, bounded morphology/controller co-synthesis, lineage-driven fault injection, and rough-path
-chatter diagnostics), `frob-lemma` (certificate bundle writers), `frob-weights` (Layer 4 rank 8,
-Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
-airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground`, `frob-chronicle`, `frob-foundry`, and `frob-lifecycle`
-(calibration, ledger foundations, worst-case tolerance boxes, non-authorizing build packets, and fatigue/thermal wear estimation), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
-auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-mcp` (pure-Rust MCP tool surface with `GATE-SAFE-02` isolation and bounded tool clusters), `frob-tui` (deterministic bounded-width dashboard renderer with ANSI escape sanitization), `frob-conformance` (end-to-end harness
-`frob-e2e`, gate/pilot/hypothesis registers, ten-fold harness `frob-tenfold`), and `xtask` (six workspace checks:
-layers, deps, unsafe, stack, contracts, and generated files). The generated tables below give the current
-gate results and bet verdicts. Every
-artifact carries constant-`false` authorization flags (`execution_authorized`, `hardware_safety_signoff`,
+workspace runs on one toolchain. Every [workspace member](Cargo.toml) belongs to exactly one of three levels,
+generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
+`cargo xtask check-generated --write`:
+
+- **runs from `frob`** — reachable from `frob-cli` (default or `--features referee`) or `frob-mcp`, with any
+  linked verbs owned by the crate listed beside it. The `referee` build of `frob` runs
+  URDF and MJCF import with a loss report (`result.import_loss`), listing what loading a robot file changed
+  or left out; the standalone `frob-io` crate is still a library only.
+- **library with tests, not reachable yet** — workspace libraries exercised by their own tests and not wired
+  into `frob` or `frob-mcp` yet.
+- **registry and tooling** — test harnesses and workspace-check binaries outside the agent surface.
+
+<!-- crates:begin -->
+| Crate | Level | Reached by | Linked verbs |
+|---|---|---|---|
+| `frob-actuate` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-algebra` | runs from frob | `frob`, `frob-mcp` | `algebra.irreps` |
+| `frob-analyze` | runs from frob | `frob`, `frob-mcp` | `analyze.symmetry` (referee) |
+| `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.run` (referee) |
+| `frob-cert` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-chronicle` | runs from frob | `frob --features referee` | — |
+| `frob-cli` | runs from frob | `frob` | — |
+| `frob-contact` | runs from frob | `frob --features referee` | — |
+| `frob-control` | runs from frob | `frob --features referee` | `control.show` (referee), `control.symmetry` (referee) |
+| `frob-core` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-design` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-dyn` | runs from frob | `frob --features referee` | `sim.run` |
+| `frob-fsim` | runs from frob | `frob --features referee` | — |
+| `frob-learn` | runs from frob | `frob --features referee` | `train.start` (referee) |
+| `frob-lemma` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-lie` | runs from frob | `frob --features referee` | — |
+| `frob-mcp` | runs from frob | `frob-mcp` | — |
+| `frob-mission` | runs from frob | `frob`, `frob-mcp` | `mission.check`, `mission.new`, `mission.refute`, `mission.separate`, `mission.show`, `mission.synthesize` |
+| `frob-model` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-scene` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-sense` | runs from frob | `frob --features referee` | — |
+| `frob-spec` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-verbs` | runs from frob | `frob`, `frob-mcp` | `capabilities`, `doctor`, `robot-docs`, `schema` |
+| `frob-weights` | runs from frob | `frob`, `frob-mcp` | `weights.bisect`, `weights.compose`, `weights.diff`, `weights.dormant`, `weights.inspect`, `weights.patch`, `weights.xray` |
+| `frob-worldmodel` | runs from frob | `frob`, `frob-mcp` | `wm.audit-physics`, `wm.decode-check`, `wm.dream-vs-referee`, `wm.export-audit`, `wm.head-refine`, `wm.infer`, `wm.load`, `wm.probe-latent`, `wm.render-set`, `wm.rollout` |
+| `frob-autopsy` | library with tests, not reachable yet | — | — |
+| `frob-foundry` | library with tests, not reachable yet | — | — |
+| `frob-gait` | library with tests, not reachable yet | — | — |
+| `frob-ground` | library with tests, not reachable yet | — | — |
+| `frob-io` | library with tests, not reachable yet | — | — |
+| `frob-kernels` | library with tests, not reachable yet | — | — |
+| `frob-kir` | library with tests, not reachable yet | — | — |
+| `frob-lifecycle` | library with tests, not reachable yet | — | — |
+| `frob-nemesis` | library with tests, not reachable yet | — | — |
+| `frob-opt` | library with tests, not reachable yet | — | — |
+| `frob-phylum` | library with tests, not reachable yet | — | — |
+| `frob-shield` | library with tests, not reachable yet | — | — |
+| `frob-synth` | library with tests, not reachable yet | — | — |
+| `frob-tui` | library with tests, not reachable yet | — | — |
+| `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
+| `xtask` | registry and tooling | `xtask` | — |
+
+Crates summary: 41 workspace members (runs from frob: 25, library with tests, not reachable yet: 14, registry and tooling: 2; linked verbs: 29 default, 34 with `--features referee`)
+<!-- crates:end -->
+
+The generated tables below give the current gate results and bet verdicts. Every artifact carries
+constant-`false` authorization flags (`execution_authorized`, `hardware_safety_signoff`,
 `sim_to_real_certified`). Stage-0 recovery and bridge boundary decisions are recorded in
 [`ADR-WS-08`](docs/adr/ADR-WS-08-loc-cap-informational.md) (per-crate LoC caps converted to informational-only
 telemetry while structural contracts remain hard-failing),
 [`ADR-WS-09`](docs/adr/ADR-WS-09-worldmodel-and-weights-crates.md) (admitting `frob-weights` and `frob-worldmodel`,
 plus L-10 `Controller` inversion),
-[`ADR-WS-10`](docs/adr/ADR-WS-10-kitchen-showcase-boundary.md) (Commissary Kitchen classified as a maintained
-showcase frozen during M0/M1 with asset harvest into canonical Rust in `RCB-12`), and
+[`ADR-WS-10`](docs/adr/ADR-WS-10-kitchen-showcase-boundary.md) (Commissary Kitchen maintained showcase;
+reaffirmed on 2026-12-21 after earlier commits touched `web/` and `tools/kitchen_demo/`: no new kitchen Bead
+is claimed until `RC2-01` and `RC2-02` are closed, work already handed off may finish, crashes, build breaks,
+and security faults remain exempt, and asset harvest into canonical Rust stays in `RCB-12`), and
 [`ADR-WS-11`](docs/adr/ADR-WS-11-weights-pure-core-and-sibling-bridge.md) (keeping `frob-weights` 100% pure-Rust D0
 with `FD-FNP`/`FD-FT` sibling bindings strictly inside `L-4.foundation-confined` boundary crates). Work is tracked as Beads in `.beads/` (`br`), and a Bead closes only after a
 central verifier re-runs its tests at an exact commit. Every unmeasured throughput or capability number below is

@@ -720,6 +720,7 @@ fn scan_ambient_access(
         };
         let rel_path = path_rel_to(repo_root, file);
         let is_bin_file = file.starts_with(&bin_dir);
+        let is_planted_file = file == &cert_dir.join("src/planted.rs");
 
         let comment_stripped = strip_rust_comments_keep_lines(&raw);
         let code_only = mask_rust_string_literals_keep_lines(&comment_stripped);
@@ -728,7 +729,14 @@ fn scan_ambient_access(
         scan_extern_c_blocks(&comment_stripped, &rel_path, findings);
 
         // Scan 2: forbidden std paths on string-masked, comment-stripped text.
-        scan_forbidden_std_paths(&code_only, &rel_path, is_bin_file, findings);
+        scan_forbidden_std_paths(
+            &code_only,
+            &comment_stripped,
+            &rel_path,
+            is_bin_file,
+            is_planted_file,
+            findings,
+        );
     }
 }
 
@@ -833,10 +841,13 @@ fn scan_extern_c_blocks(comment_stripped: &str, rel_path: &str, findings: &mut V
 
 fn scan_forbidden_std_paths(
     code_only: &str,
+    comment_stripped: &str,
     rel_path: &str,
     is_bin_file: bool,
+    is_planted_file: bool,
     findings: &mut Vec<Finding>,
 ) {
+    let raw_lines: Vec<&str> = comment_stripped.lines().collect();
     // Detect direct qualified paths, `extern crate std as ...`, aliased `use std::... as ...`,
     // multi-hop aliases (`use std as s; use s::os as o; use o::unix as u; u::net::...`), and
     // arbitrarily nested grouped imports (`use std::{..., process::{Command}, ...}`,
@@ -977,7 +988,25 @@ fn scan_forbidden_std_paths(
                 && segs[1] == "env"
                 && matches!(segs[2], "args" | "args_os")
                 && tokens.get(end).is_some_and(|t| t.text == "(");
+            // RC2-43: allow the single #[cfg(feature = "planted")]-gated read of
+            // `FROB_PLANTED` strictly inside `crates/frob-cert/src/planted.rs`
+            // (never compiled into `frob-verify` or release builds).
+            let allowed_planted_env = is_planted_file
+                && head_is_literal_std
+                && segs == ["std", "env", "var_os"]
+                && tokens.get(end).is_some_and(|t| t.text == "(")
+                && raw_lines
+                    .get(line.saturating_sub(1) as usize)
+                    .is_some_and(|l| {
+                        l.matches("std::env::").count() == 1
+                            && l.contains("std::env::var_os(\"FROB_PLANTED\")")
+                    })
+                && raw_lines
+                    .iter()
+                    .take(line.saturating_sub(1) as usize)
+                    .any(|l| l.contains("#[cfg(feature = \"planted\")]"));
             if !allowed_bin_argv
+                && !allowed_planted_env
                 && let Some((token_label, detail)) = classify_forbidden_std_expr(&segs)
                 && emitted.insert((line, token_label))
             {

@@ -679,6 +679,7 @@ fn finish_run(
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: BUILT_UNDER.dev,
         build_identity: BUILD_IDENTITY_MODE.to_owned(),
+        planted: frob_core::planted::active_spec().map(str::to_owned),
     };
 
     let mut text_summary = format_text_summary_with_controls(&receipt, controls);

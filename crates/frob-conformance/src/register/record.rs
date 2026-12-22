@@ -750,6 +750,16 @@ fn record_gate_with_staging(
                 "Re-run the tier from a binary built under a clean stack receipt",
             ));
         }
+        if let Some(ref defect) = item.receipt.planted {
+            return Err(RecordRefusal::harness(
+                HarnessReason::ReceiptNotOfRecord,
+                format!(
+                    "receipt `{}` was produced with active planted defect `{defect}` and cannot count as a result",
+                    item.hash
+                ),
+                "Unset FROB_PLANTED and re-run the tier on a clean build",
+            ));
+        }
     }
 
     // Step 3: Gate line extraction, no-claim rule, reduced-count rule, and build-identity rule.
@@ -2425,6 +2435,7 @@ state = "runnable"
             stack_receipt: frob_core::stack::BUILT_UNDER.receipt.to_string(),
             stack_dev: false,
             build_identity: "depgraph-receipt".to_owned(),
+            planted: None,
         };
         let receipts = root.join("target/gauntlet/receipts");
         let (_, hash) = write_receipt(&receipts, &receipt).unwrap();

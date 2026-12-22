@@ -22,9 +22,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 fn push(g: Se3, w: Wrench) -> Wrench {
-    if cfg!(feature = "cx-020") {
+    if frob_core::planted!(frob_lie::planted::CATALOG, "cx-020") {
         c02::wrong_map(g, w)
-    } else if cfg!(feature = "nc-0459") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0459") {
         g.pullback_wrench(w).unwrap()
     } else {
         g.load(w)
@@ -32,14 +32,14 @@ fn push(g: Se3, w: Wrench) -> Wrench {
 }
 fn coad(x: Twist, w: Wrench) -> Wrench {
     let u = x.coad(w);
-    if cfg!(feature = "nc-0457") {
+    if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0457") {
         Wrench::new(u.torque.scale(-1.), u.force.scale(-1.))
     } else {
         u
     }
 }
 fn reflect([a, b, c, x, y, z]: [f64; 6]) -> [f64; 6] {
-    if cfg!(feature = "nc-0462") {
+    if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0462") {
         [a, -b, c, x, -y, z]
     } else {
         [-a, b, -c, x, -y, z]
@@ -364,11 +364,12 @@ fn bracket_tangent() {
 
 #[test]
 fn s6_chart_loop() {
-    let query: fn(RotationChart, Se3) -> Result<Twist, LieError> = if cfg!(feature = "nc-0456") {
-        RotationChart::log_pose
-    } else {
-        RotationChart::transition_pose
-    };
+    let query: fn(RotationChart, Se3) -> Result<Twist, LieError> =
+        if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0456") {
+            RotationChart::log_pose
+        } else {
+            RotationChart::transition_pose
+        };
     assert!(c02::refuses_cut(query));
     for a in [-1., 1.] {
         let g = pose([0., 0., a, 0.], [1., -2., 0.25]);
@@ -528,26 +529,9 @@ fn build_witness_inputs() -> WitnessInputs {
     if !cfg!(debug_assertions) {
         cargo.arg("--release");
     }
-    // Preserve the actual feature names so the unit hashes match the
-    // running test even for a control implemented only in this target.
-    for (name, active) in [
-        ("nc-0454", cfg!(feature = "nc-0454")),
-        ("cx-020", cfg!(feature = "cx-020")),
-        ("nc-0456", cfg!(feature = "nc-0456")),
-        ("nc-0457", cfg!(feature = "nc-0457")),
-        ("nc-0458", cfg!(feature = "nc-0458")),
-        ("nc-0459", cfg!(feature = "nc-0459")),
-        ("nc-0460", cfg!(feature = "nc-0460")),
-        ("nc-0461", cfg!(feature = "nc-0461")),
-        ("nc-0462", cfg!(feature = "nc-0462")),
-        ("twist-swap", cfg!(feature = "twist-swap")),
-        ("ad-inverse", cfg!(feature = "ad-inverse")),
-        ("bracket-swap", cfg!(feature = "bracket-swap")),
-        ("coadjoint-inverse", cfg!(feature = "coadjoint-inverse")),
-    ] {
-        if active {
-            cargo.args(["--features", name]);
-        }
+    // Preserve the planted feature so unit hashes match the running test (RC2-43).
+    if cfg!(feature = "planted") {
+        cargo.args(["--features", "planted"]);
     }
     let output = cargo
         .output()

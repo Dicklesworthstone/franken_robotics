@@ -879,14 +879,14 @@ for mode in debug repeat release; do
 done
 
 e2e_step parity-control "Treat angular quantities as polar vectors"
-e2e_cmd --name cx-100 --expect-exit 101 -- cargo test -j 2 -p frob-lie \
-    --features cx-100 --test reflections -- --test-threads=1
+e2e_cmd --name cx-100 --expect-exit 101 -- env FROB_PLANTED=frob-lie/cx-100 \
+    cargo test -j 2 -p frob-lie --features planted --test reflections -- --test-threads=1
 e2e_assert_libtest_control CX-100 GATE-MARROW-01 sagittal_mirror_axes \
     pairing_from_point_and_force mirrored_revolute_keeps_coordinate
 
 e2e_step coordinate-control "Use the old coordinate with a polar hinge axis"
-e2e_cmd --name cx-124 --expect-exit 101 -- cargo test -j 2 -p frob-lie \
-    --features cx-124 --test reflections -- mirrored_revolute_polar_form_negates --exact
+e2e_cmd --name cx-124 --expect-exit 101 -- env FROB_PLANTED=frob-lie/cx-124 \
+    cargo test -j 2 -p frob-lie --features planted --test reflections -- mirrored_revolute_polar_form_negates --exact
 e2e_assert_libtest_control CX-124 GATE-MARROW-01 --exact mirrored_revolute_polar_form_negates
 
 e2e_step conventions "Check the coadjoint and reflection polynomial identities"

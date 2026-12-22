@@ -23,7 +23,7 @@ use std::process::Command;
 use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::testkit::registry::{ControlKind, Controls};
 
-use super::mutation::resolve_crate_and_feature;
+use super::mutation::{load_crate_planted_catalog, resolve_crate_and_feature};
 use super::{detect_annex_workspace, is_not_yet_due};
 use crate::tiers::Milestone;
 
@@ -147,7 +147,68 @@ pub fn check_mutation_guard(
         };
         controls_checked += 1;
 
-        if !manifest.features.contains_key(&feat_name) {
+        let uses_planted = manifest.features.contains_key("planted");
+        let declared_as_feature = manifest.features.contains_key(&feat_name);
+
+        if uses_planted && !declared_as_feature {
+            // Converted crate (RC2-43): defect is selected at runtime via `FROB_PLANTED=<crate>/<id>`
+            // and must be listed in `crates/<crate>/src/planted.rs`.
+            let in_catalog = load_crate_planted_catalog(workspace_root, &crate_name)
+                .map(|cat| cat.contains(&feat_name))
+                .unwrap_or(false);
+            if !in_catalog {
+                if is_not_yet_due(ctrl, run_milestone) {
+                    continue;
+                }
+                violations.push(GuardViolation {
+                    crate_name: crate_name.clone(),
+                    feature: feat_name.clone(),
+                    rule: "feature-missing".to_owned(),
+                    detail: format!(
+                        "control `{}` names defect `{feat_name}` which is not listed in `{}/src/planted.rs`",
+                        ctrl.id,
+                        manifest.dir.display()
+                    ),
+                });
+                continue;
+            }
+            let planted_closure = local_feature_closure(&manifest.features, "planted");
+            if !planted_closure.contains("conformance") {
+                violations.push(GuardViolation {
+                    crate_name: crate_name.clone(),
+                    feature: "planted".to_owned(),
+                    rule: "missing-conformance-implication".to_owned(),
+                    detail: format!(
+                        "crate `{crate_name}` feature `planted` (control `{}`) must imply `conformance`",
+                        ctrl.id
+                    ),
+                });
+            }
+            let default_closure = local_feature_closure(&manifest.features, "default");
+            if default_closure.contains("planted") {
+                violations.push(GuardViolation {
+                    crate_name: crate_name.clone(),
+                    feature: "planted".to_owned(),
+                    rule: "mutation-in-default".to_owned(),
+                    detail: format!(
+                        "crate `{crate_name}` feature `planted` must not be enabled by `default`"
+                    ),
+                });
+            }
+            if !crate_has_release_guard(&manifest.dir) {
+                violations.push(GuardViolation {
+                    crate_name: crate_name.clone(),
+                    feature: "planted".to_owned(),
+                    rule: "missing-release-guard".to_owned(),
+                    detail: format!(
+                        "crate `{crate_name}` declares `planted` without a release-profile `compile_error!` guard"
+                    ),
+                });
+            }
+            continue;
+        }
+
+        if !declared_as_feature {
             // A control due after the run milestone may still await its owner's mutant
             // (N38a-15 leaves owner sites unbound until M2). The control runner reports it
             // not-yet-due, so its missing feature is reported once it falls due.
@@ -230,6 +291,42 @@ pub fn check_mutation_guard(
                 rule: rule.to_owned(),
                 detail: format!("{}: {rule} {feature}", manifest.name),
             });
+        }
+        if manifest.features.contains_key("planted") {
+            let planted_closure = local_feature_closure(&manifest.features, "planted");
+            if !planted_closure.contains("conformance") {
+                violations.push(GuardViolation {
+                    crate_name: manifest.name.clone(),
+                    feature: "planted".to_owned(),
+                    rule: "missing-conformance-implication".to_owned(),
+                    detail: format!(
+                        "crate `{}` feature `planted` must imply `conformance`",
+                        manifest.name
+                    ),
+                });
+            }
+            if default_closure.contains("planted") {
+                violations.push(GuardViolation {
+                    crate_name: manifest.name.clone(),
+                    feature: "planted".to_owned(),
+                    rule: "mutation-in-default".to_owned(),
+                    detail: format!(
+                        "crate `{}` enables `planted` in `[features].default`",
+                        manifest.name
+                    ),
+                });
+            }
+            if !crate_has_release_guard(&manifest.dir) {
+                violations.push(GuardViolation {
+                    crate_name: manifest.name.clone(),
+                    feature: "planted".to_owned(),
+                    rule: "missing-release-guard".to_owned(),
+                    detail: format!(
+                        "crate `{}` declares `planted` without a release-profile `compile_error!` guard",
+                        manifest.name
+                    ),
+                });
+            }
         }
         if manifest.features.contains_key("conformance") {
             if default_closure.contains("conformance") {
@@ -315,6 +412,16 @@ pub fn check_mutation_guard(
                         rule: "product-binary-conformance".to_owned(),
                         detail: format!(
                             "product binary crate `{}` default build carries `conformance` (from `{owner_crate}`)",
+                            manifest.name
+                        ),
+                    });
+                } else if feat == "planted" {
+                    violations.push(GuardViolation {
+                        crate_name: manifest.name.clone(),
+                        feature: display_feat,
+                        rule: "product-binary-planted".to_owned(),
+                        detail: format!(
+                            "product binary crate `{}` default build carries `planted` (from `{owner_crate}`)",
                             manifest.name
                         ),
                     });
@@ -571,7 +678,8 @@ fn crate_has_release_guard(crate_dir: &Path) -> bool {
         if src.contains("compile_error!")
             && src.contains("not(debug_assertions)")
             && (src.contains("feature = \"conformance\"")
-                || src.contains("feature = \"gauntlet-mutations\""))
+                || src.contains("feature = \"gauntlet-mutations\"")
+                || src.contains("feature = \"planted\""))
         {
             return true;
         }

@@ -23,12 +23,9 @@ use crate::traits::{LieAlgebra, LieError, LieGroup};
 #[inline]
 #[must_use]
 pub fn twist(angular: Vec3, linear: Vec3) -> Twist {
-    #[cfg(feature = "twist-swap")]
-    {
+    if frob_core::planted!(crate::planted::CATALOG, "twist-swap") {
         Twist::new(linear, angular)
-    }
-    #[cfg(not(feature = "twist-swap"))]
-    {
+    } else {
         Twist::new(angular, linear)
     }
 }
@@ -107,45 +104,36 @@ impl Se3Ops for Se3 {
 
     #[inline]
     fn adjoint_twist(self, xi: Twist) -> Twist {
-        #[cfg(feature = "ad-inverse")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "ad-inverse") {
             match Self::inverse(self) {
                 Ok(inv) => xi.transform_by(&inv),
                 Err(_) => xi.transform_by(&self),
             }
-        }
-        #[cfg(not(feature = "ad-inverse"))]
-        {
+        } else {
             xi.transform_by(&self)
         }
     }
 
     #[inline]
     fn coadjoint_matrix(self) -> Mat6 {
-        #[cfg(feature = "coadjoint-inverse")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "coadjoint-inverse") {
             match Self::inverse(self) {
                 Ok(inv) => Self::coadjoint(inv),
                 Err(_) => Self::coadjoint(self),
             }
-        }
-        #[cfg(not(feature = "coadjoint-inverse"))]
-        {
+        } else {
             Self::coadjoint(self)
         }
     }
 
     #[inline]
     fn coadjoint_wrench(self, w: Wrench) -> Wrench {
-        #[cfg(feature = "coadjoint-inverse")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "coadjoint-inverse") {
             match Self::inverse(self) {
                 Ok(inv) => w.transform_by(&inv),
                 Err(_) => w.transform_by(&self),
             }
-        }
-        #[cfg(not(feature = "coadjoint-inverse"))]
-        {
+        } else {
             w.transform_by(&self)
         }
     }
@@ -336,15 +324,12 @@ impl LieGroup for Se3 {
 
     #[inline]
     fn adjoint(self) -> Mat6 {
-        #[cfg(feature = "ad-inverse")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "ad-inverse") {
             match Self::inverse(self) {
                 Ok(inv) => Self::adjoint(inv),
                 Err(_) => Self::adjoint(self),
             }
-        }
-        #[cfg(not(feature = "ad-inverse"))]
-        {
+        } else {
             Self::adjoint(self)
         }
     }
@@ -581,28 +566,22 @@ impl LieAlgebra for Twist {
 
     #[inline]
     fn bracket(self, rhs: Self) -> Self {
-        #[cfg(feature = "bracket-swap")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "bracket-swap") {
             Self::bracket(rhs, self)
-        }
-        #[cfg(not(feature = "bracket-swap"))]
-        {
+        } else {
             Self::bracket(self, rhs)
         }
     }
 
     #[inline]
     fn ad(self) -> Mat6 {
-        #[cfg(feature = "bracket-swap")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "bracket-swap") {
             let mut m = Self::ad(self);
             for slot in &mut m.m {
                 *slot = -*slot;
             }
             m
-        }
-        #[cfg(not(feature = "bracket-swap"))]
-        {
+        } else {
             Self::ad(self)
         }
     }

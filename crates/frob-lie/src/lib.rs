@@ -11,9 +11,12 @@
 //! `bracket-swap`, `coadjoint-inverse`) imply `conformance`, are never enabled
 //! by default, and fail compilation under release builds (`not(debug_assertions)`).
 
-#[cfg(all(feature = "conformance", not(debug_assertions)))]
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
 compile_error!(
-    "frob-lie: feature `conformance` (and its negative-control mutation features) is forbidden under release builds (N38b-04)."
+    "frob-lie: feature `conformance` / `planted` (and its negative-control defects) is forbidden under release builds (N38b-04, RC2-43)."
 );
 
 pub mod charts;
@@ -21,6 +24,8 @@ pub mod connection;
 pub mod extended;
 pub mod frames;
 pub mod isometry;
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod predicates;
 pub mod product;
 pub mod reference;

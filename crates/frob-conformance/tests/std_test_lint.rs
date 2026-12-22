@@ -41,7 +41,11 @@ struct Finding {
 
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "[{}] {}:{}: {}", self.rule, self.path, self.line, self.detail)
+        write!(
+            f,
+            "[{}] {}:{}: {}",
+            self.rule, self.path, self.line, self.detail
+        )
     }
 }
 
@@ -59,9 +63,7 @@ fn walk_files(dir: &Path, skip_dirs: &[&str], out: &mut Vec<PathBuf>) {
     for p in entries {
         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
         if p.is_dir() {
-            if !skip_dirs.contains(&name)
-                && name != ".rch-tmp"
-                && !name.starts_with(".rch-target-")
+            if !skip_dirs.contains(&name) && name != ".rch-tmp" && !name.starts_with(".rch-target-")
             {
                 walk_files(&p, skip_dirs, out);
             }
@@ -83,7 +85,9 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
     while i < n {
         // Line comment
         if i + 1 < n && b[i] == b'/' && b[i + 1] == b'/' {
-            while i < n && b[i] != b'\n' { i += 1; }
+            while i < n && b[i] != b'\n' {
+                i += 1;
+            }
             continue;
         }
         // Nested block comment
@@ -91,10 +95,16 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
             let mut depth = 1usize;
             i += 2;
             while i < n && depth > 0 {
-                if i + 1 < n && b[i] == b'/' && b[i + 1] == b'*' { depth += 1; i += 2; }
-                else if i + 1 < n && b[i] == b'*' && b[i + 1] == b'/' { depth -= 1; i += 2; }
-                else {
-                    if b[i] == b'\n' { out.push('\n'); }
+                if i + 1 < n && b[i] == b'/' && b[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if i + 1 < n && b[i] == b'*' && b[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if b[i] == b'\n' {
+                        out.push('\n');
+                    }
                     i += 1;
                 }
             }
@@ -113,7 +123,10 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
             let prev_ident = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
             if !prev_ident {
                 let mut hashes = 0usize;
-                while j < n && b[j] == b'#' { hashes += 1; j += 1; }
+                while j < n && b[j] == b'#' {
+                    hashes += 1;
+                    j += 1;
+                }
                 if j < n && b[j] == b'"' {
                     let content_start = j + 1;
                     j += 1;
@@ -121,7 +134,9 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
                     while j < n {
                         if b[j] == b'"' {
                             let mut h = 0usize;
-                            while j + 1 + h < n && h < hashes && b[j + 1 + h] == b'#' { h += 1; }
+                            while j + 1 + h < n && h < hashes && b[j + 1 + h] == b'#' {
+                                h += 1;
+                            }
                             if h == hashes {
                                 closed_at = Some((j, j + 1 + hashes));
                                 break;
@@ -133,8 +148,14 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
                         if blank_strings {
                             out.push('"');
                             let inner = &src[content_start..content_end];
-                            if !inner.is_empty() { out.push('x'); }
-                            for ch in inner.bytes() { if ch == b'\n' { out.push('\n'); } }
+                            if !inner.is_empty() {
+                                out.push('x');
+                            }
+                            for ch in inner.bytes() {
+                                if ch == b'\n' {
+                                    out.push('\n');
+                                }
+                            }
                             out.push('"');
                         } else {
                             out.push_str(&src[i..after]);
@@ -154,19 +175,30 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
             while i < n {
                 if b[i] == b'\\' && i + 1 < n {
                     has_body = true;
-                    if b[i + 1] == b'\n' { newlines += 1; }
+                    if b[i + 1] == b'\n' {
+                        newlines += 1;
+                    }
                     i += 2;
                     continue;
                 }
-                if b[i] == b'"' { i += 1; break; }
-                if b[i] == b'\n' { newlines += 1; }
+                if b[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                if b[i] == b'\n' {
+                    newlines += 1;
+                }
                 has_body = true;
                 i += 1;
             }
             if blank_strings {
                 out.push('"');
-                if has_body { out.push('x'); }
-                for _ in 0..newlines { out.push('\n'); }
+                if has_body {
+                    out.push('x');
+                }
+                for _ in 0..newlines {
+                    out.push('\n');
+                }
                 out.push('"');
             } else {
                 out.push_str(&src[start..i]);
@@ -177,7 +209,9 @@ fn strip_rust(src: &str, blank_strings: bool) -> String {
         if b[i] == b'\'' {
             if i + 2 < n && b[i + 1] == b'\\' {
                 let mut j = i + 2;
-                while j < n && j < i + 12 && b[j] != b'\'' && b[j] != b'\n' { j += 1; }
+                while j < n && j < i + 12 && b[j] != b'\'' && b[j] != b'\n' {
+                    j += 1;
+                }
                 if j < n && b[j] == b'\'' {
                     out.push_str(if blank_strings { "'x'" } else { &src[i..=j] });
                     i = j + 1;
@@ -221,17 +255,26 @@ fn check_forbidden_mocks(root: &Path, findings: &mut Vec<Finding>) {
         if path.file_name().and_then(|s| s.to_str()) != Some("Cargo.toml") {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
         let rel = rel_display(root, &path);
         let mut in_dep_section = false;
         for (idx, raw_line) in text.lines().enumerate() {
             let line_no = idx + 1;
             let line = strip_toml_comment(raw_line).trim();
-            if line.is_empty() { continue; }
+            if line.is_empty() {
+                continue;
+            }
             if line.starts_with('[') && line.ends_with(']') && !line.starts_with("[[") {
                 let hdr = line[1..line.len() - 1].trim();
                 let segs: Vec<&str> = hdr.split('.').map(str::trim).collect();
-                let is_dep_kind = |s: &str| matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies");
+                let is_dep_kind = |s: &str| {
+                    matches!(
+                        s,
+                        "dependencies" | "dev-dependencies" | "build-dependencies"
+                    )
+                };
                 in_dep_section = segs.last().is_some_and(|s| is_dep_kind(s))
                     || (segs.len() >= 2 && is_dep_kind(segs[segs.len() - 2]));
                 if segs.len() >= 2 && is_dep_kind(segs[segs.len() - 2]) {
@@ -247,7 +290,9 @@ fn check_forbidden_mocks(root: &Path, findings: &mut Vec<Finding>) {
                 }
                 continue;
             }
-            if !in_dep_section { continue; }
+            if !in_dep_section {
+                continue;
+            }
             if let Some((lhs, rhs)) = line.split_once('=') {
                 let key = lhs.trim().trim_matches('"').trim_matches('\'');
                 let first_key = key.split('.').next().unwrap_or(key).trim();
@@ -277,12 +322,27 @@ fn check_forbidden_mocks(root: &Path, findings: &mut Vec<Finding>) {
 fn strip_toml_comment(line: &str) -> &str {
     let (mut in_dq, mut in_sq, mut esc) = (false, false, false);
     for (i, b) in line.bytes().enumerate() {
-        if esc { esc = false; continue; }
-        if in_dq { if b == b'\\' { esc = true; } else if b == b'"' { in_dq = false; } }
-        else if in_sq { if b == b'\'' { in_sq = false; } }
-        else if b == b'"' { in_dq = true; }
-        else if b == b'\'' { in_sq = true; }
-        else if b == b'#' { return &line[..i]; }
+        if esc {
+            esc = false;
+            continue;
+        }
+        if in_dq {
+            if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_dq = false;
+            }
+        } else if in_sq {
+            if b == b'\'' {
+                in_sq = false;
+            }
+        } else if b == b'"' {
+            in_dq = true;
+        } else if b == b'\'' {
+            in_sq = true;
+        } else if b == b'#' {
+            return &line[..i];
+        }
     }
     line
 }
@@ -293,7 +353,9 @@ fn strip_toml_comment(line: &str) -> &str {
 
 fn check_bare_ignores(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<Finding>) {
     for path in rs_files {
-        let Ok(src) = fs::read_to_string(path) else { continue };
+        let Ok(src) = fs::read_to_string(path) else {
+            continue;
+        };
         let stripped = strip_rust(&src, true);
         let bytes = stripped.as_bytes();
         let mut i = 0usize;
@@ -303,17 +365,27 @@ fn check_bare_ignores(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<Find
                 let mut j = i + 2;
                 let mut depth = 1usize;
                 while j < bytes.len() && depth > 0 {
-                    if bytes[j] == b'[' { depth += 1; } else if bytes[j] == b']' { depth -= 1; }
+                    if bytes[j] == b'[' {
+                        depth += 1;
+                    } else if bytes[j] == b']' {
+                        depth -= 1;
+                    }
                     j += 1;
                 }
-                let end = if depth == 0 { j.saturating_sub(1) } else { bytes.len() };
+                let end = if depth == 0 {
+                    j.saturating_sub(1)
+                } else {
+                    bytes.len()
+                };
                 let inner = stripped[start + 2..end].trim();
                 if inner == "ignore" {
                     findings.push(Finding {
                         rule: "ignore-without-reason",
                         path: rel_display(root, path),
                         line: line_of_offset(&stripped, start),
-                        detail: "`#[ignore]` requires a non-empty reason string (`#[ignore = \"...\"]`)".to_owned(),
+                        detail:
+                            "`#[ignore]` requires a non-empty reason string (`#[ignore = \"...\"]`)"
+                                .to_owned(),
                     });
                 } else if let Some(rest) = inner.strip_prefix("ignore") {
                     let r = rest.trim();
@@ -347,16 +419,26 @@ fn extract_fn_names(stripped: &str) -> Vec<(String, usize)> {
     let mut i = 0usize;
     while i + 3 < bytes.len() {
         let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-        if prev_ok && bytes[i] == b'f' && bytes[i + 1] == b'n' && bytes[i + 2].is_ascii_whitespace() {
+        if prev_ok && bytes[i] == b'f' && bytes[i + 1] == b'n' && bytes[i + 2].is_ascii_whitespace()
+        {
             let fn_pos = i;
             let mut j = i + 2;
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() { j += 1; }
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
             let id_start = j;
-            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') { j += 1; }
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
             let id_end = j;
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() { j += 1; }
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
             if id_end > id_start && j < bytes.len() && (bytes[j] == b'(' || bytes[j] == b'<') {
-                out.push((stripped[id_start..id_end].to_owned(), line_of_offset(stripped, fn_pos)));
+                out.push((
+                    stripped[id_start..id_end].to_owned(),
+                    line_of_offset(stripped, fn_pos),
+                ));
             }
             i = j;
             continue;
@@ -539,25 +621,59 @@ fn check_registry_bindings(
 ) {
     let ka = match KnownAnswers::load(root) {
         Ok((v, _)) => v,
-        Err(e) => { findings.push(Finding { rule: "registry-load-error", path: registry::KNOWN_ANSWERS_PATH.into(), line: 0, detail: e.to_string() }); KnownAnswers::default() }
+        Err(e) => {
+            findings.push(Finding {
+                rule: "registry-load-error",
+                path: registry::KNOWN_ANSWERS_PATH.into(),
+                line: 0,
+                detail: e.to_string(),
+            });
+            KnownAnswers::default()
+        }
     };
     let ctrls = match Controls::load(root) {
         Ok((v, _)) => v,
-        Err(e) => { findings.push(Finding { rule: "registry-load-error", path: registry::CONTROLS_PATH.into(), line: 0, detail: e.to_string() }); Controls::default() }
+        Err(e) => {
+            findings.push(Finding {
+                rule: "registry-load-error",
+                path: registry::CONTROLS_PATH.into(),
+                line: 0,
+                detail: e.to_string(),
+            });
+            Controls::default()
+        }
     };
     let rels = match Relations::load(root) {
         Ok((v, _)) => v,
-        Err(e) => { findings.push(Finding { rule: "registry-load-error", path: registry::RELATIONS_PATH.into(), line: 0, detail: e.to_string() }); Relations::default() }
+        Err(e) => {
+            findings.push(Finding {
+                rule: "registry-load-error",
+                path: registry::RELATIONS_PATH.into(),
+                line: 0,
+                detail: e.to_string(),
+            });
+            Relations::default()
+        }
     };
     let cxs = match Counterexamples::load(root) {
         Ok((v, _)) => v,
-        Err(e) => { findings.push(Finding { rule: "registry-load-error", path: registry::COUNTEREXAMPLES_PATH.into(), line: 0, detail: e.to_string() }); Counterexamples::default() }
+        Err(e) => {
+            findings.push(Finding {
+                rule: "registry-load-error",
+                path: registry::COUNTEREXAMPLES_PATH.into(),
+                line: 0,
+                detail: e.to_string(),
+            });
+            Counterexamples::default()
+        }
     };
 
     let mut bound_ids = BTreeSet::new();
     let mut all_fn_names = BTreeSet::new();
     for path in rs_files {
-        let Ok(src) = fs::read_to_string(path) else { continue };
+        let Ok(src) = fs::read_to_string(path) else {
+            continue;
+        };
         let stripped = strip_rust(&src, true);
         let rel = rel_display(root, path);
         for (fname, line) in extract_fn_names(&stripped) {
@@ -575,7 +691,9 @@ fn check_registry_bindings(
                         rule: "unbound-registry-test-id",
                         path: rel.clone(),
                         line,
-                        detail: format!("test `{fname}` references `{id}` which is absent from its registry"),
+                        detail: format!(
+                            "test `{fname}` references `{id}` which is absent from its registry"
+                        ),
                     });
                 }
                 bound_ids.insert(id);
@@ -583,15 +701,24 @@ fn check_registry_bindings(
         }
     }
 
-    let Some(cur_m) = parse_milestone(current_milestone) else { return };
+    let Some(cur_m) = parse_milestone(current_milestone) else {
+        return;
+    };
     let runner_entries = collect_runner_entries(root);
     let is_due = |due: &str| parse_milestone(due).is_some_and(|m| m <= cur_m);
 
     for row in ka.all() {
-        if !is_due(&row.due) { continue; }
-        let key = if !row.id.is_empty() { row.id.as_str() } else { row.slug.as_str() };
+        if !is_due(&row.due) {
+            continue;
+        }
+        let key = if !row.id.is_empty() {
+            row.id.as_str()
+        } else {
+            row.slug.as_str()
+        };
         let slug_fn_prefix = format!("ka_{}_", row.slug.replace('-', "_"));
-        let has_slug_fn = !row.slug.is_empty() && all_fn_names.iter().any(|f| f.starts_with(&slug_fn_prefix));
+        let has_slug_fn =
+            !row.slug.is_empty() && all_fn_names.iter().any(|f| f.starts_with(&slug_fn_prefix));
         if !bound_ids.contains(key) && !runner_entries.contains(key) && !has_slug_fn {
             findings.push(Finding {
                 rule: "due-row-without-test",
@@ -603,7 +730,9 @@ fn check_registry_bindings(
     }
     let runner_gates = collect_runner_gates(root);
     for c in ctrls.all() {
-        if c.state != ControlState::Runnable { continue; }
+        if c.state != ControlState::Runnable {
+            continue;
+        }
         let gate_carried = c.gate.iter().any(|g| runner_gates.contains(g));
         if c.due.as_deref().is_some_and(is_due)
             && !bound_ids.contains(&c.id)
@@ -614,7 +743,11 @@ fn check_registry_bindings(
                 rule: "due-row-without-test",
                 path: registry::CONTROLS_PATH.into(),
                 line: 0,
-                detail: format!("control `{}` due at {} has no bound test or runner entry", c.id, c.due.as_deref().unwrap_or("")),
+                detail: format!(
+                    "control `{}` due at {} has no bound test or runner entry",
+                    c.id,
+                    c.due.as_deref().unwrap_or("")
+                ),
             });
         }
     }
@@ -624,17 +757,27 @@ fn check_registry_bindings(
                 rule: "due-row-without-test",
                 path: registry::RELATIONS_PATH.into(),
                 line: 0,
-                detail: format!("relation `{}` due at {} has no bound test or runner entry", r.id, r.due),
+                detail: format!(
+                    "relation `{}` due at {} has no bound test or runner entry",
+                    r.id, r.due
+                ),
             });
         }
     }
     for cx in cxs.all() {
-        if cx.due.as_deref().is_some_and(is_due) && !bound_ids.contains(&cx.id) && !runner_entries.contains(&cx.id) {
+        if cx.due.as_deref().is_some_and(is_due)
+            && !bound_ids.contains(&cx.id)
+            && !runner_entries.contains(&cx.id)
+        {
             findings.push(Finding {
                 rule: "due-row-without-test",
                 path: registry::COUNTEREXAMPLES_PATH.into(),
                 line: 0,
-                detail: format!("counterexample `{}` due at {} has no bound test or runner entry", cx.id, cx.due.as_deref().unwrap_or("")),
+                detail: format!(
+                    "counterexample `{}` due at {} has no bound test or runner entry",
+                    cx.id,
+                    cx.due.as_deref().unwrap_or("")
+                ),
             });
         }
     }
@@ -667,14 +810,21 @@ fn has_valid_pin_ancestor(file: &Path, stop_at: &Path) -> bool {
         {
             return true;
         }
-        if d == stop_at { break; }
+        if d == stop_at {
+            break;
+        }
         cur = d.parent();
     }
     false
 }
 
 fn has_fixture_kind_header(content: &str) -> bool {
-    let head: String = content.lines().take(8).collect::<Vec<_>>().join("\n").to_ascii_lowercase();
+    let head: String = content
+        .lines()
+        .take(8)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
     if head.contains("\"synthetic\":true") || head.contains("\"synthetic\": true") {
         return true;
     }
@@ -703,13 +853,19 @@ fn has_fixture_kind_header(content: &str) -> bool {
 fn check_fixture_headers(root: &Path, findings: &mut Vec<Finding>) {
     let mut roots_to_scan = Vec::new();
     let top_fixtures = root.join("fixtures");
-    if top_fixtures.is_dir() { roots_to_scan.push(top_fixtures); }
+    if top_fixtures.is_dir() {
+        roots_to_scan.push(top_fixtures);
+    }
     if let Ok(rd) = fs::read_dir(root.join("crates")) {
         for entry in rd.flatten().map(|e| e.path()) {
-            if !entry.is_dir() { continue; }
+            if !entry.is_dir() {
+                continue;
+            }
             for sub in ["fixtures", "tests/fixtures"] {
                 let d = entry.join(sub);
-                if d.is_dir() { roots_to_scan.push(d); }
+                if d.is_dir() {
+                    roots_to_scan.push(d);
+                }
             }
         }
     }
@@ -718,9 +874,15 @@ fn check_fixture_headers(root: &Path, findings: &mut Vec<Finding>) {
         walk_files(&fdir, &[".git", "target"], &mut files);
         for f in files {
             let fname = f.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if matches!(fname, "README.md" | "LICENSE" | "PIN.txt" | ".gitkeep") { continue; }
-            if has_valid_pin_ancestor(&f, &fdir) || has_labelling_sidecar(&f) { continue; }
-            let Ok(txt) = fs::read_to_string(&f) else { continue };
+            if matches!(fname, "README.md" | "LICENSE" | "PIN.txt" | ".gitkeep") {
+                continue;
+            }
+            if has_valid_pin_ancestor(&f, &fdir) || has_labelling_sidecar(&f) {
+                continue;
+            }
+            let Ok(txt) = fs::read_to_string(&f) else {
+                continue;
+            };
             if !has_fixture_kind_header(&txt) {
                 findings.push(Finding {
                     rule: "fixture-missing-kind-header",
@@ -744,8 +906,14 @@ fn contains_gate_id(s: &str) -> bool {
         if &bytes[i..i + 5] == b"GATE-" {
             let mut j = i + 5;
             let area_start = j;
-            while j < bytes.len() && (bytes[j].is_ascii_uppercase() || bytes[j].is_ascii_digit()) { j += 1; }
-            if j > area_start && j + 1 < bytes.len() && bytes[j] == b'-' && bytes[j + 1].is_ascii_digit() {
+            while j < bytes.len() && (bytes[j].is_ascii_uppercase() || bytes[j].is_ascii_digit()) {
+                j += 1;
+            }
+            if j > area_start
+                && j + 1 < bytes.len()
+                && bytes[j] == b'-'
+                && bytes[j + 1].is_ascii_digit()
+            {
                 return true;
             }
         }
@@ -761,8 +929,11 @@ fn contains_word_pass(s: &str) -> bool {
     while i + 4 <= bytes.len() {
         if &bytes[i..i + 4] == b"pass" {
             let left_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let right_ok = i + 4 == bytes.len() || !(bytes[i + 4].is_ascii_alphanumeric() || bytes[i + 4] == b'_');
-            if left_ok && right_ok { return true; }
+            let right_ok = i + 4 == bytes.len()
+                || !(bytes[i + 4].is_ascii_alphanumeric() || bytes[i + 4] == b'_');
+            if left_ok && right_ok {
+                return true;
+            }
         }
         i += 1;
     }
@@ -770,11 +941,22 @@ fn contains_word_pass(s: &str) -> bool {
 }
 
 fn check_gate_pass_prints(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<Finding>) {
-    const MACROS: &[&str] = &["println!(", "print!(", "eprintln!(", "eprint!(", "writeln!(", "write!("];
+    const MACROS: &[&str] = &[
+        "println!(",
+        "print!(",
+        "eprintln!(",
+        "eprint!(",
+        "writeln!(",
+        "write!(",
+    ];
     for path in rs_files {
         let rel = rel_display(root, path);
-        if rel == "crates/frob-core/src/testkit/gate.rs" { continue; }
-        let Ok(src) = fs::read_to_string(path) else { continue };
+        if rel == "crates/frob-core/src/testkit/gate.rs" {
+            continue;
+        }
+        let Ok(src) = fs::read_to_string(path) else {
+            continue;
+        };
         let clean = strip_rust(&src, false);
         let bytes = clean.as_bytes();
         let mut i = 0usize;
@@ -783,8 +965,14 @@ fn check_gate_pass_prints(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<
             if bytes[i] == b'"' {
                 i += 1;
                 while i < bytes.len() {
-                    if bytes[i] == b'\\' && i + 1 < bytes.len() { i += 2; continue; }
-                    if bytes[i] == b'"' { i += 1; break; }
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
                     i += 1;
                 }
                 continue;
@@ -807,7 +995,13 @@ fn check_gate_pass_prints(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<
                 let mut esc = false;
                 while j < bytes.len() && depth > 0 {
                     if in_str {
-                        if esc { esc = false; } else if bytes[j] == b'\\' { esc = true; } else if bytes[j] == b'"' { in_str = false; }
+                        if esc {
+                            esc = false;
+                        } else if bytes[j] == b'\\' {
+                            esc = true;
+                        } else if bytes[j] == b'"' {
+                            in_str = false;
+                        }
                     } else if bytes[j] == b'"' {
                         in_str = true;
                     } else if bytes[j] == b'(' {
@@ -817,14 +1011,19 @@ fn check_gate_pass_prints(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<
                     }
                     j += 1;
                 }
-                let body_end = if depth == 0 { j.saturating_sub(1) } else { bytes.len() };
+                let body_end = if depth == 0 {
+                    j.saturating_sub(1)
+                } else {
+                    bytes.len()
+                };
                 let call_body = &clean[open + 1..body_end];
                 if contains_gate_id(call_body) && contains_word_pass(call_body) {
                     findings.push(Finding {
                         rule: "gate-pass-outside-gate-report",
                         path: rel.clone(),
                         line: line_of_offset(&clean, i),
-                        detail: "gate identifier printed with `pass` outside `GateReport`".to_owned(),
+                        detail: "gate identifier printed with `pass` outside `GateReport`"
+                            .to_owned(),
                     });
                 }
                 i = j;
@@ -843,7 +1042,10 @@ fn row_ids(path: &Path) -> BTreeSet<String> {
     fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| l.strip_prefix("id = ").or_else(|| l.strip_prefix("slug = ")))
+        .filter_map(|l| {
+            l.strip_prefix("id = ")
+                .or_else(|| l.strip_prefix("slug = "))
+        })
         .map(|v| v.trim().trim_matches('"').to_owned())
         .filter(|v| !v.is_empty())
         .collect()
@@ -852,7 +1054,9 @@ fn row_ids(path: &Path) -> BTreeSet<String> {
 /// Rows staged below the registry directory until their ids are issued are not a second copy: none
 /// of their ids or slugs is in the registry of the same name yet.
 fn is_staged_registry_part(root: &Path, path: &Path, rel: &str) -> bool {
-    let Some(name) = path.file_name() else { return false };
+    let Some(name) = path.file_name() else {
+        return false;
+    };
     let registry = root.join("crates/frob-conformance/registry").join(name);
     let staged = row_ids(path);
     rel.starts_with("crates/frob-conformance/registry/")
@@ -872,12 +1076,22 @@ fn check_duplicate_registries(root: &Path, findings: &mut Vec<Finding>) {
     .collect();
 
     let mut files = Vec::new();
-    walk_files(root, &["target", ".git", "planning", "docs", "toml-test"], &mut files);
+    walk_files(
+        root,
+        &["target", ".git", "planning", "docs", "toml-test"],
+        &mut files,
+    );
     for p in files {
         let rel = rel_display(root, &p);
-        if !rel.ends_with(".toml") || canonical.contains(rel.as_str()) { continue; }
+        if !rel.ends_with(".toml") || canonical.contains(rel.as_str()) {
+            continue;
+        }
         let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        let parent_dir = p.parent().and_then(|d| d.file_name()).and_then(|s| s.to_str()).unwrap_or("");
+        let parent_dir = p
+            .parent()
+            .and_then(|d| d.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
         let is_dup_name = fname.starts_with("known_answers")
             || fname.starts_with("known-answers")
             || fname.starts_with("negative_controls")
@@ -887,14 +1101,21 @@ fn check_duplicate_registries(root: &Path, findings: &mut Vec<Finding>) {
             || fname == "counterexamples.toml";
         let is_dup_dir = matches!(
             parent_dir,
-            "known_answers" | "known-answers" | "negative_controls" | "negative-controls" | "controls" | "relations" | "counterexamples"
+            "known_answers"
+                | "known-answers"
+                | "negative_controls"
+                | "negative-controls"
+                | "controls"
+                | "relations"
+                | "counterexamples"
         );
         if (is_dup_name || is_dup_dir) && !is_staged_registry_part(root, &p, &rel) {
             findings.push(Finding {
                 rule: "duplicate-registry-copy",
                 path: rel,
                 line: 0,
-                detail: "second physical registry copy outside `crates/frob-conformance/registry/`".to_owned(),
+                detail: "second physical registry copy outside `crates/frob-conformance/registry/`"
+                    .to_owned(),
             });
         }
     }
@@ -908,31 +1129,68 @@ fn check_evidence_streams(root: &Path, findings: &mut Vec<Finding>) {
     let mut dirs = Vec::new();
     for rel in ["target/test-evidence", "evidence"] {
         let d = root.join(rel);
-        if d.is_dir() { dirs.push(d); }
+        if d.is_dir() {
+            dirs.push(d);
+        }
     }
     for dir in dirs {
         let mut files = Vec::new();
         walk_files(&dir, &[".git"], &mut files);
         for f in files {
-            if f.extension().and_then(|s| s.to_str()) != Some("ndjson") { continue; }
-            let Ok(txt) = fs::read_to_string(&f) else { continue };
+            if f.extension().and_then(|s| s.to_str()) != Some("ndjson") {
+                continue;
+            }
+            let Ok(txt) = fs::read_to_string(&f) else {
+                continue;
+            };
             let rel = rel_display(root, &f);
             let mut caught_gates = BTreeSet::new();
             let mut caught_tests = BTreeSet::new();
             let mut pass_gates: Vec<(usize, String, String)> = Vec::new();
 
             for (idx, line) in txt.lines().enumerate() {
-                if line.trim().is_empty() { continue; }
-                let Ok(val) = json::parse_strict(line) else { continue };
-                if val.get("schema").and_then(JsonValue::as_str) != Some("frob.testevidence/1") { continue; }
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let Ok(val) = json::parse_strict(line) else {
+                    continue;
+                };
+                if val.get("schema").and_then(JsonValue::as_str) != Some("frob.testevidence/1") {
+                    continue;
+                }
                 let kind = val.get("kind").and_then(JsonValue::as_str).unwrap_or("");
                 let status = val.get("status").and_then(JsonValue::as_str).unwrap_or("");
                 let id = val.get("id").and_then(JsonValue::as_str).unwrap_or("");
                 let test = val.get("test").and_then(JsonValue::as_str).unwrap_or("");
-                let expected = val.get("expected").and_then(JsonValue::as_str).unwrap_or("");
+                let expected = val
+                    .get("expected")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("");
+                let planted = val
+                    .get("planted")
+                    .and_then(JsonValue::as_str)
+                    .filter(|s| !s.is_empty());
+                if let Some(defect) = planted
+                    && status == "pass"
+                    && matches!(kind, "gate" | "ka" | "law" | "inv" | "po" | "det" | "mr")
+                {
+                    findings.push(Finding {
+                        rule: "planted-defect-evidence-pass",
+                        path: rel.clone(),
+                        line: idx + 1,
+                        detail: format!(
+                            "evidence line reports `kind: {kind}, status: pass` for `{id}` while planted defect `{defect}` was active"
+                        ),
+                    });
+                    continue;
+                }
                 if kind == "nc" && status == "caught" {
-                    if !expected.is_empty() { caught_gates.insert(expected.to_owned()); }
-                    if !test.is_empty() { caught_tests.insert(test.to_owned()); }
+                    if !expected.is_empty() {
+                        caught_gates.insert(expected.to_owned());
+                    }
+                    if !test.is_empty() {
+                        caught_tests.insert(test.to_owned());
+                    }
                 } else if kind == "gate" && status == "pass" {
                     pass_gates.push((idx + 1, id.to_owned(), test.to_owned()));
                 }
@@ -983,20 +1241,35 @@ fn scratch_ws(label: &str) -> PathBuf {
         .or_else(|| env::var_os("TMPDIR"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let n = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = base
-        .join("frob-BronzePelican")
-        .join(format!("std-test-lint-{label}-{ts}-{}-{n}", std::process::id()));
+    let dir = base.join("frob-BronzePelican").join(format!(
+        "std-test-lint-{label}-{ts}-{}-{n}",
+        std::process::id()
+    ));
     fs::create_dir_all(dir.join("crates/demo/src")).expect("create scratch ws");
-    fs::write(dir.join("franken-stack.lock"), "schema = \"frob.stack/1\"\n").expect("write lock");
-    fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\n").expect("write ws Cargo.toml");
+    fs::write(
+        dir.join("franken-stack.lock"),
+        "schema = \"frob.stack/1\"\n",
+    )
+    .expect("write lock");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    )
+    .expect("write ws Cargo.toml");
     fs::write(
         dir.join("crates/demo/Cargo.toml"),
         "[package]\nname = \"demo\"\nversion = \"0.0.1\"\nedition = \"2024\"\n",
     )
     .expect("write crate Cargo.toml");
-    fs::write(dir.join("crates/demo/src/lib.rs"), "pub fn ok() -> u64 { 1 }\n").expect("write lib.rs");
+    fs::write(
+        dir.join("crates/demo/src/lib.rs"),
+        "pub fn ok() -> u64 { 1 }\n",
+    )
+    .expect("write lib.rs");
     dir
 }
 
@@ -1039,7 +1312,10 @@ fn lint_this_workspace() -> (PathBuf, Vec<Finding>, Vec<&'static str>) {
 #[test]
 fn due_rows_have_tests() {
     let (_, _, waiting) = lint_this_workspace();
-    assert!(waiting.is_empty(), "due rows without a test: {waiting:?}, see {WAITING_ROWS:?}");
+    assert!(
+        waiting.is_empty(),
+        "due rows without a test: {waiting:?}, see {WAITING_ROWS:?}"
+    );
 }
 
 #[test]
@@ -1052,15 +1328,24 @@ fn waiting_rows_excuse_nothing_else() {
     };
     let all: Vec<_> = WAITING_ROWS.iter().map(|(id, _)| due(id)).collect();
     let (counted, waiting) = split_waiting(all.clone());
-    assert!(counted.is_empty() && waiting.len() == WAITING_ROWS.len(), "{counted:?}");
+    assert!(
+        counted.is_empty() && waiting.len() == WAITING_ROWS.len(),
+        "{counted:?}"
+    );
 
     // Another due row counts, and so does a waiting row that has a test.
     let (counted, _) = split_waiting(all.iter().cloned().chain([due("KA-001")]).collect());
     assert_eq!(counted, [due("KA-001")]);
     let (counted, _) = split_waiting(all[1..].to_vec());
-    assert_eq!(counted.iter().map(|f| f.rule).collect::<Vec<_>>(), ["waiting-row-has-test"]);
+    assert_eq!(
+        counted.iter().map(|f| f.rule).collect::<Vec<_>>(),
+        ["waiting-row-has-test"]
+    );
     // A waiting id under another rule is not excused.
-    let other = Finding { rule: "unbound-registry-test-id", ..due(WAITING_ROWS[0].0) };
+    let other = Finding {
+        rule: "unbound-registry-test-id",
+        ..due(WAITING_ROWS[0].0)
+    };
     let (counted, _) = split_waiting(all.into_iter().chain([other.clone()]).collect());
     assert_eq!(counted, [other]);
 }
@@ -1073,7 +1358,11 @@ fn lint_workspace_clean() {
         "std_test_lint found {} violation(s) in {}:\n{}",
         findings.len(),
         root.display(),
-        findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+        findings
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 
@@ -1086,25 +1375,44 @@ fn lint_catches_forbidden_mock_crate() {
     )
     .expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "forbidden-mock-crate"), "expected forbidden-mock-crate, got {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.rule == "forbidden-mock-crate"),
+        "expected forbidden-mock-crate, got {findings:?}"
+    );
 }
 
 #[test]
 fn lint_catches_ignore_without_reason() {
     let ws = scratch_ws("ignore");
     fs::create_dir_all(ws.join("crates/demo/tests")).expect("mkdir");
-    fs::write(ws.join("crates/demo/tests/t.rs"), "#[test]\n#[ignore]\nfn bare() {}\n").expect("write");
+    fs::write(
+        ws.join("crates/demo/tests/t.rs"),
+        "#[test]\n#[ignore]\nfn bare() {}\n",
+    )
+    .expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "ignore-without-reason"), "expected ignore-without-reason, got {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.rule == "ignore-without-reason"),
+        "expected ignore-without-reason, got {findings:?}"
+    );
 }
 
 #[test]
 fn lint_catches_unbound_registry_test_id() {
     let ws = scratch_ws("unbound");
     fs::create_dir_all(ws.join("crates/demo/tests")).expect("mkdir");
-    fs::write(ws.join("crates/demo/tests/t.rs"), "#[test]\nfn ka_999_unknown() {}\n").expect("write");
+    fs::write(
+        ws.join("crates/demo/tests/t.rs"),
+        "#[test]\nfn ka_999_unknown() {}\n",
+    )
+    .expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "unbound-registry-test-id"), "expected unbound-registry-test-id, got {findings:?}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule == "unbound-registry-test-id"),
+        "expected unbound-registry-test-id, got {findings:?}"
+    );
 }
 
 #[test]
@@ -1121,7 +1429,10 @@ fn lint_catches_due_row_without_test() {
     )
     .expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "due-row-without-test"), "expected due-row-without-test, got {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.rule == "due-row-without-test"),
+        "expected due-row-without-test, got {findings:?}"
+    );
 }
 
 #[test]
@@ -1234,11 +1545,35 @@ fn lint_catches_fixture_missing_kind_header() {
     .expect("write bad json false");
     fs::write(ws.join("fixtures/bad.toml"), "value = 42\n").expect("write bad");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "fixture-missing-kind-header" && f.path.ends_with("bad.toml")), "got {findings:?}");
-    assert!(findings.iter().any(|f| f.rule == "fixture-missing-kind-header" && f.path.ends_with("bad_json_false.fbot")), "got {findings:?}");
-    assert!(!findings.iter().any(|f| f.path.ends_with("good.toml")), "good fixture must not be flagged: {findings:?}");
-    assert!(!findings.iter().any(|f| f.path.ends_with("good_json_bool.fbot")), "json synthetic:true fixture must not be flagged: {findings:?}");
-    assert!(!findings.iter().any(|f| f.path.ends_with("good_json_origin.json")), "json origin:synthetic fixture must not be flagged: {findings:?}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule == "fixture-missing-kind-header" && f.path.ends_with("bad.toml")),
+        "got {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule == "fixture-missing-kind-header"
+                && f.path.ends_with("bad_json_false.fbot")),
+        "got {findings:?}"
+    );
+    assert!(
+        !findings.iter().any(|f| f.path.ends_with("good.toml")),
+        "good fixture must not be flagged: {findings:?}"
+    );
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.path.ends_with("good_json_bool.fbot")),
+        "json synthetic:true fixture must not be flagged: {findings:?}"
+    );
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.path.ends_with("good_json_origin.json")),
+        "json origin:synthetic fixture must not be flagged: {findings:?}"
+    );
 }
 
 #[test]
@@ -1266,7 +1601,10 @@ fn a_label_beside_a_fixture_covers_only_its_own_files() {
         .map(|f| f.path)
         .collect();
     flagged.sort();
-    assert_eq!(flagged, ["fixtures/alone.json", "fixtures/unlabelled/d.json"]);
+    assert_eq!(
+        flagged,
+        ["fixtures/alone.json", "fixtures/unlabelled/d.json"]
+    );
 }
 
 #[test]
@@ -1279,7 +1617,12 @@ fn lint_catches_gate_pass_outside_gate_report() {
     );
     fs::write(ws.join("crates/demo/tests/forge.rs"), planted).expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "gate-pass-outside-gate-report"), "got {findings:?}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule == "gate-pass-outside-gate-report"),
+        "got {findings:?}"
+    );
 }
 
 #[test]
@@ -1287,10 +1630,21 @@ fn lint_catches_duplicate_registry_copy() {
     let ws = scratch_ws("dup-reg");
     fs::create_dir_all(ws.join("crates/frob-conformance/registry")).expect("mkdir");
     fs::create_dir_all(ws.join("registries")).expect("mkdir");
-    fs::write(ws.join(registry::KNOWN_ANSWERS_PATH), "schema = \"frob.gauntlet.known-answers/1\"\n").expect("write");
-    fs::write(ws.join("registries/known_answers.toml"), "schema = \"frob.gauntlet.known-answers/1\"\n").expect("write");
+    fs::write(
+        ws.join(registry::KNOWN_ANSWERS_PATH),
+        "schema = \"frob.gauntlet.known-answers/1\"\n",
+    )
+    .expect("write");
+    fs::write(
+        ws.join("registries/known_answers.toml"),
+        "schema = \"frob.gauntlet.known-answers/1\"\n",
+    )
+    .expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "duplicate-registry-copy"), "got {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.rule == "duplicate-registry-copy"),
+        "got {findings:?}"
+    );
 }
 
 #[test]
@@ -1309,7 +1663,11 @@ fn staged_rows_are_a_copy_once_they_are_issued() {
     };
     let staged = "crates/frob-conformance/registry/marrow/counterexamples.toml";
     let elsewhere = "registries/counterexamples.toml";
-    fs::write(registry.join("counterexamples.toml"), row("CX-001", "other")).expect("write");
+    fs::write(
+        registry.join("counterexamples.toml"),
+        row("CX-001", "other"),
+    )
+    .expect("write");
     fs::write(ws.join(staged), row("turns", "turns")).expect("write");
     assert!(copies().is_empty(), "{:?}", copies());
 
@@ -1317,7 +1675,11 @@ fn staged_rows_are_a_copy_once_they_are_issued() {
     fs::write(ws.join(elsewhere), row("turns", "turns")).expect("write");
     assert_eq!(copies(), [elsewhere]);
     // So is the staged part once its row is issued, or when it holds no row at all.
-    fs::write(registry.join("counterexamples.toml"), row("CX-125", "turns")).expect("write");
+    fs::write(
+        registry.join("counterexamples.toml"),
+        row("CX-125", "turns"),
+    )
+    .expect("write");
     assert_eq!(copies(), [staged, elsewhere]);
     fs::write(ws.join(staged), "").expect("write");
     assert_eq!(copies(), [staged, elsewhere]);
@@ -1330,15 +1692,27 @@ fn lint_catches_gate_pass_evidence_without_caught_control() {
     let bad_line = "{\"schema\":\"frob.testevidence/1\",\"ts\":\"2026-11-24T00:00:00.000Z\",\"crate\":\"demo\",\"test\":\"t1\",\"kind\":\"gate\",\"id\":\"GATE-GAUNT-01\",\"status\":\"pass\",\"reason\":null,\"observed\":\"0\",\"expected\":\"0\",\"tolerance\":null,\"unit\":null,\"tier\":\"G0\",\"site\":\"host\",\"seed\":0,\"determinism\":\"D0\",\"synthetic\":true}\n";
     fs::write(ws.join("target/test-evidence/demo.ndjson"), bad_line).expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.iter().any(|f| f.rule == "gate-pass-evidence-without-caught"), "got {findings:?}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule == "gate-pass-evidence-without-caught"),
+        "got {findings:?}"
+    );
 
     // Positive control: adding a matching caught NC line clears the finding.
     let good_ws = scratch_ws("evidence-with-caught");
     fs::create_dir_all(good_ws.join("target/test-evidence")).expect("mkdir");
     let caught_line = "{\"schema\":\"frob.testevidence/1\",\"ts\":\"2026-11-24T00:00:00.000Z\",\"crate\":\"demo\",\"test\":\"t1\",\"kind\":\"nc\",\"id\":\"NC-0412\",\"status\":\"caught\",\"reason\":null,\"observed\":null,\"expected\":\"GATE-GAUNT-01\",\"tolerance\":null,\"unit\":null,\"tier\":null,\"site\":null,\"seed\":0,\"determinism\":null,\"synthetic\":false}\n";
-    fs::write(good_ws.join("target/test-evidence/demo.ndjson"), format!("{caught_line}{bad_line}")).expect("write");
+    fs::write(
+        good_ws.join("target/test-evidence/demo.ndjson"),
+        format!("{caught_line}{bad_line}"),
+    )
+    .expect("write");
     let good_findings = run_lint(&good_ws, "M0");
-    assert!(good_findings.is_empty(), "evidence with caught control must pass: {good_findings:?}");
+    assert!(
+        good_findings.is_empty(),
+        "evidence with caught control must pass: {good_findings:?}"
+    );
 }
 
 #[test]
@@ -1351,5 +1725,8 @@ fn lint_handles_multibyte_utf8_chars() {
     )
     .expect("write");
     let findings = run_lint(&ws, "M0");
-    assert!(findings.is_empty(), "multi-byte UTF-8 must not panic or false-positive: {findings:?}");
+    assert!(
+        findings.is_empty(),
+        "multi-byte UTF-8 must not panic or false-positive: {findings:?}"
+    );
 }

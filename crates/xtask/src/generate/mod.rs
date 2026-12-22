@@ -9,6 +9,7 @@
 //! D0, zero `unsafe`, prints nothing (rule L-7), never deletes files.
 
 pub mod admission_doc;
+pub mod crate_status;
 pub mod ev_matrix;
 pub mod glossary;
 #[path = "../../../frob-conformance/src/goals.rs"]
@@ -74,6 +75,8 @@ pub enum OutputKind {
     WholeFile,
     /// Only the block between `<!-- status:begin -->` and `<!-- status:end -->` in `rel_path`.
     ReadmeStatusBlock,
+    /// Only the block between `<!-- crates:begin -->` and `<!-- crates:end -->` in `rel_path`.
+    ReadmeCratesBlock,
     /// Only the block between `<!-- bets:begin -->` and `<!-- bets:end -->` in `rel_path`.
     ReadmeBetsBlock,
     /// Only the block between `<!-- goals:begin -->` and `<!-- goals:end -->` in `rel_path`.
@@ -91,6 +94,8 @@ pub enum ExpectedMarker {
     JsonGeneratedComment,
     /// Markdown file carrying `<!-- status:begin -->` and `<!-- status:end -->` markers.
     ReadmeStatusMarkers,
+    /// Markdown file carrying `<!-- crates:begin -->` and `<!-- crates:end -->` markers.
+    ReadmeCratesMarkers,
     /// Markdown file carrying `<!-- bets:begin -->` and `<!-- bets:end -->` markers.
     ReadmeBetsMarkers,
     /// Markdown file carrying `<!-- goals:begin -->` and `<!-- goals:end -->` markers.
@@ -236,6 +241,21 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         output_globs: &[],
         mode: GeneratorMode::Authored,
         run: run_gate_claim_ids,
+    },
+    GeneratorRow {
+        name: crate_status::CRATE_STATUS_GENERATOR,
+        input_globs: &[
+            "Cargo.toml",
+            "crates/*/Cargo.toml",
+            "surface/*/Cargo.toml",
+            "registries/verbs.toml",
+            "crates/frob-verbs/src/handlers.rs",
+            "crates/frob-verbs/src/operator.rs",
+            "crates/frob-verbs/src/verbs/*.rs",
+        ],
+        output_globs: &["README.md"],
+        mode: GeneratorMode::Regenerate,
+        run: crate_status::run_crate_status_table,
     },
     GeneratorRow {
         name: "honest-status-table",

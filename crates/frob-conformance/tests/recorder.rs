@@ -217,6 +217,7 @@ fn make_receipt(
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: false,
         build_identity: "depgraph-receipt".to_owned(),
+        planted: None,
     }
 }
 

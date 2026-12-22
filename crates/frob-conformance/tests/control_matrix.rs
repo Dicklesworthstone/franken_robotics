@@ -163,6 +163,7 @@ fn sample_step3_receipt(
         stack_receipt: frob_core::stack::BUILT_UNDER.receipt.to_string(),
         stack_dev: frob_core::stack::BUILT_UNDER.dev,
         build_identity: frob_core::stack::BUILD_IDENTITY_MODE.to_owned(),
+        planted: None,
     }
 }
 

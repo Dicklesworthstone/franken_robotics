@@ -46,6 +46,7 @@ on_calibration = "reference-path"
 launch = { tier = "S" }
 gauntlet-mutations = { tier = "S" }
 conformance = { tier = "S" }
+planted = { tier = "S", dev_only = true }
 cx-122 = { tier = "S", dev_only = true }
 ka-067 = { tier = "S", dev_only = true }
 M8 = { tier = "S", dev_only = true }

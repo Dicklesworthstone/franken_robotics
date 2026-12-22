@@ -2246,6 +2246,7 @@ pub fn write_doctrine_structure_receipt(
         stack_receipt: BUILT_UNDER.receipt.to_string(),
         stack_dev: BUILT_UNDER.dev,
         build_identity: BUILD_IDENTITY_MODE.to_owned(),
+        planted: frob_core::planted::active_spec().map(str::to_owned),
     };
 
     let (path, hash) = write_receipt(receipts_dir, &receipt)?;

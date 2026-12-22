@@ -288,31 +288,31 @@ impl ContactProfiles {
     /// that exists, and failing laws that are laws of the registry.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let table = toml::parse(bytes).map_err(|e| e.with_path(REGISTRY_PATH))?;
-        let mut top = Fields::new(table, "contact_profiles");
-        let schema = top.require_str("schema").map_err(|e| e.to_string())?;
-        if schema != SCHEMA {
-            return Err(format!("schema is `{schema}`, expected `{SCHEMA}`"));
-        }
-        let default = top.require_str("default").map_err(|e| e.to_string())?;
-        let profiles = top
-            .require_array("profile")
-            .map_err(|e| e.to_string())?
-            .iter()
-            .map(read_profile)
-            .collect::<Result<Vec<_>, _>>()?;
-        let laws = top
-            .opt_array("law")
-            .map_err(|e| e.to_string())?
-            .unwrap_or_default()
-            .iter()
-            .map(read_law)
-            .collect::<Result<Vec<_>, _>>()?;
-        top.finish().map_err(|e| e.to_string())?;
-        let registry = Self {
-            default,
-            profiles,
-            laws,
-        };
+        let registry = with_fields(Fields::new(table, "contact_profiles"), |top| {
+            let schema = top.require_str("schema").map_err(|e| e.to_string())?;
+            if schema != SCHEMA {
+                return Err(format!("schema is `{schema}`, expected `{SCHEMA}`"));
+            }
+            let default = top.require_str("default").map_err(|e| e.to_string())?;
+            let profiles = top
+                .require_array("profile")
+                .map_err(|e| e.to_string())?
+                .iter()
+                .map(read_profile)
+                .collect::<Result<Vec<_>, _>>()?;
+            let laws = top
+                .opt_array("law")
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default()
+                .iter()
+                .map(read_law)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Self {
+                default,
+                profiles,
+                laws,
+            })
+        })?;
         registry.check()?;
         Ok(registry)
     }
@@ -365,6 +365,18 @@ impl ContactProfiles {
     }
 }
 
+/// Read one table with `read`, then refuse keys it left unread. A table that fails to read is
+/// marked failed, as [`Fields`] requires of every table it does not finish.
+fn with_fields<T>(
+    mut fields: Fields,
+    read: impl FnOnce(&mut Fields) -> Result<T, String>,
+) -> Result<T, String> {
+    match read(&mut fields) {
+        Ok(value) => fields.finish().map(|()| value).map_err(|e| e.to_string()),
+        Err(e) => Err(fields.fail(e)),
+    }
+}
+
 fn table_of<'a>(item: &'a Spanned<Value>, what: &str) -> Result<&'a Table, String> {
     match &item.value {
         Value::Table(t) => Ok(t),
@@ -411,7 +423,11 @@ fn rational(text: &str) -> Option<Rational> {
 }
 
 fn read_profile(item: &Spanned<Value>) -> Result<ProfileRow, String> {
-    let mut f = Fields::new(table_of(item, "profile")?.clone(), "profile");
+    let fields = Fields::new(table_of(item, "profile")?.clone(), "profile");
+    with_fields(fields, profile_fields)
+}
+
+fn profile_fields(f: &mut Fields) -> Result<ProfileRow, String> {
     let name = f.require_str("name").map_err(|e| e.to_string())?;
     let within = |e: String| format!("profile `{name}`: {e}");
     let cone = f.require_str("cone").map_err(|e| e.to_string())?;
@@ -422,22 +438,21 @@ fn read_profile(item: &Spanned<Value>) -> Result<ProfileRow, String> {
             .ok_or_else(|| within(format!("cone `{cone}` is not elliptic or pyramidal")))?,
         solver: ContactSolver::parse(&solver)
             .ok_or_else(|| within(format!("solver `{solver}` is not newton, pgs or cg")))?,
-        iterations: count(&mut f, "iterations").map_err(within)?,
-        tolerance: decimal(&mut f, "tolerance").map_err(within)?,
-        impratio: decimal(&mut f, "impratio").map_err(within)?,
-        noslip_iterations: count(&mut f, "noslip_iterations").map_err(within)?,
-        contact_timeconst_s: decimal(&mut f, "contact_timeconst_s").map_err(within)?,
+        iterations: count(f, "iterations").map_err(within)?,
+        tolerance: decimal(f, "tolerance").map_err(within)?,
+        impratio: decimal(f, "impratio").map_err(within)?,
+        noslip_iterations: count(f, "noslip_iterations").map_err(within)?,
+        contact_timeconst_s: decimal(f, "contact_timeconst_s").map_err(within)?,
         step: rational(&step)
             .ok_or_else(|| within(format!("step `{step}` is not a fraction like \"1/500\"")))?,
-        min_edge_radius_m: decimal(&mut f, "min_edge_radius_m").map_err(within)?,
+        min_edge_radius_m: decimal(f, "min_edge_radius_m").map_err(within)?,
         name: name.clone(),
     };
-    let failing_laws = strings(&mut f, "failing_laws").map_err(within)?;
+    let failing_laws = strings(f, "failing_laws").map_err(within)?;
     let note = f
         .opt_str("note")
         .map_err(|e| within(e.to_string()))?
         .unwrap_or_default();
-    f.finish().map_err(|e| within(e.to_string()))?;
     Ok(ProfileRow {
         profile,
         failing_laws,
@@ -446,16 +461,19 @@ fn read_profile(item: &Spanned<Value>) -> Result<ProfileRow, String> {
 }
 
 fn read_law(item: &Spanned<Value>) -> Result<LawRow, String> {
-    let mut f = Fields::new(table_of(item, "law")?.clone(), "law");
+    let fields = Fields::new(table_of(item, "law")?.clone(), "law");
+    with_fields(fields, law_fields)
+}
+
+fn law_fields(f: &mut Fields) -> Result<LawRow, String> {
     let id = f.require_str("id").map_err(|e| e.to_string())?;
     let within = |e: String| format!("law `{id}`: {e}");
-    let allowance = decimal(&mut f, "allowance").map_err(within)?;
+    let allowance = decimal(f, "allowance").map_err(within)?;
     let unit = f.require_str("unit").map_err(|e| within(e.to_string()))?;
     let reason = f
         .opt_str("reason")
         .map_err(|e| within(e.to_string()))?
         .unwrap_or_default();
-    f.finish().map_err(|e| within(e.to_string()))?;
     Ok(LawRow {
         id,
         allowance,

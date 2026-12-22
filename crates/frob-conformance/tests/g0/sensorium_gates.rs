@@ -517,6 +517,7 @@ fn synthetic_receipt(commit: &str, fp: &str, measured_val: Option<&str>) -> Gaun
         stack_receipt: format!("sr:{}", BUILT_UNDER.receipt),
         stack_dev: BUILT_UNDER.dev,
         build_identity: "dev-salt".to_owned(),
+        planted: None,
     }
 }
 

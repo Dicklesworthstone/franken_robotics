@@ -37,6 +37,7 @@ pub mod id;
 pub mod json;
 pub mod m1_contracts;
 pub mod perf;
+pub mod planted;
 pub mod ports;
 pub mod proof;
 pub mod qty;

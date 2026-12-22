@@ -632,6 +632,42 @@ fn ambient_access_scan() {
         rules_of(&out_bad_bin.findings),
         vec![RULE_CERT_AMBIENT_ACCESS]
     );
+
+    // RC2-43 positive & negative controls for `crates/frob-cert/src/planted.rs`:
+    // `#[cfg(feature = "planted")]` + `std::env::var_os("FROB_PLANTED")` in `src/planted.rs` passes,
+    // while reading any other variable in `src/planted.rs` or reading `FROB_PLANTED` in `src/lib.rs` fails.
+    let ok_planted = CertEnv::new("ambient-planted-env-ok");
+    ok_planted.write_workspace(&["crates/*"], "");
+    ok_planted.write_clean_cert("1.99.0", "", "#![forbid(unsafe_code)]\npub mod planted;\n");
+    write_file(
+        &ok_planted.repo.join("crates/frob-cert/src/planted.rs"),
+        "#[cfg(feature = \"planted\")]\npub fn read() -> bool { std::env::var_os(\"FROB_PLANTED\").is_some() }\n",
+    );
+    ok_planted.write_stack_lock("[auditor]\nstable = \"1.99.0\"\n");
+    ok_planted.generate_lockfile();
+    let out_ok_planted =
+        check_deps(&ok_planted.repo, &[WorkspaceRoot::core(&ok_planted.repo)]).expect("ok_planted");
+    assert!(
+        out_ok_planted.findings.is_empty(),
+        "planted-gated FROB_PLANTED read in src/planted.rs must pass, got {:?}",
+        out_ok_planted.findings
+    );
+
+    let bad_planted = CertEnv::new("ambient-planted-other-var-fails");
+    bad_planted.write_workspace(&["crates/*"], "");
+    bad_planted.write_clean_cert("1.99.0", "", "#![forbid(unsafe_code)]\npub mod planted;\n");
+    write_file(
+        &bad_planted.repo.join("crates/frob-cert/src/planted.rs"),
+        "#[cfg(feature = \"planted\")]\npub fn read() -> bool { std::env::var_os(\"SECRET\").is_some() }\n",
+    );
+    bad_planted.write_stack_lock("[auditor]\nstable = \"1.99.0\"\n");
+    bad_planted.generate_lockfile();
+    let out_bad_planted = check_deps(&bad_planted.repo, &[WorkspaceRoot::core(&bad_planted.repo)])
+        .expect("bad_planted");
+    assert_eq!(
+        rules_of(&out_bad_planted.findings),
+        vec![RULE_CERT_AMBIENT_ACCESS]
+    );
 }
 
 // ============================================================================

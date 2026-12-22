@@ -31,7 +31,10 @@ fn s1_cayley_orthogonal_exact() {
         assert!(law::compare::<law::Host>(w, n, v), "host {w:?}/{n} {v:?}");
     }
     for angle in [0.125, 0.0625] {
-        let error = law::pre_projection(angle, cfg!(feature = "nc-0471"));
+        let error = law::pre_projection(
+            angle,
+            frob_core::planted!(frob_lie::planted::CATALOG, "nc-0471"),
+        );
         assert!(
             error <= 4. * f64::EPSILON,
             "before projection at {angle}: {error}"
@@ -372,7 +375,7 @@ fn s7_cayley_angle() {
     let c = law::exact([0, 0, 1], 10, [0; 3]);
     assert_eq!((c.r[0][0], c.r[1][0], c.d), (99, 20, 101));
     assert_eq!(99 * 99 + 20 * 20, 101 * 101);
-    let theta = law::planar_angle(cfg!(feature = "cx-025"));
+    let theta = law::planar_angle(frob_core::planted!(frob_lie::planted::CATALOG, "cx-025"));
     close(theta, 2. * 0.1_f64.atan(), 1.);
     let lag = (0.2 - theta) / 0.2;
     assert_eq!((10_000. * lag).round(), 33.);
@@ -427,7 +430,7 @@ fn s8_admission_bound() {
     assert_eq!(fallback, 9);
     // h/10 rounds up, so 2*(h/10) fails the stored-bound test.
     for (a, expected) in [(0.25, 2), (0.61, 4), (2., 11)] {
-        let input = if cfg!(feature = "nc-0476") {
+        let input = if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0476") {
             0.2_f64.next_down()
         } else {
             a
@@ -445,7 +448,12 @@ fn s8_admission_bound() {
 #[test]
 fn s9_membership_residual() {
     for (single, name) in [(false, "f64"), (true, "f32")] {
-        let m = law::membership(single, !cfg!(feature = "nc-0472"), seed()).unwrap();
+        let m = law::membership(
+            single,
+            !frob_core::planted!(frob_lie::planted::CATALOG, "nc-0472"),
+            seed(),
+        )
+        .unwrap();
         writeln!(
             std::io::stdout(),
             "C05_{name} steps=10000000 peak={} free={}",
@@ -458,9 +466,9 @@ fn s9_membership_residual() {
 
 #[test]
 fn s10_free_flight() {
-    let method = if cfg!(feature = "nc-0473") {
+    let method = if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0473") {
         Step::WrongSign
-    } else if cfg!(feature = "nc-0474") {
+    } else if frob_core::planted!(frob_lie::planted::CATALOG, "nc-0474") {
         Step::OffGroup
     } else {
         Step::Cayley

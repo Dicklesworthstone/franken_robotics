@@ -66,8 +66,12 @@ pub use history::{
     resolve_review_milestone,
 };
 pub use mutation::{
-    MutationRoute, build_cargo_command, check_manifest_declares_feature, inspect_cargo_args,
-    parse_law_suite_target, resolve_mutation_route, run_mutation_control,
+    BatchRunReport, MutationRoute, PlantedCrateCatalog, build_cargo_command,
+    build_test_executable_once, check_manifest_declares_feature, clear_build_cache,
+    crate_uses_planted, inspect_cargo_args, is_compile_time_feature_defect,
+    load_crate_planted_catalog, parse_law_suite_target, resolve_mutation_route,
+    run_mutation_control, run_mutation_control_checked, run_planted_batch,
+    validate_planted_selection,
 };
 
 /// Outcome of evaluating one registered negative control (`N38b-04`).
@@ -79,6 +83,9 @@ pub enum ControlStatus {
     Missed,
     /// Gate failed, but for a reason different from `expect`; counts as `missed`.
     CaughtUnexpected,
+    /// Baseline run (without any planted defect) already failed (`RC2-43`); counts like `missed`
+    /// for the gate so a broken test can never hide behind a mutation check.
+    BaselineFailed,
     /// Defect could not be planted (missing feature, missing/unheadered fixture, or
     /// unregistered annex driver); never counts as caught and makes the gate `not-eligible`.
     Stale,
@@ -97,6 +104,7 @@ impl ControlStatus {
             Self::Caught => "caught",
             Self::Missed => HarnessReason::Missed.as_str(),
             Self::CaughtUnexpected => HarnessReason::CaughtUnexpected.as_str(),
+            Self::BaselineFailed => "baseline-failed",
             Self::Stale => HarnessReason::Stale.as_str(),
             Self::NotYetDue => HarnessReason::NotYetDue.as_str(),
             Self::Obligation => "obligation",
@@ -112,18 +120,23 @@ impl ControlStatus {
     /// Whether this outcome counts as `missed` (forcing gate line `fail`).
     #[must_use]
     pub const fn counts_as_missed(self) -> bool {
-        matches!(self, Self::Missed | Self::CaughtUnexpected)
+        matches!(
+            self,
+            Self::Missed | Self::CaughtUnexpected | Self::BaselineFailed
+        )
     }
 
     /// Convert to `frob_core::testkit::ControlOutcome` for `GateReport`.
     ///
     /// `NotYetDue` returns `None` because a future-due control neither blocks nor
-    /// supports an earlier milestone part. `CaughtUnexpected` maps to `Missed`.
+    /// supports an earlier milestone part. `CaughtUnexpected` and `BaselineFailed` map to `Missed`.
     #[must_use]
     pub const fn to_gate_report_outcome(self) -> Option<ControlOutcome> {
         match self {
             Self::Caught => Some(ControlOutcome::Caught),
-            Self::Missed | Self::CaughtUnexpected => Some(ControlOutcome::Missed),
+            Self::Missed | Self::CaughtUnexpected | Self::BaselineFailed => {
+                Some(ControlOutcome::Missed)
+            }
             Self::Stale => Some(ControlOutcome::Stale),
             Self::Obligation => Some(ControlOutcome::Obligation),
             Self::NotYetDue => None,
@@ -135,7 +148,9 @@ impl ControlStatus {
     pub const fn to_tier_outcome(self) -> ControlRunOutcome {
         match self {
             Self::Caught => ControlRunOutcome::Caught,
-            Self::Missed | Self::CaughtUnexpected => ControlRunOutcome::Missed,
+            Self::Missed | Self::CaughtUnexpected | Self::BaselineFailed => {
+                ControlRunOutcome::Missed
+            }
             Self::Stale => ControlRunOutcome::Stale,
             Self::NotYetDue => ControlRunOutcome::NotYetDue,
             Self::Obligation => ControlRunOutcome::Obligation,
@@ -195,6 +210,9 @@ impl ControlLine {
                 EvidenceStatus::Missed,
                 Some(HarnessReason::CaughtUnexpected.as_str().to_owned()),
             ),
+            ControlStatus::BaselineFailed => {
+                (EvidenceStatus::Missed, Some("baseline-failed".to_owned()))
+            }
             ControlStatus::Stale => (
                 EvidenceStatus::Stale,
                 Some(HarnessReason::Stale.as_str().to_owned()),
@@ -366,6 +384,8 @@ pub fn detect_annex_workspace(target: &str) -> Option<String> {
 pub enum ControlEval {
     /// Defect was planted, and every gate entry passed (becomes [`ControlStatus::Missed`]).
     DidNotFail { detail: String },
+    /// Baseline run without any planted defect already failed (becomes [`ControlStatus::BaselineFailed`]).
+    BaselineFailed { detail: String },
     /// Defect was planted, and the gate failed with `observed` (checked against `expect`).
     Failed { observed: String },
     /// Defect could not be planted (becomes [`ControlStatus::Stale`]).
@@ -889,6 +909,13 @@ where
                             ControlStatus::Missed,
                             detail.clone(),
                             format!("reason={}: {detail}", HarnessReason::Missed.as_str()),
+                        ),
+                        ControlEval::BaselineFailed { detail } => ControlLine::new(
+                            ctrl,
+                            gate_id,
+                            ControlStatus::BaselineFailed,
+                            detail.clone(),
+                            format!("reason=baseline-failed: {detail}"),
                         ),
                         ControlEval::Failed { observed } => {
                             if expect_matches(&ctrl.expect, &observed) {

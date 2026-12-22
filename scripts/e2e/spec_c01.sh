@@ -44,7 +44,7 @@ mutant() {
     local id="$1" feature="$2" name count gate=GATE-MARROW-01
     case "$id" in NC-0463|NC-0467) gate=GATE-ATEL-02 ;; esac
     shift 2
-    e2e_cmd --name "$id" --expect-exit 101 -- "${law[@]}" --features "$feature" -- --test-threads=1 --format=pretty
+    e2e_cmd --name "$id" --expect-exit 101 -- env "FROB_PLANTED=frob-lie/$feature" "${law[@]}" --features planted -- --test-threads=1 --format=pretty
     if [[ $dry == 1 ]]; then return 0; fi
     e2e_assert_eq "exit-$id" "$E2E_LAST_EXIT" 101 --nc "$id"
     e2e_assert_libtest_control "$id" "$gate" "$@"

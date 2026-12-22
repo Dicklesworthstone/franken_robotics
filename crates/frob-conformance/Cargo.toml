@@ -179,6 +179,15 @@ gauntlet-mutations = [
 # Conformance-only mutation guard (N38b-04): implies `gauntlet-mutations` and is
 # refused in release builds (`not(debug_assertions)`).
 conformance = ["gauntlet-mutations"]
+# Single-build runtime-selected negative-control defects (RC2-43).
+# Implies `conformance` (refused in release builds) and enables each converted crate's `planted`.
+planted = [
+    "conformance",
+    "frob-actuate/planted",
+    "frob-design/planted",
+    "frob-lie/planted",
+    "frob-scene/planted",
+]
 # C-09 and KA-258. Only isolated control builds select these defects.
 cx-122 = ["conformance"]
 ka-067 = ["conformance"]

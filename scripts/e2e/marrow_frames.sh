@@ -70,8 +70,8 @@ done <<<"$fixture"
 
 frame_control() {
     local feature="$1" test="$2" diagnostic="$3"
-    e2e_cmd --name "$feature" --expect-exit 101 -- cargo test -j 2 -p frob-lie \
-        --features "$feature" --test frames -- "$test" --exact
+    e2e_cmd --name "$feature" --expect-exit 101 -- env "FROB_PLANTED=frob-lie/$feature" \
+        cargo test -j 2 -p frob-lie --features planted --test frames -- "$test" --exact
     e2e_assert_libtest_control "CX-${feature#cx-}" GATE-MARROW-01 --exact "$test"
     e2e_assert_eq "${feature}_reason" "$(grep -Fc "BD-047:$feature $diagnostic" "$E2E_LAST_STDOUT")" 1
 }

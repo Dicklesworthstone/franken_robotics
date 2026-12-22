@@ -210,6 +210,9 @@ pub struct GauntletReceipt {
     pub stack_receipt: String,
     pub stack_dev: bool,
     pub build_identity: String,
+    /// Active `FROB_PLANTED=<crate>/<id>` defect when produced under a planted defect (`RC2-43`).
+    /// Omitted on wire when `None`; receipts with `Some(_)` can never be recorded as results.
+    pub planted: Option<String>,
 }
 
 impl Canonical for GauntletReceipt {
@@ -249,6 +252,9 @@ impl Canonical for GauntletReceipt {
                     }
                     Ok(())
                 })?;
+            }
+            if let Some(ref planted) = self.planted {
+                o.str("planted", planted)?;
             }
             o.str("profile", &self.profile)?;
             o.str("schema", &self.schema)?;
@@ -707,6 +713,7 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
         "fingerprint",
         "gates",
         "origin",
+        "planted",
         "profile",
         "schema",
         "seed",
@@ -746,6 +753,15 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
     let stack_receipt = req_str(val, "stack_receipt")?;
     let stack_dev = req_bool(val, "stack_dev")?;
     let build_identity = req_str(val, "build_identity")?;
+    let planted = opt_str(val, "planted")?;
+    if let Some(ref p) = planted
+        && p.trim().is_empty()
+    {
+        return Err(ReceiptError::InvalidField {
+            field: "planted".to_owned(),
+            detail: "planted defect tag must not be empty".to_owned(),
+        });
+    }
 
     let counts_val = val
         .get("counts")
@@ -956,6 +972,7 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
         stack_receipt,
         stack_dev,
         build_identity,
+        planted,
     })
 }
 

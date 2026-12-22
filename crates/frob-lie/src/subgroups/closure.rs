@@ -33,7 +33,7 @@ pub(super) fn dot(a: &[Q], b: &[Q], budget: &mut Budget) -> Result<Q, Arithmetic
 
 pub(super) fn bracket(a: &Screw, b: &Screw, budget: &mut Budget) -> Result<Screw, Arithmetic> {
     let [x, y, z] = cross(a, b, budget)?;
-    if cfg!(feature = "nc-0464") {
+    if frob_core::planted!(crate::planted::CATALOG, "nc-0464") {
         // KA-039. This debug-only mutant turns a rotation plus transverse
         // translation into an apparently closed cylindrical pair.
         return Ok([x, y, z, Q::from(0), Q::from(0), Q::from(0)]);

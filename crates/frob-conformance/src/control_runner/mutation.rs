@@ -15,16 +15,24 @@
 //!   (or reported `stale` if none is registered).
 //! - Always invokes `cargo` through PATH (`rch` build offload), never by absolute path.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
+use frob_core::json::{self, Limits};
+use frob_core::planted::{
+    ENV_VAR as PLANTED_ENV_VAR, INVALID_EXIT_CODE as PLANTED_INVALID_EXIT,
+    parse_selection as parse_planted_selection,
+};
 use frob_core::testkit::prop::MAX_SHRINK_STEPS;
-use frob_core::testkit::registry::{Control, RelationRow, Relations};
+use frob_core::testkit::registry::{Control, ControlKind, Controls, RelationRow, Relations};
 
-use super::{ControlEval, ControlLine, ControlStatus, detect_annex_workspace};
+use super::{ControlEval, ControlLine, ControlStatus, detect_annex_workspace, expect_matches};
 use crate::relations;
 use crate::tiers::{GauntletReceipt, Tier, read_and_verify_receipt};
 
@@ -422,8 +430,255 @@ pub fn resolve_mutation_route(
     })
 }
 
-/// Check that `crates/<crate_name>/Cargo.toml` exists under `workspace_root` and
-/// declares the exact feature key `exact_feature` under `[features]`.
+/// Parsed per-crate runtime-selected defect catalog from `crates/<crate>/src/planted.rs` (`RC2-43`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlantedCrateCatalog {
+    pub crate_name: String,
+    pub ids: BTreeSet<String>,
+    pub aliases: BTreeMap<String, String>,
+}
+
+impl PlantedCrateCatalog {
+    /// Resolve a canonical defect id or alias to its canonical id.
+    #[must_use]
+    pub fn resolve(&self, id: &str) -> Option<&str> {
+        if let Some(canon) = self.ids.get(id) {
+            return Some(canon.as_str());
+        }
+        if let Some(target) = self.aliases.get(id)
+            && let Some(canon) = self.ids.get(target)
+        {
+            return Some(canon.as_str());
+        }
+        None
+    }
+
+    /// True if `id` is a canonical defect id or alias declared by this crate.
+    #[must_use]
+    pub fn contains(&self, id: &str) -> bool {
+        self.resolve(id).is_some()
+    }
+}
+
+/// True when `crates/<crate_name>/Cargo.toml` declares the single `planted` feature (`RC2-43`).
+#[must_use]
+pub fn crate_uses_planted(workspace_root: &Path, crate_name: &str) -> bool {
+    let Some(manifest_path) = find_crate_manifest(workspace_root, crate_name) else {
+        return false;
+    };
+    let Ok(content) = fs::read_to_string(&manifest_path) else {
+        return false;
+    };
+    parse_manifest_feature_names(&content).contains("planted")
+}
+
+/// True when `defect_id` is explicitly declared as its own Cargo feature in
+/// `crates/<crate_name>/Cargo.toml` (e.g. type-changing `nc-torque-alias-first-moment`
+/// or an unconverted crate during incremental migration).
+#[must_use]
+pub fn is_compile_time_feature_defect(
+    workspace_root: &Path,
+    crate_name: &str,
+    defect_id: &str,
+) -> bool {
+    if defect_id == "planted" || defect_id == "conformance" || defect_id == "gauntlet-mutations" {
+        return false;
+    }
+    let Some(manifest_path) = find_crate_manifest(workspace_root, crate_name) else {
+        return false;
+    };
+    let Ok(content) = fs::read_to_string(&manifest_path) else {
+        return false;
+    };
+    parse_manifest_feature_names(&content).contains(defect_id)
+}
+
+/// Load and parse `crates/<crate_name>/src/planted.rs` into a [`PlantedCrateCatalog`].
+pub fn load_crate_planted_catalog(
+    workspace_root: &Path,
+    crate_name: &str,
+) -> Result<PlantedCrateCatalog, String> {
+    let manifest_path = find_crate_manifest(workspace_root, crate_name).ok_or_else(|| {
+        format!(
+            "crate `{crate_name}` manifest not found under `{}`",
+            workspace_root.display()
+        )
+    })?;
+    let crate_dir = manifest_path
+        .parent()
+        .ok_or_else(|| format!("manifest `{}` has no parent dir", manifest_path.display()))?;
+    let planted_rs = crate_dir.join("src/planted.rs");
+    let raw = fs::read_to_string(&planted_rs)
+        .map_err(|e| format!("failed to read `{}`: {e}", planted_rs.display()))?;
+    parse_planted_catalog_rs(&raw, crate_name).map_err(|e| format!("{}: {e}", planted_rs.display()))
+}
+
+fn parse_planted_catalog_rs(
+    raw: &str,
+    expected_crate: &str,
+) -> Result<PlantedCrateCatalog, String> {
+    // Strip `//` line comments while preserving string literals.
+    let mut cleaned = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let bytes = line.as_bytes();
+        let (mut in_str, mut esc) = (false, false);
+        let mut end = bytes.len();
+        let mut i = 0;
+        while i < bytes.len() {
+            if esc {
+                esc = false;
+                i += 1;
+                continue;
+            }
+            if in_str {
+                if bytes[i] == b'\\' {
+                    esc = true;
+                } else if bytes[i] == b'"' {
+                    in_str = false;
+                }
+            } else if bytes[i] == b'"' {
+                in_str = true;
+            } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                end = i;
+                break;
+            }
+            i += 1;
+        }
+        cleaned.push_str(&line[..end]);
+        cleaned.push('\n');
+    }
+
+    let Some(cat_pos) = cleaned.find("pub const CATALOG") else {
+        return Err("missing `pub const CATALOG` declaration".to_owned());
+    };
+    let tail = &cleaned[cat_pos..];
+    let arrays = extract_bracket_slices(tail);
+    if arrays.len() < 2 {
+        return Err("expected `ids: &[...]` and `aliases: &[...]` slices in CATALOG".to_owned());
+    }
+    let ids: BTreeSet<String> = extract_quoted_strings(arrays[0]).into_iter().collect();
+    let alias_strings = extract_quoted_strings(arrays[1]);
+    if !alias_strings.len().is_multiple_of(2) {
+        return Err("odd number of strings in CATALOG aliases slice".to_owned());
+    }
+    let mut aliases = BTreeMap::new();
+    for pair in alias_strings.chunks_exact(2) {
+        if !ids.contains(&pair[1]) {
+            return Err(format!(
+                "alias `{}` targets unknown defect `{}`",
+                pair[0], pair[1]
+            ));
+        }
+        aliases.insert(pair[0].clone(), pair[1].clone());
+    }
+    Ok(PlantedCrateCatalog {
+        crate_name: expected_crate.to_owned(),
+        ids,
+        aliases,
+    })
+}
+
+fn extract_bracket_slices(src: &str) -> Vec<&str> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let (mut in_str, mut esc) = (false, false);
+    let mut depth = 0usize;
+    let mut start = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if esc {
+            esc = false;
+            i += 1;
+            continue;
+        }
+        if in_str {
+            if bytes[i] == b'\\' {
+                esc = true;
+            } else if bytes[i] == b'"' {
+                in_str = false;
+            }
+        } else {
+            match bytes[i] {
+                b'"' => in_str = true,
+                b'[' => {
+                    if depth == 0 && i > 0 && bytes[i - 1] == b'&' {
+                        start = Some(i + 1);
+                    }
+                    depth += 1;
+                }
+                b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0
+                        && let Some(s) = start.take()
+                    {
+                        out.push(&src[s..i]);
+                    }
+                }
+                b';' if depth == 0 && !out.is_empty() => break,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn extract_quoted_strings(slice: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = slice.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            let mut s = String::new();
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    if let Some(next) = chars.next() {
+                        s.push(next);
+                    }
+                } else if ch == '"' {
+                    break;
+                } else {
+                    s.push(ch);
+                }
+            }
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Validate `FROB_PLANTED=<crate>/<id>` against BOTH `controls.toml` and `crates/<crate>/src/planted.rs`
+/// before launching any test binary (`RC2-43`). A misspelled id returns `Err`, never a control outcome.
+pub fn validate_planted_selection(
+    workspace_root: &Path,
+    controls: &Controls,
+    spec: &str,
+) -> Result<(String, String), String> {
+    let (crate_name, defect_id) = parse_planted_selection(spec).map_err(|()| {
+        format!("malformed {PLANTED_ENV_VAR} selection `{spec}` (expected `<crate>/<id>`)")
+    })?;
+    let catalog = load_crate_planted_catalog(workspace_root, crate_name)?;
+    let Some(canonical) = catalog.resolve(defect_id) else {
+        return Err(format!(
+            "unknown planted defect `{defect_id}` for crate `{crate_name}` (not listed in crates/{crate_name}/src/planted.rs)"
+        ));
+    };
+    let in_controls = controls.all().iter().any(|ctrl| {
+        ctrl.kind == ControlKind::Mutation
+            && resolve_crate_and_feature(ctrl).is_ok_and(|(c, f)| {
+                c == crate_name && (f == defect_id || catalog.resolve(&f) == Some(canonical))
+            })
+    });
+    if !in_controls {
+        return Err(format!(
+            "planted defect `{crate_name}/{defect_id}` is not registered in controls.toml"
+        ));
+    }
+    Ok((crate_name.to_owned(), defect_id.to_owned()))
+}
+
+/// Check that `crates/<crate_name>` declares `exact_feature` either directly in
+/// `Cargo.toml` (compile-time exception or unconverted crate) or in `src/planted.rs`
+/// when `Cargo.toml` declares `planted` (`RC2-43`).
 pub fn check_manifest_declares_feature(
     workspace_root: &Path,
     crate_name: &str,
@@ -439,17 +694,263 @@ pub fn check_manifest_declares_feature(
         .map_err(|e| format!("failed to read `{}`: {e}", manifest_path.display()))?;
     let declared = parse_manifest_feature_names(&content);
     if declared.contains(exact_feature) {
-        Ok(())
-    } else {
-        Err(format!(
-            "mutation feature `{exact_feature}` is not declared in `{}` (declared: {:?})",
-            manifest_path.display(),
-            declared
-        ))
+        return Ok(());
+    }
+    if declared.contains("planted") {
+        let catalog = load_crate_planted_catalog(workspace_root, crate_name)?;
+        if catalog.contains(exact_feature) {
+            return Ok(());
+        }
+        return Err(format!(
+            "planted defect `{exact_feature}` is not declared in `crates/{crate_name}/src/planted.rs` (ids: {:?})",
+            catalog.ids
+        ));
+    }
+    Err(format!(
+        "mutation feature `{exact_feature}` is not declared in `{}` (declared: {:?})",
+        manifest_path.display(),
+        declared
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct BuildKey {
+    workspace_root: PathBuf,
+    target_dir: PathBuf,
+    package: String,
+    test_target: String,
+    features: String,
+}
+
+static BUILD_CACHE: OnceLock<Mutex<BTreeMap<BuildKey, PathBuf>>> = OnceLock::new();
+
+fn build_cache() -> &'static Mutex<BTreeMap<BuildKey, PathBuf>> {
+    BUILD_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Clear the in-process cache of compiled `--features planted` test executables.
+pub fn clear_build_cache() {
+    let mut guard = build_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.clear();
+}
+
+/// Build one test executable at most once per `(workspace, target_dir, package, target, features)`
+/// using PATH `cargo test --no-run --message-format=json` (`rch`), returning `(exe_path, built_now)`.
+pub fn build_test_executable_once(
+    workspace_root: &Path,
+    package: &str,
+    test_target: &str,
+    features: &str,
+    target_dir: &Path,
+    offline: bool,
+) -> Result<(PathBuf, bool), String> {
+    let key = BuildKey {
+        workspace_root: workspace_root.to_path_buf(),
+        target_dir: target_dir.to_path_buf(),
+        package: package.to_owned(),
+        test_target: test_target.to_owned(),
+        features: features.to_owned(),
+    };
+    {
+        let guard = build_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(exe) = guard.get(&key)
+            && exe.is_file()
+        {
+            return Ok((exe.clone(), false));
+        }
+    }
+
+    let manifest = workspace_root.join("Cargo.toml");
+    let mut cmd = Command::new("cargo");
+    cmd.arg("test")
+        .arg("--no-run")
+        .arg("--message-format=json")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .current_dir(workspace_root);
+    if offline {
+        cmd.arg("--offline");
+    }
+    cmd.args(["-p", package, "--features", features, "--test", test_target])
+        .env("CARGO_TARGET_DIR", target_dir)
+        .env("CARGO_BUILD_BUILD_DIR", target_dir)
+        .env("CARGO_TERM_COLOR", "never");
+
+    let output = cmd.output().map_err(|e| {
+        format!("failed to spawn cargo --no-run for `{package}/{test_target}`: {e}")
+    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(format!(
+            "cargo test --no-run failed for `{package}/{test_target}` (--features {features}): {stderr}"
+        ));
+    }
+
+    let mut found: Option<PathBuf> = None;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(admitted) = json::admit(trimmed.as_bytes(), &Limits::default()) else {
+            continue;
+        };
+        let val = admitted.value();
+        if val.get("reason").and_then(|v| v.as_str()) != Some("compiler-artifact") {
+            continue;
+        }
+        if val
+            .get("profile")
+            .and_then(|p| p.get("test"))
+            .and_then(|t| t.as_bool())
+            != Some(true)
+        {
+            continue;
+        }
+        if val
+            .get("target")
+            .and_then(|t| t.get("name"))
+            .and_then(|n| n.as_str())
+            != Some(test_target)
+        {
+            continue;
+        }
+        if let Some(exe) = val
+            .get("executable")
+            .and_then(|e| e.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            found = Some(PathBuf::from(exe));
+        }
+    }
+
+    let exe = found.ok_or_else(|| {
+        format!("cargo test --no-run produced no executable artifact for `{package}/{test_target}`")
+    })?;
+
+    let mut guard = build_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.insert(key, exe.clone());
+    Ok((exe, true))
+}
+
+/// Summary report from running a batch of runtime-selected planted controls (`RC2-43`).
+#[derive(Debug, Clone)]
+pub struct BatchRunReport {
+    pub builds_executed: usize,
+    pub processes_executed: usize,
+    pub wall_ms: u64,
+    pub lines: Vec<ControlLine>,
+}
+
+fn route_uses_runtime_planted(workspace_root: &Path, route: &MutationRoute) -> bool {
+    match route {
+        MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            ..
+        }
+        | MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            ..
+        }
+        | MutationRoute::HostStandIn {
+            crate_name,
+            feature,
+        } => {
+            crate_uses_planted(workspace_root, crate_name)
+                && !is_compile_time_feature_defect(workspace_root, crate_name, feature)
+        }
+        MutationRoute::Annex { .. } => false,
     }
 }
 
-/// Inspect the exact `cargo` argument vector for `route` (one control per build).
+fn route_build_spec(
+    route: &MutationRoute,
+    runtime_planted: bool,
+) -> Option<(&str, &str, String, Vec<String>, bool)> {
+    match route {
+        MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target,
+            gate_filter,
+        } => {
+            let feats = if runtime_planted {
+                "planted".to_owned()
+            } else if crate_name == "frob-conformance" {
+                format!("gauntlet-mutations,{feature}")
+            } else {
+                format!("gauntlet-mutations,{crate_name}/{feature}")
+            };
+            let args = if gate_filter.is_empty() {
+                Vec::new()
+            } else {
+                vec![gate_filter.clone()]
+            };
+            Some(("frob-conformance", tier_target.as_str(), feats, args, true))
+        }
+        MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target,
+            test_name,
+        } => {
+            let feats = if runtime_planted {
+                "planted".to_owned()
+            } else if crate_name == "frob-conformance" || crate_name == "frob-cert" {
+                format!("gauntlet-mutations,{feature}")
+            } else {
+                feature.clone()
+            };
+            let mut args = Vec::new();
+            if let Some(tn) = test_name {
+                if crate_name == "frob-cert" {
+                    args.push("--exact".to_owned());
+                }
+                args.push(tn.clone());
+            }
+            Some((
+                crate_name.as_str(),
+                test_target.as_str(),
+                feats,
+                args,
+                false,
+            ))
+        }
+        MutationRoute::HostStandIn {
+            crate_name,
+            feature,
+        } => {
+            let feats = if runtime_planted {
+                "planted".to_owned()
+            } else {
+                format!("gauntlet-mutations,{feature}")
+            };
+            Some((
+                crate_name.as_str(),
+                "control_runner",
+                feats,
+                vec!["wheel_loop_host_standin_row".to_owned()],
+                false,
+            ))
+        }
+        MutationRoute::Annex { .. } => None,
+    }
+}
+
+/// Inspect the exact `cargo` argument vector for `route`.
+///
+/// Converted crates (`Cargo.toml` declares `planted`) pass `--features planted` (with the
+/// defect selected via `FROB_PLANTED=<crate>/<id>`). Unconverted crates and compile-time
+/// type exceptions retain `--features <feature>`.
 #[must_use]
 pub fn inspect_cargo_args(
     workspace_root: &Path,
@@ -465,66 +966,18 @@ pub fn inspect_cargo_args(
     if offline {
         args.push("--offline".to_owned());
     }
-    match route {
-        MutationRoute::WorkspaceTier {
-            crate_name,
-            feature,
-            tier_target,
-            gate_filter,
-        } => {
-            args.push("-p".to_owned());
-            args.push("frob-conformance".to_owned());
-            args.push("--features".to_owned());
-            if crate_name == "frob-conformance" {
-                args.push(format!("gauntlet-mutations,{feature}"));
-            } else {
-                args.push(format!("gauntlet-mutations,{crate_name}/{feature}"));
-            }
-            args.push("--test".to_owned());
-            args.push(tier_target.clone());
-            if !gate_filter.is_empty() {
-                args.push("--".to_owned());
-                args.push(gate_filter.clone());
-            }
-        }
-        MutationRoute::LawSuite {
-            crate_name,
-            feature,
-            test_target,
-            test_name,
-        } => {
-            args.push("-p".to_owned());
-            args.push(crate_name.clone());
-            args.push("--features".to_owned());
-            if crate_name == "frob-conformance" || crate_name == "frob-cert" {
-                args.push(format!("gauntlet-mutations,{feature}"));
-            } else {
-                args.push(feature.clone());
-            }
-            args.push("--test".to_owned());
-            args.push(test_target.clone());
-            if let Some(tn) = test_name {
-                args.push("--".to_owned());
-                if crate_name == "frob-cert" {
-                    args.push("--exact".to_owned());
-                }
-                args.push(tn.clone());
-            }
-        }
-        MutationRoute::HostStandIn {
-            crate_name,
-            feature,
-        } => {
-            args.push("-p".to_owned());
-            args.push(crate_name.clone());
-            args.push("--features".to_owned());
-            args.push(format!("gauntlet-mutations,{feature}"));
-            args.push("--test".to_owned());
-            args.push("control_runner".to_owned());
+    let runtime_planted = route_uses_runtime_planted(workspace_root, route);
+    if let Some((pkg, target, feats, bin_args, _)) = route_build_spec(route, runtime_planted) {
+        args.push("-p".to_owned());
+        args.push(pkg.to_owned());
+        args.push("--features".to_owned());
+        args.push(feats);
+        args.push("--test".to_owned());
+        args.push(target.to_owned());
+        if !bin_args.is_empty() {
             args.push("--".to_owned());
-            args.push("wheel_loop_host_standin_row".to_owned());
+            args.extend(bin_args);
         }
-        MutationRoute::Annex { .. } => {}
     }
     args
 }
@@ -575,12 +1028,175 @@ pub fn build_cargo_command(
     if matches!(route, MutationRoute::WorkspaceTier { .. }) {
         cmd.env(MUTATION_CHILD, "1");
     }
+    if route_uses_runtime_planted(workspace_root, route) {
+        match route {
+            MutationRoute::WorkspaceTier {
+                crate_name,
+                feature,
+                ..
+            }
+            | MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                ..
+            }
+            | MutationRoute::HostStandIn {
+                crate_name,
+                feature,
+            } => {
+                cmd.env(PLANTED_ENV_VAR, format!("{crate_name}/{feature}"));
+            }
+            MutationRoute::Annex { .. } => {}
+        }
+    }
     cmd
 }
 
-/// Execute a single `mutation` control by building and running its route with `cargo test`.
-#[must_use]
-pub fn run_mutation_control(
+fn spawn_test_binary(
+    workspace_root: &Path,
+    package: &str,
+    exe: &Path,
+    bin_args: &[String],
+    is_workspace_tier: bool,
+    planted_spec: Option<&str>,
+) -> Result<std::process::Output, String> {
+    if !exe.is_absolute() || !exe.is_file() {
+        return Err(format!(
+            "refusing non-absolute or missing test binary `{}`",
+            exe.display()
+        ));
+    }
+    let manifest_dir = find_crate_manifest(workspace_root, package)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| workspace_root.to_path_buf());
+    let mut cmd = Command::new(exe); // ubs:ignore - Cargo compiler-artifact test executable validated above
+    cmd.args(bin_args)
+        .current_dir(&manifest_dir)
+        .env("CARGO_MANIFEST_DIR", &manifest_dir)
+        .env("CARGO_PKG_NAME", package)
+        .env("RUST_TEST_THREADS", "1");
+    if is_workspace_tier {
+        cmd.env(MUTATION_CHILD, "1");
+    }
+    match planted_spec {
+        Some(spec) => {
+            cmd.env(PLANTED_ENV_VAR, spec);
+        }
+        None => {
+            cmd.env_remove(PLANTED_ENV_VAR);
+        }
+    }
+    cmd.output()
+        .map_err(|e| format!("failed to execute test binary `{}`: {e}", exe.display()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_planted_against_binary(
+    workspace_root: &Path,
+    control: &Control,
+    route: &MutationRoute,
+    package: &str,
+    exe: &Path,
+    bin_args: &[String],
+    is_workspace_tier: bool,
+    planted_spec: &str,
+) -> Result<ControlEval, String> {
+    // 1. Baseline run (no planted defect). If the test already fails without a defect,
+    // classify `baseline-failed` (counts like `missed` for the gate).
+    let base = spawn_test_binary(
+        workspace_root,
+        package,
+        exe,
+        bin_args,
+        is_workspace_tier,
+        None,
+    )?;
+    if base.status.code() == Some(PLANTED_INVALID_EXIT) {
+        return Err(format!(
+            "baseline process for `{}` unexpectedly exited with invalid-plant code {PLANTED_INVALID_EXIT}",
+            control.id
+        ));
+    }
+    let base_stdout = String::from_utf8_lossy(&base.stdout);
+    let base_stderr = String::from_utf8_lossy(&base.stderr);
+    if !base.status.success() {
+        return Ok(ControlEval::BaselineFailed {
+            detail: format!(
+                "baseline without defect already failed for `{}` (exit {:?}): {}\n{}",
+                control.id,
+                base.status.code(),
+                base_stdout.trim(),
+                base_stderr.trim()
+            ),
+        });
+    }
+    if base_stdout
+        .lines()
+        .any(|line| line.trim() == "running 0 tests")
+    {
+        return Ok(ControlEval::Stale {
+            detail: format!(
+                "baseline for `{}` matched 0 tests under route {route:?} (empty test filter match)",
+                control.id
+            ),
+        });
+    }
+
+    // 2. Planted-defect run (`FROB_PLANTED=<crate>/<id>`).
+    let out = spawn_test_binary(
+        workspace_root,
+        package,
+        exe,
+        bin_args,
+        is_workspace_tier,
+        Some(planted_spec),
+    )?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if out.status.code() == Some(PLANTED_INVALID_EXIT) {
+        return Err(format!(
+            "planted selection `{planted_spec}` for `{}` aborted child with exit {PLANTED_INVALID_EXIT}: {}",
+            control.id,
+            stderr.trim()
+        ));
+    }
+    if out.status.success() {
+        if stdout.lines().any(|line| line.trim() == "running 0 tests") {
+            return Ok(ControlEval::Stale {
+                detail: format!(
+                    "mutant `{}` matched 0 tests under route {route:?} (empty test filter match)",
+                    control.id
+                ),
+            });
+        }
+        return Ok(ControlEval::DidNotFail {
+            detail: format!(
+                "planted defect `{planted_spec}` (`{}`) passed all entries under route {route:?}",
+                control.id
+            ),
+        });
+    }
+
+    if let MutationRoute::WorkspaceTier { gate_filter, .. } = route
+        && let Some(id) = gate_filter.strip_prefix("mutant:")
+    {
+        return Ok(verify_g3_child_receipt(
+            workspace_root,
+            control,
+            id,
+            &stdout,
+        ));
+    }
+
+    Ok(ControlEval::Failed {
+        observed: format!("{stdout}\n{stderr}").trim().to_owned(),
+    })
+}
+
+/// Execute one `mutation` control, surfacing unknown/misspelled planted ids as `Err`
+/// (never as a control outcome) and using a single cached `--features planted` test build
+/// for every converted crate (`RC2-43`).
+pub fn run_mutation_control_checked(
     workspace_root: &Path,
     control: &Control,
     gate_id: &str,
@@ -588,23 +1204,20 @@ pub fn run_mutation_control(
     target_dir: Option<&Path>,
     offline: bool,
     allow_m0_host_standin: bool,
-) -> ControlEval {
-    let route = match resolve_mutation_route(
+) -> Result<ControlEval, String> {
+    let route = resolve_mutation_route(
         workspace_root,
         control,
         gate_id,
         tier_target,
         allow_m0_host_standin,
-    ) {
-        Ok(r) => r,
-        Err(why) => return ControlEval::Stale { detail: why },
-    };
+    )?;
 
-    match &route {
+    let (crate_name, feature) = match &route {
         MutationRoute::Annex { workspace, .. } => {
-            return ControlEval::Stale {
+            return Ok(ControlEval::Stale {
                 detail: format!("annex workspace `{workspace}` must run via DRIVERS"),
-            };
+            });
         }
         MutationRoute::WorkspaceTier {
             crate_name,
@@ -619,14 +1232,327 @@ pub fn run_mutation_control(
         | MutationRoute::HostStandIn {
             crate_name,
             feature,
-        } => {
-            if let Err(why) = check_manifest_declares_feature(workspace_root, crate_name, feature) {
-                return ControlEval::Stale { detail: why };
+        } => (crate_name.as_str(), feature.as_str()),
+    };
+
+    if route_uses_runtime_planted(workspace_root, &route) {
+        let catalog = load_crate_planted_catalog(workspace_root, crate_name)?;
+        if !catalog.contains(feature) {
+            return Err(format!(
+                "unknown planted defect `{crate_name}/{feature}` on control `{}`",
+                control.id
+            ));
+        }
+        let (pkg, test_target, feats, bin_args, is_ws_tier) =
+            route_build_spec(&route, true).ok_or_else(|| "unsupported route".to_owned())?;
+        let isolated = target_dir
+            .map(PathBuf::from)
+            .unwrap_or_else(mutation_target);
+        let (exe, _) = build_test_executable_once(
+            workspace_root,
+            pkg,
+            test_target,
+            &feats,
+            &isolated,
+            offline,
+        )?;
+        let spec = format!("{crate_name}/{feature}");
+        return eval_planted_against_binary(
+            workspace_root,
+            control,
+            &route,
+            pkg,
+            &exe,
+            &bin_args,
+            is_ws_tier,
+            &spec,
+        );
+    }
+
+    Ok(run_legacy_cargo_mutation(
+        workspace_root,
+        control,
+        &route,
+        crate_name,
+        feature,
+        target_dir,
+        offline,
+    ))
+}
+
+/// Run a batch of runtime-selected controls with one build per unique test binary and up to
+/// `max_jobs` (clamped `1..=8`) concurrent test processes (`RC2-43`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_planted_batch(
+    workspace_root: &Path,
+    controls: &Controls,
+    selections: &[(&str, &str)],
+    tier_target: &str,
+    target_dir: &Path,
+    offline: bool,
+    max_jobs: usize,
+) -> Result<BatchRunReport, String> {
+    let timer = Instant::now();
+    let jobs = max_jobs.clamp(1, 8);
+
+    struct PlannedControl<'a> {
+        ctrl: &'a Control,
+        gate_id: String,
+        route: MutationRoute,
+        pkg: String,
+        tgt: String,
+        feats: String,
+        bin_args: Vec<String>,
+        is_ws_tier: bool,
+        spec: String,
+    }
+
+    // 1. Validate every requested (control_id, gate_id) pair BEFORE starting any build.
+    let mut plan: Vec<PlannedControl<'_>> = Vec::with_capacity(selections.len());
+    for &(ctrl_id, gate_id) in selections {
+        let ctrl = controls
+            .get(ctrl_id)
+            .ok_or_else(|| format!("unknown control id `{ctrl_id}` in controls.toml"))?;
+        if ctrl.kind != ControlKind::Mutation {
+            return Err(format!("control `{ctrl_id}` is not a mutation control"));
+        }
+        let route = resolve_mutation_route(workspace_root, ctrl, gate_id, tier_target, false)?;
+        let (crate_name, feature) = match &route {
+            MutationRoute::WorkspaceTier {
+                crate_name,
+                feature,
+                ..
+            }
+            | MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                ..
+            }
+            | MutationRoute::HostStandIn {
+                crate_name,
+                feature,
+            } => (crate_name.clone(), feature.clone()),
+            MutationRoute::Annex { workspace, .. } => {
+                return Err(format!("control `{ctrl_id}` targets annex `{workspace}`"));
+            }
+        };
+        let spec = format!("{crate_name}/{feature}");
+        validate_planted_selection(workspace_root, controls, &spec)?;
+        let (pkg, tgt, feats, bin_args, is_ws_tier) = route_build_spec(&route, true)
+            .ok_or_else(|| format!("control `{ctrl_id}` has no runnable build route"))?;
+        plan.push(PlannedControl {
+            ctrl,
+            gate_id: gate_id.to_owned(),
+            route,
+            pkg: pkg.to_owned(),
+            tgt: tgt.to_owned(),
+            feats,
+            bin_args,
+            is_ws_tier,
+            spec,
+        });
+    }
+
+    // 2. Build each unique (package, test_target, features) executable ONCE.
+    let mut builds_executed = 0usize;
+    let mut exes: Vec<PathBuf> = Vec::with_capacity(plan.len());
+    for item in &plan {
+        let (exe, built_now) = build_test_executable_once(
+            workspace_root,
+            &item.pkg,
+            &item.tgt,
+            &item.feats,
+            target_dir,
+            offline,
+        )?;
+        if built_now {
+            builds_executed += 1;
+        }
+        exes.push(exe);
+    }
+
+    // 3. Execute baseline + mutant for every control across up to `jobs` (<= 8) threads.
+    let cursor = AtomicUsize::new(0);
+    let results: Mutex<Vec<(usize, Result<ControlLine, String>)>> = Mutex::new(Vec::new());
+    let procs = AtomicUsize::new(0);
+
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(plan.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                    if idx >= plan.len() {
+                        break;
+                    }
+                    let item = &plan[idx];
+                    let exe = &exes[idx];
+                    procs.fetch_add(2, Ordering::Relaxed);
+                    let res = eval_planted_against_binary(
+                        workspace_root,
+                        item.ctrl,
+                        &item.route,
+                        &item.pkg,
+                        exe,
+                        &item.bin_args,
+                        item.is_ws_tier,
+                        &item.spec,
+                    )
+                    .map(|eval| classify_eval(item.ctrl, &item.gate_id, eval));
+                    results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push((idx, res));
+                }
+            });
+        }
+    });
+
+    let mut pairs = results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pairs.sort_by_key(|(idx, _)| *idx);
+    let mut lines = Vec::with_capacity(pairs.len());
+    for (_, res) in pairs {
+        lines.push(res?);
+    }
+
+    Ok(BatchRunReport {
+        builds_executed,
+        processes_executed: procs.load(Ordering::Relaxed),
+        wall_ms: u64::try_from(timer.elapsed().as_millis()).unwrap_or(u64::MAX),
+        lines,
+    })
+}
+
+fn classify_eval(ctrl: &Control, gate_id: &str, eval: ControlEval) -> ControlLine {
+    match eval {
+        ControlEval::DriverLine(mut dl) => {
+            if dl.gate.is_empty() {
+                dl.gate = gate_id.to_owned();
+            }
+            dl
+        }
+        ControlEval::Stale { detail } => {
+            ControlLine::new(ctrl, gate_id, ControlStatus::Stale, detail.clone(), detail)
+        }
+        ControlEval::DidNotFail { detail } => ControlLine::new(
+            ctrl,
+            gate_id,
+            ControlStatus::Missed,
+            detail.clone(),
+            format!("reason=missed: {detail}"),
+        ),
+        ControlEval::BaselineFailed { detail } => ControlLine::new(
+            ctrl,
+            gate_id,
+            ControlStatus::BaselineFailed,
+            detail.clone(),
+            format!("reason=baseline-failed: {detail}"),
+        ),
+        ControlEval::Failed { observed } => {
+            if expect_matches(&ctrl.expect, &observed) {
+                ControlLine::new(
+                    ctrl,
+                    gate_id,
+                    ControlStatus::Caught,
+                    observed,
+                    "caught with expected observable",
+                )
+            } else {
+                ControlLine::new(
+                    ctrl,
+                    gate_id,
+                    ControlStatus::CaughtUnexpected,
+                    observed.clone(),
+                    format!(
+                        "reason=caught-unexpected: failed with `{observed}`, expected `{}`",
+                        ctrl.expect
+                    ),
+                )
             }
         }
     }
+}
 
-    let mut cmd = build_cargo_command(workspace_root, &route, target_dir, offline);
+/// Execute a single `mutation` control by building and running its route.
+#[must_use]
+pub fn run_mutation_control(
+    workspace_root: &Path,
+    control: &Control,
+    gate_id: &str,
+    tier_target: &str,
+    target_dir: Option<&Path>,
+    offline: bool,
+    allow_m0_host_standin: bool,
+) -> ControlEval {
+    match run_mutation_control_checked(
+        workspace_root,
+        control,
+        gate_id,
+        tier_target,
+        target_dir,
+        offline,
+        allow_m0_host_standin,
+    ) {
+        Ok(eval) => eval,
+        Err(why) => ControlEval::Stale { detail: why },
+    }
+}
+
+fn verify_g3_child_receipt(
+    workspace_root: &Path,
+    control: &Control,
+    id: &str,
+    stdout: &str,
+) -> ControlEval {
+    let Some(filename) = stdout
+        .lines()
+        .rev()
+        .find_map(|s| s.strip_prefix("receipt: "))
+        .and_then(|s| Path::new(s).file_name())
+    else {
+        return ControlEval::Stale {
+            detail: format!("reason=mutation-stale {id} missing G3 receipt"),
+        };
+    };
+    let directory = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| PathBuf::from("target/gauntlet/receipts"), PathBuf::from);
+    let (rows, _) = match Relations::load(workspace_root) {
+        Ok(registry) => registry,
+        Err(e) => {
+            return ControlEval::Stale {
+                detail: format!("reason=mutation-stale {id} {e}"),
+            };
+        }
+    };
+    let Some(row) = rows.get(id) else {
+        return ControlEval::Stale {
+            detail: format!("reason=mutation-stale {id} missing relation"),
+        };
+    };
+    match read_and_verify_receipt(&workspace_root.join(directory).join(filename)) {
+        Ok((receipt, _)) => relation_verdict(control, row, &receipt),
+        Err(e) => ControlEval::Stale {
+            detail: format!("reason=mutation-stale {id} {e}"),
+        },
+    }
+}
+
+fn run_legacy_cargo_mutation(
+    workspace_root: &Path,
+    control: &Control,
+    route: &MutationRoute,
+    crate_name: &str,
+    feature: &str,
+    target_dir: Option<&Path>,
+    offline: bool,
+) -> ControlEval {
+    if let Err(why) = check_manifest_declares_feature(workspace_root, crate_name, feature) {
+        return ControlEval::Stale { detail: why };
+    }
+
+    let mut cmd = build_cargo_command(workspace_root, route, target_dir, offline);
     let output = match cmd.output() {
         Ok(o) => o,
         Err(e) => {
@@ -639,9 +1565,6 @@ pub fn run_mutation_control(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if output.status.success() {
-        // A libtest binary whose filter matched zero tests exits 0 with
-        // `running 0 tests`; never mistake an empty filter match for a
-        // mutant that passed every entry.
         if stdout.lines().any(|line| line.trim() == "running 0 tests") {
             return ControlEval::Stale {
                 detail: format!(
@@ -658,8 +1581,6 @@ pub fn run_mutation_control(
         };
     }
 
-    // An unsuccessful build can quote the expected value in a compiler
-    // diagnostic. Only a failing test executable can catch the mutation.
     let test_failed = stderr
         .lines()
         .any(|line| line.starts_with("error: test failed"))
@@ -675,47 +1596,12 @@ pub fn run_mutation_control(
         };
     }
 
-    if let MutationRoute::WorkspaceTier { gate_filter, .. } = &route
+    if let MutationRoute::WorkspaceTier { gate_filter, .. } = route
         && let Some(id) = gate_filter.strip_prefix("mutant:")
     {
-        let Some(filename) = stdout
-            .lines()
-            .rev()
-            .find_map(|s| s.strip_prefix("receipt: "))
-            .and_then(|s| Path::new(s).file_name())
-        else {
-            return ControlEval::Stale {
-                detail: format!("reason=mutation-stale {id} missing G3 receipt"),
-            };
-        };
-        // Resolve only the content address beneath the child's configured
-        // receipt directory. Never follow a directory printed by a test.
-        let directory = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
-            .filter(|d| !d.is_empty())
-            .map_or_else(|| PathBuf::from("target/gauntlet/receipts"), PathBuf::from);
-        let (rows, _) = match Relations::load(workspace_root) {
-            Ok(registry) => registry,
-            Err(e) => {
-                return ControlEval::Stale {
-                    detail: format!("reason=mutation-stale {id} {e}"),
-                };
-            }
-        };
-        let Some(row) = rows.get(id) else {
-            return ControlEval::Stale {
-                detail: format!("reason=mutation-stale {id} missing relation"),
-            };
-        };
-        return match read_and_verify_receipt(&workspace_root.join(directory).join(filename)) {
-            Ok((receipt, _)) => relation_verdict(control, row, &receipt),
-            Err(e) => ControlEval::Stale {
-                detail: format!("reason=mutation-stale {id} {e}"),
-            },
-        };
+        return verify_g3_child_receipt(workspace_root, control, id, &stdout);
     }
 
-    // Keep runtime panic output from harness=false tiers, excluding build
-    // warnings and Cargo's own rerun command from the observable.
     let runtime = stderr
         .rsplit_once("Running ")
         .and_then(|(_, invocation)| invocation.split_once('\n'))

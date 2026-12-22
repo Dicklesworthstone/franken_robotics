@@ -107,7 +107,7 @@ fn planar_2r_lower_rows_shortcut_is_wrong() {
         .map(|x| f.raw().dot(x.raw().linear))
         .collect::<Vec<_>>();
     assert_eq!(shortcut, [0., 0.]);
-    let actual = if cfg!(feature = "cx-117") {
+    let actual = if frob_core::planted!(frob_lie::planted::CATALOG, "cx-117") {
         shortcut
     } else {
         s.at(p)
@@ -128,7 +128,7 @@ fn planar_2r_lower_rows_shortcut_is_wrong() {
 fn wrench_pushforward_hand_check() {
     let g = Transform::<Base, Tool>::new(Se3::from_parts(So3::identity(), v(1., 0., 0.)).unwrap());
     let w = Wrench::new(Vec3::default(), v(0., 0., 1.));
-    let actual = if cfg!(feature = "cx-099") {
+    let actual = if frob_core::planted!(frob_lie::planted::CATALOG, "cx-099") {
         let y = g
             .twist_map()
             .apply(TwistIn::new(Twist::new(w.torque, w.force)))

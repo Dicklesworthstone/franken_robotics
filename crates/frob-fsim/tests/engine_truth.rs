@@ -797,14 +797,18 @@ fn front_axle_climbs(s: &Setup, mu: f64, h: f64) -> bool {
 fn lip(s: &Setup) -> Vec<Measure> {
     let ids = ["lip.front-0.4", "lip.front-0.7", "lip.front-1.0"];
     let rho = s.edge_radius_m();
-    [0.4, 0.7, 1.0]
+    [0.4_f64, 0.7, 1.0]
         .iter()
         .zip(ids)
         .map(|(&mu, law)| {
             // The driven front wheel's contact force must stay vertical while the passive rear
             // axle pushes nothing, so it climbs while the edge normal is within atan(mu) of it.
             let expected = (WHEEL_R + rho) * (1.0 - mu.atan().cos());
-            let grid: Vec<f64> = (-5..=5).map(|k| expected + 1e-3 * f64::from(k)).collect();
+            // Half-millimetre steps up to 3 mm either side, above the edge's own radius.
+            let grid: Vec<f64> = (-6..=6)
+                .map(|k| expected + 0.5e-3 * f64::from(k))
+                .filter(|&h| h >= rho + 0.5e-3)
+                .collect();
             let held: Vec<bool> = grid
                 .iter()
                 .map(|&h| front_axle_climbs(s, s.mu(mu), h))
@@ -932,7 +936,7 @@ fn spring(s: &Setup, damping: f64) -> (Vec<f64>, Vec<f64>) {
 }
 
 fn joints(s: &Setup) -> Vec<Measure> {
-    let (k, inertia) = (4.0, 0.01);
+    let (k, inertia) = (4.0_f64, 0.01_f64);
     let (ts, qs) = spring(s, 0.0);
     let period = Measure {
         law: "joint.spring-period",
@@ -955,7 +959,7 @@ fn joints(s: &Setup) -> Vec<Measure> {
     sim.run(&[0.1], t);
     let gear = Measure {
         law: "joint.gear",
-        measured: 2.0 * sim.q()[0] / (t * t),
+        measured: sim.scene.state().v[0] / t,
         expected: 10.0 * 0.1 / (0.01 + 0.04),
     };
     vec![period, damping, gear]
@@ -1004,7 +1008,7 @@ fn impact(s: &Setup) -> Vec<Measure> {
 fn balance(s: &Setup) -> Vec<Measure> {
     // A tall box, 0.1 by 0.1 by 0.3 m, with friction 1.5 so that it cannot slide, tips once the
     // slope passes atan(half width / height of the centre of mass).
-    let half = [0.05, 0.05, 0.15];
+    let half = [0.05_f64, 0.05, 0.15];
     let expected = (half[0] / half[2]).atan().to_degrees();
     let mu = s.mu(1.5);
     let z = rest_height(s, half, 1.0, mu);

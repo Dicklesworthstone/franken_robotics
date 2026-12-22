@@ -86,7 +86,9 @@ fn without_pilot(ctx: &mut Ctx) -> ControlRunOutcome {
         {
             ControlRunOutcome::Caught
         }
-        ControlEval::DidNotFail { .. } | ControlEval::Failed { .. } => ControlRunOutcome::Missed,
+        ControlEval::DidNotFail { .. }
+        | ControlEval::BaselineFailed { .. }
+        | ControlEval::Failed { .. } => ControlRunOutcome::Missed,
         ControlEval::Stale { .. } | ControlEval::DriverLine(_) => ControlRunOutcome::Stale,
     }
 }

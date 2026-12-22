@@ -69,12 +69,9 @@ impl So3Ops for So3 {
 
     #[inline]
     fn coadjoint_matrix(self) -> Mat3 {
-        #[cfg(feature = "coadjoint-inverse")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "coadjoint-inverse") {
             Self::inverse(self).matrix()
-        }
-        #[cfg(not(feature = "coadjoint-inverse"))]
-        {
+        } else {
             Self::matrix(self)
         }
     }
@@ -199,12 +196,9 @@ impl LieGroup for So3 {
 
     #[inline]
     fn adjoint(self) -> Mat3 {
-        #[cfg(feature = "ad-inverse")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "ad-inverse") {
             Self::inverse(self).matrix()
-        }
-        #[cfg(not(feature = "ad-inverse"))]
-        {
+        } else {
             Self::matrix(self)
         }
     }
@@ -299,12 +293,9 @@ impl LieAlgebra for So3Tangent {
 
     #[inline]
     fn bracket(self, rhs: Self) -> Self {
-        #[cfg(feature = "bracket-swap")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "bracket-swap") {
             Self::new(rhs.angular.cross(self.angular))
-        }
-        #[cfg(not(feature = "bracket-swap"))]
-        {
+        } else {
             Self::new(self.angular.cross(rhs.angular))
         }
     }
@@ -312,14 +303,11 @@ impl LieAlgebra for So3Tangent {
     #[inline]
     fn ad(self) -> Mat3 {
         let w = self.angular;
-        #[cfg(feature = "bracket-swap")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "bracket-swap") {
             Mat3 {
                 m: [0.0, w.z, -w.y, -w.z, 0.0, w.x, w.y, -w.x, 0.0],
             }
-        }
-        #[cfg(not(feature = "bracket-swap"))]
-        {
+        } else {
             Mat3 {
                 m: [0.0, -w.z, w.y, w.z, 0.0, -w.x, -w.y, w.x, 0.0],
             }

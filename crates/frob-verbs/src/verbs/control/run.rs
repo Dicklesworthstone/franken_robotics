@@ -1,7 +1,7 @@
 //! One immutable manifest per resolved controller, task and set of world
 //! addresses. Invocation keys and trace IDs belong to separate ledger rows.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use frob_chronicle::m0::{self, TableId, Txn};
 use frob_core::{
@@ -10,8 +10,8 @@ use frob_core::{
 };
 
 use super::{
-    DispatchCx, Envelope, Fixture, HandlerFault, JsonBody, ResolvedRequest, Tree, answer,
-    controller, episodes, invalid,
+    DispatchCx, Envelope, Fixture, HandlerFault, JsonBody, Preflight, ResolvedRequest, Tree,
+    answer, controller, episodes, invalid,
 };
 use crate::handlers::sim_run::{
     covers_fixture_horizon,
@@ -318,11 +318,18 @@ fn persist(
     Ok(previous.is_some())
 }
 
-pub(super) fn execute_at(
-    cx: &DispatchCx,
-    req: &ResolvedRequest,
-    path: &Path,
-) -> Result<Envelope, HandlerFault> {
+struct PreparedFixtureRun {
+    plan: Plan,
+    key: Option<String>,
+    path: PathBuf,
+}
+
+enum FixtureOrReplay {
+    Prepared(Box<PreparedFixtureRun>),
+    Replay(Box<Envelope>),
+}
+
+fn prepare_parts(req: &ResolvedRequest, path: &Path) -> Result<FixtureOrReplay, HandlerFault> {
     let plan = Plan::new(req)?;
     let key = req
         .common
@@ -330,7 +337,62 @@ pub(super) fn execute_at(
         .as_deref()
         .map(|k| key(req, k))
         .transpose()?;
-    let mut ledger = m0::open(path).map_err(unmapped)?;
+    if path.exists() {
+        let ledger = m0::open(path).map_err(unmapped)?;
+        if let Some(k) = &key
+            && let Some(stored) = ledger
+                .get_committed(TableId::Meta, k.as_bytes())
+                .map_err(unmapped)?
+        {
+            return plan
+                .replay(req, &stored)
+                .map(Box::new)
+                .map(FixtureOrReplay::Replay);
+        }
+        if let Some(stored) = ledger
+            .get_committed(TableId::Run, plan.id.as_bytes())
+            .map_err(unmapped)?
+        {
+            check_stack(&Tree::parse(&stored).map_err(|e| unmapped(e.message))?)?;
+        }
+    }
+    Ok(FixtureOrReplay::Prepared(Box::new(PreparedFixtureRun {
+        plan,
+        key,
+        path: path.to_path_buf(),
+    })))
+}
+
+pub(super) fn prepare_at(req: &ResolvedRequest, path: &Path) -> Result<Preflight, HandlerFault> {
+    match prepare_parts(req, path)? {
+        FixtureOrReplay::Replay(env) => Ok(Preflight::Replay(env)),
+        FixtureOrReplay::Prepared(prepared) => {
+            Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
+                finish_prepared(cx, req, *prepared)
+            })))
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn execute_at(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    path: &Path,
+) -> Result<Envelope, HandlerFault> {
+    match prepare_parts(req, path)? {
+        FixtureOrReplay::Replay(env) => Ok(*env),
+        FixtureOrReplay::Prepared(prepared) => finish_prepared(cx, req, *prepared),
+    }
+}
+
+fn finish_prepared(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    prepared: PreparedFixtureRun,
+) -> Result<Envelope, HandlerFault> {
+    let PreparedFixtureRun { plan, key, path } = prepared;
+    let mut ledger = m0::open(&path).map_err(unmapped)?;
     if let Some(k) = &key
         && let Some(stored) = ledger
             .get_committed(TableId::Meta, k.as_bytes())

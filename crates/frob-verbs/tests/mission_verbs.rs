@@ -53,6 +53,7 @@ fn dispatch() -> InProcess {
         Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
         handler_table(),
     )
+    .with_store_path(temp_dir("meter").join("ledger.db"))
 }
 
 fn call(d: &InProcess, verb: &str, args: Tree, key: Option<&str>) -> Tree {

@@ -164,7 +164,8 @@ fn estimate_only_does_not_publish_an_audit_bundle() {
     let entry = *lookup("wm.export-audit").unwrap();
     let raw = lookup_input_schema(entry.name).unwrap();
     let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
-    let runner = InProcess::new(pipeline_for(entry, &merged), handler_table());
+    let runner = InProcess::new(pipeline_for(entry, &merged), handler_table())
+        .with_store_path(root.join("ledger.db"));
     let request = |flag: Option<&str>| {
         let mut argv = vec![
             "nexar-1b".to_owned(),

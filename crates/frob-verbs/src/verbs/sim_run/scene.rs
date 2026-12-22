@@ -9,25 +9,26 @@ use std::collections::VecDeque;
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use frob_chronicle::m0::{self, SceneManifest};
-use frob_core::id::hash_blob;
+use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::BUILT_UNDER;
 use frob_fsim::referee::scene::{
-    RefereeScene, SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneOptions, SceneRobot,
+    LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions,
+    SceneRobot,
 };
 use frob_fsim::referee::{Rational, RefereeRefusal, RefereeRefusalKind};
 
 use super::referee::{
     Begun, Produced, RunIdentity, bad_input, begin, chunk_ranges, exact_fraction, foundation_pin,
-    reduced, steps_of,
+    peek_existing, reduced, steps_of,
 };
 use super::stack_guard::{num, object, text, unmapped};
 use super::{HandlerFault, argument_fields, refused};
-use crate::dispatch::{DispatchCx, ResolvedRequest};
+use crate::dispatch::{DispatchCx, HandlerContext, Preflight, ResolvedRequest};
 use crate::envelope::{Envelope, Tree};
 
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -37,18 +38,71 @@ const FLOOR_FRICTION: f64 = 0.8;
 /// The support force is averaged over this much time at the end of the run.
 const SUPPORT_WINDOW_S: f64 = 0.5;
 
-pub(super) fn execute(cx: &DispatchCx, req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
-    let meter = crate::envelope_meter::Meter::for_process();
-    execute_at(cx, req, meter.path(), Path::new("."))
+struct CheckedScene {
+    design: String,
+    name: String,
+    model_id: String,
+    pin: String,
+    flat: bool,
+    hold: Option<String>,
+    scene: RefereeScene,
+    control: Vec<f64>,
+    ground: Option<(f64, f64)>,
+    servos: bool,
+    facts: SceneFacts,
+    num_s: i64,
+    den_s: i64,
+    h: Rational,
+    seconds: String,
+    steps: i64,
+    seed: u64,
+    start_digest: String,
+    named: Vec<(String, f64)>,
+    run_digest: Blake3,
+    base: String,
+    start: LinkMotion,
+    ledger: PathBuf,
+}
+
+enum SceneOrReplay {
+    Checked(Box<CheckedScene>),
+    Replay(Box<Envelope>),
+}
+
+pub(super) fn prepare_run(
+    req: &ResolvedRequest,
+    ctx: &HandlerContext<'_>,
+) -> Result<Preflight, HandlerFault> {
+    let meter = ctx.meter();
+    match prepare_at(req, meter.path(), Path::new("."))? {
+        SceneOrReplay::Replay(env) => Ok(Preflight::Replay(env)),
+        SceneOrReplay::Checked(checked) => {
+            Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
+                finish_scene(cx, req, *checked)
+            })))
+        }
+    }
 }
 
 /// Run with the ledger at `ledger`, reading robot files below `root`.
+#[cfg(test)]
 fn execute_at(
     cx: &DispatchCx,
     req: &ResolvedRequest,
     ledger: &Path,
     root: &Path,
 ) -> Result<Envelope, HandlerFault> {
+    match prepare_at(req, ledger, root)? {
+        SceneOrReplay::Replay(env) => Ok(*env),
+        SceneOrReplay::Checked(checked) => finish_scene(cx, req, *checked),
+    }
+}
+
+fn prepare_at(
+    req: &ResolvedRequest,
+    ledger: &Path,
+    root: &Path,
+) -> Result<SceneOrReplay, HandlerFault> {
     let string = |name| req.args.get(name).and_then(Tree::as_str);
     if string("perturb_ulp").is_some() {
         return Err(bad_input(
@@ -81,7 +135,7 @@ fn execute_at(
     let flat = string("scene") == Some("flat");
     let hold = string("hold");
     let Prepared {
-        mut scene,
+        scene,
         control,
         ground,
         servos,
@@ -101,6 +155,12 @@ fn execute_at(
     let seed = seed
         .parse()
         .map_err(|_| bad_input("seed", seed, "a decimal u64 string"))?;
+    let base = facts
+        .link_names
+        .first()
+        .ok_or_else(|| bad_input("design", design, "a robot with at least one moving body"))?
+        .clone();
+    let start = scene.link_motion(&base).map_err(|r| fault("design", &r))?;
 
     let start_digest = scene.state_digest();
     let named: Vec<(String, f64)> = facts
@@ -109,10 +169,92 @@ fn execute_at(
         .cloned()
         .zip(control.iter().copied())
         .collect();
+    let pin = foundation_pin()?;
     let manifest = SceneManifest {
         design: &name,
         model_id: &model_id,
-        foundation_pin: &foundation_pin()?,
+        foundation_pin: &pin,
+        step: (num_s, den_s),
+        steps,
+        seed,
+        cone: facts.cone.as_str(),
+        ground,
+        start_digest: &start_digest,
+        control: &named,
+        servo: servos.then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+        stack: BUILT_UNDER,
+    };
+    let run_digest = manifest.digest().map_err(unmapped)?;
+    let run = RunIdentity {
+        digest: run_digest,
+        model_id: &model_id,
+        seed,
+        stack: BUILT_UNDER,
+    };
+    if let Some(replayed) = peek_existing(req, ledger, &run)? {
+        return Ok(SceneOrReplay::Replay(replayed));
+    }
+    Ok(SceneOrReplay::Checked(Box::new(CheckedScene {
+        design: design.to_owned(),
+        name,
+        model_id,
+        pin,
+        flat,
+        hold: hold.map(str::to_owned),
+        scene,
+        control,
+        ground,
+        servos,
+        facts,
+        num_s,
+        den_s,
+        h,
+        seconds: seconds.to_owned(),
+        steps,
+        seed,
+        start_digest,
+        named,
+        run_digest,
+        base,
+        start,
+        ledger: ledger.to_path_buf(),
+    })))
+}
+
+fn finish_scene(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    checked: CheckedScene,
+) -> Result<Envelope, HandlerFault> {
+    let CheckedScene {
+        design,
+        name,
+        model_id,
+        pin,
+        flat,
+        hold,
+        mut scene,
+        control,
+        ground,
+        servos,
+        facts,
+        num_s,
+        den_s,
+        h,
+        seconds,
+        steps,
+        seed,
+        start_digest,
+        named,
+        run_digest,
+        base,
+        start,
+        ledger,
+    } = checked;
+    let manifest = SceneManifest {
+        design: &name,
+        model_id: &model_id,
+        foundation_pin: &pin,
         step: (num_s, den_s),
         steps,
         seed,
@@ -124,23 +266,18 @@ fn execute_at(
         stack: BUILT_UNDER,
     };
     let run = RunIdentity {
-        digest: manifest.digest().map_err(unmapped)?,
+        digest: run_digest,
         model_id: &model_id,
         seed,
         stack: BUILT_UNDER,
     };
-    let record = match begin(req, ledger, &run)? {
+    let record = match begin(req, &ledger, &run)? {
         Begun::New(record) => record,
         Begun::Replayed(envelope) => return Ok(*envelope),
     };
 
     let trace = m0::new_trace(m0::unix_ms()).map_err(unmapped)?;
     let clock = std::time::Instant::now();
-    let base = facts
-        .link_names
-        .first()
-        .ok_or_else(|| bad_input("design", design, "a robot with at least one moving body"))?;
-    let start = scene.link_motion(base).map_err(|r| fault("design", &r))?;
     let gravity = facts.gravity_m_s2;
     let g = gravity.iter().map(|x| x * x).sum::<f64>().sqrt();
     let up = if g > 0.0 {
@@ -187,7 +324,7 @@ fn execute_at(
     }
     let cancelled = completed < steps;
     let wall_s = clock.elapsed().as_secs_f64();
-    let end = scene.link_motion(base).map_err(|r| fault("design", &r))?;
+    let end = scene.link_motion(&base).map_err(|r| fault("design", &r))?;
 
     let mean_force = support.iter().sum::<f64>() / support.len() as f64;
     let weight = facts.mass_kg * g;
@@ -245,7 +382,7 @@ fn execute_at(
         (
             "base",
             object([
-                ("link", text(base)),
+                ("link", text(&base)),
                 ("height_start_m", num(from)),
                 ("height_end_m", num(to)),
                 ("rise_m", num(to - from)),
@@ -297,14 +434,14 @@ fn execute_at(
     };
     let (sim_n, sim_d) = reduced(completed as u128 * num_s as u128, den_s as u128)
         .ok_or_else(|| unmapped("a run has at least one step"))?;
-    let mut argv = vec!["frob", "sim", "run", design, "--tier", "referee"];
-    argv.extend(["--seconds", seconds]);
+    let mut argv = vec!["frob", "sim", "run", &design, "--tier", "referee"];
+    argv.extend(["--seconds", &seconds]);
     let seed_text = seed.to_string();
     argv.extend(["--seed", &seed_text, "--worlds", "1"]);
     if flat {
         argv.extend(["--scene", "flat"]);
     }
-    if let Some(hold) = hold {
+    if let Some(hold) = hold.as_deref() {
         argv.extend(["--hold", hold]);
     }
     argv.push("--json");

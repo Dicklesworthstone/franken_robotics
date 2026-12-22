@@ -125,7 +125,19 @@ impl Meter {
         at: u64,
         op: impl FnOnce(&mut State, &mut Txn<'_>) -> Result<(T, bool), Error>,
     ) -> Result<T, Error> {
-        let mut db = m0::open(self.path())?;
+        let mut db = {
+            let mut attempts = 0u32;
+            loop {
+                match m0::open(self.path()) {
+                    Ok(db) => break db,
+                    Err(refusal) if refusal.is_busy() && attempts < 8 => {
+                        attempts += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    Err(refusal) => return Err(refusal.into()),
+                }
+            }
+        };
         let mut txn = db.begin()?;
         let mut state = State::read(&txn)?;
         if state.sweep(&mut txn, at)? {

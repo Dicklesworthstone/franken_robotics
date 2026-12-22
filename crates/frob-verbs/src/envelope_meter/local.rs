@@ -170,12 +170,12 @@ pub(crate) fn start(
     token: Option<&str>,
     root: Option<&Path>,
     session: Option<&Mutex<SessionBudget>>,
+    store_path: Option<&Path>,
 ) -> Result<LocalRun, Error> {
-    #[cfg(feature = "referee")]
-    if r.verb == "control.symmetry" {
-        crate::handlers::check_event_budget(r).map_err(Error::Refused)?;
-    }
-    let meter = Meter::for_process();
+    let meter = match store_path {
+        Some(path) => Meter::at(path),
+        None => Meter::for_process(),
+    };
     let admission = admit_run(
         &meter,
         RunInputs {

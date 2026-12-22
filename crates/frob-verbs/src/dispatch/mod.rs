@@ -39,7 +39,10 @@ use crate::registry::Kind;
 
 pub use granularity::{GranularityError, check_control_plane_granularity};
 #[cfg(feature = "handlers")]
-pub use in_process::{HandlerContext, HandlerTable, InProcess, ProgressEmit, VerbHandler};
+pub use in_process::{
+    CheckedHandler, HandlerContext, HandlerTable, InProcess, Preflight, PreparedRun, ProgressEmit,
+    VerbHandler,
+};
 pub use pipeline::{
     FixtureResolver, InputSchema, NameResolver, NoopFixtureResolver, NoopNameResolver, Pipeline,
     PipelineError,

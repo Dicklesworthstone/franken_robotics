@@ -9,7 +9,8 @@ mod symmetry;
 mod tests;
 
 use crate::dispatch::{
-    DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
+    HandlerContext, HandlerTable, Preflight, ResolvedRequest,
+    in_process::{CheckedHandler, FnHandler},
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::handlers::sim_run::stack_guard::{num, object, text, unmapped};
@@ -27,7 +28,7 @@ use frob_learn::policy::equivariant::{self, Architecture, Request};
 use std::sync::Arc;
 
 pub(super) fn register(table: &mut HandlerTable) {
-    table.register("train.start", Arc::new(FnHandler(start)));
+    table.register("train.start", Arc::new(CheckedHandler(prepare)));
     table.register("analyze.symmetry", Arc::new(FnHandler(symmetry::inspect)));
 }
 
@@ -223,16 +224,19 @@ fn counts(
     ))
 }
 
-fn start(
-    _: &DispatchCx,
-    req: &ResolvedRequest,
-    _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    admit(req)
+struct PreparedTrain {
+    cohort: Cohort,
+    obs: ObsGroup,
+    tying: Tying,
+    group_label: String,
+    network: String,
+    copies: Vec<usize>,
+    sigma: f64,
+    training_elements: Vec<usize>,
+    defaults: Vec<Tree>,
 }
 
-fn admit(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
+fn prepare_parts(req: &ResolvedRequest) -> Result<PreparedTrain, HandlerFault> {
     let arg = |key| req.args.get(key).and_then(Tree::as_str);
     let (cohort, obs) = resolve(req)?;
     // Cargo can unify learner features through a different workspace
@@ -286,7 +290,6 @@ fn admit(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
     {
         return Err(unavailable("train.start job execution"));
     }
-    let (free, hidden_weights, expanded_widths) = counts(&obs, &copies, tying, plan.sigma)?;
     let mut defaults = Vec::new();
     for k in ["algo", "tying", "network"] {
         if req.args.get(k).is_none() {
@@ -296,6 +299,48 @@ fn admit(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
     if tying.tied() && arg("group").is_none() {
         defaults.push(text("group"));
     }
+    let group_label = arg("group")
+        .unwrap_or(if tying.tied() { "obs" } else { "none" })
+        .to_owned();
+    Ok(PreparedTrain {
+        cohort,
+        obs,
+        tying,
+        group_label,
+        network: network.to_owned(),
+        copies,
+        sigma: plan.sigma,
+        training_elements: admitted.elements().to_vec(),
+        defaults,
+    })
+}
+
+fn prepare(req: &ResolvedRequest, _: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
+    let prepared = prepare_parts(req)?;
+    Ok(Preflight::Prepared(Box::new(move |_, req, _, _| {
+        finish_admit(req, prepared)
+    })))
+}
+
+#[cfg(test)]
+fn admit(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
+    let prepared = prepare_parts(req)?;
+    finish_admit(req, prepared)
+}
+
+fn finish_admit(req: &ResolvedRequest, prepared: PreparedTrain) -> Result<Envelope, HandlerFault> {
+    let PreparedTrain {
+        cohort,
+        obs,
+        tying,
+        group_label,
+        network,
+        copies,
+        sigma,
+        training_elements,
+        defaults,
+    } = prepared;
+    let (free, hidden_weights, expanded_widths) = counts(&obs, &copies, tying, sigma)?;
     answer(
         req,
         &obs,
@@ -303,12 +348,9 @@ fn admit(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
             ("design", text(cohort.name())),
             ("task", text("flat-velocity")),
             ("algo", text("ppo")),
-            ("network", text(network)),
+            ("network", text(&network)),
             ("tying", text(tying.as_str())),
-            (
-                "group",
-                text(arg("group").unwrap_or(if tying.tied() { "obs" } else { "none" })),
-            ),
+            ("group", text(&group_label)),
             ("obs", symmetry::group(obs.elements().elements())),
             (
                 "mech",
@@ -316,7 +358,7 @@ fn admit(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
             ),
             (
                 "training_elements",
-                Tree::Arr(admitted.elements().iter().map(num).collect()),
+                Tree::Arr(training_elements.iter().map(num).collect()),
             ),
             ("free_parameters", num(free)),
             (

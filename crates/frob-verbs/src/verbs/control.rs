@@ -21,15 +21,19 @@ use std::sync::Arc;
 
 use super::sim_run::stack_guard::unmapped;
 use crate::dispatch::{
-    DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
+    DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
+    in_process::{CheckedHandler, FnHandler},
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::operator::argument_fields;
 
 pub(super) fn register(table: &mut HandlerTable) {
     table.register("control.show", Arc::new(FnHandler(show)));
-    table.register("control.symmetry", Arc::new(FnHandler(symmetry::inspect)));
-    table.register("eval.run", Arc::new(FnHandler(evaluate)));
+    table.register(
+        "control.symmetry",
+        Arc::new(CheckedHandler(symmetry::prepare)),
+    );
+    table.register("eval.run", Arc::new(CheckedHandler(prepare)));
 }
 
 fn invalid(field: &str, observed: &str, required: &str) -> HandlerFault {
@@ -115,20 +119,14 @@ fn inspect(req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
     )
 }
 
-fn evaluate(
-    cx: &DispatchCx,
+pub(super) fn prepare(
     req: &ResolvedRequest,
-    _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    execute(cx, req)
-}
-
-pub(super) fn execute(cx: &DispatchCx, req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
+    ctx: &HandlerContext<'_>,
+) -> Result<Preflight, HandlerFault> {
     frob_fsim::require(&[frob_fsim::Group::Referee]).map_err(|r| HandlerFault::Refused {
         code: "FROB-REF-790".into(),
         fields: RefusalFields::of(&r),
     })?;
-    let meter = crate::envelope_meter::Meter::for_process();
-    run::execute_at(cx, req, meter.path())
+    let meter = ctx.meter();
+    run::prepare_at(req, meter.path())
 }

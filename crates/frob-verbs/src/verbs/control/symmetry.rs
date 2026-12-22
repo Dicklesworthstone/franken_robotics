@@ -220,16 +220,15 @@ fn landing(
     result.map_err(unmapped)
 }
 
-pub(super) fn inspect(
-    cx: &DispatchCx,
-    req: &ResolvedRequest,
-    _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    query(cx, req, crate::envelope_meter::Meter::for_process().path())
+struct PreparedSymmetry {
+    design: String,
+    task: String,
+    model: Option<Landing>,
+    context: UseGroup,
+    mode: &'static str,
 }
 
-fn query(cx: &DispatchCx, req: &ResolvedRequest, path: &Path) -> Result<Envelope, HandlerFault> {
+fn prepare_parts(req: &ResolvedRequest) -> Result<PreparedSymmetry, HandlerFault> {
     if req.common.estimate_only {
         return Err(invalid("estimate_only", "true", "a symmetry read"));
     }
@@ -237,6 +236,10 @@ fn query(cx: &DispatchCx, req: &ResolvedRequest, path: &Path) -> Result<Envelope
     let design = arg("design").unwrap_or_default();
     let task = arg("task").unwrap_or("stand");
     let model = if arg("events") == Some("landing") {
+        check_budget(req).map_err(|r| HandlerFault::Refused {
+            code: r.code.as_str().into(),
+            fields: RefusalFields::of(&r),
+        })?;
         Some(Landing::load(design, task).map_err(|e| invalid("task", task, &e.to_string()))?)
     } else {
         None
@@ -272,6 +275,45 @@ fn query(cx: &DispatchCx, req: &ResolvedRequest, path: &Path) -> Result<Envelope
     } else {
         "none declared"
     };
+    Ok(PreparedSymmetry {
+        design: design.to_owned(),
+        task: task.to_owned(),
+        model,
+        context,
+        mode,
+    })
+}
+
+pub(super) fn prepare(
+    req: &ResolvedRequest,
+    ctx: &HandlerContext<'_>,
+) -> Result<Preflight, HandlerFault> {
+    let prepared = prepare_parts(req)?;
+    let path = ctx.meter().path().to_path_buf();
+    Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
+        finish_query(cx, req, prepared, &path)
+    })))
+}
+
+#[cfg(test)]
+fn query(cx: &DispatchCx, req: &ResolvedRequest, path: &Path) -> Result<Envelope, HandlerFault> {
+    let prepared = prepare_parts(req)?;
+    finish_query(cx, req, prepared, path)
+}
+
+fn finish_query(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    prepared: PreparedSymmetry,
+    path: &Path,
+) -> Result<Envelope, HandlerFault> {
+    let PreparedSymmetry {
+        design,
+        task,
+        model,
+        context,
+        mode,
+    } = prepared;
     let live = object([
         ("id", text(context.id().0)),
         ("context_id", text(context.context_id())),
@@ -279,8 +321,8 @@ fn query(cx: &DispatchCx, req: &ResolvedRequest, path: &Path) -> Result<Envelope
         ("mode", text(mode)),
     ]);
     let mut result = vec![
-        ("design".into(), text(design)),
-        ("task".into(), text(task)),
+        ("design".into(), text(&design)),
+        ("task".into(), text(&task)),
         ("mech".into(), physical()?),
         ("obs".into(), observation(&context)?),
         ("stabilizers".into(), stages(&context)),
@@ -337,7 +379,7 @@ fn query(cx: &DispatchCx, req: &ResolvedRequest, path: &Path) -> Result<Envelope
 }
 
 /// Fail an insufficient caller cap before admission and before any step.
-pub(crate) fn check_budget(req: &ResolvedRequest) -> Result<(), Box<Refusal>> {
+fn check_budget(req: &ResolvedRequest) -> Result<(), Box<Refusal>> {
     let limit = [req.args.get("budget"), req.common.budget.as_ref()]
         .into_iter()
         .flatten()

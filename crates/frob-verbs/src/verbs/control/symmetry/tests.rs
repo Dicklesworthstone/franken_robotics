@@ -21,7 +21,13 @@ fn pipeline() -> Pipeline {
 }
 
 fn submit(args: Tree) -> WireEnvelope {
-    let app = InProcess::new(pipeline(), crate::handlers::handler_table());
+    let store = std::env::temp_dir()
+        .join(format!(
+            "symmetry-submit-{}",
+            m0::new_trace(m0::unix_ms()).unwrap()
+        ))
+        .join("ledger.db");
+    let app = InProcess::new(pipeline(), crate::handlers::handler_table()).with_store_path(store);
     app.submit(&DispatchCx::new(), &Request::new(VERB, args))
         .unwrap()
         .into_parts()

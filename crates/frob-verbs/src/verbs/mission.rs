@@ -42,7 +42,8 @@ use frob_mission::rat::{RatInterval, format_ratio};
 use frob_mission::stance::{StanceCornerWitness, StanceFarkasCertificateSpec, solve_stance_family};
 
 use crate::dispatch::{
-    DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
+    DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
+    in_process::{CheckedHandler, FnHandler},
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 
@@ -53,7 +54,7 @@ pub(super) fn register(table: &mut HandlerTable) {
     table.register("mission.check", Arc::new(FnHandler(mission_check)));
     table.register(
         "mission.synthesize",
-        Arc::new(FnHandler(mission_synthesize)),
+        Arc::new(CheckedHandler(prepare_mission_synthesize)),
     );
     table.register("mission.refute", Arc::new(FnHandler(mission_refute)));
     table.register("mission.show", Arc::new(FnHandler(mission_show)));
@@ -601,15 +602,10 @@ fn save_idempotency_receipt(
 // mission.synthesize
 // ============================================================================
 
-fn mission_synthesize(
-    cx: &DispatchCx,
+fn prepare_mission_synthesize(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
-    _: &mut dyn ProgressEmit,
-) -> Result<Envelope, HandlerFault> {
-    let started = Instant::now();
-    cx.checkpoint().map_err(unmapped)?;
-
+) -> Result<Preflight, HandlerFault> {
     let key = req
         .common
         .idempotency_key
@@ -628,7 +624,8 @@ fn mission_synthesize(
                 retry: RetryPolicy::AfterChange,
                 repairs: vec![Repair::new("Supply --key <string>")],
             },
-        })?;
+        })?
+        .to_owned();
 
     let raw_mission = req
         .args
@@ -684,21 +681,34 @@ fn mission_synthesize(
     )
     .to_hex();
 
-    // Idempotent replay check before running solver or writing artifacts.
-    if let Some(existing_answer_path) = check_idempotency_receipt(&store_dir, key, &req_digest_hex)?
+    // Idempotent replay check before admitting or running solver or writing artifacts.
+    if let Some(existing_answer_path) =
+        check_idempotency_receipt(&store_dir, &key, &req_digest_hex)?
     {
         let stored_tree = load_stored_answer_tree(&existing_answer_path)?;
         let mut replay_body = strip_stored_only_fields(&stored_tree);
         if let Tree::Obj(members) = &mut replay_body {
             members.push(("replayed_idempotent".to_owned(), Tree::Bool(true)));
         }
-        return estimated_envelope(
-            "mission.synthesize",
-            doc.model(),
-            &replay_body,
-            started.elapsed().as_millis() as u64,
-        );
+        let env = estimated_envelope("mission.synthesize", doc.model(), &replay_body, 0)?;
+        return Ok(Preflight::Replay(Box::new(env)));
     }
+
+    Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        run_mission_synthesize(cx, &key, doc, store_dir, mission_digest, req_digest_hex)
+    })))
+}
+
+fn run_mission_synthesize(
+    cx: &DispatchCx,
+    key: &str,
+    doc: ExactMissionDoc,
+    store_dir: PathBuf,
+    mission_digest: String,
+    req_digest_hex: String,
+) -> Result<Envelope, HandlerFault> {
+    let started = Instant::now();
+    cx.checkpoint().map_err(unmapped)?;
 
     let answer_id = format!("ma:{}", &req_digest_hex[..16]);
     let answer_dir = store_dir.join(&answer_id);

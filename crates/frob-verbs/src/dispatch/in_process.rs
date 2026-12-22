@@ -52,6 +52,7 @@ impl ProgressEmit for VecProgressSink {
 pub struct HandlerContext<'a> {
     pub refusals: &'a RefusalRegistry,
     pub diagnostic_path: &'a str,
+    pub store_path: Option<&'a std::path::Path>,
 }
 
 impl<'a> HandlerContext<'a> {
@@ -65,10 +66,54 @@ impl<'a> HandlerContext<'a> {
     ) -> Result<Envelope, crate::envelope::EnvelopeError> {
         Envelope::from_code_in(self.refusals, verb, code, fields, cost)
     }
+
+    /// Resolve the envelope meter / chronicle ledger for this dispatch call.
+    #[cfg(feature = "meter")]
+    #[must_use]
+    pub fn meter(&self) -> crate::envelope_meter::Meter {
+        match self.store_path {
+            Some(path) => crate::envelope_meter::Meter::at(path),
+            None => crate::envelope_meter::Meter::for_process(),
+        }
+    }
+}
+
+/// Checked handler work ready to run after admission reserves its compute envelope.
+pub type PreparedRun = Box<
+    dyn FnOnce(
+        &DispatchCx,
+        &ResolvedRequest,
+        &HandlerContext<'_>,
+        &mut dyn ProgressEmit,
+    ) -> Result<Envelope, HandlerFault>,
+>;
+
+/// Outcome of validating a request before the envelope meter opens or reserves a ledger.
+pub enum Preflight {
+    /// Request is valid; proceed to admission and call [`VerbHandler::run`].
+    Proceed,
+    /// Request is valid; proceed to admission and run the prepared closure with checked values.
+    Prepared(PreparedRun),
+    /// Request matched an already-committed idempotency receipt; return it without charging or
+    /// opening a new meter reservation.
+    Replay(Box<Envelope>),
 }
 
 /// Thin per-verb handler binding living in `frob-verbs::handlers` (or a synthetic test table).
 pub trait VerbHandler: Send + Sync {
+    /// Validate arguments and inspect any existing idempotency receipt before admission.
+    ///
+    /// Must do no physical work and create no files or ledger rows. Run verbs override this
+    /// (typically via [`CheckedHandler`]) so refused requests and idempotent replays leave the
+    /// meter and store untouched.
+    fn preflight(
+        &self,
+        _req: &ResolvedRequest,
+        _ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        Ok(Preflight::Proceed)
+    }
+
     /// Execute one resolved request, emitting zero or more progress frames to `sink` and
     /// returning the terminal [`Envelope`] (or a [`HandlerFault`]).
     fn run(
@@ -78,6 +123,39 @@ pub trait VerbHandler: Send + Sync {
         ctx: &HandlerContext<'_>,
         sink: &mut dyn ProgressEmit,
     ) -> Result<Envelope, HandlerFault>;
+}
+
+/// Handler adapter whose single validation/preparation closure runs in [`VerbHandler::preflight`]
+/// before admission and produces the checked execution closure (or idempotent replay) once.
+pub struct CheckedHandler<P>(pub P);
+
+impl<P> VerbHandler for CheckedHandler<P>
+where
+    P: Fn(&ResolvedRequest, &HandlerContext<'_>) -> Result<Preflight, HandlerFault> + Send + Sync,
+{
+    fn preflight(
+        &self,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        (self.0)(req, ctx)
+    }
+
+    fn run(
+        &self,
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+        sink: &mut dyn ProgressEmit,
+    ) -> Result<Envelope, HandlerFault> {
+        match (self.0)(req, ctx)? {
+            Preflight::Proceed => Err(HandlerFault::Unmapped(
+                "CheckedHandler preflight returned Proceed without an executor".to_owned(),
+            )),
+            Preflight::Prepared(work) => work(cx, req, ctx, sink),
+            Preflight::Replay(env) => Ok(*env),
+        }
+    }
 }
 
 /// Closure adapter implementing [`VerbHandler`].
@@ -184,8 +262,11 @@ pub struct InProcess {
     has_local_ledger: bool,
     diagnostic_path: String,
     registries_root: Option<std::path::PathBuf>,
+    store_path: Option<std::path::PathBuf>,
     #[cfg(feature = "meter")]
     synthetic_fixture: bool,
+    #[cfg(feature = "meter")]
+    reserve_before_check: bool,
 }
 
 impl InProcess {
@@ -199,8 +280,11 @@ impl InProcess {
             has_local_ledger: false,
             diagnostic_path: ".frob/diag/dispatch-fault.txt".to_owned(),
             registries_root: std::env::var_os("FROB_REGISTRIES_ROOT").map(Into::into),
+            store_path: None,
             #[cfg(feature = "meter")]
             synthetic_fixture: false,
+            #[cfg(feature = "meter")]
+            reserve_before_check: false,
         }
     }
 
@@ -239,6 +323,23 @@ impl InProcess {
         self
     }
 
+    /// Override the ledger / envelope meter store path for this dispatch instance instead of
+    /// reading `FROB_STORE` / `FROB_STATE` / `chronicle/ledger.db`.
+    #[must_use]
+    pub fn with_store_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.store_path = Some(path.into());
+        self
+    }
+
+    /// Negative control (RC2-47): reverse admission order so the envelope meter reserves before
+    /// `VerbHandler::preflight` checks arguments.
+    #[cfg(feature = "meter")]
+    #[must_use]
+    pub const fn with_reserve_before_check(mut self, reserve_before_check: bool) -> Self {
+        self.reserve_before_check = reserve_before_check;
+        self
+    }
+
     #[must_use]
     pub const fn pipeline(&self) -> &Pipeline {
         &self.pipeline
@@ -262,8 +363,69 @@ impl InProcess {
         let ctx = HandlerContext {
             refusals,
             diagnostic_path: &self.diagnostic_path,
+            store_path: self.store_path.as_deref(),
         };
         let mut sink = VecProgressSink(Vec::new());
+
+        let fault = || {
+            Envelope::internal_fault(
+                &FaultContext {
+                    verb: resolved.verb.clone(),
+                    idempotency_key: resolved.common.idempotency_key.clone(),
+                    diagnostic_path: self.diagnostic_path.clone(),
+                },
+                Cost::ZERO,
+            )
+        };
+        let map_handler_fault = |err: HandlerFault| match err {
+            HandlerFault::Unmapped(_) => fault(),
+            HandlerFault::Refused { code, fields } => {
+                Envelope::from_code_in(refusals, &resolved.verb, &code, fields, Cost::ZERO)
+                    .unwrap_or_else(|_| fault())
+            }
+        };
+        let finalize_env = |mut env: Envelope, mut sink: VecProgressSink| {
+            if resolved.bound != Bound::new() {
+                env = env.with_bound(resolved.bound.clone());
+            }
+            if local_run {
+                env = env.with_warning(Warning::executor_in_process());
+                if !self.has_local_ledger
+                    && let Ok(w) = Warning::new(
+                        "no-job-record",
+                        "no local job ledger attached at M0; run has no persisted job record",
+                    )
+                {
+                    env = env.with_warning(w);
+                }
+            }
+            let wire = WireEnvelope::from_envelope(&env, refusals)?;
+            sink.0.push(Frame::Envelope(wire));
+            JobStream::from_frames(sink.0, None)
+        };
+
+        #[cfg(feature = "meter")]
+        let reserve_first = self.reserve_before_check;
+        #[cfg(not(feature = "meter"))]
+        let reserve_first = false;
+
+        let preflight = if !reserve_first {
+            match panic::catch_unwind(AssertUnwindSafe(|| handler.preflight(resolved, &ctx))) {
+                Ok(Ok(Preflight::Replay(env))) => {
+                    let env = if env.verb() == resolved.verb {
+                        *env
+                    } else {
+                        fault()
+                    };
+                    return finalize_env(env, sink);
+                }
+                Ok(Ok(other)) => Some(other),
+                Ok(Err(err)) => return finalize_env(map_handler_fault(err), sink),
+                Err(_) => return finalize_env(fault(), sink),
+            }
+        } else {
+            None
+        };
 
         #[cfg(feature = "meter")]
         let event_read =
@@ -276,6 +438,7 @@ impl InProcess {
                 _launcher_token,
                 self.registries_root.as_deref(),
                 self.pipeline.budget().map(Arc::as_ref),
+                self.store_path.as_deref(),
             ) {
                 Ok(run) => Some(run),
                 Err(Error::Refused(r)) => {
@@ -294,52 +457,23 @@ impl InProcess {
         #[cfg(feature = "meter")]
         let cx = limited.as_ref().unwrap_or(cx);
 
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-            handler.run(cx, resolved, &ctx, &mut sink)
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| match preflight {
+            Some(Preflight::Prepared(work)) => work(cx, resolved, &ctx, &mut sink),
+            Some(Preflight::Proceed) | None => handler.run(cx, resolved, &ctx, &mut sink),
+            Some(Preflight::Replay(_)) => unreachable!("replay returned before admission"),
         }));
-
-        let fault = || {
-            Envelope::internal_fault(
-                &FaultContext {
-                    verb: resolved.verb.clone(),
-                    idempotency_key: resolved.common.idempotency_key.clone(),
-                    diagnostic_path: self.diagnostic_path.clone(),
-                },
-                Cost::ZERO,
-            )
-        };
 
         let mut env = match outcome {
             Ok(Ok(e)) if e.verb() == resolved.verb => e,
-            Ok(Ok(_)) | Ok(Err(HandlerFault::Unmapped(_))) | Err(_) => fault(),
-            Ok(Err(HandlerFault::Refused { code, fields })) => {
-                Envelope::from_code_in(refusals, &resolved.verb, &code, fields, Cost::ZERO)
-                    .unwrap_or_else(|_| fault())
-            }
+            Ok(Ok(_)) | Err(_) => fault(),
+            Ok(Err(err)) => map_handler_fault(err),
         };
         #[cfg(feature = "meter")]
         if let Some(run) = run {
             env = run.finish(cx, env)?;
         }
 
-        if resolved.bound != Bound::new() {
-            env = env.with_bound(resolved.bound.clone());
-        }
-        if local_run {
-            env = env.with_warning(Warning::executor_in_process());
-            if !self.has_local_ledger
-                && let Ok(w) = Warning::new(
-                    "no-job-record",
-                    "no local job ledger attached at M0; run has no persisted job record",
-                )
-            {
-                env = env.with_warning(w);
-            }
-        }
-
-        let wire = WireEnvelope::from_envelope(&env, refusals)?;
-        sink.0.push(Frame::Envelope(wire));
-        JobStream::from_frames(sink.0, None)
+        finalize_env(env, sink)
     }
 
     fn refuse_no_daemon_device(&self, verb: &str) -> Result<JobStream, DispatchError> {
@@ -621,8 +755,16 @@ mod tests {
         );
 
         let daemon_client = DaemonClient::new(&sock, refusals.clone()).expect("client");
-        let inproc =
-            InProcess::new(fixture::synthetic_pipeline(), table).with_daemon(daemon_client);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch_store = std::env::temp_dir()
+            .join(format!("frob-inproc-route-{}-{nanos}", std::process::id()))
+            .join("ledger.db");
+        let inproc = InProcess::new(fixture::synthetic_pipeline(), table)
+            .with_daemon(daemon_client)
+            .with_store_path(scratch_store);
 
         let cpu_run = Request::new(
             "sim.run",

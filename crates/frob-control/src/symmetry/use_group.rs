@@ -132,7 +132,7 @@ pub struct Stage {
 /// Gravity projection report emitted only by [`UseGroup::compute`] and [`StrideGroup::compute`].
 ///
 /// External callers cannot fabricate a `GravityReport` with invented tolerance data (`RC2-06`):
-/// ```compile_fail,E0451
+/// ```compile_fail,E0639
 /// use frob_control::symmetry::use_group::GravityReport;
 /// use frob_core::qty::{Angle, Ratio};
 /// let _ = GravityReport {
@@ -143,12 +143,12 @@ pub struct Stage {
 /// };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct GravityReport {
     pub input: [Ratio; 3],
     pub applied: [Ratio; 3],
     pub tolerance: Option<Angle>,
     pub replacement: Angle,
-    _sealed: (),
 }
 
 impl GravityReport {
@@ -286,7 +286,6 @@ fn projection(
         applied: applied.map(Ratio::new),
         tolerance,
         replacement: Angle::new(angle(input, applied)),
-        _sealed: (),
     })
 }
 

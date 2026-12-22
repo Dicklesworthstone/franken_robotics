@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use frob_core::refusal::{Repair, RetryPolicy};
 
-use crate::dispatch::{HandlerTable, in_process::FnHandler};
+use crate::dispatch::{
+    HandlerContext, HandlerTable, Preflight, ResolvedRequest, in_process::CheckedHandler,
+};
 use crate::envelope::{HandlerFault, RefusalFields};
 use crate::operator::argument_fields;
 
 pub(super) fn register(table: &mut HandlerTable) {
-    table.register("sim.run", Arc::new(FnHandler(run)));
+    table.register("sim.run", Arc::new(CheckedHandler(prepare)));
 }
 
 #[cfg(feature = "referee")]
@@ -42,21 +44,19 @@ fn is_robot_file(design: &str) -> bool {
     design.ends_with(".xml") || design.ends_with(".urdf")
 }
 
-fn run(
-    cx: &crate::dispatch::DispatchCx,
-    req: &crate::dispatch::ResolvedRequest,
-    _: &crate::dispatch::HandlerContext<'_>,
-    _: &mut dyn crate::dispatch::ProgressEmit,
-) -> Result<crate::envelope::Envelope, HandlerFault> {
+fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     let string = |name| req.args.get(name).and_then(crate::envelope::Tree::as_str);
     if string("controller").is_some() || string("task").is_some() {
         #[cfg(feature = "referee")]
-        return super::control::execute(cx, req);
+        return super::control::prepare(req, ctx);
         #[cfg(not(feature = "referee"))]
-        return Err(refused(
-            "FROB-REF-790",
-            RefusalFields::of(&referee_group_absent()),
-        ));
+        {
+            let _ = ctx;
+            return Err(refused(
+                "FROB-REF-790",
+                RefusalFields::of(&referee_group_absent()),
+            ));
+        }
     }
     let tier = string("tier").unwrap_or_default();
     if tier != "referee" {
@@ -82,13 +82,13 @@ fn run(
         .map_err(|r| refused("FROB-REF-790", RefusalFields::of(&r)))?;
     #[cfg(feature = "referee")]
     return if design == "g1" && string("scene").is_none() && string("hold").is_none() {
-        referee::execute(cx, req)
+        referee::prepare(req, ctx)
     } else {
-        scene::execute(cx, req)
+        scene::prepare_run(req, ctx)
     };
     #[cfg(not(feature = "referee"))]
     {
-        let _ = cx;
+        let _ = ctx;
         Err(refused(
             "FROB-REF-790",
             RefusalFields::of(&referee_group_absent()),
@@ -620,16 +620,17 @@ mod referee {
     use frob_core::registry::toml::{self, Table};
     use frob_core::stack::{BUILT_UNDER, StackIdentity};
     use frob_fsim::referee::{
-        CatalogRobot, CoordEntry, ModelFacts, Rational, RefereeDynamics, STANDARD_GRAVITY_M_S2,
-        digest, new_referee_dynamics,
+        CatalogRobot, CoordEntry, InProcRefereeDynamics, ModelFacts, Rational, RefereeDynamics,
+        RefereeModel, STANDARD_GRAVITY_M_S2, digest, new_referee_dynamics,
     };
 
     use super::stack_guard::{
-        EpisodeComparison, build_answer, encode_episode_row, encode_meta_receipt, num, object,
-        text, unmapped, verify_and_build_replay, verify_episode_for_comparison,
+        EpisodeComparison, build_answer, encode_episode_row, encode_meta_receipt,
+        enforce_same_stack, num, object, parse_stored_stack, text, unmapped,
+        verify_and_build_replay, verify_episode_for_comparison,
     };
     use super::{HandlerFault, argument_fields, refused};
-    use crate::dispatch::{DispatchCx, ResolvedRequest};
+    use crate::dispatch::{DispatchCx, HandlerContext, Preflight, ResolvedRequest};
     use crate::envelope::{Envelope, Tree};
 
     const LOCK: &[u8] = include_bytes!("../../../../franken-stack.lock");
@@ -797,14 +798,101 @@ mod referee {
             .map(move |start| (start, (start + CHUNK_STEPS).min(steps)))
     }
 
-    pub(super) fn execute(
-        cx: &DispatchCx,
-        req: &ResolvedRequest,
-    ) -> Result<Envelope, HandlerFault> {
-        let meter = crate::envelope_meter::Meter::for_process();
-        execute_at(cx, req, meter.path(), || {})
+    struct PreparedReferee {
+        seconds: String,
+        steps: i64,
+        seed: u64,
+        perturbed: bool,
+        dyns: InProcRefereeDynamics,
+        model: RefereeModel,
+        facts: ModelFacts,
+        model_id: String,
+        pin: String,
+        run_digest: Blake3,
+        stack: StackIdentity,
+        path: std::path::PathBuf,
     }
 
+    enum PreparedOrReplay {
+        Prepared(Box<PreparedReferee>),
+        Replay(Box<Envelope>),
+    }
+
+    fn prepare_parts(
+        req: &ResolvedRequest,
+        path: &std::path::Path,
+        stack: StackIdentity,
+    ) -> Result<PreparedOrReplay, HandlerFault> {
+        let string = |name| req.args.get(name).and_then(Tree::as_str);
+        let seconds = string("seconds").unwrap_or("2");
+        let steps = whole_steps(seconds).ok_or_else(|| {
+            bad_input(
+                "seconds",
+                seconds,
+                "positive seconds with a whole int53 step count at 480 Hz",
+            )
+        })?;
+        let seed = string("seed").unwrap_or("0");
+        let seed = seed
+            .parse()
+            .map_err(|_| bad_input("seed", seed, "a decimal u64 string"))?;
+        let dyns = new_referee_dynamics().map_err(unmapped)?;
+        let model = dyns.catalog_model(CatalogRobot::G1).map_err(unmapped)?;
+        let facts = dyns.describe(&model);
+        let model_id = model_identity(&facts)?;
+        let pin = foundation_pin()?;
+        let perturbed = cfg!(feature = "conformance") && string("perturb_ulp") == Some("q0");
+        let manifest = Manifest {
+            model_id: &model_id,
+            foundation_pin: &pin,
+            steps,
+            seed,
+            perturbed,
+            stack,
+        };
+        let run_digest = manifest.digest().map_err(unmapped)?;
+        let run = RunIdentity {
+            digest: run_digest,
+            model_id: &model_id,
+            seed,
+            stack,
+        };
+        if let Some(replayed) = peek_existing(req, path, &run)? {
+            return Ok(PreparedOrReplay::Replay(replayed));
+        }
+        Ok(PreparedOrReplay::Prepared(Box::new(PreparedReferee {
+            seconds: seconds.to_owned(),
+            steps,
+            seed,
+            perturbed,
+            dyns,
+            model,
+            facts,
+            model_id,
+            pin,
+            run_digest,
+            stack,
+            path: path.to_path_buf(),
+        })))
+    }
+
+    pub(super) fn prepare(
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        let meter = ctx.meter();
+        match prepare_parts(req, meter.path(), BUILT_UNDER)? {
+            PreparedOrReplay::Replay(env) => Ok(Preflight::Replay(env)),
+            PreparedOrReplay::Prepared(prepared) => {
+                let oracle = toml::parse(ORACLE).unwrap_or_default();
+                Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
+                    run_prepared(cx, req, *prepared, &oracle, || {})
+                })))
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn execute_at(
         cx: &DispatchCx,
         req: &ResolvedRequest,
@@ -826,48 +914,59 @@ mod referee {
         execute_with_oracle_and_stack(cx, req, path, oracle, BUILT_UNDER, after_chunk)
     }
 
+    #[cfg(test)]
     pub(super) fn execute_with_oracle_and_stack(
         cx: &DispatchCx,
         req: &ResolvedRequest,
         path: &std::path::Path,
         oracle: &Table,
         stack: StackIdentity,
+        after_chunk: impl FnMut(),
+    ) -> Result<Envelope, HandlerFault> {
+        match prepare_parts(req, path, stack)? {
+            PreparedOrReplay::Replay(env) => Ok(*env),
+            PreparedOrReplay::Prepared(prepared) => {
+                run_prepared(cx, req, *prepared, oracle, after_chunk)
+            }
+        }
+    }
+
+    fn run_prepared(
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        prepared: PreparedReferee,
+        oracle: &Table,
         mut after_chunk: impl FnMut(),
     ) -> Result<Envelope, HandlerFault> {
-        let string = |name| req.args.get(name).and_then(Tree::as_str);
-        let seconds = string("seconds").unwrap_or("2");
-        let steps = whole_steps(seconds).ok_or_else(|| {
-            bad_input(
-                "seconds",
-                seconds,
-                "positive seconds with a whole int53 step count at 480 Hz",
-            )
-        })?;
-        let seed = string("seed").unwrap_or("0");
-        let seed = seed
-            .parse()
-            .map_err(|_| bad_input("seed", seed, "a decimal u64 string"))?;
-        let dyns = new_referee_dynamics().map_err(unmapped)?;
-        let model = dyns.catalog_model(CatalogRobot::G1).map_err(unmapped)?;
-        let facts = dyns.describe(&model);
-        let model_id = model_identity(&facts)?;
-        let pin = &foundation_pin()?;
-        let manifest = Manifest {
-            model_id: &model_id,
-            foundation_pin: pin,
+        let PreparedReferee {
+            seconds,
             steps,
             seed,
-            perturbed: cfg!(feature = "conformance") && string("perturb_ulp") == Some("q0"),
+            perturbed,
+            dyns,
+            model,
+            facts,
+            model_id,
+            pin,
+            run_digest,
+            stack,
+            path,
+        } = prepared;
+        let manifest = Manifest {
+            model_id: &model_id,
+            foundation_pin: &pin,
+            steps,
+            seed,
+            perturbed,
             stack,
         };
-        let run_digest = manifest.digest().map_err(unmapped)?;
         let run = RunIdentity {
             digest: run_digest,
             model_id: &model_id,
             seed,
             stack,
         };
-        let record = match begin(req, path, &run)? {
+        let record = match begin(req, &path, &run)? {
             Begun::New(record) => record,
             Begun::Replayed(envelope) => return Ok(*envelope),
         };
@@ -921,9 +1020,9 @@ mod referee {
         let (final_z, momentum) = dyns
             .vertical_observables(&model, &state)
             .map_err(unmapped)?;
-        let (oracle_match, oracle_fd) = compare_oracle(oracle, pin, "fd_digest", &fd);
+        let (oracle_match, oracle_fd) = compare_oracle(oracle, &pin, "fd_digest", &fd);
         let (rollout_match, oracle_final) = if !cancelled && completed_steps == DEFAULT_STEPS {
-            compare_oracle(oracle, pin, "rollout_2s_digest", &final_digest)
+            compare_oracle(oracle, &pin, "rollout_2s_digest", &final_digest)
         } else {
             ("no-fixture", None)
         };
@@ -970,7 +1069,7 @@ mod referee {
             "--tier",
             "referee",
             "--seconds",
-            seconds,
+            &seconds,
             "--seed",
         ]
         .into_iter()
@@ -1005,7 +1104,7 @@ mod referee {
                 ("rollout_match", text(rollout_match)),
                 ("oracle_fd_digest", optional_text(oracle_fd)),
                 ("oracle_rollout_digest", optional_text(oracle_final)),
-                ("oracle_pin", text(pin)),
+                ("oracle_pin", text(&pin)),
                 (
                     "outcome",
                     text(if cancelled { "cancelled" } else { "completed" }),
@@ -1066,6 +1165,48 @@ mod referee {
         New(Box<Record>),
         /// The same request was answered before.
         Replayed(Box<Envelope>),
+    }
+
+    /// Read-only preflight check against an already-existing ledger.
+    ///
+    /// Never opens or creates `path` when it does not exist yet. When `path` exists, resolves
+    /// idempotent replays (`Ok(Some(env))`), key conflicts (`FROB-REF-803`), and cross-stack
+    /// replay/comparison refusals (`FROB-REF-890`) before the envelope meter reserves.
+    pub(super) fn peek_existing(
+        req: &ResolvedRequest,
+        path: &std::path::Path,
+        run: &RunIdentity<'_>,
+    ) -> Result<Option<Box<Envelope>>, HandlerFault> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let request_key = req
+            .common
+            .idempotency_key
+            .as_deref()
+            .map(|key| m0::request_key(&req.principal, key))
+            .transpose()
+            .map_err(unmapped)?;
+        let ledger = m0::open(path).map_err(unmapped)?;
+        if let Some(key) = &request_key
+            && let Some(stored) = ledger
+                .get_committed(TableId::Meta, key.as_bytes())
+                .map_err(unmapped)?
+        {
+            return run.replay(&stored, req).map(Box::new).map(Some);
+        }
+        let run_id = format!("r:{}", run.digest);
+        let episode_key = m0::episode_key(&run_id);
+        if let Some(stored) = ledger
+            .get_committed(TableId::Episode, episode_key.as_bytes())
+            .map_err(unmapped)?
+        {
+            let episode = Tree::parse(&stored).map_err(|e| unmapped(e.message))?;
+            let stored_stack =
+                parse_stored_stack(&episode, &run.stack, "sim.run episode comparison")?;
+            enforce_same_stack(&stored_stack, &run.stack, "sim.run episode comparison")?;
+        }
+        Ok(None)
     }
 
     pub(super) fn begin(

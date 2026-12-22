@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RC2-24 milestone=M1 labels=mission,exact,docking,stance,solid gates=GATE-AUGUR-07 seed=0 timeout_s=600 needs=cpu
+# e2e: bead=RC2-24 milestone=M1 labels=mission,exact,docking,stance,solid gates=GATE-AUGUR-07 plants=losing-as-winning,merged-observations,float-rounded-dual seed=0 timeout_s=600 needs=cpu
 # End-to-end driver for exact docking (NS-22) and rectangular stance (NS-13) missions
 # through both CLI (`FROB_BIN`) and MCP (`FROB_MCP_BIN`), with independent offline
 # verification (`FROB_VERIFY_BIN`) in a clean process, 20 single-field certificate
@@ -67,6 +67,17 @@ EOF
 fi
 
 # Resolve pre-built binaries (builds nothing!).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
+if [ -z "${FROB_BIN:-}" ]; then
+  if command -v frob >/dev/null 2>&1; then
+    FROB_BIN="$(command -v frob)"
+  elif [ -x "${REPO_ROOT}/target/release/frob" ]; then
+    FROB_BIN="${REPO_ROOT}/target/release/frob"
+  elif [ -x "${REPO_ROOT}/target/debug/frob" ]; then
+    FROB_BIN="${REPO_ROOT}/target/debug/frob"
+  fi
+fi
 : "${FROB_BIN:?FROB_BIN must point to a pre-built frob CLI binary (this script builds nothing)}"
 if [ ! -x "$FROB_BIN" ]; then
   printf 'exact_missions.sh: FROB_BIN is not executable: %s\n' "$FROB_BIN" >&2
@@ -90,7 +101,13 @@ if [ -z "$WORK_DIR" ]; then
 fi
 mkdir -p "${WORK_DIR}/store" "${WORK_DIR}/out" "${WORK_DIR}/mutants"
 if [ -z "$LOG_FILE" ]; then
-  LOG_FILE="${WORK_DIR}/exact_missions.ndjson"
+  if [ -n "${E2E_LOGS_ROOT:-}" ]; then
+    mkdir -p "${E2E_LOGS_ROOT}/exact_missions"
+    LOG_FILE="${E2E_LOGS_ROOT}/exact_missions/${RUN_ID}.ndjson"
+    printf '%s\n' "${RUN_ID}" > "${E2E_LOGS_ROOT}/exact_missions/LATEST"
+  else
+    LOG_FILE="${WORK_DIR}/exact_missions.ndjson"
+  fi
 fi
 mkdir -p "$(dirname "$LOG_FILE")"
 : > "$LOG_FILE"
@@ -136,7 +153,9 @@ _log_start() {
     [ -n "$toolchain" ] || toolchain="unknown"
   fi
   local plant_tag=""
-  if [ "${VERIFY_PLANTS:-0}" = "1" ]; then
+  if [ -n "${E2E_PLANT_FAILURE:-}" ]; then
+    plant_tag="${E2E_PLANT_FAILURE}"
+  elif [ "${VERIFY_PLANTS:-0}" = "1" ]; then
     plant_tag="verify-plants"
   fi
   python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$commit" "$dirty" "$toolchain" "$plant_tag" "$@" <<'PY'
@@ -447,8 +466,8 @@ if isinstance(doc, dict):
                 }
                 for c in res["certificates"]
             ]
-    if "verdict" in doc:
-        out["auditor_verdict"] = doc["verdict"]
+    if "overall" in doc:
+        out["auditor_verdict"] = doc["overall"]
 print(json.dumps(out, sort_keys=True, separators=(",", ":")))
 PY
 )"
@@ -486,7 +505,7 @@ PY
     run_logged "verify_${tag}_${cid}" "verify-${cid}" "$bpath" 0 \
       "$FROB_VERIFY_BIN" --json --query "$qpath" "$bpath"
     local v
-    v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict",""))' "$LAST_OUT")"
+    v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("overall",""))' "$LAST_OUT")"
     if [ "$v" = "accept" ]; then
       _log_assert "verify_${tag}_${cid}" "auditor_accept_${tag}_${cid}" "eq" "pass" "$v" "accept"
     else
@@ -500,6 +519,110 @@ PY
 
 _log_start "${RAW_ARGV[@]+"${RAW_ARGV[@]}"}"
 : > "${WORK_DIR}/emitted_certs.tsv"
+
+# ============================================================================
+# 0. Planted-failure mode (invoked by `run-all.sh --verify-plants`)
+# ============================================================================
+if [ -n "${E2E_PLANT_FAILURE:-}" ]; then
+  case "${E2E_PLANT_FAILURE}" in
+    losing-as-winning)
+      _log_step "plant_losing_as_winning" "Planted failure: claim losing docking cell (eps=5/16) as winning"
+      run_logged "plant_dock_new" "none" "/dev/null" 0 \
+        "$FROB_BIN" mission new --template docking --set command_bound=3/4 --set reading_error=1/4 --out "${WORK_DIR}/dock_inc.fmission" --json --no-daemon
+      run_logged "plant_dock_synth" "rc24-plant-dock-inc" "${WORK_DIR}/dock_inc.fmission" 0 \
+        "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_inc.fmission" --out-dir "${WORK_DIR}/store" --key rc24-plant-dock-inc --json --no-daemon
+      verify_certs_from_envelope "$LAST_OUT" "plant_dock_inc"
+      python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" <<'PY'
+import os, sys
+tsv_path, mut_dir = sys.argv[1:3]
+fg_bp, fg_qp = None, None
+for line in open(tsv_path, encoding="utf-8"):
+    cid, kind, bp, qp = line.rstrip("\n").split("\t")
+    if kind == "finite-game":
+        fg_bp, fg_qp = bp, qp
+        break
+assert fg_bp and fg_qp, "missing finite-game cert for losing-as-winning plant"
+raw_b = open(fg_bp, encoding="utf-8").read().replace('"reading_error":"1/4"', '"reading_error":"5/16"')
+raw_q = open(fg_qp, encoding="utf-8").read().replace('"reading_error":"1/4"', '"reading_error":"5/16"')
+open(os.path.join(mut_dir, "plant1_losing_as_winning.frobcert"), "w", encoding="utf-8").write(raw_b)
+open(os.path.join(mut_dir, "plant1_losing_as_winning.query.json"), "w", encoding="utf-8").write(raw_q)
+PY
+      run_logged "plant_losing_as_winning_verify" "plant-losing-as-winning" \
+        "${WORK_DIR}/mutants/plant1_losing_as_winning.frobcert" "any" \
+        "$FROB_VERIFY_BIN" --json --query "${WORK_DIR}/mutants/plant1_losing_as_winning.query.json" \
+        "${WORK_DIR}/mutants/plant1_losing_as_winning.frobcert"
+      PLANT_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("overall",""))' "$LAST_OUT")"
+      if [ "$PLANT_V" = "accept" ]; then
+        _log_assert "plant_losing_as_winning" "losing-as-winning:auditor_accept" "eq" "pass" "$PLANT_V" "accept"
+      else
+        _log_assert "plant_losing_as_winning" "losing-as-winning:auditor_accept" "eq" "fail" "$PLANT_V" "accept"
+        FAILURES=$((FAILURES + 1))
+      fi
+      ;;
+    merged-observations)
+      _log_step "plant_merged_observations" "Planted failure: merge separating observations on docking"
+      run_logged "plant_merged_obs_new" "none" "/dev/null" 0 \
+        "$FROB_BIN" mission new --template docking --set command_bound=3/4 --set reading_error=0 --set merge_observations=true --out "${WORK_DIR}/plant2_merged.fmission" --json --no-daemon
+      run_logged "plant_merged_obs_synth" "rc24-plant-merged" "${WORK_DIR}/plant2_merged.fmission" 0 \
+        "$FROB_BIN" mission synthesize "${WORK_DIR}/plant2_merged.fmission" --out-dir "${WORK_DIR}/store" --key rc24-plant-merged --json --no-daemon
+      PLANT_INC="$(python3 - "$LAST_OUT" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["result"]
+print("included" if len(r["included"]) == 1 and len(r["excluded"]) == 0 else "excluded")
+PY
+)"
+      if [ "$PLANT_INC" = "included" ]; then
+        _log_assert "plant_merged_observations" "merged-observations:docking_included" "eq" "pass" "$PLANT_INC" "included"
+      else
+        _log_assert "plant_merged_observations" "merged-observations:docking_included" "eq" "fail" "$PLANT_INC" "included"
+        FAILURES=$((FAILURES + 1))
+      fi
+      ;;
+    float-rounded-dual)
+      _log_step "plant_float_rounded_dual" "Planted failure: round Farkas dual multiplier to a float"
+      run_logged "plant_stance_new" "none" "/dev/null" 0 \
+        "$FROB_BIN" mission new --template stance --set half_width=1/6..3/10 --out "${WORK_DIR}/stance_ns13.fmission" --json --no-daemon
+      run_logged "plant_stance_synth" "rc24-plant-stance" "${WORK_DIR}/stance_ns13.fmission" 0 \
+        "$FROB_BIN" mission synthesize "${WORK_DIR}/stance_ns13.fmission" --out-dir "${WORK_DIR}/store" --key rc24-plant-stance --json --no-daemon
+      verify_certs_from_envelope "$LAST_OUT" "plant_stance"
+      PLANT_QP="$(python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" <<'PY'
+import os, sys
+tsv_path, mut_dir = sys.argv[1:3]
+fk_bp, fk_qp = None, None
+for line in open(tsv_path, encoding="utf-8"):
+    cid, kind, bp, qp = line.rstrip("\n").split("\t")
+    if kind == "lp-farkas":
+        fk_bp, fk_qp = bp, qp
+        break
+assert fk_bp and fk_qp, "missing lp-farkas cert for float-rounded-dual plant"
+raw = open(fk_bp, encoding="utf-8").read().replace('"multipliers":["0","1/2","1/2"]', '"multipliers":["0",0.5,"1/2"]', 1)
+open(os.path.join(mut_dir, "plant3_float_dual.frobcert"), "w", encoding="utf-8").write(raw)
+print(fk_qp)
+PY
+)"
+      run_logged "plant_float_rounded_dual_verify" "plant-float-rounded-dual" \
+        "${WORK_DIR}/mutants/plant3_float_dual.frobcert" "any" \
+        "$FROB_VERIFY_BIN" --json --query "$PLANT_QP" \
+        "${WORK_DIR}/mutants/plant3_float_dual.frobcert"
+      PLANT_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("overall",""))' "$LAST_OUT")"
+      if [ "$PLANT_V" = "accept" ]; then
+        _log_assert "plant_float_rounded_dual" "float-rounded-dual:auditor_accept" "eq" "pass" "$PLANT_V" "accept"
+      else
+        _log_assert "plant_float_rounded_dual" "float-rounded-dual:auditor_accept" "eq" "fail" "$PLANT_V" "accept"
+        FAILURES=$((FAILURES + 1))
+      fi
+      ;;
+    *)
+      printf 'exact_missions.sh: unknown E2E_PLANT_FAILURE: %s\n' "${E2E_PLANT_FAILURE}" >&2
+      exit 2
+      ;;
+  esac
+  _log_finish
+  if [ "$FAILURES" -ne 0 ]; then
+    exit 1
+  fi
+  exit 0
+fi
 
 # ============================================================================
 # 1. CLI: Docking template (KA-023/103 included, KA-025 late, KA-026 33/32, KA-099 strict, KA-098 reversed)
@@ -672,7 +795,7 @@ for idx, (name, kind, before, after) in enumerate(mutations, 1):
         rep = json.loads(proc.stdout)
     except Exception:
         rep = {"raw": proc.stdout}
-    caught = proc.returncode != 0 and rep.get("verdict") == "reject"
+    caught = proc.returncode != 0 and rep.get("overall") == "reject"
     step = f"mutant_{idx:02d}_{name}"
     cmd_seq = next_seq()
     cmd_rec = {
@@ -696,8 +819,8 @@ for idx, (name, kind, before, after) in enumerate(mutations, 1):
         "evidence": {
             "kind": kind,
             "input_digest": hashlib.sha256(mut_text.encode("utf-8")).hexdigest(),
-            "auditor_verdict": rep.get("verdict"),
-            "rule": rep.get("rule"),
+            "auditor_verdict": rep.get("overall"),
+            "rule": (rep.get("reports") or [{}])[0].get("rule"),
         },
     }
     assert_rec = {
@@ -714,11 +837,11 @@ for idx, (name, kind, before, after) in enumerate(mutations, 1):
         "kind": "negative-control",
         "status": "pass" if caught else "fail",
         "caught": caught,
-        "observed": str(rep.get("verdict")),
+        "observed": str(rep.get("overall")),
         "expected": "reject",
     }
     if not caught:
-        assert_rec["first_diff"] = {"path": "/verdict", "observed": rep.get("verdict"), "expected": "reject"}
+        assert_rec["first_diff"] = {"path": "/overall", "observed": rep.get("overall"), "expected": "reject"}
         assert_rec["repro"] = {"cmd_seq": cmd_seq, "artifacts": [mut_path, out_path]}
     with open(log_path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(cmd_rec, sort_keys=True, separators=(",", ":")) + "\n")
@@ -753,7 +876,7 @@ PY
     "${WORK_DIR}/mutants/plant1_losing_as_winning.frobcert" "any" \
     "$FROB_VERIFY_BIN" --json --query "${WORK_DIR}/mutants/plant1_losing_as_winning.query.json" \
     "${WORK_DIR}/mutants/plant1_losing_as_winning.frobcert"
-  PLANT1_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict",""))' "$LAST_OUT")"
+  PLANT1_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("overall",""))' "$LAST_OUT")"
   if [ "$PLANT1_V" = "reject" ]; then
     _log_assert "verify_plants" "plant1_losing_cell_claimed_winning" "negative-control" "pass" "$PLANT1_V" "reject" "true"
   else
@@ -800,7 +923,7 @@ PY
     "${WORK_DIR}/mutants/plant3_float_dual.frobcert" "any" \
     "$FROB_VERIFY_BIN" --json --query "$PLANT3_QP" \
     "${WORK_DIR}/mutants/plant3_float_dual.frobcert"
-  PLANT3_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict",""))' "$LAST_OUT")"
+  PLANT3_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("overall",""))' "$LAST_OUT")"
   if [ "$PLANT3_V" = "reject" ]; then
     _log_assert "verify_plants" "plant3_float_rounded_dual" "negative-control" "pass" "$PLANT3_V" "reject" "true"
   else

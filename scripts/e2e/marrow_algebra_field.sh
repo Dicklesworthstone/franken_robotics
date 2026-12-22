@@ -33,19 +33,26 @@ def records(tag, keys):
         if len(row)!=len(pairs) or set(row)!=set(keys.split()):
             raise ValueError(f"invalid {tag} {line}")
         yield row
-def indexed(tag, keys):
+def indexed(tag, keys, parts=False):
     rows = {}
     for row in records(tag,"order seed cases "+keys):
         if row["seed"]!=sys.argv[3] or any(not re.fullmatch(r"[0-9]+",s) for s in row.values()):
             raise ValueError(f"invalid {tag} {row}")
-        m = int(row["order"])
-        if m in rows:
+        row = {k:int(v) for k,v in row.items()}
+        m = row["order"]
+        if m in rows and not parts:
             raise ValueError(f"duplicate {tag} {m}")
-        rows[m] = {k:int(v) for k,v in row.items()}
+        if m in rows:  # one line per part of the order's cases
+            old = rows[m]
+            if row["cap"]!=old["cap"]:
+                raise ValueError(f"caps differ for {tag} {m}")
+            row.update({k:old[k]+row[k] for k in ("cases","inverted","failures","wall_us")})
+            row.update({k:max(old[k],row[k]) for k in ("numerator","denominator")})
+        rows[m] = row
     if sorted(rows)!=list(orders):
         raise ValueError(f"wrong orders for {tag}: {sorted(rows)}")
     return rows
-laws = indexed("cyclotomic_laws","inverted failures numerator denominator cap wall_us")
+laws = indexed("cyclotomic_laws","inverted failures numerator denominator cap wall_us",parts=True)
 sign = indexed("cyclotomic_sign","bits close exact_zero")
 for m in orders:
     r,s = laws[m],sign[m]

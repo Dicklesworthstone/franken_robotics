@@ -15,9 +15,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::e2e::json::{self, JsonValue};
+use frob_conformance::origin::parse_fixture_header;
 use frob_core::testkit::registry::{
     self, ControlState, Controls, Counterexamples, KnownAnswers, Relations,
 };
+
+/// Due known answers whose test needs code that the named Bead builds. `lint_workspace_clean` accepts
+/// exactly these; `due_rows_have_tests` fails until the list is empty and is a known failure in
+/// `scripts/test_product.known`. The commit that binds a row removes it here.
+const WAITING_ROWS: &[(&str, &str)] = &[
+    ("KA-211", "frob-bd-021-3jns"),
+    ("KA-220", "frob-bd-021-3jns"),
+    ("KA-221", "frob-n12-11-fjl1"),
+];
 
 const FORBIDDEN_MOCK_CRATES: &[&str] = &["mockall", "mockito", "wiremock", "faux", "double"];
 
@@ -634,14 +644,26 @@ fn check_registry_bindings(
 // Rule 5: Fixture files carry a kind header (`synthetic`, `oracle`, `recorded`)
 // ============================================================================
 
+fn labels_its_fixture(label: &Path) -> bool {
+    fs::read(label).is_ok_and(|bytes| parse_fixture_header(&bytes, label).is_ok())
+}
+
+/// A sidecar labels a fixture that cannot carry a header, as in `origin::lint_fixture_headers`.
+fn has_labelling_sidecar(file: &Path) -> bool {
+    let mut full = file.as_os_str().to_os_string();
+    full.push(".sidecar.toml");
+    labels_its_fixture(Path::new(&full)) || labels_its_fixture(&file.with_extension("sidecar.toml"))
+}
+
+/// A `PIN.txt` covers its directory: a vendored copy by `repo:` and `commit:`, files of our own by a
+/// kind header.
 fn has_valid_pin_ancestor(file: &Path, stop_at: &Path) -> bool {
     let mut cur = file.parent();
     while let Some(d) = cur {
         let pin = d.join("PIN.txt");
         if pin.is_file()
             && let Ok(txt) = fs::read_to_string(&pin)
-            && txt.contains("repo:")
-            && txt.contains("commit:")
+            && ((txt.contains("repo:") && txt.contains("commit:")) || labels_its_fixture(&pin))
         {
             return true;
         }
@@ -697,7 +719,7 @@ fn check_fixture_headers(root: &Path, findings: &mut Vec<Finding>) {
         for f in files {
             let fname = f.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if matches!(fname, "README.md" | "LICENSE" | "PIN.txt" | ".gitkeep") { continue; }
-            if has_valid_pin_ancestor(&f, &fdir) { continue; }
+            if has_valid_pin_ancestor(&f, &fdir) || has_labelling_sidecar(&f) { continue; }
             let Ok(txt) = fs::read_to_string(&f) else { continue };
             if !has_fixture_kind_header(&txt) {
                 findings.push(Finding {
@@ -817,6 +839,28 @@ fn check_gate_pass_prints(root: &Path, rs_files: &[PathBuf], findings: &mut Vec<
 // Rule 7: No second physical copy of any registry
 // ============================================================================
 
+fn row_ids(path: &Path) -> BTreeSet<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix("id = ").or_else(|| l.strip_prefix("slug = ")))
+        .map(|v| v.trim().trim_matches('"').to_owned())
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+/// Rows staged below the registry directory until their ids are issued are not a second copy: none
+/// of their ids or slugs is in the registry of the same name yet.
+fn is_staged_registry_part(root: &Path, path: &Path, rel: &str) -> bool {
+    let Some(name) = path.file_name() else { return false };
+    let registry = root.join("crates/frob-conformance/registry").join(name);
+    let staged = row_ids(path);
+    rel.starts_with("crates/frob-conformance/registry/")
+        && registry.is_file()
+        && !staged.is_empty()
+        && staged.is_disjoint(&row_ids(&registry))
+}
+
 fn check_duplicate_registries(root: &Path, findings: &mut Vec<Finding>) {
     let canonical: BTreeSet<&str> = [
         registry::KNOWN_ANSWERS_PATH,
@@ -845,7 +889,7 @@ fn check_duplicate_registries(root: &Path, findings: &mut Vec<Finding>) {
             parent_dir,
             "known_answers" | "known-answers" | "negative_controls" | "negative-controls" | "controls" | "relations" | "counterexamples"
         );
-        if is_dup_name || is_dup_dir {
+        if (is_dup_name || is_dup_dir) && !is_staged_registry_part(root, &p, &rel) {
             findings.push(Finding {
                 rule: "duplicate-registry-copy",
                 path: rel,
@@ -956,13 +1000,74 @@ fn scratch_ws(label: &str) -> PathBuf {
     dir
 }
 
-#[test]
-fn lint_workspace_clean() {
+/// The due row that a finding of rule 4 names.
+fn due_row(finding: &Finding) -> Option<&str> {
+    (finding.rule == "due-row-without-test").then(|| finding.detail.split('`').nth(1))?
+}
+
+/// Splits the findings into those that count and the waiting rows still without a test. A waiting
+/// row that has one is a finding of its own, so the list cannot outlive its reason.
+fn split_waiting(findings: Vec<Finding>) -> (Vec<Finding>, Vec<&'static str>) {
+    let (mut counted, mut waiting) = (Vec::new(), Vec::new());
+    for f in findings {
+        match WAITING_ROWS.iter().find(|(id, _)| due_row(&f) == Some(*id)) {
+            Some((id, _)) => waiting.push(*id),
+            None => counted.push(f),
+        }
+    }
+    for (id, bead) in WAITING_ROWS.iter().filter(|(id, _)| !waiting.contains(id)) {
+        counted.push(Finding {
+            rule: "waiting-row-has-test",
+            path: "crates/frob-conformance/tests/std_test_lint.rs".into(),
+            line: 0,
+            detail: format!("`{id}` no longer waits for {bead}: remove it from WAITING_ROWS"),
+        });
+    }
+    (counted, waiting)
+}
+
+fn lint_this_workspace() -> (PathBuf, Vec<Finding>, Vec<&'static str>) {
     let root = env::var_os("FROB_STD_TEST_LINT_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| registry::root().expect("workspace root"));
     let milestone = env::var("FROB_STD_TEST_LINT_MILESTONE").unwrap_or_else(|_| "M0".to_owned());
-    let findings = run_lint(&root, &milestone);
+    let (findings, waiting) = split_waiting(run_lint(&root, &milestone));
+    (root, findings, waiting)
+}
+
+/// Known failure until the Beads of `WAITING_ROWS` have landed.
+#[test]
+fn due_rows_have_tests() {
+    let (_, _, waiting) = lint_this_workspace();
+    assert!(waiting.is_empty(), "due rows without a test: {waiting:?}, see {WAITING_ROWS:?}");
+}
+
+#[test]
+fn waiting_rows_excuse_nothing_else() {
+    let due = |id: &str| Finding {
+        rule: "due-row-without-test",
+        path: String::new(),
+        line: 0,
+        detail: format!("known-answer `{id}` due at M0 (<= M0) has no bound test or runner entry"),
+    };
+    let all: Vec<_> = WAITING_ROWS.iter().map(|(id, _)| due(id)).collect();
+    let (counted, waiting) = split_waiting(all.clone());
+    assert!(counted.is_empty() && waiting.len() == WAITING_ROWS.len(), "{counted:?}");
+
+    // Another due row counts, and so does a waiting row that has a test.
+    let (counted, _) = split_waiting(all.iter().cloned().chain([due("KA-001")]).collect());
+    assert_eq!(counted, [due("KA-001")]);
+    let (counted, _) = split_waiting(all[1..].to_vec());
+    assert_eq!(counted.iter().map(|f| f.rule).collect::<Vec<_>>(), ["waiting-row-has-test"]);
+    // A waiting id under another rule is not excused.
+    let other = Finding { rule: "unbound-registry-test-id", ..due(WAITING_ROWS[0].0) };
+    let (counted, _) = split_waiting(all.into_iter().chain([other.clone()]).collect());
+    assert_eq!(counted, [other]);
+}
+
+#[test]
+fn lint_workspace_clean() {
+    let (root, findings, _) = lint_this_workspace();
     assert!(
         findings.is_empty(),
         "std_test_lint found {} violation(s) in {}:\n{}",
@@ -1137,6 +1242,34 @@ fn lint_catches_fixture_missing_kind_header() {
 }
 
 #[test]
+fn a_label_beside_a_fixture_covers_only_its_own_files() {
+    let ws = scratch_ws("fixture-label");
+    let dir = ws.join("fixtures");
+    fs::create_dir_all(dir.join("pinned/deep")).expect("mkdir");
+    fs::create_dir_all(dir.join("unlabelled")).expect("mkdir");
+    for (name, text) in [
+        ("a.json", "{}\n"),
+        ("a.sidecar.toml", "# synthetic: made for this test\n"),
+        ("b.json", "{}\n"),
+        ("b.json.sidecar.toml", "# recorded: captured output\n"),
+        ("alone.json", "{}\n"),
+        ("pinned/PIN.txt", "# recorded: captured output\n"),
+        ("pinned/deep/c.json", "{}\n"),
+        ("unlabelled/PIN.txt", "these files are fine\n"),
+        ("unlabelled/d.json", "{}\n"),
+    ] {
+        fs::write(dir.join(name), text).expect("write");
+    }
+    let mut flagged: Vec<_> = run_lint(&ws, "M0")
+        .into_iter()
+        .filter(|f| f.rule == "fixture-missing-kind-header")
+        .map(|f| f.path)
+        .collect();
+    flagged.sort();
+    assert_eq!(flagged, ["fixtures/alone.json", "fixtures/unlabelled/d.json"]);
+}
+
+#[test]
 fn lint_catches_gate_pass_outside_gate_report() {
     let ws = scratch_ws("gate-pass");
     fs::create_dir_all(ws.join("crates/demo/tests")).expect("mkdir");
@@ -1158,6 +1291,36 @@ fn lint_catches_duplicate_registry_copy() {
     fs::write(ws.join("registries/known_answers.toml"), "schema = \"frob.gauntlet.known-answers/1\"\n").expect("write");
     let findings = run_lint(&ws, "M0");
     assert!(findings.iter().any(|f| f.rule == "duplicate-registry-copy"), "got {findings:?}");
+}
+
+#[test]
+fn staged_rows_are_a_copy_once_they_are_issued() {
+    let ws = scratch_ws("staged-reg");
+    let registry = ws.join("crates/frob-conformance/registry");
+    fs::create_dir_all(registry.join("marrow")).expect("mkdir");
+    fs::create_dir_all(ws.join("registries")).expect("mkdir");
+    let row = |id: &str, slug: &str| format!("[[cx]]\nid = \"{id}\"\nslug = \"{slug}\"\n");
+    let copies = || {
+        let mut found = Vec::new();
+        check_duplicate_registries(&ws, &mut found);
+        let mut paths: Vec<_> = found.into_iter().map(|f| f.path).collect();
+        paths.sort();
+        paths
+    };
+    let staged = "crates/frob-conformance/registry/marrow/counterexamples.toml";
+    let elsewhere = "registries/counterexamples.toml";
+    fs::write(registry.join("counterexamples.toml"), row("CX-001", "other")).expect("write");
+    fs::write(ws.join(staged), row("turns", "turns")).expect("write");
+    assert!(copies().is_empty(), "{:?}", copies());
+
+    // The same rows outside the registry directory are a copy.
+    fs::write(ws.join(elsewhere), row("turns", "turns")).expect("write");
+    assert_eq!(copies(), [elsewhere]);
+    // So is the staged part once its row is issued, or when it holds no row at all.
+    fs::write(registry.join("counterexamples.toml"), row("CX-125", "turns")).expect("write");
+    assert_eq!(copies(), [staged, elsewhere]);
+    fs::write(ws.join(staged), "").expect("write");
+    assert_eq!(copies(), [staged, elsewhere]);
 }
 
 #[test]

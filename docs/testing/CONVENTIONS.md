@@ -55,6 +55,10 @@ A test calls the real function, crate, or binary.
   - `oracle` (stating its pin, date, and capture script)
   - `recorded`
 
+  A file that cannot carry a header, because its bytes are compared or its digest is frozen, is
+  labelled beside it: by `<file>.sidecar.toml` or `<stem>.sidecar.toml`, or for a whole directory by
+  a `PIN.txt` that begins with the header.
+
 ---
 
 ## 4. Property Tests (`testkit::prop::check`)
@@ -178,8 +182,12 @@ Run `cargo test -p frob-conformance --test std_test_lint` (and `scripts/e2e/std_
 1. No forbidden mocking crates in any `Cargo.toml`.
 2. No `#[ignore]` attribute without an explicit reason string.
 3. Every `ka_`, `cx_`, `nc_`, or `mr_` test identifier exists in its registry.
-4. Every registry row due at or before the current milestone has a bound test or runner entry.
-5. Every fixture file carries a valid kind header (`synthetic`, `oracle`, or `recorded`).
+4. Every registry row due at or before the current milestone has a bound test or runner entry. A row
+   whose code does not exist yet stands in `WAITING_ROWS` of the lint with the Bead that brings it.
+   `due_rows_have_tests` fails while that list is not empty.
+5. Every fixture file carries a valid kind header (`synthetic`, `oracle`, or `recorded`), in the file
+   or beside it.
 6. No gate identifier is printed with `pass` outside `GateReport`.
-7. No second physical copy of a registry file exists.
+7. No second physical copy of a registry file exists. Rows staged in a directory below the registry
+   are allowed until their ids are issued.
 8. No evidence line carries `kind: "gate", status: "pass"` without a matching `caught` control line for the same gate and run.

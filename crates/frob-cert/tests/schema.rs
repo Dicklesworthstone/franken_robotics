@@ -296,6 +296,30 @@ fn flag_missing_rejects() {
 }
 
 #[test]
+fn ka_214_execution_authorized_true_rejects() {
+    flag_true_rejects();
+}
+
+#[test]
+fn ka_216_missing_flag_rejects_and_every_golden_has_three_false_flags() {
+    flag_missing_rejects();
+    let mut goldens = Vec::new();
+    collect_frobcert_files(&golden_dir(), &mut goldens);
+    assert!(!goldens.is_empty());
+    for path in goldens {
+        let doc = parse_canonical(&fs::read(&path).unwrap(), &COMPILED_LIMITS).unwrap();
+        let flags = doc.get("authorization").unwrap();
+        for flag in [
+            "execution_authorized",
+            "hardware_safety_signoff",
+            "sim_to_real_certified",
+        ] {
+            assert_eq!(flags.get(flag), Some(&JsonValue::Bool(false)), "{flag} in {}", path.display());
+        }
+    }
+}
+
+#[test]
 fn cx_115_authorization_flags_missing_or_true_rejects() {
     flag_missing_rejects();
     flag_true_rejects();
@@ -315,6 +339,12 @@ fn quantifier_reorder_rejects() {
     assert_eq!(err.rule, RuleId::QueryPrefix);
     assert_eq!(err.refusal, Some(REFUSAL_QUERY_MISMATCH));
     assert_eq!(err.path, "claim.quantifiers");
+}
+
+#[test]
+fn ka_217_changed_prefix_or_domain_rejects() {
+    quantifier_reorder_rejects();
+    domain_change_rejects();
 }
 
 #[test]
@@ -904,6 +934,11 @@ fn unknown_kind_consistent_hashes_rejects() {
         }
         other => panic!("expected Reject(kind.unknown, FROB-REF-823), got {other:?}"),
     }
+}
+
+#[test]
+fn ka_215_unknown_kind_consistent_hashes_rejects() {
+    unknown_kind_consistent_hashes_rejects();
 }
 
 #[test]

@@ -41,14 +41,19 @@ impl Draw {
     }
 }
 
-fn laws<const M: u32>() -> Result<(), Error> {
+const CASES: u64 = 100_000;
+
+/// Part `part` of `parts` of the cases of order `M`. Each part draws from its own stream.
+fn laws<const M: u32>(part: u64, parts: u64) -> Result<(), Error> {
     let started = Instant::now();
     let mut f = field::<M>();
-    let mut draw = Draw(seed() ^ u64::from(M));
+    let mut draw = Draw(seed() ^ u64::from(M) ^ (part << 32));
     let mut inverted = 0;
-    for case in 0..100_000 {
+    let cases = CASES * part / parts..CASES * (part + 1) / parts;
+    for case in cases.clone() {
+        let case = case as usize;
         // Vary all powers and denominators. Mix sparse and dense draws.
-        let terms = if case % 1000 == 0 {
+        let terms = if case.is_multiple_of(1000) {
             3 * f.degree()
         } else {
             2 + case % 3
@@ -89,9 +94,10 @@ fn laws<const M: u32>() -> Result<(), Error> {
             check!(f.inverse(&x), Err(Error::DivisionByZero));
         }
     }
-    assert!(inverted > 90_000);
+    let cases = cases.end - cases.start;
+    assert!(inverted > cases / 10 * 9);
     let (n, d) = f.coefficient_peaks();
-    writeln!(io::stdout().lock(),"cyclotomic_laws order={M} seed={} cases=100000 inverted={inverted} failures=0 numerator={n} denominator={d} cap={} wall_us={}",seed(),f.budget().cap_bits(),started.elapsed().as_micros()).unwrap();
+    writeln!(io::stdout().lock(),"cyclotomic_laws order={M} seed={} cases={cases} inverted={inverted} failures=0 numerator={n} denominator={d} cap={} wall_us={}",seed(),f.budget().cap_bits(),started.elapsed().as_micros()).unwrap();
     Ok(())
 }
 
@@ -107,10 +113,17 @@ macro_rules! orders {
     }};
 }
 macro_rules! suite {
-    ($($name:ident:$order:literal),*)=>{$(#[test]fn $name(){laws::<$order>().unwrap()})*};
+    ($($name:ident:$order:literal),*)=>{$(#[test]fn $name(){laws::<$order>(0,1).unwrap()})*};
+    ($order:literal in $parts:literal:$($name:ident $part:literal),*)=>{
+        $(#[test]fn $name(){laws::<$order>($part,$parts).unwrap()})*
+    };
 }
 suite!(cyclotomic_field_laws_4:4,cyclotomic_field_laws_8:8,cyclotomic_field_laws_12:12,
-       cyclotomic_field_laws_20:20,cyclotomic_field_laws_28:28,cyclotomic_field_laws_36:36,cyclotomic_field_laws_44:44);
+       cyclotomic_field_laws_20:20,cyclotomic_field_laws_28:28,cyclotomic_field_laws_36:36);
+// One process took over 30 minutes for this order on a loaded machine.
+suite!(44 in 8:cyclotomic_field_laws_44_0 0,cyclotomic_field_laws_44_1 1,cyclotomic_field_laws_44_2 2,
+       cyclotomic_field_laws_44_3 3,cyclotomic_field_laws_44_4 4,cyclotomic_field_laws_44_5 5,
+       cyclotomic_field_laws_44_6 6,cyclotomic_field_laws_44_7 7);
 
 #[test]
 fn roots_of_unity_identities() {

@@ -1,0 +1,4 @@
+# synthetic
+Ten amendment cards with their sealed truths and rubric, written for GATE-AUGUR-07 (N25a-14).
+gate07.freeze.json records the BLAKE3 digest of every card and truth, so the kind is stated here and
+not in the files.

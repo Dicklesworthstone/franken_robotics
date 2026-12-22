@@ -1,0 +1,3 @@
+# recorded
+The answers of `frob wm <verb> --help --json`. crates/frob-verbs/tests/cluster_wm.rs compares them
+byte for byte, apart from the stack receipt, so the kind is stated here and not in the files.

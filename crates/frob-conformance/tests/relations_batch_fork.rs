@@ -17,7 +17,10 @@ use frob_conformance::control_runner::examples::{
 };
 use frob_conformance::control_runner::{
     MutationRoute, inspect_cargo_args,
-    mutation::{crate_uses_planted, is_compile_time_feature_defect, resolve_mutation_route},
+    mutation::{
+        check_manifest_declares_feature, crate_uses_planted, is_compile_time_feature_defect,
+        resolve_mutation_route,
+    },
 };
 use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::controls_print;
@@ -149,7 +152,6 @@ fn batch_fork_registry_and_mutation_routes() {
             let m = row.mutations.iter().find(|m| m.name == name).unwrap();
             assert!(linked.insert(&m.control), "{id} duplicate {name}");
             let c = controls.get(&m.control).unwrap();
-            assert_eq!(c.state, ControlState::Runnable);
             assert_eq!(c.kind, ControlKind::Mutation);
             assert_eq!(c.defect, m.text);
             assert_eq!(c.feature.as_ref(), Some(&m.feature));
@@ -222,6 +224,17 @@ fn batch_fork_registry_and_mutation_routes() {
                 "reuse-clusters-constant-level" | "peek-fixed-n" => "frob-arena",
                 _ => panic!("no owner for {name}"),
             };
+            let expected_state =
+                if check_manifest_declares_feature(root(), owner, &m.feature).is_ok() {
+                    ControlState::Runnable
+                } else {
+                    ControlState::Obligation
+                };
+            assert_eq!(
+                c.state, expected_state,
+                "{id} {} ({owner}/{})",
+                c.id, m.feature
+            );
             let route = resolve_mutation_route(root(), c, GATE, "g0_laws", false).unwrap();
             assert_eq!(
                 route,

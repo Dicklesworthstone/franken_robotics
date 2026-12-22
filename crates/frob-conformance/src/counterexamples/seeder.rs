@@ -22,6 +22,8 @@ use frob_core::testkit::registry::{
     Counterexample, Counterexamples, KNOWN_ANSWERS_PATH, KnownAnswers, Plant, Row, Tolerance,
 };
 
+use crate::control_runner::detect_annex_workspace;
+use crate::control_runner::mutation::{check_manifest_declares_feature, resolve_crate_and_feature};
 use crate::controls::{
     extract_planted_numeric_from_expect, is_placeholder_target, kind_str, parse_nc_id,
     row_truth_rational, serialize_control, serialize_controls_file,
@@ -783,6 +785,20 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
         findings: new_findings,
     };
 
+    // Step 3.5 (`RC2-43` honesty): on a real workspace (where crate manifests and fixtures live),
+    // any control marked `runnable` whose mutation switch or fixture file is absent cannot run,
+    // so the seeder transitions its state to `obligation`. Registry-only scratch trees without
+    // workspace manifests keep their catalogue-derived state unchanged.
+    if is_real_workspace(root) {
+        for ctrl in ctrl_by_id.values_mut() {
+            if ctrl.state == ControlState::Runnable
+                && !control_is_plantable_in_workspace(root, ctrl)
+            {
+                ctrl.state = ControlState::Obligation;
+            }
+        }
+    }
+
     // Sort controls strictly by NC-nnnn ascending (BD-025 Rule 1).
     let mut final_controls: Vec<Control> = ctrl_by_id.into_values().collect();
     final_controls.sort_by_key(|c| parse_nc_id(&c.id).unwrap_or(u32::MAX));
@@ -1301,4 +1317,152 @@ fn derive_ka_expect(ka_id: &str, row: &Row, control_text: &str) -> String {
         return format!("{ka_id} fails: reports {planted} outside the row's tolerance");
     }
     format!("{ka_id} fails: the observed value leaves the row's tolerance about its truth")
+}
+
+/// True when `root` is a real Cargo workspace containing `crates/frob-conformance/Cargo.toml`
+/// (as opposed to an isolated registry-only scratch tree used by unit tests).
+fn is_real_workspace(root: &Path) -> bool {
+    root.join("Cargo.toml").is_file() && root.join("crates/frob-conformance/Cargo.toml").is_file()
+}
+
+fn fixture_file_exists(root: &Path, fx: &str) -> bool {
+    let trimmed = fx.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    root.join(trimmed).is_file() || root.join("crates/frob-conformance").join(trimmed).is_file()
+}
+
+/// True when `ctrl` can actually be planted against the crates and fixtures present under `root`.
+/// Annex targets are dispatched through external drivers and are not checked against workspace crates.
+fn control_is_plantable_in_workspace(root: &Path, ctrl: &Control) -> bool {
+    if detect_annex_workspace(&ctrl.target).is_some() {
+        return true;
+    }
+    match ctrl.kind {
+        ControlKind::Mutation => {
+            let Ok((crate_name, feat_name)) = resolve_crate_and_feature(ctrl) else {
+                return false;
+            };
+            check_manifest_declares_feature(root, &crate_name, &feat_name).is_ok()
+        }
+        ControlKind::PlantedInput
+        | ControlKind::PlantedDesign
+        | ControlKind::PlantedWorld
+        | ControlKind::Aa => {
+            if let Some(row) = crate::fixtures::shortcuts::row_of_target(&ctrl.target) {
+                return fixture_file_exists(root, &row.path());
+            }
+            ctrl.fixture
+                .as_deref()
+                .is_some_and(|fx| fixture_file_exists(root, fx))
+        }
+    }
+}
+
+#[test]
+fn real_workspace_seeding_demotes_unplantable_controls_to_obligation() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let base = std::env::temp_dir().join(format!(
+        "frob-seeder-plantability-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    fs::create_dir_all(base.join("crates/frob-demo/src")).expect("mkdir demo");
+    fs::create_dir_all(base.join("crates/frob-conformance/fixtures")).expect("mkdir conf");
+    fs::write(base.join("Cargo.toml"), "[workspace]\nmembers = []\n").expect("root Cargo.toml");
+    fs::write(
+        base.join("crates/frob-conformance/Cargo.toml"),
+        "[package]\nname = \"frob-conformance\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("conf Cargo.toml");
+    fs::write(
+        base.join("crates/frob-demo/Cargo.toml"),
+        "[package]\nname = \"frob-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[features]\nconformance = []\nplanted = [\"conformance\"]\n",
+    )
+    .expect("demo Cargo.toml");
+    fs::write(
+        base.join("crates/frob-demo/src/planted.rs"),
+        "pub const CATALOG: frob_core::planted::Catalog = frob_core::planted::Catalog::new(\"frob-demo\", &[\"live-bug\"], &[]);\n",
+    )
+    .expect("demo planted.rs");
+    fs::write(
+        base.join("crates/frob-conformance/fixtures/live.toml"),
+        "# synthetic\nvalue = 1\n",
+    )
+    .expect("live fixture");
+
+    let mk =
+        |id: &str, kind: ControlKind, target: &str, feat: Option<&str>, fx: Option<&str>| Control {
+            id: id.to_owned(),
+            seed: "CX-001".to_owned(),
+            gate: vec!["GATE-DEMO-01".to_owned()],
+            kind,
+            target: target.to_owned(),
+            defect: "d".to_owned(),
+            expect: "fails with 1".to_owned(),
+            last_seen: None,
+            feature: feat.map(str::to_owned),
+            fixture: fx.map(str::to_owned),
+            due: Some("M0".to_owned()),
+            permanent: false,
+            state: ControlState::Runnable,
+            removed_check: None,
+            registered: None,
+        };
+
+    assert!(is_real_workspace(&base));
+    assert!(control_is_plantable_in_workspace(
+        &base,
+        &mk(
+            "NC-0001",
+            ControlKind::Mutation,
+            "frob-demo::op",
+            Some("live-bug"),
+            None,
+        ),
+    ));
+    assert!(!control_is_plantable_in_workspace(
+        &base,
+        &mk(
+            "NC-0002",
+            ControlKind::Mutation,
+            "frob-demo::op",
+            Some("missing-bug"),
+            None,
+        ),
+    ));
+    assert!(control_is_plantable_in_workspace(
+        &base,
+        &mk(
+            "NC-0003",
+            ControlKind::PlantedInput,
+            "frob-demo::op",
+            None,
+            Some("fixtures/live.toml"),
+        ),
+    ));
+    assert!(!control_is_plantable_in_workspace(
+        &base,
+        &mk(
+            "NC-0004",
+            ControlKind::PlantedInput,
+            "frob-demo::op",
+            None,
+            Some("fixtures/missing.toml"),
+        ),
+    ));
+    assert!(control_is_plantable_in_workspace(
+        &base,
+        &mk(
+            "NC-0005",
+            ControlKind::Mutation,
+            "annex:spark::op",
+            Some("spark-bug"),
+            None,
+        ),
+    ));
 }

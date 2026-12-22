@@ -1869,11 +1869,24 @@ state = "runnable"
                 }
             }
         }
+        let all_gates_not_run = spec
+            .gates
+            .iter()
+            .all(|g| gates.get(g).is_none_or(|row| !row.has_non_not_run_part()));
         let status_note = if latest == "caught" {
             "caught"
         } else if ctrl.state == ControlState::Obligation {
-            "obligation:rerun-pending"
+            if spec.is_fact {
+                "obligation:rerun-pending"
+            } else {
+                "obligation:capability-absent"
+            }
         } else {
+            assert!(
+                all_gates_not_run,
+                "BD-025 rule 3: {nc_id} ({}) may report stale:capability-absent only where all gates ({gate_csv}) are not-run",
+                spec.cx_id
+            );
             "stale:capability-absent"
         };
         println!(

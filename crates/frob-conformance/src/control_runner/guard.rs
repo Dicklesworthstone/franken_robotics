@@ -327,6 +327,35 @@ pub fn check_mutation_guard(
                     ),
                 });
             }
+            // RC2-43 single-mechanism rule: once a crate adopts `planted`, no per-defect
+            // Cargo features may remain alongside it (except the single type-changing
+            // `frob-core/nc-torque-alias-first-moment` exception).
+            for feature in manifest.features.keys() {
+                let is_allowed_compile_time =
+                    manifest.name == "frob-core" && feature == "nc-torque-alias-first-moment";
+                if is_allowed_compile_time
+                    || matches!(
+                        feature.as_str(),
+                        "default" | "conformance" | "gauntlet-mutations" | "planted"
+                    )
+                {
+                    continue;
+                }
+                if control_crate_features.contains(&(manifest.name.clone(), feature.clone()))
+                    || feature.starts_with("nc-")
+                    || feature.starts_with("cx-")
+                {
+                    violations.push(GuardViolation {
+                        crate_name: manifest.name.clone(),
+                        feature: feature.clone(),
+                        rule: "obsolete-mutation-feature".to_owned(),
+                        detail: format!(
+                            "crate `{}` uses `planted` (RC2-43) and must not also declare per-defect feature `{feature}` in Cargo.toml",
+                            manifest.name
+                        ),
+                    });
+                }
+            }
         }
         if manifest.features.contains_key("conformance") {
             if default_closure.contains("conformance") {

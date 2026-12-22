@@ -142,7 +142,6 @@ pub mod parity;
 pub mod perf;
 pub mod pilots;
 #[cfg(feature = "planted")]
-#[cfg(feature = "planted")]
 pub mod planted;
 pub mod reasons;
 pub mod reflex_fixtures;

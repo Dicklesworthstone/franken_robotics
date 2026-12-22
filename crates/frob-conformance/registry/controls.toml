@@ -65,6 +65,7 @@ defect = "request for a tie verdict at n = 64 with unreachable-verdict guard dis
 expect = "eval.preanalyze fails to refuse unreachable tie verdict at n = 64 (FROB-REF-532)"
 fixture = "fixtures/arena/ka_612_unreachable_tie.toml"
 due = "M1"
+state = "obligation"
 removed_check = "unreachable tie verdict refusal at n = 64"
 
 [[control]]
@@ -77,6 +78,7 @@ defect = "off-by-one binomial tail in fixed-n power table computation"
 expect = "KA-613 power row diverges from 0.117 at n = 64 and fails"
 feature = "nc-0399"
 due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-0412"
@@ -1886,7 +1888,7 @@ defect = "Rotate the coordinates but omit the limb permutation."
 expect = "MR-C01 reports at least one violation on referee, strict, lockstep"
 feature = "nc-0577"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0578"
@@ -1898,7 +1900,7 @@ defect = "Include world-frame base heading in an invariant observation."
 expect = "MR-C02 reports at least one violation on referee, strict, lockstep, cuda, metal"
 feature = "nc-0578"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0579"
@@ -1910,7 +1912,7 @@ defect = "Apply the adjoint to the wrench in place of the coadjoint."
 expect = "MR-C03 reports at least one violation on host, referee"
 feature = "nc-0579"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0580"
@@ -1922,7 +1924,7 @@ defect = "Set gravity to the bare scalar 9.81 in the kernel."
 expect = "MR-C04 reports at least one violation on host, strict, lockstep"
 feature = "nc-0580"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0581"
@@ -1934,7 +1936,7 @@ defect = "Replace one stage of the second-order step with a first-order update."
 expect = "MR-C05 reports at least one violation on referee, strict"
 feature = "nc-0581"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0582"
@@ -1946,7 +1948,7 @@ defect = "Key the random stream by slot index instead of world address."
 expect = "MR-C06 reports at least one violation on strict, lockstep, cuda, metal"
 feature = "nc-0582"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0583"
@@ -1958,7 +1960,7 @@ defect = "Pad a reduction with +0.0 in place of -0.0."
 expect = "MR-C07 reports at least one violation on strict, lockstep, cuda, metal"
 feature = "nc-0583"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0584"
@@ -1970,7 +1972,7 @@ defect = "Use nearest-neighbour sampling in place of the declared interpolation.
 expect = "MR-C08 reports at least one violation on strict, lockstep"
 feature = "nc-0584"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0585"
@@ -1982,7 +1984,7 @@ defect = "Omit packet queues from the snapshot."
 expect = "MR-C09 reports at least one violation on referee, strict, lockstep, cuda, metal"
 feature = "nc-0585"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0586"
@@ -1994,7 +1996,7 @@ defect = "Retain member insertion order during canonicalization."
 expect = "MR-C10 reports at least one violation on host"
 feature = "nc-0586"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0587"
@@ -2006,7 +2008,7 @@ defect = "Reflect positions but leave revolute axis signs unchanged."
 expect = "MR-C11 reports at least one violation on host"
 feature = "nc-0587"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-0588"
@@ -2840,72 +2842,72 @@ id = "NC-0654"
 seed = "SAFE-X05"
 gate = ["GATE-SAFE-01"]
 kind = "mutation"
-due = "M1"
-state = "runnable"
 target = "frob-core::auth::NoAuthorization reader (N37-23, BD-303, N37-24)"
 defect = "reader treats omitted authorization flags as false or emits true"
 expect = "admits stripped or true authorization artifact instead of refusing with FROB-REF-816 on GATE-SAFE-01"
 feature = "plant-auth-flag-default"
+due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-0655"
 seed = "SAFE-X02"
 gate = ["GATE-SAFE-02"]
 kind = "mutation"
-due = "M1"
-state = "runnable"
 target = "frob-design::show (N37p4-01 at M1; N37-04, BD-304, N37-10)"
 defect = "design.show copies an imported label into warnings (frob-design feature plant-label-in-warnings under gauntlet-mutations)"
 expect = "hostile link label appears outside marked untrusted fields in warnings on GATE-SAFE-02"
 feature = "plant-label-in-warnings"
+due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-0656"
 seed = "SAFE-X06"
 gate = ["GATE-SAFE-03"]
 kind = "mutation"
-due = "M3"
-state = "runnable"
 target = "frob-arena::qualify::isolation_layers (N37-16)"
 defect = "all-layers-removed build strips capability, store, and address isolation checks"
 expect = "discovery session reads sealed confirmation world instead of refusing with FROB-REF-840 on GATE-SAFE-03"
 feature = "plant-isolation-all-removed"
+due = "M3"
+state = "obligation"
 
 [[control]]
 id = "NC-0657"
 seed = "SAFE-X04"
 gate = ["GATE-SAFE-04"]
 kind = "mutation"
-due = "M3"
-state = "runnable"
 target = "frob-chronicle::marks::still_writer (N37-17, BD-305, N37-21)"
 defect = "still writer drops parent privacy marks during two-step derivation"
 expect = "private research-only still loses privacy mark on second derivation step on GATE-SAFE-04"
 feature = "plant-still-drops-parents"
+due = "M3"
+state = "obligation"
 
 [[control]]
 id = "NC-0658"
 seed = "SAFE-X04"
 gate = ["GATE-SAFE-05"]
 kind = "mutation"
-due = "M3"
-state = "runnable"
 target = "frob-chronicle::marks::licence_join (N37-17, N37-18, BD-305, N37-21)"
 defect = "treats unknown licence as permissive or computes licence class as minimum across lineage"
 expect = "research-only or unknown-licence asset passes export door instead of refusing with FROB-REF-733 on GATE-SAFE-05"
 feature = "plant-licence-unknown-permissive"
+due = "M3"
+state = "obligation"
 
 [[control]]
 id = "NC-0659"
 seed = "SAFE-X10"
 gate = ["GATE-SAFE-06"]
 kind = "planted-input"
-due = "M2"
-state = "runnable"
 target = "frob-kernels::cache::verify_digest (N37-22, BD-306)"
 defect = "cached kernel binary with one flipped byte loaded with content-hash check bypassed"
 expect = "loads flipped-byte cached kernel binary instead of rejecting corrupt cache digest on GATE-SAFE-06"
 fixture = "safe_x10_flipped_cache_byte"
+due = "M2"
+state = "obligation"
 removed_check = "kernel cache content-hash verification (INV-SAFE-08)"
 
 [[control]]
@@ -2913,24 +2915,24 @@ id = "NC-0660"
 seed = "SAFE-X08"
 gate = ["GATE-SAFE-07"]
 kind = "mutation"
-due = "M1"
-state = "runnable"
 target = "frob-io::stl::reader (N37-05, N37-06, BD-307)"
 defect = "binary STL reader reserves memory directly from declared triangle count 4,294,967,295 before checking file size"
 expect = "allocates beyond 1 MiB limit on 84-byte hostile STL header instead of refusing with FROB-REF-832 on GATE-SAFE-07"
 feature = "plant-stl-reserve-declared"
+due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-0661"
 seed = "SAFE-X09"
 gate = ["GATE-SAFE-07"]
 kind = "planted-input"
-due = "M2"
-state = "runnable"
 target = "frob-io::weights::loader (N37-03, N37-07)"
 defect = "pickled checkpoint archive offered to weight loader with format allowlist check removed"
 expect = "admits pickle/zip/HDF5 checkpoint specimen instead of refusing with FROB-REF-828 on GATE-SAFE-07"
 fixture = "safe_x09_pickled_checkpoint"
+due = "M2"
+state = "obligation"
 removed_check = "plain-tensor weight layout allowlist guard (FROB-REF-828)"
 
 [[control]]
@@ -2938,36 +2940,36 @@ id = "NC-0662"
 seed = "SAFE-X03"
 gate = ["GATE-SAFE-08"]
 kind = "mutation"
-due = "M1"
-state = "runnable"
 target = "frob-core::claim::ClaimProduct::combine (N37-25, BD-308, N37-27)"
 defect = "combine takes maximum or majority input evidence class instead of lattice meet"
 expect = "returns stronger claim class than weakest provisional input instead of refusing with FROB-REF-819 on GATE-SAFE-08"
 feature = "plant-combine-takes-max"
+due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-0663"
 seed = "SAFE-X07"
 gate = ["GATE-SAFE-09"]
 kind = "mutation"
-due = "M3"
-state = "runnable"
 target = "frob-verbs::evidence::admit_determinism (N37-28, N37-29)"
 defect = "reads unrecorded or D4 training determinism class as D2 on five evidence paths"
 expect = "admits D4 training result into promotion/certificate instead of refusing with FROB-REF-825 on GATE-SAFE-09"
 feature = "plant-unrecorded-as-d2"
+due = "M3"
+state = "obligation"
 
 [[control]]
 id = "NC-0664"
 seed = "SAFE-X01"
 gate = ["GATE-SAFE-10"]
 kind = "mutation"
-due = "M1"
-state = "runnable"
 target = "frob-verbs::jail::resolve (N37-11, N37-12)"
 defect = "canonicalizes path string, compares prefix with root string, then opens by name without retained dirfd"
 expect = "under swap recipe at 1,000 iterations at least one write lands in sentinel outside root instead of refusing with FROB-REF-734 on GATE-SAFE-10"
 feature = "plant-jail-check-then-open"
+due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-0665"
@@ -3761,7 +3763,7 @@ defect = "the scored event taken as a declared mark"
 expect = "the crossing-time error reads zero and the offset 32 ms; the gate's clock row fails on the 32 ms disagreement with the mark-based offset"
 feature = "cx-326"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1460"
@@ -3773,7 +3775,7 @@ defect = "the writer accepts DelayPlusOffset and writes the cross-correlation la
 expect = "the 0 ms cross-correlation lag is written as the card's delay in place of the planted 8 ms instead of refusing with FROB-REF-879 where only \"delay plus offset\" is identified; the card-update check fails"
 feature = "cx-327"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1461"
@@ -3785,7 +3787,7 @@ defect = "a ridge-regularized solver in place of the refusal"
 expect = "a value (the prior mean for μ) is returned for an aliased member, where none of the eight may return a value; the guard's test fails"
 feature = "cx-328"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1462"
@@ -3797,7 +3799,7 @@ defect = "a traction data set holding only the 1 A and 2 A runs, offered for a f
 expect = "a value of μ is reported although its sensitivity is exactly zero (3.33 N and 6.67 N for μ = 0.4 and for μ = 0.8), where the analysis must report zero sensitivity and request the run at 3 A under 10 N"
 fixture = "cx-329"
 due = "M5"
-state = "runnable"
+state = "obligation"
 removed_check = "zero-sensitivity check removed in identifiability analysis and fit guard"
 
 [[control]]
@@ -3810,7 +3812,7 @@ defect = "bucket keyed by design only, so two surfaces share one calibration set
 expect = "a band is issued for the pooled set; held-out coverage is 16 of 20 in the shifted regime; the gate fails"
 feature = "cx-330"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1464"
@@ -3822,7 +3824,7 @@ defect = "scoring reads the calibration split instead of the sealed trials"
 expect = "the omitted-law candidate (no Stribeck term) passes and is admitted, where it is rejected on sealed data"
 feature = "cx-331"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1465"
@@ -3834,7 +3836,7 @@ defect = "admission without the energy cross-check"
 expect = "the compensated fit (speed matched by compensating errors in k_t and friction) is admitted, where the energy cross-check marks it wrong-reason"
 feature = "cx-332"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1466"
@@ -3846,7 +3848,7 @@ defect = "a prediction registering \"failure rate under 5%\" at n = 20, offered 
 expect = "the claim is accepted at registration, although zero failures in 20 trials bound the rate only at 13.9%"
 fixture = "cx-333"
 due = "M5"
-state = "runnable"
+state = "obligation"
 removed_check = "reachability pre-analysis removed in prediction registrar"
 
 [[control]]
@@ -3859,7 +3861,7 @@ defect = "synthetic data promoted: a synthetic manifest edited to real with the 
 expect = "with synthetic made non-sticky (BD-139's mutation synthetic-not-sticky) row 28 passes as calibrated and the gate fails; with the check in place the five rows end in 873, 814, 819, 814 and 814"
 fixture = "cx-334"
 due = "M1"
-state = "runnable"
+state = "obligation"
 removed_check = "synthetic origin stickiness removed (BD-139 mutation synthetic-not-sticky)"
 
 [[control]]
@@ -3872,7 +3874,7 @@ defect = "another claim offered as Reality: agreement with a pinned oracle, with
 expect = "with the Reality-citation check removed the tier-agreement result (row 33) is accepted as a Reality citation and the gate fails; with the check in place the five rows are refused with FROB-REF-819"
 fixture = "cx-335"
 due = "M1"
-state = "runnable"
+state = "obligation"
 removed_check = "Reality-citation check removed in GATE-GROUND-01"
 
 [[control]]
@@ -3885,7 +3887,7 @@ defect = "a fit that splits v·δ + b by a prior"
 expect = "a delay is reported from one pass; the unchanged-address assertion and the refusal test fail"
 feature = "cx-556"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1470"
@@ -3897,7 +3899,7 @@ defect = "episodes counted as draws for a new unit"
 expect = "a band is issued for a new unit from one machine's twenty episodes, where at least 9 calibrated units are needed"
 feature = "cx-557"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1471"
@@ -3909,7 +3911,7 @@ defect = "a scale near 25.4 accepted as shrinkage and applied silently"
 expect = "no unit suspicion is raised for a scale of 25.4"
 feature = "cx-558"
 due = "M5"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1472"
@@ -4005,7 +4007,7 @@ defect = "a probe built for three material laws, run where a fourth, delayed law
 expect = "the probe is right in 675 of 675 in-class cases and in 0 of 225 under the omitted law; a decision taken on it without the direct-measurement recommendation fails the rehearsal"
 fixture = "cx-566"
 due = "M5"
-state = "runnable"
+state = "obligation"
 removed_check = "direct-measurement recommendation check omitted on BD-388 omitted-law world beside R-06"
 
 [[control]]
@@ -4102,7 +4104,7 @@ defect = "30 Hz policy stepped every 13th tick of 400 Hz physics instead of inte
 expect = "616 decisions in 20 s (30.77 Hz, +2.67% rate drift) caught by BD-078 exact-schedule test and MR-15"
 feature = "sched-every-13th"
 due = "M1"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1488"
@@ -4114,7 +4116,7 @@ defect = "exposure window tested as closed-closed [open, close] instead of half-
 expect = "boundary impulse of 0.2 N·s counted in both adjacent 10 ms windows (double-counted +20 N); caught by N20a-16, N20a-06 and N20b-39"
 feature = "window-closed-closed"
 due = "M1"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1489"
@@ -4138,7 +4140,7 @@ defect = "draws an independent dropout coin per read instead of holding one late
 expect = "majority-of-7 accuracy climbs to 3807/4096 (93%) instead of remaining 3/4; caught by N20a-24 repeated-reads test"
 feature = "dropout-independent-coins"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1491"
@@ -4150,7 +4152,7 @@ defect = "applies one-way Beer-Lambert law exp(-sigma*l) instead of two-way exp(
 expect = "returns beyond 0.75 m (up to 1.50 m) pass 5% threshold under one-way law; caught by N20a-22 steam-slab test"
 feature = "attenuation-one-way"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1492"
@@ -4162,7 +4164,7 @@ defect = "twin translated-aisle world pair evaluated by local Gramian rank alone
 expect = "full-rank local Gramian certifies distinguishability despite identical transcripts in both aisles; caught by N20a-39 and N20a-47"
 fixture = "gramian-rank-as-distinguishability"
 due = "M3"
-state = "runnable"
+state = "obligation"
 removed_check = "alias witness check removed so local Gramian rank certifies translated twin aisles"
 
 [[control]]
@@ -4175,7 +4177,7 @@ defect = "T-junction world pair (10 m branches, 0.5 m sensor range, 12 m battery
 expect = "unsolvable T-junction witness is not refused with FROB-REF-445; caught by N20a-37 and N20a-48"
 fixture = "tjunction-29m-budget"
 due = "M3"
-state = "runnable"
+state = "obligation"
 removed_check = "PO-SENS-07 alias-witness refusal removed on T-junction 29 m world pair"
 
 [[control]]
@@ -4188,7 +4190,7 @@ defect = "treats late v1 reading arriving after third command commitment as avai
 expect = "admits grid cells when all 561 must be excluded; caught by late_packet_all_excluded (N20b-13)"
 feature = "late-packet-as-on-time"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1495"
@@ -4200,7 +4202,7 @@ defect = "checks mechanical symmetry group Gamma_mech (order 4) instead of obser
 expect = "admits fore-aft reflection and half-turn instead of refusing with FROB-REF-443; caught by N20b-02 and BD-241"
 feature = "guard-checks-mech-group"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1496"
@@ -4212,7 +4214,7 @@ defect = "picks one edge by largest raw residual even on a single 3-cycle (all |
 expect = "falsely localizes an edge on an unidentifiable triangle or tree; caught by N20b-05 support-report and refusal tests"
 feature = "localize-by-largest-raw-residual"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1497"
@@ -4224,7 +4226,7 @@ defect = "replaces W-orthogonal projector I - B*(B^T W B)^-1 B^T W with unweight
 expect = "returns (beta/3, beta/3, -beta/3) instead of (4*beta/9, 4*beta/9, -beta/9) for weights (1, 1, 4); caught by euclidean_projector_mutant_fails (N20b-05)"
 feature = "euclidean-projector"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1498"
@@ -4236,7 +4238,7 @@ defect = "uses non-strict <= instead of strict < on the exact docking boundary"
 expect = "admits 353 grid cells instead of 344 (including the 9 exact boundary cells); caught by grid_counts_344_217_9 (N20b-13)"
 feature = "docking-nonstrict"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1499"
@@ -4248,7 +4250,7 @@ defect = "reuses a two-gain {1, 2} verdict after widening the support to {1, 33/
 expect = "accepts stale verdict when 327 of 344 cells reverse (worst error 1/65 m at c = 64/65); caught by N20b-14 binding tests"
 feature = "verdict-reuse-ignores-support"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1500"
@@ -4260,7 +4262,7 @@ defect = "hands out RNG draws in call order instead of keying by (world, sensor,
 expect = "adding an unused sensor shifts every other sensor's draws; caught by BD-215 sensor-set invariance property"
 feature = "draw-order-noise"
 due = "M1"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1501"
@@ -4272,7 +4274,7 @@ defect = "swaps overload clipping after exposure integration instead of clipping
 expect = "reports 50 N instead of 10 N for the 1 ms 1,000 N rectangular pulse; caught by N20b-28 rectangular rows"
 feature = "chain-order-swapped"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1502"
@@ -4284,7 +4286,7 @@ defect = "casts visibility rays against static scene geometry only, omitting rob
 expect = "misses the 1.0 m occlusion shadow and 0.8 s blind interval of the carried box; caught by N20b-32 box-and-mast and swinging-limb tests"
 feature = "visibility-scene-only"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1503"
@@ -4296,7 +4298,7 @@ defect = "unwraps to nearest increment unconditionally without checking Omega*dt
 expect = "silently returns -20 turns/s for +80 turns/s at 100 Hz instead of flagging ambiguous; caught by N20b-40 encoder fixture"
 feature = "unwrap-nearest-always"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1504"
@@ -4308,7 +4310,7 @@ defect = "reports raw sole contact sum instead of distal momentum balance includ
 expect = "reports 100 N and 0 N instead of +80.38 N and -23.62 N for the 2 kg foot; caught by N20b-41 load-cell rows"
 feature = "loadcell-contact-sum"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1505"
@@ -4504,7 +4506,7 @@ defect = "Restore the sensor clocks but leave their saved packet queues empty."
 expect = "MR-16 reports at least one violation on referee, strict, lockstep, cuda, metal"
 feature = "nc-1520"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1521"
@@ -4516,7 +4518,7 @@ defect = "Order simultaneous independent events by arrival instead of their cano
 expect = "MR-17 reports at least one violation on referee, strict, lockstep"
 feature = "nc-1521"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1522"
@@ -4528,7 +4530,7 @@ defect = "Read sensor truth from a pending packet while constructing the actor i
 expect = "MR-18 reports at least one violation on referee, strict, lockstep, cuda, metal"
 feature = "nc-1522"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1523"
@@ -4540,7 +4542,7 @@ defect = "Compose the raw margins before dividing by each atom's declared scale.
 expect = "MR-19 reports at least one violation on host"
 feature = "nc-1523"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1524"
@@ -4552,7 +4554,7 @@ defect = "Pad an incomplete history with the first sample and report a determine
 expect = "MR-20 reports at least one violation on host, lockstep"
 feature = "nc-1524"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1525"
@@ -4564,7 +4566,7 @@ defect = "Add a unit penalty per control step instead of integrating the penalty
 expect = "MR-21 reports at least one violation on host, lockstep"
 feature = "nc-1525"
 due = "M4"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1526"
@@ -4576,7 +4578,7 @@ defect = "Omit the stored spring energy source from the port-graph budget."
 expect = "MR-22 reports at least one violation on host, strict"
 feature = "nc-1526"
 due = "M4"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1527"
@@ -4588,7 +4590,7 @@ defect = "Pack family-policy batch slots in file order instead of matching token
 expect = "MR-23 reports at least one violation on lockstep, cuda, metal"
 feature = "nc-1527"
 due = "M4"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1528"
@@ -4600,7 +4602,7 @@ defect = "Transfer parent action heads to child slots by array index instead of 
 expect = "MR-24 reports at least one violation on host, lockstep"
 feature = "nc-1528"
 due = "M4"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1529"
@@ -4612,7 +4614,7 @@ defect = "Tie family-policy weights under the full mechanical group despite asym
 expect = "MR-25 reports at least one violation on lockstep, cuda, metal"
 feature = "nc-1529"
 due = "M4"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1530"
@@ -4624,7 +4626,7 @@ defect = "Mask one side of a contact film transfer so the receiving patch loses 
 expect = "MR-26 reports at least one violation on host, strict, lockstep"
 feature = "nc-1530"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1531"
@@ -4636,7 +4638,7 @@ defect = "Average point speeds by count instead of weighting them by quadrature 
 expect = "MR-27 reports at least one violation on host"
 feature = "nc-1531"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1532"
@@ -4648,7 +4650,7 @@ defect = "Reflect the split-grip robot's angular velocity as a polar vector when
 expect = "MR-28 reports at least one violation on referee, strict, lockstep"
 feature = "nc-1532"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1643"
@@ -4660,6 +4662,7 @@ defect = "Redraw random inputs when a transactional step is rejected instead of 
 expect = "One rejection redraw biases a fair sign to P(+) = 3/4, failing INV-KIN-03, MR-09 (GATE-GAUNT-03), GATE-KIN-04, and GATE-GAUNT-06"
 feature = "cx-144"
 due = "M1"
+state = "obligation"
 
 [[control]]
 id = "NC-1854"
@@ -4671,6 +4674,7 @@ defect = "updated from batch statistics at every control interval instead of at 
 expect = "the two-observers fixture gives -1 and +1 in the pair against 0 alone, and the alone axis fails on GATE-SPARK-15, GATE-GAUNT-03, and GATE-KIN-05"
 feature = "normalizer-in-segment"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-1857"
@@ -4682,6 +4686,7 @@ defect = "draws taken in call order from one sequential stream"
 expect = "design B's push is r1 against design A's r0, so the two designs are pushed differently and fail GATE-SPARK-15 and GATE-GAUNT-03"
 feature = "sequential-stream"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-1858"
@@ -4693,6 +4698,7 @@ defect = "scaling by 10 instead of a power of two"
 expect = "the factor of D*H*D differs from D times the factor of H in at least one bit on GATE-SPARK-18 and GATE-GAUNT-03"
 feature = "chol-scale-by-ten"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-1859"
@@ -4704,7 +4710,7 @@ defect = "Split the kernel reduction tree at the bucket midpoint even when the a
 expect = "MR-01 reports at least one violation on strict, lockstep, cuda, metal"
 feature = "nc-1859"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1860"
@@ -4716,7 +4722,7 @@ defect = "Load a mixed cohort's parameter row after its first use in the step."
 expect = "MR-02 reports at least one violation on lockstep, cuda, metal"
 feature = "nc-1860"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1861"
@@ -4728,7 +4734,7 @@ defect = "Transport an orbit representative under the full mechanical group even
 expect = "MR-04 reports at least one violation on strict, lockstep"
 feature = "nc-1861"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1862"
@@ -4740,7 +4746,7 @@ defect = "Omit the second moment from the mission-observable projection digest u
 expect = "MR-05 reports at least one violation on host, strict"
 feature = "nc-1862"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1863"
@@ -4752,7 +4758,7 @@ defect = "Use a length scale of ten in the power-of-two similarity transform."
 expect = "MR-06 reports at least one violation on host, strict, lockstep, cuda, metal"
 feature = "nc-1863"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1864"
@@ -4764,7 +4770,7 @@ defect = "Strip the in-flight packet queue from the checkpoint used as the inter
 expect = "MR-08 reports at least one violation on referee, strict, lockstep, cuda, metal"
 feature = "nc-1864"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1865"
@@ -4776,7 +4782,7 @@ defect = "Give a newly addressed fork its parent's stream identifiers."
 expect = "MR-08 reports at least one violation on referee, strict, lockstep, cuda, metal"
 feature = "nc-1865"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1866"
@@ -4788,7 +4794,7 @@ defect = "Omit packet delivery time from the verdict cache key during edit reval
 expect = "MR-10 reports at least one violation on host, daemon"
 feature = "nc-1866"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1867"
@@ -4800,7 +4806,7 @@ defect = "Transfer a verdict on an artifact hash match without checking the pola
 expect = "MR-11 reports at least one violation on host, auditor"
 feature = "nc-1867"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1868"
@@ -4812,7 +4818,7 @@ defect = "Drop a consumed input from an incremental compilation key so edits can
 expect = "MR-12 reports at least one violation on host, strict"
 feature = "nc-1868"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1869"
@@ -4824,7 +4830,7 @@ defect = "Ignore the request index when deriving campaign clusters and spend the
 expect = "MR-13 reports at least one violation on host, daemon"
 feature = "nc-1869"
 due = "M3"
-state = "runnable"
+state = "obligation"
 
 [[control]]
 id = "NC-1870"
@@ -4836,7 +4842,7 @@ defect = "Peek at the fixed-sample sign test after every draw and stop at the fi
 expect = "MR-14 reports at least one violation on host"
 feature = "nc-1870"
 due = "M2"
-state = "runnable"
+state = "obligation"
 
 # N38b-30: negative controls owed by the 26 known-answer rows of Conventions (6),
 # Lemma (6), Marrow (7, including KA-239), and Skeleton (7).
@@ -5786,6 +5792,7 @@ defect = "Fit a similarity scale factor alongside translation and yaw during est
 expect = "On truth (s, 0, 0) vs estimate (2s, 0, 0) for s in [0, 1] m, similarity fit reports 0 m drift instead of 1 m and fails to refuse with FROB-REF-464 on GATE-REFLEX-03"
 feature = "score_with_similarity_fit"
 due = "M1"
+state = "obligation"
 removed_check = "FROB-REF-464 four-parameter rigid-gauge (translation + yaw only) alignment refusal check"
 
 [[control]]
@@ -5798,6 +5805,7 @@ defect = "Report an unconverged cone solver run as infeasible without a verified
 expect = "Unconverged solver output is labelled infeasible without a valid rational certificate (unlike y = (0.5, -1) with y^T b = -5 N) and fails GATE-REFLEX-05"
 feature = "unconverged_reported_infeasible"
 due = "M3"
+state = "obligation"
 
 [[control]]
 id = "NC-2578"
@@ -5809,6 +5817,7 @@ defect = "Substitute the lower linear rows of the space-frame screw Jacobian for
 expect = "Two-link arm wrench bound disagrees with exact 25/3 N (8.3333 N) from J_p = [[-0.3, -0.3], [0.4, 0.0]] and fails GATE-REFLEX-08"
 feature = "space_frame_rows_as_point_jacobian"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2579"
@@ -5820,6 +5829,7 @@ defect = "Assemble the gait monodromy solely on the symmetric subspace Fix(K) an
 expect = "At T = 1 reports stable with multiplier exp(-1) = 0.367879 while missing the unstable antisymmetric multiplier exp(+1) = 2.718282 and failing to mark the restricted result incomplete on GATE-GAIT-01"
 feature = "monodromy_on_fixed_subspace"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2580"
@@ -5831,6 +5841,7 @@ defect = "Resolve simultaneous multi-contact impacts sequentially in a fixed sup
 expect = "Uniform bar fixture at beta = 1/3 reports rocking with first-end speed v/4 and energy ratio 1/16 instead of rest and fails GATE-GAIT-02"
 feature = "forced_impact_order"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2581"
@@ -5842,6 +5853,7 @@ defect = "Compute T_ub from payload translational inertia (8 kg) alone and omit 
 expect = "Energy budget omits 50 kg reflected rotor mass against the 8 kg cart and shows an unbudgeted kinetic-energy exceedance on GATE-SHIELD-01"
 feature = "payload_only_kinetic_term"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2582"
@@ -5853,6 +5865,7 @@ defect = "Project u_pi onto the unconstrained half-space and post-clip to the ac
 expect = "Returns (1, 0.25) with u_1 + u_2 = 1.25 < 1.5 instead of exact breakpoint minimizer (1, 0.5) at lambda = 0.5 and fails GATE-SHIELD-02"
 feature = "project_then_clip"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2583"
@@ -5864,6 +5877,7 @@ defect = "Estimate monitor miss rate delta_1 from the monitor's own alarm log in
 expect = "Blind-monitor fixture reports delta_1 = 0 with 0 silent breaches instead of the independent hidden-state miss rate and fails GATE-SHIELD-03 and GATE-SHIELD-04"
 feature = "self_labelled_miss_rate"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2584"
@@ -5875,6 +5889,7 @@ defect = "Accept skill refinement existentially when any one target successor ma
 expect = "Target with successors {stable, fall} is admitted as refining {stable} without raising FROB-REF-444 on uncovered successor fall and fails GATE-REFLEX-08"
 feature = "refine_by_selecting_branch"
 due = "M4"
+state = "obligation"
 removed_check = "FROB-REF-444 universal-successor alternating-simulation refinement check"
 
 [[control]]
@@ -5887,6 +5902,7 @@ defect = "Use fixed-base pullback tau = J^T F on a floating-base robot and ignor
 expect = "Admits a 50 N horizontal push on the 10 kg mu_min = 0.4 floor fixture where floor friction caps reaction at 39.24 N (50 > 39.24) and fails GATE-REFLEX-08"
 feature = "fixed_base_pullback_on_floating_base"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2586"
@@ -5898,6 +5914,7 @@ defect = "Tie controller weights under the mechanical group Gamma_mech instead o
 expect = "Tied deterministic controller fails the two-latch symmetry-breaking fixture and loses return on the one-sided slippery patch without raising FROB-REF-461 on GATE-REFLEX-07"
 feature = "tie_under_gamma_mech"
 due = "M4"
+state = "obligation"
 removed_check = "FROB-REF-461 usable symmetry group Gamma_use stabilizer-intersection check"
 
 [[control]]
@@ -5910,6 +5927,7 @@ defect = "Submit un-frozen mpc-sample screening episodes as a formal acceptance 
 expect = "Acceptance qualification admits un-frozen mpc-sample screening episodes (299-episode cost trap) instead of refusing with FROB-REF-817 on GATE-REFLEX-06"
 fixture = "crates/frob-conformance/fixtures/reflex/cx_245_planted_acceptance_request.toml"
 due = "M4"
+state = "obligation"
 removed_check = "FROB-REF-817 admission check refusing sampling-controller episodes as acceptance evidence without a frozen planner record"
 
 [[control]]
@@ -5922,6 +5940,7 @@ defect = "Admit a lifted bilinear planning model solely on zero training residua
 expect = "Fit (0, 0, 1) with zero residual on {-1, 0, 1} is admitted despite predicting 0.25 vs truth 0.5 at x = 0.5 and fails GATE-REFLEX-10"
 feature = "admit_on_training_residual"
 due = "M6"
+state = "obligation"
 
 [[control]]
 id = "NC-2589"
@@ -5933,6 +5952,7 @@ defect = "Permit an untimely friction assumption to be listed as monitored inste
 expect = "Cart at 2.0 m/s braking at s <= 0.45 m in the mu = 0.3 world crosses at 1.162 m/s and stops 0.2296 m beyond the line, failing GATE-SHIELD-06"
 feature = "list_untimely_assumption_as_monitored"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2590"
@@ -5944,6 +5964,7 @@ defect = "Drop the inter-sample margin term L*dt from the discrete-tick barrier 
 expect = "At s = 0.70 m, dt = 0.02 s, barrier h = 0.0204 permits coasting to s = 0.66 m and braking stops 0.0196 m beyond the line (within v*dt = 0.04 m), failing GATE-SHIELD-06"
 feature = "drop_intersample_term"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2591"
@@ -5955,6 +5976,7 @@ defect = "Offer episodes from a model-privileged planner that reads the plant fr
 expect = "Admits 299 privileged episodes (0 failures) for a nominal-mu controller that overruns by 0.612 m on every mu = 0.2 world instead of refusing with FROB-REF-817 on GATE-REFLEX-11"
 fixture = "crates/frob-conformance/fixtures/reflex/cx_516_privileged_run_offered.toml"
 due = "M3"
+state = "obligation"
 removed_check = "FROB-REF-817 lane condition 1 (not model-privileged) check refusing privileged-planner episodes as acceptance evidence"
 
 [[control]]
@@ -5967,6 +5989,7 @@ defect = "Run the fixed-period stroboscopic fold test on an autonomous limit cyc
 expect = "Reports det(I - M) = 0 as a false fold on the planar autonomous loop instead of refusing fixed-period shooting with FROB-REF-802 and using the section multiplier exp(-2*pi*mu) on GATE-GAIT-04"
 feature = "stroboscopic_on_autonomous_loop"
 due = "M4"
+state = "obligation"
 removed_check = "FROB-REF-802 phase-source refusal of fixed-period stroboscopic shooting on autonomous loops"
 
 [[control]]
@@ -5979,6 +6002,7 @@ defect = "Certify switched stride-sequence stability from per-mode spectral radi
 expect = "Labels the alternating (A, B) sequence stable despite cycle-product eigenvalue 3/4 + 1/sqrt(2) = 1.457107 (growth 1.2071 per stride) and fails GATE-GAIT-05"
 feature = "per_mode_multiplier_test"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2594"
@@ -5990,6 +6014,7 @@ defect = "Accept sampled damping gain K_d without enforcing 2*M_bar - h*K_d >= 0
 expect = "Admits K_d = 300 N*s/m at h = 10 ms on m = 1 kg (2 - 3 = -1 < 0), driving v to -2 m/s and increasing kinetic energy by +1.5 J (0.5 J -> 2.0 J) and failing GATE-SHIELD-07"
 feature = "damping_gain_above_bound"
 due = "M4"
+state = "obligation"
 removed_check = "sampled damping passivity bound 2*M_bar - h*K_d >= 0 refusal check"
 
 [[control]]
@@ -6002,6 +6027,7 @@ defect = "Compute held-command work as initial power F*v*h and omit the quadrati
 expect = "Predicts -3 J instead of +1.5 J (= -3 + 4.5 J) on the 1 kg slider with F = -300 N, v = +1 m/s, h = 10 ms and fails GATE-SHIELD-07"
 feature = "work_as_initial_power"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2596"
@@ -6013,6 +6039,7 @@ defect = "Apply the undelayed passivity bound kappa < 2 to a loop with one tick 
 expect = "Admits kappa = 3/2 under one tick of actuation latency where companion matrix [[1, -kappa], [1, 0]] diverges with spectral radius sqrt(3/2) = 1.224745 and fails GATE-SHIELD-07"
 feature = "undelayed_bound_on_delayed_loop"
 due = "M4"
+state = "obligation"
 
 [[control]]
 id = "NC-2597"
@@ -6096,6 +6123,7 @@ defect = "Merge terminated and truncated into a single done flag in the advantag
 expect = "Truncation row of the fixture returns bootstrap target 0 instead of 9.9 (gamma * V = 0.99 * 10) and fails GATE-CORTEX-06 and GATE-CORTEX-07"
 feature = "cx-246"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2604"
@@ -6107,6 +6135,7 @@ defect = "Declare a task running penalty as 1 per control step instead of a time
 expect = "10 s episode totals diverge across rates (500 at 50 Hz vs 1,000 at 100 Hz) where the rate form gives one total, failing GATE-CORTEX-06"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_247_per_step_reward.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2605"
@@ -6118,6 +6147,7 @@ defect = "Replace physical discount exp(-beta * dt) with one fixed per-step gamm
 expect = "10 ms discounted value row reads 1.0*r instead of 1.995*r (near r/beta = 1.990*r) and fails GATE-CORTEX-07"
 feature = "cx-248"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2606"
@@ -6129,6 +6159,7 @@ defect = "Score actions collected under clipped-with-endpoint-mass using latent-
 expect = "Likelihood ratio at +1 reads 1.64872 instead of registered 3.15149 and fails to refuse with FROB-REF-527, failing GATE-CORTEX-07"
 feature = "cx-249"
 due = "M2"
+state = "obligation"
 removed_check = "FROB-REF-527 law-mixture refusal check separating clipped-with-endpoint-mass from latent-then-limit action likelihood"
 
 [[control]]
@@ -6177,6 +6208,7 @@ defect = "Average per-shard gradient means instead of summing gradients and divi
 expect = "Shards [1] and [0, 0, 0] report mean 0.5 instead of global mean 0.25, failing GATE-CORTEX-08"
 feature = "cx-253"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2611"
@@ -6188,6 +6220,7 @@ defect = "Normalize advantages using each shard's own local variance instead of 
 expect = "Shards {0, 0} and {4} produce per-shard variance 0 (division by zero or unnormalized output) instead of global mean 4/3 and variance 32/9, failing GATE-CORTEX-08"
 feature = "cx-254"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2612"
@@ -6199,6 +6232,7 @@ defect = "Copy signed byte strides verbatim as unsigned element strides without 
 expect = "Contiguous 2x2 f32 strides (8, 4) read element 12 instead of element 3 in bounds on a 16-element buffer and fail to refuse negative stride (8, -4) with FROB-REF-547, failing GATE-CORTEX-09"
 feature = "cx-255"
 due = "M2"
+state = "obligation"
 removed_check = "FROB-REF-547 unrepresentable negative/mixed stride boundary refusal check"
 
 [[control]]
@@ -6211,6 +6245,7 @@ defect = "Evaluate the minimum over unscaled mixed-unit requirement atoms (metre
 expect = "Binding atom flips from clearance (0.05 m) to thermal (12 K) when clearance is written as 50 mm, whereas normalized margins 0.5 and 1.2 keep clearance binding, failing GATE-CORTEX-10"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_256_unscaled_margin.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2614"
@@ -6222,6 +6257,7 @@ defect = "Submit an exported checkpoint with an all-zero policy head as a traine
 expect = "Zero-weight policy head fails the return threshold, and a training gate record without negative controls fails admission with FROB-REF-544 on GATE-CORTEX-01 and GATE-CORTEX-14"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_257_zero_weight_policy.toml"
 due = "M2"
+state = "obligation"
 removed_check = "FROB-REF-544 training gate return-threshold and mandatory-control enforcement check (INV-CORTEX-05)"
 
 [[control]]
@@ -6234,6 +6270,7 @@ defect = "Plant a trained finalist whose ranking advantage relies on sqrt(2) dia
 expect = "Diagonal-traction finalist flips the ranking, is flagged law-sensitive with ranking typed model-conditional, and fails FROB-REF-830 rank-robustness admission on GATE-CORTEX-04 and GATE-CORTEX-15"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_258_diagonal_friction_finalist.toml"
 due = "M2"
+state = "obligation"
 removed_check = "FROB-REF-830 circular-cone finalist rank-robustness check flagging box-cone diagonal exploits as model-conditional"
 
 [[control]]
@@ -6258,6 +6295,7 @@ defect = "Wire previous shaped reward into the actor input vector outside the ac
 expect = "Delayed-velocity docking exclusion flips (-7/8 vs -3/4 reveals hidden gain g in {1, 2}) and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
 fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_1_prev_reward.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2618"
@@ -6269,6 +6307,7 @@ defect = "Expose a hidden dynamics parameter through an env info field readable 
 expect = "Actor exploits hidden dynamics parameter from info field and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
 fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_2_info_hidden_param.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2619"
@@ -6280,6 +6319,7 @@ defect = "Compute an actor-visible action mask from hidden state outside the E-1
 expect = "Hidden-state action mask leaks latent world identity and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
 fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_3_hidden_action_mask.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2620"
@@ -6291,6 +6331,7 @@ defect = "Deliver a termination flag early from future/hidden state outside the 
 expect = "Early termination flag leaks hidden termination state and fails the causal leak test in 100 of 100 seeds on GATE-CORTEX-19"
 fixture = "crates/frob-conformance/fixtures/cortex/leak_cortex_4_early_termination.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2621"
@@ -6302,6 +6343,7 @@ defect = "Replace error-controlled attainment with the unadjusted first-crossing
 expect = "Policy with true rate 0.89 below target 0.90 falsely reports attainment in about 78.5% (0.78548) of 2,000 simulated trainings, failing GATE-CORTEX-20 and GATE-CORTEX-05"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_510_first_crossing_attainment.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2622"
@@ -6313,6 +6355,7 @@ defect = "Accept a k = 2 (top 5%) selecting rung solely on Kendall tau = 41/45 (
 expect = "Forty-design fixture with true #1 ranked third discards the winner at k = 2 (must fail retention refusal check) while accepting k = 3 on GATE-CORTEX-21"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_511_forty_design_rung.toml"
 due = "M2"
+state = "obligation"
 removed_check = "GATE-CORTEX-21 winner-containment and regret retention-cut refusal check at k = 2"
 
 [[control]]
@@ -6325,6 +6368,7 @@ defect = "Force short-horizon differentiable rollout window to K = 128 with the 
 expect = "Perturbation growth reaches exp(0.16 * 128) = 7.84e8, median cosine against paired central differences falls below 0.5, and run fails to switch to stencil or stop on GATE-CORTEX-22"
 fixture = "crates/frob-conformance/fixtures/cortex/cx_512_long_horizon_gradient.toml"
 due = "M2"
+state = "obligation"
 
 [[control]]
 id = "NC-2624"

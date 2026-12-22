@@ -340,10 +340,15 @@ fn seven_records_validate() {
         check_manifest_declares_feature(&root, "frob-conformance", feat)
             .unwrap_or_else(|e| panic!("{nc_id} manifest feature check failed: {e}"));
 
-        // Must never appear in `default` or `gauntlet-mutations` umbrella.
+        // Must live in src/planted.rs (selected via FROB_PLANTED), never as a per-defect
+        // Cargo feature or inside `default` / `gauntlet-mutations`.
         assert!(
-            manifest_text.contains(&format!("{feat} = []")),
-            "{feat} must be an isolated empty feature (never implying or inside gauntlet-mutations)"
+            !manifest_text.contains(&format!("{feat} =")),
+            "{feat} must not remain as a per-defect Cargo feature after RC2-43 conversion"
+        );
+        assert!(
+            manifest_text.contains("planted = ["),
+            "frob-conformance/Cargo.toml must declare the single `planted` feature"
         );
 
         // Routes directly to `g1_known_answers -- KA-0nn`.

@@ -9,8 +9,8 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0002 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::controls::validate |
 | NC-0003 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | obligation | — | N38a-09:pilot-missing-falsifier |
 | NC-0004 | GATE-GAUNT-10 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::controls::check_registry |
-| NC-0398 | KA-612 | GATE-ARENA-05 | planted-input | M1 | runnable | — | N24b-01:eval-preanalyze-unreachable-tie |
-| NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | runnable | — | N24b-01:eval-preanalyze-power |
+| NC-0398 | KA-612 | GATE-ARENA-05 | planted-input | M1 | obligation | — | N24b-01:eval-preanalyze-unreachable-tie |
+| NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | obligation | — | N24b-01:eval-preanalyze-power |
 | NC-0412 | CX-262 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-actuate::stage::integrate |
 | NC-0413 | KA-800 | GATE-CHRON-07 | planted-input | M2 | runnable | — | frob-core::hist::two_centroid_sketch |
 | NC-0414 | GATE-SPARK-00 | GATE-SPARK-00 | planted-input | M0 | obligation | — | N21c-30:spark-00-prelude-contraction-on |
@@ -160,17 +160,17 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0574 | GATE-FID-09 | GATE-FID-09 | planted-input | M1 | runnable | — | frob-conformance::known_answers::corrected::wheel_at_lip |
 | NC-0575 | GATE-FID-09 | GATE-FID-09 | planted-input | M4 | runnable | — | frob-conformance::known_answers::corrected::plate_sinkage |
 | NC-0576 | GATE-FID-09 | GATE-FID-09 | planted-input | M8 | runnable | — | frob-conformance::known_answers::corrected::continuation_root_reality |
-| NC-0577 | MR-C01 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-algebra::symmetry::apply_action |
-| NC-0578 | MR-C02 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::observation::invariant |
-| NC-0579 | MR-C03 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-lie::se3::coadjoint_wrench |
-| NC-0580 | MR-C04 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-kir::units::gravity |
-| NC-0581 | MR-C05 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-dyn::integrator::stage |
-| NC-0582 | MR-C06 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::batch::stream_address |
-| NC-0583 | MR-C07 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-kernels::reduce::padding |
-| NC-0584 | MR-C08 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-scene::field::interpolate |
-| NC-0585 | MR-C09 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-chronicle::snapshot::capture |
-| NC-0586 | MR-C10 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-design::edit::canonicalize |
-| NC-0587 | MR-C11 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-design::mirror::revolute_axis |
+| NC-0577 | MR-C01 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-algebra::symmetry::apply_action |
+| NC-0578 | MR-C02 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-sense::observation::invariant |
+| NC-0579 | MR-C03 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-lie::se3::coadjoint_wrench |
+| NC-0580 | MR-C04 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-kir::units::gravity |
+| NC-0581 | MR-C05 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-dyn::integrator::stage |
+| NC-0582 | MR-C06 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-phylum::batch::stream_address |
+| NC-0583 | MR-C07 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-kernels::reduce::padding |
+| NC-0584 | MR-C08 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-scene::field::interpolate |
+| NC-0585 | MR-C09 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-chronicle::snapshot::capture |
+| NC-0586 | MR-C10 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-design::edit::canonicalize |
+| NC-0587 | MR-C11 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-design::mirror::revolute_axis |
 | NC-0588 | GATE-TETHER-01 | GATE-TETHER-01 | a-a | M3 | obligation | — | BD-313:tether-01-null-agent |
 | NC-0589 | GATE-TETHER-01 | GATE-TETHER-01 | planted-input | M3 | obligation | — | BD-313:tether-01-budget-violation |
 | NC-0590 | GATE-TETHER-02 | GATE-TETHER-02 | mutation | M1 | obligation | — | BD-137:tether-02-hand-added-flag |
@@ -237,17 +237,17 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0651 | KA-879 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_879 |
 | NC-0652 | KA-880 | GATE-GAUNT-10 | planted-input | M4 | runnable | — | frob-conformance::control_runner::register_ka::ka_880 |
 | NC-0653 | KA-881 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_881 |
-| NC-0654 | SAFE-X05 | GATE-SAFE-01 | mutation | M1 | runnable | — | frob-core::auth::NoAuthorization reader (N37-23, BD-303, N37-24) |
-| NC-0655 | SAFE-X02 | GATE-SAFE-02 | mutation | M1 | runnable | — | frob-design::show (N37p4-01 at M1; N37-04, BD-304, N37-10) |
-| NC-0656 | SAFE-X06 | GATE-SAFE-03 | mutation | M3 | runnable | — | frob-arena::qualify::isolation_layers (N37-16) |
-| NC-0657 | SAFE-X04 | GATE-SAFE-04 | mutation | M3 | runnable | — | frob-chronicle::marks::still_writer (N37-17, BD-305, N37-21) |
-| NC-0658 | SAFE-X04 | GATE-SAFE-05 | mutation | M3 | runnable | — | frob-chronicle::marks::licence_join (N37-17, N37-18, BD-305, N37-21) |
-| NC-0659 | SAFE-X10 | GATE-SAFE-06 | planted-input | M2 | runnable | — | frob-kernels::cache::verify_digest (N37-22, BD-306) |
-| NC-0660 | SAFE-X08 | GATE-SAFE-07 | mutation | M1 | runnable | — | frob-io::stl::reader (N37-05, N37-06, BD-307) |
-| NC-0661 | SAFE-X09 | GATE-SAFE-07 | planted-input | M2 | runnable | — | frob-io::weights::loader (N37-03, N37-07) |
-| NC-0662 | SAFE-X03 | GATE-SAFE-08 | mutation | M1 | runnable | — | frob-core::claim::ClaimProduct::combine (N37-25, BD-308, N37-27) |
-| NC-0663 | SAFE-X07 | GATE-SAFE-09 | mutation | M3 | runnable | — | frob-verbs::evidence::admit_determinism (N37-28, N37-29) |
-| NC-0664 | SAFE-X01 | GATE-SAFE-10 | mutation | M1 | runnable | — | frob-verbs::jail::resolve (N37-11, N37-12) |
+| NC-0654 | SAFE-X05 | GATE-SAFE-01 | mutation | M1 | obligation | — | frob-core::auth::NoAuthorization reader (N37-23, BD-303, N37-24) |
+| NC-0655 | SAFE-X02 | GATE-SAFE-02 | mutation | M1 | obligation | — | frob-design::show (N37p4-01 at M1; N37-04, BD-304, N37-10) |
+| NC-0656 | SAFE-X06 | GATE-SAFE-03 | mutation | M3 | obligation | — | frob-arena::qualify::isolation_layers (N37-16) |
+| NC-0657 | SAFE-X04 | GATE-SAFE-04 | mutation | M3 | obligation | — | frob-chronicle::marks::still_writer (N37-17, BD-305, N37-21) |
+| NC-0658 | SAFE-X04 | GATE-SAFE-05 | mutation | M3 | obligation | — | frob-chronicle::marks::licence_join (N37-17, N37-18, BD-305, N37-21) |
+| NC-0659 | SAFE-X10 | GATE-SAFE-06 | planted-input | M2 | obligation | — | frob-kernels::cache::verify_digest (N37-22, BD-306) |
+| NC-0660 | SAFE-X08 | GATE-SAFE-07 | mutation | M1 | obligation | — | frob-io::stl::reader (N37-05, N37-06, BD-307) |
+| NC-0661 | SAFE-X09 | GATE-SAFE-07 | planted-input | M2 | obligation | — | frob-io::weights::loader (N37-03, N37-07) |
+| NC-0662 | SAFE-X03 | GATE-SAFE-08 | mutation | M1 | obligation | — | frob-core::claim::ClaimProduct::combine (N37-25, BD-308, N37-27) |
+| NC-0663 | SAFE-X07 | GATE-SAFE-09 | mutation | M3 | obligation | — | frob-verbs::evidence::admit_determinism (N37-28, N37-29) |
+| NC-0664 | SAFE-X01 | GATE-SAFE-10 | mutation | M1 | obligation | — | frob-verbs::jail::resolve (N37-11, N37-12) |
 | NC-0665 | KA-009 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::restricted_mean |
 | NC-0666 | KA-010 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::step_share_ceiling |
 | NC-0667 | KA-011 | GATE-TENFOLD-09, GATE-GAUNT-02 | mutation | M0 | runnable | — | frob-conformance::thesis::calc::cycle_ratio |
@@ -312,19 +312,19 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1456 | KA-188 | GATE-AUGUR-11 | mutation | M4 | obligation | — | two-law-probe |
 | NC-1457 | KA-189 | GATE-AUGUR-16 | planted-input | M4 | obligation | — | shared-surface-dominance |
 | NC-1458 | KA-190 | GATE-AUGUR-16 | mutation | M4 | obligation | — | branch-coverage |
-| NC-1459 | CX-326 | GATE-GROUND-02 | mutation | M5 | runnable | — | the clock fit of frob-ground |
-| NC-1460 | CX-327 | GATE-GROUND-02, GATE-GROUND-03 | mutation | M5 | runnable | — | the card writer of frob-ground |
-| NC-1461 | CX-328 | GATE-GROUND-03 | mutation | M5 | runnable | — | the fit guard of frob-ground |
-| NC-1462 | CX-329 | GATE-GROUND-03 | planted-input | M5 | runnable | — | the identifiability analysis and the fit guard |
-| NC-1463 | CX-330 | GATE-GROUND-06 | mutation | M5 | runnable | — | frob-ground::band::bucket_key |
-| NC-1464 | CX-331 | GATE-GROUND-04, GATE-GROUND-05 | mutation | M5 | runnable | — | ground.score |
-| NC-1465 | CX-332 | GATE-GROUND-04 | mutation | M5 | runnable | — | the admission of an identified card |
-| NC-1466 | CX-333 | GATE-GROUND-05 | planted-input | M5 | runnable | — | the prediction registrar |
-| NC-1467 | CX-334 | GATE-GROUND-01 | planted-input | M1 | runnable | — | the Reality line of GATE-GROUND-01 (rows 26 to 30 of BD-139's battery) |
-| NC-1468 | CX-335 | GATE-GROUND-01 | planted-input | M1 | runnable | — | the Reality citation check of GATE-GROUND-01 (rows 31 to 35 of BD-139's battery) |
-| NC-1469 | CX-556 | GATE-GROUND-11 | mutation | M5 | runnable | — | the alias-9 fit |
-| NC-1470 | CX-557 | GATE-GROUND-06 | mutation | M5 | runnable | — | the band authorization for a new unit |
-| NC-1471 | CX-558 | GATE-GROUND-08 | mutation | M5 | runnable | — | the as-built similarity registration |
+| NC-1459 | CX-326 | GATE-GROUND-02 | mutation | M5 | obligation | — | the clock fit of frob-ground |
+| NC-1460 | CX-327 | GATE-GROUND-02, GATE-GROUND-03 | mutation | M5 | obligation | — | the card writer of frob-ground |
+| NC-1461 | CX-328 | GATE-GROUND-03 | mutation | M5 | obligation | — | the fit guard of frob-ground |
+| NC-1462 | CX-329 | GATE-GROUND-03 | planted-input | M5 | obligation | — | the identifiability analysis and the fit guard |
+| NC-1463 | CX-330 | GATE-GROUND-06 | mutation | M5 | obligation | — | frob-ground::band::bucket_key |
+| NC-1464 | CX-331 | GATE-GROUND-04, GATE-GROUND-05 | mutation | M5 | obligation | — | ground.score |
+| NC-1465 | CX-332 | GATE-GROUND-04 | mutation | M5 | obligation | — | the admission of an identified card |
+| NC-1466 | CX-333 | GATE-GROUND-05 | planted-input | M5 | obligation | — | the prediction registrar |
+| NC-1467 | CX-334 | GATE-GROUND-01 | planted-input | M1 | obligation | — | the Reality line of GATE-GROUND-01 (rows 26 to 30 of BD-139's battery) |
+| NC-1468 | CX-335 | GATE-GROUND-01 | planted-input | M1 | obligation | — | the Reality citation check of GATE-GROUND-01 (rows 31 to 35 of BD-139's battery) |
+| NC-1469 | CX-556 | GATE-GROUND-11 | mutation | M5 | obligation | — | the alias-9 fit |
+| NC-1470 | CX-557 | GATE-GROUND-06 | mutation | M5 | obligation | — | the band authorization for a new unit |
+| NC-1471 | CX-558 | GATE-GROUND-08 | mutation | M5 | obligation | — | the as-built similarity registration |
 | NC-1472 | CX-559 | GATE-GROUND-08 | mutation | M5 | obligation | — | the as-built registration report |
 | NC-1473 | CX-560 | GATE-GROUND-01 | mutation | M5 | obligation | — | ground.ingest |
 | NC-1474 | CX-561 | GATE-GROUND-05 | mutation | M5 | obligation | — | the manifest validator of ground.ingest |
@@ -332,7 +332,7 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1476 | CX-563 | GATE-GROUND-04 | mutation | M5 | obligation | — | the fixed identification order |
 | NC-1477 | CX-564 | GATE-GROUND-04 | mutation | M5 | obligation | — | the correlated draws of a card version |
 | NC-1478 | CX-565 | GATE-GROUND-04 | mutation | M5 | obligation | — | the discrepancy floor |
-| NC-1479 | CX-566 | GATE-GROUND-04 | planted-world | M5 | runnable | — | the rehearsal's omitted-law world |
+| NC-1479 | CX-566 | GATE-GROUND-04 | planted-world | M5 | obligation | — | the rehearsal's omitted-law world |
 | NC-1480 | CX-567 | GATE-GROUND-07 | mutation | M5 | obligation | — | the drift monitor |
 | NC-1481 | CX-568 | GATE-GROUND-09 | mutation | M5 | obligation | — | the replication-kit builder |
 | NC-1482 | CX-569 | GATE-GROUND-09 | mutation | M5 | obligation | — | the replication-kit builder |
@@ -340,24 +340,24 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1484 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:renderer-omits-line |
 | NC-1485 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:guard-no-min-count |
 | NC-1486 | GATE-GROUND-01 | GATE-GROUND-01 | mutation | M1 | obligation | — | BD-139:synthetic-not-sticky |
-| NC-1487 | CX-200 | GATE-SENS-04, GATE-GAUNT-03 | mutation | M1 | runnable | — | frob-sensorium clock contract (BD-078) and MR-15 rational scheduler |
-| NC-1488 | CX-201 | GATE-SENS-04 | mutation | M1 | runnable | — | force-torque exposure window membership (N20a-16, N20a-06, N20b-39) |
+| NC-1487 | CX-200 | GATE-SENS-04, GATE-GAUNT-03 | mutation | M1 | obligation | — | frob-sensorium clock contract (BD-078) and MR-15 rational scheduler |
+| NC-1488 | CX-201 | GATE-SENS-04 | mutation | M1 | obligation | — | force-torque exposure window membership (N20a-16, N20a-06, N20b-39) |
 | NC-1489 | CX-202 | GATE-SENS-06 | mutation | M3 | obligation | — | camera pose interpolation across impact boundaries (N20a-07, BD-188) |
-| NC-1490 | CX-203 | GATE-SENS-07 | mutation | M3 | runnable | — | per-region dropout latent model (N20a-24) |
-| NC-1491 | CX-204 | GATE-SENS-07 | mutation | M3 | runnable | — | active-sensor optical volume attenuation (N20a-22) |
-| NC-1492 | CX-205 | GATE-SENS-08, GATE-SENS-09 | planted-world | M3 | runnable | — | global distinguishability / alias-witness checker (N20a-39, N20a-47) |
-| NC-1493 | CX-206 | GATE-SENS-09 | planted-world | M3 | runnable | — | causal alias-witness checker (N20a-37, N20a-48) |
-| NC-1494 | CX-208 | GATE-SENS-09, GATE-SENS-13 | mutation | M3 | runnable | — | docking packet-deadline causality check (N20b-13) |
-| NC-1495 | CX-209 | GATE-SENS-10 | mutation | M3 | runnable | — | closed-loop equivariance symmetry guard (N20b-02, BD-241) |
-| NC-1496 | CX-211 | GATE-SENS-11 | mutation | M3 | runnable | — | pairwise calibration fault localizer (N20b-05) |
-| NC-1497 | CX-212 | GATE-SENS-11 | mutation | M3 | runnable | — | weighted calibration consistency projector (N20b-05) |
-| NC-1498 | CX-213 | GATE-SENS-13 | mutation | M3 | runnable | — | docking boundary predicate epsilon < (U + 1/2)/4 (N20b-13) |
-| NC-1499 | CX-214 | GATE-SENS-13 | mutation | M3 | runnable | — | docking verdict binding check (N20b-14) |
-| NC-1500 | CX-215 | GATE-SENS-03 | mutation | M1 | runnable | — | keyed sensor noise stream generator (BD-215) |
-| NC-1501 | CX-571 | GATE-SENS-15 | mutation | M3 | runnable | — | ordered sensor signal chain (N20b-28) |
-| NC-1502 | CX-572 | GATE-SENS-16 | mutation | M3 | runnable | — | payload and self-occlusion visibility raycaster (N20b-32) |
-| NC-1503 | CX-573 | GATE-SENS-18 | mutation | M3 | runnable | — | modulo encoder unwrapper (N20b-40) |
-| NC-1504 | CX-574 | GATE-SENS-18 | mutation | M3 | runnable | — | six-axis force-torque distal momentum-balance sensor (N20b-41) |
+| NC-1490 | CX-203 | GATE-SENS-07 | mutation | M3 | obligation | — | per-region dropout latent model (N20a-24) |
+| NC-1491 | CX-204 | GATE-SENS-07 | mutation | M3 | obligation | — | active-sensor optical volume attenuation (N20a-22) |
+| NC-1492 | CX-205 | GATE-SENS-08, GATE-SENS-09 | planted-world | M3 | obligation | — | global distinguishability / alias-witness checker (N20a-39, N20a-47) |
+| NC-1493 | CX-206 | GATE-SENS-09 | planted-world | M3 | obligation | — | causal alias-witness checker (N20a-37, N20a-48) |
+| NC-1494 | CX-208 | GATE-SENS-09, GATE-SENS-13 | mutation | M3 | obligation | — | docking packet-deadline causality check (N20b-13) |
+| NC-1495 | CX-209 | GATE-SENS-10 | mutation | M3 | obligation | — | closed-loop equivariance symmetry guard (N20b-02, BD-241) |
+| NC-1496 | CX-211 | GATE-SENS-11 | mutation | M3 | obligation | — | pairwise calibration fault localizer (N20b-05) |
+| NC-1497 | CX-212 | GATE-SENS-11 | mutation | M3 | obligation | — | weighted calibration consistency projector (N20b-05) |
+| NC-1498 | CX-213 | GATE-SENS-13 | mutation | M3 | obligation | — | docking boundary predicate epsilon < (U + 1/2)/4 (N20b-13) |
+| NC-1499 | CX-214 | GATE-SENS-13 | mutation | M3 | obligation | — | docking verdict binding check (N20b-14) |
+| NC-1500 | CX-215 | GATE-SENS-03 | mutation | M1 | obligation | — | keyed sensor noise stream generator (BD-215) |
+| NC-1501 | CX-571 | GATE-SENS-15 | mutation | M3 | obligation | — | ordered sensor signal chain (N20b-28) |
+| NC-1502 | CX-572 | GATE-SENS-16 | mutation | M3 | obligation | — | payload and self-occlusion visibility raycaster (N20b-32) |
+| NC-1503 | CX-573 | GATE-SENS-18 | mutation | M3 | obligation | — | modulo encoder unwrapper (N20b-40) |
+| NC-1504 | CX-574 | GATE-SENS-18 | mutation | M3 | obligation | — | six-axis force-torque distal momentum-balance sensor (N20b-41) |
 | NC-1505 | GATE-SENS-01 | GATE-SENS-01 | mutation | M2 | obligation | — | N20b-22:ray-distance-for-optical-depth |
 | NC-1506 | GATE-SENS-01 | GATE-SENS-01 | mutation | M2 | obligation | — | BD-099:imu-gravity-applied-twice |
 | NC-1507 | GATE-SENS-02 | GATE-SENS-02 | mutation | M2 | obligation | — | N20b-22:drop-mask-reason |
@@ -373,35 +373,35 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-1517 | GATE-SENS-17 | GATE-SENS-17 | planted-design | M4 | obligation | — | N20b-37:random-mounts-baseline |
 | NC-1518 | GATE-SENS-18 | GATE-SENS-18 | mutation | M2 | obligation | — | N20b-39:rebound-no-jump-term |
 | NC-1519 | GATE-SENS-18 | GATE-SENS-18 | mutation | M2 | obligation | — | N20b-41:loadcell-four-card-mutants |
-| NC-1520 | MR-16 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::checkpoint::restore_packet_queues |
-| NC-1521 | MR-17 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::schedule::order_simultaneous |
-| NC-1522 | MR-18 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-sense::causal::actor_input |
-| NC-1523 | MR-19 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-spec::eval::normalized_robustness |
-| NC-1524 | MR-20 | GATE-GAUNT-03, GATE-CORTEX-10 | mutation | M2 | runnable | — | frob-spec::eval::historically |
-| NC-1525 | MR-21 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::rollout::accumulate_reward |
-| NC-1526 | MR-22 | GATE-GAUNT-03, GATE-SHIELD-01 | mutation | M4 | runnable | — | frob-shield::energy::source_budget |
-| NC-1527 | MR-23 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::family::pack_batch_tokens |
-| NC-1528 | MR-24 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::inherit::transfer_action_heads |
-| NC-1529 | MR-25 | GATE-GAUNT-03 | mutation | M4 | runnable | — | frob-learn::family::tie_observation_weights |
-| NC-1530 | MR-26 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-contact::film::masked_transfer |
-| NC-1531 | MR-27 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::metrics::slip::slip_rate |
-| NC-1532 | MR-28 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::split_grip::mirror_initial_state |
-| NC-1643 | CX-144 | GATE-GAUNT-03, GATE-GAUNT-06, GATE-KIN-04 | mutation | M1 | runnable | — | frob-dyn::step::redraw_on_reject |
-| NC-1854 | CX-368 | GATE-GAUNT-03, GATE-KIN-05, GATE-SPARK-15 | mutation | M2 | runnable | — | the observation normalizer |
-| NC-1857 | CX-371 | GATE-GAUNT-03, GATE-SPARK-15 | mutation | M2 | runnable | — | the stream keying of frob-core |
-| NC-1858 | CX-372 | GATE-GAUNT-03, GATE-SPARK-18 | mutation | M2 | runnable | — | the diagonal scaling K-scale |
-| NC-1859 | MR-01 | GATE-GAUNT-03, GATE-KIN-05, GATE-SPARK-15 | mutation | M2 | runnable | — | frob-kernels::reduce::capacity_shaped_tree |
-| NC-1860 | MR-02 | GATE-GAUNT-03, GATE-KIN-06 | mutation | M2 | runnable | — | frob-phylum::cohort::load_parameter_row |
-| NC-1861 | MR-04 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::orbit::transport |
-| NC-1862 | MR-05 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::quotient::replay_projection_digest |
-| NC-1863 | MR-06 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-phylum::similarity::rescale |
-| NC-1864 | MR-08 | GATE-GAUNT-03, GATE-AUTOPSY-01, GATE-AUTOPSY-02 | mutation | M2 | runnable | — | frob-chronicle::fork::intervention_prefix |
-| NC-1865 | MR-08 | GATE-GAUNT-03, GATE-AUTOPSY-01, GATE-AUTOPSY-02 | mutation | M2 | runnable | — | frob-chronicle::fork::child_streams |
-| NC-1866 | MR-10 | GATE-GAUNT-03, GATE-PHYLUM-05 | mutation | M3 | runnable | — | frob-mission::revalidation::verdict_key |
-| NC-1867 | MR-11 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-mission::revalidation::transfer_verdict |
-| NC-1868 | MR-12 | GATE-GAUNT-03 | mutation | M3 | runnable | — | frob-design::incremental::node_key |
-| NC-1869 | MR-13 | GATE-GAUNT-03, GATE-QUAL-01 | mutation | M3 | runnable | — | frob-arena::qualify::request_clusters_and_level |
-| NC-1870 | MR-14 | GATE-GAUNT-03 | mutation | M2 | runnable | — | frob-arena::study::fixed_n_sign_verdict |
+| NC-1520 | MR-16 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-sense::checkpoint::restore_packet_queues |
+| NC-1521 | MR-17 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-sense::schedule::order_simultaneous |
+| NC-1522 | MR-18 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-sense::causal::actor_input |
+| NC-1523 | MR-19 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-spec::eval::normalized_robustness |
+| NC-1524 | MR-20 | GATE-GAUNT-03, GATE-CORTEX-10 | mutation | M2 | obligation | — | frob-spec::eval::historically |
+| NC-1525 | MR-21 | GATE-GAUNT-03 | mutation | M4 | obligation | — | frob-learn::rollout::accumulate_reward |
+| NC-1526 | MR-22 | GATE-GAUNT-03, GATE-SHIELD-01 | mutation | M4 | obligation | — | frob-shield::energy::source_budget |
+| NC-1527 | MR-23 | GATE-GAUNT-03 | mutation | M4 | obligation | — | frob-learn::family::pack_batch_tokens |
+| NC-1528 | MR-24 | GATE-GAUNT-03 | mutation | M4 | obligation | — | frob-learn::inherit::transfer_action_heads |
+| NC-1529 | MR-25 | GATE-GAUNT-03 | mutation | M4 | obligation | — | frob-learn::family::tie_observation_weights |
+| NC-1530 | MR-26 | GATE-GAUNT-03 | mutation | M3 | obligation | — | frob-contact::film::masked_transfer |
+| NC-1531 | MR-27 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-arena::metrics::slip::slip_rate |
+| NC-1532 | MR-28 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-arena::split_grip::mirror_initial_state |
+| NC-1643 | CX-144 | GATE-GAUNT-03, GATE-GAUNT-06, GATE-KIN-04 | mutation | M1 | obligation | — | frob-dyn::step::redraw_on_reject |
+| NC-1854 | CX-368 | GATE-GAUNT-03, GATE-KIN-05, GATE-SPARK-15 | mutation | M2 | obligation | — | the observation normalizer |
+| NC-1857 | CX-371 | GATE-GAUNT-03, GATE-SPARK-15 | mutation | M2 | obligation | — | the stream keying of frob-core |
+| NC-1858 | CX-372 | GATE-GAUNT-03, GATE-SPARK-18 | mutation | M2 | obligation | — | the diagonal scaling K-scale |
+| NC-1859 | MR-01 | GATE-GAUNT-03, GATE-KIN-05, GATE-SPARK-15 | mutation | M2 | obligation | — | frob-kernels::reduce::capacity_shaped_tree |
+| NC-1860 | MR-02 | GATE-GAUNT-03, GATE-KIN-06 | mutation | M2 | obligation | — | frob-phylum::cohort::load_parameter_row |
+| NC-1861 | MR-04 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-phylum::orbit::transport |
+| NC-1862 | MR-05 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-phylum::quotient::replay_projection_digest |
+| NC-1863 | MR-06 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-phylum::similarity::rescale |
+| NC-1864 | MR-08 | GATE-GAUNT-03, GATE-AUTOPSY-01, GATE-AUTOPSY-02 | mutation | M2 | obligation | — | frob-chronicle::fork::intervention_prefix |
+| NC-1865 | MR-08 | GATE-GAUNT-03, GATE-AUTOPSY-01, GATE-AUTOPSY-02 | mutation | M2 | obligation | — | frob-chronicle::fork::child_streams |
+| NC-1866 | MR-10 | GATE-GAUNT-03, GATE-PHYLUM-05 | mutation | M3 | obligation | — | frob-mission::revalidation::verdict_key |
+| NC-1867 | MR-11 | GATE-GAUNT-03 | mutation | M3 | obligation | — | frob-mission::revalidation::transfer_verdict |
+| NC-1868 | MR-12 | GATE-GAUNT-03 | mutation | M3 | obligation | — | frob-design::incremental::node_key |
+| NC-1869 | MR-13 | GATE-GAUNT-03, GATE-QUAL-01 | mutation | M3 | obligation | — | frob-arena::qualify::request_clusters_and_level |
+| NC-1870 | MR-14 | GATE-GAUNT-03 | mutation | M2 | obligation | — | frob-arena::study::fixed_n_sign_verdict |
 | NC-1871 | KA-196 | GATE-MARROW-01, GATE-MARROW-04 | mutation | M1 | runnable | — | frob-lie::isometry::Isometry::axial |
 | NC-1872 | KA-198 | GATE-SKEL-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_198 |
 | NC-1873 | KA-202 | GATE-SENS-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_202 |
@@ -477,54 +477,54 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2573 | GATE-KIN-07 | GATE-KIN-07 | mutation | M2 | obligation | — | BD-212:suppress-degraded-overflow-flag |
 | NC-2574 | GATE-FID-04 | GATE-FID-04 | mutation | M3 | obligation | — | BD-265:shuffle-stratum-rank-order |
 | NC-2575 | GATE-FID-08 | GATE-FID-08 | mutation | M3 | obligation | — | BD-264:planted-between-tier-reversal |
-| NC-2576 | CX-234 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimator_scoring::gauge_align |
-| NC-2577 | CX-235 | GATE-REFLEX-05 | mutation | M3 | runnable | — | frob-control::cone_solver::certificate_audit |
-| NC-2578 | CX-236 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-control::skill_map::point_jacobian |
-| NC-2579 | CX-237 | GATE-GAIT-01 | mutation | M4 | runnable | — | frob-gait::floquet::monodromy |
-| NC-2580 | CX-238 | GATE-GAIT-02 | mutation | M4 | runnable | — | frob-gait::impact::simultaneous_solve |
-| NC-2581 | CX-239 | GATE-SHIELD-01 | mutation | M4 | runnable | — | frob-shield::budget::kinetic_upper_bound |
-| NC-2582 | CX-240 | GATE-SHIELD-02 | mutation | M4 | runnable | — | frob-shield::projection::single_row_box |
-| NC-2583 | CX-241 | GATE-SHIELD-03, GATE-SHIELD-04 | mutation | M4 | runnable | — | frob-shield::violation_bound::miss_rate_estimator |
-| NC-2584 | CX-242 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-control::skill_refinement::alternating_sim |
-| NC-2585 | CX-243 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-control::skill_map::floating_base_pullback |
-| NC-2586 | CX-244 | GATE-REFLEX-07 | mutation | M4 | runnable | — | frob-control::symmetry::usable_group |
-| NC-2587 | CX-245 | GATE-REFLEX-06 | planted-input | M4 | runnable | — | frob-control::mpc_sample::acceptance_admission |
-| NC-2588 | CX-513 | GATE-REFLEX-10 | mutation | M6 | runnable | — | frob-control::control_lift::admission |
-| NC-2589 | CX-514 | GATE-SHIELD-06 | mutation | M4 | runnable | — | frob-shield::pre_slip::assumption_quantifier |
-| NC-2590 | CX-515 | GATE-SHIELD-06 | mutation | M4 | runnable | — | frob-shield::pre_slip::barrier_margin |
-| NC-2591 | CX-516 | GATE-REFLEX-11 | planted-input | M3 | runnable | — | frob-arena::delivered_lane::admission |
-| NC-2592 | CX-517 | GATE-GAIT-04 | mutation | M4 | runnable | — | frob-gait::autonomous::phase_source |
-| NC-2593 | CX-518 | GATE-GAIT-05 | mutation | M4 | runnable | — | frob-gait::stride_sequence::stability |
-| NC-2594 | CX-519 | GATE-SHIELD-07 | mutation | M4 | runnable | — | frob-shield::sampled_damping::passivity_bound |
-| NC-2595 | CX-520 | GATE-SHIELD-07 | mutation | M4 | runnable | — | frob-shield::held_work::work_bound |
-| NC-2596 | CX-521 | GATE-SHIELD-07 | mutation | M4 | runnable | — | frob-shield::sampled_damping::delayed_passivity |
+| NC-2576 | CX-234 | GATE-REFLEX-03 | mutation | M1 | obligation | — | frob-control::estimator_scoring::gauge_align |
+| NC-2577 | CX-235 | GATE-REFLEX-05 | mutation | M3 | obligation | — | frob-control::cone_solver::certificate_audit |
+| NC-2578 | CX-236 | GATE-REFLEX-08 | mutation | M4 | obligation | — | frob-control::skill_map::point_jacobian |
+| NC-2579 | CX-237 | GATE-GAIT-01 | mutation | M4 | obligation | — | frob-gait::floquet::monodromy |
+| NC-2580 | CX-238 | GATE-GAIT-02 | mutation | M4 | obligation | — | frob-gait::impact::simultaneous_solve |
+| NC-2581 | CX-239 | GATE-SHIELD-01 | mutation | M4 | obligation | — | frob-shield::budget::kinetic_upper_bound |
+| NC-2582 | CX-240 | GATE-SHIELD-02 | mutation | M4 | obligation | — | frob-shield::projection::single_row_box |
+| NC-2583 | CX-241 | GATE-SHIELD-03, GATE-SHIELD-04 | mutation | M4 | obligation | — | frob-shield::violation_bound::miss_rate_estimator |
+| NC-2584 | CX-242 | GATE-REFLEX-08 | mutation | M4 | obligation | — | frob-control::skill_refinement::alternating_sim |
+| NC-2585 | CX-243 | GATE-REFLEX-08 | mutation | M4 | obligation | — | frob-control::skill_map::floating_base_pullback |
+| NC-2586 | CX-244 | GATE-REFLEX-07 | mutation | M4 | obligation | — | frob-control::symmetry::usable_group |
+| NC-2587 | CX-245 | GATE-REFLEX-06 | planted-input | M4 | obligation | — | frob-control::mpc_sample::acceptance_admission |
+| NC-2588 | CX-513 | GATE-REFLEX-10 | mutation | M6 | obligation | — | frob-control::control_lift::admission |
+| NC-2589 | CX-514 | GATE-SHIELD-06 | mutation | M4 | obligation | — | frob-shield::pre_slip::assumption_quantifier |
+| NC-2590 | CX-515 | GATE-SHIELD-06 | mutation | M4 | obligation | — | frob-shield::pre_slip::barrier_margin |
+| NC-2591 | CX-516 | GATE-REFLEX-11 | planted-input | M3 | obligation | — | frob-arena::delivered_lane::admission |
+| NC-2592 | CX-517 | GATE-GAIT-04 | mutation | M4 | obligation | — | frob-gait::autonomous::phase_source |
+| NC-2593 | CX-518 | GATE-GAIT-05 | mutation | M4 | obligation | — | frob-gait::stride_sequence::stability |
+| NC-2594 | CX-519 | GATE-SHIELD-07 | mutation | M4 | obligation | — | frob-shield::sampled_damping::passivity_bound |
+| NC-2595 | CX-520 | GATE-SHIELD-07 | mutation | M4 | obligation | — | frob-shield::held_work::work_bound |
+| NC-2596 | CX-521 | GATE-SHIELD-07 | mutation | M4 | obligation | — | frob-shield::sampled_damping::delayed_passivity |
 | NC-2597 | GATE-REFLEX-01 | GATE-REFLEX-01 | mutation | M1 | obligation | — | frob-control::synth::zero_baseline_torque |
 | NC-2598 | GATE-REFLEX-02 | GATE-REFLEX-02 | mutation | M3 | obligation | — | frob-control::synth::ignore_corpus_potency_defect |
 | NC-2599 | GATE-REFLEX-04 | GATE-REFLEX-04 | mutation | M3 | obligation | — | frob-control::standing::invert_stratum_baseline_scores |
 | NC-2600 | GATE-REFLEX-09 | GATE-REFLEX-09 | mutation | M8 | obligation | — | frob-control::skill_transport::drop_residual_cost_denominator |
 | NC-2601 | GATE-GAIT-03 | GATE-GAIT-03 | mutation | M4 | obligation | — | frob-gait::continuation::scramble_orbit_cot_ranking |
 | NC-2602 | GATE-SHIELD-05 | GATE-SHIELD-05 | mutation | M8 | obligation | — | frob-shield::reachable_table::admit_uncovered_braking_state |
-| NC-2603 | CX-246 | GATE-CORTEX-06, GATE-CORTEX-07 | mutation | M2 | runnable | — | frob-learn::advantage_recursion |
-| NC-2604 | CX-247 | GATE-CORTEX-06 | planted-input | M2 | runnable | — | frob-learn::vec_env::reward_rate |
-| NC-2605 | CX-248 | GATE-CORTEX-07 | mutation | M2 | runnable | — | frob-learn::discount_computation |
-| NC-2606 | CX-249 | GATE-CORTEX-07 | mutation | M2 | runnable | — | frob-learn::likelihood_evaluation |
+| NC-2603 | CX-246 | GATE-CORTEX-06, GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::advantage_recursion |
+| NC-2604 | CX-247 | GATE-CORTEX-06 | planted-input | M2 | obligation | — | frob-learn::vec_env::reward_rate |
+| NC-2605 | CX-248 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::discount_computation |
+| NC-2606 | CX-249 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::likelihood_evaluation |
 | NC-2607 | CX-250 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::ppo::surrogate_gradient |
 | NC-2608 | CX-251 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::ppo::value_loss_gradient |
 | NC-2609 | CX-252 | GATE-CORTEX-07 | mutation | M2 | obligation | — | frob-learn::ppo::sequence_evaluation |
-| NC-2610 | CX-253 | GATE-CORTEX-08 | mutation | M2 | runnable | — | frob-learn::shard_reduction |
-| NC-2611 | CX-254 | GATE-CORTEX-08 | mutation | M2 | runnable | — | frob-learn::advantage_normalization |
-| NC-2612 | CX-255 | GATE-CORTEX-09 | mutation | M2 | runnable | — | frob-learn::tensor_view::stride_converter |
-| NC-2613 | CX-256 | GATE-CORTEX-10 | planted-input | M2 | runnable | — | frob-learn::requirements::unit_normalized_margin |
-| NC-2614 | CX-257 | GATE-CORTEX-01, GATE-CORTEX-14 | planted-design | M2 | runnable | — | frob-learn::training_gate_record |
-| NC-2615 | CX-258 | GATE-CORTEX-04, GATE-CORTEX-15 | planted-design | M2 | runnable | — | frob-learn::finalist_rank_robustness |
+| NC-2610 | CX-253 | GATE-CORTEX-08 | mutation | M2 | obligation | — | frob-learn::shard_reduction |
+| NC-2611 | CX-254 | GATE-CORTEX-08 | mutation | M2 | obligation | — | frob-learn::advantage_normalization |
+| NC-2612 | CX-255 | GATE-CORTEX-09 | mutation | M2 | obligation | — | frob-learn::tensor_view::stride_converter |
+| NC-2613 | CX-256 | GATE-CORTEX-10 | planted-input | M2 | obligation | — | frob-learn::requirements::unit_normalized_margin |
+| NC-2614 | CX-257 | GATE-CORTEX-01, GATE-CORTEX-14 | planted-design | M2 | obligation | — | frob-learn::training_gate_record |
+| NC-2615 | CX-258 | GATE-CORTEX-04, GATE-CORTEX-15 | planted-design | M2 | obligation | — | frob-learn::finalist_rank_robustness |
 | NC-2616 | CX-508 | GATE-CORTEX-18, GATE-WS-06, GATE-WS-07 | planted-design | M2 | obligation | — | frob_conformance::plants::linear_phase_sampler |
-| NC-2617 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.1 |
-| NC-2618 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.2 |
-| NC-2619 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.3 |
-| NC-2620 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | runnable | — | frob-learn::actor_observation_contract::leak.cortex.4 |
-| NC-2621 | CX-510 | GATE-CORTEX-05, GATE-CORTEX-20 | a-a | M2 | runnable | — | frob-learn::eval_preanalyze::attainment_procedure |
-| NC-2622 | CX-511 | GATE-CORTEX-21 | planted-design | M2 | runnable | — | frob-opt::selecting_rung::winner_check |
-| NC-2623 | CX-512 | GATE-CORTEX-22 | planted-input | M2 | runnable | — | frob-learn::short_horizon_ac::cosine_monitor |
+| NC-2617 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | obligation | — | frob-learn::actor_observation_contract::leak.cortex.1 |
+| NC-2618 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | obligation | — | frob-learn::actor_observation_contract::leak.cortex.2 |
+| NC-2619 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | obligation | — | frob-learn::actor_observation_contract::leak.cortex.3 |
+| NC-2620 | CX-509 | GATE-CORTEX-19 | planted-input | M2 | obligation | — | frob-learn::actor_observation_contract::leak.cortex.4 |
+| NC-2621 | CX-510 | GATE-CORTEX-05, GATE-CORTEX-20 | a-a | M2 | obligation | — | frob-learn::eval_preanalyze::attainment_procedure |
+| NC-2622 | CX-511 | GATE-CORTEX-21 | planted-design | M2 | obligation | — | frob-opt::selecting_rung::winner_check |
+| NC-2623 | CX-512 | GATE-CORTEX-22 | planted-input | M2 | obligation | — | frob-learn::short_horizon_ac::cosine_monitor |
 | NC-2624 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::mean-for-sum |
 | NC-2625 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::tanh-preactivation |
 | NC-2626 | GATE-CORTEX-02 | GATE-CORTEX-02 | mutation | M2 | obligation | — | frob-learn::backward::adam-uncorrected |
@@ -559,4 +559,4 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2655 | GATE-CORTEX-22 | GATE-CORTEX-22 | planted-design | M6 | obligation | — | frob-learn::short_horizon_ac::potency |
 | NC-2656 | GATE-CORTEX-22 | GATE-CORTEX-22 | a-a | M6 | obligation | — | frob-learn::short_horizon_ac::a-a |
 
-Summary: 553 controls (obligation: 196, runnable: 357; history records: 0).
+Summary: 553 controls (obligation: 318, runnable: 235; history records: 0).

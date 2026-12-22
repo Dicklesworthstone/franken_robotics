@@ -221,6 +221,7 @@ read = { value = "not found at this commit", date = "2026-12-21", rev = "a663399
 cited_by = ["INT-FSIM-03"]
 posture = "FrankenRobotics builds its own batched Lie-algebraic rollout engine (frob-dyn) and uses fs-mbd strictly as single-instance f64 referee"
 sheet = "suite"
+extra_sheets = ["foundation"]
 label = "FACT"
 consequence = "fs-mbd lacks batched environments, scalar-generic differentiation, articulated adjoints, and built-in contact stepping; frob-dyn owns batched rollouts (INT-FSIM-03)."
 
@@ -453,3 +454,702 @@ posture = "FrankenRobotics owns viewer HTML export until franken_threed's single
 sheet = "suite"
 label = "FACT"
 consequence = "franken_threed has single-file HTML packaging at this pin (tools/ingest/pack_html.browser.mjs, since 7e348aeb on 2026-09-17; the reading of 2026-11-21 missed it), so the posture review for INT-F3D-01 is due."
+
+# --- Foundation Fact Sheet (`N00-16`, §1.7, §0.1 rule 2, §0.6) ---
+# Appended to `crates/frob-conformance/registry/sibling_facts.toml` under `sheet = "foundation"`.
+# Shared suite+foundation rows (`SF-FSIM-005`, `SF-FSIM-007`, `SF-FSIM-016`, `SF-FT-001`) appear
+# once above with `extra_sheets = ["foundation"]`.
+
+[[fact]]
+id = "SF-FSIM-029"
+repo = "frankensim"
+kind = "symbol-exists"
+path = "crates/fs-ga/src/lie.rs"
+pattern = "pub struct Se3"
+read = { value = "defined at crates/fs-ga/src/lie.rs", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-02", "BET-04"]
+posture = "fs-ga SE(3)/SO(3) Lie primitives remain behind frob-fsim / bedrock-direct and are cross-checked against frob-lie"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides SE(3) and SO(3) Lie group maps, adjoints, and Jacobians in fs-ga (BD-032, INT-FSIM-02); frob-lie owns closed-form differentials without series limits."
+
+[[fact]]
+id = "SF-FSIM-030"
+repo = "frankensim"
+kind = "symbol-exists"
+path = "crates/fs-mbd/src/articulated.rs"
+pattern = "pub fn forward_dynamics"
+read = { value = "defined at crates/fs-mbd/src/articulated.rs", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01", "INT-FSIM-03"]
+posture = "RefereeDynamics wraps fs-mbd articulated Featherstone dynamics behind frob-fsim"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim ships Featherstone forward and inverse dynamics for floating-base trees in fs-mbd (BD-007, BD-032, INT-FSIM-03), forming the f64 CPU referee."
+
+[[fact]]
+id = "SF-FSIM-031"
+repo = "frankensim"
+kind = "symbol-exists"
+path = "crates/fs-mbd/src/robot_models.rs"
+pattern = "pub fn unitree_g1_29dof"
+read = { value = "defined at crates/fs-mbd/src/robot_models.rs", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01", "INT-FSIM-03"]
+posture = "G1 catalog model is used as the M0 referee smoke and reduced profile, never as import-parity reference"
+sheet = "foundation"
+label = "FACT"
+consequence = "The 29-DOF Unitree G1 catalog model in fs-mbd/src/robot_models.rs anchors the INT-FSIM-01 M0 digest gate (BD-007, BD-024)."
+
+[[fact]]
+id = "SF-FSIM-032"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-time/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-08"]
+posture = "fs-time discrete Euler-Poincare step on SE(3) and adjoints are consumed through frob-fsim"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides a discrete Euler-Poincare SE(3) integrator with adjoints in fs-time (INT-FSIM-08), avoiding a second referee variational stepper."
+
+[[fact]]
+id = "SF-FSIM-033"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-dfo/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-dfo derivative-free optimization (CMA-ES) stays opt-in under frob-fsim optimize feature"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim supplies CMA-ES and derivative-free optimizers in fs-dfo under the optimize airlock group (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-034"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-bo/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-bo Bayesian optimization stays opt-in under frob-fsim optimize feature"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim supplies Bayesian optimization in fs-bo under the optimize airlock group (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-035"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-archive/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-archive MAP-Elites quality-diversity archive stays opt-in under frob-fsim optimize feature"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim supplies MAP-Elites archives in fs-archive under the optimize airlock group (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-036"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-tropical/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-tropical max-plus algebra stays opt-in under frob-fsim optimize feature"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim supplies max-plus tropical algebra in fs-tropical for schedule and gait bounds (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-037"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-race/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-race anytime-valid racing stays opt-in under frob-fsim optimize/optimize-race feature"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim supplies anytime-valid racing in fs-race for candidate elimination (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-038"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-eproc/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-eproc anytime-valid e-processes stay opt-in under frob-fsim optimize feature"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim supplies e-processes in fs-eproc for sequential hypothesis testing (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-039"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-uq/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-14"]
+posture = "fs-uq MLMC, control variates, importance sampling, and Shapley effects stay behind frob-fsim stats group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim contains MLMC, control variates, Gaussian importance sampling, and Shapley effects in fs-uq (INT-FSIM-14, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-040"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-voi/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-14"]
+posture = "fs-voi value-of-information ranking stays behind frob-fsim stats group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim contains value-of-information ranking in fs-voi for experiment prioritization (INT-FSIM-14, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-041"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-sos/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-14"]
+posture = "fs-sos sum-of-squares programs stay behind frob-fsim optimize group and subject to N33c-48 bound verification"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim contains sum-of-squares and interval verification in fs-sos (INT-FSIM-14, N33c-48)."
+
+[[fact]]
+id = "SF-FSIM-042"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-regime/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-14"]
+posture = "fs-regime dimensional-analysis regimes stay behind frob-fsim stats group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim contains dimensional-analysis regimes in fs-regime (INT-FSIM-14, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-043"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-checker/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-checker out-of-process package checker complements frob-verify offline auditing"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim ships an out-of-process package checker in fs-checker (INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-044"
+repo = "frankensim"
+kind = "symbol-exists"
+path = "crates/fs-spectral/src/floquet.rs"
+pattern = "pub struct FloquetSpectrum"
+read = { value = "defined at crates/fs-spectral/src/floquet.rs", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-13"]
+posture = "fs-spectral Floquet analysis of supplied monodromy stays behind frob-fsim spectral group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides Floquet analysis of a supplied monodromy matrix in fs-spectral/src/floquet.rs (INT-FSIM-13, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-045"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-topopt/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-15"]
+posture = "fs-topopt topology optimization stays opt-in under frob-fsim structure group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides topology optimization in fs-topopt for M5 structural co-design (INT-FSIM-15, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-046"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-toleralloc/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-15"]
+posture = "fs-toleralloc tolerance allocation stays opt-in under frob-fsim structure group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides tolerance allocation in fs-toleralloc for M5 manufacturing checks (INT-FSIM-15, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-047"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-solid/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-15"]
+posture = "fs-solid structural rods and solids stay opt-in under frob-fsim structure group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides rod and solid mechanics in fs-solid for M5 structural limits (INT-FSIM-15, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-048"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-material/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-15"]
+posture = "fs-material rainflow counter and fatigue models stay opt-in behind frob-fsim"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides the rainflow fatigue counter in fs-material for M5 durability bounds (INT-FSIM-15)."
+
+[[fact]]
+id = "SF-FSIM-049"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-phs/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-09"]
+posture = "fs-phs port-Hamiltonian interconnection stays behind frob-fsim actuation group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides port-Hamiltonian interconnection in fs-phs (INT-FSIM-09, N33c-48)."
+
+[[fact]]
+id = "SF-FSIM-050"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-tribo/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-09"]
+posture = "fs-tribo film and tribology models stay behind frob-fsim referee group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides tribology models in fs-tribo (INT-FSIM-09, N33a-11)."
+
+[[fact]]
+id = "SF-FSIM-051"
+repo = "frankensim"
+kind = "file-exists"
+path = "crates/fs-lbm/Cargo.toml"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01"]
+posture = "fs-lbm lattice-Boltzmann fluid models stay opt-in under frob-fsim multiphysics group"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim provides lattice-Boltzmann fluid/film models in fs-lbm behind the multiphysics airlock group (N33a-11, INT-FSIM-01)."
+
+[[fact]]
+id = "SF-FSIM-052"
+repo = "frankensim"
+kind = "text-absent"
+path = "crates/fs-uq/src"
+pattern = "subset_sim"
+read = { value = "found: crates/fs-uq/src/reliability.rs", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-14"]
+posture = "fs-uq now implements run_subset_simulation (Au & Beck 2001) in crates/fs-uq/src/reliability.rs at a6633996dbf7; review before building a duplicate rare-event splitter in frob-arena"
+sheet = "foundation"
+label = "FACT"
+consequence = "The 2026-11-21 reading (483d09c682f2) found no subset-simulation code, but at a6633996dbf7 fs-uq/src/reliability.rs implements run_subset_simulation; INT-FSIM-14 posture review decides whether to consume or compare against it."
+
+[[fact]]
+id = "SF-FSIM-053"
+repo = "frankensim"
+kind = "text-present"
+path = "crates/fs-contact/CONTRACT.md"
+pattern = "not CCD, a Moreau"
+read = { value = "present", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-04", "INT-FSIM-07"]
+posture = "fs-contact does not ship a complete persistent contact time stepper; M1 contact runs through fs-runtime (ADR-WS-12) and frob-dyn owns batched stepping"
+sheet = "foundation"
+label = "FACT"
+consequence = "fs-contact/CONTRACT.md explicitly disclaims a complete Moreau-Jean persistent contact time stepper (BD-035, BD-093, ADR-WS-12)."
+
+[[fact]]
+id = "SF-FSIM-054"
+repo = "frankensim"
+kind = "text-present"
+path = "docs/ACCELERATOR_DOCTRINE.md"
+pattern = "FrankenSim does not ship an accelerator backend"
+read = { value = "present", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01", "BET-04"]
+posture = "FrankenRobotics owns all GPU rollout kernels in spark/ annexes while FrankenSim remains CPU-only"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim's accelerator doctrine states it does not ship an accelerator backend (BET-04, INT-FSIM-01), so FrankenRobotics owns the CUDA and Metal rollout annexes."
+
+[[fact]]
+id = "SF-FSIM-055"
+repo = "frankensim"
+kind = "text-present"
+path = "docs/ACCELERATOR_DOCTRINE.md"
+pattern = "The CPU reference is permanent"
+read = { value = "present", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-01", "BET-04"]
+posture = "FrankenSim remains the permanent f64 CPU referee adjudicating fast batched tiers"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim guarantees a permanent CPU reference (BET-04, INT-FSIM-01), stabilizing the referee architecture."
+
+[[fact]]
+id = "SF-FSIM-056"
+repo = "frankensim"
+kind = "file-exists"
+path = "apps/instrument-lab/render-gpu-piano/src/kernel.h"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-CUDA-01", "INT-FT-01"]
+posture = "spark/ adopts the proven single-source kernel.h pattern compiled for CUDA, Metal, and CPU emulation"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim's render-gpu-piano proves a shared kernel.h source across CUDA, Metal, and CPU emulation (INT-CUDA-01, INT-FT-01)."
+
+[[fact]]
+id = "SF-FSIM-057"
+repo = "frankensim"
+kind = "file-exists"
+path = "apps/instrument-lab/render-gpu-piano/src/cuda.rs"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-CUDA-01"]
+posture = "spark/frob-spark-cuda follows render-gpu-piano's cudarc + NVRTC compilation pattern"
+sheet = "foundation"
+label = "FACT"
+consequence = "render-gpu-piano/src/cuda.rs demonstrates compiling the shared kernel source through cudarc and NVRTC (INT-CUDA-01)."
+
+[[fact]]
+id = "SF-FSIM-058"
+repo = "frankensim"
+kind = "file-exists"
+path = "apps/instrument-lab/render-gpu-piano/src/metal.rs"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FT-01"]
+posture = "spark/frob-spark-metal follows render-gpu-piano's Metal macro-prelude compilation pattern"
+sheet = "foundation"
+label = "FACT"
+consequence = "render-gpu-piano/src/metal.rs demonstrates compiling the shared kernel source for Metal via macro preludes (INT-FT-01)."
+
+[[fact]]
+id = "SF-FSIM-059"
+repo = "frankensim"
+kind = "file-exists"
+path = "apps/instrument-lab/render-gpu-piano/src/emulate.rs"
+read = { value = "exists", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-CUDA-01", "INT-FT-01"]
+posture = "Every spark/ device kernel is checked against CPU emulation following render-gpu-piano"
+sheet = "foundation"
+label = "FACT"
+consequence = "render-gpu-piano/src/emulate.rs demonstrates CPU emulation cross-checking for shared GPU kernels (INT-CUDA-01, INT-FT-01)."
+
+[[fact]]
+id = "SF-FSIM-060"
+repo = "frankensim"
+kind = "constant"
+path = "rust-toolchain.toml"
+pattern = "channel = \"([^\"]+)\""
+read = { value = "nightly-2026-07-06", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-TOOLCHAIN-01"]
+posture = "FrankenSim pins nightly-2026-07-06; unified workspace toolchain T is chosen at BD-031 and aligned by toolchain train"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSim is on nightly-2026-07-06, one of four distinct starting sibling nightlies converged onto T (BD-031, INT-TOOLCHAIN-01)."
+
+[[fact]]
+id = "SF-FSIM-061"
+repo = "frankensim"
+kind = "symbol-exists"
+path = "crates/fs-mbd/src/lib.rs"
+pattern = "pub struct Wrench"
+read = { value = "defined at crates/fs-mbd/src/lib.rs", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-03"]
+posture = "fs-mbd::Wrench holds force_world and torque_body in one value and crosses frob-fsim only through a typed conversion"
+sheet = "foundation"
+label = "FACT"
+consequence = "Mixed-frame convention hazard in fs-mbd::Wrench (force_world + torque_body) requires a dedicated conversion in frob-fsim (N33c-40, INT-FSIM-03)."
+
+[[fact]]
+id = "SF-FT-002"
+repo = "frankentorch"
+kind = "constant"
+path = "crates/ft-kernel-metal/src/compute.rs"
+pattern = "pub const MAX_ARGUMENTS: usize = (\\d+)"
+read = { value = "31", date = "2026-12-22", rev = "d138a752cf7f" }
+cited_by = ["INT-FT-01"]
+posture = "Metal kernel dispatch packs buffers to stay within ft-kernel-metal's 31-buffer argument cap"
+sheet = "foundation"
+label = "FACT"
+consequence = "ft-kernel-metal accepts at most MAX_ARGUMENTS = 31 buffer arguments (INT-FT-01); raising this cap relaxes spark/frob-spark-metal packed-argument layouts."
+
+[[fact]]
+id = "SF-FT-003"
+repo = "frankentorch"
+kind = "text-present"
+path = "crates/ft-kernel-metal/src/compute.rs"
+pattern = "a physics integrator"
+read = { value = "present", date = "2026-12-22", rev = "d138a752cf7f" }
+cited_by = ["INT-FT-01"]
+posture = "spark/frob-spark-metal consumes ft-kernel-metal as its generic Metal compute gateway"
+sheet = "foundation"
+label = "FACT"
+consequence = "ft-kernel-metal documents a physics integrator as an intended consumer (INT-FT-01), justifying consuming its gateway rather than writing raw Metal bindings."
+
+[[fact]]
+id = "SF-FT-004"
+repo = "frankentorch"
+kind = "constant"
+path = "rust-toolchain.toml"
+pattern = "channel = \"([^\"]+)\""
+read = { value = "nightly-2026-08-31", date = "2026-12-22", rev = "d138a752cf7f" }
+cited_by = ["INT-TOOLCHAIN-01"]
+posture = "FrankenTorch pins nightly-2026-08-31, matching the suite's provisional common toolchain T"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenTorch pins nightly-2026-08-31, one of four starting sibling nightlies tracked at BD-031 and INT-TOOLCHAIN-01."
+
+[[fact]]
+id = "SF-FMCP-001"
+repo = "fastmcp_rust"
+kind = "file-exists"
+path = "crates/fastmcp/src/lib.rs"
+read = { value = "exists", date = "2026-12-22", rev = "83e918637222" }
+cited_by = ["INT-FMCP-01"]
+posture = "surface/frob-mcp builds on fastmcp_rust over asupersync contexts"
+sheet = "foundation"
+label = "FACT"
+consequence = "fastmcp_rust provides the cancel-aware MCP server substrate for surface/frob-mcp (BD-023, INT-FMCP-01, KILL-MCP)."
+
+[[fact]]
+id = "SF-FMCP-002"
+repo = "fastmcp_rust"
+kind = "text-present"
+path = "README.md"
+pattern = "MCP 2026-07-28 support is under implementation and remains unverified"
+read = { value = "present", date = "2026-12-22", rev = "83e918637222" }
+cited_by = ["INT-FMCP-01", "KILL-MCP"]
+posture = "frob-mcp is admitted through INT-FMCP-01 and KILL-MCP keeps the CLI alone as the final fallback"
+sheet = "foundation"
+label = "FACT"
+consequence = "fastmcp_rust does not yet claim MCP 2026-07-28 conformance, so surface/frob-mcp is gated by INT-FMCP-01 (BD-023) with KILL-MCP falling back to the CLI alone; claiming 2026-07-28 changes INT-FMCP-01 scope."
+
+[[fact]]
+id = "SF-FMCP-003"
+repo = "fastmcp_rust"
+kind = "constant"
+path = "rust-toolchain.toml"
+pattern = "channel = \"([^\"]+)\""
+read = { value = "nightly-2026-08-25", date = "2026-12-22", rev = "83e918637222" }
+cited_by = ["INT-TOOLCHAIN-01", "INT-FMCP-01"]
+posture = "fastmcp_rust pins nightly-2026-08-25; FD-FMCP-01 brings it onto unified workspace toolchain T"
+sheet = "foundation"
+label = "FACT"
+consequence = "fastmcp_rust pins nightly-2026-08-25, one of four starting sibling nightlies reconciled by FD-FMCP-01 and BD-031 (INT-TOOLCHAIN-01)."
+
+[[fact]]
+id = "SF-FLN-001"
+repo = "franken_lean"
+kind = "line-count"
+path = "crates/fln-anvil"
+scope = "crate"
+read = { value = "3675", date = "2026-12-22", rev = "09ce30557d88" }
+tolerance = "0.10"
+cited_by = ["INT-FLN-01", "INT-FLN-02"]
+posture = "Proof routes in lean/ are sized to fln-anvil's discrimination tree and omega core (grew from 1,423 lines on 2026-11-21 to 3,675 lines at 09ce30557d88)"
+sheet = "foundation"
+label = "FACT"
+consequence = "fln-anvil tactic coverage sizes M5 proof routes (INT-FLN-01, INT-FLN-02); 10% growth tolerance flags material expansion of non-stub tactics."
+
+[[fact]]
+id = "SF-FSYM-002"
+repo = "frankensympy"
+kind = "constant"
+path = "crates/fsym-core/src/real_roots.rs"
+pattern = "pub const MAX_REAL_ROOT_INPUT_BITS: u64 = (\\d+)"
+read = { value = "4096", date = "2026-12-22", rev = "bd69ba90e80f" }
+cited_by = ["INT-FSYM-01", "INT-FSYM-02"]
+posture = "Exact polynomial derivation and synthesis lanes stay within FrankenSymPy's 4096-bit real-root cap"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSymPy caps real-root inputs at 4096 bits (INT-FSYM-01, INT-FSYM-02), bounding exact derivation and linkage-synthesis bit-width."
+
+[[fact]]
+id = "SF-FSYM-003"
+repo = "frankensympy"
+kind = "text-present"
+path = "crates/fsym-polys/src/checked_groebner.rs"
+pattern = "total degree 256"
+read = { value = "present", date = "2026-12-22", rev = "bd69ba90e80f" }
+cited_by = ["INT-FSYM-01", "INT-FSYM-02"]
+posture = "Exact Groebner synthesis problems are sized within FrankenSymPy's degree-256 and zero-dimensional ideal caps"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSymPy caps checked Groebner bases at total degree 256 (INT-FSYM-01, INT-FSYM-02), sizing exact synthesis lanes."
+
+[[fact]]
+id = "SF-FSYM-004"
+repo = "frankensympy"
+kind = "text-absent"
+path = "crates/fsym-polys/src"
+pattern = "homotopy_continuation|HomotopySolver"
+read = { value = "not found at this commit", date = "2026-12-22", rev = "bd69ba90e80f" }
+cited_by = ["INT-FSYM-02"]
+posture = "No homotopy solver exists in FrankenSymPy; synthesis uses Groebner elimination and numeric continuation lanes"
+sheet = "foundation"
+label = "FACT"
+consequence = "Absence of a homotopy continuation solver in FrankenSymPy shapes exact vs numeric linkage-synthesis routes (INT-FSYM-02)."
+
+[[fact]]
+id = "SF-FSYM-005"
+repo = "frankensympy"
+kind = "constant"
+path = "rust-toolchain.toml"
+pattern = "channel = \"([^\"]+)\""
+read = { value = "nightly-2026-08-20", date = "2026-12-22", rev = "bd69ba90e80f" }
+cited_by = ["INT-TOOLCHAIN-01", "INT-FSYM-01"]
+posture = "FrankenSymPy pins nightly-2026-08-20; toolchain train moves it onto unified workspace toolchain T"
+sheet = "foundation"
+label = "FACT"
+consequence = "FrankenSymPy pins nightly-2026-08-20, one of four starting sibling nightlies reconciled at BD-031 and INT-TOOLCHAIN-01."
+
+# --- Eleven behaviour facts linked to their admission tests (`N00-16`) ---
+
+[[fact]]
+id = "SF-FSIM-062"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-dfo/src/policy_opt/ppo.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-06"]
+admission = "INT-FSIM-06"
+posture = "fs_g1_train::ppo_update (folded into fs-dfo::policy_opt::ppo) is refused in every role until INT-FSIM-06 clears clip branch, critic gradient, and sequence reset"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Reported PPO update errors (wrong negative-advantage clip side, zero shared-bias critic gradient, 1.582459 episode-concat ratio) block training reuse until BD-034 (INT-FSIM-06) settles them."
+
+[[fact]]
+id = "SF-FSIM-063"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-dfo/src/policy_opt/ppo.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-06"]
+admission = "INT-FSIM-06"
+posture = "fs_g1_train::gaussian_action is never linked; a planted copy serves as the rule P-12 negative control"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Reported action-sampler joint-law defect (adjacent channel sign agreement 0.6655 vs 0.5) is gated by BD-034 / N33c-40 (INT-FSIM-06)."
+
+[[fact]]
+id = "SF-FSIM-064"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-mbd/src/planar_drive.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-05"]
+admission = "INT-FSIM-05"
+posture = "planar_drive is refused as an oracle until qualified against an independent SE(2) exponential"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Near-straight integration defect in fs-mbd/src/planar_drive.rs (zero translation at 32 rad heading vs (0.834, 0.551) m) requires qualification against an independent SE(2) exponential in BD-033 (INT-FSIM-05) before oracle use."
+
+[[fact]]
+id = "SF-FNP-002"
+repo = "franken_numpy"
+kind = "behaviour"
+path = "crates/fnp-ndarray/src/lib.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "1c6450814ade" }
+cited_by = ["INT-FNP-02"]
+admission = "INT-FNP-02"
+posture = "All franken_numpy <-> frankentorch array transfers pass through a typed byte-stride to element-stride converter"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Stride-convention mismatch between franken_numpy (signed byte strides) and frankentorch (unsigned element strides; 12 vs 3) mandates the typed boundary converter in BD-036 (INT-FNP-02)."
+
+[[fact]]
+id = "SF-FSIM-065"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-contact/src/sustained/solve.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-07"]
+admission = "INT-FSIM-07"
+posture = "The referee's transactional contact step migrates material witnesses and frames around sharp lips"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Fixed-witness and fixed-frame assumption in FrankenSim's sustained articulated contact requires witness migration in the referee step (BD-035, BD-093, INT-FSIM-07)."
+
+[[fact]]
+id = "SF-FSIM-066"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-sos/src/lib.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-14"]
+admission = "INT-FSIM-14"
+posture = "fs-sos bound outputs are checked against exact rational evaluation before any claim relies on them"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Two reported cases where fs-sos bound verification returns a non-bound (trimmed coefficient and round-to-nearest subtraction) are tested at N33c-48 (INT-FSIM-14)."
+
+[[fact]]
+id = "SF-FSIM-067"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-mbd/src/robot_models.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-03"]
+admission = "INT-FSIM-03"
+posture = "G1 catalog builder (30 kept links, 31.96314202 kg vs 33.34014202 kg) is used only as a reduced profile, never as import-parity reference"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Omitted nonzero-mass welded links in FrankenSim's G1 catalog builder are verified and scoped in BD-007, BD-032, and N33c-48 (INT-FSIM-03)."
+
+[[fact]]
+id = "SF-FSIM-068"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-ga/src/lie.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-02"]
+admission = "INT-FSIM-02"
+posture = "frob-lie owns closed-form SE(3) exponential differentials; fs-ga IllConditioned above 32 m is reported as unsupported, never singular"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Series cap refusing fs_ga::Se3::left_jacobian and right_jacobian beyond 32 m translation is verified in BD-032 and N33c-48 (INT-FSIM-02)."
+
+[[fact]]
+id = "SF-FSIM-069"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-contact/src/broad_phase.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-04"]
+admission = "INT-FSIM-04"
+posture = "frob-contact builds arc-aware bounds for rotating links instead of using swept_sphere_aabb directly"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "fs_contact::broad_phase::swept_sphere_aabb covers straight centre motion only, requiring arc-aware bounds in frob-contact (BD-035, N33c-48, INT-FSIM-04)."
+
+[[fact]]
+id = "SF-FSIM-070"
+repo = "frankensim"
+kind = "behaviour"
+path = "crates/fs-phs/src/lib.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "a6633996dbf7" }
+cited_by = ["INT-FSIM-09"]
+admission = "INT-FSIM-09"
+posture = "Only fs_phs::interconnect_mapped is reached through frob-fsim, with authored sign passed explicitly"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Opposite driven-direction sign between legacy fs_phs::transformer and interconnect_mapped is verified at N33c-48 (INT-FSIM-09)."
+
+[[fact]]
+id = "SF-F3D-002"
+repo = "franken_threed"
+kind = "behaviour"
+path = "crates/f3d-math/src/lib.rs"
+read = { value = "not-run", date = "2026-12-22", rev = "879821489621" }
+cited_by = ["INT-F3D-01"]
+admission = "INT-F3D-01"
+posture = "Scaled-instance ray parameters are converted explicitly at the viewer/frob-scene boundary"
+sheet = "foundation"
+label = "FACT-to-recheck"
+consequence = "Ray direction renormalization under scaled instances in f3d-math changes ray parameter t scaling and is gated at N33c-48 (INT-F3D-01)."

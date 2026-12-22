@@ -1330,8 +1330,9 @@ fn registry_ids_append_only() {
 fn live_registry_covers_suite_and_accepts_foundation_sheet() {
     let raw = fs::read_to_string(live_registry_path()).expect("read live sibling_facts.toml");
     let live = FactRegistry::parse_str(&raw).expect("parse live sibling_facts.toml");
-    assert_eq!(live.facts.len(), SUITE_SEED_ROWS.len());
-    assert!(live.facts.len() >= 30);
+    let suite_rows = live.facts_for_sheet(Some("suite"));
+    assert_eq!(suite_rows.len(), SUITE_SEED_ROWS.len());
+    assert!(live.facts.len() >= SUITE_SEED_ROWS.len());
 
     // Every sheet = "suite" row is present and SF-FSIM-007 carries N33a-14 + BET-34.
     let cap = live.get("SF-FSIM-007").expect("SF-FSIM-007 present");
@@ -1339,11 +1340,11 @@ fn live_registry_covers_suite_and_accepts_foundation_sheet() {
     assert!(refs.contains(&"N33a-14".to_owned()));
     assert!(refs.contains(&"BET-34".to_owned()));
 
-    // Appending a foundation-sheet row requires zero code changes.
+    // Appending an additional foundation-sheet row requires zero code changes.
     let with_foundation = format!(
         r#"{raw}
 [[fact]]
-id = "SF-FT-002"
+id = "SF-FT-099"
 repo = "frankentorch"
 kind = "constant"
 path = "crates/ft-kernel-metal/src/compute.rs"
@@ -1357,6 +1358,7 @@ consequence = "Metal gateway 31-argument cap shapes packed kernel argument desig
     );
     let parsed = FactRegistry::parse_str(&with_foundation).expect("foundation row loads cleanly");
     let foundation_rows = parsed.facts_for_sheet(Some("foundation"));
+    assert!(foundation_rows.iter().any(|r| r.id == "SF-FT-099"));
     assert!(foundation_rows.iter().any(|r| r.id == "SF-FT-002"));
     // Shared rows (SF-FSIM-005, SF-FSIM-007, SF-FT-001) also appear on foundation sheet without duplication.
     assert!(foundation_rows.iter().any(|r| r.id == "SF-FSIM-007"));
@@ -1499,7 +1501,13 @@ fn live_frankensim_probe_when_sibling_present() {
             .filter(|f| f.repo == "frankensim")
             .collect(),
     };
-    assert_eq!(fsim_only.facts.len(), 28);
+    let fsim_suite_count = fsim_only
+        .facts
+        .iter()
+        .filter(|f| f.sheet == "suite")
+        .count();
+    assert_eq!(fsim_suite_count, 28);
+    assert!(fsim_only.facts.len() >= 28);
     let report = probe_all_with_options(&fsim_only, &lock, &ProbeOptions::default())
         .expect("probe live pinned frankensim");
     // Every FrankenSim fact is recorded as it reads at the pin the lock names, so a pin move that

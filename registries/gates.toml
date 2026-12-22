@@ -1904,7 +1904,7 @@ section = "18.17"
 threshold = "Every row of §18.16 that tests a Solid mechanism passes on `strict` and on `batch-cpu`, and on `referee` for the rows FrankenSim's solve can express (the list is recorded with the gate); rows for the fast law pass on GPU tiers within the stated creep."
 milestone = "M1"
 tier = ["unassigned"]
-controls = ["NC-1443", "NC-1444", "NC-1445"]
+controls = ["NC-1443", "NC-1444", "NC-1445", "NC-2692"]
 
 [[gate.part]]
 milestone = "M1"

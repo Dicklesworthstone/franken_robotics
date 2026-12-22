@@ -1795,8 +1795,74 @@ pub fn check_failures(report: &FactReport) -> Vec<String> {
         .collect()
 }
 
+/// Default path of the admission records directory relative to the repository root.
+pub const DEFAULT_ADMISSIONS_DIR_REL: &str = "receipts/admissions";
+
+/// Load the latest admission link status per gate from `dir` (`receipts/admissions/<gate>/*.json`).
+///
+/// Missing `dir` yields an empty map so scratch trees without recorded admissions default to
+/// `not-run`. Within a gate, records are ordered deterministically by `(recorded.date, file_name)`
+/// so the latest record wins.
+pub fn load_admissions_from_dir(
+    dir: &Path,
+) -> Result<BTreeMap<String, AdmissionLinkStatus>, String> {
+    if !dir.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let mut json_files: Vec<PathBuf> = Vec::new();
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("read admissions dir `{}`: {e}", dir.display()))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("read admissions dir entry in `{}`: {e}", dir.display()))?
+            .path();
+        if path.is_dir() {
+            let sub_entries = fs::read_dir(&path)
+                .map_err(|e| format!("read admission gate dir `{}`: {e}", path.display()))?;
+            for sub in sub_entries {
+                let sp = sub
+                    .map_err(|e| format!("read admission entry in `{}`: {e}", path.display()))?
+                    .path();
+                if sp.is_file() && sp.extension().and_then(|s| s.to_str()) == Some("json") {
+                    json_files.push(sp);
+                }
+            }
+        } else if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("json") {
+            json_files.push(path);
+        }
+    }
+    json_files.sort();
+
+    let mut latest_by_gate: BTreeMap<String, (String, String, AdmissionLinkStatus)> =
+        BTreeMap::new();
+    for path in json_files {
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("read admission record `{}`: {e}", path.display()))?;
+        let rec = AdmissionRecord::from_json_bytes(&bytes)
+            .map_err(|e| format!("parse admission record `{}`: {e}", path.display()))?;
+        let fname = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_owned();
+        let status = AdmissionLinkStatus::from_admission_status(rec.status);
+        let key = (rec.recorded.date.clone(), fname);
+        let replace = latest_by_gate
+            .get(&rec.gate)
+            .is_none_or(|(prev_date, prev_name, _)| (&key.0, &key.1) >= (prev_date, prev_name));
+        if replace {
+            latest_by_gate.insert(rec.gate, (key.0, key.1, status));
+        }
+    }
+
+    Ok(latest_by_gate
+        .into_iter()
+        .map(|(gate, (_, _, status))| (gate, status))
+        .collect())
+}
+
 /// Thin CLI driver for `crates/frob-conformance/examples/sibling_facts.rs`:
-/// `sibling_facts report|check [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>]`
+/// `sibling_facts report|check [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>] [--admissions-dir <path>]`
 /// `report` prints one `frob.sibling-facts.report/1` JSON object on stdout and exits 0 even when
 /// facts are `changed` or `moved`; it exits non-zero only on usage, load, or unknown-pin errors.
 /// `check` prints the same object when every fact reads at the pin as recorded, and otherwise
@@ -1813,7 +1879,7 @@ where
         _ => {
             return Err((
                 3,
-                "usage: sibling_facts report|check [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>]"
+                "usage: sibling_facts report|check [--sheet <name>] [--lock <path>] [--receipt <path>] [--registry <path>] [--admissions-dir <path>]"
                     .into(),
             ));
         }
@@ -1823,6 +1889,7 @@ where
     let mut lock_path: Option<PathBuf> = None;
     let mut receipt_path: Option<PathBuf> = None;
     let mut registry_path: Option<PathBuf> = None;
+    let mut admissions_dir: Option<PathBuf> = None;
 
     let mut i = 1usize;
     while i < argv.len() {
@@ -1855,6 +1922,13 @@ where
                 registry_path = Some(PathBuf::from(val));
                 i += 2;
             }
+            "--admissions-dir" => {
+                let Some(val) = argv.get(i + 1) else {
+                    return Err((3, "--admissions-dir requires a path".into()));
+                };
+                admissions_dir = Some(PathBuf::from(val));
+                i += 2;
+            }
             other => {
                 return Err((3, format!("unknown option `{other}`")));
             }
@@ -1867,6 +1941,7 @@ where
         .unwrap_or_else(|| Path::new("."));
     let reg_path = registry_path.unwrap_or_else(|| repo_root.join(DEFAULT_REGISTRY_REL));
     let lock = lock_path.unwrap_or_else(|| repo_root.join(DEFAULT_LOCK_REL));
+    let adm_dir = admissions_dir.unwrap_or_else(|| repo_root.join(DEFAULT_ADMISSIONS_DIR_REL));
 
     let registry = FactRegistry::load_file(&reg_path).map_err(|e| (3, e.to_string()))?;
     let receipt = match receipt_path {
@@ -1875,10 +1950,8 @@ where
         }
         None => ProbeReceipt::from_lock_file(&lock).map_err(|e| (3, e.to_string()))?,
     };
-    let opts = ProbeOptions {
-        sheet,
-        admissions: BTreeMap::new(),
-    };
+    let admissions = load_admissions_from_dir(&adm_dir).map_err(|e| (3, e))?;
+    let opts = ProbeOptions { sheet, admissions };
     let report =
         probe_all_with_options(&registry, &receipt, &opts).map_err(|e| (3, e.to_string()))?;
     if check {

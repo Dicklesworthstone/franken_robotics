@@ -130,16 +130,20 @@ if [ "${REPORT_RC}" -eq 0 ]; then
 import json, sys
 for f in json.load(open(sys.argv[1]))["facts"]:
     pin = f["pin"][:12]
-    print("\t".join([f["id"], f["status"], f["read_value"], f["read_rev"], f["observed"], pin]))
+    print("\t".join([f["id"], f["kind"], f["status"], f["read_value"], f["read_rev"], f["observed"], pin]))
 PY
   FACTS=0
-  while IFS=$'\t' read -r id status recorded rev observed pin; do
+  while IFS=$'\t' read -r id kind status recorded rev observed pin; do
     FACTS=$((FACTS + 1))
     assert_name="fact_${id}"
     if [ -n "${FACT21_TAG}" ] && [ "${id}" = "SF-FSIM-007" ]; then
       assert_name="${FACT21_TAG}${assert_name}"
     fi
-    e2e_assert_eq "${assert_name}" "${status}: read \`${observed}\` at ${pin}" "unchanged: read \`${recorded}\` at ${rev}"
+    if [ "${kind}" = "behaviour" ]; then
+      e2e_assert_eq "${assert_name}" "${status}: read \`${observed}\` at ${pin}" "${recorded}: read \`${recorded}\` at ${rev}"
+    else
+      e2e_assert_eq "${assert_name}" "${status}: read \`${observed}\` at ${pin}" "unchanged: read \`${recorded}\` at ${rev}"
+    fi
   done <"${ROWS}"
   e2e_assert_num facts_read "${FACTS}" ">=" 30
 fi

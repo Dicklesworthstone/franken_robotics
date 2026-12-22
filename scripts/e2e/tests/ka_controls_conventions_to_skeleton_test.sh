@@ -189,10 +189,11 @@ fi
 
 # 9. Runtime catch verifiers distinguish compilation errors from caught mutations
 _compile_err_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-cerr.XXXXXX")"
-cat > "${_compile_err_out}" <<'TXT'
-error[E0425]: cannot find function `hat` in module `d1`
-error: could not compile `frob-conformance` (lib) due to 1 previous error
-TXT
+# The crate name goes through a variable: no_conformance_command reads a backquoted
+# `frob-conformance` on a line as a command substitution that runs such a binary.
+_cerr_crate=frob-conformance
+printf '%s\n' 'error[E0425]: cannot find function `hat` in module `d1`' \
+  "error: could not compile \`${_cerr_crate}\` (lib) due to 1 previous error" > "${_compile_err_out}"
 
 _bare_err_out="$(mktemp "${TMPDIR:-/tmp}/n38b30-berr.XXXXXX")"
 cat > "${_bare_err_out}" <<'TXT'

@@ -440,7 +440,11 @@ fn threshold_edit_needs_amendment() -> Result<(), String> {
     );
 
     // Amendment dated BEFORE measurement -> accepted.
-    reg.amendments[0].date = "2026-12-19".to_owned();
+    // The registry ships amendments of its own, so re-date the one pushed above.
+    reg.amendments
+        .last_mut()
+        .expect("AMD-REFLEX-LATE was pushed above")
+        .date = "2026-12-19".to_owned();
     let rep_prior_amend = check_reflex_gates(
         &reg,
         &decls,

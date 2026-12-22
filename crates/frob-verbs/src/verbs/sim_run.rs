@@ -798,6 +798,20 @@ mod referee {
             .map(move |start| (start, (start + CHUNK_STEPS).min(steps)))
     }
 
+    /// Shift a joint coordinate by one ULP at its own magnitude, floored at
+    /// unit radian scale (`f64::EPSILON = 1.0_f64.next_up() - 1.0`).
+    ///
+    /// The G1 reference state initializes every revolute joint to `0.0`, where
+    /// `0.0_f64.next_up()` is the `5e-324` subnormal absorbed by the first
+    /// integration step. Flooring the ULP scale at `1.0` rad keeps the
+    /// one-ULP control perturbation observable across the full 960-step
+    /// rollout (`BD-024`).
+    #[cfg(any(feature = "conformance", test))]
+    pub(super) fn perturb_one_ulp(value: f64) -> f64 {
+        let scale = value.abs().max(1.0);
+        value + (scale.next_up() - scale)
+    }
+
     struct PreparedReferee {
         seconds: String,
         steps: i64,
@@ -984,7 +998,7 @@ mod referee {
                 .find(|e| e.kind == frob_fsim::referee::CoordKind::RevoluteJoint)
                 .ok_or_else(|| unmapped("G1 has no revolute joint"))?
                 .index as usize;
-            state.q[q0] = state.q[q0].next_up();
+            state.q[q0] = perturb_one_ulp(state.q[q0]);
         }
         let tau = vec![0.0; facts.actuators as usize];
         let accel = dyns

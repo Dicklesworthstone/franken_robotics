@@ -828,3 +828,124 @@ fn stack_changed_receipt_legacy_catalog_nokey_cancel_and_race() {
         "clean loser must not leave a partial Run row after in-transaction refusal"
     );
 }
+
+#[test]
+fn perturb_one_ulp_avoids_subnormal_at_zero() {
+    let at_zero = perturb_one_ulp(0.0);
+    assert!(at_zero.is_normal());
+    assert_eq!(at_zero.to_bits(), f64::EPSILON.to_bits());
+    assert_ne!(at_zero.to_bits(), 0.0_f64.next_up().to_bits());
+
+    assert_eq!(perturb_one_ulp(1.0).to_bits(), 1.0_f64.next_up().to_bits());
+    assert_eq!(perturb_one_ulp(2.0).to_bits(), 2.0_f64.next_up().to_bits());
+    assert!(perturb_one_ulp(-0.5) > -0.5);
+    assert!(perturb_one_ulp(-2.0) > -2.0);
+}
+
+#[cfg(feature = "conformance")]
+fn request_perturbed(key: &str, seconds: &str) -> ResolvedRequest {
+    let entry = lookup("sim.run").unwrap();
+    let refusals = embedded_registry().unwrap();
+    let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+    let schema = entry.input_schema_with_common_fields_json(raw).unwrap();
+    let schema = InputSchema::compile_for(entry, &schema, refusals).unwrap();
+    let pipeline = Pipeline::new(
+        vec![*entry],
+        [("sim.run".to_owned(), schema)].into(),
+        refusals.clone(),
+    );
+    let req = Request::new(
+        "sim.run",
+        object([
+            ("design", text("g1")),
+            ("tier", text("referee")),
+            ("seconds", text(seconds)),
+            ("perturb_ulp", text("q0")),
+        ]),
+    )
+    .with_common(CommonArgs {
+        idempotency_key: Some(key.into()),
+        ..Default::default()
+    });
+    pipeline.prepare(&req).unwrap().unwrap()
+}
+
+#[cfg(feature = "conformance")]
+#[test]
+fn perturb_ulp_changes_fd_and_rollout_digests() {
+    let path = store();
+    let cx = DispatchCx::new();
+    let pin = foundation_pin().unwrap();
+
+    let base_env = execute_at(&cx, &request("k-base", "2"), &path, || {}).unwrap();
+    let base_res = result(&base_env);
+    let base_run = field(base_res, "run").to_owned();
+    let base_final = field(base_res, "final_state_digest").to_owned();
+    let base_fd = field(base_res.get("t0").unwrap(), "forward_dynamics_digest").to_owned();
+    let base_chunks: Vec<String> = base_res
+        .get("chunks")
+        .and_then(Tree::as_array)
+        .unwrap()
+        .iter()
+        .map(|chunk| field(chunk, "state_digest").to_owned())
+        .collect();
+    assert_eq!(base_chunks.len(), 4);
+
+    // Build an oracle fixture pinned to the unperturbed run so this test verifies
+    // perturbation survival across all 960 steps on both Linux x86_64 and macOS arm64.
+    let self_oracle_toml = format!(
+        "pin = {pin:?}\n[payload]\nfd_digest = {base_fd:?}\nrollout_2s_digest = {base_final:?}\n"
+    );
+    let self_oracle = toml::parse(self_oracle_toml.as_bytes()).unwrap();
+
+    let perturbed_env = execute_with_oracle(
+        &cx,
+        &request_perturbed("k-perturb", "2"),
+        &path,
+        &self_oracle,
+        || {},
+    )
+    .unwrap();
+    assert_eq!(perturbed_env.exit().code(), 2);
+    let perturbed_res = result(&perturbed_env);
+    let perturbed_run = field(perturbed_res, "run");
+    let perturbed_final = field(perturbed_res, "final_state_digest");
+    let perturbed_fd = field(perturbed_res.get("t0").unwrap(), "forward_dynamics_digest");
+    assert_ne!(perturbed_run, base_run);
+    assert_ne!(perturbed_fd, base_fd);
+    assert_ne!(perturbed_final, base_final);
+    assert_eq!(field(perturbed_res, "oracle_match"), "different");
+    assert_eq!(field(perturbed_res, "rollout_match"), "different");
+
+    let perturbed_chunks: Vec<&str> = perturbed_res
+        .get("chunks")
+        .and_then(Tree::as_array)
+        .unwrap()
+        .iter()
+        .map(|chunk| field(chunk, "state_digest"))
+        .collect();
+    assert_eq!(perturbed_chunks.len(), base_chunks.len());
+    for (idx, (base_digest, perturbed_digest)) in
+        base_chunks.iter().zip(&perturbed_chunks).enumerate()
+    {
+        assert_ne!(
+            base_digest.as_str(),
+            *perturbed_digest,
+            "chunk {idx} state digest must differ under --perturb-ulp q0"
+        );
+    }
+
+    let ledger = m0::open(&path).unwrap();
+    assert!(
+        ledger
+            .get_committed(TableId::Run, perturbed_run.as_bytes())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        ledger
+            .get_committed(TableId::Episode, m0::episode_key(perturbed_run).as_bytes())
+            .unwrap()
+            .is_some()
+    );
+}

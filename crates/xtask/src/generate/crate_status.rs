@@ -150,7 +150,7 @@ pub fn split_readme_crates_block(readme: &str) -> Result<(&str, &str, &str, usiz
 /// Extract the sorted list of crate names whose rendered row differs between `actual` and `expected`.
 #[must_use]
 pub fn differing_crate_names(actual: &str, expected: &str) -> Vec<String> {
-    let parse_rows = |block: &str| -> BTreeMap<String, Vec<&str>> {
+    fn parse_rows(block: &str) -> BTreeMap<String, Vec<&str>> {
         let mut map: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for line in block.lines() {
             if let Some(name) = extract_row_crate_name(line) {
@@ -158,7 +158,7 @@ pub fn differing_crate_names(actual: &str, expected: &str) -> Vec<String> {
             }
         }
         map
-    };
+    }
     let actual_rows = parse_rows(actual);
     let expected_rows = parse_rows(expected);
     let mut names = BTreeSet::new();

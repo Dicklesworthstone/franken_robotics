@@ -352,7 +352,10 @@ fn word_cases_are_obligations() {
     }
 
     // Upgrade CX-559 on scratch copy with `case_supplied_by` and `numeric = true`:
-    // re-seeding promotes it to runnable under the SAME NC- number.
+    // re-seeding clears its catalogue word-only obligation while preserving the exact
+    // same NC- identifier; because `cx-559` has no planted switch in the workspace (and
+    // this registry-only scratch copy cannot verify switches), the control stays in
+    // `obligation` until a switch is built.
     let raw = fs::read_to_string(tmp.join(COUNTEREXAMPLES_PATH)).expect("read scratch cx");
     let pos = raw.find("id = \"CX-559\"\n").expect("CX-559 block");
     let head = &raw[..pos];
@@ -365,7 +368,12 @@ fn word_cases_are_obligations() {
     );
     fs::write(tmp.join(COUNTEREXAMPLES_PATH), format!("{head}{tail}")).expect("write upgraded cx");
 
-    let _out3 = seed_tree(&tmp, None).expect("third seed passes");
+    let out3 = seed_tree(&tmp, None).expect("third seed passes");
+    assert!(
+        out3.validation.runnable.iter().any(|id| id == "CX-559")
+            && !out3.validation.obligations.iter().any(|id| id == "CX-559"),
+        "upgraded CX-559 must clear its catalogue word-only obligation"
+    );
     let (ctrls3, _) = Controls::load(&tmp).expect("load upgraded controls");
     let ctrl559 = ctrls3
         .all()
@@ -378,8 +386,8 @@ fn word_cases_are_obligations() {
     );
     assert_eq!(
         ctrl559.state,
-        ControlState::Runnable,
-        "upgraded CX-559 must become runnable"
+        ControlState::Obligation,
+        "unbuilt CX-559 must remain obligation without workspace plantability evidence"
     );
 
     // Negative control: deleting CX-330 after seeding makes the join fail on CX-330's control.

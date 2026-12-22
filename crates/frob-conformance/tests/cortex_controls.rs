@@ -1281,7 +1281,9 @@ fn cx_cortex_plants_and_labels() {
             .get(&spec.cx_id, spec.plant_id)
             .expect("seeded NC exists");
         let ctrl = seeded.get(nc_id).expect("control exists");
-        let expected_state = if spec.is_fact {
+        let plantable =
+            frob_conformance::counterexamples::seeder::control_is_plantable_in_workspace(&ws, ctrl);
+        let expected_state = if spec.is_fact || !plantable {
             ControlState::Obligation
         } else {
             ControlState::Runnable

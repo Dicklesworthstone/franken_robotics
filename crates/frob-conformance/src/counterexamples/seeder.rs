@@ -37,7 +37,8 @@ use crate::counterexamples::seed_files::{
     merge_rows, serialize_counterexample, serialize_counterexamples_file,
 };
 use crate::counterexamples::validate::{
-    CxValidationError, CxValidationOptions, CxValidationReport, is_cx_obligation, validate,
+    CxValidationError, CxValidationOptions, CxValidationReport, is_cx_obligation, is_fact_label,
+    validate,
 };
 use crate::gates_v0::GateRegistry;
 use crate::known_answers::{format_registry_toml, format_row_toml, is_no_stated_control, row_key};
@@ -145,6 +146,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
     // a matching plant `id`, fill `case_supplied_by` with that later entry's `id` while leaving
     // `numeric` untouched.
     let mut counterexamples_changed = false;
+    let mut step_1_5_promoted: BTreeSet<String> = BTreeSet::new();
     let cx_snapshot = cx_rows.clone();
     for cx in &mut cx_rows {
         if !cx.numeric && cx.case_supplied_by.trim().is_empty() && !cx.plant.is_empty() {
@@ -169,6 +171,7 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
             });
             if let Some(sup) = supplier {
                 cx.case_supplied_by = sup.id.clone();
+                step_1_5_promoted.insert(cx.id.clone());
                 counterexamples_changed = true;
             }
         }
@@ -411,11 +414,13 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                 // On a registry-only scratch tree we cannot inspect workspace manifests or
                 // fixtures to verify whether a previously demoted row is now plantable. Keep an
                 // existing `Obligation` unless the catalogue entry itself carries explicit
-                // promotion evidence (`FACT` with `rerun = true`, or a `Words` entry whose
-                // `case_supplied_by` is filled). On a real workspace, Step 3.5 checks actual
+                // promotion evidence in this pass (`FACT` with `rerun = true`, or a `same_as`
+                // supplier resolved in Step 1.5 such as `CX-012`). Already-supplied `Words`
+                // rows like `CX-243` keep their existing `Obligation` until a real workspace
+                // confirms their switch exists; on a real workspace, Step 3.5 checks actual
                 // plantability directly.
-                let catalogue_promotion = is_fact_label(&cx.label)
-                    || (cx.plan_case == PlanCase::Words && !cx.case_supplied_by.trim().is_empty());
+                let catalogue_promotion =
+                    is_fact_label(&cx.label) || step_1_5_promoted.contains(&cx.id);
                 if is_real_workspace(root)
                     || existing.state != ControlState::Obligation
                     || derived_state == ControlState::Obligation
@@ -1349,7 +1354,8 @@ fn fixture_file_exists(root: &Path, fx: &str) -> bool {
 
 /// True when `ctrl` can actually be planted against the crates and fixtures present under `root`.
 /// Annex targets are dispatched through external drivers and are not checked against workspace crates.
-fn control_is_plantable_in_workspace(root: &Path, ctrl: &Control) -> bool {
+#[must_use]
+pub fn control_is_plantable_in_workspace(root: &Path, ctrl: &Control) -> bool {
     if detect_annex_workspace(&ctrl.target).is_some() {
         return true;
     }
@@ -1607,12 +1613,12 @@ state = "runnable"
         reg.join("seed_map.toml"),
         r#"schema = "frob.gauntlet.seed-map/1"
 
-[[mapping]]
+[[entry]]
 seed = "CX-001"
 plant = "N00-01:missing-switch"
 nc = "NC-0500"
 
-[[mapping]]
+[[entry]]
 seed = "CX-002"
 plant = "N00-02:live-switch"
 nc = "NC-0501"

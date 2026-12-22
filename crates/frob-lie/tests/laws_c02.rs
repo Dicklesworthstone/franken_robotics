@@ -20,6 +20,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn push(g: Se3, w: Wrench) -> Wrench {
     if frob_core::planted!(frob_lie::planted::CATALOG, "cx-020") {
@@ -547,7 +548,20 @@ fn build_witness_inputs() -> WitnessInputs {
 
 fn compile_witness(case: Option<&str>) -> std::process::Output {
     static INPUTS: OnceLock<WitnessInputs> = OnceLock::new();
+    static CALLS: AtomicU64 = AtomicU64::new(0);
     let inputs = INPUTS.get_or_init(build_witness_inputs);
+    // With `-o -`, rustc writes the IR to `stdout.c02_witness.<hash>-cgu.0.rcgu.ll` in the
+    // working directory and then copies it to stdout. The product runner starts each test as
+    // its own process in this crate's directory, so two compiles could share that file, and
+    // one failed with "could not copy ... to stdout". Each compile now writes into a
+    // directory of its own. The working directory stays: rustup picks the toolchain from it.
+    let out_dir = std::env::temp_dir().join(format!(
+        "frob-lie-c02-witness-{}-{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&out_dir).expect("create the C-02 witness output directory");
+    let ir_path = out_dir.join("c02_witness.ll");
     let mut cmd = Command::new("rustc");
     cmd.args([
         "--edition=2024",
@@ -555,9 +569,8 @@ fn compile_witness(case: Option<&str>) -> std::process::Output {
         "--crate-name=c02_witness",
         "-O",
         "--emit=llvm-ir",
-        "-o",
-        "-",
     ]);
+    cmd.arg("-o").arg(&ir_path);
     for dir in &inputs.deps {
         cmd.arg("-L").arg(format!("dependency={}", dir.display()));
     }
@@ -567,7 +580,12 @@ fn compile_witness(case: Option<&str>) -> std::process::Output {
     if let Some(name) = case {
         cmd.arg("--cfg").arg(name);
     }
-    cmd.output().expect("run the worker compiler")
+    let mut out = cmd.output().expect("run the worker compiler");
+    if out.status.success() {
+        out.stdout = std::fs::read(&ir_path).expect("read the C-02 witness IR");
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+    out
 }
 
 fn positive_ir() -> &'static str {

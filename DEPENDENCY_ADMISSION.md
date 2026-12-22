@@ -497,3 +497,112 @@ warning: `fs-control` (lib) generated 27 warnings
     Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 02s
      Running tests/referee.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-fsim/2dea2c731f446caa/out/referee-2dea2c731f446caa)
 ```
+
+### INT-FSIM-01 — `14bec933b9b3` (pass, first-use scope)
+
+- **Foundation:** `FD-FSIM`
+- **Record file:** `receipts/admissions/INT-FSIM-01/14bec933b9b3af1ee6de94ded8a0fef256a70fddc237ee806c6bcf0739d8b426.json`
+- **Status:** `pass`
+- **Date:** `2026-12-22T18:15:16Z`
+- **Attribution:** session=`AmberForest`, implemented_by=`WhiteShore`
+- **Repository commit / workspace:** `ed2e18c94d0fc945411c59f2b7195ea16f827dc8` (`core`)
+- **Stack receipt:** `sr:3594396dccf3eaa2a15d447355892890af4ae2d1926a6fe8617da0a6f263f108`
+- **Sibling pin:** `a6633996dbf760bef8ff164f0538180fd8b51eb8`
+- **Toolchain:** `nightly-2026-08-31`
+- **Harness receipt:** `null`
+- **Covers:** crates=[fs-ga, fs-math, fs-qty, fs-rand, fs-blake3, fs-ivl, fs-simd, fs-exec, fs-evidence, fs-ad], groups=[], tool=none
+- **Command (exit 0):** `cargo test --locked -p frob-fsim --test bedrock_admission`
+- **Output blob:** `receipts/outputs/00f2a4f39d86fe4a142d81d3b90a87f387c47dd4b378e2b16821122797e53550.txt`
+- **Measured:** bedrock_known_answers_passed=10 crates (target == 10 crates); bedrock_controls_caught=10 controls (target == 10 controls); bedrock_closure_crates=17 crates (target >= 10 crates); bedrock_closure_lib_lines=194648 lines (target >= 1 lines)
+- **Controls:** `NC-INT-FSIM-01-bedrock-fs-blake3-bit-flip` (caught=true), `NC-INT-FSIM-01-bedrock-fs-rand-key-change` (caught=true), `NC-INT-FSIM-01-bedrock-fs-math-100ulp-perturbation` (caught=true), `NC-INT-FSIM-01-bedrock-fs-qty-length-plus-time-compile-fail` (caught=true), `NC-INT-FSIM-01-bedrock-fs-ivl-inward-rounding-mutant` (caught=true), `NC-INT-FSIM-01-bedrock-fs-simd-ordering-permutation-mutant` (caught=true), `NC-INT-FSIM-01-bedrock-fs-exec-context-ignoring-timeout` (caught=true), `NC-INT-FSIM-01-bedrock-fs-evidence-optimistic-composition-mutant` (caught=true), `NC-INT-FSIM-01-bedrock-fs-ad-missing-factor-derivative` (caught=true), `NC-INT-FSIM-01-bedrock-fs-ga-reversed-motor-order` (caught=true)
+- **Re-read facts:**
+  - `bedrock_closure_fsim_crate_count` (`crates/frob-fsim/contract.toml`): `17 FrankenSim crates in transitive closure of the 10 bedrock-direct crates (fs-ad, fs-alloc, fs-blake3, fs-detaudit, fs-evidence, fs-exec, fs-ga, fs-ivl, fs-la, fs-math, fs-obs, fs-qty, fs-rand, fs-simd, fs-soa, fs-soa-derive, fs-substrate); baseline 16 (+6.25% > 5% threshold recorded as finding); 0 production airlock group crates (fs-la and fs-detaudit belong only to dev-only harness)`
+  - `bedrock_closure_lib_lines` (`../frankensim/crates`): `194648 library .rs lines across the 17 closure crates at exact FD-FSIM pin a6633996dbf760bef8ff164f0538180fd8b51eb8 (+20.90% vs 161000 baseline); 196892 lines on fast-forward host checkout 0ebecd4c (+22.29% vs baseline, same 17 crates); both exceed the 5% drift threshold and are recorded as findings`
+  - `bedrock_closure_asupersync_and_frankentorch` (`Cargo.lock`): `1 asupersync package (0.7.0, path ../asupersync) and 0 FrankenTorch (ft-*) crates in the 10-crate bedrock-direct closure`
+  - `bedrock_public_apis_exercised_at_pin` (`crates/frob-fsim/tests/bedrock_admission.rs`): `fs_blake3::hash_bytes; fs_rand::{StreamKey, Stream::{at, next_u64}}; fs_math::det::{sin, SIN_ULP_BUDGET}; fs_qty::{Length, Time, Area, Dims, QtyAny} + frob_core::qty::{Length, Time, Area, Checked}; fs_ivl::interval::Interval::{new, contains, encloses}; fs_simd::{ops, scalar::sum}; fs_exec::{TilePool::for_host, CancelGate, TileKernel, TilePlan, Cx::checkpoint, RunError::Cancelled}; fs_evidence::{Evidence::{exact, combine, certified}, NumericalCertificate::estimate, NumericalKind, Op, ProvenanceHash}; fs_ad::Dual64::{variable}; fs_ga::pga::{Motor::{identity, rotor, translator, compose, transform_point, unit_defect}, Point}`
+
+```text
+52 |     pub cells: Vec<CellId>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:53:5
+   |
+53 |     pub phases: Vec<EquilibriumPhaseState>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:54:5
+   |
+54 |     pub section: ConcentricTorsionalSection,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:55:5
+   |
+55 |     pub twist_rad: f64,
+   |     ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:56:5
+   |
+56 |     pub stiffness_nm_rad: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:57:5
+   |
+57 |     pub viscous_resistance_nm_s: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:58:5
+   |
+58 |     pub generalized_torque_nm: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:59:5
+   |
+59 |     pub elastic_energy_j: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion.rs:60:5
+   |
+60 |     pub dissipated_power_w: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:13:5
+   |
+13 |     pub properties: Vec<LayerRelaxationProperties>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:14:5
+   |
+14 |     pub initial_spring_twists_rad: Vec<f64>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:23:5
+   |
+23 |     pub branches: Vec<LayerRelaxationBranch>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-mbd-material/src/thermal/heating/mechanism/motion/torsion/relaxation.rs:24:5
+   |
+24 |     pub spring_twists_rad: Vec<f64>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `fs-mbd-material` (lib) generated 357 warnings
+   Compiling fs-fsim v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-fsim)
+   Compiling fs-ir v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-ir)
+   Compiling fs-runtime v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-runtime)
+   Compiling fs-session v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-session)
+   Compiling frob-fsim v0.0.1 (/private/tmp/frob-amberforest/room/rec_vf/crates/frob-fsim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 42s
+     Running tests/bedrock_admission.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-fsim/416dccd6bf9d612a/out/bedrock_admission-416dccd6bf9d612a)
+```

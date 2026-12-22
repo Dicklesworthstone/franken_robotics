@@ -61,6 +61,33 @@ def fail_output(name: str, message: str) -> str:
 
 BEHAVIOUR = {
     "ok": lambda n: f"cat <<'EOF'\n{ok_output(n)}EOF\n",
+    "should-panic-ok": lambda n: (
+        f"cat <<'EOF'\n\nrunning 1 test\ntest {n} - should panic ... ok\n\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\nEOF\n"
+    ),
+    "should-panic-fail": lambda n: (
+        f"cat <<'EOF'\n\nrunning 1 test\ntest {n} - should panic ... FAILED\n\nfailures:\n\n"
+        f"---- {n} stdout ----\nnote: test did not panic as expected\n\nfailures:\n    {n}\n\n"
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\nEOF\nexit 101\n"
+    ),
+    "wrong-ok": lambda _n: f"cat <<'EOF'\n{ok_output('different_test')}EOF\n",
+    "wrong-fail": lambda _n: f"cat <<'EOF'\n{fail_output('different_test', 'wrong test failed')}EOF\nexit 101\n",
+    "split-ok": lambda n: (
+        f"cat <<'EOF'\n\nrunning 1 test\ntest {n} ... child_line count=100\nok\n\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\nEOF\n"
+    ),
+    "split-wrong-ok": lambda _n: (
+        "cat <<'EOF'\n\nrunning 1 test\ntest different_test ... child_line count=100\nok\n\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\nEOF\n"
+    ),
+    "split-fail": lambda n: (
+        f"cat <<'EOF'\n\nrunning 1 test\ntest {n} ... child_line count=100\nFAILED\n\nfailures:\n\n"
+        f"---- {n} stdout ----\n\nthread '{n}' panicked at crates/x/tests/t.rs:38:5:\nmargin 0 is not > 0\n\n"
+        f"failures:\n    {n}\n\n"
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\nEOF\nexit 101\n"
+    ),
+    "fail-exit0": lambda n: f"cat <<'EOF'\n{fail_output(n, 'failed but exited zero')}EOF\nexit 0\n",
+    "fail-exit1": lambda n: f"cat <<'EOF'\n{fail_output(n, 'failed with non-101 exit')}EOF\nexit 1\n",
     "fail": lambda n: f"cat <<'EOF'\n{fail_output(n, 'margin 0 is not > 0')}EOF\nexit 101\n",
     "kill": lambda n: f"cat <<'EOF'\n{ok_output(n)}EOF\nkill -9 $$\n",
     "sleep": lambda n: "sleep 30\n",
@@ -120,6 +147,27 @@ class Parsing(unittest.TestCase):
         self.assertEqual(list(failures), ["bad_margin"])
         self.assertIn("t.rs:38:5", failures["bad_margin"])
         self.assertIn("margin 0 is not > 0", failures["bad_margin"])
+
+    def test_captured_stdout_after_panic_cannot_spoof_test_lines(self):
+        spoofed = (
+            "running 1 test\n"
+            "test bad_margin ... FAILED\n\n"
+            "failures:\n\n"
+            "---- bad_margin stdout ----\n"
+            "thread 'bad_margin' panicked at crates/x/tests/t.rs:38:5:\n"
+            "margin 0 is not > 0\n"
+            "test spoofed_pass ... ok\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\n"
+            "failures:\n"
+            "    bad_margin\n\n"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        )
+        parsed = tpr.parse_libtest_output(spoofed)
+        self.assertEqual(parsed.passed, 0)
+        self.assertEqual(parsed.failed, 1)
+        self.assertEqual(parsed.started_tests, ["bad_margin"])
+        self.assertEqual(list(parsed.failures), ["bad_margin"])
+        self.assertEqual(parsed.result_statuses, ["FAILED"])
 
     def test_list_keeps_tests_not_benchmarks(self):
         self.assertEqual(tpr.parse_list("a: test\nm::b: test\nbig: bench\n\n"), ["a", "m::b"])
@@ -244,7 +292,50 @@ class Classification(unittest.TestCase):
         self.assertEqual(self.outcome("silent").status, "not-run")
 
     def test_nonzero_exit_after_ok_result_is_failed(self):
-        self.assertEqual(self.outcome("ok-exit1").status, "failed")
+        out = self.outcome("ok-exit1")
+        self.assertEqual(out.status, "failed")
+        self.assertFalse(out.known_matchable)
+
+    def test_wrong_passing_name_is_not_run_never_passed(self):
+        # Counterexample #1 (MistyBirch #55286): --exact wanted prints only `test different_test ... ok`.
+        out = self.outcome("wrong-ok")
+        self.assertEqual(out.status, "not-run")
+        self.assertIn("different_test", out.reason)
+
+    def test_wrong_failing_name_is_not_run_never_known_matchable(self):
+        # Counterexample #2 (MistyBirch #55286): --exact wanted prints only `test different_test ... FAILED`.
+        out = self.outcome("wrong-fail")
+        self.assertEqual(out.status, "not-run")
+        self.assertFalse(out.known_matchable)
+        self.assertIn("different_test", out.reason)
+
+    def test_failing_output_with_non_101_exit_is_not_known_matchable(self):
+        for beh in ("fail-exit0", "fail-exit1"):
+            out = self.outcome(beh)
+            self.assertEqual(out.status, "failed", beh)
+            self.assertFalse(out.known_matchable, beh)
+
+    def test_split_output_for_wanted_test_passes(self):
+        # AmberForest #55310: 280 real tests print past capture between `... ` and `ok`.
+        self.assertEqual(self.outcome("split-ok").status, "passed")
+
+    def test_split_output_for_wrong_name_is_not_run(self):
+        bad = self.outcome("split-wrong-ok")
+        self.assertEqual(bad.status, "not-run")
+        self.assertIn("different_test", bad.reason)
+
+    def test_split_output_for_failing_test_keeps_name_and_panic(self):
+        fail = self.outcome("split-fail")
+        self.assertEqual(fail.status, "failed")
+        self.assertTrue(fail.known_matchable)
+        self.assertIn("margin 0 is not > 0", fail.panic)
+
+    def test_should_panic_suffix_is_recognized(self):
+        ok_out = self.outcome("should-panic-ok")
+        self.assertEqual(ok_out.status, "passed")
+        fail_out = self.outcome("should-panic-fail")
+        self.assertEqual(fail_out.status, "failed")
+        self.assertTrue(fail_out.known_matchable)
 
     def test_a_name_that_runs_nothing_is_not_run(self):
         out = self.outcome("nothing")
@@ -489,6 +580,88 @@ EOF
             "KNOWN LIST alone names p/nope, which the build did not produce",
         ):
             self.assertIn(needle, r_stale.stdout)
+
+    def test_counterexample_1_wrong_passing_name_exits_one(self):
+        # Counterexample #1 (MistyBirch #55286): --exact wanted prints only `test different_test ... ok`.
+        wrong_ok_bin = fake_libtest(self.d, "wrong_ok", {"wanted": "wrong-ok"})
+        self.artifacts.write_text(
+            artifact("p", "wrong_ok", "test", wrong_ok_bin, str(self.d))
+            + "\n"
+            + json.dumps({"reason": "build-finished", "success": True})
+            + "\n"
+        )
+        r = self.run_runner("")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("NOT RUN p/wrong_ok wanted", r.stdout)
+        self.assertEqual(self.summary()["tests_passed"], 0)
+
+    def test_counterexample_2_known_wrong_failing_name_exits_one(self):
+        # Counterexample #2 (MistyBirch #55286): known wanted prints only `test different_test ... FAILED`.
+        wrong_fail_bin = fake_libtest(self.d, "wrong_fail", {"wanted": "wrong-fail"})
+        self.artifacts.write_text(
+            artifact("p", "wrong_fail", "test", wrong_fail_bin, str(self.d))
+            + "\n"
+            + json.dumps({"reason": "build-finished", "success": True})
+            + "\n"
+        )
+        r = self.run_runner("known p/wrong_fail wanted frob-x-1 tracked\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("NOT RUN p/wrong_fail wanted", r.stdout)
+        self.assertEqual(self.summary()["known_still_failing"], [])
+
+    def test_counterexample_3_known_ok_then_exit1_exits_one(self):
+        # Counterexample #3 (MistyBirch #55286): known wanted prints `test wanted ... ok` and then exits 1.
+        ok_exit1_bin = fake_libtest(self.d, "ok_exit1", {"wanted": "ok-exit1"})
+        self.artifacts.write_text(
+            artifact("p", "ok_exit1", "test", ok_exit1_bin, str(self.d))
+            + "\n"
+            + json.dumps({"reason": "build-finished", "success": True})
+            + "\n"
+        )
+        r = self.run_runner("known p/ok_exit1 wanted frob-x-1 tracked\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAILED p/ok_exit1 wanted: exited 1 after its test passed", r.stdout)
+        self.assertEqual(self.summary()["known_still_failing"], [])
+
+    def test_counterexample_4_skip_cannot_hide_known_entry(self):
+        # Counterexample #4 (MistyBirch #55286): a skipped binary cannot hide a known entry for that binary.
+        slow_bin = fake_libtest(self.d, "slow", {"s": "sleep"})
+        self.artifacts.write_text(
+            artifact("p", "slow", "test", slow_bin, str(self.d))
+            + "\n"
+            + json.dumps({"reason": "build-finished", "success": True})
+            + "\n"
+        )
+        r = self.run_runner("skip p/slow sleeps\nknown p/slow s frob-x-1 hidden\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("KNOWN LIST known names p/slow, which is also skipped", r.stdout)
+
+    def test_skip_for_unbuilt_binary_exits_one(self):
+        # AmberForest #55306 item 3: a skip naming a binary absent from the build is refused.
+        good_bin = fake_libtest(self.d, "good", {"a": "ok"})
+        self.artifacts.write_text(
+            artifact("p", "good", "test", good_bin, str(self.d))
+            + "\n"
+            + json.dumps({"reason": "build-finished", "success": True})
+            + "\n"
+        )
+        r = self.run_runner("skip p/missing_bin never built\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("KNOWN LIST skip names p/missing_bin, which the build did not produce", r.stdout)
+
+    def test_known_non_101_failure_exit_is_not_excused(self):
+        # AmberForest #55306 item 2: known failure requires exit 101.
+        bad_rc_bin = fake_libtest(self.d, "bad_rc", {"wanted": "fail-exit1"})
+        self.artifacts.write_text(
+            artifact("p", "bad_rc", "test", bad_rc_bin, str(self.d))
+            + "\n"
+            + json.dumps({"reason": "build-finished", "success": True})
+            + "\n"
+        )
+        r = self.run_runner("known p/bad_rc wanted frob-x-1 tracked\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAILED p/bad_rc wanted", r.stdout)
+        self.assertEqual(self.summary()["known_still_failing"], [])
 
 
 if __name__ == "__main__":

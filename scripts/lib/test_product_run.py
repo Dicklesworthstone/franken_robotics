@@ -46,8 +46,10 @@ from pathlib import Path
 RESULT_RE = re.compile(
     r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out"
 )
-FAILED_RE = re.compile(r"^test (\S+) \.\.\. FAILED$")
+HEADER_RE = re.compile(r"^test (\S+?)(?: - should panic)? \.\.\. ")
+FAILED_RE = re.compile(r"^test (\S+?)(?: - should panic)? \.\.\. FAILED$")
 SECTION_RE = re.compile(r"^---- (\S+) stdout ----$")
+SUMMARY_FAIL_RE = re.compile(r"^    (\S+)$")
 LIST_TIMEOUT_S = 300.0
 
 # Each test runs in a process group of its own, so a signal to the runner does not reach it. On
@@ -112,6 +114,7 @@ class TestOutcome:
     panic: str = ""
     seconds: float = 0.0
     log: str = ""
+    known_matchable: bool = False  # True only on positive evidence that `test` itself failed
 
 
 def parse_package_id(pid: str) -> tuple[str, str]:
@@ -234,35 +237,79 @@ def binary_env(b: Binary, base_env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def parse_output(text: str) -> tuple[int, int, int, bool, dict[str, str]]:
-    """(passed, failed, ignored, saw a result line, failing test -> first panic line)."""
+@dataclass
+class ParsedOutput:
+    passed: int
+    failed: int
+    ignored: int
+    saw_result: bool
+    result_statuses: list[str]
+    started_tests: list[str]
+    failures: dict[str, str]
+
+
+def parse_libtest_output(text: str) -> ParsedOutput:
+    """Parse libtest output, tracking test header lines and failures outside captured stdout sections."""
     passed = failed = ignored = 0
-    saw = False
+    result_statuses: list[str] = []
+    started_tests: list[str] = []
     failing: list[str] = []
     panics: dict[str, str] = {}
+    panic_done: set[str] = set()
     section = None
+    in_failures_list = False
     for line in text.splitlines():
-        m = RESULT_RE.match(line)
-        if m:
-            saw = True
-            passed += int(m.group(2))
-            failed += int(m.group(3))
-            ignored += int(m.group(4))
-            continue
-        m = FAILED_RE.match(line)
-        if m:
-            failing.append(m.group(1))
+        if line == "failures:":
+            section = None
+            in_failures_list = True
             continue
         m = SECTION_RE.match(line)
         if m:
             section = m.group(1)
+            in_failures_list = False
             continue
-        if section and section not in panics and "panicked at" in line:
-            panics[section] = line.strip()
-        elif section and panics.get(section, "").endswith(":") and line.strip():
-            panics[section] += " " + line.strip()  # the message follows `panicked at file:line:col:`
-            section = None
-    return passed, failed, ignored, saw, {t: panics.get(t, "") for t in failing}
+        if section is None:
+            m = RESULT_RE.match(line)
+            if m:
+                in_failures_list = False
+                result_statuses.append(m.group(1))
+                passed += int(m.group(2))
+                failed += int(m.group(3))
+                ignored += int(m.group(4))
+                continue
+            if in_failures_list:
+                m = SUMMARY_FAIL_RE.match(line)
+                if m and m.group(1) not in failing:
+                    failing.append(m.group(1))
+                continue
+            m = HEADER_RE.match(line)
+            if m:
+                started_tests.append(m.group(1))
+                fm = FAILED_RE.match(line)
+                if fm and fm.group(1) not in failing:
+                    failing.append(fm.group(1))
+                continue
+        elif section not in panic_done:
+            if section not in panics and "panicked at" in line:
+                panics[section] = line.strip()
+            elif panics.get(section, "").endswith(":") and line.strip():
+                panics[section] += " " + line.strip()  # the message follows `panicked at file:line:col:`
+                panic_done.add(section)
+    return ParsedOutput(
+        passed=passed,
+        failed=failed,
+        ignored=ignored,
+        saw_result=bool(result_statuses),
+        result_statuses=result_statuses,
+        started_tests=started_tests,
+        failures={t: panics.get(t, "") for t in failing},
+    )
+
+
+def parse_output(text: str) -> tuple[int, int, int, bool, dict[str, str]]:
+    """(passed, failed, ignored, saw a result line, failing test -> first panic line)."""
+    p = parse_libtest_output(text)
+    return p.passed, p.failed, p.ignored, p.saw_result, p.failures
 
 
 def parse_list(text: str) -> list[str]:
@@ -348,16 +395,53 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
         if rc != 0:
             o.status, o.reason = "failed", f"exited {rc}"
             o.panic = next((l.strip() for l in reversed(text.splitlines()) if l.strip()), "")
+            o.known_matchable = True
     else:
-        passed, failed, _, saw, failures = parse_output(text)
-        if not saw:
+        parsed = parse_libtest_output(text)
+        if not parsed.saw_result:
             o.status, o.reason = "not-run", f"exited {rc} before printing a result line"
-        elif failed or failures:
-            o.status, o.panic = "failed", failures.get(test, "")
-        elif passed == 0:
+        elif parsed.passed == 0 and parsed.failed == 0 and not parsed.started_tests and not parsed.failures:
             o.status, o.reason = "not-run", "ran no test"
-        elif rc != 0:
-            o.status, o.reason = "failed", f"exited {rc} after its test passed"
+        elif parsed.failed or parsed.failures or "FAILED" in parsed.result_statuses:
+            if test not in parsed.failures:
+                reported = list(parsed.failures) or parsed.started_tests or ["<none>"]
+                o.status = "not-run"
+                o.reason = (
+                    f"expected {test} to run, but output reported failure for {reported} "
+                    f"(failed={parsed.failed}, passed={parsed.passed})"
+                )
+            elif (
+                rc == 101
+                and parsed.result_statuses == ["FAILED"]
+                and parsed.failed == 1
+                and parsed.passed == 0
+                and parsed.started_tests == [test]
+                and list(parsed.failures) == [test]
+            ):
+                o.status, o.panic, o.known_matchable = "failed", parsed.failures[test], True
+            else:
+                o.status, o.panic = "failed", parsed.failures[test]
+                o.reason = (
+                    f"unexpected --exact {test} failure evidence "
+                    f"(rc={rc}, results={parsed.result_statuses}, passed={parsed.passed}, "
+                    f"failed={parsed.failed}, started={parsed.started_tests}, "
+                    f"failed_names={list(parsed.failures)})"
+                )
+        elif (
+            parsed.result_statuses == ["ok"]
+            and parsed.passed == 1
+            and parsed.failed == 0
+            and parsed.started_tests == [test]
+        ):
+            if rc != 0:
+                o.status, o.reason = "failed", f"exited {rc} after its test passed"
+        else:
+            o.status = "not-run"
+            o.reason = (
+                f"did not positively confirm only {test} passed "
+                f"(results={parsed.result_statuses}, passed={parsed.passed}, "
+                f"started={parsed.started_tests})"
+            )
     return o
 
 
@@ -431,15 +515,18 @@ def main() -> int:
             status[k] = "not-run"
             if not p.reason.startswith("skipped"):
                 unexpected.append(f"NOT RUN {k}: {p.reason}")
-            elif k in alone:
-                unexpected.append(f"KNOWN LIST alone names {k}, which is also skipped")
+            else:
+                if k in known:
+                    unexpected.append(f"KNOWN LIST known names {k}, which is also skipped")
+                if k in alone:
+                    unexpected.append(f"KNOWN LIST alone names {k}, which is also skipped")
             continue
         status[k] = ("failed" if any(o.status == "failed" for o in results)
                      else "not-run" if any(o.status == "not-run" for o in results) else "passed")
         expected = known.get(k, {})
         for o in results:
             name = f"{k} {o.test}" if o.test else k
-            if o.status == "failed" and o.test in expected:
+            if o.status == "failed" and o.known_matchable and o.test in expected:
                 still_known.append(f"{name} ({expected[o.test]})")
             elif o.status == "failed":
                 detail = o.panic or "(no panic line)"
@@ -459,6 +546,9 @@ def main() -> int:
     for key in known:
         if key not in status:
             unexpected.append(f"KNOWN LIST names {key}, which the build did not produce")
+    for key in skips:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST skip names {key}, which the build did not produce")
     for key in alone:
         if key not in status:
             unexpected.append(f"KNOWN LIST alone names {key}, which the build did not produce")

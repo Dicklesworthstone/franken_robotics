@@ -400,17 +400,20 @@ impl RatInterval {
     }
 
     /// Pick a canonical exact rational point inside this interval.
-    /// Prefers a closed lower endpoint when `prefer_lower` is true, else a closed upper endpoint,
-    /// falling back to the exact rational midpoint `(lo + hi) / 2` for open intervals.
+    /// When `prefer_lower` is true, returns `lo` if `lo_closed`, else the exact midpoint `(lo+hi)/2`.
+    /// When `prefer_lower` is false, returns `hi` if `hi_closed`, else the exact midpoint `(lo+hi)/2`.
     pub fn pick_point(self, prefer_lower: bool) -> Result<Ratio, RatError> {
-        if prefer_lower && self.lo_closed {
+        if self.is_point() {
             return Ok(self.lo);
+        }
+        if prefer_lower {
+            if self.lo_closed {
+                return Ok(self.lo);
+            }
+            return rat_midpoint(self.lo, self.hi);
         }
         if self.hi_closed {
             return Ok(self.hi);
-        }
-        if self.lo_closed {
-            return Ok(self.lo);
         }
         rat_midpoint(self.lo, self.hi)
     }

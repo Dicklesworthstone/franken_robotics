@@ -277,12 +277,10 @@ pub fn solve_box_lp_exact(
                 .map_err(|_| RatError::Overflow {
                     operation: "lp negate",
                 })?;
-            for j in 0..n {
-                a_big[i][j] =
-                    zero.minus(&a_big[i][j], &mut eb)
-                        .map_err(|_| RatError::Overflow {
-                            operation: "lp negate",
-                        })?;
+            for cell in &mut a_big[i] {
+                *cell = zero.minus(cell, &mut eb).map_err(|_| RatError::Overflow {
+                    operation: "lp negate",
+                })?;
             }
         }
     }
@@ -375,13 +373,12 @@ pub fn solve_box_lp_exact(
 
         // Exact Gauss-Jordan pivot on `(leave_row, enter_col)`.
         let pivot = tab[leave_row][enter_col].clone();
-        for col in 0..=rhs_col {
-            tab[leave_row][col] =
-                tab[leave_row][col]
-                    .divide(&pivot, &mut eb)
-                    .map_err(|_| RatError::Overflow {
-                        operation: "lp pivot scale",
-                    })?;
+        for cell in &mut tab[leave_row] {
+            *cell = cell
+                .divide(&pivot, &mut eb)
+                .map_err(|_| RatError::Overflow {
+                    operation: "lp pivot scale",
+                })?;
         }
         for row in 0..=total_rows {
             if row == leave_row {
@@ -629,7 +626,7 @@ fn affine_rhs_for_corner_v(
 }
 
 enum PointCornersOutcome {
-    AllFeasible([StanceCornerWitness; 4]),
+    AllFeasible(Box<[StanceCornerWitness; 4]>),
     Infeasible {
         corner: [Ratio; 2],
         dual: Vec<Ratio>,
@@ -685,9 +682,9 @@ fn solve_all_corners_at_point(
             }
         }
     }
-    Ok(PointCornersOutcome::AllFeasible(
+    Ok(PointCornersOutcome::AllFeasible(Box::new(
         witnesses.try_into().expect("4 corners"),
-    ))
+    )))
 }
 
 fn invert_v_interval_to_b(v_iv: RatInterval) -> Result<RatInterval, RatError> {
@@ -882,7 +879,7 @@ pub fn solve_stance_family(
                 budget_steps,
             )?;
             let lo_verts = match lo_res {
-                PointCornersOutcome::AllFeasible(verts) => verts,
+                PointCornersOutcome::AllFeasible(verts) => *verts,
                 PointCornersOutcome::BudgetExhausted(reason) => {
                     budget_exhausted = true;
                     undecided.push(StanceUndecidedRegion {
@@ -1030,7 +1027,7 @@ pub fn solve_stance_family(
                             b,
                             dx_iv.hi,
                         )?),
-                        upper_endpoint_vertices: Some(hi_verts),
+                        upper_endpoint_vertices: Some(*hi_verts),
                     });
                 }
                 PointCornersOutcome::BudgetExhausted(reason) => {
@@ -1291,6 +1288,7 @@ pub fn solve_stance_family(
             }
             PointCornersOutcome::AllFeasible(hi_v_verts) => {
                 // `v_iv.hi` (narrowest stance `b_lo = 1/v_iv.hi`) is feasible!
+                let hi_v_verts = *hi_v_verts;
                 let b_iv = invert_v_interval_to_b(v_iv)?;
                 if v_iv.is_point() {
                     if exact_boundary_m == Some(b_iv.lo) {
@@ -1340,7 +1338,7 @@ pub fn solve_stance_family(
                                 b_iv.hi,
                                 dx,
                             )?),
-                            upper_endpoint_vertices: Some(lo_v_verts),
+                            upper_endpoint_vertices: Some(*lo_v_verts),
                         });
                     }
                     PointCornersOutcome::BudgetExhausted(reason) => {

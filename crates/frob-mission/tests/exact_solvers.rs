@@ -595,3 +595,67 @@ fn docking_command_bound_range_enforces_singleton_and_multi_gain_lower_bounds() 
     verify_emitted_policy(&[q(1, 1), q(2, 1)], q(3, 4), q(1, 4), q(1, 1), wit).unwrap();
     verify_emitted_policy(&[q(1, 1), q(2, 1)], q(3, 4), q(0, 1), q(1, 1), wit).unwrap();
 }
+
+#[test]
+fn docking_open_endpoints_cover_interior_without_false_witnesses() {
+    // Regression for MistyBirch #54538 case 1:
+    // On-time gains {1, 2}, U = 3/4, eps = 0..5/16 -> included [0, 5/16) must emit the
+    // max-separator policy (p = 5/8, threshold = 15/16), NOT the zero-error p = 1/4 policy!
+    let mut eps_open = DockingSpec::default_fixture();
+    eps_open.reading_error = ParamRange::new(q(0, 1), q(5, 16), "/eps").unwrap();
+    let e_res = solve_docking_family(&eps_open, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(e_res.included.len(), 1);
+    assert_eq!(e_res.excluded.len(), 1);
+    assert_eq!(e_res.included[0].interval.lo, q(0, 1));
+    assert_eq!(e_res.included[0].interval.hi, q(5, 16));
+    assert!(!e_res.included[0].interval.hi_closed);
+    assert_eq!(e_res.included[0].representative_eps, q(5, 32));
+    let DockingPointVerdict::Included(ewit) = &e_res.included[0].verdict else {
+        panic!("expected included witness on [0, 5/16)");
+    };
+    assert_eq!(ewit.probe, q(5, 8));
+    assert_eq!(ewit.two_branch.as_ref().unwrap().threshold, q(15, 16));
+    // Verify emitted policy at interior points including MistyBirch's g=1, eps=1/4, r=1/2
+    // and arbitrarily close to 5/16!
+    for eps_pt in [q(0, 1), q(1, 8), q(1, 4), q(31, 100), q(3124, 10000)] {
+        verify_emitted_policy(&[q(1, 1), q(2, 1)], q(3, 4), eps_pt, q(1, 1), ewit).unwrap();
+    }
+    let cmds_g1_r_half = ewit.commands_for_reading(q(1, 2), q(1, 1));
+    assert_eq!(
+        replay_three_ticks(q(1, 1), &cmds_g1_r_half).unwrap(),
+        (q(1, 1), q(0, 1))
+    );
+
+    // Regression for MistyBirch #54538 case 2:
+    // On-time gains {1, 2}, eps = 3/10, U = 1/2..1 -> strict threshold U* = 7/10 (open on
+    // included side). No constant policy covers (7/10, 1] uniformly (e.g. U=1 policy fails
+    // at U=3/4). So [1/2, 7/10] is excluded, (7/10, 17/20) is honestly undecided, and
+    // [17/20, 1] is uniformly included by ONE policy that succeeds at every U in [17/20, 1]!
+    let mut u_open = DockingSpec::default_fixture();
+    u_open.command_bound = ParamRange::new(q(1, 2), q(1, 1), "/u").unwrap();
+    u_open.reading_error = ParamRange::point(q(3, 10));
+    let u_res = solve_docking_family(&u_open, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert!(!u_res.budget_exhausted);
+    assert_eq!(u_res.excluded.len(), 1);
+    assert_eq!(u_res.excluded[0].interval.lo, q(1, 2));
+    assert_eq!(u_res.excluded[0].interval.hi, q(7, 10));
+    assert!(u_res.excluded[0].interval.hi_closed);
+    assert_eq!(u_res.undecided.len(), 1);
+    assert_eq!(u_res.undecided[0].interval.lo, q(7, 10));
+    assert_eq!(u_res.undecided[0].interval.hi, q(17, 20));
+    assert!(!u_res.undecided[0].interval.lo_closed);
+    assert!(!u_res.undecided[0].interval.hi_closed);
+    assert_eq!(u_res.included.len(), 1);
+    assert_eq!(u_res.included[0].interval.lo, q(17, 20));
+    assert_eq!(u_res.included[0].interval.hi, q(1, 1));
+    assert!(u_res.included[0].interval.lo_closed);
+    assert!(u_res.included[0].interval.hi_closed);
+    assert_eq!(u_res.included[0].representative_u, q(17, 20));
+    let DockingPointVerdict::Included(uwit) = &u_res.included[0].verdict else {
+        panic!("expected included witness on [17/20, 1]");
+    };
+    // Single emitted policy MUST verify at EVERY interior U in [17/20, 1]!
+    for u_pt in [q(17, 20), q(9, 10), q(19, 20), q(1, 1)] {
+        verify_emitted_policy(&[q(1, 1), q(2, 1)], u_pt, q(3, 10), q(1, 1), uwit).unwrap();
+    }
+}

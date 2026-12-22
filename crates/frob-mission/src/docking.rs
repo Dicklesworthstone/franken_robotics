@@ -1075,35 +1075,95 @@ pub fn solve_docking_family(
                 );
             }
             if let Some(inc_iv) = inc_iv_opt {
-                // Polarity (KA-103): inclusion is hardest at smallest U (`pick_point(true)`),
-                // so a witness at `lo` dominates the entire closed interval `[lo, hi]`.
-                let rep_u = inc_iv.pick_point(true)?;
-                let verdict = solve_docking_point(
-                    &gains,
-                    rep_u,
-                    eps,
-                    spec.packet_arrival_time,
-                    spec.merge_observations,
-                    quantifiers,
-                    &mut steps_used,
-                    budget_steps,
-                )?;
-                push_cell(
-                    DockingCell {
-                        id: "dock-u-included".to_owned(),
-                        parameter: "command_bound".to_owned(),
-                        interval: inc_iv,
-                        representative_u: rep_u,
-                        representative_eps: eps,
-                        packet_arrival_time: spec.packet_arrival_time,
-                        gains,
-                        verdict,
-                    },
-                    &mut included,
-                    &mut excluded,
-                    &mut undecided,
-                    &mut budget_exhausted,
-                );
+                if !inc_iv.lo_closed {
+                    // When the lower command_bound endpoint is open (`(U*, hi]`), no single
+                    // constant policy can satisfy `|u_k| <= U` uniformly as `U -> U*+` because
+                    // the required probe pushes `|u_1|` arbitrarily close to `U`. Split off
+                    // the open sliver `(U*, u_cert)` as honestly undecided and emit one
+                    // constant policy at closed `u_cert = midpoint(U*, hi)` that dominates
+                    // every `U in [u_cert, hi]`.
+                    let u_cert = rat_midpoint(inc_iv.lo, inc_iv.hi)?;
+                    if let Some(sliver) = RatInterval::new(inc_iv.lo, u_cert, false, false) {
+                        undecided.push(DockingCell {
+                            id: "dock-u-open-boundary".to_owned(),
+                            parameter: "command_bound".to_owned(),
+                            interval: sliver,
+                            representative_u: u_cert,
+                            representative_eps: eps,
+                            packet_arrival_time: spec.packet_arrival_time,
+                            gains: gains.clone(),
+                            verdict: DockingPointVerdict::Undecided {
+                                reason: format!(
+                                    "open lower command_bound boundary {} requires a U-dependent probe as U -> {}+; uniform constant-policy inclusion covers [{}, {}]",
+                                    sliver.bracket_string(),
+                                    inc_iv.lo,
+                                    u_cert,
+                                    inc_iv.hi
+                                ),
+                            },
+                        });
+                    }
+                    if let Some(closed_inc) =
+                        RatInterval::new(u_cert, inc_iv.hi, true, inc_iv.hi_closed)
+                    {
+                        let verdict = solve_docking_point(
+                            &gains,
+                            u_cert,
+                            eps,
+                            spec.packet_arrival_time,
+                            spec.merge_observations,
+                            quantifiers,
+                            &mut steps_used,
+                            budget_steps,
+                        )?;
+                        push_cell(
+                            DockingCell {
+                                id: "dock-u-included".to_owned(),
+                                parameter: "command_bound".to_owned(),
+                                interval: closed_inc,
+                                representative_u: u_cert,
+                                representative_eps: eps,
+                                packet_arrival_time: spec.packet_arrival_time,
+                                gains,
+                                verdict,
+                            },
+                            &mut included,
+                            &mut excluded,
+                            &mut undecided,
+                            &mut budget_exhausted,
+                        );
+                    }
+                } else {
+                    // Closed lower endpoint: inclusion is hardest at `lo` (KA-103 polarity), so
+                    // one witness at `rep_u = lo` dominates every `U in [lo, hi]`.
+                    let rep_u = inc_iv.pick_point(true)?;
+                    let verdict = solve_docking_point(
+                        &gains,
+                        rep_u,
+                        eps,
+                        spec.packet_arrival_time,
+                        spec.merge_observations,
+                        quantifiers,
+                        &mut steps_used,
+                        budget_steps,
+                    )?;
+                    push_cell(
+                        DockingCell {
+                            id: "dock-u-included".to_owned(),
+                            parameter: "command_bound".to_owned(),
+                            interval: inc_iv,
+                            representative_u: rep_u,
+                            representative_eps: eps,
+                            packet_arrival_time: spec.packet_arrival_time,
+                            gains,
+                            verdict,
+                        },
+                        &mut included,
+                        &mut excluded,
+                        &mut undecided,
+                        &mut budget_exhausted,
+                    );
+                }
             }
         }
     }

@@ -489,7 +489,7 @@ impl StanceSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissionBody {
     Docking(DockingSpec),
-    Stance(StanceSpec),
+    Stance(Box<StanceSpec>),
 }
 
 /// Complete `.fmission` document (`frob.mission/1`).
@@ -521,7 +521,7 @@ impl ExactMissionDoc {
                 family: "rectangular-stance-4foot".to_owned(),
                 quantifiers: QuantifierOrder::JointForAllWorlds,
                 budget_steps: None,
-                body: MissionBody::Stance(StanceSpec::default_fixture()),
+                body: MissionBody::Stance(Box::new(StanceSpec::default_fixture())),
             },
         };
         for item in overrides {
@@ -1065,7 +1065,7 @@ impl ExactMissionDoc {
                     json_ratio_array4(s.get("force_floors_newton"), "/stance/force_floors_newton")?;
                 let load_px = json_ratio_pair(s.get("load_px"), "/stance/load_px")?;
                 let load_py = json_ratio_pair(s.get("load_py"), "/stance/load_py")?;
-                MissionBody::Stance(StanceSpec {
+                MissionBody::Stance(Box::new(StanceSpec {
                     model,
                     ports,
                     half_length_m,
@@ -1076,7 +1076,7 @@ impl ExactMissionDoc {
                     force_floors_newton,
                     load_px,
                     load_py,
-                })
+                }))
             }
         };
 

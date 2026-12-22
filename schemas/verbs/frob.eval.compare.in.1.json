@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.compare.in/1",
+  "type": "object",
+  "x-frob-cli": {
+    "positional": [
+      "baseline",
+      "candidate"
+    ]
+  },
+  "required": [
+    "baseline",
+    "candidate",
+    "task",
+    "worlds",
+    "run_seed"
+  ],
+  "properties": {
+    "baseline": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidate": {
+      "type": "string",
+      "minLength": 1
+    },
+    "task": {
+      "enum": [
+        "sill-crossing"
+      ]
+    },
+    "tier": {
+      "enum": [
+        "referee"
+      ],
+      "default": "referee"
+    },
+    "start": {
+      "enum": [
+        "rest",
+        "run-up"
+      ],
+      "default": "rest"
+    },
+    "worlds": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 4096
+    },
+    "world": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 0,
+      "maximum": 4095
+    },
+    "run_seed": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "x-frob-int-type": "u64str"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "baseline": "fixtures/flagship/cart-60.xml",
+      "candidate": "fixtures/flagship/cart-75.xml",
+      "task": "sill-crossing",
+      "worlds": 256,
+      "run_seed": "1",
+      "tier": "referee"
+    }
+  ]
+}

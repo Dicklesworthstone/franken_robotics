@@ -155,7 +155,7 @@ e2e_assert_file "spec_eval" "${E2E_REPO_ROOT}/crates/frob-spec/src/eval/mod.rs"
 e2e_assert_file "arena_eproc" "${E2E_REPO_ROOT}/crates/frob-arena/src/study/eprocess_mlmc.rs"
 e2e_assert_file "mission_farkas" "${E2E_REPO_ROOT}/crates/frob-mission/src/exact.rs"
 e2e_assert_file "lemma_sos" "${E2E_REPO_ROOT}/crates/frob-lemma/src/bundle/sos.rs"
-e2e_assert_file "m1_flagship_loop_test" "${E2E_REPO_ROOT}/crates/frob-conformance/tests/m1_flagship_loop.rs"
+e2e_assert_file "m1_type_composition_test" "${E2E_REPO_ROOT}/crates/frob-conformance/tests/m1_type_composition.rs"
 
 if [ "${FAST_OFFLINE}" = "0" ]; then
   frob_disk_preflight "${E2E_WORK_DIR}" "1"
@@ -163,7 +163,7 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
   TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-rcb07-${E2E_RUN_ID}}"
   mkdir -p "${TARGET_DIR}"
 
-  e2e_step "stage3_cargo_flagship_vertical_slice" "Run end-to-end Rust Threshold Cart flagship loop (design -> model -> dyn -> contact -> control -> analyze -> mission -> m1_flagship_loop) via rch cargo"
+  e2e_step "stage3_cargo_flagship_vertical_slice" "Run the M1 type-composition test (m1_type_composition) via rch cargo; the contact-physics comparison is flagship_threshold_cart.sh"
   e2e_cmd --name "cargo_test_flagship_design" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-design --test fbot_and_units
@@ -199,8 +199,8 @@ if [ "${FAST_OFFLINE}" = "0" ]; then
     cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-mission --test farkas_rat
   e2e_assert_eq "flagship_mission_exit" "${E2E_LAST_EXIT}" "0"
 
-  e2e_cmd --name "cargo_test_m1_flagship_loop" -- \
+  e2e_cmd --name "cargo_test_m1_type_composition" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" \
-    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test m1_flagship_loop
-  e2e_assert_eq "m1_flagship_loop_exit" "${E2E_LAST_EXIT}" "0"
+    cargo test --offline --config profile.dev.debug=0 --config profile.test.debug=0 -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test m1_type_composition
+  e2e_assert_eq "m1_type_composition_exit" "${E2E_LAST_EXIT}" "0"
 fi

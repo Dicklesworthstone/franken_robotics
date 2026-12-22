@@ -106,6 +106,14 @@ fn bad_request_for(entry: &VerbEntry) -> Request {
             );
             set_field(&mut args, "worlds", Tree::Num("1".to_owned()));
         }
+        "eval.compare" => {
+            set_field(
+                &mut args,
+                "candidate",
+                Tree::Str("/nonexistent/rc2-47-missing-input.xml".to_owned()),
+            );
+            set_field(&mut args, "worlds", Tree::Num("1".to_owned()));
+        }
         "train.start" => {
             set_field(&mut args, "design", Tree::Str("quad-a".to_owned()));
             set_field(&mut args, "task", Tree::Str("flat-velocity".to_owned()));

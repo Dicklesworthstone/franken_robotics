@@ -126,7 +126,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-actuate` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-algebra` | runs from frob | `frob`, `frob-mcp` | `algebra.irreps` |
 | `frob-analyze` | runs from frob | `frob`, `frob-mcp` | `analyze.symmetry` (referee) |
-| `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.run` (referee) |
+| `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.compare` (referee), `eval.run` (referee) |
 | `frob-cert` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-chronicle` | runs from frob | `frob --features referee` | — |
 | `frob-cli` | runs from frob | `frob` | — |
@@ -165,7 +165,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
 | `xtask` | registry and tooling | `xtask` | — |
 
-Crates summary: 41 workspace members (runs from frob: 25, library with tests, not reachable yet: 14, registry and tooling: 2; linked verbs: 29 default, 34 with `--features referee`)
+Crates summary: 41 workspace members (runs from frob: 25, library with tests, not reachable yet: 14, registry and tooling: 2; linked verbs: 29 default, 35 with `--features referee`)
 <!-- crates:end -->
 
 The generated tables below give the current gate results and bet verdicts. Every artifact carries

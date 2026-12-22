@@ -1,0 +1,508 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.compare.out/1",
+  "$comment": "The example is synthetic and makes no physical or release claim.",
+  "type": "object",
+  "required": [
+    "task",
+    "tier",
+    "start",
+    "run_seed",
+    "worlds",
+    "worlds_run",
+    "outcome",
+    "contact_profile",
+    "steps",
+    "horizon_s",
+    "baseline",
+    "candidate",
+    "pairs",
+    "verdict",
+    "answer",
+    "by_lip",
+    "by_payload_friction",
+    "rows",
+    "refusals",
+    "digest",
+    "wall_s",
+    "execution_authorized",
+    "hardware_safety_signoff",
+    "sim_to_real_certified"
+  ],
+  "properties": {
+    "task": {
+      "const": "sill-crossing"
+    },
+    "tier": {
+      "const": "referee"
+    },
+    "start": {
+      "enum": [
+        "rest",
+        "run-up"
+      ]
+    },
+    "run_seed": {
+      "type": "string"
+    },
+    "worlds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4096
+    },
+    "worlds_run": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4096
+    },
+    "outcome": {
+      "enum": [
+        "completed",
+        "cancelled"
+      ]
+    },
+    "contact_profile": {
+      "type": "object",
+      "required": [
+        "name",
+        "digest"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"
+      }
+    },
+    "horizon_s": {
+      "type": "number",
+      "minimum": 1
+    },
+    "baseline": {
+      "type": "object",
+      "required": [
+        "design",
+        "model_id",
+        "front_radius_m",
+        "mass_kg",
+        "counts"
+      ],
+      "properties": {
+        "design": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string",
+          "pattern": "^m:[0-9a-f]{64}$"
+        },
+        "front_radius_m": {
+          "type": "number"
+        },
+        "mass_kg": {
+          "type": "number"
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "crossed",
+            "stuck",
+            "tipped",
+            "unresolved",
+            "unknown"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "design",
+        "model_id",
+        "front_radius_m",
+        "mass_kg",
+        "counts"
+      ],
+      "properties": {
+        "design": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string",
+          "pattern": "^m:[0-9a-f]{64}$"
+        },
+        "front_radius_m": {
+          "type": "number"
+        },
+        "mass_kg": {
+          "type": "number"
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "crossed",
+            "stuck",
+            "tipped",
+            "unresolved",
+            "unknown"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "pairs": {
+      "type": "object",
+      "required": [
+        "both",
+        "baseline_only",
+        "candidate_only",
+        "neither",
+        "excluded"
+      ],
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": [
+        "answer",
+        "alpha",
+        "pairs_used",
+        "e_candidate",
+        "e_baseline",
+        "threshold",
+        "statistic"
+      ],
+      "properties": {
+        "answer": {
+          "enum": [
+            "baseline",
+            "candidate",
+            "inconclusive"
+          ]
+        },
+        "alpha": {
+          "type": "number"
+        },
+        "pairs_used": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "e_candidate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "e_baseline": {
+          "type": "number",
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "statistic": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "answer": {
+      "type": "object",
+      "required": [
+        "baseline_wins",
+        "candidate_wins",
+        "baseline_wins_at_lips_mm",
+        "candidate_wins_at_lips_mm",
+        "at_12_mm"
+      ],
+      "properties": {
+        "baseline_wins": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidate_wins": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "baseline_wins_at_lips_mm": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "candidate_wins_at_lips_mm": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "at_12_mm": {
+          "type": "object",
+          "required": [
+            "both",
+            "baseline_only",
+            "candidate_only",
+            "neither",
+            "excluded"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "by_lip": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "lip_mm",
+          "both",
+          "baseline_only",
+          "candidate_only",
+          "neither",
+          "excluded"
+        ]
+      }
+    },
+    "by_payload_friction": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "payload_kg",
+          "mu",
+          "both",
+          "baseline_only",
+          "candidate_only",
+          "neither",
+          "excluded"
+        ]
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "world",
+          "lip_mm",
+          "mu",
+          "payload_kg",
+          "payload_x_m",
+          "baseline",
+          "candidate",
+          "digest"
+        ],
+        "properties": {
+          "world": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lip_mm": {
+            "type": "integer"
+          },
+          "mu": {
+            "type": "number"
+          },
+          "payload_kg": {
+            "type": "number"
+          },
+          "payload_x_m": {
+            "type": "number"
+          },
+          "baseline": {
+            "enum": [
+              "crossed",
+              "stuck",
+              "tipped",
+              "unresolved",
+              "unknown"
+            ]
+          },
+          "candidate": {
+            "enum": [
+              "crossed",
+              "stuck",
+              "tipped",
+              "unresolved",
+              "unknown"
+            ]
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "refusals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "world",
+          "arm",
+          "reason"
+        ]
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "wall_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "execution_authorized": {
+      "const": false
+    },
+    "hardware_safety_signoff": {
+      "const": false
+    },
+    "sim_to_real_certified": {
+      "const": false
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "task": "sill-crossing",
+      "tier": "referee",
+      "start": "rest",
+      "run_seed": "1",
+      "worlds": 1,
+      "worlds_run": 1,
+      "outcome": "completed",
+      "contact_profile": {
+        "name": "round-newton",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "steps": [
+        "1/500",
+        "1/1000"
+      ],
+      "horizon_s": 6,
+      "baseline": {
+        "design": "fixtures/flagship/cart-60.xml",
+        "model_id": "m:0000000000000000000000000000000000000000000000000000000000000000",
+        "front_radius_m": 0.06,
+        "mass_kg": 5.8,
+        "counts": {
+          "crossed": 1,
+          "stuck": 0,
+          "tipped": 0,
+          "unresolved": 0,
+          "unknown": 0
+        }
+      },
+      "candidate": {
+        "design": "fixtures/flagship/cart-75.xml",
+        "model_id": "m:1111111111111111111111111111111111111111111111111111111111111111",
+        "front_radius_m": 0.075,
+        "mass_kg": 6.025,
+        "counts": {
+          "crossed": 1,
+          "stuck": 0,
+          "tipped": 0,
+          "unresolved": 0,
+          "unknown": 0
+        }
+      },
+      "pairs": {
+        "both": 1,
+        "baseline_only": 0,
+        "candidate_only": 0,
+        "neither": 0,
+        "excluded": 0
+      },
+      "verdict": {
+        "answer": "inconclusive",
+        "alpha": 0.05,
+        "pairs_used": 1,
+        "e_candidate": 1,
+        "e_baseline": 1,
+        "threshold": 40,
+        "statistic": "ONS betting e-process on the paired crossing, two-sided, alpha/2 each way"
+      },
+      "answer": {
+        "baseline_wins": 0,
+        "candidate_wins": 0,
+        "baseline_wins_at_lips_mm": [],
+        "candidate_wins_at_lips_mm": [],
+        "at_12_mm": {
+          "both": 1,
+          "baseline_only": 0,
+          "candidate_only": 0,
+          "neither": 0,
+          "excluded": 0
+        }
+      },
+      "by_lip": [
+        {
+          "lip_mm": 12,
+          "both": 1,
+          "baseline_only": 0,
+          "candidate_only": 0,
+          "neither": 0,
+          "excluded": 0
+        }
+      ],
+      "by_payload_friction": [
+        {
+          "payload_kg": 6,
+          "mu": 0.7,
+          "both": 1,
+          "baseline_only": 0,
+          "candidate_only": 0,
+          "neither": 0,
+          "excluded": 0
+        }
+      ],
+      "rows": [
+        {
+          "world": 0,
+          "lip_mm": 12,
+          "mu": 0.7,
+          "payload_kg": 6,
+          "payload_x_m": 0,
+          "baseline": "crossed",
+          "candidate": "crossed",
+          "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "refusals": [],
+      "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "wall_s": 1,
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    }
+  ]
+}

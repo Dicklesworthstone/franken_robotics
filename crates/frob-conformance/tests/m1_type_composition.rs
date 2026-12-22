@@ -1,23 +1,25 @@
 #![forbid(unsafe_code)]
 
-//! End-to-end M1 Flagship Convergence integration test (`RCB-07`, `RCB-T07`, `RCB-05B`, `RCB-07E`):
+//! M1 type-composition checks (`RCB-07`, `RCB-T07`, `RCB-05B`, `RCB-07E`). Each test calls the
+//! crates' public types on hand-made inputs to show that they compose; none of them simulates a
+//! robot or runs a control loop, and none produces evidence for a design. The threshold-cart
+//! comparison on contact physics is `frob eval compare --task sill-crossing` (RC2-02).
 //!
-//! 1. **Threshold Cart 60 mm vs 75 mm ("Either design can lose")**:
-//!    Verifies Astra §4.4 exact mechanics (`40 N`, `36.0 mm` arm, `0.750` push/load vs
-//!    `32 N`, `40.7 mm` arm, `0.646` push/load), 8-stage `design check` (< 2.0 s),
-//!    CRN betting e-process paired comparison (`frob-arena`), and `N34-07` doorway
-//!    `EvidenceClass::Tested` scorecard issuance (`frob_arena::runner`).
-//! 2. **Three Offline `.frobcert` Proof Bundles (`GATE-LEMMA-00` / `GATE-LEMMA-04`)**:
+//! 1. **Threshold cart 60 mm vs 75 mm, static arithmetic**: Astra §4.4's mechanics (`40 N`,
+//!    `36.0 mm` arm, `0.750` push/load vs `32 N`, `40.694 mm` arm, `0.6459` push/load), the
+//!    8-stage `design check` (< 2.0 s), the betting e-process fed a constant, and the `N34-07`
+//!    doorway refusing a `Tested` scorecard built from hand-typed outcomes (RC2-06).
+//! 2. **Three offline `.frobcert` proof bundles (`GATE-LEMMA-00` / `GATE-LEMMA-04`)**:
 //!    Emits and independently verifies all 3 distinct standalone bundle families through
-//!    zero-dependency `frob-cert` (`lp-farkas` Threshold Cart refutation, `finite-game`
+//!    zero-dependency `frob-cert` (`lp-farkas` threshold-cart refutation, `finite-game`
 //!    three-tick docking per `registries/milestones.toml` M1 `exit_observable`, and
 //!    `rational-ldlt` exact-rational SOS Gram PSD certificate) plus negative controls
 //!    (1-byte tamper, late docking packet, negative SOS pivot).
-//! 3. **Quadruped-12dof (`NS-01`) Closed Loop + Spark `NC-0414`/`NC-0419` Fixture Check**:
-//!    Executes Featherstone ABA + Discrete Noether RK4 (`< 1e-9` relative residual),
-//!    3D Lorentz-cone Coulomb SOCP (Stronge passive dissipation), `SE_2(3)` Right-Invariant
-//!    EKF, Layer-5 SOS/CBF projection guard + `.fenergy` First-Law closure, and verifies
-//!    both `fixtures/spark/nc_0414_prelude_contraction_on.toml` and
+//! 3. **Quadruped-12dof (`NS-01`) component calls + Spark `NC-0414`/`NC-0419` fixture check**:
+//!    a two-link Featherstone ABA + Discrete Noether RK4 audit (`< 1e-9` relative residual),
+//!    one 3D Lorentz-cone Coulomb SOCP solve, `SE_2(3)` Right-Invariant EKF steps, the Layer-5
+//!    SOS/CBF projection guard on a stance controller fed zero joint states (its output drives
+//!    no body), and both `fixtures/spark/nc_0414_prelude_contraction_on.toml` and
 //!    `fixtures/spark/nc_0419_unanchored_1km_drift.toml`.
 
 use std::fs;
@@ -146,7 +148,7 @@ fn threshold_cart_60mm_vs_75mm_either_design_can_lose_and_8_stage_design_check()
         );
     }
 
-    // CRN-paired Waudby-Smith-Ramdas ONS betting e-process settles winning variant & mints Tested claim.
+    // The ONS betting e-process rejects on a constant 0.95 stream. No two designs are compared here.
     let mut eproc = OnsBettingEProcess::new(0.05, 0.5).expect("eproc");
     let mut rejected = false;
     for _ in 0..32 {
@@ -445,7 +447,7 @@ fn three_offline_frobcert_bundles_verified_by_zero_dep_frob_cert_with_tamper_con
 }
 
 #[test]
-fn quadruped_12dof_ns01_closed_loop_noether_socp_iekf_shield_and_spark_fixtures() {
+fn quadruped_12dof_ns01_component_calls_noether_socp_iekf_shield_and_spark_fixtures() {
     // 1. Two-link planar leg chain integrated with Featherstone ABA + RK4 Noether audit (< 1e-9 rel)
     let leg_chain = SerialRevoluteChain {
         links: vec![

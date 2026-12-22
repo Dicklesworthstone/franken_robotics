@@ -1,0 +1,46 @@
+<mujoco model="threshold-cart-60">
+  <!-- RC2-02: the threshold cart of N24b-05 (fixture:cart-sill-dock), design A.
+       Front wheels 60 mm; everything else as in design A and B of N24b-05:
+       - axles at x = +-0.16 m, wheel centres at y = +-0.12 m, cylinders 30 mm wide;
+       - chassis box 0.40 x 0.20 x 0.08 m, 5.0 kg, centred 50 mm above the axle line;
+       - rear wheels 60 mm and 0.2 kg; front wheels 60 mm and 0.2 kg.
+       Front drive: one velocity servo per front wheel. Its gain is 0.4 N m s/rad, the outer
+       loop's 2 A s/rad times k_t = 0.2 N m/A. Its torque is limited to +-1.2 N m, the 6 A
+       current limit times k_t. Every wheel shaft loses 0.002 N m s/rad. The control is the
+       wheel-rate target: 0.30 m/s divided by the front radius, 5.0000 rad/s.
+       The payload, the floor and the sill belong to the world, which frob eval compare adds
+       (frob_fsim::referee::sill). The payload box goes on the site named payload, the middle of
+       the chassis top face. The world's geoms have contact priority 1, so their friction decides
+       every pair; the 0.1 here is never used.
+       The body starts at its settled pose: wheel centres on the axle line, chassis pitched by
+       atan((r_front - r_rear) / 0.32) = 0.000 degrees. -->
+  <compiler angle="radian"/>
+  <option timestep="0.002"/>
+  <worldbody>
+    <body name="chassis" pos="0 0 0.06" quat="1.000000000 0 -0.000000000 0">
+      <freejoint/>
+      <geom name="chassis" type="box" pos="0 0 0.05" size="0.2 0.1 0.04" mass="5.0" friction="0.1 0 0"/>
+      <site name="payload" pos="0 0 0.09"/>
+      <body name="front_left" pos="0.16 0.12 0">
+        <joint name="front_left" type="hinge" axis="0 1 0" damping="0.002"/>
+        <geom name="front_left" type="cylinder" fromto="0 -0.015 0 0 0.015 0" size="0.06" mass="0.2" friction="0.1 0 0"/>
+      </body>
+      <body name="front_right" pos="0.16 -0.12 0">
+        <joint name="front_right" type="hinge" axis="0 1 0" damping="0.002"/>
+        <geom name="front_right" type="cylinder" fromto="0 -0.015 0 0 0.015 0" size="0.06" mass="0.2" friction="0.1 0 0"/>
+      </body>
+      <body name="rear_left" pos="-0.16 0.12 0">
+        <joint name="rear_left" type="hinge" axis="0 1 0" damping="0.002"/>
+        <geom name="rear_left" type="cylinder" fromto="0 -0.015 0 0 0.015 0" size="0.06" mass="0.2" friction="0.1 0 0"/>
+      </body>
+      <body name="rear_right" pos="-0.16 -0.12 0">
+        <joint name="rear_right" type="hinge" axis="0 1 0" damping="0.002"/>
+        <geom name="rear_right" type="cylinder" fromto="0 -0.015 0 0 0.015 0" size="0.06" mass="0.2" friction="0.1 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="front_left" joint="front_left" kv="0.4" forcelimited="true" forcerange="-1.2 1.2"/>
+    <velocity name="front_right" joint="front_right" kv="0.4" forcelimited="true" forcerange="-1.2 1.2"/>
+  </actuator>
+</mujoco>

@@ -119,7 +119,7 @@ fn prepare_at(
             (design.to_owned(), Cow::Borrowed(file), is_mjcf)
         }
         None => {
-            let file = read_robot_file(root, design)?;
+            let file = read_robot_file(root, design, "design")?;
             let name = format!("file:{}", hash_blob(file.as_bytes()));
             (name, Cow::Owned(file), design.ends_with(".xml"))
         }
@@ -699,8 +699,8 @@ fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
     refused("FROB-REF-802", fields)
 }
 
-fn outside(observed: &str) -> HandlerFault {
-    let mut fields = argument_fields("design", "path-outside-roots");
+fn outside(argument: &str, observed: &str) -> HandlerFault {
+    let mut fields = argument_fields(argument, "path-outside-roots");
     fields.observed = observed.into();
     fields.required =
         "a relative path to a regular file, without `..`, backslashes or symbolic links".into();
@@ -711,44 +711,48 @@ fn outside(observed: &str) -> HandlerFault {
     refused("FROB-REF-734", fields)
 }
 
-/// Read a robot file below `root`.
+/// Read a robot file below `root`, named by the argument `argument` (for its refusals).
 ///
 /// Stands in until the path jail of N37-11 is built. Every component is checked before the file is
 /// opened, and the opened file must be the one that was checked.
-fn read_robot_file(root: &Path, name: &str) -> Result<String, HandlerFault> {
+pub(in crate::handlers) fn read_robot_file(
+    root: &Path,
+    name: &str,
+    argument: &str,
+) -> Result<String, HandlerFault> {
     if name.len() > MAX_PATH_BYTES {
-        return Err(outside("too-long"));
+        return Err(outside(argument, "too-long"));
     }
     if name.chars().any(char::is_control) {
-        return Err(outside("control-character"));
+        return Err(outside(argument, "control-character"));
     }
     if name.contains('\\') {
-        return Err(outside("backslash"));
+        return Err(outside(argument, "backslash"));
     }
     let unreadable =
-        |e: std::io::Error| bad_input("design", &e.kind().to_string(), "a readable robot file");
+        |e: std::io::Error| bad_input(argument, &e.kind().to_string(), "a readable robot file");
     let mut path = root.to_path_buf();
     let mut checked: Option<Metadata> = None;
     for component in Path::new(name).components() {
         match component {
             Component::Normal(part) => path.push(part),
             Component::CurDir => continue,
-            Component::ParentDir => return Err(outside("parent-component")),
-            Component::RootDir | Component::Prefix(_) => return Err(outside("absolute")),
+            Component::ParentDir => return Err(outside(argument, "parent-component")),
+            Component::RootDir | Component::Prefix(_) => return Err(outside(argument, "absolute")),
         }
         let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
         if meta.is_symlink() {
-            return Err(outside("symlink-escape"));
+            return Err(outside(argument, "symlink-escape"));
         }
         checked = Some(meta);
     }
     let checked = checked
         .filter(Metadata::is_file)
-        .ok_or_else(|| outside("not-regular"))?;
+        .ok_or_else(|| outside(argument, "not-regular"))?;
     let file = File::open(&path).map_err(unreadable)?;
     let opened = file.metadata().map_err(unreadable)?;
     if (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
-        return Err(outside("symlink-escape"));
+        return Err(outside(argument, "symlink-escape"));
     }
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
@@ -756,11 +760,11 @@ fn read_robot_file(root: &Path, name: &str) -> Result<String, HandlerFault> {
         .map_err(unreadable)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(bad_input(
-            "design",
+            argument,
             "a larger file",
             &format!("a robot file of at most {MAX_FILE_BYTES} bytes"),
         ));
     }
     String::from_utf8(bytes)
-        .map_err(|_| bad_input("design", "a file that is not UTF-8", "an XML text file"))
+        .map_err(|_| bad_input(argument, "a file that is not UTF-8", "an XML text file"))
 }

@@ -235,5 +235,10 @@ name = "scene_contact"
 path = "tests/scene_contact.rs"
 required-features = ["referee"]
 
+[[test]]
+name = "threshold_cart"
+path = "tests/threshold_cart.rs"
+required-features = ["referee"]
+
 [lints]
 workspace = true

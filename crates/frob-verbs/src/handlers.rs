@@ -15,6 +15,9 @@ mod algebra;
 #[cfg(feature = "referee")]
 #[path = "verbs/control.rs"]
 mod control;
+#[cfg(feature = "referee")]
+#[path = "verbs/eval_compare.rs"]
+mod eval_compare;
 #[path = "verbs/mission.rs"]
 mod mission;
 #[path = "verbs/sim_run.rs"]
@@ -46,6 +49,8 @@ pub fn handler_table() -> HandlerTable {
     algebra::register(&mut table);
     #[cfg(feature = "referee")]
     control::register(&mut table);
+    #[cfg(feature = "referee")]
+    eval_compare::register(&mut table);
     mission::register(&mut table);
     sim_run::register(&mut table);
     #[cfg(feature = "referee")]

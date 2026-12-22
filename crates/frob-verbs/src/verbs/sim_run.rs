@@ -607,6 +607,8 @@ pub(super) mod stack_guard {
 #[cfg(feature = "referee")]
 #[path = "sim_run/scene.rs"]
 mod scene;
+#[cfg(feature = "referee")]
+pub(super) use scene::read_robot_file;
 
 #[cfg(feature = "referee")]
 mod referee {

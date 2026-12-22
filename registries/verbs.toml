@@ -337,6 +337,32 @@ purpose = "Run a single task on addressed worlds and record verdicts."
 use_when = "Comparing fixture controllers on common worlds, with one verdict for each address."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
+# RC2-02: the early CPU-referee form of the row VERBS-eval specifies, on one task
+# (sill-crossing, frob_fsim::referee::sill) and the study type anytime. It takes
+# run_seed and worlds, which stand in for the seed protocol of N33b-19's study plan.
+# The chapter refusals, the study block (anytime, fixed_n, pairing, backend, sampling,
+# claim) and memo enter with VERBS-eval, N33b-19, BD-124 and BD-262. VERBS-eval names
+# frob-opt as the owner; until that crate is linked into frob-cli the owner is frob-arena,
+# whose e-process gives the verdict.
+[[verb]]
+name = "eval.compare"
+cluster = "eval"
+kind = "run"
+tier = "S"
+capabilities = ["eval:run"]
+input_schema = "frob.eval.compare.in/1"
+output_schema = "frob.eval.compare.out/1"
+refusals = ["FROB-REF-734", "FROB-REF-790"]
+idempotent = false
+cost_model = "estimated: CPU core-seconds, about 4 runs of up to 6 simulated seconds for each world"
+first_milestone = "M3"
+task_clusters = ["studies"]
+examples = ["frob eval compare fixtures/flagship/cart-60.xml fixtures/flagship/cart-75.xml --task sill-crossing --worlds 256 --run-seed 1 --tier referee --key cmp-1 --json"]
+owner = "frob-arena"
+purpose = "Run two designs over the same worlds and return a paired verdict and where each one wins."
+use_when = "Choosing between two cart designs on the sill task, with common worlds for both."
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
 # RL-03 replacement for eval.rankcheck and fidelity.rank. VERBS-eval
 # reserves the name now. Capabilities continue to report no executor (724)
 # until BD-265 / BD-328 register their handlers and 537, 545, 546 and 548.

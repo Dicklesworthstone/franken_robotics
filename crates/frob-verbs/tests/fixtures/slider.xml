@@ -1,0 +1,12 @@
+<mujoco>
+  <option timestep="0.002" cone="elliptic"/>
+  <worldbody>
+    <body name="box">
+      <freejoint/>
+      <geom name="shoe" type="box" size="0.1 0.1 0.05" mass="2"/>
+    </body>
+  </worldbody>
+  <keyframe>
+    <key name="home" qpos="0 0 0 1 0 0 0" qvel="2 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>

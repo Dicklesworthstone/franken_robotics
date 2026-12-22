@@ -106,6 +106,8 @@ pub const CATALOG: Catalog = Catalog::new(
         "nc-2689",
         "nc-2690",
         "nc-2691",
+        "n33a-10-count-incidents",
+        "n33a-10-worst-cold-check",
     ],
     &[],
 );

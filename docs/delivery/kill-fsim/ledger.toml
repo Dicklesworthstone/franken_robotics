@@ -2,6 +2,8 @@
 # Append-only effort clock tracking hours spent on INT-FSIM-01.
 # Written strictly in the frob_core::registry::toml subset (integer hours).
 
+schema = "frob.kill-fsim-ledger/1"
+
 [effort_clock]
 started = "2026-11-24"
 entries = [
@@ -15,3 +17,10 @@ entries = [
   { date = "2026-12-20", session = "BrownSeal", hours = 0, note = "BD-006 independent verification (8 minutes of review, rounded to integer hours): checked pass 62f6b8c6 against stack 46c27dd7, build output be04d791 and the core lock. Counted 47 crates / 2029538 Rust lines for the admitted five and 74 / 2734187 for the default build from 4595 pinned source files at a6633996. The digest remains BD-007." },
 ]
 passed_on = ""
+
+[[cold_check]]
+record = "62f6b8c686d23917b4d6289e8b3358c897f97ca8df9492927f572ecf0a49a505"
+wall_s = "449.811"
+peak_rss_bytes = 10660577280
+cores = 1
+host = "m5-ultra"

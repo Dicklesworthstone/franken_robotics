@@ -63,6 +63,10 @@ name = "known_answers"
 path = "examples/known_answers.rs"
 
 [[example]]
+name = "kill_fsim"
+path = "examples/kill_fsim.rs"
+
+[[example]]
 name = "open_questions"
 path = "examples/open_questions.rs"
 

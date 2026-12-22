@@ -601,7 +601,7 @@ impl MiniatureEnv {
              [[gate]]\n\
              id = \"GATE-SYN-01\"\n\
              claim = \"known-answer\"\n\
-             claim_id = \"KA-784\"\n\
+             claim_id = \"clm:66c22de9b83c9512ec1a3b1b724825d877c16cb79e8ec923fa4443bd984abb1e\"\n\
              section = \"34.13\"\n\
              threshold = \"7 of 7 plants caught\"\n\
              milestone = \"M0\"\n\

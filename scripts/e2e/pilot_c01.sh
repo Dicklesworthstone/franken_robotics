@@ -58,12 +58,53 @@ e2e_assert_json invalid_sample /controls/sample_admission true
 verdict="$(jq -r .verdict "$data")"
 
 e2e_step potency "Require each planted rule to fail at all affected poses"
+plant_guard="${E2E_WORK_DIR}/check_plant.py"
+cat > "$plant_guard" <<'PY'
+import json, subprocess, sys
+
+program, plant, reason, arm, expected = (
+    sys.argv[1],
+    sys.argv[2],
+    sys.argv[3],
+    sys.argv[4],
+    int(sys.argv[5]),
+)
+proc = subprocess.run(
+    [sys.executable, "-I", "-B", program, "--plant", plant],
+    capture_output=True,
+    text=True,
+)
+sys.stdout.write(proc.stdout)
+if proc.stderr:
+    sys.stderr.write(proc.stderr)
+if proc.returncode != 0:
+    sys.exit(0)
+try:
+    doc = json.loads(proc.stdout)
+except Exception:
+    sys.exit(0)
+if not isinstance(doc, dict) or doc.get("verdict") != "falsifier-holds":
+    sys.exit(0)
+findings = doc.get("findings")
+if not isinstance(findings, list) or len(findings) != expected:
+    sys.exit(0)
+hits = {
+    (f.get("linkage"), f.get("sample"))
+    for f in findings
+    if isinstance(f, dict)
+    and f.get("reason") == reason
+    and isinstance(f.get("linkage"), str)
+    and f["linkage"].startswith(arm)
+}
+sys.exit(1 if len(hits) == expected else 0)
+PY
 for plant in bennett-number sarrus-plane; do
     case "$plant" in
         bennett-number) reason="number-on-bennett"; expected=5; arm=bennett ;;
         sarrus-plane) reason="rank-disagreement"; expected=10; arm=sarrus ;;
     esac
-    e2e_cmd --name "$plant" --expect-exit 0 -- python3 -I -B "$program" --plant "$plant"
+    e2e_expect_caught "$plant" --gate GATE-GAUNT-08 -- \
+        python3 -I -B "$plant_guard" "$program" "$plant" "$reason" "$arm" "$expected"
     e2e_assert_json "$plant.caught" /verdict falsifier-holds
     caught="$(jq --arg reason "$reason" --arg arm "$arm" \
         '[.findings[] | select(.reason==$reason and (.linkage|startswith($arm))) | [.linkage,.sample]] | unique | length' \

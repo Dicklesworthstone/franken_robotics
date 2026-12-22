@@ -1,3 +1,5 @@
+# synthetic
+#
 # <KILL-ID> <kill_row_seed_hash(trigger, fallback)>: the nine Cortex kill gates (N23b-16).
 KILL-EQUIV 92548eceb6a2057ff1c76f84ad8c08caf5a67dcfe3163fb159112682d972ea53
 KILL-LEARNKERN 1cc7bc3ac040f0240202e34abbacb966b6bfe8a7046080521166dbecdf5d4f7d

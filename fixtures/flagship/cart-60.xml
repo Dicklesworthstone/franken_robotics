@@ -1,5 +1,5 @@
 <mujoco model="threshold-cart-60">
-  <!-- RC2-02: the threshold cart of N24b-05 (fixture:cart-sill-dock), design A.
+  <!-- fixture: synthetic. RC2-02: the threshold cart of N24b-05 (fixture:cart-sill-dock), design A.
        Front wheels 60 mm; everything else as in design A and B of N24b-05:
        - axles at x = +-0.16 m, wheel centres at y = +-0.12 m, cylinders 30 mm wide;
        - chassis box 0.40 x 0.20 x 0.08 m, 5.0 kg, centred 50 mm above the axle line;

@@ -591,6 +591,12 @@ fn one_catch_cannot_cover_a_survivor() {
         include_str!("../Cargo.toml"),
     )
     .unwrap();
+    fs::create_dir_all(root.join("crates/frob-conformance/src")).unwrap();
+    fs::write(
+        root.join("crates/frob-conformance/src/planted.rs"),
+        include_str!("../src/planted.rs"),
+    )
+    .unwrap();
     fs::write(
         root.join(RELATIONS_PATH),
         relation(98, "referee", &format!("[{TEN}, {RENAME}]")),

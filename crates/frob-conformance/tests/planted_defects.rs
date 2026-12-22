@@ -40,6 +40,10 @@ use frob_core::testkit::GateOutcome;
 use frob_core::testkit::evidence::{EvidenceKind, EvidenceRecord, EvidenceStatus};
 use frob_core::testkit::registry::{ControlOutcome, Controls};
 
+#[path = "../../frob-cert/src/planted.rs"]
+#[allow(dead_code)]
+mod cert_planted_copy;
+
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch_dir(label: &str) -> PathBuf {
@@ -61,110 +65,110 @@ fn scratch_dir(label: &str) -> PathBuf {
 
 #[test]
 fn frob_core_and_frob_cert_planted_copies_agree_on_every_case() {
-    assert_eq!(CORE_EXIT, frob_cert::planted::INVALID_EXIT_CODE);
+    assert_eq!(CORE_EXIT, cert_planted_copy::INVALID_EXIT_CODE);
 
     let ids: &[&str] = &["ad-inverse", "twist-swap", "nc-0464"];
     let aliases: &[(&str, &str)] = &[("nc-0454", "ad-inverse"), ("nc-0460", "twist-swap")];
     let core_cat = CoreCatalog::new("frob-lie", ids, aliases);
-    let cert_cat = frob_cert::planted::Catalog {
+    let cert_cat = cert_planted_copy::Catalog {
         crate_name: "frob-lie",
         ids,
         aliases,
     };
 
-    let cases: &[(Option<&str>, &str, CoreOutcome, Result<bool, ()>)] = &[
+    let cases: &[(Option<&str>, &str, CoreOutcome, Option<bool>)] = &[
         // No variable / empty -> inactive.
-        (None, "ad-inverse", CoreOutcome::Inactive, Ok(false)),
-        (Some(""), "ad-inverse", CoreOutcome::Inactive, Ok(false)),
+        (None, "ad-inverse", CoreOutcome::Inactive, Some(false)),
+        (Some(""), "ad-inverse", CoreOutcome::Inactive, Some(false)),
         // Canonical hit and miss.
         (
             Some("frob-lie/ad-inverse"),
             "ad-inverse",
             CoreOutcome::Active,
-            Ok(true),
+            Some(true),
         ),
         (
             Some("frob-lie/ad-inverse"),
             "twist-swap",
             CoreOutcome::Inactive,
-            Ok(false),
+            Some(false),
         ),
         // Alias resolution in both directions.
         (
             Some("frob-lie/nc-0454"),
             "ad-inverse",
             CoreOutcome::Active,
-            Ok(true),
+            Some(true),
         ),
         (
             Some("frob-lie/ad-inverse"),
             "nc-0454",
             CoreOutcome::Active,
-            Ok(true),
+            Some(true),
         ),
         (
             Some("frob-lie/nc-0460"),
             "ad-inverse",
             CoreOutcome::Inactive,
-            Ok(false),
+            Some(false),
         ),
         // Foreign crate is always ignored, even with an id unknown to this crate.
         (
             Some("frob-algebra/ka-043"),
             "ad-inverse",
             CoreOutcome::Inactive,
-            Ok(false),
+            Some(false),
         ),
         (
             Some("frob-cert/nc-skip-key-order"),
             "nc-0464",
             CoreOutcome::Inactive,
-            Ok(false),
+            Some(false),
         ),
         // Unknown id of this crate -> invalid.
         (
             Some("frob-lie/typo-id"),
             "ad-inverse",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
         // Malformed syntax -> invalid.
         (
             Some("ad-inverse"),
             "ad-inverse",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
         (
             Some("frob-lie/"),
             "ad-inverse",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
         (
             Some("/ad-inverse"),
             "ad-inverse",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
         (
             Some("frob-lie/a/b"),
             "ad-inverse",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
         (
             Some("frob-lie/ad inverse"),
             "ad-inverse",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
         // Unlisted query id when own crate is selected -> invalid.
         (
             Some("frob-lie/ad-inverse"),
             "unlisted-defect",
             CoreOutcome::InvalidSelection,
-            Err(()),
+            None,
         ),
     ];
 
@@ -175,7 +179,7 @@ fn frob_core_and_frob_cert_planted_copies_agree_on_every_case() {
             "frob-core mismatch for raw={raw:?} query={query}"
         );
         assert_eq!(
-            frob_cert::planted::evaluate_raw(raw, &cert_cat, query),
+            cert_planted_copy::evaluate_raw(raw, &cert_cat, query),
             expected_cert,
             "frob-cert mismatch for raw={raw:?} query={query}"
         );
@@ -319,19 +323,40 @@ fn evidence_records_and_receipts_carry_planted_tag_and_recorder_refuses() {
 
 [[gate]]
 id = "GATE-DEMO-01"
-owner = "BD-025"
-milestone = "M0"
-tier = "G0"
+kind = "convergence"
 claim = "known-answer"
-status = "open"
-criterion = "demo"
+claim_id = "clm:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+section = "38.15"
+threshold = "demo"
+milestone = "M0"
+tier = ["G0:host"]
 controls = ["NC-0001"]
+
+[[gate.part]]
+milestone = "M0"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
 "#,
     )
     .expect("write gates.toml");
     fs::write(
         dir.join("crates/frob-conformance/registry/controls.toml"),
-        "schema = \"frob.gauntlet.controls/1\"\n",
+        r#"schema = "frob.gauntlet.controls/1"
+
+[[control]]
+id = "NC-0001"
+seed = "GATE-DEMO-01"
+gate = ["GATE-DEMO-01"]
+kind = "planted-input"
+target = "frob-conformance::test::a"
+defect = "planted input"
+expect = "fails with code 1"
+fixture = "fixtures/a.toml"
+due = "M0"
+state = "runnable"
+"#,
     )
     .expect("write controls.toml");
     git(&["add", "."]);
@@ -395,8 +420,13 @@ controls = ["NC-0001"]
     opts.session = Some("session:fresh".to_owned());
     opts.date = Some("2026-12-22".to_owned());
     opts.receipts_dir = Some(receipts_dir);
+    opts.skip_global_checks = true;
     opts.lock_timeout = std::time::Duration::from_secs(5);
     let refusal = record_gate(&opts).expect_err("recorder must refuse planted receipt");
+    assert_eq!(
+        refusal.reason, "receipt-not-of-record",
+        "expected receipt-not-of-record refusal, got: {refusal:?}"
+    );
     assert!(
         refusal.detail.contains("frob-lie/nc-0464"),
         "refusal must name active planted defect: {refusal:?}"

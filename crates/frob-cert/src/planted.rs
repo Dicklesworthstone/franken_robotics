@@ -1,6 +1,5 @@
 //! Standalone planted-defect selector for `frob-cert` (`RC2-43`, zero deps).
 pub const INVALID_EXIT_CODE: i32 = 97;
-#[cfg(feature = "planted")]
 pub const CATALOG: Catalog = Catalog {
     crate_name: "frob-cert",
     ids: &[
@@ -20,49 +19,37 @@ pub struct Catalog {
     pub aliases: &'static [(&'static str, &'static str)],
 }
 impl Catalog {
+    #[must_use]
     pub fn resolve(&self, id: &str) -> Option<&'static str> {
         let t = self.aliases.iter().find(|p| p.0 == id).map_or(id, |p| p.1);
         self.ids.iter().copied().find(|&k| k == t)
     }
 }
-pub fn evaluate_raw(raw: Option<&str>, catalog: &Catalog, query_id: &str) -> Result<bool, ()> {
+/// Returns `Some(true)` if active, `Some(false)` if inactive/foreign, `None` if invalid.
+#[must_use]
+pub fn evaluate_raw(raw: Option<&str>, catalog: &Catalog, query_id: &str) -> Option<bool> {
     let Some(s) = raw.filter(|s| !s.is_empty()) else {
-        return Ok(false);
+        return Some(false);
     };
     let ok = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_graphic() && b != b'/');
-    let (c, id) = s
-        .split_once('/')
-        .filter(|&(c, i)| ok(c) && ok(i))
-        .ok_or(())?;
+    let (c, id) = s.split_once('/').filter(|&(c, i)| ok(c) && ok(i))?;
     if c != catalog.crate_name {
-        return Ok(false);
+        return Some(false);
     }
     match (catalog.resolve(id), catalog.resolve(query_id)) {
-        (Some(a), Some(b)) => Ok(a == b),
-        _ => Err(()),
+        (Some(a), Some(b)) => Some(a == b),
+        _ => None,
     }
 }
 #[cfg(feature = "planted")]
+#[must_use]
 pub fn is_active(catalog: &Catalog, query_id: &str) -> bool {
     static SEL: std::sync::OnceLock<Option<Option<String>>> = std::sync::OnceLock::new();
     let sel = SEL.get_or_init(|| std::env::var_os("FROB_PLANTED").map(|v| v.into_string().ok()));
     match sel {
         None => false,
         Some(Some(s)) => evaluate_raw(Some(s), catalog, query_id)
-            .unwrap_or_else(|()| std::process::exit(INVALID_EXIT_CODE)),
+            .unwrap_or_else(|| std::process::exit(INVALID_EXIT_CODE)),
         Some(None) => std::process::exit(INVALID_EXIT_CODE),
     }
-}
-#[macro_export]
-macro_rules! planted {
-    ($catalog:expr, $id:expr) => {{
-        #[cfg(feature = "planted")]
-        {
-            $crate::planted::is_active(&$catalog, $id)
-        }
-        #[cfg(not(feature = "planted"))]
-        {
-            false
-        }
-    }};
 }

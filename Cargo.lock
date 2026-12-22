@@ -722,6 +722,7 @@ dependencies = [
  "frob-scene",
  "frob-shield",
  "frob-verbs",
+ "frob-worldmodel",
  "fsci-integrate",
  "fsci-opt",
  "fsci-spatial",

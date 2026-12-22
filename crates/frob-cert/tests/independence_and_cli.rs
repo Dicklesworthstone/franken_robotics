@@ -78,13 +78,47 @@ fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+fn check_planted_module_gated(lib_src: &str) -> Result<(), String> {
+    let code = strip_comments(lib_src);
+    let lines: Vec<&str> = code
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut found = false;
+    for (idx, line) in lines.iter().enumerate() {
+        let is_planted_mod = *line == "mod planted;"
+            || *line == "pub mod planted;"
+            || line.starts_with("pub(") && line.ends_with("mod planted;");
+        if is_planted_mod {
+            found = true;
+            let prev = idx.checked_sub(1).and_then(|i| lines.get(i)).copied();
+            if prev != Some("#[cfg(feature = \"planted\")]") {
+                return Err(format!(
+                    "`{line}` in src/lib.rs must be directly gated by `#[cfg(feature = \"planted\")]` (found {prev:?})"
+                ));
+            }
+        }
+    }
+    if !found {
+        return Err("src/lib.rs missing `#[cfg(feature = \"planted\")]` `mod planted;`".to_owned());
+    }
+    Ok(())
+}
+
 #[test]
 fn source_scan_forbid_unsafe_and_forbidden_imports() {
     let root = crate_root();
 
-    // 1. Crate roots forbid unsafe code.
+    // 1. Crate roots forbid unsafe code, and `src/planted.rs` is compiled only with `planted`.
     let lib_src = fs::read_to_string(root.join("src/lib.rs")).unwrap();
     let bin_src = fs::read_to_string(root.join("src/bin/frob-verify.rs")).unwrap();
+    check_planted_module_gated(&lib_src).expect("frob-cert src/lib.rs must gate mod planted");
+    let uncfg_lib = lib_src.replace("#[cfg(feature = \"planted\")]", "");
+    assert!(
+        check_planted_module_gated(&uncfg_lib).is_err(),
+        "negative control: ungated `mod planted;` in src/lib.rs must fail"
+    );
     assert!(
         lib_src.trim_start().starts_with("#![forbid(unsafe_code)]"),
         "src/lib.rs must begin with #![forbid(unsafe_code)]"
@@ -104,6 +138,7 @@ fn source_scan_forbid_unsafe_and_forbidden_imports() {
         let code = strip_comments(&raw);
         let rel = path.strip_prefix(&root).unwrap();
         let is_bin = rel == Path::new("src/bin/frob-verify.rs");
+        let is_planted = rel == Path::new("src/planted.rs");
 
         // Zero unsafe keyword anywhere (except inside forbid(unsafe_code)).
         let without_forbid = code.replace("#![forbid(unsafe_code)]", "");
@@ -132,7 +167,19 @@ fn source_scan_forbid_unsafe_and_forbidden_imports() {
             rel.display()
         );
 
-        if !is_bin {
+        if is_planted {
+            // `src/planted.rs` is compiled strictly under `#[cfg(feature = "planted")]`
+            // (enforced above with its ungated negative control) and may read only
+            // `FROB_PLANTED` and call `std::process::exit`.
+            assert!(
+                !code.contains("env::vars")
+                    && !code.contains("current_dir")
+                    && !code.contains("set_var")
+                    && !code.contains("remove_var"),
+                "unexpected ambient env call in {}",
+                rel.display()
+            );
+        } else if !is_bin {
             assert!(
                 !code.contains("std::env") && !code.contains("std::process"),
                 "forbidden std::env or std::process in library module {}",

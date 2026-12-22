@@ -916,7 +916,10 @@ where
                             gate_id,
                             ControlStatus::BaselineFailed,
                             detail.clone(),
-                            format!("reason=baseline-failed: {detail}"),
+                            format!(
+                                "reason={}: baseline-failed: {detail}",
+                                HarnessReason::Missed.as_str()
+                            ),
                         ),
                         ControlEval::Failed { observed } => {
                             if expect_matches(&ctrl.expect, &observed) {

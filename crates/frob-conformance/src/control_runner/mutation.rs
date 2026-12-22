@@ -653,7 +653,7 @@ pub fn validate_planted_selection(
     controls: &Controls,
     spec: &str,
 ) -> Result<(String, String), String> {
-    let (crate_name, defect_id) = parse_planted_selection(spec).map_err(|()| {
+    let (crate_name, defect_id) = parse_planted_selection(spec).ok_or_else(|| {
         format!("malformed {PLANTED_ENV_VAR} selection `{spec}` (expected `<crate>/<id>`)")
     })?;
     let catalog = load_crate_planted_catalog(workspace_root, crate_name)?;
@@ -1641,7 +1641,7 @@ fn classify_eval(ctrl: &Control, gate_id: &str, eval: ControlEval) -> ControlLin
             gate_id,
             ControlStatus::BaselineFailed,
             detail.clone(),
-            format!("reason=baseline-failed: {detail}"),
+            format!("reason=missed: baseline-failed: {detail}"),
         ),
         ControlEval::Failed { observed } => {
             if expect_matches(&ctrl.expect, &observed) {

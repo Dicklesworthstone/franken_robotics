@@ -159,6 +159,8 @@ gauntlet-mutations = [
     "frob-algebra/conformance",
     "dep:frob-arena",
     "frob-arena/conformance",
+    "frob-cert/conformance",
+    "frob-core/conformance",
     "dep:frob-design",
     "frob-design/conformance",
     "dep:frob-fsim",
@@ -171,6 +173,8 @@ gauntlet-mutations = [
     "frob-scene/conformance",
     "dep:frob-verbs",
     "frob-verbs/conformance",
+    "dep:frob-worldmodel",
+    "frob-worldmodel/conformance",
 ]
 # Conformance-only mutation guard (N38b-04): implies `gauntlet-mutations` and is
 # refused in release builds (`not(debug_assertions)`).
@@ -189,6 +193,7 @@ planted = [
     "frob-lie/planted",
     "frob-scene/planted",
     "frob-verbs/planted",
+    "frob-worldmodel/planted",
 ]
 # Optional GPU device annexes; G0 and host G1 build with neither enabled.
 cuda = []
@@ -211,6 +216,7 @@ frob-kir = { path = "../frob-kir", default-features = false, optional = true }
 frob-lie = { path = "../frob-lie", optional = true }
 frob-scene = { path = "../frob-scene", optional = true }
 frob-verbs = { path = "../frob-verbs", default-features = false, optional = true }
+frob-worldmodel = { path = "../frob-worldmodel", optional = true }
 
 [build-dependencies]
 frob-core = { path = "../frob-core" }

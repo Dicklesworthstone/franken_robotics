@@ -13,9 +13,24 @@ pub mod interval;
 pub mod json;
 pub mod kinds;
 pub mod limits;
+#[cfg(feature = "planted")]
 pub mod planted;
 pub mod rational;
 pub mod schema;
+
+#[macro_export]
+macro_rules! planted {
+    ($catalog:expr, $id:expr) => {{
+        #[cfg(feature = "planted")]
+        {
+            $crate::planted::is_active(&$catalog, $id)
+        }
+        #[cfg(not(feature = "planted"))]
+        {
+            false
+        }
+    }};
+}
 
 use crate::interval::INTERVAL_IMPL_ID;
 use crate::json::{JsonValue, parse_canonical, serialize_canonical};

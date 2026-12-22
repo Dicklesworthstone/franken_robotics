@@ -127,11 +127,11 @@ impl ParsedEnv {
             return Self::Unset;
         }
         match parse_selection(s) {
-            Ok((crate_name, _)) => Self::Valid {
+            Some((crate_name, _)) => Self::Valid {
                 raw: s.to_owned(),
                 sep: crate_name.len(),
             },
-            Err(()) => Self::Malformed(s.to_owned()),
+            None => Self::Malformed(s.to_owned()),
         }
     }
 
@@ -154,21 +154,20 @@ fn read_process_selection() -> &'static ParsedEnv {
 }
 
 /// Parse `<crate>/<id>` strictly: one slash, non-empty parts, no whitespace or control bytes.
-pub fn parse_selection(raw: &str) -> Result<(&str, &str), ()> {
-    let Some((crate_name, id)) = raw.split_once('/') else {
-        return Err(());
-    };
+#[must_use]
+pub fn parse_selection(raw: &str) -> Option<(&str, &str)> {
+    let (crate_name, id) = raw.split_once('/')?;
     if crate_name.is_empty() || id.is_empty() || id.contains('/') {
-        return Err(());
+        return None;
     }
     let valid_part = |part: &str| {
         part.bytes()
             .all(|b| b.is_ascii_graphic() && b != b'/' && !b.is_ascii_whitespace())
     };
     if !valid_part(crate_name) || !valid_part(id) {
-        return Err(());
+        return None;
     }
-    Ok((crate_name, id))
+    Some((crate_name, id))
 }
 
 /// Pure, side-effect-free evaluation of `raw` against `catalog` and `query_id`.

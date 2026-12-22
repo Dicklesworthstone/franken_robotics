@@ -21,9 +21,10 @@ use crate::e2e::json::{JsonValue, obj};
 use super::expect::{ExpectedVerbSpec, MAX_DESCRIPTION_CHARS, expect_verb};
 use super::mcp_client::{McpCallOutcome, McpClient, McpToolInfo};
 use super::{
-    BASE_MCP_TOOLS, COMPAT_TOOL_NAME, DiffClass, RegistryDoc, VerbKind, VerbRow,
-    build_inverse_name_map_refs, classify_accepted_diff, parse_json_strict, parse_milestone_num,
-    resolve_mcp_tool, to_canonical_json, verb_to_cli_path, verb_to_mcp_tool,
+    BASE_MCP_TOOLS, COMPAT_TOOL_NAME, DiffClass, IdentityRow, RegistryDoc, VerbKind, VerbRow,
+    build_inverse_name_map_refs, classify_accepted_diff, load_identities, parse_json_strict,
+    parse_milestone_num, resolve_mcp_tool, substitute_example_identities, to_canonical_json,
+    verb_to_cli_path, verb_to_mcp_tool,
 };
 
 /// Schema identifier of the parity record.
@@ -894,8 +895,11 @@ pub fn run_live_parity(cfg: &LiveParityConfig) -> Result<ParityRecord, String> {
     // Collect CLI surface via real `frob` binary.
     let mut cli = collect_cli_surface(&cfg.frob_bin, &doc, cfg.cluster.as_deref())?;
 
-    // Collect raw input schemas directly from `crates/frob-verbs/schemas/` for independent expectation.
+    // Collect raw input schemas from `schemas/verbs/` (with `schemas/` fallback, matching
+    // `crates/frob-verbs/build.rs`) for independent NJL-01 expectation derivation.
     let raw_input_schemas = load_raw_input_schemas(&cfg.repo_root, &doc);
+    let identities =
+        load_identities(&cfg.repo_root.join("fixtures/verbs/identities.toml")).unwrap_or_default();
 
     // Collect MCP surface over stdio and/or loopback HTTP.
     let mut mcp_snap: Option<McpSurfaceSnapshot> = None;
@@ -972,6 +976,7 @@ pub fn run_live_parity(cfg: &LiveParityConfig) -> Result<ParityRecord, String> {
             &["__frob_nonexistent_verb_probe__", "--json"],
         )?);
 
+        let build_m = parse_milestone_num(&cfg.milestone).unwrap_or(0);
         for row in doc.rows_for_cluster(cfg.cluster.as_deref()) {
             let mut path = verb_to_cli_path(&row.name);
             path.push("--__frob_misspelt_param__".into());
@@ -989,17 +994,22 @@ pub fn run_live_parity(cfg: &LiveParityConfig) -> Result<ParityRecord, String> {
                 None
             };
 
+            let linked = cli.linked_by_verb.get(&row.name).copied().unwrap_or(false);
             let cli_missing_key = if matches!(row.kind, VerbKind::Run | VerbKind::Mutate) {
-                let mut mk_path = verb_to_cli_path(&row.name);
-                mk_path.push("--json".into());
-                Some(run_cli_probe_vec(&cfg.frob_bin, &mk_path)?)
+                if build_m == 0 {
+                    // M0 skips missing-key enforcement (N32a-09); avoid executing a linked run verb.
+                    Some((0, None))
+                } else {
+                    let mk_path =
+                        example_probe_argv(row, &identities, &cfg.milestone, linked, true);
+                    Some(run_cli_probe_vec(&cfg.frob_bin, &mk_path)?)
+                }
             } else {
                 None
             };
 
             let cli_handler_probe = if cli.linked_by_verb.get(&row.name) == Some(&false) {
-                let mut h_path = verb_to_cli_path(&row.name);
-                h_path.push("--json".into());
+                let h_path = example_probe_argv(row, &identities, &cfg.milestone, false, false);
                 Some(run_cli_probe_vec(&cfg.frob_bin, &h_path)?)
             } else {
                 None
@@ -1132,14 +1142,77 @@ fn collect_cli_surface(
     Ok(snap)
 }
 
-fn load_raw_input_schemas(repo_root: &Path, doc: &RegistryDoc) -> BTreeMap<String, String> {
+/// Build CLI arguments for behavioural spot checks from the verb's first registry example.
+///
+/// Substitutes abbreviated identities (`substitute_example_identities`) so unlinked verbs
+/// pass Step 2 schema validation and reach Step 6 (`FROB-REF-724`, exit 5), preserving the
+/// N32a-04 7-step dispatch pipeline order where argument validation precedes handler lookup.
+#[must_use]
+pub fn example_probe_argv(
+    row: &VerbRow,
+    identities: &[IdentityRow],
+    milestone: &str,
+    verb_implemented: bool,
+    strip_key: bool,
+) -> Vec<String> {
+    let mut argv = if let Some(example) = row.examples.first() {
+        let resolved = substitute_example_identities(
+            &row.name,
+            example,
+            identities,
+            milestone,
+            verb_implemented,
+            None,
+        )
+        .map_or_else(|_| example.clone(), |sub| sub.resolved);
+        let mut tokens = resolved.split_whitespace();
+        let mut out = Vec::new();
+        if let Some(first) = tokens.next()
+            && first != "frob"
+        {
+            out.push(first.to_owned());
+        }
+        while let Some(tok) = tokens.next() {
+            if strip_key {
+                if tok == "--key" || tok == "--idempotency-key" {
+                    let _ = tokens.next();
+                    continue;
+                }
+                if tok.starts_with("--key=") || tok.starts_with("--idempotency-key=") {
+                    continue;
+                }
+            }
+            out.push(tok.to_owned());
+        }
+        out
+    } else {
+        verb_to_cli_path(&row.name)
+    };
+
+    if !argv.iter().any(|t| t == "--json") {
+        argv.push("--json".to_owned());
+    }
+    argv
+}
+
+/// Load raw verb input schemas from `schemas/verbs/` (with `schemas/` and
+/// `crates/frob-verbs/schemas/` fallbacks, matching `crates/frob-verbs/build.rs`).
+#[must_use]
+pub fn load_raw_input_schemas(repo_root: &Path, doc: &RegistryDoc) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let schemas_dir = repo_root.join("crates/frob-verbs/schemas");
+    let search_dirs = [
+        repo_root.join("schemas/verbs"),
+        repo_root.join("schemas"),
+        repo_root.join("crates/frob-verbs/schemas"),
+    ];
     for row in &doc.rows {
         let filename = format!("{}.json", row.input_schema.replace('/', "."));
-        let p = schemas_dir.join(filename);
-        if let Ok(txt) = std::fs::read_to_string(&p) {
-            map.insert(row.name.clone(), txt);
+        for dir in &search_dirs {
+            let p = dir.join(&filename);
+            if let Ok(txt) = std::fs::read_to_string(&p) {
+                map.insert(row.name.clone(), txt);
+                break;
+            }
         }
     }
     map

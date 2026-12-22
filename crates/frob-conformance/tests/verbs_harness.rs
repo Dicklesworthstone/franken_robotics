@@ -29,7 +29,8 @@ use frob_conformance::verbs::{
     mcp_client::{McpCallOutcome, McpToolInfo},
     parity::{
         BehaviouralProbe, CliSurfaceSnapshot, CliVerbHelp, McpSurfaceSnapshot, compare_surfaces,
-        parse_single_envelope_stream, record_accepted_diff,
+        example_probe_argv, load_raw_input_schemas, parse_single_envelope_stream,
+        record_accepted_diff,
     },
     parse_identities_toml, parse_registry, resolve_mcp_tool,
     snapshot::{
@@ -1281,4 +1282,80 @@ fn mcp_unknown_tool_probe_is_checked_even_without_cli_unknown_verb_probe() {
     );
     assert!(ok_rec.is_clean());
     assert!(ok_rec.exemptions_used.iter().any(|e| e == "unknown-verb"));
+}
+
+#[test]
+fn raw_input_schemas_load_from_schemas_verbs_and_include_sim_estimate_808() {
+    let root = repo_root();
+    let doc = load_registry(&root.join("registries/verbs.toml")).expect("load verbs.toml");
+    let reg = refusals_reg();
+    let raw = load_raw_input_schemas(&root, &doc);
+
+    assert_eq!(
+        raw.len(),
+        doc.rows.len(),
+        "every registered verb must load its raw input schema from schemas/verbs/"
+    );
+    let est = doc.find("sim.estimate").expect("sim.estimate row");
+    let est_raw = raw.get("sim.estimate").expect("sim.estimate raw schema");
+    assert!(
+        input_schema_contains_int53(est_raw),
+        "sim.estimate input schema declares int53 `worlds`"
+    );
+    let expected = expect_verb(
+        est,
+        est_raw,
+        &reg,
+        &doc.admission_checks_for("sim.estimate"),
+    );
+    assert_eq!(
+        expected.refusals,
+        vec![720, 723, 724, 802, 808],
+        "sim.estimate must expect FROB-REF-808 from its int53 `worlds` parameter"
+    );
+}
+
+#[test]
+fn unlinked_handler_probe_uses_substituted_example_argv() {
+    let root = repo_root();
+    let doc = load_registry(&root.join("registries/verbs.toml")).expect("load verbs.toml");
+    let ids = load_identities(&root.join("fixtures/verbs/identities.toml")).expect("identities");
+
+    let est = doc.find("sim.estimate").expect("sim.estimate row");
+    let est_argv = example_probe_argv(est, &ids, "M0", false, false);
+    assert_eq!(
+        est_argv,
+        vec![
+            "sim",
+            "estimate",
+            "quad-a",
+            "--scene",
+            "terrain:stairs@0.4",
+            "--worlds",
+            "2048",
+            "--seconds",
+            "20",
+            "--tier",
+            "gpu-cuda",
+            "--json",
+        ]
+    );
+
+    let replay = doc.find("sim.replay").expect("sim.replay row");
+    let replay_argv = example_probe_argv(replay, &ids, "M0", false, false);
+    let zero_run = format!("r:{}", "0".repeat(64));
+    assert_eq!(
+        replay_argv,
+        vec![
+            "sim", "replay", "--run", &zero_run, "--world", "311", "--key", "rp-1", "--json",
+        ]
+    );
+
+    let replay_no_key = example_probe_argv(replay, &ids, "M1", false, true);
+    assert_eq!(
+        replay_no_key,
+        vec![
+            "sim", "replay", "--run", &zero_run, "--world", "311", "--json"
+        ]
+    );
 }

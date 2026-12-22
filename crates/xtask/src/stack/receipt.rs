@@ -17,7 +17,8 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use frob_core::canon::{self, CanonError, Canonical, CanonicalBytes, Value};
 use frob_core::json::{self, Json, Limits};
@@ -991,6 +992,79 @@ pub fn build_receipt(
         frob_core::stack::build_identity::RECEIPT_WINS_WHEN_BOTH,
     )?;
 
+    // Walking the checkouts takes most of the time and they are independent, so do it at once.
+    // Results are taken in a fixed order: neither the receipt nor the first error depends on timing.
+    let (root, workspaces, siblings) = std::thread::scope(|scope| {
+        let root = scope.spawn(|| inspect_root(root_dir));
+        let siblings = scope.spawn(|| {
+            map_parallel(&stack_lock.foundations, |row| {
+                inspect_sibling(root_dir, row, &patch_paths_by_crate)
+            })
+        });
+        let workspaces = inspect_workspaces(root_dir);
+        (join(root), workspaces, join(siblings))
+    });
+    let (repo_rev, repo_dirty, repo_tree_hash) = root?;
+    let (lockfiles, commands, duplicates) = workspaces?;
+    let mut siblings: Vec<SiblingEntry> = siblings
+        .into_iter()
+        .filter_map(Result::transpose)
+        .collect::<Result<_, _>>()?;
+    siblings.sort_by(|a, b| a.fd.cmp(&b.fd));
+
+    let receipt = StackReceipt {
+        schema: STACK_RECEIPT_SCHEMA.to_owned(),
+        repo_rev,
+        repo_dirty,
+        repo_tree_hash,
+        toolchain: tc_channel.to_owned(),
+        siblings,
+        lockfiles,
+        patches,
+        profile_overrides,
+        build_env,
+        duplicates,
+        commands,
+    };
+    let canon = receipt.to_canonical_bytes()?;
+    let digest = fs_blake3::hash_bytes(canon.as_bytes()).to_hex();
+    Ok((receipt, canon, digest))
+}
+
+/// Threads that inspect sibling checkouts.
+const MAX_JOBS: usize = 8;
+
+/// Run `job` on every item with at most [`MAX_JOBS`] threads. Results keep the order of `items`.
+fn map_parallel<I: Sync, T: Send>(items: &[I], job: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::with_capacity(items.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..items.len().min(MAX_JOBS) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else { break };
+                    let result = job(item);
+                    done.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((index, result));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    handle
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Revision, whether tracked files differ from it, and the tree hash if they do.
+fn inspect_root(root_dir: &Path) -> Result<(String, bool, Option<String>), ReceiptError> {
     let repo_rev = head_rev(root_dir)?;
     let repo_dirty = is_dirty_tracked(root_dir)?;
     let repo_tree_hash = if repo_dirty {
@@ -998,7 +1072,13 @@ pub fn build_receipt(
     } else {
         None
     };
+    Ok((repo_rev, repo_dirty, repo_tree_hash))
+}
 
+type WorkspaceFacts = (Vec<LockfileEntry>, Vec<CommandEntry>, Vec<String>);
+
+/// Lockfiles, the `cargo` calls that checked them, and duplicate packages of every workspace.
+fn inspect_workspaces(root_dir: &Path) -> Result<WorkspaceFacts, ReceiptError> {
     let mut lockfiles = Vec::new();
     let mut commands = Vec::new();
     let mut dup_set: BTreeSet<(bool, String)> = BTreeSet::new();
@@ -1061,63 +1141,49 @@ pub fn build_receipt(
 
     lockfiles.sort_by(|a, b| a.workspace.cmp(&b.workspace));
     let duplicates: Vec<String> = dup_set.into_iter().map(|(_, s)| s).collect();
+    Ok((lockfiles, commands, duplicates))
+}
 
-    let mut siblings = Vec::new();
-    for row in &stack_lock.foundations {
-        let rel_path = match row.path.as_ref().map(|p| p.as_str().to_owned()) {
-            Some(p) => p,
-            None => match patch_paths_by_crate.get(&row.name) {
-                Some(p) => p.clone(),
-                None => continue,
-            },
-        };
-        let validated = validate_rel_path(&format!("foundation.{}.path", row.id), &rel_path)?;
-        let sib_dir = normalize_joined_path(root_dir, &validated);
-        if !sib_dir.is_dir() {
-            return Err(ReceiptError::InvalidReceipt(format!(
-                "sibling directory for `{}` (`{validated}`) does not exist",
-                row.id
-            )));
-        }
-
-        let rev = head_rev(&sib_dir)?;
-        let dirty = is_dirty_tracked(&sib_dir)?;
-        let sib_tree_hash = if dirty {
-            Some(tree_hash(&sib_dir)?)
-        } else {
-            None
-        };
-        let pin_str = row.git_rev.as_ref().map(GitRev::as_str);
-        let own_lock = classify_sibling_own_lock(&sib_dir, pin_str)?;
-
-        siblings.push(SiblingEntry {
-            fd: row.id.as_str().to_owned(),
-            rev,
-            dirty,
-            tree_hash: sib_tree_hash,
-            features: row.features.clone(),
-            own_lock,
-        });
-    }
-    siblings.sort_by(|a, b| a.fd.cmp(&b.fd));
-
-    let receipt = StackReceipt {
-        schema: STACK_RECEIPT_SCHEMA.to_owned(),
-        repo_rev,
-        repo_dirty,
-        repo_tree_hash,
-        toolchain: tc_channel.to_owned(),
-        siblings,
-        lockfiles,
-        patches,
-        profile_overrides,
-        build_env,
-        duplicates,
-        commands,
+/// State of one sibling checkout, or `None` for a foundation that has no path.
+fn inspect_sibling(
+    root_dir: &Path,
+    row: &lock::Foundation,
+    patch_paths_by_crate: &BTreeMap<String, String>,
+) -> Result<Option<SiblingEntry>, ReceiptError> {
+    let rel_path = match row.path.as_ref().map(|p| p.as_str().to_owned()) {
+        Some(p) => p,
+        None => match patch_paths_by_crate.get(&row.name) {
+            Some(p) => p.clone(),
+            None => return Ok(None),
+        },
     };
-    let canon = receipt.to_canonical_bytes()?;
-    let digest = fs_blake3::hash_bytes(canon.as_bytes()).to_hex();
-    Ok((receipt, canon, digest))
+    let validated = validate_rel_path(&format!("foundation.{}.path", row.id), &rel_path)?;
+    let sib_dir = normalize_joined_path(root_dir, &validated);
+    if !sib_dir.is_dir() {
+        return Err(ReceiptError::InvalidReceipt(format!(
+            "sibling directory for `{}` (`{validated}`) does not exist",
+            row.id
+        )));
+    }
+
+    let rev = head_rev(&sib_dir)?;
+    let dirty = is_dirty_tracked(&sib_dir)?;
+    let sib_tree_hash = if dirty {
+        Some(tree_hash(&sib_dir)?)
+    } else {
+        None
+    };
+    let pin_str = row.git_rev.as_ref().map(GitRev::as_str);
+    let own_lock = classify_sibling_own_lock(&sib_dir, pin_str)?;
+
+    Ok(Some(SiblingEntry {
+        fd: row.id.as_str().to_owned(),
+        rev,
+        dirty,
+        tree_hash: sib_tree_hash,
+        features: row.features.clone(),
+        own_lock,
+    }))
 }
 
 /// Atomically store `canon` under `out_dir/<64-hex>.json` (write aside, sync,
@@ -1907,6 +1973,23 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         assert!(d2.siblings[0].dirty);
         let h2 = d2.siblings[0].tree_hash.clone().expect("dirty tree_hash 2");
         assert_ne!(h1, h2);
+    }
+
+    #[test]
+    fn map_parallel_keeps_the_order_and_the_thread_limit() {
+        let (running, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<u64> = (0..40).collect();
+        let results = map_parallel(&items, |&item| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            // Later items finish first.
+            std::thread::sleep(std::time::Duration::from_millis(40 - item));
+            running.fetch_sub(1, Ordering::SeqCst);
+            item
+        });
+        assert_eq!(results, items);
+        let peak = peak.into_inner();
+        assert!((2..=MAX_JOBS).contains(&peak), "{peak} at once");
     }
 
     #[test]

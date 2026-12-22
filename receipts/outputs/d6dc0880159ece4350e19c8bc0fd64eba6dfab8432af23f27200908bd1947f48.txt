@@ -1,0 +1,927 @@
+
+running 14 tests
+test decision_id_layout_recorded ... ok
+test decision_policy_malformed_rejected ... ok
+test claim_rejects_evidence_prefix ... ok
+test identifiers_printable ... ok
+test evidence_id_ignores_trace_and_time ... ok
+test ids_boundary_values ... ok
+test oracle_hygiene_rejects_candidate_regenerated_fixture ... ok
+test malformed_rejected_by_both ... ok
+test claim_evidence_roundtrip ... ok
+test trace_id_order_agrees ... ok
+test decision_id_roundtrip_both_ways ... ok
+test trace_id_roundtrip_both_ways ... ok
+test decision_policy_print_agrees ... ok
+test franken_kernel_text_forms_agree ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+warning: /private/tmp/frob-amberforest/room/frankensim/crates/fs-couple/Cargo.toml: file `/private/tmp/frob-amberforest/room/frankensim/crates/fs-couple/examples/finite_gas_string.rs` found to be present in multiple build targets:
+  * `bin` target `finite_gas_string`
+  * `example` target `finite_gas_string`
+warning: /private/tmp/frob-amberforest/room/frankensim/crates/fs-couple/Cargo.toml: file `/private/tmp/frob-amberforest/room/frankensim/crates/fs-couple/examples/material_strings.rs` found to be present in multiple build targets:
+  * `bin` target `material_strings`
+  * `example` target `material_strings`
+warning: `fs-couple` (manifest) generated 2 warnings
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+warning: `feature(generic_const_exprs)` is not supported with the next-generation trait solver
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-qty/src/lib.rs:20:12
+   |
+20 | #![feature(generic_const_exprs)]
+   |            ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-Znext-solver=globally` is currently enabled by default for testing
+   = note: reverted the setting to `-Znext-solver=coherence` for this crate
+   = note: the currently stable trait solver will be used for this crate
+   = note: see issues #160895 <https://github.com/rust-lang/rust/issues/160895> for more information
+
+warning: `fs-qty` (lib) generated 1 warning
+   Compiling fs-la v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-la)
+warning: type `reaction::source::SourceMaps` is more private than the item `ReactionScratch::source_maps`
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:90:5
+    |
+ 90 |     pub(super) source_maps: source::SourceMaps,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ field `ReactionScratch::source_maps` is reachable at visibility `pub(in crate::decay)`
+    |
+note: but type `reaction::source::SourceMaps` is only usable at visibility `pub(in crate::decay::reaction)`
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction/source.rs:578:1
+    |
+578 | pub(super) struct SourceMaps {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:60:5
+   |
+60 |     pub parent: usize,
+   |     ^^^^^^^^^^^^^^^^^
+   |
+   = note: requested on the command line with `-W missing-docs`
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:61:5
+   |
+61 |     pub daughter: usize,
+   |     ^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:69:5
+   |
+69 |     pub maximum_nodes: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:70:5
+   |
+70 |     pub maximum_edges: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:71:5
+   |
+71 |     pub maximum_squarings: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:72:5
+   |
+72 |     pub maximum_series_terms: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:96:5
+   |
+96 |     Invalid(&'static str),
+   |     ^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:97:5
+   |
+97 |     Budget { quantity: &'static str, required: u64, maximum: u64 },
+   |     ^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:97:14
+   |
+97 |     Budget { quantity: &'static str, required: u64, maximum: u64 },
+   |              ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:97:38
+   |
+97 |     Budget { quantity: &'static str, required: u64, maximum: u64 },
+   |                                      ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:97:53
+   |
+97 |     Budget { quantity: &'static str, required: u64, maximum: u64 },
+   |                                                     ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:98:5
+   |
+98 |     Cancelled,
+   |     ^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:99:5
+   |
+99 |     Unrepresentable(&'static str),
+   |     ^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:100:5
+    |
+100 |     SeriesNotConverged { terms: usize },
+    |     ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:100:26
+    |
+100 |     SeriesNotConverged { terms: usize },
+    |                          ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:101:5
+    |
+101 |     Balance { row: usize, column: usize, residual: f64, allowance: f64 },
+    |     ^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:101:15
+    |
+101 |     Balance { row: usize, column: usize, residual: f64, allowance: f64 },
+    |               ^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:101:27
+    |
+101 |     Balance { row: usize, column: usize, residual: f64, allowance: f64 },
+    |                           ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:101:42
+    |
+101 |     Balance { row: usize, column: usize, residual: f64, allowance: f64 },
+    |                                          ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:101:57
+    |
+101 |     Balance { row: usize, column: usize, residual: f64, allowance: f64 },
+    |                                                         ^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:113:5
+    |
+113 |     pub populations: Vec<f64>,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:612:17
+    |
+612 |     #[must_use] pub const fn node_count(&self) -> usize { self.nodes }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:613:17
+    |
+613 |     #[must_use] pub const fn duration_s(&self) -> f64 { self.duration_s }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:619:17
+    |
+619 |     #[must_use] pub const fn squarings(&self) -> usize { self.squarings }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:620:17
+    |
+620 |     #[must_use] pub const fn series_terms(&self) -> usize { self.series_terms }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay.rs:621:17
+    |
+621 |     #[must_use] pub const fn preparation_work(&self) -> u64 { self.work }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:51:5
+   |
+51 |     pub parent: usize,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:52:5
+   |
+52 |     pub daughter: usize,
+   |     ^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:53:5
+   |
+53 |     pub yield_per_removal: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:59:5
+   |
+59 |     pub populations: Vec<f64>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:893:5
+    |
+893 |     pub const fn node_count(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:897:5
+    |
+897 |     pub const fn duration_s(&self) -> f64 {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:920:5
+    |
+920 |     pub const fn squarings(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:924:5
+    |
+924 |     pub const fn series_terms(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:928:5
+    |
+928 |     pub const fn preparation_work(&self) -> u64 {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/decay/reaction.rs:932:5
+    |
+932 |     pub fn apply(&self, populations: &[f64]) -> Result<ReactionAdvance, DecayError> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex.rs:29:5
+   |
+29 |     Invalid { what: &'static str },
+   |     ^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex.rs:29:15
+   |
+29 |     Invalid { what: &'static str },
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex.rs:30:5
+   |
+30 |     NotConverged(EigFailure),
+   |     ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex.rs:31:5
+   |
+31 |     Cancelled,
+   |     ^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex/svd.rs:34:16
+   |
+34 |     BadInput { what: &'static str },
+   |                ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex/svd.rs:36:20
+   |
+36 |     NotConverged { sweeps: usize, max_correlation: f64 },
+   |                    ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/eigen_complex/svd.rs:36:35
+   |
+36 |     NotConverged { sweeps: usize, max_correlation: f64 },
+   |                                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:30:16
+   |
+30 |     BadInput { what: &'static str },
+   |                ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:32:23
+   |
+32 |     FunctionRefused { at: C64 },
+   |                       ^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:34:28
+   |
+34 |     DegenerateFunctional { iteration: usize },
+   |                            ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:36:24
+   |
+36 |     BorderedSingular { iteration: usize, index: usize },
+   |                        ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:36:42
+   |
+36 |     BorderedSingular { iteration: usize, index: usize },
+   |                                          ^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:39:9
+   |
+39 |         iterations: usize,
+   |         ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:40:9
+   |
+40 |         last_relative_step: f64,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:89:5
+   |
+89 |     pub value: C64,
+   |     ^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig.rs:98:5
+   |
+98 |     pub iterations: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:25:5
+   |
+25 |     pub center: C64,
+   |     ^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:26:5
+   |
+26 |     pub real_radius: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:27:5
+   |
+27 |     pub imaginary_radius: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:35:5
+   |
+35 |     pub fn contains(self, value: C64) -> bool {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:79:5
+   |
+79 |     pub svd_tolerance: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:80:5
+   |
+80 |     pub svd_max_sweeps: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:81:5
+   |
+81 |     pub eigen_max_sweeps: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:82:5
+   |
+82 |     pub max_dimension: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:89:5
+   |
+89 |     pub refinement: PoleOptions,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:93:1
+   |
+93 | pub struct BeynReport {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:94:5
+   |
+94 |     pub poles: Vec<NonlinearPole>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:97:5
+   |
+97 |     pub argument_integral: C64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:98:5
+   |
+98 |     pub coarse_argument_integral: C64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:99:5
+   |
+99 |     pub argument_count: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:100:5
+    |
+100 |     pub rank: usize,
+    |     ^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:101:5
+    |
+101 |     pub nodes: usize,
+    |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:102:5
+    |
+102 |     pub moment_relative_change: f64,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:103:5
+    |
+103 |     pub minimum_reciprocal_condition: f64,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an enum
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:107:1
+    |
+107 | pub enum BeynError {
+    | ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:108:5
+    |
+108 |     Invalid {
+    |     ^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:109:9
+    |
+109 |         what: &'static str,
+    |         ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:111:5
+    |
+111 |     Operator(NonlinearEigError),
+    |     ^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:112:5
+    |
+112 |     ContourSingular {
+    |     ^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:113:9
+    |
+113 |         node: usize,
+    |         ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:114:9
+    |
+114 |         index: usize,
+    |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:116:5
+    |
+116 |     ContourIllConditioned {
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:117:9
+    |
+117 |         node: usize,
+    |         ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:118:9
+    |
+118 |         reciprocal_condition: f64,
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:120:5
+    |
+120 |     LinearResidual {
+    |     ^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:121:9
+    |
+121 |         node: usize,
+    |         ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:122:9
+    |
+122 |         relative: f64,
+    |         ^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:124:5
+    |
+124 |     CountUnresolved {
+    |     ^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:125:9
+    |
+125 |         fine: C64,
+    |         ^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:126:9
+    |
+126 |         coarse: C64,
+    |         ^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:128:5
+    |
+128 |     QuadratureUnresolved {
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:129:9
+    |
+129 |         relative_change: f64,
+    |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:131:5
+    |
+131 |     ProbeRankSaturated {
+    |     ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:132:9
+    |
+132 |         probes: usize,
+    |         ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:133:9
+    |
+133 |         count: usize,
+    |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:135:5
+    |
+135 |     CountMismatch {
+    |     ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:136:9
+    |
+136 |         count: usize,
+    |         ^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:137:9
+    |
+137 |         rank: usize,
+    |         ^^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:139:5
+    |
+139 |     Svd(ComplexSvdError),
+    |     ^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:140:5
+    |
+140 |     Eigen(EigError),
+    |     ^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:141:5
+    |
+141 |     PoleOutside {
+    |     ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:142:9
+    |
+142 |         value: C64,
+    |         ^^^^^^^^^^
+
+warning: missing documentation for a variant
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:144:5
+    |
+144 |     UnresolvedCluster {
+    |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:145:9
+    |
+145 |         first: C64,
+    |         ^^^^^^^^^^
+
+warning: missing documentation for a struct field
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/nonlinear_eig/beyn.rs:146:9
+    |
+146 |         second: C64,
+    |         ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:27:5
+   |
+27 |     pub pole_residual_tolerance: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:28:5
+   |
+28 |     pub pole_step_tolerance: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:32:5
+   |
+32 |     pub max_dimension: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an enum
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:45:1
+   |
+45 | pub enum PoleResponseError {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:46:5
+   |
+46 |     Invalid { what: &'static str },
+   |     ^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:46:15
+   |
+46 |     Invalid { what: &'static str },
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:47:5
+   |
+47 |     NotPole { residual: f64, relative_correction: f64 },
+   |     ^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:47:15
+   |
+47 |     NotPole { residual: f64, relative_correction: f64 },
+   |               ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:47:30
+   |
+47 |     NotPole { residual: f64, relative_correction: f64 },
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:48:5
+   |
+48 |     Singular { index: usize },
+   |     ^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:48:16
+   |
+48 |     Singular { index: usize },
+   |                ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:49:5
+   |
+49 |     LinearResidual { residual: f64 },
+   |     ^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:49:22
+   |
+49 |     LinearResidual { residual: f64 },
+   |                      ^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:50:5
+   |
+50 |     Cancelled,
+   |     ^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:71:5
+   |
+71 |     pub vector: Vec<C64>,
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:74:5
+   |
+74 |     pub linear_residual: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:80:5
+   |
+80 |     pub value: C64,
+   |     ^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:84:5
+   |
+84 |     pub linear_residual: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:215:5
+    |
+215 |     pub fn value(&self) -> C64 { self.value }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:216:5
+    |
+216 |     pub fn right_vector(&self) -> &[C64] { &self.vector }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:217:5
+    |
+217 |     pub fn normalization_pivot(&self) -> usize { self.pivot }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:218:5
+    |
+218 |     pub fn pole_residual(&self) -> f64 { self.residual }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/pole_response.rs:219:5
+    |
+219 |     pub fn relative_correction(&self) -> f64 { self.relative_correction }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:14:1
+   |
+14 | pub struct SubspaceControls {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an enum
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:26:1
+   |
+26 | pub enum SubspaceError {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:27:5
+   |
+27 |     Invalid(&'static str),
+   |     ^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:28:5
+   |
+28 |     Constraint {
+   |     ^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:29:9
+   |
+29 |         row: usize,
+   |         ^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:30:9
+   |
+30 |         column: usize,
+   |         ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:31:9
+   |
+31 |         residual: f64,
+   |         ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:32:9
+   |
+32 |         maximum: f64,
+   |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:34:5
+   |
+34 |     Orthogonality {
+   |     ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:35:9
+   |
+35 |         error: f64,
+   |         ^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:36:9
+   |
+36 |         maximum: f64,
+   |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:38:5
+   |
+38 |     Cancelled,
+   |     ^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:262:5
+    |
+262 |     pub const fn physical_dimension(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:265:5
+    |
+265 |     pub const fn dimension(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:268:5
+    |
+268 |     pub fn basis(&self) -> &[f64] {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:271:5
+    |
+271 |     pub const fn maximum_constraint_residual(&self) -> f64 {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:274:5
+    |
+274 |     pub const fn maximum_orthogonality_error(&self) -> f64 {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/tridiagonal.rs:32:16
+   |
+32 |     Singular { index: usize },
+   |                ^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/tridiagonal.rs:102:5
+    |
+102 |     pub fn dimension(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+   Compiling fs-ad v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-ad)
+warning: `fs-la` (lib) generated 144 warnings
+   Compiling frob-lie v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-lie)
+   Compiling frob-contact v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-contact)
+   Compiling frob-dyn v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-dyn)
+   Compiling frob-sense v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-sense)
+   Compiling frob-analyze v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-analyze)
+   Compiling frob-control v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-control)
+   Compiling frob-shield v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-shield)
+   Compiling frob-conformance v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-conformance)
+    Finished `test` profile [unoptimized] target(s) in 34.45s
+     Running tests/ids_oracle.rs (/Volumes/SANDISK_SSD/build/vf-rch/amberforest-t4/debug/build/frob-conformance/09460e00aa246bdf/out/ids_oracle-09460e00aa246bdf)

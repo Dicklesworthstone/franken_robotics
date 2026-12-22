@@ -238,6 +238,128 @@ warning: `fs-mbd-material` (lib) generated 357 warnings
      Running tests/scene_contact.rs (/Volumes/SANDISK_SSD/tmp/claude-501/vf/target8/debug/build/frob-fsim/fe7582a299f0ac95/out/scene_contact-fe7582a299f0ac95)
 ```
 
+### INT-ASUP-01 — `327ed5d0e539` (pass, first-use scope)
+
+- **Foundation:** `FD-FKER`
+- **Record file:** `receipts/admissions/INT-ASUP-01/327ed5d0e53925c0002a298a29ed0d96e773ac1bb482ce9ed28822583be68304.json`
+- **Status:** `pass`
+- **Date:** `2026-12-22T19:32:07Z`
+- **Attribution:** session=`AmberForest`, implemented_by=`AzureCarp`
+- **Repository commit / workspace:** `1c9e5ff0864fed18b589d47b9b4a5f26f9fe735b` (`core`)
+- **Stack receipt:** `sr:3594396dccf3eaa2a15d447355892890af4ae2d1926a6fe8617da0a6f263f108`
+- **Sibling pin:** `4a12520dedb342dc2810cbe8af877efaa77e858e`
+- **Toolchain:** `nightly-2026-08-31`
+- **Harness receipt:** `null`
+- **Covers:** crates=[franken-kernel], groups=[], tool=none
+- **Command (exit 0):** `cargo test -p frob-conformance --test ids_oracle`
+- **Output blob:** `receipts/outputs/d6dc0880159ece4350e19c8bc0fd64eba6dfab8432af23f27200908bd1947f48.txt`
+- **Measured:** roundtrips_ok_trace_id=10000 roundtrips (target == 10000 roundtrips); roundtrips_ok_decision_id=10000 roundtrips (target == 10000 roundtrips); roundtrips_ok_decision_policy_id=10000 roundtrips (target == 10000 roundtrips); parser_disagreements=0 count (target == 0 count)
+- **Controls:** `NC-N33c-27-changed-prefix-rejected` (caught=true), `NC-N33c-27-uppercase-formatter-caught` (caught=true), `NC-N33c-27-normal-dep-frob-core-refused` (caught=true), `NC-N33c-27-candidate-fixture-hygiene-refused` (caught=true)
+- **Re-read facts:**
+  - `franken_kernel_version_and_revision` (`../asupersync/franken_kernel/Cargo.toml`): `franken-kernel 0.7.0 (edition 2024, 1,801 lines, depends on serde 1.0); franken-stack.lock pin 4a12520dedb342dc2810cbe8af877efaa77e858e (git tree 1f6d6421ccb5f4df40343f268be3e01ffcab29a9)`
+  - `trace_id_layout_and_text_form` (`../asupersync/franken_kernel/src/lib.rs`): `TraceId(u128) lines 70-175: high 48 bits saturated ts_ms, low 80 bits random; Display {:032x} (32 lower-case hex); Ord on u128 matches lexical text order; serde transparent hex string via mod hex_u128 (lines 644-665); FromStr uses u128::from_str_radix(s, 16)`
+  - `decision_id_layout_and_text_form` (`../asupersync/franken_kernel/src/lib.rs`): `DecisionId(u128) lines 184-278: identical 48/80 bit layout to TraceId and N34-11; Display {:032x}; serde transparent hex string via mod hex_u128; FromStr uses u128::from_str_radix(s, 16)`
+  - `policy_id_display_and_serde_form` (`../asupersync/franken_kernel/src/lib.rs`): `PolicyId { name (#[serde(rename="n")]), version (#[serde(rename="v")]) } lines 295-329: Display {name}@v{version}; no FromStr; serde is object {"n":...,"v":...} while frob-core DecisionPolicyId serializes as single text string`
+  - `parser_strictness_proposal_fd_fker_01` (`../asupersync/franken_kernel/src/lib.rs`): `franken_kernel::{TraceId, DecisionId}::from_str accepts short (<32) and upper-case hex via u128::from_str_radix, whereas frob-core enforces strictly 32 lower-case hex; upstream proposal attached to FD-FKER-01 for ClaimId (clm:<64 hex>), EvidenceId (ev:<64 hex>), PolicyId::from_str, and strict 32-lower-hex TraceId/DecisionId parsing`
+
+```text
+forest/room/frankensim/crates/fs-la/src/subspace.rs:30:9
+   |
+30 |         column: usize,
+   |         ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:31:9
+   |
+31 |         residual: f64,
+   |         ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:32:9
+   |
+32 |         maximum: f64,
+   |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:34:5
+   |
+34 |     Orthogonality {
+   |     ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:35:9
+   |
+35 |         error: f64,
+   |         ^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:36:9
+   |
+36 |         maximum: f64,
+   |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:38:5
+   |
+38 |     Cancelled,
+   |     ^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:262:5
+    |
+262 |     pub const fn physical_dimension(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:265:5
+    |
+265 |     pub const fn dimension(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:268:5
+    |
+268 |     pub fn basis(&self) -> &[f64] {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:271:5
+    |
+271 |     pub const fn maximum_constraint_residual(&self) -> f64 {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/subspace.rs:274:5
+    |
+274 |     pub const fn maximum_orthogonality_error(&self) -> f64 {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/tridiagonal.rs:32:16
+   |
+32 |     Singular { index: usize },
+   |                ^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-la/src/tridiagonal.rs:102:5
+    |
+102 |     pub fn dimension(&self) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+   Compiling fs-ad v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-ad)
+warning: `fs-la` (lib) generated 144 warnings
+   Compiling frob-lie v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-lie)
+   Compiling frob-contact v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-contact)
+   Compiling frob-dyn v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-dyn)
+   Compiling frob-sense v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-sense)
+   Compiling frob-analyze v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-analyze)
+   Compiling frob-control v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-control)
+   Compiling frob-shield v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-shield)
+   Compiling frob-conformance v0.0.1 (/private/tmp/frob-amberforest/room/t_025744/crates/frob-conformance)
+    Finished `test` profile [unoptimized] target(s) in 34.45s
+     Running tests/ids_oracle.rs (/Volumes/SANDISK_SSD/build/vf-rch/amberforest-t4/debug/build/frob-conformance/09460e00aa246bdf/out/ids_oracle-09460e00aa246bdf)
+```
+
 ### INT-FSIM-01 — `62f6b8c686d2` (pass, gate scope)
 
 - **Foundation:** `FD-FSIM`

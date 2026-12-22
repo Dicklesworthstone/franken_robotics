@@ -541,17 +541,17 @@ fn sill_receipt_licenses_entries() {
         "rerun = true without rerun_receipt is refused"
     );
 
-    // Live catalogue: sill entries present carry a reproduced PILOT-PT-16 receipt (`wt` or
-    // `cited`), so the loader validates them cleanly, re-licensing with `wt.receipt` is an
-    // idempotent no-op, and attempting to overwrite with a different receipt (`cited.receipt`)
-    // is refused.
+    // Live catalogue: sill entries present carry the cited-revision (`a635b91`) PILOT-PT-16
+    // receipt (`cited.receipt`, BD-043 item 10), so the loader validates them cleanly,
+    // re-licensing with `cited.receipt` is an idempotent no-op with every present entry `Set`,
+    // and attempting to license with `wt.receipt` is refused.
     let live = fs::read_to_string(ws.join("crates/frob-conformance/registry/counterexamples.toml"))
         .unwrap();
     assert!(
         receipt_errors(&live, &reg).is_empty(),
         "live sill entries must pass PILOT-PT-16 receipt validation"
     );
-    let (unchanged, states) = license_sill_entries(&live, &wt.receipt, status).unwrap();
+    let (unchanged, states) = license_sill_entries(&live, &cited.receipt, status).unwrap();
     for (id, state) in states {
         if live.contains(&format!("id = \"{id}\"")) {
             assert_eq!(state, EntryState::Set, "{id}");
@@ -561,15 +561,15 @@ fn sill_receipt_licenses_entries() {
     }
     assert_eq!(
         unchanged, live,
-        "re-licensing live sill entries with their reproduced receipt must change no byte"
+        "re-licensing live sill entries with cited.receipt must change no byte"
     );
     if SILL_LICENSED_ENTRIES
         .iter()
         .any(|(id, _)| live.contains(&format!("id = \"{id}\"")))
     {
         assert!(
-            license_sill_entries(&live, &cited.receipt, status).is_err(),
-            "licensing live sill entries with a conflicting receipt must fail closed"
+            license_sill_entries(&live, &wt.receipt, status).is_err(),
+            "licensing live sill entries with wt.receipt must fail closed"
         );
     }
 }

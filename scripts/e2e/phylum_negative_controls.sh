@@ -10,11 +10,20 @@ print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$1"
 }
 
 phylum_report() {
-  python3 -IB - "$1" <<'PY'
+  local here repo_root lib_dir
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  repo_root="${2:-${E2E_REPO_ROOT:-$(cd "${here}/../.." && pwd -P)}}"
+  lib_dir="${repo_root}/scripts/lib"
+  python3 -IB - "$1" "${lib_dir}" "${repo_root}" <<'PY'
 from pathlib import Path
 import collections, json, sys, tomllib
 
-reg = Path(sys.argv[1]) / "crates/frob-conformance/registry"
+sys.path.insert(0, sys.argv[2])
+import planted_catalog as pc
+
+root_dir = Path(sys.argv[1])
+catalog_index = pc.PlantedCatalogIndex.for_roots(root_dir, Path(sys.argv[3]))
+reg = root_dir / "crates/frob-conformance/registry"
 def table(file, name):
     with (reg / (file + ".toml")).open("rb") as f:
         return tomllib.load(f).get(name, [])
@@ -66,12 +75,14 @@ for cx in ids:
         check(c.get("removed_check") == plant.get("removed_check"), f"{cx} {name} removed_check drift")
         check(c["gate"] and sorted(c["gate"]) == sorted(plant["gates"]), f"{cx} {name} unresolved gate")
         obligation = row["label"] == "FACT" and not row["rerun"]
-        expected = "obligation" if obligation else "runnable"
         # The canonical serializer omits the default runnable state.
-        check(c.get("state", "runnable") == expected, f"{cx} {name} expected {expected}")
+        ok, actual_state, expected = catalog_index.check_control_state(
+            c, catalogue_obligation=obligation
+        )
+        check(ok, f"{cx} {name} expected {expected}, got {actual_state}")
         outcomes = {gate:latest.get((nc[0],gate),"never-run") for gate in c["gate"]}
         stale = "never-run" in outcomes.values()
-        state = "stale" if stale and not obligation else expected
+        state = "stale" if stale and expected != "obligation" else expected
         states[state] += 1
         for gate, outcome in outcomes.items():
             print("plant", cx, nc[0], name, gate, state, outcome)
@@ -171,7 +182,7 @@ phylum_try_plant() {
 }
 
 phylum_main() {
-  local here root scratch rel before first second tag cx nc name gate state last support
+  local here root scratch rel before first second tag cx nc name gate state last
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
   # shellcheck source=scripts/e2e/lib.sh
   source "$here/lib.sh"
@@ -206,16 +217,7 @@ phylum_main() {
   root="$E2E_REPO_ROOT"
   scratch="$E2E_SCRATCH_DIR/phylum"
   rel=crates/frob-conformance/registry
-  mkdir -p "$scratch/crates/frob-conformance"
-  cp -R "$root/$rel" "$scratch/$rel"
-  cp -R "$root/registries" "$scratch/registries"
-  cp "$root/franken-stack.lock" "$root/Cargo.toml" "$scratch/"
-  # The validator resolves fixture and receipt references relative to the seed root.
-  for support in docs fixtures receipts; do
-    if [[ -d "$root/$support" ]]; then
-      ln -s "$root/$support" "$scratch/$support"
-    fi
-  done
+  e2e_stage_seed_tree "$scratch"
   before=$(phylum_digest "$root/$rel/controls.toml")
   e2e_step catalogue "Check the 16 rows, then each declared fault in a copy"
   local rows_rc=0

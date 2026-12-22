@@ -95,14 +95,25 @@ PY
 
 _audit_n19_cx_rows() {
   local root="$1"
-  python3 -B - "${root}" <<'PY'
+  local repo_root="${2:-${E2E_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd -P)}}"
+  local lib_dir="${repo_root}/scripts/lib"
+  python3 -B - "${root}" "${lib_dir}" "${repo_root}" <<'PY'
 import pathlib, sys, tomllib
 
 root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import planted_catalog as pc
+
+catalog_index = pc.PlantedCatalogIndex.for_roots(root, pathlib.Path(sys.argv[3]))
 cx_rows = tomllib.loads((root / "crates/frob-conformance/registry/counterexamples.toml").read_text(encoding="utf-8"))["cx"]
 alloc_blocks = tomllib.loads((root / "crates/frob-conformance/registry/allocations.toml").read_text(encoding="utf-8"))["block"]
 pilots = tomllib.loads((root / "crates/frob-conformance/registry/pilots.toml").read_text(encoding="utf-8"))["pilot"]
 pt16 = next(p for p in pilots if p["id"] == "PILOT-PT-16")
+controls_path = root / "crates/frob-conformance/registry/controls.toml"
+controls = tomllib.loads(controls_path.read_text(encoding="utf-8")).get("control", []) if controls_path.is_file() else []
+controls_by_seed = {}
+for c in controls:
+    controls_by_seed.setdefault(c["seed"], []).append(c)
 
 errors = []
 n19_blks = [b for b in alloc_blocks if b["registry"] == "cx" and b["owner"] == "N19-CX"]
@@ -160,6 +171,15 @@ for idx, rid in enumerate(all_ids):
             errors.append("rerun-disagrees-with-pilot: CX-195 rerun=true while PILOT-PT-16 is not reproduced")
     if idx >= 16 and row.get("slug") != exp_slugs[idx - 16]:
         errors.append(f"{rid} slug mismatch")
+    catalogue_obligation = (not row.get("numeric", True) and not row.get("case_supplied_by")) or row.get("rerun") is False
+    for ctrl in controls_by_seed.get(rid, []):
+        ok, actual_state, expected_state = catalog_index.check_control_state(
+            ctrl, catalogue_obligation=catalogue_obligation
+        )
+        if not ok:
+            errors.append(
+                f"controls.toml: {rid} {ctrl['id']} unexpected {actual_state} (expected {expected_state})"
+            )
     state = "obligation" if (not row.get("numeric", True) and not row.get("case_supplied_by")) else "runnable"
     print(f"ROW\t{rid}\t{row['control_kind']}\t{state}")
 
@@ -169,6 +189,11 @@ if errors:
     raise SystemExit(1)
 PY
 }
+
+if [ "${FROB_E2E_LIB_ONLY:-0}" = "1" ] || [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  # shellcheck disable=SC2317
+  return 0 2>/dev/null || exit 0
+fi
 
 while [ "$#" -gt 0 ]; do
   case "$1" in

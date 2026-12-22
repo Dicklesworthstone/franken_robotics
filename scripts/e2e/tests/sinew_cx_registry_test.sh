@@ -85,5 +85,80 @@ if [[ -x "${E2E_TOOL}" ]]; then
   done
 fi
 
+# Two-way control state audit against synthetic planted catalog + controls.toml.
+# shellcheck source=scripts/e2e/sinew_cx_registry.sh
+FROB_E2E_LIB_ONLY=1 source "${E2E_SCRIPT}"
+SYN="${SCRATCH_BASE}/two_way"
+_stage_scratch_tree "${REPO_ROOT}" "${SYN}"
+mkdir -p "${SYN}/crates/frob-sinew/src"
+cat >"${SYN}/crates/frob-sinew/Cargo.toml" <<'TOML'
+[package]
+name = "frob-sinew"
+version = "0.1.0"
+
+[features]
+planted = []
+TOML
+cat >"${SYN}/crates/frob-sinew/src/planted.rs" <<'RS'
+pub const CATALOG: Catalog = Catalog::new("frob-sinew", &["mutant-gear-single-eta"], &[]);
+RS
+cat >>"${SYN}/crates/frob-conformance/registry/controls.toml" <<'TOML'
+
+[[control]]
+id = "NC-9701"
+seed = "CX-135"
+gate = ["GATE-SINEW-08"]
+kind = "mutation"
+target = "frob-sinew::gear"
+defect = "synthetic planted sinew defect"
+expect = "caught"
+feature = "mutant-gear-single-eta"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-9702"
+seed = "CX-137"
+gate = ["GATE-SINEW-08"]
+kind = "mutation"
+target = "N15a-14:mutant-thermal-slope-estimate"
+defect = "synthetic unplanted sinew defect"
+expect = "caught"
+feature = "mutant-thermal-slope-estimate"
+due = "M1"
+state = "obligation"
+TOML
+SYN_RC=0
+_audit_n15_cx_rows "${SYN}" "${REPO_ROOT}" >"${SYN}/ok.tsv" 2>"${SYN}/ok.err" || SYN_RC=$?
+assert_eq "two_way_valid_controls_pass" "${SYN_RC}" "0"
+
+cp "${SYN}/crates/frob-conformance/registry/controls.toml" "${SYN}/controls.good.toml"
+python3 -B - "${SYN}/crates/frob-conformance/registry/controls.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+i = txt.index('id = "NC-9702"')
+s = txt.index('state = "obligation"', i)
+p.write_text(txt[:s] + 'state = "runnable"' + txt[s + len('state = "obligation"'):], encoding="utf-8")
+PY
+SYN_RC=0
+_audit_n15_cx_rows "${SYN}" "${REPO_ROOT}" >"${SYN}/bad1.out" 2>&1 || SYN_RC=$?
+assert_eq "missing_plant_runnable_fails" "${SYN_RC}" "1"
+assert_contains "missing_plant_runnable_diag" "${SYN}/bad1.out" "CX-137 NC-9702 unexpected runnable (expected obligation)"
+
+cp "${SYN}/controls.good.toml" "${SYN}/crates/frob-conformance/registry/controls.toml"
+python3 -B - "${SYN}/crates/frob-conformance/registry/controls.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+i = txt.index('id = "NC-9701"')
+s = txt.index('state = "runnable"', i)
+p.write_text(txt[:s] + 'state = "obligation"' + txt[s + len('state = "runnable"'):], encoding="utf-8")
+PY
+SYN_RC=0
+_audit_n15_cx_rows "${SYN}" "${REPO_ROOT}" >"${SYN}/bad2.out" 2>&1 || SYN_RC=$?
+assert_eq "forgotten_promotion_fails" "${SYN_RC}" "1"
+assert_contains "forgotten_promotion_diag" "${SYN}/bad2.out" "CX-135 NC-9701 unexpected obligation (expected runnable)"
+
 echo "sinew_cx_registry_test.sh: ${PASS} passed, ${FAIL} failed"
 [[ "${FAIL}" -eq 0 ]]

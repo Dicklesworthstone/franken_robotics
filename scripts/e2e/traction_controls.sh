@@ -33,10 +33,11 @@ files.add(pathlib.Path("registries/gates.toml"))
 if sys.argv[3] == "seed":
     # Private files even for the seed map, findings and known answers.
     files.update(map(pathlib.Path, ["Cargo.toml", "franken-stack.lock", "rust-toolchain.toml"]))
-    for pattern in (str(reg / "*.toml"), "registries/*.toml", "crates/*/Cargo.toml"):
+    for pattern in (str(reg / "*.toml"), "registries/*.toml", "crates/*/Cargo.toml", "crates/*/src/planted.rs"):
         files.update(p.relative_to(src) for p in src.glob(pattern))
-    for name in ("docs", "fixtures", "receipts"):
-        if (src / name).is_dir():
+    for name in ("docs", "fixtures", "receipts", "crates/frob-conformance/fixtures", "crates/frob-conformance/tests/fixtures"):
+        if (src / name).is_dir() and not (dst / name).exists():
+            (dst / name).parent.mkdir(parents=True, exist_ok=True)
             (dst / name).symlink_to(src / name, target_is_directory=True)
 for rel in sorted(files):
     s = src / rel
@@ -83,11 +84,18 @@ PY
 
 _audit_n18_cx_rows() {
   local root="$1"
-  python3 -I -B - "${root}" "${2:-audit}" <<'PY'
+  local mode="${2:-audit}"
+  local repo_root="${3:-${E2E_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd -P)}}"
+  local lib_dir="${repo_root}/scripts/lib"
+  python3 -I -B - "${root}" "${mode}" "${lib_dir}" "${repo_root}" <<'PY'
 import json, pathlib, sys, tomllib
 from collections import Counter
 
 root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, sys.argv[3])
+import planted_catalog as pc
+
+catalog_index = pc.PlantedCatalogIndex.for_roots(root, pathlib.Path(sys.argv[4]))
 reg = root / "crates/frob-conformance/registry"
 def read(path, key):
     with path.open("rb") as src:
@@ -198,11 +206,13 @@ for rid in all_ids:
         # stale or missed result in the other. Keep the two columns aligned.
         ordered = sorted(gates)
         outcomes = [last_outcome.get((nc, gate), "never_run") for gate in ordered]
-        state = ctrl.get("state", "runnable")
         obligation = not row["numeric"] or row.get("rerun") is False
-        if state != ("obligation" if obligation else "runnable"):
-            errors.append(f"controls.toml: {rid} {nc} unexpected {state}")
-        if "stale" in outcomes and not obligation:
+        ok, state, expected_state = catalog_index.check_control_state(
+            ctrl, catalogue_obligation=obligation
+        )
+        if not ok:
+            errors.append(f"controls.toml: {rid} {nc} unexpected {state} (expected {expected_state})")
+        if "stale" in outcomes and state != "obligation":
             state = "stale"
         print("CONTROL", rid, plant, nc, ",".join(ordered), state, ",".join(outcomes), sep="\t")
 

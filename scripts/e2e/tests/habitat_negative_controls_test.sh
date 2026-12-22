@@ -84,5 +84,80 @@ if [[ -x "${E2E_TOOL}" ]]; then
   done
 fi
 
+# Two-way control state audit against synthetic planted catalog + controls.toml.
+# shellcheck source=scripts/e2e/habitat_negative_controls.sh
+FROB_E2E_LIB_ONLY=1 source "${E2E_SCRIPT}"
+SYN="${SCRATCH_BASE}/two_way"
+_stage_scratch_tree "${REPO_ROOT}" "${SYN}"
+mkdir -p "${SYN}/crates/frob-hab/src"
+cat >"${SYN}/crates/frob-hab/Cargo.toml" <<'TOML'
+[package]
+name = "frob-hab"
+version = "0.1.0"
+
+[features]
+planted = []
+TOML
+cat >"${SYN}/crates/frob-hab/src/planted.rs" <<'RS'
+pub const CATALOG: Catalog = Catalog::new("frob-hab", &["cx-184"], &[]);
+RS
+cat >>"${SYN}/crates/frob-conformance/registry/controls.toml" <<'TOML'
+
+[[control]]
+id = "NC-9801"
+seed = "CX-184"
+gate = ["GATE-HAB-04"]
+kind = "mutation"
+target = "frob-hab::hab"
+defect = "synthetic planted habitat defect"
+expect = "caught"
+feature = "cx-184"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-9802"
+seed = "CX-185"
+gate = ["GATE-HAB-04"]
+kind = "mutation"
+target = "N19a-01:cx-185"
+defect = "synthetic unplanted habitat defect"
+expect = "caught"
+feature = "cx-185"
+due = "M2"
+state = "obligation"
+TOML
+SYN_RC=0
+_audit_n19_cx_rows "${SYN}" "${REPO_ROOT}" >"${SYN}/ok.tsv" 2>"${SYN}/ok.err" || SYN_RC=$?
+assert_eq "two_way_valid_controls_pass" "${SYN_RC}" "0"
+
+cp "${SYN}/crates/frob-conformance/registry/controls.toml" "${SYN}/controls.good.toml"
+python3 -B - "${SYN}/crates/frob-conformance/registry/controls.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+i = txt.index('id = "NC-9802"')
+s = txt.index('state = "obligation"', i)
+p.write_text(txt[:s] + 'state = "runnable"' + txt[s + len('state = "obligation"'):], encoding="utf-8")
+PY
+SYN_RC=0
+_audit_n19_cx_rows "${SYN}" "${REPO_ROOT}" >"${SYN}/bad1.out" 2>&1 || SYN_RC=$?
+assert_eq "missing_plant_runnable_fails" "${SYN_RC}" "1"
+assert_contains "missing_plant_runnable_diag" "${SYN}/bad1.out" "CX-185 NC-9802 unexpected runnable (expected obligation)"
+
+cp "${SYN}/controls.good.toml" "${SYN}/crates/frob-conformance/registry/controls.toml"
+python3 -B - "${SYN}/crates/frob-conformance/registry/controls.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+i = txt.index('id = "NC-9801"')
+s = txt.index('state = "runnable"', i)
+p.write_text(txt[:s] + 'state = "obligation"' + txt[s + len('state = "runnable"'):], encoding="utf-8")
+PY
+SYN_RC=0
+_audit_n19_cx_rows "${SYN}" "${REPO_ROOT}" >"${SYN}/bad2.out" 2>&1 || SYN_RC=$?
+assert_eq "forgotten_promotion_fails" "${SYN_RC}" "1"
+assert_contains "forgotten_promotion_diag" "${SYN}/bad2.out" "CX-184 NC-9801 unexpected obligation (expected runnable)"
+
 echo "habitat_negative_controls_test.sh: ${PASS} passed, ${FAIL} failed"
 [[ "${FAIL}" -eq 0 ]]

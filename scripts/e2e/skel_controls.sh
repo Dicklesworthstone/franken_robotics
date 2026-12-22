@@ -36,10 +36,11 @@ if sys.argv[3] == "seed":
     # The seeder may rewrite controls, known answers, findings and the seed map.
     # All registry paths must be private, including those absent at checkout.
     files.extend(["Cargo.toml", "franken-stack.lock", "rust-toolchain.toml"])
-    for pattern in ("crates/frob-conformance/registry/*.toml", "registries/*.toml", "crates/*/Cargo.toml"):
+    for pattern in ("crates/frob-conformance/registry/*.toml", "registries/*.toml", "crates/*/Cargo.toml", "crates/*/src/planted.rs"):
         files.extend(str(p.relative_to(src)) for p in src.glob(pattern))
-    for name in ("docs", "fixtures", "receipts"):
-        if (src / name).is_dir():
+    for name in ("docs", "fixtures", "receipts", "crates/frob-conformance/fixtures", "crates/frob-conformance/tests/fixtures"):
+        if (src / name).is_dir() and not (dst / name).exists():
+            (dst / name).parent.mkdir(parents=True, exist_ok=True)
             (dst / name).symlink_to(src / name, target_is_directory=True)
 for rel in sorted(set(files)):
     s = src / rel
@@ -87,10 +88,17 @@ PY
 
 _audit_n14_cx_rows() {
   local root="$1"
-  python3 -I -B - "${root}" "${2:-audit}" <<'PY'
+  local mode="${2:-audit}"
+  local repo_root="${3:-${E2E_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd -P)}}"
+  local lib_dir="${repo_root}/scripts/lib"
+  python3 -I -B - "${root}" "${mode}" "${lib_dir}" "${repo_root}" <<'PY'
 import json, pathlib, re, sys, tomllib
 
 root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, sys.argv[3])
+import planted_catalog as pc
+
+catalog_index = pc.PlantedCatalogIndex.for_roots(root, pathlib.Path(sys.argv[4]))
 cx_rows = tomllib.loads((root / "crates/frob-conformance/registry/counterexamples.toml").read_text(encoding="utf-8"))["cx"]
 alloc_blocks = tomllib.loads((root / "crates/frob-conformance/registry/allocations.toml").read_text(encoding="utf-8"))["block"]
 gates = tomllib.loads((root / "registries/gates.toml").read_text(encoding="utf-8"))["gate"]
@@ -170,11 +178,14 @@ for rid in all_ids:
         seen.add(nc)
         if not gates or not set(gates) <= gate_ids or not set(pg) <= set(gates):
             errors.append(f"controls.toml: {rid} {nc} unresolved gates {gates}, plant requires {pg}")
-        # BD-025 omits the default runnable state. Staleness is a runner outcome.
-        state = ctrl.get("state", "runnable")
-        if state not in {"runnable", "obligation"}:
-            errors.append(f"controls.toml: {rid} {nc} invalid state {state}")
-        if last.get(nc) == "stale":
+        # BD-025 omits the default runnable state. Check both directions against
+        # `crates/*/src/planted.rs` catalogs so missing plants and forgotten promotions both fail.
+        ok, state, expected_state = catalog_index.check_control_state(ctrl)
+        if not ok:
+            errors.append(
+                f"controls.toml: {rid} {nc} unexpected {state} (expected {expected_state})"
+            )
+        if last.get(nc) == "stale" and state != "obligation":
             state = "stale"
     print("ROW", rid, row["control_kind"], len(plants), p["id"], nc,
           ",".join(gates), state, last.get(nc, "never_run"), int(nc in caught), sep="\t")
@@ -338,6 +349,7 @@ if [ "${DRY}" != "1" ]; then
   PLANTS_TOTAL=0
   NEVER_CAUGHT=0
   RUNNABLE=0
+  OBLIGATIONS=0
   STALE=0
   CONTROLS=0
   while IFS=$'\t' read -r tag rid kind pcnt plant nc gates state last_out caught; do
@@ -350,6 +362,7 @@ if [ "${DRY}" != "1" ]; then
     NEVER_CAUGHT=$((NEVER_CAUGHT + 1 - caught))
     case "$state" in
       runnable) RUNNABLE=$((RUNNABLE + 1)) ;;
+      obligation) OBLIGATIONS=$((OBLIGATIONS + 1)) ;;
       stale) STALE=$((STALE + 1)) ;;
     esac
     e2e_metric "control/$nc/$rid/$kind/$plant/$gates/$state/$last_out" "$caught" ever_caught --observe
@@ -363,6 +376,7 @@ if [ "${DRY}" != "1" ]; then
   fi
   e2e_metric controls_unseeded "$((ROWS_TOTAL - CONTROLS))" count --observe
   e2e_metric controls_runnable "$RUNNABLE" count --observe
+  e2e_metric controls_obligations "$OBLIGATIONS" count --observe
   e2e_metric controls_stale "$STALE" count --observe
   e2e_metric controls_never_seen_to_fail "$NEVER_CAUGHT" count --observe
 fi

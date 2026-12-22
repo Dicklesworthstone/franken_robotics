@@ -96,12 +96,24 @@ _make_scratch_tree() {
     fi
   done
 
-  local manifest rel_manifest
+  local manifest rel_manifest planted_src rel_planted
   for manifest in "${E2E_REPO_ROOT}"/crates/*/Cargo.toml; do
     if [ -f "${manifest}" ]; then
       rel_manifest="${manifest#"${E2E_REPO_ROOT}/"}"
       mkdir -p "$(dirname "${dst}/${rel_manifest}")"
       cp "${manifest}" "${dst}/${rel_manifest}"
+      planted_src="${manifest%/*}/src/planted.rs"
+      if [ -f "${planted_src}" ]; then
+        rel_planted="${planted_src#"${E2E_REPO_ROOT}/"}"
+        mkdir -p "$(dirname "${dst}/${rel_planted}")"
+        cp "${planted_src}" "${dst}/${rel_planted}"
+      fi
+    fi
+  done
+  for d in crates/frob-conformance/fixtures crates/frob-conformance/tests/fixtures; do
+    if [ -d "${E2E_REPO_ROOT}/${d}" ] && [ ! -e "${dst}/${d}" ]; then
+      mkdir -p "$(dirname "${dst}/${d}")"
+      ln -s "${E2E_REPO_ROOT}/${d}" "${dst}/${d}"
     fi
   done
 

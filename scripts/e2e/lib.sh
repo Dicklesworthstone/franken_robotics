@@ -1269,8 +1269,17 @@ e2e_stage_seed_tree() {
     if [ -d "${E2E_REPO_ROOT}/${d}" ]; then ln -s "${E2E_REPO_ROOT}/${d}" "${dst}/${d}" || return; fi
   done
   for m in "${E2E_REPO_ROOT}"/crates/*/Cargo.toml; do
+    [ -f "$m" ] || continue
     f="${m#"${E2E_REPO_ROOT}/"}"
     mkdir -p "${dst}/${f%/*}" && cp "$m" "${dst}/${f}" || return
+    if [ -f "${m%/*}/src/planted.rs" ]; then
+      mkdir -p "${dst}/${f%/*}/src" && cp "${m%/*}/src/planted.rs" "${dst}/${f%/*}/src/planted.rs" || return
+    fi
+  done
+  for d in crates/frob-conformance/fixtures crates/frob-conformance/tests/fixtures; do
+    if [ -d "${E2E_REPO_ROOT}/${d}" ] && [ ! -e "${dst}/${d}" ]; then
+      mkdir -p "${dst}/${d%/*}" && ln -s "${E2E_REPO_ROOT}/${d}" "${dst}/${d}" || return
+    fi
   done
 }
 

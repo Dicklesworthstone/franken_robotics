@@ -120,6 +120,47 @@ print(f"g1-tier\tfrob-conformance\tg1_known_answers\t{ka_id}\tgauntlet-mutations
 PY
 }
 
+# Convert a resolved mutation route `(rcrate, rfeats)` into `(cargo_feats, planted_spec)`
+# (`planted_spec` is `-` when a compile-time Cargo feature is used directly).
+_resolve_construction_planted_args() {
+  local repo_root="$1" rcrate="$2" rfeats="$3"
+  python3 -B - "${repo_root}" "${rcrate}" "${rfeats}" <<'PY'
+import pathlib, sys, tomllib
+
+repo_root = pathlib.Path(sys.argv[1])
+rcrate = sys.argv[2].strip()
+rfeats = sys.argv[3].strip()
+
+meta = {"default", "planted", "conformance", "gauntlet-mutations", "test-support", "testkit"}
+parts = [p.strip() for p in rfeats.split(",") if p.strip() and p.strip() != "gauntlet-mutations"]
+defect_tok = parts[-1] if parts else rfeats
+if "/" in defect_tok:
+    owner_crate, defect_id = defect_tok.split("/", 1)
+    owner_crate = owner_crate.strip().replace("_", "-")
+    defect_id = defect_id.strip()
+else:
+    owner_crate, defect_id = rcrate, defect_tok
+
+def declared_features(crate: str) -> set[str]:
+    mp = repo_root / "crates" / crate / "Cargo.toml"
+    if not mp.is_file():
+        return set()
+    doc = tomllib.loads(mp.read_text(encoding="utf-8"))
+    feats = doc.get("features", {})
+    return set(feats.keys()) if isinstance(feats, dict) else set()
+
+owner_feats = declared_features(owner_crate)
+rcrate_feats = declared_features(rcrate)
+
+if defect_id in owner_feats and defect_id not in meta:
+    print(f"{rfeats}\t-")
+elif "planted" in rcrate_feats:
+    print(f"planted\t{owner_crate}/{defect_id}")
+else:
+    print(f"{rfeats}\t-")
+PY
+}
+
 # Enumerate the 72 construction rows and their live control records in deterministic D0 TSV:
 #   <ka>\t<status>\t<owner_bead>\t<owner_ms>\t<due>\t<nc_id>\t<state>\t<kind>\t<target>\t<feature>\t<gate>
 _enumerate_construction_controls_tsv() {
@@ -462,14 +503,14 @@ while IFS="$(printf '\t')" read -r _ka _role _owner _oms _due _nc _state _kind _
   fi
 
   # Mutation control: build the owning law suite or G1 tier target. Converted crates
-  # declaring `planted` use `--features planted` + `FROB_PLANTED=<crate>/<defect>` (RC2-43);
-  # unconverted crates retain their per-control feature until migrated.
+  # declaring `planted` use `--features planted` + `FROB_PLANTED=<owner>/<defect>` (RC2-43);
+  # compile-time exceptions and unconverted crates retain their per-control feature.
   _planted_env=()
   _cargo_feats="${_rfeats}"
-  if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${E2E_REPO_ROOT}/crates/${_rcrate}/Cargo.toml" 2>/dev/null \
-     && ! grep -Eq "^[[:space:]]*${_rfeats}[[:space:]]*=" "${E2E_REPO_ROOT}/crates/${_rcrate}/Cargo.toml" 2>/dev/null; then
-    _cargo_feats="planted"
-    _planted_env=("FROB_PLANTED=${_rcrate}/${_rfeats}")
+  _planted_args="$(_resolve_construction_planted_args "${E2E_REPO_ROOT}" "${_rcrate}" "${_rfeats}")"
+  IFS="$(printf '\t')" read -r _cargo_feats _planted_spec <<< "${_planted_args}"
+  if [ "${_planted_spec}" != "-" ]; then
+    _planted_env=("FROB_PLANTED=${_planted_spec}")
   fi
   _mut_cmd=(cargo test --manifest-path "${MANIFEST}" --offline -j 1
     --config profile.dev.debug=0 --config profile.test.debug=0

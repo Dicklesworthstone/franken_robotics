@@ -76,12 +76,25 @@ _make_registry_scratch_tree() {
   if [ -d "${repo}/fixtures" ] && [ ! -e "${dst}/fixtures" ]; then
     ln -s "${repo}/fixtures" "${dst}/fixtures"
   fi
-  local crate_toml rel_crate
+  local crate_toml rel_crate planted_src rel_planted
   for crate_toml in "${repo}"/crates/*/Cargo.toml; do
     [ -f "${crate_toml}" ] || continue
     rel_crate="${crate_toml#"${repo}"/}"
     mkdir -p "$(dirname "${dst}/${rel_crate}")"
     cp "${crate_toml}" "${dst}/${rel_crate}"
+    planted_src="${crate_toml%/*}/src/planted.rs"
+    if [ -f "${planted_src}" ]; then
+      rel_planted="${planted_src#"${repo}"/}"
+      mkdir -p "$(dirname "${dst}/${rel_planted}")"
+      cp "${planted_src}" "${dst}/${rel_planted}"
+    fi
+  done
+  local _fx_dir
+  for _fx_dir in crates/frob-conformance/fixtures crates/frob-conformance/tests/fixtures; do
+    if [ -d "${repo}/${_fx_dir}" ] && [ ! -e "${dst}/${_fx_dir}" ]; then
+      mkdir -p "$(dirname "${dst}/${_fx_dir}")"
+      ln -s "${repo}/${_fx_dir}" "${dst}/${_fx_dir}"
+    fi
   done
 }
 

@@ -112,10 +112,14 @@ ENUM_OUT="$(_enumerate_construction_controls_tsv "${REPO_ROOT}")"
 # Verify every runnable mutation control in live enumeration resolves to an existing test file
 # and a declared Cargo.toml feature in its routed crate, matching control_runner/mutation.rs.
 if python3 -B - "${REPO_ROOT}" "${TARGET}" <<'PY'
-import pathlib, subprocess, sys, tomllib
+import pathlib, subprocess, sys
 
 repo = pathlib.Path(sys.argv[1])
 script = sys.argv[2]
+sys.path.insert(0, str(repo / "scripts/lib"))
+import planted_catalog as pc
+
+catalog_index = pc.PlantedCatalogIndex.load(repo)
 enum_raw = subprocess.check_output(
     ["bash", "-c", f'FROB_E2E_LIB_ONLY=1 source "{script}" && _enumerate_construction_controls_tsv "{repo}"'],
     text=True,
@@ -126,7 +130,14 @@ for line in enum_raw.splitlines():
     if len(parts) < 11:
         continue
     ka, role, _owner, _oms, _due, nc, state, kind, target, feat, _gate = parts[:11]
-    if role == "open" or state != "runnable" or kind != "mutation":
+    if role == "open" or kind != "mutation":
+        continue
+    # Enforce two-way planted-catalog agreement on every registered construction mutation control.
+    ok, actual, expected = catalog_index.check_control_state(
+        {"id": nc, "seed": ka, "kind": kind, "target": target, "feature": feat, "state": state}
+    )
+    assert ok, f"{nc} ({ka}): unexpected state {actual} (expected {expected})"
+    if state != "runnable":
         continue
     route_raw = subprocess.check_output(
         ["bash", "-c", f'FROB_E2E_LIB_ONLY=1 source "{script}" && _resolve_construction_control_route "$1" "$2" "$3" "$4"',
@@ -136,26 +147,32 @@ for line in enum_raw.splitlines():
     rkind, rcrate, rsuite, _rfilter, rfeats = route_raw.split("\t")
     test_file = repo / "crates" / rcrate / "tests" / f"{rsuite}.rs"
     assert test_file.is_file(), f"{nc} ({ka}): missing test target {test_file}"
-    manifest = tomllib.loads((repo / "crates" / rcrate / "Cargo.toml").read_text(encoding="utf-8"))
-    declared = set(manifest.get("features", {}).keys())
-    def has_defect(crate_name: str, feat_name: str, crate_declared: set[str]) -> bool:
-        if feat_name in crate_declared:
-            return True
-        if "planted" in crate_declared:
-            planted_rs = repo / "crates" / crate_name / "src" / "planted.rs"
-            return planted_rs.is_file() and f'"{feat_name}"' in planted_rs.read_text(encoding="utf-8")
-        return False
-    for f in rfeats.split(","):
-        if "/" in f:
-            dep_crate, dep_feat = f.split("/", 1)
-            dep_manifest = tomllib.loads((repo / "crates" / dep_crate / "Cargo.toml").read_text(encoding="utf-8"))
-            dep_declared = set(dep_manifest.get("features", {}).keys())
-            assert has_defect(dep_crate, dep_feat, dep_declared), f"{nc} ({ka}): {dep_feat} missing from {dep_crate}/Cargo.toml and src/planted.rs"
-        else:
-            assert has_defect(rcrate, f, declared), f"{nc} ({ka}): {f} missing from {rcrate}/Cargo.toml and src/planted.rs"
-    # Verify SPEC-C-09:ka-071 specifically does NOT fall through to g1-tier.
+    planted_raw = subprocess.check_output(
+        ["bash", "-c", f'FROB_E2E_LIB_ONLY=1 source "{script}" && _resolve_construction_planted_args "$1" "$2" "$3"',
+         "_", str(repo), rcrate, rfeats],
+        text=True,
+    ).strip()
+    cargo_feats, planted_spec = planted_raw.split("\t")
+    if planted_spec != "-":
+        assert cargo_feats == "planted", f"{nc} ({ka}): expected cargo_feats=planted, got {cargo_feats}"
+        assert "," not in planted_spec and "gauntlet-mutations" not in planted_spec, (
+            f"{nc} ({ka}): malformed FROB_PLANTED={planted_spec}"
+        )
+        p_crate, p_id = planted_spec.split("/", 1)
+        assert p_crate in catalog_index.catalogs and catalog_index.catalogs[p_crate].contains(p_id), (
+            f"{nc} ({ka}): FROB_PLANTED={planted_spec} missing from crates/{p_crate}/src/planted.rs"
+        )
+    # Verify SPEC-C-09:ka-071 specifically does NOT fall through to g1-tier,
+    # and KA-067 / KA-075 / KA-078 resolve to clean FROB_PLANTED specs without gauntlet-mutations.
     if nc == "NC-1272":
         assert (rkind, rcrate, rsuite, rfeats) == ("law-suite", "frob-algebra", "laws_c09", "ka-071"), route_raw
+        assert (cargo_feats, planted_spec) == ("planted", "frob-algebra/ka-071"), planted_raw
+    if nc == "NC-1268":
+        assert (cargo_feats, planted_spec) == ("planted", "frob-conformance/ka-067"), planted_raw
+    if nc == "NC-0525":
+        assert (cargo_feats, planted_spec) == ("planted", "frob-conformance/nc-0525"), planted_raw
+    if nc == "NC-0532":
+        assert (cargo_feats, planted_spec) == ("planted", "frob-conformance/nc-0532"), planted_raw
     checked += 1
 assert checked >= 15, f"expected >= 15 runnable mutation controls, checked {checked}"
 PY

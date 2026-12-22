@@ -129,17 +129,42 @@ for f in controls.toml known_answers.toml counterexamples.toml; do
   fi
   assert_eq "private_$f" "$(test -f "$TREE/$REG/$f" && echo copied)" copied
 done
+assert_eq "staged_planted_catalog" "$(test -f "$TREE/crates/frob-lie/src/planted.rs" && echo copied)" copied
+mkdir -p "$TREE/crates/frob-demo/src"
+cat >"$TREE/crates/frob-demo/Cargo.toml" <<'TOML'
+[package]
+name = "frob-demo"
+version = "0.1.0"
+
+[features]
+planted = []
+TOML
+cat >"$TREE/crates/frob-demo/src/planted.rs" <<'RS'
+pub const CATALOG: Catalog = Catalog::new("frob-demo", &["cx-125", "cx-126"], &[]);
+RS
 cat >"$TREE/$REG/controls.toml" <<'TOML'
 [[control]]
 id = "NC-9000"
 seed = "CX-125"
 kind = "mutation"
+target = "frob-demo::skel"
+feature = "cx-125"
 gate = ["GATE-SKEL-04", "GATE-SKEL-07"]
 [[control]]
 id = "NC-9001"
 seed = "CX-126"
 kind = "mutation"
+target = "frob-demo::skel"
+feature = "cx-126"
 gate = ["GATE-SKEL-07"]
+[[control]]
+id = "NC-9004"
+seed = "CX-128"
+kind = "mutation"
+target = "BD-077:cx-128"
+feature = "cx-128"
+gate = ["GATE-SKEL-06", "GATE-SKEL-09"]
+state = "obligation"
 TOML
 cat >"$TREE/$REG/control_history.ndjson" <<'HISTORY'
 {"id":"NC-9000","outcome":"caught"}
@@ -149,22 +174,61 @@ HISTORY
 _audit_n14_cx_rows "$TREE" >"$TREE/rows.tsv"
 assert_eq "last_miss_after_catch" "$(awk '$2=="CX-125"{print $6,$8,$9,$10}' "$TREE/rows.tsv")" "NC-9000 runnable missed 1"
 assert_eq "stale_never_caught" "$(awk '$2=="CX-126"{print $6,$8,$9,$10}' "$TREE/rows.tsv")" "NC-9001 stale stale 0"
-assert_eq "unseeded_distinct" "$(awk '$8=="unseeded"{n++} END{print n}' "$TREE/rows.tsv")" 11
+assert_eq "unplanted_obligation" "$(awk '$2=="CX-128"{print $6,$8,$9,$10}' "$TREE/rows.tsv")" "NC-9004 obligation never_run 0"
+assert_eq "unseeded_distinct" "$(awk '$8=="unseeded"{n++} END{print n}' "$TREE/rows.tsv")" 10
 BAD_RC=0
 _audit_n14_cx_rows "$TREE" seed >"$TREE/missing.out" 2>&1 || BAD_RC=$?
 assert_eq "missing_seed_fails" "$BAD_RC" 1
 assert_contains "missing_seed_named" "$TREE/missing.out" "CX-127 expected one control, found 0"
+
+# Two-way state check: missing plant marked runnable MUST fail; planted defect left obligation MUST fail.
+cp "$TREE/$REG/controls.toml" "$TREE/controls.base.toml"
+python3 -B - "$TREE/$REG/controls.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+old = 'id = "NC-9004"\nseed = "CX-128"\nkind = "mutation"\ntarget = "BD-077:cx-128"\nfeature = "cx-128"\ngate = ["GATE-SKEL-06", "GATE-SKEL-09"]\nstate = "obligation"'
+new = old.replace('state = "obligation"', 'state = "runnable"')
+assert old in txt
+p.write_text(txt.replace(old, new, 1), encoding="utf-8")
+PY
+BAD_RC=0
+_audit_n14_cx_rows "$TREE" >"$TREE/missing_plant.out" 2>&1 || BAD_RC=$?
+assert_eq "missing_plant_runnable_fails" "$BAD_RC" 1
+assert_contains "missing_plant_runnable_named" "$TREE/missing_plant.out" "CX-128 NC-9004 unexpected runnable (expected obligation)"
+
+cp "$TREE/controls.base.toml" "$TREE/$REG/controls.toml"
+python3 -B - "$TREE/$REG/controls.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+old = 'id = "NC-9000"\nseed = "CX-125"\nkind = "mutation"\ntarget = "frob-demo::skel"\nfeature = "cx-125"\ngate = ["GATE-SKEL-04", "GATE-SKEL-07"]'
+new = old + '\nstate = "obligation"'
+assert old in txt
+p.write_text(txt.replace(old, new, 1), encoding="utf-8")
+PY
+BAD_RC=0
+_audit_n14_cx_rows "$TREE" >"$TREE/forgotten_promo.out" 2>&1 || BAD_RC=$?
+assert_eq "forgotten_promotion_fails" "$BAD_RC" 1
+assert_contains "forgotten_promotion_named" "$TREE/forgotten_promo.out" "CX-125 NC-9000 unexpected obligation (expected runnable)"
+
+cp "$TREE/controls.base.toml" "$TREE/$REG/controls.toml"
 cat >>"$TREE/$REG/controls.toml" <<'TOML'
 [[control]]
 id = "NC-9002"
 seed = "CX-125"
 kind = "mutation"
+target = "frob-demo::skel"
+feature = "cx-125"
 gate = ["GATE-SKEL-04", "GATE-SKEL-07"]
 [[control]]
 id = "NC-9003"
 seed = "CX-127"
 kind = "mutation"
+target = "N14a-07:cx-127"
+feature = "cx-127"
 gate = ["GATE-SKEL-07"]
+state = "obligation"
 TOML
 BAD_RC=0
 _audit_n14_cx_rows "$TREE" >"$TREE/wrong.out" 2>&1 || BAD_RC=$?

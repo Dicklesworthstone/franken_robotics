@@ -289,10 +289,43 @@ if [ -f "${_scratch_test}/Cargo.toml" ] \
   && [ -f "${_scratch_test}/crates/frob-conformance/Cargo.toml" ] \
   && [ -f "${_scratch_test}/crates/frob-conformance/contract.toml" ] \
   && [ -f "${_scratch_test}/crates/frob-conformance/src/lib.rs" ] \
+  && [ -f "${_scratch_test}/crates/frob-conformance/src/planted.rs" ] \
   && [ -f "${_scratch_test}/crates/frob-conformance/src/tiers/builtins.rs" ]; then
-  ok "_make_scratch_root populates workspace and owner crate manifests, release-guard lib.rs, and builtins.rs"
+  ok "_make_scratch_root populates workspace and owner crate manifests, release-guard lib.rs, planted.rs, and builtins.rs"
 else
-  fail "_make_scratch_root missing required owner manifests, lib.rs, or builtins.rs"
+  fail "_make_scratch_root missing required owner manifests, lib.rs, planted.rs, or builtins.rs"
+fi
+
+# 12. No unbound ${REPO_ROOT} references (must use E2E_REPO_ROOT) and all enumerated mutation states match planted catalogs
+if grep -Eq '\$\{?REPO_ROOT\}?' "${TARGET}"; then
+  fail "target script references unbound REPO_ROOT instead of E2E_REPO_ROOT"
+else
+  ok "no unbound REPO_ROOT references"
+fi
+
+if python3 -B - "${REPO_ROOT}" "${_tsv_file}" <<'PY'
+import pathlib, sys
+repo = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(repo / "scripts/lib"))
+import planted_catalog as pc
+
+idx = pc.PlantedCatalogIndex.load(repo)
+checked = 0
+for line in pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
+    ka, _ch, _role, _owner, _due, nc, state, kind, feat, _gate, _exp = line.split("\t")
+    if kind != "mutation":
+        continue
+    ok, actual, expected = idx.check_control_state(
+        {"id": nc, "seed": ka, "kind": kind, "feature": feat, "target": "", "state": state}
+    )
+    assert ok, f"{nc} ({ka}): unexpected {actual} (expected {expected})"
+    checked += 1
+assert checked == 36, f"expected 36 mutation controls, checked {checked}"
+PY
+then
+  ok "all 36 N38b-30 mutation controls match planted_catalog.py in both directions"
+else
+  fail "one or more N38b-30 mutation controls disagreed with planted_catalog.py"
 fi
 
 printf 'SUMMARY: pass=%d fail=%d\n' "${PASS}" "${FAIL}"

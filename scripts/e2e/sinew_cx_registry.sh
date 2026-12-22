@@ -84,14 +84,25 @@ PY
 
 _audit_n15_cx_rows() {
   local root="$1"
-  python3 -B - "${root}" <<'PY'
+  local repo_root="${2:-${E2E_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd -P)}}"
+  local lib_dir="${repo_root}/scripts/lib"
+  python3 -B - "${root}" "${lib_dir}" "${repo_root}" <<'PY'
 import json, pathlib, sys, tomllib
 
 root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import planted_catalog as pc
+
+catalog_index = pc.PlantedCatalogIndex.for_roots(root, pathlib.Path(sys.argv[3]))
 cx_rows = tomllib.loads((root / "crates/frob-conformance/registry/counterexamples.toml").read_text(encoding="utf-8"))["cx"]
 alloc_blocks = tomllib.loads((root / "crates/frob-conformance/registry/allocations.toml").read_text(encoding="utf-8"))["block"]
 gates = tomllib.loads((root / "registries/gates.toml").read_text(encoding="utf-8"))["gate"]
 gate_ids = {g["id"] for g in gates}
+controls_path = root / "crates/frob-conformance/registry/controls.toml"
+controls = tomllib.loads(controls_path.read_text(encoding="utf-8")).get("control", []) if controls_path.is_file() else []
+controls_by_seed = {}
+for c in controls:
+    controls_by_seed.setdefault(c["seed"], []).append(c)
 
 hist_path = root / "crates/frob-conformance/registry/control_history.ndjson"
 caught_seeds = set()
@@ -146,7 +157,16 @@ for rid in all_ids:
             or (any(d in lo for d in direct_boundary) and not any(c in lo for c in cues))
         ):
             errors.append(f"boundary-not-control: {rid} plant `{p.get('id')}` restates boundary refusal")
-    state = "obligation" if (row.get("label", "").startswith("FACT ") and row.get("rerun") is False) else "runnable"
+    catalogue_obligation = row.get("label", "").startswith("FACT ") and row.get("rerun") is False
+    for ctrl in controls_by_seed.get(rid, []):
+        ok, actual_state, expected_state = catalog_index.check_control_state(
+            ctrl, catalogue_obligation=catalogue_obligation
+        )
+        if not ok:
+            errors.append(
+                f"controls.toml: {rid} {ctrl['id']} unexpected {actual_state} (expected {expected_state})"
+            )
+    state = "obligation" if catalogue_obligation else "runnable"
     last_out = "caught" if rid in caught_seeds else "never_run"
     print(f"ROW\t{rid}\t{row.get('control_kind','')}\t{len(plants)}\t{state}\t{last_out}")
 
@@ -159,6 +179,11 @@ if errors:
     raise SystemExit(1)
 PY
 }
+
+if [ "${FROB_E2E_LIB_ONLY:-0}" = "1" ] || [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  # shellcheck disable=SC2317
+  return 0 2>/dev/null || exit 0
+fi
 
 while [ "$#" -gt 0 ]; do
   case "$1" in

@@ -283,6 +283,10 @@ _make_scratch_root() {
     ln -s "${src_root}/crates/frob-conformance/src/lib.rs" \
       "${dst}/crates/frob-conformance/src/lib.rs"
   fi
+  if [ -f "${src_root}/crates/frob-conformance/src/planted.rs" ]; then
+    cp "${src_root}/crates/frob-conformance/src/planted.rs" \
+      "${dst}/crates/frob-conformance/src/planted.rs"
+  fi
   # Copy builtins.rs as a regular file so uncaught-control can strip nc-1884 in scratch
   # without ever touching the live checkout.
   cp "${src_root}/crates/frob-conformance/src/tiers/builtins.rs" \
@@ -522,7 +526,7 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
   if [ "${_rkind}" = "cert-suite" ]; then
     _cert_planted_env=()
     _cert_feats="${_rfeats}"
-    if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${REPO_ROOT}/crates/frob-cert/Cargo.toml" 2>/dev/null; then
+    if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${E2E_REPO_ROOT}/crates/frob-cert/Cargo.toml" 2>/dev/null; then
       _cert_feats="planted"
       _cert_planted_env=("FROB_PLANTED=${_feat}")
     fi
@@ -561,7 +565,7 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
   fi
   _tier_feats="${_rfeats}"
   _tier_planted_env=()
-  if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${REPO_ROOT}/crates/${_tier_owner}/Cargo.toml" 2>/dev/null; then
+  if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${E2E_REPO_ROOT}/crates/${_tier_owner}/Cargo.toml" 2>/dev/null; then
     _tier_feats="planted"
     _tier_planted_env=("FROB_PLANTED=${_tier_spec}")
   fi

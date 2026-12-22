@@ -146,8 +146,12 @@ assert s.count(old) == 1
 open(p, "w").write(s.replace(old, "threshold = \"spectral norm <= 0.95\""))
 ' "${SCRATCH}/registries/gates.toml"
 expected_exit=1
-if e2e_plant stale-threshold; then expected_exit=0; fi
-e2e_cmd --name check_stale_threshold --expect-exit "${expected_exit}" -- "${CLAIM_IDS[@]}" --root "${SCRATCH}"
+stale_cmd_name="check_stale_threshold"
+if e2e_plant stale-threshold; then
+  expected_exit=0
+  stale_cmd_name="stale-threshold:check_stale_threshold"
+fi
+e2e_cmd --name "${stale_cmd_name}" --expect-exit "${expected_exit}" -- "${CLAIM_IDS[@]}" --root "${SCRATCH}"
 # shellcheck disable=SC2016 # the backticks are literal text in the check's output
 e2e_assert_eq stale_threshold_names_row "$(grep -c '^GATE-E2E-01: claim_id is `clm:' "${E2E_LAST_STDOUT}" || true)" "1"
 cp "${E2E_WORK_DIR}/gates_derived.toml" "${SCRATCH}/registries/gates.toml"
@@ -197,8 +201,12 @@ comments_before="$(grep -c '^#' "${E2E_WORK_DIR}/gates_before_record.toml" || tr
 comments_after="$(grep -c '^#' "${SCRATCH}/registries/gates.toml" || true)"
 echo "gates.toml comment lines: ${comments_before} before, ${comments_after} after"
 expected_comments="${comments_before}"
-if e2e_plant comments-dropped; then expected_comments=0; fi
-e2e_assert_eq register_comments_survive "${comments_after}" "${expected_comments}"
+comments_assert="register_comments_survive"
+if e2e_plant comments-dropped; then
+  expected_comments=0
+  comments_assert="comments-dropped:register_comments_survive"
+fi
+e2e_assert_eq "${comments_assert}" "${comments_after}" "${expected_comments}"
 n="$(changed_lines "${E2E_WORK_DIR}/controls_before_record.toml" "${SCRATCH}/crates/frob-conformance/registry/controls.toml")"
 echo "controls.toml diff: ${n} lines changed"
 e2e_assert_eq controls_diff_one_line "${n}" "1"
@@ -212,8 +220,12 @@ e2e_assert_eq history_lines \
 e2e_step record_self_named "Recording a gate whose claim_id is its own name is refused with evidence-unresolved"
 cp "${SCRATCH}/registries/gates.toml" "${E2E_WORK_DIR}/gates_before_refusal.toml"
 expected_exit=3
-if e2e_plant self-named-pass; then expected_exit=0; fi
-e2e_cmd --name record_self_named_gate --expect-exit "${expected_exit}" -- env FROB_SESSION=session:reviewer-e2e \
+self_named_cmd_name="record_self_named_gate"
+if e2e_plant self-named-pass; then
+  expected_exit=0
+  self_named_cmd_name="self-named-pass:record_self_named_gate"
+fi
+e2e_cmd --name "${self_named_cmd_name}" --expect-exit "${expected_exit}" -- env FROB_SESSION=session:reviewer-e2e \
   "${RECORD_GATE[@]}" record --repo-root "${SCRATCH}" --gate GATE-E2E-02 --receipt "${HASH2}" --date 2026-12-21
 reason="$(grep -Eo '^reason=[a-z-]+' "${E2E_LAST_STDERR}" | head -n 1 || true)"
 echo "GATE-E2E-02 (claim_id GATE-E2E-02): ${reason:-no reason}"

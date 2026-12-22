@@ -167,7 +167,13 @@ pub fn lint_log_file(
         return Ok(out);
     }
 
-    let (mut scale, mut bead, mut last_event) = ("full".to_string(), String::new(), String::new());
+    let (mut scale, mut bead, mut log_script, mut log_run_id, mut last_event) = (
+        "full".to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
     let (mut ap, mut af, mut ask, mut cc, mut cm, mut re, mut ru) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let mut artifacts = BTreeSet::<PathBuf>::new();
@@ -266,6 +272,12 @@ pub fn lint_log_file(
             if let Some(b) = val.get("bead").and_then(JsonValue::as_str) {
                 bead = b.into();
             }
+            if let Some(s) = val.get("script").and_then(JsonValue::as_str) {
+                log_script = s.into();
+            }
+            if let Some(r) = val.get("run_id").and_then(JsonValue::as_str) {
+                log_run_id = r.into();
+            }
         }
 
         match ev {
@@ -324,7 +336,9 @@ pub fn lint_log_file(
                         artifacts.insert(PathBuf::from(p));
                     }
                 }
-                if !matches!(bead.as_str(), "N38b-19" | "N38b-21") && is_self_recording(&val) {
+                if !matches!(bead.as_str(), "N38b-19" | "N38b-21")
+                    && is_self_recording(&val, &log_script, &log_run_id)
+                {
                     push(
                         &mut out,
                         "self-recording",
@@ -725,17 +739,18 @@ fn check_common(val: &JsonValue, exp_seq: u64, file: &str, ln: usize, out: &mut 
     }
 }
 
-fn is_self_recording(val: &JsonValue) -> bool {
+fn is_self_recording(val: &JsonValue, script: &str, run_id: &str) -> bool {
     let cmdline = val.get("cmdline").and_then(JsonValue::as_str).unwrap_or("");
     let argv: Vec<&str> = val
         .get("argv")
         .and_then(JsonValue::as_array)
         .map(|a| a.iter().filter_map(JsonValue::as_str).collect())
         .unwrap_or_default();
-    if argv
+    if (argv
         .iter()
         .any(|a| *a == "record_gate" || a.ends_with("/record_gate"))
-        || cmdline.contains("record_gate")
+        || cmdline.contains("record_gate"))
+        && !record_gate_targets_run_scratch(&argv, script, run_id)
     {
         return true;
     }
@@ -756,6 +771,204 @@ fn is_self_recording(val: &JsonValue) -> bool {
         }
     }
     false
+}
+
+/// Narrow exemption for `record_gate` invocations targeting this run's own scratch
+/// folder (e.g. `RC2-08` `gate_claim_ids.sh`).
+///
+/// Fails closed unless `argv` directly invokes `record_gate` (optionally through `env`
+/// and/or `cargo run ... --example record_gate --`), names an explicit root (`--repo-root`
+/// in `record` mode, `--registry` in `reaffirm` mode) whose normalized absolute path lies
+/// inside `<script>/<run_id>` with no `..` traversal, and every optional output-path
+/// override (`--registry`, `--controls`, `--control-history`, `--receipts-dir`, `--readme`)
+/// also lies inside `<script>/<run_id>`.
+fn record_gate_targets_run_scratch(argv: &[&str], script: &str, run_id: &str) -> bool {
+    if script.is_empty()
+        || run_id.is_empty()
+        || script.contains('/')
+        || run_id.contains('/')
+        || matches!(script, "." | "..")
+        || matches!(run_id, "." | "..")
+    {
+        return false;
+    }
+    let mut rest = argv;
+    if rest
+        .first()
+        .is_some_and(|c| *c == "env" || c.ends_with("/env"))
+    {
+        let mut i = 1usize;
+        while i < rest.len() {
+            let tok = rest[i];
+            if tok == "--" {
+                i += 1;
+                break;
+            }
+            if tok == "-u" || tok == "--unset" {
+                if i + 1 >= rest.len() {
+                    return false;
+                }
+                i += 2;
+                continue;
+            }
+            if tok.starts_with('-') {
+                return false;
+            }
+            if tok.contains('=') && !tok.starts_with('=') {
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        rest = &rest[i..];
+    }
+    let Some(&cmd) = rest.first() else {
+        return false;
+    };
+    let rg_args: &[&str] = if cmd == "record_gate" || cmd.ends_with("/record_gate") {
+        &rest[1..]
+    } else if (cmd == "cargo" || cmd.ends_with("/cargo")) && rest.get(1).copied() == Some("run") {
+        let Some(dash_dash) = rest[2..].iter().position(|a| *a == "--") else {
+            return false;
+        };
+        if !cargo_flags_select_record_gate(&rest[2..2 + dash_dash]) {
+            return false;
+        }
+        &rest[2 + dash_dash + 1..]
+    } else {
+        return false;
+    };
+
+    let Some(&first) = rg_args.first() else {
+        return false;
+    };
+    let (reaffirm, mut i) = if first.starts_with('-') {
+        (false, 0usize)
+    } else if first == "record" {
+        (false, 1usize)
+    } else if first == "reaffirm" {
+        (true, 1usize)
+    } else {
+        return false;
+    };
+
+    let mut has_explicit_root = false;
+    while i < rg_args.len() {
+        let flag = rg_args[i];
+        let next_val = |idx: &mut usize| -> Option<&str> {
+            *idx += 1;
+            rg_args.get(*idx).copied()
+        };
+        if reaffirm {
+            match flag {
+                "--registry" => {
+                    let Some(v) = next_val(&mut i) else {
+                        return false;
+                    };
+                    if !path_in_run_scratch(v, script, run_id) {
+                        return false;
+                    }
+                    has_explicit_root = true;
+                }
+                "--session" | "--lock-timeout-ms" | "--logs" | "--store" => {
+                    if next_val(&mut i).is_none() {
+                        return false;
+                    }
+                }
+                "--json" => {}
+                _ => return false,
+            }
+        } else {
+            match flag {
+                "--repo-root" => {
+                    let Some(v) = next_val(&mut i) else {
+                        return false;
+                    };
+                    if !path_in_run_scratch(v, script, run_id) {
+                        return false;
+                    }
+                    has_explicit_root = true;
+                }
+                "--registry" | "--controls" | "--control-history" | "--receipts-dir"
+                | "--readme" => {
+                    let Some(v) = next_val(&mut i) else {
+                        return false;
+                    };
+                    if !path_in_run_scratch(v, script, run_id) {
+                        return false;
+                    }
+                }
+                "--gate" | "--part" | "--receipt" | "--bead" | "--bead-log" | "--evidence"
+                | "--live-claims" | "--live-evidence" | "--date" | "--session"
+                | "--lock-timeout-ms" => {
+                    if next_val(&mut i).is_none() {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        i += 1;
+    }
+    has_explicit_root
+}
+
+fn cargo_flags_select_record_gate(flags: &[&str]) -> bool {
+    let mut saw_example = false;
+    let mut i = 0usize;
+    while i < flags.len() {
+        match flags[i] {
+            "--example" => {
+                if flags.get(i + 1).copied() != Some("record_gate") {
+                    return false;
+                }
+                saw_example = true;
+                i += 2;
+            }
+            s if s.starts_with("--example=") => {
+                if s != "--example=record_gate" {
+                    return false;
+                }
+                saw_example = true;
+                i += 1;
+            }
+            "--bin" => return false,
+            s if s.starts_with("--bin=") => return false,
+            "-p" | "--package" | "--manifest-path" | "--target" | "--target-dir" | "--profile"
+            | "--features" | "-F" | "--config" | "--color" | "-j" | "--jobs" | "-Z" => {
+                if i + 1 >= flags.len() {
+                    return false;
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    saw_example
+}
+
+fn path_in_run_scratch(raw: &str, script: &str, run_id: &str) -> bool {
+    if raw.is_empty() || raw.contains('\0') {
+        return false;
+    }
+    let rest = if let Some(stripped) = raw.strip_prefix('/') {
+        stripped
+    } else if let Some(stripped) = raw.strip_prefix("<private>/") {
+        stripped
+    } else {
+        return false;
+    };
+    let mut parts = Vec::new();
+    for seg in rest.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return false;
+        }
+        parts.push(seg);
+    }
+    parts.windows(2).any(|w| w[0] == script && w[1] == run_id)
 }
 
 fn is_tier_cmd(val: &JsonValue) -> bool {

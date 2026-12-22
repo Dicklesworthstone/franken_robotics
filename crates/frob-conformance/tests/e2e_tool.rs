@@ -431,7 +431,10 @@ fn lint_self_recording() {
             ("schema", JsonValue::String("frob.e2elog/1".into())),
             ("ts", JsonValue::String("2026-11-24T12:00:01.000Z".into())),
             ("seq", JsonValue::Number("1".into())),
-            ("run_id", JsonValue::String("20261124T120000Z-deadbeef".into())),
+            (
+                "run_id",
+                JsonValue::String("20261124T120000Z-deadbeef".into()),
+            ),
             ("script", JsonValue::String("st_fixture".into())),
             ("bead", JsonValue::String(bead.into())),
             ("step", JsonValue::String("s1".into())),
@@ -452,7 +455,10 @@ fn lint_self_recording() {
             ),
             ("cwd", JsonValue::String("work".into())),
             ("exit", JsonValue::Number("0".into())),
-            ("expected_exit", JsonValue::Array(vec![JsonValue::Number("0".into())])),
+            (
+                "expected_exit",
+                JsonValue::Array(vec![JsonValue::Number("0".into())]),
+            ),
             ("wall_ms", JsonValue::Number("12".into())),
             ("stdout_sha256", JsonValue::String(sha256_hex(b""))),
         ])
@@ -478,6 +484,219 @@ fn lint_self_recording() {
         ok_findings.is_empty(),
         "expected N38b-19 exemption to pass, got {ok_findings:?}"
     );
+
+    let write_custom_record_gate = |name: &str, bead: &str, argv: &[&str]| -> PathBuf {
+        let log = dir.join(name);
+        emit_basic_start(&log, bead, "full");
+        let log_s = log.to_string_lossy().into_owned();
+        let cmdline = argv.join(" ");
+        let cmd_json = obj(vec![
+            ("schema", JsonValue::String("frob.e2elog/1".into())),
+            ("ts", JsonValue::String("2026-11-24T12:00:01.000Z".into())),
+            ("seq", JsonValue::Number("1".into())),
+            (
+                "run_id",
+                JsonValue::String("20261124T120000Z-deadbeef".into()),
+            ),
+            ("script", JsonValue::String("st_fixture".into())),
+            ("bead", JsonValue::String(bead.into())),
+            ("step", JsonValue::String("s1".into())),
+            ("event", JsonValue::String("cmd".into())),
+            ("seed", JsonValue::String("1".into())),
+            (
+                "argv",
+                JsonValue::Array(
+                    argv.iter()
+                        .map(|s| JsonValue::String((*s).into()))
+                        .collect(),
+                ),
+            ),
+            ("cmdline", JsonValue::String(cmdline)),
+            ("cwd", JsonValue::String("work".into())),
+            ("exit", JsonValue::Number("0".into())),
+            (
+                "expected_exit",
+                JsonValue::Array(vec![JsonValue::Number("0".into())]),
+            ),
+            ("wall_ms", JsonValue::Number("12".into())),
+            ("stdout_sha256", JsonValue::String(sha256_hex(b""))),
+        ])
+        .to_json_string();
+        run_emit(&svec(&["--log", &log_s, "--raw-json", &cmd_json])).unwrap();
+        emit_pass_assert(&log, bead, "a1", None);
+        emit_summary(&log, bead, "of-record");
+        log
+    };
+
+    // Explicit --repo-root inside this run's own scratch folder passes cleanly (RC2-08).
+    let scratch_repo = "/tmp/e2e-scratch/st_fixture/20261124T120000Z-deadbeef/work/scratch-repo";
+    let ok_scratch_cargo = write_custom_record_gate(
+        "scratch_cargo.ndjson",
+        "RC2-08",
+        &[
+            "env",
+            "FROB_SESSION=session:reviewer-e2e",
+            "cargo",
+            "run",
+            "-q",
+            "--offline",
+            "--manifest-path",
+            "/repo/Cargo.toml",
+            "-p",
+            "frob-conformance",
+            "--example",
+            "record_gate",
+            "--",
+            "record",
+            "--repo-root",
+            scratch_repo,
+            "--gate",
+            "GATE-E2E-01",
+            "--receipt",
+            "0000",
+            "--date",
+            "2026-12-21",
+        ],
+    );
+    let ok_scratch_findings = lint_log_file(&ok_scratch_cargo, &[], None).unwrap();
+    assert!(
+        ok_scratch_findings.is_empty(),
+        "record_gate inside run's own scratch folder must pass lint, got {ok_scratch_findings:?}"
+    );
+
+    let ok_scratch_bin = write_custom_record_gate(
+        "scratch_bin.ndjson",
+        "RC2-08",
+        &[
+            "/target/debug/examples/record_gate",
+            "record",
+            "--repo-root",
+            scratch_repo,
+            "--gate",
+            "GATE-E2E-01",
+            "--receipt",
+            "0000",
+        ],
+    );
+    assert!(
+        lint_log_file(&ok_scratch_bin, &[], None)
+            .unwrap()
+            .is_empty(),
+        "direct record_gate binary inside run's own scratch folder must pass lint"
+    );
+
+    let scratch_reg = "/tmp/e2e-scratch/st_fixture/20261124T120000Z-deadbeef/work/scratch-repo/registries/gates.toml";
+    let ok_reaffirm = write_custom_record_gate(
+        "scratch_reaffirm.ndjson",
+        "RC2-08",
+        &["record_gate", "reaffirm", "--registry", scratch_reg],
+    );
+    assert!(
+        lint_log_file(&ok_reaffirm, &[], None).unwrap().is_empty(),
+        "record_gate reaffirm targeting run's own scratch registry must pass lint"
+    );
+
+    // Negative controls: the same call targeting the real registry, omitting --repo-root,
+    // overriding --registry to the real repo, traversing out with `..`, targeting another
+    // run's scratch dir, or using a relative path must all still fail as self-recording.
+    let rejected_cases: &[(&str, &[&str])] = &[
+        (
+            "real_repo_root.ndjson",
+            &[
+                "env",
+                "FROB_SESSION=session:reviewer-e2e",
+                "cargo",
+                "run",
+                "-p",
+                "frob-conformance",
+                "--example",
+                "record_gate",
+                "--",
+                "record",
+                "--repo-root",
+                "/Users/jemanuel/projects/franken_robotics",
+                "--gate",
+                "GATE-E2E-01",
+                "--receipt",
+                "0000",
+            ],
+        ),
+        (
+            "registry_escapes_to_real.ndjson",
+            &[
+                "record_gate",
+                "record",
+                "--repo-root",
+                scratch_repo,
+                "--registry",
+                "/Users/jemanuel/projects/franken_robotics/registries/gates.toml",
+                "--gate",
+                "GATE-E2E-01",
+                "--receipt",
+                "0000",
+            ],
+        ),
+        (
+            "parent_traversal.ndjson",
+            &[
+                "record_gate",
+                "record",
+                "--repo-root",
+                "/tmp/e2e-scratch/st_fixture/20261124T120000Z-deadbeef/work/../../../../real-repo",
+                "--gate",
+                "GATE-E2E-01",
+                "--receipt",
+                "0000",
+            ],
+        ),
+        (
+            "other_run_id.ndjson",
+            &[
+                "record_gate",
+                "record",
+                "--repo-root",
+                "/tmp/e2e-scratch/st_fixture/20261124T120000Z-other/work/scratch-repo",
+                "--gate",
+                "GATE-E2E-01",
+                "--receipt",
+                "0000",
+            ],
+        ),
+        (
+            "registry_without_repo_root.ndjson",
+            &[
+                "record_gate",
+                "record",
+                "--registry",
+                scratch_reg,
+                "--gate",
+                "GATE-E2E-01",
+                "--receipt",
+                "0000",
+            ],
+        ),
+        (
+            "relative_repo_root.ndjson",
+            &[
+                "record_gate",
+                "record",
+                "--repo-root",
+                "scratch-repo",
+                "--gate",
+                "GATE-E2E-01",
+                "--receipt",
+                "0000",
+            ],
+        ),
+    ];
+    for (fname, argv) in rejected_cases {
+        let log = write_custom_record_gate(fname, "RC2-08", argv);
+        let findings = lint_log_file(&log, &[], None).unwrap();
+        assert!(
+            findings.iter().any(|f| f.rule == "self-recording"),
+            "expected self-recording for {fname}, got {findings:?}"
+        );
+    }
 }
 
 #[test]

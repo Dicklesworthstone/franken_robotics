@@ -179,8 +179,9 @@ _verify_plant stale-feature stale_control NC-0503 GATE-DEMO-03 stale "${stale_li
 
 # 3c. Real cx-262 mutation build on the host stand-in wheel-loop row (expect failure = caught!).
 e2e_expect_caught "nc-0412-wheel-loop-cx-262" --gate "GATE-GAUNT-01" --nc "NC-0412" -- \
+  env "FROB_PLANTED=frob-conformance/cx-262" \
   cargo test --manifest-path "${MANIFEST}" -p frob-conformance \
-    --features gauntlet-mutations,cx-262 \
+    --features planted \
     --test control_runner -- wheel_loop_host_standin_row --exact
 _require_observable "wheel_loop_radius" 'wheel-loop row reports spectral radius 1[.]497 where 0[.]9207'
 
@@ -193,14 +194,14 @@ e2e_expect_caught "never-caught-blocks-exit" --gate "GATE-GAUNT-01" -- \
     --test control_review -- control_review_workspace --exact
 _require_observable "undisposed_suspect" "reason=suspect-undisposed"
 
-# 3e. Negative control: release-profile build with mutation feature cx-262 must not compile!
+# 3e. Negative control: release-profile build with planted feature must not compile!
 e2e_expect_caught "release-mutation-compile-fail" --gate "GATE-GAUNT-01" -- \
   env "CARGO_TARGET_DIR=${TARGET_BASE}/release" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/release" \
-  cargo check --manifest-path "${MANIFEST}" -p frob-conformance --release --features cx-262 --offline
+  cargo check --manifest-path "${MANIFEST}" -p frob-conformance --release --features planted --offline
 # An umbrella dependency can reject conformance before rustc reaches the
 # host crate. The mutation_guard suite also probes the host guard directly.
-_require_observable "umbrella_release_guard" 'error: .*conformance.*forbidden (in|under) release builds'
+_require_observable "umbrella_release_guard" 'error: .*(conformance|planted).*forbidden (in|under) release builds'
 e2e_expect_caught "actuator-release-mutation-compile-fail" --gate "GATE-GAUNT-01" -- \
   env "CARGO_TARGET_DIR=${TARGET_BASE}/release" "CARGO_BUILD_BUILD_DIR=${TARGET_BASE}/release" \
-  cargo check --manifest-path "${MANIFEST}" -p frob-actuate --release --features cx-262 --offline
-_require_observable "actuator_release_guard" "error: frob-actuate conformance and mutation features"
+  cargo check --manifest-path "${MANIFEST}" -p frob-actuate --release --features planted --offline
+_require_observable "actuator_release_guard" "error: frob-actuate conformance and planted features"

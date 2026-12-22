@@ -28,6 +28,21 @@ frob-verify = []
 pilot-coupling-budget = []
 xtask = []
 
+# The one named exception to rule L-5 (N37-31). `cargo xtask check-deps` admits the package only in
+# this crate and module, at this version, and only while `record` names a valid passing record taken
+# at the present pin of the foundation it follows.
+[[exception]]
+package = "cap-std"
+version = "=4.0.3"
+purpose = "Handle-relative path resolution for the path jail (ADR-SAFE-04)"
+confined_to = "frob-verbs"
+module = "jail"
+follows = "FD-FMCP"
+admission_gate = "ADMIT-CAP-STD"
+record = "c385f48181222b102fa81dd3861d9f7c336fe8c759a25ce7984212db48bb6c20"
+fallback = "The interim posture (no symbolic link in a read path; writes only to a run-private directory), then openat calls written in an annex crate."
+adr = "docs/adr/ADR-DEC-N37-31-cap-std-path-jail.md"
+
 [[foundation]]
 id = "FD-FSIM"
 name = "frankensim"

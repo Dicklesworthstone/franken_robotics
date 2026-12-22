@@ -236,6 +236,7 @@ Both surfaces (`frob-cli` and `surface/frob-mcp`) submit requests through one `d
 - **One envelope (INV-TETHER-02, N32a-03):** `serve` writes the handler's progress lines and then exactly one envelope; a panic, an error that maps to no code, or an envelope for another verb becomes `FROB-REF-990` (exit 9, `retry: never`, repairs: recover by key when the call carried one, then `frob doctor`); an unknown verb becomes `FROB-REF-801`.
 - **Exit from the registry (N32a-03):** the exit of a refusal is the `exit` of its row in `registries/refusals.toml`; the envelope chooses no value and the reader refuses an envelope whose exit differs from the row.
 - **Evidence only from a claim product (N32a-03):** no envelope entry point takes a class, tier, determinism or reality as text (compile-fail doctests in `envelope::evidence` and `envelope::exit`).
+- **One third-party package (N37-31):** `cap-std` `=4.0.3`, linked by `handlers`, is named only in `src/jail/` and in its admission test `tests/admit_cap_std.rs`. `cargo xtask check-deps` enforces this and the admission record. [The decision](../../docs/adr/ADR-DEC-N37-31-cap-std-path-jail.md) states the fallback.
 - **Registry-only boundary (ADR-TETHER-02):** `--no-default-features --features registry-only` links only `frob-core` (plus `frob-core`'s own layer-0 utilities `fs-blake3` and `fs-qty`), with zero `frob-fsim`, zero FrankenSim physics crates, and zero subsystem crates. Under `registry-only`, `dispatch::Socket` and `rpc` are exposed while `dispatch::InProcess` is absent.
 - **Dispatch parity & pipeline order (ADR-TETHER-03, N32a-04):** Every step executes strictly in order 1→7; steps 1 and 2 charge zero budget; `forbidden_keys` are checked in document order at every depth before unknown-parameter validation; resolved `bound` names and fixture digests enter the `frob.request/1` digest and echo in the envelope; `InProcess` and `Socket` produce byte-identical envelopes after masking `cost.wall_ms`, `job.id`, and `job.eta_s`.
 - **Socket security & transport isolation (N32a-04):** Unix domain sockets are bound mode `0600`, refused if mode bits outside `0600` or UID mismatch; oversized (`> 4 MiB`) and malformed `frob.rpc/1` frames return structured `FROB-REF-802` envelopes; mid-call client drops never wedge or terminate the server loop.
@@ -259,6 +260,8 @@ estimate and the scope source. Only its owner writes `delta.envelope_meter`.
 The M0 referee uses one CPU device, two cores, one GiB and an upper allowance
 of 60 seconds plus 60 seconds per simulated second. `doctor` reports the
 committed step counter and per-scope totals under `envelope_class.meter`.
+`stack_lock.admitted_third_party` lists each third-party package that has an admission
+record, with its version, the one module it is confined to and the record hash.
 
 - Build-time failures only in N32a-02 (all `RL-01`..`RL-24` violations fail `build.rs` with non-zero exit naming the offending entry, lint ID, slug, and value).
 - `VerbEntry::resolve_action` returns `FROB-REF-802` (exit 3) when passed an undeclared action name (including naming an unnamed default action, per NJL-01 action rule 1).

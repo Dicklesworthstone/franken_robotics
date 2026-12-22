@@ -8,6 +8,7 @@
 //! 1. L-2 (`fsim.volatile-edge`, `L-2.fs-qty-direct`, `L-2.airlock-reexport`)
 //! 2. L-4 (`L-4.foundation-confined`, `L-4.edge-spec`) via `stack::posture::edge_allowed`
 //! 3. L-5 (`L-5.third-party`, `L-5.serde-outside-boundary`, `L-5.serde-not-exact`)
+//!    and its named exceptions (`L-5.exception-*`, `check_deps_exception`, N37-31)
 //! 4. L-5 (`L-5.forbidden`, `L-5.python-outside-bindings`, core `links`/`cc`/`cmake`/`bindgen`)
 //! 5. L-9 (`L-9.cert-has-deps`, `L-9.cert-dependent`)
 //! 6. `edge.forbidden` proof-boundary table (only when layers permit the edge)
@@ -43,6 +44,7 @@ use crate::check_deps_cert::{
     RULE_CERT_TOOLCHAIN_MOVED as CERT_RULE_TOOLCHAIN_MOVED,
     RULE_CERT_WRITER_LINKS_READER as CERT_RULE_WRITER_LINKS_READER,
 };
+use crate::check_deps_exception;
 use crate::check_deps_ground::{
     self, GroundFirewallFacts, RULE_GROUND_IO_CRATE as GROUND_RULE_IO_CRATE,
     RULE_GROUND_IO_SOURCE as GROUND_RULE_IO_SOURCE,
@@ -81,6 +83,10 @@ pub use crate::check_deps_cert::{
     CERT_LINE_CAP, CERT_SHARED_RUN_THRESHOLD, RULE_CERT_AMBIENT_ACCESS,
     RULE_CERT_INHERITS_WORKSPACE, RULE_CERT_NO_TOOLCHAIN_FILE, RULE_CERT_SHARED_SOURCE,
     RULE_CERT_SOURCE_ESCAPE, RULE_CERT_TOOLCHAIN_MOVED, RULE_CERT_WRITER_LINKS_READER,
+};
+pub use crate::check_deps_exception::{
+    EXCEPTION_RULES, NAMED_EXCEPTIONS, NamedException, RULE_L5_EXCEPTION_DRIFT,
+    RULE_L5_EXCEPTION_UNADMITTED, RULE_L5_EXCEPTION_USE,
 };
 pub use crate::check_deps_ground::{
     GROUND_CRATE_NAME, GROUND_FIREWALL_RULES, GROUND_IO_DENY_REL, GROUND_IO_DENY_SCHEMA,
@@ -188,6 +194,9 @@ pub const OWNED_RULES: &[&str] = &[
     SPARK_RULE_ANNEX_FORBIDDEN_PACKAGE,
     GROUND_RULE_IO_CRATE,
     GROUND_RULE_IO_SOURCE,
+    RULE_L5_EXCEPTION_UNADMITTED,
+    RULE_L5_EXCEPTION_DRIFT,
+    RULE_L5_EXCEPTION_USE,
 ];
 
 /// Schema identifier for the shared sibling register (`N33c-07` / `N33c-09`).
@@ -1026,6 +1035,7 @@ pub fn check_deps_with_config(
         checked_workspaces.push(ws.name.clone());
 
         evaluate_workspace(
+            repo_root,
             ws,
             &declared.members,
             &resolved,
@@ -1244,6 +1254,7 @@ fn metadata_err_to_check_err(err: crate::metadata::MetadataLoadError) -> CheckEr
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_workspace(
+    repo_root: &Path,
     ws: &WorkspaceRoot,
     members: &[PackageMeta],
     resolved: &ResolvedWorkspace,
@@ -1467,8 +1478,20 @@ fn evaluate_workspace(
             }
 
             // Step 2 & Step 3a: Rule L-4 (stack-lock confinement & spec via `edge_allowed`) and L-5.third-party.
-            check_foundation_and_third_party(pkg, dep, from_id, from_is_core, stack_lock, findings);
+            check_foundation_and_third_party(
+                repo_root,
+                pkg,
+                dep,
+                from_id,
+                from_is_core,
+                stack_lock,
+                findings,
+            );
         }
+    }
+
+    if ws_kind == WorkspaceKind::Core {
+        check_deps_exception::scan_exception_uses(members, stack_lock, findings);
     }
 }
 
@@ -1533,6 +1556,7 @@ fn is_admitted_xtask_tooling_dep(pkg: &PackageMeta, dep: &DeclaredDep) -> bool {
 }
 
 fn check_foundation_and_third_party(
+    repo_root: &Path,
     pkg: &PackageMeta,
     dep: &DeclaredDep,
     from_id: &str,
@@ -1563,6 +1587,10 @@ fn check_foundation_and_third_party(
                 ),
             });
         } else if from_is_core {
+            if check_deps_exception::check_exception_edge(repo_root, pkg, dep, stack_lock, findings)
+            {
+                return;
+            }
             findings.push(Finding {
                 rule: RULE_L5_THIRD_PARTY,
                 subject: format!("{} -> {}", pkg.name, dep.name),
@@ -2230,7 +2258,7 @@ fn scan_airlock_reexports(pkg: &PackageMeta, findings: &mut Vec<Finding>) {
     }
 }
 
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -2243,6 +2271,17 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+/// Lines on which Rust source uses `ident` as an identifier; comments and strings do not count.
+pub(crate) fn rust_identifier_lines(src: &str, ident: &str) -> Vec<u32> {
+    let mut lines: Vec<u32> = lex_rust_tokens(src)
+        .into_iter()
+        .filter(|(_, tok)| matches!(tok, Tok::Ident(name) if name == ident))
+        .map(|(line, _)| line)
+        .collect();
+    lines.dedup();
+    lines
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

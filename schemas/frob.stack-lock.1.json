@@ -11,7 +11,8 @@
     "foundation": { "type": "array", "items": { "$ref": "#/$defs/foundation" } },
     "freeze": { "$ref": "#/$defs/freeze" },
     "json_library": { "$ref": "#/$defs/json_library" },
-    "auditor": { "$ref": "#/$defs/auditor" }
+    "auditor": { "$ref": "#/$defs/auditor" },
+    "exception": { "type": "array", "items": { "$ref": "#/$defs/exception" } }
   },
   "$defs": {
     "posture": { "type": "string", "enum": ["consume", "consume-path", "subprocess", "lift", "oracle", "pattern", "build-time"] },
@@ -95,6 +96,23 @@
           "then": { "required": ["version"] }
         }
       ]
+    },
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package", "version", "purpose", "confined_to", "module", "follows", "admission_gate", "fallback", "adr"],
+      "properties": {
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "$ref": "#/$defs/exact_version" },
+        "purpose": { "type": "string", "minLength": 1 },
+        "confined_to": { "type": "string", "minLength": 1 },
+        "module": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "follows": { "$ref": "#/$defs/fd_id" },
+        "admission_gate": { "type": "string", "pattern": "^ADMIT-[A-Z0-9]+(?:-[A-Z0-9]+)*$" },
+        "record": { "$ref": "#/$defs/blake3_hex" },
+        "fallback": { "type": "string", "minLength": 1 },
+        "adr": { "type": "string", "pattern": "^docs/adr/[A-Za-z0-9_-]+\\.md$" }
+      }
     },
     "auditor": {
       "type": "object",

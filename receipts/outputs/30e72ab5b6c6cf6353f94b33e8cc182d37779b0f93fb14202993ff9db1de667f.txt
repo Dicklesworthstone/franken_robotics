@@ -1,0 +1,46 @@
+
+running 10 tests
+test create_through_link_refused ... ok
+test fstat_from_handle ... ok
+test absolute_refused ... ok
+test parent_refused ... ok
+test rename_same_handle ... ok
+test link_out_refused ... ok
+test final_link_not_followed ... ok
+test link_in_followed ... ok
+admit_cap_std swap_1000 os=macos opener=cap-std helpers=1 calls=1000 created=531 refused=469 inside=531 at_root=0 leaked=0 swaps=3816
+admit_cap_std swap_1000 os=macos opener=check-then-open helpers=1 calls=1000 created=484 refused=516 inside=460 at_root=0 leaked=24 swaps=3888
+admit_cap_std swap_1000 os=macos opener=check-then-open helpers=2 calls=1000 created=462 refused=538 inside=451 at_root=0 leaked=11 swaps=4554
+admit_cap_std swap_1000 os=macos opener=cap-std helpers=2 calls=1000 created=492 refused=508 inside=492 at_root=0 leaked=0 swaps=5220
+test wrong_opener_is_caught ... ok
+test swap_1000 ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.56s
+
+warning: /Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/Cargo.toml: file `/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/examples/finite_gas_string.rs` found to be present in multiple build targets:
+  * `bin` target `finite_gas_string`
+  * `example` target `finite_gas_string`
+warning: /Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/Cargo.toml: file `/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-couple/examples/material_strings.rs` found to be present in multiple build targets:
+  * `bin` target `material_strings`
+  * `example` target `material_strings`
+warning: `fs-couple` (manifest) generated 2 warnings
+warning: `feature(generic_const_exprs)` is not supported with the next-generation trait solver
+  --> /Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/frankensim/crates/fs-qty/src/lib.rs:20:12
+   |
+20 | #![feature(generic_const_exprs)]
+   |            ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-Znext-solver=globally` is currently enabled by default for testing
+   = note: reverted the setting to `-Znext-solver=coherence` for this crate
+   = note: the currently stable trait solver will be used for this crate
+   = note: see issues #160895 <https://github.com/rust-lang/rust/issues/160895> for more information
+
+warning: `fs-qty` (lib) generated 1 warning
+   Compiling frob-algebra v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-algebra)
+   Compiling frob-verbs v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-verbs)
+   Compiling frob-weights v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-weights)
+   Compiling frob-worldmodel v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-worldmodel)
+   Compiling frob-model v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-model)
+   Compiling frob-analyze v0.0.1 (/Volumes/SANDISK_SSD/tmp/claude-501/s/076484748416/scratchpad/room/rec_vf/crates/frob-analyze)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.42s
+     Running tests/admit_cap_std.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-verbs/849e4dfb548d3fb4/out/admit_cap_std-849e4dfb548d3fb4)

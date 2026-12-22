@@ -21,6 +21,7 @@ Provide the workspace-level static verification and status-accounting CLI (`carg
 ## Invariants
 
 - **Closed six-check ownership:** `xtask` hosts the six workspace checks (`check-layers`, `check-deps`, `check-unsafe`, `check-generated`, `check-contracts`, `check-stack`) with mutually disjoint rule IDs and no Gauntlet or physics execution (`ADR-GAUNT-01`, §34.6).
+- **Named exceptions to L-5 (`N37-31`):** `check-deps` admits a third-party package in a core crate only when the pair stands in `NAMED_EXCEPTIONS`, `franken-stack.lock` has its `[[exception]]` row, and the row names a valid passing record taken at the present pin of the foundation it follows. Otherwise it reports `L-5.exception-unadmitted`, `L-5.exception-drift`, `L-5.exception-use` or `L-5.third-party`.
 - **Zero `unsafe`, zero network, zero compilation:** `xtask` inherits `[workspace.lints.rust] unsafe_code = "deny"`, touches no network, never invokes `cargo` by absolute path, and never deletes files or directories.
 - **Single TOML and JSON readers:** Registries, locks, and `contract.toml` files are parsed strictly through `frob_core::registry::toml`; JSON inputs and reports pass through `frob_core::json::admit` and `frob_core::canon`.
 - **Single authority tables:** The closed 43-crate map (`crate_map.rs`), inversion register (`inversions.rs`), and doorway table (`check_unsafe::DOORWAY_SITES`) each live once in `xtask` and are shared across checks without duplication.

@@ -1,15 +1,23 @@
-# Known failures and skipped binaries of scripts/test_product.sh (RC2-07).
+# Known failures, serial-only tests, and skipped binaries of scripts/test_product.sh (RC2-07).
 #
 #   known <package>/<target> <test name> <bead id> <reason…>
+#   alone <package>/<target> <test name> <reason…>
 #   skip  <package>/<target> <reason…>
 #
 # A known failure names the Bead that clears it. When it passes, or the binary stops listing it,
 # test_product.sh says so and fails, so the line is removed in the same commit that makes it pass.
+# An `alone` test is held back from the parallel pool and run one at a time after all parallel
+# tests finish (for wall-clock tests sensitive to concurrent disk I/O); if the binary stops listing
+# it, test_product.sh fails so stale entries are removed.
 # A skipped binary is reported as not run, never as passed. `<target>` is `lib` for a crate's unit
 # tests.
 
 known frob-verbs/one_name mechanisms_have_one_name frob-verbs-eval-utbd5 eval.preanalyze is due in the active eval cluster and lands with VERBS-eval
 known frob-conformance/std_test_lint due_rows_have_tests frob-bd-021-3jns KA-211 and KA-220 need the kernel certificates of BD-021, KA-221 the compile-fail suite of N12-11 (WAITING_ROWS in std_test_lint.rs)
+
+# Wall-clock tests sensitive to concurrent disk I/O across parallel binaries (run serially after all
+# parallel tests finish).
+alone xtask/cert_rules clean_tree_auditor_rules_and_gate_ws_03_clause_a_within_budget N34-25 3s wall-clock auditor scan is sensitive to concurrent disk I/O
 
 # These start a cargo build of their own per planted mutant or scratch tree: a full tier takes hours
 # at the 8-core limit. Run them one at a time with CARGO_BUILD_JOBS=1:

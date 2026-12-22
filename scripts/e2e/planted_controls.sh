@@ -189,8 +189,13 @@ if e2e_plant "noop-defect"; then
   e2e_step "plant_noop_defect" "Verify no-op planted defect produces missed outcome"
   e2e_cmd --name "plant_noop_defect_check" --expect-exit "0,101" -- \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
-      -p frob-conformance --test planted_defects -- noop_planted_defect_is_reported_as_missed --exact
-  # Deliberately invert assertion so --verify-plants confirms the check fails when bypassed.
+      -p frob-conformance --test planted_defects -- negative_control_noop_and_baseline_failed_force_gate_failure --exact
+  # Confirm the real test actually executed (never a 0-test false catch) before inverted check.
+  _ran_one=0
+  if grep -q '1 passed' "${E2E_LAST_STDOUT}"; then
+    _ran_one=1
+  fi
+  e2e_assert_eq "plant_noop_defect_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
   e2e_assert_eq "plant_noop_defect_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
   exit 0
 fi
@@ -199,7 +204,12 @@ if e2e_plant "broken-baseline"; then
   e2e_step "plant_broken_baseline" "Verify broken baseline test produces baseline-failed outcome"
   e2e_cmd --name "plant_broken_baseline_check" --expect-exit "0,101" -- \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
-      -p frob-conformance --test planted_defects -- broken_test_baseline_is_reported_as_baseline_failed --exact
+      -p frob-conformance --test planted_defects -- negative_control_noop_and_baseline_failed_force_gate_failure --exact
+  _ran_one=0
+  if grep -q '1 passed' "${E2E_LAST_STDOUT}"; then
+    _ran_one=1
+  fi
+  e2e_assert_eq "plant_broken_baseline_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
   e2e_assert_eq "plant_broken_baseline_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
   exit 0
 fi
@@ -208,7 +218,12 @@ if e2e_plant "product-planted"; then
   e2e_step "plant_product_planted" "Verify enabling planted in a product binary is refused by mutation guard"
   e2e_cmd --name "plant_product_planted_check" --expect-exit "0,101" -- \
     cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
-      -p frob-conformance --test planted_defects -- product_binary_enabling_planted_is_refused_by_guard --exact
+      -p frob-conformance --test planted_defects -- negative_control_product_binary_with_planted_rejected_by_guard --exact
+  _ran_one=0
+  if grep -q '1 passed' "${E2E_LAST_STDOUT}"; then
+    _ran_one=1
+  fi
+  e2e_assert_eq "plant_product_planted_ran_real_test" "${_ran_one}" "1" --gate "GATE-GAUNT-01"
   e2e_assert_eq "plant_product_planted_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
   exit 0
 fi
@@ -229,14 +244,56 @@ for _spec in \
   if [ ! -f "${E2E_REPO_ROOT}/${_rel}" ]; then
     continue
   fi
-  e2e_cmd --name "cargo_tree_${_pkg}" -- \
+  e2e_cmd --name "cargo_tree_${_pkg}" --expect-exit "0,101" -- \
     cargo tree --manifest-path "${MANIFEST}" --offline --locked -p "${_pkg}" -e features,no-dev
-  e2e_assert_eq "cargo_tree_${_pkg}_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
-  _forbidden=0
-  if _tree_has_forbidden_features "${E2E_LAST_STDOUT}"; then
-    _forbidden=1
+  if [ "${E2E_LAST_EXIT}" = "0" ]; then
+    _forbidden=0
+    if _tree_has_forbidden_features "${E2E_LAST_STDOUT}"; then
+      _forbidden=1
+    fi
+    e2e_assert_eq "cargo_tree_${_pkg}_no_planted_or_conformance" "${_forbidden}" "0" --gate "GATE-GAUNT-01"
+  else
+    # When a sibling repo moved ahead of Cargo.lock, verify the exact workspace non-dev feature closure.
+    _lock_drift=0
+    if grep -q 'cannot update the lock file' "${E2E_LAST_STDERR}"; then
+      _lock_drift=1
+    fi
+    e2e_assert_eq "cargo_tree_${_pkg}_failure_is_lock_drift_only" "${_lock_drift}" "1" --gate "GATE-GAUNT-01"
+    e2e_cmd --name "metadata_closure_${_pkg}" -- \
+      python3 -B - "${MANIFEST}" "${_pkg}" <<'PY'
+import json, subprocess, sys
+raw = subprocess.check_output(
+    ["cargo", "metadata", "--manifest-path", sys.argv[1], "--offline", "--locked", "--no-deps", "--format-version", "1"],
+    text=True,
+)
+by_name = {p["name"]: p for p in json.loads(raw)["packages"]}
+seen, stack, bad = set(), [(sys.argv[2], "default")], []
+while stack:
+    pkg, feat = stack.pop()
+    if (pkg, feat) in seen or pkg not in by_name:
+        continue
+    seen.add((pkg, feat))
+    if feat in ("planted", "conformance", "gauntlet-mutations"):
+        bad.append(f"{pkg}/{feat}")
+    p = by_name[pkg]
+    for sub in p["features"].get(feat, []):
+        if "/" in sub:
+            dp, df = sub.split("/", 1)
+            stack.append((dp.removeprefix("dep:").rstrip("?"), df))
+        elif not sub.startswith("dep:"):
+            stack.append((pkg, sub))
+    for d in p["dependencies"]:
+        if d.get("kind") is None and not d.get("optional"):
+            if d.get("uses_default_features", True):
+                stack.append((d["name"], "default"))
+            for df in d.get("features", []):
+                stack.append((d["name"], df))
+if bad:
+    raise SystemExit(f"forbidden features in {sys.argv[2]}: {bad}")
+print(f"clean closure: {sys.argv[2]} ({len(seen)} feature nodes)")
+PY
+    e2e_assert_eq "metadata_closure_${_pkg}_clean" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
   fi
-  e2e_assert_eq "cargo_tree_${_pkg}_no_planted_or_conformance" "${_forbidden}" "0" --gate "GATE-GAUNT-01"
 done
 
 if [ -n "${FROB_BIN:-}" ] && [ -x "${FROB_BIN}" ]; then
@@ -287,11 +344,11 @@ import concurrent.futures, os, subprocess, sys
 exe, crate_dir, out_tsv = sys.argv[1:4]
 cases = [
     ("NC-0464", "frob-lie/nc-0464", "s2_closure_and_class"),
-    ("NC-0465", "frob-lie/nc-0465", "s3_retraction_and_inverse"),
-    ("NC-0466", "frob-lie/nc-0466", "s4_small_angle_crossover"),
-    ("NC-0467", "frob-lie/nc-0467", "s5_differential_vs_dual"),
-    ("NC-0468", "frob-lie/nc-0468", "s7_log_branch_and_wrap"),
-    ("NC-0469", "frob-lie/nc-0469", "s8_f32_projection_defect"),
+    ("NC-0465", "frob-lie/nc-0465", "s1_bracket_identities"),
+    ("NC-0466", "frob-lie/nc-0466", "s7_lower_pairs"),
+    ("NC-0467", "frob-lie/nc-0467", "s6_bennett"),
+    ("NC-0468", "frob-lie/nc-0468", "s4_universal_is_product"),
+    ("NC-0469", "frob-lie/nc-0469", "s3_subgroup_composition"),
 ]
 
 def run_one(item):

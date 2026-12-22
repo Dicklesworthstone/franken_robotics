@@ -6,18 +6,32 @@ use frob_cert::blake3;
 use frob_cert::json::{JsonValue, parse_canonical, serialize_canonical};
 use frob_cert::limits::COMPILED_LIMITS;
 
-fn build_alias_bundle(
-    gains: &[&str],
-    bound: &str,
-    error: &str,
-    arrival: &str,
+struct AliasBundleSpec<'a> {
+    gains: &'a [&'a str],
+    bound: &'a str,
+    error: &'a str,
+    arrival: &'a str,
     merged: bool,
-    gain_a: &str,
-    gain_b: &str,
-    reason: &str,
-    probe: &str,
-    shared_reading: &str,
-) -> (Vec<u8>, Vec<u8>) {
+    gain_a: &'a str,
+    gain_b: &'a str,
+    reason: &'a str,
+    probe: &'a str,
+    shared_reading: &'a str,
+}
+
+fn build_alias_bundle(spec: &AliasBundleSpec<'_>) -> (Vec<u8>, Vec<u8>) {
+    let AliasBundleSpec {
+        gains,
+        bound,
+        error,
+        arrival,
+        merged,
+        gain_a,
+        gain_b,
+        reason,
+        probe,
+        shared_reading,
+    } = *spec;
     let mut game_fields: Vec<(String, JsonValue)> = vec![
         ("command_bound".into(), JsonValue::Str(bound.into())),
         (
@@ -270,18 +284,18 @@ fn reseal(bytes: &[u8]) -> Vec<u8> {
 #[test]
 fn alias_pair_accepts_all_valid_docking_exclusions() {
     // 1. KA-099 strict boundary (U=3/4, eps=5/16 -> residual 0, witness reading 15/16).
-    let (b99, q99) = build_alias_bundle(
-        &["1", "2"],
-        "3/4",
-        "5/16",
-        "1",
-        false,
-        "1",
-        "2",
-        "observation-overlap",
-        "5/8",
-        "15/16",
-    );
+    let (b99, q99) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "5/16",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "15/16",
+    });
     let rep99 = audit_bytes_with_query(&b99, Some(&q99), COMPILED_LIMITS, false);
     assert!(
         rep99.verdict.is_accept(),
@@ -301,33 +315,33 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
     );
 
     // 2. KA-026 third gain 33/32 at eps=1/64 -> worst-case error lb == 1/65.
-    let (b26, q26) = build_alias_bundle(
-        &["1", "33/32", "2"],
-        "3/4",
-        "1/64",
-        "1",
-        false,
-        "1",
-        "33/32",
-        "observation-overlap",
-        "5/8",
-        "65/102",
-    );
+    let (b26, q26) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "33/32", "2"],
+        bound: "3/4",
+        error: "1/64",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "33/32",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "65/102",
+    });
     // Exact midpoint of [5/8 - 1/64, 5/8 + 1/64] ∩ [165/256 - 1/64, 165/256 + 1/64]:
     // 5/8 = 160/256, 165/256; overlap is [161/256, 164/256], midpoint = 325/512!
     let _ = (b26, q26);
-    let (b26, q26) = build_alias_bundle(
-        &["1", "33/32", "2"],
-        "3/4",
-        "1/64",
-        "1",
-        false,
-        "1",
-        "33/32",
-        "observation-overlap",
-        "5/8",
-        "325/512",
-    );
+    let (b26, q26) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "33/32", "2"],
+        bound: "3/4",
+        error: "1/64",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "33/32",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "325/512",
+    });
     let rep26 = audit_bytes_with_query(&b26, Some(&q26), COMPILED_LIMITS, false);
     assert!(
         rep26.verdict.is_accept(),
@@ -343,18 +357,18 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
     );
 
     // 3. KA-025 late packet (arrival=3 > 1).
-    let (b25, q25) = build_alias_bundle(
-        &["1", "2"],
-        "3/4",
-        "0",
-        "3",
-        false,
-        "1",
-        "2",
-        "late-packet",
-        "5/8",
-        "15/16",
-    );
+    let (b25, q25) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "0",
+        arrival: "3",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "late-packet",
+        probe: "5/8",
+        shared_reading: "15/16",
+    });
     let rep25 = audit_bytes_with_query(&b25, Some(&q25), COMPILED_LIMITS, false);
     assert!(
         rep25.verdict.is_accept(),
@@ -363,18 +377,18 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
     );
 
     // 4. Merged observations channel.
-    let (bm, qm) = build_alias_bundle(
-        &["1", "2"],
-        "3/4",
-        "0",
-        "1",
-        true,
-        "1",
-        "2",
-        "merged-observations",
-        "5/8",
-        "15/16",
-    );
+    let (bm, qm) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "0",
+        arrival: "1",
+        merged: true,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "merged-observations",
+        probe: "5/8",
+        shared_reading: "15/16",
+    });
     let repm = audit_bytes_with_query(&bm, Some(&qm), COMPILED_LIMITS, false);
     assert!(
         repm.verdict.is_accept(),
@@ -383,18 +397,18 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
     );
 
     // 5. Empty probe intersection (gains 1/2 and 4 at U=1/2).
-    let (be, qe) = build_alias_bundle(
-        &["1/2", "4"],
-        "1/2",
-        "0",
-        "1",
-        false,
-        "1/2",
-        "4",
-        "empty-probe-intersection",
-        "0",
-        "0",
-    );
+    let (be, qe) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1/2", "4"],
+        bound: "1/2",
+        error: "0",
+        arrival: "1",
+        merged: false,
+        gain_a: "1/2",
+        gain_b: "4",
+        reason: "empty-probe-intersection",
+        probe: "0",
+        shared_reading: "0",
+    });
     let repe = audit_bytes_with_query(&be, Some(&qe), COMPILED_LIMITS, false);
     assert!(
         repe.verdict.is_accept(),
@@ -412,18 +426,18 @@ fn alias_pair_rejects_feasible_games_and_twenty_single_field_mutations() {
         ("merged-observations", "5/8", "15/16"),
         ("empty-probe-intersection", "0", "0"),
     ] {
-        let (b, q) = build_alias_bundle(
-            &["1", "2"],
-            "3/4",
-            "1/4",
-            "1",
-            false,
-            "1",
-            "2",
+        let (b, q) = build_alias_bundle(&AliasBundleSpec {
+            gains: &["1", "2"],
+            bound: "3/4",
+            error: "1/4",
+            arrival: "1",
+            merged: false,
+            gain_a: "1",
+            gain_b: "2",
             reason,
             probe,
-            reading,
-        );
+            shared_reading: reading,
+        });
         let rep = audit_bytes_with_query(&b, Some(&q), COMPILED_LIMITS, false);
         assert!(
             rep.verdict.is_reject(),
@@ -432,18 +446,18 @@ fn alias_pair_rejects_feasible_games_and_twenty_single_field_mutations() {
     }
 
     // 20 single-field mutations on a valid KA-099 bundle MUST ALL BE REJECTED!
-    let (valid_b, valid_q) = build_alias_bundle(
-        &["1", "2"],
-        "3/4",
-        "5/16",
-        "1",
-        false,
-        "1",
-        "2",
-        "observation-overlap",
-        "5/8",
-        "15/16",
-    );
+    let (valid_b, valid_q) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "5/16",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "15/16",
+    });
     assert!(
         audit_bytes_with_query(&valid_b, Some(&valid_q), COMPILED_LIMITS, false)
             .verdict

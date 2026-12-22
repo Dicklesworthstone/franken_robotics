@@ -106,6 +106,16 @@ fn check_planted_module_gated(lib_src: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn check_planted_env_calls(code: &str) -> Result<(), String> {
+    let stripped = code.replace("std::env::var_os(\"FROB_PLANTED\")", "");
+    if stripped.contains("std::env") || stripped.contains("env::") {
+        return Err(
+            "src/planted.rs may call only `std::env::var_os(\"FROB_PLANTED\")`".to_owned(),
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn source_scan_forbid_unsafe_and_forbidden_imports() {
     let root = crate_root();
@@ -169,14 +179,13 @@ fn source_scan_forbid_unsafe_and_forbidden_imports() {
 
         if is_planted {
             // `src/planted.rs` is compiled strictly under `#[cfg(feature = "planted")]`
-            // (enforced above with its ungated negative control) and may read only
-            // `FROB_PLANTED` and call `std::process::exit`.
+            // (enforced above with its ungated negative control), and every `env::` call
+            // in it must be literally `env::var_os("FROB_PLANTED")`.
+            check_planted_env_calls(&code).unwrap_or_else(|e| panic!("{}: {e}", rel.display()));
+            let bad_env = code.replace("FROB_PLANTED", "HOME");
             assert!(
-                !code.contains("env::vars")
-                    && !code.contains("current_dir")
-                    && !code.contains("set_var")
-                    && !code.contains("remove_var"),
-                "unexpected ambient env call in {}",
+                check_planted_env_calls(&bad_env).is_err(),
+                "negative control: env::var_os(\"HOME\") in {} must fail",
                 rel.display()
             );
         } else if !is_bin {

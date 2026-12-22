@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Unit tests and negative controls for test_product_run.py (RC2-07).
 
-The runner is driven with small executables that behave like libtest binaries: one passes, one
-fails with a panic, one is killed by a signal, one hangs past the timeout, one exits without a
-result line. Each must land in its class; no killed or unfinished binary may count as passed.
+The runner is driven with small shell programs that answer `--list --format terse [--ignored]` and
+`--exact NAME` the way libtest binaries do. Each test lands in its class: passed, failed (naming
+the test and its panic line), or not run (killed, timed out, no result line, ran nothing). No
+killed or unfinished test may count as passed.
 Run: python3 scripts/lib/tests/test_test_product_run.py
 """
 from __future__ import annotations
@@ -22,14 +23,8 @@ RUNNER = LIB_DIR / "test_product_run.py"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-import test_product_run as tpr  # noqa: E402
+import test_product_run as tpr
 
-PASSING = """running 2 tests
-test a ... ok
-test b ... ok
-
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
-"""
 FAILING = """running 2 tests
 test good ... ok
 test bad_margin ... FAILED
@@ -50,7 +45,51 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 """
 
 
-def write_exe(directory: Path, name: str, body: str) -> str:
+def ok_output(name: str) -> str:
+    return (f"\nrunning 1 test\ntest {name} ... ok\n\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n")
+
+
+def fail_output(name: str, message: str) -> str:
+    return (f"\nrunning 1 test\ntest {name} ... FAILED\n\nfailures:\n\n---- {name} stdout ----\n\n"
+            f"thread '{name}' panicked at crates/x/tests/t.rs:38:5:\n{message}\n"
+            "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\n"
+            f"failures:\n    {name}\n\n"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n")
+
+
+BEHAVIOUR = {
+    "ok": lambda n: f"cat <<'EOF'\n{ok_output(n)}EOF\n",
+    "fail": lambda n: f"cat <<'EOF'\n{fail_output(n, 'margin 0 is not > 0')}EOF\nexit 101\n",
+    "kill": lambda n: f"cat <<'EOF'\n{ok_output(n)}EOF\nkill -9 $$\n",
+    "sleep": lambda n: "sleep 30\n",
+    "silent": lambda n: "echo starting\nexit 0\n",
+    "ok-exit1": lambda n: f"cat <<'EOF'\n{ok_output(n)}EOF\nexit 1\n",
+    "nothing": lambda n: "printf '\\nrunning 0 tests\\n\\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n'\n",
+    "env": lambda n: ('[ "$(cd "$CARGO_MANIFEST_DIR" && pwd -P)" = "$(pwd -P)" ] && [ "$CARGO_PKG_NAME" = p ] '
+                      '&& [ "$FROB_X" = 1 ] && [ "$RUST_TEST_THREADS" = 1 ] || exit 3\n'
+                      f"cat <<'EOF'\n{ok_output(n)}EOF\n"),
+}
+
+
+def fake_libtest(directory: Path, name: str, tests: dict[str, str], ignored: tuple[str, ...] = (),
+                 list_rc: int = 0) -> str:
+    """A shell program that lists `tests` (plus `ignored`) and runs one with `--exact NAME`."""
+    listing = "".join(f"{t}: test\n" for t in [*tests, *ignored])
+    ignored_listing = "".join(f"{t}: test\n" for t in ignored)
+    cases = "".join(f"  {t})\n{BEHAVIOUR[b](t)}    ;;\n" for t, b in tests.items())
+    body = (f'if [ "$1" = --list ]; then\n'
+            f'  if [ "$4" = --ignored ]; then\n    cat <<\'EOF\'\n{ignored_listing}EOF\n    exit 0\n  fi\n'
+            f"  cat <<'EOF'\n{listing}EOF\n  exit {list_rc}\nfi\n"
+            '[ "$1" = --exact ] || exit 64\n'
+            f'case "$2" in\n{cases}  *)\n{BEHAVIOUR["nothing"]("")}    ;;\nesac\n')
+    path = directory / name
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+def program(directory: Path, name: str, body: str) -> str:
     path = directory / name
     path.write_text("#!/bin/sh\n" + body)
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -81,8 +120,8 @@ class Parsing(unittest.TestCase):
         self.assertIn("t.rs:38:5", failures["bad_margin"])
         self.assertIn("margin 0 is not > 0", failures["bad_margin"])
 
-    def test_output_passing(self):
-        self.assertEqual(tpr.parse_output(PASSING), (2, 0, 1, True, {}))
+    def test_list_keeps_tests_not_benchmarks(self):
+        self.assertEqual(tpr.parse_list("a: test\nm::b: test\nbig: bench\n\n"), ["a", "m::b"])
 
     def test_only_test_profile_executables(self):
         lines = [
@@ -95,6 +134,25 @@ class Parsing(unittest.TestCase):
         bins = tpr.read_artifacts(lines)
         self.assertEqual([(b.package, b.target, b.key) for b in bins], [("p", "t", "p/t")])
 
+    def test_only_one_complete_successful_build_is_accepted(self):
+        art = artifact("p", "t", "test", "/bin/true", "/w/p")
+        done = json.dumps({"reason": "build-finished", "success": True})
+        failed = json.dumps({"reason": "build-finished", "success": False})
+        self.assertEqual(len(tpr.read_artifacts([art, done])), 1)
+        for lines, why in (([art], "no build-finished"), ([art, failed], "failed build"),
+                           ([art, done, art, done], "2 build-finished"), ([art[:-9], done], "not complete JSON")):
+            with self.assertRaises(ValueError, msg=why) as cm:
+                tpr.read_artifacts(lines)
+            self.assertIn(why.split()[-1], str(cm.exception))
+
+    def test_harness_false_is_read_from_the_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Cargo.toml").write_text(
+                '[package]\nname = "p"\n[[test]]\nname = "probe"\nharness = false\n[[test]]\nname = "plain"\n')
+            self.assertFalse(tpr.uses_harness(d, "test", "probe"))
+            self.assertTrue(tpr.uses_harness(d, "test", "plain"))
+            self.assertTrue(tpr.uses_harness(d, "lib", "p"))
+
     def test_known_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "known"
@@ -106,50 +164,70 @@ class Parsing(unittest.TestCase):
 
 
 class Classification(unittest.TestCase):
+    """One test, one process: each behaviour lands in exactly one class."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.d = Path(self.dir.name)
         self.logs = self.d / "logs"
-        self.logs.mkdir()
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_body(self, body: str, timeout: float = 30.0) -> tpr.Outcome:
-        exe = write_exe(self.d, "t", body)
+    def outcome(self, behaviour: str, timeout: float = 30.0) -> tpr.TestOutcome:
+        exe = fake_libtest(self.d, "t", {"one": behaviour})
         b = tpr.Binary("p", "0.1.0", "t", "test", exe, str(self.d))
-        return tpr.run_one(b, {"FROB_X": "1"}, timeout, self.logs)
+        return tpr.run_test(b, "one", {"FROB_X": "1"}, timeout, self.logs)
 
-    def test_passing_binary_gets_cargo_environment(self):
-        out = self.run_body(
-            f"cat <<'EOF'\n{PASSING}EOF\n"
-            '[ "$(cd "$CARGO_MANIFEST_DIR" && pwd -P)" = "$(pwd -P)" ] && [ "$CARGO_PKG_NAME" = p ] && [ "$FROB_X" = 1 ] '
-            '&& [ "$RUST_TEST_THREADS" = 1 ] || exit 3\n')
-        self.assertEqual((out.status, out.passed, out.ignored), ("passed", 2, 1))
+    def test_passing_test_gets_cargo_environment(self):
+        os.environ["RUST_TEST_THREADS"] = "8"  # an inherited value must not widen a job slot
+        try:
+            self.assertEqual(self.outcome("env").status, "passed")
+        finally:
+            os.environ.pop("RUST_TEST_THREADS", None)
 
-    def test_failing_binary_names_the_test(self):
-        out = self.run_body(f"cat <<'EOF'\n{FAILING}EOF\nexit 101\n")
+    def test_failing_test_names_its_panic(self):
+        out = self.outcome("fail")
         self.assertEqual(out.status, "failed")
-        self.assertIn("bad_margin", out.failures)
+        self.assertIn("margin 0 is not > 0", out.panic)
 
-    def test_killed_binary_is_not_run_never_passed(self):
-        # Negative control: the binary prints a passing result, then is killed.
-        out = self.run_body(f"cat <<'EOF'\n{PASSING}EOF\nkill -9 $$\n")
+    def test_killed_test_is_not_run_never_passed(self):
+        # Negative control: the test prints a passing result, then its process is killed.
+        out = self.outcome("kill")
         self.assertEqual(out.status, "not-run")
         self.assertIn("signal 9", out.reason)
 
-    def test_hung_binary_times_out_as_not_run(self):
-        out = self.run_body("sleep 30\n", timeout=1.0)
+    def test_hung_test_times_out_as_not_run(self):
+        out = self.outcome("sleep", timeout=1.0)
         self.assertEqual(out.status, "not-run")
         self.assertIn("timed out", out.reason)
 
     def test_exit_without_result_line_is_not_run(self):
-        out = self.run_body("echo starting\nexit 0\n")
-        self.assertEqual(out.status, "not-run")
+        self.assertEqual(self.outcome("silent").status, "not-run")
 
     def test_nonzero_exit_after_ok_result_is_failed(self):
-        out = self.run_body(f"cat <<'EOF'\n{PASSING}EOF\nexit 1\n")
-        self.assertEqual(out.status, "failed")
+        self.assertEqual(self.outcome("ok-exit1").status, "failed")
+
+    def test_a_name_that_runs_nothing_is_not_run(self):
+        out = self.outcome("nothing")
+        self.assertEqual((out.status, out.reason), ("not-run", "ran no test"))
+
+    def test_harness_false_program_is_judged_by_exit_status(self):
+        for body, want in (("exit 0\n", "passed"), ("echo broken\nexit 1\n", "failed"), ("kill -9 $$\n", "not-run")):
+            b = tpr.Binary("p", "0.1.0", "probe", "test", program(self.d, "probe", body), str(self.d), harness=False)
+            self.assertEqual(tpr.plan_binary(b, {}).tests, [""])
+            self.assertEqual(tpr.run_test(b, "", {}, 30.0, self.logs).status, want, body)
+
+    def test_listing_skips_ignored_tests(self):
+        exe = fake_libtest(self.d, "t", {"a": "ok", "b": "ok"}, ignored=("slow",))
+        plan = tpr.plan_binary(tpr.Binary("p", "0.1.0", "t", "test", exe, str(self.d)), {})
+        self.assertEqual((plan.tests, plan.ignored, plan.reason), (["a", "b"], ["slow"], ""))
+
+    def test_failed_listing_runs_nothing(self):
+        exe = fake_libtest(self.d, "t", {"a": "ok"}, list_rc=3)
+        plan = tpr.plan_binary(tpr.Binary("p", "0.1.0", "t", "test", exe, str(self.d)), {})
+        self.assertEqual(plan.tests, [])
+        self.assertIn("exited 3", plan.reason)
 
 
 class EndToEnd(unittest.TestCase):
@@ -158,32 +236,37 @@ class EndToEnd(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.d = Path(self.dir.name)
-        good = write_exe(self.d, "good", f"cat <<'EOF'\n{PASSING}EOF\n")
-        bad = write_exe(self.d, "bad", f"cat <<'EOF'\n{FAILING}EOF\nexit 101\n")
-        slow = write_exe(self.d, "slow", "sleep 30\n")
+        good = fake_libtest(self.d, "good", {"a": "ok", "b": "ok"}, ignored=("c",))
+        bad = fake_libtest(self.d, "bad", {"good": "ok", "bad_margin": "fail"})
+        slow = fake_libtest(self.d, "slow", {"s": "sleep"})
         self.artifacts = self.d / "a.json"
         self.artifacts.write_text("\n".join([
             artifact("p", "good", "test", good, str(self.d)),
             artifact("p", "bad", "test", bad, str(self.d)),
             artifact("p", "slow", "test", slow, str(self.d)),
+            json.dumps({"reason": "build-finished", "success": True}),
         ]) + "\n")
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_runner(self, known: str) -> subprocess.CompletedProcess:
+    def run_runner(self, known: str, timeout: str = "20") -> subprocess.CompletedProcess:
         kp = self.d / "known"
         kp.write_text(known)
         return subprocess.run([sys.executable, str(RUNNER), "--artifacts", str(self.artifacts), "--root",
-                               str(self.d), "--known", str(kp), "--jobs", "2", "--timeout", "20",
+                               str(self.d), "--known", str(kp), "--jobs", "2", "--timeout", timeout,
                                "--log-dir", str(self.d / "logs"), "--summary", str(self.d / "s.json")],
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, text=True, timeout=120, check=False)
+
+    def summary(self) -> dict:
+        return json.loads((self.d / "s.json").read_text())
 
     def test_known_failure_and_skip_exit_zero(self):
         r = self.run_runner("known p/bad bad_margin frob-x-1 tracked\nskip p/slow sleeps\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        s = json.loads((self.d / "s.json").read_text())
+        s = self.summary()
         self.assertEqual((s["binaries_built"], s["binaries_run"], s["passed"], s["failed"], s["not_run"]), (3, 2, 1, 1, 1))
+        self.assertEqual((s["tests_passed"], s["tests_failed"], s["tests_not_run"], s["tests_ignored"]), (3, 1, 0, 1))
         self.assertEqual(s["unexpected"], [])
         self.assertEqual(len(s["known_still_failing"]), 1)
 
@@ -193,14 +276,39 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("FAILED p/bad bad_margin", r.stdout)
         self.assertIn("margin 0 is not > 0", r.stdout)
 
+    def test_hung_test_is_named_as_not_run(self):
+        r = self.run_runner("known p/bad bad_margin frob-x-1 tracked\n", timeout="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("NOT RUN p/slow s: timed out", r.stdout)
+        self.assertEqual(self.summary()["not_run"], 1)
+
     def test_known_failure_that_passes_is_reported(self):
         r = self.run_runner("known p/good a frob-x-2 was failing\nknown p/bad bad_margin frob-x-1 tracked\nskip p/slow sleeps\n")
         self.assertEqual(r.returncode, 1)
         self.assertIn("KNOWN FAILURE NOW PASSES p/good a", r.stdout)
 
+    def test_known_failure_the_binary_no_longer_lists_is_reported(self):
+        r = self.run_runner("known p/bad gone frob-x-3 renamed\nknown p/bad bad_margin frob-x-1 tracked\n"
+                            "known p/good c frob-x-4 ignored now\nskip p/slow sleeps\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("KNOWN LIST names p/bad gone, but the binary does not list it", r.stdout)
+        self.assertIn("KNOWN LIST names p/good c, but the binary marks it ignored", r.stdout)
+
+    def test_truncated_capture_and_missing_executables_are_refused(self):
+        whole = self.artifacts.read_text()
+        self.artifacts.write_text(whole[: whole.rindex('"executable"')])  # cut inside the last record
+        r = self.run_runner("skip p/slow sleeps\n")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("not complete JSON", r.stderr)
+        self.artifacts.write_text(whole.replace(str(self.d / "good"), str(self.d / "gone")))
+        r = self.run_runner("skip p/slow sleeps\n")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("not on this machine", r.stderr)
+
     def test_jobs_above_envelope_refused(self):
         r = subprocess.run([sys.executable, str(RUNNER), "--artifacts", str(self.artifacts), "--root", str(self.d),
-                            "--jobs", "9", "--log-dir", str(self.d / "logs")], capture_output=True, text=True)
+                            "--jobs", "9", "--log-dir", str(self.d / "logs")], capture_output=True, text=True,
+                           timeout=60, check=False)
         self.assertEqual(r.returncode, 2)
 
 

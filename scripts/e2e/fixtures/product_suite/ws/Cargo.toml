@@ -1,0 +1,5 @@
+# Two-crate fixture workspace for scripts/e2e/product_suite.sh (RC2-07): `alpha` passes,
+# `beta` has one passing and one failing integration test. The e2e copies it to scratch first.
+[workspace]
+members = ["alpha", "beta"]
+resolver = "2"

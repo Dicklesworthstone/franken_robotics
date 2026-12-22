@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Run every product test binary that one `cargo test --no-run` built, in parallel (RC2-07).
+"""Run every test of the product test binaries that one `cargo test --no-run` built (RC2-07).
 
-Input is the JSON message stream of `cargo test --workspace --no-run --message-format=json…`.
-Each test executable runs with the environment cargo would give it (cwd = its package root,
-CARGO_MANIFEST_DIR, CARGO_PKG_*, the `[env]` table of `.cargo/config.toml`, RUSTUP_TOOLCHAIN
-from `rust-toolchain.toml`), at most `--jobs` at a time with RUST_TEST_THREADS=1 each, so the
-run stays inside the machine envelope's core budget.
+Input is the JSON message stream of `cargo test --no-run --message-format=json…`. Each libtest
+binary is asked for its tests (`--list --format terse`, and with `--ignored` for the ignored ones),
+then every test that is not ignored runs as its own process (`<binary> --exact <test>`), at most
+`--jobs` at a time, with RUST_TEST_THREADS=1 and the environment cargo would give it: cwd = the
+package root, CARGO_MANIFEST_DIR, CARGO_PKG_*, the `[env]` table of `.cargo/config.toml`, and
+RUSTUP_TOOLCHAIN from `rust-toolchain.toml`. A target with `harness = false` in its Cargo.toml runs
+once with no arguments and passes when it exits 0, as under cargo.
 
-Every binary ends in exactly one class: `passed`, `failed` (a test reported FAILED, or the
-binary exited non-zero after printing its results), or `not-run` (skipped by the known list,
-timed out, killed by a signal, or exited before printing a result line). A `not-run` binary is
-never counted as passed.
+One process per test: a binary of many slow tests spreads over the job slots, the timeout applies
+per test, and a hung or killed test is reported by name.
+
+Every test ends in one class: `passed`, `failed` (FAILED, or a nonzero exit), or `not-run` (timed
+out, killed by a signal, exited without a result line, ran nothing). A binary is `failed` when any
+of its tests failed, else `not-run` when it was skipped, could not list its tests, or any test was
+not run, else `passed`. Nothing that did not run is counted as passed.
 
 The known list (`scripts/test_product.known`) has two kinds of line:
   known <package>/<target> <test name> <bead id> <reason…>   a failure that is tracked elsewhere
   skip  <package>/<target> <reason…>                         a binary this runner does not start
-A known failure that passes is reported, and fails the run, so the list cannot go stale.
+A known failure that passes, or that the binary no longer lists, fails the run, so the list cannot
+go stale.
 
 Exit status: 0 when nothing failed or was not run except what the known list names;
 1 otherwise; 2 on bad input.
@@ -40,6 +46,7 @@ RESULT_RE = re.compile(
 )
 FAILED_RE = re.compile(r"^test (\S+) \.\.\. FAILED$")
 SECTION_RE = re.compile(r"^---- (\S+) stdout ----$")
+LIST_TIMEOUT_S = 300.0
 
 
 @dataclass
@@ -50,6 +57,7 @@ class Binary:
     kind: str
     executable: str
     manifest_dir: str
+    harness: bool = True
 
     @property
     def key(self) -> str:
@@ -57,14 +65,22 @@ class Binary:
 
 
 @dataclass
-class Outcome:
+class Plan:
+    """What one binary will run: its tests (`[""]` for a harness = false program)."""
+
     binary: Binary
+    tests: list[str] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)
+    reason: str = ""  # set when the binary runs nothing: skipped, or its tests could not be listed
+
+
+@dataclass
+class TestOutcome:
+    binary: Binary
+    test: str  # "" for a harness = false program
     status: str  # passed | failed | not-run
     reason: str = ""
-    passed: int = 0
-    failed: int = 0
-    ignored: int = 0
-    failures: dict[str, str] = field(default_factory=dict)  # test name -> first panic line
+    panic: str = ""
     seconds: float = 0.0
     log: str = ""
 
@@ -82,15 +98,34 @@ def parse_package_id(pid: str) -> tuple[str, str]:
     return parts[0], parts[1] if len(parts) > 1 else ""
 
 
+def uses_harness(manifest_dir: str, kind: str, target: str) -> bool:
+    """False when the target's Cargo.toml section says `harness = false`."""
+    try:
+        data = tomllib.loads((Path(manifest_dir) / "Cargo.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return True
+    if kind in ("lib", "proc-macro", "rlib", "cdylib", "dylib", "staticlib"):
+        return data.get("lib", {}).get("harness", True) is not False
+    for section in data.get(kind, []) if isinstance(data.get(kind), list) else []:
+        if section.get("name") == target:
+            return section.get("harness", True) is not False
+    return True
+
+
 def read_artifacts(stream) -> list[Binary]:
+    """Test executables of one complete, successful build; ValueError for anything less."""
     found: dict[str, Binary] = {}
-    for line in stream:
+    finished: list[bool] = []
+    for n, line in enumerate(stream, 1):
         line = line.strip()
         if not line.startswith("{"):
             continue
         try:
             msg = json.loads(line)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
+            raise ValueError(f"build output line {n} is not complete JSON ({e.msg}); is the capture truncated?") from e
+        if msg.get("reason") == "build-finished":
+            finished.append(msg.get("success") is True)
             continue
         if msg.get("reason") != "compiler-artifact" or not msg.get("executable"):
             continue
@@ -99,9 +134,14 @@ def read_artifacts(stream) -> list[Binary]:
         name, version = parse_package_id(msg["package_id"])
         tgt = msg["target"]
         kind = tgt["kind"][0] if tgt.get("kind") else "test"
-        b = Binary(name, version, tgt["name"], kind, msg["executable"],
-                   str(Path(msg["manifest_path"]).parent))
+        manifest_dir = str(Path(msg["manifest_path"]).parent)
+        b = Binary(name, version, tgt["name"], kind, msg["executable"], manifest_dir,
+                   uses_harness(manifest_dir, kind, tgt["name"]))
         found[b.executable] = b
+    if finished != [True]:
+        state = ("has no build-finished message" if not finished else
+                 f"has {len(finished)} build-finished messages" if len(finished) > 1 else "reports a failed build")
+        raise ValueError(f"the build output {state}; only one complete, successful build is accepted")
     return sorted(found.values(), key=lambda b: (b.package, b.kind != "lib", b.target))
 
 
@@ -140,6 +180,26 @@ def cargo_env(root: Path) -> dict[str, str]:
     return env
 
 
+def binary_env(b: Binary, base_env: dict[str, str]) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(base_env)
+    major, minor, patch = (b.version.split("-")[0].split(".") + ["0", "0", "0"])[:3]
+    env.update({
+        "CARGO_MANIFEST_DIR": b.manifest_dir,
+        "CARGO_PKG_NAME": b.package,
+        "CARGO_PKG_VERSION": b.version,
+        "CARGO_PKG_VERSION_MAJOR": major,
+        "CARGO_PKG_VERSION_MINOR": minor,
+        "CARGO_PKG_VERSION_PATCH": patch,
+        "CARGO_CRATE_NAME": b.target.replace("-", "_"),
+        "RUST_TEST_THREADS": "1",  # one core per job slot, whatever the caller exported
+    })
+    deps = str(Path(b.executable).parent)
+    for var in ("DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
+        env[var] = deps + (os.pathsep + env[var] if env.get(var) else "")
+    return env
+
+
 def parse_output(text: str) -> tuple[int, int, int, bool, dict[str, str]]:
     """(passed, failed, ignored, saw a result line, failing test -> first panic line)."""
     passed = failed = ignored = 0
@@ -171,28 +231,49 @@ def parse_output(text: str) -> tuple[int, int, int, bool, dict[str, str]]:
     return passed, failed, ignored, saw, {t: panics.get(t, "") for t in failing}
 
 
-def run_one(b: Binary, base_env: dict[str, str], timeout: float, log_dir: Path) -> Outcome:
-    env = dict(os.environ)
-    env.update(base_env)
-    major, minor, patch = (b.version.split("-")[0].split(".") + ["0", "0", "0"])[:3]
-    env.update({
-        "CARGO_MANIFEST_DIR": b.manifest_dir,
-        "CARGO_PKG_NAME": b.package,
-        "CARGO_PKG_VERSION": b.version,
-        "CARGO_PKG_VERSION_MAJOR": major,
-        "CARGO_PKG_VERSION_MINOR": minor,
-        "CARGO_PKG_VERSION_PATCH": patch,
-        "CARGO_CRATE_NAME": b.target.replace("-", "_"),
-        "RUST_TEST_THREADS": env.get("RUST_TEST_THREADS", "1"),
-    })
-    deps = str(Path(b.executable).parent)
-    for var in ("DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
-        env[var] = deps + (os.pathsep + env[var] if env.get(var) else "")
-    log = log_dir / (b.key.replace("/", "__") + ".log")
+def parse_list(text: str) -> list[str]:
+    """Test names from `--list --format terse` (benchmarks are not tests)."""
+    return [line[: -len(": test")] for line in text.splitlines() if line.endswith(": test")]
+
+
+def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
+    if not b.harness:
+        return Plan(b, [""])
+    env = binary_env(b, base_env)
+    lists = []
+    for extra in ([], ["--ignored"]):
+        try:
+            r = subprocess.run([b.executable, "--list", "--format", "terse", *extra], cwd=b.manifest_dir, env=env,
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                               timeout=LIST_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            return Plan(b, reason=f"listing its tests timed out after {LIST_TIMEOUT_S:.0f} s")
+        except OSError as e:
+            return Plan(b, reason=f"could not start: {e}")
+        if r.returncode != 0:
+            last = (r.stderr.strip().splitlines() or [""])[-1]
+            return Plan(b, reason=f"listing its tests exited {r.returncode}: {last}")
+        lists.append(parse_list(r.stdout))
+    listed, ignored = lists
+    skip = set(ignored)
+    return Plan(b, [t for t in listed if t not in skip], ignored)
+
+
+def safe_name(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.:-]", "_", s) or "main"
+
+
+def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log_dir: Path) -> TestOutcome:
+    log = log_dir / safe_name(b.key.replace("/", "__")) / (safe_name(test) + ".log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [b.executable] if test == "" else [b.executable, "--exact", test]
     start = time.monotonic()
     with open(log, "w") as out:
-        proc = subprocess.Popen([b.executable], cwd=b.manifest_dir, env=env, stdout=out,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            proc = subprocess.Popen(cmd, cwd=b.manifest_dir, env=binary_env(b, base_env), stdin=subprocess.DEVNULL,
+                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            return TestOutcome(b, test, "not-run", f"could not start: {e}", log=str(log))
         try:
             rc = proc.wait(timeout=timeout)
             reason = ""
@@ -201,18 +282,26 @@ def run_one(b: Binary, base_env: dict[str, str], timeout: float, log_dir: Path) 
             proc.wait()
             rc, reason = None, f"timed out after {timeout:.0f} s"
     secs = time.monotonic() - start
-    passed, failed, ignored, saw, failures = parse_output(log.read_text(errors="replace"))
-    o = Outcome(b, "passed", "", passed, failed, ignored, failures, secs, str(log))
+    text = log.read_text(errors="replace")
+    o = TestOutcome(b, test, "passed", "", "", secs, str(log))
     if rc is None:
         o.status, o.reason = "not-run", reason
     elif rc < 0:
         o.status, o.reason = "not-run", f"killed by signal {-rc}"
-    elif not saw:
-        o.status, o.reason = "not-run", f"exited {rc} before printing a result line"
-    elif failures or failed or rc != 0:
-        o.status = "failed"
-        if not failures:
-            o.reason = f"exited {rc} with {failed} failed and no FAILED line"
+    elif test == "":
+        if rc != 0:
+            o.status, o.reason = "failed", f"exited {rc}"
+            o.panic = next((l.strip() for l in reversed(text.splitlines()) if l.strip()), "")
+    else:
+        passed, failed, _, saw, failures = parse_output(text)
+        if not saw:
+            o.status, o.reason = "not-run", f"exited {rc} before printing a result line"
+        elif failed or failures:
+            o.status, o.panic = "failed", failures.get(test, "")
+        elif passed == 0:
+            o.status, o.reason = "not-run", "ran no test"
+        elif rc != 0:
+            o.status, o.reason = "failed", f"exited {rc} after its test passed"
     return o
 
 
@@ -222,7 +311,7 @@ def main() -> int:
     ap.add_argument("--root", required=True, type=Path, help="workspace root (for .cargo/config.toml)")
     ap.add_argument("--known", type=Path, default=None)
     ap.add_argument("--jobs", type=int, default=8)
-    ap.add_argument("--timeout", type=float, default=1800.0, help="seconds per binary")
+    ap.add_argument("--timeout", type=float, default=1800.0, help="seconds per test")
     ap.add_argument("--log-dir", required=True, type=Path)
     ap.add_argument("--summary", type=Path, default=None, help="write a JSON summary here")
     args = ap.parse_args()
@@ -239,51 +328,72 @@ def main() -> int:
     if not binaries:
         print("test_product: the build listed no test executables", file=sys.stderr)
         return 2
+    missing = [b.executable for b in binaries if not Path(b.executable).is_file()]
+    if missing:
+        print(f"test_product: {len(missing)} test executables of the build are not on this machine "
+              f"(first: {missing[0]}); run the tests where they were built", file=sys.stderr)
+        return 2
     args.log_dir.mkdir(parents=True, exist_ok=True)
     base_env = cargo_env(args.root)
     started = time.monotonic()
-    to_run = [b for b in binaries if b.key not in skips]
-    outcomes = [Outcome(b, "not-run", f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
-    # Longest-known first would need history; package order keeps logs predictable.
+    plans = [Plan(b, reason=f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
     with ThreadPoolExecutor(args.jobs) as pool:
-        outcomes += list(pool.map(lambda b: run_one(b, base_env, args.timeout, args.log_dir), to_run))
+        plans += list(pool.map(lambda b: plan_binary(b, base_env), [b for b in binaries if b.key not in skips]))
+        units = [(p.binary, t) for p in plans if not p.reason for t in p.tests]
+        outcomes = list(pool.map(lambda u: run_test(u[0], u[1], base_env, args.timeout, args.log_dir), units))
     wall = time.monotonic() - started
 
+    by_key: dict[str, list[TestOutcome]] = {}
+    for o in outcomes:
+        by_key.setdefault(o.binary.key, []).append(o)
+    status: dict[str, str] = {}
     unexpected: list[str] = []
     still_known: list[str] = []
     now_passing: list[str] = []
-    for o in sorted(outcomes, key=lambda o: o.binary.key):
-        k = o.binary.key
+    for p in sorted(plans, key=lambda p: p.binary.key):
+        k = p.binary.key
+        results = by_key.get(k, [])
+        if p.reason:
+            status[k] = "not-run"
+            if not p.reason.startswith("skipped"):
+                unexpected.append(f"NOT RUN {k}: {p.reason}")
+            continue
+        status[k] = ("failed" if any(o.status == "failed" for o in results)
+                     else "not-run" if any(o.status == "not-run" for o in results) else "passed")
         expected = known.get(k, {})
-        for test, panic in o.failures.items():
-            if test in expected:
-                still_known.append(f"{k} {test} ({expected[test]})")
-            else:
-                unexpected.append(f"FAILED {k} {test}: {panic or '(no panic line)'}")
-        if o.status == "failed" and not o.failures:
-            unexpected.append(f"FAILED {k}: {o.reason}")
-        if o.status == "not-run" and not o.reason.startswith("skipped"):
-            unexpected.append(f"NOT RUN {k}: {o.reason}")
-        if o.status != "not-run":
-            for test, why in expected.items():
-                if test not in o.failures:
-                    now_passing.append(f"{k} {test} ({why})")
+        for o in results:
+            name = f"{k} {o.test}" if o.test else k
+            if o.status == "failed" and o.test in expected:
+                still_known.append(f"{name} ({expected[o.test]})")
+            elif o.status == "failed":
+                detail = o.panic or "(no panic line)"
+                unexpected.append(f"FAILED {name}: {o.reason + ': ' if o.reason else ''}{detail}")
+            elif o.status == "not-run":
+                unexpected.append(f"NOT RUN {name}: {o.reason}")
+            elif o.test in expected:
+                now_passing.append(f"{name} ({expected[o.test]})")
+        for test in expected:
+            if test not in p.tests:
+                where = "marks it ignored" if test in p.ignored else "does not list it"
+                unexpected.append(f"KNOWN LIST names {k} {test}, but the binary {where}")
     for key in known:
-        if key not in {b.key for b in binaries}:
+        if key not in status:
             unexpected.append(f"KNOWN LIST names {key}, which the build did not produce")
 
-    count = lambda s: sum(1 for o in outcomes if o.status == s)
+    count = lambda s: sum(1 for v in status.values() if v == s)
+    tests = lambda s: sum(1 for o in outcomes if o.status == s)
     summary = {
         "schema": "frob.test-product/1",
         "binaries_built": len(binaries),
-        "binaries_run": len(to_run),
+        "binaries_run": len(binaries) - len(skips.keys() & status.keys()),
         "passed": count("passed"),
         "failed": count("failed"),
         "not_run": count("not-run"),
-        "skipped": sorted(f"{k}: {r}" for k, r in skips.items()),
-        "tests_passed": sum(o.passed for o in outcomes),
-        "tests_failed": sum(o.failed for o in outcomes),
-        "tests_ignored": sum(o.ignored for o in outcomes),
+        "skipped": sorted(f"{k}: {r}" for k, r in skips.items() if k in status),
+        "tests_passed": tests("passed"),
+        "tests_failed": tests("failed"),
+        "tests_not_run": tests("not-run"),
+        "tests_ignored": sum(len(p.ignored) for p in plans),
         "unexpected": unexpected,
         "known_still_failing": still_known,
         "known_now_passing": now_passing,
@@ -291,9 +401,10 @@ def main() -> int:
     }
     if args.summary:
         args.summary.write_text(json.dumps(summary, indent=1) + "\n")
-    print(f"test_product: {len(binaries)} binaries built, {len(to_run)} run, {summary['passed']} passed, "
-          f"{summary['failed']} failed, {summary['not_run']} not run; tests {summary['tests_passed']} passed, "
-          f"{summary['tests_failed']} failed, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
+    print(f"test_product: {summary['binaries_built']} binaries built, {summary['binaries_run']} run, "
+          f"{summary['passed']} passed, {summary['failed']} failed, {summary['not_run']} not run; "
+          f"tests {summary['tests_passed']} passed, {summary['tests_failed']} failed, "
+          f"{summary['tests_not_run']} not run, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
     for line in summary["skipped"]:
         print(f"  skipped {line}")
     for line in still_known:

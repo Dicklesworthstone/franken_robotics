@@ -110,9 +110,14 @@ fn make_synth_repo(tag: &str, frob_lie_deps: &str, frob_lie_src: &str) -> PathBu
         "toolchain = \"nightly-2026-07-06\"\n\n[[foundation]]\nid = \"FD-FSIM\"\nname = \"frankensim\"\nposture = \"consume-path\"\npath = \"../frankensim\"\ngit_rev = \"{SAMPLE_GIT_REV}\"\ntoolchain = \"nightly-2026-07-06\"\nfeatures = [\"referee\"]\nconfined_to = [\"frob-fsim\", \"bedrock-direct\"]\nadmission_gate = \"INT-FSIM-01\"\nreceipt = \"{SAMPLE_RECEIPT}\"\nfallback = \"synthetic\"\n"
     );
     write_file(&repo.join("franken-stack.lock"), &lock_toml);
-    copy_file(
-        &repo_root().join("crates/frob-fsim/contract.toml"),
+    let real_contract = fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
+        .expect("read real crates/frob-fsim/contract.toml");
+    let bd_start = real_contract
+        .find("[bedrock_direct]")
+        .expect("real crates/frob-fsim/contract.toml must contain [bedrock_direct]");
+    write_file(
         &repo.join("crates/frob-fsim/contract.toml"),
+        &real_contract[bd_start..],
     );
 
     let out = Command::new("cargo")

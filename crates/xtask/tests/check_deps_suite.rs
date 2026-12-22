@@ -65,6 +65,41 @@ fn write_file(path: &Path, content: &str) {
     fs::write(path, content).expect("write fixture file");
 }
 
+fn ensure_manifestless_frob_fsim_excluded(repo: &Path) {
+    if !repo.join("crates/frob-fsim/contract.toml").is_file()
+        || repo.join("crates/frob-fsim/Cargo.toml").is_file()
+    {
+        return;
+    }
+    let ws_manifest = repo.join("Cargo.toml");
+    let Ok(toml) = fs::read_to_string(&ws_manifest) else {
+        return;
+    };
+    if !toml.contains("\"crates/*\"") || toml.contains("\"crates/frob-fsim\"") {
+        return;
+    }
+    let updated = if let Some(idx) = toml.find("exclude = [") {
+        let insert_at = idx + "exclude = [".len();
+        let after = &toml[insert_at..];
+        let sep = if after.trim_start().starts_with(']') {
+            ""
+        } else {
+            ", "
+        };
+        format!("{}\"crates/frob-fsim\"{sep}{after}", &toml[..insert_at])
+    } else if let Some(idx) = toml.find("[workspace]\n") {
+        let insert_at = idx + "[workspace]\n".len();
+        format!(
+            "{}exclude = [\"crates/frob-fsim\"]\n{}",
+            &toml[..insert_at],
+            &toml[insert_at..]
+        )
+    } else {
+        return;
+    };
+    write_file(&ws_manifest, &updated);
+}
+
 fn rules_of(findings: &[Finding]) -> Vec<&'static str> {
     findings.iter().map(|f| f.rule).collect()
 }
@@ -150,8 +185,12 @@ impl SuiteEnv {
             let real_contract =
                 fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
                     .expect("read real crates/frob-fsim/contract.toml");
-            write_file(&contract_dst, &real_contract);
+            let bd_start = real_contract
+                .find("[bedrock_direct]")
+                .expect("real crates/frob-fsim/contract.toml must contain [bedrock_direct]");
+            write_file(&contract_dst, &real_contract[bd_start..]);
         }
+        ensure_manifestless_frob_fsim_excluded(&self.repo);
     }
 
     fn copy_real_stack_lock(&self) {
@@ -173,6 +212,9 @@ impl SuiteEnv {
     }
 
     fn generate_lockfile(&self, ws_dir: &Path) {
+        if ws_dir == self.repo {
+            ensure_manifestless_frob_fsim_excluded(&self.repo);
+        }
         self.write_cargo_config();
         let out = Command::new("cargo")
             .current_dir(ws_dir)

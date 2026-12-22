@@ -25,6 +25,15 @@ mod tree;
 #[path = "src/envelope/validate.rs"]
 mod validate;
 
+/// Build scripts must ignore `FROB_PLANTED` so runtime defects never bake into
+/// `$OUT_DIR/verbs_table.rs` across subsequent clean builds (`RC2-43`).
+mod planted {
+    #[inline]
+    pub(crate) fn is_active(_id: &str) -> bool {
+        false
+    }
+}
+
 mod envelope {
     pub(crate) use super::{tree::Tree, validate::Schema};
 }

@@ -15,3 +15,10 @@ pub const CATALOG: Catalog = Catalog::new(
     ],
     &[],
 );
+
+/// Runtime check for one `frob-verbs` planted defect (always `false` in `build.rs`).
+#[must_use]
+#[inline]
+pub fn is_active(id: &str) -> bool {
+    frob_core::planted!(CATALOG, id)
+}

@@ -4161,7 +4161,14 @@ mod tests {
             ),
         ] {
             let mut findings = Vec::new();
-            scan_forbidden_std_paths(src, "crates/frob-cert/src/lib.rs", false, &mut findings);
+            scan_forbidden_std_paths(
+                src,
+                src,
+                "crates/frob-cert/src/lib.rs",
+                false,
+                false,
+                &mut findings,
+            );
             assert!(
                 findings
                     .iter()
@@ -4172,10 +4179,13 @@ mod tests {
 
         // Benign CLI binary argv + ExitCode remains clean.
         let mut clean = Vec::new();
+        let bin_argv = "use std::process::ExitCode;\nfn main() -> ExitCode { let _ = std::env::args_os(); ExitCode::SUCCESS }\n";
         scan_forbidden_std_paths(
-            "use std::process::ExitCode;\nfn main() -> ExitCode { let _ = std::env::args_os(); ExitCode::SUCCESS }\n",
+            bin_argv,
+            bin_argv,
             "crates/frob-cert/src/bin/frob-verify.rs",
             true,
+            false,
             &mut clean,
         );
         assert!(

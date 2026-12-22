@@ -737,6 +737,11 @@ pub struct Row {
     /// Why a defining field changed, with its date. The identifier check of frob-conformance
     /// requires it; empty when nothing changed.
     pub amendment: String,
+    /// Optional formula key linking rows that serve one formula with distinct illustrative cards
+    /// (`N38b-48`); empty when unset.
+    pub formula: String,
+    /// Optional card constants block (`N38b-48`); empty when unset.
+    pub constants: BTreeMap<String, String>,
 }
 
 impl Row {
@@ -762,7 +767,30 @@ impl Row {
             && self.slug == other.slug
             && self.safe == other.safe
             && self.amendment == other.amendment
+            && self.formula == other.formula
+            && self.constants == other.constants
     }
+}
+
+/// Compare two row `constants` blocks semantically: identical key sets with exact rational
+/// equality (`BigRat::from_str_exact`) when both values parse as numbers, else trimmed string
+/// equality (`N38b-48`, `ADR-GAUNT-06`).
+#[must_use]
+pub fn constants_equal(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().all(|(k, va)| {
+        b.get(k).is_some_and(|vb| {
+            match (
+                BigRat::from_str_exact(va.trim()),
+                BigRat::from_str_exact(vb.trim()),
+            ) {
+                (Ok(ra), Ok(rb)) => ra.cmp_val(&rb) == Ordering::Equal,
+                _ => va.trim() == vb.trim(),
+            }
+        })
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -855,6 +883,11 @@ impl KnownAnswers {
                 Some(b) => return Err(rf.err(format!("invalid `safe` `{b}`"))),
             };
             let amendment = rf.opt_str("amendment")?.unwrap_or_default();
+            let formula = rf.opt_str("formula")?.unwrap_or_default();
+            let constants = match rf.opt_tbl("constants")? {
+                Some(tbl) => rf.check(parse_constants(file, &rl, tbl))?,
+                None => BTreeMap::new(),
+            };
             rf.finish()?;
             rows.push(Row {
                 id,
@@ -875,10 +908,39 @@ impl KnownAnswers {
                 slug,
                 safe,
                 amendment,
+                formula,
+                constants,
             });
         }
         Ok(Self { rows })
     }
+}
+
+fn parse_constants(
+    file: &str,
+    row: &str,
+    tbl: Table,
+) -> Result<BTreeMap<String, String>, RegistryError> {
+    let mut out = BTreeMap::new();
+    for (k, sp) in tbl.iter() {
+        let val = match &sp.value {
+            Value::Str(s) => s.clone(),
+            Value::Int(i) => i.to_string(),
+            Value::Bool(b) => b.to_string(),
+            other => {
+                return Err(RegistryError::new(
+                    file,
+                    Some(row),
+                    format!(
+                        "`constants.{k}` expected string, int, or bool, found {}",
+                        other.type_name()
+                    ),
+                ));
+            }
+        };
+        out.insert(k.clone(), val);
+    }
+    Ok(out)
 }
 
 fn parse_truth(file: &str, row: &str, tbl: Table) -> Result<Truth, RegistryError> {

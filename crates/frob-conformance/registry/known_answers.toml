@@ -3337,7 +3337,7 @@ slug = ""
 id = "KA-185"
 section = "C-38"
 owner = "GATE-SINEW-05"
-fixture = "thermal-runaway-half-watt"
+fixture = "thermal-runaway/construction-card"
 same_as = ""
 case = "Thermal runaway with R₀ = 0.1 Ω, α = 0.0039 K⁻¹ and G_th = 0.5 W/K"
 truth = { kind = "text", value = "Critical current √(0.5/0.00039) ≈ 35.8 A; below it the temperature follows the closed-form approach to T_amb + i²·R₀·(1 + α·(T_amb − T₀))/(G_th − i²·R₀·α); above it the closed-form exponential growth; the time to a limit temperature is computed from the fixture's own parameters at the gate" }
@@ -3345,11 +3345,14 @@ tolerance = { kind = "rel", value = "0.005" }
 tier = "G1"
 sites = ["referee"]
 control = { text = "Mutant `constant_resistance`, which shows no runaway at 40 A", nc = ["NC-1453"] }
-derivation = "docs/derivations/c28-c40.md"
+derivation = "docs/derivations/thermal-runaway/construction-card.md"
 label = "DESIGN TARGET"
 due = "M1"
 printed = ""
 slug = ""
+amendment = "2026-12-22: N38b-48 set explicit illustrative-card fixture identity, thermal-critical-current formula link, card constants, and per-card derivation"
+formula = "thermal-critical-current"
+constants = { G = "0.5", R_0 = "0.1", alpha = "0.0039" }
 
 [[ka]]
 id = "KA-186"
@@ -5443,7 +5446,7 @@ slug = ""
 id = "KA-302"
 section = "§15.6"
 owner = "GATE-SINEW-04"
-fixture = "sinew-backlash-closure"
+fixture = "backlash-closure/actuator-card"
 same_as = ""
 case = "A rotor of reflected inertia J₁ = N²·J_r closing the gap at relative speed Δω onto a link of inertia J₂ at rest, no restitution"
 truth = { kind = "text", value = "Common speed J₁·Δω/(J₁ + J₂); energy lost ½·J₁·J₂/(J₁ + J₂)·Δω². With N = 9, J_r = 10⁻⁴ kg·m², J₂ = 0.02 kg·m², Δω = 2 rad/s (illustrative): 0.577 rad/s and 0.0115 J" }
@@ -5451,11 +5454,14 @@ tolerance = { kind = "gate", id = "GATE-SINEW-04" }
 tier = "G1"
 sites = ["host", "referee", "strict", "lockstep", "cuda", "metal"]
 control = { text = "Backlash as a dead zone, which produces no impact (plant N15a-12:mutant-backlash-deadzone, GATE-SINEW-04)", nc = [] }
-derivation = "docs/derivations/sinew-backlash-closure.md"
+derivation = "docs/derivations/backlash-closure/actuator-card.md"
 label = "DESIGN"
 due = "M1"
 printed = ""
 slug = ""
+amendment = "2026-12-22: N38b-48 set explicit illustrative-card fixture identity, inelastic-closure formula link, card constants, and per-card derivation"
+formula = "inelastic-closure"
+constants = { J_2 = "0.02", J_r = "1e-4", N = "9", delta_omega = "2" }
 
 [[ka]]
 id = "KA-303"
@@ -5551,7 +5557,7 @@ slug = ""
 id = "KA-308"
 section = "§15.7"
 owner = "GATE-SINEW-05"
-fixture = "sinew-thermal-card"
+fixture = "thermal-runaway/chapter-card"
 same_as = ""
 case = "Thermal runaway threshold"
 truth = { kind = "text", value = "No equilibrium for s ≥ G; I_crit = √(G/(R₀·α)) = 31.9 A for the card" }
@@ -5559,11 +5565,14 @@ tolerance = { kind = "gate", id = "GATE-SINEW-05" }
 tier = "G1"
 sites = ["host"]
 control = { text = "The constant-resistance model, which has no such current (plant N15a-14:mutant-thermal-const-r, GATE-SINEW-05)", nc = [] }
-derivation = "docs/derivations/sinew-thermal-card.md"
+derivation = "docs/derivations/thermal-runaway/chapter-card.md"
 label = "DESIGN"
 due = "M1"
 printed = ""
 slug = ""
+amendment = "2026-12-22: N38b-48 set explicit illustrative-card fixture identity, thermal-critical-current formula link, card constants, and per-card derivation"
+formula = "thermal-critical-current"
+constants = { G = "0.80", R_0 = "0.20", alpha = "0.00393" }
 
 [[ka]]
 id = "KA-309"
@@ -6791,6 +6800,9 @@ label = "DESIGN"
 due = "M2"
 printed = ""
 slug = ""
+amendment = "2026-12-22: N38b-48 added inelastic-closure formula link and illustrative-card constants block"
+formula = "inelastic-closure"
+constants = { J_2 = "0.05", J_r = "1e-4", N = "10", beta_deg = "0.5", omega_0 = "5" }
 
 [[ka]]
 id = "KA-404"

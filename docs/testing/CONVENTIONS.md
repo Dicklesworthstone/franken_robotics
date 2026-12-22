@@ -99,7 +99,7 @@ A second physical copy of any registry, or a chapter-private registry file or ro
 ### Parsed Record Summaries
 
 - **`KnownAnswers::get(id_or_slug) -> Row` (`N38a-12`):**
-  - Fields: `id`, `section`, `owner`, `fixture`, `same_as`, `case`, `truth { kind, value }`, `tolerance`, `tier`, `sites`, `control { text, nc, removed_check }`, `derivation`, `label`, `due`, `printed`, `slug`, `safe` (`Option<Safe>`: `"higher"` | `"lower"`).
+  - Fields: `id`, `section`, `owner`, `fixture`, `same_as`, `case`, `truth { kind, value }`, `tolerance`, `tier`, `sites`, `control { text, nc, removed_check }`, `derivation`, `label`, `due`, `printed`, `slug`, `safe` (`Option<Safe>`: `"higher"` | `"lower"`), and optional `formula` (string) and `constants` (table of card constants) linking distinct illustrative cards that serve one formula (`N38b-48`).
   - A row may also carry `amendment`, a string: the dated note that the identifier check requires when a row's defining fields change. The loader checks only that it is a string; the identifier check reads it from the TOML.
   - Late rows before number allocation may carry `id = ""` when `slug` is non-empty; `KnownAnswers::get` resolves such rows by `slug`, and a row with both `id` and `slug` empty is a load error.
   - `Tolerance` variants: `Exact | Abs(q) | Rel(q) | PrintedDigits(n) | Gate(id) | ToSet`.

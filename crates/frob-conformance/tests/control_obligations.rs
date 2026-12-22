@@ -129,6 +129,8 @@ fn synthetic_numeric_row(
         printed: String::new(),
         slug: String::new(),
         amendment: String::new(),
+        formula: String::new(),
+        constants: std::collections::BTreeMap::new(),
         safe,
     }
 }

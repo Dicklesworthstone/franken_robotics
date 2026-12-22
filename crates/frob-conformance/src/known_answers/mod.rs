@@ -18,6 +18,7 @@ pub mod conventions_to_skeleton_controls;
 pub mod coverage;
 pub mod decide_controls;
 pub mod derivation;
+pub mod illustrative;
 pub mod printout;
 pub mod validate;
 
@@ -104,6 +105,17 @@ pub use decide_controls::{
 pub use derivation::{
     ConditionalOn, DerivationFile, DerivationFrontMatter, RereadRecord, ServedRowEntry,
     derivation_body_hash, load_derivation_file, parse_derivation_bytes, split_front_matter,
+};
+pub use illustrative::{
+    FIXTURE_BACKLASH_ACTUATOR, FIXTURE_BACKLASH_CONTACT, FIXTURE_THERMAL_ADOPTED,
+    FIXTURE_THERMAL_CHAPTER, FIXTURE_THERMAL_CONSTRUCTION, FORMULA_DERIVATION_DIR,
+    FORMULA_INELASTIC_CLOSURE, FORMULA_THERMAL_CRITICAL_CURRENT, FormulaGroupSummary,
+    FormulaRowSummary, InelasticClosureCard, InelasticClosureResult, RowCardCheck,
+    ThermalCriticalCurrentCard, ValueCheck, adopted_thermal_card, adopted_thermal_slope_w_per_k,
+    check_illustrative_card_against_row, check_illustrative_same_as_and_count,
+    eval_inelastic_closure, eval_thermal_critical_current, formula_derivation_path,
+    formula_listing_json, formula_listings, formula_rows_have_distinct_cards,
+    inelastic_closure_card_from_row, thermal_card_from_row, validate_formula_derivations,
 };
 pub use printout::{
     COVERAGE_PRINTOUT_PATH, PLAN_TIME_CHAPTERS, SUITE_PRINTOUT_PATH, chapter_for_row,
@@ -281,6 +293,17 @@ pub fn format_row_toml(row: &Row) -> String {
     }
     if !row.amendment.is_empty() {
         let _ = writeln!(out, "amendment = {}", toml_str(&row.amendment));
+    }
+    if !row.formula.is_empty() {
+        let _ = writeln!(out, "formula = {}", toml_str(&row.formula));
+    }
+    if !row.constants.is_empty() {
+        let parts: Vec<String> = row
+            .constants
+            .iter()
+            .map(|(k, v)| format!("{} = {}", toml_key(k), toml_str(v)))
+            .collect();
+        let _ = writeln!(out, "constants = {{ {} }}", parts.join(", "));
     }
     out
 }

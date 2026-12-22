@@ -1194,6 +1194,7 @@ fn validate_rows_inner(
         )?;
     }
     let same_as = validate_same_as(rows, opts.file)?;
+    crate::known_answers::illustrative::formula_rows_have_distinct_cards(rows, opts.file)?;
     let tier_counts = validate_tier_sites_and_refs(rows, opts.file, opts.controls, opts.relations)?;
 
     // Lazily load pilot register from `opts.root` only if no override was passed AND a FACT row

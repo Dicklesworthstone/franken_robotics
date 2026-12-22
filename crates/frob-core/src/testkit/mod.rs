@@ -28,5 +28,5 @@ pub use registry::{
     ControlState, Controls, Counterexample, Counterexamples, KaCheckResult, KaStatus, KnownAnswers,
     LastSeen, ObligationReason, Observed, PlanCase, Plant, RegistryError, RelationMutation,
     RelationRow, Relations, Row, Safe, Tolerance, Truth, assert_ka, assert_ka_with_evidence,
-    control, control_expect,
+    constants_equal, control, control_expect,
 };

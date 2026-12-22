@@ -1114,6 +1114,8 @@ fn cx_400_safe_side_flagged() {
         printed: String::new(),
         slug: String::new(),
         amendment: String::new(),
+        formula: String::new(),
+        constants: std::collections::BTreeMap::new(),
         safe: Some(Safe::Higher),
     };
 

@@ -142,7 +142,10 @@ fn prepare_at(
     } = prepare(&file, is_mjcf, robot == Some(SceneRobot::G1), flat, hold)?;
 
     let facts = scene.facts().clone();
-    let (num_s, den_s, h) = step_length(facts.file_step_s)?;
+    // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
+    // note saying so.
+    let (num_s, den_s, h) = step_length(facts.step_s)?;
+    let profile_digest = scene.profile().digest();
     let seconds = string("seconds").unwrap_or("2");
     let steps = steps_of(seconds, (num_s as u128, den_s as u128)).ok_or_else(|| {
         bad_input(
@@ -178,6 +181,7 @@ fn prepare_at(
         steps,
         seed,
         cone: facts.cone.as_str(),
+        contact_profile: (&scene.profile().name, &profile_digest),
         ground,
         start_digest: &start_digest,
         control: &named,
@@ -251,6 +255,7 @@ fn finish_scene(
         start,
         ledger,
     } = checked;
+    let (profile_name, profile_digest) = (scene.profile().name.clone(), scene.profile().digest());
     let manifest = SceneManifest {
         design: &name,
         model_id: &model_id,
@@ -259,6 +264,7 @@ fn finish_scene(
         steps,
         seed,
         cone: facts.cone.as_str(),
+        contact_profile: (&profile_name, &profile_digest),
         ground,
         start_digest: &start_digest,
         control: &named,
@@ -285,7 +291,7 @@ fn finish_scene(
     } else {
         [0.0, 0.0, 1.0]
     };
-    let step_s = facts.file_step_s;
+    let step_s = facts.step_s;
     let window = ((SUPPORT_WINDOW_S / step_s) as i64).clamp(1, steps) as usize;
     let mut support = VecDeque::with_capacity(window);
     let mut totals = Totals::default();
@@ -342,6 +348,13 @@ fn finish_scene(
         ),
         ("step_s", Tree::Arr(vec![num(num_s), num(den_s)])),
         ("cone", text(facts.cone.as_str())),
+        (
+            "contact_profile",
+            object([
+                ("name", text(&profile_name)),
+                ("digest", text(&profile_digest)),
+            ]),
+        ),
         (
             "ground",
             ground.map_or(Tree::Null, |(height, friction)| {

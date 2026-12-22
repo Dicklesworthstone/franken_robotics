@@ -57,7 +57,7 @@
     "scene": {
       "type": "object",
       "description": "Present on runs with contact.",
-      "required": ["design", "links", "nq", "nv", "mass_kg", "gravity_m_s2", "step_s", "cone", "ground", "servos", "control", "support", "base", "contacts", "energy_j"],
+      "required": ["design", "links", "nq", "nv", "mass_kg", "gravity_m_s2", "step_s", "cone", "contact_profile", "ground", "servos", "control", "support", "base", "contacts", "energy_j"],
       "properties": {
         "design": {"type": "string", "description": "Catalog name, or file: and the BLAKE3 digest of the robot file."},
         "links": {"type": "integer", "minimum": 1},
@@ -67,6 +67,7 @@
         "gravity_m_s2": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
         "step_s": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
         "cone": {"enum": ["elliptic", "pyramidal"], "description": "Shape of the friction limit in the contact solve."},
+        "contact_profile": {"type": "object", "description": "The contact profile of registries/contact_profiles.toml that the run was solved with.", "required": ["name", "digest"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "BLAKE3 of every setting of the contact solve, the step included."}}},
         "ground": {
           "description": "The floor that scene flat added.",
           "type": ["object", "null"],

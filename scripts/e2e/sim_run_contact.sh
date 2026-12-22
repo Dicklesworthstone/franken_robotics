@@ -44,6 +44,7 @@ stands() {
   e2e_assert_close "$1_floor_carries_the_weight:no-floor:loose-joints" "${share}" 1 abs 0.01
   e2e_assert_close "$1_base_stays_up:no-floor:loose-joints" "${rise}" 0 abs 0.02 m
   e2e_assert_json "$1_cone" /result/scene/cone elliptic
+  e2e_assert_json "$1_contact_profile" /result/scene/contact_profile/name round-newton
 }
 
 e2e_step g1 "The G1 stands on a flat floor for 2 s"

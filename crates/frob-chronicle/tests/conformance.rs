@@ -54,6 +54,7 @@ fn scene_manifest_separates_every_field() {
         steps: 1000,
         seed: 0,
         cone: "elliptic",
+        contact_profile: ("round-newton", "profile-digest"),
         ground: Some((-0.8, 0.8)),
         start_digest: "start",
         control: &control,
@@ -85,6 +86,14 @@ fn scene_manifest_separates_every_field() {
         SceneManifest { seed: 1, ..base() },
         SceneManifest {
             cone: "pyramidal",
+            ..base()
+        },
+        SceneManifest {
+            contact_profile: ("round-pgs-noslip-stiff", "profile-digest"),
+            ..base()
+        },
+        SceneManifest {
+            contact_profile: ("round-newton", "other-digest"),
             ..base()
         },
         SceneManifest {

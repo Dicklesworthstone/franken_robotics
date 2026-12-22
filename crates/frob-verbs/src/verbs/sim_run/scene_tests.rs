@@ -92,6 +92,12 @@ fn g1_stands_on_the_floor_and_the_answer_fits_its_schema() {
     assert_stands(result);
     assert_eq!(envelope.exit().code(), 0);
     assert_eq!(string(result, "scene/cone"), "elliptic");
+    let profile = frob_fsim::referee::profile::ContactProfile::default_profile();
+    assert_eq!(string(result, "scene/contact_profile/name"), profile.name);
+    assert_eq!(
+        string(result, "scene/contact_profile/digest"),
+        profile.digest()
+    );
     assert_eq!(string(result, "scene/base/link"), "pelvis");
     let entry = lookup("sim.run").unwrap();
     let schema = lookup_schema(entry.output_schema.as_str()).unwrap();

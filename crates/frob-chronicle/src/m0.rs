@@ -73,6 +73,9 @@ pub struct SceneManifest<'a> {
     pub steps: i64,
     pub seed: u64,
     pub cone: &'a str,
+    /// Name and digest of the contact profile the run was solved with (RC2-12). The digest covers
+    /// every setting of the contact solve, the step included.
+    pub contact_profile: (&'a str, &'a str),
     /// Height in m and friction of the floor that `--scene flat` adds.
     pub ground: Option<(f64, f64)>,
     /// Digest of the state at time 0.
@@ -100,6 +103,10 @@ impl Canonical for SceneManifest<'_> {
             o.str("foundation_pin", self.foundation_pin)?;
             o.str("kernel", "frob-fsim/referee:scene")?;
             o.str("cone", self.cone)?;
+            o.object("contact_profile", |p| {
+                p.str("name", self.contact_profile.0)?;
+                p.str("digest", self.contact_profile.1)
+            })?;
             if let Some((height, friction)) = self.ground {
                 o.object("ground", |g| {
                     g.f64_shortest("height_m", height)?;

@@ -85,14 +85,22 @@ def verify_adr(root: Path, row: dict, entry: dict) -> None:
     if outcome == "fired":
         fallback = entry.get("fallback_form", row["fallback"])
         require(
-            bool(fallback.strip()) and fallback in row["fallback"],
+            isinstance(fallback, str)
+            and bool(fallback.strip())
+            and fallback in row["fallback"],
             key,
             "unknown fallback",
         )
         require(" ".join(fallback.split()) in text, key, "fallback missing from ADR")
+    else:
+        require("fallback_form" not in entry, key, "fallback without a fired decision")
+    # N40-03 allows decisions without a measurement to omit receipts entirely.
+    receipts = entry.get("receipts", [])
+    require(isinstance(receipts, list), key, "invalid receipt list")
     if outcome == "not-fired":
-        require(bool(entry["receipts"]), key, "no supporting receipt")
-    for receipt in entry["receipts"]:
+        require(bool(receipts), key, "no supporting receipt")
+    for receipt in receipts:
+        require(isinstance(receipt, str), key, "invalid receipt hash")
         digest = receipt.removeprefix("b3:")
         require(
             re.fullmatch("[0-9a-f]{64}", digest) is not None,

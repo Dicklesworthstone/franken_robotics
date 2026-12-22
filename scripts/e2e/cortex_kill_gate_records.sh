@@ -42,7 +42,7 @@ esac
 export RCH_REQUIRE_REMOTE=1 CARGO_BUILD_JOBS=1
 e2e_init "cortex_kill_gate_records" "N23b-16" "$@"
 if [ "${E2E_DRY_RUN:-0}" = 1 ]; then exit 77; fi
-cd "$E2E_REPO_ROOT"
+cd "$E2E_REPO_ROOT" || exit 1
 e2e_gate "GATE-GAUNT-10"
 
 GATES="${E2E_REPO_ROOT}/registries/gates.toml"

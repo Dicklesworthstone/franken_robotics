@@ -3,7 +3,7 @@
 # synthetic ADRs. The full end-to-end script also runs the Rust register validator.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-cd "$here/../.."
+cd "$here/../.." || exit 1
 # shellcheck source=scripts/lib/envelope.sh
 source scripts/lib/envelope.sh
 
@@ -112,6 +112,36 @@ class DecisionTests(unittest.TestCase):
             self.inspect()
         self.gate["decision"] = []
         with self.assertRaisesRegex(ValueError, "ADR without a decision"):
+            self.inspect()
+
+    def test_optional_receipt_list_depends_on_outcome(self):
+        self.entry.pop("receipts")
+        for outcome in ("fired", "not-reached", "deferred"):
+            with self.subTest(outcome=outcome):
+                self.entry["outcome"] = outcome
+                if outcome == "deferred":
+                    self.entry.update(deferred_to="M3", reason="synthetic")
+                self.assertEqual(self.inspect(), [outcome])
+        self.entry.pop("deferred_to")
+        self.entry.pop("reason")
+        self.entry["outcome"] = "not-fired"
+        with self.assertRaisesRegex(ValueError, "no supporting receipt"):
+            self.inspect()
+        self.entry["receipts"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "invalid receipt list"):
+            self.inspect()
+        self.entry["receipts"] = [0]
+        with self.assertRaisesRegex(ValueError, "invalid receipt hash"):
+            self.inspect()
+
+    def test_fallback_form_must_belong_to_a_fired_decision(self):
+        self.entry["fallback_form"] = "unregistered fallback"
+        with self.assertRaisesRegex(ValueError, "unknown fallback"):
+            self.inspect()
+        self.entry["fallback_form"] = self.gate["fallback"]
+        self.assertEqual(self.inspect(), ["fired"])
+        self.entry["outcome"] = "not-reached"
+        with self.assertRaisesRegex(ValueError, "fallback without a fired decision"):
             self.inspect()
 
     def test_receipt_citation_and_contents(self):

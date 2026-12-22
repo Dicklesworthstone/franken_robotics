@@ -4,6 +4,7 @@
 # through both CLI (`FROB_BIN`) and MCP (`FROB_MCP_BIN`), with independent offline
 # verification (`FROB_VERIFY_BIN`) in a clean process, 20 single-field certificate
 # mutations, and `--verify-plants` for all three negative controls.
+# Emits `frob.e2elog/1` NDJSON compliant with `schemas/e2e-log.schema.json` and `frob-e2e lint`.
 # Builds nothing. Never deletes files or directories (AGENTS.md rule 6).
 
 set -euo pipefail
@@ -12,6 +13,8 @@ DRY_RUN=0
 VERIFY_PLANTS=0
 LOG_FILE=""
 WORK_DIR=""
+E2E_SEED="${E2E_SEED:-0}"
+RAW_ARGV=("$@")
 
 usage() {
   cat <<'EOF'
@@ -87,7 +90,7 @@ if [ -z "$WORK_DIR" ]; then
 fi
 mkdir -p "${WORK_DIR}/store" "${WORK_DIR}/out" "${WORK_DIR}/mutants"
 if [ -z "$LOG_FILE" ]; then
-  LOG_FILE="${WORK_DIR}/exact_missions.e2elog.jsonl"
+  LOG_FILE="${WORK_DIR}/exact_missions.ndjson"
 fi
 mkdir -p "$(dirname "$LOG_FILE")"
 : > "$LOG_FILE"
@@ -95,11 +98,13 @@ mkdir -p "$(dirname "$LOG_FILE")"
 export FROB_MISSION_STORE="${WORK_DIR}/store"
 CMD_SEQ=0
 FAILURES=0
+SCRIPT_T0_MS="$(python3 -c 'import time; print(int(time.time()*1000))')"
+SUMMARY_WRITTEN=0
 
 _sha256_file() {
   local f="$1"
   if [ ! -f "$f" ]; then
-    printf 'none'
+    printf ''
     return 0
   fi
   if command -v shasum >/dev/null 2>&1; then
@@ -107,7 +112,7 @@ _sha256_file() {
   elif command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$f" | awk '{print $1}'
   else
-    printf 'unavailable'
+    python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$f"
   fi
 }
 
@@ -115,41 +120,280 @@ _load_avg_1m() {
   uptime | awk -F'load average[s]*:' '{gsub(/^[[:space:]]+/,"",$2); split($2,a,"[ ,]+"); print a[1]}'
 }
 
-_log_event() {
-  local step="$1" key="$2" cmd_str="$3" exit_code="$4" in_dig="$5" out_dig="$6" wall_ms="$7" verdict="$8"
-  local detail_json="${9:-}"
-  [ -n "$detail_json" ] || detail_json='{}'
-  local load_avg
-  load_avg="$(_load_avg_1m)"
-  python3 - "$LOG_FILE" "$RUN_ID" "$step" "$key" "$cmd_str" "$exit_code" "$in_dig" "$out_dig" "$wall_ms" "$load_avg" "$verdict" "$detail_json" <<'PY'
-import json, sys, time
-log_path, run_id, step, key, cmd_str, exit_code, in_dig, out_dig, wall_ms, load_avg, verdict, detail_raw = sys.argv[1:13]
-try:
-    detail = json.loads(detail_raw)
-except Exception:
-    detail = {"raw": detail_raw}
+# Emit script-level start event (line 0, seq 0, schema frob.e2elog/1).
+_log_start() {
+  local commit="unknown" dirty="false" toolchain="unknown"
+  if command -v git >/dev/null 2>&1 && git rev-parse HEAD >/dev/null 2>&1; then
+    commit="$(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
+    local porcelain
+    porcelain="$(git status --porcelain 2>/dev/null || true)"
+    if [ -n "$porcelain" ]; then
+      dirty="true"
+    fi
+  fi
+  if [ -f "rust-toolchain.toml" ]; then
+    toolchain="$(awk -F'"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' rust-toolchain.toml)"
+    [ -n "$toolchain" ] || toolchain="unknown"
+  fi
+  local plant_tag=""
+  if [ "${VERIFY_PLANTS:-0}" = "1" ]; then
+    plant_tag="verify-plants"
+  fi
+  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$commit" "$dirty" "$toolchain" "$plant_tag" "$@" <<'PY'
+import datetime, hashlib, json, platform, sys
+log_path, run_id, seed, commit, dirty, toolchain, plant_tag = sys.argv[1:8]
+argv = sys.argv[8:]
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+os_name = platform.system() or "unknown"
+arch = platform.machine() or "unknown"
+fp = hashlib.sha256(f"{os_name}:{arch}".encode("utf-8")).hexdigest()[:16]
 rec = {
     "schema": "frob.e2elog/1",
-    "bead": "RC2-24",
+    "ts": ts,
+    "seq": 0,
     "run_id": run_id,
-    "ts_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    "step": step,
-    "key": key,
-    "command": cmd_str,
-    "exit_code": int(exit_code),
-    "input_digest": in_dig,
-    "output_digest": out_dig,
-    "wall_ms": int(wall_ms),
-    "load_avg": load_avg,
-    "verdict": verdict,
-    "detail": detail,
+    "script": "exact_missions",
+    "bead": "RC2-24",
+    "step": "",
+    "event": "start",
+    "seed": str(seed),
+    "commit": commit,
+    "dirty": dirty == "true",
+    "toolchain": toolchain,
+    "frob_version": "0.1.0",
+    "host": {"os": os_name, "arch": arch, "fingerprint": fp},
+    "scale": "full",
+    "devices": ["cpu"],
+    "plant": plant_tag,
+    "argv": argv,
 }
 with open(log_path, "a", encoding="utf-8") as fh:
     fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
 PY
 }
 
-# Run a command, capture stdout/stderr, measure wall ms, and emit a frob.e2elog/1 record.
+# Emit step start event.
+_log_step() {
+  local step="$1" title="$2"
+  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$step" "$title" <<'PY'
+import datetime, json, sys
+log_path, run_id, seed, step, title = sys.argv[1:6]
+with open(log_path, "r", encoding="utf-8") as fh:
+    seq = sum(1 for line in fh if line.strip())
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+rec = {
+    "schema": "frob.e2elog/1",
+    "ts": ts,
+    "seq": seq,
+    "run_id": run_id,
+    "script": "exact_missions",
+    "bead": "RC2-24",
+    "step": step,
+    "event": "start",
+    "seed": str(seed),
+    "title": title,
+}
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+PY
+}
+
+# Emit a schema-valid frob.e2elog/1 `cmd` event with structured mission evidence.
+_log_cmd_event() {
+  local step="$1" key="$2" exit_code="$3" expected_exit="$4" in_dig="$5" out_dig="$6" wall_ms="$7" out_path="$8" err_path="$9" detail_json="${10:-}"
+  shift 10
+  [ -n "$detail_json" ] || detail_json='{}'
+  local load_avg
+  load_avg="$(_load_avg_1m)"
+  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$step" "$key" "$exit_code" "$expected_exit" "$in_dig" "$out_dig" "$wall_ms" "$load_avg" "$out_path" "$err_path" "$detail_json" "$@" <<'PY'
+import datetime, json, os, shlex, sys
+(
+    log_path, run_id, seed, step, key, exit_code, expected_exit,
+    in_dig, out_dig, wall_ms, load_avg, out_path, err_path, detail_raw,
+) = sys.argv[1:15]
+argv = sys.argv[15:]
+try:
+    detail = json.loads(detail_raw)
+    if not isinstance(detail, dict):
+        detail = {"value": detail}
+except Exception:
+    detail = {"raw": detail_raw}
+with open(log_path, "r", encoding="utf-8") as fh:
+    seq = sum(1 for line in fh if line.strip())
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+evidence = dict(detail)
+evidence["key"] = key
+if in_dig:
+    evidence["input_digest"] = in_dig
+evidence["load_avg_1m"] = load_avg
+rec = {
+    "schema": "frob.e2elog/1",
+    "ts": ts,
+    "seq": seq,
+    "run_id": run_id,
+    "script": "exact_missions",
+    "bead": "RC2-24",
+    "step": step,
+    "event": "cmd",
+    "seed": str(seed),
+    "argv": argv,
+    "cmdline": " ".join(shlex.quote(a) for a in argv),
+    "cwd": os.getcwd(),
+    "exit": int(exit_code),
+    "wall_ms": max(0, int(wall_ms)),
+    "evidence": evidence,
+}
+if expected_exit != "any":
+    rec["expected_exit"] = [int(expected_exit)]
+if out_path:
+    rec["stdout_path"] = out_path
+if err_path:
+    rec["stderr_path"] = err_path
+if out_dig and len(out_dig) == 64:
+    rec["stdout_sha256"] = out_dig
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+PY
+}
+
+# Emit a schema-valid frob.e2elog/1 `assert` event.
+_log_assert() {
+  local step="$1" name="$2" kind="$3" status="$4" observed="$5" expected="$6" caught="${7:-}"
+  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$step" "$name" "$kind" "$status" "$observed" "$expected" "$caught" <<'PY'
+import datetime, json, sys
+log_path, run_id, seed, step, name, kind, status, observed, expected, caught = sys.argv[1:11]
+with open(log_path, "r", encoding="utf-8") as fh:
+    lines = [line for line in fh if line.strip()]
+seq = len(lines)
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+rec = {
+    "schema": "frob.e2elog/1",
+    "ts": ts,
+    "seq": seq,
+    "run_id": run_id,
+    "script": "exact_missions",
+    "bead": "RC2-24",
+    "step": step,
+    "event": "assert",
+    "seed": str(seed),
+    "name": name,
+    "kind": kind,
+    "status": status,
+    "observed": observed,
+    "expected": expected,
+}
+if kind == "negative-control":
+    rec["caught"] = caught == "true"
+if status == "fail":
+    last_cmd_seq = 0
+    for idx, raw in enumerate(lines):
+        try:
+            if json.loads(raw).get("event") == "cmd":
+                last_cmd_seq = idx
+        except Exception:
+            pass
+    rec["first_diff"] = {"path": f"/{name}", "observed": observed, "expected": expected}
+    rec["repro"] = {"cmd_seq": last_cmd_seq, "artifacts": []}
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+PY
+}
+
+# Emit final `end` and `summary` events with exact body_sha256 and exact recounts.
+_log_finish() {
+  if [ "${SUMMARY_WRITTEN:-0}" = "1" ] || [ -z "${LOG_FILE:-}" ] || [ ! -f "${LOG_FILE}" ]; then
+    return 0
+  fi
+  SUMMARY_WRITTEN=1
+  local t1 wall_ms
+  t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
+  wall_ms=$((t1 - ${SCRIPT_T0_MS:-0}))
+  [ "$wall_ms" -ge 0 ] || wall_ms=0
+  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$wall_ms" <<'PY'
+import datetime, hashlib, json, sys
+log_path, run_id, seed, wall_ms = sys.argv[1:5]
+raw = open(log_path, "rb").read()
+lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+ap = af = ask = cc = cm = re = ru = 0
+for ln in lines:
+    rec = json.loads(ln)
+    ev = rec.get("event")
+    if ev == "assert":
+        st = rec.get("status")
+        if st == "pass":
+            ap += 1
+        elif st == "fail":
+            af += 1
+        elif st == "skip":
+            ask += 1
+        if rec.get("kind") == "negative-control":
+            if rec.get("caught") is True:
+                cc += 1
+            elif rec.get("caught") is False:
+                cm += 1
+    elif ev == "refusal":
+        if rec.get("expected") is True:
+            re += 1
+        else:
+            ru += 1
+
+ts_end = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+end_rec = {
+    "schema": "frob.e2elog/1",
+    "ts": ts_end,
+    "seq": len(lines),
+    "run_id": run_id,
+    "script": "exact_missions",
+    "bead": "RC2-24",
+    "step": "",
+    "event": "end",
+    "seed": str(seed),
+    "wall_ms": int(wall_ms),
+    "asserts_passed": ap,
+    "asserts_failed": af,
+}
+with open(log_path, "ab") as fh:
+    fh.write((json.dumps(end_rec, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+
+body_bytes = open(log_path, "rb").read()
+body_sha = hashlib.sha256(body_bytes).hexdigest()
+ts_sum = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+measured_ok = (af == 0 and cc > 0 and cm == 0)
+gates = (
+    [{"id": "GATE-AUGUR-07", "measured_ok": measured_ok, "controls_caught": cc}]
+    if cc > 0
+    else []
+)
+sum_rec = {
+    "schema": "frob.e2elog/1",
+    "ts": ts_sum,
+    "seq": len(lines) + 1,
+    "run_id": run_id,
+    "script": "exact_missions",
+    "bead": "RC2-24",
+    "step": "",
+    "event": "summary",
+    "seed": str(seed),
+    "asserts_passed": ap,
+    "asserts_failed": af,
+    "asserts_skipped": ask,
+    "controls_caught": cc,
+    "controls_missed": cm,
+    "refusals_expected": re,
+    "refusals_unexpected": ru,
+    "gates": gates,
+    "gates_claimable": measured_ok,
+    "registries": "of-record",
+    "body_sha256": body_sha,
+}
+with open(log_path, "ab") as fh:
+    fh.write((json.dumps(sum_rec, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+PY
+}
+
+trap _log_finish EXIT
+
+# Run a command, capture stdout/stderr, measure wall ms, and emit a frob.e2elog/1 cmd + assert.
 run_logged() {
   local step="$1" key="$2" in_file="$3" expected_exit="$4"
   shift 4
@@ -209,7 +453,10 @@ print(json.dumps(out, sort_keys=True, separators=(",", ":")))
 PY
 )"
   fi
-  _log_event "$step" "$key" "$*" "$rc" "$in_dig" "$out_dig" "$wall_ms" "$verdict" "$detail"
+  _log_cmd_event "$step" "$key" "$rc" "$expected_exit" "$in_dig" "$out_dig" "$wall_ms" "$out_file" "$err_file" "$detail" "$@"
+  if [ "$expected_exit" != "any" ]; then
+    _log_assert "$step" "exit_${step}" "exit" "$verdict" "$rc" "$expected_exit"
+  fi
   LAST_OUT="$out_file"
   if [ "$verdict" = "fail" ]; then
     printf 'FAIL [%s]: expected exit %s, got %s (stderr: %s)\n' "$step" "$expected_exit" "$rc" "$(head -n 3 "$err_file" | tr '\n' ' ')" >&2
@@ -238,21 +485,26 @@ PY
     [ -n "$cid" ] || continue
     run_logged "verify_${tag}_${cid}" "verify-${cid}" "$bpath" 0 \
       "$FROB_VERIFY_BIN" --json --query "$qpath" "$bpath"
-    python3 - "$LAST_OUT" "$cid" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-if doc.get("verdict") != "accept":
-    raise SystemExit(f"frob-verify rejected {sys.argv[2]}: {doc}")
-PY
+    local v
+    v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict",""))' "$LAST_OUT")"
+    if [ "$v" = "accept" ]; then
+      _log_assert "verify_${tag}_${cid}" "auditor_accept_${tag}_${cid}" "eq" "pass" "$v" "accept"
+    else
+      _log_assert "verify_${tag}_${cid}" "auditor_accept_${tag}_${cid}" "eq" "fail" "$v" "accept"
+      FAILURES=$((FAILURES + 1))
+      return 1
+    fi
     printf '%s\t%s\t%s\t%s\n' "$cid" "$kind" "$bpath" "$qpath" >> "${WORK_DIR}/emitted_certs.tsv"
   done <<< "$rows"
 }
 
+_log_start "${RAW_ARGV[@]+"${RAW_ARGV[@]}"}"
 : > "${WORK_DIR}/emitted_certs.tsv"
 
 # ============================================================================
 # 1. CLI: Docking template (KA-023/103 included, KA-025 late, KA-026 33/32, KA-099 strict, KA-098 reversed)
 # ============================================================================
+_log_step "cli_docking" "CLI docking missions (KA-023, 025, 026, 036, 098, 099, 103, 105, 205)"
 run_logged "cli_dock_inc_new" "none" "/dev/null" 0 \
   "$FROB_BIN" mission new --template docking --set command_bound=3/4 --set reading_error=1/4 --out "${WORK_DIR}/dock_inc.fmission" --json --no-daemon
 run_logged "cli_dock_inc_check" "none" "${WORK_DIR}/dock_inc.fmission" 0 \
@@ -306,10 +558,12 @@ assert len(j["included"]) == 0 and len(j["excluded"]) == 1, f"expected late-pack
 assert len(r["included"]) == 1 and len(r["excluded"]) == 0, f"expected late-packet reversed included: {r}"
 assert j["quantifier_echo"] != r["quantifier_echo"], "quantifier echo must differ when reversed"
 PY
+_log_assert "cli_docking" "quantifier_reversal_flips_docking" "check" "pass" "flipped" "flipped"
 
 # ============================================================================
 # 2. CLI: Stance template (NS-13 exact boundary 3/14 m)
 # ============================================================================
+_log_step "cli_stance" "CLI stance mission (NS-13 exact 3/14 m boundary)"
 run_logged "cli_stance_new" "none" "/dev/null" 0 \
   "$FROB_BIN" mission new --template stance --set half_width=1/6..3/10 --out "${WORK_DIR}/stance_ns13.fmission" --json --no-daemon
 run_logged "cli_stance_check" "none" "${WORK_DIR}/stance_ns13.fmission" 0 \
@@ -324,6 +578,7 @@ r = json.load(open(sys.argv[1]))["result"]
 assert r["exact_boundary_m"] == "3/14", f"expected 3/14, got {r['exact_boundary_m']}"
 assert r["boundary_included"] is True, "3/14 boundary must be closed on included side"
 PY
+_log_assert "cli_stance" "stance_exact_boundary_3_14" "rational" "pass" "3/14" "3/14"
 STANCE_ANS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["answer_path"])' "$STANCE_ENV")"
 run_logged "cli_stance_show" "none" "$STANCE_ANS" 0 \
   "$FROB_BIN" mission show "$STANCE_ANS" --json --no-daemon
@@ -335,6 +590,7 @@ run_logged "cli_stance_separate" "none" "$STANCE_ANS" 0 \
 # ============================================================================
 # 3. MCP: Both templates through frob-mcp --stdio-once
 # ============================================================================
+_log_step "mcp_missions" "MCP mission_synthesize for docking and stance"
 MCP_DOCK_REQ="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mission_synthesize","arguments":{"mission":"%s","out_dir":"%s","idempotency_key":"rc24-mcp-dock"}}}' "${WORK_DIR}/dock_inc.fmission" "${WORK_DIR}/store")"
 run_logged "mcp_dock_synth" "rc24-mcp-dock" "${WORK_DIR}/dock_inc.fmission" 0 \
   "$FROB_MCP_BIN" --clusters all --stdio-once "$MCP_DOCK_REQ"
@@ -348,10 +604,11 @@ verify_certs_from_envelope "$LAST_OUT" "mcp_stance"
 # ============================================================================
 # 4. 20 single-field altered certificates -> frob-verify MUST reject all 20
 # ============================================================================
-python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" "$FROB_VERIFY_BIN" "$LOG_FILE" "$RUN_ID" <<'PY'
-import hashlib, json, os, subprocess, sys, time
+_log_step "cert_mutations" "20 single-field certificate mutations rejected by frob-verify"
+python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" "$FROB_VERIFY_BIN" "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" <<'PY'
+import datetime, hashlib, json, os, shlex, subprocess, sys, time
 
-tsv_path, mut_dir, verify_bin, log_path, run_id = sys.argv[1:6]
+tsv_path, mut_dir, verify_bin, log_path, run_id, seed = sys.argv[1:7]
 by_kind = {}
 with open(tsv_path, encoding="utf-8") as fh:
     for line in fh:
@@ -387,107 +644,172 @@ mutations = [
 ]
 assert len(mutations) == 20
 
+def next_seq():
+    with open(log_path, "r", encoding="utf-8") as fh:
+        return sum(1 for ln in fh if ln.strip())
+
+def now_ts():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
 for idx, (name, kind, before, after) in enumerate(mutations, 1):
     bp, qp = by_kind[kind]
     raw = open(bp, encoding="utf-8").read()
     if before not in raw:
         raise SystemExit(f"mutation `{name}` needle `{before}` not found in {bp}")
     mut_path = os.path.join(mut_dir, f"{idx:02d}_{name}.frobcert")
+    out_path = os.path.join(mut_dir, f"{idx:02d}_{name}.stdout")
+    err_path = os.path.join(mut_dir, f"{idx:02d}_{name}.stderr")
     mut_text = raw.replace(before, after, 1)
     with open(mut_path, "w", encoding="utf-8") as out:
         out.write(mut_text)
+    argv = [verify_bin, "--json", "--query", qp, mut_path]
     t0 = int(time.time() * 1000)
-    proc = subprocess.run(
-        [verify_bin, "--json", "--query", qp, mut_path],
-        capture_output=True,
-        text=True,
-    )
-    wall_ms = int(time.time() * 1000) - t0
+    proc = subprocess.run(argv, capture_output=True, text=True)
+    wall_ms = max(0, int(time.time() * 1000) - t0)
+    open(out_path, "w", encoding="utf-8").write(proc.stdout)
+    open(err_path, "w", encoding="utf-8").write(proc.stderr)
     try:
         rep = json.loads(proc.stdout)
     except Exception:
         rep = {"raw": proc.stdout}
-    verdict_ok = proc.returncode != 0 and rep.get("verdict") == "reject"
-    rec = {
+    caught = proc.returncode != 0 and rep.get("verdict") == "reject"
+    step = f"mutant_{idx:02d}_{name}"
+    cmd_seq = next_seq()
+    cmd_rec = {
         "schema": "frob.e2elog/1",
-        "bead": "RC2-24",
+        "ts": now_ts(),
+        "seq": cmd_seq,
         "run_id": run_id,
-        "ts_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "step": f"mutant_{idx:02d}_{name}",
-        "key": f"mut-{idx:02d}",
-        "command": f"{verify_bin} --json --query {qp} {mut_path}",
-        "exit_code": proc.returncode,
-        "input_digest": hashlib.sha256(mut_text.encode("utf-8")).hexdigest(),
-        "output_digest": hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest(),
+        "script": "exact_missions",
+        "bead": "RC2-24",
+        "step": step,
+        "event": "cmd",
+        "seed": str(seed),
+        "argv": argv,
+        "cmdline": " ".join(shlex.quote(a) for a in argv),
+        "cwd": os.getcwd(),
+        "exit": proc.returncode,
         "wall_ms": wall_ms,
-        "load_avg": "0",
-        "verdict": "pass" if verdict_ok else "fail",
-        "detail": {"kind": kind, "auditor_verdict": rep.get("verdict"), "rule": rep.get("rule")},
+        "stdout_path": out_path,
+        "stderr_path": err_path,
+        "stdout_sha256": hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest(),
+        "evidence": {
+            "kind": kind,
+            "input_digest": hashlib.sha256(mut_text.encode("utf-8")).hexdigest(),
+            "auditor_verdict": rep.get("verdict"),
+            "rule": rep.get("rule"),
+        },
     }
+    assert_rec = {
+        "schema": "frob.e2elog/1",
+        "ts": now_ts(),
+        "seq": cmd_seq + 1,
+        "run_id": run_id,
+        "script": "exact_missions",
+        "bead": "RC2-24",
+        "step": step,
+        "event": "assert",
+        "seed": str(seed),
+        "name": f"reject_{step}",
+        "kind": "negative-control",
+        "status": "pass" if caught else "fail",
+        "caught": caught,
+        "observed": str(rep.get("verdict")),
+        "expected": "reject",
+    }
+    if not caught:
+        assert_rec["first_diff"] = {"path": "/verdict", "observed": rep.get("verdict"), "expected": "reject"}
+        assert_rec["repro"] = {"cmd_seq": cmd_seq, "artifacts": [mut_path, out_path]}
     with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
-    if not verdict_ok:
+        fh.write(json.dumps(cmd_rec, sort_keys=True, separators=(",", ":")) + "\n")
+        fh.write(json.dumps(assert_rec, sort_keys=True, separators=(",", ":")) + "\n")
+    if not caught:
         raise SystemExit(f"mutant `{name}` was NOT rejected: exit={proc.returncode} out={proc.stdout}")
 PY
 
 # ============================================================================
-# 5. --verify-plants: all three negative controls MUST be caught
+# 5. --verify-plants: all three negative controls MUST be caught and logged
 # ============================================================================
 if [ "$VERIFY_PLANTS" = "1" ]; then
+  _log_step "verify_plants" "Verify all three planted negative controls with logged verifier runs"
+
   # Plant 1: Claim losing cell (KA-099 eps=5/16) as winning -> frob-verify rejects!
-  python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" "$FROB_VERIFY_BIN" "$LOG_FILE" "$RUN_ID" <<'PY'
-import json, os, subprocess, sys, time
-tsv_path, mut_dir, verify_bin, log_path, run_id = sys.argv[1:6]
+  python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" <<'PY'
+import os, sys
+tsv_path, mut_dir = sys.argv[1:3]
 fg_bp, fg_qp = None, None
 for line in open(tsv_path, encoding="utf-8"):
     cid, kind, bp, qp = line.rstrip("\n").split("\t")
     if kind == "finite-game":
         fg_bp, fg_qp = bp, qp
         break
+assert fg_bp and fg_qp, "missing finite-game cert for plant 1"
 raw_b = open(fg_bp, encoding="utf-8").read().replace('"reading_error":"1/4"', '"reading_error":"5/16"')
 raw_q = open(fg_qp, encoding="utf-8").read().replace('"reading_error":"1/4"', '"reading_error":"5/16"')
-pb = os.path.join(mut_dir, "plant1_losing_as_winning.frobcert")
-pq = os.path.join(mut_dir, "plant1_losing_as_winning.query.json")
-open(pb, "w", encoding="utf-8").write(raw_b)
-open(pq, "w", encoding="utf-8").write(raw_q)
-proc = subprocess.run([verify_bin, "--json", "--query", pq, pb], capture_output=True, text=True)
-rep = json.loads(proc.stdout)
-if proc.returncode == 0 or rep.get("verdict") != "reject":
-    raise SystemExit(f"plant 1 escaped detection: {rep}")
+open(os.path.join(mut_dir, "plant1_losing_as_winning.frobcert"), "w", encoding="utf-8").write(raw_b)
+open(os.path.join(mut_dir, "plant1_losing_as_winning.query.json"), "w", encoding="utf-8").write(raw_q)
 PY
+  run_logged "plant1_verify_losing_as_winning" "plant-1" \
+    "${WORK_DIR}/mutants/plant1_losing_as_winning.frobcert" "any" \
+    "$FROB_VERIFY_BIN" --json --query "${WORK_DIR}/mutants/plant1_losing_as_winning.query.json" \
+    "${WORK_DIR}/mutants/plant1_losing_as_winning.frobcert"
+  PLANT1_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict",""))' "$LAST_OUT")"
+  if [ "$PLANT1_V" = "reject" ]; then
+    _log_assert "verify_plants" "plant1_losing_cell_claimed_winning" "negative-control" "pass" "$PLANT1_V" "reject" "true"
+  else
+    _log_assert "verify_plants" "plant1_losing_cell_claimed_winning" "negative-control" "fail" "$PLANT1_V" "reject" "false"
+    FAILURES=$((FAILURES + 1))
+  fi
 
   # Plant 2: Merge separating observations -> docking becomes impossible!
   run_logged "plant2_merged_obs_new" "none" "/dev/null" 0 \
     "$FROB_BIN" mission new --template docking --set command_bound=3/4 --set reading_error=0 --set merge_observations=true --out "${WORK_DIR}/plant2_merged.fmission" --json --no-daemon
   run_logged "plant2_merged_obs_synth" "rc24-plant2-merged" "${WORK_DIR}/plant2_merged.fmission" 0 \
     "$FROB_BIN" mission synthesize "${WORK_DIR}/plant2_merged.fmission" --out-dir "${WORK_DIR}/store" --key rc24-plant2-merged --json --no-daemon
-  python3 - "$LAST_OUT" <<'PY'
+  PLANT2_OK="$(python3 - "$LAST_OUT" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))["result"]
-if len(r["included"]) != 0 or len(r["excluded"]) != 1:
-    raise SystemExit(f"plant 2 escaped: merged observations did not make docking impossible: {r}")
+print("true" if len(r["included"]) == 0 and len(r["excluded"]) == 1 else "false")
 PY
+)"
+  if [ "$PLANT2_OK" = "true" ]; then
+    _log_assert "verify_plants" "plant2_merged_observations_impossible" "negative-control" "pass" "excluded" "excluded" "true"
+  else
+    _log_assert "verify_plants" "plant2_merged_observations_impossible" "negative-control" "fail" "not-excluded" "excluded" "false"
+    FAILURES=$((FAILURES + 1))
+  fi
   verify_certs_from_envelope "$LAST_OUT" "plant2_merged"
 
   # Plant 3: Round one Farkas dual multiplier to a float -> frob-verify rejects!
-  python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" "$FROB_VERIFY_BIN" <<'PY'
-import json, os, subprocess, sys
-tsv_path, mut_dir, verify_bin = sys.argv[1:4]
+  PLANT3_QP="$(python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" <<'PY'
+import os, sys
+tsv_path, mut_dir = sys.argv[1:3]
 fk_bp, fk_qp = None, None
 for line in open(tsv_path, encoding="utf-8"):
     cid, kind, bp, qp = line.rstrip("\n").split("\t")
     if kind == "lp-farkas":
         fk_bp, fk_qp = bp, qp
         break
+assert fk_bp and fk_qp, "missing lp-farkas cert for plant 3"
 raw = open(fk_bp, encoding="utf-8").read().replace('"multipliers":["0","1/2","1/2"]', '"multipliers":["0",0.5,"1/2"]', 1)
-pb = os.path.join(mut_dir, "plant3_float_dual.frobcert")
-open(pb, "w", encoding="utf-8").write(raw)
-proc = subprocess.run([verify_bin, "--json", "--query", fk_qp, pb], capture_output=True, text=True)
-rep = json.loads(proc.stdout)
-if proc.returncode == 0 or rep.get("verdict") != "reject":
-    raise SystemExit(f"plant 3 (float-rounded dual) escaped detection: {rep}")
+open(os.path.join(mut_dir, "plant3_float_dual.frobcert"), "w", encoding="utf-8").write(raw)
+print(fk_qp)
 PY
+)"
+  run_logged "plant3_verify_float_dual" "plant-3" \
+    "${WORK_DIR}/mutants/plant3_float_dual.frobcert" "any" \
+    "$FROB_VERIFY_BIN" --json --query "$PLANT3_QP" \
+    "${WORK_DIR}/mutants/plant3_float_dual.frobcert"
+  PLANT3_V="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verdict",""))' "$LAST_OUT")"
+  if [ "$PLANT3_V" = "reject" ]; then
+    _log_assert "verify_plants" "plant3_float_rounded_dual" "negative-control" "pass" "$PLANT3_V" "reject" "true"
+  else
+    _log_assert "verify_plants" "plant3_float_rounded_dual" "negative-control" "fail" "$PLANT3_V" "reject" "false"
+    FAILURES=$((FAILURES + 1))
+  fi
 fi
+
+_log_finish
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'exact_missions.sh: %d failure(s); log: %s\n' "$FAILURES" "$LOG_FILE" >&2

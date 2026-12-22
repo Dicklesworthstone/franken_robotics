@@ -50,7 +50,7 @@
     },
     {
       "name": "bedrock_closure_lib_lines",
-      "value": 196892,
+      "value": 194648,
       "unit": "lines",
       "threshold": 1,
       "relation": ">="

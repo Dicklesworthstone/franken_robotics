@@ -28,3 +28,5 @@ tests = [
 
 - **`KA-1015`** (`N39-KA`, `§39.3, §24.13`, `same_as = "KA-621"`, carriers `N39a-06`, `N39a-09`): states the large-`p*` retry-cost limit `ln(α_i) / ln(0.05)` (`1.23, 2.57, 4.08, 5.15` at `i = 1, 10, 100, 500`); the integer-size ratios at `p* = 0.99` give `1.23, 2.56, 4.07, 5.13`, missing `2.57, 4.08, 5.15`.
 - **Tolerance rule:** **rule 2 of N38b-27** (`printed-digits(3)`, half a unit in the last printed digit `±0.005`, matching `KA-621`; constant-level control ratio `1` vs `1.23` is rejected).
+
+What the control gives (`N38b-33`, `KA-621`, `NC-2672`, `frob-conformance/nc-2672`, due `M1`): spending a constant significance level `alpha` at every retry request instead of `alpha_i = alpha / (i * (i + 1))` holds the retry cost ratio at `1.00` throughout instead of `1.23, 2.57, 4.08, 5.15`.

@@ -21,3 +21,5 @@ carrier = "BD-333, N22a-33, N22ap2-02, N22a-38"
 ## Derivation
 
 Compass-gait Floquet multipliers agree to $10^{-6}$ with the independent high-precision pinned oracle (`GATE-GAIT-01`). Control stays `none stated` until N38b-33.
+
+What the control gives (`N38b-33`, `KA-561`, `NC-2658`, `frob-conformance/nc-2658`, due `M4`): forming the compass-gait monodromy without the heel-strike jump (saltation) matrix `S = R + ((f+ - R*f-) n^T)/(n^T f-)` shifts the Floquet multipliers outside `1e-6` of the independent high-precision oracle.

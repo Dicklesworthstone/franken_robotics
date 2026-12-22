@@ -13,6 +13,8 @@ use frob_conformance::tiers::{builtins, stance, tier_main};
 pub mod c14;
 #[path = "support/ka_conventions_to_skeleton.rs"]
 mod ka_conventions_to_skeleton;
+#[path = "support/ka_decide.rs"]
+mod ka_decide;
 #[path = "support/ka_doctrine.rs"]
 pub mod ka_doctrine;
 
@@ -21,6 +23,7 @@ fn main() -> ExitCode {
         .and_then(c14::extend)
         .and_then(ka_doctrine::extend)
         .and_then(ka_conventions_to_skeleton::extend_g2)
+        .and_then(ka_decide::extend_g2)
         .and_then(stance::extend_parity)
     {
         Ok(table) => tier_main(&table),

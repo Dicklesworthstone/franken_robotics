@@ -69,17 +69,17 @@ This document is the gate-status half of the release rubric. For the full releas
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
 | GATE-ARENA-03 | known-answer | open |  | 0 of 3 caught | — |
-| GATE-ARENA-04 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-ARENA-05 | known-answer | open |  | 0 of 5 caught | — |
+| GATE-ARENA-04 | known-answer | open |  | 0 of 8 caught | — |
+| GATE-ARENA-05 | known-answer | open |  | 0 of 8 caught | — |
 | GATE-ATEL-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-ATEL-05 | known-answer | open |  | **none registered** | — |
-| GATE-ATEL-06 | known-answer | open |  | 0 of 10 caught | — |
+| GATE-ATEL-06 | known-answer | open |  | 0 of 11 caught | — |
 | GATE-ATEL-11 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-12 | performance | open |  | **none registered** | — |
-| GATE-AUGUR-01 | known-answer | open |  | **none registered** | — |
+| GATE-AUGUR-01 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-AUGUR-02 | known-answer | open |  | 0 of 4 caught | — |
-| GATE-AUGUR-03 | known-answer | open |  | **none registered** | — |
-| GATE-AUGUR-04 | known-answer | open |  | **none registered** | — |
+| GATE-AUGUR-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-AUGUR-04 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-AUGUR-05 | proof | open |  | **none registered** | — |
 | GATE-AUGUR-06 | proof | open |  | **none registered** | — |
 | GATE-AUGUR-07 | design-comparison | open |  | **none registered** | — |
@@ -166,14 +166,14 @@ This document is the gate-status half of the release rubric. For the full releas
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
 | GATE-ARENA-01 | known-answer | open |  | **none registered** | — |
-| GATE-ARENA-04 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-ARENA-06 | known-answer | open |  | **none registered** | — |
+| GATE-ARENA-04 | known-answer | open |  | 0 of 8 caught | — |
+| GATE-ARENA-06 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-ARENA-08 | known-answer | open |  | **none registered** | — |
 | GATE-ARENA-10 | known-answer | open |  | **none registered** | — |
 | GATE-ARENA-14 | design-comparison | blocked: claim reading |  | **none registered** | — |
 | GATE-ATEL-12 | performance | open |  | **none registered** | — |
 | GATE-AUTOPSY-01 | known-answer | open |  | 0 of 3 caught | — |
-| GATE-AUTOPSY-02 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-AUTOPSY-02 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-AUTOPSY-07 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-01 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-02 | known-answer | open |  | **none registered** | — |
@@ -317,7 +317,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-ATEL-07 | design-comparison | open |  | **none registered** | — |
 | GATE-ATEL-08 | design-comparison | open |  | **none registered** | — |
 | GATE-ATEL-11 | known-answer | open |  | **none registered** | — |
-| GATE-ATEL-13 | known-answer | open |  | **none registered** | — |
+| GATE-ATEL-13 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-ATEL-17 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-19 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-06 | proof | open |  | **none registered** | — |
@@ -331,7 +331,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-27 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-33 | known-answer | open |  | **none registered** | — |
 | GATE-AUTOPSY-03 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-AUTOPSY-04 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-AUTOPSY-04 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-AUTOPSY-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-AUTOPSY-06 | known-answer | open |  | **none registered** | — |
 | GATE-AUTOPSY-09 | design-comparison | blocked: claim reading |  | **none registered** | — |
@@ -479,10 +479,10 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-ATEL-05 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-07 | design-comparison | open |  | **none registered** | — |
 | GATE-ATEL-08 | design-comparison | open |  | **none registered** | — |
-| GATE-ATEL-09 | known-answer | open |  | **none registered** | — |
+| GATE-ATEL-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-ATEL-10 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-11 | known-answer | open |  | **none registered** | — |
-| GATE-ATEL-13 | known-answer | open |  | **none registered** | — |
+| GATE-ATEL-13 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-ATEL-14 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-15 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-ATEL-16 | known-answer | open |  | **none registered** | — |
@@ -491,8 +491,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-11 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-AUGUR-14 | performance | open |  | **none registered** | — |
 | GATE-AUGUR-15 | parity | open |  | **none registered** | — |
-| GATE-AUGUR-16 | design-comparison | open |  | 0 of 2 caught | — |
-| GATE-AUGUR-17 | known-answer | open |  | 0 of 6 caught | — |
+| GATE-AUGUR-16 | design-comparison | open |  | 0 of 3 caught | — |
+| GATE-AUGUR-17 | known-answer | open |  | 0 of 9 caught | — |
 | GATE-AUGUR-18 | design-comparison | open |  | **none registered** | — |
 | GATE-AUGUR-19 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-25 | known-answer | open |  | **none registered** | — |
@@ -504,12 +504,12 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-35 | known-answer | open |  | **none registered** | — |
 | GATE-AUTOPSY-08 | design-comparison | open |  | **none registered** | — |
 | GATE-CORTEX-03 | design-comparison | open |  | 0 of 2 caught | — |
-| GATE-CORTEX-11 | design-comparison | open |  | 0 of 2 caught | — |
+| GATE-CORTEX-11 | design-comparison | open |  | 0 of 3 caught | — |
 | GATE-CORTEX-12 | design-comparison | open |  | 0 of 3 caught | — |
 | GATE-CORTEX-13 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-CORTEX-14 | design-comparison | open |  | 0 of 3 caught | — |
 | GATE-FID-09 | known-answer | open |  | 0 of 5 caught | — |
-| GATE-GAIT-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-GAIT-01 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-GAIT-02 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-GAIT-03 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-GAIT-04 | known-answer | open |  | 0 of 1 caught | — |
@@ -523,11 +523,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PHYLUM-08 | design-comparison | open |  | **none registered** | — |
 | GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-04 | design-comparison | open |  | 0 of 1 caught | — |
-| GATE-REFLEX-06 | design-comparison | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-06 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-REFLEX-07 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-REFLEX-08 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-REFLEX-08 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-SENS-17 | design-comparison | open |  | 0 of 1 caught | — |
-| GATE-SHIELD-01 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-SHIELD-01 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-SHIELD-02 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SHIELD-03 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-SHIELD-04 | known-answer | open |  | 0 of 1 caught | — |
@@ -659,7 +659,7 @@ This document is the gate-status half of the release rubric. For the full releas
 
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
-| GATE-AUGUR-20 | known-answer | open |  | **none registered** | — |
+| GATE-AUGUR-20 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-AUGUR-21 | known-answer | open |  | **none registered** | — |
 | GATE-CORTEX-22 | design-comparison | open |  | 0 of 3 caught | — |
 | GATE-FOUNDRY-12 | fidelity | open |  | **none registered** | — |
@@ -720,7 +720,7 @@ This document is the gate-status half of the release rubric. For the full releas
 
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
-| GATE-AUGUR-22 | known-answer | open |  | **none registered** | — |
+| GATE-AUGUR-22 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-AUGUR-23 | design-comparison | open |  | **none registered** | — |
 | GATE-AUGUR-24 | design-comparison | open |  | **none registered** | — |
 | GATE-AUGUR-25 | known-answer | open |  | **none registered** | — |

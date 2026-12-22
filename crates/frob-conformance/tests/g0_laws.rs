@@ -53,6 +53,8 @@ pub mod cx_marrow;
 pub mod delivery_known_answers;
 #[path = "support/ka_conventions_to_skeleton.rs"]
 pub mod ka_conventions_to_skeleton;
+#[path = "support/ka_decide.rs"]
+pub mod ka_decide;
 #[path = "g0/kinesis_cx.rs"]
 pub mod kinesis_cx;
 #[path = "g0/kinesis_gates.rs"]
@@ -142,6 +144,7 @@ fn g0_table() -> Result<TierTable, TableError> {
         .and_then(sinew_cx::extend)
         .and_then(spark_cx::extend)
         .and_then(ka_conventions_to_skeleton::extend_g0)
+        .and_then(ka_decide::extend_g0)
         // `with_extensions` appends, so the table's own extensions must not be passed again.
         .and_then(|table| table.with_extensions(&[CX_CHAPTERS]))
 }

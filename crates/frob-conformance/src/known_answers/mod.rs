@@ -16,6 +16,7 @@ pub mod construction_controls;
 pub mod control_obligations;
 pub mod conventions_to_skeleton_controls;
 pub mod coverage;
+pub mod decide_controls;
 pub mod derivation;
 pub mod printout;
 pub mod validate;
@@ -81,6 +82,24 @@ pub use coverage::{
     compute_obligations_report_with_controls, coverage_workspace_root, has_obligations_inputs,
     load_plan_time_seed, parse_obligations_summary_json, render_obligations_markdown_table,
     validate_plan_time_seed, write_obligations_report, write_obligations_report_to_path,
+};
+pub use decide_controls::{
+    ARENA_ROWS, ATELIER_ROWS, AUGUR_ROWS, AUTOPSY_ROWS, CORTEX_ROWS, DECIDE_CONTROLS_PATH,
+    DECIDE_CONTROLS_SCHEMA, DECIDE_COUNTING_ROWS, DECIDE_FIRST_CONTROL_ROWS, DECIDE_LINKED_ROWS,
+    DECIDE_M2_REGISTRY_ROWS, DECIDE_OWNERS_TABLE_ROWS, DECIDE_SECOND_RECORD_ROWS,
+    DecideAuditFinding, DecideAuditReason, DecideControlSpecRow, DecideControlsAudit,
+    DecideControlsError, DecideControlsSpec, DecideControlsTotals, DecideRowStatus,
+    DecideRowSummary, REFLEX_ROWS, audit_decide_controls, check_counting_row_unsafe_side,
+    eval_ka_559, eval_ka_561, eval_ka_567, eval_ka_569, eval_ka_589, eval_ka_602, eval_ka_603,
+    eval_ka_604, eval_ka_605, eval_ka_608, eval_ka_609, eval_ka_611, eval_ka_613, eval_ka_614,
+    eval_ka_617, eval_ka_621, eval_ka_636, eval_ka_645, eval_ka_649, eval_ka_652, eval_ka_653,
+    eval_ka_655, eval_ka_657, eval_ka_658, eval_ka_674, eval_ka_676, eval_ka_694, eval_ka_703,
+    eval_ka_706, ka559_zero_failure_episodes, ka569_reflected_rotor_mass_kg,
+    ka589_family_breakeven_designs, ka602_fixture1_mass_rollup, ka603_tread_force_cap_n,
+    ka604_force_slope_n_per_mps, ka605_lip_lever_mm, ka608_min_creep_offset_mm,
+    ka609_sill_climb_energy_j, ka611_power_ledger, ka613_paired_power_n64,
+    ka614_zero_discordance_bound, ka649_holonomy_sideways, ka653_three_pose_pivot,
+    ka674_negative_shapley, ka703_dc09_queue_waits_s, ka706_audit_false_discard_bound,
 };
 pub use derivation::{
     ConditionalOn, DerivationFile, DerivationFrontMatter, RereadRecord, ServedRowEntry,

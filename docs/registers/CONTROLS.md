@@ -10,7 +10,7 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0003 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | obligation | — | N38a-09:pilot-missing-falsifier |
 | NC-0004 | GATE-GAUNT-10 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::controls::check_registry |
 | NC-0398 | KA-612 | GATE-ARENA-05 | planted-input | M1 | obligation | — | N24b-01:eval-preanalyze-unreachable-tie |
-| NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | obligation | — | N24b-01:eval-preanalyze-power |
+| NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | runnable | — | N24b-01:eval-preanalyze-power |
 | NC-0412 | CX-262 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-actuate::stage::integrate |
 | NC-0413 | KA-800 | GATE-CHRON-07 | planted-input | M2 | runnable | — | frob-core::hist::two_centroid_sketch |
 | NC-0414 | GATE-SPARK-00 | GATE-SPARK-00 | planted-input | M0 | obligation | — | N21c-30:spark-00-prelude-contraction-on |
@@ -558,5 +558,40 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2654 | GATE-CORTEX-17 | GATE-CORTEX-17 | a-a | M8 | obligation | — | frob-learn::tree_policy::a-a |
 | NC-2655 | GATE-CORTEX-22 | GATE-CORTEX-22 | planted-design | M6 | obligation | — | frob-learn::short_horizon_ac::potency |
 | NC-2656 | GATE-CORTEX-22 | GATE-CORTEX-22 | a-a | M6 | obligation | — | frob-learn::short_horizon_ac::a-a |
+| NC-2657 | KA-559 | GATE-REFLEX-06 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_559 |
+| NC-2658 | KA-561 | GATE-GAIT-01 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_561 |
+| NC-2659 | KA-567 | GATE-REFLEX-08 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_567 |
+| NC-2660 | KA-569 | GATE-SHIELD-01 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_569 |
+| NC-2661 | KA-589 | GATE-CORTEX-11 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_589 |
+| NC-2662 | KA-602 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_602 |
+| NC-2663 | KA-603 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_603 |
+| NC-2664 | KA-604 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_604 |
+| NC-2665 | KA-605 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_605 |
+| NC-2666 | KA-608 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_608 |
+| NC-2667 | KA-609 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_609 |
+| NC-2668 | KA-611 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_611 |
+| NC-2669 | KA-613 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_613 |
+| NC-2670 | KA-614 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_614 |
+| NC-2671 | KA-617 | GATE-ARENA-06 | mutation | M2 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_617 |
+| NC-2672 | KA-621 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_621 |
+| NC-2673 | KA-636 | GATE-AUGUR-03 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_636 |
+| NC-2674 | KA-645 | GATE-AUGUR-16 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_645 |
+| NC-2675 | KA-649 | GATE-AUGUR-20 | mutation | M6 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_649 |
+| NC-2676 | KA-649 | GATE-AUGUR-20 | mutation | M6 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_649 |
+| NC-2677 | KA-652 | GATE-AUGUR-17 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_652 |
+| NC-2678 | KA-652 | GATE-AUGUR-17 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_652 |
+| NC-2679 | KA-653 | GATE-AUGUR-17 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_653 |
+| NC-2680 | KA-655 | GATE-AUGUR-22 | mutation | M6 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_655 |
+| NC-2681 | KA-657 | GATE-AUGUR-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_657 |
+| NC-2682 | KA-657 | GATE-AUGUR-04 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_657 |
+| NC-2683 | KA-658 | GATE-AUGUR-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_658 |
+| NC-2684 | KA-658 | GATE-AUGUR-01 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_658 |
+| NC-2685 | KA-674 | GATE-AUTOPSY-04 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_674 |
+| NC-2686 | KA-676 | GATE-AUTOPSY-02 | mutation | M2 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_676 |
+| NC-2687 | KA-676 | GATE-AUTOPSY-02 | mutation | M2 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_676 |
+| NC-2688 | KA-694 | GATE-ATEL-06 | mutation | M1 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_694 |
+| NC-2689 | KA-703 | GATE-ATEL-13 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_703 |
+| NC-2690 | KA-703 | GATE-ATEL-13 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_703 |
+| NC-2691 | KA-706 | GATE-ATEL-09 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_706 |
 
-Summary: 553 controls (obligation: 318, runnable: 235; history records: 0).
+Summary: 588 controls (obligation: 317, runnable: 271; history records: 0).

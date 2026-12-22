@@ -105,7 +105,7 @@ section = "24.17"
 threshold = "Fixture 1: every analytic row within tolerance on the referee and inside the fidelity envelope on the batch tiers; the creep rigs flip at the stated thresholds; both negative controls are caught"
 milestone = "M1"
 tier = ["G1:referee"]
-controls = ["NC-0412"]
+controls = ["NC-0412", "NC-2662", "NC-2663", "NC-2664", "NC-2665", "NC-2666", "NC-2667", "NC-2668"]
 
 [[gate.part]]
 milestone = "M1"
@@ -132,7 +132,7 @@ section = "24.17"
 threshold = "eval.preanalyze reproduces the tables of §24.10 exactly and refuses the unreachable verdict"
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0398", "NC-0399", "NC-0510", "NC-0511", "NC-0523"]
+controls = ["NC-0398", "NC-0399", "NC-0510", "NC-0511", "NC-0523", "NC-2669", "NC-2670", "NC-2672"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3220,7 +3220,7 @@ section = "22.18"
 threshold = "Sampling controller on the pilot design set: success at least 60% within three episodes; median at most 1 GPU-minute per 20 s quadruped episode and 6 per humanoid episode (the thresholds of BET-27); Kendall τ against specialists at least 0.5; FROB-REF-817 fires on a planted acceptance request that has no frozen planner record; the digest does not change with the fork count."
 milestone = "M4"
 tier = ["G1:host", "G1:cuda"]
-controls = ["NC-2587"]
+controls = ["NC-2587", "NC-2657"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3256,7 +3256,7 @@ section = "22.18"
 threshold = "Skill exact layer: both hand fixtures reproduce; 4 of 4 infeasible bodies are refused with certificates that check exactly; feasible witnesses replay; the {stable, fall} refinement is refused."
 milestone = "M4"
 tier = ["G1:host", "G1:auditor"]
-controls = ["NC-2578", "NC-2584", "NC-2585"]
+controls = ["NC-2578", "NC-2584", "NC-2585", "NC-2659"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3292,7 +3292,7 @@ section = "22.18"
 threshold = "Rimless-wheel fixed point and multiplier within 10⁻⁶; compass-gait multipliers within 10⁻⁶ of an independent high-precision computation; the planted transverse instability is found and the restricted computation is marked incomplete; PO-GAIT-01."
 milestone = "M4"
 tier = ["G1:host", "G1:referee", "G2:referee"]
-controls = ["NC-2579"]
+controls = ["NC-2579", "NC-2658"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3346,7 +3346,7 @@ section = "22.18"
 threshold = "Energy tier: the worked card reproduces; no exceedance over 10⁴ randomized contact sequences with μ in [0, 5], restitution in [0, 1] and every contact law; a budget with a planted unlisted spring is refused; a payload-only budget shows an exceedance."
 milestone = "M4"
 tier = ["G1:host", "G1:auditor", "G1:referee"]
-controls = ["NC-1421", "NC-1422", "NC-1526", "NC-2581"]
+controls = ["NC-1421", "NC-1422", "NC-1526", "NC-2581", "NC-2660"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3617,7 +3617,7 @@ section = "23.23"
 threshold = "Family policy in one class on held-out parametric designs: median return with no adaptation at least 70% of a specialist's; fine-tuning reaches specialist return in at most 20% of the steps of a from-scratch run stopped at 95% of its final return, on the task family's terrain set including stairs, slopes and wet patches; out-of-class designs declined; re-described robots keep at least 80% of return."
 milestone = "M4"
 tier = ["G1:cuda"]
-controls = ["NC-2647", "NC-2648"]
+controls = ["NC-2647", "NC-2648", "NC-2661"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3823,7 +3823,7 @@ section = "24.17"
 threshold = "Fixture 2: limiting-model rows within 1% on the referee; slip invariance to 10⁻¹² relative in double precision; reflected cases mirror inside the determinism class."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-2671"]
 
 [[gate.part]]
 milestone = "M2"
@@ -3949,7 +3949,7 @@ section = "25.27"
 threshold = "Admission and checker reject 100% of a mutation corpus of at least 60 mutated queries and certificates (every mutation of §25.5.3, every row of §25.4.7, a swapped prefix, a clairvoyant witness) with the expected refusal code; zero false accepts."
 milestone = "M1"
 tier = ["G1:host", "G1:auditor", "G2:host"]
-controls = []
+controls = ["NC-2683", "NC-2684"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3985,7 +3985,7 @@ section = "25.27"
 threshold = "The docking family through the public verbs: 561 of 561 cells, nine boundary cells excluded, all late-packet cells excluded, the equality reading 15/16 exported, the three-gain amendment withdraws every positive cell and reports 1/65 m."
 milestone = "M1"
 tier = ["G1:host", "G1:auditor"]
-controls = []
+controls = ["NC-2673"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4003,7 +4003,7 @@ section = "25.27"
 threshold = "The pusher battery: 20 of 20 intervals with exact ends, and the per-build and shared queries return [1/2, 2] and ∅ for the same plant."
 milestone = "M1"
 tier = ["G1:host", "G2:host"]
-controls = []
+controls = ["NC-2681", "NC-2682"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4242,7 +4242,7 @@ section = "25.27"
 threshold = "Product dominance: the z fixture exact; on the contact-transition pilot zero mislabelled joint outcomes against per-case referee replay over 10⁴ draws."
 milestone = "M4"
 tier = ["G0:auditor", "G1:host", "G1:auditor", "G1:referee"]
-controls = ["NC-1457", "NC-1458"]
+controls = ["NC-1457", "NC-1458", "NC-2674"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4260,7 +4260,7 @@ section = "25.27"
 threshold = "Constructive lanes: the co-design fixed point equals the GB-03 closed form and rejects the additive-peak rule on the bus fixture; the three-pose dyad and both circuit fixtures exact; zero certified linkages change circuit on the referee across 240 instances."
 milestone = "M4"
 tier = ["G1:host", "G1:auditor", "G1:referee"]
-controls = ["NC-1432", "NC-1433", "NC-1434", "NC-1435", "NC-2546", "NC-2548"]
+controls = ["NC-1432", "NC-1433", "NC-1434", "NC-1435", "NC-2546", "NC-2548", "NC-2677", "NC-2678", "NC-2679"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4314,7 +4314,7 @@ section = "25.27"
 threshold = "Holonomy: differential-drive loop within 10⁻⁹ of 4w·(1 − cos θ); loop-reversal and chart-change residuals below 10⁻⁸ m; the skid-steer and slip mutations refused or withdrawn; one newly proposed gait admitted by a full referee rollout."
 milestone = "M6"
 tier = ["G1:host", "G1:referee"]
-controls = []
+controls = ["NC-2675", "NC-2676"]
 
 [[gate.part]]
 milestone = "M6"
@@ -4350,7 +4350,7 @@ section = "25.27"
 threshold = "Continuation: 40 certified Stewart–Gough roots on 10 generic parameter sets; `Complete` issued only when the trace test agrees; lost paths at most 0.1% and every one flagged."
 milestone = "M8"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-2680"]
 
 [[gate.part]]
 milestone = "M8"
@@ -4566,7 +4566,7 @@ section = "27.17"
 threshold = "Classification: 40 catalogued pairs of intervention and state are classified correctly; the warm-start graft and a mid-episode gear change are refused with the right fields."
 milestone = "M2"
 tier = ["unassigned"]
-controls = ["NC-1864", "NC-1865"]
+controls = ["NC-1864", "NC-1865", "NC-2686", "NC-2687"]
 
 [[gate.part]]
 milestone = "M2"
@@ -4603,7 +4603,7 @@ section = "27.17"
 threshold = "Coalitions: planted joint and alternative causes are labelled correctly in at least 95 of 100; the Shapley identities hold exactly; the negative-value case is reproduced."
 milestone = "M3"
 tier = ["unassigned"]
-controls = ["NC-1414"]
+controls = ["NC-1414", "NC-2685"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4810,7 +4810,7 @@ section = "28.23"
 threshold = "The fixed-n planner reproduces the enumeration at n = 64 and n = 86 exactly; FROB-REF-553, -555, -542, -543 and -556 each fire on their planted violation, 100 of 100."
 milestone = "M1"
 tier = ["G0:host"]
-controls = ["NC-0512", "NC-0513", "NC-0514", "NC-0515", "NC-0516", "NC-0518", "NC-0519", "NC-0520", "NC-0522", "NC-0524"]
+controls = ["NC-0512", "NC-0513", "NC-0514", "NC-0515", "NC-0516", "NC-0518", "NC-0519", "NC-0520", "NC-0522", "NC-0524", "NC-2688"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4880,7 +4880,7 @@ section = "28.23"
 threshold = "Atelier does not trust a rung whose screening audit (§26.10, GATE-NEMESIS-07) is missing or failed: in 100 of 100 planted campaigns a stage with no audit record, a missed planted winner or an audited miss rate above its tolerance has its rung set to `uninformative` in the affected strata and its results labelled `screen-biased`; a planted unsound prune is caught in 100 of 100; no audit episode is ever cancelled."
 milestone = "M4"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-2691"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4977,7 +4977,7 @@ section = "28.23"
 threshold = "Each decision core: its table regenerates bit-identically; its null calibration holds (PO-ATEL-01 to -05, -10); its fallback is demonstrated by forcing each trigger; its shadow run records both actions."
 milestone = "M3"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-2689", "NC-2690"]
 
 [[gate.part]]
 milestone = "M3"

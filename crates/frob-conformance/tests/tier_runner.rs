@@ -7,6 +7,7 @@
 //!
 //! Never deletes files or directories (`COMMON.md` 9b).
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use frob_conformance::tiers::{
 use frob_core::id::hash_blob;
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
 use frob_core::testkit::CmpOp;
+use frob_core::testkit::registry::{ControlState, Controls};
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -1128,7 +1130,11 @@ fn g0_construction_register_and_its_plants_share_a_receipt() {
 #[test]
 fn g1_wheel_loop_measures_the_actuator_before_the_mutation_is_due() {
     let table = frob_conformance::tiers::builtins::g1_table().expect("G1");
-    let mut opts = RunOptions::for_scratch(workspace_root(), scratch_dir("wheel-loop"));
+    let root = workspace_root();
+    let gates = GateRegistry::load(&root).expect("load registries/gates.toml");
+    let (controls, _) = Controls::load(&root).expect("load controls.toml");
+    let gate_row = gates.get("GATE-ARENA-04").expect("GATE-ARENA-04 row");
+    let mut opts = RunOptions::for_scratch(root, scratch_dir("wheel-loop"));
     opts.filter = Some("GATE-ARENA-04".to_owned());
     let out = run_tier(&table, &opts).expect("wheel-loop host run");
     let (receipt, _) = read_and_verify_receipt(&out.receipt_path).expect("verify wheel receipt");
@@ -1138,9 +1144,61 @@ fn g1_wheel_loop_measures_the_actuator_before_the_mutation_is_due() {
     assert_eq!(row.id, "ka:KA-610@host");
     assert_eq!(row.outcome, "pass");
     assert_eq!(row.measured.as_ref().expect("radii").value, "0.9207/1.4820");
-    assert_eq!(receipt.controls.len(), 1);
-    assert_eq!(receipt.controls[0].id, "NC-0412");
-    assert_eq!(receipt.controls[0].outcome, ControlRunOutcome::NotYetDue);
+
+    let expected_ids: BTreeSet<&str> = gate_row.controls.iter().map(String::as_str).collect();
+    let observed_ids: BTreeSet<&str> = receipt.controls.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        observed_ids, expected_ids,
+        "GATE-ARENA-04 receipt controls must match registries/gates.toml"
+    );
+    assert_eq!(receipt.controls.len(), expected_ids.len());
+
+    let nc0412 = receipt
+        .controls
+        .iter()
+        .find(|c| c.id == "NC-0412")
+        .expect("NC-0412 must appear in GATE-ARENA-04 receipt");
+    assert_eq!(nc0412.outcome, ControlRunOutcome::NotYetDue);
+
+    let run_milestone = opts.milestone;
+    for line in &receipt.controls {
+        let ctrl = controls
+            .get(&line.id)
+            .unwrap_or_else(|| panic!("control {} missing from controls.toml", line.id));
+        let due_after_run = ctrl
+            .due
+            .as_deref()
+            .and_then(Milestone::parse)
+            .is_some_and(|due| due > run_milestone);
+        if due_after_run {
+            assert_eq!(
+                line.outcome,
+                ControlRunOutcome::NotYetDue,
+                "{} (due {:?}) must be NotYetDue at {}",
+                line.id,
+                ctrl.due,
+                run_milestone.as_str()
+            );
+        } else if ctrl.state == ControlState::Obligation {
+            assert_eq!(
+                line.outcome,
+                ControlRunOutcome::Obligation,
+                "{} (obligation, due {:?}) must report Obligation at {}",
+                line.id,
+                ctrl.due,
+                run_milestone.as_str()
+            );
+        } else {
+            assert_eq!(
+                line.outcome,
+                ControlRunOutcome::Caught,
+                "{} (runnable, due {:?}) must be Caught at {}",
+                line.id,
+                ctrl.due,
+                run_milestone.as_str()
+            );
+        }
+    }
     assert_eq!(receipt.gates[0].line, "not-eligible");
 }
 

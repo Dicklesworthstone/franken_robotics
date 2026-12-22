@@ -166,6 +166,7 @@ pub fn resolve_crate_and_feature(control: &Control) -> Result<(String, String), 
             Some("frob-conformance")
         }
         ("CX-371", "sequential-stream", "the stream keying of frob-core") => Some("frob-core"),
+        ("KA-613", "nc-0399", "N24b-01:eval-preanalyze-power") => Some("frob-conformance"),
         _ => None,
     };
     if let Some(owner) = owner {
@@ -408,6 +409,30 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // N38b-33 Reflex, Cortex, Arena, Augur, Autopsy, and Atelier controls (`NC-0399`,
+    // `NC-2657..=NC-2691`): route each control to its row's exact tier (`g0_laws`,
+    // `g1_known_answers`, `g2_parity`, or `g3_metamorphic`).
+    if crate_name == "frob-conformance"
+        && (control
+            .target
+            .starts_with("frob-conformance::known_answers::decide_controls::")
+            || (control.seed == "KA-613" && control.target == "N24b-01:eval-preanalyze-power"))
+        && control.seed.starts_with("KA-")
+    {
+        let resolved_tier = match control.seed.as_str() {
+            "KA-694" | "KA-706" => "g0_laws",
+            "KA-561" | "KA-655" | "KA-657" | "KA-658" => "g2_parity",
+            "KA-617" => "g3_metamorphic",
+            _ => "g1_known_answers",
+        };
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: resolved_tier.to_owned(),
+            gate_filter: control.seed.clone(),
+        });
+    }
+
     // M0 host stand-in for NC-0412 (`cx-262`) before `crates/frob-actuate` exists.
     if allow_m0_host_standin
         && control.id == "NC-0412"
@@ -562,7 +587,7 @@ fn parse_planted_catalog_rs(
         return Err("odd number of strings in CATALOG aliases slice".to_owned());
     }
     let mut aliases = BTreeMap::new();
-    for pair in alias_strings.chunks_exact(2) {
+    for pair in alias_strings.as_chunks::<2>().0 {
         if !ids.contains(&pair[1]) {
             return Err(format!(
                 "alias `{}` targets unknown defect `{}`",

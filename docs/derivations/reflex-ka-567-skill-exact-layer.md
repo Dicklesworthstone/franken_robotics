@@ -21,3 +21,5 @@ carrier = "N22b-03, N22b-05, BD-336"
 ## Derivation
 
 Skill exact layer (`GATE-REFLEX-08`): all 4 infeasible hand-fixture bodies refused with exact-checked certificates and all feasible witnesses replay. Control stays `none stated` until N38b-33.
+
+What the control gives (`N38b-33`, `KA-567`, `NC-2659`, `frob-conformance/nc-2659`, due `M4`): replacing the skill exact infeasibility layer with 100-pose uniform sampling misses a narrow-gap infeasible witness and admits one of the four infeasible bodies.

@@ -49,6 +49,8 @@ mod construction_orbits;
 mod construction_scaling;
 #[path = "support/ka_conventions_to_skeleton.rs"]
 mod ka_conventions_to_skeleton;
+#[path = "support/ka_decide.rs"]
+mod ka_decide;
 #[path = "support/ka_doctrine.rs"]
 pub mod ka_doctrine;
 #[path = "support/ka_part0_8_controls.rs"]
@@ -68,6 +70,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(construction_scaling::extend)
         .and_then(ka_doctrine::extend)
         .and_then(ka_conventions_to_skeleton::extend_g1)
+        .and_then(ka_decide::extend_g1)
         .and_then(ka_part0_8_controls::extend)
         .and_then(stance::extend)
         .and_then(shortcuts::extend)
@@ -86,18 +89,21 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(construction_cayley::extend)
         .and_then(construction_contact::extend)
         .and_then(construction_monitors::extend)
-        .and_then(ka_conventions_to_skeleton::extend_g0)?;
+        .and_then(ka_conventions_to_skeleton::extend_g0)
+        .and_then(ka_decide::extend_g0)?;
     let g2 = builtins::g2_table()
         .and_then(c14::extend)
         .and_then(ka_doctrine::extend)
         .and_then(ka_conventions_to_skeleton::extend_g2)
+        .and_then(ka_decide::extend_g2)
         .and_then(stance::extend_parity)?;
     let g3 = builtins::g3_table()
         .and_then(c02::extend)
         .and_then(construction_mechanics::extend)
         .and_then(construction_monitors::extend)
         .and_then(construction_scaling::extend)
-        .and_then(ka_conventions_to_skeleton::extend_g3)?;
+        .and_then(ka_conventions_to_skeleton::extend_g3)
+        .and_then(ka_decide::extend_g3)?;
     let g4 = builtins::g4_table().and_then(ka_conventions_to_skeleton::extend_g4)?;
     let g5 = builtins::g5_table().and_then(ka_conventions_to_skeleton::extend_g5)?;
     Ok((g1, [g0, g2, g3, g4, g5]))

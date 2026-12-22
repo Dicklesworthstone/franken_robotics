@@ -76,9 +76,10 @@ kind = "mutation"
 target = "N24b-01:eval-preanalyze-power"
 defect = "off-by-one binomial tail in fixed-n power table computation"
 expect = "KA-613 power row diverges from 0.117 at n = 64 and fails"
-feature = "nc-0399"
+feature = "frob-conformance/nc-0399"
 due = "M1"
-state = "obligation"
+state = "runnable"
+registered = true
 
 [[control]]
 id = "NC-0412"
@@ -6769,3 +6770,461 @@ expect = "The paired lower bound for the cost ratio does not exceed 1.02 or sign
 fixture = "crates/frob-conformance/fixtures/cortex/short-horizon/a-a.toml"
 due = "M6"
 state = "obligation"
+
+[[control]]
+id = "NC-2657"
+seed = "KA-559"
+gate = ["GATE-REFLEX-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_559"
+defect = "Round zero-failure episode count down via floor(ln(0.05)/ln(0.99)) instead of ceil"
+expect = "KA-559 fails: reports 298 episodes (unsafe side below truth)"
+feature = "frob-conformance/nc-2657"
+due = "M3"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2658"
+seed = "KA-561"
+gate = ["GATE-GAIT-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_561"
+defect = "Form compass-gait monodromy without the heel-strike jump (saltation) matrix"
+expect = "KA-561 fails: Floquet multipliers diverge from the high-precision oracle beyond 1e-6"
+feature = "frob-conformance/nc-2658"
+due = "M4"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2659"
+seed = "KA-567"
+gate = ["GATE-REFLEX-08"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_567"
+defect = "Replace the skill exact infeasibility layer by uniform sampling at 100 poses"
+expect = "KA-567 fails: sampling at 100 poses admits one of the four infeasible bodies instead of refusing all four"
+feature = "frob-conformance/nc-2659"
+due = "M4"
+state = "runnable"
+removed_check = "exact infeasibility layer"
+registered = true
+
+[[control]]
+id = "NC-2660"
+seed = "KA-569"
+gate = ["GATE-SHIELD-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_569"
+defect = "Do not square the gear reduction ratio N in reflected rotor mass N^2*I_r/r^2"
+expect = "KA-569 fails: reports 1 kg reflected mass (ratio not squared)"
+feature = "frob-conformance/nc-2660"
+due = "M4"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2661"
+seed = "KA-589"
+gate = ["GATE-CORTEX-11"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_589"
+defect = "Omit the fine-tuning share f in family-policy break-even N > P/(s*(1 - f))"
+expect = "KA-589 fails: reports 527 designs instead of 585.4 (~590)"
+feature = "frob-conformance/nc-2661"
+due = "M4"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2662"
+seed = "KA-602"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_602"
+defect = "Scale front-wheel mass linearly with radius instead of radius^2 in Fixture 1 mass roll-up"
+expect = "KA-602 fails: reports front-wheel mass ratio 1.25 and Design B total mass 8.100 kg instead of 1.5625 and 8.225 kg"
+feature = "frob-conformance/nc-2662"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2663"
+seed = "KA-603"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_603"
+defect = "Count only one driven wheel instead of two in the tread force cap 2*k_t*I_max/r"
+expect = "KA-603 fails: reports 20 N and 16 N instead of 40 N and 32 N"
+feature = "frob-conformance/nc-2663"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2664"
+seed = "KA-604"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_604"
+defect = "Reuse Design A wheel radius for Design B in force slope 2*k_t*K_w/r^2"
+expect = "KA-604 fails: reports 222.22 N/(m/s) twice instead of 222.22 and 142.22 N/(m/s)"
+feature = "frob-conformance/nc-2664"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2665"
+seed = "KA-605"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_605"
+defect = "Drop the h^2 term from lip lever sqrt(2*r*h - h^2) at h = 12 mm"
+expect = "KA-605 fails: reports 37.95 mm and 42.43 mm instead of 36.000 mm and 40.694 mm"
+feature = "frob-conformance/nc-2665"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2666"
+seed = "KA-608"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_608"
+defect = "Omit the trailing-axle load term from Design A creep friction demand"
+expect = "KA-608 fails: admits a wider creep-feasible offset set starting at 0.0 mm instead of 23.0 mm"
+feature = "frob-conformance/nc-2666"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2667"
+seed = "KA-609"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_609"
+defect = "Count wheel spin energy for all four wheels at body-equivalent mass"
+expect = "KA-609 fails: claims available kinetic energy 0.720 J exceeding 0.471 J needed instead of 0.378 J"
+feature = "frob-conformance/nc-2667"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2668"
+seed = "KA-611"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_611"
+defect = "Give regenerated power the wrong sign at the 24 V bus"
+expect = "KA-611 fails: power ledger does not close (32 W imbalance instead of 0 W)"
+feature = "frob-conformance/nc-2668"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2669"
+seed = "KA-613"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_613"
+defect = "Use normal-approximation Wald intervals in place of exact Clopper-Pearson intervals in paired rule power"
+expect = "KA-613 fails: n = 64 power probabilities diverge from 0.117, 0.406, 0.962"
+feature = "frob-conformance/nc-2669"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-2670"
+seed = "KA-614"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_614"
+defect = "Use n + 1 in the exponent 1 - 0.05^(1/(n + 1)) for zero discordant pairs in 64"
+expect = "KA-614 fails: reports 0.04504 upper bound (smaller bound on unsafe side)"
+feature = "frob-conformance/nc-2670"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2671"
+seed = "KA-617"
+gate = ["GATE-ARENA-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_617"
+defect = "Reflect angular velocity as a polar vector instead of an axial vector under sagittal mirror"
+expect = "KA-617 fails: mirrored robot on mirrored course returns a different cross-product acceleration"
+feature = "frob-conformance/nc-2671"
+due = "M2"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2672"
+seed = "KA-621"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_621"
+defect = "Spend a constant level alpha at every retry request instead of alpha_i = alpha/(i*(i+1))"
+expect = "KA-621 fails: retry cost stays at ratio 1.00 throughout instead of 1.23, 2.57, 4.08, 5.15"
+feature = "frob-conformance/nc-2672"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2673"
+seed = "KA-636"
+gate = ["GATE-AUGUR-03"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_636"
+defect = "Treat the late packet as usable on time before the second command (linked N25-KA/N25d-37 owner control)"
+expect = "KA-636 fails: admits 344 late-packet cells instead of excluding all 561"
+feature = "frob-conformance/nc-2673"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2674"
+seed = "KA-645"
+gate = ["GATE-AUGUR-16"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_645"
+defect = "Reuse a per-reading colouring minimum as a fixed label map across histories (linked N25-KA/N25d-38 owner control)"
+expect = "KA-645 fails: claims two labels suffice for a fixed label map instead of three"
+feature = "frob-conformance/nc-2674"
+due = "M4"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2675"
+seed = "KA-649"
+gate = ["GATE-AUGUR-20"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_649"
+defect = "Use second-order small-angle form 2w*theta^2 for differential-drive holonomy loop (N25-KA/N25d-39 owner control)"
+expect = "KA-649 fails: reports 2w sideways displacement at theta = 1 against exact 1.8388w"
+feature = "frob-conformance/nc-2675"
+due = "M6"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2676"
+seed = "KA-649"
+gate = ["GATE-AUGUR-20"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_649"
+defect = "Evaluate differential-drive holonomy loop at first order (N38b-33 second record)"
+expect = "KA-649 fails: reports zero sideways displacement against 4*w*(1 - cos(theta))"
+feature = "frob-conformance/nc-2676"
+due = "M6"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-2677"
+seed = "KA-652"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_652"
+defect = "Synthesizer drops the support constraint on ball r = 1/10 m (N25-KA/N25d-38 owner control)"
+expect = "KA-652 fails: admits mass placement at radius 0.1095 m outside the r = 0.10 m ball"
+feature = "frob-conformance/nc-2677"
+due = "M4"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2678"
+seed = "KA-652"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_652"
+defect = "Check mass-placement support on the first moment only instead of mean squared radius (N38b-33 second record)"
+expect = "KA-652 fails: admits infeasible mass placement needing r^2 = 3/250 inside r^2 <= 1/100"
+feature = "frob-conformance/nc-2678"
+due = "M4"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-2679"
+seed = "KA-653"
+gate = ["GATE-AUGUR-17"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_653"
+defect = "Return triangle centroid in place of circumcentre for three-pose dyad (linked N25-KA/N25d-38 owner control)"
+expect = "KA-653 fails: reports pivot (2/3, 2/3) instead of exact circumcentre (1, 1)"
+feature = "frob-conformance/nc-2679"
+due = "M4"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2680"
+seed = "KA-655"
+gate = ["GATE-AUGUR-22"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_655"
+defect = "Drop one continuation path near a singular point without recording lost paths (linked N25-KA/N25d-39 owner control)"
+expect = "KA-655 fails: reports 39 Stewart-Gough roots labelled Complete instead of 40"
+feature = "frob-conformance/nc-2680"
+due = "M6"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2681"
+seed = "KA-657"
+gate = ["GATE-AUGUR-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_657"
+defect = "Give one docking program its neighbour actuator bound U + 1/32 or coeff 2 for 5/2 (N25-KA/N25d-37 owner control)"
+expect = "KA-657 fails: boundary scenario LP disagrees with the exact docking oracle"
+feature = "frob-conformance/nc-2681"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2682"
+seed = "KA-657"
+gate = ["GATE-AUGUR-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_657"
+defect = "Leave the packet-timing branch out of the docking scenario tree (N38b-33 second record)"
+expect = "KA-657 fails: late-packet scenario LPs disagree with the exact docking oracle"
+feature = "frob-conformance/nc-2682"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-2683"
+seed = "KA-658"
+gate = ["GATE-AUGUR-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_658"
+defect = "Substitute the weak screen admitting 1,596 bodies for the second exact stance classifier (N25-KA/N25d-37 owner control)"
+expect = "KA-658 fails: weak screen disagrees with exact classifier across the 11,520 stance states"
+feature = "frob-conformance/nc-2683"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2684"
+seed = "KA-658"
+gate = ["GATE-AUGUR-01"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_658"
+defect = "Drop the normal-force floor f_i >= 0 in the second exact stance classifier (N38b-33 second record)"
+expect = "KA-658 fails: second classifier admits negative foot force at b = 1/5 and disagrees with exact oracle"
+feature = "frob-conformance/nc-2684"
+due = "M1"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-2685"
+seed = "KA-674"
+gate = ["GATE-AUTOPSY-04"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_674"
+defect = "Clip negative Shapley values to zero in two-factor attribution (linked N27-KA owner control)"
+expect = "KA-674 fails: returns (1/2, 0) with sum 1/2 instead of (1/2, -1/2) summing to 0"
+feature = "frob-conformance/nc-2685"
+due = "M3"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2686"
+seed = "KA-676"
+gate = ["GATE-AUTOPSY-02"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_676"
+defect = "Allow warm-start graft when wheel radii differ by less than 10% (N27-KA owner control)"
+expect = "KA-676 fails: admits warm-start graft across 5% wheel-radius edit instead of raising FROB-REF-582"
+feature = "frob-conformance/nc-2686"
+due = "M2"
+state = "runnable"
+removed_check = "exact wheel-radius identity check on warm-start graft"
+registered = true
+
+[[control]]
+id = "NC-2687"
+seed = "KA-676"
+gate = ["GATE-AUTOPSY-02"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_676"
+defect = "Remove the model-identity check from warm-start graft (N38b-33 second record)"
+expect = "KA-676 fails: grafts state across design edit and replay diverges instead of raising FROB-REF-582"
+feature = "frob-conformance/nc-2687"
+due = "M2"
+state = "runnable"
+removed_check = "model-identity check on warm-start graft"
+registered = false
+
+[[control]]
+id = "NC-2688"
+seed = "KA-694"
+gate = ["GATE-ATEL-06"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_694"
+defect = "Use n + 1 in the exponent 1 - 0.05^(1/(n + 1)) for Atelier zero discordances in 64 pairs"
+expect = "KA-694 fails: reports 0.04504 discordance bound (smaller bound on unsafe side)"
+feature = "frob-conformance/nc-2688"
+due = "M1"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2689"
+seed = "KA-703"
+gate = ["GATE-ATEL-13"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_703"
+defect = "Use E[S]^2 in place of E[S^2] in DC-09 capacity queue formula (N28cp1-02 owner control)"
+expect = "KA-703 fails: reports FCFS wait 220.5 s instead of 2,000.6 s"
+feature = "frob-conformance/nc-2689"
+due = "M3"
+state = "runnable"
+registered = true
+
+[[control]]
+id = "NC-2690"
+seed = "KA-703"
+gate = ["GATE-ATEL-13"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_703"
+defect = "Use first-come-first-served in place of shortest estimated work for short jobs (N38b-33 second record)"
+expect = "KA-703 fails: short job waits 2,621 s instead of 0.2 s"
+feature = "frob-conformance/nc-2690"
+due = "M3"
+state = "runnable"
+registered = false
+
+[[control]]
+id = "NC-2691"
+seed = "KA-706"
+gate = ["GATE-ATEL-09"]
+kind = "mutation"
+target = "frob-conformance::known_answers::decide_controls::eval_ka_706"
+defect = "Take Atelier screening audit false-discard bound as 1/m instead of 1 - 0.05^(1/m)"
+expect = "KA-706 fails: reports 0.0333 false-discard bound (smaller bound on unsafe side)"
+feature = "frob-conformance/nc-2691"
+due = "M4"
+state = "runnable"
+registered = true

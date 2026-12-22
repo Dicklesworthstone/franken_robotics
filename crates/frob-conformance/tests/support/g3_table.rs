@@ -10,6 +10,8 @@ mod construction_monitors;
 mod construction_scaling;
 #[path = "ka_conventions_to_skeleton.rs"]
 mod ka_conventions_to_skeleton;
+#[path = "ka_decide.rs"]
+mod ka_decide;
 
 use frob_conformance::tiers::{TableError, TierTable, builtins};
 
@@ -20,4 +22,5 @@ pub fn table() -> Result<TierTable, TableError> {
         .and_then(construction_monitors::extend)
         .and_then(construction_scaling::extend)
         .and_then(ka_conventions_to_skeleton::extend_g3)
+        .and_then(ka_decide::extend_g3)
 }

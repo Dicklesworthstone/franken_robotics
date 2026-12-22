@@ -1,0 +1,604 @@
+# FrankenRobotics Negative Controls Audit Data: Reflex, Cortex, Arena, Augur, Autopsy, and Atelier
+# (`N38b-33`, `OPEN-GAUNT-3`, §38.16, §38.6, §38.11, Appendix M.21..M.24, M.26, M.27, M.37,
+# `GATE-GAUNT-01`, `GATE-GAUNT-02`).
+#
+# Covers the 29 plan-time `none stated` rows of Reflex (4), Cortex (1), Arena (11),
+# Augur (8), Autopsy (2), and Atelier (3).
+# Owners' table (11 rows): 5 linked (KA-636, KA-645, KA-653, KA-655, KA-674) and
+# 6 differing proposals with owner first + N38b-33 second record
+# (KA-649, KA-652, KA-657, KA-658, KA-676, KA-703).
+# Plus KA-613 where N24b-01 already registered NC-0399 as first control and N38b-33
+# registers NC-2669 as second record.
+# Tally: 17 first controls registered by N38b-33, 5 linked (single owner record),
+# 7 second-record rows (owner registered = true + N38b-33 second record registered = false)
+# = 29 rows, 36 control records (NC-0399 + NC-2657..=NC-2691).
+# Written strictly in the `frob-core::registry::toml` subset (N34p2-01).
+
+schema = "frob.gauntlet.decide-controls/1"
+
+[totals]
+rows = 29
+reflex_rows = 4
+cortex_rows = 1
+arena_rows = 11
+augur_rows = 8
+autopsy_rows = 2
+atelier_rows = 3
+first_controls = 17
+linked_rows = 5
+second_records = 7
+
+# ---------------------------------------------------------------------------
+# Reflex (4 rows: KA-559, KA-561, KA-567, KA-569)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-559"
+chapter = "Reflex"
+tier = "G1"
+due = "M3"
+gate = "GATE-REFLEX-06"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2657"
+first_kind = "mutation"
+owner_defect_tokens = ["floor", "298"]
+proposal_kind = "mutation"
+proposal_defect = "Rounding down ceil(ln(0.05)/ln(0.99)) to floor -> 298 episodes (0.99^298 = 0.050036 > 0.05, unsafe side)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = true
+date = "2026-12-22"
+note = "Zero-failure counting row: 298 < 299 episodes is on the unsafe side (fewer episodes than truth)."
+
+[[row]]
+ka = "KA-561"
+chapter = "Reflex"
+tier = "G2"
+due = "M4"
+gate = "GATE-GAIT-01"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2658"
+first_kind = "mutation"
+owner_defect_tokens = ["saltation", "jump"]
+proposal_kind = "mutation"
+proposal_defect = "Monodromy formed without the heel-strike jump (saltation) matrix -> different Floquet multipliers"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Omitting the plastic-impact saltation matrix shifts the compass-gait monodromy eigenvalues outside 1e-6."
+
+[[row]]
+ka = "KA-567"
+chapter = "Reflex"
+tier = "G1"
+due = "M4"
+gate = "GATE-REFLEX-08"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2659"
+first_kind = "mutation"
+owner_defect_tokens = ["sampling", "100"]
+proposal_kind = "mutation"
+proposal_defect = "Exact infeasibility layer replaced by sampling at 100 poses -> an infeasible body is admitted"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "100-pose sampling misses an exact-layer infeasibility witness and admits one of the four infeasible bodies."
+
+[[row]]
+ka = "KA-569"
+chapter = "Reflex"
+tier = "G1"
+due = "M4"
+gate = "GATE-SHIELD-01"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2660"
+first_kind = "mutation"
+owner_defect_tokens = ["squared", "1 kg"]
+proposal_kind = "mutation"
+proposal_defect = "Reduction ratio N not squared in reflected rotor mass N^2*I_r/r^2 -> 1 kg instead of 50 kg"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Using N instead of N^2 yields 50 * 5e-5 / 0.05^2 = 1 kg against exact 50 kg."
+
+# ---------------------------------------------------------------------------
+# Cortex (1 row: KA-589)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-589"
+chapter = "Cortex"
+tier = "G1"
+due = "M4"
+gate = "GATE-CORTEX-11"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2661"
+first_kind = "mutation"
+owner_defect_tokens = ["fine-tuning", "527"]
+proposal_kind = "mutation"
+proposal_defect = "Fine-tuning share f omitted in family break-even N > P/(s*(1 - f)) -> 527 designs instead of 585.4 (~590)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Omitting (1 - f) yields 216,000/410 = 526.83 (~527) against 216,000/369 = 585.37 (~590)."
+
+# ---------------------------------------------------------------------------
+# Arena: tasks, fixtures, qualification (11 rows)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-602"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2662"
+first_kind = "mutation"
+owner_defect_tokens = ["radius", "8.100"]
+proposal_kind = "mutation"
+proposal_defect = "Wheel mass scaled linearly with radius instead of radius^2 -> front-wheel mass ratio 1.25 and Design B mass 8.100 kg"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Linear radius scaling yields m_B = 0.25 kg (ratio 1.25, total 8.100 kg) against exact 0.3125 kg (ratio 1.5625, total 8.225 kg)."
+
+[[row]]
+ka = "KA-603"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2663"
+first_kind = "mutation"
+owner_defect_tokens = ["one driven wheel", "20 N"]
+proposal_kind = "mutation"
+proposal_defect = "Only one driven wheel counted in tread force cap -> 20 N and 16 N instead of 40 N and 32 N"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Dropping the factor of 2 for the second driven wheel halves both tread force caps to 20 N and 16 N."
+
+[[row]]
+ka = "KA-604"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2664"
+first_kind = "mutation"
+owner_defect_tokens = ["Design A", "222.22"]
+proposal_kind = "mutation"
+proposal_defect = "Design A wheel radius reused for Design B in force slope 2*k_t*K_w/r^2 -> 222.22 N/(m/s) twice instead of 222.22 and 142.22"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Using r_A = 60 mm for both designs drops Design B's slope discrepancy (222.22 vs 142.22 N/(m/s))."
+
+[[row]]
+ka = "KA-605"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2665"
+first_kind = "mutation"
+owner_defect_tokens = ["h^2", "37.95"]
+proposal_kind = "mutation"
+proposal_defect = "h^2 term dropped from lip lever sqrt(2*r*h - h^2) -> 37.95 mm and 42.43 mm instead of 36.000 mm and 40.694 mm"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Small-step approximation sqrt(2*r*h) gives 37.947 mm and 42.426 mm at h = 12 mm."
+
+[[row]]
+ka = "KA-608"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2666"
+first_kind = "mutation"
+owner_defect_tokens = ["trailing-axle", "wider"]
+proposal_kind = "mutation"
+proposal_defect = "Trailing-axle term omitted from creep friction demand -> wider feasible offset set (delta >= 0 mm admitted instead of delta >= 23.0 mm)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Dropping the trailing-axle load term lowers required friction and admits offsets below 23.0 mm."
+
+[[row]]
+ka = "KA-609"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2667"
+first_kind = "mutation"
+owner_defect_tokens = ["body-equivalent", "0.471"]
+proposal_kind = "mutation"
+proposal_defect = "Wheel spin energy counted at body-equivalent mass for all four wheels -> available energy exceeds 0.471 J and falsely claims carry-over"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Overcounting wheel kinetic energy at body-equivalent mass gives 0.360 + 0.144 = 0.504 J > 0.471 J."
+
+[[row]]
+ka = "KA-611"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-04"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2668"
+first_kind = "mutation"
+owner_defect_tokens = ["sign", "ledger"]
+proposal_kind = "mutation"
+proposal_defect = "Regenerated power given the wrong sign at the 24 V bus -> power ledger fails to close (+36 W imbalance instead of 20 W = 16 W + 4 W)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Flipping bus return sign turns 16 W returned into 16 W drawn and breaks energy conservation."
+
+[[row]]
+ka = "KA-613"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-05"
+owner_bead = "N24b-01"
+classification = "second-record"
+first_nc = "NC-0399"
+first_kind = "mutation"
+owner_defect_tokens = ["off-by-one", "binomial"]
+proposal_kind = "mutation"
+proposal_defect = "Normal-approximation intervals used in place of exact binomial power -> different power probabilities at n = 64, 128, 256"
+second_disposition = "registered"
+second_nc = "NC-2669"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N24b-01 control NC-0399 (off-by-one binomial tail) stays first; N38b-33 normal-approximation interval defect is second record NC-2669."
+
+[[row]]
+ka = "KA-614"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-05"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2670"
+first_kind = "mutation"
+owner_defect_tokens = ["n + 1", "0.0450"]
+proposal_kind = "mutation"
+proposal_defect = "n + 1 used in the exponent 1 - 0.05^(1/(n + 1)) -> 0.04504 instead of 0.04573 (smaller bound, unsafe side)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = true
+date = "2026-12-22"
+note = "Zero-failure counting row: 0.04504 < 0.04573 understates the failure-rate upper bound (unsafe side)."
+
+[[row]]
+ka = "KA-617"
+chapter = "Arena"
+tier = "G3"
+due = "M2"
+gate = "GATE-ARENA-06"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2671"
+first_kind = "mutation"
+owner_defect_tokens = ["polar", "angular velocity"]
+proposal_kind = "mutation"
+proposal_defect = "Angular velocity reflected as a polar vector instead of an axial vector -> mirrored robot on mirrored course returns different result"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Reflecting omega without parity sign flips yaw rate under sagittal mirror."
+
+[[row]]
+ka = "KA-621"
+chapter = "Arena"
+tier = "G1"
+due = "M1"
+gate = "GATE-ARENA-05"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2672"
+first_kind = "mutation"
+owner_defect_tokens = ["constant level", "ratio 1"]
+proposal_kind = "mutation"
+proposal_defect = "Constant significance level alpha used at every request instead of alpha_i -> retry cost ratio stays 1.00 throughout"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Ignoring alpha-spending gives ratio 1.00 instead of 1.23, 2.57, 4.08, 5.15 at requests 1, 10, 100, 500."
+
+# ---------------------------------------------------------------------------
+# Augur: mission queries and inverse design (8 rows)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-636"
+chapter = "Augur"
+tier = "G1"
+due = "M1"
+gate = "GATE-AUGUR-03"
+owner_bead = "N25-KA; N25d-37"
+classification = "linked"
+first_nc = "NC-2673"
+first_kind = "mutation"
+owner_defect_tokens = ["late packet", "344"]
+proposal_kind = "mutation"
+proposal_defect = "Late packet treated as on time / usable before second command -> 344 cells admitted instead of all 561 excluded"
+second_disposition = "same-as-owner"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Linked single owner record matching N25-KA / N25d-37 (late packet treated as usable before second command admits 344 cells)."
+
+[[row]]
+ka = "KA-645"
+chapter = "Augur"
+tier = "G1"
+due = "M4"
+gate = "GATE-AUGUR-16"
+owner_bead = "N25-KA; N25d-38"
+classification = "linked"
+first_nc = "NC-2674"
+first_kind = "mutation"
+owner_defect_tokens = ["per-reading", "two labels"]
+proposal_kind = "mutation"
+proposal_defect = "History-dependent / per-reading colouring reused as a fixed label map -> two labels claimed sufficient instead of three"
+second_disposition = "same-as-owner"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Linked single owner record matching N25-KA / N25d-38 (per-reading minimum reused as fixed map)."
+
+[[row]]
+ka = "KA-649"
+chapter = "Augur"
+tier = "G1"
+due = "M6"
+gate = "GATE-AUGUR-20"
+owner_bead = "N25-KA; N25d-39"
+classification = "second-record"
+first_nc = "NC-2675"
+first_kind = "mutation"
+owner_defect_tokens = ["small-angle", "2w"]
+proposal_kind = "mutation"
+proposal_defect = "First-order small-angle evaluation of differential-drive loop -> zero sideways displacement instead of 4*w*(1 - cos(theta))"
+second_disposition = "registered"
+second_nc = "NC-2676"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N25-KA / N25d-39 control (second-order 2*w*theta^2 or dropped orientation) is first NC-2675; N38b-33 first-order zero displacement is second NC-2676."
+
+[[row]]
+ka = "KA-652"
+chapter = "Augur"
+tier = "G1"
+due = "M4"
+gate = "GATE-AUGUR-17"
+owner_bead = "N25-KA; N25d-38"
+classification = "second-record"
+first_nc = "NC-2677"
+first_kind = "mutation"
+owner_defect_tokens = ["drops the support", "0.1095"]
+proposal_kind = "mutation"
+proposal_defect = "Support checked on the first moment only -> infeasible mass placement inside r = 1/10 m ball is admitted"
+second_disposition = "registered"
+second_nc = "NC-2678"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N25-KA / N25d-38 control (dropping support, placing masses at sqrt(3/250) ~ 0.1095 m) is first NC-2677; N38b-33 first-moment-only support check is second NC-2678."
+
+[[row]]
+ka = "KA-653"
+chapter = "Augur"
+tier = "G1"
+due = "M4"
+gate = "GATE-AUGUR-17"
+owner_bead = "N25-KA; N25d-38"
+classification = "linked"
+first_nc = "NC-2679"
+first_kind = "mutation"
+owner_defect_tokens = ["centroid", "2/3"]
+proposal_kind = "mutation"
+proposal_defect = "Centroid (2/3, 2/3) returned in place of circumcentre (1, 1) for three-pose dyad"
+second_disposition = "same-as-owner"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Linked single owner record matching N25-KA / N25d-38 (centroid (2/3, 2/3) vs exact circumcentre (1, 1))."
+
+[[row]]
+ka = "KA-655"
+chapter = "Augur"
+tier = "G2"
+due = "M6"
+gate = "GATE-AUGUR-22"
+owner_bead = "N25-KA; N25d-39"
+classification = "linked"
+first_nc = "NC-2680"
+first_kind = "mutation"
+owner_defect_tokens = ["39", "Complete"]
+proposal_kind = "mutation"
+proposal_defect = "Tracker drops a path near a singular point without recording lost paths -> reports 39 roots labelled Complete instead of 40"
+second_disposition = "same-as-owner"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Linked single owner record matching N25-KA / N25d-39 (dropped path reported as Complete)."
+
+[[row]]
+ka = "KA-657"
+chapter = "Augur"
+tier = "G2"
+due = "M1"
+gate = "GATE-AUGUR-04"
+owner_bead = "N25-KA; N25d-37"
+classification = "second-record"
+first_nc = "NC-2681"
+first_kind = "mutation"
+owner_defect_tokens = ["actuator bound", "5/2"]
+proposal_kind = "mutation"
+proposal_defect = "Packet-timing branch left out of scenario tree -> 51 linear programs disagree with exact docking answer"
+second_disposition = "registered"
+second_nc = "NC-2682"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N25-KA / N25d-37 control (neighbour actuator bound / first-command coeff 2 for 5/2) is first NC-2681; N38b-33 omitted packet-timing branch is second NC-2682."
+
+[[row]]
+ka = "KA-658"
+chapter = "Augur"
+tier = "G2"
+due = "M1"
+gate = "GATE-AUGUR-01"
+owner_bead = "N25-KA; N25d-37"
+classification = "second-record"
+first_nc = "NC-2683"
+first_kind = "mutation"
+owner_defect_tokens = ["weak screen", "1,596"]
+proposal_kind = "mutation"
+proposal_defect = "One exact stance classifier drops the normal-force floor -> disagreement across the 11,520 stance states"
+second_disposition = "registered"
+second_nc = "NC-2684"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N25-KA / N25d-37 control (weak screen returning 1,596 bodies) is first NC-2683; N38b-33 omitted force floor is second NC-2684."
+
+# ---------------------------------------------------------------------------
+# Autopsy (2 rows: KA-674, KA-676)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-674"
+chapter = "Autopsy"
+tier = "G1"
+due = "M3"
+gate = "GATE-AUTOPSY-04"
+owner_bead = "N27-KA"
+classification = "linked"
+first_nc = "NC-2685"
+first_kind = "mutation"
+owner_defect_tokens = ["negative", "1/2"]
+proposal_kind = "mutation"
+proposal_defect = "Estimator clips negative Shapley values to zero -> returns (1/2, 0) with sum 1/2 instead of (1/2, -1/2) summing to 0"
+second_disposition = "same-as-owner"
+second_nc = ""
+counting_row = false
+date = "2026-12-22"
+note = "Linked single owner record matching N27-KA (clipping negative Shapley values to zero yields sum 1/2 != 0)."
+
+[[row]]
+ka = "KA-676"
+chapter = "Autopsy"
+tier = "G1"
+due = "M2"
+gate = "GATE-AUTOPSY-02"
+owner_bead = "N27-KA"
+classification = "second-record"
+first_nc = "NC-2686"
+first_kind = "mutation"
+owner_defect_tokens = ["10%", "radii"]
+proposal_kind = "mutation"
+proposal_defect = "Model-identity check removed from warm-start graft -> state grafted across design edit and replay diverges instead of FROB-REF-582"
+second_disposition = "registered"
+second_nc = "NC-2687"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N27-KA control (allowing graft when wheel radii differ < 10%) is first NC-2686; N38b-33 removed model-identity check is second NC-2687."
+
+# ---------------------------------------------------------------------------
+# Atelier (3 rows: KA-694, KA-703, KA-706)
+# ---------------------------------------------------------------------------
+
+[[row]]
+ka = "KA-694"
+chapter = "Atelier"
+tier = "G0"
+due = "M1"
+gate = "GATE-ATEL-06"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2688"
+first_kind = "mutation"
+owner_defect_tokens = ["n + 1", "0.0450"]
+proposal_kind = "mutation"
+proposal_defect = "n + 1 used in the exponent 1 - 0.05^(1/(n + 1)) -> 0.04504 instead of 0.04573 (smaller bound, unsafe side)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = true
+date = "2026-12-22"
+note = "Zero-failure counting row: 0.04504 < 0.04573 understates the discordance bound (unsafe side)."
+
+[[row]]
+ka = "KA-703"
+chapter = "Atelier"
+tier = "G1"
+due = "M3"
+gate = "GATE-ATEL-13"
+owner_bead = "N28cp1-02"
+classification = "second-record"
+first_nc = "NC-2689"
+first_kind = "mutation"
+owner_defect_tokens = ["E[S]^2", "220.5"]
+proposal_kind = "mutation"
+proposal_defect = "First-come-first-served used in place of shortest estimated work -> short job waits 2,621 s instead of 0.2 s"
+second_disposition = "registered"
+second_nc = "NC-2690"
+counting_row = false
+date = "2026-12-22"
+note = "Owner N28cp1-02 control (using E[S]^2 for E[S^2], wait 220.5 s) is first NC-2689; N38b-33 FCFS queue wait 2,621 s is second NC-2690."
+
+[[row]]
+ka = "KA-706"
+chapter = "Atelier"
+tier = "G0"
+due = "M4"
+gate = "GATE-ATEL-09"
+owner_bead = "N38b-33"
+classification = "first-control"
+first_nc = "NC-2691"
+first_kind = "mutation"
+owner_defect_tokens = ["1/m", "0.033"]
+proposal_kind = "mutation"
+proposal_defect = "False-discard bound taken as 1/m instead of 1 - 0.05^(1/m) -> 0.0333 (3.3%) instead of 0.0950 (9.5%, unsafe side)"
+second_disposition = "first-control"
+second_nc = ""
+counting_row = true
+date = "2026-12-22"
+note = "Zero-failure counting row: 1/30 = 0.0333 < 0.0950 understates the false-discard rate bound (unsafe side)."

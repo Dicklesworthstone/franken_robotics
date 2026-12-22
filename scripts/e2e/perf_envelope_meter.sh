@@ -35,11 +35,19 @@ doctor() {
 # Capture the exact output of the incumbent, any child envelopes, independent
 # world and meter counters, and both registry identities in one replayable line.
 observe() {
-    local name="$1" expected="$2" charged="$3" steps="$4" before rc seq err
+    local name="$1" expected="$2" charged="$3" steps="$4" refusal="-" before rc seq err
     shift 4
+    if [[ "${1:-}" == --expect-refusal ]]; then
+        refusal="$2"
+        shift 2
+    fi
     doctor "$name.before"
     before="$snapshot"
-    e2e_cmd --name "$name" --expect-exit "$expected" -- "$@"
+    if [[ "$refusal" != - ]]; then
+        e2e_expect_refusal "$refusal" "$expected" -- "$@"
+    else
+        e2e_cmd --name "$name" --expect-exit "$expected" -- "$@"
+    fi
     rc="$E2E_LAST_EXIT"
     reply="$E2E_LAST_STDOUT"
     err="$E2E_LAST_STDERR"
@@ -106,7 +114,7 @@ assert_output() {
     e2e_assert_eq "$1" "$value" true
 }
 deny() {
-    observe "$1" 4 - no "${@:2}" -- touch "$never"
+    observe "$1" 4 - no --expect-refusal FROB-REF-761 "${@:2}" -- touch "$never"
     assert_output "$1.code" 'length==1 and .[0].refusal.code=="FROB-REF-761"'
 }
 
@@ -162,7 +170,7 @@ observe cited 0 "$gate" yes "${sim[@]}" --envelope-scope "$gate" --key em-cited
 assert_output cited.scope 'last | .ok and .delta.compute.scope_source=="citation" and
     .delta.compute.scope==$gate and .delta.compute.class=="E1" and
     .delta.compute.class_of_record=="E0" and .delta.compute.needed_class=="E0"'
-observe invalid 3 - no "${sim[@]}" --envelope-scope adhoc --key em-cite-adhoc
+observe invalid 3 - no --expect-refusal FROB-REF-802 "${sim[@]}" --envelope-scope adhoc --key em-cite-adhoc
 assert_output invalid.scope 'last | .refusal.code=="FROB-REF-802" and .refusal.pointer=="/envelope_scope"'
 
 e2e_step token "One parent charge includes child work and any rejected child"

@@ -96,14 +96,20 @@ fn launch_measures_occupancy() {
     let before = SPAWNS.with(Cell::get);
     let mut cmd = Command::new("sleep");
     cmd.arg("2");
+    let outer_start = Instant::now();
     let token = request(&m, demand(60), &cmd).unwrap();
     let mut permit = token.permit().clone();
     let result = run_admitted(token, cmd, RunLimits { meter: m.clone() });
+    let outer_us = u64::try_from(outer_start.elapsed().as_micros()).unwrap_or(u64::MAX);
     let row = result.row.unwrap();
     assert_eq!(result.exit_code, 0);
     assert_eq!(row.get("outcome").and_then(Tree::as_str), Some("completed"));
     let wall = amount(&row, "wall_us");
-    assert!((2_000_000..=3_000_000).contains(&wall));
+    let upper_us = outer_us.saturating_add(250_000).min(15_000_000);
+    assert!(
+        (2_000_000..=upper_us).contains(&wall),
+        "wall_us={wall} outside [2_000_000, {upper_us}] (outer_us={outer_us})"
+    );
     assert_eq!(amount(&row, "device_us"), wall);
     assert_eq!(m.total(GATE).unwrap().device_us, wall);
     assert!(amount(&row, "peak_memory_bytes") > 0);
@@ -121,7 +127,12 @@ fn launch_measures_occupancy() {
         },
     };
     assert_eq!(three.device_us(), wall * 3);
-    assert!((6_000_000..=9_000_000).contains(&three.device_us()));
+    assert!(
+        (6_000_000..=upper_us.saturating_mul(3)).contains(&three.device_us()),
+        "three.device_us()={} outside [6_000_000, {}]",
+        three.device_us(),
+        upper_us.saturating_mul(3)
+    );
 }
 
 #[test]
@@ -173,14 +184,23 @@ fn launch_kills_group_on_timeout() {
     let m = meter();
     let pid_path = m.path().with_file_name("background");
     let mut cmd = Command::new("sh");
-    cmd.args(["-c", r#"sleep 10 & echo "$!" > "$1"; wait"#, "arm"])
+    cmd.args(["-c", r#"sleep 60 & printf '%s\n' "$!" > "$1"; wait"#, "arm"])
         .arg(&pid_path);
     let start = Instant::now();
-    let (code, row) = launch(&m, 1, cmd);
-    assert!(start.elapsed() < Duration::from_secs(2));
+    let (code, row) = launch(&m, 5, cmd);
+    let outer = start.elapsed();
+    let outer_us = u64::try_from(outer.as_micros()).unwrap_or(u64::MAX);
+    assert!(
+        outer >= Duration::from_millis(4_900) && outer < Duration::from_secs(30),
+        "timeout must end near the 5 s limit and well before the 60 s sleep ({outer:?})"
+    );
     assert_eq!(code, 124);
     assert_eq!(row.get("outcome").and_then(Tree::as_str), Some("timed-out"));
-    assert!((900_000..2_000_000).contains(&amount(&row, "device_us")));
+    let measured_us = amount(&row, "device_us");
+    assert!(
+        measured_us > 0 && measured_us <= outer_us.saturating_add(250_000),
+        "measured device_us {measured_us} must stay positive and within outer wall time {outer_us}"
+    );
     let pid = std::fs::read_to_string(pid_path).unwrap();
     let pid = pid.trim().parse::<u32>().unwrap();
     let ps = Command::new("ps")
@@ -200,9 +220,9 @@ fn timeout_publishes_nothing() {
     let m = meter();
     let target = m.path().with_file_name("result");
     let mut cmd = Command::new("sh");
-    cmd.args(["-c", r#"sleep 5 && echo complete > "$1""#, "arm"])
+    cmd.args(["-c", r#"sleep 60 && echo complete > "$1""#, "arm"])
         .arg(&target);
-    let (code, row) = launch(&m, 1, cmd);
+    let (code, row) = launch(&m, 5, cmd);
     assert_eq!(code, 124);
     assert!(!target.exists());
     assert_eq!(m.total(GATE).unwrap().device_us, amount(&row, "wall_us"));

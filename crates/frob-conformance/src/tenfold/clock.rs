@@ -2689,9 +2689,20 @@ fn send_signal_to_pid(sig: &str, pid: u32) {
         .status();
 }
 
-/// Terminate every process in `pgid` cleanly within `grace_ms` and reap `child`.
+/// Terminate every process in `pgid` and reap `child`: SIGTERM, half of `grace_ms`, SIGKILL, the other half.
 /// Returns `true` iff `child` is reaped and no non-zombie process remains in `pgid`.
 pub fn terminate_process_group(pgid: u32, child: &mut Child, grace_ms: u64) -> bool {
+    terminate_process_group_with(pgid, child, grace_ms, is_process_group_alive)
+}
+
+/// [`terminate_process_group`] with the liveness probe `alive`. Off Linux a probe starts `ps`, which on a
+/// loaded host can outlast `grace_ms` by itself, so the second half counts from SIGKILL.
+fn terminate_process_group_with(
+    pgid: u32,
+    child: &mut Child,
+    grace_ms: u64,
+    mut alive: impl FnMut(u32) -> bool,
+) -> bool {
     let start = Instant::now();
     let total_grace = Duration::from_millis(grace_ms.max(200));
     let term_phase = total_grace / 2;
@@ -2699,7 +2710,7 @@ pub fn terminate_process_group(pgid: u32, child: &mut Child, grace_ms: u64) -> b
     let mut child_reaped = child.try_wait().ok().flatten().is_some();
     let mut pgid_termed = false;
 
-    if is_process_group_alive(pgid) {
+    if alive(pgid) {
         send_signal_to_pgid("TERM", pgid);
         pgid_termed = true;
     } else if !child_reaped {
@@ -2712,7 +2723,7 @@ pub fn terminate_process_group(pgid: u32, child: &mut Child, grace_ms: u64) -> b
         if !child_reaped && child.try_wait().ok().flatten().is_some() {
             child_reaped = true;
         }
-        let pg_alive = is_process_group_alive(pgid);
+        let pg_alive = alive(pgid);
         if pg_alive && !pgid_termed {
             send_signal_to_pgid("TERM", pgid);
             pgid_termed = true;
@@ -2726,18 +2737,19 @@ pub fn terminate_process_group(pgid: u32, child: &mut Child, grace_ms: u64) -> b
     if !child_reaped && child.try_wait().ok().flatten().is_some() {
         child_reaped = true;
     }
-    if !child_reaped || is_process_group_alive(pgid) {
+    if !child_reaped || alive(pgid) {
         send_signal_to_pgid("KILL", pgid);
         if !child_reaped {
             let _ = child.kill();
         }
     }
 
-    while start.elapsed() < total_grace {
+    let killed = Instant::now();
+    while killed.elapsed() < total_grace - term_phase {
         if !child_reaped && child.try_wait().ok().flatten().is_some() {
             child_reaped = true;
         }
-        if child_reaped && !is_process_group_alive(pgid) {
+        if child_reaped && !alive(pgid) {
             return true;
         }
         thread::sleep(Duration::from_millis(25));
@@ -2746,7 +2758,7 @@ pub fn terminate_process_group(pgid: u32, child: &mut Child, grace_ms: u64) -> b
     if !child_reaped && child.try_wait().ok().flatten().is_some() {
         child_reaped = true;
     }
-    child_reaped && !is_process_group_alive(pgid)
+    child_reaped && !alive(pgid)
 }
 
 /// Check whether any non-zombie process still belongs to process group `pgid`.
@@ -3105,5 +3117,32 @@ fn format_opt_millis(v: Option<Millis>) -> String {
     match v {
         Some(m) => m.to_canonical_seconds(),
         None => "null".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::CommandExt;
+
+    #[test]
+    fn a_probe_slower_than_the_grace_period_does_not_hide_a_dead_group() {
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .expect("spawn sleep");
+        let pgid = child.id();
+        let mut calls = 0;
+        let gone = terminate_process_group_with(pgid, &mut child, 2_000, |pgid| {
+            calls += 1;
+            if calls == 1 {
+                thread::sleep(Duration::from_millis(2_100));
+            }
+            // The kernel and `ps` need a moment to agree that a killed group is gone.
+            calls <= 3 || is_process_group_alive(pgid)
+        });
+        assert!(gone, "{calls} probes");
+        assert!(!is_process_group_alive(pgid));
     }
 }

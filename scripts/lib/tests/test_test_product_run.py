@@ -157,11 +157,19 @@ class Parsing(unittest.TestCase):
     def test_known_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "known"
-            p.write_text("# c\nknown a/t one frob-x-1 because\nskip a/slow starts cargo\n")
-            self.assertEqual(tpr.read_known(p), ({"a/t": {"one": "frob-x-1: because"}}, {"a/slow": "starts cargo"}))
-            p.write_text("known a/t one\n")
-            with self.assertRaises(ValueError):
-                tpr.read_known(p)
+            p.write_text("# c\nknown a/t one frob-x-1 because\nskip a/slow starts cargo\nalone a/t timed wall-clock budget\n")
+            self.assertEqual(
+                tpr.read_known(p),
+                (
+                    {"a/t": {"one": "frob-x-1: because"}},
+                    {"a/slow": "starts cargo"},
+                    {"a/t": {"timed": "wall-clock budget"}},
+                ),
+            )
+            for bad in ("known a/t one\n", "alone a/t one\n", "bogus a/t reason\n"):
+                p.write_text(bad)
+                with self.assertRaises(ValueError, msg=bad):
+                    tpr.read_known(p)
 
 
 class Classification(unittest.TestCase):
@@ -373,6 +381,114 @@ sleep 60
                             "--jobs", "9", "--log-dir", str(self.d / "logs")], capture_output=True, text=True,
                            timeout=60, check=False)
         self.assertEqual(r.returncode, 2)
+
+    def test_alone_tests_start_after_parallel_tests_and_one_at_a_time(self):
+        events = self.d / "events.log"
+        active = self.d / "active"
+        active.mkdir()
+        # Parallel tests hold a marker while running; alone tests fail if ANY marker exists when they start.
+        par = program(self.d, "par", f'''if [ "$1" = --list ]; then
+  [ "$4" = --ignored ] && exit 0
+  printf 'p1: test\\np2: test\\n'; exit 0
+fi
+[ "$1" = --exact ] || exit 64
+t="$2"
+: > "{active}/$t"
+printf 'start:%s\\n' "$t" >> "{events}"
+sleep 0.3
+printf 'end:%s\\n' "$t" >> "{events}"
+rm -f "{active}/$t"
+cat <<EOF
+running 1 test
+test $t ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+EOF
+''')
+        solo = program(self.d, "solo", f'''if [ "$1" = --list ]; then
+  [ "$4" = --ignored ] && exit 0
+  printf 'a1: test\\na2: test\\n'; exit 0
+fi
+[ "$1" = --exact ] || exit 64
+t="$2"
+if [ -n "$(ls -A "{active}")" ]; then
+  cat <<EOF
+running 1 test
+test $t ... FAILED
+
+failures:
+
+---- $t stdout ----
+
+thread '$t' panicked at crates/x/tests/t.rs:10:5:
+concurrent test still active: $(ls -A "{active}" | tr '\\n' ' ')
+
+failures:
+    $t
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+EOF
+  exit 101
+fi
+: > "{active}/$t"
+printf 'start:%s\\n' "$t" >> "{events}"
+sleep 0.2
+printf 'end:%s\\n' "$t" >> "{events}"
+rm -f "{active}/$t"
+cat <<EOF
+running 1 test
+test $t ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+EOF
+''')
+        self.artifacts.write_text("\n".join([
+            artifact("p", "par", "test", par, str(self.d)),
+            artifact("p", "solo", "test", solo, str(self.d)),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]) + "\n")
+        r = self.run_runner("alone p/solo a1 timing budget\nalone p/solo a2 timing budget\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        log = events.read_text().splitlines()
+        self.assertEqual(len(log), 8, log)
+        # Both parallel tests must finish before either alone test starts.
+        last_par_end = max(log.index("end:p1"), log.index("end:p2"))
+        first_solo_start = min(log.index("start:a1"), log.index("start:a2"))
+        self.assertLess(last_par_end, first_solo_start, log)
+        # Alone tests must run one at a time (no overlap between a1 and a2).
+        a1_s, a1_e = log.index("start:a1"), log.index("end:a1")
+        a2_s, a2_e = log.index("start:a2"), log.index("end:a2")
+        self.assertTrue(a1_e < a2_s or a2_e < a1_s, log)
+        s = self.summary()
+        self.assertEqual((s["tests_passed"], s["tests_failed"], s["tests_not_run"]), (4, 0, 0))
+        self.assertEqual(
+            s["alone"],
+            ["p/solo a1: timing budget", "p/solo a2: timing budget"],
+        )
+        self.assertIn("ran alone p/solo a1: timing budget", r.stdout)
+
+    def test_alone_stale_and_failing_controls(self):
+        # Negative control 1: an alone test that fails still fails the run.
+        r_fail = self.run_runner("alone p/bad bad_margin timing budget\nskip p/slow sleeps\n")
+        self.assertEqual(r_fail.returncode, 1)
+        self.assertIn("FAILED p/bad bad_margin", r_fail.stdout)
+        # Negative control 2: stale alone entries (missing test, ignored test, skipped binary, absent binary).
+        r_stale = self.run_runner(
+            "known p/bad bad_margin frob-x-1 tracked\n"
+            "skip p/slow sleeps\n"
+            "alone p/bad missing_test stale\n"
+            "alone p/good c ignored test\n"
+            "alone p/slow s also skipped\n"
+            "alone p/nope x missing bin\n"
+        )
+        self.assertEqual(r_stale.returncode, 1)
+        for needle in (
+            "KNOWN LIST alone names p/bad missing_test, but the binary does not list it",
+            "KNOWN LIST alone names p/good c, but the binary marks it ignored",
+            "KNOWN LIST alone names p/slow, which is also skipped",
+            "KNOWN LIST alone names p/nope, which the build did not produce",
+        ):
+            self.assertIn(needle, r_stale.stdout)
 
 
 if __name__ == "__main__":

@@ -17,11 +17,12 @@ out, killed by a signal, exited without a result line, ran nothing). A binary is
 of its tests failed, else `not-run` when it was skipped, could not list its tests, or any test was
 not run, else `passed`. Nothing that did not run is counted as passed.
 
-The known list (`scripts/test_product.known`) has two kinds of line:
+The known list (`scripts/test_product.known`) has three kinds of line:
   known <package>/<target> <test name> <bead id> <reason…>   a failure that is tracked elsewhere
   skip  <package>/<target> <reason…>                         a binary this runner does not start
-A known failure that passes, or that the binary no longer lists, fails the run, so the list cannot
-go stale.
+  alone <package>/<target> <test name> <reason…>             a test started one at a time after all others finish
+A known failure that passes, or a known/alone entry that the binary no longer lists, fails the run,
+so the list cannot go stale.
 
 Exit status: 0 when nothing failed or was not run except what the known list names;
 1 otherwise; 2 on bad input.
@@ -173,12 +174,13 @@ def read_artifacts(stream) -> list[Binary]:
     return sorted(found.values(), key=lambda b: (b.package, b.kind != "lib", b.target))
 
 
-def read_known(path: Path | None) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
-    """(known failures: binary key -> {test name -> 'bead: reason'}, skips: key -> reason)."""
+def read_known(path: Path | None) -> tuple[dict[str, dict[str, str]], dict[str, str], dict[str, dict[str, str]]]:
+    """(known failures: key -> {test -> 'bead: reason'}, skips: key -> reason, alone: key -> {test -> reason})."""
     known: dict[str, dict[str, str]] = {}
     skips: dict[str, str] = {}
+    alone: dict[str, dict[str, str]] = {}
     if path is None:
-        return known, skips
+        return known, skips, alone
     for n, raw in enumerate(path.read_text().splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -188,9 +190,13 @@ def read_known(path: Path | None) -> tuple[dict[str, dict[str, str]], dict[str, 
             known.setdefault(parts[1], {})[parts[2]] = f"{parts[3]}: {' '.join(parts[4:])}"
         elif parts[0] == "skip" and len(parts) >= 3:
             skips[parts[1]] = " ".join(parts[2:])
+        elif parts[0] == "alone" and len(parts) >= 4:
+            alone.setdefault(parts[1], {})[parts[2]] = " ".join(parts[3:])
         else:
-            raise ValueError(f"{path}:{n}: expected `known KEY TEST BEAD REASON…` or `skip KEY REASON…`")
-    return known, skips
+            raise ValueError(
+                f"{path}:{n}: expected `known KEY TEST BEAD REASON…`, `skip KEY REASON…`, or `alone KEY TEST REASON…`"
+            )
+    return known, skips, alone
 
 
 def cargo_env(root: Path) -> dict[str, str]:
@@ -371,7 +377,7 @@ def main() -> int:
     try:
         with open(args.artifacts) as fh:
             binaries = read_artifacts(fh)
-        known, skips = read_known(args.known)
+        known, skips, alone = read_known(args.known)
     except (OSError, ValueError) as e:
         print(f"test_product: {e}", file=sys.stderr)
         return 2
@@ -391,9 +397,24 @@ def main() -> int:
     plans = [Plan(b, reason=f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
     with ThreadPoolExecutor(args.jobs) as pool:
         plans += list(pool.map(lambda b: plan_binary(b, base_env), [b for b in binaries if b.key not in skips]))
-        units = [(p.binary, t) for p in plans if not p.reason for t in p.tests]
+        parallel_units = [
+            (p.binary, t)
+            for p in plans
+            if not p.reason
+            for t in p.tests
+            if t not in alone.get(p.binary.key, {})
+        ]
+        alone_units = [
+            (p.binary, t)
+            for p in plans
+            if not p.reason
+            for t in p.tests
+            if t in alone.get(p.binary.key, {})
+        ]
         outcomes = list(pool.map(lambda u: run_test_guarded(u[0], u[1], base_env, args.timeout, args.log_dir),
-                                 units))
+                                 parallel_units))
+    for binary, test in alone_units:
+        outcomes.append(run_test_guarded(binary, test, base_env, args.timeout, args.log_dir))
     wall = time.monotonic() - started
 
     by_key: dict[str, list[TestOutcome]] = {}
@@ -410,6 +431,8 @@ def main() -> int:
             status[k] = "not-run"
             if not p.reason.startswith("skipped"):
                 unexpected.append(f"NOT RUN {k}: {p.reason}")
+            elif k in alone:
+                unexpected.append(f"KNOWN LIST alone names {k}, which is also skipped")
             continue
         status[k] = ("failed" if any(o.status == "failed" for o in results)
                      else "not-run" if any(o.status == "not-run" for o in results) else "passed")
@@ -429,12 +452,23 @@ def main() -> int:
             if test not in p.tests:
                 where = "marks it ignored" if test in p.ignored else "does not list it"
                 unexpected.append(f"KNOWN LIST names {k} {test}, but the binary {where}")
+        for test in alone.get(k, {}):
+            if test not in p.tests:
+                where = "marks it ignored" if test in p.ignored else "does not list it"
+                unexpected.append(f"KNOWN LIST alone names {k} {test}, but the binary {where}")
     for key in known:
         if key not in status:
             unexpected.append(f"KNOWN LIST names {key}, which the build did not produce")
+    for key in alone:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST alone names {key}, which the build did not produce")
 
     count = lambda s: sum(1 for v in status.values() if v == s)
     tests = lambda s: sum(1 for o in outcomes if o.status == s)
+    alone_ran = sorted(
+        f"{b.key} {t}: {alone[b.key][t]}"
+        for b, t in alone_units
+    )
     summary = {
         "schema": "frob.test-product/1",
         "binaries_built": len(binaries),
@@ -443,6 +477,7 @@ def main() -> int:
         "failed": count("failed"),
         "not_run": count("not-run"),
         "skipped": sorted(f"{k}: {r}" for k, r in skips.items() if k in status),
+        "alone": alone_ran,
         "tests_passed": tests("passed"),
         "tests_failed": tests("failed"),
         "tests_not_run": tests("not-run"),
@@ -460,6 +495,8 @@ def main() -> int:
           f"{summary['tests_not_run']} not run, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
     for line in summary["skipped"]:
         print(f"  skipped {line}")
+    for line in summary["alone"]:
+        print(f"  ran alone {line}")
     for line in still_known:
         print(f"  known failure {line}")
     for line in now_passing:

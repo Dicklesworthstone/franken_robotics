@@ -20,6 +20,7 @@
 //! about twice as fast; that is a modelling choice of a scene, not a law of the engine.
 
 #![forbid(unsafe_code)]
+#![allow(clippy::print_stderr)] // each measurement prints one `engine-truth` line to the test log
 
 use std::fmt::Write as _;
 
@@ -293,6 +294,21 @@ impl Sim {
         self.run_with(control, seconds, |_| ());
     }
 
+    /// Step for up to `seconds`, stopping after the first step at which `done` is true.
+    fn run_until(
+        &mut self,
+        control: &[f64],
+        seconds: f64,
+        mut done: impl FnMut(&mut Self) -> bool,
+    ) {
+        for _ in 0..(seconds / self.dt).round() as usize {
+            self.step(control);
+            if done(self) {
+                return;
+            }
+        }
+    }
+
     fn pos(&mut self, body: &str) -> [f64; 3] {
         self.motion(body).position_m
     }
@@ -440,6 +456,23 @@ fn threshold_of(grid: &[f64], held: &[bool]) -> f64 {
         Some(i) if i + 1 == grid.len() => grid[i] + spacing / 2.0,
         Some(i) => (grid[i] + grid[i + 1]) / 2.0,
     }
+}
+
+/// [`threshold_of`] found by bisection: `holds` runs at ceil(log2(n + 1)) grid values instead of
+/// all n. It equals the full grid's answer when the property holds below a threshold and fails above
+/// it, as climbing a lip and staying upright on a slope do.
+fn threshold_by_bisection(grid: &[f64], mut holds: impl FnMut(f64) -> bool) -> f64 {
+    let (mut lo, mut hi) = (0, grid.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if holds(grid[mid]) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let held: Vec<bool> = (0..grid.len()).map(|i| i < lo).collect();
+    threshold_of(grid, &held)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -744,7 +777,7 @@ const WHEEL_R: f64 = 0.06;
 
 /// A cart with four 60 mm spherical wheels, the front pair driven slowly, the rear pair passive and
 /// carrying no more load than the front, drives at a lip of height `h`. Whether its front axle got
-/// on top within 3 s.
+/// on top within 3 s. The run stops once it has, since the verdict cannot change after that.
 fn front_axle_climbs(s: &Setup, mu: f64, h: f64) -> bool {
     let r = WHEEL_R;
     let rho = s.edge_radius_m();
@@ -800,37 +833,43 @@ fn front_axle_climbs(s: &Setup, mu: f64, h: f64) -> bool {
         <velocity joint="fr" kv="20" forcelimited="true" forcerange="-5 5"/></actuator>"#;
     let mut sim = Sim::load(&mjcf(&s.gravity_xml(0.0), &world, drive), s);
     let speed = 0.05 / r;
-    let mut top = 0.0_f64;
-    sim.run_with(&[speed, speed], 3.0, |sim| top = top.max(sim.pos("fl")[2]));
-    top > r + 0.75 * h
+    let mut climbed = false;
+    sim.run_until(&[speed, speed], 3.0, |sim| {
+        climbed = sim.pos("fl")[2] > r + 0.75 * h;
+        climbed
+    });
+    climbed
 }
 
+/// The lip laws: friction 0.4, 0.7 and 1.0.
+const LIP_LAWS: [(f64, &str); 3] = [
+    (0.4, "lip.front-0.4"),
+    (0.7, "lip.front-0.7"),
+    (1.0, "lip.front-1.0"),
+];
+
 fn lip(s: &Setup) -> Vec<Measure> {
-    let ids = ["lip.front-0.4", "lip.front-0.7", "lip.front-1.0"];
-    let rho = s.edge_radius_m();
-    [0.4_f64, 0.7, 1.0]
+    LIP_LAWS
         .iter()
-        .zip(ids)
-        .map(|(&mu, law)| {
-            // The driven front wheel's contact force must stay vertical while the passive rear
-            // axle pushes nothing, so it climbs while the edge normal is within atan(mu) of it.
-            let expected = (WHEEL_R + rho) * (1.0 - mu.atan().cos());
-            // Half-millimetre steps up to 3 mm either side, above the edge's own radius.
-            let grid: Vec<f64> = (-6..=6)
-                .map(|k| expected + 0.5e-3 * f64::from(k))
-                .filter(|&h| h >= rho + 0.5e-3)
-                .collect();
-            let held: Vec<bool> = grid
-                .iter()
-                .map(|&h| front_axle_climbs(s, s.mu(mu), h))
-                .collect();
-            Measure {
-                law,
-                measured: threshold_of(&grid, &held) * 1e3,
-                expected: expected * 1e3,
-            }
-        })
+        .map(|&(mu, law)| lip_law(s, mu, law))
         .collect()
+}
+
+fn lip_law(s: &Setup, mu: f64, law: &'static str) -> Measure {
+    let rho = s.edge_radius_m();
+    // The driven front wheel's contact force must stay vertical while the passive rear axle pushes
+    // nothing, so it climbs while the edge normal is within atan(mu) of it.
+    let expected = (WHEEL_R + rho) * (1.0 - mu.atan().cos());
+    // Half-millimetre steps up to 3 mm either side, above the edge's own radius.
+    let grid: Vec<f64> = (-6..=6)
+        .map(|k| expected + 0.5e-3 * f64::from(k))
+        .filter(|&h| h >= rho + 0.5e-3)
+        .collect();
+    Measure {
+        law,
+        measured: threshold_by_bisection(&grid, |h| front_axle_climbs(s, s.mu(mu), h)) * 1e3,
+        expected: expected * 1e3,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1025,22 +1064,19 @@ fn balance(s: &Setup) -> Vec<Measure> {
     let z = rest_height(s, half, 1.0, mu);
     // Steps of 0.1 degree, so that the grid's own error (0.05) is small beside the allowance (0.37).
     let grid: Vec<f64> = (-15..=15).map(|k| expected + 0.1 * f64::from(k)).collect();
-    let upright: Vec<bool> = grid
-        .iter()
-        .map(|&deg| {
-            let xml = mjcf(
-                &s.gravity_xml(deg),
-                &(floor(mu) + &free_box(half, 1.0, mu, z)),
-                "",
-            );
-            let mut sim = Sim::load(&xml, s);
-            sim.run(&[], 2.0);
-            sim.tilt_deg("box") < 10.0
-        })
-        .collect();
+    let upright = |deg: f64| {
+        let xml = mjcf(
+            &s.gravity_xml(deg),
+            &(floor(mu) + &free_box(half, 1.0, mu, z)),
+            "",
+        );
+        let mut sim = Sim::load(&xml, s);
+        sim.run(&[], 2.0);
+        sim.tilt_deg("box") < 10.0
+    };
     vec![Measure {
         law: "balance.tip",
-        measured: threshold_of(&grid, &upright),
+        measured: threshold_by_bisection(&grid, upright),
         expected,
     }]
 }
@@ -1147,7 +1183,7 @@ fn control_the_pyramidal_cone_fails_the_45_degree_slide_and_the_turn() {
 fn control_a_sharp_edge_fails_the_lip_law() {
     let mut s = default_setup();
     s.sharp_edges = true;
-    fails(&lip(&s), "lip.front-0.7");
+    fails(&[lip_law(&s, 0.7, "lip.front-0.7")], "lip.front-0.7");
 }
 
 #[test]
@@ -1223,6 +1259,24 @@ fn judge_threshold_on_and_off_the_grid() {
     assert_eq!(threshold_of(&grid, &[true, true, false, false]), 11.5);
     assert_eq!(threshold_of(&grid, &[false; 4]), 9.5);
     assert_eq!(threshold_of(&grid, &[true; 4]), 13.5);
+}
+
+#[test]
+fn judge_bisection_agrees_with_the_whole_grid() {
+    for n in [2_usize, 4, 13, 31] {
+        let grid: Vec<f64> = (0..n).map(|i| 10.0 + i as f64).collect();
+        let most = (usize::BITS - n.leading_zeros()) as usize;
+        for cut in 0..=n {
+            let held: Vec<bool> = (0..n).map(|i| i < cut).collect();
+            let mut runs = 0;
+            let found = threshold_by_bisection(&grid, |x| {
+                runs += 1;
+                x < grid.get(cut).copied().unwrap_or(f64::INFINITY)
+            });
+            assert_eq!(found, threshold_of(&grid, &held), "n {n} cut {cut}");
+            assert!(runs <= most, "n {n} cut {cut}: {runs} runs, at most {most}");
+        }
+    }
 }
 
 #[test]

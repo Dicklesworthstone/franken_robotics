@@ -11,8 +11,8 @@
 # profile's with FROB_ENGINE_TRUTH_PROFILES=1.
 #
 # The default is round-newton, the setting RC2-01 shipped, and it fails ten laws. Only
-# round-pgs-noslip-stiff has passed every law measured so far; it becomes the default once the verbs
-# and the scene tests have run under it.
+# round-pgs-noslip-stiff passes all 28; it becomes the default once the verbs and the scene tests
+# have run under it.
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
 schema = "frob.contact-profiles/1"
 default = "round-newton"
@@ -56,7 +56,7 @@ noslip_iterations = 0
 contact_timeconst_s = "0.02"
 step = "1/500"
 min_edge_radius_m = "0.002"
-failing_laws = ["friction.lift-off", "rest.stack-height", "spin.square", "spin.long", "track.turn", "balance.tip"]
+failing_laws = ["friction.lift-off", "rest.stack-height", "spin.square", "spin.long", "lip.front-0.7", "lip.front-1.0", "track.turn", "balance.tip"]
 note = "Stiffer friction than normal force, so that sticking contacts creep less."
 
 [[profile]]
@@ -84,7 +84,7 @@ noslip_iterations = 0
 contact_timeconst_s = "0.01"
 step = "1/500"
 min_edge_radius_m = "0.002"
-failing_laws = ["friction.lift-off", "spin.square", "spin.long", "track.turn"]
+failing_laws = ["friction.lift-off", "spin.square", "spin.long", "lip.front-0.7", "lip.front-1.0", "track.turn"]
 note = "As round-newton-impratio100, with a contact half as soft: a quarter of the sinking."
 
 [[profile]]

@@ -39,13 +39,17 @@ claim_tool=(cargo run --quiet --config profile.dev.debug=0 -j 1 -p frob-chronicl
 
 arena_extra_args=()
 arena_extra_env=()
+arena_cmd_name="arena_doorway_unit"
+skip_verdict_tag=""
 if e2e_plant skip-verdict-check; then
   arena_extra_args=(--features planted)
   arena_extra_env=("FROB_PLANTED=frob-arena/rc2-06-skip-verdict-check")
+  arena_cmd_name="skip-verdict-check:arena_doorway_unit"
+  skip_verdict_tag="skip-verdict-check:"
 fi
 
 e2e_step unit "Run frob-arena & frob-chronicle doorway tests, compile-fail barriers, and negative control"
-e2e_cmd --name arena_doorway_unit -- \
+e2e_cmd --name "${arena_cmd_name}" -- \
   env ${arena_extra_env[@]+"${arena_extra_env[@]}"} \
   cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
   ${arena_extra_args[@]+"${arena_extra_args[@]}"} \
@@ -60,7 +64,11 @@ for case_name in \
   wrong_verdict_is_refused_and_names_exact_row \
   synthetic_and_fixture_runs_are_capped_at_estimated \
   digest_changes_when_episode_order_or_content_changes; do
-  e2e_assert_eq "unit_${case_name}" \
+  assert_name="unit_${case_name}"
+  if [ -n "${skip_verdict_tag}" ] && [ "${case_name}" = "wrong_verdict_is_refused_and_names_exact_row" ]; then
+    assert_name="${skip_verdict_tag}${assert_name}"
+  fi
+  e2e_assert_eq "${assert_name}" \
     "$(awk -v n="$case_name" '$1=="test" && $2==n && $NF=="ok"{found++}END{print found+0}' "$E2E_LAST_STDOUT")" 1
 done
 if e2e_plant skip-verdict-check; then

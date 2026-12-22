@@ -483,33 +483,39 @@ fn parse_milestone(m: &str) -> Option<u32> {
 
 /// Files that define tier-runner entries and control callbacks:
 /// - the tier binaries `crates/frob-conformance/tests/g*.rs`;
-/// - the support modules those binaries include with `#[path = "..."]`;
+/// - the modules those binaries include with `#[path = "..."]`, directly or through another
+///   included module (`g0_laws.rs` → `support/g0_table.rs` → `support/c01.rs`);
 /// - the library modules under `crates/frob-conformance/src` that build or extend a
 ///   `TierTable` (`tiers/builtins.rs`, `status_accounting.rs`, …).
 ///
-/// A support file that no tier binary includes binds nothing.
+/// A support file that no tier binary reaches binds nothing.
 fn runner_entry_sources(root: &Path) -> BTreeSet<PathBuf> {
     let mut sources = BTreeSet::new();
-    let dir = root.join("crates/frob-conformance/tests");
-    if let Ok(rd) = fs::read_dir(&dir) {
+    let mut todo = Vec::new();
+    if let Ok(rd) = fs::read_dir(root.join("crates/frob-conformance/tests")) {
         for p in rd.flatten().map(|e| e.path()) {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if !(name.starts_with('g') && name.ends_with(".rs")) {
-                continue;
+            if name.starts_with('g') && name.ends_with(".rs") {
+                todo.push(p);
             }
-            if let Ok(src) = fs::read_to_string(&p) {
-                for line in src.lines() {
-                    if let Some(rel) = line
-                        .trim()
-                        .strip_prefix("#[path = \"")
-                        .and_then(|r| r.strip_suffix("\"]"))
-                    {
-                        sources.insert(dir.join(rel));
-                    }
-                }
-            }
-            sources.insert(p);
         }
+    }
+    while let Some(p) = todo.pop() {
+        // One spelling per file (`support/../g0/x.rs` is `g0/x.rs`), so each is read once.
+        let p = fs::canonicalize(&p).unwrap_or(p);
+        if !sources.insert(p.clone()) {
+            continue;
+        }
+        let (Ok(src), Some(dir)) = (fs::read_to_string(&p), p.parent()) else {
+            continue;
+        };
+        // rustc resolves `#[path]` from the directory of the file that contains it.
+        todo.extend(src.lines().filter_map(|line| {
+            line.trim()
+                .strip_prefix("#[path = \"")
+                .and_then(|r| r.strip_suffix("\"]"))
+                .map(|rel| dir.join(rel))
+        }));
     }
     let mut lib = Vec::new();
     walk_files(
@@ -1449,9 +1455,20 @@ fn runner_entries_follow_tier_includes_and_lib_tables() {
     .expect("write tier binary");
     fs::write(
         tests.join("support/bound.rs"),
-        "pub const ENTRY: &str = \"ka:KA-901@host\";\n",
+        "#[path = \"nested.rs\"]\nmod nested;\npub const ENTRY: &str = \"ka:KA-901@host\";\n",
     )
     .expect("write included support");
+    fs::write(
+        tests.join("support/nested.rs"),
+        "#[path = \"../g9/deep.rs\"]\nmod deep;\npub const ENTRY: &str = \"ka:KA-906@host\";\n",
+    )
+    .expect("write support included by support");
+    fs::create_dir_all(tests.join("g9")).expect("mkdir tests/g9");
+    fs::write(
+        tests.join("g9/deep.rs"),
+        "pub const ENTRY: &str = \"ka:KA-907@host\";\n",
+    )
+    .expect("write module two includes below the binary");
     fs::write(
         tests.join("support/orphan.rs"),
         "pub const ENTRY: &str = \"ka:KA-902@host\";\n",
@@ -1465,7 +1482,7 @@ fn runner_entries_follow_tier_includes_and_lib_tables() {
     fs::write(src.join("notes.rs"), "pub const NOTE: &str = \"KA-905\";\n")
         .expect("write unrelated lib file");
     let entries = collect_runner_entries(&ws);
-    for bound in ["KA-901", "bd042-ka-903", "NC-0904"] {
+    for bound in ["KA-901", "bd042-ka-903", "NC-0904", "KA-906", "KA-907"] {
         assert!(
             entries.contains(bound),
             "{bound} must count as bound: {entries:?}"

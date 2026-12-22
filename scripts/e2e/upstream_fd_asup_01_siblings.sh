@@ -605,10 +605,10 @@ fi
 e2e_assert_eq "frankensim_xtask_test_defined" "${FSIM_TEST_PRESENT}" "1"
 
 if [ -n "${FROB_FSIM_XTASK_TEST_BIN:-}" ] && [ -x "${FROB_FSIM_XTASK_TEST_BIN}" ]; then
-  e2e_cmd "fsim_xtask_constellation_test" --expect-exit 0 -- \
+  e2e_cmd --name "fsim_xtask_constellation_test" --expect-exit 0 -- \
     "${FROB_FSIM_XTASK_TEST_BIN}" constellation_asupersync_matches_cargo_lock --exact --nocapture
 elif [ "${FROB_NFP4_RUN_CARGO_TEST:-0}" = "1" ]; then
-  e2e_cmd "fsim_xtask_constellation_test" --expect-exit 0 -- \
+  e2e_cmd --name "fsim_xtask_constellation_test" --expect-exit 0 -- \
     env "CARGO_TARGET_DIR=${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-nfp4-fsim-xtask" \
     cargo test --manifest-path "${FSIM_DIR}/Cargo.toml" --locked --offline -p xtask \
       constellation_asupersync_matches_cargo_lock -- --exact --nocapture

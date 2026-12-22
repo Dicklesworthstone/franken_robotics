@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use frob_core::json::{self, Limits};
 use frob_core::qty::{self as core_qty, Checked, QuantityAlias};
@@ -566,6 +566,21 @@ fn bedrock_fs_simd_control() {
 // 7. fs-exec
 // ============================================================================
 
+/// Wait until the kernel has set `started`; `false` when it has not within 30 s.
+///
+/// A cancel request that arrives earlier stops the pool before the kernel runs. The outcome is
+/// then `Cancelled` with 0 tiles completed, and says nothing about the kernel under test.
+fn wait_until_started(started: &AtomicBool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !started.load(Ordering::Acquire) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
 struct CheckpointCancelKernel {
     started: Arc<AtomicBool>,
 }
@@ -601,17 +616,16 @@ fn bedrock_fs_exec_known_answer() {
     let gate_trigger = Arc::clone(&gate);
     let started_wait = Arc::clone(&started);
     let trigger = thread::spawn(move || {
-        for _ in 0..10_000 {
-            if started_wait.load(Ordering::Acquire) {
-                break;
-            }
-            thread::yield_now();
-        }
+        let seen = wait_until_started(&started_wait);
         gate_trigger.request();
+        seen
     });
 
     let (res, _report) = pool.run_with_gate(&kernel, &gate);
-    trigger.join().expect("trigger thread joins");
+    assert!(
+        trigger.join().expect("trigger thread joins"),
+        "the kernel must be running when the cancel request arrives"
+    );
     assert!(
         matches!(res, Err(RunError::Cancelled { .. })),
         "task polling cx.checkpoint() must return Cancelled outcome, got {res:?}"
@@ -661,18 +675,17 @@ fn bedrock_fs_exec_control() {
         let _ = done_tx.send(res);
     });
 
-    for _ in 0..10_000 {
-        if started.load(Ordering::Acquire) {
-            break;
-        }
-        thread::yield_now();
-    }
+    let seen = wait_until_started(&started);
     gate.request();
 
     // Timeout assertion MUST catch the planted context-ignoring task.
     let wait_res = done_rx.recv_timeout(Duration::from_millis(60));
     teardown.store(true, Ordering::Release);
     handle.join().expect("control worker exits on teardown");
+    assert!(
+        seen,
+        "the planted kernel must be running when the cancel request arrives"
+    );
     assert!(
         matches!(wait_res, Err(mpsc::RecvTimeoutError::Timeout)),
         "planted context-ignoring task must be caught by timeout after cancel request, got {wait_res:?}"

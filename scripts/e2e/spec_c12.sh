@@ -52,7 +52,7 @@ fi
 
 mutant() {
     local id="$1" feature="$2" gate="$3" expected="$4"
-    e2e_cmd --name "$id" --expect-exit 101 -- "${law[@]}" --features "$feature" -- --test-threads=1 --format=pretty
+    e2e_cmd --name "$id" --expect-exit 101 -- env "FROB_PLANTED=frob-conformance/$feature" "${law[@]}" --features planted -- --test-threads=1 --format=pretty
     if [[ $dry == 1 ]]; then return 0; fi
     e2e_assert_eq "exit-$id" "$E2E_LAST_EXIT" 101 --nc "$id"
     e2e_assert_libtest_control "$id" "$gate" --exact "$expected"

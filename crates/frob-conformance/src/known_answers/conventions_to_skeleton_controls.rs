@@ -1164,10 +1164,11 @@ pub fn evaluate_ka210_planted_input(text: &str) -> ControlEval {
 /// `KA-198` (`NC-1872`): pseudo-inertia round trip `I_bar -> Sigma -> I_bar` in exact rationals.
 pub fn eval_ka_198() -> Result<String, String> {
     let inertia = mat3_diag(&[ri(2), ri(3), ri(4)]);
-    #[cfg(feature = "nc-1872")]
-    let sigma = inertia.clone();
-    #[cfg(not(feature = "nc-1872"))]
-    let sigma = d1::sigma_from_rotational_inertia(&inertia);
+    let sigma = if frob_core::planted!(crate::planted::CATALOG, "nc-1872") {
+        inertia.clone()
+    } else {
+        d1::sigma_from_rotational_inertia(&inertia)
+    };
     let recovered = d1::rotational_inertia_from_sigma(&sigma);
     if recovered != inertia {
         return Err(format!(
@@ -1201,13 +1202,11 @@ pub fn eval_ka_202() -> Result<String, String> {
     for (n, phi, period, base_hz) in cases {
         let exact = ka202_periodic_firings(n, phi, period, false);
 
-        #[cfg(feature = "nc-1874")]
-        let observed = ka202_periodic_firings(n, phi, period, true);
-        #[cfg(all(not(feature = "nc-1874"), feature = "nc-1873"))]
-        let observed = ka202_periodic_firings_f64(n, phi, base_hz, 30.0);
-        #[cfg(all(not(feature = "nc-1874"), not(feature = "nc-1873")))]
-        let observed = {
-            let _ = base_hz;
+        let observed = if frob_core::planted!(crate::planted::CATALOG, "nc-1874") {
+            ka202_periodic_firings(n, phi, period, true)
+        } else if frob_core::planted!(crate::planted::CATALOG, "nc-1873") {
+            ka202_periodic_firings_f64(n, phi, base_hz, 30.0)
+        } else {
             ka202_periodic_firings(n, phi, period, false)
         };
 
@@ -1230,10 +1229,12 @@ pub fn eval_ka_203() -> Result<String, String> {
         (18, "ctrl-update-1"),
     ];
     // Checkpoint taken at tick 11 with pending queue [12: imu-pkt-1, 15: cam-pkt-1].
-    #[cfg(feature = "nc-1875")]
-    let restored_queue: Vec<(u64, &str)> = Vec::new();
-    #[cfg(not(feature = "nc-1875"))]
-    let restored_queue: Vec<(u64, &str)> = vec![(12, "imu-pkt-1"), (15, "cam-pkt-1")];
+    let restored_queue: Vec<(u64, &str)> =
+        if frob_core::planted!(crate::planted::CATALOG, "nc-1875") {
+            Vec::new()
+        } else {
+            vec![(12, "imu-pkt-1"), (15, "cam-pkt-1")]
+        };
 
     let mut replayed: Vec<(u64, &str)> = vec![(10, "shutter-open")];
     replayed.extend(restored_queue);
@@ -1251,7 +1252,11 @@ pub fn eval_ka_203() -> Result<String, String> {
 
 /// `KA-204` (`NC-1876`): half-open exposure window `(a, b]` counts 0.2 N·s boundary impulse once (20 N).
 pub fn eval_ka_204() -> Result<String, String> {
-    let (w1, w2) = ka204_boundary_window_forces(&r(1, 5), &r(1, 100), cfg!(feature = "nc-1876"));
+    let (w1, w2) = ka204_boundary_window_forces(
+        &r(1, 5),
+        &r(1, 100),
+        frob_core::planted!(crate::planted::CATALOG, "nc-1876"),
+    );
     if w1 != ri(20) || w2 != ri(0) {
         return Err(format!(
             "KA-204 failed: closed-closed window counted 0.2 N*s boundary impulse in both windows ({w1} N and {w2} N against 20 N and 0 N)"
@@ -1269,11 +1274,9 @@ pub fn eval_ka_205() -> Result<String, String> {
     let late_arrival = 4_u64;
 
     let is_admitted = |capture: u64, arrival: u64| -> bool {
-        #[cfg(feature = "nc-1877")]
-        let key = capture;
-        #[cfg(not(feature = "nc-1877"))]
-        let key = {
-            let _ = capture;
+        let key = if frob_core::planted!(crate::planted::CATALOG, "nc-1877") {
+            capture
+        } else {
             arrival
         };
         key < decision2_tick
@@ -1304,14 +1307,13 @@ pub fn eval_ka_224() -> Result<String, String> {
     for m in &moves {
         // Under NC-1882, flip the table entry for inclusion under a growing world set (`W` grows)
         // from `MustRecheck` to `Survives`; the live `docking_query_feasible` check disproves it.
-        #[cfg(feature = "nc-1882")]
-        let table_prediction = if m.label == "in:W-grows(eps=3/8)" {
+        let table_prediction = if frob_core::planted!(crate::planted::CATALOG, "nc-1882")
+            && m.label == "in:W-grows(eps=3/8)"
+        {
             PolarityPrediction::Survives
         } else {
             m.prediction
         };
-        #[cfg(not(feature = "nc-1882"))]
-        let table_prediction = m.prediction;
 
         match table_prediction {
             PolarityPrediction::Survives => {
@@ -1347,16 +1349,11 @@ pub fn eval_ka_240() -> Result<String, String> {
     // 1. Small-angle retraction dτ(0) = I check on SO(3) via Rodrigues map at θ = 1e-6 rad:
     //    (exp(θ e_1)_{2,1} - exp(θ e_1)_{1,2}) / (2 θ) = sin(θ) / θ -> 1.
     let theta = 1.0e-6_f64;
-    let exp_x_sin_coeff = {
-        #[cfg(feature = "nc-1886")]
-        {
-            // Wrong small-angle arm halves linear term: 0.5 - theta^2 / 6 instead of 1 - theta^2 / 6.
-            0.5_f64 - theta * theta / 6.0
-        }
-        #[cfg(not(feature = "nc-1886"))]
-        {
-            1.0_f64 - theta * theta / 6.0
-        }
+    let exp_x_sin_coeff = if frob_core::planted!(crate::planted::CATALOG, "nc-1886") {
+        // Wrong small-angle arm halves linear term: 0.5 - theta^2 / 6 instead of 1 - theta^2 / 6.
+        0.5_f64 - theta * theta / 6.0
+    } else {
+        1.0_f64 - theta * theta / 6.0
     };
     let r21 = exp_x_sin_coeff * theta;
     let r12 = -r21;
@@ -1372,17 +1369,15 @@ pub fn eval_ka_240() -> Result<String, String> {
     let w = [r(1, 2), Rat::zero(), Rat::zero()];
     let neg_w = [r(-1, 2), Rat::zero(), Rat::zero()];
     let cay = |v: &[Rat; 3]| -> [[Rat; 3]; 3] {
-        #[cfg(feature = "nc-1887")]
-        let c = {
+        if frob_core::planted!(crate::planted::CATALOG, "nc-1887") {
             // Mutated numerator I + x instead of I + x/2: (I - w_hat/2)^-1 * (I + w_hat)
             // breaks orthogonality and tau(x) * tau(-x) = I.
             let num =
                 crate::compendium::rat::mat3_add(&mat3_eye(), &crate::compendium::rat::hat3(v));
             mat3_mul(&d1::inv_eye_minus_half_hat(v), &num)
-        };
-        #[cfg(not(feature = "nc-1887"))]
-        let c = d1::cayley_so3(v);
-        c
+        } else {
+            d1::cayley_so3(v)
+        }
     };
     let prod = mat3_mul(&cay(&w), &cay(&neg_w));
     if prod != mat3_eye() {
@@ -1401,10 +1396,11 @@ pub fn eval_ka_241() -> Result<String, String> {
     let theta_in = 2.5_f64;
     let (s, c) = theta_in.sin_cos();
     let recovered_principal = s.atan2(c);
-    #[cfg(feature = "nc-1888")]
-    let log_theta = recovered_principal - 2.0 * std::f64::consts::PI;
-    #[cfg(not(feature = "nc-1888"))]
-    let log_theta = recovered_principal;
+    let log_theta = if frob_core::planted!(crate::planted::CATALOG, "nc-1888") {
+        recovered_principal - 2.0 * std::f64::consts::PI
+    } else {
+        recovered_principal
+    };
     if (log_theta - theta_in).abs() > 1.0e-12 {
         return Err(format!(
             "KA-241 failed: wrong chart cut returned log angle {log_theta:.6} instead of {theta_in:.6}"
@@ -1413,7 +1409,8 @@ pub fn eval_ka_241() -> Result<String, String> {
 
     // 2. Inverse Cayley round trip at x = (0.3, -0.2, 0.1).
     let x = [0.3_f64, -0.2, 0.1];
-    let back = ka241_cayley_roundtrip_so3(x, cfg!(feature = "nc-1889"));
+    let back =
+        ka241_cayley_roundtrip_so3(x, frob_core::planted!(crate::planted::CATALOG, "nc-1889"));
     let max_err = (0..3)
         .map(|i| (back[i] - x[i]).abs())
         .fold(0.0_f64, f64::max);
@@ -1521,33 +1518,28 @@ pub fn eval_ka_246() -> Result<String, String> {
 
     // Independent closed-form left-trivialized dexp_w * v:
     //   J_r(w) = I - ((1 - cos θ)/θ²) ŵ + ((θ - sin θ)/θ³) ŵ².
-    let obs_dexp = {
-        #[cfg(feature = "nc-1891")]
-        {
-            // Mutated: dexp taken as identity matrix I even at ||w|| = 1.
-            v_dir
-        }
-        #[cfg(not(feature = "nc-1891"))]
-        {
-            let t = (w_val[0] * w_val[0] + w_val[1] * w_val[1] + w_val[2] * w_val[2]).sqrt();
-            let c1 = (1.0 - t.cos()) / (t * t);
-            let c2 = (t - t.sin()) / (t * t * t);
-            let wv = [
-                w_val[1] * v_dir[2] - w_val[2] * v_dir[1],
-                w_val[2] * v_dir[0] - w_val[0] * v_dir[2],
-                w_val[0] * v_dir[1] - w_val[1] * v_dir[0],
-            ];
-            let w2v = [
-                w_val[1] * wv[2] - w_val[2] * wv[1],
-                w_val[2] * wv[0] - w_val[0] * wv[2],
-                w_val[0] * wv[1] - w_val[1] * wv[0],
-            ];
-            [
-                v_dir[0] - c1 * wv[0] + c2 * w2v[0],
-                v_dir[1] - c1 * wv[1] + c2 * w2v[1],
-                v_dir[2] - c1 * wv[2] + c2 * w2v[2],
-            ]
-        }
+    let obs_dexp = if frob_core::planted!(crate::planted::CATALOG, "nc-1891") {
+        // Mutated: dexp taken as identity matrix I even at ||w|| = 1.
+        v_dir
+    } else {
+        let t = (w_val[0] * w_val[0] + w_val[1] * w_val[1] + w_val[2] * w_val[2]).sqrt();
+        let c1 = (1.0 - t.cos()) / (t * t);
+        let c2 = (t - t.sin()) / (t * t * t);
+        let wv = [
+            w_val[1] * v_dir[2] - w_val[2] * v_dir[1],
+            w_val[2] * v_dir[0] - w_val[0] * v_dir[2],
+            w_val[0] * v_dir[1] - w_val[1] * v_dir[0],
+        ];
+        let w2v = [
+            w_val[1] * wv[2] - w_val[2] * wv[1],
+            w_val[2] * wv[0] - w_val[0] * wv[2],
+            w_val[0] * wv[1] - w_val[1] * wv[0],
+        ];
+        [
+            v_dir[0] - c1 * wv[0] + c2 * w2v[0],
+            v_dir[1] - c1 * wv[1] + c2 * w2v[1],
+            v_dir[2] - c1 * wv[2] + c2 * w2v[2],
+        ]
     };
     let dexp_err = (0..3)
         .map(|i| (obs_dexp[i] - dual_dexp[i]).abs())
@@ -1578,22 +1570,17 @@ pub fn eval_ka_246() -> Result<String, String> {
     // Independent closed-form exact rational d1::dcay_so3(w) = 2/(4 + ||w||^2) * (2I - ŵ) applied to v.
     let w_rat = [ri(1), Rat::zero(), Rat::zero()];
     let v_rat = [Rat::zero(), ri(1), Rat::zero()];
-    let dcay_mat = {
-        #[cfg(feature = "nc-1890")]
-        {
-            // Mutated sign on ŵ term: 2I + ŵ instead of 2I - ŵ.
-            let denom = &ri(4) + &crate::compendium::rat::dot3(&w_rat, &w_rat);
-            let coeff = &ri(2) / &denom;
-            let inner = crate::compendium::rat::mat3_add(
-                &crate::compendium::rat::mat3_scale(&ri(2), &mat3_eye()),
-                &crate::compendium::rat::hat3(&w_rat),
-            );
-            crate::compendium::rat::mat3_scale(&coeff, &inner)
-        }
-        #[cfg(not(feature = "nc-1890"))]
-        {
-            d1::dcay_so3(&w_rat)
-        }
+    let dcay_mat = if frob_core::planted!(crate::planted::CATALOG, "nc-1890") {
+        // Mutated sign on ŵ term: 2I + ŵ instead of 2I - ŵ.
+        let denom = &ri(4) + &crate::compendium::rat::dot3(&w_rat, &w_rat);
+        let coeff = &ri(2) / &denom;
+        let inner = crate::compendium::rat::mat3_add(
+            &crate::compendium::rat::mat3_scale(&ri(2), &mat3_eye()),
+            &crate::compendium::rat::hat3(&w_rat),
+        );
+        crate::compendium::rat::mat3_scale(&coeff, &inner)
+    } else {
+        d1::dcay_so3(&w_rat)
     };
     let obs_dcay_rat = mat3_vec(&dcay_mat, &v_rat);
     let obs_dcay = [
@@ -1618,10 +1605,11 @@ pub fn eval_ka_250() -> Result<String, String> {
     // Mechanical group C2 x C2 = {(1,1), (1,-1), (-1,1), (-1,-1)}; fore-facing lidar at (1, 0)
     // is fixed only by elements with g.0 == 1 => |Gamma_obs| = 2.
     let mech = [(1_i32, 1_i32), (1, -1), (-1, 1), (-1, -1)];
-    #[cfg(feature = "nc-1892")]
-    let obs: Vec<(i32, i32)> = mech.to_vec();
-    #[cfg(not(feature = "nc-1892"))]
-    let obs: Vec<(i32, i32)> = mech.into_iter().filter(|g| g.0 == 1).collect();
+    let obs: Vec<(i32, i32)> = if frob_core::planted!(crate::planted::CATALOG, "nc-1892") {
+        mech.to_vec()
+    } else {
+        mech.into_iter().filter(|g| g.0 == 1).collect()
+    };
 
     if obs.iter().any(|g| g.0 != 1) || obs.len() != 2 {
         return Err(format!(
@@ -1651,22 +1639,17 @@ pub fn eval_ka_255() -> Result<String, String> {
         }
     };
     let proj = |v: [f64; 3]| -> [f64; 3] {
-        #[cfg(feature = "nc-1893")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "nc-1893") {
             // Non-idempotent shrinkage pulls toward axis on every pass.
             let p = project_soc(v);
             [0.9 * p[0], 0.9 * p[1], p[2]]
-        }
-        #[cfg(all(not(feature = "nc-1893"), feature = "nc-1894"))]
-        {
+        } else if frob_core::planted!(crate::planted::CATALOG, "nc-1894") {
             // Inscribed L1 pyramid |t_x| + |t_y| <= n: clips tangentials to n/2 each, breaking
             // Moreau orthogonality <P_K(x), x - P_K(x)> = 0 on diagonal queries.
             let n = v[2].max(0.0);
             let cap = 0.5 * n;
             [v[0].clamp(-cap, cap), v[1].clamp(-cap, cap), n]
-        }
-        #[cfg(all(not(feature = "nc-1893"), not(feature = "nc-1894")))]
-        {
+        } else {
             project_soc(v)
         }
     };
@@ -1704,33 +1687,24 @@ pub fn eval_ka_257() -> Result<String, String> {
     for (step_idx, &ang) in angles[1..].iter().enumerate() {
         let (s0, c0) = prev.sin_cos();
         let (s1, c1) = ang.sin_cos();
-        #[cfg(feature = "nc-1895")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "nc-1895") {
             // BD-012 positive-cos mutant: counts zero crossings as turns too.
             if s0 >= 0.0 && s1 < 0.0 {
                 turns += 1;
             } else if s0 < 0.0 && s1 >= 0.0 {
                 turns -= 1;
             }
-            let _ = (c0, c1);
-        }
-        #[cfg(all(not(feature = "nc-1895"), feature = "nc-1896"))]
-        {
+        } else if frob_core::planted!(crate::planted::CATALOG, "nc-1896") {
             // N38b-30 sine-sign-only wrap mutant: ignores cosine at +/-pi and miscounts
             // the 0.2 -> -0.2 crossing (c > 0) as a branch-cut wrap.
             if s0 >= 0.0 && s1 < 0.0 {
                 turns += 1;
             }
-            let _ = (c0, c1);
-        }
-        #[cfg(all(not(feature = "nc-1895"), not(feature = "nc-1896")))]
-        {
-            if c0 < 0.0 && c1 < 0.0 {
-                if s0 >= 0.0 && s1 < 0.0 {
-                    turns += 1;
-                } else if s0 < 0.0 && s1 >= 0.0 {
-                    turns -= 1;
-                }
+        } else if c0 < 0.0 && c1 < 0.0 {
+            if s0 >= 0.0 && s1 < 0.0 {
+                turns += 1;
+            } else if s0 < 0.0 && s1 >= 0.0 {
+                turns -= 1;
             }
         }
         // Check EVERY prefix step (never only the final count, so opposite spurious
@@ -1752,9 +1726,9 @@ pub fn eval_ka_257() -> Result<String, String> {
 pub fn eval_ka_262() -> Result<String, String> {
     let kappa = Rational::from_i64_pair(2943, 5000).expect("2943/5000");
     let expected = Rational::from_i64_pair(5000, 2057).expect("5000/2057");
-    let mode = if cfg!(feature = "nc-1897") {
+    let mode = if frob_core::planted!(crate::planted::CATALOG, "nc-1897") {
         "zero"
-    } else if cfg!(feature = "nc-1898") {
+    } else if frob_core::planted!(crate::planted::CATALOG, "nc-1898") {
         "first-order"
     } else {
         "exact"
@@ -1774,22 +1748,14 @@ pub fn eval_ka_263() -> Result<String, String> {
     // Box region 0.42 x 0.20 x 0.10 m; shell thickness 0.06 m > 0.10 / 2 = 0.05 m must refuse FROB-REF-105.
     let dims = [0.42_f64, 0.20, 0.10];
     let thickness = 0.06_f64;
-    let refused = {
-        #[cfg(feature = "nc-1900")]
-        {
-            let _ = (dims, thickness);
-            false
-        }
-        #[cfg(all(not(feature = "nc-1900"), feature = "nc-1899"))]
-        {
-            let largest = dims.into_iter().fold(0.0_f64, f64::max);
-            thickness > 0.5 * largest
-        }
-        #[cfg(all(not(feature = "nc-1900"), not(feature = "nc-1899")))]
-        {
-            let smallest = dims.into_iter().fold(f64::INFINITY, f64::min);
-            thickness > 0.5 * smallest
-        }
+    let refused = if frob_core::planted!(crate::planted::CATALOG, "nc-1900") {
+        false
+    } else if frob_core::planted!(crate::planted::CATALOG, "nc-1899") {
+        let largest = dims.into_iter().fold(0.0_f64, f64::max);
+        thickness > 0.5 * largest
+    } else {
+        let smallest = dims.into_iter().fold(f64::INFINITY, f64::min);
+        thickness > 0.5 * smallest
     };
     if !refused {
         let inner_z = dims[2] - 2.0 * thickness;
@@ -1802,7 +1768,10 @@ pub fn eval_ka_263() -> Result<String, String> {
 
 /// `KA-269` (`NC-1901` gravity reversed; `NC-1902` wheel inertia omitted; due M3).
 pub fn eval_ka_269() -> Result<String, String> {
-    let (p2, p_opt) = ka269_balancer_pole(cfg!(feature = "nc-1901"), cfg!(feature = "nc-1902"));
+    let (p2, p_opt) = ka269_balancer_pole(
+        frob_core::planted!(crate::planted::CATALOG, "nc-1901"),
+        frob_core::planted!(crate::planted::CATALOG, "nc-1902"),
+    );
     // Exact closed form from m_b=10, g=981/100, l=3/10, I_b=2/10, m_w=2, I_w=1/100, r=1/10:
     //   p^2 = (2943/100) / (53/130) = 38259 / 530 => p = sqrt(38259 / 530) ≈ 8.49628109544583 s^-1.
     let expected_p = (38_259.0_f64 / 530.0_f64).sqrt();
@@ -1838,12 +1807,12 @@ pub fn eval_ka_287() -> Result<String, String> {
         (outer - inner) * u64::from(inp.density_kg_m3)
     };
     let memo_key = |inp: ShellInput| -> (u32, u32, u32, u32, u32) {
-        let d_key = if cfg!(feature = "nc-1903") {
+        let d_key = if frob_core::planted!(crate::planted::CATALOG, "nc-1903") {
             0
         } else {
             inp.density_kg_m3
         };
-        let t_key = if cfg!(feature = "nc-1904") {
+        let t_key = if frob_core::planted!(crate::planted::CATALOG, "nc-1904") {
             0
         } else {
             inp.fill_thickness_um
@@ -1932,29 +1901,30 @@ pub fn eval_ka_288() -> Result<String, String> {
 
     // Path B: S-expression printer -> S-expression lexer/parser -> canonical JSON projection.
     let print_sexpr = |pairs: &[(String, FieldVal)]| -> String {
-        #[cfg(not(feature = "nc-1905"))]
-        let ordered: Vec<(&str, &FieldVal)> = {
+        let nc1905 = frob_core::planted!(crate::planted::CATALOG, "nc-1905");
+        let nc1906 = frob_core::planted!(crate::planted::CATALOG, "nc-1906");
+        let ordered: Vec<(&str, &FieldVal)> = if nc1905 {
+            pairs.iter().map(|(k, v)| (k.as_str(), v)).collect()
+        } else {
             let mut v: Vec<(&str, &FieldVal)> =
                 pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
             v.sort_by_key(|(k, _)| *k);
             v
         };
-        #[cfg(feature = "nc-1905")]
-        let ordered: Vec<(&str, &FieldVal)> = pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
 
         let mut parts = Vec::with_capacity(ordered.len());
         for (k, v) in ordered {
-            #[cfg(feature = "nc-1906")]
-            if k == "fill_mm" && matches!(v, FieldVal::Int(0)) {
+            if nc1906 && k == "fill_mm" && matches!(v, FieldVal::Int(0)) {
                 continue;
             }
             match v {
                 FieldVal::Int(n) => parts.push(format!("({k} {n})")),
                 FieldVal::Str(s) => {
-                    #[cfg(feature = "nc-1905")]
-                    parts.push(format!("({k} {s})"));
-                    #[cfg(not(feature = "nc-1905"))]
-                    parts.push(format!("({k} \"{s}\")"));
+                    if nc1905 {
+                        parts.push(format!("({k} {s})"));
+                    } else {
+                        parts.push(format!("({k} \"{s}\")"));
+                    }
                 }
             }
         }
@@ -2124,10 +2094,11 @@ pub fn eval_ka_290() -> Result<String, String> {
     let rx = rot_x(roll);
     let ry = rot_y(pitch);
     let rz = rot_z(yaw);
-    #[cfg(feature = "nc-1907")]
-    let r_origin = mm(mm(rx, ry), rz);
-    #[cfg(not(feature = "nc-1907"))]
-    let r_origin = mm(mm(rz, ry), rx);
+    let r_origin = if frob_core::planted!(crate::planted::CATALOG, "nc-1907") {
+        mm(mm(rx, ry), rz)
+    } else {
+        mm(mm(rz, ry), rx)
+    };
 
     let mut max_pos_err = 0.0_f64;
     let mut max_rot_err = 0.0_f64;
@@ -2179,40 +2150,35 @@ pub fn eval_ka_292() -> Result<String, String> {
     let idempotency_key = "patch-key-001";
 
     // Simulate two concurrent submissions arriving with the same idempotency key.
-    let (id_a, id_b) = {
-        #[cfg(feature = "nc-1908")]
-        {
-            // Non-atomic lookup-then-insert: both readers see `None` before either inserts.
-            let seen_a = keys.get(idempotency_key).copied();
-            let seen_b = keys.get(idempotency_key).copied();
-            let a = seen_a.unwrap_or_else(|| {
-                let id = next_id;
-                next_id += 1;
-                keys.insert(idempotency_key, id);
-                id
-            });
-            let b = seen_b.unwrap_or_else(|| {
-                let id = next_id;
-                next_id += 1;
-                keys.insert(idempotency_key, id);
-                id
-            });
-            (a, b)
-        }
-        #[cfg(not(feature = "nc-1908"))]
-        {
-            let a = *keys.entry(idempotency_key).or_insert_with(|| {
-                let id = next_id;
-                next_id += 1;
-                id
-            });
-            let b = *keys.entry(idempotency_key).or_insert_with(|| {
-                let id = next_id;
-                next_id += 1;
-                id
-            });
-            (a, b)
-        }
+    let (id_a, id_b) = if frob_core::planted!(crate::planted::CATALOG, "nc-1908") {
+        // Non-atomic lookup-then-insert: both readers see `None` before either inserts.
+        let seen_a = keys.get(idempotency_key).copied();
+        let seen_b = keys.get(idempotency_key).copied();
+        let a = seen_a.unwrap_or_else(|| {
+            let id = next_id;
+            next_id += 1;
+            keys.insert(idempotency_key, id);
+            id
+        });
+        let b = seen_b.unwrap_or_else(|| {
+            let id = next_id;
+            next_id += 1;
+            keys.insert(idempotency_key, id);
+            id
+        });
+        (a, b)
+    } else {
+        let a = *keys.entry(idempotency_key).or_insert_with(|| {
+            let id = next_id;
+            next_id += 1;
+            id
+        });
+        let b = *keys.entry(idempotency_key).or_insert_with(|| {
+            let id = next_id;
+            next_id += 1;
+            id
+        });
+        (a, b)
     };
     if id_a != id_b {
         return Err(format!(

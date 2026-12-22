@@ -638,15 +638,16 @@ fn is_valid_bead_prefix(bead: &str) -> bool {
     valid_head && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
-/// Check whether a `mutation` plant feature flag is already declared in its owning crate's
-/// `Cargo.toml` under `[features]`. Returns `false` (`pending`) when the crate or feature
-/// has not yet been built by its planting bead.
+/// Check whether a `mutation` plant defect is already declared in its owning crate —
+/// either directly under `[features]` in `Cargo.toml` or via `planted` + `src/planted.rs` (`RC2-43`).
+/// Returns `false` (`pending`) when the crate or defect has not yet been built by its planting bead.
 fn mutation_feature_declared_in_crate(ws: &Path, crate_name: &str, feature: &str) -> bool {
     let cargo_toml = ws.join("crates").join(crate_name).join("Cargo.toml");
     let Ok(text) = fs::read_to_string(&cargo_toml) else {
         return false;
     };
     let mut in_features = false;
+    let mut has_planted = false;
     for raw_line in text.lines() {
         let line = raw_line.trim();
         if line.starts_with('[') {
@@ -656,13 +657,19 @@ fn mutation_feature_declared_in_crate(ws: &Path, crate_name: &str, feature: &str
         if !in_features || line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some((lhs, _)) = line.split_once('=')
-            && lhs.trim().trim_matches('"') == feature
-        {
-            return true;
+        if let Some((lhs, _)) = line.split_once('=') {
+            let key = lhs.trim().trim_matches('"');
+            if key == feature {
+                return true;
+            }
+            if key == "planted" {
+                has_planted = true;
+            }
         }
     }
-    false
+    has_planted
+        && frob_conformance::control_runner::load_crate_planted_catalog(ws, crate_name)
+            .is_ok_and(|cat| cat.contains(feature))
 }
 
 /// Audit Reflex catalogue rows against `gates.toml`, `idmap.json`, and `N22-CX` invariants.

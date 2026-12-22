@@ -138,14 +138,23 @@ _strip_ka226_mutant_branch() {
 import pathlib, sys
 
 src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-target = """        #[cfg(feature = "nc-1884")]
-        let denom = i
-            .checked_mul(i)
-            .ok_or_else(|| format!("i*i overflow at m={m}"))?;
-        #[cfg(not(feature = "nc-1884"))]"""
+target = """        let denom = if frob_core::planted!(crate::planted::CATALOG, "nc-1884") {
+            i.checked_mul(i)
+                .ok_or_else(|| format!("i*i overflow at m={m}"))?
+        } else {
+            i.checked_mul(i + 1)
+                .ok_or_else(|| format!("i*(i+1) overflow at m={m}"))?
+        };"""
 if target not in src:
-    raise SystemExit("KA-226 nc-1884 cfg branch not found in builtins.rs")
-mutated = src.replace(target, "        // uncaught-control plant: nc-1884 cfg branch neutralised", 1)
+    raise SystemExit("KA-226 nc-1884 planted branch not found in builtins.rs")
+mutated = src.replace(
+    target,
+    """        // uncaught-control plant: nc-1884 planted branch neutralised
+        let denom = i
+            .checked_mul(i + 1)
+            .ok_or_else(|| format!("i*(i+1) overflow at m={m}"))?;""",
+    1,
+)
 pathlib.Path(sys.argv[2]).write_text(mutated, encoding="utf-8")
 PY
 }
@@ -511,9 +520,15 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
   fi
 
   if [ "${_rkind}" = "cert-suite" ]; then
+    _cert_planted_env=()
+    _cert_feats="${_rfeats}"
+    if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${REPO_ROOT}/crates/frob-cert/Cargo.toml" 2>/dev/null; then
+      _cert_feats="planted"
+      _cert_planted_env=("FROB_PLANTED=${_feat}")
+    fi
     _mut_cmd=(cargo test --manifest-path "${MANIFEST}" --offline -j 1
       --config profile.dev.debug=0 --config profile.test.debug=0
-      -p frob-cert --features "${_rfeats}" --test "${_rtarget}")
+      -p frob-cert --features "${_cert_feats}" --test "${_rtarget}")
     if [ -n "${_rfilter}" ] && [ "${_rfilter}" != "-" ]; then
       _mut_cmd=("${_mut_cmd[@]}" -- "${_rfilter}" --exact)
     fi
@@ -523,6 +538,7 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
           "CARGO_TARGET_DIR=${MUT_DIR}" \
           "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
           "CARGO_TERM_COLOR=never" \
+          ${_cert_planted_env[@]+"${_cert_planted_env[@]}"} \
       "${_mut_cmd[@]}" || _mut_rc=$?
     _mut_out="${E2E_WORK_DIR}/mut_${_nc}.combined.out"
     _combined_output_file "${_mut_out}"
@@ -536,6 +552,19 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
   fi
 
   # Tier target (`g0_laws`, `g1_known_answers`, `g3_metamorphic`) in frob-conformance.
+  _tier_owner="${_feat%%/*}"
+  if [ "${_tier_owner}" = "${_feat}" ]; then
+    _tier_owner="frob-conformance"
+    _tier_spec="frob-conformance/${_feat}"
+  else
+    _tier_spec="${_feat}"
+  fi
+  _tier_feats="${_rfeats}"
+  _tier_planted_env=()
+  if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${REPO_ROOT}/crates/${_tier_owner}/Cargo.toml" 2>/dev/null; then
+    _tier_feats="planted"
+    _tier_planted_env=("FROB_PLANTED=${_tier_spec}")
+  fi
   _mut_rc=0
   e2e_cmd --name "plant_${_nc}_${_ka}" --expect-exit "0,1,101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
@@ -544,9 +573,10 @@ while IFS=$'\t' read -r _ka _ch _role _owner _due _nc _state _kind _feat _gate _
         "CARGO_TARGET_DIR=${MUT_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
         "CARGO_TERM_COLOR=never" \
+        ${_tier_planted_env[@]+"${_tier_planted_env[@]}"} \
     cargo test --manifest-path "${MANIFEST}" --offline -j 1 \
       --config profile.dev.debug=0 --config profile.test.debug=0 \
-      -p frob-conformance --features "${_rfeats}" --test "${_rtarget}" -- "${_rfilter}" || _mut_rc=$?
+      -p frob-conformance --features "${_tier_feats}" --test "${_rtarget}" -- "${_rfilter}" || _mut_rc=$?
   _mut_out="${E2E_WORK_DIR}/mut_${_nc}.combined.out"
   _combined_output_file "${_mut_out}"
   _caught=0

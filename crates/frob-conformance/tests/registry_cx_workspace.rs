@@ -897,84 +897,99 @@ fn mutation_plants_use_the_runner_mechanism() {
         }
     }
 
-    // All 7 landed frob-core mutation features are declared in frob-core/Cargo.toml,
-    // absent from default, and fail to compile via compile_error! both without
-    // `gauntlet-mutations` and under release (`-O`) even with `gauntlet-mutations`.
+    // All 7 landed frob-core mutation defects are registered in frob-core/src/planted.rs,
+    // selected under the single `planted` feature (absent from default), and fail to compile
+    // via compile_error! both without `gauntlet-mutations` and under release (`-O`).
     let core_toml = fs::read_to_string(ws.join("crates/frob-core/Cargo.toml"))
         .expect("read frob-core Cargo.toml");
     let features = parse_cargo_features(&core_toml);
     let default_feats = features.get("default").cloned().unwrap_or_default();
+    let planted_deps = features
+        .get("planted")
+        .expect("frob-core/Cargo.toml must declare `planted`");
+    assert!(
+        planted_deps.iter().any(|d| d == "gauntlet-mutations")
+            && planted_deps.iter().any(|d| d == "conformance"),
+        "frob-core `planted` feature must imply conformance and gauntlet-mutations: {planted_deps:?}"
+    );
+    assert!(
+        !default_feats.iter().any(|d| d == "planted"),
+        "`planted` must never appear in default"
+    );
+    let core_catalog =
+        frob_conformance::control_runner::load_crate_planted_catalog(&ws, "frob-core")
+            .expect("load frob-core planted catalog");
+    for feat in LANDED_CORE_MUTANT_FEATURES {
+        assert!(
+            core_catalog.contains(feat),
+            "frob-core/src/planted.rs must list landed plant defect `{feat}`"
+        );
+        assert!(
+            !default_feats.iter().any(|d| d == feat),
+            "landed plant defect `{feat}` must never appear in default"
+        );
+    }
+
     let core_lib = ws.join("crates/frob-core/src/lib.rs");
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let out_dir = scratch_dir("rustc_gauntlet_guard");
 
-    for feat in LANDED_CORE_MUTANT_FEATURES {
-        assert!(
-            features.contains_key(feat),
-            "frob-core/Cargo.toml must declare landed plant feature `{feat}`"
-        );
-        assert!(
-            !default_feats.iter().any(|d| d == feat),
-            "landed plant feature `{feat}` must never appear in default"
-        );
+    // 1. Without `gauntlet-mutations`: compile_error! fires immediately.
+    let no_gm = Command::new(&rustc)
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--crate-name",
+            "frob_core_no_gm_probe",
+            "--cfg",
+            "feature=\"planted\"",
+            "--out-dir",
+        ])
+        .arg(&out_dir)
+        .arg(&core_lib)
+        .output()
+        .expect("invoke rustc without gauntlet-mutations");
+    let stderr_no_gm = String::from_utf8_lossy(&no_gm.stderr);
+    assert!(
+        !no_gm.status.success(),
+        "frob-core with feature `planted` alone MUST fail to compile"
+    );
+    assert!(
+        stderr_no_gm.contains("require `gauntlet-mutations`"),
+        "feature `planted` without gauntlet-mutations must trigger compile_error!, stderr:\n{stderr_no_gm}"
+    );
 
-        // 1. Without `gauntlet-mutations`: compile_error! fires immediately.
-        let no_gm = Command::new(&rustc)
-            .args([
-                "--edition",
-                "2024",
-                "--crate-type",
-                "lib",
-                "--crate-name",
-                "frob_core_no_gm_probe",
-                "--cfg",
-                &format!("feature=\"{feat}\""),
-                "--out-dir",
-            ])
-            .arg(&out_dir)
-            .arg(&core_lib)
-            .output()
-            .expect("invoke rustc without gauntlet-mutations");
-        let stderr_no_gm = String::from_utf8_lossy(&no_gm.stderr);
-        assert!(
-            !no_gm.status.success(),
-            "frob-core with feature `{feat}` alone MUST fail to compile"
-        );
-        assert!(
-            stderr_no_gm.contains("require `gauntlet-mutations`"),
-            "feature `{feat}` without gauntlet-mutations must trigger compile_error!, stderr:\n{stderr_no_gm}"
-        );
-
-        // 2. Under release (`-O`, no debug_assertions) even WITH `gauntlet-mutations`: compile_error! fires.
-        let rel = Command::new(&rustc)
-            .args([
-                "--edition",
-                "2024",
-                "--crate-type",
-                "lib",
-                "--crate-name",
-                "frob_core_release_probe",
-                "-O",
-                "--cfg",
-                "feature=\"gauntlet-mutations\"",
-                "--cfg",
-                &format!("feature=\"{feat}\""),
-                "--out-dir",
-            ])
-            .arg(&out_dir)
-            .arg(&core_lib)
-            .output()
-            .expect("invoke rustc release guard probe");
-        let stderr_rel = String::from_utf8_lossy(&rel.stderr);
-        assert!(
-            !rel.status.success(),
-            "frob-core with feature `{feat}` under -O MUST fail to compile"
-        );
-        assert!(
-            stderr_rel.contains("forbidden in release builds"),
-            "feature `{feat}` under -O must trigger release compile_error!, stderr:\n{stderr_rel}"
-        );
-    }
+    // 2. Under release (`-O`, no debug_assertions) even WITH `gauntlet-mutations`: compile_error! fires.
+    let rel = Command::new(&rustc)
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--crate-name",
+            "frob_core_release_probe",
+            "-O",
+            "--cfg",
+            "feature=\"gauntlet-mutations\"",
+            "--cfg",
+            "feature=\"planted\"",
+            "--out-dir",
+        ])
+        .arg(&out_dir)
+        .arg(&core_lib)
+        .output()
+        .expect("invoke rustc release guard probe");
+    let stderr_rel = String::from_utf8_lossy(&rel.stderr);
+    assert!(
+        !rel.status.success(),
+        "frob-core with feature `planted` under -O MUST fail to compile"
+    );
+    assert!(
+        stderr_rel.contains("forbidden in release builds"),
+        "feature `planted` under -O must trigger release compile_error!, stderr:\n{stderr_rel}"
+    );
 }
 
 #[test]
@@ -1008,7 +1023,7 @@ fn no_product_binary_carries_a_mutant() {
         let default_feats = feats.get("default").cloned().unwrap_or_default();
         for forbidden in ALL_WS_MUTANT_FEATURES
             .iter()
-            .chain(["gauntlet-mutations", "conformance"].iter())
+            .chain(["planted", "gauntlet-mutations", "conformance"].iter())
         {
             assert!(
                 !default_feats.iter().any(|d| d.contains(forbidden)),
@@ -1033,7 +1048,7 @@ fn no_product_binary_carries_a_mutant() {
             let stdout = String::from_utf8_lossy(&tree_out.stdout);
             for forbidden in ALL_WS_MUTANT_FEATURES
                 .iter()
-                .chain(["gauntlet-mutations", "conformance"].iter())
+                .chain(["planted", "gauntlet-mutations", "conformance"].iter())
             {
                 let token = format!("feature \"{forbidden}\"");
                 assert!(

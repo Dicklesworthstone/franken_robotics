@@ -28,6 +28,7 @@ mod lemma;
 pub mod mutation;
 pub mod register_ka;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::fs;
@@ -953,6 +954,73 @@ where
     lines
 }
 
+fn precompute_planted_mutations(
+    gate_id: &str,
+    gate_controls: &[&Control],
+    config: &ControlRunnerConfig,
+) -> BTreeMap<String, ControlEval> {
+    let mut batch_ctrls: Vec<&Control> = Vec::new();
+    for &ctrl in gate_controls {
+        if is_not_yet_due(ctrl, config.milestone)
+            || ctrl.state == ControlState::Obligation
+            || detect_annex_workspace(&ctrl.target).is_some()
+            || ctrl.kind != ControlKind::Mutation
+            || crate::fixtures::shortcuts::plant(ctrl, &config.workspace_root).is_some()
+        {
+            continue;
+        }
+        if check_control_plantable(ctrl, gate_id, config).is_err() {
+            continue;
+        }
+        if let Ok(route) = mutation::resolve_mutation_route(
+            &config.workspace_root,
+            ctrl,
+            gate_id,
+            &config.tier_target,
+            config.allow_m0_host_standin,
+        ) && !matches!(route, MutationRoute::HostStandIn { ref feature, .. } if feature == "cx-262")
+            && mutation::is_runtime_planted_route(&config.workspace_root, &route)
+        {
+            batch_ctrls.push(ctrl);
+        }
+    }
+
+    let mut precomputed: BTreeMap<String, ControlEval> = BTreeMap::new();
+    if !batch_ctrls.is_empty() {
+        let evals = mutation::run_planted_controls_concurrent(
+            &config.workspace_root,
+            &batch_ctrls,
+            gate_id,
+            &config.tier_target,
+            config.cargo_target_dir.as_deref(),
+            config.offline,
+            config.allow_m0_host_standin,
+            8,
+        );
+        for (ctrl, ev) in batch_ctrls.into_iter().zip(evals) {
+            precomputed.insert(ctrl.id.clone(), ev);
+        }
+    }
+    precomputed
+}
+
+/// Run all negative controls for `gate_id` using the built-in five-kind dispatcher,
+/// executing runtime-planted mutation controls with one build per test binary and up to
+/// 8 concurrent processes (`RC2-43`) while preserving deterministic control ordering.
+pub(crate) fn run_control_lines_default(
+    gate_id: &str,
+    gate_controls: Vec<&Control>,
+    config: &ControlRunnerConfig,
+) -> Vec<ControlLine> {
+    let mut precomputed = precompute_planted_mutations(gate_id, &gate_controls, config);
+    run_control_lines(gate_id, gate_controls, config, |ctrl, cfg| {
+        if let Some(ev) = precomputed.remove(&ctrl.id) {
+            return ev;
+        }
+        evaluate_control_default(ctrl, gate_id, cfg)
+    })
+}
+
 /// Run all negative controls for `gate_id` using the built-in five-kind dispatcher.
 #[must_use]
 pub fn run_controls_for_gate_default(
@@ -961,7 +1029,12 @@ pub fn run_controls_for_gate_default(
     controls: &Controls,
     config: &ControlRunnerConfig,
 ) -> GateControlVerdict {
+    let gate_controls = controls.for_gate(gate_id);
+    let mut precomputed = precompute_planted_mutations(gate_id, &gate_controls, config);
     run_controls_for_gate(gate_id, entries_passed, controls, config, |ctrl, cfg| {
+        if let Some(ev) = precomputed.remove(&ctrl.id) {
+            return ev;
+        }
         evaluate_control_default(ctrl, gate_id, cfg)
     })
 }

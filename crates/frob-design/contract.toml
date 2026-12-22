@@ -20,10 +20,7 @@ on_calibration = "reference-path"
 
 [features]
 conformance = { tier = "S", dev_only = true }
-ka-077 = { tier = "S", dev_only = true }
-ka-079 = { tier = "S", dev_only = true }
-ka-080 = { tier = "S", dev_only = true }
-cx-037 = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }
 
 [api.float_ok]
 "parser::SiUnit::to_si_scale" = "Dimensionless SI prefix conversion factor (e.g., 1e-3 for mm->m) applied during .fbot parsing (RCB-07A)."

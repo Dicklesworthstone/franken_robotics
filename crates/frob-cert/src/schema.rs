@@ -587,8 +587,7 @@ pub fn validate_bundle_value(
     // RULE 3: Closed proof-kind registry lookup (FROB-REF-823).
     let kind_row = match lookup(&proof.kind) {
         None => {
-            #[cfg(feature = "shortcut-accept-on-hashes")]
-            {
+            if crate::planted!(crate::planted::CATALOG, "shortcut-accept-on-hashes") {
                 let bundle = Bundle {
                     schema: schema_str.into(),
                     claim: claim_basic,
@@ -610,7 +609,6 @@ pub fn validate_bundle_value(
                     scope: None,
                 });
             }
-            #[cfg(not(feature = "shortcut-accept-on-hashes"))]
             return err(
                 RuleId::KindUnknown,
                 "proof.kind",
@@ -1714,9 +1712,7 @@ fn validate_query_match(
     })?;
     ensure!(assumption_sets_equal(assumptions, &q_assumptions) => QueryAssumptions, "assumptions",
         "bundle assumption set does not match offered query assumption set");
-    let _ = plant;
-    #[cfg(not(feature = "nc-omit-policy-class"))]
-    {
+    if !crate::planted!(crate::planted::CATALOG, "nc-omit-policy-class") {
         let q_pc = qget(
             &q_val,
             "policy_class",

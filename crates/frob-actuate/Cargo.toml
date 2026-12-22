@@ -15,8 +15,8 @@ rank = 1
 [features]
 default = []
 conformance = []
-# NC-0412 changes only the sampled wheel-loop update order.
-cx-262 = ["conformance"]
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-actuate/<id>.
+planted = ["conformance"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }

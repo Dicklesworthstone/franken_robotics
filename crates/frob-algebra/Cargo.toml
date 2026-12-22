@@ -23,33 +23,8 @@ testkit-projectors = []
 testkit = ["frontier-blocks", "testkit-projectors"]
 # Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
 conformance = []
-# C-03. No implementation in the library changes under these law controls.
-ka-043 = ["conformance"]
-ka-044 = ["conformance"]
-ka-045 = ["conformance"]
-ka-046 = ["conformance"]
-cx-021 = ["conformance"]
-cx-022 = ["conformance"]
-f32-shell = ["conformance"]
-wrong-congruence = ["conformance"]
-# C-06 mutations are isolated to the integration test.
-ka-055 = ["conformance"]
-ka-056 = ["conformance"]
-ka-057 = ["conformance"]
-cx-026 = ["conformance"]
-negative-curvature = ["conformance"]
-wrong-dual = ["conformance"]
-non-idempotent = ["conformance"]
-wrong-jordan = ["conformance"]
-wrong-gradient = ["conformance"]
-wrong-impulse = ["conformance"]
-# C-09 counterexamples are compiled only into the law target, one per run.
-cx-032 = ["conformance"]
-ka-066 = ["conformance"]
-ka-068 = ["conformance"]
-ka-069 = ["conformance"]
-ka-070 = ["conformance"]
-ka-071 = ["conformance"]
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-algebra/<id>.
+planted = ["conformance"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }

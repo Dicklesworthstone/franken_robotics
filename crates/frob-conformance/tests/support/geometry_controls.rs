@@ -5,7 +5,10 @@ use frob_conformance::{
     alloc::{ALLOCATIONS_PATH, AllocationLedger, RegistryKind, issue_pending, validate_ledger},
     control_runner::{
         ControlEval, ControlRunnerConfig, evaluate_control_default, expect_matches,
-        mutation::{MutationRoute, inspect_cargo_args, resolve_mutation_route},
+        mutation::{
+            MutationRoute, crate_uses_planted, inspect_cargo_args, is_compile_time_feature_defect,
+            resolve_mutation_route,
+        },
     },
     controls::{CONTROLS_PATH, serialize_controls_file},
     counterexamples::{RuleGates, SeedFindings, SeedInput, SeedMap, seed_in_memory},
@@ -168,6 +171,8 @@ fn calibrated_controls() {
             };
             let route = resolve_mutation_route(&root, ctrl, gate, tier, false).unwrap();
             let args = inspect_cargo_args(&root, &route, false);
+            let runtime_planted = crate_uses_planted(&root, owner)
+                && !is_compile_time_feature_defect(&root, owner, suffix);
             let (expected, target) = if owner == "frob-design" {
                 let MutationRoute::LawSuite {
                     test_name: Some(test),
@@ -177,11 +182,22 @@ fn calibrated_controls() {
                     panic!("unfiltered budget mutation {plant}");
                 };
                 assert!(args.windows(2).any(|a| a == ["--", test.as_str()]));
-                (suffix.to_owned(), "laws_c12_budget")
+                (
+                    if runtime_planted {
+                        "planted".to_owned()
+                    } else {
+                        suffix.to_owned()
+                    },
+                    "laws_c12_budget",
+                )
             } else if owner == "frob-algebra" {
                 assert!(matches!(route, MutationRoute::LawSuite { .. }));
                 (
-                    suffix.to_owned(),
+                    if runtime_planted {
+                        "planted".to_owned()
+                    } else {
+                        suffix.to_owned()
+                    },
                     if plant.starts_with("SPEC-C-03:") {
                         "laws_c03"
                     } else {
@@ -192,7 +208,14 @@ fn calibrated_controls() {
                 assert!(
                     matches!(&route, MutationRoute::WorkspaceTier { gate_filter, .. } if gate_filter == "GATE-MARROW-02")
                 );
-                (format!("gauntlet-mutations,{suffix}"), "g1_known_answers")
+                (
+                    if runtime_planted {
+                        "planted".to_owned()
+                    } else {
+                        format!("gauntlet-mutations,{suffix}")
+                    },
+                    "g1_known_answers",
+                )
             };
             assert!(
                 args.windows(2).any(|a| a == ["--features", &expected]),

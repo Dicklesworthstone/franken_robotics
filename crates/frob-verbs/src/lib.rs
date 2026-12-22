@@ -20,14 +20,7 @@
 compile_error!("frob-verbs feature `conformance` is forbidden in release builds");
 
 #[cfg(all(
-    any(
-        feature = "gauntlet-mutations",
-        feature = "nc-bare-unknown-verb",
-        feature = "nc-second-envelope",
-        feature = "nc-omit-805",
-        feature = "nc-key-in-required",
-        feature = "nc-append-990",
-    ),
+    any(feature = "gauntlet-mutations", feature = "planted"),
     not(debug_assertions)
 ))]
 compile_error!("frob-verbs gauntlet/planted-defect features are forbidden in release builds");
@@ -38,6 +31,8 @@ pub mod dispatch;
 pub mod envelope;
 #[cfg(feature = "meter")]
 pub mod envelope_meter;
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod registry;
 
 pub use dispatch::rpc;

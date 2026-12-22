@@ -2173,18 +2173,24 @@ mod tests {
             let admitted = json::admit(raw.as_bytes(), &Limits::default()).expect("host JSON");
             decode_host(admitted.value())
         };
-        let mac = host(r#"{"class":"m5-ultra","fingerprint":null}"#).expect("m5-ultra, no fingerprint");
+        let mac =
+            host(r#"{"class":"m5-ultra","fingerprint":null}"#).expect("m5-ultra, no fingerprint");
         assert_eq!(mac.class, "m5-ultra");
         let fp = "0123456789abcdef".repeat(4);
-        let trj = host(&format!(r#"{{"class":"trj","fingerprint":"{fp}"}}"#)).expect("trj with a hex fingerprint");
+        let trj = host(&format!(r#"{{"class":"trj","fingerprint":"{fp}"}}"#))
+            .expect("trj with a hex fingerprint");
         assert_eq!(trj.fingerprint.as_deref(), Some(fp.as_str()));
         // The host block of the first INT-FSIM-01 record: an rch worker's name and a free-text fingerprint.
-        let worker = host(r#"{"class":"vmi1153651","fingerprint":null}"#).expect_err("a worker name is not a host class");
+        let worker = host(r#"{"class":"vmi1153651","fingerprint":null}"#)
+            .expect_err("a worker name is not a host class");
         assert!(worker.to_string().contains("vmi1153651"), "{worker}");
         let text = host(r#"{"class":"trj","fingerprint":"rch worker, x86_64 Linux, 10 CPUs"}"#)
             .expect_err("free text is not a fingerprint");
         assert!(text.to_string().contains("64 lower-case hex"), "{text}");
-        assert!(check_host("vmi1153651", None).is_err(), "`--host-class` takes the same rule");
+        assert!(
+            check_host("vmi1153651", None).is_err(),
+            "`--host-class` takes the same rule"
+        );
     }
 
     fn sample_input() -> RecordInput {

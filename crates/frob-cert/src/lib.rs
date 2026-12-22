@@ -2,19 +2,10 @@
 //! Independent std-only certificate auditor crate for FrankenRobotics (BD-026).
 
 #[cfg(all(
-    any(
-        feature = "nc-skip-key-order",
-        feature = "nc-blake3-fixed-counter",
-        feature = "nc-interval-mul-nearest",
-        feature = "nc-dup-key-first-wins",
-        feature = "shortcut-accept-on-hashes",
-        feature = "nc-omit-policy-class",
-    ),
-    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
 ))]
-compile_error!(
-    "frob-cert negative-control features require debug builds with --features gauntlet-mutations"
-);
+compile_error!("frob-cert conformance and planted features are forbidden in release builds");
 
 pub mod bigint;
 pub mod blake3;
@@ -541,9 +532,9 @@ fn dispatch_m0_kind(val: &JsonValue, schema: Option<&str>) -> (Option<String>, V
         None => 1,
     };
     if lookup(&kind).is_none() {
-        #[cfg(feature = "shortcut-accept-on-hashes")]
-        return (Some(kind), Verdict::Accept);
-        #[cfg(not(feature = "shortcut-accept-on-hashes"))]
+        if crate::planted!(crate::planted::CATALOG, "shortcut-accept-on-hashes") {
+            return (Some(kind), Verdict::Accept);
+        }
         return (
             Some(kind.clone()),
             v_reject(

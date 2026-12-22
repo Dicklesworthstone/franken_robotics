@@ -84,10 +84,12 @@ fn report(
     let mut ranks = vec![];
     let mut traces = Vec::with_capacity(multiplicities.len());
     for (i, (row, &m)) in table.rows().iter().zip(&multiplicities).enumerate() {
-        #[cfg(not(feature = "nc-algebra-irreps"))]
+        #[cfg(not(feature = "planted"))]
         let projector = table.projector(action, i)?;
-        #[cfg(feature = "nc-algebra-irreps")]
-        let projector = if group.order() == 3 {
+        #[cfg(feature = "planted")]
+        let projector = if frob_core::planted!(crate::planted::CATALOG, "nc-algebra-irreps")
+            && group.order() == 3
+        {
             table.projector_without_conjugate(action, i)?
         } else {
             table.projector(action, i)?
@@ -139,27 +141,29 @@ fn calculate(source: &Source, args: &Tree, table: &Characters<'_>) -> Exact<Tree
         .iter()
         .map(|r| Tree::Arr(r.values.iter().map(text).collect()))
         .collect();
-    #[cfg(feature = "nc-algebra-irreps")]
-    let (products, characters) = {
-        let (mut products, mut characters) = (products, characters);
-        match args.get("family").and_then(Tree::as_str) {
-            Some("S4") => {
-                if let Tree::Arr(row) = &mut products[0] {
-                    row[1] = num(g.table()[0][1] ^ 1);
+    let (products, characters) =
+        if frob_core::planted!(crate::planted::CATALOG, "nc-algebra-irreps") {
+            let (mut products, mut characters) = (products, characters);
+            match args.get("family").and_then(Tree::as_str) {
+                Some("S4") => {
+                    if let Tree::Arr(row) = &mut products[0] {
+                        row[1] = num(g.table()[0][1] ^ 1);
+                    }
                 }
-            }
-            Some("D5") => {
-                if let Some(i) = rows.iter().position(|r| r.degree == 2)
-                    && let Tree::Arr(row) = &mut characters[i]
-                {
-                    let identity = g.class_map()[0];
-                    row[identity] = text(format!("-{}", rows[i].values[identity]));
+                Some("D5") => {
+                    if let Some(i) = rows.iter().position(|r| r.degree == 2)
+                        && let Tree::Arr(row) = &mut characters[i]
+                    {
+                        let identity = g.class_map()[0];
+                        row[identity] = text(format!("-{}", rows[i].values[identity]));
+                    }
                 }
+                _ => {}
             }
-            _ => {}
-        }
-        (products, characters)
-    };
+            (products, characters)
+        } else {
+            (products, characters)
+        };
     Ok(object([
         ("group_kind", text(source.kind)),
         ("order", num(g.order())),

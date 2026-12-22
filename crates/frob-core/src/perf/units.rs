@@ -6,17 +6,6 @@
 //! prints nothing (rule L-7); zero `unsafe`; no external JSON library (uses
 //! [`crate::json`] and [`crate::canon`]).
 
-#[cfg(all(
-    any(
-        feature = "units-without-decimation",
-        feature = "nc-ordering-compare-raw"
-    ),
-    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
-))]
-compile_error!(
-    "frob_core::perf::units mutation features require a debug build with `--features gauntlet-mutations`"
-);
-
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1238,11 +1227,11 @@ fn check_pair_ordered(
     let faster_env = faster.as_env_steps_per_s().unwrap_or(faster.value);
     let faster_world = faster.as_world_steps_per_s().unwrap_or(faster.value);
 
-    #[cfg(feature = "nc-ordering-compare-raw")]
-    let violates = slower.value > faster.value;
-
-    #[cfg(not(feature = "nc-ordering-compare-raw"))]
-    let violates = slower_env > faster_env;
+    let violates = if crate::planted!(crate::planted::CATALOG, "nc-ordering-compare-raw") {
+        slower.value > faster.value
+    } else {
+        slower_env > faster_env
+    };
 
     if violates {
         return Err(OrderingViolation {
@@ -1275,11 +1264,9 @@ fn check_pair_ordered(
 /// guarding CX-374 must fail.
 #[must_use]
 pub fn comparable(a: &Rate, b: &Rate) -> bool {
-    #[cfg(feature = "units-without-decimation")]
-    {
-        (a.unit.is_step_unit() && b.unit.is_step_unit()) || a.unit == b.unit
+    if crate::planted!(crate::planted::CATALOG, "units-without-decimation") {
+        return (a.unit.is_step_unit() && b.unit.is_step_unit()) || a.unit == b.unit;
     }
-    #[cfg(not(feature = "units-without-decimation"))]
     {
         if a.scope != b.scope {
             return false;

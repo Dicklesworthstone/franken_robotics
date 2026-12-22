@@ -3651,7 +3651,10 @@ fn nc_0557_missing_package_and_missing_mechanism_agree() {
     let scan = check_funding_eligibility(&root, &["WP-SYN-99"]).expect("funding scan");
     assert_eq!(scan.packages_scanned, 1);
     assert!(mechanism.pilot_ids.is_empty());
-    if cfg!(feature = "plant-fund-without-pilot") {
+    if frob_core::planted!(
+        frob_conformance::planted::CATALOG,
+        "plant-fund-without-pilot"
+    ) {
         assert!(mechanism.verdict.is_fundable());
         assert!(scan.violations.is_empty());
     } else {
@@ -3691,7 +3694,10 @@ fn nc_0557_g0_receipt_and_suspect_review() {
     let control = matches.next().expect("funding control in receipt");
     assert!(matches.next().is_none());
     assert_eq!(control.gate, receipt.gates[0].id);
-    let disabled = cfg!(feature = "plant-fund-without-pilot");
+    let disabled = frob_core::planted!(
+        frob_conformance::planted::CATALOG,
+        "plant-fund-without-pilot"
+    );
     if disabled {
         assert_eq!(control.outcome, ControlRunOutcome::Missed);
         assert_eq!(receipt.gates[0].line, "fail");

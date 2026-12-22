@@ -68,7 +68,7 @@ if [[ $dry != 1 ]]; then
 fi
 control() {
     local feature=$1 test=$2 gate=${3:-} nc
-    e2e_cmd --name "$feature" --expect-exit 101 -- "${law[@]}" --features "$feature" -- "$test" --exact --format=pretty --test-threads=1
+    e2e_cmd --name "$feature" --expect-exit 101 -- env "FROB_PLANTED=frob-algebra/$feature" "${law[@]}" --features planted -- "$test" --exact --format=pretty --test-threads=1
     if [[ $dry == 1 ]]; then return 0; fi
     require_equal "exit_$feature" "$E2E_LAST_EXIT" 101
     if [[ -n $gate ]]; then

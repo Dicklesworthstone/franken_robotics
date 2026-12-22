@@ -374,11 +374,11 @@ if e2e_plant "private-tensor"; then
 fi
 
 if e2e_plant "npz-name-check-skipped"; then
-  e2e_step "plant_npz_name_check_skipped" "Build frob-worldmodel with registered NC-0430 mutation feature"
+  e2e_step "plant_npz_name_check_skipped" "Run frob-worldmodel with registered NC-0430 planted defect"
   e2e_cmd --name "cargo_test_npz-name-check-skipped" -- \
-    env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_PLANTED=frob-worldmodel/nc-0430" \
     cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-worldmodel \
-      --features nc-0430 -- npz_reader_rejects_traversal
+      --features planted -- npz_reader_rejects_traversal
   e2e_assert_eq "cargo_test_npz-name-check-skipped_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
@@ -481,6 +481,6 @@ e2e_cmd --name "cargo_test_worldmodel_lib" -- \
 e2e_assert_eq "worldmodel_lib_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_expect_caught "npz-name-check-skipped" --gate "GATE-WM-01" --nc "NC-0430" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_PLANTED=frob-worldmodel/nc-0430" \
   cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-worldmodel \
-    --features nc-0430 -- npz_reader_rejects_traversal
+    --features planted -- npz_reader_rejects_traversal

@@ -69,7 +69,7 @@ mutant() {
         NC-0508|NC-0509|NC-0517|NC-0521) gate=GATE-QUAL-01 ;;
         NC-0510|NC-0511|NC-0523) gate=GATE-ARENA-05 ;;
     esac
-    e2e_cmd --name "$id" --expect-exit 101 -- "${law[@]}" --features "$feature" -- --test-threads=1 --format=pretty
+    e2e_cmd --name "$id" --expect-exit 101 -- env "FROB_PLANTED=frob-arena/$feature" "${law[@]}" --features planted -- --test-threads=1 --format=pretty
     if [[ $dry == 1 ]]; then return 0; fi
     e2e_assert_eq "exit-$id" "$E2E_LAST_EXIT" 101 --nc "$id"
     e2e_assert_libtest_control "$id" "$gate" --exact "$expected"

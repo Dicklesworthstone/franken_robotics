@@ -16,7 +16,8 @@ use frob_conformance::control_runner::examples::{
     clopper_pearson_interval_975, docking_two_gains_admitted,
 };
 use frob_conformance::control_runner::{
-    MutationRoute, inspect_cargo_args, mutation::resolve_mutation_route,
+    MutationRoute, inspect_cargo_args,
+    mutation::{crate_uses_planted, is_compile_time_feature_defect, resolve_mutation_route},
 };
 use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::controls_print;
@@ -232,7 +233,11 @@ fn batch_fork_registry_and_mutation_routes() {
                 }
             );
             let args = inspect_cargo_args(root(), &route, true);
-            let flag = if owner == "frob-conformance" {
+            let flag = if crate_uses_planted(root(), owner)
+                && !is_compile_time_feature_defect(root(), owner, &m.feature)
+            {
+                "planted".to_owned()
+            } else if owner == "frob-conformance" {
                 format!("gauntlet-mutations,{}", m.feature)
             } else {
                 format!("gauntlet-mutations,{owner}/{}", m.feature)

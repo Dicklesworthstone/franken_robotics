@@ -27,6 +27,28 @@ pub const ENV_VAR: &str = "FROB_PLANTED";
 /// `3`, `5`, `7`, `8`, `77`, `101`, or `103`.
 pub const INVALID_EXIT_CODE: i32 = 97;
 
+/// Planted negative-control defect catalog owned by `frob-core` (`RC2-43`).
+/// `nc-torque-alias-first-moment` stays a compile-time Cargo feature because it changes a type.
+#[cfg(feature = "planted")]
+pub const CATALOG: Catalog = Catalog::new(
+    "frob-core",
+    &[
+        "dup-first-wins",
+        "dup-last-wins",
+        "skip-escape-decode",
+        "writer-no-key-sort",
+        "identity-on-raw-bytes",
+        "utf16-sort",
+        "escape-all-non-ascii",
+        "nc-allow-empty-support",
+        "nc-stack-compare-lock",
+        "units-without-decimation",
+        "nc-ordering-compare-raw",
+        "combine-takes-maximum-class",
+    ],
+    &[],
+);
+
 /// Static defect list and alias table owned by one crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Catalog {

@@ -13,29 +13,8 @@
 //!
 //! Independent from `frob-cert`; std-only; prints nothing (L-7); zero `unsafe`; determinism D0.
 
-#[cfg(all(
-    any(
-        feature = "dup-first-wins",
-        feature = "dup-last-wins",
-        feature = "skip-escape-decode"
-    ),
-    not(feature = "gauntlet-mutations")
-))]
-compile_error!("frob-core JSON plant features require `gauntlet-mutations`");
-
-#[cfg(all(
-    any(
-        feature = "gauntlet-mutations",
-        feature = "dup-first-wins",
-        feature = "dup-last-wins",
-        feature = "skip-escape-decode"
-    ),
-    not(debug_assertions)
-))]
+#[cfg(all(feature = "gauntlet-mutations", not(debug_assertions)))]
 compile_error!("frob-core gauntlet mutation features are forbidden in release builds");
-
-#[cfg(all(feature = "dup-first-wins", feature = "dup-last-wins"))]
-compile_error!("`dup-first-wins` and `dup-last-wins` are mutually exclusive");
 
 mod parser;
 mod types;

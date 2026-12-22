@@ -118,8 +118,10 @@ impl ProofObject {
             });
         }
 
-        #[cfg(not(feature = "nc-allow-empty-support"))]
-        if kind != ProofKind::Partition && support.is_empty() {
+        if !crate::planted!(crate::planted::CATALOG, "nc-allow-empty-support")
+            && kind != ProofKind::Partition
+            && support.is_empty()
+        {
             return Err(ProofError::EmptySupport {
                 kind: kind.as_str(),
             });

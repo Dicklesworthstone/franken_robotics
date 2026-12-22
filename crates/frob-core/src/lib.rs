@@ -18,6 +18,18 @@
 
 #![deny(unsafe_code)]
 
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
+compile_error!("frob-core conformance and planted features are forbidden in release builds");
+
+#[cfg(all(
+    any(feature = "planted", feature = "nc-torque-alias-first-moment"),
+    not(feature = "gauntlet-mutations")
+))]
+compile_error!("frob-core planted defect features require `gauntlet-mutations`");
+
 pub mod addr;
 pub mod artifact_graph;
 pub mod auth;

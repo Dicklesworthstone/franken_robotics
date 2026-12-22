@@ -184,10 +184,11 @@ fn labelled_projector_traces_disambiguate_conjugates() {
             space.get("projector_ranks").unwrap().as_array().unwrap()[row],
             num(n / 3)
         );
-        #[cfg(not(feature = "nc-algebra-irreps"))]
-        assert_eq!(actual, &text(format!("{n}*z")));
-        #[cfg(feature = "nc-algebra-irreps")]
-        assert_eq!(actual, &text(format!("-{n}-{n}*z")));
+        if frob_core::planted!(crate::planted::CATALOG, "nc-algebra-irreps") {
+            assert_eq!(actual, &text(format!("-{n}-{n}*z")));
+        } else {
+            assert_eq!(actual, &text(format!("{n}*z")));
+        }
     }
 }
 

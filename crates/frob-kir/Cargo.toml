@@ -21,23 +21,8 @@ fs-ad = { path = "../../../frankensim/crates/fs-ad", default-features = false }
 
 [features]
 conformance = []
-skip-sum-dim-check = ["conformance"]
-# C-14 mutations are selected one at a time by spec_c14.sh.
-nc-0477 = ["conformance"]
-nc-0478 = ["conformance"]
-cx-039 = ["conformance"]
-nc-0480 = ["conformance"]
-nc-0481 = ["conformance"]
-nc-0482 = ["conformance"]
-nc-0483 = ["conformance"]
-nc-0484 = ["conformance"]
-nc-0485 = ["conformance"]
-nc-0486 = ["conformance"]
-nc-0487 = ["conformance"]
-nc-0488 = ["conformance"]
-nc-0489 = ["conformance"]
-nc-0490 = ["conformance"]
-nc-0491 = ["conformance"]
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-kir/<id>.
+planted = ["conformance"]
 
 [lints]
 workspace = true

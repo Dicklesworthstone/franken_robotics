@@ -152,12 +152,9 @@ pub fn wheel_loop_spectral_radius_euler_mutant() -> f64 {
 /// and the exact continuous-hold map (`0.9207`) otherwise.
 #[must_use]
 pub fn wheel_loop_spectral_radius_active() -> f64 {
-    #[cfg(feature = "cx-262")]
-    {
+    if frob_core::planted!(crate::planted::CATALOG, "cx-262") {
         wheel_loop_spectral_radius_euler_mutant()
-    }
-    #[cfg(not(feature = "cx-262"))]
-    {
+    } else {
         wheel_loop_spectral_radius_exact()
     }
 }

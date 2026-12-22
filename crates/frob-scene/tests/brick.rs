@@ -276,8 +276,9 @@ fn meta_word() {
     assert_eq!(wire.len(), 4);
     let parsed = BrickMeta::from_le_bytes(&wire).expect("parse meta");
     assert_eq!(parsed, meta);
-    #[cfg(not(feature = "halve-bound"))]
-    assert_eq!(parsed.bound_m(), 0.017_321);
+    if !frob_core::planted!(frob_scene::planted::CATALOG, "halve-bound") {
+        assert_eq!(parsed.bound_m(), 0.017_321);
+    }
 
     // palette_overflow is bit 0 of flags.
     let ov = BrickMeta::from_bound_m(0.005, true).expect("overflow meta");
@@ -310,13 +311,14 @@ fn meta_word() {
     assert_eq!(comps.to_meta(false).unwrap().bound_um, 1_502);
 
     // Exhaustive exact round-trip across every integer micrometre 0..=65,535 (zero +1 um float drift).
-    #[cfg(not(feature = "halve-bound"))]
-    for um in 0..=u16::MAX {
-        let m = f64::from(um) / 1_000_000.0;
-        let rt = BrickMeta::from_bound_m(m, false)
-            .unwrap_or_else(|e| panic!("exact um={um} ({m} m) must round-trip: {e}"));
-        assert_eq!(rt.bound_um, um, "exact um={um} drifted to {}", rt.bound_um);
-        assert_eq!(rt.bound_m(), m);
+    if !frob_core::planted!(frob_scene::planted::CATALOG, "halve-bound") {
+        for um in 0..=u16::MAX {
+            let m = f64::from(um) / 1_000_000.0;
+            let rt = BrickMeta::from_bound_m(m, false)
+                .unwrap_or_else(|e| panic!("exact um={um} ({m} m) must round-trip: {e}"));
+            assert_eq!(rt.bound_um, um, "exact um={um} drifted to {}", rt.bound_um);
+            assert_eq!(rt.bound_m(), m);
+        }
     }
 }
 

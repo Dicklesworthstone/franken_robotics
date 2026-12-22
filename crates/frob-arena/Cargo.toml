@@ -20,26 +20,9 @@ frob-spec = { path = "../frob-spec" }
 frob-core = { path = "../frob-core", features = ["test-support"] }
 
 [features]
-# Each C-15 law mutation runs in an isolated test build.
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-arena/<id>.
 conformance = []
-nc-0508 = ["conformance"]
-nc-0509 = ["conformance"]
-nc-0510 = ["conformance"]
-nc-0511 = ["conformance"]
-nc-0512 = ["conformance"]
-nc-0513 = ["conformance"]
-nc-0514 = ["conformance"]
-nc-0515 = ["conformance"]
-nc-0516 = ["conformance"]
-nc-0517 = ["conformance"]
-nc-0518 = ["conformance"]
-cx-040 = ["conformance"]
-nc-0520 = ["conformance"]
-nc-0521 = ["conformance"]
-nc-0522 = ["conformance"]
-nc-0523 = ["conformance"]
-nc-0524 = ["conformance"]
-rc2-06-skip-verdict-check = ["conformance"]
+planted = ["conformance"]
 
 [lints]
 workspace = true

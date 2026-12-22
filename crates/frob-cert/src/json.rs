@@ -124,58 +124,38 @@ struct ParseOptions {
     dup_first_wins: bool,
 }
 
+impl ParseOptions {
+    const fn new(enforce_canonical: bool, skip_key_order: bool, dup_first_wins: bool) -> Self {
+        Self {
+            enforce_canonical,
+            skip_key_order,
+            dup_first_wins,
+        }
+    }
+}
+
 pub fn parse_canonical(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    parse_with_options(
-        bytes,
-        limits,
-        ParseOptions {
-            enforce_canonical: true,
-            skip_key_order: cfg!(feature = "nc-skip-key-order"),
-            dup_first_wins: cfg!(feature = "nc-dup-key-first-wins"),
-        },
-    )
+    let skip = crate::planted!(crate::planted::CATALOG, "nc-skip-key-order");
+    let dup = crate::planted!(crate::planted::CATALOG, "nc-dup-key-first-wins");
+    parse_with_options(bytes, limits, ParseOptions::new(true, skip, dup))
 }
 
 pub fn parse_non_canonical(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    parse_with_options(
-        bytes,
-        limits,
-        ParseOptions {
-            enforce_canonical: false,
-            skip_key_order: true,
-            dup_first_wins: false,
-        },
-    )
+    parse_with_options(bytes, limits, ParseOptions::new(false, true, false))
 }
 
 pub fn canonicalize_bytes(bytes: &[u8], limits: &Limits) -> Result<Vec<u8>, JsonError> {
     Ok(serialize_canonical(&parse_non_canonical(bytes, limits)?).into_bytes())
 }
 
-#[cfg(any(test, feature = "nc-skip-key-order"))]
+#[cfg(any(test, feature = "planted"))]
 pub fn parse_skip_key_order_mutant(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    parse_with_options(
-        bytes,
-        limits,
-        ParseOptions {
-            enforce_canonical: true,
-            skip_key_order: true,
-            dup_first_wins: false,
-        },
-    )
+    parse_with_options(bytes, limits, ParseOptions::new(true, true, false))
 }
 
-#[cfg(any(test, feature = "nc-dup-key-first-wins"))]
+#[cfg(any(test, feature = "planted"))]
 pub fn parse_dup_first_wins_mutant(bytes: &[u8], limits: &Limits) -> Result<JsonValue, JsonError> {
-    parse_with_options(
-        bytes,
-        limits,
-        ParseOptions {
-            enforce_canonical: true,
-            skip_key_order: false,
-            dup_first_wins: true,
-        },
-    )
+    parse_with_options(bytes, limits, ParseOptions::new(true, false, true))
 }
 
 pub fn serialize_canonical(value: &JsonValue) -> String {
@@ -788,24 +768,26 @@ mod tests {
     #[test]
     fn nc_skip_key_order_mutant_accepts_unsorted() {
         let unsorted = br#"{"b":1,"a":2}"#;
-        #[cfg(not(feature = "nc-skip-key-order"))]
-        assert_eq!(
-            parse_canonical(unsorted, &COMPILED_LIMITS)
-                .unwrap_err()
-                .rule,
-            RULE_JSON_KEY_ORDER
-        );
+        if !crate::planted!(crate::planted::CATALOG, "nc-skip-key-order") {
+            assert_eq!(
+                parse_canonical(unsorted, &COMPILED_LIMITS)
+                    .unwrap_err()
+                    .rule,
+                RULE_JSON_KEY_ORDER
+            );
+        }
         assert!(parse_skip_key_order_mutant(unsorted, &COMPILED_LIMITS).is_ok());
     }
 
     #[test]
     fn nc_dup_key_first_wins_mutant_accepts_duplicate() {
         let dup = br#"{"wheel_radius_mm":60,"wheel_radius_mm":75}"#;
-        #[cfg(not(feature = "nc-dup-key-first-wins"))]
-        assert_eq!(
-            parse_canonical(dup, &COMPILED_LIMITS).unwrap_err().rule,
-            RULE_JSON_DUPLICATE_KEY
-        );
+        if !crate::planted!(crate::planted::CATALOG, "nc-dup-key-first-wins") {
+            assert_eq!(
+                parse_canonical(dup, &COMPILED_LIMITS).unwrap_err().rule,
+                RULE_JSON_DUPLICATE_KEY
+            );
+        }
         let m = parse_dup_first_wins_mutant(dup, &COMPILED_LIMITS).unwrap();
         assert_eq!(
             m.get("wheel_radius_mm").and_then(JsonValue::as_i64),

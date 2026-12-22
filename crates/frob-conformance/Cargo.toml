@@ -148,10 +148,6 @@ path = "pilots/coupling_budget/tests.rs"
 default = []
 # N36-20 requires Chronicle's ledger but no referee physics handlers.
 launch = ["dep:frob-verbs", "frob-verbs/meter"]
-# Isolated G3 examples. These must be explicitly paired with the umbrella.
-nc-9997 = []
-nc-9998 = []
-nc-9999 = []
 # Umbrella for workspace crate conformance facilities (BD-025 / ADR-GAUNT-03).
 # Forbidden in release builds (enforced by compile_error!).
 # Never lists per-control mutation features (`cx-*`, `nc-*`).
@@ -184,92 +180,16 @@ conformance = ["gauntlet-mutations"]
 planted = [
     "conformance",
     "frob-actuate/planted",
+    "frob-algebra/planted",
+    "frob-arena/planted",
+    "frob-cert/planted",
+    "frob-core/planted",
     "frob-design/planted",
+    "frob-kir/planted",
     "frob-lie/planted",
     "frob-scene/planted",
+    "frob-verbs/planted",
 ]
-# C-09 and KA-258. Only isolated control builds select these defects.
-cx-122 = ["conformance"]
-ka-067 = ["conformance"]
-M8 = ["conformance"]
-# M0 host stand-in mutation for NC-0412 (CX-262: explicit Euler, current before
-# wheel speed, at 0.5 ms). Never a default and never listed in `gauntlet-mutations`.
-cx-262 = ["conformance"]
-# BD-043's plant `BD-043:cx-283` (N25-CX's CX-283): the sill comparison takes every
-# static rejection as final. Never a default and never listed in `gauntlet-mutations`;
-# implies `conformance` so release builds refuse it.
-cx-283 = ["conformance"]
-# Isolated NC-0557 sensitivity check. Never enable via the mutation umbrella.
-plant-fund-without-pilot = ["conformance"]
-# Test-only mutant for N12-41: substitutes -ad_xi^T for ad*_xi in compendium::d1::ad_star.
-# Never a default and never listed inside `gauntlet-mutations`; implies `gauntlet-mutations`
-# so release builds refuse it.
-plant-coadjoint-minus = ["gauntlet-mutations"]
-# Test-only mutant for N41-01 (X41-52): tallies only printed rows RISK-01..RISK-55
-# (dropping late rows RISK-56..RISK-59: 3 High, 1 Medium). Never a default and never
-# listed in `gauntlet-mutations`; implies `conformance` so release builds refuse it.
-severity-tally-printed-rows-only = ["conformance"]
-# Isolated C-12 law mutation features (SPEC-C-12; each implies `conformance` so
-# release builds refuse it, and none is ever listed in `default` or `gauntlet-mutations`).
-nc-0525 = ["conformance"]
-nc-0526 = ["conformance"]
-nc-0527 = ["conformance"]
-nc-0528 = ["conformance"]
-nc-0529 = ["conformance"]
-nc-0530 = ["conformance"]
-nc-0531 = ["conformance"]
-nc-0532 = ["conformance"]
-nc-0533 = ["conformance"]
-nc-0534 = ["conformance"]
-nc-0535 = ["conformance"]
-nc-0536 = ["conformance"]
-nc-0537 = ["conformance"]
-nc-0538 = ["conformance"]
-nc-0539 = ["conformance"]
-# Isolated thesis arithmetic negative-control features (N00-33: KA-009..KA-013, KA-015, KA-016).
-# Never listed in `default` or `gauntlet-mutations`; must be paired explicitly with
-# `gauntlet-mutations` in a debug build (enforced by compile_error! in src/lib.rs).
-nc-0665 = []
-nc-0666 = []
-nc-0667 = []
-nc-0668 = []
-nc-0669 = []
-nc-0670 = []
-nc-0671 = []
-# Isolated negative-control mutation features for Conventions, Lemma, Marrow, and Skeleton
-# (N38b-30: KA-198..KA-292). Never listed in `default` or `gauntlet-mutations`; each implies
-# `conformance` so release builds refuse it.
-nc-1872 = ["conformance"]
-nc-1873 = ["conformance"]
-nc-1874 = ["conformance"]
-nc-1875 = ["conformance"]
-nc-1876 = ["conformance"]
-nc-1877 = ["conformance"]
-nc-1882 = ["conformance"]
-nc-1884 = ["conformance"]
-nc-1886 = ["conformance"]
-nc-1887 = ["conformance"]
-nc-1888 = ["conformance"]
-nc-1889 = ["conformance"]
-nc-1890 = ["conformance"]
-nc-1891 = ["conformance"]
-nc-1892 = ["conformance"]
-nc-1893 = ["conformance"]
-nc-1894 = ["conformance"]
-nc-1895 = ["conformance"]
-nc-1896 = ["conformance"]
-nc-1897 = ["conformance"]
-nc-1898 = ["conformance"]
-nc-1899 = ["conformance"]
-nc-1900 = ["conformance"]
-nc-1901 = ["conformance"]
-nc-1902 = ["conformance"]
-nc-1903 = ["conformance"]
-nc-1904 = ["conformance"]
-nc-1905 = ["conformance"]
-nc-1906 = ["conformance"]
-nc-1907 = ["conformance"]
-nc-1908 = ["conformance"]
 # Optional GPU device annexes; G0 and host G1 build with neither enabled.
 cuda = []
 metal = []

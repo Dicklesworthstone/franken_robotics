@@ -138,13 +138,21 @@ for line in enum_raw.splitlines():
     assert test_file.is_file(), f"{nc} ({ka}): missing test target {test_file}"
     manifest = tomllib.loads((repo / "crates" / rcrate / "Cargo.toml").read_text(encoding="utf-8"))
     declared = set(manifest.get("features", {}).keys())
+    def has_defect(crate_name: str, feat_name: str, crate_declared: set[str]) -> bool:
+        if feat_name in crate_declared:
+            return True
+        if "planted" in crate_declared:
+            planted_rs = repo / "crates" / crate_name / "src" / "planted.rs"
+            return planted_rs.is_file() and f'"{feat_name}"' in planted_rs.read_text(encoding="utf-8")
+        return False
     for f in rfeats.split(","):
         if "/" in f:
             dep_crate, dep_feat = f.split("/", 1)
             dep_manifest = tomllib.loads((repo / "crates" / dep_crate / "Cargo.toml").read_text(encoding="utf-8"))
-            assert dep_feat in dep_manifest.get("features", {}), f"{nc} ({ka}): {dep_feat} missing from {dep_crate}/Cargo.toml"
+            dep_declared = set(dep_manifest.get("features", {}).keys())
+            assert has_defect(dep_crate, dep_feat, dep_declared), f"{nc} ({ka}): {dep_feat} missing from {dep_crate}/Cargo.toml and src/planted.rs"
         else:
-            assert f in declared, f"{nc} ({ka}): {f} missing from {rcrate}/Cargo.toml"
+            assert has_defect(rcrate, f, declared), f"{nc} ({ka}): {f} missing from {rcrate}/Cargo.toml and src/planted.rs"
     # Verify SPEC-C-09:ka-071 specifically does NOT fall through to g1-tier.
     if nc == "NC-1272":
         assert (rkind, rcrate, rsuite, rfeats) == ("law-suite", "frob-algebra", "laws_c09", "ka-071"), route_raw

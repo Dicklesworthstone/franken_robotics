@@ -1859,13 +1859,18 @@ fn verify_crate_declares_feature(workspace_root: &Path, control: &Control) -> Re
         .map_err(|e| format!("failed to read `{}`: {e}", manifest_path.display()))?;
     let features = parse_manifest_feature_names(&content);
     if features.contains(&feat_name) {
-        Ok(())
-    } else {
-        Err(format!(
-            "mutation feature `{feat_name}` is not declared under [features] in `{}`",
-            manifest_path.display()
-        ))
+        return Ok(());
     }
+    if features.contains("planted")
+        && crate::control_runner::mutation::load_crate_planted_catalog(workspace_root, &crate_name)
+            .is_ok_and(|cat| cat.contains(&feat_name))
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "mutation feature `{feat_name}` is not declared under [features] in `{}` (nor in `src/planted.rs`)",
+        manifest_path.display()
+    ))
 }
 
 fn find_crate_manifest(workspace_root: &Path, crate_name: &str) -> Option<std::path::PathBuf> {

@@ -47,73 +47,9 @@ launch = { tier = "S" }
 gauntlet-mutations = { tier = "S" }
 conformance = { tier = "S" }
 planted = { tier = "S", dev_only = true }
-cx-122 = { tier = "S", dev_only = true }
-ka-067 = { tier = "S", dev_only = true }
-M8 = { tier = "S", dev_only = true }
-cx-262 = { tier = "S" }
-cx-283 = { tier = "S" }
-plant-fund-without-pilot = { tier = "S" }
-plant-coadjoint-minus = { tier = "S" }
-severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }
 metal = { tier = "S" }
 oracle-fsci = { tier = "S" }
-nc-9997 = { tier = "S" }
-nc-9998 = { tier = "S" }
-nc-9999 = { tier = "S" }
-nc-0525 = { tier = "S", dev_only = true }
-nc-0526 = { tier = "S", dev_only = true }
-nc-0527 = { tier = "S", dev_only = true }
-nc-0528 = { tier = "S", dev_only = true }
-nc-0529 = { tier = "S", dev_only = true }
-nc-0530 = { tier = "S", dev_only = true }
-nc-0531 = { tier = "S", dev_only = true }
-nc-0532 = { tier = "S", dev_only = true }
-nc-0533 = { tier = "S", dev_only = true }
-nc-0534 = { tier = "S", dev_only = true }
-nc-0535 = { tier = "S", dev_only = true }
-nc-0536 = { tier = "S", dev_only = true }
-nc-0537 = { tier = "S", dev_only = true }
-nc-0538 = { tier = "S", dev_only = true }
-nc-0539 = { tier = "S", dev_only = true }
-nc-0665 = { tier = "S", dev_only = true }
-nc-0666 = { tier = "S", dev_only = true }
-nc-0667 = { tier = "S", dev_only = true }
-nc-0668 = { tier = "S", dev_only = true }
-nc-0669 = { tier = "S", dev_only = true }
-nc-0670 = { tier = "S", dev_only = true }
-nc-0671 = { tier = "S", dev_only = true }
-nc-1872 = { tier = "S", dev_only = true }
-nc-1873 = { tier = "S", dev_only = true }
-nc-1874 = { tier = "S", dev_only = true }
-nc-1875 = { tier = "S", dev_only = true }
-nc-1876 = { tier = "S", dev_only = true }
-nc-1877 = { tier = "S", dev_only = true }
-nc-1882 = { tier = "S", dev_only = true }
-nc-1884 = { tier = "S", dev_only = true }
-nc-1886 = { tier = "S", dev_only = true }
-nc-1887 = { tier = "S", dev_only = true }
-nc-1888 = { tier = "S", dev_only = true }
-nc-1889 = { tier = "S", dev_only = true }
-nc-1890 = { tier = "S", dev_only = true }
-nc-1891 = { tier = "S", dev_only = true }
-nc-1892 = { tier = "S", dev_only = true }
-nc-1893 = { tier = "S", dev_only = true }
-nc-1894 = { tier = "S", dev_only = true }
-nc-1895 = { tier = "S", dev_only = true }
-nc-1896 = { tier = "S", dev_only = true }
-nc-1897 = { tier = "S", dev_only = true }
-nc-1898 = { tier = "S", dev_only = true }
-nc-1899 = { tier = "S", dev_only = true }
-nc-1900 = { tier = "S", dev_only = true }
-nc-1901 = { tier = "S", dev_only = true }
-nc-1902 = { tier = "S", dev_only = true }
-nc-1903 = { tier = "S", dev_only = true }
-nc-1904 = { tier = "S", dev_only = true }
-nc-1905 = { tier = "S", dev_only = true }
-nc-1906 = { tier = "S", dev_only = true }
-nc-1907 = { tier = "S", dev_only = true }
-nc-1908 = { tier = "S", dev_only = true }
 
 [[gate]]
 id = "GATE-GAUNT-01"

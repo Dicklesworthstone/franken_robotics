@@ -32,10 +32,11 @@ for id in MR-97 MR-98 MR-97@host MR-98@referee; do
   e2e_metric "${id/@/_}_scenarios" "$count" scenarios "==" "$expected" --gate "$gate"
 done
 
-e2e_step "mutation" "Run each branch in its own build"
+e2e_step "mutation" "Run each branch via single planted build and FROB_PLANTED"
 for number in 9997 9998 9999; do
-  e2e_cmd --name "plant_$number" -- cargo test "${common[@]}" --test relation_harness \
-    --features "gauntlet-mutations,nc-$number" -- compiled_plant --exact --nocapture
+  e2e_cmd --name "plant_$number" -- env "FROB_PLANTED=frob-conformance/nc-$number" \
+    cargo test "${common[@]}" --test relation_harness \
+    --features planted -- compiled_plant --exact --nocapture
   expected="reports at least one violation feature=nc-$number"
   if [ "$number" = 9999 ]; then
     expected="reason=mutation-survived MR-98 feature=nc-9999 scenarios=1000"
@@ -46,18 +47,12 @@ for number in 9997 9998 9999; do
   e2e_assert_eq "nc_${number}_observable" "$observed" present --gate "$gate"
 done
 
-e2e_step "mut_feature_guard" "Require the umbrella and a debug profile"
-for profile in debug release; do
-  flags=(--features nc-9998)
-  marker='error: G3 mutation requires gauntlet-mutations in a debug build'
-  if [ "$profile" = release ]; then
-    flags=(--release --features "gauntlet-mutations,nc-9998")
-    # An umbrella dependency may issue its release guard before this crate.
-    marker="$marker|error: .*conformance.*forbidden (in|under) release builds"
-  fi
-  e2e_expect_caught "mut_feature_guard_$profile" --gate "$gate" -- \
-    cargo check "${common[@]}" "${flags[@]}"
-  observed=absent
-  if grep -Eq "$marker" "$E2E_LAST_STDOUT" "$E2E_LAST_STDERR"; then observed=present; fi
-  e2e_assert_eq "guard_${profile}_diagnostic" "$observed" present --gate "$gate"
-done
+e2e_step "mut_feature_guard" "Require a debug profile for planted"
+flags=(--release --features planted)
+# An umbrella dependency may issue its release guard before this crate.
+marker='error: .*((conformance|planted).*forbidden (in|under) release builds|requires `gauntlet-mutations`)'
+e2e_expect_caught "mut_feature_guard_release" --gate "$gate" -- \
+  cargo check "${common[@]}" "${flags[@]}"
+observed=absent
+if grep -Eq "$marker" "$E2E_LAST_STDOUT" "$E2E_LAST_STDERR"; then observed=present; fi
+e2e_assert_eq "guard_release_diagnostic" "$observed" present --gate "$gate"

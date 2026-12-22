@@ -152,7 +152,7 @@ impl Subject for Reference {
         if let Some(pivot) = cert.signs.iter().position(|s| !s.is_gt()) {
             // KA-043 plants an otherwise positive diagonal rotational
             // inertia with a broken triangle. Checking I alone misses it.
-            if cfg!(feature = "ka-043") {
+            if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-043") {
                 let b = Self::decode(p);
                 if (0..3).all(|i| b.inertia[i][i].sign().is_gt()) {
                     return Ok(cert);
@@ -178,13 +178,16 @@ impl Subject for Reference {
         let mass = &p[3][3];
         let variance = sum((0..3).map(|i| sub(&div(&p[i][i], mass), &sq(&div(&p[i][3], mass)))));
         let offset = sum((0..3).map(|i| sq(&sub(&div(&p[i][3], mass), &ball.center[i]))));
-        let needed = if cfg!(feature = "ka-045") {
+        let needed = if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-045") {
             add(&add(&variance, &variance), &offset)
         } else {
             add(&variance, &offset)
         };
         let available = sq(&ball.radius);
-        if cfg!(feature = "ka-044") || (cfg!(feature = "cx-021") && Self::certify(p).is_ok()) {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-044")
+            || (frob_core::planted!(frob_algebra::planted::CATALOG, "cx-021")
+                && Self::certify(p).is_ok())
+        {
             return Finding::Satisfied(available);
         }
         let margin = sub(&available, &needed);
@@ -195,7 +198,7 @@ impl Subject for Reference {
         }
     }
     fn transport(g: &Matrix, p: &Matrix) -> Matrix {
-        if cfg!(feature = "wrong-congruence") {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "wrong-congruence") {
             product(&product(&transpose(g), p), g)
         } else {
             product(&product(g, p), &transpose(g))

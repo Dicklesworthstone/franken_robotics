@@ -10,9 +10,6 @@
 //!   are constructed from rational unit quaternions or Cayley parameters (no `sqrt`).
 //! - Tolerance rows (`cayley_angle`, `constant_twist_chord`) declare explicit SI units.
 
-#[cfg(all(feature = "plant-coadjoint-minus", not(debug_assertions)))]
-compile_error!("plant-coadjoint-minus is a test-only mutation feature forbidden in release builds");
-
 use crate::compendium::rat::{
     Mat3, Mat4, Mat6, Rat, Vec3, Vec6, cross3, dot3, hat3, mat3_add, mat3_det, mat3_diag, mat3_eye,
     mat3_inv, mat3_mul, mat3_scale, mat3_sub, mat3_trace, mat3_transpose, mat3_vec, mat3_zero,
@@ -276,12 +273,9 @@ pub fn ad_twist(xi: &Twist, eta: &Twist) -> Twist {
 pub fn ad_star(xi: &Twist, mu: &Momentum) -> Momentum {
     let pi_out = vec3_add(&cross3(&mu.pi, &xi.omega), &cross3(&mu.ell, &xi.v));
     let ell_out = cross3(&mu.ell, &xi.omega);
-    #[cfg(feature = "plant-coadjoint-minus")]
-    {
+    if frob_core::planted!(crate::planted::CATALOG, "plant-coadjoint-minus") {
         Momentum::new(vec3_neg(&pi_out), vec3_neg(&ell_out))
-    }
-    #[cfg(not(feature = "plant-coadjoint-minus"))]
-    {
+    } else {
         Momentum::new(pi_out, ell_out)
     }
 }

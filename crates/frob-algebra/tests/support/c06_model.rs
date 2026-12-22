@@ -38,7 +38,7 @@ pub trait Model: Cone {
 
 impl Model for Reference {
     fn hessian(mass: [i64; 2], jac: [i64; 2], stiffness: Q) -> Vec<Vec<Q>> {
-        let k = if cfg!(feature = "negative-curvature") {
+        let k = if frob_core::planted!(frob_algebra::planted::CATALOG, "negative-curvature") {
             mul(&(-1).into(), &stiffness)
         } else {
             stiffness
@@ -59,7 +59,7 @@ impl Model for Reference {
         let u = s.jac[0] * v[0] + s.jac[1] * v[1];
         std::array::from_fn(|i| {
             let g = s.mass[i] * (v[i] - s.free[i]) + s.jac[i] * s.k * u.min(0.);
-            if cfg!(feature = "wrong-gradient") {
+            if frob_core::planted!(frob_algebra::planted::CATALOG, "wrong-gradient") {
                 g / 10.
             } else {
                 g
@@ -71,7 +71,7 @@ impl Model for Reference {
         // The base contact sticks. Touching either face (including the
         // origin) invalidates the interior linearization. Solve the full
         // constrained problem on both rays when the guard trips.
-        if b <= c.abs() && !cfg!(feature = "ka-057") {
+        if b <= c.abs() && !frob_core::planted!(frob_algebra::planted::CATALOG, "ka-057") {
             let plus = (b + c).max(0.) / 8.;
             let minus = (b - c).max(0.) / 4.;
             return ([plus + minus, plus - minus], Route::Rerouted);
@@ -98,7 +98,9 @@ impl Model for Reference {
         // Work in squared lengths so diagonal slip needs no irrational root.
         assert!(limit.sign().is_ge());
         let cap = sq(limit);
-        if cfg!(any(feature = "ka-055", feature = "cx-026")) {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-055")
+            || frob_core::planted!(frob_algebra::planted::CATALOG, "cx-026")
+        {
             add(&sq(&x).min(cap.clone()), &sq(&y).min(cap))
         } else {
             add(&sq(&x), &sq(&y)).min(cap)
@@ -111,7 +113,7 @@ impl Model for Reference {
         } else {
             Self::project_float(v.map(|x| -x), mu)
         };
-        if cfg!(feature = "wrong-impulse") {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "wrong-impulse") {
             p.map(|x| -x)
         } else {
             p

@@ -18,8 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frob_conformance::alloc::{AllocationLedger, BlockStatus};
 use frob_conformance::counterexamples::{CxValidationOptions, validate_report};
 use frob_conformance::pilots::augur::{
-    AUGUR_RERUN_BEAD, AUGUR_ROWS, CX_283_PLANTED, EntryState, SILL_LICENSED_ENTRIES, SILL_RECORD,
-    compare_sill, license_sill_entries, parse_sill_pairs, sill_counts, zero_cost_ceiling,
+    AUGUR_RERUN_BEAD, AUGUR_ROWS, EntryState, SILL_LICENSED_ENTRIES, SILL_RECORD, compare_sill,
+    cx_283_planted, license_sill_entries, parse_sill_pairs, sill_counts, zero_cost_ceiling,
 };
 use frob_conformance::pilots::{
     CITED_ARCHIVE_SHA256, FOURTH_LIMIT_TEXT, PilotRecord, PilotRegister, PilotResult, RerunStatus,
@@ -582,7 +582,7 @@ fn cx283_static_rejection_taken_as_final_is_caught() {
     for result in [cited, wt] {
         let counts = sill_counts(&parse_sill_pairs(&receipt_bytes(result)).unwrap());
         let verdict = compare_sill(&counts, &rec.expected);
-        if CX_283_PLANTED {
+        if cx_283_planted() {
             assert_eq!(
                 (
                     counts.pass_both,

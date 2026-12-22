@@ -74,13 +74,7 @@ fn contract_files_exist_and_match_layer_map() {
         .get("features")
         .and_then(Value::as_table)
         .expect("[features] table must exist");
-    for feat in [
-        "conformance",
-        "halve-bound",
-        "clamp-on-encode",
-        "reverse-interp-order",
-        "ignore-neighbour-brick",
-    ] {
+    for feat in ["conformance", "planted"] {
         let f_tbl = features_tbl
             .get(feat)
             .and_then(Value::as_table)
@@ -94,6 +88,20 @@ fn contract_files_exist_and_match_layer_map() {
             f_tbl.get("dev_only").and_then(Value::as_bool),
             Some(true),
             "feature `{feat}` must be dev_only = true"
+        );
+    }
+
+    let planted_rs = fs::read_to_string(manifest_dir.join("src/planted.rs"))
+        .expect("crates/frob-scene/src/planted.rs must exist");
+    for defect in [
+        "halve-bound",
+        "clamp-on-encode",
+        "reverse-interp-order",
+        "ignore-neighbour-brick",
+    ] {
+        assert!(
+            planted_rs.contains(&format!("\"{defect}\"")),
+            "src/planted.rs missing defect `{defect}`"
         );
     }
 

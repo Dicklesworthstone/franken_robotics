@@ -19,7 +19,7 @@ fn counts() -> law::Calibration {
 #[test]
 fn s1_null_calibration() {
     let c = counts();
-    let n = if cfg!(feature = "nc-0508") {
+    let n = if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0508") {
         c.peeking
     } else {
         c.anytime
@@ -44,7 +44,7 @@ fn s1_null_calibration() {
 #[test]
 fn s1_predictable_bets() {
     let c = counts();
-    let n = if cfg!(feature = "nc-0509") {
+    let n = if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0509") {
         c.hindsight
     } else {
         c.anytime
@@ -53,7 +53,7 @@ fn s1_predictable_bets() {
 }
 #[test]
 fn s2_promotion_table() {
-    let invert = cfg!(feature = "nc-0510");
+    let invert = frob_core::planted!(frob_arena::planted::CATALOG, "nc-0510");
     let rows = [0, 1, 2].map(|k| law::promotion(k, 100, false, invert));
     assert_eq!(rows, [Some(16), Some(22), Some(29)]);
     assert_eq!(law::promotion(0, 10, false, invert), Some(8));
@@ -71,7 +71,12 @@ fn s2_promotion_table() {
 }
 #[test]
 fn s2_rejection_table() {
-    let (a, b) = law::odds(3, 2, false, cfg!(feature = "nc-0511"));
+    let (a, b) = law::odds(
+        3,
+        2,
+        false,
+        frob_core::planted!(frob_arena::planted::CATALOG, "nc-0511"),
+    );
     assert_eq!((b, a), (36 * 14, 19));
     assert!(b >= 20 * a);
     let (x, y) = law::odds(3, 1, false, false);
@@ -79,7 +84,7 @@ fn s2_rejection_table() {
 }
 #[test]
 fn s2_envelope_frozen() {
-    let ignore = if cfg!(feature = "nc-0523") {
+    let ignore = if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0523") {
         Ignore::Envelope
     } else {
         Ignore::Nothing
@@ -159,23 +164,43 @@ fn check_table(n: u32, wrong_level: bool, expected: [usize; 4]) {
 }
 #[test]
 fn s3_reachability_64() {
-    check_table(64, cfg!(feature = "nc-0512"), [521, 521, 0, 1103]);
+    check_table(
+        64,
+        frob_core::planted!(frob_arena::planted::CATALOG, "nc-0512"),
+        [521, 521, 0, 1103],
+    );
 }
 #[test]
 fn s3_reachability_86() {
-    check_table(86, cfg!(feature = "nc-0513"), [1031, 1031, 1, 1765]);
+    check_table(
+        86,
+        frob_core::planted!(frob_arena::planted::CATALOG, "nc-0513"),
+        [1031, 1031, 1, 1765],
+    );
 }
 #[test]
 fn s3_reachability_128() {
-    check_table(128, cfg!(feature = "nc-0514"), [2517, 2517, 4, 3347]);
+    check_table(
+        128,
+        frob_core::planted!(frob_arena::planted::CATALOG, "nc-0514"),
+        [2517, 2517, 4, 3347],
+    );
 }
 #[test]
 fn s3_reachability_256() {
-    check_table(256, cfg!(feature = "nc-0515"), [11384, 11384, 39, 10346]);
+    check_table(
+        256,
+        frob_core::planted!(frob_arena::planted::CATALOG, "nc-0515"),
+        [11384, 11384, 39, 10346],
+    );
 }
 #[test]
 fn s3_perfect_concordance() {
-    let tail = if cfg!(feature = "nc-0516") { 40 } else { 80 };
+    let tail = if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0516") {
+        40
+    } else {
+        80
+    };
     let digits = |n, level| law::radius(n, level).map(|x| (10000 * x + GRID / 2) / GRID);
     assert_eq!(digits(64, tail), [662; 2]);
     assert_eq!(digits(64, 40), [560; 2]);
@@ -186,7 +211,12 @@ fn s3_perfect_concordance() {
 }
 #[test]
 fn s4_level_series() {
-    let spend = |m| law::spend(m, cfg!(feature = "nc-0517"));
+    let spend = |m| {
+        law::spend(
+            m,
+            frob_core::planted!(frob_arena::planted::CATALOG, "nc-0517"),
+        )
+    };
     assert_eq!(spend(0), Some((0, 20)));
     assert_eq!(spend(1), Some((1, 40)));
     assert_eq!(spend(2), Some((2, 60)));
@@ -196,11 +226,13 @@ fn s4_level_series() {
 #[test]
 fn s5_mixed_types_refused() {
     let check = |s: Study| {
-        s.admit(if cfg!(feature = "nc-0518") {
-            Ignore::Mode
-        } else {
-            Ignore::Nothing
-        })
+        s.admit(
+            if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0518") {
+                Ignore::Mode
+            } else {
+                Ignore::Nothing
+            },
+        )
     };
     let fixed = Study {
         require_tie: false,
@@ -232,11 +264,13 @@ fn s5_mixed_types_refused() {
 #[test]
 fn s6_unreachable_verdict_refused() {
     let check = |n| {
-        tie_request(n).admit(if cfg!(feature = "cx-040") {
-            Ignore::Reachability
-        } else {
-            Ignore::Nothing
-        })
+        tie_request(n).admit(
+            if frob_core::planted!(frob_arena::planted::CATALOG, "cx-040") {
+                Ignore::Reachability
+            } else {
+                Ignore::Nothing
+            },
+        )
     };
     for n in [64, 85] {
         assert_eq!(check(n), Err(Refusal::Unreachable(86)));
@@ -250,11 +284,13 @@ fn s7_uncontrolled_class_refused() {
             classes,
             ..Study::BASE
         }
-        .admit(if cfg!(feature = "nc-0520") {
-            Ignore::Class
-        } else {
-            Ignore::Nothing
-        })
+        .admit(
+            if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0520") {
+                Ignore::Class
+            } else {
+                Ignore::Nothing
+            },
+        )
     };
     for classes in [
         [Class::D0, Class::D1],
@@ -268,11 +304,13 @@ fn s7_uncontrolled_class_refused() {
 #[test]
 fn s7_pairing_preconditions() {
     let check = |s: Study| {
-        s.admit(if cfg!(feature = "nc-0524") {
-            Ignore::Address
-        } else {
-            Ignore::Nothing
-        })
+        s.admit(
+            if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0524") {
+                Ignore::Address
+            } else {
+                Ignore::Nothing
+            },
+        )
     };
     for key in [Key::Training, Key::Event] {
         assert_eq!(check(Study { key, ..Study::BASE }), Err(Refusal::Address));
@@ -304,7 +342,11 @@ fn s8_proper_scores() {
         let loss = |j: u32| k * (10 - j).pow(2) + (10 - k) * j.pow(2);
         for j in 1..10 {
             assert_eq!(loss(j), loss(k) + 10 * k.abs_diff(j).pow(2));
-            let report = if cfg!(feature = "nc-0521") { 10 - j } else { j };
+            let report = if frob_core::planted!(frob_arena::planted::CATALOG, "nc-0521") {
+                10 - j
+            } else {
+                j
+            };
             assert_eq!(log(report) >= log(k), k == j, "truth {k} report {j}");
         }
     }
@@ -316,7 +358,7 @@ fn pair_accounting_identity() {
         let mut counts = [0; 5];
         for _ in 0..planned {
             let outcome = (rng.draw() % 5) as usize;
-            if outcome != 4 || !cfg!(feature = "nc-0522") {
+            if outcome != 4 || !frob_core::planted!(frob_arena::planted::CATALOG, "nc-0522") {
                 counts[outcome] += 1;
             }
         }

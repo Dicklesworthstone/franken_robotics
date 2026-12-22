@@ -7,14 +7,6 @@
 //! Determinism class D0; prints nothing (L-7); zero `unsafe`; canonical JSON via
 //! [`crate::canon`].
 
-#[cfg(all(
-    feature = "nc-stack-compare-lock",
-    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
-))]
-compile_error!(
-    "`nc-stack-compare-lock` requires a debug build with `--features gauntlet-mutations`"
-);
-
 #[path = "stack_build_identity.rs"]
 pub mod build_identity;
 
@@ -270,14 +262,18 @@ pub const BUILT_UNDER: StackIdentity = StackIdentity {
 ///
 /// Returns `true` iff neither identity is marked `dev` and both carry the exact same
 /// resolution receipt hash. Equal lock digests alone are never sufficient.
+#[cfg(not(feature = "planted"))]
 #[must_use]
 pub const fn same_stack(a: &StackIdentity, b: &StackIdentity) -> bool {
-    #[cfg(feature = "nc-stack-compare-lock")]
-    {
+    !a.dev && !b.dev && bytes_eq(&a.receipt.0, &b.receipt.0)
+}
+
+#[cfg(feature = "planted")]
+#[must_use]
+pub fn same_stack(a: &StackIdentity, b: &StackIdentity) -> bool {
+    if crate::planted!(crate::planted::CATALOG, "nc-stack-compare-lock") {
         !a.dev && !b.dev && bytes_eq(&a.lock.0, &b.lock.0)
-    }
-    #[cfg(not(feature = "nc-stack-compare-lock"))]
-    {
+    } else {
         !a.dev && !b.dev && bytes_eq(&a.receipt.0, &b.receipt.0)
     }
 }

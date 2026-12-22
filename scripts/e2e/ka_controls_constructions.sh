@@ -461,11 +461,19 @@ while IFS="$(printf '\t')" read -r _ka _role _owner _oms _due _nc _state _kind _
     continue
   fi
 
-  # Mutation control: build the owning law suite or G1 tier target with the record's `feature`
-  # field as written (one control per build) and require failure (exit 101).
+  # Mutation control: build the owning law suite or G1 tier target. Converted crates
+  # declaring `planted` use `--features planted` + `FROB_PLANTED=<crate>/<defect>` (RC2-43);
+  # unconverted crates retain their per-control feature until migrated.
+  _planted_env=()
+  _cargo_feats="${_rfeats}"
+  if grep -Eq '^[[:space:]]*planted[[:space:]]*=' "${E2E_REPO_ROOT}/crates/${_rcrate}/Cargo.toml" 2>/dev/null \
+     && ! grep -Eq "^[[:space:]]*${_rfeats}[[:space:]]*=" "${E2E_REPO_ROOT}/crates/${_rcrate}/Cargo.toml" 2>/dev/null; then
+    _cargo_feats="planted"
+    _planted_env=("FROB_PLANTED=${_rcrate}/${_rfeats}")
+  fi
   _mut_cmd=(cargo test --manifest-path "${MANIFEST}" --offline -j 1
     --config profile.dev.debug=0 --config profile.test.debug=0
-    -p "${_rcrate}" --features "${_rfeats}" --test "${_rsuite}")
+    -p "${_rcrate}" --features "${_cargo_feats}" --test "${_rsuite}")
   if [ -n "${_rfilter}" ]; then
     _mut_cmd=( "${_mut_cmd[@]}" -- "${_rfilter}" )
   fi
@@ -475,6 +483,7 @@ while IFS="$(printf '\t')" read -r _ka _role _owner _oms _due _nc _state _kind _
         "CARGO_TARGET_DIR=${MUT_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
         "CARGO_TERM_COLOR=never" \
+        ${_planted_env[@]+"${_planted_env[@]}"} \
     "${_mut_cmd[@]}" || true
   if [ "${E2E_LAST_EXIT}" = "101" ]; then
     _controls_caught=$((_controls_caught + 1))

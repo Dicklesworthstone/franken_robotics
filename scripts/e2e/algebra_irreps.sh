@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # e2e: bead=N13-20 milestone=M1 labels=marrow,algebra,irreps gates=GATE-MARROW-02 seed=0 timeout_s=3500 needs=cpu
-# FROB_ALGEBRA_MUTANT names a separate RCH build with frob-verbs/nc-algebra-irreps.
+# FROB_ALGEBRA_MUTANT names a separate RCH build with frob-verbs/planted (invoked with FROB_PLANTED=frob-verbs/nc-algebra-irreps).
 set -euo pipefail
 # shellcheck source=scripts/e2e/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
@@ -58,7 +58,11 @@ for group in $groups; do
         C3|D5|S4)
             request="$(printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"algebra_irreps","arguments":{"family":"%s","in":"natural","out":"natural"}}}' "$group")"
             capture "$group.mcp" ok "$FROB_MCP_BIN" --stdio-once "$request"
-            capture "$group.mutated" ok "$FROB_ALGEBRA_MUTANT" "${args[@]}"
+            if [ "$dry" = 1 ]; then
+                capture "$group.mutated" ok "$FROB_ALGEBRA_MUTANT" "${args[@]}"
+            else
+                capture "$group.mutated" ok env FROB_PLANTED=frob-verbs/nc-algebra-irreps "$FROB_ALGEBRA_MUTANT" "${args[@]}"
+            fi
             ;;
     esac
 done

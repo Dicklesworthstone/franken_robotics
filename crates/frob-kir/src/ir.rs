@@ -659,7 +659,8 @@ impl Program {
                 Op::Add(a, b) | Op::Sub(a, b) | Op::Min(a, b) | Op::Max(a, b) => {
                     let (ty, da, db) = numeric(a, b)?;
                     let skip_sum =
-                        cfg!(feature = "skip-sum-dim-check") && matches!(node.op, Op::Add(..));
+                        frob_core::planted!(crate::planted::CATALOG, "skip-sum-dim-check")
+                            && matches!(node.op, Op::Add(..));
                     if da != db && !skip_sum {
                         return Err(error(da, db, "inhomogeneous sum/difference/min/max"));
                     }

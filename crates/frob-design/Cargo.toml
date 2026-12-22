@@ -15,11 +15,8 @@ rank = 2
 [features]
 # Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
 conformance = []
-# N10a-11. Each feature changes one decision in the test reference only.
-ka-077 = ["conformance"]
-ka-079 = ["conformance"]
-ka-080 = ["conformance"]
-cx-037 = ["conformance"]
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-design/<id>.
+planted = ["conformance"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }

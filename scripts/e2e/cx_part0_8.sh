@@ -264,8 +264,8 @@ _in_workspace e2e_cmd --name "clean_cx014_combine_worked_case" --expect-exit "0"
 e2e_assert_eq "clean_cx014_combine_worked_case_pass" "${E2E_LAST_EXIT}" "0" --cx "CX-014" --gate "GATE-GAUNT-01"
 
 _in_workspace e2e_cmd --name "mutant_cx014_combine_takes_max" --expect-exit "0,101" -- \
-  env FROB_TEST_SEED="${E2E_SEED}" \
-  "${CARGO_CORE[@]}" --features "gauntlet-mutations,combine-takes-maximum-class" -- --exact "evidence::tests::combine_worked_case" || true
+  env FROB_TEST_SEED="${E2E_SEED}" FROB_PLANTED="frob-core/combine-takes-maximum-class" \
+  "${CARGO_CORE[@]}" --features "planted" -- --exact "evidence::tests::combine_worked_case" || true
 e2e_assert_libtest_control "combine-takes-maximum-class" "GATE-GAUNT-01" --exact "evidence::tests::combine_worked_case"
 _cx014_mut_out="${E2E_WORK_DIR}/mutant_cx014_combine_takes_max.combined.out"
 _combined_output_file "${_cx014_mut_out}"

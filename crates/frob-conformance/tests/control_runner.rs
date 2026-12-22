@@ -444,11 +444,16 @@ fn mutation_targets_follow_the_isolated_run() {
             }
             let mut args = cmd.get_args();
             assert!(args.any(|arg| arg == "--features"));
-            assert_eq!(
-                args.next().unwrap().to_str().unwrap(),
-                format!("gauntlet-mutations,{feature}")
-            );
+            assert_eq!(args.next().unwrap().to_str().unwrap(), "planted");
             assert!(!args.any(|arg| arg == "--features"));
+            let planted_env = cmd
+                .get_envs()
+                .find(|(name, _)| *name == frob_core::planted::ENV_VAR)
+                .unwrap();
+            assert_eq!(
+                planted_env.1.and_then(|v| v.to_str()),
+                Some(format!("frob-conformance/{feature}").as_str())
+            );
         }
         return;
     }

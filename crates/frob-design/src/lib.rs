@@ -3,14 +3,20 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(all(feature = "conformance", not(debug_assertions)))]
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
 compile_error!(
-    "frob-design: conformance mutation features are forbidden in release builds (N38b-04)"
+    "frob-design: conformance / planted features are forbidden in release builds (N38b-04, RC2-43)"
 );
 
 pub mod kinematics;
 pub mod lens;
 pub mod parser;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;
 
 pub use lens::{FieldValue, LensError, get_field, put_field};
 pub use parser::{

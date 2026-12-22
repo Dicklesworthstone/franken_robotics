@@ -200,17 +200,13 @@ where
 {
     let started = Instant::now();
     if lookup_in(verbs, call.verb).is_none() {
-        #[cfg(feature = "nc-bare-unknown-verb")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "nc-bare-unknown-verb") {
             // Planted defect (negative control for GATE-TETHER-03): bare text, no envelope.
             out.write_all(format!("error: unknown verb `{}`\n", sanitize(call.verb)).as_bytes())?;
             return Ok(ExitCode::Refused);
         }
-        #[cfg(not(feature = "nc-bare-unknown-verb"))]
-        {
-            let env = unknown_verb(registry, call, elapsed_cost(started));
-            return emit(out, &env, call);
-        }
+        let env = unknown_verb(registry, call, elapsed_cost(started));
+        return emit(out, &env, call);
     }
     let mut sink = ProgressSink::new(&mut *out);
     #[allow(clippy::result_large_err)]
@@ -243,8 +239,7 @@ fn emit<W: Write>(out: &mut W, env: &Envelope, call: &Call<'_>) -> io::Result<Ex
     };
     out.write_all(bytes.as_bytes())?;
     out.write_all(b"\n")?;
-    #[cfg(feature = "nc-second-envelope")]
-    {
+    if frob_core::planted!(crate::planted::CATALOG, "nc-second-envelope") {
         // Planted defect (negative control for GATE-TETHER-03): a second envelope.
         out.write_all(bytes.as_bytes())?;
         out.write_all(b"\n")?;

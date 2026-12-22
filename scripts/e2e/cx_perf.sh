@@ -222,8 +222,8 @@ _clean_rc="${E2E_LAST_EXIT}"
 e2e_assert_eq "clean_cx374_units_pass" "${_clean_rc}" "0" --cx "CX-374" --gate "GATE-SPARK-19"
 
 _in_workspace e2e_cmd --name "step3_units-without-decimation" --expect-exit "0,101" -- \
-  env FROB_TEST_SEED="${E2E_SEED}" \
-  "${CARGO_CORE[@]}" --features "gauntlet-mutations,units-without-decimation" -- --exact "perf::units::tests::native_world_steps_not_comparable" || true
+  env FROB_TEST_SEED="${E2E_SEED}" FROB_PLANTED="frob-core/units-without-decimation" \
+  "${CARGO_CORE[@]}" --features "planted" -- --exact "perf::units::tests::native_world_steps_not_comparable" || true
 e2e_assert_libtest_control "units-without-decimation" "GATE-SPARK-19" --exact "perf::units::tests::native_world_steps_not_comparable"
 _mut_out="${E2E_WORK_DIR}/step3_units_without_decimation.combined.out"
 _combined_output_file "${_mut_out}"

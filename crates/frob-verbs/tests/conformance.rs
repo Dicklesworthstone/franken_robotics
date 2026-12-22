@@ -113,11 +113,6 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
         "referee",
         "conformance",
         "gauntlet-mutations",
-        "nc-bare-unknown-verb",
-        "nc-second-envelope",
-        "nc-omit-805",
-        "nc-key-in-required",
-        "nc-append-990",
     ] {
         let mut f = Fields::new(feats.require_table(name).unwrap(), name);
         assert_eq!(f.require_str("tier").unwrap(), "S");
@@ -131,14 +126,11 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
     assert_eq!(equivariant.require_str("tier").unwrap(), "F");
     assert_eq!(equivariant.require_str("kill").unwrap(), "KILL-EQUIV");
     equivariant.finish().unwrap();
-    // The algebra-irreps negative control (N13-20) is a development-only tier-S feature.
-    let mut irreps = Fields::new(
-        feats.require_table("nc-algebra-irreps").unwrap(),
-        "nc-algebra-irreps",
-    );
-    assert_eq!(irreps.require_str("tier").unwrap(), "S");
-    assert!(irreps.require_bool("dev_only").unwrap());
-    irreps.finish().unwrap();
+    // Runtime-selected negative controls (`RC2-43`) sit behind the single dev-only `planted` feature.
+    let mut planted = Fields::new(feats.require_table("planted").unwrap(), "planted");
+    assert_eq!(planted.require_str("tier").unwrap(), "S");
+    assert!(planted.require_bool("dev_only").unwrap());
+    planted.finish().unwrap();
     feats.finish().unwrap();
 
     // `[api.float_ok]`: every envelope item that carries a binary64 states why (N32a-03).
@@ -232,23 +224,9 @@ fn registry_only_has_no_physics() {
     }
 }
 
-const RELEASE_FORBIDDEN_FEATURES: &[&str] = &[
-    "conformance",
-    "gauntlet-mutations",
-    "nc-bare-unknown-verb",
-    "nc-second-envelope",
-    "nc-omit-805",
-    "nc-key-in-required",
-    "nc-append-990",
-];
+const RELEASE_FORBIDDEN_FEATURES: &[&str] = &["conformance", "gauntlet-mutations", "planted"];
 
-const NC_FEATURES: &[&str] = &[
-    "nc-bare-unknown-verb",
-    "nc-second-envelope",
-    "nc-omit-805",
-    "nc-key-in-required",
-    "nc-append-990",
-];
+const PLANTED_UMBRELLA: &str = "planted";
 
 fn parse_manifest_features(raw: &str) -> Vec<(String, Vec<String>)> {
     let mut in_features = false;
@@ -306,17 +284,16 @@ fn parse_bracket_list(val: &str) -> Vec<String> {
 #[test]
 fn nc_features_imply_gauntlet_mutations() {
     let features = parse_manifest_features(CARGO_TOML);
-    for &nc in NC_FEATURES {
-        let deps = features
-            .iter()
-            .find(|(name, _)| name == nc)
-            .map(|(_, deps)| deps)
-            .unwrap_or_else(|| panic!("frob-verbs/Cargo.toml missing `[features].{nc}`"));
-        assert!(
-            deps.iter().any(|d| d == "gauntlet-mutations"),
-            "frob-verbs planted-defect feature `{nc}` must imply `gauntlet-mutations`, got {deps:?}"
-        );
-    }
+    let planted_deps = features
+        .iter()
+        .find(|(name, _)| name == PLANTED_UMBRELLA)
+        .map(|(_, deps)| deps)
+        .unwrap_or_else(|| panic!("frob-verbs/Cargo.toml missing `[features].{PLANTED_UMBRELLA}`"));
+    assert!(
+        planted_deps.iter().any(|d| d == "gauntlet-mutations")
+            && planted_deps.iter().any(|d| d == "conformance"),
+        "frob-verbs `{PLANTED_UMBRELLA}` must imply `conformance` and `gauntlet-mutations`, got {planted_deps:?}"
+    );
     for (name, deps) in &features {
         if name.starts_with("nc-") {
             assert!(

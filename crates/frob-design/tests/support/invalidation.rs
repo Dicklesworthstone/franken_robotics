@@ -123,7 +123,9 @@ impl EditSubject for Memo {
         // This compiler carries only exact dependency-equality witnesses.
         // No monotonicity, polarity or stabilizer proof may be inferred
         // from a rule name or a successful lookup.
-        if cfg!(feature = "cx-037") || (record == Some("equality") && old == new) {
+        if frob_core::planted!(frob_design::planted::CATALOG, "cx-037")
+            || (record == Some("equality") && old == new)
+        {
             Ok(())
         } else {
             Err("FROB-REF-835")
@@ -141,7 +143,10 @@ impl EditSubject for Memo {
             let mut fields = design.influences(product);
             if let Some(prev) = self.last {
                 let old = prev.influences(product);
-                if cfg!(feature = "ka-079") && product == Thermal && prev.bus != design.bus {
+                if frob_core::planted!(frob_design::planted::CATALOG, "ka-079")
+                    && product == Thermal
+                    && prev.bus != design.bus
+                {
                     fields = old;
                 } else if old != fields {
                     invalidated.insert(product);

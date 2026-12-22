@@ -25,7 +25,7 @@ pub struct Moments {
 impl Moments {
     fn subtract(&self, inner: &Self) -> Self {
         assert_eq!(self.times_pi, inner.times_pi);
-        let mass = if cfg!(feature = "f32-shell") {
+        let mass = if frob_core::planted!(frob_algebra::planted::CATALOG, "f32-shell") {
             let outer = approx(&self.mass) as f32;
             let inside = approx(&inner.mass) as f32;
             Q::from_f32(outer - inside, &mut Budget::default()).unwrap()
@@ -119,7 +119,7 @@ impl Shell for ShellReference {
         mass_max: &Q,
     ) -> Result<Moments, &'static str> {
         let shape = Shape::Box(size);
-        let fill = if cfg!(feature = "cx-022") {
+        let fill = if frob_core::planted!(frob_algebra::planted::CATALOG, "cx-022") {
             Some(Fill::Solid { intended: true })
         } else {
             fill
@@ -128,7 +128,7 @@ impl Shell for ShellReference {
             Fill::Shell(t) => Self::shell(&shape, density, &t),
             Fill::Solid { intended } => {
                 let solid = shape.solid(density);
-                if !cfg!(feature = "ka-046")
+                if !frob_core::planted!(frob_algebra::planted::CATALOG, "ka-046")
                     && !intended
                     && sub(&mul(&4.into(), &solid.mass), mass_max).sign().is_gt()
                 {

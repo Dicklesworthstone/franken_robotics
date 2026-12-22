@@ -45,8 +45,9 @@ impl Subject for Reference {
 }
 
 pub fn actual(design: Cohort) -> ObsGroup {
-    #[cfg(feature = "ka-071")]
-    if design == Cohort::PayloadLeft {
+    if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-071")
+        && design == Cohort::PayloadLeft
+    {
         let subject = quad::observations(design).unwrap();
         let mut key = subject.key().clone();
         key.payload = Some(Vec::new());
@@ -58,23 +59,26 @@ pub fn actual(design: Cohort) -> ObsGroup {
 impl Subject for Native {
     fn image(g: usize, v: Vector, axial: bool) -> Vector {
         let frame = Frame::new(D2, g).unwrap();
-        #[cfg(any(feature = "cx-032", feature = "ka-066", feature = "ka-068"))]
         if axial && frame.determinant() < 0 {
-            #[cfg(feature = "cx-032")]
-            return frame.grid_vector(v, false).unwrap();
-            #[cfg(all(feature = "ka-066", not(feature = "cx-032")))]
-            return v.map(|x| -x);
-            #[cfg(all(feature = "ka-068", not(any(feature = "ka-066", feature = "cx-032"))))]
-            return v;
+            if frob_core::planted!(frob_algebra::planted::CATALOG, "cx-032") {
+                return frame.grid_vector(v, false).unwrap();
+            }
+            if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-066") {
+                return v.map(|x| -x);
+            }
+            if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-068") {
+                return v;
+            }
         }
         frame.grid_vector(v, axial).unwrap()
     }
     fn observed(design: Cohort) -> Vec<usize> {
         let group = actual(design);
-        #[cfg(feature = "ka-070")]
-        let subgroup = group.mechanical().elements();
-        #[cfg(not(feature = "ka-070"))]
-        let subgroup = group.elements();
+        let subgroup = if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-070") {
+            group.mechanical().elements()
+        } else {
+            group.elements()
+        };
         subgroup.elements().to_vec()
     }
     fn breaker(design: Cohort, g: usize) -> Option<Breaker> {
@@ -174,7 +178,7 @@ pub fn mass(r: Vector) -> [[i64; 6]; 6] {
 pub fn latch_report(tied_feasible: bool) -> &'static str {
     if tied_feasible {
         "tied solution"
-    } else if cfg!(feature = "ka-069") {
+    } else if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-069") {
         "task infeasible"
     } else {
         "excluded tied deterministic class only"

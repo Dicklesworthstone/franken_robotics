@@ -20,24 +20,7 @@ on_calibration = "reference-path"
 
 [features]
 conformance = { tier = "S", dev_only = true }
-nc-0508 = { tier = "S", dev_only = true }
-nc-0509 = { tier = "S", dev_only = true }
-nc-0510 = { tier = "S", dev_only = true }
-nc-0511 = { tier = "S", dev_only = true }
-nc-0512 = { tier = "S", dev_only = true }
-nc-0513 = { tier = "S", dev_only = true }
-nc-0514 = { tier = "S", dev_only = true }
-nc-0515 = { tier = "S", dev_only = true }
-nc-0516 = { tier = "S", dev_only = true }
-nc-0517 = { tier = "S", dev_only = true }
-nc-0518 = { tier = "S", dev_only = true }
-cx-040 = { tier = "S", dev_only = true }
-nc-0520 = { tier = "S", dev_only = true }
-nc-0521 = { tier = "S", dev_only = true }
-nc-0522 = { tier = "S", dev_only = true }
-nc-0523 = { tier = "S", dev_only = true }
-nc-0524 = { tier = "S", dev_only = true }
-rc2-06-skip-verdict-check = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }
 
 [api.float_ok]
 "metrics" = "Dimensionless pass rates, robustness margins, and empirical time-to-verdict quantiles (RCB-07D)."

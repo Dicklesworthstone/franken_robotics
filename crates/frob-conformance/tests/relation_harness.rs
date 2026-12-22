@@ -174,7 +174,7 @@ impl Relation for Period {
 }
 
 fn sort_site(ctx: &mut Ctx) -> Outcome {
-    let relation = if cfg!(feature = "nc-9997") {
+    let relation = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-9997") {
         Sorting::Unstable
     } else {
         Sorting::Exact
@@ -183,9 +183,9 @@ fn sort_site(ctx: &mut Ctx) -> Outcome {
 }
 
 fn period_site(ctx: &mut Ctx) -> Outcome {
-    let relation = if cfg!(feature = "nc-9998") {
+    let relation = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-9998") {
         Period::Ten
-    } else if cfg!(feature = "nc-9999") {
+    } else if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-9999") {
         Period::Rename
     } else {
         Period::Exact
@@ -444,17 +444,20 @@ fn reduced_count_printed() {
 #[test]
 fn compiled_plant() {
     let (table, mut opts) = examples();
-    let (filter, marker) = if cfg!(feature = "nc-9997") {
+    let nc9997 = frob_core::planted!(frob_conformance::planted::CATALOG, "nc-9997");
+    let nc9998 = frob_core::planted!(frob_conformance::planted::CATALOG, "nc-9998");
+    let nc9999 = frob_core::planted!(frob_conformance::planted::CATALOG, "nc-9999");
+    let (filter, marker) = if nc9997 {
         (
             "mutant:MR-97",
             "reports at least one violation feature=nc-9997",
         )
-    } else if cfg!(feature = "nc-9998") {
+    } else if nc9998 {
         (
             "mutant:MR-98",
             "reports at least one violation feature=nc-9998",
         )
-    } else if cfg!(feature = "nc-9999") {
+    } else if nc9999 {
         let ws = &opts.workspace_root;
         fs::write(ws.join(RELATIONS_PATH), relation(98, "referee", RENAME)).unwrap();
         fs::write(
@@ -478,15 +481,7 @@ fn compiled_plant() {
     )
     .unwrap();
     opts.filter = Some(filter.into());
-    let out = run_tier(
-        if cfg!(feature = "nc-9999") {
-            &renamed
-        } else {
-            &table
-        },
-        &opts,
-    )
-    .unwrap();
+    let out = run_tier(if nc9999 { &renamed } else { &table }, &opts).unwrap();
     assert!(
         out.has_failure && out.text_summary.contains(marker),
         "{}",
@@ -499,9 +494,9 @@ fn compiled_plant() {
     let ctrl = controls.all().iter().find(|c| c.seed == id).unwrap();
     let (rows, _) = Relations::load(&opts.workspace_root).unwrap();
     let verdict = relation_verdict(ctrl, rows.get(id).unwrap(), &receipt);
-    if cfg!(feature = "nc-9999") {
+    if nc9999 {
         assert!(matches!(verdict, ControlEval::DidNotFail { .. }));
-    } else if cfg!(any(feature = "nc-9997", feature = "nc-9998")) {
+    } else if nc9997 || nc9998 {
         assert!(
             matches!(verdict,ControlEval::DriverLine(line) if line.status == ControlStatus::Caught)
         );

@@ -565,32 +565,27 @@ impl<'a> Admitted<'a> {
     /// byte-for-byte equality with [`Self::bytes`]. Any difference in member order,
     /// whitespace, string escaping, or number layout returns [`CanonError::NotCanonical`].
     pub fn into_canonical(self) -> Result<CanonicalBytes, CanonError> {
-        #[cfg(feature = "identity-on-raw-bytes")]
-        {
-            Ok(CanonicalBytes::from_canonical_unchecked(
+        if crate::planted!(crate::planted::CATALOG, "identity-on-raw-bytes") {
+            return Ok(CanonicalBytes::from_canonical_unchecked(
                 self.bytes.to_vec(),
-            ))
+            ));
         }
-
-        #[cfg(not(feature = "identity-on-raw-bytes"))]
-        {
-            let canonical = crate::canon::write_json(self.value())?;
-            let canon_bytes = canonical.as_bytes();
-            if canon_bytes == self.bytes {
-                return Ok(canonical);
-            }
-            let first_diff_offset = self
-                .bytes
-                .iter()
-                .zip(canon_bytes.iter())
-                .position(|(a, b)| a != b)
-                .unwrap_or_else(|| self.bytes.len().min(canon_bytes.len()));
-            Err(CanonError::NotCanonical {
-                first_diff_offset,
-                raw_len: self.bytes.len(),
-                canonical_len: canon_bytes.len(),
-            })
+        let canonical = crate::canon::write_json(self.value())?;
+        let canon_bytes = canonical.as_bytes();
+        if canon_bytes == self.bytes {
+            return Ok(canonical);
         }
+        let first_diff_offset = self
+            .bytes
+            .iter()
+            .zip(canon_bytes.iter())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| self.bytes.len().min(canon_bytes.len()));
+        Err(CanonError::NotCanonical {
+            first_diff_offset,
+            raw_len: self.bytes.len(),
+            canonical_len: canon_bytes.len(),
+        })
     }
 }
 

@@ -7,6 +7,14 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
+compile_error!(
+    "frob-worldmodel: feature `conformance` / `planted` is forbidden in release builds (N38b-04, RC2-43)"
+);
+
 pub mod backend;
 pub mod causal;
 pub mod closed_loop_eval;
@@ -21,6 +29,9 @@ pub mod license;
 pub mod lie_control;
 pub mod npy;
 pub mod physics_audit;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod probe;
 pub mod refine;
 pub mod renderset;

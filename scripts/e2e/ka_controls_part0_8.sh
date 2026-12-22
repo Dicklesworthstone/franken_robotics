@@ -228,12 +228,13 @@ if [ -n "${E2E_PLANT_FAILURE:-}" ]; then
     FROB_ENVELOPE_LOG_FILE="${E2E_WORK_DIR}/plant_${_plant_feat}_envelope.ndjson" \
       frob_envelope_run --class E0 -- \
       env "FROB_TEST_SEED=${E2E_SEED}" \
+          "FROB_PLANTED=frob-conformance/${_plant_feat}" \
           "FROB_GAUNTLET_RECEIPTS_DIR=${E2E_WORK_DIR}/receipts_plant_${_plant_feat}" \
           "CARGO_TARGET_DIR=${CTRL_DIR}" \
           "CARGO_BUILD_BUILD_DIR=${CTRL_DIR}" \
           "CARGO_TERM_COLOR=never" \
       cargo test --manifest-path "${MANIFEST}" --offline -j 1 \
-        -p frob-conformance --features "gauntlet-mutations,${_plant_feat}" \
+        -p frob-conformance --features planted \
         --test g1_known_answers -- "${_plant_ka}" \
         > "${E2E_WORK_DIR}/plant_${_plant_feat}.out" \
         2> "${E2E_WORK_DIR}/plant_${_plant_feat}.err" || _plant_rc=$?

@@ -94,7 +94,7 @@ fn check_functor_commutes<T, EvalFn, CompFn, CanonFn>(
 
 #[test]
 fn s1_functor_laws_kinematic() {
-    let mutant = if cfg!(feature = "nc-0525") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0525") {
         Mutant::SkipKinMount
     } else {
         Mutant::None
@@ -116,7 +116,7 @@ fn s1_functor_laws_kinematic() {
 
 #[test]
 fn s1_functor_laws_dynamic() {
-    let mutant = if cfg!(feature = "nc-0526") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0526") {
         Mutant::DropDynStoredEnergy
     } else {
         Mutant::None
@@ -138,7 +138,7 @@ fn s1_functor_laws_dynamic() {
 
 #[test]
 fn s1_functor_laws_geometric() {
-    let mutant = if cfg!(feature = "nc-0527") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0527") {
         Mutant::SkipGeoTransform
     } else {
         Mutant::None
@@ -160,7 +160,7 @@ fn s1_functor_laws_geometric() {
 
 #[test]
 fn s1_functor_laws_budget() {
-    let mutant = if cfg!(feature = "nc-0528") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0528") {
         Mutant::DropBudgetPower
     } else {
         Mutant::None
@@ -182,7 +182,7 @@ fn s1_functor_laws_budget() {
 
 #[test]
 fn s1_functor_laws_symmetry() {
-    let mutant = if cfg!(feature = "nc-0529") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0529") {
         Mutant::DropSymWiringAuto
     } else {
         Mutant::None
@@ -204,7 +204,7 @@ fn s1_functor_laws_symmetry() {
 
 #[test]
 fn s2_wiring_power_zero() {
-    let mutant = if cfg!(feature = "nc-0530") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0530") {
         Mutant::FlipDiracWireSign
     } else {
         Mutant::None
@@ -225,7 +225,7 @@ fn s2_wiring_power_zero() {
 
 #[test]
 fn s3_algebraic_loop_refused() {
-    let mutant = if cfg!(feature = "nc-0531") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0531") {
         Mutant::SkipAlgebraicLoopCheck
     } else {
         Mutant::None
@@ -259,7 +259,7 @@ fn s3_algebraic_loop_refused() {
 
 #[test]
 fn s4_gear_law() {
-    let plus_bug = cfg!(feature = "nc-0532");
+    let plus_bug = frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0532");
     if let Err(err) = verify_two_port_polynomial_checked(false, plus_bug) {
         panic!("symbolic T-15 transformer identity e1*f1 + e2*f2 = 0 must certify: {err:?}");
     }
@@ -296,7 +296,7 @@ fn s4_gear_law() {
 
 #[test]
 fn s4_gyrator_law() {
-    let plus_bug = cfg!(feature = "nc-0533");
+    let plus_bug = frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0533");
     if let Err(err) = verify_two_port_polynomial_checked(true, plus_bug) {
         panic!("symbolic gyrator identity e1*f1 + e2*f2 = 0 must certify: {err:?}");
     }
@@ -319,9 +319,9 @@ fn s4_gyrator_law() {
 
 #[test]
 fn s5_energy_balance_exact() {
-    let mutant = if cfg!(feature = "nc-0534") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0534") {
         Mutant::ExplicitEulerEnergy
-    } else if cfg!(feature = "nc-0535") {
+    } else if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0535") {
         Mutant::DoubleBookThermalHeat
     } else {
         Mutant::None
@@ -361,9 +361,9 @@ fn s5_energy_balance_exact() {
 
 #[test]
 fn s6_reversed_port_refused() {
-    let mutant = if cfg!(feature = "nc-0536") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0536") {
         Mutant::IgnoreReversedPortSign
-    } else if cfg!(feature = "nc-0537") {
+    } else if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0537") {
         Mutant::IgnoreDuplicatePowerPort
     } else {
         Mutant::None
@@ -433,7 +433,7 @@ fn s6_reversed_port_refused() {
 
 #[test]
 fn s7_mirror_equals_expanded() {
-    let mutant = if cfg!(feature = "nc-0538") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0538") {
         Mutant::OmitMirrorReflection
     } else {
         Mutant::None
@@ -463,7 +463,7 @@ fn s7_mirror_equals_expanded() {
 
 #[test]
 fn s8_incremental_equals_full() {
-    let mutant = if cfg!(feature = "nc-0539") {
+    let mutant = if frob_core::planted!(frob_conformance::planted::CATALOG, "nc-0539") {
         Mutant::StaleIncrementalKey
     } else {
         Mutant::None

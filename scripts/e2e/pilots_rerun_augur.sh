@@ -404,16 +404,18 @@ print("set" if r.get("rerun") and r.get("rerun_receipt") == sys.argv[3] else "no
 done
 
 SILL_PILOTS="${PILOTS}"
+SILL_ENV=()
 TAG=""
 if e2e_plant "cx-283"; then
   TAG="cx-283:"
   e2e_cmd --name "cargo_build_pilots_cx283" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}/cx-283" cargo build --manifest-path "${MANIFEST}" -j 2 -p frob-conformance \
-    --features gauntlet-mutations,frob-conformance/cx-283 --example pilots
+    --features planted --example pilots
   e2e_assert_eq "cargo_build_pilots_cx283_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-08"
   SILL_PILOTS="${CARGO_DIR}/cx-283/debug/examples/pilots"
+  SILL_ENV=("FROB_PLANTED=frob-conformance/cx-283")
 fi
-e2e_cmd --name "augur_sill" -- "${SILL_PILOTS}" augur-sill --result "${SILL_DOC}" --root "${E2E_REPO_ROOT}"
+e2e_cmd --name "augur_sill" -- env ${SILL_ENV[@]+"${SILL_ENV[@]}"} "${SILL_PILOTS}" augur-sill --result "${SILL_DOC}" --root "${E2E_REPO_ROOT}"
 e2e_assert_eq "${TAG}sill_row_status" "$(tail -n 1 "${E2E_LAST_STDOUT}")" "reproduced" --gate "GATE-GAUNT-08"
 
 exit 0

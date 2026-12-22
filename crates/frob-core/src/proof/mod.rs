@@ -6,10 +6,7 @@
 //! zero floating-point fields, zero `unsafe`, determinism class D0.
 
 #[cfg(all(
-    any(
-        feature = "nc-torque-alias-first-moment",
-        feature = "nc-allow-empty-support",
-    ),
+    feature = "nc-torque-alias-first-moment",
     any(not(feature = "gauntlet-mutations"), not(debug_assertions))
 ))]
 compile_error!(

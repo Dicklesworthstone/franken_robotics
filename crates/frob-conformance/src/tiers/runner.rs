@@ -19,7 +19,7 @@ use frob_core::testkit::registry::{Controls, Relations};
 use frob_core::testkit::{GateOutcome, GateReport, Threshold};
 
 use crate::control_runner::mutation::MUTATION_CHILD;
-use crate::control_runner::{ControlRunnerConfig, evaluate_control_default, run_control_lines};
+use crate::control_runner::{ControlRunnerConfig, run_control_lines_default};
 use crate::controls::CONTROLS_PATH;
 use crate::gates_v0::{GATES_PATH, GateRegistry};
 use crate::reasons::{HarnessReason, workspace_root as default_workspace_root};
@@ -482,9 +482,7 @@ pub fn run_with_peers(
                         "{gate_id} and {id} must name each other in {GATES_PATH} and {CONTROLS_PATH}"
                     )));
                 }
-                let lines = run_control_lines(gate_id, rows, &config, |ctrl, cfg| {
-                    evaluate_control_default(ctrl, gate_id, cfg)
-                });
+                let lines = run_control_lines_default(gate_id, rows, &config);
                 receipt_controls.extend(lines.iter().map(|line| line.to_receipt_control()));
             } else {
                 // Standalone tier tables without controls.toml supply their own

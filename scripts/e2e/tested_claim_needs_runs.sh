@@ -38,12 +38,15 @@ export CARGO_TARGET_DIR
 claim_tool=(cargo run --quiet --config profile.dev.debug=0 -j 1 -p frob-chronicle --example claim_scorecard --)
 
 arena_extra_args=()
+arena_extra_env=()
 if e2e_plant skip-verdict-check; then
-  arena_extra_args=(--features rc2-06-skip-verdict-check)
+  arena_extra_args=(--features planted)
+  arena_extra_env=("FROB_PLANTED=frob-arena/rc2-06-skip-verdict-check")
 fi
 
 e2e_step unit "Run frob-arena & frob-chronicle doorway tests, compile-fail barriers, and negative control"
 e2e_cmd --name arena_doorway_unit -- \
+  env ${arena_extra_env[@]+"${arena_extra_env[@]}"} \
   cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
   ${arena_extra_args[@]+"${arena_extra_args[@]}"} \
   --test tested_claim_doorway -- --test-threads=1
@@ -77,8 +80,9 @@ e2e_assert_eq gravity_report_rejected \
   "$(awk '/GravityReport/ && /compile[ _]fail/ && /ok$/{n++}END{print n+0}' "$E2E_LAST_STDOUT")" 1
 
 e2e_expect_caught negative_control_skip_verdict -- \
+  env FROB_PLANTED=frob-arena/rc2-06-skip-verdict-check \
   cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
-  --features rc2-06-skip-verdict-check --test tested_claim_doorway \
+  --features planted --test tested_claim_doorway \
   wrong_verdict_is_refused_and_names_exact_row -- --test-threads=1
 
 e2e_cmd --name chronicle_run_source_tests -- \

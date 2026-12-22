@@ -25,6 +25,7 @@ pub mod extended;
 pub mod frames;
 pub mod isometry;
 #[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
 pub mod planted;
 pub mod predicates;
 pub mod product;

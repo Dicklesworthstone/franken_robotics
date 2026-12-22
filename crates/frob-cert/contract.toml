@@ -19,11 +19,7 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+conformance = { tier = "S", dev_only = true }
 gauntlet-mutations = { tier = "S" }
-nc-skip-key-order = { tier = "S" }
-nc-blake3-fixed-counter = { tier = "S" }
-nc-interval-mul-nearest = { tier = "S" }
-nc-dup-key-first-wins = { tier = "S" }
-shortcut-accept-on-hashes = { tier = "S" }
-nc-omit-policy-class = { tier = "S" }
+planted = { tier = "S", dev_only = true }
 registry-fixture = { tier = "S" }

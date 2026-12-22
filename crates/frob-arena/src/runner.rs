@@ -469,8 +469,9 @@ pub fn issue_tested_scorecard_claim(
             ));
         }
 
-        #[cfg(not(feature = "rc2-06-skip-verdict-check"))]
-        if stored_ep.verdict != ep.outcome.verdict {
+        if !frob_core::planted!(crate::planted::CATALOG, "rc2-06-skip-verdict-check")
+            && stored_ep.verdict != ep.outcome.verdict
+        {
             return Err(DoorwayRefusal::row(
                 DoorwayRefusalCode::VerdictMismatch,
                 task_name,

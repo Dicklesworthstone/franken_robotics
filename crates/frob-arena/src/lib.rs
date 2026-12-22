@@ -14,10 +14,18 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(all(feature = "conformance", not(debug_assertions)))]
-compile_error!("frob-arena: conformance mutations are forbidden in release builds (N38b-04)");
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
+compile_error!(
+    "frob-arena: conformance and planted features are forbidden in release builds (N38b-04, RC2-43)"
+);
 
 pub mod metrics;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod qual;
 pub mod registry;
 pub mod runner;

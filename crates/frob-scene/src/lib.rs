@@ -6,10 +6,16 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(all(not(debug_assertions), feature = "conformance"))]
+#[cfg(all(
+    not(debug_assertions),
+    any(feature = "conformance", feature = "planted")
+))]
 compile_error!(
-    "frob-scene feature `conformance` (and its negative-control mutation features) \
-     is forbidden in release builds (N38b-04)"
+    "frob-scene feature `conformance` / `planted` (and its negative-control defects) \
+     is forbidden in release builds (N38b-04, RC2-43)"
 );
 
 pub mod brick;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;

@@ -44,7 +44,7 @@ fn compile() -> PathBuf {
                 emit_rust(&program).unwrap(),
                 include_str!("../generated/k_cay_step.rs")
             );
-            if cfg!(feature = "nc-0477") {
+            if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0477") {
                 corrupt_half(&mut program);
             }
         }
@@ -64,7 +64,11 @@ fn compile() -> PathBuf {
                 "norm"
             };
             for (width, mut p) in [(32, p.clone()), (64, double(p))] {
-                if cfg!(feature = "nc-0488") && name == "norm" && suffix == "b" && width == 32 {
+                if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0488")
+                    && name == "norm"
+                    && suffix == "b"
+                    && width == 32
+                {
                     // A backend changes ((w² + x²) + y²) into (w² + (x² + y²)).
                     use frob_kir::ir::Op;
                     p.nodes[8].op = Op::Add(5, 6);

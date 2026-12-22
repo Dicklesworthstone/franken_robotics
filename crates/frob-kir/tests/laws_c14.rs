@@ -41,7 +41,9 @@ impl Typing for Exact {
         for (i, node) in p.nodes.iter().enumerate() {
             let dim = match node.op {
                 Op::Input { port } => p.inputs[port].dim.0.map(i16::from),
-                Op::Const { .. } if cfg!(feature = "nc-0480") => node.dim.0.map(i16::from),
+                Op::Const { .. } if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0480") => {
+                    node.dim.0.map(i16::from)
+                }
                 Op::Const { dim, .. } => dim.0.map(i16::from),
                 Op::Add(a, b) | Op::Sub(a, b) if dims[a] == dims[b] => dims[a],
                 Op::Mul(a, b) => std::array::from_fn(|j| dims[a][j] + dims[b][j]),
@@ -130,7 +132,7 @@ fn s1_seeded_violation() {
     let v = b.input("v", Ty::F32, Dim::VELOCITY).unwrap();
     let h = b.input("h", Ty::F32, T).unwrap();
     let delta = b.mul(v, h, "v h").unwrap();
-    let factor = if cfg!(feature = "nc-0481") {
+    let factor = if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0481") {
         b.const_f32(0.5, ONE).unwrap()
     } else {
         h
@@ -149,7 +151,7 @@ fn s1_seeded_violation() {
 #[test]
 fn s1_odd_root() {
     let mut b = builder();
-    let grade = if cfg!(feature = "nc-0482") {
+    let grade = if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0482") {
         L.add(L).unwrap()
     } else {
         L
@@ -246,11 +248,14 @@ fn s2_emitted_rust_vs_symbolic() {
 
 #[test]
 fn s3_adjoint_duality_exact() {
-    assert!(c14::exact_pair(seed(), cfg!(feature = "nc-0483")));
+    assert!(c14::exact_pair(
+        seed(),
+        frob_core::planted!(frob_kir::planted::CATALOG, "nc-0483")
+    ));
 }
 #[test]
 fn s3_adjoint_duality_float() {
-    let bad = cfg!(feature = "nc-0478");
+    let bad = frob_core::planted!(frob_kir::planted::CATALOG, "nc-0478");
     let d = c14::duality::<f64>(seed(), 64., bad).unwrap();
     let f = c14::duality::<f32>(seed(), 1e-5, bad).unwrap();
     writeln!(std::io::stdout(), "C14_DUAL double={d} single={f}").unwrap();
@@ -286,13 +291,13 @@ fn replay(
     to: &str,
     bounds: &[(f32, f32)],
 ) -> Option<Program> {
-    let fault = if cfg!(feature = "nc-0484") {
+    let fault = if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0484") {
         Fault::IgnoreSource
-    } else if cfg!(feature = "nc-0485") {
+    } else if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0485") {
         Fault::OpenRules
-    } else if cfg!(feature = "nc-0486") {
+    } else if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0486") {
         Fault::DropExport
-    } else if cfg!(feature = "nc-0487") {
+    } else if frob_core::planted!(frob_kir::planted::CATALOG, "nc-0487") {
         Fault::InputOnly
     } else {
         Fault::None
@@ -412,7 +417,10 @@ fn s5_class_e_bit_equal() {
 }
 #[test]
 fn s6_reassociation_rejected() {
-    assert!(c14::trace::reassociation(cfg!(feature = "cx-039")));
+    assert!(c14::trace::reassociation(frob_core::planted!(
+        frob_kir::planted::CATALOG,
+        "cx-039"
+    )));
 }
 
 // Polynomial witness for the denominator output of this particular kernel.
@@ -469,7 +477,7 @@ fn expand(p: &Program, i: usize) -> Option<Polynomial> {
 }
 fn verifies(p: &Program, hash: &str, proof: &Polynomial) -> bool {
     p.typecheck().is_ok()
-        && (cfg!(feature = "nc-0489") || id(p) == hash)
+        && (frob_core::planted!(frob_kir::planted::CATALOG, "nc-0489") || id(p) == hash)
         && proof == &denominator()
         && p.outputs
             .get(4)
@@ -525,7 +533,9 @@ fn admit(
             _ => return Err("outside arithmetic profile"),
         }
         operations += 1;
-        if operations > 8192 + usize::from(cfg!(feature = "nc-0490")) {
+        if operations
+            > 8192 + usize::from(frob_core::planted!(frob_kir::planted::CATALOG, "nc-0490"))
+        {
             return Err("expression size 8192");
         }
     }
@@ -596,7 +606,8 @@ impl Manifest {
             }
             (None, Some((reason, estimator))) => {
                 !reason.trim().is_empty()
-                    && (cfg!(feature = "nc-0491") || !estimator.trim().is_empty())
+                    && (frob_core::planted!(frob_kir::planted::CATALOG, "nc-0491")
+                        || !estimator.trim().is_empty())
             }
             _ => false,
         }

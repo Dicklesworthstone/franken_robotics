@@ -66,7 +66,8 @@ run_control() {
   [ -z "${PLANT_FEATURE}" ] || [ "${PLANT_FEATURE}" = "${feature}" ] || return 0
   name="${feature}_fails_${test_name##*::}"
   e2e_cmd --name "control_${test_name##*::}" --expect-exit "0,101" -- \
-    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --features "${feature}" --lib -- \
+    env "FROB_PLANTED=frob-verbs/${feature}" \
+    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --features planted --lib -- \
     "${test_name}" --exact
   if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
     return 0

@@ -133,13 +133,13 @@ impl Interval {
 
     pub fn mul(&self, rhs: &Self) -> Result<Self, ArithError> {
         self.require_same_prec(rhs)?;
-        #[cfg(feature = "nc-interval-mul-nearest")]
-        return self.mul_round_nearest_mutant(rhs);
-        #[cfg(not(feature = "nc-interval-mul-nearest"))]
+        #[cfg(feature = "planted")]
+        if crate::planted!(crate::planted::CATALOG, "nc-interval-mul-nearest") {
+            return self.mul_round_nearest_mutant(rhs);
+        }
         self.mul_outward(rhs)
     }
 
-    #[cfg(any(test, not(feature = "nc-interval-mul-nearest")))]
     fn mul_outward(&self, rhs: &Self) -> Result<Self, ArithError> {
         let (min_p, max_p) = self.mul_corner_minmax(rhs);
         let s = self.prec as usize;
@@ -147,7 +147,7 @@ impl Interval {
     }
 
     /// Deliberately defective round-to-nearest interval multiply (negative control of BD-026).
-    #[cfg(any(test, feature = "nc-interval-mul-nearest"))]
+    #[cfg(any(test, feature = "planted"))]
     pub fn mul_round_nearest_mutant(&self, rhs: &Self) -> Result<Self, ArithError> {
         self.require_same_prec(rhs)?;
         let (min_p, max_p) = self.mul_corner_minmax(rhs);
@@ -356,7 +356,7 @@ fn pow_signed_unchecked(base: &BigInt, exp: u32) -> BigInt {
     }
 }
 
-#[cfg(any(test, feature = "nc-interval-mul-nearest"))]
+#[cfg(any(test, feature = "planted"))]
 fn round_shift_nearest(x: &BigInt, shift: usize) -> BigInt {
     if shift == 0 {
         return x.clone();

@@ -185,7 +185,7 @@ impl BudgetSubject for Reference {
                 gain,
                 parameters: Box::new(p.clone()),
             }
-        } else if cfg!(feature = "ka-077") {
+        } else if frob_core::planted!(frob_design::planted::CATALOG, "ka-077") {
             Closure::Fixed(chain.last().unwrap().clone())
         } else {
             Closure::Exhausted
@@ -233,7 +233,7 @@ impl BudgetSubject for Reference {
     fn schedules(bus: &Bus, ticks: usize) -> BTreeSet<[usize; 2]> {
         let [a, b] = bus.needs.map(u32::from);
         let limit = u32::from(bus.capacity);
-        if cfg!(feature = "ka-080") && a + b > limit {
+        if frob_core::planted!(frob_design::planted::CATALOG, "ka-080") && a + b > limit {
             return BTreeSet::new();
         }
         let mut out = BTreeSet::new();

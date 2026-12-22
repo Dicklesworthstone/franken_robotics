@@ -50,7 +50,7 @@ impl Cone for Reference {
         if r <= &mul(mu, &x[0]) {
             return x.clone();
         }
-        if cfg!(feature = "ka-056") {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "ka-056") {
             return [div(r, mu), x[1].clone(), x[2].clone()];
         }
         let numerator = add(&x[0], &mul(mu, r));
@@ -73,7 +73,7 @@ impl Cone for Reference {
             let scale = mu * s / r;
             [s, scale * a, scale * b]
         };
-        if cfg!(feature = "non-idempotent") {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "non-idempotent") {
             p.map(|v| v * 0.5)
         } else {
             p
@@ -81,7 +81,7 @@ impl Cone for Reference {
     }
 
     fn dual(mu: &Q) -> Q {
-        if cfg!(feature = "wrong-dual") {
+        if frob_core::planted!(frob_algebra::planted::CATALOG, "wrong-dual") {
             return mu.clone();
         }
         div(&1.into(), mu)
@@ -89,7 +89,7 @@ impl Cone for Reference {
 
     fn jordan(x: &Vector, y: &Vector) -> Vector {
         let tangent = |k: usize| add(&mul(&x[0], &y[k]), &mul(&y[0], &x[k]));
-        let scalar = if cfg!(feature = "wrong-jordan") {
+        let scalar = if frob_core::planted!(frob_algebra::planted::CATALOG, "wrong-jordan") {
             mul(&x[0], &y[0])
         } else {
             dot(x, y)

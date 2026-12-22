@@ -37,11 +37,7 @@ use engine::schema_id::schema_file_name;
 const RELEASE_FORBIDDEN_FEATURES: &[(&str, &str)] = &[
     ("CARGO_FEATURE_CONFORMANCE", "conformance"),
     ("CARGO_FEATURE_GAUNTLET_MUTATIONS", "gauntlet-mutations"),
-    ("CARGO_FEATURE_NC_BARE_UNKNOWN_VERB", "nc-bare-unknown-verb"),
-    ("CARGO_FEATURE_NC_SECOND_ENVELOPE", "nc-second-envelope"),
-    ("CARGO_FEATURE_NC_OMIT_805", "nc-omit-805"),
-    ("CARGO_FEATURE_NC_KEY_IN_REQUIRED", "nc-key-in-required"),
-    ("CARGO_FEATURE_NC_APPEND_990", "nc-append-990"),
+    ("CARGO_FEATURE_PLANTED", "planted"),
 ];
 
 fn main() {

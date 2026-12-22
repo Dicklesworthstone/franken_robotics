@@ -20,20 +20,10 @@ on_calibration = "reference-path"
 
 [features]
 test-support = { tier = "S" }
+conformance = { tier = "S" }
 gauntlet-mutations = { tier = "S" }
-dup-first-wins = { tier = "S" }
-dup-last-wins = { tier = "S" }
-skip-escape-decode = { tier = "S" }
-writer-no-key-sort = { tier = "S" }
-identity-on-raw-bytes = { tier = "S" }
-utf16-sort = { tier = "S" }
-escape-all-non-ascii = { tier = "S" }
+planted = { tier = "S" }
 nc-torque-alias-first-moment = { tier = "S" }
-nc-allow-empty-support = { tier = "S" }
-nc-stack-compare-lock = { tier = "S" }
-units-without-decimation = { tier = "S" }
-nc-ordering-compare-raw = { tier = "S" }
-combine-takes-maximum-class = { tier = "S" }
 
 [api.float_ok]
 "json::Json::as_f64_lexeme" = "dimensionless JSON binary64 accessor returning raw lexeme and rounded f64 per N34-17; physical quantities use qty or exact strings"

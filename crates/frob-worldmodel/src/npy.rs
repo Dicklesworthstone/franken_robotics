@@ -478,7 +478,6 @@ fn crc32_ieee(data: &[u8]) -> u32 {
     !crc
 }
 
-#[cfg(not(feature = "nc-0430"))]
 fn validate_npz_member_name(name: &str) -> Result<(), WorldModelError> {
     let Some(stem) = name.strip_suffix(".npy") else {
         return Err(WorldModelError::WorkerFault {
@@ -766,8 +765,9 @@ pub(crate) fn decode_npz_with_limits_and_bytes(
             })?
             .to_owned();
 
-        #[cfg(not(feature = "nc-0430"))]
-        validate_npz_member_name(&name)?;
+        if !frob_core::planted!(crate::planted::CATALOG, "nc-0430") {
+            validate_npz_member_name(&name)?;
+        }
 
         let folded = name.to_ascii_lowercase();
         if !seen_folded.insert(folded) {

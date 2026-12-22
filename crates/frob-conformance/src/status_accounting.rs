@@ -1090,7 +1090,9 @@ recorded = { date = "2026-11-24", session = "planted-nc-0004", implemented_by = 
 "#;
     match evaluate_nc_0004(FIXTURE) {
         ControlEval::Failed { .. } => ControlRunOutcome::Caught,
-        ControlEval::DidNotFail { .. } => ControlRunOutcome::Missed,
+        ControlEval::DidNotFail { .. } | ControlEval::BaselineFailed { .. } => {
+            ControlRunOutcome::Missed
+        }
         ControlEval::Stale { .. } | ControlEval::DriverLine(_) => ControlRunOutcome::Stale,
     }
 }
@@ -1099,7 +1101,9 @@ fn run_control_nc_0561_standalone(_ctx: &mut Ctx) -> ControlRunOutcome {
     const FIXTURE: &str = "# synthetic\n[cases.NC-0561]\nimplemented_by = \"session:impl-a\"\nrecorded_by = \"session:impl-a\"\n";
     match evaluate_nc_0561(FIXTURE) {
         ControlEval::Failed { .. } => ControlRunOutcome::Caught,
-        ControlEval::DidNotFail { .. } => ControlRunOutcome::Missed,
+        ControlEval::DidNotFail { .. } | ControlEval::BaselineFailed { .. } => {
+            ControlRunOutcome::Missed
+        }
         ControlEval::Stale { .. } | ControlEval::DriverLine(_) => ControlRunOutcome::Stale,
     }
 }
@@ -1108,7 +1112,9 @@ fn run_control_nc_0562_standalone(ctx: &mut Ctx) -> ControlRunOutcome {
     const FIXTURE: &str = "# synthetic\n[cases.NC-0562]\ngate_id = \"GATE-GAUNT-10\"\nreadme_cell = \"PASS\"\nregister_status = \"not-run\"\n";
     match evaluate_nc_0562(&ctx.workspace_root, FIXTURE) {
         ControlEval::Failed { .. } => ControlRunOutcome::Caught,
-        ControlEval::DidNotFail { .. } => ControlRunOutcome::Missed,
+        ControlEval::DidNotFail { .. } | ControlEval::BaselineFailed { .. } => {
+            ControlRunOutcome::Missed
+        }
         ControlEval::Stale { .. } | ControlEval::DriverLine(_) => ControlRunOutcome::Stale,
     }
 }

@@ -328,9 +328,9 @@ pub fn check_class_cap(row: &KindRow, claimed: Class) -> Result<(), CheckVerdict
     Ok(())
 }
 
-#[cfg(feature = "shortcut-accept-on-hashes")]
+#[cfg(feature = "planted")]
 struct ShortcutAcceptOnHashesMutant;
-#[cfg(feature = "shortcut-accept-on-hashes")]
+#[cfg(feature = "planted")]
 impl Checker for ShortcutAcceptOnHashesMutant {
     fn kind(&self) -> &'static str {
         "<shortcut-accept-on-hashes-mutant>"
@@ -342,7 +342,7 @@ impl Checker for ShortcutAcceptOnHashesMutant {
         CheckVerdict::Accept
     }
 }
-#[cfg(feature = "shortcut-accept-on-hashes")]
+#[cfg(feature = "planted")]
 static SHORTCUT_ACCEPT_ON_HASHES_MUTANT: ShortcutAcceptOnHashesMutant =
     ShortcutAcceptOnHashesMutant;
 
@@ -383,8 +383,10 @@ fn dispatch_in_table(
     version: u32,
     scope: Scope,
 ) -> Result<&'static dyn Checker, CheckVerdict> {
-    #[cfg(feature = "shortcut-accept-on-hashes")]
-    if !rows.iter().any(|r| r.name == kind) {
+    #[cfg(feature = "planted")]
+    if !rows.iter().any(|r| r.name == kind)
+        && crate::planted!(crate::planted::CATALOG, "shortcut-accept-on-hashes")
+    {
         return Ok(&SHORTCUT_ACCEPT_ON_HASHES_MUTANT);
     }
     let row = find_row(rows, kind, version)?;
@@ -443,8 +445,9 @@ pub fn probe(kind: &str, version: u32, claim_kind: &str, claimed_class: Class) -
         cap_check,
         verdict,
     };
-    #[cfg(feature = "shortcut-accept-on-hashes")]
-    if lookup(kind).is_none() {
+    if lookup(kind).is_none()
+        && crate::planted!(crate::planted::CATALOG, "shortcut-accept-on-hashes")
+    {
         return out(None, "skipped", "skipped", CheckVerdict::Accept);
     }
     let row = match find_row(REGISTRY, kind, version) {

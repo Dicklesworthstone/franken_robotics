@@ -37,10 +37,7 @@ on_calibration = "reference-path"
 
 [features]
 conformance = { tier = "S", dev_only = true }
-halve-bound = { tier = "S", dev_only = true }
-clamp-on-encode = { tier = "S", dev_only = true }
-reverse-interp-order = { tier = "S", dev_only = true }
-ignore-neighbour-brick = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }
 
 # Habitat chapter (§19.19, §40.2, §40.4, §40.6, §40.8, §40.9) owner declarations
 # registered by N19c-29. Kill-gate owner declarations (`KILL-LIVING`..`KILL-FARFIELD`)

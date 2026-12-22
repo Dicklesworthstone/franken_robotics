@@ -20,9 +20,9 @@ frob-weights = { path = "../frob-weights" }
 [features]
 default = []
 kitchen-demo = ["dep:frob-lie"]
-# Registered GATE-WM-01 M0 mutation control (NC-0430): skips member-name traversal/grammar
-# check in the bounded stored-only `.npz` reader so the negative-control tier proves it is caught.
-nc-0430 = []
+conformance = []
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-worldmodel/<id>.
+planted = ["conformance"]
 
 [[example]]
 name = "kitchen_bridge"

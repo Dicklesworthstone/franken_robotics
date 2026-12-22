@@ -283,57 +283,54 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         let v111 = corners[7].value;
 
         // Fixed interpolation order: x then y then z (ADR-HAB-01).
-        // Under dev-only negative-control feature `reverse-interp-order`,
+        // Under dev-only planted defect `reverse-interp-order`,
         // interpolate z then y then x so `eval_order_stability` catches it.
-        #[cfg(not(feature = "reverse-interp-order"))]
-        let (value, gradient) = {
-            let c00 = lerp_f64(v000, v100, tx);
-            let c10 = lerp_f64(v010, v110, tx);
-            let c01 = lerp_f64(v001, v101, tx);
-            let c11 = lerp_f64(v011, v111, tx);
+        let (value, gradient) =
+            if frob_core::planted!(crate::planted::CATALOG, "reverse-interp-order") {
+                let cz00 = lerp_f64(v000, v001, tz);
+                let cz10 = lerp_f64(v100, v101, tz);
+                let cz01 = lerp_f64(v010, v011, tz);
+                let cz11 = lerp_f64(v110, v111, tz);
 
-            let c0 = lerp_f64(c00, c10, ty);
-            let c1 = lerp_f64(c01, c11, ty);
+                let cy0 = lerp_f64(cz00, cz01, ty);
+                let cy1 = lerp_f64(cz10, cz11, ty);
 
-            let val = lerp_f64(c0, c1, tz);
+                let val = lerp_f64(cy0, cy1, tx);
 
-            let s = self.params.fine_spacing_m;
-            let dx00 = v100 - v000;
-            let dx10 = v110 - v010;
-            let dx01 = v101 - v001;
-            let dx11 = v111 - v011;
-            let dx0 = lerp_f64(dx00, dx10, ty);
-            let dx1 = lerp_f64(dx01, dx11, ty);
-            let gx = lerp_f64(dx0, dx1, tz) / s;
+                let s = self.params.fine_spacing_m;
+                let gx = (cy1 - cy0) / s;
+                let gy = lerp_f64(cz01 - cz00, cz11 - cz10, tx) / s;
+                let dz0 = lerp_f64(v001 - v000, v011 - v010, ty);
+                let dz1 = lerp_f64(v101 - v100, v111 - v110, ty);
+                let gz = lerp_f64(dz0, dz1, tx) / s;
+                (val, [gx, gy, gz])
+            } else {
+                let c00 = lerp_f64(v000, v100, tx);
+                let c10 = lerp_f64(v010, v110, tx);
+                let c01 = lerp_f64(v001, v101, tx);
+                let c11 = lerp_f64(v011, v111, tx);
 
-            let dy0 = c10 - c00;
-            let dy1 = c11 - c01;
-            let gy = lerp_f64(dy0, dy1, tz) / s;
+                let c0 = lerp_f64(c00, c10, ty);
+                let c1 = lerp_f64(c01, c11, ty);
 
-            let gz = (c1 - c0) / s;
-            (val, [gx, gy, gz])
-        };
+                let val = lerp_f64(c0, c1, tz);
 
-        #[cfg(feature = "reverse-interp-order")]
-        let (value, gradient) = {
-            let cz00 = lerp_f64(v000, v001, tz);
-            let cz10 = lerp_f64(v100, v101, tz);
-            let cz01 = lerp_f64(v010, v011, tz);
-            let cz11 = lerp_f64(v110, v111, tz);
+                let s = self.params.fine_spacing_m;
+                let dx00 = v100 - v000;
+                let dx10 = v110 - v010;
+                let dx01 = v101 - v001;
+                let dx11 = v111 - v011;
+                let dx0 = lerp_f64(dx00, dx10, ty);
+                let dx1 = lerp_f64(dx01, dx11, ty);
+                let gx = lerp_f64(dx0, dx1, tz) / s;
 
-            let cy0 = lerp_f64(cz00, cz01, ty);
-            let cy1 = lerp_f64(cz10, cz11, ty);
+                let dy0 = c10 - c00;
+                let dy1 = c11 - c01;
+                let gy = lerp_f64(dy0, dy1, tz) / s;
 
-            let val = lerp_f64(cy0, cy1, tx);
-
-            let s = self.params.fine_spacing_m;
-            let gx = (cy1 - cy0) / s;
-            let gy = lerp_f64(cz01 - cz00, cz11 - cz10, tx) / s;
-            let dz0 = lerp_f64(v001 - v000, v011 - v010, ty);
-            let dz1 = lerp_f64(v101 - v100, v111 - v110, ty);
-            let gz = lerp_f64(dz0, dz1, tx) / s;
-            (val, [gx, gy, gz])
-        };
+                let gz = (c1 - c0) / s;
+                (val, [gx, gy, gz])
+            };
 
         // Bound & sentinel aggregation over corners with non-zero trilinear weight
         // (equals all 8 corners strictly inside a cell, and stays continuous on faces).
@@ -593,12 +590,9 @@ impl<'a, D: BrickDirectory, P: BrickPool> CpuReferenceSampler<'a, D, P> {
         let mut out_f = fine;
         for axis in 0..3 {
             if out_f[axis] >= BRICK_DIM {
-                #[cfg(feature = "ignore-neighbour-brick")]
-                {
+                if frob_core::planted!(crate::planted::CATALOG, "ignore-neighbour-brick") {
                     out_f[axis] = BRICK_DIM - 1;
-                }
-                #[cfg(not(feature = "ignore-neighbour-brick"))]
-                {
+                } else {
                     out_c[axis] =
                         out_c[axis]
                             .checked_add(1)

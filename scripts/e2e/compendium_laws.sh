@@ -231,8 +231,8 @@ if [ -z "${ACTIVE_PLANT}" ] || [ "${ACTIVE_PLANT}" = "coadjoint-minus" ]; then
     if [ "${_sec_num}" = "1" ] && [ "${ACTIVE_PLANT}" = "coadjoint-minus" ]; then
       _plant_coad="1"
       e2e_cmd --name "compendium_d1_planted" --expect-exit "0,1,101" -- \
-        env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-        cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test "${_target}" -- d1_ad_star_pairing --exact
+        env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" "FROB_PLANTED=frob-conformance/plant-coadjoint-minus" \
+        cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --features planted --test "${_target}" -- d1_ad_star_pairing --exact
     else
       e2e_cmd --name "${_target}" -- \
         env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
@@ -264,8 +264,8 @@ if [ -z "${ACTIVE_PLANT}" ]; then
   e2e_step "control" "Verify plant-coadjoint-minus mutant is caught by d1_ad_star_pairing"
 
   e2e_expect_caught "coadjoint-minus" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-    cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test compendium_d1 -- d1_ad_star_pairing --exact
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" "FROB_PLANTED=frob-conformance/plant-coadjoint-minus" \
+    cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --features planted --test compendium_d1 -- d1_ad_star_pairing --exact
 fi
 
 # ---------------------------------------------------------------------------

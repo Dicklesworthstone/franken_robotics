@@ -53,9 +53,16 @@ caught_named_failure() {
 
 run_mutant() {
   local plant="$1" feature="$2" name="$3" assertion="$4" caught=0
+  local -a extra_env=()
+  local cargo_feat="$feature"
+  if [ "$feature" != "nc-torque-alias-first-moment" ]; then
+    cargo_feat="planted"
+    extra_env=("FROB_PLANTED=frob-core/${feature}")
+  fi
   e2e_cmd --name "$name" --expect-exit "0,1,101" -- \
+    env ${extra_env[@]+"${extra_env[@]}"} \
     cargo test --offline -j 1 --manifest-path "$MANIFEST" -p frob-core \
-      --features "$feature" --test proof_objects "$name" -- --exact
+      --features "$cargo_feat" --test proof_objects "$name" -- --exact
   if caught_named_failure "$E2E_LAST_EXIT" "$E2E_LAST_STDOUT" "$name" "$assertion"; then caught=1; fi
   if e2e_plant "$plant"; then
     e2e_assert_eq "${plant}:${name}" "$caught" "0"

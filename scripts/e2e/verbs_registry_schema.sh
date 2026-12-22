@@ -21,9 +21,10 @@ DRY="${E2E_DRY_RUN:-0}"
 if e2e_plant "omit-805"; then
   if [ -n "${FROB_BIN_OMIT_805:-}" ] && [ -x "${FROB_BIN_OMIT_805}" ]; then
     FROB_BIN="${FROB_BIN_OMIT_805}"
+    export FROB_PLANTED="frob-verbs/nc-omit-805"
   elif [ "${DRY}" != "1" ]; then
     e2e_step "preflight" "Check planted omit-805 frob binary"
-    e2e_skip "plant omit-805 requires FROB_BIN_OMIT_805 built with frob-verbs/nc-omit-805 (BD-022 / NJL-02)"
+    e2e_skip "plant omit-805 requires FROB_BIN_OMIT_805 built with frob-verbs/planted (invoked with FROB_PLANTED=frob-verbs/nc-omit-805)"
     exit 77
   fi
 elif e2e_plant "unimplemented-as-unknown"; then

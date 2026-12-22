@@ -396,15 +396,13 @@ impl<'w> Value<'w> {
         };
         f(&mut obj)?;
 
-        #[cfg(not(any(feature = "writer-no-key-sort", feature = "utf16-sort")))]
-        obj.members
-            .sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-
-        #[cfg(feature = "utf16-sort")]
-        obj.members
-            .sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-
-        // Under `feature = "writer-no-key-sort"`, members are intentionally left in insertion order.
+        if crate::planted!(crate::planted::CATALOG, "utf16-sort") {
+            obj.members
+                .sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        } else if !crate::planted!(crate::planted::CATALOG, "writer-no-key-sort") {
+            obj.members
+                .sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        }
 
         self.buf.push(b'{');
         for (idx, (name, value_bytes)) in obj.members.into_iter().enumerate() {
@@ -816,39 +814,7 @@ pub(crate) fn write_canonical_string(s: &str, out: &mut Vec<u8>) {
 
     out.push(b'"');
 
-    #[cfg(not(feature = "escape-all-non-ascii"))]
-    {
-        let bytes = s.as_bytes();
-        let mut run_start = 0usize;
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'"' || b == b'\\' || b < 0x20 {
-                if run_start < i {
-                    out.extend_from_slice(&bytes[run_start..i]);
-                }
-                match b {
-                    b'"' => out.extend_from_slice(b"\\\""),
-                    b'\\' => out.extend_from_slice(b"\\\\"),
-                    ctrl => {
-                        out.extend_from_slice(&[
-                            b'\\',
-                            b'u',
-                            b'0',
-                            b'0',
-                            HEX[usize::from(ctrl >> 4)],
-                            HEX[usize::from(ctrl & 0x0f)],
-                        ]);
-                    }
-                }
-                run_start = i + 1;
-            }
-        }
-        if run_start < bytes.len() {
-            out.extend_from_slice(&bytes[run_start..]);
-        }
-    }
-
-    #[cfg(feature = "escape-all-non-ascii")]
-    {
+    if crate::planted!(crate::planted::CATALOG, "escape-all-non-ascii") {
         for ch in s.chars() {
             let cp = ch as u32;
             match ch {
@@ -880,6 +846,34 @@ pub(crate) fn write_canonical_string(s: &str, out: &mut Vec<u8>) {
                     }
                 }
             }
+        }
+    } else {
+        let bytes = s.as_bytes();
+        let mut run_start = 0usize;
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'"' || b == b'\\' || b < 0x20 {
+                if run_start < i {
+                    out.extend_from_slice(&bytes[run_start..i]);
+                }
+                match b {
+                    b'"' => out.extend_from_slice(b"\\\""),
+                    b'\\' => out.extend_from_slice(b"\\\\"),
+                    ctrl => {
+                        out.extend_from_slice(&[
+                            b'\\',
+                            b'u',
+                            b'0',
+                            b'0',
+                            HEX[usize::from(ctrl >> 4)],
+                            HEX[usize::from(ctrl & 0x0f)],
+                        ]);
+                    }
+                }
+                run_start = i + 1;
+            }
+        }
+        if run_start < bytes.len() {
+            out.extend_from_slice(&bytes[run_start..]);
         }
     }
 

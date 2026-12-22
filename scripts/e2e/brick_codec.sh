@@ -48,30 +48,30 @@ fi
 if [ "${ACTIVE_PLANT}" = "halve-bound" ]; then
   e2e_step "plant_halve_bound" "Verify halved brick bound fails lipschitz_worst_case"
   e2e_cmd --name test_planted_halve_bound --expect-exit "0,101" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" "FROB_PLANTED=frob-scene/halve-bound" \
     cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-scene \
-      --features halve-bound --test brick -- lipschitz_worst_case --exact
+      --features planted --test brick -- lipschitz_worst_case --exact
   e2e_assert_eq "brick_test_exit:halve-bound" "${E2E_LAST_EXIT}" "0"
 elif [ "${ACTIVE_PLANT}" = "clamp-on-encode" ]; then
   e2e_step "plant_clamp_on_encode" "Verify clamping encoder fails encode_out_of_range_is_error"
   e2e_cmd --name test_planted_clamp_on_encode --expect-exit "0,101" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" "FROB_PLANTED=frob-scene/clamp-on-encode" \
     cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-scene \
-      --features clamp-on-encode --test brick -- encode_out_of_range_is_error --exact
+      --features planted --test brick -- encode_out_of_range_is_error --exact
   e2e_assert_eq "brick_test_exit:clamp-on-encode" "${E2E_LAST_EXIT}" "0"
 elif [ "${ACTIVE_PLANT}" = "reverse-interp-order" ]; then
   e2e_step "plant_reverse_interp_order" "Verify z-before-x interpolation fails eval_order_stability"
   e2e_cmd --name test_planted_reverse_interp_order --expect-exit "0,101" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" "FROB_PLANTED=frob-scene/reverse-interp-order" \
     cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-scene \
-      --features reverse-interp-order --test brick -- eval_order_stability --exact
+      --features planted --test brick -- eval_order_stability --exact
   e2e_assert_eq "brick_test_exit:reverse-interp-order" "${E2E_LAST_EXIT}" "0"
 elif [ "${ACTIVE_PLANT}" = "ignore-neighbour-brick" ]; then
   e2e_step "plant_ignore_neighbour_brick" "Verify ignoring index-8 neighbour brick fails face_continuity"
   e2e_cmd --name test_planted_ignore_neighbour_brick --expect-exit "0,101" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-1}" "FROB_PLANTED=frob-scene/ignore-neighbour-brick" \
     cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-scene \
-      --features ignore-neighbour-brick --test brick -- face_continuity --exact
+      --features planted --test brick -- face_continuity --exact
   e2e_assert_eq "brick_test_exit:ignore-neighbour-brick" "${E2E_LAST_EXIT}" "0"
 else
   # --------------------------------------------------------------------------
@@ -127,9 +127,9 @@ else
   e2e_step "negative_controls" "Verify halved-bound negative control fails lipschitz_worst_case"
 
   e2e_expect_caught "halve-bound-control" -- \
-    env "CARGO_TARGET_DIR=${CARGO_DIR}" \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_PLANTED=frob-scene/halve-bound" \
     cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-scene \
-      --features halve-bound --test brick -- lipschitz_worst_case --exact
+      --features planted --test brick -- lipschitz_worst_case --exact
   e2e_assert_eq "halve_bound_caught_exit_101" "${E2E_LAST_EXIT}" "101"
 
   # --------------------------------------------------------------------------

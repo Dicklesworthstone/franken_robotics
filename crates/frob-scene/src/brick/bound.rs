@@ -161,12 +161,9 @@ impl BrickMeta {
     #[must_use]
     pub fn bound_m(self) -> f64 {
         let exact = f64::from(self.bound_um) / 1_000_000.0;
-        #[cfg(feature = "halve-bound")]
-        {
+        if frob_core::planted!(crate::planted::CATALOG, "halve-bound") {
             exact * 0.5
-        }
-        #[cfg(not(feature = "halve-bound"))]
-        {
+        } else {
             exact
         }
     }

@@ -273,16 +273,17 @@ pub fn encode(phi: f64, truncation_m: f64) -> Result<u16, BrickError> {
         });
     }
 
-    #[cfg(feature = "clamp-on-encode")]
-    let phi = phi.clamp(-truncation_m, truncation_m);
-
-    #[cfg(not(feature = "clamp-on-encode"))]
-    if phi < -truncation_m || phi > truncation_m {
-        return Err(BrickError::OutOfStatedRange {
-            value: phi,
-            truncation_m,
-        });
-    }
+    let phi = if frob_core::planted!(crate::planted::CATALOG, "clamp-on-encode") {
+        phi.clamp(-truncation_m, truncation_m)
+    } else {
+        if phi < -truncation_m || phi > truncation_m {
+            return Err(BrickError::OutOfStatedRange {
+                value: phi,
+                truncation_m,
+            });
+        }
+        phi
+    };
 
     let dq = quant_step(truncation_m);
     let scaled = (phi + truncation_m) / dq;

@@ -32,7 +32,7 @@ fi
 
 control() {
     local feature="$1" test="$2" gate="${3:-}" nc caught
-    e2e_cmd --name "$feature" --expect-exit 101 -- "${law[@]}" --features "$feature" "${args[@]}"
+    e2e_cmd --name "$feature" --expect-exit 101 -- env "FROB_PLANTED=frob-algebra/$feature" "${law[@]}" --features planted "${args[@]}"
     if [[ $dry == 1 ]]; then return 0; fi
     e2e_assert_eq "exit_$feature" "$E2E_LAST_EXIT" 101
     if [[ -n $gate ]]; then

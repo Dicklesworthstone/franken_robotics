@@ -184,19 +184,23 @@ impl SillCounts {
     }
 }
 
-/// True when this build carries the plant `BD-043:cx-283`.
-pub const CX_283_PLANTED: bool = cfg!(feature = "cx-283");
+/// True when this run activates the plant `BD-043:cx-283` via `FROB_PLANTED=frob-conformance/cx-283`.
+#[must_use]
+pub fn cx_283_planted() -> bool {
+    frob_core::planted!(crate::planted::CATALOG, "cx-283")
+}
 
 /// Derive the sill counts from the pairs.
 ///
-/// With the feature `cx-283` (the plant `BD-043:cx-283`), a static rejection is taken as
+/// With the plant `BD-043:cx-283`, a static rejection is taken as
 /// final: every statically rejected case's dynamic outcome is replaced by a failure before
 /// counting, so the recorded 7 / 87 / 94 / 62 read 7 / 149 / 156 / 0.
 #[must_use]
 pub fn sill_counts(pairs: &[SillPair]) -> SillCounts {
     let mut c = SillCounts::default();
+    let planted_cx_283 = cx_283_planted();
     for pair in pairs {
-        let dynamic_success = if CX_283_PLANTED && !pair.static_pass {
+        let dynamic_success = if planted_cx_283 && !pair.static_pass {
             false
         } else {
             pair.dynamic_success
@@ -508,7 +512,7 @@ mod tests {
     fn sill_counts_follow_the_plant() {
         let c = sill_counts(&recorded_pairs());
         assert!(c.identity_holds());
-        let expected = if CX_283_PLANTED {
+        let expected = if cx_283_planted() {
             (7, 149, 156, 0)
         } else {
             (7, 87, 94, 62)

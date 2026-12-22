@@ -1,0 +1,368 @@
+#!/usr/bin/env bash
+# e2e: bead=RC2-43 milestone=M0 labels=honesty,m0,reality-check,solid,test gates=GATE-GAUNT-01 seed=0 timeout_s=1800 needs=cpu plants=misspelled-id,noop-defect,broken-baseline,product-planted
+#
+# End-to-end verification of RC2-43 (runtime FROB_PLANTED=<crate>/<id> defect selection):
+#   1. Product-binary hygiene: `cargo tree -e features` shows neither `planted` nor
+#      `conformance` in any product binary (frob, frobd, frob-mcp, frob-verify), and if
+#      FROB_BIN is provided, `strings` finds no planted `nc-`/`cx-` defect id in it.
+#   2. One-build crate table (`frob-lie`, `--test laws_c01`): compiles the test binary ONCE
+#      with `--features planted`, then runs baseline + every C-01 defect process concurrently
+#      (up to 8 jobs) and emits the caught/missed/stale/baseline-failed table + wall time.
+#   3. Outcome & negative-control matrix (`planted_defects`): proves caught, missed (no-op),
+#      stale (unregistered), baseline-failed (broken test), misspelled-id (error exit 97,
+#      never an outcome), evidence/receipt tagging, and release-build refusal.
+#
+# Compatible with Bash 3.2 (macOS) and Linux. Never deletes files or directories (Rule 6).
+# Builds no product binaries; accepts FROB_BIN when provided.
+
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# Pure build-free helpers (sourceable with FROB_E2E_LIB_ONLY=1 for self-test)
+# ---------------------------------------------------------------------------
+
+# Enumerate a converted crate's canonical defect ids and aliases from `src/planted.rs`.
+# Emits `<kind>\t<id>\t<target>` where kind is `id` or `alias`.
+_enumerate_planted_crate_catalog() {
+  local repo_root="$1" crate="$2"
+  python3 -B - "${repo_root}" "${crate}" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+crate = sys.argv[2]
+planted_rs = root / "crates" / crate / "src" / "planted.rs"
+if not planted_rs.is_file():
+    raise SystemExit(f"missing {planted_rs}")
+raw = planted_rs.read_text(encoding="utf-8")
+lines = []
+for line in raw.splitlines():
+    lines.append(re.sub(r"//.*", "", line))
+text = "\n".join(lines)
+# Extract quoted strings inside `Catalog::new(...)` or `Catalog { ... }`.
+m_cat = re.search(r"pub\s+const\s+CATALOG\s*:\s*Catalog\s*=(.*?);", text, re.S)
+if not m_cat:
+    raise SystemExit(f"CATALOG not found in {planted_rs}")
+body = m_cat.group(1)
+# Match tuple aliases ("a", "b")
+aliases = re.findall(r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', body)
+alias_keys = {a for a, _ in aliases}
+alias_vals = {b for _, b in aliases}
+# Extract ids slice (first `&[ ... ]`)
+m_ids = re.search(r"&\[(.*?)\]", body, re.S)
+ids = re.findall(r'"([^"]+)"', m_ids.group(1)) if m_ids else []
+for i in ids:
+    print(f"id\t{i}\t{i}")
+for a, b in aliases:
+    print(f"alias\t{a}\t{b}")
+PY
+}
+
+# Classify one baseline+mutant process pair into RC2-43's outcome vocabulary:
+#   error:invalid-exit-97 | baseline-failed | caught | missed | stale
+_classify_planted_outcome() {
+  local base_rc="$1" base_zero="$2" mut_rc="$3" mut_zero="$4"
+  if [ "${base_rc}" = "97" ] || [ "${mut_rc}" = "97" ]; then
+    printf 'error:invalid-exit-97\n'
+  elif [ "${base_rc}" != "0" ]; then
+    printf 'baseline-failed\n'
+  elif [ "${base_zero}" = "1" ] || [ "${mut_zero}" = "1" ]; then
+    printf 'stale\n'
+  elif [ "${mut_rc}" != "0" ]; then
+    printf 'caught\n'
+  else
+    printf 'missed\n'
+  fi
+}
+
+# Check `strings` output of a product binary for any planted `nc-<digits>` or `cx-<digits>` id.
+# Exits 0 if clean, 1 if any planted defect identifier is found.
+_check_binary_strings_clean() {
+  local bin_path="$1"
+  local hits
+  hits="$(strings -n 6 "${bin_path}" 2>/dev/null | grep -E '(^|[^a-zA-Z0-9_-])(nc|cx)-[0-9]{3,4}([^a-zA-Z0-9_-]|$)' | head -n 5 || true)"
+  if [ -n "${hits}" ]; then
+    printf '%s\n' "${hits}"
+    return 1
+  fi
+  return 0
+}
+
+# Inspect `cargo tree -e features` text for forbidden `planted` or `conformance` features.
+_tree_has_forbidden_features() {
+  local tree_file="$1"
+  grep -Eq '\bfeature "(planted|conformance)"' "${tree_file}"
+}
+
+# Read 1-minute load average portably on macOS and Linux.
+_read_load_avg_1m() {
+  if [ -r /proc/loadavg ]; then
+    awk '{print $1}' /proc/loadavg
+  else
+    uptime | awk -F'load averages?: ' '{print $2}' | awk -F'[, ]+' '{print $1}'
+  fi
+}
+
+# Current monotonic-ish milliseconds via python3 (portable Bash 3.2 + Linux).
+_now_ms() {
+  python3 -B -c 'import time; print(int(time.time() * 1000))'
+}
+
+if [ "${FROB_E2E_LIB_ONLY:-0}" = "1" ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=scripts/e2e/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
+# Parse optional CLI flags before e2e_init.
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run)
+      export E2E_DRY_RUN=1
+      shift
+      ;;
+    --verify-plants)
+      export E2E_VERIFY_PLANTS=1
+      shift
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+e2e_init "planted_controls" "RC2-43" "$@"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] step 1 (product_hygiene): cargo tree -e features on frob, frobd, frob-mcp, frob-verify + optional FROB_BIN strings scan\n'
+  printf '[dry-run] step 2 (one_build_crate_table): single cargo test --no-run on frob-lie --features planted --test laws_c01, then concurrent baseline+mutant table\n'
+  printf '[dry-run] step 3 (outcome_matrix): caught, missed, stale, baseline-failed, misspelled-id (exit 97), evidence tagging, release refusal\n'
+  exit 77
+fi
+
+# Self-contained --verify-plants loop when invoked directly on the script.
+if [ "${E2E_VERIFY_PLANTS:-0}" = "1" ] && [ -z "${E2E_PLANT_FAILURE:-}" ]; then
+  e2e_step "verify_plants" "Run every RC2-43 negative-control plant and require each to be caught"
+  for _plant in misspelled-id noop-defect broken-baseline product-planted; do
+    e2e_expect_caught "plant_${_plant}" --gate "GATE-GAUNT-01" -- \
+      env "E2E_PLANT_FAILURE=${_plant}" "E2E_VERIFY_PLANTS=0" \
+      bash "${SCRIPT_DIR}/planted_controls.sh"
+  done
+  exit 0
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "2"
+e2e_gate "GATE-GAUNT-01"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+CARGO_DIR="$(frob_target_dir "frob-rc2-43-e2e-${E2E_RUN_ID}")"
+mkdir -p "${CARGO_DIR}"
+frob_disk_preflight "${CARGO_DIR}" "6"
+export CARGO_TARGET_DIR="${CARGO_DIR}"
+export CARGO_BUILD_BUILD_DIR="${CARGO_DIR}"
+export FROB_TEST_SEED="${E2E_SEED:-0}"
+
+WALL_START_MS="$(_now_ms)"
+BUILDS_COUNT=0
+PROCESSES_COUNT=0
+CAUGHT_COUNT=0
+MISSED_COUNT=0
+STALE_COUNT=0
+BASELINE_FAILED_COUNT=0
+
+# ---------------------------------------------------------------------------
+# Planted negative-control hooks (for --verify-plants)
+# ---------------------------------------------------------------------------
+if e2e_plant "misspelled-id"; then
+  e2e_step "plant_misspelled_id" "Verify misspelled FROB_PLANTED id is reported as error (exit 97), never an outcome"
+  e2e_cmd --name "plant_misspelled_id_check" --expect-exit "0,97,101" -- \
+    env "FROB_PLANTED=frob-lie/nc-0464-typo" \
+    cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
+      -p frob-lie --features planted --test laws_c01 -- s2_closure_and_class --exact
+  # Plant expects pass (0); exit 97/101 proves misspelled id is caught!
+  e2e_assert_eq "plant_misspelled_id_ignored" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  exit 0
+fi
+
+if e2e_plant "noop-defect"; then
+  e2e_step "plant_noop_defect" "Verify no-op planted defect produces missed outcome"
+  e2e_cmd --name "plant_noop_defect_check" --expect-exit "0,101" -- \
+    cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
+      -p frob-conformance --test planted_defects -- noop_planted_defect_is_reported_as_missed --exact
+  # Deliberately invert assertion so --verify-plants confirms the check fails when bypassed.
+  e2e_assert_eq "plant_noop_defect_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
+  exit 0
+fi
+
+if e2e_plant "broken-baseline"; then
+  e2e_step "plant_broken_baseline" "Verify broken baseline test produces baseline-failed outcome"
+  e2e_cmd --name "plant_broken_baseline_check" --expect-exit "0,101" -- \
+    cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
+      -p frob-conformance --test planted_defects -- broken_test_baseline_is_reported_as_baseline_failed --exact
+  e2e_assert_eq "plant_broken_baseline_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
+  exit 0
+fi
+
+if e2e_plant "product-planted"; then
+  e2e_step "plant_product_planted" "Verify enabling planted in a product binary is refused by mutation guard"
+  e2e_cmd --name "plant_product_planted_check" --expect-exit "0,101" -- \
+    cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
+      -p frob-conformance --test planted_defects -- product_binary_enabling_planted_is_refused_by_guard --exact
+  e2e_assert_eq "plant_product_planted_bypassed" "${E2E_LAST_EXIT}" "101" --gate "GATE-GAUNT-01"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Step 1: Product-binary hygiene (`cargo tree -e features` + optional FROB_BIN strings)
+# ---------------------------------------------------------------------------
+e2e_step "product_hygiene" "Verify product binaries omit planted/conformance features and defect strings"
+
+for _spec in \
+  "frob-cli:crates/frob-cli/Cargo.toml" \
+  "frob-daemon:crates/frob-daemon/Cargo.toml" \
+  "frobd:crates/frobd/Cargo.toml" \
+  "frob-mcp:surface/frob-mcp/Cargo.toml" \
+  "frob-cert:crates/frob-cert/Cargo.toml"; do
+  _pkg="${_spec%%:*}"
+  _rel="${_spec#*:}"
+  if [ ! -f "${E2E_REPO_ROOT}/${_rel}" ]; then
+    continue
+  fi
+  e2e_cmd --name "cargo_tree_${_pkg}" -- \
+    cargo tree --manifest-path "${MANIFEST}" --offline --locked -p "${_pkg}" -e features,no-dev
+  e2e_assert_eq "cargo_tree_${_pkg}_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+  _forbidden=0
+  if _tree_has_forbidden_features "${E2E_LAST_STDOUT}"; then
+    _forbidden=1
+  fi
+  e2e_assert_eq "cargo_tree_${_pkg}_no_planted_or_conformance" "${_forbidden}" "0" --gate "GATE-GAUNT-01"
+done
+
+if [ -n "${FROB_BIN:-}" ] && [ -x "${FROB_BIN}" ]; then
+  _str_clean=1
+  if ! _check_binary_strings_clean "${FROB_BIN}" > "${E2E_WORK_DIR}/frob_bin_strings.hits"; then
+    _str_clean=0
+  fi
+  e2e_assert_eq "frob_bin_strings_no_planted_ids" "${_str_clean}" "1" --gate "GATE-GAUNT-01"
+else
+  e2e_skip "frob_bin_strings" "FROB_BIN not provided or not executable; skipped binary strings scan"
+fi
+
+# ---------------------------------------------------------------------------
+# Step 2: One-build crate table (`frob-lie`, `--test laws_c01`)
+# ---------------------------------------------------------------------------
+e2e_step "one_build_crate_table" "Build frob-lie laws_c01 once with --features planted and run C-01 controls concurrently"
+
+e2e_cmd --name "build_frob_lie_laws_c01_once" -- \
+  cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
+    --config profile.dev.debug=0 --config profile.test.debug=0 \
+    -p frob-lie --features planted --test laws_c01 --no-run --message-format=json
+e2e_assert_eq "build_frob_lie_laws_c01_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+BUILDS_COUNT=$((BUILDS_COUNT + 1))
+
+LIE_BIN="$(python3 -B - "${E2E_LAST_STDOUT}" <<'PY'
+import json, sys
+exe = ""
+with open(sys.argv[1], encoding="utf-8") as fh:
+    for line in fh:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        obj = json.loads(line)
+        if obj.get("reason") == "compiler-artifact":
+            target = obj.get("target", {})
+            if target.get("name") == "laws_c01" and obj.get("executable"):
+                exe = obj["executable"]
+print(exe)
+PY
+)"
+e2e_assert_file "frob_lie_laws_c01_binary" "${LIE_BIN}"
+
+# Run baseline (no FROB_PLANTED) once, then all C-01 defects concurrently (up to 8 jobs).
+TABLE_TSV="${E2E_WORK_DIR}/frob_lie_c01_table.tsv"
+python3 -B - "${LIE_BIN}" "${E2E_REPO_ROOT}/crates/frob-lie" "${TABLE_TSV}" <<'PY'
+import concurrent.futures, os, subprocess, sys
+
+exe, crate_dir, out_tsv = sys.argv[1:4]
+cases = [
+    ("NC-0464", "frob-lie/nc-0464", "s2_closure_and_class"),
+    ("NC-0465", "frob-lie/nc-0465", "s3_retraction_and_inverse"),
+    ("NC-0466", "frob-lie/nc-0466", "s4_small_angle_crossover"),
+    ("NC-0467", "frob-lie/nc-0467", "s5_differential_vs_dual"),
+    ("NC-0468", "frob-lie/nc-0468", "s7_log_branch_and_wrap"),
+    ("NC-0469", "frob-lie/nc-0469", "s8_f32_projection_defect"),
+]
+
+def run_one(item):
+    nc, spec, fn = item
+    base_env = dict(os.environ)
+    base_env.pop("FROB_PLANTED", None)
+    base_env["CARGO_MANIFEST_DIR"] = crate_dir
+    base_env["RUST_TEST_THREADS"] = "1"
+    b = subprocess.run([exe, "--exact", fn], cwd=crate_dir, env=base_env, capture_output=True, text=True)
+    b_zero = "running 0 tests" in b.stdout
+
+    mut_env = dict(base_env)
+    mut_env["FROB_PLANTED"] = spec
+    m = subprocess.run([exe, "--exact", fn], cwd=crate_dir, env=mut_env, capture_output=True, text=True)
+    m_zero = "running 0 tests" in m.stdout
+
+    if b.returncode == 97 or m.returncode == 97:
+        outcome = "error:invalid-exit-97"
+    elif b.returncode != 0:
+        outcome = "baseline-failed"
+    elif b_zero or m_zero:
+        outcome = "stale"
+    elif m.returncode != 0:
+        outcome = "caught"
+    else:
+        outcome = "missed"
+    return (nc, spec, fn, b.returncode, m.returncode, outcome)
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    rows = list(pool.map(run_one, cases))
+
+with open(out_tsv, "w", encoding="utf-8") as fh:
+    for r in rows:
+        fh.write("\t".join(map(str, r)) + "\n")
+PY
+
+while IFS=$'\t' read -r _nc _spec _fn _brc _mrc _outcome; do
+  [ -n "${_nc}" ] || continue
+  PROCESSES_COUNT=$((PROCESSES_COUNT + 2))
+  case "${_outcome}" in
+    caught) CAUGHT_COUNT=$((CAUGHT_COUNT + 1)) ;;
+    missed) MISSED_COUNT=$((MISSED_COUNT + 1)) ;;
+    stale) STALE_COUNT=$((STALE_COUNT + 1)) ;;
+    baseline-failed) BASELINE_FAILED_COUNT=$((BASELINE_FAILED_COUNT + 1)) ;;
+  esac
+  e2e_assert_eq "control_${_nc}_outcome" "${_outcome}" "caught" --nc "${_nc}" --gate "GATE-GAUNT-01"
+done < "${TABLE_TSV}"
+
+# ---------------------------------------------------------------------------
+# Step 3: Outcome matrix & negative controls (`planted_defects`)
+# ---------------------------------------------------------------------------
+e2e_step "outcome_matrix" "Verify caught, missed, stale, baseline-failed, exit-97 error, evidence tagging, and release guard"
+
+e2e_cmd --name "planted_defects_suite" -- \
+  cargo test --manifest-path "${MANIFEST}" --offline --locked -j 1 \
+    --config profile.dev.debug=0 --config profile.test.debug=0 \
+    -p frob-conformance --test planted_defects -- --test-threads=1
+e2e_assert_eq "planted_defects_suite_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
+BUILDS_COUNT=$((BUILDS_COUNT + 1))
+
+WALL_END_MS="$(_now_ms)"
+WALL_MS=$((WALL_END_MS - WALL_START_MS))
+LOAD_1M="$(_read_load_avg_1m)"
+
+e2e_metric "builds" "${BUILDS_COUNT}" "builds" "<=" "2" --gate "GATE-GAUNT-01"
+e2e_metric "processes" "${PROCESSES_COUNT}" "processes" ">=" "12" --gate "GATE-GAUNT-01"
+e2e_metric "controls_caught" "${CAUGHT_COUNT}" "controls" "==" "6" --gate "GATE-GAUNT-01"
+e2e_metric "controls_missed" "${MISSED_COUNT}" "controls" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "controls_stale" "${STALE_COUNT}" "controls" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "controls_baseline_failed" "${BASELINE_FAILED_COUNT}" "controls" "==" "0" --gate "GATE-GAUNT-01"
+e2e_metric "wall_ms" "${WALL_MS}" "ms" "<=" "3600000" --gate "GATE-GAUNT-01"
+e2e_metric "load_avg_1m" "${LOAD_1M}" "load" --observe
+
+exit 0

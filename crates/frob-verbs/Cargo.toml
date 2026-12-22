@@ -44,16 +44,10 @@ meter = ["dep:frob-chronicle"]
 referee = ["handlers", "meter", "dep:frob-fsim", "frob-fsim/referee", "dep:frob-arena", "dep:frob-control", "dep:frob-learn"]
 frontier-equivariant = ["referee", "frob-learn/frontier-equivariant"]
 conformance = []
-# Planted defects for GATE-TETHER-03 and GATE-TETHER-02 negative controls (N32a-03, NJL-01); never enabled in a build.
+# Planted defects for GATE-TETHER-03, GATE-TETHER-02, and N13-20 negative controls (N32a-03, NJL-01, RC2-43);
+# selected at runtime via `FROB_PLANTED=frob-verbs/<id>` and forbidden in release builds.
 gauntlet-mutations = []
-nc-bare-unknown-verb = ["gauntlet-mutations"]
-nc-second-envelope = ["gauntlet-mutations", "conformance"]
-nc-omit-805 = ["gauntlet-mutations"]
-nc-key-in-required = ["gauntlet-mutations"]
-nc-append-990 = ["gauntlet-mutations"]
-# N13-20. The three faults affect disjoint presentations, so one
-# debug-only executable can exercise all three against the same oracle.
-nc-algebra-irreps = ["gauntlet-mutations", "handlers", "frob-algebra/testkit-projectors"]
+planted = ["conformance", "gauntlet-mutations", "frob-algebra?/testkit-projectors"]
 
 [lints]
 workspace = true

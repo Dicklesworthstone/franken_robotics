@@ -20,4 +20,4 @@ on_calibration = "reference-path"
 
 [features]
 conformance = { tier = "S" }
-cx-262 = { tier = "S" }
+planted = { tier = "S", dev_only = true }

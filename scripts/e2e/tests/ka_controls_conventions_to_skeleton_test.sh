@@ -147,8 +147,8 @@ fi
 # 5. KA-226 uncaught-control scratch stripping helper
 _stripped="$(mktemp "${TMPDIR:-/tmp}/n38b30-builtins.XXXXXX")"
 _strip_ka226_mutant_branch "${REPO_ROOT}/crates/frob-conformance/src/tiers/builtins.rs" "${_stripped}"
-if ! grep -Fq 'feature = "nc-1884"' "${_stripped}" && grep -Fq 'checked_mul(i + 1)' "${_stripped}"; then
-  ok "KA-226 uncaught-control helper strips nc-1884 cfg branch while keeping clean i*(i+1)"
+if ! grep -Fq 'planted!(crate::planted::CATALOG, "nc-1884")' "${_stripped}" && grep -Fq 'checked_mul(i + 1)' "${_stripped}"; then
+  ok "KA-226 uncaught-control helper strips nc-1884 planted branch while keeping clean i*(i+1)"
 else
   fail "KA-226 uncaught-control helper failed"
 fi

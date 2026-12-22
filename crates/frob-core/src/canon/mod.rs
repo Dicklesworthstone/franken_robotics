@@ -8,31 +8,6 @@
 //! as a self-contained arbitrary-precision signed integer on little-endian 32-bit limbs so
 //! layer-0 canonical rational serialization needs no upward dependency on `frob-lie`.
 
-#[cfg(all(
-    any(
-        feature = "writer-no-key-sort",
-        feature = "identity-on-raw-bytes",
-        feature = "utf16-sort",
-        feature = "escape-all-non-ascii"
-    ),
-    not(feature = "gauntlet-mutations")
-))]
-compile_error!("frob-core canonical-writer plant features require `gauntlet-mutations`");
-
-#[cfg(all(
-    any(
-        feature = "writer-no-key-sort",
-        feature = "identity-on-raw-bytes",
-        feature = "utf16-sort",
-        feature = "escape-all-non-ascii"
-    ),
-    not(debug_assertions)
-))]
-compile_error!("frob-core canonical-writer plant features are forbidden in release builds");
-
-#[cfg(all(feature = "writer-no-key-sort", feature = "utf16-sort"))]
-compile_error!("`writer-no-key-sort` and `utf16-sort` are mutually exclusive");
-
 mod number;
 mod writer;
 

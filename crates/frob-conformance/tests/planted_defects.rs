@@ -536,39 +536,110 @@ frob-lie = { path = "../frob-lie", features = ["planted"] }
 }
 
 #[test]
-fn frob_lie_release_build_with_planted_fails_compile_error() {
+fn all_converted_crates_fail_release_build_with_planted_and_load_catalogs() {
     let root = workspace_root();
-    let out_dir = scratch_dir("rustc_frob_lie_planted_release");
-    let lib_rs = root.join("crates/frob-lie/src/lib.rs");
+    let out_dir = scratch_dir("rustc_all_crates_planted_release");
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
 
-    let output = Command::new(rustc)
-        .args([
-            "--edition",
-            "2024",
-            "--crate-type",
-            "lib",
-            "--crate-name",
-            "frob_lie_release_planted_probe",
-            "--cfg",
-            "feature=\"planted\"",
-            "--cfg",
-            "feature=\"conformance\"",
-            "-O",
-            "--out-dir",
-        ])
-        .arg(&out_dir)
-        .arg(&lib_rs)
-        .output()
-        .expect("invoke rustc for release planted compile-fail probe");
+    let converted_crates = [
+        ("frob-actuate", 1usize),
+        ("frob-algebra", 24),
+        ("frob-arena", 18),
+        ("frob-cert", 6),
+        ("frob-conformance", 64),
+        ("frob-core", 12),
+        ("frob-design", 4),
+        ("frob-kir", 16),
+        ("frob-lie", 28),
+        ("frob-scene", 4),
+        ("frob-verbs", 6),
+        ("frob-worldmodel", 1),
+    ];
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success(),
-        "compiling frob-lie under -O with feature=planted MUST fail"
-    );
-    assert!(
-        stderr.contains("forbidden under release builds"),
-        "expected release compile_error! diagnostic, stderr:\n{stderr}"
-    );
+    for (crate_name, expected_ids) in converted_crates {
+        let cat = load_crate_planted_catalog(&root, crate_name)
+            .unwrap_or_else(|e| panic!("failed to load {crate_name} catalog: {e}"));
+        assert_eq!(
+            cat.ids.len(),
+            expected_ids,
+            "{crate_name} catalog canonical id count mismatch"
+        );
+
+        let lib_rs = root.join("crates").join(crate_name).join("src/lib.rs");
+        let output = Command::new(&rustc)
+            .args([
+                "--edition",
+                "2024",
+                "--crate-type",
+                "lib",
+                "--crate-name",
+                &format!("{}_release_planted_probe", crate_name.replace('-', "_")),
+                "--cfg",
+                "feature=\"planted\"",
+                "--cfg",
+                "feature=\"conformance\"",
+                "-O",
+                "--out-dir",
+            ])
+            .arg(&out_dir)
+            .arg(&lib_rs)
+            .output()
+            .unwrap_or_else(|e| panic!("invoke rustc for {crate_name} release probe: {e}"));
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "compiling {crate_name} under -O with feature=planted MUST fail"
+        );
+        assert!(
+            stderr.contains("forbidden") && stderr.contains("release"),
+            "{crate_name}: expected release compile_error! diagnostic, stderr:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn product_binaries_omit_planted_and_conformance_in_cargo_tree() {
+    let root = workspace_root();
+    let manifest = root.join("Cargo.toml");
+    for (pkg, rel_manifest) in [
+        ("frob-cli", "crates/frob-cli/Cargo.toml"),
+        ("frob-daemon", "crates/frob-daemon/Cargo.toml"),
+        ("frobd", "crates/frobd/Cargo.toml"),
+        ("frob-mcp", "surface/frob-mcp/Cargo.toml"),
+        ("frob-cert", "crates/frob-cert/Cargo.toml"),
+    ] {
+        if !root.join(rel_manifest).is_file() {
+            continue;
+        }
+        let output = Command::new("cargo")
+            .args([
+                "tree",
+                "--manifest-path",
+                manifest.to_str().expect("utf8 manifest"),
+                "--offline",
+                "--locked",
+                "-p",
+                pkg,
+                "-e",
+                "features,no-dev",
+            ])
+            .current_dir(&root)
+            .output()
+            .unwrap_or_else(|e| panic!("invoke cargo tree for {pkg}: {e}"));
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !stdout.contains("feature \"planted\"")
+                    && !stdout.contains("feature \"conformance\""),
+                "product binary package `{pkg}` must not depend on `planted` or `conformance`:\n{stdout}"
+            );
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains("cannot update the lock file"),
+                "cargo tree failed for {pkg}: {stderr}"
+            );
+        }
+    }
 }

@@ -794,21 +794,12 @@ pub fn part_theme_for_risk(num: u32) -> &'static str {
 #[must_use]
 pub fn tally_severities(pairs: &[(&str, Severity)]) -> SeverityTally {
     let mut out = SeverityTally::default();
+    let planted_only =
+        frob_core::planted!(crate::planted::CATALOG, "severity-tally-printed-rows-only");
     for &(id, sev) in pairs {
-        #[cfg(all(
-            feature = "gauntlet-mutations",
-            feature = "severity-tally-printed-rows-only"
-        ))]
-        {
-            if parse_risk_id(id).is_some_and(|n| n > PRINTED_ROWS_MAX_NUM) {
-                continue;
-            }
+        if planted_only && parse_risk_id(id).is_some_and(|n| n > PRINTED_ROWS_MAX_NUM) {
+            continue;
         }
-        #[cfg(not(all(
-            feature = "gauntlet-mutations",
-            feature = "severity-tally-printed-rows-only"
-        )))]
-        let _ = id;
         out.bump(sev);
     }
     out

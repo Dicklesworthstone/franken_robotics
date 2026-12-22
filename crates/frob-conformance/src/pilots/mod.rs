@@ -1230,7 +1230,7 @@ fn cli_augur_sill<W1: Write, W2: Write>(
         counts.agree,
         counts.rejected_succeed,
         counts.admitted_fail,
-        augur::CX_283_PLANTED
+        augur::cx_283_planted()
     );
     match augur::compare_sill(&counts, &rec.expected) {
         Ok(()) if counts.identity_holds() => {

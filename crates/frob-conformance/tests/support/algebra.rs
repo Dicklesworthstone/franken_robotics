@@ -18,14 +18,15 @@ fn cyclic_controls() {
         let action = group.elements();
         let table = group.characters().expect("cyclic characters");
         let count = table.count(action, action).expect("regular commutant");
-        #[cfg(feature = "cx-122")]
-        let free: usize = count
-            .input
-            .iter()
-            .map(|part| part.multiplicity.pow(2))
-            .sum();
-        #[cfg(not(feature = "cx-122"))]
-        let free = count.free_parameters;
+        let free: usize = if frob_core::planted!(frob_conformance::planted::CATALOG, "cx-122") {
+            count
+                .input
+                .iter()
+                .map(|part| part.multiplicity.pow(2))
+                .sum()
+        } else {
+            count.free_parameters
+        };
         assert_eq!(
             free, count.reynolds_rank,
             "CX-122 C{n} Reynolds rank {} but observed {free} real parameters",
@@ -39,10 +40,13 @@ fn cyclic_controls() {
             .iter()
             .position(|chi| chi.values[class].to_string() == "z")
             .expect("primitive character");
-        #[cfg(any(feature = "ka-067", feature = "M8"))]
-        let projector = table.projector_without_conjugate(action, row);
-        #[cfg(not(any(feature = "ka-067", feature = "M8")))]
-        let projector = table.projector(action, row);
+        let projector = if frob_core::planted!(frob_conformance::planted::CATALOG, "ka-067")
+            || frob_core::planted!(frob_conformance::planted::CATALOG, "M8")
+        {
+            table.projector_without_conjugate(action, row)
+        } else {
+            table.projector(action, row)
+        };
         let projector = projector.expect("cyclic projector");
         let trace = projector
             .trace_numerator(&action[rotation])

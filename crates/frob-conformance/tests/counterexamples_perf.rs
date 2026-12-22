@@ -1442,24 +1442,31 @@ fn cx_378_single_occurrence_digit_mutations_caught() {
 fn planted_variants_are_rejected() {
     let ws = real_workspace_root();
 
-    // 1. Landed M0 mutation feature `frob-core/units-without-decimation` (CX-374, N36-03):
-    //    declared in Cargo.toml, implies gauntlet-mutations, absent from default, and
-    //    rejected under release (`-O`) by compile_error!.
+    // 1. Landed M0 mutation defect `frob-core/units-without-decimation` (CX-374, N36-03, RC2-43):
+    //    `frob-core/Cargo.toml` declares `planted` implying `gauntlet-mutations` (absent from
+    //    `default`), `src/planted.rs` lists `units-without-decimation`, and release (`-O`)
+    //    compilation with `planted` is rejected by `compile_error!`.
     let core_toml = fs::read_to_string(ws.join("crates/frob-core/Cargo.toml"))
         .expect("read frob-core Cargo.toml");
     let feats = parse_cargo_features(&core_toml);
-    let uwd = feats
-        .get("units-without-decimation")
-        .expect("frob-core must declare units-without-decimation");
+    let planted = feats
+        .get("planted")
+        .expect("frob-core must declare `planted`");
     assert!(
-        uwd.iter().any(|f| f == "gauntlet-mutations"),
-        "units-without-decimation must imply gauntlet-mutations: {uwd:?}"
+        planted.iter().any(|f| f == "gauntlet-mutations"),
+        "planted must imply gauntlet-mutations: {planted:?}"
     );
     assert!(
         !feats
             .get("default")
-            .is_some_and(|d| d.iter().any(|f| f == "units-without-decimation")),
-        "units-without-decimation must not be in default"
+            .is_some_and(|d| d.iter().any(|f| f == "planted")),
+        "planted must not be in default"
+    );
+    let catalog = frob_conformance::control_runner::load_crate_planted_catalog(&ws, "frob-core")
+        .expect("load frob-core planted catalog");
+    assert!(
+        catalog.contains("units-without-decimation"),
+        "frob-core/src/planted.rs must list units-without-decimation"
     );
 
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -1477,7 +1484,7 @@ fn planted_variants_are_rejected() {
             "--cfg",
             "feature=\"gauntlet-mutations\"",
             "--cfg",
-            "feature=\"units-without-decimation\"",
+            "feature=\"planted\"",
             "--out-dir",
         ])
         .arg(&out_dir)
@@ -1487,11 +1494,11 @@ fn planted_variants_are_rejected() {
     let stderr = String::from_utf8_lossy(&rel.stderr);
     assert!(
         !rel.status.success(),
-        "units-without-decimation under -O must fail to compile"
+        "planted under -O must fail to compile"
     );
     assert!(
-        stderr.contains("require a debug build with `--features gauntlet-mutations`"),
-        "expected compile_error! guard for units-without-decimation, stderr:\n{stderr}"
+        stderr.contains("forbidden in release builds"),
+        "expected compile_error! guard for planted, stderr:\n{stderr}"
     );
 }
 

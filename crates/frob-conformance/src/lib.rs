@@ -90,32 +90,17 @@
 //!   ramp-and-carrier family with complete/incomplete relaxations and DP truth (`N25e-13`).
 
 #[cfg(all(
-    any(feature = "nc-9997", feature = "nc-9998", feature = "nc-9999"),
-    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
-))]
-compile_error!("G3 mutation requires gauntlet-mutations in a debug build");
-
-#[cfg(all(
-    any(
-        feature = "nc-0665",
-        feature = "nc-0666",
-        feature = "nc-0667",
-        feature = "nc-0668",
-        feature = "nc-0669",
-        feature = "nc-0670",
-        feature = "nc-0671",
-    ),
-    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
 ))]
 compile_error!(
-    "frob-conformance: thesis negative-control feature (`nc-0665`..`nc-0671`) requires \
-     `gauntlet-mutations` in a debug build (`debug_assertions`); see N00-33 / N38b-04"
+    "frob-conformance: feature `conformance` / `planted` (negative-control defects) \
+     is forbidden in release builds (`not(debug_assertions)`); see N38b-04, RC2-43"
 );
 
-#[cfg(all(feature = "conformance", not(debug_assertions)))]
+#[cfg(all(feature = "planted", not(feature = "gauntlet-mutations")))]
 compile_error!(
-    "frob-conformance: feature `conformance` (and its negative-control mutation features) \
-     is forbidden in release builds (`not(debug_assertions)`); see N38b-04"
+    "frob-conformance: feature `planted` requires `gauntlet-mutations` in a debug build"
 );
 
 pub mod admission;
@@ -156,6 +141,9 @@ pub mod origin;
 pub mod parity;
 pub mod perf;
 pub mod pilots;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod reasons;
 pub mod reflex_fixtures;
 pub mod register;

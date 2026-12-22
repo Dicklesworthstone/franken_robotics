@@ -202,7 +202,7 @@ fn each_row_has_control() {
                 "-p",
                 "frob-cert",
                 "--features",
-                "gauntlet-mutations,shortcut-accept-on-hashes",
+                "planted",
                 "--test",
                 "schema",
                 "--",

@@ -832,6 +832,18 @@ pub fn build_test_executable_once(
     let exe = found.ok_or_else(|| {
         format!("cargo test --no-run produced no executable artifact for `{package}/{test_target}`")
     })?;
+    let exe = if exe.is_file() {
+        exe
+    } else if let Some(name) = exe.file_name() {
+        let local_deps = target_dir.join("debug/deps").join(name);
+        if local_deps.is_file() {
+            local_deps
+        } else {
+            exe
+        }
+    } else {
+        exe
+    };
 
     let mut guard = build_cache()
         .lock()
@@ -1059,7 +1071,7 @@ fn spawn_test_binary(
     bin_args: &[String],
     is_workspace_tier: bool,
     planted_spec: Option<&str>,
-) -> Result<std::process::Output, String> {
+) -> Result<(std::process::Output, Option<PathBuf>), String> {
     if !exe.is_absolute() || !exe.is_file() {
         return Err(format!(
             "refusing non-absolute or missing test binary `{}`",
@@ -1075,9 +1087,20 @@ fn spawn_test_binary(
         .env("CARGO_MANIFEST_DIR", &manifest_dir)
         .env("CARGO_PKG_NAME", package)
         .env("RUST_TEST_THREADS", "1");
-    if is_workspace_tier {
-        cmd.env(MUTATION_CHILD, "1");
-    }
+    let child_receipts_dir = if is_workspace_tier {
+        static RECEIPT_SEQ: AtomicUsize = AtomicUsize::new(0);
+        let seq = RECEIPT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let receipts_dir = env::temp_dir().join(format!(
+            "frob-planted-receipts-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&receipts_dir);
+        cmd.env(MUTATION_CHILD, "1")
+            .env("FROB_GAUNTLET_RECEIPTS_DIR", &receipts_dir);
+        Some(receipts_dir)
+    } else {
+        None
+    };
     match planted_spec {
         Some(spec) => {
             cmd.env(PLANTED_ENV_VAR, spec);
@@ -1086,8 +1109,10 @@ fn spawn_test_binary(
             cmd.env_remove(PLANTED_ENV_VAR);
         }
     }
-    cmd.output()
-        .map_err(|e| format!("failed to execute test binary `{}`: {e}", exe.display()))
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to execute test binary `{}`: {e}", exe.display()))?;
+    Ok((output, child_receipts_dir))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1103,11 +1128,19 @@ fn eval_planted_against_binary(
 ) -> Result<ControlEval, String> {
     // 1. Baseline run (no planted defect). If the test already fails without a defect,
     // classify `baseline-failed` (counts like `missed` for the gate).
-    let base = spawn_test_binary(
+    // For G3 metamorphic relations (`mutant:<id>`), the baseline checks the clean relation `<id>`.
+    let baseline_args: Vec<String> = if let MutationRoute::WorkspaceTier { gate_filter, .. } = route
+        && let Some(id) = gate_filter.strip_prefix("mutant:")
+    {
+        vec![id.to_owned()]
+    } else {
+        bin_args.to_vec()
+    };
+    let (base, _) = spawn_test_binary(
         workspace_root,
         package,
         exe,
-        bin_args,
+        &baseline_args,
         is_workspace_tier,
         None,
     )?;
@@ -1143,7 +1176,7 @@ fn eval_planted_against_binary(
     }
 
     // 2. Planted-defect run (`FROB_PLANTED=<crate>/<id>`).
-    let out = spawn_test_binary(
+    let (out, child_receipts_dir) = spawn_test_binary(
         workspace_root,
         package,
         exe,
@@ -1185,6 +1218,7 @@ fn eval_planted_against_binary(
             control,
             id,
             &stdout,
+            child_receipts_dir.as_deref(),
         ));
     }
 
@@ -1280,6 +1314,165 @@ pub fn run_mutation_control_checked(
     ))
 }
 
+pub(crate) fn is_runtime_planted_route(workspace_root: &Path, route: &MutationRoute) -> bool {
+    route_uses_runtime_planted(workspace_root, route)
+}
+
+/// Evaluate a slice of runtime-planted mutation controls with one build per unique test binary
+/// and up to `max_jobs` (clamped `1..=8`) concurrent baseline+mutant processes (`RC2-43`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_planted_controls_concurrent(
+    workspace_root: &Path,
+    controls: &[&Control],
+    gate_id: &str,
+    tier_target: &str,
+    target_dir: Option<&Path>,
+    offline: bool,
+    allow_m0_host_standin: bool,
+    max_jobs: usize,
+) -> Vec<ControlEval> {
+    if controls.is_empty() {
+        return Vec::new();
+    }
+    let isolated = target_dir
+        .map(PathBuf::from)
+        .unwrap_or_else(mutation_target);
+    let jobs = max_jobs.clamp(1, 8);
+
+    enum Item<'a> {
+        Ready {
+            ctrl: &'a Control,
+            route: MutationRoute,
+            pkg: String,
+            exe: PathBuf,
+            bin_args: Vec<String>,
+            is_ws_tier: bool,
+            spec: String,
+        },
+        Immediate(ControlEval),
+    }
+
+    let mut items: Vec<Item<'_>> = Vec::with_capacity(controls.len());
+    for &ctrl in controls {
+        let route = match resolve_mutation_route(
+            workspace_root,
+            ctrl,
+            gate_id,
+            tier_target,
+            allow_m0_host_standin,
+        ) {
+            Ok(r) => r,
+            Err(why) => {
+                items.push(Item::Immediate(ControlEval::Stale { detail: why }));
+                continue;
+            }
+        };
+        let (crate_name, feature) = match &route {
+            MutationRoute::WorkspaceTier {
+                crate_name,
+                feature,
+                ..
+            }
+            | MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                ..
+            }
+            | MutationRoute::HostStandIn {
+                crate_name,
+                feature,
+            } => (crate_name.clone(), feature.clone()),
+            MutationRoute::Annex { workspace, .. } => {
+                items.push(Item::Immediate(ControlEval::Stale {
+                    detail: format!("annex workspace `{workspace}` must run via DRIVERS"),
+                }));
+                continue;
+            }
+        };
+        let catalog = match load_crate_planted_catalog(workspace_root, &crate_name) {
+            Ok(c) => c,
+            Err(e) => {
+                items.push(Item::Immediate(ControlEval::Stale { detail: e }));
+                continue;
+            }
+        };
+        if !catalog.contains(&feature) {
+            items.push(Item::Immediate(ControlEval::Stale {
+                detail: format!(
+                    "unknown planted defect `{crate_name}/{feature}` on control `{}`",
+                    ctrl.id
+                ),
+            }));
+            continue;
+        }
+        let Some((pkg, tgt, feats, bin_args, is_ws_tier)) = route_build_spec(&route, true) else {
+            items.push(Item::Immediate(ControlEval::Stale {
+                detail: format!("control `{}` has no runnable build route", ctrl.id),
+            }));
+            continue;
+        };
+        let (pkg, tgt) = (pkg.to_owned(), tgt.to_owned());
+        match build_test_executable_once(workspace_root, &pkg, &tgt, &feats, &isolated, offline) {
+            Ok((exe, _)) => items.push(Item::Ready {
+                ctrl,
+                route,
+                pkg,
+                exe,
+                bin_args,
+                is_ws_tier,
+                spec: format!("{crate_name}/{feature}"),
+            }),
+            Err(e) => items.push(Item::Immediate(ControlEval::Stale { detail: e })),
+        }
+    }
+
+    let cursor = AtomicUsize::new(0);
+    let out: Mutex<Vec<(usize, ControlEval)>> = Mutex::new(Vec::with_capacity(items.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(items.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                    if idx >= items.len() {
+                        break;
+                    }
+                    let eval = match &items[idx] {
+                        Item::Immediate(ev) => ev.clone(),
+                        Item::Ready {
+                            ctrl,
+                            route,
+                            pkg,
+                            exe,
+                            bin_args,
+                            is_ws_tier,
+                            spec,
+                        } => eval_planted_against_binary(
+                            workspace_root,
+                            ctrl,
+                            route,
+                            pkg,
+                            exe,
+                            bin_args,
+                            *is_ws_tier,
+                            spec,
+                        )
+                        .unwrap_or_else(|detail| ControlEval::Stale { detail }),
+                    };
+                    out.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push((idx, eval));
+                }
+            });
+        }
+    });
+
+    let mut pairs = out
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pairs.sort_by_key(|(idx, _)| *idx);
+    pairs.into_iter().map(|(_, ev)| ev).collect()
+}
+
 /// Run a batch of runtime-selected controls with one build per unique test binary and up to
 /// `max_jobs` (clamped `1..=8`) concurrent test processes (`RC2-43`).
 #[allow(clippy::too_many_arguments)]
@@ -1340,12 +1533,13 @@ pub fn run_planted_batch(
         validate_planted_selection(workspace_root, controls, &spec)?;
         let (pkg, tgt, feats, bin_args, is_ws_tier) = route_build_spec(&route, true)
             .ok_or_else(|| format!("control `{ctrl_id}` has no runnable build route"))?;
+        let (pkg, tgt) = (pkg.to_owned(), tgt.to_owned());
         plan.push(PlannedControl {
             ctrl,
             gate_id: gate_id.to_owned(),
             route,
-            pkg: pkg.to_owned(),
-            tgt: tgt.to_owned(),
+            pkg,
+            tgt,
             feats,
             bin_args,
             is_ws_tier,
@@ -1504,6 +1698,7 @@ fn verify_g3_child_receipt(
     control: &Control,
     id: &str,
     stdout: &str,
+    receipts_dir_override: Option<&Path>,
 ) -> ControlEval {
     let Some(filename) = stdout
         .lines()
@@ -1515,9 +1710,13 @@ fn verify_g3_child_receipt(
             detail: format!("reason=mutation-stale {id} missing G3 receipt"),
         };
     };
-    let directory = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
-        .filter(|d| !d.is_empty())
-        .map_or_else(|| PathBuf::from("target/gauntlet/receipts"), PathBuf::from);
+    let directory = receipts_dir_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| {
+            env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
+                .filter(|d| !d.is_empty())
+                .map_or_else(|| PathBuf::from("target/gauntlet/receipts"), PathBuf::from)
+        });
     let (rows, _) = match Relations::load(workspace_root) {
         Ok(registry) => registry,
         Err(e) => {
@@ -1599,7 +1798,7 @@ fn run_legacy_cargo_mutation(
     if let MutationRoute::WorkspaceTier { gate_filter, .. } = route
         && let Some(id) = gate_filter.strip_prefix("mutant:")
     {
-        return verify_g3_child_receipt(workspace_root, control, id, &stdout);
+        return verify_g3_child_receipt(workspace_root, control, id, &stdout, None);
     }
 
     let runtime = stderr

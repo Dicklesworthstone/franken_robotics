@@ -7,12 +7,7 @@
 //! and never reads `first_milestone`.
 
 #[cfg(all(
-    any(
-        feature = "gauntlet-mutations",
-        feature = "nc-omit-805",
-        feature = "nc-key-in-required",
-        feature = "nc-append-990"
-    ),
+    any(feature = "gauntlet-mutations", feature = "planted"),
     not(debug_assertions)
 ))]
 compile_error!("frob-verbs gauntlet mutation features are forbidden in release builds");
@@ -902,8 +897,7 @@ fn push_kind_refusals(
             for c in [701, 702, 703, 704, 720, 723, 724, 761, 802, 803] {
                 add(c, origin);
             }
-            #[cfg(not(feature = "nc-omit-805"))]
-            if !key_optional {
+            if !key_optional && !frob_core::planted!(crate::planted::CATALOG, "nc-omit-805") {
                 add(805, origin);
             }
         }
@@ -916,8 +910,9 @@ fn push_kind_refusals(
             }
         }
     }
-    #[cfg(feature = "nc-append-990")]
-    add(990, origin);
+    if frob_core::planted!(crate::planted::CATALOG, "nc-append-990") {
+        add(990, origin);
+    }
 
     if kind == Kind::Read && paginated {
         add(806, RefusalOrigin::Field("paginated"));
@@ -1195,7 +1190,7 @@ impl VerbEntry {
         derive_input_schema_json(
             &EntryView::from_static(self),
             raw_input_schema,
-            cfg!(feature = "nc-key-in-required"),
+            frob_core::planted!(crate::planted::CATALOG, "nc-key-in-required"),
         )
     }
 
@@ -1249,7 +1244,7 @@ impl OwnedVerbEntry {
         derive_input_schema_json(
             &EntryView::from_owned(self),
             raw_input_schema,
-            cfg!(feature = "nc-key-in-required"),
+            frob_core::planted!(crate::planted::CATALOG, "nc-key-in-required"),
         )
     }
 

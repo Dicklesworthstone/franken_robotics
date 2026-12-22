@@ -3,9 +3,12 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(all(feature = "conformance", not(debug_assertions)))]
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
 compile_error!(
-    "frob-algebra: conformance mutation features are forbidden in release builds (N38b-04)"
+    "frob-algebra: conformance and planted features are forbidden in release builds (N38b-04, RC2-43)"
 );
 
 pub mod blocks;
@@ -13,6 +16,9 @@ pub mod dense;
 pub mod field;
 pub mod group;
 pub mod isotypic_block;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod reynolds;
 pub mod symmetry;
 

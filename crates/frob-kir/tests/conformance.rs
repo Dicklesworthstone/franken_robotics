@@ -114,9 +114,8 @@ fn contract_toml_validates_against_strict_toml_and_refusal_registry() {
         }
     }
     assert!(
-        manifest_features.contains(&"conformance")
-            && manifest_features.contains(&"skip-sum-dim-check"),
-        "frob-kir Cargo.toml must declare core conformance features"
+        manifest_features.contains(&"conformance") && manifest_features.contains(&"planted"),
+        "frob-kir Cargo.toml must declare core conformance and planted features"
     );
     for name in manifest_features {
         let mut feature = Fields::new(features.require_table(name).unwrap(), name);

@@ -13,7 +13,8 @@ use frob_conformance::compendium::{
     rat::{Rat, r, ri},
 };
 use frob_conformance::control_runner::{
-    MutationRoute, inspect_cargo_args, mutation::resolve_mutation_route,
+    MutationRoute, inspect_cargo_args,
+    mutation::{crate_uses_planted, is_compile_time_feature_defect, resolve_mutation_route},
 };
 use frob_conformance::counterexamples::SeedMap;
 use frob_conformance::gates_v0::GateRegistry;
@@ -103,7 +104,13 @@ fn time_contact_registry_and_mutation_routes() {
             }
         );
         let args = inspect_cargo_args(root(), &route, true);
-        let features = format!("gauntlet-mutations,{owner}/{}", plant.feature);
+        let features = if crate_uses_planted(root(), owner)
+            && !is_compile_time_feature_defect(root(), owner, &plant.feature)
+        {
+            "planted".to_owned()
+        } else {
+            format!("gauntlet-mutations,{owner}/{}", plant.feature)
+        };
         assert!(
             args.windows(2)
                 .any(|p| p == ["--features", features.as_str()])

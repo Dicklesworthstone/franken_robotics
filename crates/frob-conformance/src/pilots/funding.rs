@@ -1214,7 +1214,7 @@ fn check_kill_gate_and_fund(
 // as a named mechanism. An independent early refusal in the scanner would
 // still catch NC-0557 with the actual funding rule disabled.
 fn missing_pilot(mechanism: &str, detail: String) -> MechanismFunding {
-    let verdict = if cfg!(feature = "plant-fund-without-pilot") {
+    let verdict = if frob_core::planted!(crate::planted::CATALOG, "plant-fund-without-pilot") {
         MechanismVerdict::Fundable {
             provisional: false,
             queued_for_referee: false,

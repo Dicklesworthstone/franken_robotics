@@ -27,8 +27,11 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(all(feature = "conformance", not(debug_assertions)))]
-compile_error!("frob-actuate conformance and mutation features are forbidden in release builds");
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
+compile_error!("frob-actuate conformance and planted features are forbidden in release builds");
 
 pub mod balance;
 pub mod bus;
@@ -37,6 +40,9 @@ pub mod convention;
 pub mod envelope;
 pub mod ladder;
 pub mod phs;
+#[cfg(feature = "planted")]
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod port;
 pub mod reference;
 pub mod rows;

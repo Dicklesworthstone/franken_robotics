@@ -250,8 +250,8 @@ EOF
   e2e_assert_eq "clean_${_feat}_single_pass" "${_clean_ok}" "1" --cx "${_cx}" --gate "${_gate}"
 
   _in_workspace e2e_cmd --name "step3_mutant_${_feat}" --expect-exit "0,101" -- \
-    env FROB_TEST_SEED="${E2E_SEED}" \
-    "${CARGO_CORE[@]}" --features "gauntlet-mutations,${_feat}" -- --exact "${_test_fn}" || true
+    env FROB_TEST_SEED="${E2E_SEED}" FROB_PLANTED="frob-core/${_feat}" \
+    "${CARGO_CORE[@]}" --features "planted" -- --exact "${_test_fn}" || true
   e2e_assert_libtest_control "${_feat}" "${_gate}" --exact "${_test_fn}"
   _mut_rc="${E2E_LAST_EXIT}"
   _mut_out="${E2E_WORK_DIR}/step3_${_feat}.combined.out"

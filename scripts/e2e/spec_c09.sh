@@ -63,7 +63,7 @@ mutant() {
             END {if(count!=1 || match_id!~/^NC-[0-9]+$/) exit 1; print match_id}
         ' crates/frob-conformance/registry/controls.toml)"
     fi
-    e2e_cmd --name "$feature" --expect-exit 101 -- "${law[@]}" --features "$feature" -- --test-threads=1 --format=pretty
+    e2e_cmd --name "$feature" --expect-exit 101 -- env "FROB_PLANTED=frob-algebra/$feature" "${law[@]}" --features planted -- --test-threads=1 --format=pretty
     if [ "$dry" != 1 ]; then
         e2e_assert_eq "exit_$feature" "$E2E_LAST_EXIT" 101 --nc "$id"
         e2e_assert_libtest_control "$id" "$gate" "$@"

@@ -2,14 +2,6 @@
 //! [`ClaimProduct`] (BD-005, INV-NUM-06, INV-LEMMA-02).
 //! Determinism D0; prints nothing (L-7); zero `unsafe`.
 
-#[cfg(all(
-    feature = "combine-takes-maximum-class",
-    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
-))]
-compile_error!(
-    "frob_core::evidence mutation features require a debug build with `--features gauntlet-mutations`"
-);
-
 use std::collections::BTreeSet;
 use std::fmt;
 use std::marker::PhantomData;
@@ -907,14 +899,11 @@ impl ClaimProduct {
         );
         let (mut input_set, mut quants) = (BTreeSet::new(), BTreeSet::new());
         for p in parts {
-            #[cfg(feature = "combine-takes-maximum-class")]
-            {
-                raw_min = raw_min.max(p.class);
-            }
-            #[cfg(not(feature = "combine-takes-maximum-class"))]
-            {
-                raw_min = raw_min.meet(p.class);
-            }
+            raw_min = if crate::planted!(crate::planted::CATALOG, "combine-takes-maximum-class") {
+                raw_min.max(p.class)
+            } else {
+                raw_min.meet(p.class)
+            };
             det = det.meet(p.determinism);
             tier = tier.meet(&p.tier);
             reality = reality.meet(&p.reality);

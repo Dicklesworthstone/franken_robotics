@@ -3178,7 +3178,8 @@ success_set_b = ["1/2"]
         let builtins_path = root.join("crates/frob-conformance/src/tiers/builtins.rs");
         let builtins_src = fs::read_to_string(&builtins_path)
             .unwrap_or_else(|e| panic!("failed reading {}: {e}", builtins_path.display()));
-        let mutant_branch_active = builtins_src.contains("feature = \"nc-1884\"");
+        let mutant_branch_active =
+            builtins_src.contains("planted!(crate::planted::CATALOG, \"nc-1884\")");
         assert!(
             builtins_src.contains("checked_mul(i + 1)"),
             "scratch builtins.rs must preserve the clean i*(i+1) branch"
@@ -3218,18 +3219,22 @@ success_set_b = ["1/2"]
         );
         assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
 
-        // Contrast with N38b-30's `stale` / `not-eligible` outcome when the feature declaration
-        // itself is removed from `Cargo.toml`.
+        // Contrast with N38b-30's `stale` / `not-eligible` outcome when the defect entry
+        // itself is removed from `src/planted.rs`.
         let stale_scratch = scratch_workspace_with_ka("ka226-stale-contrast", "");
         let manifest_dst = stale_scratch.join("crates/frob-conformance/Cargo.toml");
-        fs::create_dir_all(manifest_dst.parent().expect("manifest parent")).expect("mkdir");
+        let planted_dst = stale_scratch.join("crates/frob-conformance/src/planted.rs");
+        fs::create_dir_all(planted_dst.parent().expect("planted parent")).expect("mkdir");
         let live_manifest =
             fs::read_to_string(root.join("crates/frob-conformance/Cargo.toml")).expect("manifest");
-        let without_nc1884 = live_manifest.replace("nc-1884 = [\"conformance\"]\n", "");
-        fs::write(&manifest_dst, without_nc1884).expect("write manifest without nc-1884");
+        fs::write(&manifest_dst, live_manifest).expect("write manifest");
+        let live_planted = fs::read_to_string(root.join("crates/frob-conformance/src/planted.rs"))
+            .expect("planted.rs");
+        let without_nc1884 = live_planted.replace("\"nc-1884\",", "");
+        fs::write(&planted_dst, without_nc1884).expect("write planted.rs without nc-1884");
         assert!(
             check_manifest_declares_feature(&stale_scratch, "frob-conformance", "nc-1884").is_err(),
-            "removing nc-1884 from Cargo.toml must fail manifest check (stale / not-eligible)"
+            "removing nc-1884 from src/planted.rs must fail catalog check (stale / not-eligible)"
         );
 
         panic!(

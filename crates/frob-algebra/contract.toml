@@ -26,27 +26,4 @@ testkit-projectors = { tier = "S", dev_only = true }
 # Development harness for the gated block implementation.
 testkit = { tier = "S", dev_only = true, kill = "KILL-MARROW-BLOCKS" }
 conformance = { tier = "S", dev_only = true }
-ka-043 = { tier = "S", dev_only = true }
-ka-044 = { tier = "S", dev_only = true }
-ka-045 = { tier = "S", dev_only = true }
-ka-046 = { tier = "S", dev_only = true }
-cx-021 = { tier = "S", dev_only = true }
-cx-022 = { tier = "S", dev_only = true }
-f32-shell = { tier = "S", dev_only = true }
-wrong-congruence = { tier = "S", dev_only = true }
-ka-055 = { tier = "S", dev_only = true }
-ka-056 = { tier = "S", dev_only = true }
-ka-057 = { tier = "S", dev_only = true }
-cx-026 = { tier = "S", dev_only = true }
-negative-curvature = { tier = "S", dev_only = true }
-wrong-dual = { tier = "S", dev_only = true }
-non-idempotent = { tier = "S", dev_only = true }
-wrong-jordan = { tier = "S", dev_only = true }
-wrong-gradient = { tier = "S", dev_only = true }
-wrong-impulse = { tier = "S", dev_only = true }
-cx-032 = { tier = "S", dev_only = true }
-ka-066 = { tier = "S", dev_only = true }
-ka-068 = { tier = "S", dev_only = true }
-ka-069 = { tier = "S", dev_only = true }
-ka-070 = { tier = "S", dev_only = true }
-ka-071 = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }

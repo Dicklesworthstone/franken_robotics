@@ -1639,8 +1639,14 @@ fn cx_014_claim_product_weakest_input_wins() {
     let core_cargo = fs::read_to_string(ws.join("crates/frob-core/Cargo.toml"))
         .expect("read frob-core Cargo.toml");
     assert!(
-        core_cargo.contains("combine-takes-maximum-class = [\"gauntlet-mutations\"]"),
-        "frob-core/Cargo.toml must declare combine-takes-maximum-class under gauntlet-mutations"
+        core_cargo.contains("planted = [\"conformance\", \"gauntlet-mutations\"]"),
+        "frob-core/Cargo.toml must declare planted under conformance and gauntlet-mutations"
+    );
+    let catalog = frob_conformance::control_runner::load_crate_planted_catalog(&ws, "frob-core")
+        .expect("load frob-core planted catalog");
+    assert!(
+        catalog.contains("combine-takes-maximum-class"),
+        "frob-core/src/planted.rs must list combine-takes-maximum-class"
     );
 
     let (cxs, _) = Counterexamples::load(&ws).expect("load cxs");

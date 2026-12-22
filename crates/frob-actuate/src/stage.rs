@@ -43,7 +43,7 @@ pub fn integrate(
     let k = model.torque_constant.value() / j;
     let (w, i, u) = (omega.value(), current.value(), target.value());
 
-    let (w_next, i_next) = if cfg!(feature = "cx-262") {
+    let (w_next, i_next) = if frob_core::planted!(crate::planted::CATALOG, "cx-262") {
         // NC-0412: Euler with the newly computed current driving the shaft.
         let next = i + h * a * (u - i);
         (w + h * (k * next - c * w), next)

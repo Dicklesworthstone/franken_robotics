@@ -538,8 +538,9 @@ impl<'a> Parser<'a> {
             _ => a.cmp(&b),
         });
 
-        #[cfg(any(feature = "dup-first-wins", feature = "dup-last-wins"))]
-        {
+        let dup_first = crate::planted!(crate::planted::CATALOG, "dup-first-wins");
+        let dup_last = crate::planted!(crate::planted::CATALOG, "dup-last-wins");
+        if dup_first || dup_last {
             let mut keep = vec![true; members.len()];
             for w in order.windows(2) {
                 let (Some(&i0), Some(&i1)) = (w.first(), w.get(1)) else {
@@ -548,11 +549,7 @@ impl<'a> Parser<'a> {
                 if let (Some(a), Some(b)) = (members.get(i0), members.get(i1))
                     && self.cmp_key(a) == self.cmp_key(b)
                 {
-                    let drop_idx = if cfg!(feature = "dup-first-wins") {
-                        i1
-                    } else {
-                        i0
-                    };
+                    let drop_idx = if dup_first { i1 } else { i0 };
                     if let Some(slot) = keep.get_mut(drop_idx) {
                         *slot = false;
                     }
@@ -565,60 +562,54 @@ impl<'a> Parser<'a> {
                 .collect();
         }
 
-        #[cfg(not(any(feature = "dup-first-wins", feature = "dup-last-wins")))]
-        {
-            // Pick the earliest duplicate occurrence (smallest second index, tie-broken by first)
-            // so the reported member and offsets are D0-deterministic across all inputs.
-            let mut earliest: Option<(usize, usize)> = None;
-            for w in order.windows(2) {
-                let (Some(&i0), Some(&i1)) = (w.first(), w.get(1)) else {
-                    continue;
-                };
-                if let (Some(a), Some(b)) = (members.get(i0), members.get(i1))
-                    && self.cmp_key(a) == self.cmp_key(b)
-                    && earliest.is_none_or(|best| i1 < best.1 || (i1 == best.1 && i0 < best.0))
-                {
-                    earliest = Some((i0, i1));
-                }
-            }
-            if let Some((fi, si)) = earliest
-                && let (Some(first), Some(second)) = (members.get(fi), members.get(si))
+        // Pick the earliest duplicate occurrence (smallest second index, tie-broken by first)
+        // so the reported member and offsets are D0-deterministic across all inputs.
+        let mut earliest: Option<(usize, usize)> = None;
+        for w in order.windows(2) {
+            let (Some(&i0), Some(&i1)) = (w.first(), w.get(1)) else {
+                continue;
+            };
+            if let (Some(a), Some(b)) = (members.get(i0), members.get(i1))
+                && self.cmp_key(a) == self.cmp_key(b)
+                && earliest.is_none_or(|best| i1 < best.1 || (i1 == best.1 && i0 < best.0))
             {
-                // Keep the document-earliest duplicate by second-key offset (tie-broken by first)
-                // even when an inner object closes before an enclosing object with an earlier duplicate.
-                let replaces = match &self.duplicate_fault {
-                    None => true,
-                    Some(existing) => {
-                        let existing_first = existing
-                            .duplicate
-                            .as_ref()
-                            .map_or(usize::MAX, |d| d.first_offset);
-                        (second.name_span.start, first.name_span.start)
-                            < (existing.offset, existing_first)
-                    }
-                };
-                if replaces {
-                    self.duplicate_fault = Some(AdmissionFault::duplicate_member(
-                        first.name.clone(),
-                        first.name_span.start,
-                        second.name_span.start,
-                        self.pointer(),
-                    ));
-                }
+                earliest = Some((i0, i1));
             }
-            members
         }
+        if let Some((fi, si)) = earliest
+            && let (Some(first), Some(second)) = (members.get(fi), members.get(si))
+        {
+            // Keep the document-earliest duplicate by second-key offset (tie-broken by first)
+            // even when an inner object closes before an enclosing object with an earlier duplicate.
+            let replaces = match &self.duplicate_fault {
+                None => true,
+                Some(existing) => {
+                    let existing_first = existing
+                        .duplicate
+                        .as_ref()
+                        .map_or(usize::MAX, |d| d.first_offset);
+                    (second.name_span.start, first.name_span.start)
+                        < (existing.offset, existing_first)
+                }
+            };
+            if replaces {
+                self.duplicate_fault = Some(AdmissionFault::duplicate_member(
+                    first.name.clone(),
+                    first.name_span.start,
+                    second.name_span.start,
+                    self.pointer(),
+                ));
+            }
+        }
+        members
     }
 
     fn cmp_key<'b>(&'b self, member: &'b Member<'a>) -> &'b str {
-        #[cfg(feature = "skip-escape-decode")]
-        {
+        if crate::planted!(crate::planted::CATALOG, "skip-escape-decode") {
             self.text
                 .get(member.name_span.start..member.name_span.end)
                 .unwrap_or(member.name.as_str())
-        }
-        #[cfg(not(feature = "skip-escape-decode"))]
-        {
+        } else {
             member.name.as_str()
         }
     }

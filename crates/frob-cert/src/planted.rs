@@ -1,5 +1,18 @@
 //! Standalone planted-defect selector for `frob-cert` (`RC2-43`, zero deps).
 pub const INVALID_EXIT_CODE: i32 = 97;
+#[cfg(feature = "planted")]
+pub const CATALOG: Catalog = Catalog {
+    crate_name: "frob-cert",
+    ids: &[
+        "nc-skip-key-order",
+        "nc-blake3-fixed-counter",
+        "nc-interval-mul-nearest",
+        "nc-dup-key-first-wins",
+        "shortcut-accept-on-hashes",
+        "nc-omit-policy-class",
+    ],
+    aliases: &[],
+};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Catalog {
     pub crate_name: &'static str,

@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::control_runner::mutation::{
-    MutationRoute, check_manifest_declares_feature, resolve_mutation_route,
+    MutationRoute, build_test_executable_once, check_manifest_declares_feature,
+    resolve_mutation_route,
 };
 use frob_conformance::control_runner::{
     ControlRunnerConfig, ControlStatus, check_mutation_guard, run_controls_for_gate_default,
@@ -142,29 +143,27 @@ fn verify_thesis_control_caught(nc_id: &str, ka_id: &str, expected_mutant_tokens
     let target_dir = shared_control_target_dir();
     let receipts_dir = scratch_dir(&format!("receipts-{ka_id}"));
 
-    // 1. Clean build of the exact row must pass.
-    let manifest = root.join("Cargo.toml");
-    let clean_out = Command::new("cargo")
-        .args([
-            "test",
-            "--manifest-path",
-            &manifest.to_string_lossy(),
-            "--offline",
-            "-p",
-            "frob-conformance",
-            "--test",
-            "g1_known_answers",
-            "--",
-            ka_id,
-        ])
-        .current_dir(&root)
+    // 1. Clean run (no defect selected) of the exact row using the cached `--features planted`
+    //    test binary must pass; Step 2 reuses the exact same build via `BUILD_CACHE` (RC2-43).
+    let (exe, _) = build_test_executable_once(
+        &root,
+        "frob-conformance",
+        "g1_known_answers",
+        "planted",
+        &target_dir,
+        true,
+    )
+    .expect("build g1_known_answers once with --features planted");
+    let clean_out = Command::new(&exe) // ubs:ignore - Cargo compiler-artifact test executable
+        .arg(ka_id)
+        .current_dir(root.join("crates/frob-conformance"))
+        .env("CARGO_MANIFEST_DIR", root.join("crates/frob-conformance"))
+        .env("CARGO_PKG_NAME", "frob-conformance")
         .env("FROB_TEST_SEED", "0")
         .env("FROB_GAUNTLET_RECEIPTS_DIR", &receipts_dir)
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env("CARGO_BUILD_BUILD_DIR", &target_dir)
-        .env("CARGO_TERM_COLOR", "never")
+        .env_remove(frob_core::planted::ENV_VAR)
         .output()
-        .expect("invoke cargo for clean g1_known_answers");
+        .expect("invoke g1_known_answers binary for clean baseline");
     let clean_stdout = String::from_utf8_lossy(&clean_out.stdout);
     let clean_stderr = String::from_utf8_lossy(&clean_out.stderr);
     assert!(
@@ -375,66 +374,62 @@ fn seven_records_validate() {
             .join("\n")
     );
 
-    // AC4 compile-fail probes (N38b-04 guard): each `nc-0665`..`nc-0671` MUST fail to compile
+    // AC4 compile-fail probes (N38b-04 / RC2-43 guard): `planted` MUST fail to compile
     // (a) without `gauntlet-mutations` in debug, and (b) under release (`-O`, no debug_assertions).
     let lib_rs = root.join("crates/frob-conformance/src/lib.rs");
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let out_dir = scratch_dir("rustc-guard");
 
-    for &(_, _, feat, _) in THESIS_CONTROLS {
-        let feat_cfg = format!("feature=\"{feat}\"");
+    // (a) Without umbrella (`gauntlet-mutations`), with debug_assertions enabled.
+    let no_umbrella = Command::new(&rustc)
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--crate-name",
+            "frob_conformance_guard_no_umbrella",
+            "-C",
+            "debug-assertions=on",
+            "--cfg",
+            "feature=\"planted\"",
+            "--out-dir",
+        ])
+        .arg(&out_dir)
+        .arg(&lib_rs)
+        .output()
+        .expect("invoke rustc without umbrella");
+    let stderr_a = String::from_utf8_lossy(&no_umbrella.stderr);
+    assert!(
+        !no_umbrella.status.success() && stderr_a.contains("requires `gauntlet-mutations`"),
+        "compiling with planted alone (no umbrella) MUST fail with compile_error!; stderr:\n{stderr_a}"
+    );
 
-        // (a) Without umbrella (`gauntlet-mutations`), with debug_assertions enabled.
-        let no_umbrella = Command::new(&rustc)
-            .args([
-                "--edition",
-                "2024",
-                "--crate-type",
-                "lib",
-                "--crate-name",
-                "frob_conformance_guard_no_umbrella",
-                "-C",
-                "debug-assertions=on",
-                "--cfg",
-                &feat_cfg,
-                "--out-dir",
-            ])
-            .arg(&out_dir)
-            .arg(&lib_rs)
-            .output()
-            .expect("invoke rustc without umbrella");
-        let stderr_a = String::from_utf8_lossy(&no_umbrella.stderr);
-        assert!(
-            !no_umbrella.status.success() && stderr_a.contains("requires `gauntlet-mutations`"),
-            "compiling with {feat} alone (no umbrella) MUST fail with compile_error!; stderr:\n{stderr_a}"
-        );
-
-        // (b) Release profile (`-O`, debug_assertions off) even WITH umbrella.
-        let release = Command::new(&rustc)
-            .args([
-                "--edition",
-                "2024",
-                "--crate-type",
-                "lib",
-                "--crate-name",
-                "frob_conformance_guard_release",
-                "-O",
-                "--cfg",
-                "feature=\"gauntlet-mutations\"",
-                "--cfg",
-                &feat_cfg,
-                "--out-dir",
-            ])
-            .arg(&out_dir)
-            .arg(&lib_rs)
-            .output()
-            .expect("invoke rustc release");
-        let stderr_b = String::from_utf8_lossy(&release.stderr);
-        assert!(
-            !release.status.success() && stderr_b.contains("requires `gauntlet-mutations`"),
-            "compiling with {feat} under release (-O) MUST fail with compile_error!; stderr:\n{stderr_b}"
-        );
-    }
+    // (b) Release profile (`-O`, debug_assertions off) even WITH umbrella.
+    let release = Command::new(&rustc)
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--crate-name",
+            "frob_conformance_guard_release",
+            "-O",
+            "--cfg",
+            "feature=\"gauntlet-mutations\"",
+            "--cfg",
+            "feature=\"planted\"",
+            "--out-dir",
+        ])
+        .arg(&out_dir)
+        .arg(&lib_rs)
+        .output()
+        .expect("invoke rustc release");
+    let stderr_b = String::from_utf8_lossy(&release.stderr);
+    assert!(
+        !release.status.success() && stderr_b.contains("forbidden in release builds"),
+        "compiling with planted under release (-O) MUST fail with compile_error!; stderr:\n{stderr_b}"
+    );
 }
 
 // ============================================================================

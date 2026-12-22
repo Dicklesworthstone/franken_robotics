@@ -38,6 +38,11 @@ def require(condition: bool, key: str, problem: str) -> None:
         raise ValueError(f"{key}: {problem}")
 
 
+def session_id(value: str) -> str:
+    """Match register::validate::is_session_implementer (INV-GAUNT-05)."""
+    return value.strip().removeprefix("session:")
+
+
 def read_seeds(text: str) -> dict[str, str]:
     seeds: dict[str, str] = {}
     for raw in text.splitlines():
@@ -118,9 +123,9 @@ def verify_adr(root: Path, row: dict, entry: dict) -> None:
     session = entry["session"].strip()
     recorded = field("Recording session", "missing or repeated recording session")
     excluded = field("Implementer sessions excluded", "missing or repeated exclusions")
+    excluded_ids = {session_id(s.strip().strip("`")) for s in excluded.split(",")}
     require(
-        recorded == f"`{session}`"
-        and session not in {s.strip() for s in excluded.strip("`").split(",")},
+        recorded == f"`{session}`" and session_id(session) not in excluded_ids,
         key,
         "invalid ADR recording session",
     )
@@ -196,7 +201,7 @@ def inspect(
             for part in rows[name]["part"]
         ]
         implementers = {
-            token.strip()
+            session_id(token)
             for part in parts
             for token in part.get("recorded", {}).get("implemented_by", "").split(",")
             if token.strip()
@@ -207,7 +212,7 @@ def inspect(
         outcomes = []
         cited = set()
         for entry in entries:
-            session = entry["session"].strip()
+            session = session_id(entry["session"])
             require(
                 bool(session) and session not in implementers,
                 key,

@@ -235,6 +235,33 @@ class DecisionTests(unittest.TestCase):
                 self.inspect()
             part["recorded"] = {}
 
+    def test_session_prefix_alone_is_not_an_identity(self):
+        self.entry["session"] = "session:"
+        self.adr.write_text(adr_text(self.gate, session="session:"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "recording session"):
+            self.inspect()
+
+    def test_recorder_alias_cannot_hide_in_read_gate(self):
+        part = self.index["GATE-CORTEX-02"]["part"][0]
+        for session, implementer in (("review", "session:review"), ("session:review", "review")):
+            with self.subTest(session=session):
+                self.entry["session"] = session
+                self.adr.write_text(adr_text(self.gate, session=session), encoding="utf-8")
+                part["recorded"] = {"implemented_by": f"other, {implementer}-2"}
+                self.assertEqual(self.inspect(), ["fired"])
+                part["recorded"] = {"implemented_by": f"other, {implementer}"}
+                with self.assertRaisesRegex(ValueError, "recording session"):
+                    self.inspect()
+
+    def test_recorder_alias_cannot_hide_in_adr(self):
+        for session, implementer in (("review", "session:review"), ("session:review", "review")):
+            with self.subTest(session=session):
+                self.entry["session"] = session
+                self.adr.write_text(adr_text(self.gate, session=session, excluded=f"other, {implementer}"),
+                                    encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "ADR recording session"):
+                    self.inspect()
+
     def test_every_reading_checked(self):
         self.adr.write_text(adr_text(self.gate, "deferred"), encoding="utf-8")
         self.gate["decision"] = [

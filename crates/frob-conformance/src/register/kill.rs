@@ -25,7 +25,9 @@ use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
 use crate::reasons::HarnessReason;
 use crate::register::row::{Status, parse_milestone_ord};
-use crate::register::validate::{GateRow, Part, Register, ValidationContext, Violation};
+use crate::register::validate::{
+    GateRow, Part, Register, ValidationContext, Violation, is_session_implementer,
+};
 
 /// Canonical directory for all decision ADRs (`docs/adr/`, never `docs/delivery/adr/`).
 pub const DECISION_ADR_DIR: &str = "docs/adr";
@@ -765,7 +767,7 @@ fn parse_decision_entry(
     let session = f
         .require_str("session")
         .map_err(|e| toml_err("decision.session", e))?;
-    if session.trim().is_empty() {
+    if matches!(session.trim(), "" | "session:") {
         return Err(f.fail(vec![Violation::from_harness(
             HarnessReason::SelfCertified,
             Some(gate_id.to_owned()),
@@ -1198,7 +1200,10 @@ fn validate_single_kill_row(
 
         // 4. Implementer-session separation (`self-certified`, INV-GAUNT-05).
         let sess = entry.session.trim();
-        if implementers.contains(sess) {
+        if implementers
+            .iter()
+            .any(|ids| is_session_implementer(sess, ids))
+        {
             out.push(Violation::from_harness(
                 HarnessReason::SelfCertified,
                 Some(g.id.clone()),
@@ -3322,13 +3327,28 @@ reads = []
 decision = {{ outcome = "not-fired", adr = "docs/adr/ADR-KILL-IMP-M2.md", date = "2027-02-01", session = "sess-author", receipts = ["{rhex}"] }}
 "#
         );
-        let errs = parse_and_validate_bytes(src.as_bytes(), "impl.toml", &ctx)
-            .expect_err("implementer recording decision ADR must be refused");
-        assert!(
-            errs.iter()
-                .any(|v| v.harness_reason == Some(HarnessReason::SelfCertified)),
-            "expected self-certified refusal, got {errs:?}"
-        );
+        let check = |recorder: &str, ctx: &ValidationContext| {
+            let input = src.replace("sess-author", recorder);
+            parse_and_validate_bytes(input.as_bytes(), "impl.toml", ctx)
+        };
+        check("session:sess-author-2", &ctx).expect("distinct recorder");
+        for recorder in ["sess-author", "session:sess-author", "session:"] {
+            let errs = check(recorder, &ctx).expect_err("implementer or missing recorder");
+            assert!(
+                errs.iter()
+                    .any(|v| v.harness_reason == Some(HarnessReason::SelfCertified)),
+                "expected self-certified refusal for {recorder}, got {errs:?}"
+            );
+        }
+        ctx.kill.implementers_by_gate.clear();
+        ctx.kill
+            .global_implementers
+            .insert("other, session:sess-author".to_owned());
+        let errs = check("sess-author", &ctx).expect_err("prefixed implementer in session list");
+        assert!(errs.iter().any(|v| {
+            v.harness_reason == Some(HarnessReason::SelfCertified)
+                && v.field.as_deref() == Some("decision.session")
+        }));
     }
 
     #[test]

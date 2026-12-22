@@ -541,11 +541,8 @@ pub fn validate_bundle_value(
         if bounded_lp {
             validate_fixed_lp_domain(val.get("domain").unwrap(), "domain")?;
         }
-        if finite_game_p {
+        if finite_game_p || alias_pair_p {
             finite_game::validate_raw_domain(val.get("domain").unwrap(), "domain")?;
-        }
-        if alias_pair_p {
-            alias_pair::validate_raw_domain(val.get("domain").unwrap(), "domain")?;
         }
         Some(parse_domain(val.get("domain").unwrap(), "domain")?)
     };
@@ -667,16 +664,8 @@ pub fn validate_bundle_value(
             (offered_query_bytes, "offered_query.domain"),
         ] {
             if let Some(bytes) = bytes {
-                let rq = parse_non_canonical(bytes, limits).map_err(|e| {
-                    rej(
-                        RuleId::QueryMismatch,
-                        "query.bytes",
-                        format!("query must be valid JSON: {e}"),
-                    )
-                })?;
-                let rd = rq
-                    .get("domain")
-                    .ok_or_else(|| rej(RuleId::QueryDomain, path, "query is missing its domain"))?;
+                let rq = parse_query_json(bytes, false, limits)?;
+                let rd = qget(&rq, "domain", RuleId::QueryDomain, path)?;
                 validate_fixed_lp_domain(rd, path)?;
             }
         }
@@ -717,21 +706,9 @@ pub fn validate_bundle_value(
             limits,
             prebound_domain,
         )?;
-        let embedded = parse_canonical(query.bytes.as_bytes(), limits).map_err(|e| {
-            rej(
-                RuleId::QueryMismatch,
-                "query.bytes",
-                format!("embedded query must be canonical JSON: {e}"),
-            )
-        })?;
+        let embedded = parse_query_json(query.bytes.as_bytes(), true, limits)?;
         if let Some(offered) = offered_query_bytes {
-            let offered = parse_non_canonical(offered, limits).map_err(|e| {
-                rej(
-                    RuleId::QueryMismatch,
-                    "query.bytes",
-                    format!("offered query is not valid JSON: {e}"),
-                )
-            })?;
+            let offered = parse_query_json(offered, false, limits)?;
             ensure!(same_canon(&offered, &embedded) => QueryMismatch, "query.bytes",
                 "offered query differs from the complete embedded query");
         }
@@ -883,6 +860,33 @@ fn check_closed_keys(
     Ok(())
 }
 
+fn qget<'a>(
+    obj: &'a JsonValue,
+    key: &str,
+    rule: RuleId,
+    path: &str,
+) -> Result<&'a JsonValue, RuleRejection> {
+    obj.get(key)
+        .ok_or_else(|| rej(rule, path, format!("missing {key}")))
+}
+
+fn missing<'a>(obj: &'a JsonValue, key: &str, path: &str) -> Result<&'a JsonValue, RuleRejection> {
+    qget(obj, key, RuleId::SchemaMissingField, path)
+}
+
+fn parse_query_json(
+    bytes: &[u8],
+    canonical: bool,
+    limits: &Limits,
+) -> Result<JsonValue, RuleRejection> {
+    let res = if canonical {
+        parse_canonical(bytes, limits)
+    } else {
+        parse_non_canonical(bytes, limits)
+    };
+    res.map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))
+}
+
 fn req_obj<'a>(
     val: &'a JsonValue,
     allowed: &[&str],
@@ -900,22 +904,13 @@ fn req_obj<'a>(
 }
 
 fn req_str<'a>(obj: &'a JsonValue, key: &str, path: &str) -> Result<&'a str, RuleRejection> {
-    obj.get(key)
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaMissingField,
-                path,
-                format!("missing required field {path:?}"),
-            )
-        })?
-        .as_str()
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                path,
-                format!("{path:?} must be a string"),
-            )
-        })
+    missing(obj, key, path)?.as_str().ok_or_else(|| {
+        rej(
+            RuleId::SchemaFieldType,
+            path,
+            format!("{path:?} must be a string"),
+        )
+    })
 }
 
 fn req_non_empty_str<'a>(
@@ -940,22 +935,13 @@ fn req_arr_field<'a>(
     key: &str,
     path: &str,
 ) -> Result<&'a [JsonValue], RuleRejection> {
-    obj.get(key)
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaMissingField,
-                path,
-                format!("missing required field {path:?}"),
-            )
-        })?
-        .as_arr()
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                path,
-                format!("{path:?} must be an array"),
-            )
-        })
+    missing(obj, key, path)?.as_arr().ok_or_else(|| {
+        rej(
+            RuleId::SchemaFieldType,
+            path,
+            format!("{path:?} must be an array"),
+        )
+    })
 }
 
 fn parse_opt_class(obj: &JsonValue, key: &str, path: &str) -> Result<Option<Class>, RuleRejection> {
@@ -1304,15 +1290,11 @@ fn parse_bound_interval_box_domain(
             "the actual scalar-constraint DAG must travel in the bundle",
         )
     })?;
-    let query = parse_canonical(embedded, limits)
-        .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
+    let query = parse_query_json(embedded, true, limits)?;
     interval_box::bind_raw_statement(&query, &proof.payload, dag, domain)?;
     if let Some(bytes) = offered {
-        let offered = parse_non_canonical(bytes, limits)
-            .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
-        let od = offered
-            .get("domain")
-            .ok_or_else(|| rej(RuleId::QueryDomain, "domain", "query is missing its domain"))?;
+        let offered = parse_query_json(bytes, false, limits)?;
+        let od = qget(&offered, "domain", RuleId::QueryDomain, "domain")?;
         interval_box::validate_domain_shape(od, "offered_query.domain")?;
         ensure!(same_canon(od, domain) => QueryDomain, "domain",
             "offered query and bundle must contain the identical full parameter box");
@@ -1330,14 +1312,11 @@ fn parse_bound_lp_interval_domain(
     offered: Option<&[u8]>,
     limits: &Limits,
 ) -> Result<Domain, RuleRejection> {
-    let query = parse_canonical(embedded, limits)
-        .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
+    let query = parse_query_json(embedded, true, limits)?;
     lp_farkas_interval::bind_raw_statement(&query, payload)?;
     lp_farkas_interval::validate_domain_shape(domain, "domain")?;
     let check_domain = |q: &JsonValue| -> Result<(), RuleRejection> {
-        let qd = q
-            .get("domain")
-            .ok_or_else(|| rej(RuleId::QueryDomain, "domain", "query is missing its domain"))?;
+        let qd = qget(q, "domain", RuleId::QueryDomain, "domain")?;
         lp_farkas_interval::validate_domain_shape(qd, "query.domain")?;
         ensure!(same_canon(qd, domain) => QueryDomain, "domain",
             "affine LP query and bundle must contain the identical raw interval");
@@ -1345,10 +1324,7 @@ fn parse_bound_lp_interval_domain(
     };
     check_domain(&query)?;
     if let Some(bytes) = offered {
-        check_domain(
-            &parse_non_canonical(bytes, limits)
-                .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?,
-        )?;
+        check_domain(&parse_query_json(bytes, false, limits)?)?;
     }
     lp_farkas_interval::parse_bounded_domain(domain, limits)
 }
@@ -1357,13 +1333,7 @@ fn parse_domain(val: &JsonValue, path: &str) -> Result<Domain, RuleRejection> {
     req_obj(val, &["cell", "chart", "closed", "unit"], path)?;
     let chart = req_non_empty_str(val, "chart", &format!("{path}.chart"))?.into();
     let cp = format!("{path}.cell");
-    let cell = val.get("cell").ok_or_else(|| {
-        rej(
-            RuleId::SchemaMissingField,
-            &cp,
-            "missing required field 'domain.cell'",
-        )
-    })?;
+    let cell = missing(val, "cell", &cp)?;
     req_obj(
         cell,
         &[
@@ -1378,20 +1348,8 @@ fn parse_domain(val: &JsonValue, path: &str) -> Result<Domain, RuleRejection> {
         ],
         &cp,
     )?;
-    let lo_v = cell.get("lo").ok_or_else(|| {
-        rej(
-            RuleId::SchemaMissingField,
-            format!("{cp}.lo"),
-            "missing required field 'domain.cell.lo'",
-        )
-    })?;
-    let hi_v = cell.get("hi").ok_or_else(|| {
-        rej(
-            RuleId::SchemaMissingField,
-            format!("{cp}.hi"),
-            "missing required field 'domain.cell.hi'",
-        )
-    })?;
+    let lo_v = missing(cell, "lo", &format!("{cp}.lo"))?;
+    let hi_v = missing(cell, "hi", &format!("{cp}.hi"))?;
     let lo = parse_rational_coord_list(lo_v, &format!("{cp}.lo"))?;
     let hi = parse_rational_coord_list(hi_v, &format!("{cp}.hi"))?;
     ensure!(lo.len() == hi.len() => SchemaFieldType, &cp,
@@ -1722,24 +1680,12 @@ fn validate_query_match(
     limits: &Limits,
     prebound_domain: Option<&JsonValue>,
 ) -> Result<(), RuleRejection> {
-    let q_val = parse_non_canonical(offered_query_bytes, limits).map_err(|e| {
-        rej(
-            RuleId::QueryMismatch,
-            "query.bytes",
-            format!("offered query is not valid JSON: {e}"),
-        )
-    })?;
+    let q_val = parse_query_json(offered_query_bytes, false, limits)?;
     ensure!(q_val.as_obj().is_some() => QueryMismatch, "query.bytes", "offered query must be a JSON object");
     let q_quantifiers = extract_query_quantifiers(&q_val)?;
     ensure!(q_quantifiers == claim.quantifiers => QueryPrefix, "claim.quantifiers",
         format!("bundle quantifier prefix {:?} does not match offered query prefix {q_quantifiers:?}", claim.quantifiers));
-    let q_dom = q_val.get("domain").ok_or_else(|| {
-        rej(
-            RuleId::QueryDomain,
-            "domain",
-            "offered query is missing 'domain' block",
-        )
-    })?;
+    let q_dom = qget(&q_val, "domain", RuleId::QueryDomain, "domain")?;
     let dom_ok = match prebound_domain {
         Some(raw) => same_canon(q_dom, raw),
         None => {
@@ -1753,13 +1699,12 @@ fn validate_query_match(
         }
     };
     ensure!(dom_ok => QueryDomain, "domain", "bundle domain does not match offered query domain");
-    let q_av = q_val.get("assumptions").ok_or_else(|| {
-        rej(
-            RuleId::QueryAssumptions,
-            "assumptions",
-            "offered query is missing 'assumptions' array",
-        )
-    })?;
+    let q_av = qget(
+        &q_val,
+        "assumptions",
+        RuleId::QueryAssumptions,
+        "assumptions",
+    )?;
     let q_assumptions = parse_assumptions(q_av).map_err(|e| {
         rej(
             RuleId::QueryAssumptions,
@@ -1772,13 +1717,12 @@ fn validate_query_match(
     let _ = plant;
     #[cfg(not(feature = "nc-omit-policy-class"))]
     {
-        let q_pc = q_val.get("policy_class").ok_or_else(|| {
-            rej(
-                RuleId::QueryPolicyClass,
-                "plant.policy_class",
-                "offered query is missing 'policy_class' section",
-            )
-        })?;
+        let q_pc = qget(
+            &q_val,
+            "policy_class",
+            RuleId::QueryPolicyClass,
+            "plant.policy_class",
+        )?;
         let recomp = blake3::hash_hex(serialize_canonical(q_pc).as_bytes());
         ensure!(plant.policy_class == recomp => QueryPolicyClass, "plant.policy_class",
             format!("bundle plant.policy_class {:?} does not match recomputed digest {recomp:?} of offered query policy_class", plant.policy_class));

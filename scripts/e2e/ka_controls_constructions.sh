@@ -29,8 +29,10 @@ set -euo pipefail
 # Pure build-free helpers (sourceable with FROB_E2E_LIB_ONLY=1 for self-test)
 # ---------------------------------------------------------------------------
 
-# Parse a control record's target and `feature` field as written (Round-4 Note #1)
-# and emit `<route_kind>\t<crate>\t<test_target>\t<test_filter>\t<features_csv>`.
+# Parse a control record's target and `feature` field as written (Round-4 Note #1),
+# matching `crates/frob-conformance/src/control_runner/mutation.rs::resolve_mutation_route`
+# and `inspect_cargo_args`, and emit:
+#   `<route_kind>\t<crate>\t<test_target>\t<test_filter>\t<features_csv>`.
 _resolve_construction_control_route() {
   local target="$1" kind="$2" feature="$3" ka_id="$4"
   python3 -B - "${target}" "${kind}" "${feature}" "${ka_id}" <<'PY'
@@ -38,7 +40,7 @@ import re, sys
 
 target, kind, feature, ka_id = [s.strip() for s in sys.argv[1:5]]
 if kind != "mutation":
-    print(f"control-runner\tfrob-conformance\tcontrol_obligations\tconstructions::runnable_due_controls_caught_and_future_not_due\t-")
+    print("control-runner\tfrob-conformance\tcontrol_obligations\tconstructions::runnable_due_controls_caught_and_future_not_due\t-")
     raise SystemExit(0)
 
 # Extract crate/feature strictly from the record's `feature` field as written (never hardcode nc-nnnn).
@@ -48,20 +50,69 @@ if "/" in feature:
 else:
     feat_crate, feat_name = "", feature
 
+if not feat_crate and target == "SPEC-C-12:cx-037" and feat_name == "cx-037":
+    feat_crate = "frob-design"
+
+# Match `control_runner/mutation.rs::resolve_mutation_route` catalogue target arms verbatim.
+if feat_crate == "frob-conformance" and (target, feat_name) in {
+    ("SPEC-C-09:ka-067", "ka-067"),
+    ("N13-14:cx-122", "cx-122"),
+    ("N13-18:M8", "M8"),
+}:
+    print(f"g1-tier\tfrob-conformance\tg1_known_answers\tGATE-MARROW-02\tgauntlet-mutations,{feat_name}")
+    raise SystemExit(0)
+
+if feat_crate == "frob-algebra" and feat_name in {"ka-043", "ka-044", "ka-045", "ka-046"} and target == f"SPEC-C-03:{feat_name}":
+    print(f"law-suite\tfrob-algebra\tlaws_c03\t\t{feat_name}")
+    raise SystemExit(0)
+
+if feat_crate == "frob-algebra" and feat_name in {"ka-066", "ka-068", "ka-069", "ka-070", "ka-071", "cx-032"} and target == f"SPEC-C-09:{feat_name}":
+    print(f"law-suite\tfrob-algebra\tlaws_c09\t\t{feat_name}")
+    raise SystemExit(0)
+
+if feat_crate == "frob-algebra" and target == f"SPEC-C-06:{feat_name}":
+    c06_map = {
+        "ka-055": "s7_pyramid_excess",
+        "cx-026": "s7_pyramid_excess",
+        "ka-056": "s1_projection_three_cases_exact",
+        "negative-curvature": "s4_hessian_psd",
+        "ka-057": "s6_factor_reuse_bound",
+    }
+    if feat_name in c06_map:
+        print(f"law-suite\tfrob-algebra\tlaws_c06\t{c06_map[feat_name]}\t{feat_name}")
+        raise SystemExit(0)
+
+if feat_crate == "frob-design":
+    c12_map = {
+        ("N10a-11:ka-077", "ka-077"): "b3_divergent_loop",
+        ("N10a-11:ka-079", "ka-079"): "b6_controls",
+        ("N10a-11:ka-080", "ka-080"): "b5_two_finger_bus",
+        ("SPEC-C-12:cx-037", "cx-037"): "b8_hash_only_reuse_refused",
+    }
+    if (target, feat_name) in c12_map:
+        print(f"law-suite\tfrob-design\tlaws_c12_budget\t{c12_map[(target, feat_name)]}\t{feat_name}")
+        raise SystemExit(0)
+
+if target == "frob-cert::tests::schema::unknown_kind_consistent_hashes_rejects" and feat_crate == "frob-cert" and feat_name == "shortcut-accept-on-hashes":
+    print("law-suite\tfrob-cert\tschema\tunknown_kind_consistent_hashes_rejects\tgauntlet-mutations,shortcut-accept-on-hashes")
+    raise SystemExit(0)
+
 m_law = re.match(r"^([a-zA-Z0-9_-]+)::tests::(laws_c\d+)(?:::(.+))?$", target)
+if not m_law:
+    m_law = re.match(r"^crates/([a-zA-Z0-9_-]+)/tests/(laws_c\d+)\.rs(?:::(.+))?$", target)
 if m_law:
     crate = m_law.group(1).replace("_", "-")
     suite = m_law.group(2)
     fn_name = m_law.group(3) or ""
-    if crate == "frob-conformance":
+    if crate in {"frob-conformance", "frob-cert"}:
         feats = f"gauntlet-mutations,{feat_name}"
     else:
         feats = feat_name
     print(f"law-suite\t{crate}\t{suite}\t{fn_name}\t{feats}")
     raise SystemExit(0)
 
-# Tier target (`g1_known_answers` in frob-conformance) using `<crate>/<feature>` as written.
-if feat_crate:
+# Tier target (`g1_known_answers` in frob-conformance) matching `inspect_cargo_args`.
+if feat_crate and feat_crate != "frob-conformance":
     feat_arg = f"{feat_crate}/{feat_name}"
 else:
     feat_arg = feat_name
@@ -296,14 +347,13 @@ if [ -n "${E2E_PLANT_FAILURE:-}" ]; then
   esac
 
   e2e_step "plant_${_plant}" "Verify planted defect ${_plant} fails via ${_probe_fn}"
-  _rc=0
   e2e_cmd --name "plant_${_plant}" --expect-exit "101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
         "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
         "CARGO_TARGET_DIR=${CARGO_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
         "CARGO_TERM_COLOR=never" \
-    "${CARGO_CONF[@]}" --test control_obligations -- "${_probe_fn}" --ignored --exact --nocapture || _rc=$?
+    "${CARGO_CONF[@]}" --test control_obligations -- "${_probe_fn}" --ignored --exact --nocapture || true
   _out_file="${E2E_WORK_DIR}/plant_${_plant}.combined.out"
   _combined_output_file "${_out_file}"
   if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${_probe_fn}" "${_probe_diag}" "${_out_file}"; then
@@ -420,13 +470,12 @@ while IFS="$(printf '\t')" read -r _ka _role _owner _oms _due _nc _state _kind _
     _mut_cmd=( "${_mut_cmd[@]}" -- "${_rfilter}" )
   fi
 
-  _mut_rc=0
   e2e_cmd --name "plant_${_nc}_${_ka}" --expect-exit "101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
         "CARGO_TARGET_DIR=${MUT_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${MUT_DIR}" \
         "CARGO_TERM_COLOR=never" \
-    "${_mut_cmd[@]}" || _mut_rc=$?
+    "${_mut_cmd[@]}" || true
   if [ "${E2E_LAST_EXIT}" = "101" ]; then
     _controls_caught=$((_controls_caught + 1))
     _e2e_emit_assert "control_${_ka}_${_nc}_caught" negative-control pass --caught true \
@@ -477,14 +526,13 @@ e2e_step "plants" "Verify unregistered-row, second-registered, and coinciding-al
 
 _run_normal_plant() {
   local plant="$1" fn="$2" diag="$3" gate="$4"
-  local rc=0
   e2e_cmd --name "normal_plant_${plant}" --expect-exit "101" -- \
     env "FROB_TEST_SEED=${E2E_SEED}" \
         "FROB_COVERAGE_ROOT=${SCRATCH_ROOT}" \
         "CARGO_TARGET_DIR=${CARGO_DIR}" \
         "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
         "CARGO_TERM_COLOR=never" \
-    "${CARGO_CONF[@]}" --test control_obligations -- "${fn}" --ignored --exact --nocapture || rc=$?
+    "${CARGO_CONF[@]}" --test control_obligations -- "${fn}" --ignored --exact --nocapture || true
   local out_file="${E2E_WORK_DIR}/normal_plant_${plant}.combined.out"
   _combined_output_file "${out_file}"
   if _plant_output_proves_catch "${E2E_LAST_EXIT}" "${fn}" "${diag}" "${out_file}"; then

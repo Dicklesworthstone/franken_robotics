@@ -14,7 +14,7 @@ A foundation (a sibling library or external crate consumed by FrankenRobotics) i
 | Gate | Foundation | Status | Measured vs Threshold | Receipt | Date |
 |---|---|---|---|---|---|
 | `INT-TOOLCHAIN-01` | `WORKSPACE` | not run | — | — | — |
-| `INT-FSIM-01` | `FD-FSIM` | pass | cold_check_s=449.811 s (target <= 3600 s); warm_check_s=5.636 s (target <= 3600 s); warm_touch_s=7.402 s (target <= 3600 s); peak_rss_bytes=10660577280 bytes (target <= 17179869184 bytes); max_single_process_rss_bytes=10610065408 bytes (target <= 17179869184 bytes); jobs=1 cores (target <= 8 cores); fsim_crates_compiled=47 crates (target >= 1 crates); fsim_lib_lines_compiled=2029538 lines (target >= 1 lines); fsim_crates_compiled_default=74 crates (target >= 1 crates); fsim_lib_lines_compiled_default=2734187 lines (target >= 1 lines); lockfile_packages_total=405 packages (target >= 1 packages); lockfile_packages_registry=218 packages (target >= 0 packages); asupersync_packages=1 packages (target == 1 packages); necessity_patch_removed_exit=0 exit_code (target == 0 exit_code); necessity_patch_removed_asupersync=2 packages (target == 2 packages); necessity_profiles_removed_exit=0 exit_code (target == 0 exit_code); necessity_salt_cleared_exit=101 exit_code (target >= 1 exit_code) | `62f6b8c686d2` (`46c27dd7bea4`) | `2026-12-20T20:32:25Z` |
+| `INT-FSIM-01` | `FD-FSIM` | pass | cold_check_s=449.811 s (target <= 3600 s); warm_check_s=5.636 s (target <= 3600 s); warm_touch_s=7.402 s (target <= 3600 s); peak_rss_bytes=10660577280 bytes (target <= 17179869184 bytes); max_single_process_rss_bytes=10610065408 bytes (target <= 17179869184 bytes); jobs=1 cores (target <= 8 cores); fsim_crates_compiled=47 crates (target >= 1 crates); fsim_lib_lines_compiled=2029538 lines (target >= 1 lines); fsim_crates_compiled_default=74 crates (target >= 1 crates); fsim_lib_lines_compiled_default=2734187 lines (target >= 1 lines); lockfile_packages_total=405 packages (target >= 1 packages); lockfile_packages_registry=218 packages (target >= 0 packages); asupersync_packages=1 packages (target == 1 packages); necessity_patch_removed_exit=0 exit_code (target == 0 exit_code); necessity_patch_removed_asupersync=2 packages (target == 2 packages); necessity_profiles_removed_exit=0 exit_code (target == 0 exit_code); necessity_salt_cleared_exit=101 exit_code (target >= 1 exit_code); g1_fd_digest=1 bool (target == 1 bool); g1_rollout_2s_digest=1 bool (target == 1 bool) | `7e24946a50df` (`3594396dccf3`) | `2026-12-22T18:00:38Z` |
 | `INT-FSIM-02` | `FD-FSIM` | not run | — | — | — |
 | `INT-FSIM-03` | `FD-FSIM` | not run | — | — | — |
 | `INT-FSIM-04` | `FD-FSIM` | not run | — | — | — |
@@ -355,4 +355,145 @@ warning: `fs-mbd-material` (lib) generated 357 warnings
     Checking fs-topo v0.0.1 (/Users/jemanuel/.cache/bd006-lab-cs/frankensim/crates/fs-topo)
     Checking frob-fsim v0.0.1 (/Users/jemanuel/.cache/bd006-lab-cs/franken_robotics/crates/frob-fsim)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 8m 35s
+```
+
+### INT-FSIM-01 — `7e24946a50df` (pass, gate scope)
+
+- **Foundation:** `FD-FSIM`
+- **Record file:** `receipts/admissions/INT-FSIM-01/7e24946a50dfc9b170234d35073c25db4390d48c84b52c3960b15b47020d1c6a.json`
+- **Status:** `pass`
+- **Date:** `2026-12-22T18:00:38Z`
+- **Attribution:** session=`AmberForest`, implemented_by=`BronzePelican, CopperDove, VioletFox, WhiteShore`
+- **Repository commit / workspace:** `ea15ee6def3172e1fb602c48e20e2472d83e937a` (`core`)
+- **Stack receipt:** `sr:3594396dccf3eaa2a15d447355892890af4ae2d1926a6fe8617da0a6f263f108`
+- **Sibling pin:** `a6633996dbf760bef8ff164f0538180fd8b51eb8`
+- **Toolchain:** `nightly-2026-08-31`
+- **Harness receipt:** `null`
+- **Covers:** crates=[fs-contact, fs-ga, fs-mbd, fs-query, fs-time], groups=[], tool=none
+- **Command (exit 0):** `cargo test --locked -p frob-fsim --features referee --test referee -j 1`
+- **Output blob:** `receipts/outputs/454f678c2f995d7a9592fbade8815f27bd8c05ba5ba19bc635f98cf2d8e80be8.txt`
+- **Measured:** cold_check_s=449.811 s (target <= 3600 s); warm_check_s=5.636 s (target <= 3600 s); warm_touch_s=7.402 s (target <= 3600 s); peak_rss_bytes=10660577280 bytes (target <= 17179869184 bytes); max_single_process_rss_bytes=10610065408 bytes (target <= 17179869184 bytes); jobs=1 cores (target <= 8 cores); fsim_crates_compiled=47 crates (target >= 1 crates); fsim_lib_lines_compiled=2029538 lines (target >= 1 lines); fsim_crates_compiled_default=74 crates (target >= 1 crates); fsim_lib_lines_compiled_default=2734187 lines (target >= 1 lines); lockfile_packages_total=405 packages (target >= 1 packages); lockfile_packages_registry=218 packages (target >= 0 packages); asupersync_packages=1 packages (target == 1 packages); necessity_patch_removed_exit=0 exit_code (target == 0 exit_code); necessity_patch_removed_asupersync=2 packages (target == 2 packages); necessity_profiles_removed_exit=0 exit_code (target == 0 exit_code); necessity_salt_cleared_exit=101 exit_code (target >= 1 exit_code); g1_fd_digest=1 bool (target == 1 bool); g1_rollout_2s_digest=1 bool (target == 1 bool)
+- **Controls:** `NC-INT-FSIM-01-unset-build-identity` (caught=true), `NC-INT-FSIM-01-ulp-perturbation` (caught=true), `NC-INT-FSIM-01-torque-perturbation` (caught=true), `NC-INT-FSIM-01-copied-fixture` (caught=true)
+- **Re-read facts:**
+  - `toolchain_matrix_core_row_candidate_a` (`rust-toolchain.toml`): `nightly-2026-08-31: builds (exit 0 on the m5-ultra host, rustc 1.100.0-nightly (908501772 2026-08-30), 36 CPUs, 274877906944 bytes memory, -j 1; also exit 0 on rch worker vmi1153651 on 2026-12-19); the five admitted crates bring 47 FrankenSim crates and the default build 74; candidate (b) nightly-2026-07-06 not needed`
+  - `admitted_items_exercised` (`crates/frob-fsim/src/lib.rs`): `fs_contact::ballistic::first_ballistic_contact, fs_ga::Vec3::cross+Quat::rotate, fs_mbd::Vec3::dot+cross, fs_query::closest_triangle_point, fs_time::verlet_step (all default-features = false)`
+  - `frankensim_lockfile_packages` (`../frankensim/Cargo.lock`): `466 total, 256 registry, 2 asupersync (0.4.11 registry + 0.5.0 path) at the pin; 2026-11-25 was 488 total, 269 registry; plan-time 2026-11-21 was 479 total, 262 registry`
+  - `frankensim_fs_mbd_closure` (`../frankensim/crates/fs-mbd/Cargo.toml`): `47 FrankenSim crates, 2029538 lib .rs lines for the five admitted crates (2026-11-25 was 45 and 1734377; plan-time was 42 other, ~1.57M); fs-mbd total .rs=432659, fs-contact total .rs=216376; fs-mbd had 89 commits on 18 days in the 30 days before the pin`
+  - `frankensim_contact_capacity` (`../frankensim/crates/fs-contact/src/sustained/solve.rs`): `MAX_CONTACTS = 256 (was 21 at the first pin)`
+  - `frankensim_constellation_lock` (`../frankensim/constellation.lock`): `asupersync 0.5.0 @ 7a0f2f55047c9405118d1717c74e51c27ec95196 (stale vs Cargo.lock)`
+  - `frankensim_toolchain_pin` (`../frankensim/rust-toolchain.toml`): `nightly-2026-07-06 (rustc 1.99.0-nightly)`
+  - `necessity_patch_hypothesis` (`Cargo.toml`): `root [patch.crates-io] asupersync removed: cargo check exits 0 and the graph holds 2 asupersync packages instead of 1; patches in ../frankensim/Cargo.toml do not reach a path consumer`
+  - `necessity_profiles_hypothesis` (`Cargo.toml`): `fsqlite* profile overrides removed: cargo check exits 0 in 338.839 s on ts1`
+  - `necessity_build_identity_fail_closed` (`../frankensim/crates/fs-la/build.rs`): `CAUGHT (exit 101 on ts1): with FRANKENSIM_DEPGRAPH_SALT removed from .cargo/config.toml, fs-la/build.rs panics: `GEMM build identity requires dependency-graph evidence (bead fz2.6): export FRANKENSIM_DEPGRAPH_RECEIPT via `cargo run -p xtask -- depgraph-receipt --`; [env] in ../frankensim/.cargo/config.toml does not reach a path consumer`
+  - `frob_fsim_default_closure` (`crates/frob-fsim/Cargo.toml`): `74 FrankenSim crates, 2734187 lib .rs lines under the default groups referee, geometry and ledger (plan-time M1 set was 65 crates, ~2.06M)`
+  - `peak_process_of_the_cold_check` (`scripts/admission/int_fsim_01.py`): `asupersync: 10445635584 bytes resident, so the check runs one compile job to stay inside 16 GiB`
+  - `cold_check_attempts` (`scripts/admission/int_fsim_01.py`): `three on 2026-12-19: ts1, 4 jobs, exit 101 after 107 s because the export lacked planning/fable/blend/APPENDIX_O_REFUSALS.md, with 18.6 GB resident while the root patch was removed, so later runs use one job; trj, 1 job, stopped unfinished after 52 min; vmi1153651, 1 job, exit 0 in 1182.651 s, recorded here`
+  - `bd006_predecessor_record` (`receipts/admissions/INT-FSIM-01/62f6b8c686d23917b4d6289e8b3358c897f97ca8df9492927f572ecf0a49a505.json`): `62f6b8c686d23917b4d6289e8b3358c897f97ca8df9492927f572ecf0a49a505 (BD-006 cold-check half recorded 2026-12-20T20:32:25Z at pin a6633996dbf760bef8ff164f0538180fd8b51eb8)`
+  - `candidate_toolchain` (`rust-toolchain.toml`): `nightly-2026-08-31`
+  - `oracle_toolchain` (`tests/fixtures/oracle/fsim/g1_fd_digest.capture.log`): `nightly-2026-07-06; rustc 1.99.0-nightly (3659db0d3 2026-07-05); cargo 1.99.0-nightly (2f0e7011e 2026-07-05); host x86_64-unknown-linux-gnu`
+  - `candidate_g1_fd_digest` (`crates/frob-fsim/tests/referee.rs`): `44ffc5a7eac0a66cd51d8b6ab3d6181cc772425d82e2068f2ec7e7848a91da6a (matches oracle_g1_fd_digest bit-for-bit at pin a6633996dbf760bef8ff164f0538180fd8b51eb8)`
+  - `oracle_g1_fd_digest` (`tests/fixtures/oracle/fsim/g1_fd_digest.toml`): `44ffc5a7eac0a66cd51d8b6ab3d6181cc772425d82e2068f2ec7e7848a91da6a (pin=a6633996dbf760bef8ff164f0538180fd8b51eb8; Unitree G1 30-link reference state, zero torques, gravity [0, 0, -9.80665] m/s^2)`
+  - `candidate_g1_rollout_2s_digest` (`crates/frob-fsim/tests/referee.rs`): `9d813886041d95bfd232c67a4af1768add923b713e64c33368491b63edaf6ead (matches oracle_g1_rollout_2s_digest bit-for-bit at pin a6633996dbf760bef8ff164f0538180fd8b51eb8)`
+  - `oracle_g1_rollout_2s_digest` (`tests/fixtures/oracle/fsim/g1_fd_digest.toml`): `9d813886041d95bfd232c67a4af1768add923b713e64c33368491b63edaf6ead (960 steps of h=1/480 s = 1.0/480.0, zero torques, contact-free Lie midpoint step)`
+  - `oracle_capture_log_blake3` (`tests/fixtures/oracle/fsim/g1_fd_digest.capture.log`): `189f72fb75c99f7cac9e6998628e54a8ba333c9713a2d3340691dfe2ee8e5f68`
+  - `oracle_digest_source_blake3` (`crates/frob-fsim/src/referee/digest.rs`): `4c8607f5daf1adc70fbc9725299e700a2796cf7e377e790836ab63261f91255d (byte-for-byte identical in frob-fsim and apps/frob-digest-probe)`
+  - `oracle_capture_script_sha256` (`tools/oracle/fsim_g1_digest.sh`): `70670fa6d4c3325c24e2847d44c0ac741479b9289e94b85a79cc79adf83d4e3b`
+  - `oracle_g1_model_facts` (`tests/fixtures/oracle/fsim/g1_fd_digest.toml`): `links=30, nq=36, nv=35, actuators=29, mass_kg=31.96314202, orientation_parameterization=unit-quaternion-wxyz (all 29 actuated joints revolute)`
+  - `synthetic_digest_known_answer` (`crates/frob-fsim/tests/referee.rs`): `50-byte string (links=1, nq=1, nv=1, q=[1.0], v=[-0.0], tag=0x00) -> 8b709fdf8d41050ac2efa7d32f266637318db7a15e9d95be128822de6ebe0893; v=[+0.0] -> 9acf26e2bdc3aab4b074b73845a65de73a5640eef11b7e18a800af6d71786851 (independent Python + b3sum)`
+  - `admission_schema_measure_num_note` (`schemas/admission.schema.json`): `frob.admission/1 types measured[].value and threshold as numeric MeasureNum (number|null), not 64-hex string; therefore g1_fd_digest and g1_rollout_2s_digest record numeric bool equality (1 == 1, matching KILL-FSIM N33a-10 has_both_halves) while exact 64-hex candidate and oracle digests, both toolchains, and capture_log_blake3 are recorded in facts_reread.`
+
+```text
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/speed.rs:97:5
+   |
+97 |     pub achievable_torque_nm: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/speed.rs:98:5
+   |
+98 |     pub achievable_shaft_power_w: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an associated function
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/speed.rs:140:5
+    |
+140 |     pub fn new(parameters: SpeedControllerParameters) -> Result<Self, ControlError> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/speed.rs:186:5
+    |
+186 |     pub fn parameters(&self) -> SpeedControllerParameters {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:33:5
+   |
+33 |     pub full_output_temperature_k: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:34:5
+   |
+34 |     pub trip_temperature_k: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:35:5
+   |
+35 |     pub reset_temperature_k: f64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:42:5
+   |
+42 |     pub tripped: bool,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:49:5
+   |
+49 |     pub next_state: ThermalDeratingState,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:58:5
+   |
+58 |     pub trip_started: bool,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:59:5
+   |
+59 |     pub reset_accepted: bool,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:60:5
+   |
+60 |     pub reset_blocked: bool,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an associated function
+  --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:79:5
+   |
+79 |     pub fn new(bands: &'a [ThermalDeratingBand]) -> Result<Self, ControlError> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /private/tmp/frob-amberforest/room/frankensim/crates/fs-control/src/thermal.rs:100:5
+    |
+100 |     pub fn bands(&self) -> &'a [ThermalDeratingBand] {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `fs-control` (lib) generated 27 warnings
+   Compiling fs-runtime v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-runtime)
+   Compiling fs-session v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-session)
+   Compiling fs-recompute v0.0.1 (/private/tmp/frob-amberforest/room/frankensim/crates/fs-recompute)
+   Compiling frob-fsim v0.0.1 (/private/tmp/frob-amberforest/room/rec_vf/crates/frob-fsim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 02s
+     Running tests/referee.rs (/private/tmp/frob-amberforest/t2/debug/build/frob-fsim/2dea2c731f446caa/out/referee-2dea2c731f446caa)
 ```

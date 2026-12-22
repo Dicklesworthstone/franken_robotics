@@ -16,11 +16,19 @@ entries = [
   { date = "2026-12-20", session = "ChartreuseSalmon", hours = 2, note = "BD-006: removed the unparsable record (bc32581c, pushed with F0 as 37f26b46); wrote the INT-FSIM-01 pass record 62f6b8c6 as the non-implementing session at 1dfb7f73 on the m5-ultra host: check-stack --write-receipt OK with 0 findings (sr:46c27dd7, all 14 siblings at their pins), the writer's confirming cold check RAN with exit 0; the record clears fs-contact, fs-ga, fs-mbd, fs-query and fs-time" },
   { date = "2026-12-20", session = "BrownSeal", hours = 0, note = "BD-006 independent verification (8 minutes of review, rounded to integer hours): checked pass 62f6b8c6 against stack 46c27dd7, build output be04d791 and the core lock. Counted 47 crates / 2029538 Rust lines for the admitted five and 74 / 2734187 for the default build from 4595 pinned source files at a6633996. The digest remains BD-007." },
   { date = "2026-12-22", session = "WhiteShore", hours = 1, note = "BD-007 audit and completion prep: refreshed stale Nov 25 tests/admission/int_fsim_01_bd007_input.json to pin a6633996 with live BD-006 62f6b8c6 cold-check measurements, own-scope covers, g1_fd_digest/g1_rollout_2s_digest entries, and all four INT-FSIM-01 controls; added AC7 capture_script_pin_guard_and_sibling_readonly test and cross-CWD repeatability check in crates/frob-fsim/tests/referee.rs; awaiting non-implementing session INT-FSIM-01 pass record" },
+  { date = "2026-12-22", session = "AmberForest", hours = 1, note = "BD-007: as a session that wrote none of it, ran the referee suite at the pin and filed INT-FSIM-01 pass 7e24946a (cold-check half repeated from 62f6b8c6, digest half new); compared the canonical FrankenSim checkout before and after a refused and an accepted capture" },
 ]
-passed_on = ""
+passed_on = "2026-12-22"
 
 [[cold_check]]
 record = "62f6b8c686d23917b4d6289e8b3358c897f97ca8df9492927f572ecf0a49a505"
+wall_s = "449.811"
+peak_rss_bytes = 10660577280
+cores = 1
+host = "m5-ultra"
+
+[[cold_check]]
+record = "7e24946a50dfc9b170234d35073c25db4390d48c84b52c3960b15b47020d1c6a"
 wall_s = "449.811"
 peak_rss_bytes = 10660577280
 cores = 1

@@ -13,7 +13,7 @@ use frob_conformance::control_runner::{
 };
 use frob_conformance::relations::{self, GATE, TARGET};
 use frob_conformance::tiers::Milestone;
-use frob_core::testkit::registry::{Controls, Relations};
+use frob_core::testkit::registry::{ControlState, Controls, Relations};
 
 pub fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -93,6 +93,8 @@ pub fn check_sites(prefix: &str, numbers: RangeInclusive<u8>, counts: [usize; 4]
                 let control_due = Milestone::parse(c.due.as_deref().unwrap()).unwrap() <= milestone;
                 let expected = if !control_due {
                     ControlStatus::NotYetDue
+                } else if c.state == ControlState::Obligation {
+                    ControlStatus::Obligation
                 } else if declared.is_err() {
                     ControlStatus::Stale
                 } else {

@@ -1485,10 +1485,14 @@ fn registry_entries_complete() {
             "{} must seed exactly one control",
             spec.cx_id
         );
+        let expected_state = if built_plants.contains(&spec.plant_id) {
+            ControlState::Runnable
+        } else {
+            ControlState::Obligation
+        };
         assert_eq!(
-            matched[0].state,
-            ControlState::Runnable,
-            "{} control runnable",
+            matched[0].state, expected_state,
+            "{} control state should match workspace plantability",
             spec.cx_id
         );
     }

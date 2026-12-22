@@ -842,6 +842,10 @@ fn shared_clock_preflight_follows_the_requested_gate() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (catalogue, _) = Controls::load(&workspace).unwrap();
     let mut clock = catalogue.get("NC-1487").unwrap().clone();
+    // In this scratch workspace we explicitly declare `sched-every-13th` on
+    // `frob-sense`, so stage the cloned control as runnable to exercise the
+    // two-gate preflight routing (`GATE-SENS-04` vs `GATE-GAUNT-03`).
+    clock.state = frob_core::testkit::registry::ControlState::Runnable;
     let root = scratch();
     let package = root.join("crates/frob-sense");
     fs::create_dir_all(&package).unwrap();

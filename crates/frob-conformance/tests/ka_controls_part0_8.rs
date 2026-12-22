@@ -98,9 +98,23 @@ fn workspace_root() -> PathBuf {
 }
 
 fn shared_control_target_dir() -> PathBuf {
-    if let Some(dir) = env::var_os("FROB_N00_33_TARGET_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = env::var_os("FROB_N00_33_TARGET_DIR")
+        .or_else(|| env::var_os("FROB_PLANTED_TARGET_DIR"))
+        .filter(|v| !v.is_empty())
+    {
         let p = PathBuf::from(dir);
-        fs::create_dir_all(&p).expect("create FROB_N00_33_TARGET_DIR");
+        fs::create_dir_all(&p).expect("create shared planted target dir");
+        if env::var_os("FROB_N00_33_TARGET_DIR").is_none()
+            && let Some(prod) = env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty())
+        {
+            let prod_p = PathBuf::from(prod);
+            let p_canon = p.canonicalize().unwrap_or_else(|_| p.clone());
+            let prod_canon = prod_p.canonicalize().unwrap_or(prod_p);
+            assert_ne!(
+                p_canon, prod_canon,
+                "FROB_PLANTED_TARGET_DIR must not share the product run's CARGO_TARGET_DIR"
+            );
+        }
         return p;
     }
     let base = env::var_os("RCH_TARGET_BASE")

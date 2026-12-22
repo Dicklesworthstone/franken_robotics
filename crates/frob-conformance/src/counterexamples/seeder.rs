@@ -408,7 +408,21 @@ pub fn seed_in_memory(input: SeedInput<'_>) -> Result<SeedOutput, SeedError> {
                 if derived_removed_check.is_some() {
                     existing.removed_check = derived_removed_check;
                 }
-                existing.state = derived_state;
+                // On a registry-only scratch tree we cannot inspect workspace manifests or
+                // fixtures to verify whether a previously demoted row is now plantable. Keep an
+                // existing `Obligation` unless the catalogue entry itself carries explicit
+                // promotion evidence (`FACT` with `rerun = true`, or a `Words` entry whose
+                // `case_supplied_by` is filled). On a real workspace, Step 3.5 checks actual
+                // plantability directly.
+                let catalogue_promotion = is_fact_label(&cx.label)
+                    || (cx.plan_case == PlanCase::Words && !cx.case_supplied_by.trim().is_empty());
+                if is_real_workspace(root)
+                    || existing.state != ControlState::Obligation
+                    || derived_state == ControlState::Obligation
+                    || catalogue_promotion
+                {
+                    existing.state = derived_state;
+                }
 
                 seed_map.insert(&cx.id, &p.id, &nc_id);
                 if !p.id.is_empty() {
@@ -1465,4 +1479,175 @@ fn real_workspace_seeding_demotes_unplantable_controls_to_obligation() {
             None,
         ),
     ));
+}
+
+#[test]
+fn registry_only_reseed_keeps_demoted_obligation_row() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let base = std::env::temp_dir().join(format!(
+        "frob-seeder-regonly-obl-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let reg = base.join("crates/frob-conformance/registry");
+    fs::create_dir_all(&reg).expect("mkdir registry");
+    fs::create_dir_all(base.join("registries")).expect("mkdir registries");
+    assert!(
+        !is_real_workspace(&base),
+        "scratch dir without Cargo.toml must be treated as registry-only"
+    );
+
+    fs::write(
+        base.join("registries/gates.toml"),
+        r#"schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-DEMO-01"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "clm:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+section = "38.15"
+threshold = "demo"
+milestone = "M1"
+tier = ["G0:host"]
+controls = ["NC-0500", "NC-0501"]
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+"#,
+    )
+    .expect("write gates.toml");
+    fs::write(
+        reg.join("rule_gates.toml"),
+        "schema = \"frob.gauntlet.rule-gates/1\"\n",
+    )
+    .expect("write rule_gates.toml");
+    fs::write(
+        reg.join("known_answers.toml"),
+        "schema = \"frob.gauntlet.known-answers/1\"\n",
+    )
+    .expect("write known_answers.toml");
+    // Complete 2-entry "Document control" chapter (CX-001..=CX-002) so chapter validation passes.
+    fs::write(
+        reg.join("counterexamples.toml"),
+        r#"schema = "frob.gauntlet.counterexamples/1"
+
+[[cx]]
+id = "CX-001"
+shortcut = "demoted unplantable control"
+case = "fails with norm drift"
+numeric = true
+plan_case = "numbers"
+rule = "GATE-DEMO-01"
+rule_ids = ["GATE-DEMO-01"]
+defined_in = "§0.1"
+label = "DESIGN"
+control_kind = "mutation"
+due = "M2"
+plant = [
+  { id = "N00-01:missing-switch", target = "frob-demo::op", defect = "demoted unplantable control", expect = "fails with norm drift", gates = ["GATE-DEMO-01"], feature = "missing-switch" },
+]
+
+[[cx]]
+id = "CX-002"
+shortcut = "live plantable control"
+case = "fails with live drift"
+numeric = true
+plan_case = "numbers"
+rule = "GATE-DEMO-01"
+rule_ids = ["GATE-DEMO-01"]
+defined_in = "§0.2"
+label = "DESIGN"
+control_kind = "mutation"
+due = "M2"
+plant = [
+  { id = "N00-02:live-switch", target = "frob-demo::op2", defect = "live plantable control", expect = "fails with live drift", gates = ["GATE-DEMO-01"], feature = "live-switch" },
+]
+"#,
+    )
+    .expect("write counterexamples.toml");
+    fs::write(
+        reg.join("controls.toml"),
+        r#"schema = "frob.gauntlet.controls/1"
+
+[[control]]
+id = "NC-0500"
+seed = "CX-001"
+gate = ["GATE-DEMO-01"]
+kind = "mutation"
+target = "frob-demo::op"
+defect = "demoted unplantable control"
+expect = "fails with norm drift"
+feature = "missing-switch"
+due = "M2"
+state = "obligation"
+
+[[control]]
+id = "NC-0501"
+seed = "CX-002"
+gate = ["GATE-DEMO-01"]
+kind = "mutation"
+target = "frob-demo::op2"
+defect = "live plantable control"
+expect = "fails with live drift"
+feature = "live-switch"
+due = "M2"
+state = "runnable"
+"#,
+    )
+    .expect("write controls.toml");
+    fs::write(
+        reg.join("seed_map.toml"),
+        r#"schema = "frob.gauntlet.seed-map/1"
+
+[[mapping]]
+seed = "CX-001"
+plant = "N00-01:missing-switch"
+nc = "NC-0500"
+
+[[mapping]]
+seed = "CX-002"
+plant = "N00-02:live-switch"
+nc = "NC-0501"
+"#,
+    )
+    .expect("write seed_map.toml");
+    fs::write(
+        reg.join("seed_findings.toml"),
+        "schema = \"frob.gauntlet.seed-findings/1\"\n",
+    )
+    .expect("write seed_findings.toml");
+
+    let out = seed_tree(&base, None).expect("reseed registry-only tree");
+    let ctrl_demoted = out
+        .controls
+        .iter()
+        .find(|c| c.id == "NC-0500")
+        .expect("NC-0500 present");
+    let ctrl_live = out
+        .controls
+        .iter()
+        .find(|c| c.id == "NC-0501")
+        .expect("NC-0501 present");
+    assert_eq!(
+        ctrl_demoted.state,
+        ControlState::Obligation,
+        "registry-only reseed must not promote a demoted obligation row without workspace evidence"
+    );
+    assert_eq!(
+        ctrl_live.state,
+        ControlState::Runnable,
+        "registry-only reseed must keep already-runnable rows runnable"
+    );
+    assert!(
+        out.is_noop(),
+        "reseeding an already-demoted registry-only tree must be a no-op"
+    );
 }

@@ -60,8 +60,17 @@ if [ "$jobs" -lt 1 ] || [ "$jobs" -gt 8 ]; then
 fi
 
 target="${CARGO_TARGET_DIR:-$(frob_target_dir test-product)}"
+planted_target="${FROB_PLANTED_TARGET_DIR:-${target}/planted}"
 [ -n "$log_dir" ] || log_dir="${target}/test-product-logs"
-mkdir -p "$log_dir"
+mkdir -p "$target" "$planted_target" "$log_dir"
+_target_real="$(cd "$target" && pwd -P)"
+_planted_real="$(cd "$planted_target" && pwd -P)"
+if [ "$_planted_real" = "$_target_real" ]; then
+  printf 'test_product: FROB_PLANTED_TARGET_DIR (%s) must not equal the product target directory (%s)\n' \
+    "$planted_target" "$target" >&2
+  exit 2
+fi
+export FROB_PLANTED_TARGET_DIR="$_planted_real"
 
 if [ -z "$artifacts" ]; then
   frob_disk_preflight "$target" 40 || exit 2

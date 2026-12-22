@@ -130,6 +130,10 @@ pub const M2_NO_GPU_VARIANT_GATES: &[(&str, &str)] = &[
         "Two-shard device updates: no admitted, ratified device",
     ),
     (
+        "GATE-KIN-08",
+        "Mixed-cohort queue throughput on CUDA and Metal: no admitted, ratified device",
+    ),
+    (
         "GATE-FID-07",
         "GPU world-second background referee share: no admitted, ratified device",
     ),
@@ -591,28 +595,29 @@ pub fn strip_m1_ledger_groups(register: &Register) -> Register {
     out
 }
 
-/// True if a tier token targets a GPU/device backend (`cuda` or `metal`).
-#[must_use]
-pub fn is_device_tier_token(tier: &str) -> bool {
-    let lower = tier.to_ascii_lowercase();
-    lower.contains(":cuda")
-        || lower.contains(":metal")
-        || lower == "cuda"
-        || lower == "metal"
-        || lower.contains(":gpu")
-        || lower == "gpu"
+// The same site may be written as a bare name or qualified by a tier.
+// Compare the whole site so a prefix such as "host" cannot hide an RC-49 blocker.
+fn tier_site(tier: &str) -> &str {
+    let site = tier.split_once(':').map_or(tier, |(_, site)| site).trim();
+    site.strip_prefix('@').unwrap_or(site)
 }
 
-/// True if a tier token targets a CPU backend (`host`, `referee`, `strict`, `batch-cpu`).
+/// True if a tier token targets a GPU/device backend (`cuda`, `metal` or `gpu`).
+#[must_use]
+pub fn is_device_tier_token(tier: &str) -> bool {
+    let site = tier_site(tier);
+    ["cuda", "metal", "gpu"]
+        .iter()
+        .any(|name| site.eq_ignore_ascii_case(name))
+}
+
+/// True if a tier token targets a CPU backend, including the two batch CPU profiles.
 #[must_use]
 pub fn is_cpu_tier_token(tier: &str) -> bool {
-    let lower = tier.to_ascii_lowercase();
-    lower.contains(":host")
-        || lower == "host"
-        || lower == "referee"
-        || lower == "strict"
-        || lower == "batch-cpu"
-        || lower.contains("batch-cpu")
+    let site = tier_site(tier);
+    ["host", "referee", "strict", "lockstep", "batch-cpu"]
+        .iter()
+        .any(|name| site.eq_ignore_ascii_case(name))
 }
 
 /// True if `g` declares one or more device tiers and ZERO CPU tiers (cannot pass without a GPU).

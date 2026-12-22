@@ -25,11 +25,11 @@ use frob_conformance::exit::{
     ALL_DEFAULTS_LIMITS, ALL_DEFAULTS_MILESTONES, BetCoverageStatus, EXPECTED_FALLBACK_EXIT_COUNT,
     EXPECTED_REHEARSAL_COUNT, ExitVerdict, FallbackRowId, REASON_DEVICE_ONLY_GATE_IN_M2,
     REASON_FALLBACK_EXIT_WITHOUT_DECISION, REASON_KILL_DECISION_WITHOUT_RECEIPT, RehearsalOutcome,
-    check_bet_coverage, plant_device_only_gate_in_m2, rehearsal_summary_json,
-    rehearse_all_defaults, rehearse_chain_m2_then_m3, rehearse_chain_m4_then_m7,
-    rehearse_m1_schedule_gate_exception, rehearse_row, rehearse_row_without_receipt, render_json,
-    render_markdown, strip_m1_ledger_groups, validate_exit_report_json,
-    validate_fallback_exit_table,
+    check_bet_coverage, is_cpu_tier_token, is_device_only_gate, is_device_tier_token,
+    plant_device_only_gate_in_m2, rehearsal_summary_json, rehearse_all_defaults,
+    rehearse_chain_m2_then_m3, rehearse_chain_m4_then_m7, rehearse_m1_schedule_gate_exception,
+    rehearse_row, rehearse_row_without_receipt, render_json, render_markdown,
+    strip_m1_ledger_groups, validate_exit_report_json, validate_fallback_exit_table,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::pilots::{PILOTS_PATH, PilotRegister, load_register as load_pilots};
@@ -253,6 +253,53 @@ fn m2_no_gpu() {
         "m2_no_gpu must record variant-excluded device gates"
     );
     assert!(o.device_only_m2_blockers.is_empty());
+    // The queue throughput gate has only device tiers. In contrast, the
+    // dynamics comparison still has two referee tiers to exercise on CPU.
+    for (id, device_only) in [("GATE-KIN-08", true), ("GATE-KIN-11", false)] {
+        assert_eq!(
+            o.with_decision
+                .variants_excluded
+                .iter()
+                .any(|entry| entry.gate_id == id),
+            device_only,
+            "{id} variant exclusion"
+        );
+        assert_eq!(
+            o.without_decision
+                .blocking
+                .iter()
+                .any(|entry| entry.gate_id == id),
+            device_only,
+            "{id} without the variant"
+        );
+    }
+}
+
+#[test]
+fn qualified_cpu_sites_keep_mixed_m2_gates_in_the_rehearsal() {
+    let live = load_live();
+    let mut gate = live
+        .register
+        .get("GATE-KIN-08")
+        .expect("queue gate")
+        .clone();
+    assert!(is_device_only_gate(&gate));
+    assert!(!is_device_only_gate(
+        live.register.get("GATE-KIN-11").expect("dynamics gate")
+    ));
+    for site in ["host", "referee", "strict", "batch-cpu", "lockstep"] {
+        assert!(is_cpu_tier_token(site));
+        gate.tier.push(format!("G2:{site}"));
+        assert!(!is_device_only_gate(&gate), "{site}");
+        gate.tier.pop();
+    }
+    for site in ["G2:hosted", "G2:referee-extra", "G2:cuda", "G5:metal"] {
+        assert!(!is_cpu_tier_token(site), "{site}");
+    }
+    for site in ["cuda", "G5:metal", "G2:@CUDA", "GPU"] {
+        assert!(is_device_tier_token(site), "{site}");
+    }
+    assert!(!is_device_tier_token("G2:metallic"));
 }
 
 #[test]

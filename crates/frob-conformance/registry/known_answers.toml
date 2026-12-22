@@ -823,7 +823,7 @@ truth = { kind = "text", value = "Each principal moment is 1/150 kg m² and the 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Mutation SPEC-C-03:ka-045 (feature frob-algebra/ka-045) drops the factor of one half from the support test.", nc = ["NC-2524"] }
+control = { text = "Mutation SPEC-C-03:ka-045 (feature frob-algebra/ka-045) drops the factor 1/2 from tr(I_C)/(2m) in the support test.", nc = ["NC-2524"] }
 derivation = "docs/derivations/c03-inertia.md"
 label = "DESIGN"
 due = "M1"

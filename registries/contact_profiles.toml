@@ -10,7 +10,10 @@
 # the profile fails at its own step; that test checks the default's list on every run, and every
 # profile's with FROB_ENGINE_TRUTH_PROFILES=1.
 #
-# The default is round-newton, the setting RC2-01 shipped, and it fails ten laws.
+# The default is round-newton, the setting RC2-01 shipped, and it fails ten laws. They switch off
+# no verb: `frob sim run` is the only verb that solves contact, and it does not refuse on them. Its
+# answer names the profile and its digest, so a reader can find this row. A wheeled, tracked or
+# sliding design run under round-newton gets the errors this row lists.
 # round-pgs-noslip-stiff passes all 28 within their allowances. It is not the default, for two
 # reasons:
 # - It climbs every lip 2.25 to 2.75 mm higher than friction allows, inside the 3 mm allowance.

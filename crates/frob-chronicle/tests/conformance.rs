@@ -1,5 +1,6 @@
 use frob_chronicle::m0::{
-    DEFAULT_STEPS, Manifest, execution_row, execution_row_with_stack, new_trace, request_key,
+    DEFAULT_STEPS, Manifest, SceneManifest, execution_row, execution_row_with_stack, new_trace,
+    request_key,
 };
 use frob_core::stack::{BUILT_UNDER, StackIdentity, StackLockDigest, StackReceiptHash};
 use frob_core::{canon::to_canonical, id::hash_blob};
@@ -38,6 +39,85 @@ fn manifest_canonical_and_stable() {
         request_key("ab", "c").unwrap(),
         request_key("a", "bc").unwrap()
     );
+}
+
+/// Everything that decides the motion of a run with contact changes its identity.
+#[test]
+fn scene_manifest_separates_every_field() {
+    let control = [("knee".to_owned(), 0.25)];
+    let other = [("knee".to_owned(), 0.25_f64.next_up())];
+    let base = || SceneManifest {
+        design: "g1",
+        model_id: "m:fixture",
+        foundation_pin: "fixture",
+        step: (1, 500),
+        steps: 1000,
+        seed: 0,
+        cone: "elliptic",
+        ground: Some((-0.8, 0.8)),
+        start_digest: "start",
+        control: &control,
+        servo: Some((0.3, 0.03)),
+        stack: BUILT_UNDER,
+    };
+    let changed = [
+        base(),
+        SceneManifest {
+            design: "file:0",
+            ..base()
+        },
+        SceneManifest {
+            model_id: "m:other",
+            ..base()
+        },
+        SceneManifest {
+            foundation_pin: "other",
+            ..base()
+        },
+        SceneManifest {
+            step: (1, 1000),
+            ..base()
+        },
+        SceneManifest {
+            steps: 1001,
+            ..base()
+        },
+        SceneManifest { seed: 1, ..base() },
+        SceneManifest {
+            cone: "pyramidal",
+            ..base()
+        },
+        SceneManifest {
+            ground: None,
+            ..base()
+        },
+        SceneManifest {
+            ground: Some((-0.8, 0.7)),
+            ..base()
+        },
+        SceneManifest {
+            start_digest: "other",
+            ..base()
+        },
+        SceneManifest {
+            control: &other,
+            ..base()
+        },
+        SceneManifest {
+            servo: None,
+            ..base()
+        },
+    ];
+    let digests: std::collections::BTreeSet<_> = changed
+        .iter()
+        .map(|m| m.digest().unwrap().to_hex().to_string())
+        .collect();
+    assert_eq!(digests.len(), changed.len());
+    assert_eq!(base().digest().unwrap(), base().digest().unwrap());
+    let row = base().run_row("r:fixture", "completed").unwrap();
+    let digest = base().digest().unwrap().to_hex().to_string();
+    assert!(row.as_str().contains(&digest));
+    assert!(row.as_str().contains(r#""sim_to_real_certified":false"#));
 }
 
 #[test]

@@ -41,6 +41,7 @@ Later-bead entry fields remain refused as `unknown-field` until their owning bea
 ## Inputs
 
 - With `referee`, `control.show`, `sim.run` and `eval.run` resolve the four N22b-39 synthetic controllers from an embedded `fixture:<name>` or a complete controller identity. The only accepted pairs are `two-latch` on its own task and `quad-sym` on `slippery-strip`. An unknown controller, mismatched task or partial fixture horizon is refused before the first physical step.
+- With `referee`, `sim.run` steps `g1`, `quadruped-12` or a robot file (`.xml` for MJCF, `.urdf`) in contact with a floor (`RC2-01`). Plain `g1` without `scene` and `hold` stays the contact-free BD-024 run. A robot file is named by a relative path without `..` or symbolic links and is recorded by its BLAKE3 digest; `FROB-REF-734` refuses other paths until the path jail of `N37-11` replaces this check.
 
 - `registries/verbs.toml` (or the negative-control override `FROB_VERBS_REGISTRY`, rejected in release verification by `N34p4-03`'s `xtask check-generated`).
 - Referenced JSON Schema files under `schemas/` (`<schema id with / replaced by .>.json`, or `FROB_VERBS_SCHEMAS_DIR`).

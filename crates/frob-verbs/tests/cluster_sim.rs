@@ -83,7 +83,7 @@ fn schemas_and_refusal_lists() {
         let raw = lookup_schema(row.input_schema.as_str()).unwrap();
         let expected = if row.name == "sim.run" {
             &[
-                701, 702, 703, 704, 720, 723, 724, 761, 790, 802, 803, 805, 808,
+                701, 702, 703, 704, 720, 723, 724, 734, 761, 790, 802, 803, 805, 808,
             ][..]
         } else if row.kind == Kind::Run {
             &[701, 702, 703, 704, 720, 723, 724, 761, 802, 803, 805, 808][..]

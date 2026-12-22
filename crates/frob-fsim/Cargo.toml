@@ -26,6 +26,7 @@ fs-mbd = { path = "../../../frankensim/crates/fs-mbd", default-features = false,
 fs-mbd-material = { path = "../../../frankensim/crates/fs-mbd-material", default-features = false, optional = true }
 fs-motion = { path = "../../../frankensim/crates/fs-motion", default-features = false, optional = true }
 fs-ports = { path = "../../../frankensim/crates/fs-ports", default-features = false, optional = true }
+fs-runtime = { path = "../../../frankensim/crates/fs-runtime", default-features = false, features = ["robotics-import"], optional = true }
 fs-system = { path = "../../../frankensim/crates/fs-system", default-features = false, optional = true }
 fs-time = { path = "../../../frankensim/crates/fs-time", default-features = false, optional = true }
 fs-tribo = { path = "../../../frankensim/crates/fs-tribo", default-features = false, optional = true }
@@ -117,7 +118,11 @@ referee = [
     "dep:fs-time",
     "dep:fs-motion",
     "dep:fs-ports",
+    "dep:fs-runtime",
     "dep:fs-system",
+    # Robot files and shapes for `referee::scene`; both crates belong to `geometry`.
+    "dep:fs-io",
+    "dep:fs-query",
     "mode-inproc",
 ]
 geometry = [
@@ -219,6 +224,11 @@ name = "ledger_kill_probe"
 path = "tests/ledger_kill_probe/main.rs"
 harness = false
 required-features = ["ledger"]
+
+[[test]]
+name = "scene_contact"
+path = "tests/scene_contact.rs"
+required-features = ["referee"]
 
 [lints]
 workspace = true

@@ -95,6 +95,8 @@ impl MiniGitRepo {
 
 fn run_git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) {
     let mut cmd = Command::new("git");
+    // A commit may start background maintenance, whose lock file then appears in the comparisons.
+    cmd.args(["-c", "maintenance.auto=false"]);
     cmd.arg("-C").arg(dir).args(args);
     for (k, v) in envs {
         cmd.env(k, v);
@@ -1327,7 +1329,7 @@ fn live_frankensim_probe_when_sibling_present() {
             .filter(|f| f.repo == "frankensim")
             .collect(),
     };
-    assert_eq!(fsim_only.facts.len(), 26);
+    assert_eq!(fsim_only.facts.len(), 28);
     let report = probe_all_with_options(&fsim_only, &lock, &ProbeOptions::default())
         .expect("probe live pinned frankensim");
     let unreadable: Vec<_> = report

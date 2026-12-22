@@ -66,6 +66,7 @@ fn process_usage() -> ProcessUsage {
         .next()
         .and_then(parse_ps_time_seconds)
         .unwrap_or_default();
+    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
     let mut rss = parts
         .next()
         .and_then(|r| r.parse::<u64>().ok())

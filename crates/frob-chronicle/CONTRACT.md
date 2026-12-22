@@ -6,7 +6,7 @@ Identify M0 referee runs and encode durable records for the BD-009 ledger.
 
 ## Inputs
 
-Catalog model identity, stack receipt, foundation pin, integer step count, seed and optional conformance perturbation.
+Catalog model identity, stack receipt, foundation pin, integer step count, seed and optional conformance perturbation. For runs with contact also the step length, friction cone, floor, starting state digest, control values and servo rule.
 
 ## Outputs
 
@@ -30,7 +30,7 @@ Chronicle records caller evidence and issues no evidence claims.
 
 ## Validity domain
 
-The M0 G1 referee lane and the BD-009 ledger schema.
+The M0 G1 referee lane, referee runs with contact (RC2-01) and the BD-009 ledger schema.
 The CLI uses the file named by FROB_STORE or defaults to chronicle/ledger.db in its working directory.
 
 ## Oracles

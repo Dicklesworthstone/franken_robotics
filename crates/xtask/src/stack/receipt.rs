@@ -1031,8 +1031,9 @@ pub fn build_receipt(
     Ok((receipt, canon, digest))
 }
 
-/// Threads that inspect sibling checkouts.
-const MAX_JOBS: usize = 8;
+/// Sibling checkouts inspected at once. The root and the workspaces are read beside them, and one
+/// process may keep 8 cores busy.
+const MAX_JOBS: usize = 6;
 
 /// Run `job` on every item with at most [`MAX_JOBS`] threads. Results keep the order of `items`.
 fn map_parallel<I: Sync, T: Send>(items: &[I], job: impl Fn(&I) -> T + Sync) -> Vec<T> {

@@ -267,15 +267,15 @@ tier = "S"
 capabilities = ["sim:run"]
 input_schema = "frob.sim.run.in/1"
 output_schema = "frob.sim.run.out/1"
-refusals = ["FROB-REF-790"]
+refusals = ["FROB-REF-734", "FROB-REF-790"]
 idempotent = false
 cost_model = "estimated: CPU core-seconds, GPU seconds, memory and disk with a conformal interval"
 first_milestone = "M0"
 task_clusters = ["simulate"]
-examples = ["frob sim run g1 --tier referee --seconds 2 --key run-m0 --json"]
+examples = ["frob sim run g1 --tier referee --seconds 2 --key run-m0 --json", "frob sim run g1 --tier referee --scene flat --hold home --key stand-g1 --json"]
 owner = "frob-dyn"
 purpose = "Run worlds under a selected tier, recording the outcome and state digests."
-use_when = "Stepping the built-in G1 or an embedded controller fixture on the referee tier."
+use_when = "Stepping a built-in robot, a robot file on a floor, or an embedded controller fixture on the referee tier."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 conformance_only = ["perturb_ulp"]
 

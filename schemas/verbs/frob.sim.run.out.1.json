@@ -54,6 +54,95 @@
       },
       "additionalProperties": false
     },
+    "scene": {
+      "type": "object",
+      "description": "Present on runs with contact.",
+      "required": ["design", "links", "nq", "nv", "mass_kg", "gravity_m_s2", "step_s", "cone", "ground", "servos", "control", "support", "base", "contacts", "energy_j"],
+      "properties": {
+        "design": {"type": "string", "description": "Catalog name, or file: and the BLAKE3 digest of the robot file."},
+        "links": {"type": "integer", "minimum": 1},
+        "nq": {"type": "integer", "minimum": 0},
+        "nv": {"type": "integer", "minimum": 0},
+        "mass_kg": {"type": "number", "minimum": 0},
+        "gravity_m_s2": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+        "step_s": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
+        "cone": {"enum": ["elliptic", "pyramidal"], "description": "Shape of the friction limit in the contact solve."},
+        "ground": {
+          "description": "The floor that scene flat added.",
+          "type": ["object", "null"],
+          "required": ["height_m", "friction"],
+          "properties": {"height_m": {"type": "number"}, "friction": {"type": "number", "minimum": 0}},
+          "additionalProperties": false
+        },
+        "servos": {
+          "description": "The position servos that hold added: full effort of the joint at this error, and damping over stiffness.",
+          "type": ["object", "null"],
+          "required": ["full_effort_at", "damping_time_s"],
+          "properties": {"full_effort_at": {"type": "number"}, "damping_time_s": {"type": "number"}},
+          "additionalProperties": false
+        },
+        "control": {"type": "object", "description": "Constant value of every control input.", "additionalProperties": {"type": "number"}},
+        "support": {
+          "type": "object",
+          "description": "Upward force of fixed surroundings on everything that moves, averaged over the end of the run.",
+          "required": ["window_s", "mean_force_n", "weight_n", "share_of_weight"],
+          "properties": {
+            "window_s": {"type": "number", "minimum": 0},
+            "mean_force_n": {"type": "number"},
+            "weight_n": {"type": "number", "minimum": 0},
+            "share_of_weight": {"type": ["number", "null"]}
+          },
+          "additionalProperties": false
+        },
+        "base": {
+          "type": "object",
+          "description": "The first link of the robot. Heights are along the direction against gravity.",
+          "required": ["link", "height_start_m", "height_end_m", "rise_m", "tilt_change_deg"],
+          "properties": {
+            "link": {"type": "string"},
+            "height_start_m": {"type": "number"},
+            "height_end_m": {"type": "number"},
+            "rise_m": {"type": "number"},
+            "tilt_change_deg": {"type": "number", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "contacts": {
+          "type": "object",
+          "description": "Contact points solved in the last step and at most, and points merged into them over the run.",
+          "required": ["end", "most", "merged"],
+          "properties": {
+            "end": {"type": "integer", "minimum": 0},
+            "most": {"type": "integer", "minimum": 0},
+            "merged": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "energy_j": {
+          "type": "object",
+          "required": ["kinetic_end", "external_work", "dissipated", "numerical_loss", "largest_step_residual"],
+          "properties": {
+            "kinetic_end": {"type": "number"},
+            "external_work": {"type": "number"},
+            "dissipated": {"type": "number"},
+            "numerical_loss": {"type": "number"},
+            "largest_step_residual": {"type": "number", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "import_loss": {
+      "type": "array",
+      "description": "What loading the file changed, inferred or left out.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "item", "detail"],
+        "properties": {"kind": {"type": "string"}, "item": {"type": "string"}, "detail": {"type": "string"}},
+        "additionalProperties": false
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

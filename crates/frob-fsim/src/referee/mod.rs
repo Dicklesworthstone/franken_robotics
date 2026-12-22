@@ -14,6 +14,8 @@ pub mod digest;
 
 #[cfg(feature = "referee")]
 mod dynamics;
+#[cfg(feature = "referee")]
+pub mod scene;
 
 #[cfg(feature = "referee")]
 pub use dynamics::InProcRefereeDynamics;
@@ -190,6 +192,20 @@ pub enum RefereeRefusalKind {
     InvalidStep,
     /// Upstream solver or kinematics boundary refused; original reason text preserved.
     Upstream,
+    /// A robot file could not be read or lowered.
+    Import { format: &'static str },
+    /// A joint, link or control name the robot does not have.
+    UnknownName { what: &'static str },
+    /// A finite value outside its allowed range.
+    InvalidParameter { field: &'static str },
+    /// The scene needs more than the engine takes. `observed` is the engine's limit.
+    Capacity {
+        what: &'static str,
+        observed: usize,
+        required: usize,
+    },
+    /// The engine could not collide some pairs of shapes, so their contacts are missing.
+    ContactPair { refused: u64 },
 }
 
 /// Typed refusal returned by [`RefereeDynamics`] operations (`BD-007`).

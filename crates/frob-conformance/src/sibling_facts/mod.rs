@@ -124,6 +124,13 @@ pub const SUITE_SEED_ROWS: &[(&str, &str, &str, &str)] = &[
         "file-exists",
         "constellation.lock",
     ),
+    ("SF-FSIM-027", "frankensim", "closure", "crates"),
+    (
+        "SF-FSIM-028",
+        "frankensim",
+        "constant",
+        "crates/fs-contact/src/broad_phase.rs",
+    ),
     ("SF-FSYM-001", "frankensympy", "text-present", "Cargo.toml"),
     (
         "SF-FT-001",

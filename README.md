@@ -87,8 +87,23 @@ workspace builds, set `FROB_DEFAULT_BIN` and `FROB_REFEREE_BIN` to their executa
 [G1 replay test](scripts/e2e/sim_run_referee_g1.sh) checks two distinct execution traces for the same
 run, chunks and final state digest. Agreement checks 960 free steps against the pinned CPU oracle.
 The evidence class is `Estimated` with no real-world claim or authorization.
-It cannot establish ground contact, balance or walking stability. The [full design loop](#the-design-loop)
-is planned.
+This run floats free of the ground, so it says nothing about contact, balance or walking. The
+[full design loop](#the-design-loop) is planned.
+
+To put a robot on the ground, name a scene and a pose to hold, or give a robot file. These need the
+`referee` build too:
+
+```sh
+frob sim run g1 --tier referee --scene flat --hold home --key stand-g1 --json
+frob sim run my_robot.urdf --tier referee --scene flat --key my-robot --json
+```
+
+`g1` and `quadruped-12` are built in. A robot file is MJCF (`.xml`) or URDF (`.urdf`), named by a path
+inside the working directory. In the answer, `result.scene.support` compares the force the floor
+carries with the robot's weight, `result.scene.base` says how far the body moved and leaned, and
+`result.import_loss` lists what loading the file changed or left out. The
+[contact test](scripts/e2e/sim_run_contact.sh) stands the G1 and a quadruped for 2 s each. Holding a
+pose is not walking: no controller for that is built in.
 
 ## Honest status
 

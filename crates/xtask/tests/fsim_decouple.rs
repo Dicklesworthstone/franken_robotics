@@ -23,12 +23,13 @@ fn repo_root() -> PathBuf {
 }
 
 /// The referee group's FrankenSim crates as `frob-fsim` declares them.
-const REFEREE_GROUP_CRATES: [&str; 8] = [
+const REFEREE_GROUP_CRATES: [&str; 9] = [
     "fs-contact",
     "fs-mbd",
     "fs-mbd-material",
     "fs-motion",
     "fs-ports",
+    "fs-runtime",
     "fs-system",
     "fs-time",
     "fs-tribo",

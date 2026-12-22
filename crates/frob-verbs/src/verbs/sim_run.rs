@@ -1,4 +1,4 @@
-//! M0 catalog referee run (BD-024).
+//! `frob sim run` on the referee: the M0 catalog run (BD-024) and runs with contact (RC2-01).
 
 // The handler returns frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
 #![allow(clippy::result_large_err)]
@@ -36,6 +36,12 @@ fn unavailable(parameter: &str, observed: &str, required: &str) -> HandlerFault 
     refused("FROB-REF-724", fields)
 }
 
+const DESIGNS: &str = "g1, quadruped-12, or a relative path to an .xml (MJCF) or .urdf file";
+
+fn is_robot_file(design: &str) -> bool {
+    design.ends_with(".xml") || design.ends_with(".urdf")
+}
+
 fn run(
     cx: &crate::dispatch::DispatchCx,
     req: &crate::dispatch::ResolvedRequest,
@@ -52,11 +58,13 @@ fn run(
             RefusalFields::of(&referee_group_absent()),
         ));
     }
-    for (field, supported) in [("tier", "referee"), ("design", "g1")] {
-        let supplied = string(field).unwrap_or_default();
-        if supplied != supported {
-            return Err(unavailable(field, supplied, supported));
-        }
+    let tier = string("tier").unwrap_or_default();
+    if tier != "referee" {
+        return Err(unavailable("tier", tier, "referee"));
+    }
+    let design = string("design").unwrap_or_default();
+    if !matches!(design, "g1" | "quadruped-12") && !is_robot_file(design) {
+        return Err(unavailable("design", design, DESIGNS));
     }
     if let Some(worlds) = req
         .args
@@ -73,7 +81,11 @@ fn run(
     frob_fsim::require(&[frob_fsim::Group::Referee])
         .map_err(|r| refused("FROB-REF-790", RefusalFields::of(&r)))?;
     #[cfg(feature = "referee")]
-    return referee::execute(cx, req);
+    return if design == "g1" && string("scene").is_none() && string("hold").is_none() {
+        referee::execute(cx, req)
+    } else {
+        scene::execute(cx, req)
+    };
     #[cfg(not(feature = "referee"))]
     {
         let _ = cx;
@@ -593,16 +605,16 @@ pub(super) mod stack_guard {
 }
 
 #[cfg(feature = "referee")]
-mod referee {
-    #[cfg(test)]
-    mod tests {
-        use std::path::PathBuf;
-        include!("sim_run_tests.rs");
-    }
+#[path = "sim_run/scene.rs"]
+mod scene;
 
+#[cfg(feature = "referee")]
+mod referee {
     use frob_chronicle::m0::{
         self, CHUNK_STEPS, DEFAULT_STEPS, Manifest, TICKS_PER_SECOND, TableId,
     };
+    use frob_core::canon::{CanonError, CanonicalBytes};
+    use frob_core::graph_id::TraceId;
     use frob_core::id::{Blake3, hash_blob};
     use frob_core::json::INT53_MAX;
     use frob_core::registry::toml::{self, Table};
@@ -624,7 +636,7 @@ mod referee {
     const ORACLE: &[u8] =
         include_bytes!("../../../../tests/fixtures/oracle/fsim/g1_fd_digest.toml");
 
-    fn bad_input(field: &str, value: &str, requirement: &str) -> HandlerFault {
+    pub(super) fn bad_input(field: &str, value: &str, requirement: &str) -> HandlerFault {
         let mut fields = argument_fields(field, requirement);
         fields.observed = value.into();
         fields.required = requirement.into();
@@ -636,12 +648,28 @@ mod referee {
     }
 
     pub(super) fn whole_steps(seconds: &str) -> Option<i64> {
-        let (numerator, denominator): (u128, u128) = if let Some((n, d)) = seconds.split_once('/') {
+        steps_of(seconds, (1, TICKS_PER_SECOND as u128))
+    }
+
+    /// Number of steps of length `step` (a fraction of a second) in `seconds`, if it is whole.
+    pub(super) fn steps_of(seconds: &str, step: (u128, u128)) -> Option<i64> {
+        let (n, d) = exact_fraction(seconds)?;
+        let (p, q) = reduced(step.0, step.1)?;
+        // n/d divided by p/q; reducing crosswise first keeps the products small.
+        let (n, p) = reduced(n, p)?;
+        let (q, d) = reduced(q, d)?;
+        let steps = n.checked_mul(q).filter(|_| d == 1 && p == 1)?;
+        (steps <= INT53_MAX as u128).then_some(steps as i64)
+    }
+
+    /// A positive decimal or fraction in lowest terms.
+    pub(super) fn exact_fraction(number: &str) -> Option<(u128, u128)> {
+        let (numerator, denominator): (u128, u128) = if let Some((n, d)) = number.split_once('/') {
             if !is_ascii_digits(n) || !is_ascii_digits(d) {
                 return None;
             }
             (n.parse().ok()?, d.parse().ok()?)
-        } else if let Some((n, raw_decimal)) = seconds.split_once('.') {
+        } else if let Some((n, raw_decimal)) = number.split_once('.') {
             if !is_ascii_digits(n) || !is_ascii_digits(raw_decimal) {
                 return None;
             }
@@ -659,20 +687,18 @@ mod referee {
                 denominator,
             )
         } else {
-            if !is_ascii_digits(seconds) {
+            if !is_ascii_digits(number) {
                 return None;
             }
-            (seconds.parse().ok()?, 1)
+            (number.parse().ok()?, 1)
         };
-        let factor = gcd(denominator, TICKS_PER_SECOND as u128);
-        let ticks_denominator = denominator / factor;
-        if numerator == 0 || ticks_denominator == 0 || !numerator.is_multiple_of(ticks_denominator)
-        {
-            return None;
-        }
-        let ticks =
-            (numerator / ticks_denominator).checked_mul(TICKS_PER_SECOND as u128 / factor)?;
-        (ticks <= INT53_MAX as u128).then_some(ticks as i64)
+        reduced(numerator, denominator)
+    }
+
+    /// Both divided by their greatest common divisor. `None` if either is 0.
+    pub(super) fn reduced(a: u128, b: u128) -> Option<(u128, u128)> {
+        let g = gcd(a, b);
+        (a != 0 && b != 0).then(|| (a / g, b / g))
     }
 
     fn gcd(mut a: u128, mut b: u128) -> u128 {
@@ -723,6 +749,14 @@ mod referee {
             "m:{}",
             hash_blob(description.to_canonical().map_err(unmapped)?.as_bytes())
         ))
+    }
+
+    /// FrankenSim revision this binary was built against.
+    pub(super) fn foundation_pin() -> Result<String, HandlerFault> {
+        let lock = toml::parse(LOCK).map_err(unmapped)?;
+        lock_pin(&lock)
+            .map(str::to_owned)
+            .ok_or_else(|| unmapped("FrankenSim pin missing from stack lock"))
     }
 
     fn lock_pin(lock: &Table) -> Option<&str> {
@@ -817,9 +851,7 @@ mod referee {
         let model = dyns.catalog_model(CatalogRobot::G1).map_err(unmapped)?;
         let facts = dyns.describe(&model);
         let model_id = model_identity(&facts)?;
-        let lock = toml::parse(LOCK).map_err(unmapped)?;
-        let pin =
-            lock_pin(&lock).ok_or_else(|| unmapped("FrankenSim pin missing from stack lock"))?;
+        let pin = &foundation_pin()?;
         let manifest = Manifest {
             model_id: &model_id,
             foundation_pin: pin,
@@ -829,22 +861,16 @@ mod referee {
             stack,
         };
         let run_digest = manifest.digest().map_err(unmapped)?;
-        let run_id = format!("r:{run_digest}");
-        let request_key = req
-            .common
-            .idempotency_key
-            .as_deref()
-            .map(|key| m0::request_key(&req.principal, key))
-            .transpose()
-            .map_err(unmapped)?;
-        let mut ledger = m0::open(path).map_err(unmapped)?;
-        if let Some(key) = &request_key
-            && let Some(stored) = ledger
-                .get_committed(TableId::Meta, key.as_bytes())
-                .map_err(unmapped)?
-        {
-            return verify_and_build_replay(&stored, req, stack, &model_id, seed, run_digest);
-        }
+        let run = RunIdentity {
+            digest: run_digest,
+            model_id: &model_id,
+            seed,
+            stack,
+        };
+        let record = match begin(req, path, &run)? {
+            Begun::New(record) => record,
+            Begun::Replayed(envelope) => return Ok(*envelope),
+        };
 
         let start = m0::unix_ms();
         let wall_start = std::time::Instant::now();
@@ -955,94 +981,233 @@ mod referee {
             argv.extend([text("--perturb-ulp"), text("q0")]);
         }
 
-        let mut txn = ledger.begin().map_err(unmapped)?;
-        if let Some(key) = &request_key
-            && let Some(stored) = txn.get(TableId::Meta, key.as_bytes()).map_err(unmapped)?
-        {
-            return verify_and_build_replay(&stored, req, stack, &model_id, seed, run_digest);
-        }
-        crate::envelope_meter::stepped(&mut txn, completed_steps as u64).map_err(unmapped)?;
-        let episode_key = m0::episode_key(&run_id);
-        let previous = txn
-            .get(TableId::Episode, episode_key.as_bytes())
+        let produced = Produced {
+            trace,
+            end_ms: end,
+            steps: completed_steps,
+            cancelled,
+            sim_seconds,
+            chunks,
+            final_digest: &final_digest,
+            observables: t0,
+            findings,
+        };
+        let row = |state: &str| manifest.run_row(&format!("r:{run_digest}"), state);
+        record.commit(req, &run, produced, row, |recorded| {
+            object([
+                ("run", text(format!("r:{run_digest}"))),
+                ("trace", text(trace)),
+                ("final_state_digest", text(&final_digest)),
+                ("chunks", recorded.chunks),
+                ("steps", num(completed_steps)),
+                ("sim_seconds", recorded.sim_seconds),
+                ("oracle_match", text(oracle_match)),
+                ("rollout_match", text(rollout_match)),
+                ("oracle_fd_digest", optional_text(oracle_fd)),
+                ("oracle_rollout_digest", optional_text(oracle_final)),
+                ("oracle_pin", text(pin)),
+                (
+                    "outcome",
+                    text(if cancelled { "cancelled" } else { "completed" }),
+                ),
+                ("reproduced", Tree::Bool(recorded.reproduced)),
+                ("recorded_command", Tree::Arr(argv)),
+                ("execution_authorized", Tree::Bool(false)),
+                ("hardware_safety_signoff", Tree::Bool(false)),
+                ("sim_to_real_certified", Tree::Bool(false)),
+                ("t0", recorded.observables),
+                (
+                    "wall_s_per_sim_s",
+                    num(elapsed * TICKS_PER_SECOND as f64 / completed_steps as f64),
+                ),
+                ("findings", recorded.findings),
+            ])
+        })
+    }
+
+    /// What decides a run, for looking it up and recording it.
+    pub(super) struct RunIdentity<'a> {
+        pub digest: Blake3,
+        pub model_id: &'a str,
+        pub seed: u64,
+        pub stack: StackIdentity,
+    }
+
+    /// What a run produced.
+    pub(super) struct Produced<'a> {
+        pub trace: TraceId,
+        pub end_ms: u64,
+        pub steps: i64,
+        pub cancelled: bool,
+        pub sim_seconds: Tree,
+        pub chunks: Vec<Tree>,
+        pub final_digest: &'a str,
+        pub observables: Tree,
+        pub findings: Vec<Tree>,
+    }
+
+    /// The parts of a result that recording decides or passes on.
+    pub(super) struct Recorded {
+        pub chunks: Tree,
+        pub sim_seconds: Tree,
+        pub observables: Tree,
+        pub findings: Tree,
+        /// An earlier run with the same identity had the same state digests.
+        pub reproduced: bool,
+    }
+
+    /// An open ledger and the key of the request.
+    pub(super) struct Record {
+        ledger: m0::FsqliteLedger,
+        request_key: Option<String>,
+    }
+
+    pub(super) enum Begun {
+        New(Box<Record>),
+        /// The same request was answered before.
+        Replayed(Box<Envelope>),
+    }
+
+    pub(super) fn begin(
+        req: &ResolvedRequest,
+        path: &std::path::Path,
+        run: &RunIdentity<'_>,
+    ) -> Result<Begun, HandlerFault> {
+        let request_key = req
+            .common
+            .idempotency_key
+            .as_deref()
+            .map(|key| m0::request_key(&req.principal, key))
+            .transpose()
             .map_err(unmapped)?;
-        let mut reproduced = false;
-        let mut state = if cancelled { "cancelled" } else { "completed" };
-        if !cancelled && let Some(bytes) = &previous {
-            match verify_episode_for_comparison(bytes, &run_id, &model_id, stack, &chunks)? {
-                EpisodeComparison::Reproduced => reproduced = true,
-                EpisodeComparison::Mismatch(finding) => {
-                    state = "determinism-violated";
-                    findings.push(finding);
+        let ledger = m0::open(path).map_err(unmapped)?;
+        if let Some(key) = &request_key
+            && let Some(stored) = ledger
+                .get_committed(TableId::Meta, key.as_bytes())
+                .map_err(unmapped)?
+        {
+            return run.replay(&stored, req).map(Box::new).map(Begun::Replayed);
+        }
+        Ok(Begun::New(Box::new(Record {
+            ledger,
+            request_key,
+        })))
+    }
+
+    impl RunIdentity<'_> {
+        fn replay(&self, stored: &[u8], req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
+            let Self {
+                digest,
+                model_id,
+                seed,
+                stack,
+            } = *self;
+            verify_and_build_replay(stored, req, stack, model_id, seed, digest)
+        }
+    }
+
+    impl Record {
+        /// Compare with an earlier run of the same identity and write everything in one transaction.
+        pub(super) fn commit(
+            mut self,
+            req: &ResolvedRequest,
+            run: &RunIdentity<'_>,
+            produced: Produced<'_>,
+            run_row: impl FnOnce(&str) -> Result<CanonicalBytes, CanonError>,
+            result: impl FnOnce(Recorded) -> Tree,
+        ) -> Result<Envelope, HandlerFault> {
+            let Produced {
+                trace,
+                end_ms,
+                steps,
+                cancelled,
+                sim_seconds,
+                chunks,
+                final_digest,
+                observables,
+                mut findings,
+            } = produced;
+            let RunIdentity {
+                digest,
+                model_id,
+                seed,
+                stack,
+            } = *run;
+            let run_id = format!("r:{digest}");
+            let mut txn = self.ledger.begin().map_err(unmapped)?;
+            if let Some(key) = &self.request_key
+                && let Some(stored) = txn.get(TableId::Meta, key.as_bytes()).map_err(unmapped)?
+            {
+                return run.replay(&stored, req);
+            }
+            crate::envelope_meter::stepped(&mut txn, steps as u64).map_err(unmapped)?;
+            let episode_key = m0::episode_key(&run_id);
+            let previous = txn
+                .get(TableId::Episode, episode_key.as_bytes())
+                .map_err(unmapped)?;
+            let mut reproduced = false;
+            let mut state = if cancelled { "cancelled" } else { "completed" };
+            if !cancelled && let Some(bytes) = &previous {
+                match verify_episode_for_comparison(bytes, &run_id, model_id, stack, &chunks)? {
+                    EpisodeComparison::Reproduced => reproduced = true,
+                    EpisodeComparison::Mismatch(finding) => {
+                        state = "determinism-violated";
+                        findings.push(finding);
+                    }
                 }
             }
+            if previous.is_none() || state == "determinism-violated" {
+                let row = run_row(state).map_err(unmapped)?;
+                txn.put(TableId::Run, run_id.as_bytes(), row.as_bytes())
+                    .map_err(unmapped)?;
+            }
+            let chunks = Tree::Arr(chunks);
+            if !cancelled && previous.is_none() {
+                let episode = encode_episode_row(
+                    &run_id,
+                    model_id,
+                    stack,
+                    steps,
+                    seed,
+                    sim_seconds.clone(),
+                    chunks.clone(),
+                    final_digest,
+                    observables.clone(),
+                )?;
+                txn.put(TableId::Episode, episode_key.as_bytes(), episode.as_bytes())
+                    .map_err(unmapped)?;
+            }
+            let result = result(Recorded {
+                chunks,
+                sim_seconds,
+                observables,
+                findings: Tree::Arr(findings),
+                reproduced,
+            });
+            let envelope = build_answer(&result, seed, model_id, digest, stack)?;
+            if let Some(key) = self.request_key {
+                let receipt =
+                    encode_meta_receipt(req.digest, stack, model_id, seed, &run_id, result)?;
+                txn.put(TableId::Meta, key.as_bytes(), receipt.as_bytes())
+                    .map_err(unmapped)?;
+            }
+            let execution =
+                m0::execution_row_with_stack(&run_id, trace, end_ms, stack).map_err(unmapped)?;
+            txn.put(
+                TableId::Execution,
+                trace.to_string().as_bytes(),
+                execution.as_bytes(),
+            )
+            .map_err(unmapped)?;
+            txn.commit().map_err(unmapped)?;
+            Ok(envelope)
         }
-        let write_run = previous.is_none() || state == "determinism-violated";
-        if write_run {
-            let row = manifest.run_row(&run_id, state).map_err(unmapped)?;
-            txn.put(TableId::Run, run_id.as_bytes(), row.as_bytes())
-                .map_err(unmapped)?;
-        }
-        let chunks = Tree::Arr(chunks);
-        if !cancelled && previous.is_none() {
-            let episode = encode_episode_row(
-                &run_id,
-                &model_id,
-                stack,
-                completed_steps,
-                seed,
-                sim_seconds.clone(),
-                chunks.clone(),
-                &final_digest,
-                t0.clone(),
-            )?;
-            txn.put(TableId::Episode, episode_key.as_bytes(), episode.as_bytes())
-                .map_err(unmapped)?;
-        }
-        let result = object([
-            ("run", text(&run_id)),
-            ("trace", text(trace)),
-            ("final_state_digest", text(final_digest)),
-            ("chunks", chunks),
-            ("steps", num(completed_steps)),
-            ("sim_seconds", sim_seconds),
-            ("oracle_match", text(oracle_match)),
-            ("rollout_match", text(rollout_match)),
-            ("oracle_fd_digest", optional_text(oracle_fd)),
-            ("oracle_rollout_digest", optional_text(oracle_final)),
-            ("oracle_pin", text(pin)),
-            (
-                "outcome",
-                text(if cancelled { "cancelled" } else { "completed" }),
-            ),
-            ("reproduced", Tree::Bool(reproduced)),
-            ("recorded_command", Tree::Arr(argv)),
-            ("execution_authorized", Tree::Bool(false)),
-            ("hardware_safety_signoff", Tree::Bool(false)),
-            ("sim_to_real_certified", Tree::Bool(false)),
-            ("t0", t0),
-            (
-                "wall_s_per_sim_s",
-                num(elapsed * TICKS_PER_SECOND as f64 / completed_steps as f64),
-            ),
-            ("findings", Tree::Arr(findings)),
-        ]);
-        let envelope = build_answer(&result, seed, &model_id, run_digest, stack)?;
-        if let Some(key) = request_key {
-            let receipt = encode_meta_receipt(req.digest, stack, &model_id, seed, &run_id, result)?;
-            txn.put(TableId::Meta, key.as_bytes(), receipt.as_bytes())
-                .map_err(unmapped)?;
-        }
-        let execution =
-            m0::execution_row_with_stack(&run_id, trace, end, stack).map_err(unmapped)?;
-        txn.put(
-            TableId::Execution,
-            trace.to_string().as_bytes(),
-            execution.as_bytes(),
-        )
-        .map_err(unmapped)?;
-        txn.commit().map_err(unmapped)?;
-        Ok(envelope)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::PathBuf;
+        include!("sim_run_tests.rs");
     }
 }
 

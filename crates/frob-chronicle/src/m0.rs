@@ -58,16 +58,105 @@ impl Manifest<'_> {
     }
 
     pub fn run_row(&self, run_id: &str, state: &str) -> Result<CanonicalBytes, CanonError> {
-        canonical(|v| {
-            v.object(|o| {
-                o.str("run_id", run_id)?;
-                o.str("manifest_hash", &self.digest()?.to_hex())?;
-                o.member_term("manifest", self)?;
-                o.member_term("stack", &self.stack)?;
-                o.str("state", state)
-            })
+        manifest_row(self, self.stack, run_id, state)
+    }
+}
+
+/// Identity of a run with contact (RC2-01). Everything that decides the motion is in it.
+pub struct SceneManifest<'a> {
+    /// Catalog name, or `file:<blake3>` of a robot file.
+    pub design: &'a str,
+    pub model_id: &'a str,
+    pub foundation_pin: &'a str,
+    /// Step length in seconds, as a reduced fraction.
+    pub step: (i64, i64),
+    pub steps: i64,
+    pub seed: u64,
+    pub cone: &'a str,
+    /// Height in m and friction of the floor that `--scene flat` adds.
+    pub ground: Option<(f64, f64)>,
+    /// Digest of the state at time 0.
+    pub start_digest: &'a str,
+    /// Name and constant value of every control input.
+    pub control: &'a [(String, f64)],
+    /// Error at full effort and damping time of the servos that `--hold` adds.
+    pub servo: Option<(f64, f64)>,
+    pub stack: StackIdentity,
+}
+
+impl Canonical for SceneManifest<'_> {
+    fn write(&self, value: Value<'_>) -> Result<(), CanonError> {
+        value.object(|o| {
+            o.str("design", self.design)?;
+            o.str("model_id", self.model_id)?;
+            o.str("tier", "referee")?;
+            o.array("h", |a| {
+                a.push_int53(self.step.0)?;
+                a.push_int53(self.step.1)
+            })?;
+            o.int53("steps", self.steps)?;
+            o.int53("chunk_steps", CHUNK_STEPS)?;
+            o.u64str("seed", self.seed)?;
+            o.str("foundation_pin", self.foundation_pin)?;
+            o.str("kernel", "frob-fsim/referee:scene")?;
+            o.str("cone", self.cone)?;
+            if let Some((height, friction)) = self.ground {
+                o.object("ground", |g| {
+                    g.f64_shortest("height_m", height)?;
+                    g.f64_shortest("friction", friction)
+                })?;
+            }
+            o.str("start_digest", self.start_digest)?;
+            o.array("control", |a| {
+                for (name, value) in self.control {
+                    a.push_array(|pair| {
+                        pair.push_str(name);
+                        pair.push_f64_shortest(*value)
+                    })?;
+                }
+                Ok(())
+            })?;
+            if let Some((full_effort_at, damping_time)) = self.servo {
+                o.object("servo", |s| {
+                    s.f64_shortest("full_effort_at", full_effort_at)?;
+                    s.f64_shortest("damping_time_s", damping_time)
+                })?;
+            }
+            o.member_term("stack", &self.stack)?;
+            o.str("stack_receipt", &self.stack.receipt.to_hex())?;
+            o.bool("execution_authorized", false)?;
+            o.bool("hardware_safety_signoff", false)?;
+            o.bool("sim_to_real_certified", false)
         })
     }
+}
+
+impl SceneManifest<'_> {
+    pub fn digest(&self) -> Result<Blake3, CanonError> {
+        Ok(hash_blob(to_canonical(self)?.as_bytes()))
+    }
+
+    pub fn run_row(&self, run_id: &str, state: &str) -> Result<CanonicalBytes, CanonError> {
+        manifest_row(self, self.stack, run_id, state)
+    }
+}
+
+fn manifest_row(
+    manifest: &impl Canonical,
+    stack: StackIdentity,
+    run_id: &str,
+    state: &str,
+) -> Result<CanonicalBytes, CanonError> {
+    let digest = hash_blob(to_canonical(manifest)?.as_bytes());
+    canonical(|v| {
+        v.object(|o| {
+            o.str("run_id", run_id)?;
+            o.str("manifest_hash", &digest.to_hex())?;
+            o.member_term("manifest", manifest)?;
+            o.member_term("stack", &stack)?;
+            o.str("state", state)
+        })
+    })
 }
 
 pub fn open(path: &Path) -> Result<FsqliteLedger, LedgerRefusal> {

@@ -134,7 +134,8 @@ fn registry_row_from_verbs_sim() {
             .contains(&"frob sim run g1 --tier referee --seconds 2 --key run-m0 --json")
     );
     assert!(crate::handlers::handler_table().contains(row.name));
-    assert_eq!(row.refusals, &[frob_core::refusal::RefusalCode::FrobRef790]);
+    use frob_core::refusal::RefusalCode::{FrobRef734, FrobRef790};
+    assert_eq!(row.refusals, &[FrobRef734, FrobRef790]);
 }
 
 #[test]

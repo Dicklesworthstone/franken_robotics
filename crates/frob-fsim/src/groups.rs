@@ -220,6 +220,7 @@ pub const GROUP_REGISTRY: &[GroupDescriptor] = &[
             "fs-time",
             "fs-motion",
             "fs-ports",
+            "fs-runtime",
             "fs-system",
         ],
         consumers: &[

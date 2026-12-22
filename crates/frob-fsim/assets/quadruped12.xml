@@ -1,0 +1,84 @@
+<!-- quadruped-12: 14 kg, twelve hinge joints with position servos, round feet. The URDF beside it is the same robot. -->
+<mujoco model="quadruped-12">
+  <compiler angle="radian"/>
+  <option timestep="0.002" gravity="0 0 -9.81" cone="elliptic"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="0 0 1" friction="0.8 0.005 0.0001"/>
+    <body name="trunk" pos="0 0 0.3">
+      <freejoint name="root"/>
+      <inertial pos="0 0 0" mass="8" diaginertia="0.0333 0.0931 0.1131"/>
+      <geom name="trunk" type="box" size="0.18 0.08 0.05" friction="0.8 0.005 0.0001"/>
+      <body name="FL_hip_link" pos="0.18 0.08 0">
+        <joint name="FL_hip" type="hinge" axis="1 0 0" range="-0.8 0.8" limited="true"/>
+        <inertial pos="0 0 0" mass="0.5" diaginertia="0.0004 0.0004 0.0004"/>
+        <body name="FL_thigh_link" pos="0 0.05 0">
+          <joint name="FL_thigh" type="hinge" axis="0 1 0" range="-1 2.6" limited="true"/>
+          <inertial pos="0 0 -0.1" mass="0.8" diaginertia="0.00267 0.00267 0.0002"/>
+          <body name="FL_calf_link" pos="0 0 -0.2">
+            <joint name="FL_calf" type="hinge" axis="0 1 0" range="-2.6 -0.5" limited="true"/>
+            <inertial pos="0 0 -0.1" mass="0.2" diaginertia="0.00067 0.00067 2e-05"/>
+            <geom name="FL_foot" type="sphere" pos="0 0 -0.2" size="0.02" friction="0.8 0.005 0.0001"/>
+          </body>
+        </body>
+      </body>
+      <body name="FR_hip_link" pos="0.18 -0.08 0">
+        <joint name="FR_hip" type="hinge" axis="1 0 0" range="-0.8 0.8" limited="true"/>
+        <inertial pos="0 0 0" mass="0.5" diaginertia="0.0004 0.0004 0.0004"/>
+        <body name="FR_thigh_link" pos="0 -0.05 0">
+          <joint name="FR_thigh" type="hinge" axis="0 1 0" range="-1 2.6" limited="true"/>
+          <inertial pos="0 0 -0.1" mass="0.8" diaginertia="0.00267 0.00267 0.0002"/>
+          <body name="FR_calf_link" pos="0 0 -0.2">
+            <joint name="FR_calf" type="hinge" axis="0 1 0" range="-2.6 -0.5" limited="true"/>
+            <inertial pos="0 0 -0.1" mass="0.2" diaginertia="0.00067 0.00067 2e-05"/>
+            <geom name="FR_foot" type="sphere" pos="0 0 -0.2" size="0.02" friction="0.8 0.005 0.0001"/>
+          </body>
+        </body>
+      </body>
+      <body name="RL_hip_link" pos="-0.18 0.08 0">
+        <joint name="RL_hip" type="hinge" axis="1 0 0" range="-0.8 0.8" limited="true"/>
+        <inertial pos="0 0 0" mass="0.5" diaginertia="0.0004 0.0004 0.0004"/>
+        <body name="RL_thigh_link" pos="0 0.05 0">
+          <joint name="RL_thigh" type="hinge" axis="0 1 0" range="-1 2.6" limited="true"/>
+          <inertial pos="0 0 -0.1" mass="0.8" diaginertia="0.00267 0.00267 0.0002"/>
+          <body name="RL_calf_link" pos="0 0 -0.2">
+            <joint name="RL_calf" type="hinge" axis="0 1 0" range="-2.6 -0.5" limited="true"/>
+            <inertial pos="0 0 -0.1" mass="0.2" diaginertia="0.00067 0.00067 2e-05"/>
+            <geom name="RL_foot" type="sphere" pos="0 0 -0.2" size="0.02" friction="0.8 0.005 0.0001"/>
+          </body>
+        </body>
+      </body>
+      <body name="RR_hip_link" pos="-0.18 -0.08 0">
+        <joint name="RR_hip" type="hinge" axis="1 0 0" range="-0.8 0.8" limited="true"/>
+        <inertial pos="0 0 0" mass="0.5" diaginertia="0.0004 0.0004 0.0004"/>
+        <body name="RR_thigh_link" pos="0 -0.05 0">
+          <joint name="RR_thigh" type="hinge" axis="0 1 0" range="-1 2.6" limited="true"/>
+          <inertial pos="0 0 -0.1" mass="0.8" diaginertia="0.00267 0.00267 0.0002"/>
+          <body name="RR_calf_link" pos="0 0 -0.2">
+            <joint name="RR_calf" type="hinge" axis="0 1 0" range="-2.6 -0.5" limited="true"/>
+            <inertial pos="0 0 -0.1" mass="0.2" diaginertia="0.00067 0.00067 2e-05"/>
+            <geom name="RR_foot" type="sphere" pos="0 0 -0.2" size="0.02" friction="0.8 0.005 0.0001"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="FL_hip" joint="FL_hip" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="FL_thigh" joint="FL_thigh" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="FL_calf" joint="FL_calf" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="FR_hip" joint="FR_hip" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="FR_thigh" joint="FR_thigh" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="FR_calf" joint="FR_calf" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="RL_hip" joint="RL_hip" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="RL_thigh" joint="RL_thigh" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="RL_calf" joint="RL_calf" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="RR_hip" joint="RR_hip" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="RR_thigh" joint="RR_thigh" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+    <position name="RR_calf" joint="RR_calf" kp="100" kv="3" forcelimited="true" forcerange="-30 30"/>
+  </actuator>
+  <keyframe>
+    <key name="home"
+         qpos="0 0 0.3 1 0 0 0 0 0.8 -1.6 0 0.8 -1.6 0 0.8 -1.6 0 0.8 -1.6"
+         ctrl="0 0.8 -1.6 0 0.8 -1.6 0 0.8 -1.6 0 0.8 -1.6"/>
+  </keyframe>
+</mujoco>

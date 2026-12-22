@@ -5,20 +5,22 @@
   "x-frob-cli": {"positional": ["design"]},
   "required": ["design", "tier"],
   "properties": {
-    "design": {"type": "string", "minLength": 1, "description": "Catalog design. The referee supports g1 and the two-latch and quad-sym fixture tasks."},
+    "design": {"type": "string", "minLength": 1, "description": "g1, quadruped-12, or a relative path to a robot file (.xml for MJCF, .urdf). With controller and task: the two-latch and quad-sym fixtures."},
     "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Requires the matching task."},
     "task": {"type": "string", "minLength": 1},
     "tier": {"enum": ["referee", "batch-cpu", "gpu-cuda", "gpu-metal"]},
+    "scene": {"enum": ["flat"], "description": "flat adds a level floor with friction 0.8 under the robot's lowest point. Leave it out for a file that brings its own floor."},
+    "hold": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Pose to start in and hold: home, or joint=value pairs separated by commas, in rad or m. Joints not named start at 0. Without hold the joints are loose and the file's controls stay at 0."},
     "seconds": {
       "type": "string",
       "pattern": "^([1-9][0-9]*([.][0-9]+|/[1-9][0-9]*)?|0[.][0-9]*[1-9][0-9]*)$",
       "default": "2",
-      "description": "Exact positive decimal or fraction in seconds. Admission requires 480 times seconds to be a whole number."
+      "description": "Exact positive decimal or fraction in seconds. It must be a whole number of steps: 1/480 s for g1 without scene and hold, else the step the robot file states."
     },
     "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
     "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 1},
     "perturb_ulp": {"const": "q0"}
   },
   "additionalProperties": false,
-  "examples": [{"design": "g1", "tier": "referee"}]
+  "examples": [{"design": "g1", "tier": "referee"}, {"design": "g1", "tier": "referee", "scene": "flat", "hold": "home"}]
 }

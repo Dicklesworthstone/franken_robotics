@@ -374,6 +374,34 @@ label = "FACT"
 consequence = "FrankenSim's own lock and frequently dirty worktree require resolution receipts (N33a-04) and git-show pin reads so dirty trees never corrupt facts."
 
 [[fact]]
+id = "SF-FSIM-027"
+repo = "frankensim"
+kind = "closure"
+path = "crates"
+scope = "total"
+crates = ["fs-mbd", "fs-mbd-material", "fs-contact", "fs-tribo", "fs-time", "fs-motion", "fs-ports", "fs-runtime", "fs-system", "fs-query", "fs-geom", "fs-rep-sdf", "fs-rep-mesh", "fs-rep-frep", "fs-scene", "fs-topo", "fs-io", "fs-ledger", "fs-session", "fs-package", "fs-recompute"]
+read = { value = "76 crates, 2840518 lines", date = "2026-12-21", rev = "a6633996dbf7" }
+tolerance = "0.05"
+cited_by = ["INT-FSIM-01", "ADR-WS-12"]
+posture = "fs-runtime joins the referee group of frob-fsim and nothing else in the workspace names it"
+sheet = "suite"
+label = "FACT"
+consequence = "The M1 airlock set with the contact engine compiles 76 FrankenSim crates; INT-FSIM-01's cold-check budget covers this set, not the one of SF-FSIM-009."
+
+[[fact]]
+id = "SF-FSIM-028"
+repo = "frankensim"
+kind = "constant"
+path = "crates/fs-contact/src/broad_phase.rs"
+pattern = "pub const MAX_SWEEP_ITEMS: usize = (.+);"
+read = { value = "1 << 16", date = "2026-12-21", rev = "a6633996dbf7" }
+cited_by = ["ADR-WS-12"]
+posture = "RefereeScene refuses a scene with more bodies by name, and reads the limit from this constant"
+sheet = "suite"
+label = "FACT"
+consequence = "One scene of the M1 contact engine holds at most 65,536 bodies, which bounds the number of robots and props in one run of frob sim run (RC2-01)."
+
+[[fact]]
 id = "SF-FSYM-001"
 repo = "frankensympy"
 kind = "text-present"

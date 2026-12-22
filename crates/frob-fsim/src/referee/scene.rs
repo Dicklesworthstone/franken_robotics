@@ -1,0 +1,906 @@
+#![forbid(unsafe_code)]
+
+//! A robot in contact with its surroundings, on FrankenSim's robotics engine (RC2-01, ADR-WS-12).
+//!
+//! [`RefereeScene`] loads an MJCF or URDF text, steps it in `f64`, and reports contacts, energy and
+//! a state digest. FrankenSim types stay inside this file.
+//!
+//! Three rules hold here and are tested in `tests/scene_contact.rs`:
+//!
+//! - **The friction cone is always stated.** The engine gives a file that names no cone the
+//!   pyramidal one, whose friction depends on the direction of sliding. [`SceneOptions::cone`]
+//!   decides instead, and overriding the file is reported in [`RefereeScene::import_notes`].
+//! - **No contact is lost silently.** The engine skips a pair of shapes it cannot collide and only
+//!   raises a counter. [`RefereeScene::step`] turns that into a refusal, and the scene then refuses
+//!   to go on until [`RefereeScene::restore`]. Contacts that the engine merges because a pair has
+//!   more than [`SceneCapacity::contacts_per_pair`] are counted in [`SceneStep::contacts_merged`].
+//! - **Floating bodies report world poses.** In this engine the position coordinates of a floating
+//!   body are displacements from its starting pose, so use [`RefereeScene::link_motion`]. Keyframes
+//!   are converted on loading.
+
+use fs_contact::broad_phase::MAX_SWEEP_ITEMS;
+use fs_ga::{Quat, Se3, So3, Vec3};
+use fs_io::mjcf::{MjcfKeyframe, parse_mjcf_str};
+use fs_io::urdf::UrdfParseOptions;
+use fs_mbd::articulated::JointKind;
+use fs_mbd_material::robot_import::{RobotImportOptions, import_urdf_str};
+use fs_query::primitives::ColliderShape;
+use fs_runtime::robotics_import::{
+    LoadedRoboticsScene, RoboticsImportOptions, RoboticsSceneCheckpoint,
+};
+use fs_runtime::robotics_world::{
+    ContactOutcome, ContactRegime, WorldCommand, WorldGeom, WorldShape, WorldStepReport,
+};
+
+use super::{Rational, RefereeRefusal, RefereeRefusalKind, RefereeState, digest};
+
+/// Error, in rad or m, at which a servo from [`RefereeScene::add_effort_servos`] gives full effort.
+pub const SERVO_FULL_EFFORT_AT: f64 = 0.3;
+/// Ratio of damping to stiffness of such a servo.
+pub const SERVO_DAMPING_TIME_S: f64 = 0.03;
+/// The importer stands in a huge number for an effort limit the file does not state.
+const UNSTATED_EFFORT: f64 = 1.0e6;
+
+/// The robots that come with the product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneRobot {
+    /// Unitree G1, 29 joints, 33.3 kg, one box per link. Inertias as in FrankenSim's catalog.
+    ///
+    /// It stands with every joint at 0. Holding a crouch with [`RefereeScene::add_effort_servos`]
+    /// is not enough: without a balance controller it tips over backwards.
+    G1,
+    /// Quadruped with twelve joints and round feet, 14 kg, with its own floor and servos.
+    Quadruped12,
+}
+
+impl SceneRobot {
+    pub const ALL: [Self; 2] = [Self::G1, Self::Quadruped12];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::G1 => "g1",
+            Self::Quadruped12 => "quadruped-12",
+        }
+    }
+
+    /// The robot's file and whether it is MJCF (`true`) or URDF.
+    #[must_use]
+    pub const fn file(self) -> (&'static str, bool) {
+        match self {
+            Self::G1 => (include_str!("../../assets/g1.urdf"), false),
+            Self::Quadruped12 => (include_str!("../../assets/quadruped12.xml"), true),
+        }
+    }
+}
+
+/// Shape of the friction limit in the contact solve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FrictionCone {
+    /// The same friction in every direction of sliding.
+    Elliptic,
+    /// Four flat sides; friction then depends on the direction of sliding.
+    Pyramidal,
+}
+
+impl FrictionCone {
+    /// The keyword MJCF uses.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Elliptic => "elliptic",
+            Self::Pyramidal => "pyramidal",
+        }
+    }
+}
+
+/// Choices the caller makes when loading a scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneOptions {
+    /// Friction cone to solve with, whatever the file says.
+    pub cone: FrictionCone,
+    /// URDF only: attach the root link to the world by a free joint. MJCF states this itself.
+    pub floating_base: bool,
+}
+
+impl Default for SceneOptions {
+    fn default() -> Self {
+        Self {
+            cone: FrictionCone::Elliptic,
+            floating_base: true,
+        }
+    }
+}
+
+/// One thing the import changed, inferred or left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportNote {
+    /// Stable category, for example `cone-override` or `sharp-edge`.
+    pub kind: &'static str,
+    /// Link, geom or attribute concerned.
+    pub item: String,
+    /// What happened, with numbers.
+    pub detail: String,
+}
+
+/// What a loaded scene consists of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneFacts {
+    pub links: u32,
+    pub nq: u32,
+    pub nv: u32,
+    pub geoms: u32,
+    /// Names of the control inputs, in the order [`RefereeScene::step`] takes them.
+    pub controls: Vec<String>,
+    pub link_names: Vec<String>,
+    /// Mass of everything that moves.
+    pub mass_kg: f64,
+    pub gravity_m_s2: [f64; 3],
+    /// Step length the file asks for.
+    pub file_step_s: f64,
+    pub cone: FrictionCone,
+}
+
+/// Limits read from the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneCapacity {
+    /// Bodies the broad phase accepts before it refuses.
+    pub bodies: usize,
+    /// Support points kept for one pair of bodies; the rest are merged and counted.
+    pub contacts_per_pair: usize,
+}
+
+/// One solved contact point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneContact {
+    /// First link, or `None` for the fixed world.
+    pub link_a: Option<u32>,
+    /// Second link, or `None` for the fixed world.
+    pub link_b: Option<u32>,
+    pub position_m: [f64; 3],
+    /// Unit normal from `a` to `b`.
+    pub normal: [f64; 3],
+    /// Force on `b`, in world axes. The force on `a` is its negative.
+    pub force_on_b_n: [f64; 3],
+    pub normal_force_n: f64,
+    /// Signed distance; negative is penetration.
+    pub distance_m: f64,
+    pub slip_speed_m_s: f64,
+    pub sliding: bool,
+}
+
+/// Energy terms of one step, in joules.
+///
+/// `stored_change = external_work - dissipated - numerical_loss + residual`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepEnergy {
+    pub kinetic: f64,
+    pub stored_change: f64,
+    pub external_work: f64,
+    pub constraint_work: f64,
+    pub dissipated: f64,
+    pub numerical_loss: f64,
+    pub residual: f64,
+}
+
+/// Outcome of one step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneStep {
+    pub time_s: f64,
+    /// Contact points the solver worked on.
+    pub contacts: usize,
+    /// Contact points merged into those, see [`SceneCapacity::contacts_per_pair`].
+    pub contacts_merged: usize,
+    pub energy: StepEnergy,
+}
+
+/// World pose and velocity of one link.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinkMotion {
+    pub position_m: [f64; 3],
+    pub quat_wxyz: [f64; 4],
+    pub linear_m_s: [f64; 3],
+    pub angular_rad_s: [f64; 3],
+}
+
+/// Position servo on one joint, for files that carry no actuators (URDF).
+#[derive(Debug, Clone, Copy)]
+struct Servo {
+    qpos: usize,
+    dof: usize,
+    kp: f64,
+    kd: f64,
+}
+
+/// Complete state of a scene, for an exact restart.
+#[derive(Debug, Clone)]
+pub struct SceneCheckpoint(RoboticsSceneCheckpoint);
+
+/// A loaded, steppable scene.
+pub struct RefereeScene {
+    scene: LoadedRoboticsScene,
+    facts: SceneFacts,
+    notes: Vec<ImportNote>,
+    servos: Vec<Servo>,
+    fault: Option<RefereeRefusal>,
+}
+
+impl RefereeScene {
+    /// Load an MJCF text.
+    pub fn from_mjcf(xml: &str, options: &SceneOptions) -> Result<Self, RefereeRefusal> {
+        let mut doc = parse_mjcf_str(xml).map_err(|e| import_refusal("mjcf", &e))?;
+        let mut notes = Vec::new();
+        if !doc.option.cone.eq_ignore_ascii_case(options.cone.as_str()) {
+            notes.push(ImportNote {
+                kind: "cone-override",
+                item: "option.cone".to_owned(),
+                detail: format!(
+                    "the file gives or defaults to {}; solved with {}",
+                    doc.option.cone,
+                    options.cone.as_str()
+                ),
+            });
+            doc.option.cone = options.cone.as_str().to_owned();
+        }
+        let mut scene = LoadedRoboticsScene::from_mjcf_doc(
+            &doc,
+            &RobotImportOptions::default(),
+            &RoboticsImportOptions::default(),
+        )
+        .map_err(|e| import_refusal("mjcf", &e))?;
+        convert_keyframes(&mut scene, &doc.keyframes)?;
+        Self::finish(scene, options.cone, notes)
+    }
+
+    /// Load a URDF text. A URDF has no ground and no actuators: see [`Self::add_ground`] and
+    /// [`Self::add_servo`].
+    pub fn from_urdf(xml: &str, options: &SceneOptions) -> Result<Self, RefereeRefusal> {
+        let import = RobotImportOptions {
+            floating_root: options.floating_base,
+            ..RobotImportOptions::default()
+        };
+        let mut imported = import_urdf_str(xml, &UrdfParseOptions::default(), &import)
+            .map_err(|e| import_refusal("urdf", &e))?;
+        // A URDF states no cone; the engine would fall back to MJCF's pyramidal default.
+        imported.option.cone = options.cone.as_str().to_owned();
+        let scene =
+            LoadedRoboticsScene::from_imported(&imported, &RoboticsImportOptions::default())
+                .map_err(|e| import_refusal("urdf", &e))?;
+        Self::finish(scene, options.cone, Vec::new())
+    }
+
+    fn finish(
+        scene: LoadedRoboticsScene,
+        cone: FrictionCone,
+        mut notes: Vec<ImportNote>,
+    ) -> Result<Self, RefereeRefusal> {
+        let model = scene.world.model();
+        let bodies = model.link_count() + scene.world.mocap_count() + 1;
+        check_capacity("bodies", bodies, MAX_SWEEP_ITEMS)?;
+        collect_notes(&scene, &mut notes);
+        let gravity = scene.world.config().gravity_world;
+        let facts = SceneFacts {
+            links: small("links", model.link_count())?,
+            nq: small("nq", model.qpos_count())?,
+            nv: small("nv", model.dof_count())?,
+            geoms: small("geoms", scene.world.geom_count())?,
+            controls: scene
+                .actuators
+                .iter()
+                .enumerate()
+                .map(|(i, a)| a.name.clone().unwrap_or_else(|| format!("actuator[{i}]")))
+                .collect(),
+            link_names: model.links().iter().map(|l| l.name().to_owned()).collect(),
+            mass_kg: model.links().iter().map(|l| l.inertia().mass()).sum(),
+            gravity_m_s2: gravity,
+            file_step_s: scene.default_dt_s,
+            cone,
+        };
+        Ok(Self {
+            scene,
+            facts,
+            notes,
+            servos: Vec::new(),
+            fault: None,
+        })
+    }
+
+    #[must_use]
+    pub fn facts(&self) -> &SceneFacts {
+        &self.facts
+    }
+
+    /// Everything the import changed, inferred or left out. Belongs in the verb's envelope.
+    #[must_use]
+    pub fn import_notes(&self) -> &[ImportNote] {
+        &self.notes
+    }
+
+    #[must_use]
+    pub fn capacity(&self) -> SceneCapacity {
+        SceneCapacity {
+            bodies: MAX_SWEEP_ITEMS,
+            contacts_per_pair: self.scene.world.config().max_contacts_per_pair,
+        }
+    }
+
+    /// Add a horizontal ground plane at height `z_m`.
+    pub fn add_ground(&mut self, z_m: f64, friction: f64) -> Result<(), RefereeRefusal> {
+        finite("ground.z_m", &[z_m])?;
+        finite("ground.friction", &[friction])?;
+        let pose = Se3::from_parts(So3::identity(), Vec3::new(0.0, 0.0, z_m)).map_err(upstream)?;
+        let plane = WorldGeom::new(
+            None,
+            pose,
+            WorldShape::Primitive(ColliderShape::Plane),
+            friction,
+        );
+        self.scene.world.add_geom(plane).map_err(upstream)?;
+        self.facts.geoms += 1;
+        Ok(())
+    }
+
+    /// Add a position servo to a hinge or slide joint: `effort = kp (target - q) - kd v`, solved
+    /// implicitly and cut off at `max_effort`. Its target becomes the next control input.
+    pub fn add_servo(
+        &mut self,
+        joint: &str,
+        kp: f64,
+        kd: f64,
+        max_effort: f64,
+    ) -> Result<(), RefereeRefusal> {
+        finite("servo.gains", &[kp, kd, max_effort])?;
+        if kp < 0.0 || kd < 0.0 || max_effort <= 0.0 {
+            return Err(RefereeRefusal::new(
+                RefereeRefusalKind::InvalidParameter { field: "servo" },
+                format!(
+                    "servo on `{joint}` needs kp >= 0, kd >= 0 and max_effort > 0, \
+                     got {kp}, {kd}, {max_effort}"
+                ),
+            ));
+        }
+        let (link, qpos, dof) = self.scalar_joint(joint)?;
+        self.scene
+            .world
+            .set_joint_actuator_frc_range(link, Some([-max_effort, max_effort]))
+            .map_err(upstream)?;
+        self.facts.controls.push(joint.to_owned());
+        self.servos.push(Servo { qpos, dof, kp, kd });
+        Ok(())
+    }
+
+    /// Give every hinge and slide joint a servo sized from the effort limit its file states: full
+    /// effort at [`SERVO_FULL_EFFORT_AT`], damping [`SERVO_DAMPING_TIME_S`] times the stiffness.
+    ///
+    /// Returns the targets that hold the present position. A joint without a stated limit is
+    /// refused, because its servo would be a guess.
+    pub fn add_effort_servos(&mut self) -> Result<Vec<f64>, RefereeRefusal> {
+        let names = self.scene.joint_link_by_name.clone();
+        let mut joints: Vec<_> = names.iter().map(|(name, &link)| (link, name)).collect();
+        joints.sort_unstable();
+        let mut targets = Vec::new();
+        for (link, name) in joints {
+            let model = self.scene.world.model();
+            let joint = model.links()[link].joint();
+            if !joint.is_scalar() {
+                continue;
+            }
+            let effort = joint
+                .limits()
+                .map(|l| l.effort())
+                .filter(|e| *e < UNSTATED_EFFORT);
+            let (Some(effort), Some(adr)) = (effort, model.qpos_adr(link)) else {
+                return Err(RefereeRefusal::new(
+                    RefereeRefusalKind::InvalidParameter { field: "servo" },
+                    format!(
+                        "joint `{name}` states no effort limit, so no servo can be sized for it"
+                    ),
+                ));
+            };
+            let kp = effort / SERVO_FULL_EFFORT_AT;
+            targets.push(self.scene.world.qpos()[adr]);
+            self.add_servo(name, kp, kp * SERVO_DAMPING_TIME_S, effort)?;
+        }
+        Ok(targets)
+    }
+
+    /// Names of the file's keyframes.
+    pub fn keyframes(&self) -> impl Iterator<Item = &str> {
+        self.scene
+            .keyframes
+            .iter()
+            .filter_map(|k| k.name.as_deref())
+    }
+
+    /// Control values a keyframe of the file states.
+    #[must_use]
+    pub fn keyframe_control(&self, name: &str) -> Option<&[f64]> {
+        let key = self
+            .scene
+            .keyframes
+            .iter()
+            .find(|k| k.name.as_deref() == Some(name))?;
+        Some(&key.ctrl)
+    }
+
+    /// Whether anything fixed to the world can be touched.
+    #[must_use]
+    pub fn has_fixed_shapes(&self) -> bool {
+        (0..self.scene.world.geom_count())
+            .filter_map(|id| self.scene.world.geom(id))
+            .any(|g| g.link.is_none())
+    }
+
+    /// Height of the lowest point of everything that moves, in its present pose. `None` if nothing
+    /// that moves has a shape.
+    pub fn lowest_point_m(&mut self) -> Result<Option<f64>, RefereeRefusal> {
+        let mut lowest: Option<f64> = None;
+        for id in 0..self.scene.world.geom_count() {
+            let Some(geom) = self.scene.world.geom(id).filter(|g| g.link.is_some()) else {
+                continue;
+            };
+            let shape = geom.shape.clone();
+            let pose = self.scene.world.geom_pose(id).map_err(upstream)?;
+            let down = pose
+                .inverse()
+                .and_then(|p| p.transform_vector(Vec3::new(0.0, 0.0, -1.0)))
+                .map_err(upstream)?;
+            let down = [down.x, down.y, down.z];
+            let point = match &shape {
+                WorldShape::Primitive(s) => s.support_local(down),
+                WorldShape::Hull(h) => Some(h.brute_force_support(down).1),
+                _ => None,
+            };
+            let Some([x, y, z]) = point else {
+                return Err(RefereeRefusal::new(
+                    RefereeRefusalKind::InvalidParameter { field: "scene" },
+                    format!(
+                        "shape {id} is neither a solid primitive nor a convex hull, so its lowest point is unknown"
+                    ),
+                ));
+            };
+            let z = pose
+                .transform_point(Vec3::new(x, y, z))
+                .map_err(upstream)?
+                .z;
+            lowest = Some(lowest.map_or(z, |l| l.min(z)));
+        }
+        Ok(lowest)
+    }
+
+    /// Advance by `h` seconds with one value per entry of [`SceneFacts::controls`].
+    ///
+    /// On a refusal before the step the state is unchanged. If the engine could not collide some
+    /// pair of shapes, the step is refused and so is every later one until [`Self::restore`].
+    pub fn step(&mut self, control: &[f64], h: Rational) -> Result<SceneStep, RefereeRefusal> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        if control.len() != self.facts.controls.len() {
+            return Err(RefereeRefusal::length_mismatch(
+                "control",
+                self.facts.controls.len(),
+                control.len(),
+            ));
+        }
+        finite("control", control)?;
+        let h = h.to_f64().ok_or_else(|| {
+            RefereeRefusal::new(
+                RefereeRefusalKind::InvalidStep,
+                format!("step {}/{} s is not a positive duration", h.num(), h.den()),
+            )
+        })?;
+        let before = self.scene.world.narrowphase_error_count();
+        let report = self.advance(control, h)?;
+        let refused = self.scene.world.narrowphase_error_count() - before;
+        if refused > 0 {
+            let reason = self
+                .scene
+                .world
+                .last_narrowphase_error()
+                .unwrap_or("no reason given");
+            let fault = RefereeRefusal::new(
+                RefereeRefusalKind::ContactPair { refused },
+                format!(
+                    "the engine could not collide {refused} pair(s) of shapes, so this step \
+                     misses their contacts: {reason}"
+                ),
+            );
+            self.fault = Some(fault.clone());
+            return Err(fault);
+        }
+        Ok(convert_step(&report))
+    }
+
+    fn advance(&mut self, control: &[f64], h: f64) -> Result<WorldStepReport, RefereeRefusal> {
+        let (file, servo) = control.split_at(control.len() - self.servos.len());
+        if self.servos.is_empty() {
+            return self.scene.step_ctrl(h, file).map_err(upstream);
+        }
+        // Only a file without actuators gets servos here, because the engine evaluates a file's
+        // actuators inside `step_ctrl`, which takes no servo terms.
+        if !file.is_empty() {
+            return Err(RefereeRefusal::new(
+                RefereeRefusalKind::InvalidParameter { field: "servo" },
+                "this file has its own actuators; add servos only to a file without any",
+            ));
+        }
+        let mut cmd = WorldCommand::zero(self.facts.nv as usize);
+        let q = self.scene.world.qpos();
+        for (s, target) in self.servos.iter().zip(servo) {
+            cmd.act_stiffness[s.dof] = s.kp;
+            cmd.act_displacement[s.dof] = q[s.qpos] - target;
+            cmd.act_damping[s.dof] = s.kd;
+        }
+        self.scene.step(h, &cmd).map_err(upstream)
+    }
+
+    /// Generalized position and velocity in the engine's own coordinates.
+    #[must_use]
+    pub fn state(&self) -> RefereeState {
+        RefereeState {
+            q: self.scene.world.qpos().to_vec(),
+            v: self.scene.world.qvel().to_vec(),
+        }
+    }
+
+    /// Contacts solved in the last step.
+    #[must_use]
+    pub fn contacts(&self) -> Vec<SceneContact> {
+        self.scene
+            .world
+            .last_contacts()
+            .iter()
+            .map(convert_contact)
+            .collect()
+    }
+
+    /// Sum of the forces the fixed world exerts on everything that moves.
+    #[must_use]
+    pub fn support_force_n(&self) -> [f64; 3] {
+        let mut sum = [0.0; 3];
+        for c in self.contacts() {
+            let sign = match (c.link_a, c.link_b) {
+                (None, Some(_)) => 1.0,
+                (Some(_), None) => -1.0,
+                _ => continue,
+            };
+            for (s, f) in sum.iter_mut().zip(c.force_on_b_n) {
+                *s += sign * f;
+            }
+        }
+        sum
+    }
+
+    /// World pose and velocity of a link.
+    pub fn link_motion(&mut self, link: &str) -> Result<LinkMotion, RefereeRefusal> {
+        let index = *self.scene.link_index_by_name.get(link).ok_or_else(|| {
+            RefereeRefusal::new(
+                RefereeRefusalKind::UnknownName { what: "link" },
+                format!("the robot has no link `{link}`"),
+            )
+        })?;
+        let (pose, linear, angular) = self
+            .scene
+            .world
+            .body_pose_and_twist(index)
+            .map_err(upstream)?;
+        let t = pose.translation();
+        let q = *pose.rotation().as_quat();
+        Ok(LinkMotion {
+            position_m: [t.x, t.y, t.z],
+            quat_wxyz: [q.w, q.x, q.y, q.z],
+            linear_m_s: [linear.x, linear.y, linear.z],
+            angular_rad_s: [angular.x, angular.y, angular.z],
+        })
+    }
+
+    /// Start at time 0, at rest, with the named hinge and slide joints at the given positions. Every
+    /// other joint goes to 0, or to the end of its range nearest 0.
+    ///
+    /// A joint that starts outside its range is thrown back with a violent jerk, so such a position
+    /// is refused.
+    pub fn start_at(&mut self, joints: &[(&str, f64)]) -> Result<(), RefereeRefusal> {
+        let model = self.scene.world.model();
+        let mut q = model.neutral_qpos();
+        for (index, link) in model.links().iter().enumerate() {
+            if link.joint().is_scalar()
+                && let (Some(adr), Some(range)) = (model.qpos_adr(index), link.joint().limits())
+            {
+                q[adr] = q[adr].clamp(range.lower(), range.upper());
+            }
+        }
+        for &(joint, value) in joints {
+            let (link, adr, _) = self.scalar_joint(joint)?;
+            let (lower, upper) = self.scene.world.model().links()[link]
+                .joint()
+                .limits()
+                .map_or((f64::NEG_INFINITY, f64::INFINITY), |r| {
+                    (r.lower(), r.upper())
+                });
+            if !value.is_finite() || value < lower || value > upper {
+                return Err(RefereeRefusal::new(
+                    RefereeRefusalKind::InvalidParameter { field: "start_at" },
+                    format!(
+                        "joint `{joint}` cannot start at {value}; its range is {lower} to {upper}"
+                    ),
+                ));
+            }
+            q[adr] = value;
+        }
+        let v = vec![0.0; self.facts.nv as usize];
+        self.scene.reset_to_neutral().map_err(upstream)?;
+        self.scene
+            .world
+            .reset_state(0.0, &q, &v)
+            .map_err(upstream)?;
+        self.fault = None;
+        Ok(())
+    }
+
+    /// Link, position index and velocity index of a hinge or slide joint.
+    fn scalar_joint(&self, joint: &str) -> Result<(usize, usize, usize), RefereeRefusal> {
+        let link = *self.scene.joint_link_by_name.get(joint).ok_or_else(|| {
+            RefereeRefusal::new(
+                RefereeRefusalKind::UnknownName { what: "joint" },
+                format!("the robot has no joint `{joint}`"),
+            )
+        })?;
+        let model = self.scene.world.model();
+        let kind = model.links()[link].joint().kind();
+        if !matches!(kind, JointKind::Revolute | JointKind::Prismatic) {
+            return Err(RefereeRefusal::new(
+                RefereeRefusalKind::InvalidParameter { field: "joint" },
+                format!("joint `{joint}` is {kind:?}, not a hinge or a slide"),
+            ));
+        }
+        match (model.qpos_adr(link), model.dof_adr(link)) {
+            (Some(qpos), Some(dof)) => Ok((link, qpos, dof)),
+            _ => Err(upstream(format!("joint `{joint}` has no coordinate"))),
+        }
+    }
+
+    /// Start from a keyframe of the file.
+    pub fn apply_keyframe(&mut self, name: &str) -> Result<(), RefereeRefusal> {
+        self.scene.reset_to_keyframe(name).map_err(upstream)?;
+        self.fault = None;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn checkpoint(&self) -> SceneCheckpoint {
+        SceneCheckpoint(self.scene.checkpoint_full())
+    }
+
+    /// Return to a checkpoint of this scene. Clears a refusal that happened after it.
+    pub fn restore(&mut self, checkpoint: &SceneCheckpoint) -> Result<(), RefereeRefusal> {
+        self.scene.restore_full(&checkpoint.0).map_err(upstream)?;
+        self.fault = None;
+        Ok(())
+    }
+
+    /// BLAKE3 of time, positions, velocities and actuator activations, as 64 hex digits.
+    #[must_use]
+    pub fn state_digest(&self) -> String {
+        let checkpoint = self.scene.checkpoint_full();
+        let mut bytes = b"frob.scene-state/1\0".to_vec();
+        bytes.extend_from_slice(&checkpoint.time_s().to_bits().to_le_bytes());
+        for part in [
+            self.scene.world.qpos(),
+            self.scene.world.qvel(),
+            &checkpoint.activations(),
+        ] {
+            bytes.extend_from_slice(&(part.len() as u64).to_le_bytes());
+            for x in part {
+                bytes.extend_from_slice(&x.to_bits().to_le_bytes());
+            }
+        }
+        digest::blake3_hex(&bytes)
+    }
+}
+
+/// A keyframe states a floating body's world pose and its linear velocity in world axes. The engine
+/// takes both relative to the body's starting pose but copies the file's numbers unchanged, which
+/// would drop a robot from twice its height. Angular velocity is in body axes on both sides.
+fn convert_keyframes(
+    scene: &mut LoadedRoboticsScene,
+    file: &[MjcfKeyframe],
+) -> Result<(), RefereeRefusal> {
+    let model = scene.world.model();
+    let mut floating = Vec::new();
+    for (index, link) in model.links().iter().enumerate() {
+        if link.joint().kind() == JointKind::Free
+            && let (Some(q), Some(v)) = (model.qpos_adr(index), model.dof_adr(index))
+        {
+            let from_start = link.parent_from_child_zero().inverse().map_err(upstream)?;
+            floating.push((q, v, from_start));
+        }
+    }
+    for (key, stated) in scene.keyframes.iter_mut().zip(file) {
+        for &(q, v, from_start) in &floating {
+            // A keyframe without `qpos` already means the starting pose.
+            if !stated.qpos.is_empty() {
+                let p = &mut key.qpos[q..q + 7];
+                let turn = Quat {
+                    w: p[3],
+                    x: p[4],
+                    y: p[5],
+                    z: p[6],
+                };
+                let turn = So3::try_from_quat(turn).map_err(upstream)?;
+                let world = Se3::from_parts(turn, Vec3::new(p[0], p[1], p[2])).map_err(upstream)?;
+                let moved = from_start.compose(world).map_err(upstream)?;
+                let (t, r) = (moved.translation(), *moved.rotation().as_quat());
+                p.copy_from_slice(&[t.x, t.y, t.z, r.w, r.x, r.y, r.z]);
+            }
+            let u = &mut key.qvel[v..v + 3];
+            let turned = from_start
+                .transform_vector(Vec3::new(u[0], u[1], u[2]))
+                .map_err(upstream)?;
+            u.copy_from_slice(&[turned.x, turned.y, turned.z]);
+        }
+    }
+    Ok(())
+}
+
+fn collect_notes(scene: &LoadedRoboticsScene, notes: &mut Vec<ImportNote>) {
+    let mut note = |kind, item: &str, detail: String| {
+        notes.push(ImportNote {
+            kind,
+            item: item.to_owned(),
+            detail,
+        });
+    };
+    let receipt = &scene.import_receipt;
+    for u in &receipt.unsupported_elements {
+        let item = u
+            .attribute
+            .as_ref()
+            .map_or_else(|| u.element.clone(), |a| format!("{}.{a}", u.element));
+        note(
+            "unsupported",
+            &item,
+            format!("line {}: {}", u.line, u.reason),
+        );
+    }
+    for r in &receipt.inferred_inertias {
+        note(
+            "inertia-from-shape",
+            &r.link_name,
+            format!("{} kg computed from {} shape(s)", r.mass_kg, r.geom_count),
+        );
+    }
+    for r in &receipt.repaired_inertias {
+        note(
+            "inertia-repaired",
+            &r.link_name,
+            format!("policy {}", r.policy),
+        );
+    }
+    for r in &receipt.welded_links {
+        note(
+            "link-fused",
+            &r.link_name,
+            format!("{} kg moved into {}", r.mass_kg, r.parent_name),
+        );
+    }
+    let load = &scene.load_receipt;
+    if load.skipped_visual_geoms > 0 {
+        note(
+            "visual-shapes-skipped",
+            "geom",
+            format!("{} shape(s) that never collide", load.skipped_visual_geoms),
+        );
+    }
+    for id in 0..scene.world.geom_count() {
+        let Some(geom) = scene.world.geom(id) else {
+            continue;
+        };
+        if geom.link.is_none()
+            && matches!(geom.shape, WorldShape::Primitive(ColliderShape::Box { .. }))
+        {
+            let name = scene
+                .geom_id_by_name
+                .iter()
+                .find(|(_, g)| **g == id)
+                .map_or_else(|| format!("geom[{id}]"), |(n, _)| n.clone());
+            note(
+                "sharp-edge",
+                &name,
+                "a wheel can climb a sharp fixed edge at any friction; round it".to_owned(),
+            );
+        }
+    }
+}
+
+fn convert_contact(c: &ContactOutcome) -> SceneContact {
+    let link = |l: Option<usize>| l.and_then(|i| u32::try_from(i).ok());
+    let mut force = [0.0; 3];
+    for (i, f) in force.iter_mut().enumerate() {
+        *f = c.normal[i] * c.normal_force_n
+            + c.tangent1[i] * c.friction_force[0]
+            + c.tangent2[i] * c.friction_force[1];
+    }
+    SceneContact {
+        link_a: link(c.link_a),
+        link_b: link(c.link_b),
+        position_m: c.position,
+        normal: c.normal,
+        force_on_b_n: force,
+        normal_force_n: c.normal_force_n,
+        distance_m: c.distance_m,
+        slip_speed_m_s: c.slip_speed_m_s,
+        sliding: c.regime == ContactRegime::Slipping,
+    }
+}
+
+fn convert_step(r: &WorldStepReport) -> SceneStep {
+    let e = &r.metric_receipt.energy;
+    SceneStep {
+        time_s: r.time_s,
+        contacts: r.contact_count,
+        contacts_merged: r.contacts_culled,
+        energy: StepEnergy {
+            kinetic: e.kinetic_after_j,
+            stored_change: e.stored_change_j,
+            external_work: e.external_work_j,
+            constraint_work: e.constraint_work_j,
+            dissipated: e.physical_dissipation_j,
+            numerical_loss: e.numerical_loss_j,
+            residual: e.energy_residual_j,
+        },
+    }
+}
+
+fn check_capacity(what: &'static str, required: usize, limit: usize) -> Result<(), RefereeRefusal> {
+    if required <= limit {
+        return Ok(());
+    }
+    Err(RefereeRefusal::new(
+        RefereeRefusalKind::Capacity {
+            what,
+            observed: limit,
+            required,
+        },
+        format!("this scene needs {required} {what}; the engine takes {limit}"),
+    ))
+}
+
+fn small(what: &'static str, n: usize) -> Result<u32, RefereeRefusal> {
+    check_capacity(what, n, u32::MAX as usize)?;
+    Ok(n as u32)
+}
+
+fn finite(field: &'static str, values: &[f64]) -> Result<(), RefereeRefusal> {
+    match values.iter().position(|v| !v.is_finite()) {
+        Some(index) => Err(RefereeRefusal::non_finite(field, index)),
+        None => Ok(()),
+    }
+}
+
+fn import_refusal(format: &'static str, error: &dyn std::fmt::Display) -> RefereeRefusal {
+    RefereeRefusal::new(RefereeRefusalKind::Import { format }, error.to_string())
+}
+
+fn upstream(error: impl std::fmt::Display) -> RefereeRefusal {
+    RefereeRefusal::new(RefereeRefusalKind::Upstream, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capacity_refusal_names_both_numbers() {
+        assert!(check_capacity("bodies", MAX_SWEEP_ITEMS, MAX_SWEEP_ITEMS).is_ok());
+        let refusal = check_capacity("bodies", MAX_SWEEP_ITEMS + 1, MAX_SWEEP_ITEMS).unwrap_err();
+        assert_eq!(
+            refusal.kind,
+            RefereeRefusalKind::Capacity {
+                what: "bodies",
+                observed: MAX_SWEEP_ITEMS,
+                required: MAX_SWEEP_ITEMS + 1,
+            }
+        );
+    }
+}

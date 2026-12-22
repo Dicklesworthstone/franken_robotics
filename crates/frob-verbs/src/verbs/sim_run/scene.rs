@@ -1,0 +1,616 @@
+//! `frob sim run` with contact: a robot from the catalog or a file, on a floor (RC2-01, ADR-WS-12).
+
+#[cfg(test)]
+#[path = "scene_tests.rs"]
+mod tests;
+
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::fs::{self, File, Metadata};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path};
+
+use frob_chronicle::m0::{self, SceneManifest};
+use frob_core::id::hash_blob;
+use frob_core::json::INT53_MAX;
+use frob_core::refusal::{Repair, RetryPolicy};
+use frob_core::stack::BUILT_UNDER;
+use frob_fsim::referee::scene::{
+    RefereeScene, SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneOptions, SceneRobot,
+};
+use frob_fsim::referee::{Rational, RefereeRefusal, RefereeRefusalKind};
+
+use super::referee::{
+    Begun, Produced, RunIdentity, bad_input, begin, chunk_ranges, exact_fraction, foundation_pin,
+    reduced, steps_of,
+};
+use super::stack_guard::{num, object, text, unmapped};
+use super::{HandlerFault, argument_fields, refused};
+use crate::dispatch::{DispatchCx, ResolvedRequest};
+use crate::envelope::{Envelope, Tree};
+
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PATH_BYTES: usize = 4096;
+/// Friction of the floor that `--scene flat` adds.
+const FLOOR_FRICTION: f64 = 0.8;
+/// The support force is averaged over this much time at the end of the run.
+const SUPPORT_WINDOW_S: f64 = 0.5;
+
+pub(super) fn execute(cx: &DispatchCx, req: &ResolvedRequest) -> Result<Envelope, HandlerFault> {
+    let meter = crate::envelope_meter::Meter::for_process();
+    execute_at(cx, req, meter.path(), Path::new("."))
+}
+
+/// Run with the ledger at `ledger`, reading robot files below `root`.
+fn execute_at(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    ledger: &Path,
+    root: &Path,
+) -> Result<Envelope, HandlerFault> {
+    let string = |name| req.args.get(name).and_then(Tree::as_str);
+    if string("perturb_ulp").is_some() {
+        return Err(bad_input(
+            "perturb_ulp",
+            "q0",
+            "a run of g1 without scene and hold",
+        ));
+    }
+    let design = string("design").unwrap_or_default();
+    let robot = SceneRobot::ALL.into_iter().find(|r| r.as_str() == design);
+    let (name, file, is_mjcf) = match robot {
+        Some(robot) => {
+            let (file, is_mjcf) = robot.file();
+            (design.to_owned(), Cow::Borrowed(file), is_mjcf)
+        }
+        None => {
+            let file = read_robot_file(root, design)?;
+            let name = format!("file:{}", hash_blob(file.as_bytes()));
+            (name, Cow::Owned(file), design.ends_with(".xml"))
+        }
+    };
+    let model = object([
+        ("file", text(hash_blob(file.as_bytes()))),
+        ("format", text(if is_mjcf { "mjcf" } else { "urdf" })),
+    ]);
+    let model_id = format!(
+        "m:{}",
+        hash_blob(model.to_canonical().map_err(unmapped)?.as_bytes())
+    );
+    let flat = string("scene") == Some("flat");
+    let hold = string("hold");
+    let Prepared {
+        mut scene,
+        control,
+        ground,
+        servos,
+    } = prepare(&file, is_mjcf, robot == Some(SceneRobot::G1), flat, hold)?;
+
+    let facts = scene.facts().clone();
+    let (num_s, den_s, h) = step_length(facts.file_step_s)?;
+    let seconds = string("seconds").unwrap_or("2");
+    let steps = steps_of(seconds, (num_s as u128, den_s as u128)).ok_or_else(|| {
+        bad_input(
+            "seconds",
+            seconds,
+            &format!("a whole number of steps of {num_s}/{den_s} s"),
+        )
+    })?;
+    let seed = string("seed").unwrap_or("0");
+    let seed = seed
+        .parse()
+        .map_err(|_| bad_input("seed", seed, "a decimal u64 string"))?;
+
+    let start_digest = scene.state_digest();
+    let named: Vec<(String, f64)> = facts
+        .controls
+        .iter()
+        .cloned()
+        .zip(control.iter().copied())
+        .collect();
+    let manifest = SceneManifest {
+        design: &name,
+        model_id: &model_id,
+        foundation_pin: &foundation_pin()?,
+        step: (num_s, den_s),
+        steps,
+        seed,
+        cone: facts.cone.as_str(),
+        ground,
+        start_digest: &start_digest,
+        control: &named,
+        servo: servos.then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+        stack: BUILT_UNDER,
+    };
+    let run = RunIdentity {
+        digest: manifest.digest().map_err(unmapped)?,
+        model_id: &model_id,
+        seed,
+        stack: BUILT_UNDER,
+    };
+    let record = match begin(req, ledger, &run)? {
+        Begun::New(record) => record,
+        Begun::Replayed(envelope) => return Ok(*envelope),
+    };
+
+    let trace = m0::new_trace(m0::unix_ms()).map_err(unmapped)?;
+    let clock = std::time::Instant::now();
+    let base = facts
+        .link_names
+        .first()
+        .ok_or_else(|| bad_input("design", design, "a robot with at least one moving body"))?;
+    let start = scene.link_motion(base).map_err(|r| fault("design", &r))?;
+    let gravity = facts.gravity_m_s2;
+    let g = gravity.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let up = if g > 0.0 {
+        gravity.map(|x| -x / g)
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let step_s = facts.file_step_s;
+    let window = ((SUPPORT_WINDOW_S / step_s) as i64).clamp(1, steps) as usize;
+    let mut support = VecDeque::with_capacity(window);
+    let mut totals = Totals::default();
+    let mut chunks = Vec::new();
+    let mut completed = 0;
+    let mut final_digest = String::new();
+    for (index, (begin, end)) in chunk_ranges(steps).enumerate() {
+        for i in begin..end {
+            let step = scene.step(&control, h).map_err(|mut r| {
+                r.reason = format!("step {} of {steps}: {}", i + 1, r.reason);
+                fault("design", &r)
+            })?;
+            if support.len() == window {
+                support.pop_front();
+            }
+            support.push_back(dot(scene.support_force_n(), up));
+            totals.contacts_end = step.contacts;
+            totals.contacts_most = totals.contacts_most.max(step.contacts);
+            totals.merged += step.contacts_merged;
+            totals.kinetic = step.energy.kinetic;
+            totals.external_work += step.energy.external_work;
+            totals.dissipated += step.energy.dissipated;
+            totals.numerical_loss += step.energy.numerical_loss;
+            totals.residual = totals.residual.max(step.energy.residual.abs());
+        }
+        completed = end;
+        final_digest = scene.state_digest();
+        chunks.push(object([
+            ("index", num(index)),
+            ("tick_range", Tree::Arr(vec![num(begin), num(end)])),
+            ("state_digest", text(&final_digest)),
+        ]));
+        if cx.is_cancelled() {
+            break;
+        }
+    }
+    let cancelled = completed < steps;
+    let wall_s = clock.elapsed().as_secs_f64();
+    let end = scene.link_motion(base).map_err(|r| fault("design", &r))?;
+
+    let mean_force = support.iter().sum::<f64>() / support.len() as f64;
+    let weight = facts.mass_kg * g;
+    let (from, to) = (dot(start.position_m, up), dot(end.position_m, up));
+    let cos_tilt = dot(into_body(start.quat_wxyz, up), into_body(end.quat_wxyz, up));
+    let observed = object([
+        ("design", text(&name)),
+        ("links", num(facts.links)),
+        ("nq", num(facts.nq)),
+        ("nv", num(facts.nv)),
+        ("mass_kg", num(facts.mass_kg)),
+        (
+            "gravity_m_s2",
+            Tree::Arr(gravity.into_iter().map(num).collect()),
+        ),
+        ("step_s", Tree::Arr(vec![num(num_s), num(den_s)])),
+        ("cone", text(facts.cone.as_str())),
+        (
+            "ground",
+            ground.map_or(Tree::Null, |(height, friction)| {
+                object([("height_m", num(height)), ("friction", num(friction))])
+            }),
+        ),
+        (
+            "servos",
+            if servos {
+                object([
+                    ("full_effort_at", num(SERVO_FULL_EFFORT_AT)),
+                    ("damping_time_s", num(SERVO_DAMPING_TIME_S)),
+                ])
+            } else {
+                Tree::Null
+            },
+        ),
+        (
+            "control",
+            Tree::Obj(named.iter().map(|(n, v)| (n.clone(), num(v))).collect()),
+        ),
+        (
+            "support",
+            object([
+                ("window_s", num(support.len() as f64 * step_s)),
+                ("mean_force_n", num(mean_force)),
+                ("weight_n", num(weight)),
+                (
+                    "share_of_weight",
+                    if weight > 0.0 {
+                        num(mean_force / weight)
+                    } else {
+                        Tree::Null
+                    },
+                ),
+            ]),
+        ),
+        (
+            "base",
+            object([
+                ("link", text(base)),
+                ("height_start_m", num(from)),
+                ("height_end_m", num(to)),
+                ("rise_m", num(to - from)),
+                (
+                    "tilt_change_deg",
+                    num(cos_tilt.clamp(-1.0, 1.0).acos().to_degrees()),
+                ),
+            ]),
+        ),
+        (
+            "contacts",
+            object([
+                ("end", num(totals.contacts_end)),
+                ("most", num(totals.contacts_most)),
+                ("merged", num(totals.merged)),
+            ]),
+        ),
+        (
+            "energy_j",
+            object([
+                ("kinetic_end", num(totals.kinetic)),
+                ("external_work", num(totals.external_work)),
+                ("dissipated", num(totals.dissipated)),
+                ("numerical_loss", num(totals.numerical_loss)),
+                ("largest_step_residual", num(totals.residual)),
+            ]),
+        ),
+    ]);
+    let import_loss = Tree::Arr(
+        scene
+            .import_notes()
+            .iter()
+            .map(|n| {
+                object([
+                    ("kind", text(n.kind)),
+                    ("item", text(&n.item)),
+                    ("detail", text(&n.detail)),
+                ])
+            })
+            .collect(),
+    );
+    let findings = if cancelled {
+        vec![object([
+            ("code", text("cancelled")),
+            ("last_completed_chunk", num(chunks.len() - 1)),
+        ])]
+    } else {
+        Vec::new()
+    };
+    let (sim_n, sim_d) = reduced(completed as u128 * num_s as u128, den_s as u128)
+        .ok_or_else(|| unmapped("a run has at least one step"))?;
+    let mut argv = vec!["frob", "sim", "run", design, "--tier", "referee"];
+    argv.extend(["--seconds", seconds]);
+    let seed_text = seed.to_string();
+    argv.extend(["--seed", &seed_text, "--worlds", "1"]);
+    if flat {
+        argv.extend(["--scene", "flat"]);
+    }
+    if let Some(hold) = hold {
+        argv.extend(["--hold", hold]);
+    }
+    argv.push("--json");
+    let argv = argv.into_iter().map(text).collect();
+    let produced = Produced {
+        trace,
+        end_ms: m0::unix_ms(),
+        steps: completed,
+        cancelled,
+        sim_seconds: Tree::Arr(vec![num(sim_n), num(sim_d)]),
+        chunks,
+        final_digest: &final_digest,
+        observables: observed,
+        findings,
+    };
+    let run_id = format!("r:{}", run.digest);
+    let row = |state: &str| manifest.run_row(&run_id, state);
+    record.commit(req, &run, produced, row, |recorded| {
+        object([
+            ("run", text(&run_id)),
+            ("trace", text(trace)),
+            ("final_state_digest", text(&final_digest)),
+            ("chunks", recorded.chunks),
+            ("steps", num(completed)),
+            ("sim_seconds", recorded.sim_seconds),
+            // No reference digest exists for these runs.
+            ("oracle_match", text("no-fixture")),
+            ("rollout_match", text("no-fixture")),
+            (
+                "outcome",
+                text(if cancelled { "cancelled" } else { "completed" }),
+            ),
+            ("reproduced", Tree::Bool(recorded.reproduced)),
+            ("recorded_command", Tree::Arr(argv)),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+            ("scene", recorded.observables),
+            ("import_loss", import_loss),
+            (
+                "wall_s_per_sim_s",
+                num(wall_s / (completed as f64 * step_s)),
+            ),
+            ("findings", recorded.findings),
+        ])
+    })
+}
+
+#[derive(Default)]
+struct Totals {
+    contacts_end: usize,
+    contacts_most: usize,
+    merged: usize,
+    kinetic: f64,
+    external_work: f64,
+    dissipated: f64,
+    numerical_loss: f64,
+    residual: f64,
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// `v` given in world axes, in the axes of a body with orientation `q`.
+fn into_body([w, x, y, z]: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let columns = [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + w * z),
+            2.0 * (x * z - w * y),
+        ],
+        [
+            2.0 * (x * y - w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + w * x),
+        ],
+        [
+            2.0 * (x * z + w * y),
+            2.0 * (y * z - w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ];
+    columns.map(|column| dot(column, v))
+}
+
+/// The file's step as an exact fraction of a second.
+fn step_length(step_s: f64) -> Result<(i64, i64, Rational), HandlerFault> {
+    exact_fraction(&step_s.to_string())
+        .filter(|&(n, d)| n <= INT53_MAX as u128 && d <= INT53_MAX as u128)
+        .map(|(n, d)| (n as i64, d as i64, Rational::from_raw(n as u64, d as u64)))
+        .filter(|(_, _, h)| h.to_f64() == Some(step_s))
+        .ok_or_else(|| {
+            bad_input(
+                "design",
+                &format!("a step of {step_s} s"),
+                "a positive step length with a short decimal form",
+            )
+        })
+}
+
+/// A scene in its starting pose, and the constant control that goes with it.
+struct Prepared {
+    scene: RefereeScene,
+    control: Vec<f64>,
+    /// Height and friction of the added floor.
+    ground: Option<(f64, f64)>,
+    /// Whether servos were added, because the file has no controls of its own.
+    servos: bool,
+}
+
+fn prepare(
+    file: &str,
+    is_mjcf: bool,
+    stands_as_loaded: bool,
+    flat: bool,
+    hold: Option<&str>,
+) -> Result<Prepared, HandlerFault> {
+    let options = SceneOptions::default();
+    let mut scene = if is_mjcf {
+        RefereeScene::from_mjcf(file, &options)
+    } else {
+        RefereeScene::from_urdf(file, &options)
+    }
+    .map_err(|r| fault("design", &r))?;
+
+    let own_controls = scene.facts().controls.len();
+    let mut control = vec![0.0; own_controls];
+    let mut servos = false;
+    if let Some(hold) = hold {
+        let refuse = |r: RefereeRefusal| fault("hold", &r);
+        if hold == "home" {
+            if let Some(stated) = scene.keyframe_control("home").map(<[f64]>::to_vec) {
+                scene.apply_keyframe("home").map_err(refuse)?;
+                // A keyframe without `ctrl` means 0 for every control.
+                if !stated.is_empty() {
+                    if stated.len() != own_controls {
+                        return Err(bad_input(
+                            "hold",
+                            &format!("home, with {} control values", stated.len()),
+                            &format!("one control value for each of the {own_controls} controls"),
+                        ));
+                    }
+                    control = stated;
+                }
+            } else if !stands_as_loaded {
+                return Err(bad_input(
+                    "hold",
+                    "home, which this file does not define",
+                    "joint=value pairs, or a keyframe named home in the file",
+                ));
+            }
+        } else if own_controls > 0 {
+            return Err(bad_input(
+                "hold",
+                "joint values for a file with its own controls",
+                "home, with the control values in the file's home keyframe",
+            ));
+        } else {
+            scene.start_at(&joint_values(hold)?).map_err(refuse)?;
+        }
+        if own_controls == 0 {
+            control = scene.add_effort_servos().map_err(refuse)?;
+            servos = true;
+        }
+    }
+
+    let mut ground = None;
+    if flat {
+        if scene.has_fixed_shapes() {
+            return Err(bad_input(
+                "scene",
+                "flat, for a file with its own surroundings",
+                "no scene argument, because the file brings its own floor or obstacles",
+            ));
+        }
+        let refuse = |r: RefereeRefusal| fault("scene", &r);
+        let height = scene.lowest_point_m().map_err(refuse)?.ok_or_else(|| {
+            bad_input(
+                "scene",
+                "flat, for a robot without shapes",
+                "a robot whose file has collision shapes",
+            )
+        })?;
+        scene.add_ground(height, FLOOR_FRICTION).map_err(refuse)?;
+        ground = Some((height, FLOOR_FRICTION));
+    }
+    Ok(Prepared {
+        scene,
+        control,
+        ground,
+        servos,
+    })
+}
+
+/// `joint=value,joint=value`, each joint once.
+fn joint_values(hold: &str) -> Result<Vec<(&str, f64)>, HandlerFault> {
+    let mut seen = std::collections::BTreeSet::new();
+    hold.split(',')
+        .map(|pair| {
+            let (joint, value) = pair.split_once('=')?;
+            let value: f64 = value.parse().ok()?;
+            (!joint.is_empty() && value.is_finite() && seen.insert(joint)).then_some((joint, value))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| {
+            bad_input(
+                "hold",
+                hold,
+                "home, or joint=value pairs separated by commas, each joint once",
+            )
+        })
+}
+
+/// A refusal of the referee as a refusal of the argument that caused it.
+fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
+    let mut fields = argument_fields(argument, &refusal.reason);
+    match &refusal.kind {
+        RefereeRefusalKind::Capacity {
+            what,
+            observed,
+            required,
+        } => {
+            fields.observed = required.to_string();
+            fields.required = format!("at most {observed}");
+            fields.unit = (*what).into();
+        }
+        RefereeRefusalKind::Import { format } => {
+            fields.observed = format!("{format} file");
+            fields.required = "a file the referee can load".into();
+        }
+        RefereeRefusalKind::ContactPair { refused } => {
+            fields.observed = refused.to_string();
+            fields.required = "0".into();
+            fields.unit = "pairs of shapes the engine cannot collide".into();
+        }
+        RefereeRefusalKind::UnknownName { what } => {
+            fields.required = format!("the name of a {what} in the robot's file");
+        }
+        _ => fields.required = "a scene the referee can step".into(),
+    }
+    refused("FROB-REF-802", fields)
+}
+
+fn outside(observed: &str) -> HandlerFault {
+    let mut fields = argument_fields("design", "path-outside-roots");
+    fields.observed = observed.into();
+    fields.required =
+        "a relative path to a regular file, without `..`, backslashes or symbolic links".into();
+    fields.retry = RetryPolicy::Never;
+    fields.repairs = vec![Repair::new(
+        "Copy the file below the working directory and name it by its relative path.",
+    )];
+    refused("FROB-REF-734", fields)
+}
+
+/// Read a robot file below `root`.
+///
+/// Stands in until the path jail of N37-11 is built. Every component is checked before the file is
+/// opened, and the opened file must be the one that was checked.
+fn read_robot_file(root: &Path, name: &str) -> Result<String, HandlerFault> {
+    if name.len() > MAX_PATH_BYTES {
+        return Err(outside("too-long"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(outside("control-character"));
+    }
+    if name.contains('\\') {
+        return Err(outside("backslash"));
+    }
+    let unreadable =
+        |e: std::io::Error| bad_input("design", &e.kind().to_string(), "a readable robot file");
+    let mut path = root.to_path_buf();
+    let mut checked: Option<Metadata> = None;
+    for component in Path::new(name).components() {
+        match component {
+            Component::Normal(part) => path.push(part),
+            Component::CurDir => continue,
+            Component::ParentDir => return Err(outside("parent-component")),
+            Component::RootDir | Component::Prefix(_) => return Err(outside("absolute")),
+        }
+        let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
+        if meta.is_symlink() {
+            return Err(outside("symlink-escape"));
+        }
+        checked = Some(meta);
+    }
+    let checked = checked
+        .filter(Metadata::is_file)
+        .ok_or_else(|| outside("not-regular"))?;
+    let file = File::open(&path).map_err(unreadable)?;
+    let opened = file.metadata().map_err(unreadable)?;
+    if (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
+        return Err(outside("symlink-escape"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(bad_input(
+            "design",
+            "a larger file",
+            &format!("a robot file of at most {MAX_FILE_BYTES} bytes"),
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| bad_input("design", "a file that is not UTF-8", "an XML text file"))
+}

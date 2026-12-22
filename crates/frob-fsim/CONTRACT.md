@@ -15,7 +15,7 @@ traits, a static feature-group registry, and structured `FROB-REF-790` refusals
 
 | Feature | Default | Traits exposed | FrankenSim crates behind it | Allowed consumers | Gate |
 |---|---|---|---|---|---|
-| `referee` | on | `RefereeDynamics`, `RefereeContact`, `Integrator`, `PortSystem` | `fs-mbd`, `fs-mbd-material`, `fs-contact`, `fs-tribo`, `fs-time`, `fs-motion`, `fs-ports`, `fs-system` | `frob-model`, `frob-dyn`, `frob-contact`, `frob-analyze`, `frob-verbs`, `frob-conformance` | `INT-FSIM-01` |
+| `referee` | on | `RefereeDynamics`, `RefereeContact`, `Integrator`, `PortSystem` | `fs-mbd`, `fs-mbd-material`, `fs-contact`, `fs-tribo`, `fs-time`, `fs-motion`, `fs-ports`, `fs-runtime`, `fs-system` | `frob-model`, `frob-dyn`, `frob-contact`, `frob-analyze`, `frob-verbs`, `frob-conformance` | `INT-FSIM-01` |
 | `geometry` | on | `GeometryKernel`, `SceneQuery`, `MeshExchange` | `fs-query`, `fs-geom`, `fs-rep-sdf`, `fs-rep-mesh`, `fs-rep-frep`, `fs-scene`, `fs-topo`, `fs-io` | `frob-contact`, `frob-scene`, `frob-foundry`, `frob-conformance` | `INT-FSIM-01` |
 | `ledger` | on | `Ledger`, `Session`, `Recompute` | `fs-ledger`, `fs-session`, `fs-package`, `fs-recompute` | `frob-chronicle`, `frob-verbs` | `INT-FSQL-01` |
 | `optimize` | off | `Optimizer`, `Archive`, `Racing` | `fs-dfo`, `fs-bo`, `fs-ascent`, `fs-archive`, `fs-opt`, `fs-sos`, `fs-race`, `fs-eproc`, `fs-tropical`, `fs-symmetry` | `frob-opt`, `frob-arena`, `frob-dyn`, `frob-mission`, `frob-analyze`, `frob-nemesis` | `INT-FSIM-14` |
@@ -37,6 +37,7 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 - Compile-time Cargo feature flags (`default`, per-group features, `optimize-race`, `mode-inproc`, `mode-remote`, `conformance`).
 - Compile-time build-identity environment (`FRANKENSIM_DEPGRAPH_RECEIPT` or `FRANKENSIM_DEPGRAPH_SALT`).
 - Trivial analytic inputs supplied internally by the `INT-FSIM-01` smoke entry points.
+- `referee::scene`: the text of an MJCF or URDF file, the friction cone, one control value per control input and an exact rational step.
 
 ## Outputs
 
@@ -44,6 +45,7 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 - `GROUP_REGISTRY: &[GroupDescriptor]`: static metadata mirroring `crates/frob-fsim/contract.toml`.
 - `Result<(), Refusal>` from `require(...)` and `Result<(), GroupAbsent>` from disabled group stub constructors.
 - `BuildIdentity` and `CrateSmokeResult` from the `BD-006` admission entry points.
+- `referee::scene::RefereeScene` (`RC2-01`, `ADR-WS-12`): contacts with forces, link poses, energy terms of each step, a state digest, checkpoints, and a list of everything the import changed or left out.
 
 ## Invariants
 
@@ -53,6 +55,8 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 - **Zero-cost refusal before work:** `require` checks `BUILT_WITH` in declared order and returns `FROB-REF-790` on the first absent group without charging any budget.
 - **Disabled stubs are pure:** Every disabled group's stub constructors return `Err(GroupAbsent { group })` and reference zero `fs-*` crates.
 - **Fail-closed build identity (`BD-006`, `N33a-08`):** `frob-fsim` has no `build.rs` and never synthesizes a fallback `FRANKENSIM_DEPGRAPH_SALT` or `FRANKENSIM_DEPGRAPH_RECEIPT`.
+- **No contact is lost silently (`RC2-01`):** when the engine skips a pair of shapes it cannot collide, `RefereeScene::step` refuses, and keeps refusing until `restore`. Contact points the engine merges are counted.
+- **The friction cone is stated, never defaulted (`RC2-01`):** overriding the cone of a file is reported as an import note.
 - **No `unsafe`, no library stdout/stderr (`L-7`):** `#![forbid(unsafe_code)]` is enforced at crate root and library code prints nothing.
 
 ## Refusals
@@ -83,6 +87,7 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 - Testing conventions and evidence discipline: `docs/testing/CONVENTIONS.md`.
 - `crates/frob-fsim/tests/groups.rs`: verifies `BUILT_WITH` across default, no-group (`mode-inproc`), and optional-group builds, `FROB-REF-790` fields and exit class 5 against `registries/refusals.toml`, disabled stub `GroupAbsent` returns, manifest-vs-`contract.toml` parity, `conformance` isolation (including planted `frob-verbs` fixture), public-API volatile-type scan, and `multiphysics` non-default check.
 - `crates/frob-fsim/tests/fixtures/frob_dyn_enables_structure/Cargo.toml`: planted negative-control fixture shipped here for `N33c-29`'s `airlock_fixture_frob_dyn_structure_refused` check-deps test (Review Note 3).
+- `crates/frob-fsim/tests/scene_contact.rs`: `RefereeScene` against closed forms (weight on a plane, holding and sliding on a slope, sliding distance in three directions), a standing quadruped from MJCF and URDF, a standing G1, restart from a checkpoint to the same bits, and refusals. Each physical check has a control with its cause removed.
 - `crates/frob-fsim/tests/admission_int_fsim_01.rs`: five-crate analytic smokes, build-identity check, `asupersync` count, and closure-count guard.
 - `crates/frob-fsim/tests/ledger_forced_kill.rs`, `crates/frob-fsim/src/ledger/tests.rs`, `tests/admission/recompute_int_fsql_01_chain.py`, and `tests/admission/int_fsql_01_input.json`: `BD-009` / `INT-FSQL-01` unit suite, 100-seed forced-kill harness (including 10 recovery kills), two negative controls (`--plant split-writer`, `--plant row-swap`), and independent BLAKE3 reference verifier.
 

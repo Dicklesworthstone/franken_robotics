@@ -40,6 +40,18 @@ pub struct RetiredVerb {
 
 include!(concat!(env!("OUT_DIR"), "/verbs_table.rs"));
 
+/// Memberships can precede the task tables, and a declared task can still
+/// be empty. Both are selectable. The base marker itself is never a task.
+pub(crate) static TASK_NAMES: std::sync::LazyLock<std::collections::BTreeSet<&'static str>> =
+    std::sync::LazyLock::new(|| {
+        VERBS
+            .iter()
+            .flat_map(|entry| entry.task_clusters.iter().copied())
+            .chain(TASK_CLUSTERS.iter().map(|task| task.name))
+            .filter(|name| *name != "base")
+            .collect()
+    });
+
 /// `true` iff this build compiled against an alternate registry via `FROB_VERBS_REGISTRY`.
 ///
 /// Checked by `xtask check-generated` (N34p4-03 / BD-022) to reject release builds made
@@ -113,7 +125,7 @@ impl VerbEntry {
     /// Generated MCP tags, including every registered task on base tools.
     #[must_use]
     pub fn tags(&self) -> Vec<String> {
-        self.tags_in(&VERBS)
+        self.tags_in(&TASK_NAMES)
     }
 
     /// Compiled input schema with common properties and cross-action rules (NJL-01).

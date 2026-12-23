@@ -32,7 +32,7 @@ use crate::{
     },
     handlers,
     registry::{
-        REGISTRY_DIGEST_HEX, SCHEMAS, VERBS, VerbEntry, entry_schema_json, lookup,
+        REGISTRY_DIGEST_HEX, SCHEMAS, TASK_NAMES, VERBS, VerbEntry, entry_schema_json, lookup,
         lookup_entry_json, lookup_input_schema, lookup_schema,
     },
 };
@@ -644,11 +644,37 @@ pub fn help(entry: &VerbEntry, reg: &RefusalRegistry) -> Result<Envelope, Handle
     completed(entry.name, &body)
 }
 
-fn robot_docs(req: &ResolvedRequest, reg: &RefusalRegistry) -> Result<Tree, HandlerFault> {
-    let filter = argument(req, "cluster");
-    let verbs = VERBS
+/// The explicit guide and the session must offer the same tools in the same order.
+/// A verb family may span several tasks. The base tools accompany every task.
+pub(crate) fn task_tools(cluster: &str) -> Result<Vec<&'static VerbEntry>, HandlerFault> {
+    if !TASK_NAMES.contains(cluster) {
+        let choices = TASK_NAMES.iter().copied().collect::<Vec<_>>().join(", ");
+        let mut fields = argument_fields("cluster", "Choose a registered task cluster.");
+        fields.observed = cluster.to_owned();
+        fields.required = choices.clone();
+        fields.repairs = vec![Repair::new(format!("Choose a task from {choices}."))];
+        return Err(HandlerFault::Refused {
+            code: "FROB-REF-802".to_owned(),
+            fields,
+        });
+    }
+    Ok(VERBS
         .iter()
-        .filter(|entry| filter.is_none_or(|name| entry.task_clusters.contains(&name)))
+        .filter(|entry| entry.task_clusters.contains(&cluster) || entry.task_clusters == ["base"])
+        .collect())
+}
+
+fn robot_docs(req: &ResolvedRequest, reg: &RefusalRegistry) -> Result<Tree, HandlerFault> {
+    task_reference(argument(req, "cluster"), reg)
+}
+
+fn task_reference(filter: Option<&str>, reg: &RefusalRegistry) -> Result<Tree, HandlerFault> {
+    let entries = match filter {
+        Some(cluster) => task_tools(cluster)?,
+        None => VERBS.iter().collect(),
+    };
+    let verbs = entries
+        .into_iter()
         .map(|entry| {
             Ok(object([
                 ("entry", entry_document(entry)?),
@@ -900,6 +926,53 @@ fn schema_with_example(doc: Tree) -> Result<Tree, HandlerFault> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn robot_docs_lists_each_task_with_its_base_tools_and_rejects_unknown_tasks() {
+        let reg = crate::envelope::embedded_registry().unwrap();
+        let tasks: std::collections::BTreeSet<_> = VERBS
+            .iter()
+            .flat_map(|entry| entry.task_clusters.iter().copied())
+            .chain(crate::registry::TASK_CLUSTERS.iter().map(|task| task.name))
+            .filter(|name| *name != "base")
+            .collect();
+        assert!(tasks.contains("mission"));
+        assert!(tasks.contains("author"), "public robot-docs example");
+        for task in std::iter::once(None).chain(tasks.iter().copied().map(Some)) {
+            let guide = task_reference(task, reg).unwrap();
+            let entries = guide.get("verbs").and_then(Tree::as_array).unwrap();
+            let actual: Vec<_> = entries
+                .iter()
+                .map(|row| {
+                    row.get("entry")
+                        .unwrap()
+                        .get("name")
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                })
+                .collect();
+            let expected: Vec<_> = VERBS
+                .iter()
+                .filter(|entry| {
+                    crate::registry::names::is_base_verb(entry.name)
+                        || task.is_none_or(|name| entry.task_clusters.contains(&name))
+                })
+                .map(|entry| entry.name)
+                .collect();
+            assert_eq!(actual, expected, "guide for {task:?}");
+        }
+        for invalid in ["misssion", "wm", "base"] {
+            let Err(HandlerFault::Refused { code, fields }) = task_reference(Some(invalid), reg)
+            else {
+                panic!("the guide must refuse {invalid}");
+            };
+            assert_eq!(code, "FROB-REF-802");
+            assert_eq!(fields.pointer, "/cluster");
+            assert_eq!(fields.observed, invalid);
+            assert!(fields.repairs.iter().any(|r| r.action.contains("mission")));
+        }
+    }
 
     #[test]
     fn doctor_lists_only_recorded_exceptions() {

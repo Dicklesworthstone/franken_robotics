@@ -1,15 +1,15 @@
 //! M0 session lifecycle verbs (`VERBS-session`): `session.open`, `session.focus`,
 //! `session.show`, and `session.close`.
 //!
-//! Persists canonical JSON session state when `ctx.store_path`, `FROB_SESSION_STATE`, or
-//! `FROB_STATE` is configured; otherwise holds process-local state in memory so single-process
+//! Persists canonical JSON session state when `ctx.store_path`, `FROB_SESSION_STATE`,
+//! `FROB_STATE`, or `FROB_STORE` is configured. Otherwise keeps state in memory so single-process
 //! MCP sessions stay coherent without writing stray files into the working directory.
 //!
 //! Determinism class `D0`; zero `unsafe`; zero stdout/stderr output (rule L-7); zero `serde`.
 
 #![allow(clippy::result_large_err)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,8 +27,8 @@ use crate::dispatch::{DispatchCx, HandlerContext, HandlerTable, ProgressEmit, Re
 use crate::envelope::{
     Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree, Warning, escape_ptr,
 };
-use crate::operator::argument_fields;
-use crate::registry::{REGISTRY_DIGEST_HEX, VERBS, VerbEntry, names::is_base_verb, tool_name};
+use crate::operator::{argument_fields, task_tools};
+use crate::registry::{REGISTRY_DIGEST_HEX, tool_name};
 
 const DEFAULT_FOCUS: &str = "orient";
 const DEFAULT_NAMESPACE: &str = "default";
@@ -86,20 +86,21 @@ static PROCESS_STATE: OnceLock<Mutex<SessionState>> = OnceLock::new();
 static FILE_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn state_file_path(ctx: &HandlerContext<'_>) -> Option<PathBuf> {
-    if let Some(store) = ctx.store_path {
-        return Some(store.with_extension("sessions.json"));
-    }
-    if let Some(explicit) = env::var_os("FROB_SESSION_STATE")
-        && !explicit.is_empty()
-    {
-        return Some(PathBuf::from(explicit));
-    }
-    if let Some(state_dir) = env::var_os("FROB_STATE")
-        && !state_dir.is_empty()
-    {
-        return Some(PathBuf::from(state_dir).join("sessions.json"));
-    }
-    None
+    session_path(ctx.store_path, |key| env::var_os(key))
+}
+
+fn session_path(
+    store: Option<&Path>,
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let configured = |key| lookup(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    // The launcher also sets FROB_STORE for metering. Keep existing session
+    // locations authoritative and use the ledger sidecar only as a fallback.
+    store
+        .map(|path| path.with_extension("sessions.json"))
+        .or_else(|| configured("FROB_SESSION_STATE"))
+        .or_else(|| configured("FROB_STATE").map(|dir| dir.join("sessions.json")))
+        .or_else(|| configured("FROB_STORE").map(|path| path.with_extension("sessions.json")))
 }
 
 fn unmapped(error: impl ToString) -> HandlerFault {
@@ -611,29 +612,6 @@ fn with_state_write<T>(
     f(&mut guard)
 }
 
-fn resolve_cluster_tools(cluster: &str) -> Option<Vec<&'static VerbEntry>> {
-    // A verb family such as weights spans several bounded tasks. Only task
-    // memberships define a focus. Base tools remain visible in every task.
-    if cluster == "base" || !VERBS.iter().any(|v| v.task_clusters.contains(&cluster)) {
-        return None;
-    }
-    Some(
-        VERBS
-            .iter()
-            .filter(|v| v.task_clusters.contains(&cluster) || is_base_verb(v.name))
-            .collect(),
-    )
-}
-
-fn valid_cluster_names() -> Vec<&'static str> {
-    let mut names = BTreeSet::new();
-    for entry in &VERBS {
-        names.extend(entry.task_clusters.iter().copied());
-    }
-    names.remove("base");
-    names.into_iter().collect()
-}
-
 fn completed(verb: &str, body: &Tree) -> Result<Envelope, HandlerFault> {
     let json_body = JsonBody::from_term(body).map_err(unmapped)?;
     let product = ClaimProduct::estimated(
@@ -758,17 +736,7 @@ fn session_focus(
         .get("cluster")
         .and_then(Tree::as_str)
         .unwrap_or_default();
-    let Some(entries) = resolve_cluster_tools(cluster) else {
-        let choices = valid_cluster_names().join(", ");
-        let mut fields = argument_fields("cluster", "Choose a registered task cluster.");
-        fields.observed = cluster.to_owned();
-        fields.required = choices.clone();
-        fields.repairs = vec![Repair::new(format!("Choose a task from {choices}."))];
-        return Err(HandlerFault::Refused {
-            code: "FROB-REF-802".to_owned(),
-            fields,
-        });
-    };
+    let entries = task_tools(cluster)?;
 
     with_state_write(cx, ctx, req.session.as_deref(), |state| {
         if let Some(sid) = state.target_open_id(req.session.as_deref())?
@@ -837,12 +805,11 @@ fn session_show(
 
     // Older stores can contain a verb family. Keep show read-only and make
     // the fallback explicit until the caller selects a current task.
-    let (shown_focus, entries) = match resolve_cluster_tools(&focus) {
-        Some(entries) => (focus.as_str(), entries),
-        None => (
+    let (shown_focus, entries) = match task_tools(&focus) {
+        Ok(entries) => (focus.as_str(), entries),
+        Err(_) => (
             DEFAULT_FOCUS,
-            resolve_cluster_tools(DEFAULT_FOCUS)
-                .ok_or_else(|| unmapped("missing default session task"))?,
+            task_tools(DEFAULT_FOCUS).map_err(|_| unmapped("missing default session task"))?,
         ),
     };
     let all_tools: Vec<String> = entries.iter().map(|entry| tool_name(entry.name)).collect();
@@ -964,6 +931,40 @@ mod tests {
                 std::process::id()
             ))
             .join("ledger.db")
+    }
+
+    #[test]
+    fn session_path_preserves_overrides_and_uses_a_configured_store_before_memory() {
+        let store = scratch_store("store-path");
+        let injected = scratch_store("injected");
+        let configured = |key: &str| match key {
+            "FROB_SESSION_STATE" => Some("custom.json".into()),
+            "FROB_STATE" => Some("state".into()),
+            "FROB_STORE" => Some(store.clone().into_os_string()),
+            _ => None,
+        };
+        assert_eq!(
+            super::session_path(Some(&injected), configured),
+            Some(injected.with_extension("sessions.json"))
+        );
+        assert_eq!(
+            super::session_path(None, configured),
+            Some(PathBuf::from("custom.json"))
+        );
+        assert_eq!(
+            super::session_path(None, |key| match key {
+                "FROB_SESSION_STATE" => Some("".into()),
+                _ => configured(key),
+            }),
+            Some(PathBuf::from("state").join("sessions.json"))
+        );
+        let store_only = super::session_path(None, |key| {
+            (key == "FROB_STORE").then(|| store.clone().into_os_string())
+        });
+        assert_eq!(store_only, Some(store.with_extension("sessions.json")));
+        assert_eq!(store_only, super::session_path(Some(&store), |_| None));
+        assert_eq!(super::session_path(None, |_| Some("".into())), None);
+        assert_eq!(super::session_path(None, |_| None), None);
     }
 
     fn session_runner(store: &std::path::Path) -> InProcess {
@@ -1450,7 +1451,9 @@ mod tests {
             .iter()
             .filter(|v| !is_base_verb(v.name))
             .flat_map(|v| v.task_clusters.iter().copied())
+            .chain(crate::registry::TASK_CLUSTERS.iter().map(|task| task.name))
             .collect();
+        assert!(tasks.contains("author"));
         assert!(tasks.contains("orient") && tasks.contains("mission"));
         let base_count = VERBS.iter().filter(|v| is_base_verb(v.name)).count();
         assert!(base_count > 0);

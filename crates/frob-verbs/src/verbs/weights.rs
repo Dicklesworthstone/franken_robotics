@@ -42,7 +42,7 @@ use frob_weights::store::{
     open_authoritative_bank,
 };
 use frob_weights::xray::{
-    Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
+    Activation, DenseLayer, DormancyReceipt, MlpHead, XrayTraces, scan_stratified_dormancy,
 };
 use frob_weights::{PatchId, TensorDtype, WeightId, WeightsError};
 
@@ -962,20 +962,29 @@ fn prepare_xray(req: &ResolvedRequest, _: &HandlerContext<'_>) -> Result<Preflig
             "expected finite number >= 0",
         ));
     }
+    let traces = if let Some(path) = req.args.get("cosmetic_twins").and_then(Tree::as_str) {
+        let cache = load_archive(path, "cosmetic_twins")?;
+        let activations = cache
+            .tensors
+            .get("activations")
+            .filter(|_| cache.tensors.len() == 1)
+            .ok_or_else(|| {
+                bad_arg(
+                    "cosmetic_twins",
+                    "expected one SafeTensors tensor named activations",
+                )
+            })?;
+        XrayTraces::new(fail, &pass, Some(activations))
+            .map_err(|error| bad_arg("cosmetic_twins", &error.to_string()))?
+    } else {
+        XrayTraces::new(fail, &pass, None).map_err(weights_fault)?
+    };
     Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
         cx.checkpoint()
             .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
-        let report = compute_xray(
-            weight_id,
-            &fail,
-            &pass,
-            head.as_ref(),
-            anchor_spectral_floor,
-            dtype,
-            None,
-        )
-        .map_err(weights_fault)?;
-        let brief_json = report.to_agent_brief_json().map_err(weights_fault)?;
+        let (report, brief_json) = traces
+            .diagnose(weight_id, head.as_ref(), anchor_spectral_floor, dtype)
+            .map_err(weights_fault)?;
         let mut svs = Vec::new();
         for &sv in report.singular_values.iter().take(top_k) {
             svs.push(num_f64(sv)?);

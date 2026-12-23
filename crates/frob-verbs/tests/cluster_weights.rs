@@ -1770,6 +1770,121 @@ mod xray {
     }
 
     #[test]
+    fn cosmetic_twins_are_validated_before_binding_and_only_change_the_causal_trace() {
+        use frob_weights::TensorDtype;
+        use frob_weights::safetensors::TensorData;
+        use std::path::Path;
+
+        let tmp = bank_test_dir("twins");
+        let run = bank_runner();
+        let weight = tmp.join("tug.safetensors");
+        let spec = tmp.join("traces.json");
+        fs::write(&weight, TUG).unwrap();
+        fs::write(&spec, SPEC).unwrap();
+        let call = |path: &Path| {
+            run(
+                "weights.xray",
+                "corrected",
+                &[
+                    ("weight", &weight),
+                    ("spec", &spec),
+                    ("cosmetic_twins", path),
+                ],
+            )
+        };
+        let mut data = [1., 0.2, 0., 0.4].repeat(4);
+        data[15] += 1.;
+        let write_cache = |file: &str, name: &str, shape: Vec<usize>| {
+            let tensor = TensorData::from_f64(shape, &data, TensorDtype::F64).unwrap();
+            let archive = SafeTensorsArchive {
+                metadata: Default::default(),
+                tensors: [(name.to_owned(), tensor)].into(),
+            };
+            let path = tmp.join(file);
+            fs::write(&path, archive.encode_canonical().unwrap()).unwrap();
+            path
+        };
+        for invalid in [
+            tmp.join("missing.safetensors"),
+            weight.clone(),
+            write_cache("names.safetensors", "features", vec![4, 2, 2]),
+            write_cache("flat.safetensors", "activations", vec![8, 2]),
+            write_cache("wrong.safetensors", "activations", vec![4, 1, 4]),
+        ] {
+            let reply = call(&invalid);
+            assert_eq!(
+                reply.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                reply.as_str()
+            );
+            assert_eq!(
+                reply
+                    .tree()
+                    .get("refusal")
+                    .unwrap()
+                    .get("pointer")
+                    .and_then(Tree::as_str),
+                Some("/cosmetic_twins")
+            );
+        }
+        let twins = write_cache("twins.safetensors", "activations", vec![4, 2, 2]);
+        let original = run(
+            "weights.xray",
+            "original",
+            &[("weight", &weight), ("spec", &spec)],
+        );
+        let corrected = call(&twins);
+        let id = SafeTensorsArchive::decode_and_verify(TUG)
+            .unwrap()
+            .compute_weight_id();
+        assert_eq!(
+            condition(&corrected, id.as_str()),
+            condition(&original, id.as_str())
+        );
+        let result = corrected.tree().get("result").unwrap();
+        let values = result
+            .get("top_singular_values")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(values.len(), 2);
+        assert!((values[0].as_f64().unwrap() - 1.).abs() < 1e-12);
+        assert!((values[1].as_f64().unwrap() - 0.25).abs() < 1e-12);
+        let brief = |env: &WireEnvelope| {
+            let json = env
+                .tree()
+                .get("result")
+                .unwrap()
+                .get("agent_brief_json")
+                .unwrap()
+                .as_str()
+                .unwrap();
+            Tree::parse(json.as_bytes()).unwrap()
+        };
+        assert!(brief(&original).get("cosmetic_twin_count").is_none());
+        let report = brief(&corrected);
+        for field in ["cosmetic_twin_count", "cosmetic_twins_returned"] {
+            assert_eq!(report.get(field).and_then(Tree::as_int53), Some(4));
+        }
+        let spread = report
+            .get("cosmetic_twin_spread")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(spread[0].as_f64(), Some(0.));
+        assert!((spread[1].as_f64().unwrap() - 3_f64.sqrt() / 4.).abs() < 1e-12);
+        let deviations = report
+            .get("cosmetic_twin_deviations")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(deviations.len(), 4);
+        assert!((deviations[3].as_array().unwrap()[1].as_f64().unwrap() - 0.75).abs() < 1e-12);
+        assert_eq!(call(&twins).tree().get("result"), Some(result));
+    }
+
+    #[test]
     fn deployed_tug_matches_finite_differences_and_tracks_the_readout() {
         let run = dispatch();
         let mut archive = SafeTensorsArchive::decode_and_verify(TUG).unwrap();

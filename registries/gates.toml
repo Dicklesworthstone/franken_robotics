@@ -5959,12 +5959,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SAFE-01"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:8fffc01b753582c4969e0205bfcf5b9cadb05b134529ad3b400c1b821252ca3d"
+claim_id = "clm:c270fa6ad2577caf58115d4b5bb2a9082d31c3ddeccdb469f56845314c2b7634"
 section = "37.14"
 threshold = "Flags: every artifact produced by every exporting verb carries the three fields, all `false`. Negative control: an artifact edited to `true`, and one with the fields removed, are each refused by the importer and by `frob-verify`."
 milestone = "M1"
 recurring = true
-tier = ["unassigned"]
+tier = ["G0:host"]
 controls = ["NC-0654"]
 
 [[gate.part]]
@@ -6086,11 +6086,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SAFE-08"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:a73ccb3800bec332d4414c9c925ec66bde2e48903bbf26e2c1b132f67ca12297"
+claim_id = "clm:90d39b91080032807efb3b05a00a2d15b5d5f6405a44091548eb64b73cc49ecc"
 section = "37.14"
 threshold = "Claim product: over random sets of input evidence the envelope's class equals the meet; no public function returns a stronger class than its inputs."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G0:host"]
 controls = ["NC-0662"]
 
 [[gate.part]]
@@ -6122,11 +6122,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SAFE-10"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:3395691c81d29a1981471a73166e689f6c43fb58b6ee42d765aba66130a4e10d"
+claim_id = "clm:bae986679ef7612bf39d0d00f8e1ae61c6dd13bd22c6021661028523f9dd17df"
 section = "37.14"
 threshold = "Path jail: a corpus of traversal, absolute-path and swapped-link attempts is refused on every path-taking argument of every verb."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G4:host"]
 controls = ["NC-0664"]
 
 [[gate.part]]

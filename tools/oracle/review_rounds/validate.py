@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""Validator and per-round summary reporter for N00-30 external review rounds.
+
+Loads `docs/provenance/external_review.toml` (`schema = "frob.external_review/1"`),
+recomputes SHA-256 digests of every reviewed material file at the recorded commit,
+checks independence statements, dispositions, applied change references, pre-Round-B
+planted negative control, and `docs/provenance/review_log.toml` round parity, runs
+live recomputation and planted-process-control checks, and prints per-round counts
+by severity and by disposition.
+
+Pure Python 3 stdlib; determinism class D0.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from .recompute import run_all as run_recompute
+
+EXPECTED_SCHEMA = "frob.external_review/1"
+REQUIRED_ROUNDS = ("A", "B", "C")
+VALID_SEVERITIES = ("critical", "major", "minor")
+VALID_DISPOSITIONS = ("applied", "rejected", "deferred")
+VALID_STATUSES = ("open", "closed")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _check_no_floats(obj: Any, path: str, errors: list[str]) -> None:
+    if isinstance(obj, float):
+        errors.append(f"float value disallowed by frob_core::registry::toml at {path}: {obj!r}")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _check_no_floats(v, f"{path}.{k}", errors)
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _check_no_floats(item, f"{path}[{idx}]", errors)
+
+
+def _check_no_forbidden_controls(raw_text: str, errors: list[str]) -> None:
+    for idx, ch in enumerate(raw_text):
+        code = ord(ch)
+        if code < 0x20 and ch not in ("\n", "\r", "\t"):
+            errors.append(f"forbidden control char U+{code:04X} at byte offset {idx}")
+
+
+def _batch_read_files_at_commit(
+    repo_root: Path, commit: str, rel_paths: list[str]
+) -> dict[str, bytes | None]:
+    """Read many git blobs at `commit` in a single `git cat-file --batch` call."""
+    out: dict[str, bytes | None] = {}
+    unique_paths = list(dict.fromkeys(rel_paths))
+    if not unique_paths:
+        return out
+    if (repo_root / ".git").exists():
+        req = "".join(f"{commit}:{p}\n" for p in unique_paths).encode("utf-8")
+        proc = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(repo_root), "cat-file", "--batch"],
+            input=req,
+            capture_output=True,
+        )
+        if proc.returncode == 0:
+            buf = proc.stdout
+            pos = 0
+            n = len(buf)
+            ok_parse = True
+            for p in unique_paths:
+                nl = buf.find(b"\n", pos)
+                if nl < 0:
+                    ok_parse = False
+                    break
+                header = buf[pos:nl].decode("utf-8", errors="replace")
+                pos = nl + 1
+                if header.endswith(" missing"):
+                    out[p] = None
+                    continue
+                parts = header.split()
+                if len(parts) < 3 or not parts[2].isdigit():
+                    ok_parse = False
+                    break
+                size = int(parts[2])
+                if pos + size > n:
+                    ok_parse = False
+                    break
+                out[p] = buf[pos : pos + size]
+                pos += size + 1  # trailing LF after blob payload
+            if ok_parse and len(out) == len(unique_paths):
+                for p in unique_paths:
+                    if out[p] is None:
+                        disk_path = repo_root / p
+                        if disk_path.is_file():
+                            out[p] = disk_path.read_bytes()
+                return out
+            out.clear()
+    for p in unique_paths:
+        disk_path = repo_root / p
+        out[p] = disk_path.read_bytes() if disk_path.is_file() else None
+    return out
+
+
+def _independence_ok(stmt: str) -> bool:
+    low = stmt.lower()
+    names_author = any(tok in low for tok in ("authored by", "written by", "wrote"))
+    denies_self = any(
+        tok in low
+        for tok in (
+            "wrote none",
+            "authored none",
+            "did not write",
+            "did not author",
+            "zero authorship",
+        )
+    )
+    return bool(stmt.strip()) and names_author and denies_self
+
+
+def validate_external_review(
+    repo_root: Path,
+    *,
+    external_review_toml: Path | None = None,
+    review_log_toml: Path | None = None,
+    defs_root: Path | None = None,
+    check_digests: bool = True,
+    check_review_log: bool = True,
+) -> dict[str, Any]:
+    """Validate external_review.toml, recompute digests at recorded commit, and summarize rounds."""
+    errors: list[str] = []
+    ext_path = external_review_toml or (repo_root / "docs/provenance/external_review.toml")
+    rl_path = review_log_toml or (repo_root / "docs/provenance/review_log.toml")
+    defs_dir = defs_root or (repo_root / "planning/fable/beads/defs")
+
+    raw_text = ext_path.read_text(encoding="utf-8")
+    _check_no_forbidden_controls(raw_text, errors)
+    doc = tomllib.loads(raw_text)
+    _check_no_floats(doc, "external_review", errors)
+
+    if doc.get("schema") != EXPECTED_SCHEMA:
+        errors.append(f"expected schema {EXPECTED_SCHEMA!r}, got {doc.get('schema')!r}")
+
+    reviewed_commit = str(doc.get("reviewed_commit", "")).strip()
+    if not reviewed_commit:
+        errors.append("missing reviewed_commit")
+
+    stop_max_crit = doc.get("stop_rule_max_critical")
+    stop_max_maj = doc.get("stop_rule_max_major")
+    if not isinstance(stop_max_crit, int) or not isinstance(stop_max_maj, int):
+        errors.append("stop_rule_max_critical and stop_rule_max_major must be integers")
+        stop_max_crit, stop_max_maj = 0, 3
+
+    # Pre-Round-B planted negative control
+    nc = doc.get("negative_control")
+    nc_passed = False
+    if not isinstance(nc, dict):
+        errors.append("missing [negative_control] table")
+    else:
+        planted_count = nc.get("planted_count", 0)
+        caught_count = nc.get("caught_count", 0)
+        req_min = nc.get("required_min_caught", 2)
+        plants = nc.get("plant", [])
+        if nc.get("executed_before_round") != "B":
+            errors.append("negative_control.executed_before_round must be 'B'")
+        if not _independence_ok(str(nc.get("independence_statement", ""))):
+            errors.append("negative_control.independence_statement missing author or non-authorship clause")
+        if len(plants) != planted_count or planted_count < 3:
+            errors.append(f"negative_control must declare >=3 plants matching planted_count (got {len(plants)} vs {planted_count})")
+        actual_caught = sum(1 for p in plants if p.get("caught") is True)
+        if actual_caught != caught_count:
+            errors.append(f"negative_control.caught_count ({caught_count}) != caught plants ({actual_caught})")
+        if caught_count < req_min or not nc.get("passed", False):
+            errors.append(f"pre-Round-B negative control failed: caught {caught_count} < required {req_min}")
+        else:
+            nc_passed = True
+
+    rounds = doc.get("round", [])
+    prefetched_blobs: dict[str, bytes | None] = {}
+    if check_digests and reviewed_commit:
+        all_mat_paths = [
+            str(mat.get("path", "")).strip()
+            for rnd in rounds
+            if isinstance(rnd, dict)
+            for mat in (rnd.get("material") or [])
+            if isinstance(mat, dict) and str(mat.get("path", "")).strip()
+        ]
+        prefetched_blobs = _batch_read_files_at_commit(repo_root, reviewed_commit, all_mat_paths)
+    seen_codes: set[str] = set()
+    seen_finding_ids: set[str] = set()
+    round_summaries: list[dict[str, Any]] = []
+    total_materials = 0
+    digests_verified = 0
+    total_open_critical = 0
+    total_open_findings = 0
+    total_findings = 0
+
+    for idx, rnd in enumerate(rounds):
+        code = str(rnd.get("code", "")).strip()
+        if not code:
+            errors.append(f"round[{idx}]: missing code")
+            continue
+        if code in seen_codes:
+            errors.append(f"round[{idx}]: duplicate code {code!r}")
+        seen_codes.add(code)
+
+        indep = str(rnd.get("independence_statement", ""))
+        if not _independence_ok(indep):
+            errors.append(f"round[{code}]: independence_statement must name author and state reviewer did not write text")
+
+        charter = rnd.get("charter", [])
+        if not isinstance(charter, list) or not charter or not all(isinstance(q, str) and q.strip() for q in charter):
+            errors.append(f"round[{code}]: charter must be a non-empty list of strings")
+
+        materials = rnd.get("material", [])
+        if not isinstance(materials, list) or not materials:
+            errors.append(f"round[{code}]: material digest list must not be empty")
+
+        for m_idx, mat in enumerate(materials):
+            total_materials += 1
+            m_path = str(mat.get("path", "")).strip()
+            m_sha = str(mat.get("sha256", "")).strip()
+            if not m_path or not SHA256_RE.match(m_sha):
+                errors.append(f"round[{code}].material[{m_idx}]: invalid path or sha256 digest")
+                continue
+            if check_digests and reviewed_commit:
+                raw_bytes = prefetched_blobs.get(m_path)
+                if raw_bytes is None:
+                    errors.append(f"round[{code}].material[{m_idx}]: unable to read `{m_path}` at {reviewed_commit}")
+                else:
+                    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+                    if actual_sha != m_sha:
+                        errors.append(
+                            f"round[{code}].material[{m_idx}]: digest mismatch for `{m_path}` "
+                            f"(recorded {m_sha[:12]} != recomputed {actual_sha[:12]})"
+                        )
+                    else:
+                        digests_verified += 1
+
+        sev_counts = {s: 0 for s in VALID_SEVERITIES}
+        disp_counts = {d: 0 for d in VALID_DISPOSITIONS}
+        open_count = 0
+        open_crit = 0
+
+        findings = rnd.get("finding", [])
+        for f_idx, fnd in enumerate(findings):
+            total_findings += 1
+            fid = str(fnd.get("id", "")).strip()
+            if not fid:
+                errors.append(f"round[{code}].finding[{f_idx}]: missing id")
+            elif fid in seen_finding_ids:
+                errors.append(f"round[{code}].finding[{f_idx}]: duplicate finding id {fid!r}")
+            else:
+                seen_finding_ids.add(fid)
+
+            sev = str(fnd.get("severity", "")).strip()
+            if sev not in VALID_SEVERITIES:
+                errors.append(f"round[{code}].finding[{fid}]: invalid severity {sev!r}")
+            else:
+                sev_counts[sev] += 1
+
+            disp = str(fnd.get("disposition", "")).strip()
+            disp_ref = str(fnd.get("disposition_ref", "")).strip()
+            if disp not in VALID_DISPOSITIONS:
+                errors.append(f"round[{code}].finding[{fid}]: missing or invalid disposition {disp!r}")
+            else:
+                disp_counts[disp] += 1
+                if disp == "applied" and not disp_ref:
+                    errors.append(f"round[{code}].finding[{fid}]: applied finding requires non-empty disposition_ref")
+                elif not disp_ref:
+                    errors.append(f"round[{code}].finding[{fid}]: disposition `{disp}` requires non-empty disposition_ref")
+
+            st = str(fnd.get("status", "")).strip()
+            if st not in VALID_STATUSES:
+                errors.append(f"round[{code}].finding[{fid}]: invalid status {st!r}")
+            elif st == "open":
+                open_count += 1
+                total_open_findings += 1
+                if sev == "critical":
+                    open_crit += 1
+                    total_open_critical += 1
+
+        rec_counts = rnd.get("counts", {})
+        for sev in VALID_SEVERITIES:
+            if rec_counts.get(sev) != sev_counts[sev]:
+                errors.append(
+                    f"round[{code}]: counts.{sev} ({rec_counts.get(sev)}) != actual ({sev_counts[sev]})"
+                )
+
+        expected_stop = (sev_counts["critical"] <= stop_max_crit and sev_counts["major"] <= stop_max_maj)
+        if rnd.get("stop_rule_met") != expected_stop:
+            errors.append(
+                f"round[{code}]: stop_rule_met ({rnd.get('stop_rule_met')}) != expected ({expected_stop})"
+            )
+
+        round_summaries.append({
+            "code": code,
+            "review_log_round": rnd.get("review_log_round"),
+            "material_count": len(materials),
+            "findings_total": len(findings),
+            "by_severity": sev_counts,
+            "by_disposition": disp_counts,
+            "open_findings": open_count,
+            "open_critical": open_crit,
+            "stop_rule_met": bool(rnd.get("stop_rule_met")),
+        })
+
+    for req_code in REQUIRED_ROUNDS:
+        if req_code not in seen_codes:
+            errors.append(f"missing required external review round {req_code!r}")
+
+    # Cross-check docs/provenance/review_log.toml rounds + LIM-04/LIM-05 standing
+    if check_review_log and rl_path.is_file():
+        rl_doc = tomllib.loads(rl_path.read_text(encoding="utf-8"))
+        rl_rounds_by_n = {r.get("n"): r for r in rl_doc.get("round", [])}
+        for rs in round_summaries:
+            rn = rs["review_log_round"]
+            if rn not in rl_rounds_by_n:
+                errors.append(f"review_log.toml missing linked round n={rn} for external Round {rs['code']}")
+            else:
+                rtxt = str(rl_rounds_by_n[rn].get("findings", ""))
+                want = (
+                    f"{rs['by_severity']['critical']} critical, "
+                    f"{rs['by_severity']['major']} major, "
+                    f"{rs['by_severity']['minor']} minor"
+                )
+                if want not in rtxt:
+                    errors.append(f"review_log.toml round {rn} findings text missing exact tally `{want}`")
+        limits_by_id = {l.get("id"): l for l in rl_doc.get("limits", [])}
+        for lid in ("LIM-04", "LIM-05"):
+            lim = limits_by_id.get(lid)
+            if not lim or lim.get("discharging_bead") != "standing" or lim.get("discharged_by") is not None:
+                errors.append(f"review_log.toml {lid} must remain standing")
+
+    recomp = run_recompute(defs_dir)
+    if not recomp["ok"]:
+        for h in recomp["planted_process_hits"]:
+            errors.append(f"planted process control hit [{h['plant']}] {h['file']}: {h['detail']}")
+        if recomp["ka_checks_passed"] != recomp["ka_checks_total"]:
+            errors.append("KA-001..KA-032 recomputation mismatch")
+        if recomp["counterexamples_reproduced"] != recomp["counterexamples_total"]:
+            errors.append("flagship counterexample recomputation mismatch")
+
+    owner_proceed = str(doc.get("owner_proceed_decision", "")).strip()
+    core_rounds_meet_stop = all(
+        rs["stop_rule_met"] for rs in round_summaries if rs["code"] in REQUIRED_ROUNDS
+    )
+    review_complete = (
+        len(errors) == 0
+        and nc_passed
+        and all(c in seen_codes for c in REQUIRED_ROUNDS)
+        and total_open_critical == 0
+        and (core_rounds_meet_stop or bool(owner_proceed))
+    )
+
+    return {
+        "ok": len(errors) == 0,
+        "schema": doc.get("schema"),
+        "reviewed_commit": reviewed_commit,
+        "negative_control_passed": nc_passed,
+        "rounds_recorded": len(round_summaries),
+        "materials_total": total_materials,
+        "digests_verified": digests_verified,
+        "findings_total": total_findings,
+        "open_findings": total_open_findings,
+        "critical_findings_open": total_open_critical,
+        "review_complete": review_complete,
+        "owner_proceed_decision": owner_proceed,
+        "rounds": round_summaries,
+        "recompute_summary": {
+            "ka_checks_passed": recomp["ka_checks_passed"],
+            "ka_checks_total": recomp["ka_checks_total"],
+            "counterexamples_reproduced": recomp["counterexamples_reproduced"],
+            "counterexamples_total": recomp["counterexamples_total"],
+            "planted_process_hits": len(recomp["planted_process_hits"]),
+        },
+        "errors": errors,
+    }
+
+
+def _print_table(rep: dict[str, Any]) -> None:
+    print("Round | Log# | Materials | Critical | Major | Minor | Applied | Rejected | Deferred | OpenCrit | StopRule")
+    print("------+------+-----------+----------+-------+-------+---------+----------+----------+----------+---------")
+    for r in rep["rounds"]:
+        s = r["by_severity"]
+        d = r["by_disposition"]
+        print(
+            f"  {r['code']:3s} | {str(r['review_log_round']):4s} | {r['material_count']:9d} | "
+            f"{s['critical']:8d} | {s['major']:5d} | {s['minor']:5d} | "
+            f"{d['applied']:7d} | {d['rejected']:8d} | {d['deferred']:8d} | "
+            f"{r['open_critical']:8d} | {str(r['stop_rule_met']):8s}"
+        )
+    print(
+        f"\nSUMMARY: ok={rep['ok']} rounds_recorded={rep['rounds_recorded']} "
+        f"digests_verified={rep['digests_verified']}/{rep['materials_total']} "
+        f"findings_total={rep['findings_total']} critical_findings_open={rep['critical_findings_open']} "
+        f"review_complete={rep['review_complete']}"
+    )
+    for err in rep["errors"]:
+        print(f"ERROR: {err}", file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Validate N00-30 external review records")
+    ap.add_argument("--repo-root", type=Path, default=Path("."))
+    ap.add_argument("--external-review-toml", type=Path, default=None)
+    ap.add_argument("--review-log-toml", type=Path, default=None)
+    ap.add_argument("--defs-root", type=Path, default=None)
+    ap.add_argument("--skip-review-log", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    rep = validate_external_review(
+        args.repo_root.resolve(),
+        external_review_toml=args.external_review_toml,
+        review_log_toml=args.review_log_toml,
+        defs_root=args.defs_root,
+        check_review_log=not args.skip_review_log,
+    )
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        _print_table(rep)
+    return 0 if rep["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

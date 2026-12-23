@@ -29,7 +29,7 @@ With Google Chrome installed and a preview running, `bun run smoke` mounts every
 
 [Open the 3D kitchen](https://frankenrobotics.com/kitchen/). On phones the kitchen uses WebGL 2 and starts the simulation and robot cameras with BADAS paused. If the scene won’t load, [open the live 2D patrol](https://frankenrobotics.com/kitchen/patrol/). It runs without WebGL or WebAssembly.
 
-BADAS predictions require WebGPU. Loading the model for the first time downloads 4.11 GB of FP32 weights. On a phone, choose **Load BADAS 3.0** to start that download. Rendering, physics and predictions run on the visitor’s device. Each robot has an independent camera history inside the tab.
+BADAS predictions require WebGPU. The interactive kitchen downloads about 988 MB of model data on first use. Phones and browsers reporting Data Saver wait for **Load BADAS 3.0**. The kitchen runs during the download. **Pause BADAS** releases the worker and its GPU buffers. **Cancel download** keeps verified pieces for the next attempt. Start with `?badas=off` to run the kitchen without a model download.
 
 To serve the same assets locally, install the site dependencies and run the launcher from the repository root.
 
@@ -37,7 +37,7 @@ To serve the same assets locally, install the site dependencies and run the laun
 tools/kitchen_demo/run_demo.sh --robot optimus
 ```
 
-The browser download and the local build cache use separate storage. A cold build needs 4,114,473,074 bytes for the pinned model and notices, plus room for the web files and runtime. The build prints the required and available bytes per volume before transferring weights. It checks cached pieces by SHA-256 and resumes with only missing or corrupt files. A shared filesystem normally lets the site hard-link the cached files. Budget another 4.12 GB for copies on a separate volume or a filesystem without hard links.
+The browser download and the local build cache use separate storage. A cold build needs 4,114,473,074 bytes for the reference and notices, then 987,676,082 bytes for the compact export, plus room for the web files and runtime. Each installation checks free space on the cache and site volumes. The installer verifies cached files by SHA-256 and reuses intact pieces. A shared filesystem normally lets the site hard-link the cached files. Budget another 5.11 GB for copies on a separate volume or a filesystem without hard links.
 
 Set `FROB_BROWSER_CHECKPOINT_CACHE` to the cache directory and `BIG_SCRATCH` to a volume with room for a fresh preview. To leave extra space free on each volume, set `FROB_CHECKPOINT_RESERVE_BYTES`. To serve a working build without installing anything, use `tools/kitchen_demo/run_demo.sh --site-root web/out --robot optimus`. An unsuccessful download leaves the old site in place. Successful normal builds retain the displaced output under `web/.wrangler/`.
 
@@ -92,17 +92,59 @@ Optimus Gen 2 uses the same articulated body on the landing page and in the kitc
 
 The Unitree G1 is drawn from Unitree’s own description of it: `g1_29dof_rev_1_0.urdf` and its meshes in [unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros/tree/de7f712acbe0b9dde77ca4e1c35183396c2a9b82/robots/g1_description) (BSD-3-Clause). Its 29 joints sit where the URDF puts them and stay inside its limits. `g1Card` in `src/figures/g1.ts` gives physics the URDF’s 33.3 kg of links, their centre of mass and yaw inertia, and each joint’s torque and speed limits. The meshes are simplified to within 0.7 mm into `static/figures/g1.bin`, with Unitree’s licence beside it, and load only when a G1 is shown. To bake them again from a checkout of unitree_ros, run `bun src/bake-g1.ts <unitree_ros>/robots/g1_description <commit>` in `web/`. It rewrites the pack, the licence and `src/figures/g1_model.ts`.
 
-The worker uses `empiricearth/badas-3.0@3.10.0`. The build installs all 42 graphs from a verified local cache or the versioned static release. Set `FROB_BROWSER_CHECKPOINT_DIR` to a prepared directory containing the pinned `manifest.json` and its parts to build offline with the runtime and license files already cached. The browser verifies each graph and keeps it in Cache Storage. Robot simulation waits when the checkpoint is unavailable or the fleet has exhausted its camera backlog. The model panel shows download progress, errors and a retry control.
+The worker uses `empiricearth/badas-3.0@3.10.0`. The site installer verifies the 42 original graphs, then packs the six large matrices in each of the 40 encoder layers into seven-bit weights with one FP32 scale per 128 values. The encoder expands one layer at a time on the GPU. Computation, biases, the camera stem and prediction heads retain FP32 precision.
+
+The encoder applies the original rotary factors to all channel pairs together. It computes attention in groups of up to four heads, keeping each score buffer at or below 64 MiB. Each head still attends to all 2,048 positions. The worker reuses three sessions and keeps activations on the GPU between layers. A pinned manifest identifies each export. The browser verifies cached graphs before use.
+
+Seven bits kept the first download below 1 GB. In an earlier six-bit trial, one archived clip crossed the high-risk threshold from 0.629 to 0.654. Eight bits with a scale per 64 weights added 158 MB. We also tested the seven-bit weights with FP16 matrix arithmetic on the same 64 archived clips. It cut median warm inference from 782 to 677 ms but changed 72 visual brake decisions relative to FP32, compared with 10 for the shipped arithmetic.
+
+The first site build still needs the 4.11 GB reference. Set `FROB_BROWSER_CHECKPOINT_DIR` to the directory containing its pinned `manifest.json` and parts to work offline with runtime and license files already cached. The installer caches the compact release separately. `?badas=fp32` selects the reference in the browser. Existing `?evaluation=lockstep` URLs also use FP32. Use `?evaluation=lockstep&badas=webgpu` for the compact model on the same clock.
+
+To reproduce the compact export separately, install the web dependencies and run `node tools/kitchen_demo/quantize_browser_badas.mjs --source "$FP32_DIR" --out "$COMPACT_DIR"` from the repository root. The output directory must be new. The default `--bits 7 --block 128` reproduces the manifest digest pinned in `web/src/kitchen/weighted_camera.ts`.
 
 The local BADAS worker takes 16 onboard RGB frames at 8 Hz of simulation time from each robot. At the final exposure it supplies that body's measured planar speed to BADAS with `speed_source="sensor"`. BADAS uses the current speed to integrate and rank six candidate paths. Each 100 ms interval of the selected mode supplies longitudinal acceleration and signed curvature. The kitchen controller uses the interval corresponding to the current simulation time, computes its forward-speed and heading references, and applies the robot's speed and contact limits. The road-trained trajectory head describes forward motion along a curve. Independent lateral translation and rotation in place are outside its motion model.
 
 An articulated walker travelling at least 0.04 m/s blends a **slower** selected speed into its bounded SE(3) route command when visual risk is below 0.35 and acceleration is above −0.5 m/s². The weight starts at the selected mode’s probability and rises linearly to 100% at risk 0.35. This is a control heuristic for slow walking. A mode probability describes the vehicle trajectory head’s preference among six paths. It cannot establish whether walking is safe. Stronger braking and higher risk retain the full forward limit. An initially stationary robot can creep at up to 0.04 m/s on a clear zero-speed forecast. Precision docking uses its own stance controller.
 
-When several robots finish a clip together, the worker loads each layer once and runs it separately on each robot’s inputs. Each camera keeps its own speed, activation history and newest queued clip. Selecting a robot shows its eye view, measured speed, six trajectory modes, selection probability and 16 groups of pooled channels. **Applied** identifies the input frame and first control tick that used the prediction. Switching views preserves the other robots’ histories and control. **Station camera** brings the cooler, cutting board and ranges into close view as the crew moves food through the kitchen.
+Live cameras take turns. Each keeps its own speed, activation history and newest consecutive clip. A robot gets its result as soon as its own pass finishes. Selecting a robot shows its eye view, measured speed, six trajectory modes, selection probability and 16 groups of pooled channels. **Applied** identifies the input frame and first control tick that used the prediction. Switching views preserves the other robots’ histories and control. **Station camera** brings the cooler, cutting board and ranges into close view as the crew moves food through the kitchen.
 
 BADAS receives onboard images and measured speed. The SE(3) navigation controller combines its selected forward motion with the route and fixed kitchen map. The independent safety shield uses the simulator’s dynamic geometry, including people and other robots. To measure what vision contributes, hold the route, roster and shield fixed and compare task completion, clearance, contacts and shield interventions with the camera proposal enabled and disabled. A transfer test needs synchronized real video and odometry, a calibrated camera mount, and a replay of the same path in the reconstructed scene.
 
-If a camera gets 32 frames ahead of its latest usable prediction, the shift waits for inference. If the device worker reports a failure, the robot shift holds its clock, including cooking and crew motion. **Retry model loading** reuses verified weights and starts a fresh clip for each robot. The renderer badge shows frames per second and the measured ratio of simulated time to wall time.
+The live shift uses nominal SE(3) control during startup, after a worker failure or when a prediction falls more than 32 frames behind its camera. **Retry model loading** reuses verified weights and starts a fresh clip for each robot. Lockstep evaluation waits for the model and every synchronized camera batch, including after a worker failure. The renderer badge shows frames per second and the measured ratio of simulated time to wall time.
+
+To compare exports, supply the two digest-named directories from a built site and a recording from `capture_eye_trajectory.mjs`. The comparison runs both workers in fresh Chrome contexts with identical RGB frames and sensor readings. It checks clip identities, reports loading and inference times, path differences, speed and risk drift, and fails below 95% agreement on the combination of selected mode and risk band. Agreement measures fidelity to FP32. The trajectory tests below measure accuracy against executed motion.
+
+```sh
+node tools/kitchen_demo/verify_badas_quantization.mjs \
+  --source "$FP32_DIR" --candidate "$COMPACT_DIR" --capture "$CLIPS" \
+  --runtime "$SITE_ROOT/kitchen/badas-runtime" --check-cache
+```
+
+The test server counts the response bytes for each model part and reports the manifest size separately. With `--check-cache`, the test starts another worker in the same browser context and requires zero weight downloads. It then corrupts one cached layer in that isolated context and checks that the worker fetches just that layer. The comparison includes steering, acceleration, target speed and visual braking for all 64 steps of each selected plan. Each entry in `brakeChanges` identifies the clip (starting at 1), the step (starting at 0) and the risk and acceleration on both sides of the change.
+
+For recordings made with `capture_eye_trajectory.mjs --world-safety`, add `--check-motion`. Repeat `--capture` for multiple files, up to 32 clips per batch. The Python 3 and NumPy reader from `score_eye_trajectory.py` validates each clip before inference. The test measures both exports and the constant body twist forecast against the same 64 accepted positions at 100 ms intervals. It reports the mix of motion types and fails if the compact model's mean displacement error exceeds the FP32 mean by more than 5%. Use `evaluation=lockstep&cameras=selected&cameraPolicy=observe` when recording a seeded patrol to keep the forecasts from changing the reference path.
+
+To score the full schedule in one comparison, use `--check-patrol` with one `--capture` per robot and seed. This runs the motion checks with one four-clip batch per file. Before inference it checks all 27 runs for missing or repeated windows, changes to the world or camera, and signs that the robot used a forecast during the observation. The output includes agreement per robot and the overall score.
+
+We recorded the [seeded patrol schedule](../tools/kitchen_demo/badas_baseline_plan_seeded_v3.json) again with the current kitchen. Optimus, G1 and the arm dog each ran nine seeds. Each run supplied four distinct clips ending at ticks 124, 396, 668 and 940. The 108 windows included 81 straight segments, 14 lateral movements, 10 turns and 3 stationary periods. The first batch covered Optimus on seed 1, the arm dog on 8 and G1 on 17. For the remaining runs we took eight runs at a time in seed order, with Optimus, the arm dog and G1 in that order within a seed.
+
+Headless Chrome 159 on an Apple M5 Ultra ran FP32 first and the compact model second, each in a fresh browser context. The table reports median startup and first prediction times across four batches and the median of 104 subsequent predictions per model. The server ran on loopback. Internet bandwidth affects download time, and live rendering competes for the GPU.
+
+| Measurement | FP32 | 7-bit weights |
+| --- | ---: | ---: |
+| Graph bytes fetched on first use | 4,114,094,731 | 987,501,302 |
+| Weight and graph requests | 204 | 45 |
+| Cold start to worker ready | 17.18 s | 4.37 s |
+| First prediction | 8.34 s | 1.03 s |
+| Subsequent prediction | 9.34 s | 0.78 s |
+| Mean displacement error over 6.4 s | 0.5332 m | 0.5325 m |
+| Mean endpoint error at 6.4 s | 1.088 m | 1.075 m |
+
+Constant body twist was closer to the executed motion, with 0.377 m mean error and 0.792 m mean endpoint error. The compact model matched the FP32 path choice and risk band on 104/108 patrol clips (96.3%). The first 12 clips alone missed the 95% target at 11/12. Each subsequent batch scored 31/32. Optimus and G1 each matched 35/36, and the arm dog matched 34/36.
+
+The two models agreed on another 24/24 motion clips and 63/64 archived service and patrol clips. Across all 196 distinct clips they agreed on 191 path choices (97.4%) and all 196 risk bands. All five path changes occurred in the low-risk band. The largest change moved the selected path by 1.35 m on average, even though FP32 ranked its two leading modes at 21.42% and 21.31%.
+
+Eight clips had risk above 0.65. At that risk the controller checks for nonpositive acceleration before applying the visual braking limit to a robot carrying nothing. Across the eight 64-step forecasts, the compact model retained 321 of 333 FP32 brake requests (96.4%) and added none. Acceleration crossed zero at 12 steps in three clips, including 10 consecutive steps starting 3.4 s into one quadruped forecast. These are differences in the predicted plans. Actual braking also depends on when a plan arrives, whether it is still current and what the robot carries. The replays establish neither closed-loop control benefit nor safety.
 
 With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching on the active service fleet.
 
@@ -111,7 +153,7 @@ node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimu
   --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie
 ```
 
-Add `--peer quad-arm --video kitchen-camera.webm` to record Optimus, switch to the arm-dog, and watch a fresh prediction arrive through the dog's eye view.
+Add `--live-start` to delay the first model request and verify that physics and the eye preview advance before the weights arrive. It also checks two fresh control applications per camera, pausing after inference, mobile cancellation, desktop Data Saver and the response to a corrupt manifest. Add `--peer quad-arm --video kitchen-camera.webm` to record Optimus, switch to the arm-dog, and watch a fresh prediction arrive through the dog's eye view.
 
 To follow the arm-dog delivering soup base from the pantry, use the port printed by the local launcher. Chrome measures each robot’s camera frames and checkpoint outputs, the next control tick, the applied steering change, travel and motor power during the assignment.
 

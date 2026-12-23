@@ -312,8 +312,10 @@ fn kind_behaviour() {
 
     #[cfg(feature = "handlers")]
     {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
         use frob_verbs::dispatch::{
-            Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
+            CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
         };
         use frob_verbs::handlers::handler_table;
 
@@ -327,24 +329,65 @@ fn kind_behaviour() {
                 InputSchema::compile_for(entry, &merged, reg).unwrap(),
             );
         }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let store = std::env::temp_dir()
+            .join(format!(
+                "frob-cluster-session-{}-{nanos}",
+                std::process::id()
+            ))
+            .join("ledger.db");
         let pipeline = Pipeline::new(session_rows().copied().collect(), schemas, reg.clone());
-        let dispatch = InProcess::new(pipeline, handler_table());
-        for (verb, body) in [
-            ("session.focus", r#"{"cluster":"orient"}"#),
-            ("session.open", r#"{"idempotency_key":"k-1"}"#),
-            ("session.show", r#"{}"#),
-            ("session.close", r#"{"idempotency_key":"k-2"}"#),
+        let dispatch = InProcess::new(pipeline, handler_table()).with_store_path(&store);
+        let cx = DispatchCx::new();
+
+        for (verb, body, key) in [
+            (
+                "session.open",
+                r#"{"scopes":["design:write","sim:run"],"budget":{"gpu_s":600},"namespace":"ns-1"}"#,
+                Some("k-open"),
+            ),
+            ("session.focus", r#"{"cluster":"orient"}"#, None),
+            ("session.show", r#"{}"#, None),
+            ("session.close", r#"{}"#, Some("k-close")),
         ] {
-            let (_, env) = dispatch
-                .submit(
-                    &DispatchCx::new(),
-                    &Request::new(verb, Tree::parse(body.as_bytes()).unwrap()),
-                )
+            let mut req = Request::new(verb, Tree::parse(body.as_bytes()).unwrap());
+            if let Some(k) = key {
+                req = req.with_common(CommonArgs {
+                    idempotency_key: Some(k.to_owned()),
+                    ..Default::default()
+                });
+            }
+            let (_, env) = dispatch.submit(&cx, &req).unwrap().into_parts().unwrap();
+            assert_eq!(
+                env.exit().code(),
+                0,
+                "{verb} linked M0 session handler must exit 0: {}",
+                env.as_str()
+            );
+            let out_id = format!("frob.{verb}.out/1");
+            let out_doc = Tree::parse(lookup_schema(&out_id).unwrap().as_bytes()).unwrap();
+            Schema::compile(out_doc)
                 .unwrap()
-                .into_parts()
-                .unwrap();
-            assert_eq!(env.exit().code(), 5, "{verb} M0 declared row must exit 5");
-            assert_eq!(env.refusal_code(), Some("FROB-REF-724"));
+                .validate(env.tree().get("result").unwrap())
+                .unwrap_or_else(|e| panic!("{verb} result failed {out_id}: {e:?}"));
         }
+
+        // Negative control: unknown cluster is refused with FROB-REF-802.
+        let (_, bad) = dispatch
+            .submit(
+                &cx,
+                &Request::new(
+                    "session.focus",
+                    Tree::parse(br#"{"cluster":"not-a-cluster"}"#).unwrap(),
+                ),
+            )
+            .unwrap()
+            .into_parts()
+            .unwrap();
+        assert_eq!(bad.exit().code(), 3);
+        assert_eq!(bad.refusal_code(), Some("FROB-REF-802"));
     }
 }

@@ -573,7 +573,14 @@ mod live_handlers {
     #[test]
     fn kind_behaviour() {
         let dispatch = make_in_process();
-        let env = run_req(&dispatch, &Request::new("session.show", Tree::Obj(vec![])));
+        // `sim.replay` remains unlinked in this build and exercises the step-6 FROB-REF-724 gate.
+        let env = run_req(
+            &dispatch,
+            &Request::new(
+                "sim.replay",
+                Tree::parse(br#"{"run":"r:19e2","world":311,"idempotency_key":"op-724"}"#).unwrap(),
+            ),
+        );
         assert_eq!(env.exit().code(), 5);
         assert_eq!(env.refusal_code(), Some("FROB-REF-724"));
     }

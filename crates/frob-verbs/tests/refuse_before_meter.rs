@@ -114,6 +114,12 @@ fn bad_request_for(entry: &VerbEntry) -> Request {
             );
             set_field(&mut args, "worlds", Tree::Num("1".to_owned()));
         }
+        "eval.rank-agreement" => {
+            args = Tree::Obj(vec![(
+                "fixture".to_owned(),
+                Tree::Str("rc2-47-unknown-fixture".to_owned()),
+            )]);
+        }
         "train.start" => {
             set_field(&mut args, "design", Tree::Str("quad-a".to_owned()));
             set_field(&mut args, "task", Tree::Str("flat-velocity".to_owned()));

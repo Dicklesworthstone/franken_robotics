@@ -18,8 +18,14 @@ mod control;
 #[cfg(feature = "referee")]
 #[path = "verbs/eval_compare.rs"]
 mod eval_compare;
+#[path = "verbs/eval_rank_agreement.rs"]
+mod eval_rank_agreement;
 #[path = "verbs/mission.rs"]
 mod mission;
+#[path = "verbs/session.rs"]
+mod session;
+#[path = "verbs/sim_estimate.rs"]
+mod sim_estimate;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
 #[cfg(feature = "referee")]
@@ -51,7 +57,10 @@ pub fn handler_table() -> HandlerTable {
     control::register(&mut table);
     #[cfg(feature = "referee")]
     eval_compare::register(&mut table);
+    eval_rank_agreement::register(&mut table);
     mission::register(&mut table);
+    session::register(&mut table);
+    sim_estimate::register(&mut table);
     sim_run::register(&mut table);
     #[cfg(feature = "referee")]
     train::register(&mut table);

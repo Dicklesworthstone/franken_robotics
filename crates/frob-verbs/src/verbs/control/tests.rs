@@ -270,6 +270,54 @@ fn a_fixture_cannot_silently_discard_the_requested_floor() {
 }
 
 #[test]
+fn a_fixture_refuses_pose_overrides_before_binding_or_replaying_a_key() {
+    let cx = DispatchCx::new();
+    for (name, steps) in [("fixture:latch-in-law", 1), ("fixture:patch-terrain", 100)] {
+        let f = Fixture::load(name).unwrap();
+        let path = store();
+        let simulate = |controller: &str, hold: Option<&str>| {
+            let mut args = vec![
+                ("design".into(), text(f.design())),
+                ("controller".into(), text(controller)),
+                ("task".into(), text(f.task())),
+                ("tier".into(), text("referee")),
+            ];
+            if let Some(pose) = hold {
+                args.push(("hold".into(), text(pose)));
+            }
+            let req = request("sim.run", Tree::Obj(args), Some("fixture-pose"));
+            run::execute_at(&cx, &req, &path)
+        };
+        let refuse = |controller: &str, pose: &str| {
+            let Err(HandlerFault::Refused { code, fields }) = simulate(controller, Some(pose))
+            else {
+                panic!("{controller} silently discarded {pose}");
+            };
+            assert_eq!(code, "FROB-REF-802");
+            assert_eq!(fields.pointer, "/hold");
+            assert_eq!(fields.observed, pose);
+            assert!(fields.required.contains("omit --hold"));
+        };
+        refuse(name, "home");
+        refuse(&f.identity(), "hip=0.1");
+        assert!(!path.exists());
+
+        let first = checked("sim.run", simulate(name, None).unwrap());
+        assert_eq!(first.get("steps"), Some(&num(steps)));
+        assert_eq!(first.get("controller_id"), Some(&text(f.identity())));
+        let verdict = first.get("verdict").unwrap();
+        assert_eq!(field(verdict, "schema"), "frob.verdict/1");
+        refuse(name, "home");
+        let replay = simulate(name, None).unwrap();
+        let wire = Tree::parse(replay.to_canonical().unwrap().as_bytes()).unwrap();
+        assert_eq!(wire.get("idempotent_replay"), Some(&Tree::Bool(true)));
+        assert!(first.same_value(&checked("sim.run", replay)));
+        let ledger = m0::open(&path).unwrap();
+        assert_eq!(ledger.latest_commit_seq().unwrap().as_u64(), 1);
+    }
+}
+
+#[test]
 fn unregistered_law_wrong_task_and_partial_horizon_fail_before_execution() {
     let path = store();
     let cx = DispatchCx::new();

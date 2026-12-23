@@ -584,7 +584,7 @@ fn into_body([w, x, y, z]: [f64; 4], v: [f64; 3]) -> [f64; 3] {
     columns.map(|column| dot(column, v))
 }
 
-/// The file's step as an exact fraction of a second.
+/// The contact profile's step as an exact fraction of a second.
 fn step_length(step_s: f64) -> Result<(i64, i64, Rational), HandlerFault> {
     exact_fraction(&step_s.to_string())
         .filter(|&(n, d)| n <= INT53_MAX as u128 && d <= INT53_MAX as u128)

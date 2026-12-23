@@ -429,14 +429,54 @@ fn a_repeated_run_is_reproduced_and_a_repeated_key_is_replayed() {
     assert_ne!(trace(&keyed("a")), trace(&keyed("b")));
 }
 
+#[test]
+fn the_contact_profile_governs_duration_and_reports_a_replaced_file_step() {
+    let dir = scratch();
+    let file = SLIDER.replacen("timestep=\"0.002\"", "timestep=\"0.001\"", 1);
+    assert_ne!(file, SLIDER);
+    fs::write(dir.join("slider.xml"), file).unwrap();
+    let run = |seconds: &str| {
+        try_run(
+            &dir,
+            &[
+                ("design", "slider.xml"),
+                ("scene", "flat"),
+                ("hold", "home"),
+                ("seconds", seconds),
+            ],
+        )
+    };
+    let (code, pointer, observed, message) = refusal(run("0.001"));
+    assert_eq!(code, "FROB-REF-802");
+    assert_eq!(pointer, "/seconds");
+    assert_eq!(observed, "0.001");
+    assert!(message.contains("1/500"));
+    assert!(!dir.join("ledger.db").exists());
+
+    let answer = run("0.1").unwrap();
+    let body = result(&answer);
+    assert_eq!(at(body, "scene/step_s"), &Tree::Arr(vec![num(1), num(500)]));
+    assert_eq!(at(body, "steps"), &num(50));
+    assert_eq!(at(body, "sim_seconds"), &Tree::Arr(vec![num(1), num(10)]));
+    let note = at(body, "import_loss")
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|note| string(note, "item") == "option.timestep")
+        .expect("the profile replaced the requested timestep");
+    assert_eq!(string(note, "kind"), "profile-override");
+    let detail = string(note, "detail");
+    assert!(detail.contains("0.001") && detail.contains("0.002"));
+}
+
 /// Whatever decides the motion decides the run's identity.
 #[test]
 fn a_changed_file_pose_or_length_is_another_run() {
     let dir = scratch();
-    let heavier = QUADRUPED_XML.replacen("timestep=\"0.002\"", "timestep=\"0.001\"", 1);
-    assert_ne!(heavier, QUADRUPED_XML);
+    let shorter_step = QUADRUPED_XML.replacen("timestep=\"0.002\"", "timestep=\"0.001\"", 1);
+    assert_ne!(shorter_step, QUADRUPED_XML);
     fs::write(dir.join("a.xml"), QUADRUPED_XML).unwrap();
-    fs::write(dir.join("b.xml"), heavier).unwrap();
+    fs::write(dir.join("b.xml"), shorter_step).unwrap();
     let mut runs = std::collections::BTreeSet::new();
     for args in [
         [("design", "a.xml"), ("seconds", "0.1"), ("seed", "0")].as_slice(),

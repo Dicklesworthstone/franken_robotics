@@ -14,6 +14,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
@@ -23,9 +24,11 @@ use frob_core::refusal::{Repair, RetryPolicy};
 
 use crate::dispatch::in_process::FnHandler;
 use crate::dispatch::{DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest};
-use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
+use crate::envelope::{
+    Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree, Warning,
+};
 use crate::operator::argument_fields;
-use crate::registry::{REGISTRY_DIGEST_HEX, VERBS, VerbEntry, tool_name};
+use crate::registry::{REGISTRY_DIGEST_HEX, VERBS, VerbEntry, names::is_base_verb, tool_name};
 
 const DEFAULT_FOCUS: &str = "orient";
 const DEFAULT_NAMESPACE: &str = "default";
@@ -110,6 +113,15 @@ fn bad_input(parameter: &str, observed: &str, required: &str) -> HandlerFault {
         code: "FROB-REF-802".to_owned(),
         fields,
     }
+}
+
+fn unknown_session() -> HandlerFault {
+    // The wire field can also carry a token. Never echo it in a refusal.
+    bad_input(
+        "session",
+        "unknown or closed session",
+        "an open local session identifier returned by session.open",
+    )
 }
 
 fn key_conflict(key: &str) -> HandlerFault {
@@ -329,36 +341,69 @@ impl SessionState {
         }
     }
 
-    fn target_open_id(&self, req_session: Option<&str>) -> Option<String> {
-        if let Some(sid) = req_session
-            && self.sessions.get(sid).is_some_and(|r| r.open)
-        {
-            return Some(sid.to_owned());
+    fn target_open_id(&self, req_session: Option<&str>) -> Result<Option<String>, HandlerFault> {
+        if let Some(sid) = req_session {
+            if !self.sessions.get(sid).is_some_and(|r| r.open) {
+                return Err(unknown_session());
+            }
+            return Ok(Some(sid.to_owned()));
         }
-        self.active_session
+        Ok(self
+            .active_session
             .as_ref()
             .filter(|sid| self.sessions.get(*sid).is_some_and(|r| r.open))
-            .cloned()
+            .cloned())
     }
 }
 
 fn load_state_from_file(path: &Path) -> Result<SessionState, HandlerFault> {
-    if !path.exists() {
-        return Ok(SessionState::default());
-    }
-    let raw = fs::read(path).map_err(|e| unmapped(format!("read session state: {e}")))?;
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SessionState::default()),
+        Err(e) => return Err(unmapped(format!("read session state: {e}"))),
+    };
     let tree =
         Tree::parse(&raw).map_err(|e| unmapped(format!("parse session state: {}", e.message)))?;
     Ok(SessionState::from_tree(&tree))
 }
 
-fn save_state_to_file(path: &Path, state: &SessionState) -> Result<(), HandlerFault> {
+/// Hold one stable file across the read, mutation and rename. Locking the
+/// state file itself would leave the replacement inode unlocked.
+fn lock_writer(cx: &DispatchCx, path: &Path) -> Result<fs::File, HandlerFault> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)
             .map_err(|e| unmapped(format!("create session state dir: {e}")))?;
     }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(name)
+        .map_err(|e| unmapped(format!("open session writer lock: {e}")))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.checkpoint().map_err(unmapped)?;
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(unmapped("session writer still busy after five seconds"));
+            }
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(unmapped(format!("lock session state: {e}")));
+            }
+        }
+    }
+}
+
+fn save_state_to_file(path: &Path, state: &SessionState) -> Result<(), HandlerFault> {
     let bytes = state
         .to_tree()
         .to_canonical()
@@ -390,10 +435,17 @@ fn with_state_read<T>(
 }
 
 fn with_state_write<T>(
+    cx: &DispatchCx,
     ctx: &HandlerContext<'_>,
+    target: Option<&str>,
     f: impl FnOnce(&mut SessionState) -> Result<T, HandlerFault>,
 ) -> Result<T, HandlerFault> {
     if let Some(path) = state_file_path(ctx) {
+        // A missing explicit target must not create a state directory or lock.
+        if target.is_some() && !path.try_exists().map_err(unmapped)? {
+            return Err(unknown_session());
+        }
+        let _writer = lock_writer(cx, &path)?;
         let _guard = FILE_IO_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()
@@ -411,31 +463,25 @@ fn with_state_write<T>(
 }
 
 fn resolve_cluster_tools(cluster: &str) -> Option<Vec<&'static VerbEntry>> {
-    let by_task_cluster: Vec<&'static VerbEntry> = VERBS
-        .iter()
-        .filter(|entry| entry.task_clusters.contains(&cluster))
-        .collect();
-    if !by_task_cluster.is_empty() {
-        return Some(by_task_cluster);
+    // A verb family such as weights spans several bounded tasks. Only task
+    // memberships define a focus. Base tools remain visible in every task.
+    if cluster == "base" || !VERBS.iter().any(|v| v.task_clusters.contains(&cluster)) {
+        return None;
     }
-    let by_verb_cluster: Vec<&'static VerbEntry> = VERBS
-        .iter()
-        .filter(|entry| entry.cluster == cluster)
-        .collect();
-    if !by_verb_cluster.is_empty() {
-        return Some(by_verb_cluster);
-    }
-    None
+    Some(
+        VERBS
+            .iter()
+            .filter(|v| v.task_clusters.contains(&cluster) || is_base_verb(v.name))
+            .collect(),
+    )
 }
 
 fn valid_cluster_names() -> Vec<&'static str> {
     let mut names = BTreeSet::new();
     for entry in &VERBS {
-        names.insert(entry.cluster);
-        for &tc in entry.task_clusters {
-            names.insert(tc);
-        }
+        names.extend(entry.task_clusters.iter().copied());
     }
+    names.remove("base");
     names.into_iter().collect()
 }
 
@@ -503,16 +549,18 @@ fn session_open(
     let key = req.common.idempotency_key.as_deref().unwrap_or("");
     let digest_hex = req.digest.to_hex();
 
-    let record = with_state_write(ctx, |state| {
+    let (record, replay) = with_state_write(cx, ctx, None, |state| {
         if !key.is_empty()
             && let Some((prev_digest, prev_id)) = state.open_receipts.get(key)
         {
             if prev_digest != &digest_hex {
                 return Err(key_conflict(key));
             }
-            if let Some(existing) = state.sessions.get(prev_id) {
-                return Ok(existing.clone());
-            }
+            let existing = state
+                .sessions
+                .get(prev_id)
+                .ok_or_else(|| unmapped("session.open receipt has no session"))?;
+            return Ok((existing.clone(), true));
         }
 
         let seed = format!("frob.session/1\0{key}\0{digest_hex}");
@@ -531,7 +579,7 @@ fn session_open(
         if !key.is_empty() {
             state.open_receipts.insert(key.to_owned(), (digest_hex, id));
         }
-        Ok(rec)
+        Ok((rec, false))
     })?;
 
     let body = Tree::Obj(vec![
@@ -541,9 +589,11 @@ fn session_open(
             "scopes".to_owned(),
             Tree::Arr(record.scopes.iter().map(text).collect()),
         ),
-        ("focus".to_owned(), text(&record.focus)),
+        // A retry returns the opening focus even if the caller has changed it since.
+        ("focus".to_owned(), text(DEFAULT_FOCUS)),
     ]);
-    completed(&req.verb, &body)
+    let answer = completed(&req.verb, &body)?;
+    Ok(if replay { answer.replayed() } else { answer })
 }
 
 fn session_focus(
@@ -560,15 +610,19 @@ fn session_focus(
         .and_then(Tree::as_str)
         .unwrap_or_default();
     let Some(entries) = resolve_cluster_tools(cluster) else {
-        return Err(bad_input(
-            "cluster",
-            cluster,
-            &format!("a registered cluster: {}", valid_cluster_names().join(", ")),
-        ));
+        let choices = valid_cluster_names().join(", ");
+        let mut fields = argument_fields("cluster", "Choose a registered task cluster.");
+        fields.observed = cluster.to_owned();
+        fields.required = choices.clone();
+        fields.repairs = vec![Repair::new(format!("Choose a task from {choices}."))];
+        return Err(HandlerFault::Refused {
+            code: "FROB-REF-802".to_owned(),
+            fields,
+        });
     };
 
-    with_state_write(ctx, |state| {
-        if let Some(sid) = state.target_open_id(req.session.as_deref())
+    with_state_write(cx, ctx, req.session.as_deref(), |state| {
+        if let Some(sid) = state.target_open_id(req.session.as_deref())?
             && let Some(rec) = state.sessions.get_mut(&sid)
         {
             rec.focus = cluster.to_owned();
@@ -613,7 +667,7 @@ fn session_show(
     };
 
     let (scopes, budgets_left, namespace, focus) = with_state_read(ctx, |state| {
-        if let Some(sid) = state.target_open_id(req.session.as_deref())
+        if let Some(sid) = state.target_open_id(req.session.as_deref())?
             && let Some(rec) = state.sessions.get(&sid)
         {
             Ok((
@@ -632,16 +686,21 @@ fn session_show(
         }
     })?;
 
-    let all_tools: Vec<String> = resolve_cluster_tools(&focus)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| tool_name(entry.name))
-        .collect();
+    // Older stores can contain a verb family. Keep show read-only and make
+    // the fallback explicit until the caller selects a current task.
+    let (shown_focus, entries) = match resolve_cluster_tools(&focus) {
+        Some(entries) => (focus.as_str(), entries),
+        None => (
+            DEFAULT_FOCUS,
+            resolve_cluster_tools(DEFAULT_FOCUS)
+                .ok_or_else(|| unmapped("missing default session task"))?,
+        ),
+    };
+    let all_tools: Vec<String> = entries.iter().map(|entry| tool_name(entry.name)).collect();
 
-    if offset > all_tools.len() && offset > 0 {
-        return Err(bad_cursor(&offset.to_string()));
-    }
-    let slice = &all_tools[offset..];
+    let slice = all_tools
+        .get(offset..)
+        .ok_or_else(|| bad_cursor(&offset.to_string()))?;
     let visible: Vec<Tree> = match limit {
         Some(lim) => slice.iter().take(lim).map(text).collect(),
         None => slice.iter().map(text).collect(),
@@ -654,10 +713,19 @@ fn session_show(
         ),
         ("budgets_left".to_owned(), u64_map_to_tree(&budgets_left)),
         ("namespace".to_owned(), text(&namespace)),
-        ("focus".to_owned(), text(&focus)),
+        ("focus".to_owned(), text(shown_focus)),
         ("tools".to_owned(), Tree::Arr(visible)),
     ]);
-    completed(&req.verb, &body)
+    let answer = completed(&req.verb, &body)?;
+    if shown_focus == focus {
+        return Ok(answer);
+    }
+    let warning = Warning::new(
+        "unavailable-focus",
+        "The saved task is unavailable. Showing orient. Use session.focus to select a task.",
+    )
+    .map_err(unmapped)?;
+    Ok(answer.with_warning(warning))
 }
 
 fn session_close(
@@ -671,17 +739,23 @@ fn session_close(
     let key = req.common.idempotency_key.as_deref().unwrap_or("");
     let digest_hex = req.digest.to_hex();
 
-    let (released, spend) = with_state_write(ctx, |state| {
+    let (released, spend, replay) = with_state_write(cx, ctx, req.session.as_deref(), |state| {
         if !key.is_empty()
             && let Some(prev) = state.close_receipts.get(key)
         {
-            if prev.request_digest != digest_hex {
+            // The process selector is outside the argument digest. A local close
+            // releases just its target, which is already recorded in the receipt.
+            let wrong_target = req
+                .session
+                .as_ref()
+                .is_some_and(|id| prev.released.first() != Some(id));
+            if prev.request_digest != digest_hex || wrong_target {
                 return Err(key_conflict(key));
             }
-            return Ok((prev.released.clone(), prev.spend.clone()));
+            return Ok((prev.released.clone(), prev.spend.clone(), true));
         }
 
-        let (released, spend) = if let Some(sid) = state.target_open_id(req.session.as_deref())
+        let (released, spend) = if let Some(sid) = state.target_open_id(req.session.as_deref())?
             && let Some(rec) = state.sessions.get_mut(&sid)
         {
             rec.open = false;
@@ -704,7 +778,7 @@ fn session_close(
                 },
             );
         }
-        Ok((released, spend))
+        Ok((released, spend, false))
     })?;
 
     let body = Tree::Obj(vec![
@@ -714,7 +788,8 @@ fn session_close(
         ),
         ("spend".to_owned(), u64_map_to_tree(&spend)),
     ]);
-    completed(&req.verb, &body)
+    let answer = completed(&req.verb, &body)?;
+    Ok(if replay { answer.replayed() } else { answer })
 }
 
 #[cfg(test)]
@@ -725,7 +800,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::dispatch::{
-        CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
+        CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request, WireEnvelope,
     };
     use crate::envelope::{Schema, Tree, embedded_registry};
     use crate::handlers::handler_table;
@@ -769,6 +844,154 @@ mod tests {
             .expect("compile")
             .validate(result)
             .unwrap_or_else(|e| panic!("{schema_id} validation failed: {e:?}"));
+    }
+
+    #[track_caller]
+    fn local_call(
+        runner: &InProcess,
+        verb: &str,
+        args: &str,
+        selector: Option<&str>,
+        key: Option<&str>,
+    ) -> WireEnvelope {
+        let req = Request::new(verb, Tree::parse(args.as_bytes()).unwrap())
+            .with_session(selector.map(str::to_owned))
+            .with_common(CommonArgs {
+                idempotency_key: key.map(str::to_owned),
+                ..Default::default()
+            });
+        let (_, response) = runner
+            .submit(&DispatchCx::new(), &req)
+            .unwrap()
+            .into_parts()
+            .unwrap();
+        response
+    }
+
+    #[track_caller]
+    fn assert_invalid_selector(runner: &InProcess, selector: &str, close_key: &str) {
+        for (verb, args, key) in [
+            ("session.show", "{}", None),
+            ("session.focus", r#"{"cluster":"mission"}"#, None),
+            ("session.close", "{}", Some(close_key)),
+        ] {
+            let reply = local_call(runner, verb, args, Some(selector), key);
+            assert_eq!(reply.exit().code(), 3, "{}", reply.as_str());
+            assert_eq!(reply.refusal_code(), Some("FROB-REF-802"));
+            let refusal = reply.tree().get("refusal").unwrap();
+            let pointer = refusal.get("pointer").and_then(Tree::as_str);
+            assert_eq!(pointer, Some("/session"));
+            assert!(!reply.as_str().contains(selector));
+        }
+    }
+
+    #[test]
+    fn a_session_write_excludes_other_writers_and_releases_the_lock_after_commit() {
+        let store = scratch_store("writer");
+        let path = store.with_extension("sessions.json");
+        let ctx = super::HandlerContext {
+            refusals: embedded_registry().unwrap(),
+            store_path: Some(&store),
+        };
+        let (peer, attempt) = super::with_state_write(&DispatchCx::new(), &ctx, None, |state| {
+            let peer = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path.with_extension("json.lock"))
+                .unwrap();
+            let attempt = peer.try_lock();
+            state.implicit_focus = "mission".to_owned();
+            Ok((peer, attempt))
+        })
+        .unwrap();
+        assert!(matches!(attempt, Err(std::fs::TryLockError::WouldBlock)));
+        peer.try_lock().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let cancelled = DispatchCx::new();
+        cancelled.cancel();
+        let aborted = super::with_state_write(&cancelled, &ctx, None, |state| {
+            state.implicit_focus = "simulate".to_owned();
+            Ok(())
+        });
+        assert!(aborted.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let state = super::load_state_from_file(&path).unwrap();
+        assert_eq!(state.implicit_focus, "mission");
+    }
+
+    #[test]
+    fn an_unknown_session_neither_creates_state_nor_changes_implicit_focus() {
+        let store = scratch_store("missing");
+        let runner = session_runner(&store);
+        let path = store.with_extension("sessions.json");
+        assert_invalid_selector(&runner, "unrecognized-private-selector", "absent");
+        assert!(!path.exists());
+        assert!(!path.with_extension("json.lock").exists());
+        let args = r#"{"cluster":"simulate"}"#;
+        let focus = local_call(&runner, "session.focus", args, None, None);
+        assert_eq!(focus.exit().code(), 0);
+        let before = std::fs::read(&path).unwrap();
+        assert_invalid_selector(&runner, "s:ffffffffffffffff", "missing");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let show = local_call(&runner, "session.show", "{}", None, None);
+        let result = show.tree().get("result").unwrap();
+        assert_eq!(result.get("focus").and_then(Tree::as_str), Some("simulate"));
+    }
+
+    #[test]
+    fn explicit_sessions_and_close_replays_cannot_target_the_active_neighbor() {
+        let store = scratch_store("neighbors");
+        let runner = session_runner(&store);
+        let path = store.with_extension("sessions.json");
+        let open = |namespace: &str| {
+            let args = format!(r#"{{"namespace":"{namespace}"}}"#);
+            let reply = local_call(&runner, "session.open", &args, None, Some(namespace));
+            let result = reply.tree().get("result").unwrap();
+            result.get("session").unwrap().as_str().unwrap().to_owned()
+        };
+        let alpha = open("alpha");
+        let beta = open("beta");
+        assert_ne!(alpha, beta);
+        let before = std::fs::read(&path).unwrap();
+        assert_invalid_selector(&runner, "s:ffffffffffffffff", "correctable");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let focus = local_call(
+            &runner,
+            "session.focus",
+            r#"{"cluster":"mission"}"#,
+            Some(&alpha),
+            None,
+        );
+        assert_eq!(focus.exit().code(), 0);
+        let check = |selector: Option<&str>, namespace: &str, focus: &str| {
+            let reply = local_call(&runner, "session.show", "{}", selector, None);
+            let result = reply.tree().get("result").unwrap();
+            assert_eq!(
+                result.get("namespace").and_then(Tree::as_str),
+                Some(namespace)
+            );
+            assert_eq!(result.get("focus").and_then(Tree::as_str), Some(focus));
+        };
+        check(Some(&alpha), "alpha", "mission");
+        check(None, "beta", "orient");
+
+        let key = Some("correctable");
+        let close = |sid: &str| local_call(&runner, "session.close", "{}", Some(sid), key);
+        let first = close(&alpha);
+        let result = first.tree().get("result").unwrap();
+        let released = Tree::Arr(vec![Tree::Str(alpha.clone())]);
+        assert_eq!(result.get("released"), Some(&released));
+        let replay = close(&alpha);
+        let replayed = replay.tree().get("idempotent_replay");
+        assert_eq!(replayed, Some(&Tree::Bool(true)));
+        assert_eq!(replay.tree().get("result"), Some(result));
+        assert_eq!(close(&beta).refusal_code(), Some("FROB-REF-803"));
+
+        let after = std::fs::read(&path).unwrap();
+        assert_invalid_selector(&runner, &alpha, "stale");
+        assert_eq!(std::fs::read(&path).unwrap(), after);
+        check(None, "beta", "orient");
     }
 
     #[test]
@@ -852,6 +1075,12 @@ mod tests {
         let tools = focus_res.get("tools").and_then(Tree::as_array).unwrap();
         assert!(!tools.is_empty());
 
+        // Opening again replays the original result without resetting the current focus.
+        let (_, retry) = runner.submit(&cx, &open_req).unwrap().into_parts().unwrap();
+        let replayed = retry.tree().get("idempotent_replay");
+        assert_eq!(replayed, Some(&Tree::Bool(true)));
+        assert_eq!(retry.tree().get("result"), Some(open_res));
+
         // 3. session.show reflects opened scopes, budgets, namespace, updated focus, and pagination
         let show_req = Request::new("session.show", Tree::parse(br#"{"limit":2}"#).unwrap());
         let (_, show_env) = runner.submit(&cx, &show_req).unwrap().into_parts().unwrap();
@@ -899,6 +1128,92 @@ mod tests {
             close_res.get("released").and_then(Tree::as_array).unwrap(),
             &[Tree::Str(sid)]
         );
+    }
+
+    #[test]
+    fn every_task_lists_its_registered_tools_and_the_base_tools_once() {
+        use crate::registry::{MAX_TOOLS_PER_TASK_CLUSTER, names::is_base_verb};
+        use std::collections::BTreeSet;
+
+        let store = scratch_store("tasks");
+        let runner = session_runner(&store);
+        let args = r#"{"namespace":"lab","scopes":["sim:run"],"budget":{"cpu_core_s":42}}"#;
+        let open = local_call(&runner, "session.open", args, None, Some("tools"));
+        assert_eq!(open.exit().code(), 0);
+        let tasks: BTreeSet<_> = VERBS
+            .iter()
+            .filter(|v| !is_base_verb(v.name))
+            .flat_map(|v| v.task_clusters.iter().copied())
+            .collect();
+        assert!(tasks.contains("orient") && tasks.contains("mission"));
+        let base_count = VERBS.iter().filter(|v| is_base_verb(v.name)).count();
+        assert!(base_count > 0);
+        for task in tasks {
+            let args = format!(r#"{{"cluster":"{task}"}}"#);
+            let focus = local_call(&runner, "session.focus", &args, None, None);
+            let result = focus.tree().get("result").expect("registered task");
+            let entries = result.get("tools").unwrap().as_array().unwrap();
+            let expected: Vec<_> = VERBS
+                .iter()
+                .filter(|v| is_base_verb(v.name) || v.task_clusters.contains(&task))
+                .collect();
+            assert_eq!(entries.len(), expected.len(), "{task}");
+            assert!(entries.len() <= MAX_TOOLS_PER_TASK_CLUSTER + base_count);
+            let mut names = Vec::new();
+            for (entry, verb) in entries.iter().zip(expected) {
+                let name = Tree::Str(verb.tool_name());
+                assert_eq!(entry.get("name"), Some(&name), "{task}");
+                let purpose = entry.get("purpose").and_then(Tree::as_str);
+                assert_eq!(purpose, Some(verb.purpose));
+                names.push(name);
+            }
+
+            let show = local_call(&runner, "session.show", "{}", None, None);
+            let body = show.tree().get("result").unwrap();
+            assert_eq!(body.get("tools"), Some(&Tree::Arr(names)), "{task}");
+            assert_eq!(body.get("focus").and_then(Tree::as_str), Some(task));
+            assert_eq!(body.get("namespace").and_then(Tree::as_str), Some("lab"));
+            let budget = body.get("budgets_left").unwrap();
+            assert_eq!(budget.get("cpu_core_s").and_then(Tree::as_int53), Some(42));
+            let scopes = Tree::Arr(vec![Tree::Str("sim:run".into())]);
+            assert_eq!(body.get("scopes"), Some(&scopes));
+        }
+    }
+
+    #[test]
+    fn a_legacy_family_focus_falls_back_to_orient_without_mutating_the_store() {
+        let store = scratch_store("legacy-focus");
+        let runner = session_runner(&store);
+        let path = store.with_extension("sessions.json");
+        let ctx = super::HandlerContext {
+            refusals: embedded_registry().unwrap(),
+            store_path: Some(&store),
+        };
+        let normal = local_call(&runner, "session.show", "{}", None, None);
+        super::with_state_write(&DispatchCx::new(), &ctx, None, |state| {
+            state.implicit_focus = "wm".to_owned();
+            Ok(())
+        })
+        .unwrap();
+        let stored = std::fs::read(&path).unwrap();
+        for invalid in ["wm", "weights", "base", "unknown-task"] {
+            let args = format!(r#"{{"cluster":"{invalid}"}}"#);
+            let reply = local_call(&runner, "session.focus", &args, None, None);
+            assert_eq!(reply.refusal_code(), Some("FROB-REF-802"));
+            let refusal = reply.tree().get("refusal").unwrap();
+            let pointer = refusal.get("pointer").and_then(Tree::as_str);
+            assert_eq!(pointer, Some("/cluster"));
+            let choices = refusal.get("required").unwrap().as_str().unwrap();
+            assert!(choices.split(", ").any(|c| c == "wm-audit"));
+            assert!(!choices.split(", ").any(|c| c == invalid));
+        }
+        let legacy = local_call(&runner, "session.show", "{}", None, None);
+        assert_eq!(legacy.tree().get("result"), normal.tree().get("result"));
+        let warnings = legacy.tree().get("warnings").unwrap().as_array().unwrap();
+        assert!(warnings.iter().any(|warning| {
+            warning.get("code").and_then(Tree::as_str) == Some("unavailable-focus")
+        }));
+        assert_eq!(std::fs::read(&path).unwrap(), stored);
     }
 
     #[test]

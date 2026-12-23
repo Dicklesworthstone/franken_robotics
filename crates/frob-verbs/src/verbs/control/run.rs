@@ -68,6 +68,13 @@ impl Plan {
                 "omit --scene because the controller fixture supplies its own world",
             ));
         }
+        if sim && let Some(hold) = req.args.get("hold").and_then(Tree::as_str) {
+            return Err(invalid(
+                "hold",
+                hold,
+                "omit --hold because the controller fixture supplies its own initial pose",
+            ));
+        }
         if sim && !covers_fixture_horizon(arg(req, "seconds")) {
             return Err(invalid(
                 "seconds",

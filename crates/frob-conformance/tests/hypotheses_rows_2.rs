@@ -32,6 +32,96 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// RC2-54 regression corpus. Exercise the loader once per reference so that an
+/// early rejection cannot hide any of the other ten broken rows.
+#[test]
+fn eleven_unregistered_references_are_rejected_by_row_and_id() {
+    let old = [
+        ("H-04b", "KILL-SPARSE-SOLVE"),
+        ("H-10", "GATE-ATEL-VOI"),
+        ("H-12b", "GATE-FOUNDRY-BEAM"),
+        ("H-17", "GATE-SYNTH-LOOP"),
+        ("H-22b", "GATE-CORR-01"),
+        ("H-23", "GATE-ATEL-FAMILY"),
+        ("H-25", "GATE-ATEL-BRACKET"),
+        ("H-26", "GATE-TASK-COUPLING"),
+        ("H-27", "GATE-DIFF-ADJOINT"),
+        ("H-28", "GATE-MISSION-SIZING"),
+        ("H-29", "GATE-SENSOR-VISIBILITY"),
+    ];
+    let mut missed = Vec::new();
+    for (id, stale) in old {
+        let valid = format!(
+            r#"
+schema = "frob.hypothesis/1"
+[[hypothesis]]
+id = "{id}"
+statement = "Synthetic reference check"
+state = "ACTIVE"
+survives = "Reference must resolve"
+binds = ["BET-01"]
+settled_by = ["GATE-SPARK-14"]
+history = [{{ date = "2026-11-21", state = "ACTIVE", evidence = "control", kind = "recomputation" }}]
+"#
+        );
+        HypothesisRegister::from_bytes(valid.as_bytes()).expect("valid bet and measured gate");
+        for (key, reference) in [("binds", "BET-01"), ("settled_by", "GATE-SPARK-14")] {
+            let broken = valid.replace(reference, stale);
+            let error = HypothesisRegister::from_bytes(broken.as_bytes())
+                .err()
+                .map(|e| e.to_string());
+            if !error
+                .as_deref()
+                .is_some_and(|msg| msg.contains(id) && msg.contains(key) && msg.contains(stale))
+            {
+                missed.push((id, key, stale, error));
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "accepted or misdiagnosed stale references: {missed:?}"
+    );
+}
+
+#[test]
+fn settlement_milestones_come_from_parts_kill_decisions_and_bets() {
+    for (id, expected) in [
+        ("GATE-ARENA-14", &["M2", "M3"][..]),
+        ("GATE-TENFOLD-13", &["M3", "M7"]),
+        ("KILL-DR", &["M3"]),
+        ("BET-17", &["M3", "M4"]),
+    ] {
+        assert_eq!(
+            HypothesisRegister::reference_milestones(id).expect(id),
+            expected,
+            "{id}"
+        );
+    }
+    assert!(HypothesisRegister::reference_milestones("GATE-CORR-01").is_none());
+}
+
+#[test]
+fn narrowed_and_refuted_rows_distinguish_settlers_from_fallbacks() {
+    let reg = HypothesisRegister::load_embedded().expect("embedded hypotheses.toml loads");
+    let h15 = reg.get("H-15").expect("H-15");
+    assert_eq!(h15.binds, ["BET-08"]);
+    assert!(h15.settled_by.is_empty());
+    let reason = h15.unsettled.as_deref().expect("unmeasured reversal");
+    assert!(reason.contains("half-precision") && reason.contains("single precision"));
+    for (id, expected) in [
+        ("H-16", &["GATE-HAB-09", "KILL-LIVING"][..]),
+        ("H-17", &["GATE-AUGUR-18", "KILL-SYNTH-TRAJOPT"]),
+        ("H-23", &["GATE-PHYLUM-08", "KILL-QDMAP", "KILL-FDGRAD"]),
+    ] {
+        assert_eq!(
+            reg.get(id).expect(id).settled_by.as_slice(),
+            expected,
+            "{id}"
+        );
+    }
+}
+
 #[test]
 fn eighteen_rows_states() {
     let reg = HypothesisRegister::load_embedded().expect("embedded hypotheses.toml loads");
@@ -79,10 +169,8 @@ fn eighteen_rows_states() {
             row.history[0].state, want_state,
             "{id} initial history state must match current state"
         );
-        assert!(
-            !row.settled_by.is_empty(),
-            "{id} must name its settling gate/bet"
-        );
+        assert_eq!(row.settled_by.is_empty(), id == "H-15", "{id}");
+        assert_eq!(row.unsettled.is_some(), id == "H-15", "{id}");
         assert!(
             row.settling_test
                 .as_deref()
@@ -103,21 +191,41 @@ fn eighteen_rows_states() {
 
     // Each ACTIVE row names its settling test and owning gate/bet (AC2).
     let active_settling = [
-        ("H-18", "phase ledger", "GATE-TENFOLD-01"),
-        ("H-19", "recovery ratios", "BET-14"),
-        ("H-22a", "rank-agreement experiment", "BET-17"),
-        ("H-22b", "200 paired addresses", "GATE-CORR-01"),
-        ("H-25", "utility-bracket gate", "GATE-ATEL-BRACKET"),
-        ("H-26", "coupling test", "GATE-TASK-COUPLING"),
-        ("H-27", "step-adjoint gate", "GATE-DIFF-ADJOINT"),
+        (
+            "H-18",
+            "phase ledger",
+            &["GATE-TENFOLD-01", "GATE-TENFOLD-02", "GATE-TENFOLD-13"][..],
+        ),
+        ("H-19", "recovery ratios", &["BET-14"]),
+        ("H-22a", "rank-agreement experiment", &["BET-17"]),
+        ("H-22b", "200 paired addresses", &["KILL-DR"]),
+        (
+            "H-25",
+            "utility-bracket gate",
+            &["GATE-AUGUR-28", "KILL-AUGUR-BRACKET"],
+        ),
+        (
+            "H-26",
+            "coupling test",
+            &["GATE-ARENA-14", "KILL-EXPODOMAIN"],
+        ),
+        (
+            "H-27",
+            "step-adjoint gate",
+            &["GATE-KIN-10", "KILL-STEPADJOINT"],
+        ),
         (
             "H-28",
             "prescribed-motion sizing gate",
-            "GATE-MISSION-SIZING",
+            &["GATE-AUGUR-29", "KILL-SYNTH-REGRESSOR"],
         ),
-        ("H-29", "visibility gates", "GATE-SENSOR-VISIBILITY"),
+        (
+            "H-29",
+            "visibility gates",
+            &["GATE-SENS-16", "GATE-SENS-17", "KILL-VISIBILITY"],
+        ),
     ];
-    for (id, want_test_sub, want_gate) in active_settling {
+    for (id, want_test_sub, want_gates) in active_settling {
         let row = reg.get(id).expect(id);
         assert_eq!(row.state, VerdictState::Active);
         assert!(
@@ -127,11 +235,7 @@ fn eighteen_rows_states() {
             "{id} settling_test `{:?}` must mention `{want_test_sub}`",
             row.settling_test
         );
-        assert!(
-            row.settled_by.iter().any(|g| g == want_gate),
-            "{id} settled_by `{:?}` must include `{want_gate}`",
-            row.settled_by
-        );
+        assert_eq!(row.settled_by.as_slice(), want_gates, "{id}");
     }
 }
 
@@ -362,7 +466,7 @@ fn printed_table_matches_n00_12_and_committed_printout() {
         "|---|---|---|---|---|\n",
         "| H-13 | Requirements replace rewards | NARROWED | Bounded-time requirements as the acceptance metric and as a falsification score. Not a replacement for shaped rewards | Missions are requirements; training keeps reward terms (BET-24) |\n",
         "| H-14 | Conformal reality bands | NARROWED | Coverage within one calibrated robot and task family, varying by about six points at n = 20. Nothing for designs that were never built | Ground issues bands per calibrated family and refuses elsewhere (BET-28) |\n",
-        "| H-15 | Half precision | REFUTED | The condition number times half-precision round-off is at or above one in 37–64% of sampled contact states, and refinement alone costs more than the single-precision factorization | Not built. Single precision with diagonal scaling (BET-08) |\n",
+        "| H-15 | Half precision | REFUTED | The condition number times half-precision round-off is at or above one in 37–64% of sampled contact states, and refinement alone costs more than the single-precision factorization | Not built. Single precision with diagonal scaling (BET-08). No gate tests the proposed half-precision reversal |\n",
         "| H-16 | Living multiphysics in every world | REFUTED as stated | Full-room fluid is out of memory by orders of magnitude, and coupled cloth and cable at batch speed are out of reach on present foundations. A contact-level film-friction law and rigid proxies are the Solid substitutes; whether they reproduce the failures of coupled models is untested | The film law and the proxies are Solid. The proxy-adequacy pilot decides the proxies' claim and whether a coupled island is ever funded; islands are Moonshot (BET-36) |\n",
         "| H-17 | From mission to design by solving | NARROWED | Trajectory optimization with design variables as local refinement (about 12 degrees of freedom, up to 17 parameters, 4–10 minutes). Polynomial synthesis only inside the symbolic library's caps. Monotone catalog selection of actuators, batteries and compute, with no measured timing. The pass rate of synthesized designs under independent closed-loop evaluation is unknown | A bounded exact synthesis lane, a refinement lane and catalog selection; continuation is Moonshot, on the CPU; every synthesized candidate passes the ordinary ladder |\n",
         "| H-18 | Information, not the engine, is the lever | ACTIVE | No instrumented design session exists. Where every candidate is trained, training is about 96% of an illustrative campaign and information features that do not remove training cap near 1.04×. Once controller acquisition is amortized, agent turns are about two thirds of elapsed time. Which regime a mission is in is a measurement | The ten-fold test measures decisions, with a phase ledger and three single-change ablations |\n",

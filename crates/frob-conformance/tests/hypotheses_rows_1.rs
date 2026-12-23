@@ -46,6 +46,80 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
+fn disagreement_settlers_must_also_resolve() {
+    let valid = r#"
+schema = "frob.hypothesis/1"
+[[disagreement]]
+id = "OD-06"
+question = "Does specialization pay?"
+settled_by = ["BET-01", "KILL-SPECIALIZE"]
+status = "open"
+"#;
+    HypothesisRegister::from_bytes(valid.as_bytes()).expect("known bet and kill gate");
+    for id in ["BET-99", "GATE-UNKNOWN-99", "KILL-UNKNOWN"] {
+        let broken = valid.replace("KILL-SPECIALIZE", id);
+        let error = HypothesisRegister::from_bytes(broken.as_bytes())
+            .expect_err(id)
+            .to_string();
+        assert!(
+            error.contains("OD-06") && error.contains("settled_by") && error.contains(id),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn unsettled_reasons_are_required_exactly_when_no_gate_settles_the_row() {
+    let row = r#"
+schema = "frob.hypothesis/1"
+[[hypothesis]]
+id = "H-10"
+statement = "Value of information"
+state = "NARROWED"
+survives = "Stopping helps on separated candidates"
+binds = []
+settled_by = []
+unsettled = "No registered gate measures the effect of separation."
+history = [{ date = "2026-11-21", state = "NARROWED", evidence = "control", kind = "recomputation" }]
+"#;
+    HypothesisRegister::from_bytes(row.as_bytes()).expect("honest unbound row");
+    for broken in [
+        row.replace("settled_by = []", "settled_by = [\"BET-01\"]"),
+        row.replace(
+            "No registered gate measures the effect of separation.",
+            "  ",
+        ),
+        row.lines()
+            .filter(|line| !line.starts_with("unsettled ="))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    ] {
+        let error = HypothesisRegister::from_bytes(broken.as_bytes())
+            .expect_err("inconsistent row")
+            .to_string();
+        assert!(
+            error.contains("H-10") && error.contains("unsettled"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn early_rows_name_the_measured_effect() {
+    let reg = HypothesisRegister::load_embedded().expect("embedded hypotheses.toml loads");
+    for (id, settling_ids) in [
+        ("H-04", &["KILL-SPECIALIZE"][..]),
+        ("H-04b", &["GATE-KIN-12", "KILL-ANCESTOR"]),
+        ("H-10", &["GATE-ATEL-15", "KILL-VOI"]),
+        ("H-12b", &["GATE-FOUNDRY-15"]),
+    ] {
+        let row = reg.get(id).expect(id);
+        assert_eq!(row.settled_by.as_slice(), settling_ids, "{id}");
+        assert!(row.unsettled.is_none(), "{id}");
+    }
+}
+
+#[test]
 fn fourteen_rows_states() {
     let reg = HypothesisRegister::load_embedded().expect("embedded hypotheses.toml loads");
 

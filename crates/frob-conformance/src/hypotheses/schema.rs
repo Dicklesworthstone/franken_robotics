@@ -347,24 +347,28 @@ type Milestones = BTreeMap<String, Vec<String>>;
 
 fn references() -> Result<&'static Milestones, RegisterError> {
     static INDEX: OnceLock<Result<Milestones, RegisterError>> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        let gates = GateSnapshot::from_bytes(include_bytes!("../../../../registries/gates.toml"))
-            .map_err(|e| RegisterError::Toml(format!("registries/gates.toml: {e}")))?;
-        let bets = BetRegister::from_bytes(include_bytes!("../../registry/bets.toml"))
-            .map_err(|e| RegisterError::Toml(format!("registry/bets.toml: {e}")))?;
-        let mut index = Milestones::new();
-        for (id, gate) in gates.gates {
-            let due: BTreeSet<_> = gate.parts.into_iter().map(|p| p.milestone).collect();
-            index.insert(id, due.into_iter().collect());
-        }
-        for (id, kill) in gates.kills {
-            index.insert(id, vec![kill.milestone]);
-        }
-        for bet in bets.bets {
-            index.insert(bet.id, bet.milestones);
-        }
-        Ok(index)
-    }).as_ref().map_err(Clone::clone)
+    INDEX
+        .get_or_init(|| {
+            let gates =
+                GateSnapshot::from_bytes(include_bytes!("../../../../registries/gates.toml"))
+                    .map_err(|e| RegisterError::Toml(format!("registries/gates.toml: {e}")))?;
+            let bets = BetRegister::from_bytes(include_bytes!("../../registry/bets.toml"))
+                .map_err(|e| RegisterError::Toml(format!("registry/bets.toml: {e}")))?;
+            let mut index = Milestones::new();
+            for (id, gate) in gates.gates {
+                let due: BTreeSet<_> = gate.parts.into_iter().map(|p| p.milestone).collect();
+                index.insert(id, due.into_iter().collect());
+            }
+            for (id, kill) in gates.kills {
+                index.insert(id, vec![kill.milestone]);
+            }
+            for bet in bets.bets {
+                index.insert(bet.id, bet.milestones);
+            }
+            Ok(index)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 impl HypothesisRegister {
@@ -774,14 +778,17 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
         .map_err(|e| RegisterError::Toml(e.to_string()))?;
     let settled_by =
         parse_str_array(&settled_arr, &id, "settled_by", true).map_err(|e| f.fail(e))?;
-    let unsettled = f.opt_str("unsettled").map_err(|e| RegisterError::Toml(e.to_string()))?;
+    let unsettled = f
+        .opt_str("unsettled")
+        .map_err(|e| RegisterError::Toml(e.to_string()))?;
     if settled_by.is_empty() != unsettled.is_some()
         || unsettled.as_deref().is_some_and(|s| s.trim().is_empty())
     {
         return Err(f.fail(RegisterError::InvalidField {
             row_id: id,
             field: "unsettled".to_owned(),
-            reason: "supply a non-empty unsettled reason exactly when settled_by is empty".to_owned(),
+            reason: "supply a non-empty unsettled reason exactly when settled_by is empty"
+                .to_owned(),
         }));
     }
     if binds.is_empty() && unsettled.is_none() {

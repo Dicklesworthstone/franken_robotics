@@ -36,6 +36,18 @@ impl fmt::Display for ChangeRuleViolation {
 
 impl std::error::Error for ChangeRuleViolation {}
 
+impl HypothesisRegister {
+    /// Compare a validated current register with a historical snapshot. A
+    /// retired binding in that snapshot must not hide a rewritten history.
+    pub fn check_change_from_bytes(
+        &self,
+        previous: &[u8],
+    ) -> Result<Vec<ChangeRuleViolation>, RegisterError> {
+        let base = Self::parse_rows(previous)?;
+        Ok(check_change_rule(&base, self))
+    }
+}
+
 /// Verify the append-only change rule between `base` and `current` (`N00-10` step 2).
 #[must_use]
 pub fn check_change_rule(

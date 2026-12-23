@@ -100,6 +100,37 @@ fn counts_by_state_at_conversion() {
 }
 
 #[test]
+fn historical_reference_corrections_preserve_append_only_checks() {
+    let current = HypothesisRegister::load_embedded().expect("current register");
+    let old =
+        frob_conformance::hypotheses::EMBEDDED_HYPOTHESES_TOML.replace("KILL-DR", "GATE-CORR-01");
+    let error = HypothesisRegister::from_bytes(old.as_bytes())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("H-22b") && error.contains("GATE-CORR-01"),
+        "{error}"
+    );
+    assert!(
+        current
+            .check_change_from_bytes(old.as_bytes())
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut edited = current.clone();
+    edited.get_mut("H-22b").unwrap().history[0].evidence = "rewritten".to_owned();
+    assert!(
+        edited
+            .check_change_from_bytes(old.as_bytes())
+            .unwrap()
+            .iter()
+            .any(|v| v.row_id == "H-22b" && v.rule == RULE_HISTORY_EDITED)
+    );
+    assert!(current.check_change_from_bytes(b"malformed TOML").is_err());
+}
+
+#[test]
 fn history_is_append_only() {
     let base = HypothesisRegister::load_embedded().unwrap();
 
@@ -522,10 +553,8 @@ fn scope_proposal_only_row_never_clears() {
 
 #[test]
 fn scope_active_bound_names_settled_by() {
-    let findings = scope(
-        "Build sparse tree-ordered constraint solver",
-        &["GATE-SPARK-15"],
-    );
+    let reason = "Build sparse tree-ordered constraint solver";
+    let findings = scope(reason, &["GATE-KIN-12"]);
     assert!(
         findings.iter().any(|f| matches!(
             f,
@@ -536,10 +565,16 @@ fn scope_active_bound_names_settled_by() {
                 settled_by,
             } if *rule == RULE_ACTIVE_UNSETTLED
                 && row_id == "H-04b"
-                && matched_bind == "GATE-SPARK-15"
-                && settled_by.iter().any(|s| s == "GATE-SPARK-15")
+                && matched_bind == "GATE-KIN-12"
+                && settled_by.as_slice() == ["GATE-KIN-12", "KILL-ANCESTOR"]
         )),
         "expected hyp.active-unsettled naming H-04b and settled_by, got {findings:?}"
+    );
+    assert!(
+        !scope(reason, &["GATE-SPARK-15"])
+            .iter()
+            .any(|f| f.row_id() == "H-04b"),
+        "co-tenancy digests do not measure solver speed"
     );
 }
 

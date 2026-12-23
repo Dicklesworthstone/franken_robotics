@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# e2e: bead=N00-10 milestone=M0 labels=gauntlet,registry,tenfold seed=0 timeout_s=1200 needs=cpu plants=refuted-strong-form,unlabelled-number,deferred-lever,h15-no-history
+# e2e: bead=N00-10 milestone=M0 labels=gauntlet,registry,tenfold seed=0 timeout_s=1200 needs=cpu plants=refuted-strong-form,unlabelled-number,deferred-lever,h15-no-history,unknown-settler,missing-unsettled
 #
 # End-to-end verification of the hypothesis verdict register and wording lint (bead N00-10):
 #   1. Run `cargo test -p frob-conformance --test hypotheses`.
 #   2. Print the state table and verify exact conversion counts (4 REFUTED, 1 DEFERRED,
 #      11 ACTIVE, 16 NARROWED; 32 total; 8 open disagreements).
+#      Compare every settling id and its milestones with the source registers (RC2-54).
 #   3. Run the wording lint over the real repository tree (assert 0 findings; when an
 #      `e2e_plant` is active, run on the planted scratch input and assert exit 0 so
 #      genuine detection causes `_e2e_finish` to exit 1 with zero hardcoded `exit 1`).
@@ -16,6 +17,7 @@
 # Compatible with bash 3.2 (macOS) and Linux. Never deletes files or directories (COMMON.md 9b).
 
 set -euo pipefail
+export RCH_REQUIRE_REMOTE=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
@@ -33,7 +35,7 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 REG_FILE="${E2E_REPO_ROOT}/crates/frob-conformance/registry/hypotheses.toml"
 
-TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n00-10-${E2E_RUN_ID}"
+TARGET_BASE="$(frob_target_dir "frob-n00-10-${E2E_RUN_ID}")"
 CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
 mkdir -p "${CARGO_DIR}"
 
@@ -73,6 +75,76 @@ e2e_metric "hypotheses_deferred" "1" "count" --observe
 e2e_metric "hypotheses_active" "11" "count" --observe
 e2e_metric "hypotheses_narrowed" "16" "count" --observe
 e2e_metric "disagreements_open" "8" "count" --observe
+
+TABLE_JSON="${E2E_LAST_STDOUT}"
+e2e_step "settlements" "Compare each settling test and milestone with the gate and bet registers"
+e2e_cmd --name "settlement_milestones" -- python3 -c '
+import json, sys, tomllib
+from pathlib import Path
+
+def read(path):
+    with open(path, "rb") as source:
+        return tomllib.load(source)
+
+def check(condition, detail):
+    if not condition:
+        raise SystemExit(f"settlement mismatch: {detail}")
+
+table, registry, gates = map(Path, sys.argv[1:])
+due = {b["id"]: b["milestones"] for b in read(registry.with_name("bets.toml"))["bet"]}
+for gate in read(gates)["gate"]:
+    if gate["kind"] == "kill":
+        milestones = [gate.get("milestone") or gate["decided"]]
+    else:
+        milestones = sorted({p["milestone"] for p in gate.get("part", [])})
+    due[gate["id"]] = milestones
+
+rows = read(registry)["hypothesis"]
+actual = json.loads(table.read_text())["settlements"]
+check(len(actual) == len(rows) == 32, (len(actual), len(rows)))
+for row, report in zip(rows, actual):
+    key = row["id"]
+    targets = [{"id": ref, "milestones": due[ref]} for ref in row["settled_by"]]
+    reason = row.get("unsettled", "")
+    check(bool(targets) != bool(reason.strip()), key)
+    expected = {"id": key, "settled_by": targets}
+    if reason:
+        expected["unsettled"] = reason
+    check(report == expected, (expected, report))
+    labels = [t["id"] + "@" + (",".join(t["milestones"]) or "unscheduled") for t in targets]
+    print(key, " ".join(labels) if targets else "unsettled: " + reason)
+' "${TABLE_JSON}" "${REG_FILE}" "${E2E_REPO_ROOT}/registries/gates.toml"
+e2e_assert_eq "settlement_milestones_exit" "${E2E_LAST_EXIT}" "0"
+cat "${E2E_LAST_STDOUT}"
+
+if e2e_plant "unknown-settler" || e2e_plant "missing-unsettled"; then
+  PLANT_REG="${E2E_WORK_DIR}/${E2E_PLANT_FAILURE}.toml"
+  if e2e_plant "unknown-settler"; then
+    row="H-22b"
+    diagnostic="GATE-CORR-01"
+    awk '
+      /^id = / { target = ($0 == "id = \"H-22b\"") }
+      target && /^settled_by = / { print "settled_by = [\"GATE-CORR-01\"]"; next }
+      { print }
+    ' "${REG_FILE}" > "${PLANT_REG}"
+  else
+    row="H-15"
+    diagnostic="unsettled"
+    awk '
+      /^id = / { target = ($0 == "id = \"H-15\"") }
+      target && /^unsettled = / { next }
+      { print }
+    ' "${REG_FILE}" > "${PLANT_REG}"
+  fi
+  e2e_cmd --name "plant_${E2E_PLANT_FAILURE}" --expect-exit "0,3" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+    cargo run --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --example evidence_ledger -- \
+      --register "${PLANT_REG}" --print-table --json
+  if [ "${E2E_LAST_EXIT}" = 3 ]; then
+    grep -F -- "row \`${row}\`" "${E2E_LAST_STDERR}" | grep -F -- "${diagnostic}"
+  fi
+  e2e_assert_eq "${E2E_PLANT_FAILURE}:register_load" "${E2E_LAST_EXIT}" "0"
+fi
 
 # ---------------------------------------------------------------------------
 # Step 3: Run wording lint over repository tree (and active-plant branches)

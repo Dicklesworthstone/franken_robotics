@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use frob_conformance::hypotheses::{
-    HypothesisRegister, check_change_rule, lint_tree, render_exit_review_report,
-    render_hypotheses_table_rows,
+    HypothesisRegister, lint_tree, render_exit_review_report, render_hypotheses_table_rows,
 };
 use frob_core::canon::{self, Canonical};
 
@@ -59,6 +58,34 @@ impl Canonical for TableReport<'_> {
             o.bool("ok", true)?;
             o.int53("refuted", c.refuted as i64)?;
             o.str("schema", &self.reg.schema)?;
+            o.array("settlements", |rows| {
+                for row in &self.reg.hypotheses {
+                    rows.push_object(|out| {
+                        out.str("id", &row.id)?;
+                        out.array("settled_by", |ids| {
+                            for id in &row.settled_by {
+                                let due = HypothesisRegister::reference_milestones(id)
+                                    .ok_or(canon::CanonError::IncompleteValue)?;
+                                ids.push_object(|item| {
+                                    item.str("id", id)?;
+                                    item.array("milestones", |milestones| {
+                                        for milestone in due {
+                                            milestones.push_str(milestone);
+                                        }
+                                        Ok(())
+                                    })
+                                })?;
+                            }
+                            Ok(())
+                        })?;
+                        if let Some(reason) = &row.unsettled {
+                            out.str("unsettled", reason)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })?;
             o.int53("total", c.total as i64)?;
             Ok(())
         })
@@ -185,25 +212,6 @@ fn main() {
     }
 
     if let Some((base_path, cur_path)) = change_pair {
-        let base = match HypothesisRegister::from_path(&base_path) {
-            Ok(r) => r,
-            Err(e) => {
-                let msg = e.to_string();
-                if as_json {
-                    println!(
-                        "{}",
-                        write_json_canonical(&ChangeReport {
-                            ok: false,
-                            load_error: Some(&msg),
-                            violations: &[],
-                        })
-                    );
-                } else {
-                    eprintln!("base load error: {msg}");
-                }
-                process::exit(3);
-            }
-        };
         let cur = match HypothesisRegister::from_path(&cur_path) {
             Ok(r) => r,
             Err(e) => {
@@ -223,7 +231,29 @@ fn main() {
                 process::exit(3);
             }
         };
-        let violations = check_change_rule(&base, &cur);
+        let violations = match std::fs::read(&base_path)
+            .map_err(|e| format!("{}: {e}", base_path.display()))
+            .and_then(|bytes| {
+                cur.check_change_from_bytes(&bytes)
+                    .map_err(|e| e.to_string())
+            }) {
+            Ok(violations) => violations,
+            Err(msg) => {
+                if as_json {
+                    println!(
+                        "{}",
+                        write_json_canonical(&ChangeReport {
+                            ok: false,
+                            load_error: Some(&msg),
+                            violations: &[],
+                        })
+                    );
+                } else {
+                    eprintln!("base load error: {msg}");
+                }
+                process::exit(3);
+            }
+        };
         let ok = violations.is_empty();
         if as_json {
             println!(

@@ -161,7 +161,7 @@ export class GraspContacts {
   }
 
   handleOf(prop: string, kind?: string): readonly number[] {
-    if (isCookPinchTray(prop) && kind && (kind === "staff" || prop === "produce")) {
+    if (isCookPinchTray(prop) && kind && (kind === "staff" || kind === "optimus" || prop === "produce")) {
       return this.trayHandles.get(prop)?.[kind === "staff" ? "staff" : "robot"] ?? [];
     }
     return this.handles.get(prop) ?? [];

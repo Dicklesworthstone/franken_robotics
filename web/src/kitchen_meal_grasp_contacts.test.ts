@@ -3374,6 +3374,161 @@ test("a docked empty arm gives up the cooler only after its shoulder has physica
   cell.dispose();
 });
 
+test.each([30, 32])("an unheld bean tray clears the empty thumb at the waist limit at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, kg = batch.lots.beans.kg;
+  controller.robots = [robot];
+  // Tick 7050 after passing the pantry pickup. At maximum torso
+  // extension the middle finger still sits 21 mm from the cook knob.
+  robot.pose.t = [11.109822346213, 1.930826857217, 0];
+  robot.pose.q = [-.000429600108, .000421811257, .707101879858, .70711142617];
+  robot.roll_rad = -.000011023224; robot.pitch_rad = -.001204077497; robot.yaw_rad = 1.570782832904;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [-.000023475577, .004653541475, .964139620192];
+  robot.joints.leg_angles_rad = {"waist.yaw": -.000184049702};
+  const frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const right = [.73252431625, .121247129001, 1.296303847765, .662833198422, -.600845583145, -.841234489394,
+    -.54048096432, .773156738281, .889130249023, .773156738281, .889130249023, .773156738281, .889130249023,
+    .773156738281, .889130249023, .613227539062, .542718505859, .651262207031];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 0, activeMask: 1, angles:[right, prior.angles[1]!],
+    waistPitch: .08, waistYaw: 0, carryAttitude: [-.433791764524,.111458886987,-.415654883221,.791601313539]})).toBe(true);
+  localProps.update(batch);
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map(), 1 / hz, []);
+  cell["stepSeconds"] = 1 / hz;
+  cell["releasing"].set(id, {job:"beans", station:"pantry", object:"beans", unheld:true, blockedOnVessel:true,
+    blockedByOwnArm:true, liftingOffTray:true, stance:[11.109982989631,1.931065781363], yaw:1.570796849151,
+    waistPitch:.08, target:new Vector3(11.060893439678,.9419723237,-2.337247071933)});
+  const worker = cell["workers"](frame).find(w => w.id === id)!;
+  const tray = contacts.world.committedPose("beans")!.root;
+  const near = () => contacts.world.gapsBetween({agent:id}, {agent:"beans"}, .055);
+  const first = near().sort((a,b) => a.gap_m-b.gap_m)[0]!;
+  expect(first.a.link).toBe("right.hand.middle.pip");
+  expect(first.b.shape).toBe(42);
+  expect(first.gap_m).toBeCloseTo(.02110, 4);
+  for (let tick = 0; tick < hz; tick++) {
+    cell["accept"](frame, frame);
+    expect(Math.abs(cadFleet.saveWorkGrip(id)!.waistPitch! - .08)).toBeLessThanOrEqual(Number.EPSILON);
+    expect(near().every(c => c.gap_m >= 0)).toBe(true);
+    expect(contacts.world.hasCarriedVessel(id)).toBe(false);
+    cell["releasingHandle"](worker);
+    if (cell["releasing"].get(id)?.exit) break;
+  }
+  expect(cell["releasing"].get(id)?.exit).toBeDefined();
+  expect(near()).toHaveLength(0);
+  expect(contacts.world.committedPose("beans")!.root).toEqual(tray);
+  expect(batch.lots.beans).toMatchObject({at:"pantry",holder:null,kg});
+  cell.dispose();
+}, 60_000);
+
+test("an Optimus pickup cannot use the cook knob or pass its index through the bean tray", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot;
+  controller.robots = [robot];
+  // Reconstruct the accepted index and wrist overlap at tick 7079.
+  robot.pose.t = [11.10942273, 1.930609892, 0];
+  robot.pose.q = [.000000156961, -.000000666501, .707106916084, .707106646289];
+  robot.roll_rad = -.000000720598; robot.pitch_rad = .000001164551; robot.yaw_rad = 1.570796708342;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.000000248247, -.000000129294, .967123023287];
+  robot.joints.leg_angles_rad = {"waist.yaw": .000000004605};
+  const frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const right = [.669834063199, .097402444157, 1.649001456844, .175990798017, -.72019628333, -.369128821839,
+    -.428556513551, .773156738281, .889130249023, .773156738281, .889130249023, .773156738281, .889130249023,
+    .773156738281, .889130249023, .613227539062, .542718505859, .651262207031];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 0, activeMask: 1, angles:[right, prior.angles[1]!],
+    waistPitch: -.068667482994, waistYaw: 0})).toBe(true);
+  localProps.update(batch);
+  const intent = new Map([[id, "beans"]]);
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), intent, 1 / 32, []);
+  const robotBar = contacts.grasp.handleOf("beans", "optimus"), knob = contacts.grasp.handleOf("beans", "staff");
+  const gaps = contacts.world.gapsBetween({agent:id}, {agent:"beans"}, 0);
+  const index = gaps.find(c => c.a.link === "right.hand.index.pip" && c.a.shape === 2 && c.b.shape === 11);
+  expect(index?.gap_m).toBeCloseTo(-.002434, 5);
+  expect(contacts.grasp.opposedPinch(id, "beans", cadFleet)).toBe(false);
+  // A previously reached tool target cannot substitute for opposing pads.
+  const pickup = {id:"beans", worker:id, phase:"collect", station:"pantry", progress:0} as const;
+  batch.assignments.set(id, pickup);
+  cell["ready"].set(id, true);
+  const worker = cell["workers"](frame).find(w => w.id === id)!;
+  expect(worker.handReady!(pickup)).toBe(false);
+  expect(batch.lots.beans).toMatchObject({at:"pantry",holder:null});
+  expect(robotBar.length).toBeGreaterThan(0);
+  expect(knob.length).toBeGreaterThan(0);
+  expect(robotBar.some(i => knob.includes(i))).toBe(false);
+  expect(contacts.grasp.refusedDepth(id, "beans", cadFleet)).toBeLessThan(0);
+  expect(contacts.grasp.faults().some(f => f.prop === "beans" && f.worker === id)).toBe(true);
+  cell.dispose();
+}, 60_000);
+
+test.each([30, 32])("the empty bean hand sweeps stance corrections after the pickup passes at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, kg = batch.lots.beans.kg;
+  controller.robots = [robot];
+  // Delayed world, ticks 7392 and 7400. The arm stays still during
+  // withdrawal, but the measured pelvis rolls the thumb through the tray.
+  robot.pose.t = [11.109902, 1.930391856, 0];
+  robot.pose.q = [.000533584494, -.000790003273, .707498970958, .706713730782];
+  robot.roll_rad = -.000363670037; robot.pitch_rad = .001871634497; robot.yaw_rad = 1.571906484335;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.012920882998, -.019349195009, .869317500103];
+  robot.joints.leg_angles_rad = {"waist.yaw": .000004201241};
+  const frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const right = [.59393668124, -.519172229992, 1.27906536137, 1.25055880684, -.51008577246, -.857917822506,
+    -.525140622835, .773156738281, .889130249023, .773156738281, .889130249023, .773156738281, .889130249023,
+    .773156738281, .889130249023, .613227539062, .542718505859, .651262207031];
+  const waistPitch = -.068667482994;
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 0, activeMask: 1,
+    angles: [right, prior.angles[1]!], waistPitch, waistYaw: 0})).toBe(true);
+  localProps.update(batch);
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map(), 1 / hz, []);
+  const thumb = {agent: id, link: "right.hand.thumb.mcp", shape: 1}, beans = {agent: "beans"};
+  const gap = () => contacts.world.gapsBetween(thumb, beans, .10).sort((a,b) => a.gap_m-b.gap_m)[0]?.gap_m;
+  expect(gap()).toBeCloseTo(.021699, 4);
+  const parked = contacts.world.committedPose("beans")!.root;
+  cell["stepSeconds"] = 1 / hz;
+  cell["releasing"].set(id, {job:"beans", station:"pantry", object:"beans", unheld:true, blockedOnVessel:true,
+    stance:[11.10942273,1.93060989], yaw:1.570796708, waistPitch, exit:[11.10942291,1.47060989],
+    target:new Vector3(11.26539263,.94960163,-2.27250084)});
+  robot.pose.t = [11.109325069, 1.914424347, 0];
+  robot.pose.q = [.000256027624, -.001077048248, .706964750645, .707247916761];
+  robot.roll_rad = -.001160720546; robot.pitch_rad = .001885487658; robot.yaw_rad = 1.570394774922;
+  robot.joints.world_root = [-.024173823205, -.018340002467, .867884307583];
+  const correction = controller.snapshot();
+  cell["accept"](correction, correction);
+  expect(gap()).toBeGreaterThanOrEqual(0);
+  expect(contacts.last!.agents.get(id)!.fraction).toBeLessThan(1);
+  expect(contacts.last!.contacts.some(c => c.a.link === thumb.link && c.b.fixture === "vessel:beans")).toBe(true);
+  // At tick 7448 the body has shifted back to the aisle side of the
+  // knob. The rejected correction must not leave the hand locked there.
+  robot.pose.t = [11.108213150444, 1.773829232407, 0];
+  robot.pose.q = [.001594725946, -.001041078125, .706636478434, .707574208371];
+  robot.roll_rad = .000785446418; robot.pitch_rad = .003727072892; robot.yaw_rad = 1.569471637608;
+  robot.joints.world_root = [.022265490727, -.035742158235, .866974276151];
+  const away = controller.snapshot();
+  cell["accept"](away, away);
+  expect(contacts.last!.agents.get(id)!.fraction).toBe(1);
+  expect(contacts.world.gapsBetween({agent:id}, beans, .055)).toHaveLength(0);
+  expect(contacts.world.committedPose("beans")!.root).toEqual(parked);
+  expect(contacts.world.hasCarriedVessel(id)).toBe(false);
+  expect(batch.lots.beans).toMatchObject({at:"pantry",holder:null,kg});
+  cell.dispose();
+}, 60_000);
+
 test("alternating pantry carton and shoulder strikes withdraw only an empty robot at its final reach", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");

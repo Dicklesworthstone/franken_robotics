@@ -191,7 +191,7 @@ export function refreshSyncedFleet(cad: KitchenCadFleet) {
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
 export const SERVICE_GRASP: GraspOptions = {
   enforce: (kind, _worker, prop) => kind === "quad-arm" || (kind === "g1" || kind === "mobile-manipulator") && prop === "pasta-filler" ||
-    kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "broccoli-stock" || prop === "side-lemons" || prop === "side-dressing" || prop === "dry-pasta" || prop === "rinse-sprayer") ||
+    kind === "optimus" && (prop === "produce" || prop === "beans" || prop === "pasta-pan" || prop === "broccoli-stock" || prop === "side-lemons" || prop === "side-dressing" || prop === "dry-pasta" || prop === "rinse-sprayer") ||
     kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop)),
 };
 
@@ -692,6 +692,7 @@ export class ServiceContacts {
       pose: (id: string, fraction: number) => StaffMotionProposal;
       physical: (people: readonly StaffMotionProposal[]) => PhysicalProp[];
       workArm?: (id: string) => boolean;
+      withdrawing?: (id: string) => boolean;
       waitingForPeer?: (id: string) => string | undefined;
       priorWork?: ReadonlyMap<string, WorkGripSnapshot | undefined>;
     },
@@ -722,12 +723,14 @@ export class ServiceContacts {
       const accepted = this.world.committedPose(robot.id);
       if (!accepted) continue;
       // Closing on a placed prop, the scene stops a rigid finger at the steel while the body sways on.
-      // Likewise, an unladen world robot that coasts toward a cook, peer robot or carried vessel can
-      // land inside it unswept unless we hold its accepted pose until the body returns clear.
+      // Likewise, an unladen world robot that coasts toward a cook, peer robot or carried vessel—or an
+      // empty hand backing off a blocked pickup without grasp intent—can land inside unswept unless we
+      // hold its accepted pose until the body returns clear (without granting any grasp exemptions).
       if (reaching) {
+        const withdrawing = Boolean(!target && refit?.withdrawing?.(robot.id));
         const targetIntrudes = Boolean(target && this.bodyIntrudes(robot.id, target, body, accepted, cad));
-        const peerIntrudes = !targetIntrudes && this.bodyIntrudesPeer(robot.id, body, accepted, dynamicPeers);
-        if (!targetIntrudes && !peerIntrudes) continue;
+        const peerIntrudes = !withdrawing && !targetIntrudes && this.bodyIntrudesPeer(robot.id, body, accepted, dynamicPeers);
+        if (!withdrawing && !targetIntrudes && !peerIntrudes) continue;
       }
       measured.set(robot.id, {root: body.root, links: body.links, grip: body.grip});
       if (body.grip && body.pinch) {

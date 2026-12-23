@@ -571,7 +571,7 @@ export class MealWorkcell {
       const cargo = this.batch?.cargo(a.id);
       if (a.phase === "collect" && isCookPinchTray(cargo) && this.people.some(p=>p.staff_id===id) &&
           !this.contacts.grasp.opposedPinch(id,cargo,this.options.cadFleet)) return false;
-      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan" || cargo === "broccoli-stock" || cargo === "side-lemons" || cargo === "side-dressing" || cargo === "dry-pasta") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+      if (a.phase === "collect" && (cargo === "produce" || cargo === "beans" || cargo === "pasta-pan" || cargo === "broccoli-stock" || cargo === "side-lemons" || cargo === "side-dressing" || cargo === "dry-pasta") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
@@ -1942,7 +1942,7 @@ export class MealWorkcell {
       }
     }
     const paddle = worker.archetype === "optimus" && release.job === "wash";
-    const openWidth = paddle || (release.unheld && !release.unopposedPad) ? 0.048 :
+    const openWidth = paddle || (release.unheld && !release.unopposedPad && release.object !== "beans") ? 0.048 :
       worker.archetype === "optimus" && release.object === "dry-pasta" ? 0.038 : 0.055;
     const opened = worker.role === "cook" ||
       this.options.cadFleet.workContactReached(worker.id, this.at, openWidth);
@@ -2095,8 +2095,9 @@ export class MealWorkcell {
       this.walkMap.clear(worker.position, beyondLeaf) ? beyondLeaf : undefined;
     const parking = !assignment && worker.archetype === "optimus" && release.job === "board" && release.station === "board"
       ? this.boardParking(worker, release.yaw) : undefined;
-    const coolerExit = release.liftingOffTray ? this.coolerBackstep(worker, release.yaw) : undefined;
-    if (release.liftingOffTray && !coolerExit) return true;
+    const coolerExit = release.liftingOffTray && release.station === "cooler"
+      ? this.coolerBackstep(worker, release.yaw) : undefined;
+    if (release.liftingOffTray && release.station === "cooler" && !coolerExit) return true;
     const passFootprint = passBody && dockedChassisFootprint(release.yaw, passBody);
     const passRetreat = () => {
       const yaw = valvePalm ? this.stations[release.station].yaw : release.yaw;
@@ -4140,15 +4141,16 @@ export class MealWorkcell {
         const leavingPaddle = r.archetype_id === "optimus" && releasing?.job === "wash";
         const opening = releasing?.object === "produce" && releasing.clearFinger && !sinkRelease ? 0.036 :
           releasing?.object === "dry-pasta" && r.archetype_id === "optimus" ? 0.038 :
-          leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
+          leavingPaddle || (releasing?.unheld && !releasing.unopposedPad && releasing.object !== "beans") ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
-        if (releasing?.unheld && releasing.station === "cooler" && releasing.object === "produce" &&
+        if (releasing?.unheld && (releasing.station === "cooler" && releasing.object === "produce" ||
+            releasing.station === "pantry" && releasing.object === "beans") &&
             r.archetype_id === "optimus" && !releasing.exit && !releasing.unopposedPad && !releasing.armBodyClear) {
           // Retracting the wrist alone can fold the elbow into the shoulder.
           // A finger below the rim must slide out before we lift the arm.
           const near = this.contacts.world.gapsBetween({agent: r.id}, {agent: releasing.object}, opening);
           const above = (c: ContactPoint) => c.a.agent === r.id && c.a.link?.includes(".hand.") &&
-            c.b.fixture === "vessel:produce" && c.normal[2] > .9;
+            c.b.fixture === "vessel:" + releasing.object && c.normal[2] > .9;
           const last = this.contacts.last?.agents.get(r.id);
           const nearest = near.sort((a, b) => a.gap_m - b.gap_m)[0];
           if (nearest && above(nearest) && (releasing.blockedOnVessel ||
@@ -4164,6 +4166,17 @@ export class MealWorkcell {
                 releasing.waistPitch = waistPitch;
                 continue;
               }
+            }
+            // The pantry knob can still be inside a jaw width when the
+            // waist reaches its travel limit. Keep moving off the nearest
+            // surface instead of driving back toward the failed grasp.
+            if (releasing.object === "beans") {
+              const [nx, ny, nz] = nearest.normal;
+              delta.set(nx, nz, -ny).multiplyScalar(.18 * this.stepSeconds);
+              const selfContacts = last?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+              cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds,
+                releasing.waistPitch, {precision: "carry", selfContacts});
+              continue;
             }
           }
         }
@@ -4927,6 +4940,10 @@ export class MealWorkcell {
       {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
        physical: people => this.props.physical(this.batch!, people),
        priorWork: prior,
+       withdrawing: id => {
+         const release = this.releasing.get(id);
+         return Boolean(release?.unheld && release.target);
+       },
        waitingForPeer: id => {
          const plan = this.traffic?.current(id);
          if (plan?.state !== "hold" || !this.traffic?.waitingForSeparation(id)) return;

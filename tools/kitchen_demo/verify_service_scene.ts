@@ -178,7 +178,7 @@ try {
   assert(withBroccoli || pours <= 50, "The two-dish menu has 50 portions");
   const requestedRenderer = params.get("renderer");
   const expectedRenderer = requestedRenderer && routes.includes(requestedRenderer)
-    ? requestedRenderer : "webgl";
+    ? requestedRenderer : (params.get("evaluation") === "lockstep" ? "webgl" : "webgl2");
   if (heldPack) {
     await heldPack;
     await page.waitForFunction(() => {

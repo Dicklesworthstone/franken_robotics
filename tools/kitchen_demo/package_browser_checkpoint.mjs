@@ -255,10 +255,15 @@ export async function installBrowserCheckpoint({siteRoot, sourceDir = process.en
  * Keep it under a different digest, so rebuilding can never alter the reference
  * or replace files a running preview has already opened. */
 export async function installQuantizedCheckpoint({siteRoot, cacheDir = cacheRoot(), siteBytes = 0, model}) {
+  const schema = model.schema ?? 'frob.badas.webgpu/2';
   const {bits, block, digest, bytes} = model;
-  if (!/^[0-9a-f]{64}$/.test(digest) || digest === manifestSha256 || ![4, 6, 7, 8].includes(bits) ||
-      ![64, 128].includes(block) || !Number.isSafeInteger(bytes) || bytes < 1)
+  const validSpec = schema === 'frob.badas.webgpu/3'
+    ? (((bits === 6 || bits === 7) && block === 128) || ((bits === 4 || bits === 5) && block === 64))
+    : (schema === 'frob.badas.webgpu/2' && [4, 6, 7, 8].includes(bits) && [64, 128].includes(block));
+  if (!/^[0-9a-f]{64}$/.test(digest) || digest === manifestSha256 || !validSpec ||
+      !Number.isSafeInteger(bytes) || bytes < 1)
     throw Error('Invalid compact BADAS pin');
+  const expectedPrecision = schema === 'frob.badas.webgpu/3' ? `wgsl-q${bits}a${block}-f32` : 'q' + bits;
   const source = join(siteRoot, 'kitchen/badas', manifestSha256);
   const output = join(siteRoot, 'kitchen/badas', digest);
   const cache = join(cacheDir, digest);
@@ -268,8 +273,8 @@ export async function installQuantizedCheckpoint({siteRoot, cacheDir = cacheRoot
   async function inspect() {
     const manifest = await verified(join(cache, 'manifest.json'), 64 * 1024, digest);
     if (!manifest) return;
-    const {graphs, precision, block: group, source_sha256} = JSON.parse(manifest);
-    if (precision !== 'q' + bits || group !== block || source_sha256 !== manifestSha256)
+    const {schema: foundSchema, graphs, precision, block: group, source_sha256} = JSON.parse(manifest);
+    if (foundSchema !== schema || precision !== expectedPrecision || group !== block || source_sha256 !== manifestSha256)
       throw Error('Wrong compact BADAS source');
     const files = new Map();
     for (const graph of Object.values(graphs)) {
@@ -309,7 +314,7 @@ export async function installQuantizedCheckpoint({siteRoot, cacheDir = cacheRoot
   if (!files) {
     const {quantizeCheckpoint} = await import('./quantize_browser_badas.mjs');
     const packed = await quantizeCheckpoint(source, cache, {
-      bits, block, async write(path, data) {
+      schema, bits, block, async write(path, data) {
         if (!await verified(path, data.length, sha256(data))) await atomicBytes(path, data);
       },
     });

@@ -240,7 +240,7 @@ try {
   }
   const initial = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
   if (values['live-start']) {
-    assert.match(initial.checkpointPrecision, /^q[4678]-f32$/);
+    assert.match(initial.checkpointPrecision, /^(wgsl-q[4567]a(64|128)-f32|q[4678]-f32)$/);
     assert.equal(initial.checkpointManifestSha256, new URL((await requested).url()).pathname.split('/').at(-2));
     assert.equal(initial.checkpointBytes, initial.checkpointTotal);
     assert.ok(initial.checkpointBytes > 0 && initial.checkpointBytes < 0.3 * 4_114_094_731);

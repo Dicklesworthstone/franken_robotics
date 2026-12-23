@@ -102,7 +102,7 @@ test('the compact package has a pinned manifest, complete graphs and the origina
     const data = await readFile(join(compact, 'manifest.json'));
     assert.equal(digest(data), basename(compact));
     const manifest = validateManifest(JSON.parse(data));
-    assert.equal(manifest.schema, 'frob.badas.webgpu/2');
+    assert.ok(['frob.badas.webgpu/2', 'frob.badas.webgpu/3'].includes(manifest.schema));
     assert.equal(manifest.source_sha256, manifestSha);
     let bytes = 0;
     for (const [name, graph] of Object.entries(manifest.graphs)) {
@@ -120,15 +120,17 @@ test('the compact package has a pinned manifest, complete graphs and the origina
     const index = await readFile(new URL('./badas_browser_parts.sha256', import.meta.url), 'utf8');
     for (const name of ['LICENSE', 'LICENSE-WEIGHTS', 'NOTICE'])
       assert.ok(index.split('\n').includes(digest(await readFile(join(compact, name))) + '  ' + name));
-    for (const breakManifest of [
+    const mutations = [
       m => { m.source_sha256 = '0'.repeat(64); },
       m => { m.precision = 'fp32'; },
       m => { m.block = 0; },
-      m => { m.layout[10].dims[0]++; },
-      m => { m.layout[9].name = m.layout[0].name; },
       m => { m.graphs['layer-39'].bytes--; },
       m => { m.graphs['layer-2'].parts[0].bytes++; },
-    ]) {
+      ...(manifest.schema === 'frob.badas.webgpu/2'
+        ? [m => { m.layout[10].dims[0]++; }, m => { m.layout[9].name = m.layout[0].name; }]
+        : [m => { m.bits = 8; }]),
+    ];
+    for (const breakManifest of mutations) {
       const broken = structuredClone(manifest);
       breakManifest(broken);
       assert.throws(() => validateManifest(broken));
@@ -144,12 +146,19 @@ test('the standalone packer rejects a damaged release notice before emitting any
     }
     await writeFile(join(source, 'NOTICE'), 'truncated');
     const target = join(source, 'export');
-    await assert.rejects(quantizeCheckpoint(source, target, {bits:7, block:128}), /Bad source notice NOTICE/);
+    await assert.rejects(quantizeCheckpoint(source, target, {schema:'frob.badas.webgpu/3', bits:7, block:128}), /Bad source notice NOTICE/);
+    await assert.rejects(stat(target), {code:'ENOENT'});
+    await assert.rejects(quantizeCheckpoint(source, target, {schema:'frob.badas.webgpu/2', bits:7, block:128}), /Bad source notice NOTICE/);
     await assert.rejects(stat(target), {code:'ENOENT'});
   });
 
 test('the packed encoder preserves the original rotary positions and independent attention heads bit for bit',
-  {skip:(!compact || !original) && 'Supply KITCHEN_COMPACT_TEST_DIR and KITCHEN_COMPACT_TEST_SOURCE'}, async () => {
+  {skip:(!compact || !original) && 'Supply KITCHEN_COMPACT_TEST_DIR and KITCHEN_COMPACT_TEST_SOURCE'}, async t => {
+    const compactManifest = JSON.parse(await readFile(join(compact, 'manifest.json')));
+    if (compactManifest.schema === 'frob.badas.webgpu/3') {
+      t.skip('v3 Pure-WGSL uses fused WGSL RoPE and FlashAttention-2 rather than encoder.onnx');
+      return;
+    }
     const require = createRequire(new URL('../../web/package.json', import.meta.url));
     const {onnx} = require('./node_modules/onnxruntime-web/lib/onnxjs/ort-schema/protobuf/onnx.js');
     const ort = require('onnxruntime-web');
@@ -232,7 +241,13 @@ test('an interrupted compact package stays unpublished until repaired and can th
       else if ((await stat(src)).dev === (await stat(cache)).dev) await link(src, dst);
       else await cp(src, dst);
     }
-    const model = {digest:pin, bits:Number(manifest.precision.slice(1)), block:manifest.block, bytes};
+    const model = {
+      schema: manifest.schema,
+      digest: pin,
+      bits: manifest.schema === 'frob.badas.webgpu/3' ? manifest.bits : Number(manifest.precision.slice(1)),
+      block: manifest.block,
+      bytes,
+    };
     const install = () => installQuantizedCheckpoint({siteRoot, cacheDir, model});
     const retained = (await stat(join(cache, good))).ino;
     await assert.rejects(install(), error => error.code === 'ENOENT' && error.path === join(source, 'manifest.json'));
@@ -250,8 +265,10 @@ test('an interrupted compact package stays unpublished until repaired and can th
     assert.equal(warm.reused, true);
     assert.equal(warm.published, bytes);
     assert.equal(digest(await readFile(join(offline, 'kitchen/badas', pin, 'manifest.json'))), pin);
-    await assert.rejects(installQuantizedCheckpoint({siteRoot, cacheDir,
-      model:{...model, block:model.block === 64 ? 128 : 64}}), /Wrong compact BADAS source/);
+    const wrongModel = manifest.schema === 'frob.badas.webgpu/3'
+      ? {...model, bits: model.bits === 7 ? 6 : 7}
+      : {...model, block: model.block === 64 ? 128 : 64};
+    await assert.rejects(installQuantizedCheckpoint({siteRoot, cacheDir, model: wrongModel}), /Wrong compact BADAS source/);
   });
 
 test('an offline interrupted installation preserves the old site and resumes every verified part',

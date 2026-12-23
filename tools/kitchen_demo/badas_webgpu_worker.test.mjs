@@ -383,7 +383,7 @@ test('live cameras take turns on the latest 16 consecutive exposures and discard
     batches.push(clips.map(({camera, frames}) => [camera.id, frames.map(f => f.seq)]));
     finish.push(() => resolve([{channels: [], clipHash: 'c'.repeat(64), prediction: {}}]));
   });
-  predict.precision = 'q7-f32';
+  predict.precision = 'wgsl-q7a128-f32';
   const send = createCrewScheduler(predict, message => receipts.push(message), assert.fail,
     {realtime: true, manifestSha256: '8'.repeat(64)});
   for (const id of ['a', 'b', 'c']) send(track(id));
@@ -403,7 +403,7 @@ test('live cameras take turns on the latest 16 consecutive exposures and discard
     [m.robot_id, m.prediction.window_first_seq, m.prediction.frame_seq, m.prediction.batch_size]),
     [['a', 1, 16, 1], ['b', 24, 39, 1], ['a', 28, 43, 1]]);
   for (const {prediction} of receipts.filter(m => m.type === 'crew_prediction')) {
-    assert.equal(prediction.precision, 'q7-f32');
+    assert.equal(prediction.precision, 'wgsl-q7a128-f32');
     assert.equal(prediction.manifest_sha256, '8'.repeat(64));
   }
   assert.ok(receipts.some(m => m.type === 'crew_restart' && m.frame_seq === 41));

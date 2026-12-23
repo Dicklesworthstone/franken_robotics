@@ -1,9 +1,26 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
-import {packMatrix, quantizeCheckpoint} from './quantize_browser_badas.mjs';
+import {
+  f16ToF32,
+  f32ToF16,
+  packMatrix,
+  packMatrixQ4A64,
+  packMatrixQ5A64,
+  packMatrixQ6A128,
+  packMatrixQ7A128,
+  quantizeCheckpoint,
+  quantizeWgslCheckpoint,
+} from './quantize_browser_badas.mjs';
 import {checkPatrol, compareMotion, comparePredictions} from './verify_badas_quantization.mjs';
 import {checkEncoder} from '../../web/static/kitchen/badas_encoder.mjs';
+import {
+  WGSL_SCHEMA,
+  buildRopeTables,
+  checkWgslManifest,
+  layerPackedBytes,
+} from '../../web/static/kitchen/badas_wgsl_engine.mjs';
+import {validateManifest} from '../../web/static/kitchen/badas_webgpu_worker.mjs';
 
 // An independent bit-at-a-time reader also covers codes spanning byte
 // and word boundaries. Include an all-zero block between nonzero blocks.
@@ -41,6 +58,110 @@ test('reject bad encoder weights and an unknown source before writing output', a
   assert.throws(() => checkEncoder({block: 64, layout: [], precision: 'q8'}), /layout/);
   const unrelated = fileURLToPath(new URL('../../web/media/share/', import.meta.url));
   await assert.rejects(quantizeCheckpoint(unrelated, undefined, {bits: 6}), /pinned FP32/);
+  await assert.rejects(quantizeWgslCheckpoint(unrelated, undefined, {bits: 7}), /pinned FP32/);
+});
+
+for (const {bits, block, wordsPerGroup, pack} of [
+  {bits: 4, block: 64, wordsPerGroup: 9, pack: packMatrixQ4A64},
+  {bits: 5, block: 64, wordsPerGroup: 11, pack: packMatrixQ5A64},
+  {bits: 6, block: 128, wordsPerGroup: 25, pack: packMatrixQ6A128},
+  {bits: 7, block: 128, wordsPerGroup: 29, pack: packMatrixQ7A128},
+]) {
+  test(`WGSL Q${bits}A${block} K-axis asymmetric packer roundtrips within half a step`, () => {
+    const K = block * 2, N = 3;
+    const W = new Float32Array(K * N);
+    for (let k = 0; k < K; k++) {
+      W[k * N + 0] = Math.cos(k / 5) * 0.4 - 0.15;
+      W[k * N + 1] = 0; // all-zero column
+      W[k * N + 2] = Math.sin(k / 3) * 1.2 + 0.35;
+    }
+    const packed = pack(W, K, N);
+    assert.equal(packed.length, N * (K / block) * wordsPerGroup * 4);
+    assert.deepEqual(pack(W, K, N), packed);
+    const u32 = new Uint32Array(packed.buffer, packed.byteOffset, packed.byteLength / 4);
+    const mask = (1 << bits) - 1;
+    const G = K / block;
+    for (let n = 0; n < N; n++) {
+      for (let g = 0; g < G; g++) {
+        const base = (n * G + g) * wordsPerGroup;
+        const header = u32[base];
+        const mn = f16ToF32(header & 0xffff);
+        const sc = f16ToF32(header >>> 16);
+        if (n === 1) {
+          assert.equal(mn, 0);
+          assert.equal(sc, 0);
+        }
+        const rawBytes = new Uint8Array(packed.buffer, packed.byteOffset + (base + 1) * 4, (wordsPerGroup - 1) * 4);
+        for (let i = 0; i < block; i++) {
+          let code = 0;
+          const bitStart = i * bits;
+          for (let b = 0; b < bits; b++) {
+            const bit = bitStart + b;
+            code |= ((rawBytes[bit >>> 3] >>> (bit & 7)) & 1) << b;
+          }
+          assert.ok(code >= 0 && code <= mask);
+          const recon = mn + code * sc;
+          const orig = W[(g * block + i) * N + n];
+          const tol = sc > 0 ? sc * 0.501 + 1e-4 : 1e-6;
+          assert.ok(Math.abs(recon - orig) <= tol, `n=${n} g=${g} i=${i} err=${Math.abs(recon - orig)} tol=${tol}`);
+        }
+      }
+    }
+    assert.throws(() => pack(new Float32Array(K * N).fill(NaN), K, N), /Nonfinite/);
+    assert.throws(() => pack(new Float32Array((K - 1) * N), K - 1, N));
+  });
+}
+
+test('frob.badas.webgpu/3 manifest validation and 3D RoPE table invariants', () => {
+  const layerBytes = layerPackedBytes(7);
+  const sha = 'a'.repeat(64);
+  const graph = bytes => ({bytes, sha256: sha, parts: [{url: 'x.0.bin', bytes}]});
+  const graphs = {
+    'stem.onnx': graph(2_180_000),
+    'heads.onnx': graph(15_920_000),
+    ...Object.fromEntries(Array.from({length: 40}, (_, i) => ['layer-' + i, graph(layerBytes)])),
+  };
+  const manifest = {
+    schema: WGSL_SCHEMA,
+    model_id: 'empiricearth/badas-3.0@3.10.0',
+    checkpoint_sha256: 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7',
+    source_sha256: '18889600c80a136f3fc54ce32e39c4151d37d20e89d4ffb3ae6c7dc9330320d6',
+    precision: 'wgsl-q7a128-f32',
+    bits: 7,
+    block: 128,
+    graphs,
+  };
+  assert.deepEqual(checkWgslManifest(manifest), {bits: 7, block: 128});
+  assert.equal(validateManifest(manifest).schema, WGSL_SCHEMA);
+  for (const mutate of [
+    m => { m.bits = 8; },
+    m => { m.block = 64; },
+    m => { m.precision = 'q7-f32'; },
+    m => { m.graphs['layer-39'].bytes--; },
+    m => { m.source_sha256 = '0'.repeat(64); },
+  ]) {
+    const bad = structuredClone(manifest);
+    mutate(bad);
+    assert.throws(() => validateManifest(bad));
+  }
+  assert.equal(f16ToF32(f32ToF16(0)), 0);
+  assert.ok(Math.abs(f16ToF32(f32ToF16(-0.125)) + 0.125) < 1e-6);
+  const {cos, sin} = buildRopeTables();
+  assert.equal(cos.length, 2048 * 64);
+  for (let i = 0; i < 64; i++) {
+    assert.equal(cos[i], 1);
+    assert.equal(sin[i], 0);
+  }
+  for (let tok = 0; tok < 2048; tok += 137) {
+    for (let d = 60; d < 64; d++) {
+      assert.equal(cos[tok * 64 + d], 1);
+      assert.equal(sin[tok * 64 + d], 0);
+    }
+    for (let d = 0; d < 60; d++) {
+      const c = cos[tok * 64 + d], s = sin[tok * 64 + d];
+      assert.ok(Math.abs(c * c + s * s - 1) < 1e-5);
+    }
+  }
 });
 
 function prediction() {

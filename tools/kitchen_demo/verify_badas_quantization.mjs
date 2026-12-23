@@ -305,7 +305,7 @@ async function replay(page, root, digest, windows, arithmetic, cacheProbe, trans
     return {parts, manifestBytes: manifests[0].bytes};
   }
   const {downloads, ...loaded} = await loadWorker(page, root, digest, arithmetic);
-  if (root === 'candidate') assert.match(loaded.precision, /^q[4678]-f(16|32)$/);
+  if (root === 'candidate') assert.match(loaded.precision, /^(wgsl-q[4567]a(64|128)-f32|q[4678]-f(16|32))$/);
   else assert.equal(loaded.precision, 'fp32');
   assert.ok(downloads.length > 0 && loaded.modelBytes > 0, 'Cold run must download real weights');
   const {parts, manifestBytes} = checkTransfer(loaded.modelBytes);

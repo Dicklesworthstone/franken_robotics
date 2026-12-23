@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # e2e: bead=UWM-03 milestone=M1 labels=worldmodel,reflex,sensorium seed=1 timeout_s=600 needs=cpu plants=rgb-permutation,hidden-counter
 #
-# Fixture phase of `wm_controller_trust_horizon.sh` (frob-2nq39; partial UWM-03 harness):
+# Fixture and endpoint scoring phases of the partial UWM-03 harness.
+#   0. Score known trajectory mixtures with the built CLI (--score-only runs just this phase).
 #   1. Runs the `frob-worldmodel` controller integration target (`--test controller`) on a
 #      deterministic 200-tick numbered multimodal fixture (stride 1 and stride 2 at 8 Hz vision /
 #      100 Hz control), exercising continuous, uninterrupted fresh-key repeat, odd-split, save at
@@ -9,9 +10,7 @@
 #   2. Validates structured JSON telemetry (first divergence, source, pad policy, stride, ordered
 #      frame digests, state & command digests, constant-false authorization flags, reality=no-claim)
 #      and verifies zero raw frame payloads appear in logs.
-#   3. Explicitly records skipped full-UWM-03 phases (causal receipt, task list, wm.dream-vs-referee
-#      CLI, GATE-WM-01 tier) since frob-2nq39 qualifies deterministic fixture handling only and does
-#      not discharge full UWM-03 acceptance or its gates.
+#   3. Records skipped full-UWM-03 phases (causal receipt, task list, real clips, GATE-WM-01 tier).
 #   4. Supports planted negative controls (`--verify-plants`): `rgb-permutation`, `hidden-counter`.
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
@@ -30,6 +29,39 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
 fi
 
 frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+if [ "${1:-}" = "--score-only" ] || [ -z "${E2E_PLANT_FAILURE:-}" ]; then
+  e2e_step "expected_fde" "Condition endpoint errors on trajectories still covering the horizon"
+  if [ ! -x "${FROB_BIN}" ]; then
+    e2e_skip "endpoint scoring requires the frob CLI"
+    if [ "${1:-}" = "--score-only" ]; then exit 77; fi
+  else
+    e2e_cmd --name scoring_inputs -- python3 -c '
+import json
+from pathlib import Path
+reference = [[0,0,0], [10,0,1], [20,0,2], [30,0,3]]
+for name, p in [("ordinary", 0.25), ("rare", 2**-50), ("zero", 0)]:
+    paths = [
+        dict(probability=1-4*p, waypoints=reference[:2]),
+        dict(probability=p, waypoints=reference[:2] + [[20,1,2]]),
+        dict(probability=3*p, waypoints=reference[:2] + [[20,3,2]]),
+    ]
+    Path(name + ".json").write_text(json.dumps(dict(referee=reference, candidates=paths)))
+'
+    for mix in ordinary rare zero; do
+      e2e_cmd --name "score_${mix}" -- env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/score.db" \
+        "${FROB_BIN}" --no-daemon --json wm dream-vs-referee badas3-test \
+        --clips "${E2E_WORK_DIR}/${mix}.json" --horizons 1,2,3 --key "score-${mix}"
+      expected=2.5
+      if [ "${mix}" = zero ]; then expected=2; fi
+      e2e_assert_json "${mix}_min" /result/per_horizon/1/best_of_k_fde_m 1
+      e2e_assert_json "${mix}_expected" /result/per_horizon/1/expected_fde_m "${expected}"
+      e2e_assert_json "${mix}_uncovered" /result/per_horizon/2/status not-predicted
+      e2e_assert_json "${mix}_unauthorized" /result/execution_authorized false
+    done
+  fi
+  if [ "${1:-}" = "--score-only" ]; then exit 0; fi
+fi
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-wm-controller-e2e}}"
@@ -151,6 +183,6 @@ e2e_metric "stride2_inferences" "8" "inferences"
 # Step 3: Record honestly skipped full-UWM-03 phases (out of scope for frob-2nq39)
 # ---------------------------------------------------------------------------
 e2e_step "uwm03_remaining_phases" "Record skipped UWM-03 phases not discharged by frob-2nq39 fixture phase"
-e2e_skip "uwm03_full_phases: fixture phase only (frob-2nq39); full UWM-03 causal, task_list, dream-vs-referee CLI, and GATE-WM-01 tier remain open"
+e2e_skip "uwm03_full_phases: full UWM-03 causal, task_list, real-clip dream-vs-referee and GATE-WM-01 tier remain open"
 
 exit 0

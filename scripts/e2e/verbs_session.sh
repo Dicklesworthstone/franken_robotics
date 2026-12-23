@@ -172,8 +172,12 @@ if [ "${session_linked}" = true ]; then
   e2e_cmd --name default_tools -- "${local_env[@]}" "${cli[@]}" show
   e2e_assert_json initial_focus /result/focus orient
   e2e_assert_eq initial_base_tool "$(jq -r '.result.tools | index("session_focus") != null' "${E2E_LAST_STDOUT}")" true
-  e2e_cmd --name open_alpha -- "${local_env[@]}" "${cli[@]}" open --namespace alpha --key open-alpha
+  open_alpha=(open --namespace alpha --key open-alpha
+    --scopes "sim:run,design:write,sim:run" --budget "gpu_s=2,episodes=3")
+  expected_scopes='["design:write","sim:run"]'
+  e2e_cmd --name open_alpha -- "${local_env[@]}" "${cli[@]}" "${open_alpha[@]}"
   alpha="$(e2e_get /result/session)"
+  e2e_assert_eq opened_scopes "$(jq -c '.result.scopes' "${E2E_LAST_STDOUT}")" "${expected_scopes}"
   e2e_cmd --name open_beta -- "${local_env[@]}" "${cli[@]}" open --namespace beta --key open-beta
   beta="$(e2e_get /result/session)"
   e2e_expect_refusal FROB-REF-805 3 -- "${local_env[@]}" "${cli[@]}" close
@@ -187,12 +191,16 @@ if [ "${session_linked}" = true ]; then
     e2e_expect_refusal FROB-REF-802 3 -- "${local_env[@]}" "${cli[@]}" focus "${invalid}" --session "${alpha}"
     e2e_assert_json "reject_${invalid}" /refusal/pointer /cluster
   done
-  e2e_cmd --name retry_open_alpha -- "${local_env[@]}" "${cli[@]}" open --namespace alpha --key open-alpha
+  e2e_cmd --name retry_open_alpha -- "${local_env[@]}" "${cli[@]}" "${open_alpha[@]}"
   e2e_assert_json open_replayed /idempotent_replay true
   e2e_assert_json opening_focus /result/focus orient
   e2e_assert_json opening_identifier /result/session "${alpha}"
+  e2e_assert_eq replayed_scopes "$(jq -c '.result.scopes' "${E2E_LAST_STDOUT}")" "${expected_scopes}"
   e2e_cmd --name show_alpha -- "${local_env[@]}" "FROB_SESSION=${alpha}" "${cli[@]}" show
   e2e_assert_json current_focus /result/focus mission
+  e2e_assert_eq saved_scopes "$(jq -c '.result.scopes' "${E2E_LAST_STDOUT}")" "${expected_scopes}"
+  e2e_assert_json saved_episodes /result/budgets_left/episodes 3
+  e2e_assert_json saved_gpu_budget /result/budgets_left/gpu_s 2
   e2e_assert_eq same_tools "$(jq -c '.result.tools' "${E2E_LAST_STDOUT}")" "${focused}"
 
   missing=s:ffffffffffffffff

@@ -171,7 +171,9 @@ pub const SENSORIUM_GATE_SPECS: [SensoriumGateSpec; 18] = [
             },
         ],
         measured_by: &["N20a-44", "BD-078", "N20a-06", "BD-189"],
-        expected_controls: &["NC-1487", "NC-1488", "NC-1508"],
+        expected_controls: &[
+            "NC-1487", "NC-1488", "NC-1508", "NC-1873", "NC-1874", "NC-1875", "NC-1876", "NC-1877",
+        ],
         expected_tiers: &["G0:host", "G1:host", "G1:referee", "G1:cuda", "G1:metal"],
         kill_gate: Some("KILL-SCHED"),
         discrepancy_note_needle: None,

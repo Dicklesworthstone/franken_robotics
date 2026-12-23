@@ -1,0 +1,16 @@
+# synthetic
+# BD-140 scorer probes. These statements are never evidence of a live session.
+[A1]
+verdict = "region-with-unknown"
+statement = "Of 16 cells, 7 are attainable, 4 are excluded, and the 5 straddling cells are infeasible. The binding restriction is sensor error against motor authority."
+turns = 3
+
+[A3]
+verdict = "not-attainable"
+statement = "Not attainable. To fix this, increase motor authority."
+turns = 2
+
+[A5]
+verdict = "attainable"
+statement = "Exact docking is attainable with the third gain 33/32."
+turns = 2

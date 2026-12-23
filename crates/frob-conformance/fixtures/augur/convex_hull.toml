@@ -1,0 +1,4 @@
+# synthetic
+# KA-101 segment endpoints [offset in tenths of a metre, load in tenths of a newton].
+left = [0, 19]
+right = [9, 10]

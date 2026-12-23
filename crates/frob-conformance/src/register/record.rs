@@ -957,7 +957,40 @@ fn record_gate_with_staging(
     };
 
     // Build measured string strictly from receipt values (never from gate.threshold).
-    let measured = build_measured_value(status, &loaded, detail.as_deref());
+    let mut measured = build_measured_value(status, &loaded, detail.as_deref());
+    if matches!(status, Status::Pass | Status::Fail) {
+        // A failure normally displays just the first diff. Keep the report
+        // citation available even when the diff comes from a different entry.
+        if matches!(
+            gate.id.as_str(),
+            "GATE-TENFOLD-06" | "GATE-TENFOLD-07" | "GATE-TENFOLD-13"
+        ) {
+            for item in loaded.iter().flat_map(|r| &r.receipt.entries) {
+                if let Some(m) = &item.measured
+                    && m.name == "report_digest"
+                    && matches!(item.outcome.as_str(), "pass" | "fail")
+                {
+                    measured.push_str(&format!("; report={}", m.value));
+                }
+            }
+        }
+        let part = crate::bets::GatePartRecord {
+            milestone: part_milestone.clone(),
+            status: if status == Status::Pass {
+                crate::bets::GateStatus::Pass
+            } else {
+                crate::bets::GateStatus::Fail
+            },
+            measured: measured.clone(),
+            ..Default::default()
+        };
+        crate::bets::evidence::check_recording(
+            &opts.repo_root, &gate.id, &part, loaded.iter().map(|r| r.raw_bytes.as_slice()),
+        ).map_err(|e| RecordRefusal::custom(
+            "bet-measurement-invalid", e,
+            "Record each registered falsifier quantity in its exact unit and class, including any cited tournament table",
+        ))?;
+    }
     let command = loaded
         .iter()
         .map(|r| format!("{} -- {}", r.receipt.tier.target_name(), r.receipt.filter))
@@ -2406,6 +2439,7 @@ state = "runnable"
                 site: Site::Host,
                 outcome: "pass".to_owned(),
                 measured: Some(ReceiptMeasured {
+                    class: None,
                     parity: None,
                     name: "rho".to_owned(),
                     value: "0.9".to_owned(),

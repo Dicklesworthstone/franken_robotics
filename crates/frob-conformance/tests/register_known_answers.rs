@@ -131,6 +131,40 @@ fn build_g0_table() -> frob_conformance::tiers::TierTable {
         .expect("build G0 TierTable with register_known_answers bindings")
 }
 
+#[test]
+fn schedule_gate_selects_the_live_threshold_and_catches_the_relaxed_estimate() {
+    use frob_conformance::tiers::{RunOptions, select_entries};
+
+    const GATE: &str = "GATE-PROG-SCHEDULE";
+    let opts = RunOptions {
+        filter: Some(GATE.to_owned()),
+        milestone: Milestone::M1,
+        ..RunOptions::from_env()
+    };
+    let selected = select_entries(&build_g0_table(), &opts).expect("schedule gate filter");
+    let row = selected
+        .entries
+        .iter()
+        .find(|entry| entry.id == "ka:KA-873@host")
+        .expect("KA-873 must run for the schedule gate");
+    assert!(row.controls.contains(&"NC-0645"));
+    let root = active_root();
+    let (controls, _) = Controls::load(&root).expect("load controls");
+    let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
+    cfg.evidence_dir = None;
+    let result = run_controls_for_gate_default(GATE, true, &controls, &cfg);
+    let line = result
+        .lines
+        .iter()
+        .find(|line| line.id == "NC-0645")
+        .expect("schedule control missing");
+    assert_eq!(line.status, ControlStatus::Caught, "{line:?}");
+    assert_eq!(
+        line.observed,
+        "KA-873 schedule threshold 12.0 instead of expected 10.5"
+    );
+}
+
 // ============================================================================
 // Core registry, binding, control, append-only, due, and allocation tests
 // ============================================================================

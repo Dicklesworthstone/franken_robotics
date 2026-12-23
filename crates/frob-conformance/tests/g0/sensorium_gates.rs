@@ -492,6 +492,7 @@ fn synthetic_receipt(commit: &str, fp: &str, measured_val: Option<&str>) -> Gaun
             site: Site::Host,
             outcome: "pass".to_owned(),
             measured: measured_val.map(|v| ReceiptMeasured {
+                class: None,
                 parity: None,
                 name: "decisions_in_20s".to_owned(),
                 value: v.to_owned(),

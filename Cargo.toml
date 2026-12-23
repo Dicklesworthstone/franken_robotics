@@ -54,6 +54,11 @@ print_stdout = "deny"
 print_stderr = "deny"
 dbg_macro = "deny"
 
+# Every receipt, admission record and generated file is hashed with fs-blake3. Without optimization the
+# hash alone takes most of the processor time of `cargo xtask check-stack` (frob-bd-004-nuv).
+[profile.dev.package.fs-blake3]
+opt-level = 3
+
 # Repeated verbatim from `../frankensim/Cargo.toml` at HEAD
 # d02ad9c170d5932667d15359cd362d3198ac4806: Cargo ignores profile overrides
 # declared by path dependencies. Preserve FrankenSQLite's opt-level = 1

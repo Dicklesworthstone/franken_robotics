@@ -2477,20 +2477,22 @@ mod tests {
     fn timeout_records_killed_status_and_reaps_descendants() {
         let (repo, _) = build_synthetic_repo("timeout_reap", false);
         let mut opts = RecordOptions::new(&repo, "INT-FSIM-01");
-        opts.timeout_secs = 1;
+        opts.timeout_secs = 3;
         let mut inp = sample_input();
         // Spawn a grandchild sleep that holds stdout open; if descendants survive timeout,
-        // pipe-reader join hangs for 30s and the grandchild stays alive.
+        // pipe-reader join hangs for the whole 120 s and the grandchild stays alive. The limit
+        // lies between that and what a busy host needs for the git and ps calls of one record.
         inp.command = vec![
             "sh".to_owned(),
             "-c".to_owned(),
-            "sleep 30 & echo $!; wait".to_owned(),
+            "sleep 120 & echo $!; wait".to_owned(),
         ];
         let started = Instant::now();
         let out = record(&opts, &inp).expect("timed-out run writes killed record");
+        let elapsed = started.elapsed();
         assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "timeout must reap descendants promptly without hanging on pipe EOF"
+            elapsed < Duration::from_secs(60),
+            "timeout must reap descendants without hanging on pipe EOF; the record took {elapsed:?}"
         );
         assert_eq!(out.status, AdmissionStatus::Killed);
         assert_eq!(out.record.exit, 124);
@@ -2503,7 +2505,7 @@ mod tests {
             .expect("grandchild pid printed before timeout");
         // Wait briefly for the kernel / init subreaper to tear down the killed grandchild;
         // on Linux `kill -0` returns 0 on a zombie until reaped, so inspect `ps -o stat=`.
-        let wait_deadline = Instant::now() + Duration::from_secs(2);
+        let wait_deadline = Instant::now() + Duration::from_secs(30);
         let mut still_running = true;
         while Instant::now() < wait_deadline {
             let ps_out = Command::new("ps")

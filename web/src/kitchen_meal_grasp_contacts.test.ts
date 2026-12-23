@@ -3073,6 +3073,118 @@ test.each([30, 32])("Optimus plants with a full tray before lowering to the boar
   }
 }, 90_000);
 
+for (const scenario of ["drift-within-dock-off", "never-entered-8mm", "beyond-20mm-dock-off"] as const) {
+  test(`Optimus board set-down handles planted lean drift (${scenario})`, async () => {
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const {lab, stations, controller, cadFleet, cell, contacts, localProps} = await fittedWorkcell("cold-start");
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    cell.start(batch.mode, batch.menu, batch);
+    for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+    const {id} = robot, hz = 32, dt = 1 / hz, lot = batch.lots.produce, kg = lot.kg;
+    controller.robots = [robot];
+    const dock: [number, number] = [1.895, 13.243539443235015];
+    const shiftY = scenario === "never-entered-8mm" ? -.0105 : 0;
+    const baseY = 13.24203239482 + shiftY;
+    robot.pose.t = [1.89416234938, baseY, 0];
+    robot.yaw_rad = 1.56400969841469;
+    robot.roll_rad = .0005782528016;
+    robot.pitch_rad = -.0000374702046;
+    robot.joints.physics = "frankensim-world";
+    robot.joints.world_root = [-.03194525068, -.04211100968, .867653934026];
+    robot.joints.world_settled = true;
+    robot.joints.leg_angles_rad = {"waist.pitch": -.2252874669, "waist.yaw": 0};
+    controller.setTaskPath(id, [[...dock, 0]], "Set down", {yaw: Math.PI / 2, toleranceM: .008});
+    robot.task!.holding = true;
+    cell["docks"].set(id, dock);
+    let frame = controller.snapshot();
+    cadFleet.sync(frame.robots, id, null, false);
+    const prior = cadFleet.saveWorkGrip(id)!;
+    const left = [1.58594864746, -.08303216757, -.17470917381, .03, .57542500232, -.56402844759,
+      .57247993966, -.77315673828, -.88913024902, -.9, -1.035, -.9, -1.035, -.9, -1.035,
+      -.61322753906, -.54271850586, -.65126220703];
+    expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left],
+      waistPitch: -.22620483246, waistYaw: 0, carryAttitude: [-.092970671,.144781772,-.410972434,.895263286]})).toBe(true);
+    batch.assignments.set(id, {id: "board", worker: id, station: "board", phase: "deliver", progress: 0});
+    lot.at = "sink"; lot.holder = id;
+    localProps.update(batch);
+    localProps.accept("produce", {p: [1.69185394156, 13.92891682467 + shiftY, .9804938511],
+      q: [.021340748159,.020156956125,.722365327696,.690888270946]});
+    const hand = new Vector3();
+    expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+    cell["carryLocal"].set(id, cadFleet.visuals.get(id)!.container.worldToLocal(hand));
+    cell["withdrawals"].set(id, {job: "board", source: "sink", stance: [2.23646, 18.24979],
+      yaw: Math.PI / 2, steps: [], index: 0, cleared: true,
+      loadUpInWrist: new Vector3(-.762145127785, .645630842643, .047912620691)});
+    contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+    let carried = 0, supported = false, opening = false, departed = false, backstepS = 0;
+    try {
+      const maxTicks = scenario === "drift-within-dock-off" ? hz * 14 : hz * 5;
+      for (let tick = 0; tick < maxTicks; tick++) {
+        cell.beforeStep(dt, frame);
+        if (batch.completed.has("board")) {
+          const release = cell["releasing"].get(id);
+          if (release?.target && !release.exit) {
+            expect(robot.goal_pos_m).toEqual([...dock, 0]);
+            opening = true;
+          }
+          if (release?.exit && !departed) {
+            expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+            expect(cadFleet.workContactReached(id, hand, .055)).toBe(true);
+            departed = true;
+          }
+          if (release?.exit) {
+            backstepS += dt;
+            robot.joints.world_root = [0, 0, .9673 - .10 * Math.min(1, backstepS / .4)];
+          }
+          frame = controller.step(dt, idleCamera);
+        } else {
+          const rise = Math.max(0, Math.min(1, (tick * dt - .4) / .85));
+          robot.joints.world_root = [-.03194525068 * (1 - rise), -.04211100968 * (1 - rise),
+            .867653934026 + (.9673 - .867653934026) * rise];
+          // Simulate the live Chromium lean shift once standing: 8.563 mm stays inside control.rs's 20 mm dock_off band,
+          // while 25 mm exceeds dock_off and must stop lowering until feet re-dock inside 8 mm.
+          if (scenario !== "never-entered-8mm" && tick * dt >= 1.5) {
+            const targetY = dock[1] + (scenario === "drift-within-dock-off" ? -.008563 : -.025);
+            const blend = Math.min(1, (tick * dt - 1.5) / .5);
+            robot.pose.t[1] = baseY + (targetY - baseY) * blend;
+          }
+          const next = controller.snapshot();
+          cell["accept"](frame, next);
+          frame = next;
+        }
+        cell.afterStep(frame);
+        const move = contacts.last!.agents.get(id)!;
+        if (!batch.completed.has("board")) expect(move.carried.produce).toBeDefined();
+        if (move.carried.produce) {
+          carried++;
+          expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+          if (cell["ready"].get(id)) {
+            expect(contacts.supportsPlacement("produce", id, stations.board.fixture, .0001)).toBe(true);
+            supported = true;
+          }
+        }
+        if (batch.completed.has("board") && !cell["releasing"].has(id)) break;
+      }
+      if (scenario === "drift-within-dock-off") {
+        expect(carried).toBeGreaterThan(hz);
+        expect(supported).toBe(true);
+        expect(opening).toBe(true);
+        expect(departed).toBe(true);
+        expect(batch.completed.has("board")).toBe(true);
+        expect(lot).toMatchObject({at: "board", holder: null, kg});
+        expect(contacts.supportsResting("produce", stations.board.fixture)).toBe(true);
+      } else {
+        expect(batch.completed.has("board")).toBe(false);
+        expect(supported).toBe(false);
+      }
+    } finally {
+      cell.dispose();
+    }
+  }, 90_000);
+}
+
 test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf before turning at %i Hz", async hz => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell(true);

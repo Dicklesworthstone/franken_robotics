@@ -118,6 +118,7 @@ interface Withdrawal {
   dryWaistUp?: boolean;
   dryLifted?: boolean;
   dryAligned?: boolean;
+  boardDocked?: boolean;
   drainboardStance?: SinkStance;
   cleared: boolean;
 }
@@ -1921,11 +1922,17 @@ export class MealWorkcell {
         // placement. The ensuing squat can trap the hand on a paddle
         // or tray bar before the fingers have opened.
         const controller = this.options.controller;
-        const seatedTray = release.job === "board" && release.object === "produce" && !release.unheld &&
-          controller.robots.find(r => r.id === worker.id)?.joints.world_root;
-        const keepDock = worker.archetype === "optimus" &&
-          (release.job === "produce" || release.job === "dry" || seatedTray || (release.job === "wash" && controller.worldPhysics)) &&
-          controller.isTaskDocked(worker.id);
+        const seatedRobot = release.job === "board" && release.object === "produce" && !release.unheld
+          ? controller.robots.find(r => r.id === worker.id) : undefined;
+        const seatedTray = Boolean(seatedRobot?.joints.world_root);
+        const seatedBoardHeld = Boolean(
+          seatedTray && seatedRobot!.joints.world_settled !== false &&
+          Math.hypot(seatedRobot!.pose.t[0] - seatedRobot!.goal_pos_m[0], seatedRobot!.pose.t[1] - seatedRobot!.goal_pos_m[1]) <= sinkStanceToleranceM &&
+          Math.cos(seatedRobot!.yaw_rad - this.stations.board.yaw) >= Math.cos(0.035),
+        );
+        const keepDock = worker.archetype === "optimus" && (
+          ((release.job === "produce" || release.job === "dry" || seatedTray || (release.job === "wash" && controller.worldPhysics)) &&
+            controller.isTaskDocked(worker.id)) || seatedBoardHeld);
         if (!keepDock) {
           controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
             yaw: release.yaw,
@@ -3851,13 +3858,27 @@ export class MealWorkcell {
       const target = this.intermediate.get(r.id) ?? this.claimedTarget.get(r.id);
       const carry = this.carryLocal.get(r.id), vis = cad.visuals.get(r.id);
       const withdraw = this.withdrawals.get(r.id);
+      // Once Optimus enters its 8 mm board dock under load, control.rs dock_off
+      // holds both planted feet within 20 mm while the arm works. Keep lowering
+      // through that settled band instead of deadlocking between 8 and 20 mm.
+      if (withdraw?.cleared && a?.id === "board" && a.phase === "deliver" &&
+          r.archetype_id === "optimus" && r.joints.world_root) {
+        if (this.options.controller.isTaskDocked(r.id)) withdraw.boardDocked = true;
+        else if (separation > sinkStanceToleranceM) withdraw.boardDocked = false;
+      }
+      const boardDockHeld = Boolean(
+        withdraw?.boardDocked && a?.id === "board" && a.phase === "deliver" &&
+        r.archetype_id === "optimus" && r.joints.world_root && r.joints.world_settled !== false &&
+        separation <= sinkStanceToleranceM &&
+        Math.cos(r.pose_blender_m.yaw - this.stations.board.yaw) >= Math.cos(0.035),
+      );
       // A biped can have both soles planted while it is still at walking
       // height. The stand controller starts its rise after 0.4 s at rest.
       // Keep the load level until the pelvis has stopped lifting the hand.
       if (withdraw?.cleared && (a?.id === "produce" || a?.id === "board" || (a?.id === "dry" && withdraw.dryLifted)) && a.phase === "deliver" &&
           r.archetype_id === "optimus" && r.joints.world_root) {
         const height = r.joints.world_root[2], last = withdraw.drainboardStance;
-        const docked = this.options.controller.isTaskDocked(r.id) && (a.id !== "dry" || separation < 0.15);
+        const docked = (this.options.controller.isTaskDocked(r.id) || boardDockHeld) && (a.id !== "dry" || separation < 0.15);
         if (!docked) withdraw.drainboardStance = undefined;
         else if (!last || last.stableS < drainboardSettleS) {
           withdraw.drainboardStance = observeSinkStance(last, height, this.stepSeconds);
@@ -3941,7 +3962,7 @@ export class MealWorkcell {
             a.id === "dry" && withdraw.source === "pantry" && (!withdraw.placingOnPass || withdraw.dryLifted) ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) &&
-          !(this.options.controller.isTaskDocked(r.id) && (a.id !== "dry" || separation < 0.15))) {
+          !((this.options.controller.isTaskDocked(r.id) || boardDockHeld) && (a.id !== "dry" || separation < 0.15))) {
         if (withdraw.loadUpInWrist) {
           // Once clear, undo the knee compensation without opening the hand.
           // Limit the whole move by its largest joint change at the loaded
@@ -4370,7 +4391,7 @@ export class MealWorkcell {
         atWork && separation < 1.20 && a?.phase === "deliver" && withdraw?.cleared &&
         cad.readToolFrame(r.id, this.at, this.toolAttitude)
       ) {
-        const pouring = atSoupPot(a), docked = this.options.controller.isTaskDocked(r.id) && separation < 0.15;
+        const pouring = atSoupPot(a), docked = (this.options.controller.isTaskDocked(r.id) || boardDockHeld) && separation < 0.15;
         const delta = pouring
           ? this.props.vegetablePour.plan(r.archetype_id === "quad-arm" ? "arm-dog" : "humanoid").target.sub(
             this.at,
@@ -4496,7 +4517,7 @@ export class MealWorkcell {
         }
       }
       const lowBoard = a?.station === "board" && a.phase === "deliver" && withdraw?.cleared &&
-        r.archetype_id === "optimus" && this.options.controller.isTaskDocked(r.id);
+        r.archetype_id === "optimus" && (this.options.controller.isTaskDocked(r.id) || boardDockHeld);
       const stage = this.handStages.get(r.id);
       const raisedCaddy = takesRaisedCaddyBail(r.archetype_id, a);
       const wash = r.archetype_id === "optimus" && a?.id === "wash";

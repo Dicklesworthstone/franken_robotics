@@ -85,6 +85,14 @@ def check_baseline(facts, baseline):
         raise ValueError("pin no longer reproduces expected.toml")
 
 
+def phase_for_pin(facts, baseline):
+    """The suite runner sends no arguments. Recognize only T or the recorded mismatch."""
+    if facts["channel"] == facts["toolchain"]:
+        return "post"
+    check_baseline(facts, baseline)
+    return "pre"
+
+
 def compiler_supports(msrv, rustc):
     required = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", msrv)
     actual = re.match(r"rustc (\d+)\.(\d+)\.(\d+)(?:-|\s|$)", rustc)
@@ -154,8 +162,13 @@ def plant_msrv(dest, facts):
         raise ValueError("expected one workspace rust-version for the MSRV control")
     shutil.copytree(original, dest, ignore=lambda p, _: ["Cargo.toml"] if Path(p) == original else [])
     (dest / "Cargo.toml").write_text(manifest.replace(declaration, 'rust-version = "1.200"'))
-    if read_toml(dest / "Cargo.toml")["workspace"]["package"]["rust-version"] != "1.200":
+    minimum = read_toml(dest / "Cargo.toml")["workspace"]["package"]["rust-version"]
+    if minimum != "1.200":
         raise ValueError("minimum was not planted in the workspace package")
+    facade = read_toml(dest / "crates/fastmcp/Cargo.toml")["package"]
+    if facade["rust-version"] != {"workspace": True}:
+        raise ValueError("the facade does not inherit the planted workspace minimum")
+    return minimum
 
 
 def verify_no_bypass(root=ROOT):
@@ -400,6 +413,7 @@ def main():
     facts = pin()
     if args.action == "inspect":
         facts["receipt"], _ = read_receipt(ROOT)
+        facts["phase"] = phase_for_pin(facts, read_toml(HERE / "expected.toml"))
     if args.action == "adoption":
         print(json.dumps(check_adoption(facts), sort_keys=True))
         return 0
@@ -422,7 +436,11 @@ def main():
         elif args.action == "registry":
             stage_registry(args.dest)
         else:
-            plant_msrv(args.dest, facts)
+            facts["raised_msrv"] = plant_msrv(args.dest, facts)
+            compiler = subprocess.check_output(["rustc", "-V"], text=True, timeout=30).strip()
+            facts["compiler"] = compiler
+            facts["supports_original"] = compiler_supports(facts["msrv"], compiler)
+            facts["supports_raised"] = compiler_supports(facts["raised_msrv"], compiler)
     print(json.dumps(facts, sort_keys=True))
     return 0
 

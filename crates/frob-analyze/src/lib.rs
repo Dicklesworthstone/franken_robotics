@@ -12,7 +12,7 @@ pub mod mobility;
 pub mod tda_reach;
 
 #[cfg(feature = "physics")]
-pub use cegis_repair::{CegisOutcome, CegisRepairProposal, synthesize_cart_repair};
+pub use cegis_repair::{CegisOutcome, CegisRepairProposal, synthesize_cart_repair_verified};
 #[cfg(feature = "physics")]
 pub use design_check::{
     DesignCheckInput, DesignCheckReport, StageResult, StageStatus, run_design_check_8_stage,

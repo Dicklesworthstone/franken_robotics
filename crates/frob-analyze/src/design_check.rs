@@ -5,11 +5,14 @@
 use frob_actuate::balance::check_port_energy_balance;
 use frob_actuate::envelope::MotorEnvelope;
 use frob_core::qty::{AngularVelocity, Energy, Power, Ratio, Time, Torque};
-use frob_design::parse_fbot;
+use frob_design::{FbotDocument, parse_fbot, render_canonical_fbot};
 use frob_dyn::evaluate_threshold_cart_climb;
 use frob_model::threshold_cart_model;
 
-use crate::cegis_repair::{CegisOutcome, synthesize_cart_repair};
+use crate::cegis_repair::{
+    CegisOutcome, DESIGN_CHECK_OMEGA_RAD_S, DESIGN_CHECK_THERMAL_DERATE,
+    synthesize_cart_repair_verified,
+};
 use crate::tda_reach::compute_rips_h0_h1;
 
 /// Status of an individual `design check` stage.
@@ -51,13 +54,17 @@ pub struct DesignCheckReport {
     pub next_actions: Vec<Vec<String>>,
 }
 
-/// Execute all 8 deterministic `design check` stages in order.
-#[must_use]
-pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
+/// Execute stages 1..=7 deterministically on `fbot_source`.
+///
+/// Returns `(None, [stage1_fail])` if stage 1 parsing fails, otherwise `(Some(doc), stages[0..7])`.
+fn evaluate_stages_1_to_7(
+    fbot_source: &str,
+    input: &DesignCheckInput,
+) -> (Option<FbotDocument>, Vec<StageResult>) {
     let mut stages = Vec::with_capacity(8);
 
     // Stage 1: .fbot parse & dimensional checking
-    let doc = match parse_fbot(&input.fbot_source) {
+    let doc = match parse_fbot(fbot_source) {
         Ok(d) => {
             stages.push(StageResult {
                 stage_index: 1,
@@ -74,15 +81,7 @@ pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
                 status: StageStatus::Fail,
                 detail: err.to_string(),
             });
-            return DesignCheckReport {
-                stages,
-                overall_pass: false,
-                cegis_outcome: CegisOutcome::AnalyticalFallback {
-                    reason: "stage 1 parse failed".to_owned(),
-                    iterations_used: 0,
-                },
-                next_actions: Vec::new(),
-            };
+            return (None, stages);
         }
     };
 
@@ -146,10 +145,11 @@ pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
     let axle_tau_opt = doc.torque_param("axle_torque");
     if let Some(axle_tau) = axle_tau_opt {
         let per_wheel_tau = Torque::new(0.5 * axle_tau.value());
-        let env_check =
-            input
-                .motor
-                .check_point(per_wheel_tau, AngularVelocity::new(4.0), Ratio::new(1.0));
+        let env_check = input.motor.check_point(
+            per_wheel_tau,
+            AngularVelocity::new(DESIGN_CHECK_OMEGA_RAD_S),
+            Ratio::new(DESIGN_CHECK_THERMAL_DERATE),
+        );
         stages.push(StageResult {
             stage_index: 4,
             name: "actuator_envelope_a11",
@@ -168,7 +168,7 @@ pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
         });
 
         // Stage 5: First-Law port power balance
-        let p_mech = Power::new(per_wheel_tau.value() * 4.0);
+        let p_mech = Power::new(per_wheel_tau.value() * DESIGN_CHECK_OMEGA_RAD_S);
         let p_loss = Power::new(
             env_check.required_current.value()
                 * env_check.required_current.value()
@@ -253,13 +253,58 @@ pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
         ),
     });
 
-    // Stage 8: Bounded CEGIS typed-edit repair synthesis
-    let cegis_outcome = synthesize_cart_repair(
+    (Some(doc), stages)
+}
+
+/// Execute all 8 deterministic `design check` stages in order.
+#[must_use]
+pub fn run_design_check_8_stage(input: &DesignCheckInput) -> DesignCheckReport {
+    let (doc_opt, mut stages) = evaluate_stages_1_to_7(&input.fbot_source, input);
+    let Some(doc) = doc_opt else {
+        return DesignCheckReport {
+            stages,
+            overall_pass: false,
+            cegis_outcome: CegisOutcome::AnalyticalFallback {
+                reason: "stage 1 parse failed".to_owned(),
+                iterations_used: 0,
+            },
+            next_actions: Vec::new(),
+        };
+    };
+
+    // Stage 8: Bounded CEGIS typed-edit repair synthesis.
+    // Every candidate repair is rendered back to canonical `.fbot` and re-checked through ALL
+    // stages 1..=7 (including Stage 4 motor current/voltage limits) before being reported as
+    // `CegisOutcome::VerifiedRepair`.
+    let initial_all_stages_pass = stages.iter().all(|s| s.status != StageStatus::Fail);
+    let cegis_outcome = synthesize_cart_repair_verified(
         &doc,
+        Some(&input.motor),
         input.lip_height_m,
         input.front_axle_load_n,
         input.mu,
         input.max_torque_budget_nm,
+        Some(initial_all_stages_pass),
+        |repaired_doc| {
+            let rendered = render_canonical_fbot(repaired_doc);
+            let (parsed, rechecked) = evaluate_stages_1_to_7(&rendered, input);
+            if parsed.is_none() {
+                let detail = rechecked
+                    .first()
+                    .map_or("stage 1 parse failed", |s| s.detail.as_str());
+                return Err(format!("stage 1 (fbot_parse_and_units): {detail}"));
+            }
+            let failed: Vec<String> = rechecked
+                .iter()
+                .filter(|s| s.status == StageStatus::Fail)
+                .map(|s| format!("stage {} ({}): {}", s.stage_index, s.name, s.detail))
+                .collect();
+            if failed.is_empty() {
+                Ok(())
+            } else {
+                Err(failed.join("; "))
+            }
+        },
     );
     let mut next_actions = Vec::new();
     match &cegis_outcome {

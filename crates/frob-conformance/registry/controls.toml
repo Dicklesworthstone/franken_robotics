@@ -7502,3 +7502,197 @@ feature = "frob-contact/chord-only-swept-bound"
 due = "M1"
 state = "obligation"
 removed_check = "Enclose the curved motion between the sampled endpoints"
+
+[[control]]
+id = "NC-2713"
+seed = "GATE-CHRON-04"
+gate = ["GATE-CHRON-04"]
+kind = "mutation"
+target = "N29a-06:late-lease"
+defect = "Let a paused writer publish with its old lease after reassignment"
+expect = "The stale write escapes FROB-REF-875 and the second writer breaks the key or frontier invariant"
+feature = "frob-chronicle/nc-2713"
+due = "M1"
+state = "obligation"
+removed_check = "Match the lease generation at publication"
+
+[[control]]
+id = "NC-2714"
+seed = "GATE-CHRON-04"
+gate = ["GATE-CHRON-04"]
+kind = "mutation"
+target = "N29a-06:unaligned-shards"
+defect = "Accept an unaligned shard after a split"
+expect = "The two published extents cover ticks 50 to 99 twice instead of triggering FROB-REF-885"
+feature = "frob-chronicle/nc-2714"
+due = "M1"
+state = "obligation"
+removed_check = "Reject publication outside the fixed chunk partition"
+
+[[control]]
+id = "NC-2715"
+seed = "GATE-CHRON-04"
+gate = ["GATE-CHRON-04"]
+kind = "mutation"
+target = "N29a-06:overwrite-conflict"
+defect = "Overwrite the committed digest when the same key arrives with different bytes"
+expect = "A one-byte change escapes FROB-REF-878 and the immutable-key check fails"
+feature = "frob-chronicle/nc-2715"
+due = "M1"
+state = "obligation"
+removed_check = "Compare both digests before treating a retry as idempotent"
+
+[[control]]
+id = "NC-2716"
+seed = "GATE-CHRON-04"
+gate = ["GATE-CHRON-04"]
+kind = "mutation"
+target = "N29a-06:tick-zero-reuse"
+defect = "Drop the episode index from the chunk key"
+expect = "Episode 1 overwrites the chunk at tick zero of episode 0"
+feature = "frob-chronicle/nc-2716"
+due = "M1"
+state = "obligation"
+removed_check = "Separate chunks from different episodes at the same tick"
+
+[[control]]
+id = "NC-2717"
+seed = "GATE-CHRON-10"
+gate = ["GATE-CHRON-10"]
+kind = "mutation"
+target = "N29a-10:trace-dependent-evidence"
+defect = "Include the trace identifier in the evidence digest"
+expect = "The independently recomputed evidence identifier fails to match the stored node"
+feature = "frob-chronicle/nc-2717"
+due = "M1"
+state = "obligation"
+removed_check = "Exclude the trace identifier from the canonical evidence payload"
+
+[[control]]
+id = "NC-2718"
+seed = "GATE-CHRON-10"
+gate = ["GATE-CHRON-10"]
+kind = "mutation"
+target = "N29a-10:supported-by-only"
+defect = "Follow only supported-by edges in the evidence closure"
+expect = "The closure reports a resolved claim despite a tombstone behind a derived-from edge"
+feature = "frob-chronicle/nc-2718"
+due = "M1"
+state = "obligation"
+removed_check = "Follow derived-from edges when checking availability"
+
+[[control]]
+id = "NC-2719"
+seed = "GATE-CHRON-10"
+gate = ["GATE-CHRON-10"]
+kind = "mutation"
+target = "N29a-10:syntax-only"
+defect = "Check only the syntax of a gate's claim identifier"
+expect = "A dangling claim passes check-generated and fewer than 3 graph defects are caught"
+feature = "xtask/nc-2719"
+due = "M1"
+state = "obligation"
+removed_check = "Resolve each passing gate's claim in the exported graph"
+
+[[control]]
+id = "NC-2720"
+seed = "GATE-CHRON-10"
+gate = ["GATE-CHRON-10"]
+kind = "planted-input"
+target = "N29a-10:tombstoned-chunk"
+defect = "Cite a fixture claim after a supporting chunk was collected"
+expect = "KA-720 reports unavailable evidence at exit 2 and the citing verb refuses with FROB-REF-869"
+fixture = "crates/frob-conformance/fixtures/chronicle/tombstoned_chunk.toml"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2721"
+seed = "GATE-CHRON-11"
+gate = ["GATE-CHRON-11"]
+kind = "mutation"
+target = "BD-096:plant-lost-chunk"
+defect = "Advance the frontier past a hole when two chunk completions are reversed"
+expect = "The explorer finds an INV-CHRON-02 violation within 10000 schedules and the minimized run reproduces it"
+feature = "frob-chronicle/nc-2721"
+due = "M1"
+state = "obligation"
+removed_check = "Require the predecessor to be the current frontier"
+
+[[control]]
+id = "NC-2722"
+seed = "GATE-CHRON-11"
+gate = ["GATE-CHRON-11"]
+kind = "mutation"
+target = "BD-096:two-statement-binding"
+defect = "Look up a submission key and insert its job in separate statements"
+expect = "Racing the same key yields 2 jobs and 2 budget charges"
+feature = "frob-verbs/nc-2722"
+due = "M1"
+state = "obligation"
+removed_check = "Bind the submission key to exactly one job atomically"
+
+[[control]]
+id = "NC-2723"
+seed = "GATE-CHRON-11"
+gate = ["GATE-CHRON-11"]
+kind = "mutation"
+target = "BD-096:range-keyed-chunks"
+defect = "Use the requested range as the storage key on a split retry"
+expect = "Both [0,100) and [50,150) commit for one world in the replay"
+feature = "frob-chronicle/nc-2723"
+due = "M1"
+state = "obligation"
+removed_check = "Key chunks by the canonical partition on every retry"
+
+[[control]]
+id = "NC-2724"
+seed = "GATE-CHRON-11"
+gate = ["GATE-CHRON-11"]
+kind = "mutation"
+target = "BD-096:arrival-order-dependent"
+defect = "Let arrival order affect the simulated device's chunk bytes"
+expect = "The simulated and real CPU executors agree on fewer than 100 ledger digests"
+feature = "frob-conformance/nc-2724"
+due = "M1"
+state = "obligation"
+removed_check = "Derive each simulated outcome solely from the addressed world and trial"
+
+[[control]]
+id = "NC-2725"
+seed = "GATE-CHRON-14"
+gate = ["GATE-CHRON-14"]
+kind = "mutation"
+target = "N29b-23:mutant-chron-exchange-heat"
+defect = "Feed algorithmic exchange into the resting block's film as heat"
+expect = "Over 4 s the film warms by 4 K at 32 Hz and 2 K at 64 Hz instead of staying cold"
+feature = "mutant-chron-exchange-heat"
+due = "M1"
+state = "obligation"
+removed_check = "Route only constitutive dissipation to the thermal node"
+
+[[control]]
+id = "NC-2726"
+seed = "GATE-CHRON-14"
+gate = ["GATE-CHRON-14"]
+kind = "mutation"
+target = "N29b-23:mutant-chron14-friction-from-stage-energy"
+defect = "Compute sliding friction heat from the energy removed by the solve"
+expect = "At 32 Hz sliding heat reads 4.25 W and fails the 0.1% bound around 4 W"
+feature = "frob-chronicle/mutant-chron14-friction-from-stage-energy"
+due = "M1"
+state = "obligation"
+removed_check = "Isolate the sliding component of the dissipated energy"
+
+[[control]]
+id = "NC-2727"
+seed = "GATE-CHRON-14"
+gate = ["GATE-CHRON-14"]
+kind = "mutation"
+target = "N29b-23:mutant-chron14-impact-every-step"
+defect = "Book restitution loss at each resting contact step"
+expect = "The resting block reports nonzero impact loss after the first contact"
+feature = "frob-chronicle/mutant-chron14-impact-every-step"
+due = "M1"
+state = "obligation"
+removed_check = "Charge restitution only on the impact event"

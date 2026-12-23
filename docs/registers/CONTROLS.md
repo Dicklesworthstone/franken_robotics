@@ -614,5 +614,20 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2710 | GATE-TRAC-06 | GATE-TRAC-06 | mutation | M1 | obligation | — | N18a-13:cx-169 |
 | NC-2711 | GATE-TRAC-06 | GATE-TRAC-06 | mutation | M1 | obligation | — | N18a-14:cx-183 |
 | NC-2712 | GATE-TRAC-12 | GATE-TRAC-12 | mutation | M1 | obligation | — | N18b-43:trac-arc |
+| NC-2713 | GATE-CHRON-04 | GATE-CHRON-04 | mutation | M1 | obligation | — | N29a-06:late-lease |
+| NC-2714 | GATE-CHRON-04 | GATE-CHRON-04 | mutation | M1 | obligation | — | N29a-06:unaligned-shards |
+| NC-2715 | GATE-CHRON-04 | GATE-CHRON-04 | mutation | M1 | obligation | — | N29a-06:overwrite-conflict |
+| NC-2716 | GATE-CHRON-04 | GATE-CHRON-04 | mutation | M1 | obligation | — | N29a-06:tick-zero-reuse |
+| NC-2717 | GATE-CHRON-10 | GATE-CHRON-10 | mutation | M1 | obligation | — | N29a-10:trace-dependent-evidence |
+| NC-2718 | GATE-CHRON-10 | GATE-CHRON-10 | mutation | M1 | obligation | — | N29a-10:supported-by-only |
+| NC-2719 | GATE-CHRON-10 | GATE-CHRON-10 | mutation | M1 | obligation | — | N29a-10:syntax-only |
+| NC-2720 | GATE-CHRON-10 | GATE-CHRON-10 | planted-input | M1 | obligation | — | N29a-10:tombstoned-chunk |
+| NC-2721 | GATE-CHRON-11 | GATE-CHRON-11 | mutation | M1 | obligation | — | BD-096:plant-lost-chunk |
+| NC-2722 | GATE-CHRON-11 | GATE-CHRON-11 | mutation | M1 | obligation | — | BD-096:two-statement-binding |
+| NC-2723 | GATE-CHRON-11 | GATE-CHRON-11 | mutation | M1 | obligation | — | BD-096:range-keyed-chunks |
+| NC-2724 | GATE-CHRON-11 | GATE-CHRON-11 | mutation | M1 | obligation | — | BD-096:arrival-order-dependent |
+| NC-2725 | GATE-CHRON-14 | GATE-CHRON-14 | mutation | M1 | obligation | — | N29b-23:mutant-chron-exchange-heat |
+| NC-2726 | GATE-CHRON-14 | GATE-CHRON-14 | mutation | M1 | obligation | — | N29b-23:mutant-chron14-friction-from-stage-energy |
+| NC-2727 | GATE-CHRON-14 | GATE-CHRON-14 | mutation | M1 | obligation | — | N29b-23:mutant-chron14-impact-every-step |
 
-Summary: 609 controls (obligation: 331, runnable: 278; history records: 0).
+Summary: 624 controls (obligation: 346, runnable: 278; history records: 0).

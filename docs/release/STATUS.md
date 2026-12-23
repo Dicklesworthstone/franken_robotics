@@ -86,10 +86,10 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-31 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-32 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-03 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-CHRON-04 | known-answer | open |  | **none registered** | — |
-| GATE-CHRON-10 | known-answer | open |  | **none registered** | — |
-| GATE-CHRON-11 | known-answer | open |  | **none registered** | — |
-| GATE-CHRON-14 | known-answer | open |  | **none registered** | — |
+| GATE-CHRON-04 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-CHRON-10 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-CHRON-11 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-CHRON-14 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-FID-09 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-GAUNT-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-09 | known-answer | open |  | 0 of 3 caught | — |
@@ -178,15 +178,15 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-CHRON-01 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-02 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-03 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-CHRON-04 | known-answer | open |  | **none registered** | — |
+| GATE-CHRON-04 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-05 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-06 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-CHRON-08 | known-answer | open |  | **none registered** | — |
-| GATE-CHRON-11 | known-answer | open |  | **none registered** | — |
+| GATE-CHRON-11 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-12 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-13 | performance | open |  | **none registered** | — |
-| GATE-CHRON-14 | known-answer | open |  | **none registered** | — |
+| GATE-CHRON-14 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-CORTEX-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-CORTEX-02 | parity | open |  | 0 of 4 caught | — |
 | GATE-CORTEX-05 | performance | open |  | 0 of 1 caught | — |

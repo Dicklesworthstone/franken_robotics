@@ -5116,12 +5116,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-CHRON-04"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:5cf415a7140a84e04f4b7b3fe76ea6f33e5950cd32cfb23b9ef4911675927b0b"
+claim_id = "clm:22cb1210493c78af8df95122ab22e83ea8bd6add089484da0d3e0d145c9c4534"
 section = "29.20"
 threshold = "The chunk protocol under 10⁵ seeded fault schedules: INV-CHRON-01 to -04 hold in every one; each planted violation (late lease, overlap, conflict, tick-zero reuse) is refused, 100 of 100."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:daemon", "G4:cuda", "G4:metal"]
+controls = ["NC-2713", "NC-2714", "NC-2715", "NC-2716"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5233,12 +5233,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-CHRON-10"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:82494e9963359a78fbdc710c1a8f9ca800d4ed1e4413547bcb7e0b9b851c99b6"
+claim_id = "clm:84d0033f4451a3bcc1cb069a6bc70c3e3c8f36661c96afdf98f22386fe4347b3"
 section = "29.20"
 threshold = "The artifact graph: every row of `registries/gates.toml` with a PASS resolves; a dangling identifier fails the build; `evidence.trace` on 100 random claims returns closures whose hashes recompute."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2717", "NC-2718", "NC-2719", "NC-2720"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5251,12 +5251,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-CHRON-11"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:792c12bc5532879fd7ba88f7fc923a8b4c6aa59b901a3c4312033ae999636ab9"
+claim_id = "clm:85c604a43f56db31deaf588394d4908b5a2d05142d3fe90583dcf073e4d41356"
 section = "29.20"
 threshold = "Simulation testing: full await-point coverage of the publish and submit paths; every failure minimized to a regression that replays in under one second; dual-run agreement on 100 small jobs."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G4:host"]
+controls = ["NC-2721", "NC-2722", "NC-2723", "NC-2724"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8315,12 +8315,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-CHRON-14"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:89441f1ea64218ef218ec38ec400c5ef32d434de1d84a56aefbffabb5dd88e42"
+claim_id = "clm:743ad67c3ec915105e4be4d2b66ad107b41975c517b9cc6b8afd204c4fbb0444"
 section = "29.22"
 threshold = "The three fixtures at 32, 64 and 2,000 Hz on `referee` and `strict`: constitutive dissipation of the resting block is exactly 0; sliding heat is within 0.1% of 4 W; impact loss is within 10⁻⁹ J of 2 J; a mutant that feeds algorithmic exchange into the film temperature is caught, because its temperature rise differs between 32 and 64 Hz by a factor of 2."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee", "G1:strict", "G1:lockstep"]
+controls = ["NC-2725", "NC-2726", "NC-2727"]
 
 [[gate.part]]
 milestone = "M1"

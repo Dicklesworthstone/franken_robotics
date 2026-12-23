@@ -298,17 +298,17 @@ say what a gate has recorded.
 | GATE-CHRON-01             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-02             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-03             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 1 caught       | —            |
-| GATE-CHRON-04             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CHRON-04             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-CHRON-05             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-06             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-07             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-CHRON-08             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-09             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-CHRON-10             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-CHRON-11             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CHRON-10             | known-answer      | M1                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-CHRON-11             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-CHRON-12             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-13             | performance       | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CHRON-14             | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-CHRON-14             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-CORTEX-01            | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-CORTEX-02            | parity            | M2                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-CORTEX-03            | design-comparison | M4                                  | open                   |              | 0 of 2 caught       | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 177)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 173)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

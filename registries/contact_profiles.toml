@@ -10,19 +10,29 @@
 # the profile fails at its own step; that test checks the default's list on every run, and every
 # profile's with FROB_ENGINE_TRUTH_PROFILES=1.
 #
-# The default is round-newton, the setting RC2-01 shipped, and it fails ten laws. They switch off
-# no verb: `frob sim run` is the only verb that solves contact, and it does not refuse on them. Its
-# answer names the profile and its digest, so a reader can find this row. A wheeled, tracked or
-# sliding design run under round-newton gets the errors this row lists.
-# round-pgs-noslip-stiff passes all 28 within their allowances. It is not the default, for two
-# reasons:
-# - It climbs every lip 2.25 to 2.75 mm higher than friction allows, inside the 3 mm allowance.
-# - A G1 with loose joints falls fast enough under it for a wrist to pass its rated 22 rad/s, and
-#   the engine refuses that state, so `frob sim run` refuses the fall instead of reporting it
-#   (RC2-48).
+# The default is round-newton, the setting RC2-01 shipped, and it fails ten laws. A verb whose
+# answer names no laws, `frob sim run`, runs under the default and prints its name, digest and
+# failing laws: a wheeled, tracked or sliding design run there gets the errors its row lists. A verb
+# that names the laws its answer depends on runs under the first profile of `order` that fails none
+# of them, and prints that profile's name, digest, failing laws and defects. `frob eval compare
+# --task sill-crossing` names the lip laws (crates/frob-fsim/src/referee/sill.rs, `LAWS`), which only
+# round-pgs-noslip-stiff passes, so it runs there.
+# `order` is written here and never measured on the host, so that two hosts choose the same profile
+# and a cell's id does not depend on where it ran. It starts at the default and goes from fast to
+# slow per step: on one standing quadruped (RC2-12, a prototype outside this repository) plain
+# Newton made 14,081 steps a second, Newton with impratio 100 made 11,452, and PGS with no-slip passes
+# made 5,992. Each stiff variant follows its soft one; their rates are not measured. mjcf-silent is
+# what an MJCF file gets when it names nothing, and it is never chosen.
+# `defects` lists the open defects of a profile that no law of the battery fails on.
+# round-pgs-noslip-stiff passes all 28 within their allowances. It is not the default, because of
+# its two defects (RC2-48): it climbs every lip 2.25 to 2.75 mm higher than friction allows, inside
+# the 3 mm allowance, and a G1 with loose joints falls fast enough under it for a wrist to pass its
+# rated 22 rad/s, which the engine refuses, so `frob sim run` would refuse the fall instead of
+# reporting it.
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
 schema = "frob.contact-profiles/1"
 default = "round-newton"
+order = ["round-newton", "round-newton-impratio100", "round-newton-impratio100-stiff", "round-pgs-noslip", "round-pgs-noslip-stiff"]
 
 [[profile]]
 name = "mjcf-silent"
@@ -106,6 +116,7 @@ contact_timeconst_s = "0.01"
 step = "1/500"
 min_edge_radius_m = "0.002"
 failing_laws = []
+defects = ["RC2-48: every lip is climbed 2.25 to 2.75 mm higher than friction allows, inside the 3 mm allowance", "RC2-48: a loose G1 falls fast enough for a wrist to pass its rated 22 rad/s, a state the engine refuses"]
 note = "As round-pgs-noslip, with a contact half as soft: a quarter of the sinking."
 
 # The laws of crates/frob-fsim/tests/engine_truth.rs, each with the largest accepted difference from

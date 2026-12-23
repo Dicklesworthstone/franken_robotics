@@ -145,12 +145,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-TOOLCHAIN-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:acd6cef0484a70d39799222d992d4ed9735657a84966daf0e64b777da4be8e36"
+claim_id = "clm:2780b75f7dd6c2fe53a76ac59b0a75624009ee70195e63d4d0a7c0003b029405"
 section = "33.6"
 threshold = "T is chosen and recorded in `franken-stack.lock` and `rust-toolchain.toml`, in the order of preference of §33.13: (a) the suite's common nightly, (b) FrankenSim's present pin. The whole build graph (the core, the GPU annexes, `derive/frob-derive` and `surface/frob-mcp`) builds and tests on T; the matrix of §33.12 is recorded: which of the four nightlies in play compile `fs-qty`, the bedrock-direct list, the M1 closure and each of the other build sets. After this gate T moves only by a toolchain train"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-2790"]
 
 [[gate.part]]
 milestone = "M0"
@@ -163,12 +163,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:430ffc110e193d04a528cf80731b370a871f23aa48b041def6e7f637f9c48134"
+claim_id = "clm:c70a70f69f5840db21e815b7f4112d789418860a50faf4f74f25a3273b9589ec"
 section = "33.6"
 threshold = "A crate depending by path on `fs-ga`, `fs-mbd`, `fs-contact`, `fs-time` and `fs-query` passes `cargo check --all-targets` and reproduces the digest of a G1 forward-dynamics state at the pinned commit; the cold check fits one hour, 16 GiB and 8 cores; check times, peak memory, package count and sibling drift recorded"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2792", "NC-2793", "NC-2796", "NC-2797", "NC-2798"]
 
 [[gate.part]]
 milestone = "M0"
@@ -181,12 +181,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-02"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:122c001093f39087716b53200b1cb643ef0330fb87e8db94c240f532004ff75d"
+claim_id = "clm:c28510854fc60b1958a43d306c16999e648b0b05f1d1a85bbf663dc07202e9f0"
 section = "33.10"
 threshold = "Power ⟨wrench, twist⟩ is frame-invariant to 10⁻¹² relative; the analytic Jacobian agrees with central differences to 10⁻⁷ relative at 1,000 seeded configurations; a deliberately reversed adjoint fails at least three fixtures"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2808", "NC-2809"]
 
 [[gate.part]]
 milestone = "M0"
@@ -199,12 +199,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-03"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:4e5fe75857436fe9602860ead23e58e3d24fd840425ec7ac96d505fbe211b74d"
+claim_id = "clm:24d84f6f9345ac1c72b7ffe2df83ea8e4772d038f8195632fbc19afdb901d2a5"
 section = "33.10"
 threshold = "A two-joint arm's accelerations equal those from independently differentiated energy to 10⁻¹⁰; an offset inertial sensor's acceleration equals the rigid-point formula; scalar genericity, adjoint support and contact inputs recorded"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2810", "NC-2811", "NC-2812"]
 
 [[gate.part]]
 milestone = "M0"
@@ -217,12 +217,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-04"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:43f0a92e9a7fb1e2e44bd90254bd57de62ae46ec66d2888011b81805673f625d"
+claim_id = "clm:4e2df9a88087440a6e1d9927e2b952d8bceee3de4d2c5f9047dacea3ea1cadb9"
 section = "33.10"
 threshold = "A thin step lying between two clear endpoint poses is detected on 1,000 of 1,000 seeded sweeps; a set of 22 contacts returns a typed refusal"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2813", "NC-2814"]
 
 [[gate.part]]
 milestone = "M0"
@@ -235,12 +235,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-05"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:30521945df7756d6fec0e3c119053df2195924b532ed5a14aff3e2ad7137a428"
+claim_id = "clm:9fd8a596f0b6c70f91ae9c63c2f27dd6c61160376373d3bef3cfd580cc535bc6"
 section = "33.10"
 threshold = "Exact straight travel, the near-zero-curvature case of §33.11 row 2, wrapped against unwrapped headings, and incremental against one-shot integration to 10⁻¹². Until it passes, `planar_drive` is not an oracle"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2799", "NC-2800"]
 
 [[gate.part]]
 milestone = "M0"
@@ -253,12 +253,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-06"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:0a44186b40f7523ab376d286d022508e87128ef8dd3ff00db2b0b9020ea54795"
+claim_id = "clm:52af185e0184829d7ade59527351139bbd781cb0d4cbef00f03c830ea946b73d"
 section = "33.10"
 threshold = "The three probes of §33.11 row 1: the four combinations of advantage sign and clip side against finite differences to 10⁻³; the critic gradient against the current forward output; a packed sequence against separate replays, ratio 1 to 10⁻⁶. Until it passes upstream, neither file is a baseline"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2801", "NC-2802", "NC-2803"]
 
 [[gate.part]]
 milestone = "M0"
@@ -271,12 +271,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-07"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:56970f2ee8583978a61faa19075e8d347a42abc5a056f8daa07481837ce6d9d6"
+claim_id = "clm:353bacfc27448ba6cd28e8bb6966c05f7581d1b17c5e9768da87d3d55a3d0e42"
 section = "33.10"
 threshold = "The flat-to-edge-to-top transition returns the typed refusal through the airlock at the pin, and completes under witness migration with the energy ledger closed to its stated residual (§33.11 row 4)"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2815", "NC-2816", "NC-2817", "NC-2818", "NC-2819"]
 
 [[gate.part]]
 milestone = "M0"
@@ -298,12 +298,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-08"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:392850fd912d0ce4fe0dfecee96778a07108732e2c012aea248055a3dfd84393"
+claim_id = "clm:9126f6ee473d02fdcaae448bfb971aa8969e613897069b97bedaf98dbc26a351"
 section = "33.10"
 threshold = "A box-on-plane support query equals the closed form. A mesh-backed interior is not admitted by this test"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2820", "NC-2821"]
 
 [[gate.part]]
 milestone = "M0"
@@ -316,12 +316,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-09"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:b64c849c3ac00442ad83ca5f97c40090b2a8173a27fda087a0a506007d29562b"
+claim_id = "clm:0d156722ae586c14a6db2e56b6fa753ed46df637d004fe7ca819c28006ef9a54"
 section = "33.10"
 threshold = "Power across an interconnection sums to zero to 10⁻¹² relative; every pair parameter returns with its provenance record; a missing material pair is a refusal"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2822", "NC-2823", "NC-2824"]
 
 [[gate.part]]
 milestone = "M0"
@@ -334,12 +334,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-10"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:dd9a8cf00ae7974138f0ecdd0545a071f319b4d9cd27e8c4d9ef7925918e38b7"
+claim_id = "clm:c7d4642a9a98437488c411649d638ebc11a8ef9bd8e70d00997f66a892c90cc4"
 section = "33.10"
 threshold = "The implicit sensitivity of a 2×2 fixed point equals its closed form. Recorded scope: cyclic groups only, no contact-event derivatives"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2825", "NC-2826"]
 
 [[gate.part]]
 milestone = "M0"
@@ -352,12 +352,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-11"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:8944abb6f6b2f843df388d4e998a3519ea77fc2a27de8cbd5c9f24a254a5b5ed"
+claim_id = "clm:1b2f55fc5f5c9920addd0b6abdad9d2fdd8c9c2ac7a792279fb7349b54031be4"
 section = "33.10"
 threshold = "No dependency is added. One dialect source compiles through both preludes and matches its CPU twin (the test of GATE-SPARK-00)"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:cuda", "G1:metal"]
+controls = ["NC-2827", "NC-2828"]
 
 [[gate.part]]
 milestone = "M0"
@@ -424,12 +424,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-16"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:13f68d670f30676fe664f6ef9c157e79911b227982c6287926b01afde05f7df5"
+claim_id = "clm:5725d5e1274345cd59c754b56a9e7b154bc872b576ce12c4f1702bdb48d0c717"
 section = "33.9"
 threshold = "Incremental recomputation equals full recomputation on 10⁴ random edit sequences; an input missing from a key is caught by the shadow recompute within 64 hits"
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G3:host"]
+controls = ["NC-2829", "NC-2830"]
 
 [[gate.part]]
 milestone = "M1"
@@ -460,12 +460,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSIM-18"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:4dbaa635023bc013835a7b733ff78598070c9fb80dfad893ef635ae1313a0ec7"
+claim_id = "clm:c7eb2a156f5477940dc54070a2faf8020724448376f0fa078dc5dfa04913a71b"
 section = "33.6"
 threshold = "A 2,000-step G1 referee rollout submitted through the worker returns chunk digests equal, bit for bit, to the same job run in process; a worker killed mid-job and resubmitted returns the same result (§33.14)"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G5:referee"]
+controls = ["NC-2831", "NC-2832", "NC-2833"]
 
 [[gate.part]]
 milestone = "M0"
@@ -478,12 +478,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-ASUP-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:98dc60475f423c14bda54639f269ed0c6c4edc0a90342f43767c23934b356988"
+claim_id = "clm:8a3f27192d23ed2e851a5c85f43cc7e7ada589fa962f3822fa7abea7b75a2da4"
 section = "33.6"
 threshold = "`cargo tree -d` shows one asupersync package in each workspace, the same published version in all of them, and no binary links two. This is the gate that proves FD-ASUP-01"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2791", "NC-2805", "NC-2806", "NC-2807"]
 
 [[gate.part]]
 milestone = "M0"
@@ -514,12 +514,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSQL-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:da761d1283fef6807f87c60b73892e406f6e1b883ca4b8d0f1a70f5378b9a96a"
+claim_id = "clm:75b91b6da73f548c30768594a253452fd34b9d5ac9f57e96f53ffb452e90dba0"
 section = "33.6"
 threshold = "The ledger opens, writes, and recovers after a forced kill mid-write"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2794", "NC-2795"]
 
 [[gate.part]]
 milestone = "M0"
@@ -532,12 +532,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSQL-02"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:1ff12ced3bbe948d6e701184b479918cd9709d720ea5bc4a055d2526d5760cf2"
+claim_id = "clm:9c5d00b60eff7dcebae611d9d7efe543e7fb7a4c850d6d02376ffad012fd3a46"
 section = "33.6"
 threshold = "The memo store's eviction sequence equals the sibling policy's on 10 recorded traces of at least 10⁵ accesses"
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host"]
+controls = ["NC-2854", "NC-2855", "NC-2856", "NC-2857", "NC-2858"]
 
 [[gate.part]]
 milestone = "M1"
@@ -550,12 +550,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FT-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:30b896c8433f4b5d42f279d3472d542f3ff64a005195b486f47b4bb9d619c460"
+claim_id = "clm:4d895cbcc0c7ac8c0fb5bf5045a99cb0dd145f64f7fee84646703e3a6c6a7a1d"
 section = "33.6"
 threshold = "The gateway builds in the Metal annex, with FrankenTorch's `block` patch repeated at the annex root, and runs a kernel on this Mac"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:metal"]
+controls = ["NC-2834", "NC-2835"]
 
 [[gate.part]]
 milestone = "M0"
@@ -568,12 +568,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FT-02"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:690857d21bf8a80721272b724af3de0f86b1f2c2582a5d1e36b3b90760ad5ca8"
+claim_id = "clm:4c76d192cf014ca89103129dd808a7fe08f542df06b231934cd5ec61ee243400"
 section = "33.10"
 threshold = "A buffer stays resident across two command buffers; the gateway returns a completion receipt from the device; a device tag alone earns zero operator coverage"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:metal"]
+controls = ["NC-2836", "NC-2837", "NC-2838"]
 
 [[gate.part]]
 milestone = "M0"
@@ -586,12 +586,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-CUDA-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:1f1fe4c12f36c588145b5b4c52cd002a92c07a07ff38ad79d5884b8e5c6fbc44"
+claim_id = "clm:f639eedfe0beda01af0c599f189f2da1ad0f63f26b83431a2cb1713ec8327aef"
 section = "33.6"
 threshold = "The pinned `cudarc` builds without a CUDA toolkit, loads the driver on `trj`, and runs a kernel on both GPUs"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:cuda"]
+controls = ["NC-2839", "NC-2840"]
 
 [[gate.part]]
 milestone = "M0"
@@ -604,12 +604,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSYM-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:3b9b3b704dca19759b7ca8b954388e096f523394d7bb0634375c5ef103a616f0"
+claim_id = "clm:d4fd1ef7931cc45183444b7fd7719d0d8bbb31756dfd91c7642d0155bbaa95c2"
 section = "33.6"
 threshold = "`derive/` builds on T against the `fsym-*` crates by path, derives `K-cay-step`, and its certificate replays in the offline auditor"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:auditor"]
+controls = ["NC-2841", "NC-2842", "NC-2843", "NC-2844", "NC-2845", "NC-2846"]
 
 [[gate.part]]
 milestone = "M0"
@@ -622,12 +622,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FSYM-02"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:1db73deafef1ccb7319c90998b6dfc51929bf507000d243a8b580344f7b89197"
+claim_id = "clm:9854c7d245d748589d1f98f5582f88902539ff52b6c1a3a393839ebb8eda7caa"
 section = "33.10"
 threshold = "The planar two-link Jacobian compiles and agrees with closed forms at a regular and a singular configuration"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2847", "NC-2848", "NC-2849"]
 
 [[gate.part]]
 milestone = "M0"
@@ -676,12 +676,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FMCP-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:2afb5c3739ad1b7ffde5f0b0bc5b13e70f8c4eb5bbadee7c7c472ea76eda258e"
+claim_id = "clm:451ad18cc62d66886c08af292583142cabb8c4589018229ee7a76b76fc9be51b"
 section = "33.6"
 threshold = "`frob-mcp` builds in the core graph on T with exactly one asupersync package (`cargo tree -d` shows no duplicate), lists the tools generated from the verb registry, and passes the MCP protocol smoke test over stdio and HTTP"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2850", "NC-2851", "NC-2852"]
 
 [[gate.part]]
 milestone = "M0"
@@ -711,12 +711,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FNP-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:32d5ff2867ce84c36f606a3bc3b8ff22ca893f2e196ddf8b9f8b99a60d519fe9"
+claim_id = "clm:69d09369aa2785429bc79edfc059ca7766c17a721429e2b7596b8859a1d08807"
 section = "33.6"
 threshold = "An array file written through `fnp-io` reads back identically"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2853"]
 
 [[gate.part]]
 milestone = "M0"
@@ -729,12 +729,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FNP-02"
 kind = "admission"
 claim = "known-answer"
-claim_id = "clm:5418b29ce62511550340b5da3333c11f32ebf2eedd5f6598cb11a65fc4485e12"
+claim_id = "clm:9a651aa925348211b57a38cc876db8f3f85263e00818e460a04b98f97eb88540"
 section = "33.10"
 threshold = "The stride conversion at the interchange boundary reads element 3, not element 12, on the 2×2 case (§33.11 row 3)"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2804"]
 
 [[gate.part]]
 milestone = "M0"
@@ -852,12 +852,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-LEMMA-00"
 kind = "convergence"
 claim = "proof"
-claim_id = "clm:d964e7823330b147e0565f22313cc2b988ec21b2e104b1af0b6bf14ada5baaa8"
+claim_id = "clm:d88450198138c7e71f1ca2f57ef59ea4b122fef32e266516c7520f938b037956"
 section = "12.6"
 threshold = "T-01, T-03 and T-04 certified by FrankenSymPy for the M0 kernels; certificates replay offline."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:auditor"]
+controls = ["NC-2761"]
 
 [[gate.part]]
 milestone = "M0"
@@ -906,11 +906,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-LEMMA-03"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:d0d819e5b7a714fbe3c327e639897c256e9cb02853923fc5c9498b7dafb1f39b"
+claim_id = "clm:706c99d1707fe226728a18b2e6b8fb55af6dd439551451a778ee477bb4eb6cd1"
 section = "12.6"
 threshold = "Every proof kind in use has one specimen that `frob-verify` accepts and at least three mutations it rejects; the four stance mutations, an unknown kind with consistent hashes and a changed quantifier are all rejected; the binary has no dependency outside the standard library and runs in an empty environment."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G0:host", "G0:auditor", "G1:auditor"]
 controls = ["NC-1878", "NC-1879", "NC-1880", "NC-1881", "NC-1882", "NC-1883", "NC-1884"]
 
 [[gate.part]]
@@ -965,12 +965,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-LEMMA-04"
 kind = "convergence"
 claim = "proof"
-claim_id = "clm:58442580e581a3a3ff92496d79738326ab112327c44ce453fa4f92e5d9faeaeb"
+claim_id = "clm:b23888b606f301b7f94470cc34ab0f4435309d20f2fd5363336c199b9e470715"
 section = "12.6"
 threshold = "The first mission slice of §25 ships its inner cells and its exclusions as bundles; a re-check on a second machine accepts every one; the seeded-defect suite yields zero accepted false certificates. One accepted false certificate fails the gate."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:auditor"]
+controls = ["NC-2762"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1009,12 +1009,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-LEMMA-06"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:65bf07e686feb508467eeab316ea5760cd0217dac860f7e94c7786678d6ba3b0"
+claim_id = "clm:2aaacc0145d9caa0bb3a5d11acfd36e645e16440a40d5f178dbb0f1ce5c24555"
 section = "12.6"
 threshold = "Compile-fail tests show no conversion from a claim product to a factor and no constructor of `Proved` evidence outside `frob-lemma`; every artifact exported by the conformance suite carries the three flags, all false."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G0:auditor"]
+controls = ["NC-2763", "NC-2764", "NC-2765"]
 
 [[gate.part]]
 milestone = "M0"
@@ -6140,12 +6140,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-01"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:07c42b19420c8879cbdc08fc844b7409f7a6b8357e4593c38649930371e5ca86"
+claim_id = "clm:bf16ca8d985cec5af6e8cacbfd454322e3cbed26f41845bed5d4993781fe76e3"
 section = "34.13"
 threshold = "Seven plants in a scratch copy (an upward edge, an intra-layer edge against rank, a second asupersync package, an unregistered capsule, an edited generated file, a contract missing a section, a stale stack lock): each caught by the check that owns it and by no other; no failure on the clean tree."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G5:host"]
+controls = ["NC-2766"]
 
 [[gate.part]]
 milestone = "M0"
@@ -6158,12 +6158,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-02"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:d42167e2ad999fa3a41d1303b3528b8ec18956ff2a9af8fe2392be9b7007d017"
+claim_id = "clm:ab4a7b0a4ca0e43eac0d0f8c812ba4fb83afbb232a72f63e5b087f440750c22d"
 section = "34.13"
 threshold = "The format registry round trips of §34.9."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G3:host"]
+controls = ["NC-2767"]
 
 [[gate.part]]
 milestone = "M1"
@@ -6185,12 +6185,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-03"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:e01b6018fe1f49b05da399306d60567cc373830f5978c399684dc1b82c36a7b0"
+claim_id = "clm:f7f324199463c522d757fe939479e30df71b8ea93993531ff6c9105a529e66cd"
 section = "34.13"
 threshold = "The auditor's independence, §34.11."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:auditor"]
+controls = ["NC-2768"]
 
 [[gate.part]]
 milestone = "M1"
@@ -6203,12 +6203,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-04"
 kind = "convergence"
 claim = "performance"
-claim_id = "clm:90679d814fe0435bdca41df1a365386925de8571f37ca30547639246353eca2c"
+claim_id = "clm:97eeb64452ce10e099768ebe954e64d5bbe329554cdbb5c8dc031ad99b02ba6e"
 section = "34.13"
 threshold = "The six checks together finish in at most 60 seconds on a warm tree, so that they are run and not skipped."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-2769"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8063,12 +8063,12 @@ scope_kind = "cell"
 id = "GATE-WS-05"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:39a6315e100c7f5778049dad155cf6c4d8101104ed4271bba58b9d09f6775e61"
+claim_id = "clm:2c45ee9171aca066050a1b70986ded20ba9790c8e44df905e32a6a06e1d6c788"
 section = "34.14"
 threshold = "A golden corpus of 10³ artifacts, including duplicates that differ only by escapes at depths 1 to 8, integers at 2⁵³ ± 1, non-printable identifiers, and decimals whose nearest double differs between parsers: every duplicate and every bad identifier is refused on both surfaces before a job identifier exists; canonical digests are identical across the four feature combinations; the mutant writer that serializes a library map fails under `preserve_order`."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-2770", "NC-2771"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8081,12 +8081,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-06"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:e9576dc4bdd3c11b0adfe6c397dd06b1af955027b73d9cff907ab469d4b95922"
+claim_id = "clm:9fd8e3c8fe4fa684363216800ca915550aa08f0be9ba75638f0b8c3c2b3c896d"
 section = "33.17"
 threshold = "The mixed-wrench probe passes and its unconverted mutant fails; the planted sampler is rejected by rule P-12; `xtask check-deps` reports exactly one `serde_json` version per binary and fails a graph that adds `ftx-drape` to the core workspace; the Metal language version and the 64-bit atomic probe are recorded in the fingerprint."
 milestone = "M0"
-tier = ["unassigned"]
-controls = ["NC-2616"]
+tier = ["G1:host", "G1:metal"]
+controls = ["NC-2616", "NC-2772"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8108,12 +8108,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-07"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:4634f3db58dff5fb381a2115f16bdcee566030d215d3c4592a7da0d1d474b9a4"
+claim_id = "clm:16f9b40cbc4380d148fd4d53c1fa7c1b002eef444e69cb4842fce682e90cdf2e"
 section = "41.5"
 threshold = "Each of the four planted instances raises its named signal in 100 of 100 runs; `xtask check-deps` resolves the graph with every feature group enabled and fails on the planted second pin; no row of the register lacks a planted instance."
 milestone = "M0"
-tier = ["unassigned"]
-controls = ["NC-2616"]
+tier = ["G0:host"]
+controls = ["NC-2616", "NC-2773", "NC-2774"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8143,12 +8143,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-09"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:eb2bfcc60374c171972fbcf55bfbc052e98d9b996073b86aa4cf4715f52bf79d"
+claim_id = "clm:38d719558ac27bb69c259727cde1b184003af70aa65bd8fa6f9dff614e8645ba"
 section = "33.18"
 threshold = "Each of the six admission tests is recorded at the pin with its result: the roll-up of 31.96314202 kg; the refusal at 33 m and the agreement at 1 m to 10⁻¹², with the closed form returning ∓16.5 m; the signed motion witness for both transformer entry points; the arc fixture; the two `fs-sos` probes compared with exact evaluation; the two-plane ray fixture. A probe that now passes upstream is recorded as fixed and its interim posture is reviewed."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2779"]
 
 [[gate.part]]
 milestone = "M0"
@@ -8342,13 +8342,13 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-WS-08"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:7347f9132234fdd9d078b066b6bcd8387e53207e820d47791f8fa973e890b8a3"
+claim_id = "clm:36cccf44b67efcd8db64cf2408d59ed0810730c891fe86e1ff59153cdb903788"
 section = "47.4"
 threshold = "A release manifest with four planted cells is rejected on each: a device cell backed only by a CPU receipt; a device cell whose receipt records a fallback on one stage; a comparison cell whose incumbent figure is published and not re-measured; a cell whose study ended `inconclusive` and is listed as a capability."
 milestone = "M1"
 recurring = true
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-2775", "NC-2776", "NC-2777", "NC-2778"]
 
 [[gate.part]]
 milestone = "M1"
@@ -9893,7 +9893,7 @@ recurring = false
 needs = "simulator"
 blocks_exit = true
 tier = ["G1:host"]
-controls = []
+controls = ["NC-2780"]
 
 [[gate.part]]
 milestone = "M0"
@@ -9916,7 +9916,7 @@ recurring = false
 needs = "simulator"
 blocks_exit = true
 tier = ["G1:host"]
-controls = []
+controls = ["NC-2781"]
 
 [[gate.part]]
 milestone = "M0"
@@ -9939,7 +9939,7 @@ recurring = false
 needs = "simulator"
 blocks_exit = true
 tier = ["G1:host"]
-controls = []
+controls = ["NC-2782", "NC-2783", "NC-2784", "NC-2785", "NC-2786", "NC-2787", "NC-2788", "NC-2789"]
 
 [[gate.part]]
 milestone = "M1"

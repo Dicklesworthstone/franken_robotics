@@ -1,5 +1,11 @@
 /** Dedicated on-device BADAS 3.10.0 worker. init supplies a pinned same-origin manifest, followed by frob.kitchen.crew/1 packets. */
 import {checkEncoder, prepareEncoder} from './badas_encoder.mjs';
+import {
+  WGSL_GRAPH_NAMES,
+  WGSL_SCHEMA,
+  checkWgslManifest,
+  prepareWgslPredictor,
+} from './badas_wgsl_engine.mjs';
 
 const CHECKPOINT = 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7';
 const FP32_MANIFEST = '18889600c80a136f3fc54ce32e39c4151d37d20e89d4ffb3ae6c7dc9330320d6';
@@ -166,17 +172,21 @@ export async function downloadGraph(g, name, url, progress, idleMs) {
 }
 
 export function validateManifest(m) {
+  const wgsl = m?.schema === WGSL_SCHEMA;
   const packed = m?.schema === 'frob.badas.webgpu/2';
-  const names = packed ? PACKED_NAMES : GRAPH_NAMES;
+  const names = wgsl ? WGSL_GRAPH_NAMES : packed ? PACKED_NAMES : GRAPH_NAMES;
   if (
-    (packed ? m.source_sha256 !== FP32_MANIFEST : m?.schema !== 'frob.badas.webgpu/1' || m.precision !== 'fp32') ||
+    (wgsl || packed
+      ? m.source_sha256 !== FP32_MANIFEST
+      : m?.schema !== 'frob.badas.webgpu/1' || m.precision !== 'fp32') ||
     m.model_id !== MODEL ||
     m.checkpoint_sha256 !== CHECKPOINT ||
     !m.graphs ||
     Object.keys(m.graphs).length !== names.length
   )
     throw Error('Expected the released FP32 BADAS 3.10.0 graph set or its pinned quantized export');
-  if (packed) checkEncoder(m);
+  if (wgsl) checkWgslManifest(m);
+  else if (packed) checkEncoder(m);
   for (const name of names) {
     const g = m.graphs[name];
     if (
@@ -208,6 +218,7 @@ export async function loadModel(message, post) {
   if ((await hash(manifestBytes)) !== message.manifest_sha256) throw Error('Model manifest SHA-256 mismatch');
   const manifest = validateManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
   const {graphs} = manifest;
+  const wgsl = manifest.schema === WGSL_SCHEMA;
   const packed = manifest.schema === 'frob.badas.webgpu/2';
   progress(post, 'loading', 'adapter');
   const adapter = await navigator.gpu?.requestAdapter();
@@ -276,6 +287,29 @@ export async function loadModel(message, post) {
     return graph;
   }
 
+  if (wgsl) {
+    const predictor = await prepareWgslPredictor(
+      ort, adapter, manifest, acquire,
+      (stage, graph) => progress(post, 'loading', stage, graph),
+      {maxBatch: message.realtime === true ? 1 : 4},
+    );
+    const report = (stage, graph, robotId) => progress(post, 'inference', stage, graph, robotId);
+    const predict = async (clips) => {
+      const jobs = clips.map((clip) => ({ ...clip, speed: Math.fround(clip.frames.at(-1).speed) }));
+      report('batch-start');
+      try {
+        if (!jobs.some((job) => job.current())) return jobs.map(() => undefined);
+        return await predictor.runBatch(jobs, {
+          normalize, clipBlake3, decodeHeads, blake3, onStage: report,
+        });
+      } finally {
+        report('batch-end');
+      }
+    };
+    predict.close = predictor.close;
+    predict.precision = predictor.precision;
+    return predict;
+  }
   if (packed) {
     const resident = await prepareEncoder(ort, manifest, acquire,
       (stage, graph) => progress(post, 'loading', stage, graph), message.arithmetic === 'f16');

@@ -189,6 +189,8 @@ def validate_external_review(
         ]
         prefetched_blobs = _batch_read_files_at_commit(repo_root, reviewed_commit, all_mat_paths)
     seen_codes: set[str] = set()
+    seen_log_rounds: set[int] = set()
+    last_log_round_by_code: dict[str, int] = {}
     seen_finding_ids: set[str] = set()
     round_summaries: list[dict[str, Any]] = []
     total_materials = 0
@@ -202,8 +204,19 @@ def validate_external_review(
         if not code:
             errors.append(f"round[{idx}]: missing code")
             continue
-        if code in seen_codes:
-            errors.append(f"round[{idx}]: duplicate code {code!r}")
+        rl_round = rnd.get("review_log_round")
+        if not isinstance(rl_round, int) or isinstance(rl_round, bool) or rl_round < 1:
+            errors.append(f"round[{code}]: review_log_round must be a positive integer")
+        else:
+            if rl_round in seen_log_rounds:
+                errors.append(f"round[{code}]: duplicate review_log_round {rl_round}")
+            seen_log_rounds.add(rl_round)
+            prev_n = last_log_round_by_code.get(code)
+            if prev_n is not None and rl_round <= prev_n:
+                errors.append(
+                    f"round[{code}]: repeated round review_log_round {rl_round} must exceed prior {prev_n}"
+                )
+            last_log_round_by_code[code] = rl_round
         seen_codes.add(code)
 
         indep = str(rnd.get("independence_statement", ""))
@@ -344,8 +357,14 @@ def validate_external_review(
             errors.append("flagship counterexample recomputation mismatch")
 
     owner_proceed = str(doc.get("owner_proceed_decision", "")).strip()
+    latest_by_code: dict[str, dict[str, Any]] = {}
+    for rs in round_summaries:
+        rn = rs.get("review_log_round")
+        prev = latest_by_code.get(rs["code"])
+        if prev is None or (isinstance(rn, int) and isinstance(prev.get("review_log_round"), int) and rn > prev["review_log_round"]):
+            latest_by_code[rs["code"]] = rs
     core_rounds_meet_stop = all(
-        rs["stop_rule_met"] for rs in round_summaries if rs["code"] in REQUIRED_ROUNDS
+        c in latest_by_code and latest_by_code[c]["stop_rule_met"] for c in REQUIRED_ROUNDS
     )
     review_complete = (
         len(errors) == 0

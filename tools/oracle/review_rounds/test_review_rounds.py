@@ -238,6 +238,96 @@ unit = "U00"
         )
         self.assertFalse(rep_noind["ok"])
 
+        # Forged stop_rule_met=true on a round with >3 majors fails validation and blocks completion
+        forged_path = work / "forged_stop.toml"
+        extra_majors = "\n".join(
+            f'''[[round.finding]]
+id = "M-0{k}"
+severity = "major"
+location = "EPIC-PROGRAM"
+bead = "EPIC-PROGRAM"
+bead_status_at_review = "open"
+statement = "s"
+evidence = "e"
+replacement = "r"
+disposition = "deferred"
+disposition_ref = "EPIC-PROGRAM (M0)"
+status = "open"
+'''
+            for k in (2, 3, 4)
+        )
+        forged_toml = clean_toml.replace(
+            "counts = { critical = 0, major = 1, minor = 0 }",
+            "counts = { critical = 0, major = 4, minor = 0 }",
+            1,
+        ).replace(
+            'status = "closed"\n\n[[round]]',
+            f'status = "closed"\n\n{extra_majors}\n[[round]]',
+            1,
+        )
+        forged_path.write_text(forged_toml, encoding="utf-8")
+        rep_forged = validate_external_review(
+            REPO_ROOT, external_review_toml=forged_path, check_digests=False, check_review_log=False
+        )
+        self.assertFalse(rep_forged["ok"])
+        self.assertFalse(rep_forged["review_complete"])
+
+        # Appending a clean repeat Round A (higher review_log_round) stands in for an initial failing Round A,
+        # while an open critical in the initial run still blocks review_complete.
+        repeat_round_a = f'''
+[[round]]
+code = "A"
+review_log_round = 29
+date = "2026-12-23"
+title = "Round A (repeat)"
+reviewer_role = "External reviewer"
+independence_statement = "Text was authored by Claude; reviewer did not write it."
+charter = ["Q1"]
+counts = {{ critical = 0, major = 0, minor = 0 }}
+stop_rule_met = true
+
+[[round.material]]
+key = "EPIC-PROGRAM"
+path = "planning/fable/beads/defs/U00/EPIC-PROGRAM.md"
+sha256 = "{mat_sha}"
+milestone = "M0"
+unit = "U00"
+'''
+        failing_initial = (
+            clean_toml
+            .replace("counts = { critical = 0, major = 1, minor = 0 }", "counts = { critical = 1, major = 0, minor = 0 }", 1)
+            .replace("stop_rule_met = true", "stop_rule_met = false", 1)
+            .replace('severity = "major"', 'severity = "critical"', 1)
+        )
+        repeat_ok_path = work / "repeat_ok.toml"
+        repeat_ok_path.write_text(failing_initial + repeat_round_a, encoding="utf-8")
+        rep_repeat = validate_external_review(
+            REPO_ROOT, external_review_toml=repeat_ok_path, check_digests=False, check_review_log=False
+        )
+        self.assertTrue(rep_repeat["ok"], rep_repeat["errors"])
+        self.assertTrue(rep_repeat["review_complete"])
+
+        repeat_open_crit_path = work / "repeat_open_crit.toml"
+        repeat_open_crit_path.write_text(
+            failing_initial.replace('status = "closed"', 'status = "open"', 1) + repeat_round_a,
+            encoding="utf-8",
+        )
+        rep_repeat_open = validate_external_review(
+            REPO_ROOT, external_review_toml=repeat_open_crit_path, check_digests=False, check_review_log=False
+        )
+        self.assertTrue(rep_repeat_open["ok"], rep_repeat_open["errors"])
+        self.assertFalse(rep_repeat_open["review_complete"])
+
+        repeat_bad_order_path = work / "repeat_bad_order.toml"
+        repeat_bad_order_path.write_text(
+            failing_initial + repeat_round_a.replace("review_log_round = 29", "review_log_round = 24"),
+            encoding="utf-8",
+        )
+        rep_repeat_bad = validate_external_review(
+            REPO_ROOT, external_review_toml=repeat_bad_order_path, check_digests=False, check_review_log=False
+        )
+        self.assertFalse(rep_repeat_bad["ok"])
+
     def test_all_three_planted_process_controls_caught(self) -> None:
         base_dir = Path(os.environ.get("BIG_SCRATCH") or os.environ.get("TMPDIR") or tempfile.gettempdir())
         for plant in ("wrong-constant", "undefined-symbol", "contradicted-dependency"):

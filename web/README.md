@@ -94,7 +94,7 @@ The Unitree G1 is drawn from Unitree’s own description of it: `g1_29dof_rev_1_
 
 The worker uses `empiricearth/badas-3.0@3.10.0`. The site installer verifies the 42 original FP32 graphs, then packs the six large matrices in each of the 40 encoder layers into K-axis grouped asymmetric 7-bit weights (group size 128, FP16 min and scale) and compresses `stem.onnx` and `heads.onnx` with per-channel uint8 `DequantizeLinear` (schema `frob.badas.webgpu/3`, 935,740,312 graph bytes across 42 parts). All LayerNorms, biases, 3D RoPE, FlashAttention-2, exact GELU, residuals, stem and heads execute in FP32 precision.
 
-The Pure-WGSL encoder (`web/static/kitchen/badas_wgsl_engine.mjs`) keeps all 40 layers resident on a dedicated WebGPU device, automatically uses hardware 8×8×8 FP32 `subgroup_matrix` kernels where supported (falling back to portable WebGPU 1.0 tiled FP32 kernels otherwise), yields every 5 layers to keep 3D rendering fluid, and sizes activation scratch for single-camera realtime mode (`B=1`, 147 MiB scratch) or multi-camera lockstep batches (`B<=4`). On 64 archived Chrome WebGPU clips (`verify_badas_quantization.mjs --check-cache`), `wgsl-q7a128-f32` matched FP32 on 64/64 (100.0%) trajectory modes, 63/64 (98.44%) joint mode + risk-band decisions (7.46 mm mean selected-path displacement over 6.4 s, 0 missed visual brakes out of 139), cold-loaded in 2.84 s (1.48 s warm Cache Storage reload), and ran at 638.7 ms warm median per clip. Schema `frob.badas.webgpu/2` (`badas_encoder.mjs`) and `frob.badas.webgpu/1` (FP32 reference) remain supported in the worker.
+The Pure-WGSL encoder (`web/static/kitchen/badas_wgsl_engine.mjs`) keeps all 40 layers resident on a dedicated WebGPU device, automatically uses hardware 8×8×8 FP32 `subgroup_matrix` kernels where supported (falling back to portable WebGPU 1.0 tiled FP32 kernels otherwise), yields every 5 layers to keep 3D rendering fluid, and sizes activation scratch for single-camera realtime mode (`B=1`, 147 MiB scratch) or multi-camera lockstep batches (`B<=4`). On 64 archived Chrome WebGPU clips (`verify_badas_quantization.mjs --check-cache`), `wgsl-q7a128-f32` matched FP32 on 64/64 (100.0%) trajectory modes, 63/64 (98.44%) joint mode + risk-band decisions (7.46 mm mean selected-path displacement over 6.4 s, 0 missed visual brakes out of 139), cold-loaded in 2.84 s (1.48 s warm Cache Storage reload), and ran at 638.7 ms warm median per clip. On 24 fresh world-safety motion clips (`--check-motion`), it matched FP32 on 24/24 (100.0%) mode and risk decisions (0 missed visual brakes out of 72) with 0.3935 m mean 6.4 s displacement error against executed motion versus 0.3924 m for FP32 (+0.27%, `withinFivePercent: true`; 0.3519 m constant body twist). Schema `frob.badas.webgpu/2` (`badas_encoder.mjs`) and `frob.badas.webgpu/1` (FP32 reference) remain supported in the worker.
 
 The first site build still needs the 4.11 GB reference. Set `FROB_BROWSER_CHECKPOINT_DIR` to the directory containing its pinned `manifest.json` and parts to work offline with runtime and license files already cached. The installer caches the compact release separately. `?badas=fp32` selects the reference in the browser. Existing `?evaluation=lockstep` URLs also use FP32. Use `?evaluation=lockstep&badas=webgpu` for the compact model on the same clock.
 
@@ -148,7 +148,7 @@ With the launcher running, this check clicks through from the landing page in Ch
 
 ```sh
 node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimus \
-  --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie
+  --renderer WebGL2 --physics rust-wasm-delassus-frob-lie
 ```
 
 Add `--live-start` to delay the first model request and verify that physics and the eye preview advance before the weights arrive. It also checks two fresh control applications per camera, pausing after inference, mobile cancellation, desktop Data Saver and the response to a corrupt manifest. Add `--peer quad-arm --video kitchen-camera.webm` to record Optimus, switch to the arm-dog, and watch a fresh prediction arrive through the dog's eye view.
@@ -166,7 +166,7 @@ The original patrol has a controlled physical replay. This command runs the same
 ```sh
 node tools/kitchen_demo/verify_weighted_camera.mjs --robot optimus \
   --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus' \
-  --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie --compare-motion
+  --renderer WebGL2 --physics rust-wasm-delassus-frob-lie --compare-motion
 ```
 
 For a closed-loop comparison, start the trained launcher and run the paired patrol. Each arm starts from the same pose and route. Both run the checkpoint on their own subsequent images. One arm observes the proposals, and the other applies them behind the same safety shield. The evaluator checks the first RGB clip and inference identities, then reports goal progress, minimum clearance, shield activity and sampled bumper force. Omit `--hazard` for the dry patrol, or choose `wet_floor` or `speedrack_aisle`. Eight windows span 16 simulated seconds.

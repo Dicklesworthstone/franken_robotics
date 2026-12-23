@@ -2440,7 +2440,7 @@ fn tournament_verdict(
             reason: format!("{} has no class report at {due}", clause.source),
         });
     };
-    let mut confirmed = 0_i128;
+    let mut confirmed = 0_i64;
     let mut unrun = Vec::new();
     for name in &bet.classes {
         let observation = part.class_observations.get(name).filter(|obs| {

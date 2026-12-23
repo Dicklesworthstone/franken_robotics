@@ -15,6 +15,14 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use frob_conformance::external_review::{
+    EXTERNAL_REVIEW_SCHEMA, ExternalDisposition, ExternalFinding, ExternalFindingStatus,
+    ExternalReview, ExternalSeverity, RULE_APPLIED_REF_MISSING, RULE_DISPOSITION_MISSING,
+    RULE_INDEPENDENCE_MISSING, RULE_MATERIAL_DIGEST_INVALID, RULE_MATERIAL_DIGEST_MISSING,
+    review_complete, validate_against_review_log as validate_external_against_review_log,
+    validate_dispositions, validate_external_review, validate_independence,
+    validate_material_digests,
+};
 use frob_conformance::late_review::{
     BLOCKED_BY_REVIEW_LABEL, BeadState, EXPECTED_MECHANISM_COUNT, FindingDisposition,
     FindingStatus, LATE_REVIEW_SCHEMA, LATE_REVIEW_TOML_PATH, LateFinding, LateReview,
@@ -961,4 +969,187 @@ fn critical_finding_blocks_ready_label() {
         v_closed.is_empty(),
         "closed critical finding must not block ready bead, got {v_closed:?}"
     );
+}
+
+fn synthetic_clean_external_review(base: &ExternalReview) -> ExternalReview {
+    let mut clean = base.clone();
+    clean
+        .rounds
+        .retain(|r| matches!(r.code.as_str(), "A" | "B" | "C"));
+    for round in &mut clean.rounds {
+        round.findings.clear();
+        round.counts.critical = 0;
+        round.counts.major = 0;
+        round.counts.minor = 0;
+        round.stop_rule_met = true;
+    }
+    clean
+}
+
+#[test]
+fn round_has_material_digests() {
+    let root = repo_root();
+    let ext = ExternalReview::load(&root).expect("docs/provenance/external_review.toml must load");
+    assert_eq!(ext.schema, EXTERNAL_REVIEW_SCHEMA);
+    assert!(
+        validate_material_digests(&ext).is_empty(),
+        "committed external_review.toml failed material digest check: {:?}",
+        validate_material_digests(&ext)
+    );
+    assert!(
+        validate_external_review(&ext).is_empty(),
+        "committed external_review.toml failed structural checks: {:?}",
+        validate_external_review(&ext)
+    );
+    let log = ReviewLog::load(&root).expect("load docs/provenance/review_log.toml");
+    let link_v = validate_external_against_review_log(&ext, &log);
+    assert!(
+        link_v.is_empty(),
+        "review_log.toml Rounds 25..28 out of sync with external_review.toml: {link_v:?}"
+    );
+
+    // Negative control 1: empty material list fails with RULE_MATERIAL_DIGEST_MISSING.
+    let mut empty_mats = ext.clone();
+    empty_mats.rounds[0].materials.clear();
+    let v_empty = validate_material_digests(&empty_mats);
+    assert!(
+        v_empty
+            .iter()
+            .any(|v| v.rule == RULE_MATERIAL_DIGEST_MISSING),
+        "empty material list must fail with {RULE_MATERIAL_DIGEST_MISSING}, got {v_empty:?}"
+    );
+
+    // Negative control 2: malformed digest fails with RULE_MATERIAL_DIGEST_INVALID.
+    let mut bad_hex = ext;
+    bad_hex.rounds[0].materials[0].sha256 = "not-a-sha256".to_owned();
+    let v_bad = validate_material_digests(&bad_hex);
+    assert!(
+        v_bad.iter().any(|v| v.rule == RULE_MATERIAL_DIGEST_INVALID),
+        "malformed sha256 must fail with {RULE_MATERIAL_DIGEST_INVALID}, got {v_bad:?}"
+    );
+}
+
+#[test]
+fn finding_without_disposition_fails() {
+    let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
+    assert!(
+        validate_dispositions(&ext).is_empty(),
+        "committed external_review.toml has undispositioned findings: {:?}",
+        validate_dispositions(&ext)
+    );
+
+    let mut missing = ext;
+    missing.rounds[0].findings[0].disposition = None;
+    let violations = validate_dispositions(&missing);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.rule == RULE_DISPOSITION_MISSING),
+        "finding without disposition must fail with {RULE_DISPOSITION_MISSING}, got {violations:?}"
+    );
+    assert!(
+        !review_complete(&missing),
+        "finding without disposition must keep review_complete() false"
+    );
+}
+
+#[test]
+fn critical_finding_open_blocks() {
+    let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
+    // Committed N00-30 log carries genuine open critical findings and therefore MUST NOT
+    // report review_complete() == true until the lead applies fixes or owner signs off.
+    assert!(
+        ext.open_critical_count() > 0,
+        "committed external_review.toml records real open critical findings from Rounds A-C"
+    );
+    assert!(
+        !review_complete(&ext),
+        "open critical findings in committed external_review.toml must keep review_complete() false"
+    );
+
+    // Positive control: synthetic clean Rounds A, B, C meeting the stop rule complete cleanly.
+    let clean = synthetic_clean_external_review(&ext);
+    assert!(
+        review_complete(&clean),
+        "synthetic clean external review must report review_complete() == true"
+    );
+
+    // Negative control (N00-30 test plan): a synthetic log with one open critical finding
+    // makes review_complete() false.
+    let mut one_crit = clean;
+    one_crit.rounds[0].counts.critical = 1;
+    one_crit.rounds[0].stop_rule_met = false;
+    one_crit.rounds[0].findings.push(ExternalFinding {
+        id: "SYNTH-CRIT-01".to_owned(),
+        severity: ExternalSeverity::Critical,
+        location: "BET-14 Technical approach".to_owned(),
+        bead: "BET-14".to_owned(),
+        bead_status_at_review: "open".to_owned(),
+        statement: "Planted open critical finding for N00-30 negative control".to_owned(),
+        evidence: "Recomputation witness".to_owned(),
+        replacement: "Fix formula".to_owned(),
+        disposition: Some(ExternalDisposition::Deferred),
+        disposition_ref: "lead-staging:BET-14 (M0)".to_owned(),
+        status: ExternalFindingStatus::Open,
+    });
+    assert!(
+        !review_complete(&one_crit),
+        "synthetic log with one open critical finding must make review_complete() false"
+    );
+}
+
+#[test]
+fn applied_finding_needs_change_reference() {
+    let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
+    let mut clean = synthetic_clean_external_review(&ext);
+    clean.rounds[0].counts.minor = 1;
+    clean.rounds[0].findings.push(ExternalFinding {
+        id: "SYNTH-APP-01".to_owned(),
+        severity: ExternalSeverity::Minor,
+        location: "N00-17".to_owned(),
+        bead: "N00-17".to_owned(),
+        bead_status_at_review: "closed".to_owned(),
+        statement: "Applied clarification".to_owned(),
+        evidence: "Verified wording".to_owned(),
+        replacement: "Updated wording".to_owned(),
+        disposition: Some(ExternalDisposition::Applied),
+        disposition_ref: String::new(),
+        status: ExternalFindingStatus::Closed,
+    });
+
+    let v_missing = validate_dispositions(&clean);
+    assert!(
+        v_missing
+            .iter()
+            .any(|v| v.rule == RULE_APPLIED_REF_MISSING && v.subject == "SYNTH-APP-01"),
+        "applied finding without change reference must fail with {RULE_APPLIED_REF_MISSING}, got {v_missing:?}"
+    );
+    assert!(!review_complete(&clean));
+
+    clean.rounds[0].findings[0].disposition_ref = "commit:154015c7".to_owned();
+    assert!(
+        validate_dispositions(&clean).is_empty(),
+        "applied finding with non-empty change reference must pass"
+    );
+    assert!(review_complete(&clean));
+}
+
+#[test]
+fn independence_statement_present() {
+    let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
+    assert!(
+        validate_independence(&ext).is_empty(),
+        "committed external_review.toml failed independence checks: {:?}",
+        validate_independence(&ext)
+    );
+
+    let mut missing = ext.clone();
+    missing.rounds[1].independence_statement = "Independent reviewer checked math.".to_owned();
+    let v = validate_independence(&missing);
+    assert!(
+        v.iter()
+            .any(|x| x.rule == RULE_INDEPENDENCE_MISSING && x.subject == "round:B"),
+        "independence statement omitting author or non-authorship must fail with {RULE_INDEPENDENCE_MISSING}, got {v:?}"
+    );
+    assert!(!review_complete(&missing));
 }

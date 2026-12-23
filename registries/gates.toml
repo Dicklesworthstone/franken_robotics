@@ -3800,11 +3800,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-ARENA-03"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:9b688e6132dd5c7c09254d7d13d113a3c8535a19eb31dc9247ca909ddef5c077"
+claim_id = "clm:0aa4d8b64015e811256ad2e8899541b4f0a6c27447613ebe456b386ae4544e7b"
 section = "24.17"
 threshold = "Monitors: the three evaluators agree bit for bit on 10⁶ random traces per operator, including multi-rate signals and windows with rounding; every requirement-language refusal of §24.14 (FROB-REF-520, -535, -536, -523, -538, -525, -526, -539 and -528) is triggered by its planted task file."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:cuda", "G1:metal", "G3:host", "G5:host"]
 controls = ["NC-1417", "NC-1419", "NC-1420"]
 
 [[gate.part]]

@@ -50,7 +50,10 @@ compare() {
 e2e_step compare "Both carts over ${WORLDS} sill worlds, each at two step lengths"
 compare main "${A}" "${B}" --worlds "${WORLDS}"
 e2e_assert_json main_completed /result/outcome completed
-e2e_assert_json main_contact_profile /result/contact_profile/name round-newton
+# A crossing depends on the lip laws, which the default (round-newton) fails: the comparison runs
+# under the first profile of the registry's order that passes them (RC2-12, step 4).
+e2e_assert_json main_contact_profile /result/contact_profile/name round-pgs-noslip-stiff
+e2e_assert_json main_profile_needs_lip /result/contact_profile/needs/1 lip.front-0.7
 main_digest="$(e2e_get /result/digest)"
 python3 - main.json <<'PY' > main.summary
 import json, sys

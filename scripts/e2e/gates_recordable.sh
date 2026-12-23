@@ -36,25 +36,52 @@ def require(condition, reason):
     if not condition:
         sys.exit(f"{gate} ({tier}): {reason}")
 
+def distinct_fields(pairs):
+    obj = {}
+    for name, value in pairs:
+        require(name not in obj, f"duplicate receipt field {name}")
+        obj[name] = value
+    return obj
+
 rows = [line.split("\t") for line in Path(table).read_text().splitlines()
         if line.startswith("gate\t")]
 matches = [r for r in rows if len(r) == 5 and r[2] == gate]
 require(len(matches) == 1, "missing or duplicate gate in registry table")
 _, milestone, _, targets, controls = matches[0]
-require(tier in {s.split(":")[0] for s in targets.split(",")}, "unregistered tier")
-expected = [c.split("=")[0] for c in controls.split(",") if c.endswith("=runnable")]
-require(expected and len(set(expected)) == len(expected), "no unique runnable controls")
-doc = json.loads(Path(receipt).read_bytes())
+sites = {s.partition(":")[2] for s in targets.split(",") if s.startswith(tier + ":")}
+require(sites and "" not in sites, "unregistered tier")
+registered = {}
+for pair in controls.split(","):
+    nc, _, state = pair.partition("=")
+    require(nc and nc not in registered, f"missing or duplicate control {nc}")
+    require(state in {"runnable", "not-yet-due"}, f"{nc} has status {state} at {milestone}")
+    registered[nc] = "caught" if state == "runnable" else "not-yet-due"
+expected = [nc for nc, result in registered.items() if result == "caught"]
+require(expected, "no runnable controls")
+doc = json.loads(Path(receipt).read_bytes(), object_pairs_hook=distinct_fields)
 require(doc["schema"] == "frob.gauntlet.receipt/1" and doc["filter"] == gate
-        and doc["tier"] == tier and doc["seed"] == int(seed), "wrong receipt identity")
-require(doc["entries"] and not doc.get("planted"), "empty or mutant child receipt")
+        and doc["tier"] == tier and type(doc["seed"]) is int and doc["seed"] == int(seed),
+        "wrong receipt identity")
+require(doc["entries"] and "planted" not in doc, "empty or mutant child receipt")
+require(any(e.get("site") in sites for e in doc["entries"]), "no entry at a registered site")
+# The gate filter selects only contributing entries. A passing line cannot
+# override a skipped, failed or reduced contributor.
+require(all(e.get("outcome") == "pass" and "reduced" not in e for e in doc["entries"]),
+        "partial or failed entry in a passing gate")
 lines = [g for g in doc["gates"] if g["id"] == gate]
 require(len(lines) == 1 and lines[0]["line"] == "pass" and not lines[0].get("reduced"),
         "missing, duplicate, reduced or failed gate line")
-for nc in expected:
-    results = [c["outcome"] for c in doc["controls"] if c["id"] == nc and c["gate"] == gate]
-    require(results == ["caught"], f"{nc} observed {results}, expected one catch at {milestone}")
-    print(nc)
+observed = {}
+for item in doc["controls"]:
+    if item["gate"] != gate:
+        continue
+    nc = item["id"]
+    require(nc in registered and nc not in observed, f"unexpected or duplicate result {nc}")
+    observed[nc] = item["outcome"]
+for nc, wanted in registered.items():
+    require(observed.get(nc) == wanted, f"{nc} observed {observed.get(nc)}, expected {wanted} at {milestone}")
+# A failure in the last control must not leak apparent catches for earlier ones.
+print(*expected, sep="\n")
 PY
 }
 

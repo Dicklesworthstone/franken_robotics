@@ -21,8 +21,7 @@ E2E_DRY_RUN=1 preview
 
 # shellcheck source=scripts/e2e/gates_recordable.sh
 source "$script"
-scratch="$(frob_scratch_dir "frob-recordable-reader-$$")"
-mkdir -p "$scratch"
+scratch="$(mktemp -d "$(frob_scratch_dir frob-recordable-reader.XXXXXXXX)")"
 table="$scratch/table.tsv"
 printf 'gate\tM1\tGATE-TEST-01\tG1:host\tNC-2001=runnable,NC-2002=not-yet-due,NC-2003=runnable\n' > "$table"
 
@@ -35,9 +34,10 @@ import sys
 variant = sys.argv[1]
 gate = "GATE-TEST-01"
 controls = [{"id": nc, "gate": gate, "outcome": "caught"} for nc in ["NC-2003", "NC-2001"]]
+controls.insert(1, {"id": "NC-2002", "gate": gate, "outcome": "not-yet-due"})
 line = {"id": gate, "line": "pass"}
 doc = dict(schema="frob.gauntlet.receipt/1", seed=42, tier="G1", filter=gate,
-           gates=[line], controls=controls, entries=[{"synthetic": True}])
+           gates=[line], controls=controls, entries=[{"site": "host", "outcome": "pass", "synthetic": True}])
 if variant == "wrong-gate":
     controls[0]["gate"] = "GATE-TEST-02"
 elif variant == "duplicate":
@@ -54,6 +54,25 @@ elif variant == "mutant":
     doc["planted"] = "NC-2003"
 elif variant == "wrong-seed":
     doc["seed"] = 43
+elif variant == "credited-future":
+    controls[1]["outcome"] = "caught"
+elif variant == "missing-future":
+    controls.pop(1)
+elif variant == "extra-control":
+    controls.append({"id":"NC-2999", "gate":gate, "outcome":"caught"})
+elif variant == "wrong-site":
+    doc["entries"][0]["site"] = "metal"
+elif variant == "wrong-entry":
+    doc["entries"][0]["outcome"] = "fail"
+elif variant == "reduced-entry":
+    doc["entries"][0]["reduced"] = {"count": 1, "target": 10}
+elif variant == "partial":
+    doc["entries"].append({"site": "host", "outcome": "skipped", "synthetic": True})
+elif variant == "float-seed":
+    doc["seed"] = 42.0
+elif variant == "duplicate-field":
+    print('{"seed":0,' + json.dumps(doc, sort_keys=True, separators=(",", ":"))[1:])
+    sys.exit(0)
 elif variant != "valid":
     sys.exit("unknown reader test input")
 print(json.dumps(doc, sort_keys=True, separators=(",", ":")))
@@ -69,16 +88,25 @@ read_sample() {
 
 valid="$(sample valid)"
 [[ $(read_sample "$valid") == $'NC-2001\nNC-2003' ]]
-for variant in wrong-gate duplicate missing missed reduced wrong-tier mutant wrong-seed; do
+blocked="$scratch/with-obligation.tsv"
+printf 'gate\tM1\tGATE-TEST-01\tG1:host\tNC-2001=runnable,NC-2002=obligation,NC-2003=runnable\n' > "$blocked"
+if receipt_controls "$valid" "$blocked" G1 GATE-TEST-01 42; then
+    printf 'accepted a table with a due obligation\n' >&2
+    exit 1
+fi
+for variant in wrong-gate duplicate missing missed reduced wrong-tier mutant wrong-seed \
+               wrong-site wrong-entry reduced-entry partial float-seed duplicate-field \
+               credited-future missing-future extra-control; do
     file="$(sample "$variant")"
-    if read_sample "$file"; then
+    if partial="$(read_sample "$file")"; then
         printf 'accepted %s\n' "$variant" >&2
         exit 1
     fi
+    [[ -z $partial ]] || { printf 'emitted partial results for %s\n' "$variant" >&2; exit 1; }
 done
 printf ' ' >> "$valid"
 if read_sample "$valid"; then
     printf 'accepted a tampered hash-named receipt\n' >&2
     exit 1
 fi
-printf 'gates_recordable reader passed the valid input and rejected nine corruptions\n'
+printf 'gates_recordable reader passed the valid input and rejected nineteen corruptions\n'

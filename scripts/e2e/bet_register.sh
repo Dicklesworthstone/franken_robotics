@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N00-28 milestone=M0 labels=bet,frob-conformance,gauntlet,m0,registry,solid,tenfold,test seed=0 timeout_s=600 needs=cpu plants=pass-without-control,empty-bet21-fallback,legged-quadruped,missing-m7-clause,nondeciding-source
+# e2e: bead=N00-28 milestone=M0 labels=bet,frob-conformance,gauntlet,m0,registry,solid,tenfold,test seed=0 timeout_s=600 needs=cpu plants=pass-without-control,empty-bet21-fallback,legged-quadruped,missing-m7-clause,nondeciding-source,missing-quantity,changed-receipt
 #
 # End-to-end verification of the FrankenRobotics bet register (`N00-28`, §4, §40.5, §43.12):
 #   1. live_register: `bets status --json` and `bets check --json` against live
@@ -9,13 +9,15 @@
 #      which fails and proves empty fallback text is rejected.
 #   2. scratch_all_open: scratch gate registry with all deciding gates `not-run` -> 37 untested.
 #   3. scratch_one_held: scratch gate registry where BET-09's `GATE-SPARK-04` passes with caught
-#      control `NC-0001` -> held=1, untested=36 (planted `pass-without-control` strips controls=[]
+#      control `NC-0418` -> held=1, all others untested (planted `pass-without-control` strips controls=[]
 #      and asserts held=1, which fails and proves a pass without a control is never counted).
 #   4. scratch_one_killed: scratch gate registry where `KILL-METAL` is fired -> falsified=1,
 #      untested=36, and BET-09 capability prints under its fallback's name.
 #   5. negative_controls: plain-mode `e2e_expect_caught` check for empty BET-21 fallback text.
 #   6. RC2-53: compare M3 and M7 on the same scratch publication and check the
 #      winner and recovery clauses through the real CLI. Never record a live gate.
+#   7. RC2-55: cite one scratch receipt, omit its quantity, then change its bytes
+#      under the original digest. A nominal run checks all three outcomes.
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (COMMON.md 9b).
 
@@ -151,35 +153,17 @@ e2e_assert_num "scratch_open_falsified_0" "${OPEN_FALSIFIED}" "==" "0"
 # ---------------------------------------------------------------------------
 e2e_step "scratch_one_held" "Run bets status --json with BET-09 GATE-SPARK-04 passed and control caught"
 
-HELD_GATES="${E2E_WORK_DIR}/gates_one_held.toml"
-HELD_CONTROLS='["NC-0001"]'
+FIXTURES="${SCRIPT_DIR}/bet_register_receipts.py"
+HELD_ROOT="${E2E_WORK_DIR}/held"
 HELD_ASSERT="scratch_held_count_1"
 if e2e_plant "pass-without-control"; then
-  HELD_CONTROLS='[]'
   HELD_ASSERT="pass-without-control:scratch_held_count_1"
 fi
-
-printf '%s\n' \
-  '# synthetic scratch gate registry (BET-09 passed)' \
-  'schema = "frob.gates/1"' \
-  '' \
-  '[[gate]]' \
-  'id = "GATE-SPARK-04"' \
-  'claim = "performance"' \
-  'threshold = ">= 0.25 of one RTX 4090"' \
-  'milestone = "M2"' \
-  "controls = ${HELD_CONTROLS}" \
-  '' \
-  '[[gate.part]]' \
-  'milestone = "M2"' \
-  'status = "pass"' \
-  'measured = "metal_throughput_ratio_vs_4090=0.38"' \
-  'controls_caught = true' \
-  'recorded = { date = "2026-12-05", session = "session:fresh-reviewer", implemented_by = "session:builder-a" }' \
-  > "${HELD_GATES}"
+e2e_cmd --name prepare_held -- python3 -B "${FIXTURES}" "${HELD_ROOT}" held "${E2E_PLANT_FAILURE:-none}"
+cat "${E2E_LAST_STDOUT}"
 
 e2e_cmd --name bets_scratch_held -- \
-  "${BETS_BIN}" status --bets "${LIVE_BETS}" --gates "${HELD_GATES}" --json
+  "${BETS_BIN}" status --bets "${LIVE_BETS}" --root "${HELD_ROOT}" --json
 e2e_assert_eq "scratch_held_exit" "${E2E_LAST_EXIT}" "0"
 
 HELD_JSON="${E2E_WORK_DIR}/held_status.json"
@@ -274,73 +258,15 @@ dst.write_text(text.replace(old, new, 1), encoding="utf-8")
 fi
 
 e2e_step "tournament" "Read all eleven sealed strata and three real-design class records in scratch"
-TOURNAMENT="${E2E_WORK_DIR}/tournament.toml"
-SCRATCH_BETS="${E2E_WORK_DIR}/tournament_bets.toml"
-python3 - "${LIVE_GATES}" "${LIVE_BETS}" "${TOURNAMENT}" "${SCRATCH_BETS}" "${E2E_PLANT_FAILURE:-}" <<'PY'
-import sys
-import tomllib
-from pathlib import Path
-
-live, bets, dest, scratch = map(Path, sys.argv[1:5])
-plant = sys.argv[5]
-register = bets.read_text(encoding="utf-8")
-rows = {b["id"]: b for b in tomllib.loads(register)["bet"]}
-strata = rows["BET-13"]["classes"]
-assert strata == rows["BET-14"]["classes"] and len(set(strata)) == len(strata) == 11
-assert "legged-quad" in strata and "legged-biped" in strata
-if plant == "legged-quadruped":
-    register = register.replace('"legged-quad"', '"legged-quadruped"', 1)
-elif plant == "nondeciding-source":
-    register = register.replace('source = "GATE-CORTEX-12"', 'source = "GATE-CORTEX-21"', 1)
-elif plant == "missing-m7-clause":
-    start = register.index('[[bet.falsifier]]\nid = "b"\nscope = "bet"', register.index('id = "BET-13"'))
-    end = register.index('[[bet]]\nid = "BET-14"', start)
-    register = register[:start] + register[end:]
-scratch.write_text(register, encoding="utf-8")
-
-rank = {"quadruped": (7, 0), "biped": (8, 0), "humanoid": (8, 1)}
-six = 'tenfold_verdict = "measured", measured_values = { tenfold_ratio = "6" }'
-records = {
-    "GATE-TENFOLD-06": ("M3", dict.fromkeys(strata, six)),
-    "GATE-TENFOLD-07": ("M7", dict.fromkeys(strata, six)),
-    "GATE-TENFOLD-13": ("M7", {
-        s: 'measured_values = { incumbent_recovery_ratio = "' + ("0.80" if s == "legged-biped" else "0.79") + '" }'
-        for s in strata
-    }),
-    "GATE-REFLEX-04": ("M4", {}),
-    "GATE-ATEL-07": ("M4", dict.fromkeys(rank, 'measured_values = { kendall_tau_lower_bound = "0.91" }')),
-    "GATE-CORTEX-12": ("M4", {
-        name: f"measured_values = {{ top10_survivor_count = {n}, winner_discarded_count = {winner} }}"
-        for name, (n, winner) in rank.items()
-    }),
-    "GATE-CORTEX-21": ("M3", {}),
-}
-blocks = live.read_text(encoding="utf-8").split("[[gate]]")
-for i, block in enumerate(blocks):
-    gid = block.strip().splitlines()[0].removeprefix('id = "').removesuffix('"')
-    if gid not in records:
-        continue
-    milestone, observations = records.pop(gid)
-    header, *parts = block.split("[[gate.part]]")
-    header = header.replace("controls = []", 'controls = ["NC-0001"]', 1)
-    index, = [j for j, part in enumerate(parts) if part.startswith(f'\nmilestone = "{milestone}"\n')]
-    classes = ", ".join(f"{name} = {{ {value} }}" for name, value in observations.items())
-    part = parts[index]
-    assert 'status = "not-run"\nmeasured = ""' in part, gid
-    parts[index] = part.replace('status = "not-run"\nmeasured = ""',
-        'status = "pass"\nmeasured = "synthetic RC2-53"\ncontrols_caught = true\nclasses = { ' + classes + ' }', 1)
-    blocks[i] = "[[gate.part]]".join([header, *parts])
-assert not records, records
-data = "[[gate]]".join(blocks)
-tomllib.loads(data)
-dest.write_text(data, encoding="utf-8")
-PY
+TOURNAMENT="${E2E_WORK_DIR}/tournament"
+SCRATCH_BETS="${TOURNAMENT}/bets.toml"
+e2e_cmd --name prepare_tournament -- python3 -B "${FIXTURES}" "${TOURNAMENT}" tournament "${E2E_PLANT_FAILURE:-none}"
 
 if e2e_plant "legged-quadruped" || e2e_plant "nondeciding-source"; then
   expected="unknown ten-fold class \`legged-quadruped\`"
   if e2e_plant "nondeciding-source"; then expected="not a deciding gate of BET-17"; fi
   e2e_cmd --name bets_invalid_source_or_class --expect-exit 0,3 -- \
-    "${BETS_BIN}" status --bets "${SCRATCH_BETS}" --gates "${TOURNAMENT}" --milestone M7 --json
+    "${BETS_BIN}" status --bets "${SCRATCH_BETS}" --root "${TOURNAMENT}" --milestone M7 --json
   if [ "${E2E_LAST_EXIT}" = 3 ]; then
     grep -F -- "${expected}" "${E2E_LAST_STDERR}"
   fi
@@ -348,7 +274,7 @@ if e2e_plant "legged-quadruped" || e2e_plant "nondeciding-source"; then
 else
   for ms in M3 M7; do
     e2e_cmd --name "bets_tournament_${ms}" -- \
-      "${BETS_BIN}" status --bets "${SCRATCH_BETS}" --gates "${TOURNAMENT}" --milestone "${ms}" --json
+      "${BETS_BIN}" status --bets "${SCRATCH_BETS}" --root "${TOURNAMENT}" --milestone "${ms}" --json
     cp "${E2E_LAST_STDOUT}" "${E2E_WORK_DIR}/tournament_${ms}.json"
   done
   final_kind="$(e2e_get --file "${E2E_WORK_DIR}/tournament_M7.json" "/bets/12/verdict_kind")"
@@ -369,8 +295,20 @@ def readings(ms):
 
 pilot = readings("M3")["BET-13"]["classes"]
 final = readings("M7")
-rows = tomllib.loads((root / "tournament.toml").read_text(encoding="utf-8"))["gate"]
-evidence = {g["id"]: g["part"][-1].get("classes", {}) for g in rows if g.get("part")}
+rows = tomllib.loads((root / "tournament/registries/gates.toml").read_text(encoding="utf-8"))["gate"]
+def document(digest):
+    return json.loads((root / "tournament/receipts/gates" / f"{digest}.json").read_bytes())
+evidence = {}
+for gate in rows:
+    for part in gate.get("part", []):
+        if part["status"] != "pass" or "report=blake3:" not in part["measured"]:
+            continue
+        report = document(part["measured"].split("report=blake3:")[1])
+        assert report["gate"] == gate["id"] and report["milestone"] == part["milestone"]
+        evidence[gate["id"]] = {row["class"]: row for row in report["classes"]}
+def value(gate, name, quantity):
+    q, = [q for q in evidence[gate][name]["quantities"] if q["name"] == quantity]
+    return q["value"]
 def show(bet, name, clause, value, source, verdict):
     print(f"bet={bet} class={name} clause={clause} measured={value} source={source} verdict={verdict}")
 
@@ -385,7 +323,7 @@ for name, v in pilot.items():
     assert v["kind"] == "untested" and "6" in v["reason"], v
     for gate in ("GATE-TENFOLD-06", "GATE-TENFOLD-07"):
         obs = evidence[gate][name]
-        assert obs["measured_values"]["tenfold_ratio"] == "6" and obs["tenfold_verdict"] == "measured"
+        assert value(gate, name, "tenfold_ratio") == "6" and obs["tenfold_verdict"] == "measured"
         show("BET-13", name, "a" if gate.endswith("06") else "b", "6", gate, v["kind"] if gate.endswith("06") else obs["tenfold_verdict"])
 check_fired("BET-13", "all", final["BET-13"], "b", "tenfold_confirmed_strata_count", "0", "GATE-TENFOLD-07")
 recovery = final["BET-14"]["classes"]
@@ -395,14 +333,55 @@ for name, v in recovery.items():
         check_fired("BET-14", name, v, "b", "incumbent_recovery_ratio", "0.80", "GATE-TENFOLD-13")
     else:
         assert v["kind"] == "held", v
-        show("BET-14", name, "b", evidence["GATE-TENFOLD-13"][name]["measured_values"]["incumbent_recovery_ratio"], "GATE-TENFOLD-13", v["kind"])
+        show("BET-14", name, "b", value("GATE-TENFOLD-13", name, "incumbent_recovery_ratio"), "GATE-TENFOLD-13", v["kind"])
 rank = final["BET-17"]["classes"]
 check_fired("BET-17", "quadruped", rank["quadruped"], "c", "top10_survivor_count", "7", "GATE-CORTEX-12")
 check_fired("BET-17", "humanoid", rank["humanoid"], "b", "winner_discarded_count", "1", "GATE-CORTEX-12")
 assert rank["biped"]["kind"] == "held", rank
-show("BET-17", "biped", "c", evidence["GATE-CORTEX-12"]["biped"]["measured_values"]["top10_survivor_count"], "GATE-CORTEX-12", rank["biped"]["kind"])
+record, = [p for g in rows if g["id"] == "GATE-CORTEX-12" for p in g["part"] if p["milestone"] == "M4"]
+count, = [m["value"] for entry in document(record["receipt"])["entries"] if (m := entry["measured"])["class"] == "biped" and m["name"] == "top10_survivor_count"]
+assert count == "8"
+show("BET-17", "biped", "c", count, "GATE-CORTEX-12", rank["biped"]["kind"])
 ' "${E2E_WORK_DIR}"
     cat "${E2E_LAST_STDOUT}"
     e2e_assert_eq "tournament_clause_readings" "${E2E_LAST_EXIT}" "0"
   fi
 fi
+
+e2e_step "receipt_readings" "Compare BET-06 against a hash-named Gauntlet receipt on disk"
+for scenario in recorded missing-quantity changed-receipt; do
+  scratch="${E2E_WORK_DIR}/${scenario}"
+  e2e_cmd --name "prepare_${scenario}" -- python3 -B "${FIXTURES}" "${scratch}" "${scenario}" "${E2E_PLANT_FAILURE:-none}"
+  cat "${E2E_LAST_STDOUT}"
+  e2e_cmd --name "bets_${scenario}" -- "${BETS_BIN}" status --root "${scratch}" --bets "${LIVE_BETS}" --milestone M3 --json
+  result="${E2E_LAST_STDOUT}"
+  e2e_cmd --name "check_${scenario}" -- python3 -c '
+import json
+import sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+v = next(b for b in data["bets"] if b["id"] == "BET-06")["verdict"]
+case = sys.argv[2]
+if case == "recorded":
+    result = v["classes"]["quadruped"]
+    clause, = result["clauses"]
+    assert result["kind"] == "falsified", result
+    assert (clause["quantity"], clause["measured"], clause["unit"], clause["threshold"], clause["source"]) == (
+        "baseline_traverse_fraction", "0.79", "fraction", "0.80", "GATE-REFLEX-02"), clause
+    print(result["kind"])
+else:
+    reason = "baseline_traverse_fraction is not recorded at GATE-REFLEX-02" if case == "missing-quantity" else "receipt digest mismatch"
+    if v["kind"] == "untested":
+        assert reason in v["reason"], v
+    print(v["kind"])
+' "${result}" "${scenario}"
+  observed="$(cat "${E2E_LAST_STDOUT}")"
+  if e2e_plant "missing-quantity" && [ "${scenario}" = "missing-quantity" ]; then
+    e2e_assert_eq "missing-quantity:pass_without_reading" "${observed}" "held"
+  elif e2e_plant "changed-receipt" && [ "${scenario}" = "changed-receipt" ]; then
+    e2e_assert_eq "changed-receipt:unverified_class_decides" "${observed}" "held-in-part"
+  elif [ "${scenario}" = "recorded" ]; then
+    e2e_assert_eq "receipt_pass_bet_falsified" "${observed}" "falsified"
+  else
+    e2e_assert_eq "untested_${scenario}" "${observed}" "untested"
+  fi
+done

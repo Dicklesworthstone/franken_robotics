@@ -23,5 +23,11 @@ if [[ $(uname -sm) != "Linux x86_64" ]]; then
     status=0
     bash "$script" || status=$?
     [[ $status == 77 ]] || { printf 'unsupported host returned %s\n' "$status" >&2; exit 1; }
+else
+    status=0
+    refusal="$(env -u FROB_STACK_DEV -u FROB_PLANTED FROB_SESSION=author FROB_IMPLEMENTED_BY='peer, author' \
+        bash "$script" 2>&1)" || status=$?
+    printf '%s\n' "$refusal" >&2
+    [[ $status == 1 && $refusal == *'independent recorder'* ]] || exit 1
 fi
 python3 -B lean/tests/admission/test_admission.py -v

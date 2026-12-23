@@ -322,6 +322,7 @@ extra_failed=0
 unbound=0
 not_run=0
 to_set_count=0
+to_set_ids=""
 numbered_count=0
 numbered_with_owner=0
 late_count=0
@@ -338,6 +339,7 @@ while IFS=$'\t' read -r key due tier sites tol owners elig ctrl_yes; do
   fi
   if [ "${tol}" = "to set" ]; then
     to_set_count=$((to_set_count + 1))
+    to_set_ids="${to_set_ids:+${to_set_ids},}${key}"
   fi
 
   FROB_MILESTONE="${THROUGH}"
@@ -454,7 +456,11 @@ e2e_step "metrics" "Record Sinew registry counts, per-gate controls, and recompu
 e2e_metric "rows_numbered" "${numbered_count}" "rows" "==" "45"
 e2e_metric "rows_with_owner" "${numbered_with_owner}" "rows" "==" "45"
 e2e_metric "rows_late" "${late_count}" "rows" "==" "2"
-e2e_metric "rows_to_set" "${to_set_count}" "rows" "==" "6"
+# A row leaves `to set` when its owning Bead measures it and records an amendment: KA-334 by
+# N15b-22 (PILOT-SINEW-03) and KA-336 by N15b-21 (PILOT-SINEW-02), both 2026-12-21. The rows
+# still to set are the ones tests/ka_sinew.rs names (acceptance criterion 5).
+e2e_metric "rows_to_set" "${to_set_count}" "rows" "==" "4"
+e2e_assert_eq "rows_to_set_ids" "${to_set_ids:-none}" "KA-303,KA-312,KA-321,KA-328" --gate "GATE-GAUNT-02"
 
 if [ "${DRY}" != "1" ]; then
   recomp_checked="$(awk '/KA_SINEW_RECOMPUTE checked=/{sub(/.*checked=/,""); print; exit}' "${KA_SINEW_STDOUT}")"

@@ -411,13 +411,13 @@ say what a gate has recorded.
 | GATE-KIN-11               | parity            | M2                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-KIN-12               | performance       | M2                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-KIN-13               | known-answer      | M2                                  | open                   |              | 0 of 3 caught       | —            |
-| GATE-LEMMA-00             | proof             | M0                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-00             | proof             | M0                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-LEMMA-01             | proof             | M5                                  | open                   |              | 0 of 13 caught      | —            |
 | GATE-LEMMA-02             | proof             | M5                                  | open                   |              | **none registered** | —            |
 | GATE-LEMMA-03             | known-answer      | M1 (M1, M2, M3, M4, M5, M8)         | open                   |              | 0 of 7 caught       | —            |
-| GATE-LEMMA-04             | proof             | M1 (M1, M4)                         | open                   |              | **none registered** | —            |
+| GATE-LEMMA-04             | proof             | M1 (M1, M4)                         | open                   |              | 0 of 1 caught       | —            |
 | GATE-LEMMA-05             | proof             | M5                                  | open                   |              | **none registered** | —            |
-| GATE-LEMMA-06             | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-LEMMA-06             | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-MARROW-01            | known-answer      | M0 (M0, M1)                         | open                   |              | 0 of 26 caught      | —            |
 | GATE-MARROW-02            | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-MARROW-03            | known-answer      | M3                                  | open                   |              | 0 of 5 caught       | —            |
@@ -580,55 +580,55 @@ say what a gate has recorded.
 | GATE-WM-01                | known-answer      | M0 (M0, M1, M2)                     | open                   |              | 0 of 1 caught       | —            |
 | GATE-WM-02                | design-comparison | M6                                  | open                   |              | **none registered** | —            |
 | GATE-WM-03                | parity            | M2                                  | open                   |              | **none registered** | —            |
-| GATE-WS-01                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| GATE-WS-02                | known-answer      | M1 (M1, M5)                         | open                   |              | **none registered** | —            |
-| GATE-WS-03                | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-WS-04                | performance       | M0                                  | open                   |              | **none registered** | —            |
-| GATE-WS-05                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| GATE-WS-06                | known-answer      | M0 (M0, M2)                         | open                   |              | 0 of 1 caught       | —            |
-| GATE-WS-07                | known-answer      | M0 (M0, M2, M3)                     | open                   |              | 0 of 1 caught       | —            |
-| GATE-WS-08                | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-WS-09                | known-answer      | M0 (M0, M2)                         | open                   |              | **none registered** | —            |
-| GATE-WSP-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| GATE-WSP-02               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| GATE-WSP-03               | design-comparison | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
-| INT-ASUP-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| GATE-WS-01                | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-WS-02                | known-answer      | M1 (M1, M5)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-WS-03                | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-WS-04                | performance       | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-WS-05                | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| GATE-WS-06                | known-answer      | M0 (M0, M2)                         | open                   |              | 0 of 2 caught       | —            |
+| GATE-WS-07                | known-answer      | M0 (M0, M2, M3)                     | open                   |              | 0 of 3 caught       | —            |
+| GATE-WS-08                | known-answer      | M1                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-WS-09                | known-answer      | M0 (M0, M2)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-WSP-01               | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-WSP-02               | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-WSP-03               | design-comparison | M1 (M1, M3)                         | open                   |              | 0 of 8 caught       | —            |
+| INT-ASUP-01               | known-answer      | M0                                  | open                   |              | 0 of 4 caught       | —            |
 | INT-ASUP-02               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| INT-CUDA-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-CUDA-01               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
 | INT-F3D-01                | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | INT-FDGR-01               | known-answer      | M3 (M3, M5)                         | open                   |              | **none registered** | —            |
 | INT-FJAX-01               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | INT-FLN-01                | known-answer      | M5                                  | open                   |              | 0 of 1 caught       | —            |
 | INT-FLN-02                | known-answer      | M5                                  | open                   |              | 0 of 5 caught       | —            |
-| INT-FMCP-01               | known-answer      | M0 (M0, M1, M3)                     | open                   |              | **none registered** | —            |
-| INT-FNP-01                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FNP-02                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-02               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-03               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-04               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-05               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-06               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-07               | known-answer      | M0 (M0, M1)                         | open                   |              | **none registered** | —            |
-| INT-FSIM-08               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-09               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-10               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-11               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FMCP-01               | known-answer      | M0 (M0, M1, M3)                     | open                   |              | 0 of 3 caught       | —            |
+| INT-FNP-01                | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| INT-FNP-02                | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
+| INT-FSIM-01               | known-answer      | M0                                  | open                   |              | 0 of 5 caught       | —            |
+| INT-FSIM-02               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FSIM-03               | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
+| INT-FSIM-04               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FSIM-05               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FSIM-06               | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
+| INT-FSIM-07               | known-answer      | M0 (M0, M1)                         | open                   |              | 0 of 5 caught       | —            |
+| INT-FSIM-08               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FSIM-09               | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
+| INT-FSIM-10               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FSIM-11               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
 | INT-FSIM-13               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | INT-FSIM-14               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | INT-FSIM-15               | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-16               | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-16               | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
 | INT-FSIM-17               | known-answer      | M6                                  | open                   |              | **none registered** | —            |
-| INT-FSIM-18               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSQL-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSQL-02               | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| INT-FSYM-01               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FSYM-02               | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FT-01                 | known-answer      | M0                                  | open                   |              | **none registered** | —            |
-| INT-FT-02                 | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-FSIM-18               | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
+| INT-FSQL-01               | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FSQL-02               | known-answer      | M1                                  | open                   |              | 0 of 5 caught       | —            |
+| INT-FSYM-01               | known-answer      | M0                                  | open                   |              | 0 of 6 caught       | —            |
+| INT-FSYM-02               | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
+| INT-FT-01                 | known-answer      | M0                                  | open                   |              | 0 of 2 caught       | —            |
+| INT-FT-02                 | known-answer      | M0                                  | open                   |              | 0 of 3 caught       | —            |
 | INT-FTUI-01               | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | INT-FTX-01                | known-answer      | M6                                  | open                   |              | **none registered** | —            |
-| INT-TOOLCHAIN-01          | known-answer      | M0                                  | open                   |              | **none registered** | —            |
+| INT-TOOLCHAIN-01          | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
 | KILL-ADVECT ✖             | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-ALIAS ✖              | —                 | M3                                  | open                   | —            | —                   | —            |
 | KILL-ALTALGO ✖            | —                 | M4                                  | open                   | —            | —                   | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 161)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 123)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

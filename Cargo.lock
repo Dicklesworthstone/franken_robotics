@@ -758,6 +758,7 @@ dependencies = [
  "frob-scene",
  "frob-shield",
  "frob-verbs",
+ "frob-weights",
  "frob-worldmodel",
  "fsci-integrate",
  "fsci-opt",

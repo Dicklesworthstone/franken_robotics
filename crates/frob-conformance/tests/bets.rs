@@ -660,13 +660,45 @@ fn verdict_per_class() {
         );
     }
 
+    // A passing rank bound cannot establish that the cut kept the winner
+    // and eight of the ten best designs. A poor bound still refutes the bet.
+    let Verdict::HeldInPart { classes: tau_only } = verdict(bet, &snap) else {
+        panic!("expected separate readings for the two classes");
+    };
+    assert!(
+        matches!(&tau_only["quadruped"], Verdict::Untested { reason }
+        if reason.contains("GATE-CORTEX-12"))
+    );
+    assert_eq!(only_clause(&tau_only["biped"]).clause_id, "a");
+    snap.gates.insert(
+        "GATE-CORTEX-21".to_owned(),
+        make_gate(
+            "GATE-CORTEX-21",
+            "M3",
+            "fixture",
+            &["NC-2622"],
+            passing_part("M3", "tau=41/45", &[]),
+        ),
+    );
+    let experiment = &mut snap
+        .gates
+        .get_mut("GATE-CORTEX-12")
+        .expect("experiment")
+        .parts[0];
+    for obs in experiment.class_observations.values_mut() {
+        obs.measured_values = BTreeMap::from([
+            ("winner_discarded_count".to_owned(), "0".to_owned()),
+            ("top10_survivor_count".to_owned(), "8".to_owned()),
+        ]);
+    }
+
     let v = verdict(bet, &snap);
     match v {
         Verdict::HeldInPart { classes: map } => {
             assert_eq!(map.len(), 2);
             assert!(
                 matches!(map.get("quadruped"), Some(Verdict::Held { .. })),
-                "quadruped tau=0.74 must be Held, got {:?}",
+                "quadruped tau=0.74 with verified recall and winner must be Held, got {:?}",
                 map.get("quadruped")
             );
             assert!(
@@ -677,6 +709,35 @@ fn verdict_per_class() {
         }
         other => panic!("expected HeldInPart for BET-17, got {other:?}"),
     }
+
+    // Repeated tau values at the other gates must not replace the deciding
+    // measurement. Out-of-domain values are neither evidence for nor against.
+    for tau in [None, Some("1.1"), Some("-1.1")] {
+        let mut invalid = snap.clone();
+        let gate = invalid.gates.get_mut("GATE-ATEL-07").expect("rank gate");
+        let q = gate.parts[0]
+            .class_observations
+            .get_mut("quadruped")
+            .expect("quadruped");
+        q.measured_values.clear();
+        if let Some(value) = tau {
+            q.measured_values
+                .insert("kendall_tau_lower_bound".to_owned(), value.to_owned());
+        }
+        let Verdict::HeldInPart { classes } = verdict(bet, &invalid) else {
+            panic!("per-class evidence expected");
+        };
+        assert!(matches!(&classes["quadruped"], Verdict::Untested { reason }
+            if reason.contains("GATE-ATEL-07") && reason.contains("kendall_tau_lower_bound")));
+        assert_eq!(only_clause(&classes["biped"]).clause_id, "a");
+    }
+    for gid in &bet.deciding_gates {
+        let part = &mut snap.gates.get_mut(gid).expect(gid).parts[0];
+        part.measured_values = part.class_observations["quadruped"].measured_values.clone();
+        part.class_observations.clear();
+    }
+    assert!(matches!(verdict(bet, &snap), Verdict::Untested { reason }
+        if reason.contains("per-class")));
 }
 
 // ============================================================================
@@ -981,9 +1042,11 @@ fn bet17_recall_and_winner_require_a_verified_real_design_record() {
                     obs.measured_values
                         .insert("kendall_tau_lower_bound".to_owned(), "0.91".to_owned());
                 }
-                if gid == source {
+                if gid == source && !survivors.is_empty() {
                     obs.measured_values
                         .insert("top10_survivor_count".to_owned(), survivors.to_owned());
+                }
+                if gid == source && !discarded.is_empty() {
                     obs.measured_values
                         .insert("winner_discarded_count".to_owned(), discarded.to_owned());
                 }
@@ -1016,6 +1079,22 @@ fn bet17_recall_and_winner_require_a_verified_real_design_record() {
         assert_eq!(fired.unit, unit);
     }
     assert!(read(experiment, "8", "0", Some(fixture.clone())).is_held());
+    for (survivors, discarded, missing) in [
+        ("", "0", "top10_survivor_count"),
+        ("8", "", "winner_discarded_count"),
+        ("11", "0", "top10_survivor_count"),
+        ("7.5", "0", "top10_survivor_count"),
+        ("8", "-1", "winner_discarded_count"),
+        ("8", "0.5", "winner_discarded_count"),
+        ("invalid", "0", "top10_survivor_count"),
+    ] {
+        let incomplete = read(experiment, survivors, discarded, Some(fixture.clone()));
+        assert!(
+            matches!(&incomplete, Verdict::Untested { reason }
+                if reason.contains(experiment) && reason.contains(missing)),
+            "{survivors:?} survivors, {discarded:?} discarded: {incomplete:?}"
+        );
+    }
     let misplaced = read("GATE-REFLEX-04", "7", "1", Some(fixture.clone()));
     assert!(
         matches!(&misplaced, Verdict::Untested { reason } if reason.contains(experiment)),

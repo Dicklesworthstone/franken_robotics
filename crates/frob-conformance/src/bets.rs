@@ -2660,6 +2660,7 @@ fn evaluate_single(
     // E. A validity gate authorizes a reading in either direction. The wrong
     // gate cannot supply a value, even if it happens to use the same key.
     let mut fired_clauses = Vec::new();
+    let mut missing_rank = None;
     for cl in &bet.falsifier {
         if cl.whole_bet_due.is_some() {
             continue;
@@ -2682,9 +2683,24 @@ fn evaluate_single(
         } else {
             recorded.or_else(|| measured_by_qty.get(cl.quantity.as_str()))
         };
-        if let Some(val_str) = raw_val
-            && let (Ok(meas), Ok(thresh)) =
-                (ExactNum::parse(val_str), ExactNum::parse(&cl.threshold))
+        let measurement = raw_val.and_then(|v| ExactNum::parse(v).ok());
+        if bet.id == "BET-17" {
+            // Rank agreement is per class. Aggregate or incomplete reports
+            // cannot establish it, but another observed clause can refute it.
+            let valid = class_filter.is_some()
+                && measurement.is_some_and(|v| match cl.quantity.as_str() {
+                    "top10_survivor_count" => v.den() == 1 && (0..=10).contains(&v.num()),
+                    "winner_discarded_count" => v.den() == 1 && v.num() >= 0,
+                    "kendall_tau_lower_bound" => (-v.den()..=v.den()).contains(&v.num()),
+                    _ => true,
+                });
+            if !valid {
+                missing_rank.get_or_insert(cl);
+                continue;
+            }
+        }
+        if let (Some(val_str), Some(meas)) = (raw_val, measurement)
+            && let Ok(thresh) = ExactNum::parse(&cl.threshold)
             && cl.comparator.eval(meas, thresh)
         {
             fired_clauses.push(cl.fired(val_str.clone()));
@@ -2880,6 +2896,11 @@ fn evaluate_single(
         };
     }
 
+    if let Some(cl) = missing_rank {
+        return Verdict::Untested {
+            reason: format!("{} needs a valid per-class {}", cl.source, cl.quantity),
+        };
+    }
     // For BET-13 without explicit `ten-fold` token, verify ratio >= 10 before granting `Held`.
     if bet.id == "BET-13" && tenfold_verdict != Some(TenfoldStratumVerdict::TenFold) {
         if let Some(ratio_str) = measured_by_qty.get("tenfold_ratio")

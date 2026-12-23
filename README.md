@@ -496,14 +496,14 @@ say what a gate has recorded.
 | GATE-SINEW-03             | fidelity          | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SINEW-04             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 2 caught       | —            |
 | GATE-SINEW-05             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-SINEW-06             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-SINEW-07             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-06             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-SINEW-07             | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-SINEW-08             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SINEW-09             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-SINEW-10             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SINEW-10             | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-SKEL-01              | parity            | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SKEL-02              | known-answer      | M1                                  | open                   |              | 0 of 10 caught      | —            |
-| GATE-SKEL-03              | known-answer      | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
+| GATE-SKEL-03              | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 1 caught       | —            |
 | GATE-SKEL-04              | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-SKEL-05              | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-SKEL-06              | known-answer      | M1                                  | open                   |              | 0 of 5 caught       | —            |
@@ -511,7 +511,7 @@ say what a gate has recorded.
 | GATE-SKEL-08              | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SKEL-09              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-SKEL-10              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
-| GATE-SKEL-11              | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-SKEL-11              | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-00             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-01             | known-answer      | M0                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-02             | fidelity          | M2                                  | open                   |              | 0 of 3 caught       | —            |
@@ -566,17 +566,17 @@ say what a gate has recorded.
 | GATE-TETHER-15            | design-comparison | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TETHER-16            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
-| GATE-TRAC-02              | parity            | M1                                  | open                   |              | **none registered** | —            |
+| GATE-TRAC-02              | parity            | M1                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-TRAC-03              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-04              | known-answer      | M2                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-TRAC-05              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-TRAC-06              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-TRAC-06              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 2 caught       | —            |
 | GATE-TRAC-07              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-08              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-09              | fidelity          | M5 (M5, M6)                         | open                   |              | **none registered** | —            |
 | GATE-TRAC-10              | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-11              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-TRAC-12              | known-answer      | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-TRAC-12              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 1 caught       | —            |
 | GATE-WM-01                | known-answer      | M0 (M0, M1, M2)                     | open                   |              | 0 of 1 caught       | —            |
 | GATE-WM-02                | design-comparison | M6                                  | open                   |              | **none registered** | —            |
 | GATE-WM-03                | parity            | M2                                  | open                   |              | **none registered** | —            |
@@ -598,8 +598,8 @@ say what a gate has recorded.
 | INT-F3D-01                | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | INT-FDGR-01               | known-answer      | M3 (M3, M5)                         | open                   |              | **none registered** | —            |
 | INT-FJAX-01               | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| INT-FLN-01                | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| INT-FLN-02                | known-answer      | M5                                  | open                   |              | **none registered** | —            |
+| INT-FLN-01                | known-answer      | M5                                  | open                   |              | 0 of 1 caught       | —            |
+| INT-FLN-02                | known-answer      | M5                                  | open                   |              | 0 of 5 caught       | —            |
 | INT-FMCP-01               | known-answer      | M0 (M0, M1, M3)                     | open                   |              | **none registered** | —            |
 | INT-FNP-01                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
 | INT-FNP-02                | known-answer      | M0                                  | open                   |              | **none registered** | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 187)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 177)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

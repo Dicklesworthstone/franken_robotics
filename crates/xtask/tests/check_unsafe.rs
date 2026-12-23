@@ -1121,13 +1121,16 @@ fn report_lists_every_capsule_sorted() {
 
     let adm1 = admit(json1.as_bytes(), &Limits::default()).expect("admit json1");
     let adm2 = admit(json2.as_bytes(), &Limits::default()).expect("admit json2");
+    let facts = adm1.value().get("facts").expect("facts object");
+    let facts2 = adm2.value().get("facts").expect("facts object");
+    // Compare the text, not the parsed values: those carry offsets, which move with the digits of the
+    // elapsed time printed before the facts.
     assert_eq!(
-        adm1.value().get("facts"),
-        adm2.value().get("facts"),
+        json1[facts.span.start..facts.span.end],
+        json2[facts2.span.start..facts2.span.end],
         "facts must be D0 identical across runs"
     );
 
-    let facts = adm1.value().get("facts").expect("facts object");
     let capsules = facts
         .get("capsules")
         .and_then(|v| v.as_array())

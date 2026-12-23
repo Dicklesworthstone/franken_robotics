@@ -594,5 +594,25 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2690 | KA-703 | GATE-ATEL-13 | mutation | M3 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_703 |
 | NC-2691 | KA-706 | GATE-ATEL-09 | mutation | M4 | runnable | — | frob-conformance::known_answers::decide_controls::eval_ka_706 |
 | NC-2692 | GATE-TRAC-01 | GATE-TRAC-01 | mutation | M2 | runnable | — | frob-verbs::handlers::sim_run::scene::prepare |
+| NC-2693 | INV-LEMMA-06 | INT-FLN-01 | planted-input | M5 | runnable | — | annex:lean::payload |
+| NC-2694 | INV-LEMMA-06 | INT-FLN-02 | planted-input | M5 | runnable | — | annex:lean::PortTwinSorry |
+| NC-2695 | INV-LEMMA-06 | INT-FLN-02 | planted-input | M5 | runnable | — | annex:lean::PortTwinAxiom |
+| NC-2696 | INV-LEMMA-06 | INT-FLN-02 | planted-input | M5 | runnable | — | annex:lean::tampered |
+| NC-2697 | INV-LEMMA-06 | INT-FLN-02 | planted-input | M5 | runnable | — | annex:lean::PortTwinNativeDecide |
+| NC-2698 | INV-LEMMA-06 | INT-FLN-02 | planted-input | M5 | runnable | — | annex:lean::environment |
+| NC-2699 | GATE-SKEL-03 | GATE-SKEL-03 | mutation | M1 | obligation | — | BD-109:cx-134 |
+| NC-2700 | GATE-SKEL-11 | GATE-SKEL-11 | mutation | M1 | obligation | — | N14b-33:fold-offset-term |
+| NC-2701 | GATE-SINEW-06 | GATE-SINEW-06 | mutation | M1 | obligation | — | N15a-16:mutant-envelope-no-ellipse |
+| NC-2702 | GATE-SINEW-07 | GATE-SINEW-07 | mutation | M1 | obligation | — | BD-075:mutant-bus-clip-demand |
+| NC-2703 | GATE-SINEW-07 | GATE-SINEW-07 | mutation | M1 | obligation | — | N15b-03:mutant-battery-clip-soc |
+| NC-2704 | GATE-SINEW-10 | GATE-SINEW-10 | mutation | M1 | obligation | — | N15b-10:mutant-torque-box |
+| NC-2705 | GATE-SINEW-10 | GATE-SINEW-10 | mutation | M1 | obligation | — | N15b-11:mutant-rotor-diagonal |
+| NC-2706 | GATE-TRAC-02 | GATE-TRAC-02 | mutation | M1 | obligation | — | BD-079:full-extent-as-half |
+| NC-2707 | GATE-TRAC-02 | GATE-TRAC-02 | mutation | M1 | obligation | — | BD-079:omit-capsule-radius |
+| NC-2708 | GATE-TRAC-02 | GATE-TRAC-02 | mutation | M1 | obligation | — | BD-079:reverse-pair-normal |
+| NC-2709 | GATE-TRAC-02 | GATE-TRAC-02 | mutation | M1 | obligation | — | BD-079:bounding-sphere-substitution |
+| NC-2710 | GATE-TRAC-06 | GATE-TRAC-06 | mutation | M1 | obligation | — | N18a-13:cx-169 |
+| NC-2711 | GATE-TRAC-06 | GATE-TRAC-06 | mutation | M1 | obligation | — | N18a-14:cx-183 |
+| NC-2712 | GATE-TRAC-12 | GATE-TRAC-12 | mutation | M1 | obligation | — | N18b-43:trac-arc |
 
-Summary: 589 controls (obligation: 317, runnable: 272; history records: 0).
+Summary: 609 controls (obligation: 331, runnable: 278; history records: 0).

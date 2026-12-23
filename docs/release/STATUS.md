@@ -118,28 +118,28 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SINEW-02 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-SINEW-04 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SINEW-05 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SINEW-06 | known-answer | open |  | **none registered** | — |
-| GATE-SINEW-07 | known-answer | open |  | **none registered** | — |
+| GATE-SINEW-06 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-SINEW-07 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SINEW-08 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SINEW-10 | known-answer | open |  | **none registered** | — |
+| GATE-SINEW-10 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SKEL-01 | parity | open |  | 0 of 1 caught | — |
 | GATE-SKEL-02 | known-answer | open |  | 0 of 10 caught | — |
-| GATE-SKEL-03 | known-answer | open |  | **none registered** | — |
+| GATE-SKEL-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SKEL-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SKEL-05 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SKEL-06 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-SKEL-07 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-SKEL-08 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SKEL-11 | known-answer | open |  | **none registered** | — |
+| GATE-SKEL-11 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-21 | parity | open |  | **none registered** | — |
 | GATE-TENFOLD-02 | performance | open |  | **none registered** | — |
 | GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
 | GATE-TETHER-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TETHER-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TRAC-01 | known-answer | open |  | 0 of 4 caught | — |
-| GATE-TRAC-02 | parity | open |  | **none registered** | — |
-| GATE-TRAC-06 | known-answer | open |  | **none registered** | — |
-| GATE-TRAC-12 | known-answer | open |  | **none registered** | — |
+| GATE-TRAC-02 | parity | open |  | 0 of 4 caught | — |
+| GATE-TRAC-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-TRAC-12 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WS-02 | known-answer | open |  | **none registered** | — |
 | GATE-WS-03 | known-answer | open |  | **none registered** | — |
@@ -264,9 +264,9 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TRAC-01 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-TRAC-03 | fidelity | open |  | **none registered** | — |
 | GATE-TRAC-04 | known-answer | open |  | 0 of 4 caught | — |
-| GATE-TRAC-06 | known-answer | open |  | **none registered** | — |
+| GATE-TRAC-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-10 | known-answer | open |  | **none registered** | — |
-| GATE-TRAC-12 | known-answer | open |  | **none registered** | — |
+| GATE-TRAC-12 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-03 | parity | open |  | **none registered** | — |
 | GATE-WS-06 | known-answer | open |  | 0 of 1 caught | — |
@@ -389,7 +389,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SENS-11 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SENS-14 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SENS-16 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SKEL-03 | known-answer | open |  | **none registered** | — |
+| GATE-SKEL-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SKEL-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SKEL-07 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-SKEL-09 | known-answer | open |  | **none registered** | — |
@@ -627,8 +627,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TRAC-09 | fidelity | open |  | **none registered** | — |
 | GATE-WS-02 | known-answer | open |  | **none registered** | — |
 | INT-FDGR-01 | known-answer | open |  | **none registered** | — |
-| INT-FLN-01 | known-answer | open |  | **none registered** | — |
-| INT-FLN-02 | known-answer | open |  | **none registered** | — |
+| INT-FLN-01 | known-answer | open |  | 0 of 1 caught | — |
+| INT-FLN-02 | known-answer | open |  | 0 of 5 caught | — |
 | INT-FSIM-15 | known-answer | open |  | **none registered** | — |
 
 ### Kill decisions

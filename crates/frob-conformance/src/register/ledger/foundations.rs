@@ -525,6 +525,12 @@ mod tests {
                     vec!["PILOT-SINEW-03".to_owned()],
                     "KILL-SINEW-ROTOR reads amended by AMD-0027 (N15b-22)"
                 );
+            } else if s.id == "KILL-SINEW-AGE" {
+                assert_eq!(
+                    g.kill.reads,
+                    vec!["PILOT-SINEW-04".to_owned()],
+                    "KILL-SINEW-AGE reads amended by AMD-0028 (N15b-15)"
+                );
             } else {
                 assert_eq!(g.kill.reads, s.reads, "{} reads", s.id);
             }

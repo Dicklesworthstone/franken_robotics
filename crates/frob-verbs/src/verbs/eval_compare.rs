@@ -7,9 +7,12 @@
 //! `fixed-n` study and the pairing classes of `pairing::admit` stay with BD-124 and BD-262.
 //!
 //! A world is drawn from `(run_seed, world)` alone, so both designs meet the same world and a
-//! world re-run alone gives the same digest. Every world runs at the contact profile's step and
-//! at half of it; a world whose outcome differs between them is `unresolved`, and a run the
-//! engine refuses is `unknown`. Neither counts as a pass or a fail.
+//! world re-run alone gives the same digest. A crossing depends on the lip laws of the
+//! engine-truth battery ([`sill::LAWS`]), so the comparison runs under the first contact profile of
+//! the registry's order that passes all of them, and its answer names that profile with its failing
+//! laws and open defects (RC2-12, step 4). Every world runs at that profile's step and at half of
+//! it; a world whose outcome differs between them is `unresolved`, and a run the engine refuses is
+//! `unknown`. Neither counts as a pass or a fail.
 
 // Handlers return frob-core's public `Refusal` envelope unboxed, as the other verbs do.
 #![allow(clippy::result_large_err)]
@@ -26,8 +29,8 @@ use frob_core::fork::WorldAddr;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_fsim::referee::Rational;
-use frob_fsim::referee::profile::ContactProfile;
-use frob_fsim::referee::sill::{Cart, SillOutcome, SillWorld};
+use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
+use frob_fsim::referee::sill::{self, Cart, SillOutcome, SillWorld};
 
 use super::sim_run::read_robot_file;
 use super::sim_run::stack_guard::{num, object, text, unmapped};
@@ -63,6 +66,11 @@ fn refused(code: &str, fields: RefusalFields) -> HandlerFault {
     }
 }
 
+/// A list of strings as an answer field.
+fn strings<S: AsRef<str>>(items: &[S]) -> Tree {
+    Tree::Arr(items.iter().map(|s| text(s.as_ref())).collect())
+}
+
 fn bad_input(field: &str, observed: &str, required: &str) -> HandlerFault {
     let mut fields = argument_fields(field, required);
     fields.observed = observed.into();
@@ -91,7 +99,8 @@ struct Arm {
 struct Checked {
     baseline: Arm,
     candidate: Arm,
-    profile: ContactProfile,
+    /// The profile of the registry's order that passes [`sill::LAWS`] (RC2-12, step 4).
+    profile: &'static ProfileRow,
     steps: [Rational; 2],
     start: &'static str,
     seed: u64,
@@ -183,13 +192,15 @@ fn check(req: &ResolvedRequest, root: &Path) -> Result<Checked, HandlerFault> {
     };
     let baseline = arm(req, "baseline", root)?;
     let candidate = arm(req, "candidate", root)?;
-    let profile = ContactProfile::default_profile();
-    let half = Rational::new(profile.step.num(), 2 * profile.step.den())
+    let profile = ContactProfiles::builtin()
+        .choose(&sill::LAWS)
+        .map_err(|e| unmapped(format!("the sill task has no contact profile: {e}")))?;
+    let half = Rational::new(profile.profile.step.num(), 2 * profile.profile.step.den())
         .ok_or_else(|| unmapped("the contact profile's step has no half"))?;
     Ok(Checked {
         baseline,
         candidate,
-        steps: [profile.step, half],
+        steps: [profile.profile.step, half],
         profile,
         start,
         seed,
@@ -284,7 +295,7 @@ fn run_arm(arm: &Arm, w: &SillWorld, c: &Checked, log: &mut String) -> ArmResult
     let mut statuses = Vec::with_capacity(2);
     let mut refusal = None;
     for h in c.steps {
-        match arm.cart.run(w, &c.profile, h) {
+        match arm.cart.run(w, &c.profile.profile, h) {
             Ok(run) => {
                 let _ = write!(log, "|{}/{}:", h.num(), h.den());
                 match run.outcome {
@@ -331,7 +342,7 @@ fn run_world(c: &Checked, index: u64) -> Row {
         world.mu,
         world.payload_kg,
         world.payload_x_m,
-        c.profile.digest()
+        c.profile.profile.digest()
     );
     let _ = write!(log, "|baseline:{}", c.baseline.model_id);
     let baseline = run_arm(&c.baseline, &world, c, &mut log);
@@ -604,8 +615,11 @@ fn finish(cx: &DispatchCx, req: &ResolvedRequest, c: &Checked) -> Result<Envelop
         (
             "contact_profile",
             object([
-                ("name", text(&c.profile.name)),
-                ("digest", text(c.profile.digest())),
+                ("name", text(&c.profile.profile.name)),
+                ("digest", text(c.profile.profile.digest())),
+                ("needs", strings(&sill::LAWS)),
+                ("failing_laws", strings(&c.profile.failing_laws)),
+                ("defects", strings(&c.profile.defects)),
             ]),
         ),
         ("steps", Tree::Arr(steps)),

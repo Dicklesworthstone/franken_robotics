@@ -225,6 +225,20 @@ fn g1_stands_on_the_floor_and_the_answer_fits_its_schema() {
         string(result, "scene/contact_profile/digest"),
         profile.digest()
     );
+    let row = frob_fsim::referee::profile::ContactProfiles::builtin().default_row();
+    let listed = |path: &str| -> Vec<String> {
+        at(result, path)
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|t| t.as_str().expect("text").to_owned())
+            .collect()
+    };
+    assert_eq!(
+        listed("scene/contact_profile/failing_laws"),
+        row.failing_laws
+    );
+    assert_eq!(listed("scene/contact_profile/defects"), row.defects);
     assert_eq!(string(result, "scene/base/link"), "pelvis");
     let entry = lookup("sim.run").unwrap();
     let schema = lookup_schema(entry.output_schema.as_str()).unwrap();

@@ -251,6 +251,29 @@ fn one_world_runs_end_to_end_and_fits_the_schema() {
     let schema = lookup_schema(entry.output_schema.as_str()).unwrap();
     let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
     schema.validate(result).unwrap();
+    let profile = result.get("contact_profile").expect("contact_profile");
+    let listed = |key: &str| -> Vec<String> {
+        profile
+            .get(key)
+            .and_then(Tree::as_array)
+            .expect(key)
+            .iter()
+            .map(|t| t.as_str().expect("text").to_owned())
+            .collect()
+    };
+    let chosen = ContactProfiles::builtin().choose(&sill::LAWS).unwrap();
+    assert_eq!(
+        profile.get("name").and_then(Tree::as_str),
+        Some(chosen.profile.name.as_str())
+    );
+    assert_eq!(listed("needs"), sill::LAWS.map(str::to_owned));
+    assert_eq!(listed("failing_laws"), chosen.failing_laws);
+    assert_eq!(listed("defects"), chosen.defects);
+    assert_eq!(
+        chosen.first_failed(&sill::LAWS),
+        None,
+        "the comparison runs under a profile that passes the lip laws"
+    );
     let Some(Tree::Arr(rows)) = result.get("rows") else {
         panic!("no rows")
     };

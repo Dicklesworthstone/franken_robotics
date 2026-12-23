@@ -16,6 +16,7 @@ use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::BUILT_UNDER;
+use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
 use frob_fsim::referee::scene::{
     FLOOR_PRIORITY, FrictionSource, GroundFriction, LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S,
     SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions, SceneRobot,
@@ -253,6 +254,7 @@ fn finish_scene(
         ledger,
     } = checked;
     let (profile_name, profile_digest) = (scene.profile().name.clone(), scene.profile().digest());
+    let profile_row = registry_row(&profile_name, &profile_digest)?;
     let manifest = SceneManifest {
         design: &name,
         model_id: &model_id,
@@ -353,6 +355,8 @@ fn finish_scene(
             object([
                 ("name", text(&profile_name)),
                 ("digest", text(&profile_digest)),
+                ("failing_laws", strings(&profile_row.failing_laws)),
+                ("defects", strings(&profile_row.defects)),
             ]),
         ),
         (
@@ -535,6 +539,23 @@ struct Totals {
     dissipated: f64,
     numerical_loss: f64,
     residual: f64,
+}
+
+/// The registry row of the profile a run was solved with, so that the answer can print the laws it
+/// fails (RC2-12). A run's profile always comes from the registry; one that does not is a fault.
+fn registry_row(name: &str, digest: &str) -> Result<&'static ProfileRow, HandlerFault> {
+    ContactProfiles::builtin()
+        .get(name)
+        .filter(|row| row.profile.digest() == digest)
+        .ok_or_else(|| {
+            unmapped(format!(
+                "contact profile `{name}` ({digest}) is not a registry row"
+            ))
+        })
+}
+
+fn strings(items: &[String]) -> Tree {
+    Tree::Arr(items.iter().map(text).collect())
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {

@@ -312,7 +312,7 @@ def measure(gate, compiled, run):
         raise ValueError(f"nondeterministic seal for {module}")
     verification = verify_command(binary, capsule, calls)
     checker.verified_capsule(calls.report("verify", verification), sealed)
-    fixture = tomllib.loads((LEAN / "tests/admission/controls.toml").read_text())
+    fixture = tomllib.loads((LEAN / "tests/admission/admission_plants.toml").read_text())
     controls = {}
     if trivial:
         bad = directory / "flipped.flncap"

@@ -185,7 +185,7 @@ def control_reason(directory, key, whitelist):
         theorem = directory / "Trivial.olean"
         environment = json.loads((directory / "summary.json").read_text())["environment"]
         checker.require(environment, olean_sha256=checker.sha256(theorem))
-        fixture = tomllib.loads((LEAN / "tests/admission/controls.toml").read_text())
+        fixture = tomllib.loads((LEAN / "tests/admission/admission_plants.toml").read_text())
         expected, _ = checker.changed_payload(directory.parent / "trivial.flncap", theorem,
                                                fixture["payload_xor"])
         damaged = directory / "flipped.flncap"

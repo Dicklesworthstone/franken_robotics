@@ -78,7 +78,7 @@ class Project(unittest.TestCase):
                 self.assertEqual(row["expect"], "check fails with " + reason)
                 self.assertEqual(row["gate"], [gate])
                 self.assertEqual(row["kind"], "planted-input")
-                file = key + ".lean" if key.startswith("PortTwin") else "controls.toml"
+                file = key + ".lean" if key.startswith("PortTwin") else "admission_plants.toml"
                 fixture = PROJECT / "tests/admission" / file
                 self.assertEqual(PROJECT.parent / row["fixture"], fixture)
                 self.assertTrue(fixture.is_file())

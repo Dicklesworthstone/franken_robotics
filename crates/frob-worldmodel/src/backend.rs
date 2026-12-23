@@ -4544,6 +4544,18 @@ fn deadline_remaining(deadline: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "worker deadline elapsed"))
 }
 
+/// macOS refuses to set a socket timeout (`EINVAL`) once the other end has
+/// closed, even while its last output is still unread. The next call cannot
+/// block then: a read returns the rest and EOF, a write fails with `EPIPE`.
+/// So a worker that answers and exits at once must not lose its reply here.
+#[cfg(unix)]
+fn unless_peer_closed(set_timeout: io::Result<()>) -> io::Result<()> {
+    match set_timeout {
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        other => other,
+    }
+}
+
 #[cfg(unix)]
 fn write_before_deadline(
     stream: &mut UnixStream,
@@ -4551,7 +4563,8 @@ fn write_before_deadline(
     deadline: Instant,
 ) -> io::Result<()> {
     while !bytes.is_empty() {
-        stream.set_write_timeout(Some(deadline_remaining(deadline)?))?;
+        let remaining = deadline_remaining(deadline)?;
+        unless_peer_closed(stream.set_write_timeout(Some(remaining)))?;
         match stream.write(bytes) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(written) => bytes = &bytes[written..],
@@ -4629,7 +4642,8 @@ impl DeadlineReader {
                 let mut bytes = Vec::new();
                 let mut chunk = [0u8; 8192];
                 loop {
-                    stream.set_read_timeout(Some(deadline_remaining(deadline)?))?;
+                    let remaining = deadline_remaining(deadline)?;
+                    unless_peer_closed(stream.set_read_timeout(Some(remaining)))?;
                     let limit = chunk.len().min(cap + 1 - bytes.len());
                     match stream.read(&mut chunk[..limit]) {
                         Ok(0) => return Ok(bytes),
@@ -5712,6 +5726,31 @@ os._exit(0)
             .parse::<u32>()
             .unwrap();
         assert_worker_process_terminated(pid);
+    }
+
+    // The worker is gone before the reader sets its first timeout. Under load
+    // the same happens between two reads, and macOS answers with EINVAL.
+    #[cfg(unix)]
+    #[test]
+    fn ipc_reader_keeps_the_reply_of_a_worker_that_already_exited() {
+        let (parent, mut worker) = UnixStream::pair().unwrap();
+        let reply = [7u8; 4000];
+        worker.write_all(&reply).unwrap();
+        drop(worker);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut reader = DeadlineReader::spawn(parent, reply.len(), deadline).unwrap();
+        let captured = reader.thread.take().unwrap().join().unwrap();
+        assert_eq!(captured.expect("reply lost after the worker exited"), reply);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_write_to_an_exited_worker_reports_a_broken_pipe() {
+        let (mut parent, worker) = UnixStream::pair().unwrap();
+        drop(worker);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let error = write_before_deadline(&mut parent, b"{}", deadline).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe, "{error}");
     }
 
     #[cfg(unix)]

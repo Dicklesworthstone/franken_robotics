@@ -6894,7 +6894,7 @@ trigger = "The ageing law fails its pilot, or no card with ageing coefficients b
 fallback = "f_Q and f_R are user-set constants per scenario, with no evolution law"
 decided = "M6"
 mode = "pilot-before-funding"
-reads = []
+reads = ["PILOT-SINEW-04"]
 
 [[gate]]
 id = "KILL-SINEW-ROTOR"
@@ -10312,6 +10312,16 @@ new = "[\"PILOT-SINEW-03\"]"
 reason = "N15b-22 registers PILOT-SINEW-03 (rotor-port hover and axial-climb energy ledger pilot); bind KILL-SINEW-ROTOR reads to PILOT-SINEW-03 before first measurement."
 date = "2026-12-21T19:58:00Z"
 commit = "9ebaad7c0c83d6d1bedd310393c3ff1bb8e5e8c5"
+
+[[amendment]]
+id = "AMD-0028"
+gate = "KILL-SINEW-AGE"
+field = "reads"
+old = "[]"
+new = "[\"PILOT-SINEW-04\"]"
+reason = "N15b-15 registers the capacity-fade comparison before measurement. N15b-16 also checks the provenance of the available battery cards at lifecycle funding."
+date = "2026-12-23T00:23:19Z"
+commit = "13a4a55011b66746973d70a0cd09cfa988f0b162"
 
 [[fallback_exit]]
 milestone = "M0"

@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 67 (Solid-required [S]: 24, Frontier [F]: 39, Moonshot [M]: 4)
-- Statuses: registered=34, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=16, inconclusive=1, withdrawn=0, void=0
+- Pilots: 68 (Solid-required [S]: 24, Frontier [F]: 40, Moonshot [M]: 4)
+- Statuses: registered=35, running=0, reproduced=13, differs=1, falsifier-holds=2, falsifier-rejected=16, inconclusive=1, withdrawn=0, void=0
 
 ## Pilots
 
@@ -82,3 +82,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-SINEW-02 | hydraulic actuation, level L4 | M | the port balance does not close: relative per-step residual > 1e-9 after the start-up transient or accumulated residual > 1e-6 of throughput energy at either step | none on speed (opens one actuator class; no benefit to electric designs) | electric levels L1 to L3 only [to-register] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-SINEW-03 | rotor port for flight | M | accumulated ledger residual above 1e-6 of the shaft energy for the axial-flow model | none on speed (opens the hybrid variant; no speed benefit) | no rotor port; the hybrid variant withdrawn [KILL-SINEW-ROTOR] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-C-12 | C-12 incremental compilation and invalidation over a 64-edit modular quadruped sequence | F | one stale result after an edit: any product served from the memo table whose canonical bytes differ from full recomputation (stale_count >= 1), or any failed invalidation or potency control | 1/(1 − f + f/r + h) (recomputation is a fraction f of a design loop; memoization makes it r times cheaper at overhead h, bounded by per-class sub-term recomputation share) | whole-model recompilation on every edit [KILL-SKEL-SUBST] | falsifier-rejected | falsifier-rejected (host) |
+| PILOT-SINEW-04 | battery ageing evolution law between episodes | F | largest error above 10% of the published end-of-curve fade | none on speed (design margins at end of life; no effect on a new robot's verdicts) | f_Q and f_R as user-set constants per scenario (N15b-14) [KILL-SINEW-AGE] | registered | none |

@@ -2696,3 +2696,20 @@ limits = [
 ]
 receipt = "blake3:836150e239309da6f7f66e0f7be1c3d0b20f5e44e3e84cdefad600e1fabb571e"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-SINEW-04"
+mechanism = "battery ageing evolution law between episodes"
+tier = "F"
+owner = "§15.14"
+bead = "N15b-15"
+work_package = "WP-33"
+milestone = "M6"
+gated_beads = ["N15b-17"]
+protocol = { path = "docs/pilots/sinew-ageing.md", blake3 = "blake3:facc26478ef97078a8c85309fd0157951f971cc0e5f36336e1d8c39e3eedc7c8", frozen = "2026-12-23", ledger_seq = "0001" }
+falsifier = "largest error above 10% of the published end-of-curve fade"
+ceiling = { statement = "design margins at end of life; no effect on a new robot's verdicts", value = "none on speed", basis = "The two slow states change only between episodes. Both are zero on a new cell. Advancing them removes no work from the step." }
+fallback = { ships = "f_Q and f_R as user-set constants per scenario (N15b-14)", tier = "S", kill_gate = "KILL-SINEW-AGE" }
+cost = { cpu_core_h = "0.1667", gpu_h = "0", wall_h = "0.1667", envelope = "E0" }
+tool = { name = "tools/pilots/sinew_ageing.py", pin = "blake3:5b2a6b9b0a0a1776f304184042d156efb727b1f8c9d8df8ad044afb1706df48b", site = "host" }
+status = "registered"

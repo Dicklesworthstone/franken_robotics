@@ -7696,3 +7696,87 @@ feature = "frob-chronicle/mutant-chron14-impact-every-step"
 due = "M1"
 state = "obligation"
 removed_check = "Charge restitution only on the impact event"
+
+[[control]]
+id = "NC-2728"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "N36-29:missing-disclosure"
+defect = "Drop the disclosure block from a timed incumbent row"
+expect = "The row is refused with FROB-REF-862 before entering the baseline"
+fixture = "crates/frob-conformance/fixtures/perf/parity/missing_disclosure.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-2729"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "N36-29:unexplained-ratio"
+defect = "Report 1.5 times the published rate without supplying the written explanation"
+expect = "The reproduce step fails at 1.5 outside the band [0.8,1.2]"
+fixture = "crates/frob-conformance/fixtures/perf/parity/unexplained_ratio.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-2730"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "N36-29:revision-drift"
+defect = "Change the comparator revision while retaining the original harness identity"
+expect = "The pins step fails on the changed revision before accepting the timing"
+fixture = "crates/frob-conformance/fixtures/perf/parity/revision_drift.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-2731"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "N36-29:cold-in-warm"
+defect = "Merge a cold start into a warm step measurement"
+expect = "The baseline adapter rejects the row for mixed timing phases"
+fixture = "crates/frob-conformance/fixtures/perf/parity/cold_in_warm.toml"
+due = "M0"
+state = "obligation"
+
+[[control]]
+id = "NC-2732"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "BD-142:missing-soak"
+defect = "Use a Mac timing taken before the prescribed thermal soak"
+expect = "The Mac row fails the soak check"
+fixture = "crates/frob-conformance/fixtures/perf/parity/missing_soak.toml"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2733"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "BD-142:native-world-steps"
+defect = "Compare native settings in world-steps despite different decimation"
+expect = "The units check rejects the native-settings comparison"
+fixture = "crates/frob-conformance/fixtures/perf/parity/native_world_steps.toml"
+due = "M1"
+state = "obligation"
+
+[[control]]
+id = "NC-2734"
+seed = "GATE-SPARK-21"
+gate = ["GATE-SPARK-21"]
+kind = "planted-input"
+target = "BD-142:missing-clause"
+defect = "Omit one required clause from the complete incumbent record"
+expect = "The M1 coverage check fails with the missing clause named"
+fixture = "crates/frob-conformance/fixtures/perf/parity/missing_clause.toml"
+due = "M1"
+state = "obligation"

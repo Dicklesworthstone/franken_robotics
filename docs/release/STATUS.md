@@ -21,7 +21,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-08 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SPARK-21 | parity | open |  | **none registered** | — |
+| GATE-SPARK-21 | parity | open |  | 0 of 7 caught | — |
 | GATE-TENFOLD-01 | parity | open |  | **none registered** | — |
 | GATE-TETHER-03 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
@@ -131,7 +131,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SKEL-07 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-SKEL-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SKEL-11 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-SPARK-21 | parity | open |  | **none registered** | — |
+| GATE-SPARK-21 | parity | open |  | 0 of 7 caught | — |
 | GATE-TENFOLD-02 | performance | open |  | **none registered** | — |
 | GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
 | GATE-TETHER-02 | known-answer | open |  | 0 of 2 caught | — |

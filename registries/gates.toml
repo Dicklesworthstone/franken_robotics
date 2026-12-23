@@ -3047,12 +3047,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SPARK-21"
 kind = "convergence"
 claim = "parity"
-claim_id = "clm:39a88785028f332b6d15e0b901426e56470df46a6a659c283f2441aee641daa1"
+claim_id = "clm:cfd57c5b0d04fd93a8a1e0228b463910c4f0df810ba9d68dec02357c83147a98"
 section = "36.16"
 threshold = "Incumbents measured on `trj` and on this Mac under the disclosure block: physics and full step for Q and H at matched and native settings; time to threshold on one and two cards; cold start; edit to first step (parameter and topology); CPU MuJoCo at 1, 24 and 36 threads; a Metal-path incumbent. Each published figure of §36.3 reproduced within 20% or the difference explained in writing."
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host"]
+controls = ["NC-2728", "NC-2729", "NC-2730", "NC-2731", "NC-2732", "NC-2733", "NC-2734"]
 
 [[gate.part]]
 milestone = "M0"

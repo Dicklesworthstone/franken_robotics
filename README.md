@@ -533,7 +533,7 @@ say what a gate has recorded.
 | GATE-SPARK-18             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-SPARK-19             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SPARK-20             | performance       | M2                                  | open                   |              | **none registered** | —            |
-| GATE-SPARK-21             | parity            | M0 (M0, M1)                         | open                   |              | **none registered** | —            |
+| GATE-SPARK-21             | parity            | M0 (M0, M1)                         | open                   |              | 0 of 7 caught       | —            |
 | GATE-SPARK-22             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SPARK-23             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-TENFOLD-01           | parity            | M0                                  | open                   |              | **none registered** | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 173)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 172)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

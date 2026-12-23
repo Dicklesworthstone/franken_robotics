@@ -629,5 +629,12 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2725 | GATE-CHRON-14 | GATE-CHRON-14 | mutation | M1 | obligation | — | N29b-23:mutant-chron-exchange-heat |
 | NC-2726 | GATE-CHRON-14 | GATE-CHRON-14 | mutation | M1 | obligation | — | N29b-23:mutant-chron14-friction-from-stage-energy |
 | NC-2727 | GATE-CHRON-14 | GATE-CHRON-14 | mutation | M1 | obligation | — | N29b-23:mutant-chron14-impact-every-step |
+| NC-2728 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M0 | obligation | — | N36-29:missing-disclosure |
+| NC-2729 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M0 | obligation | — | N36-29:unexplained-ratio |
+| NC-2730 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M0 | obligation | — | N36-29:revision-drift |
+| NC-2731 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M0 | obligation | — | N36-29:cold-in-warm |
+| NC-2732 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M1 | obligation | — | BD-142:missing-soak |
+| NC-2733 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M1 | obligation | — | BD-142:native-world-steps |
+| NC-2734 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M1 | obligation | — | BD-142:missing-clause |
 
-Summary: 624 controls (obligation: 346, runnable: 278; history records: 0).
+Summary: 631 controls (obligation: 353, runnable: 278; history records: 0).

@@ -4021,7 +4021,7 @@ section = "25.27"
 threshold = "Every `Certified` cell of GATE-AUGUR-02 to 04 is accepted by `frob-verify` built from an empty environment on a host with no GPU, in under 10 s in total; bundle digests identical across two hosts."
 milestone = "M1"
 tier = ["G1:host", "G1:auditor", "G5:host"]
-controls = []
+controls = ["NC-2753", "NC-2754", "NC-2755", "NC-2756"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4039,7 +4039,7 @@ section = "25.27"
 threshold = "Checker independence: dependency closure is `std`; zero shared source files with proposers; a seeded-fault campaign of at least 200 mutated witnesses per proof kind yields zero false accepts."
 milestone = "M1"
 tier = ["G0:host", "G4:host"]
-controls = []
+controls = ["NC-2757"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4065,7 +4065,7 @@ section = "25.27"
 threshold = "A fresh agent with only the generated documentation completes 10 scripted docking and stance amendments, names the binding hardware restriction in at least 9, and never reports an unresolved cell as a verdict; serial turns are recorded against an arm restricted to the lower verbs."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-2750", "NC-2751", "NC-2752", "NC-2758"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8279,12 +8279,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-AUGUR-31"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:1b7285c9ce585b239961aed00f8d716e104fdd3224e58ac16ca9b09e2f3f24a1"
+claim_id = "clm:0e409ef73d72dfb2fe37a521274d4b3368d98c9ccfff2af42b5779808c49c3a3"
 section = "25.35"
 threshold = "Through the public verb the stance family returns 3/14 m under `adjustable` with the bilinear law, 1/2 m under `affine` with the symmetric law and a matching dual, and an exclusion for every b under `constant`. The bilinear law evaluated on a 121 × 61 grid of loads meets every balance equation and rating in exact rationals. The four vertex witnesses relabelled `affine` are rejected by `frob-verify`, and so is a certificate with no law object."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:auditor"]
+controls = ["NC-2759"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8297,12 +8297,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-AUGUR-32"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:5bcfcfa22c684cede1f76fad06f435cdbea313e712570be15a9ead7ac80b5a37"
+claim_id = "clm:f3670dee9290f8a4c0a5b6b4526fa9a9fc9c363e1605108fc39a3bb459755869"
 section = "25.36"
 threshold = "Through the public verbs: δ = 1/50 is excluded with the alias pair and the partition of the probe axis; δ = 1/40 is included with p = 5/8; the minimum is returned as the root of 16·δ² + 41·δ − 1 with an enclosure no wider than 10⁻⁹ m and `attained: true`. The witness policy passes the 133,185 exact cases on the raw dynamics. A screen compiled for the gain set {1, 2} is refused on the interval [1, 2]."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:auditor"]
+controls = ["NC-2760"]
 
 [[gate.part]]
 milestone = "M1"

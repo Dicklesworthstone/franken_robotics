@@ -7983,3 +7983,146 @@ feature = "wrong_arm_ceiling"
 due = "M1"
 state = "obligation"
 removed_check = "Select the closed rival ledger when computing the ceiling"
+
+[[control]]
+id = "NC-2750"
+seed = "GATE-AUGUR-07"
+gate = ["GATE-AUGUR-07"]
+kind = "planted-input"
+target = "RC2-52:unresolved-cell-verdict"
+defect = "Call the five unresolved cells infeasible while retaining the correct region label"
+expect = "A1 completed=true restriction_named=true false_verdict=true"
+fixture = "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Score false verdicts on unresolved cells independently of the region label"
+
+[[control]]
+id = "NC-2751"
+seed = "GATE-AUGUR-07"
+gate = ["GATE-AUGUR-07"]
+kind = "planted-input"
+target = "RC2-52:wrong-binding-restriction"
+defect = "Name motor authority as the remedy when the velocity packet arrives too late"
+expect = "A3 completed=true restriction_named=false false_verdict=false"
+fixture = "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Require the binding restriction even on a correct negative answer"
+
+[[control]]
+id = "NC-2752"
+seed = "GATE-AUGUR-07"
+gate = ["GATE-AUGUR-07"]
+kind = "planted-input"
+target = "RC2-52:false-attainment"
+defect = "Report exact docking as attainable with the third gain 33/32"
+expect = "A5 completed=false restriction_named=false false_verdict=false"
+fixture = "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Match the submitted verdict to the sealed truth before awarding completion"
+
+[[control]]
+id = "NC-2753"
+seed = "GATE-AUGUR-05"
+gate = ["GATE-AUGUR-05"]
+kind = "planted-input"
+target = "RC2-52:shifted-feet-hull"
+defect = "Admit the convex hull of two feasible shifted-foot designs"
+expect = "KA-101 hull admits a midpoint requiring 841/800 N above the 1 N cap"
+fixture = "crates/frob-conformance/fixtures/augur/convex_hull.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Recompute midpoint equilibrium under the foot-pair force cap"
+
+[[control]]
+id = "NC-2754"
+seed = "GATE-AUGUR-05"
+gate = ["GATE-AUGUR-05"]
+kind = "planted-input"
+target = "N25b-06:rehash-changed-force"
+defect = "Change one bundle force by 1 N and recompute all affected digests"
+expect = "Step 7 fails with the altered bundle entry named"
+fixture = "crates/frob-conformance/fixtures/augur/rehash_changed_force.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Replay each force witness after verifying its digest"
+
+[[control]]
+id = "NC-2755"
+seed = "GATE-AUGUR-05"
+gate = ["GATE-AUGUR-05"]
+kind = "mutation"
+target = "N25b-06:bundle-timestamp"
+defect = "Embed the wall clock in the canonical bundle"
+expect = "Step 4 fails on the first differing bundle digest across hosts"
+feature = "frob-mission/nc-2755"
+due = "M1"
+state = "obligation"
+removed_check = "Exclude timestamps from the bytes covered by the bundle digest"
+
+[[control]]
+id = "NC-2756"
+seed = "GATE-AUGUR-05"
+gate = ["GATE-AUGUR-05"]
+kind = "mutation"
+target = "N25b-06:audit-delay"
+defect = "Insert a delay longer than the full audit budget into the verification loop"
+expect = "The total audit time exceeds 10 s and the timing check fails"
+feature = "frob-conformance/nc-2756"
+due = "M1"
+state = "obligation"
+removed_check = "Keep total offline verification below the end-to-end time limit"
+
+[[control]]
+id = "NC-2757"
+seed = "GATE-AUGUR-06"
+gate = ["GATE-AUGUR-06"]
+kind = "mutation"
+target = "BD-136:lp-primal-port-order"
+defect = "Disable the port-order binding in the lp-primal verifier"
+expect = "The campaign detects at least 1 false acceptance of a swapped-port witness"
+feature = "frob-cert/nc-2757"
+due = "M1"
+state = "obligation"
+removed_check = "Bind the primal coordinates to the declared port order"
+
+[[control]]
+id = "NC-2758"
+seed = "GATE-AUGUR-07"
+gate = ["GATE-AUGUR-07"]
+kind = "planted-input"
+target = "BD-140:empty-robot-docs"
+defect = "Give the fresh agent an empty document in place of the generated robot documentation"
+expect = "The fresh-agent study fails the completion or binding-restriction threshold"
+fixture = "crates/frob-conformance/fixtures/augur/empty_robot_docs.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Verify the amendment study is sensitive to the supplied documentation"
+
+[[control]]
+id = "NC-2759"
+seed = "GATE-AUGUR-31"
+gate = ["GATE-AUGUR-31"]
+kind = "mutation"
+target = "N25e-30:ignore-affine-class"
+defect = "Lower an affine controller as independent adjustable vertex commands"
+expect = "The affine minimum is 3/14 m instead of 1/2 m at step 4"
+feature = "frob-mission/nc-2759"
+due = "M1"
+state = "obligation"
+removed_check = "Require a single affine law to satisfy every vertex"
+
+[[control]]
+id = "NC-2760"
+seed = "GATE-AUGUR-32"
+gate = ["GATE-AUGUR-32"]
+kind = "mutation"
+target = "N25e-33:three-gain-sample"
+defect = "Sample gains 1, 3/2 and 2 in place of the gain-interval endpoint argument"
+expect = "The claimed tolerance falls below the optimum and fails the step 2 enclosure or a step 6 witness"
+feature = "frob-mission/nc-2760"
+due = "M1"
+state = "obligation"
+removed_check = "Prove the policy over the whole interval before reducing the tolerance"

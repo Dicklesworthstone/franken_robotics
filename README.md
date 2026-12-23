@@ -255,9 +255,9 @@ say what a gate has recorded.
 | GATE-AUGUR-02             | known-answer      | M1                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-AUGUR-03             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-AUGUR-04             | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-AUGUR-05             | proof             | M1                                  | open                   |              | **none registered** | —            |
-| GATE-AUGUR-06             | proof             | M1 (M1, M3)                         | open                   |              | **none registered** | —            |
-| GATE-AUGUR-07             | design-comparison | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-05             | proof             | M1                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-AUGUR-06             | proof             | M1 (M1, M3)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-AUGUR-07             | design-comparison | M1                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-AUGUR-08             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-AUGUR-09             | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-AUGUR-10             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
@@ -281,8 +281,8 @@ say what a gate has recorded.
 | GATE-AUGUR-28             | design-comparison | M4                                  | blocked: claim reading |              | **none registered** | —            |
 | GATE-AUGUR-29             | design-comparison | M4                                  | blocked: claim reading |              | **none registered** | —            |
 | GATE-AUGUR-30             | design-comparison | M4                                  | blocked: claim reading |              | **none registered** | —            |
-| GATE-AUGUR-31             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
-| GATE-AUGUR-32             | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-AUGUR-31             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-AUGUR-32             | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-AUGUR-33             | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-AUGUR-34             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-AUGUR-35             | known-answer      | M4                                  | open                   |              | **none registered** | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 166)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 161)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

@@ -651,5 +651,16 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2747 | GATE-TENFOLD-01 | GATE-TENFOLD-01 | planted-input | M0 | obligation | — | N40-12:cold-rival |
 | NC-2748 | GATE-TENFOLD-02 | GATE-TENFOLD-02 | planted-input | M1 | obligation | — | N39a-24:ledger_three_percent_open |
 | NC-2749 | GATE-TENFOLD-09 | GATE-TENFOLD-09 | mutation | M1 | obligation | — | N39a-37:wrong_arm_ceiling |
+| NC-2750 | GATE-AUGUR-07 | GATE-AUGUR-07 | planted-input | M1 | obligation | — | RC2-52:unresolved-cell-verdict |
+| NC-2751 | GATE-AUGUR-07 | GATE-AUGUR-07 | planted-input | M1 | obligation | — | RC2-52:wrong-binding-restriction |
+| NC-2752 | GATE-AUGUR-07 | GATE-AUGUR-07 | planted-input | M1 | obligation | — | RC2-52:false-attainment |
+| NC-2753 | GATE-AUGUR-05 | GATE-AUGUR-05 | planted-input | M1 | obligation | — | RC2-52:shifted-feet-hull |
+| NC-2754 | GATE-AUGUR-05 | GATE-AUGUR-05 | planted-input | M1 | obligation | — | N25b-06:rehash-changed-force |
+| NC-2755 | GATE-AUGUR-05 | GATE-AUGUR-05 | mutation | M1 | obligation | — | N25b-06:bundle-timestamp |
+| NC-2756 | GATE-AUGUR-05 | GATE-AUGUR-05 | mutation | M1 | obligation | — | N25b-06:audit-delay |
+| NC-2757 | GATE-AUGUR-06 | GATE-AUGUR-06 | mutation | M1 | obligation | — | BD-136:lp-primal-port-order |
+| NC-2758 | GATE-AUGUR-07 | GATE-AUGUR-07 | planted-input | M1 | obligation | — | BD-140:empty-robot-docs |
+| NC-2759 | GATE-AUGUR-31 | GATE-AUGUR-31 | mutation | M1 | obligation | — | N25e-30:ignore-affine-class |
+| NC-2760 | GATE-AUGUR-32 | GATE-AUGUR-32 | mutation | M1 | obligation | — | N25e-33:three-gain-sample |
 
-Summary: 646 controls (obligation: 368, runnable: 278; history records: 0).
+Summary: 657 controls (obligation: 379, runnable: 278; history records: 0).

@@ -80,11 +80,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-02 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-AUGUR-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-AUGUR-04 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-AUGUR-05 | proof | open |  | **none registered** | — |
-| GATE-AUGUR-06 | proof | open |  | **none registered** | — |
-| GATE-AUGUR-07 | design-comparison | open |  | **none registered** | — |
-| GATE-AUGUR-31 | known-answer | open |  | **none registered** | — |
-| GATE-AUGUR-32 | known-answer | open |  | **none registered** | — |
+| GATE-AUGUR-05 | proof | open |  | 0 of 4 caught | — |
+| GATE-AUGUR-06 | proof | open |  | 0 of 1 caught | — |
+| GATE-AUGUR-07 | design-comparison | open |  | 0 of 4 caught | — |
+| GATE-AUGUR-31 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-AUGUR-32 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-CHRON-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-CHRON-04 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-10 | known-answer | open |  | 0 of 4 caught | — |
@@ -320,7 +320,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-ATEL-13 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-ATEL-17 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-19 | known-answer | open |  | **none registered** | — |
-| GATE-AUGUR-06 | proof | open |  | **none registered** | — |
+| GATE-AUGUR-06 | proof | open |  | 0 of 1 caught | — |
 | GATE-AUGUR-08 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-09 | known-answer | open |  | **none registered** | — |
 | GATE-AUGUR-10 | known-answer | open |  | **none registered** | — |

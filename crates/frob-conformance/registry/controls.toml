@@ -7605,6 +7605,7 @@ expect = "KA-720 reports unavailable evidence at exit 2 and the citing verb refu
 fixture = "crates/frob-conformance/fixtures/chronicle/tombstoned_chunk.toml"
 due = "M1"
 state = "obligation"
+removed_check = "Resolve the evidence closure of a cited claim and refuse a tombstoned supporting chunk"
 
 [[control]]
 id = "NC-2721"
@@ -7708,6 +7709,7 @@ expect = "The row is refused with FROB-REF-862 before entering the baseline"
 fixture = "crates/frob-conformance/fixtures/perf/parity/missing_disclosure.toml"
 due = "M0"
 state = "obligation"
+removed_check = "Require the complete disclosure block before including a timed row in the baseline"
 
 [[control]]
 id = "NC-2729"
@@ -7720,6 +7722,7 @@ expect = "The reproduce step fails at 1.5 outside the band [0.8,1.2]"
 fixture = "crates/frob-conformance/fixtures/perf/parity/unexplained_ratio.toml"
 due = "M0"
 state = "obligation"
+removed_check = "Require a written explanation when a rate falls outside the reproduction band"
 
 [[control]]
 id = "NC-2730"
@@ -7732,6 +7735,7 @@ expect = "The pins step fails on the changed revision before accepting the timin
 fixture = "crates/frob-conformance/fixtures/perf/parity/revision_drift.toml"
 due = "M0"
 state = "obligation"
+removed_check = "Match the reported comparator revision to the pin for this harness"
 
 [[control]]
 id = "NC-2731"
@@ -7744,6 +7748,7 @@ expect = "The baseline adapter rejects the row for mixed timing phases"
 fixture = "crates/frob-conformance/fixtures/perf/parity/cold_in_warm.toml"
 due = "M0"
 state = "obligation"
+removed_check = "Keep cold-start latency separate from the warm step samples"
 
 [[control]]
 id = "NC-2732"
@@ -7756,6 +7761,7 @@ expect = "The Mac row fails the soak check"
 fixture = "crates/frob-conformance/fixtures/perf/parity/missing_soak.toml"
 due = "M1"
 state = "obligation"
+removed_check = "Check that the Mac completed the required soak before timing began"
 
 [[control]]
 id = "NC-2733"
@@ -7768,6 +7774,7 @@ expect = "The units check rejects the native-settings comparison"
 fixture = "crates/frob-conformance/fixtures/perf/parity/native_world_steps.toml"
 due = "M1"
 state = "obligation"
+removed_check = "Check the comparison units against native settings and decimation"
 
 [[control]]
 id = "NC-2734"
@@ -7780,3 +7787,4 @@ expect = "The M1 coverage check fails with the missing clause named"
 fixture = "crates/frob-conformance/fixtures/perf/parity/missing_clause.toml"
 due = "M1"
 state = "obligation"
+removed_check = "Account for each required measurement clause in the complete M1 record"

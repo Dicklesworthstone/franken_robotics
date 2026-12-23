@@ -27,7 +27,10 @@ use frob_weights::linalg::Matrix;
 use frob_weights::operators::EditTargetScope;
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{Activation, DenseLayer};
-use frob_worldmodel::causal::run_causal_probe_with_controls;
+use frob_worldmodel::causal::{
+    LeaceReport, check_leace_width, dose_moments, run_causal_probe_with_controls,
+    run_interchange_probe, run_leace_erasure_with_controls,
+};
 use frob_worldmodel::controller::{
     GymObstacle, GymPose, KinematicBicycleGym, MAX_ROLLOUT_TICKS, ShieldLimits,
     SubprocessVisualGym, VisualRendererConfig, WorldModelController, evaluate_dream_vs_referee,
@@ -2816,6 +2819,244 @@ fn parse_grouped_probe_samples(
     Ok(out)
 }
 
+fn probe_protocol(
+    req: &ResolvedRequest,
+) -> Result<Option<frob_worldmodel::FrozenProbeProtocol>, HandlerFault> {
+    req.args
+        .get("protocol")
+        .and_then(Tree::as_str)
+        .map(|path| {
+            let bytes = read_bounded_regular(Path::new(path), MAX_MANIFEST_BYTES, "protocol")?;
+            parse_frozen_probe_protocol(&bytes).map_err(wm_fault)
+        })
+        .transpose()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CausalMethod {
+    Both,
+    Leace,
+    Interchange,
+    Live(LatentEditMode),
+}
+
+/// Resolve the experiment and its input files once, before reserving a run.
+struct CausalSelection {
+    method: CausalMethod,
+    tap: Option<String>,
+    controls: usize,
+    deltas: Vec<f64>,
+    probe: Option<Tree>,
+    protocol: Option<frob_worldmodel::FrozenProbeProtocol>,
+}
+
+impl CausalSelection {
+    fn prepare(
+        req: &ResolvedRequest,
+        doc: &Tree,
+        manifest: Option<&frob_worldmodel::WorldModelManifest>,
+    ) -> Result<Self, HandlerFault> {
+        let probe = req
+            .args
+            .get("probe")
+            .and_then(Tree::as_str)
+            .map(|p| load_json_tree(p, "probe"))
+            .transpose()?;
+        let edit = doc.get("edit");
+        let mut tap: Option<&str> = None;
+        for node in [
+            req.args.get("tap"),
+            edit.and_then(|e| e.get("tap")),
+            doc.get("tap"),
+            probe.as_ref().and_then(|p| p.get("layer")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let name = node
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| bad_arg("tap", "expected a nonempty causal tap name"))?;
+            if let Some(man) = manifest
+                && (!man.release_facts.write_taps.is_empty()
+                    || !man.release_facts.sources.is_empty())
+                && !man.release_facts.write_taps.iter().any(|t| t == name)
+            {
+                return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                    detail: format!(
+                        "pointer=/manifest/taps.write observed=`{name}`: requested causal tap is not a declared write tap"
+                    ),
+                }));
+            }
+            if tap.is_some_and(|t| t != name) {
+                return Err(bad_arg(
+                    "tap",
+                    "the requested tap, cache and fitted probe layer must agree",
+                ));
+            }
+            tap = Some(name);
+        }
+        let raw = req.args.get("methods").and_then(Tree::as_str);
+        let method = if doc.get("frames_npy").is_some() {
+            if doc
+                .get("frames_npy")
+                .and_then(Tree::as_str)
+                .is_none_or(str::is_empty)
+            {
+                return Err(bad_arg("cache", "frames_npy must be a nonempty path"));
+            }
+            if tap.is_none() {
+                return Err(bad_arg("tap", "live causal inference requires a write tap"));
+            }
+            let declared = edit
+                .and_then(|e| e.get("mode"))
+                .map(|m| {
+                    m.as_str()
+                        .ok_or_else(|| bad_arg("cache", "edit.mode must be a string"))
+                })
+                .transpose()?;
+            if let (Some(cli), Some(stored)) = (raw, declared)
+                && cli.trim() != stored
+            {
+                return Err(bad_arg(
+                    "methods",
+                    "requested live edit disagrees with cache edit.mode",
+                ));
+            }
+            let name = raw.map(str::trim).or(declared).unwrap_or("erase");
+            CausalMethod::Live(LatentEditMode::parse(name).map_err(|_| {
+                bad_arg(
+                    "methods",
+                    "choose exactly one live edit: add, erase or affine",
+                )
+            })?)
+        } else {
+            let mut names = raw.unwrap_or("leace,interchange").split(',').map(str::trim);
+            match (names.next(), names.next(), names.next()) {
+                (Some("leace"), None, None) => CausalMethod::Leace,
+                (Some("interchange"), None, None) => CausalMethod::Interchange,
+                (Some("leace"), Some("interchange"), None)
+                | (Some("interchange"), Some("leace"), None) => CausalMethod::Both,
+                _ => {
+                    return Err(bad_arg(
+                        "methods",
+                        "choose leace, interchange or both once each",
+                    ));
+                }
+            }
+        };
+        let (default, limit) = match method {
+            CausalMethod::Live(_) => (0, 16),
+            CausalMethod::Interchange => (0, 0),
+            CausalMethod::Both | CausalMethod::Leace => (1, 256),
+        };
+        let controls = match req
+            .args
+            .get("random_controls")
+            .or_else(|| doc.get("random_controls"))
+        {
+            None | Some(Tree::Null) => default,
+            Some(value) => value
+                .as_int53()
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|n| *n <= limit)
+                .ok_or_else(|| {
+                    bad_arg(
+                        "random_controls",
+                        &format!("selected method accepts 0..={limit} control draws"),
+                    )
+                })?,
+        };
+        if matches!(method, CausalMethod::Leace | CausalMethod::Both)
+            && let Some(row) = doc
+                .get("latents")
+                .and_then(Tree::as_array)
+                .and_then(|rows| rows.first())
+                .and_then(Tree::as_array)
+        {
+            check_leace_width(row.len()).map_err(wm_fault)?;
+        }
+        let deltas = if matches!(method, CausalMethod::Interchange | CausalMethod::Both) {
+            let values = match doc.get("deltas") {
+                None | Some(Tree::Null) => vec![-2.0, -1.0, 0.0, 1.0, 2.0],
+                Some(_) => parse_f64_1d(doc, "deltas")?,
+            };
+            dose_moments(&values).map_err(|error| match error {
+                WorldModelError::ProbeInput { detail } => bad_arg("deltas", &detail),
+                other => wm_fault(other),
+            })?;
+            values
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            method,
+            tap: tap.map(str::to_owned),
+            controls,
+            deltas,
+            probe,
+            protocol: probe_protocol(req)?,
+        })
+    }
+
+    fn finish(
+        &self,
+        model: &str,
+        mut fields: Vec<(&'static str, Tree)>,
+    ) -> Result<Envelope, HandlerFault> {
+        fields.push(("random_controls_run", Tree::Num(self.controls.to_string())));
+        if let Some(tap) = &self.tap {
+            fields.push(("tap", Tree::Str(tap.clone())));
+        }
+        if let Some(protocol) = &self.protocol {
+            fields.push(("pilot_id", Tree::Str(protocol.pilot_id.clone())));
+            fields.push((
+                "protocol_blake3",
+                Tree::Str(protocol.protocol_blake3.clone()),
+            ));
+        }
+        let body = object([
+            ("model", Tree::Str(model.to_owned())),
+            ("mode", Tree::Str("causal".to_owned())),
+            ("reports", Tree::Arr(Vec::new())),
+            (
+                "causal",
+                Tree::Obj(
+                    fields
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), value))
+                        .collect(),
+                ),
+            ),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+        ]);
+        let class = match self.method {
+            CausalMethod::Live(_) => DetClass::D2PerBackend,
+            _ => DetClass::D0Exact,
+        };
+        completed_envelope("wm.probe-latent", &body, class)
+    }
+}
+
+fn leace_fields(rep: &LeaceReport) -> Result<Vec<(&'static str, Tree)>, HandlerFault> {
+    Ok(vec![
+        ("r2_before", num_f64(rep.r2_before)?),
+        ("r2_after_leace", num_f64(rep.r2_after_leace)?),
+        ("post_erasure_max_cov", num_f64(rep.post_erasure_max_cov)?),
+        (
+            "r2_after_random_control",
+            num_f64(rep.r2_after_random_control)?,
+        ),
+        (
+            "causal_specificity_gap",
+            num_f64(rep.causal_specificity_gap)?,
+        ),
+        ("relative_distortion", num_f64(rep.relative_distortion)?),
+    ])
+}
+
 fn prepare_probe_latent(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
@@ -2914,11 +3155,17 @@ fn prepare_probe_latent(
             _ => {}
         }
     }
+    let mut causal = None;
     match mode.as_str() {
         "causal" => {
-            if doc_opt.is_none() {
-                return Err(bad_arg("cache", "missing causal probe dataset path"));
-            }
+            let doc = doc_opt
+                .as_ref()
+                .ok_or_else(|| bad_arg("cache", "missing causal probe dataset path"))?;
+            causal = Some(CausalSelection::prepare(
+                req,
+                doc,
+                loaded_manifest.as_ref(),
+            )?);
         }
         "domain-gap" => {
             let real_arg = req.args.get("real").and_then(Tree::as_str);
@@ -2960,6 +3207,7 @@ fn prepare_probe_latent(
             doc_opt,
             loaded_manifest,
             want_random_init,
+            causal,
         )
     })))
 }
@@ -2974,65 +3222,25 @@ fn run_probe_latent(
     doc_opt: Option<Tree>,
     loaded_manifest: Option<frob_worldmodel::WorldModelManifest>,
     want_random_init: bool,
+    causal: Option<CausalSelection>,
 ) -> Result<Envelope, HandlerFault> {
     cx.checkpoint()
         .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
 
-    if mode == "causal" {
+    if let Some(selection) = causal {
         let cache_path =
             cache_path_opt.ok_or_else(|| bad_arg("cache", "missing causal probe dataset path"))?;
         let doc = doc_opt
             .as_ref()
             .ok_or_else(|| bad_arg("cache", "missing causal probe dataset path"))?;
-        let probe_doc = match req.args.get("probe").and_then(Tree::as_str) {
-            Some(p) => Some(load_json_tree(p, "probe")?),
-            None => None,
-        };
-        let requested_tap = req
-            .args
-            .get("tap")
-            .and_then(Tree::as_str)
-            .or_else(|| {
-                doc.get("edit")
-                    .and_then(|e| e.get("tap"))
-                    .and_then(Tree::as_str)
-            })
-            .or_else(|| doc.get("tap").and_then(Tree::as_str))
-            .or_else(|| {
-                probe_doc
-                    .as_ref()
-                    .and_then(|p| p.get("layer"))
-                    .and_then(Tree::as_str)
-            });
-        if let (Some(tap_name), Some(man)) = (requested_tap, loaded_manifest.as_ref())
-            && (!man.release_facts.write_taps.is_empty() || !man.release_facts.sources.is_empty())
-            && !man.release_facts.write_taps.iter().any(|t| t == tap_name)
-        {
-            return Err(wm_fault(WorldModelError::ManifestCorrupt {
-                detail: format!(
-                    "pointer=/manifest/taps.write observed=`{tap_name}`: requested causal tap is not a declared write tap"
-                ),
-            }));
-        }
-        let cli_random_controls = match req.args.get("random_controls") {
-            None | Some(Tree::Null) => None,
-            Some(node) => Some(
-                node.as_int53()
-                    .and_then(|v| usize::try_from(v).ok())
-                    .ok_or_else(|| bad_arg("random_controls", "expected non-negative integer"))?,
-            ),
-        };
-        let doc_random_controls = match doc.get("random_controls") {
-            None | Some(Tree::Null) => None,
-            Some(node) => Some(
-                node.as_int53()
-                    .and_then(|v| usize::try_from(v).ok())
-                    .ok_or_else(|| bad_arg("random_controls", "expected non-negative integer"))?,
-            ),
-        };
+        let probe_doc = selection.probe.as_ref();
 
         // Path 1: Live Track-A `--serve` `infer-edit` causal intervention when `frames_npy` is given.
-        if let Some(npy_rel) = doc.get("frames_npy").and_then(Tree::as_str) {
+        if let CausalMethod::Live(edit_mode) = selection.method {
+            let npy_rel = doc
+                .get("frames_npy")
+                .and_then(Tree::as_str)
+                .ok_or_else(|| bad_arg("cache", "missing frames_npy path"))?;
             if !Path::new(model).is_dir() {
                 return Err(bad_arg(
                     "model",
@@ -3057,7 +3265,9 @@ fn run_probe_latent(
             } else {
                 None
             };
-            let tap_name = requested_tap
+            let tap_name = selection
+                .tap
+                .as_deref()
                 .ok_or_else(|| {
                     bad_arg(
                         "tap",
@@ -3066,28 +3276,13 @@ fn run_probe_latent(
                 })?
                 .to_owned();
             let edit_node = doc.get("edit");
-            let mode_str = edit_node
-                .and_then(|e| e.get("mode"))
-                .and_then(Tree::as_str)
-                .or_else(|| {
-                    req.args
-                        .get("methods")
-                        .and_then(Tree::as_str)
-                        .and_then(|m| {
-                            m.split(',')
-                                .map(str::trim)
-                                .find(|tok| matches!(*tok, "add" | "erase" | "affine"))
-                        })
-                })
-                .unwrap_or("erase");
-            let edit_mode = LatentEditMode::parse(mode_str).map_err(wm_fault)?;
             let direction = if let Some(en) = edit_node
                 && en.get("direction").is_some()
             {
                 parse_f64_1d(en, "direction")?
             } else if doc.get("direction").is_some() {
                 parse_f64_1d(doc, "direction")?
-            } else if let Some(ref pdoc) = probe_doc {
+            } else if let Some(pdoc) = probe_doc {
                 if pdoc.get("direction").is_some() {
                     parse_f64_1d(pdoc, "direction")?
                 } else if pdoc.get("weights").is_some() {
@@ -3220,10 +3415,7 @@ fn run_probe_latent(
             let edit_risk = edit_out.collision_risk.unwrap_or(0.0);
             let delta_risk = edit_risk - base_risk;
 
-            let rand_k = cli_random_controls
-                .or(doc_random_controls)
-                .unwrap_or(0)
-                .min(16);
+            let rand_k = selection.controls;
             let dir_norm = scaled_l2_norm(&direction);
             if !dir_norm.is_finite() {
                 return Err(wm_fault(WorldModelError::ProbeInput {
@@ -3278,50 +3470,53 @@ fn run_probe_latent(
             } else {
                 delta_speed.abs() > 1e-6 || delta_risk.abs() > 1e-6
             };
-            let causal_obj = object([
-                (
-                    "intervention_kind",
-                    Tree::Str("live-track-a-infer-edit".to_owned()),
-                ),
-                ("tap", Tree::Str(tap_name)),
-                ("mode", Tree::Str(edit_mode.as_str().to_owned())),
-                ("scale", num_f64(scale)?),
-                ("bias", num_f64(bias)?),
-                ("baseline_speed_mps", num_f64(base_speed)?),
-                ("edited_speed_mps", num_f64(edit_speed)?),
-                ("delta_speed_mps", num_f64(delta_speed)?),
-                ("baseline_collision_risk", num_f64(base_risk)?),
-                ("edited_collision_risk", num_f64(edit_risk)?),
-                ("delta_collision_risk", num_f64(delta_risk)?),
-                ("random_controls_run", Tree::Num(rand_k.to_string())),
-                (
-                    "random_control_mean_abs_delta_speed",
-                    num_f64(rand_speed_mean)?,
-                ),
-                (
-                    "random_control_mean_abs_delta_risk",
-                    num_f64(rand_risk_mean)?,
-                ),
-                ("causal_verdict_pass", Tree::Bool(verdict_pass)),
-            ]);
-            let body = object([
-                ("model", Tree::Str(model.to_owned())),
-                ("mode", Tree::Str("causal".to_owned())),
-                ("reports", Tree::Arr(Vec::new())),
-                ("causal", causal_obj),
-                ("execution_authorized", Tree::Bool(false)),
-                ("hardware_safety_signoff", Tree::Bool(false)),
-                ("sim_to_real_certified", Tree::Bool(false)),
-            ]);
-            return completed_envelope("wm.probe-latent", &body, DetClass::D2PerBackend);
+            return selection.finish(
+                model,
+                vec![
+                    (
+                        "intervention_kind",
+                        Tree::Str("live-track-a-infer-edit".to_owned()),
+                    ),
+                    ("mode", Tree::Str(edit_mode.as_str().to_owned())),
+                    ("scale", num_f64(scale)?),
+                    ("bias", num_f64(bias)?),
+                    ("baseline_speed_mps", num_f64(base_speed)?),
+                    ("edited_speed_mps", num_f64(edit_speed)?),
+                    ("delta_speed_mps", num_f64(delta_speed)?),
+                    ("baseline_collision_risk", num_f64(base_risk)?),
+                    ("edited_collision_risk", num_f64(edit_risk)?),
+                    ("delta_collision_risk", num_f64(delta_risk)?),
+                    (
+                        "random_control_mean_abs_delta_speed",
+                        num_f64(rand_speed_mean)?,
+                    ),
+                    (
+                        "random_control_mean_abs_delta_risk",
+                        num_f64(rand_risk_mean)?,
+                    ),
+                    ("causal_verdict_pass", Tree::Bool(verdict_pass)),
+                ],
+            );
         }
 
         // Path 2: Offline LEACE erasure + linear head dose-response sweep.
         let latents = parse_f64_2d(doc, "latents")?;
         let targets = parse_f64_1d(doc, "targets")?;
+        let seed = match doc.get("seed") {
+            None | Some(Tree::Null) => 7u64,
+            Some(node) => node
+                .as_int53()
+                .and_then(|v| u64::try_from(v).ok())
+                .ok_or_else(|| bad_arg("seed", "expected non-negative integer"))?,
+        };
+        if selection.method == CausalMethod::Leace {
+            let rep = run_leace_erasure_with_controls(&latents, &targets, seed, selection.controls)
+                .map_err(wm_fault)?;
+            return selection.finish(model, leace_fields(&rep)?);
+        }
         let head_weights = if doc.get("head_weights").is_some() {
             parse_f64_1d(doc, "head_weights")?
-        } else if let Some(ref pdoc) = probe_doc {
+        } else if let Some(pdoc) = probe_doc {
             if pdoc.get("head_weights").is_some() {
                 parse_f64_1d(pdoc, "head_weights")?
             } else if pdoc.get("weights").is_some() {
@@ -3334,7 +3529,7 @@ fn run_probe_latent(
         };
         let head_bias = if doc.get("head_bias").is_some() {
             opt_finite_f64(doc, "head_bias", 0.0)?
-        } else if let Some(ref pdoc) = probe_doc {
+        } else if let Some(pdoc) = probe_doc {
             if pdoc.get("head_bias").is_some() {
                 opt_finite_f64(pdoc, "head_bias", 0.0)?
             } else {
@@ -3343,10 +3538,20 @@ fn run_probe_latent(
         } else {
             0.0
         };
-        let deltas = match doc.get("deltas") {
-            None | Some(Tree::Null) => vec![-2.0, -1.0, 0.0, 1.0, 2.0],
-            Some(_) => parse_f64_1d(doc, "deltas")?,
-        };
+        if selection.method == CausalMethod::Interchange {
+            let rep = run_interchange_probe(
+                &latents,
+                &targets,
+                &head_weights,
+                head_bias,
+                &selection.deltas,
+            )
+            .map_err(wm_fault)?;
+            return selection.finish(
+                model,
+                vec![("observed_slope", num_f64(rep.observed_slope)?)],
+            );
+        }
         let target_slope = match doc.get("target_slope") {
             None | Some(Tree::Null) => None,
             Some(node) => Some(
@@ -3356,62 +3561,22 @@ fn run_probe_latent(
             ),
         };
         let slope_tol = opt_finite_f64(doc, "slope_tolerance", 0.1)?;
-        let seed = match doc.get("seed") {
-            None | Some(Tree::Null) => 7u64,
-            Some(node) => node
-                .as_int53()
-                .and_then(|v| u64::try_from(v).ok())
-                .ok_or_else(|| bad_arg("seed", "expected non-negative integer"))?,
-        };
-        let random_controls = cli_random_controls.or(doc_random_controls).unwrap_or(1);
         let rep = run_causal_probe_with_controls(
             &latents,
             &targets,
             &head_weights,
             head_bias,
-            &deltas,
+            &selection.deltas,
             target_slope,
             slope_tol,
             seed,
-            random_controls,
+            selection.controls,
         )
         .map_err(wm_fault)?;
-        let causal_obj = object([
-            ("r2_before", num_f64(rep.leace.r2_before)?),
-            ("r2_after_leace", num_f64(rep.leace.r2_after_leace)?),
-            (
-                "post_erasure_max_cov",
-                num_f64(rep.leace.post_erasure_max_cov)?,
-            ),
-            (
-                "r2_after_random_control",
-                num_f64(rep.leace.r2_after_random_control)?,
-            ),
-            (
-                "causal_specificity_gap",
-                num_f64(rep.leace.causal_specificity_gap)?,
-            ),
-            (
-                "relative_distortion",
-                num_f64(rep.leace.relative_distortion)?,
-            ),
-            ("observed_slope", num_f64(rep.observed_slope)?),
-            (
-                "random_controls_run",
-                Tree::Num(random_controls.min(256).to_string()),
-            ),
-            ("causal_verdict_pass", Tree::Bool(rep.causal_verdict_pass)),
-        ]);
-        let body = object([
-            ("model", Tree::Str(model.to_owned())),
-            ("mode", Tree::Str("causal".to_owned())),
-            ("reports", Tree::Arr(Vec::new())),
-            ("causal", causal_obj),
-            ("execution_authorized", Tree::Bool(false)),
-            ("hardware_safety_signoff", Tree::Bool(false)),
-            ("sim_to_real_certified", Tree::Bool(false)),
-        ]);
-        return completed_envelope("wm.probe-latent", &body, DetClass::D0Exact);
+        let mut fields = leace_fields(&rep.leace)?;
+        fields.push(("observed_slope", num_f64(rep.observed_slope)?));
+        fields.push(("causal_verdict_pass", Tree::Bool(rep.causal_verdict_pass)));
+        return selection.finish(model, fields);
     }
 
     if mode == "domain-gap" {
@@ -3615,13 +3780,7 @@ fn run_probe_latent(
     let doc = doc_opt
         .as_ref()
         .ok_or_else(|| bad_arg("cache", "missing probe dataset path"))?;
-    let protocol = if let Some(proto_path) = req.args.get("protocol").and_then(Tree::as_str) {
-        let proto_bytes =
-            read_bounded_regular(Path::new(proto_path), MAX_MANIFEST_BYTES, "protocol")?;
-        Some(parse_frozen_probe_protocol(&proto_bytes).map_err(wm_fault)?)
-    } else {
-        None
-    };
+    let protocol = probe_protocol(req)?;
     let split_key = if let Some(raw_sb) = req.args.get("split_by").and_then(Tree::as_str) {
         GroupSplitKey::parse(raw_sb).map_err(wm_fault)?
     } else if let Some(ref proto) = protocol {

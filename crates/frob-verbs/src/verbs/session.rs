@@ -9,7 +9,7 @@
 
 #![allow(clippy::result_large_err)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,7 +45,7 @@ pub(super) fn register(table: &mut HandlerTable) {
 struct SessionRecord {
     id: String,
     namespace: String,
-    scopes: Vec<String>,
+    scopes: BTreeSet<String>,
     budgets_left: BTreeMap<String, u64>,
     spend: BTreeMap<String, u64>,
     focus: String,
@@ -428,7 +428,7 @@ impl SessionState {
             let rec = SessionRecord {
                 id: id.clone(),
                 namespace: record.field("namespace")?.string()?.to_owned(),
-                scopes: record.field("scopes")?.strings()?,
+                scopes: record.field("scopes")?.strings()?.into_iter().collect(),
                 budgets_left: record.field("budgets_left")?.amounts()?,
                 spend: record.field("spend")?.amounts()?,
                 focus: record.field("focus")?.string()?.to_owned(),
@@ -590,6 +590,17 @@ fn with_state_write<T>(
     target: Option<&str>,
     f: impl FnOnce(&mut SessionState) -> Result<T, HandlerFault>,
 ) -> Result<T, HandlerFault> {
+    with_state_receipt(cx, ctx, target, |state| Ok((f(state)?, false))).map(|(value, _)| value)
+}
+
+/// Check receipts under the writer lock. A replay reads the original result and
+/// must not replace the file, even if its legacy scope order differs in memory.
+fn with_state_receipt<T>(
+    cx: &DispatchCx,
+    ctx: &HandlerContext<'_>,
+    target: Option<&str>,
+    f: impl FnOnce(&mut SessionState) -> Result<(T, bool), HandlerFault>,
+) -> Result<(T, bool), HandlerFault> {
     if let Some(path) = state_file_path(ctx) {
         // A missing explicit target must not create a state directory or lock.
         if target.is_some() && !path.try_exists().map_err(unmapped)? {
@@ -601,9 +612,11 @@ fn with_state_write<T>(
             .lock()
             .map_err(|_| unmapped("session file lock poisoned"))?;
         let mut state = load_state_from_file(&path)?;
-        let out = f(&mut state)?;
-        save_state_to_file(&path, &state)?;
-        return Ok(out);
+        let (out, replayed) = f(&mut state)?;
+        if !replayed {
+            save_state_to_file(&path, &state)?;
+        }
+        return Ok((out, replayed));
     }
     let mut guard = PROCESS_STATE
         .get_or_init(|| Mutex::new(SessionState::default()))
@@ -649,7 +662,7 @@ fn session_open(
         None => DEFAULT_NAMESPACE.to_owned(),
     };
 
-    let mut scopes = Vec::new();
+    let mut scopes = BTreeSet::new();
     if let Some(arr) = req.args.get("scopes").and_then(Tree::as_array) {
         for item in arr {
             let Some(s) = item.as_str() else {
@@ -658,9 +671,7 @@ fn session_open(
             if s.trim().is_empty() {
                 return Err(bad_input("scopes", s, "non-empty scope string"));
             }
-            if !scopes.iter().any(|existing| existing == s) {
-                scopes.push(s.to_owned());
-            }
+            scopes.insert(s.to_owned());
         }
     }
 
@@ -681,7 +692,7 @@ fn session_open(
     let key = mutation_key(req)?;
     let digest_hex = req.digest.to_hex();
 
-    let (record, replay) = with_state_write(cx, ctx, None, |state| {
+    let (record, replay) = with_state_receipt(cx, ctx, None, |state| {
         if let Some((prev_digest, prev_id)) = state.open_receipts.get(key) {
             if prev_digest != &digest_hex {
                 return Err(key_conflict(key));
@@ -795,7 +806,7 @@ fn session_show(
             ))
         } else {
             Ok((
-                Vec::new(),
+                BTreeSet::new(),
                 BTreeMap::new(),
                 DEFAULT_NAMESPACE.to_owned(),
                 state.implicit_focus.clone(),
@@ -855,7 +866,8 @@ fn session_close(
     let key = mutation_key(req)?;
     let digest_hex = req.digest.to_hex();
 
-    let (released, spend, replay) = with_state_write(cx, ctx, req.session.as_deref(), |state| {
+    let target = req.session.as_deref();
+    let ((released, spend), replay) = with_state_receipt(cx, ctx, target, |state| {
         if let Some(prev) = state.close_receipts.get(key) {
             // The process selector is outside the argument digest. A local close
             // releases just its target, which is already recorded in the receipt.
@@ -866,10 +878,10 @@ fn session_close(
             if prev.request_digest != digest_hex || wrong_target {
                 return Err(key_conflict(key));
             }
-            return Ok((prev.released.clone(), prev.spend.clone(), true));
+            return Ok(((prev.released.clone(), prev.spend.clone()), true));
         }
 
-        let (released, spend) = if let Some(sid) = state.target_open_id(req.session.as_deref())?
+        let (released, spend) = if let Some(sid) = state.target_open_id(target)?
             && let Some(rec) = state.sessions.get_mut(&sid)
         {
             rec.open = false;
@@ -890,7 +902,7 @@ fn session_close(
                 spend: spend.clone(),
             },
         );
-        Ok((released, spend, false))
+        Ok(((released, spend), false))
     })?;
 
     let body = Tree::Obj(vec![
@@ -1029,6 +1041,72 @@ mod tests {
             assert_eq!(pointer, Some("/session"));
             assert!(!reply.as_str().contains(selector));
         }
+    }
+
+    #[test]
+    fn scope_order_survives_reopen_and_replay_preserves_the_legacy_file() {
+        let store = scratch_store("scope-order");
+        let path = store.with_extension("sessions.json");
+        let args = r#"{"scopes":["sim:run","design:write","sim:run"],"namespace":"alpha","budget":{"gpu_s":2,"episodes":3}}"#;
+        let sorted = Tree::parse(br#"["design:write","sim:run"]"#).unwrap();
+        let call = |verb: &str, body: &str, session: Option<&str>, key: Option<&str>| {
+            let reply = local_call(&session_runner(&store), verb, body, session, key);
+            assert_eq!(reply.exit().code(), 0, "{}", reply.as_str());
+            reply
+        };
+        let opened = call("session.open", args, None, Some("scope-open"));
+        let result = opened.tree().get("result").unwrap();
+        let id = result.get("session").and_then(Tree::as_str).unwrap();
+        assert_eq!(result.get("scopes"), Some(&sorted));
+        let empty = call("session.open", "{}", None, Some("empty-open"));
+        assert_eq!(
+            empty.tree().get("result").unwrap().get("scopes"),
+            Some(&Tree::Arr(vec![]))
+        );
+
+        // Read the actual on-disk representation. Reorder the first session as
+        // an older writer would, keeping the request digest and key intact.
+        let canonical = std::fs::read_to_string(&path).unwrap();
+        let legacy = canonical.replacen(
+            r#""scopes":["design:write","sim:run"]"#,
+            r#""scopes":["sim:run","design:write"]"#,
+            1,
+        );
+        assert_ne!(legacy, canonical);
+        std::fs::write(&path, &legacy).unwrap();
+        let show = call("session.show", "{}", Some(id), None);
+        let shown = show.tree().get("result").unwrap();
+        assert_eq!(shown.get("scopes"), Some(&sorted));
+        assert_eq!(shown.get("namespace").and_then(Tree::as_str), Some("alpha"));
+        let budget = shown.get("budgets_left").unwrap();
+        assert_eq!(budget.get("gpu_s").and_then(Tree::as_int53), Some(2));
+        assert_eq!(budget.get("episodes").and_then(Tree::as_int53), Some(3));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+
+        let replay = call("session.open", args, None, Some("scope-open"));
+        assert_eq!(
+            replay.tree().get("idempotent_replay"),
+            Some(&Tree::Bool(true))
+        );
+        assert_eq!(replay.tree().get("result"), Some(result));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+        let active = call("session.show", "{}", None, None);
+        assert_eq!(
+            active.tree().get("result").unwrap().get("scopes"),
+            Some(&Tree::Arr(vec![]))
+        );
+
+        let close = || call("session.close", "{}", Some(id), Some("scope-close"));
+        let closed = close();
+        let saved = format!("{}\n", std::fs::read_to_string(&path).unwrap());
+        std::fs::write(&path, &saved).unwrap();
+        let retry = close();
+        assert_eq!(retry.tree().get("result"), closed.tree().get("result"));
+        assert_eq!(
+            retry.tree().get("idempotent_replay"),
+            Some(&Tree::Bool(true))
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     }
 
     #[test]

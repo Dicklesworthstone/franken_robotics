@@ -1163,17 +1163,11 @@ fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
 }
 
 #[cfg(feature = "handlers")]
-#[test]
-fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
-    use std::fs;
-
+fn probe_runner() -> impl Fn(&str, Tree) -> frob_verbs::dispatch::WireEnvelope {
     use frob_verbs::dispatch::{
         Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
     };
     use frob_verbs::handlers::handler_table;
-    use frob_verbs::registry::lookup;
-    use frob_weights::domain_hash_hex;
-    use frob_worldmodel::{NpyArray, NpyDtype};
 
     let registry = embedded_registry().unwrap();
     let mut schemas = BTreeMap::new();
@@ -1190,14 +1184,287 @@ fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
     let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
     let cx = DispatchCx::new();
 
-    let exec = |verb: &str, args: Tree| {
+    move |verb: &str, args: Tree| {
         let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
         match stream.next_frame(&cx).unwrap().unwrap() {
             Frame::Envelope(env) => env,
             Frame::Progress(_) => panic!("unexpected progress frame"),
         }
-    };
+    }
+}
 
+#[cfg(feature = "handlers")]
+fn causal_inputs(tmp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::fs;
+
+    let causal_cache = tmp.join("causal_cache.json");
+    let mut lat_rows = Vec::new();
+    let mut tgt_vals = Vec::new();
+    for i in 0..32 {
+        let v = -4.0 + 8.0 * (i as f64 / 31.0);
+        let n1 = ((i * 7) % 11) as f64 * 0.01;
+        let n2 = ((i * 13) % 17) as f64 * 0.01;
+        lat_rows.push(format!("[{},{},{n1},{n2}]", 0.8 * v + n1, -0.4 * v + n2));
+        tgt_vals.push(format!("{v}"));
+    }
+    fs::write(
+        &causal_cache,
+        format!(
+            r#"{{"latents":[{}],"targets":[{}]}}"#,
+            lat_rows.join(","),
+            tgt_vals.join(",")
+        ),
+    )
+    .unwrap();
+    let probe_file = tmp.join("fitted_probe.json");
+    fs::write(
+        &probe_file,
+        br#"{"layer":"encoder.layer.39","weights":[-0.5,0.25,0.0,0.0],"intercept":0.0}"#,
+    )
+    .unwrap();
+    (causal_cache, probe_file)
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn causal_dose_and_width_refusals_leave_the_key_available_for_a_valid_sweep() {
+    use std::fs;
+
+    let exec = probe_runner();
+    let dir = scratch_meter_store().with_extension("doses");
+    fs::create_dir_all(&dir).unwrap();
+    let run = |name: &str, key: &str, methods: &str, data: &str| {
+        let cache = dir.join(name);
+        fs::write(&cache, data).unwrap();
+        exec(
+            "wm.probe-latent",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("badas3-test".into())),
+                ("mode".into(), Tree::Str("causal".into())),
+                (
+                    "cache".into(),
+                    Tree::Str(cache.to_string_lossy().into_owned()),
+                ),
+                ("methods".into(), Tree::Str(methods.into())),
+                ("idempotency_key".into(), Tree::Str(key.into())),
+            ]),
+        )
+    };
+    let key = "wm-repaired-doses";
+    let rows =
+        r#""latents":[[-2,0],[-1,0],[1,0],[2,0]],"targets":[-2,-1,1,2],"head_weights":[1,0]"#;
+    let flat = format!(r#"{{{rows},"deltas":[1,1]}}"#);
+    // A single incomplete row checks the size before the fit, even if the
+    // numerical library itself would have rejected the missing labels.
+    let width = (frob_worldmodel::MAX_ARRAY_BYTES / size_of::<f64>()).isqrt() + 1;
+    let wide = format!(r#"{{"latents":[[{}0]]}}"#, "0,".repeat(width - 1));
+    for (file, methods, data, pointer) in [
+        ("constant.json", "interchange", &flat, "/deltas"),
+        ("joint.json", "leace,interchange", &flat, "/deltas"),
+        ("wide.json", "leace", &wide, "/latents"),
+        ("wide-joint.json", "leace,interchange", &wide, "/latents"),
+    ] {
+        let refused = run(file, key, methods, data);
+        assert_eq!(
+            refused.refusal_code(),
+            Some("FROB-REF-802"),
+            "{}",
+            refused.as_str()
+        );
+        assert_eq!(
+            refused
+                .tree()
+                .get("refusal")
+                .and_then(|r| r.get("pointer"))
+                .and_then(Tree::as_str),
+            Some(pointer),
+            "{}",
+            refused.as_str()
+        );
+    }
+    let tiny = format!(r#"{{{rows},"deltas":[-1e-9,0,1e-9]}}"#);
+    let ok = run("tiny.json", key, "interchange", &tiny);
+    assert_eq!(ok.exit().code(), 0, "{}", ok.as_str());
+    let causal = ok.tree().get("result").unwrap().get("causal").unwrap();
+    let slope = causal.get("observed_slope").and_then(Tree::as_f64).unwrap();
+    assert!((slope - 1.0).abs() < 1e-6, "slope={slope}");
+    let erasure = run("erasure.json", "wm-ignore-doses", "leace", &flat);
+    assert_eq!(erasure.exit().code(), 0, "{}", erasure.as_str());
+    let causal = erasure.tree().get("result").unwrap().get("causal").unwrap();
+    assert!(causal.get("r2_after_leace").is_some());
+    assert!(causal.get("observed_slope").is_none());
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn causal_selections_are_checked_before_binding_and_only_report_requested_measurements() {
+    use std::{fs, path::Path};
+
+    let exec = probe_runner();
+    let tmp = scratch_meter_store().with_extension("inputs");
+    fs::create_dir_all(&tmp).unwrap();
+    let (cache, probe) = causal_inputs(&tmp);
+    let live = tmp.join("live.json");
+    fs::write(
+        &live,
+        br#"{"frames_npy":"absent.npy","edit":{"mode":"add","tap":"encoder.layer.39"}}"#,
+    )
+    .unwrap();
+    let path = |p: &Path| Tree::Str(p.to_string_lossy().into_owned());
+    let run = |key: &str, source: &Path, extra: Vec<(&str, Tree)>| {
+        let mut args = vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            ("mode".into(), Tree::Str("causal".into())),
+            ("cache".into(), path(source)),
+            ("idempotency_key".into(), Tree::Str(key.into())),
+        ];
+        args.extend(extra.into_iter().map(|(k, v)| (k.to_owned(), v)));
+        exec("wm.probe-latent", Tree::Obj(args))
+    };
+    let methods = |s: &str| ("methods", Tree::Str(s.into()));
+    let controls = |n: usize| ("random_controls", Tree::Num(n.to_string()));
+    let fitted = || ("probe", path(&probe));
+    let key = "wm-causal-corrected";
+    for (source, options, pointer) in [
+        (&cache, vec![fitted(), methods("leacce")], "/methods"),
+        (&cache, vec![fitted(), methods("leace,add")], "/methods"),
+        (&cache, vec![fitted(), methods("leace,leace")], "/methods"),
+        (&cache, vec![fitted(), methods("leace,")], "/methods"),
+        (&cache, vec![fitted(), methods("   ")], "/methods"),
+        (
+            &cache,
+            vec![fitted(), ("tap", Tree::Str("encoder.layer.9".into()))],
+            "/tap",
+        ),
+        (
+            &cache,
+            vec![fitted(), ("protocol", path(&tmp.join("absent.md")))],
+            "/protocol",
+        ),
+        (&cache, vec![fitted(), controls(257)], "/random_controls"),
+        (
+            &cache,
+            vec![fitted(), methods("interchange"), controls(1)],
+            "/random_controls",
+        ),
+        (&live, vec![fitted(), methods("erase")], "/methods"),
+        (&live, vec![fitted(), methods("add,erase")], "/methods"),
+        (
+            &live,
+            vec![fitted(), methods("add"), controls(17)],
+            "/random_controls",
+        ),
+    ] {
+        let refusal = run(key, source, options);
+        assert_eq!(
+            refusal.refusal_code(),
+            Some("FROB-REF-802"),
+            "{}",
+            refusal.as_str()
+        );
+        assert_eq!(
+            refusal
+                .tree()
+                .get("refusal")
+                .and_then(|f| f.get("pointer"))
+                .and_then(Tree::as_str),
+            Some(pointer),
+            "{}",
+            refusal.as_str()
+        );
+    }
+    let malformed = run(key, &cache, vec![fitted(), ("protocol", path(&cache))]);
+    assert_eq!(
+        malformed.refusal_code(),
+        Some("FROB-REF-512"),
+        "{}",
+        malformed.as_str()
+    );
+
+    let protocol =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/pilots/PILOT-WMPROBE-01.md");
+    let digest = frob_core::id::hash_blob(&fs::read(&protocol).unwrap()).to_hex();
+    let report = |reply: frob_verbs::dispatch::WireEnvelope| {
+        assert_eq!(reply.exit().code(), 0, "{}", reply.as_str());
+        let result = reply.tree().get("result").unwrap();
+        assert_eq!(result.get("execution_authorized"), Some(&Tree::Bool(false)));
+        result.get("causal").unwrap().clone()
+    };
+    let both = report(run(
+        key,
+        &cache,
+        vec![
+            fitted(),
+            methods("interchange, leace"),
+            controls(4),
+            ("tap", Tree::Str("encoder.layer.39".into())),
+            ("protocol", path(&protocol)),
+        ],
+    ));
+    assert_eq!(
+        both.get("tap").and_then(Tree::as_str),
+        Some("encoder.layer.39")
+    );
+    assert_eq!(
+        both.get("pilot_id").and_then(Tree::as_str),
+        Some("PILOT-WMPROBE-01")
+    );
+    assert_eq!(
+        both.get("protocol_blake3"),
+        Some(&Tree::Str(format!("blake3:{digest}")))
+    );
+    assert_eq!(
+        both.get("random_controls_run").and_then(Tree::as_int53),
+        Some(4)
+    );
+    assert_eq!(both.get("causal_verdict_pass"), Some(&Tree::Bool(true)));
+
+    // Erasure needs no fitted head. Both one-method runs must agree with the corresponding
+    // joint measurement without presenting the other experiment or a joint verdict.
+    let leace = report(run(
+        "wm-only-leace",
+        &cache,
+        vec![methods("leace"), controls(4)],
+    ));
+    let interchange = report(run(
+        "wm-only-interchange",
+        &cache,
+        vec![fitted(), methods("interchange")],
+    ));
+    for single in [&leace, &interchange] {
+        assert!(single.get("causal_verdict_pass").is_none());
+        assert!(single.get("protocol_blake3").is_none());
+    }
+    for field in [
+        "r2_after_leace",
+        "r2_after_random_control",
+        "causal_specificity_gap",
+    ] {
+        assert_eq!(leace.get(field).unwrap(), both.get(field).unwrap());
+        assert!(interchange.get(field).is_none());
+    }
+    assert_eq!(
+        interchange
+            .get("random_controls_run")
+            .and_then(Tree::as_int53),
+        Some(0)
+    );
+    assert_eq!(
+        interchange.get("observed_slope").unwrap(),
+        both.get("observed_slope").unwrap()
+    );
+    assert!(leace.get("observed_slope").is_none());
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
+    use std::fs;
+
+    use frob_weights::domain_hash_hex;
+    use frob_worldmodel::{NpyArray, NpyDtype};
+
+    let exec = probe_runner();
     let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_wired_{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);
 
@@ -1382,31 +1649,7 @@ fn wm_wired_domain_gap_real_render_causal_probe_multi_target_and_infer_init() {
     assert_eq!(env_misattr.refusal_code(), Some("FROB-REF-802"));
 
     // 3. wm.probe-latent --mode causal wires --probe, --random-controls, and manifest --tap guard.
-    let causal_cache = tmp.join("causal_cache.json");
-    let mut lat_rows = Vec::new();
-    let mut tgt_vals = Vec::new();
-    for i in 0..32 {
-        let v = -4.0 + 8.0 * (i as f64 / 31.0);
-        let n1 = ((i * 7) % 11) as f64 * 0.01;
-        let n2 = ((i * 13) % 17) as f64 * 0.01;
-        lat_rows.push(format!("[{},{},{n1},{n2}]", 0.8 * v + n1, -0.4 * v + n2));
-        tgt_vals.push(format!("{v}"));
-    }
-    fs::write(
-        &causal_cache,
-        format!(
-            r#"{{"latents":[{}],"targets":[{}]}}"#,
-            lat_rows.join(","),
-            tgt_vals.join(",")
-        ),
-    )
-    .unwrap();
-    let probe_file = tmp.join("fitted_probe.json");
-    fs::write(
-        &probe_file,
-        br#"{"layer":"encoder.layer.39","weights":[-0.5,0.25,0.0,0.0],"intercept":0.0}"#,
-    )
-    .unwrap();
+    let (causal_cache, probe_file) = causal_inputs(&tmp);
 
     let env_causal_ok = exec(
         "wm.probe-latent",

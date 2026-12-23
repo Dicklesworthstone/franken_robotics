@@ -51,7 +51,6 @@ impl ProgressEmit for VecProgressSink {
 #[derive(Debug, Clone, Copy)]
 pub struct HandlerContext<'a> {
     pub refusals: &'a RefusalRegistry,
-    pub diagnostic_path: &'a str,
     pub store_path: Option<&'a std::path::Path>,
 }
 
@@ -260,7 +259,7 @@ pub struct InProcess {
     table: HandlerTable,
     daemon: Option<DaemonClient>,
     has_local_ledger: bool,
-    diagnostic_path: String,
+    diag_dir: Option<std::path::PathBuf>,
     registries_root: Option<std::path::PathBuf>,
     store_path: Option<std::path::PathBuf>,
     #[cfg(feature = "meter")]
@@ -278,7 +277,9 @@ impl InProcess {
             table,
             daemon: None,
             has_local_ledger: false,
-            diagnostic_path: ".frob/diag/dispatch-fault.txt".to_owned(),
+            diag_dir: std::env::var_os("FROB_STATE")
+                .filter(|state| !state.is_empty())
+                .map(|state| std::path::PathBuf::from(state).join("diag")),
             registries_root: std::env::var_os("FROB_REGISTRIES_ROOT").map(Into::into),
             store_path: None,
             #[cfg(feature = "meter")]
@@ -315,6 +316,34 @@ impl InProcess {
     pub const fn with_local_ledger(mut self, has_local_ledger: bool) -> Self {
         self.has_local_ledger = has_local_ledger;
         self
+    }
+
+    /// Where an internal fault (`FROB-REF-990`) writes its diagnostic file. Defaults to
+    /// `$FROB_STATE/diag`; without it, the directory beside the store; `None` with no store
+    /// writes none, and the envelope's `observed` then says `<no diagnostic file>`.
+    #[must_use]
+    pub fn with_diag_dir(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.diag_dir = dir;
+        self
+    }
+
+    /// The fault context of a `FROB-REF-990` envelope for `verb`. The cause goes to a new file
+    /// in the diagnostic directory, and `observed` names that file only once it is written.
+    fn record_fault(&self, verb: &str, idempotency_key: Option<&str>, cause: &str) -> FaultContext {
+        let dir = self.diag_dir.clone().or_else(|| {
+            self.store_path
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .map(|parent| parent.join("diag"))
+        });
+        let diagnostic_path = dir
+            .and_then(|dir| write_fault_diagnostic(&dir, verb, idempotency_key, cause))
+            .unwrap_or_default();
+        FaultContext {
+            verb: verb.to_owned(),
+            idempotency_key: idempotency_key.map(str::to_owned),
+            diagnostic_path,
+        }
     }
 
     #[must_use]
@@ -362,26 +391,33 @@ impl InProcess {
         let refusals = self.pipeline.refusals();
         let ctx = HandlerContext {
             refusals,
-            diagnostic_path: &self.diagnostic_path,
             store_path: self.store_path.as_deref(),
         };
         let mut sink = VecProgressSink(Vec::new());
 
-        let fault = || {
+        let fault = |cause: &str| {
             Envelope::internal_fault(
-                &FaultContext {
-                    verb: resolved.verb.clone(),
-                    idempotency_key: resolved.common.idempotency_key.clone(),
-                    diagnostic_path: self.diagnostic_path.clone(),
-                },
+                &self.record_fault(
+                    &resolved.verb,
+                    resolved.common.idempotency_key.as_deref(),
+                    cause,
+                ),
                 Cost::ZERO,
             )
         };
+        let other_verb = |answered: &str| {
+            fault(&format!(
+                "the handler of `{}` answered with an envelope for `{answered}`",
+                resolved.verb
+            ))
+        };
         let map_handler_fault = |err: HandlerFault| match err {
-            HandlerFault::Unmapped(_) => fault(),
+            HandlerFault::Unmapped(cause) => fault(&cause),
             HandlerFault::Refused { code, fields } => {
                 Envelope::from_code_in(refusals, &resolved.verb, &code, fields, Cost::ZERO)
-                    .unwrap_or_else(|_| fault())
+                    .unwrap_or_else(|error| {
+                        fault(&format!("the handler refused with `{code}`: {error}"))
+                    })
             }
         };
         let finalize_env = |mut env: Envelope, mut sink: VecProgressSink| {
@@ -415,13 +451,15 @@ impl InProcess {
                     let env = if env.verb() == resolved.verb {
                         *env
                     } else {
-                        fault()
+                        other_verb(env.verb())
                     };
                     return finalize_env(env, sink);
                 }
                 Ok(Ok(other)) => Some(other),
                 Ok(Err(err)) => return finalize_env(map_handler_fault(err), sink),
-                Err(_) => return finalize_env(fault(), sink),
+                Err(payload) => {
+                    return finalize_env(fault(&panic_cause("preflight", &*payload)), sink);
+                }
             }
         } else {
             None
@@ -465,7 +503,8 @@ impl InProcess {
 
         let env = match outcome {
             Ok(Ok(e)) if e.verb() == resolved.verb => e,
-            Ok(Ok(_)) | Err(_) => fault(),
+            Ok(Ok(e)) => other_verb(e.verb()),
+            Err(payload) => fault(&panic_cause("run", &*payload)),
             Ok(Err(err)) => map_handler_fault(err),
         };
         #[cfg(feature = "meter")]
@@ -507,13 +546,15 @@ impl InProcess {
             Some(RefusalFingerprint::new("daemon", "daemon-unavailable")),
             Cost::ZERO,
         )
-        .unwrap_or_else(|_| {
+        .unwrap_or_else(|error| {
             Envelope::internal_fault(
-                &FaultContext {
-                    verb: verb.to_owned(),
-                    idempotency_key: None,
-                    diagnostic_path: self.diagnostic_path.clone(),
-                },
+                &self.record_fault(
+                    verb,
+                    None,
+                    &format!(
+                        "the daemon-unavailable refusal FROB-REF-601 did not resolve: {error}"
+                    ),
+                ),
                 Cost::ZERO,
             )
         });
@@ -521,6 +562,52 @@ impl InProcess {
             &env, refusals,
         )?))
     }
+}
+
+/// The message of a caught panic, for the diagnostic file.
+fn panic_cause(phase: &str, payload: &(dyn std::any::Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic payload that is not text".to_owned());
+    format!("the handler panicked in {phase}: {message}")
+}
+
+/// Write one internal fault's diagnostic to a new file in `dir`; its path, or `None` when it
+/// could not be written (the envelope then says `<no diagnostic file>` rather than name a file
+/// that does not exist).
+fn write_fault_diagnostic(
+    dir: &std::path::Path,
+    verb: &str,
+    idempotency_key: Option<&str>,
+    cause: &str,
+) -> Option<String> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    std::fs::create_dir_all(dir).ok()?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let name = format!(
+        "fault-{millis}-{}-{}.txt",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let path = dir.join(name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .ok()?;
+    let text = format!(
+        "FROB-REF-990 internal fault\nverb: {verb}\nidempotency_key: {}\ncause: {cause}\n",
+        idempotency_key.unwrap_or("-")
+    );
+    file.write_all(text.as_bytes()).ok()?;
+    Some(path.display().to_string())
 }
 
 fn is_daemon_unreachable_err(err: &DispatchError) -> bool {
@@ -676,6 +763,97 @@ mod tests {
                 .and_then(|r| r.get("retry"))
                 .and_then(Tree::as_str),
             Some("never")
+        );
+    }
+
+    const STORE_CAUSE: &str = "the store at /nowhere/ledger.db is a directory";
+    const PANIC_CAUSE: &str = "planted panic in design.check";
+
+    /// A dispatch whose `design.check` handler faults: an unmapped error, or a panic.
+    fn faulting_dispatch(panics: bool) -> InProcess {
+        let mut table = HandlerTable::new();
+        table.register(
+            "design.check",
+            Arc::new(FnHandler(
+                move |_cx: &DispatchCx,
+                      _req: &ResolvedRequest,
+                      _ctx: &HandlerContext<'_>,
+                      _sink: &mut dyn ProgressEmit| {
+                    assert!(!panics, "{PANIC_CAUSE}");
+                    Err(HandlerFault::Unmapped(STORE_CAUSE.to_owned()))
+                },
+            )),
+        );
+        InProcess::new(fixture::synthetic_pipeline(), table)
+    }
+
+    fn fault_envelope(inproc: &InProcess) -> WireEnvelope {
+        let req = Request::new(
+            "design.check",
+            Tree::parse(br#"{"design":"quad-a"}"#).unwrap(),
+        );
+        let (_progress, env) = inproc
+            .submit(&DispatchCx::new(), &req)
+            .expect("submit ok")
+            .into_parts()
+            .expect("envelope");
+        assert_eq!(env.refusal_code(), Some("FROB-REF-990"), "{}", env.as_str());
+        assert_eq!(env.exit(), ExitCode::Indeterminate, "{}", env.as_str());
+        env
+    }
+
+    fn observed(env: &WireEnvelope) -> String {
+        env.tree()
+            .get("refusal")
+            .and_then(|r| r.get("observed"))
+            .and_then(Tree::as_str)
+            .expect("refusal.observed")
+            .to_owned()
+    }
+
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "frob_diag_{tag}_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn internal_fault_writes_the_diagnostic_it_names() {
+        for (panics, cause) in [(false, STORE_CAUSE), (true, PANIC_CAUSE)] {
+            let dir = scratch_dir("written");
+            let env = fault_envelope(&faulting_dispatch(panics).with_diag_dir(Some(dir.clone())));
+            let path = observed(&env);
+            assert!(std::path::Path::new(&path).starts_with(&dir), "{path}");
+            let text = std::fs::read_to_string(&path).expect("the named diagnostic file exists");
+            assert!(text.contains("verb: design.check"), "{text}");
+            assert!(text.contains(cause), "{text}");
+        }
+    }
+
+    #[test]
+    fn internal_fault_names_no_file_it_did_not_write() {
+        let env = fault_envelope(&faulting_dispatch(false).with_diag_dir(None));
+        assert_eq!(observed(&env), "<no diagnostic file>");
+
+        // Without a diagnostic directory, the directory beside the store is used.
+        let store = scratch_dir("store");
+        let env = fault_envelope(
+            &faulting_dispatch(false)
+                .with_diag_dir(None)
+                .with_store_path(store.join("ledger.db")),
+        );
+        let path = observed(&env);
+        assert!(
+            std::path::Path::new(&path).starts_with(store.join("diag")),
+            "{path}"
+        );
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(STORE_CAUSE)
         );
     }
 

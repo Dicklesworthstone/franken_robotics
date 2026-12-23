@@ -8,6 +8,7 @@ use frob_core::canon::CanonWriter;
 
 use crate::domain_hash_hex;
 use crate::linalg::{Matrix, thin_svd, thin_svd_with_condition};
+use crate::safetensors::TensorData;
 use crate::{TensorDtype, WeightId, WeightsError};
 
 /// Maximum serialized UTF-8 byte length of `--format agent-brief` (`UWSP-02`).
@@ -349,6 +350,144 @@ pub fn scan_stratified_dormancy(
     Ok(receipt)
 }
 
+/// Paired observations validated before charging for an X-Ray. The action
+/// head is always evaluated at the original failure, even with twins.
+pub struct XrayTraces {
+    failing: Matrix,
+    delta: Matrix,
+    twin_deltas: Vec<f64>,
+}
+
+impl XrayTraces {
+    /// `activations` is a contiguous [twin, sample, channel] tensor. Each
+    /// twin replaces the failure in its pair with the same passing trace.
+    pub fn new(
+        failing: Matrix,
+        passing: &Matrix,
+        activations: Option<&TensorData>,
+    ) -> Result<Self, WeightsError> {
+        let Some(tensor) = activations else {
+            return Ok(Self {
+                delta: failing.sub(passing)?,
+                failing,
+                twin_deltas: Vec::new(),
+            });
+        };
+        let (rows, cols) = (failing.rows, failing.cols);
+        let size = failing.data.len();
+        if size == 0
+            || rows.checked_mul(cols) != Some(size)
+            || (passing.rows, passing.cols, passing.data.len()) != (rows, cols, size)
+            || !matches!(tensor.shape.as_slice(), [n, r, c] if *n > 0 && (*r, *c) == (rows, cols))
+        {
+            return Err(WeightsError::InvalidStoreInput {
+                context: "cosmetic_twins".into(),
+                detail: format!(
+                    "expected activations [twins, {rows}, {cols}] matching both traces, with all dimensions positive"
+                ),
+            });
+        }
+        let mut twin_deltas = tensor.to_f64_vec()?;
+        let mut delta = Matrix::zeros(rows, cols);
+        for (i, twin) in twin_deltas.chunks_exact_mut(size).enumerate() {
+            for ((value, pass), mean) in twin.iter_mut().zip(&passing.data).zip(&mut delta.data) {
+                *value -= pass;
+                *mean += (*value - *mean) / (i + 1) as f64;
+                if !mean.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: "cosmetic_twins delta".into(),
+                    });
+                }
+            }
+        }
+        Ok(Self {
+            failing,
+            delta,
+            twin_deltas,
+        })
+    }
+
+    /// Compute one SVD of the mean difference, then measure all twins in
+    /// that shared basis. Independently fitted bases can flip or permute.
+    pub fn diagnose(
+        &self,
+        weight_id: WeightId,
+        head: Option<&MlpHead>,
+        anchor_spectral_floor: f64,
+        target_dtype: TensorDtype,
+    ) -> Result<(XrayReport, String), WeightsError> {
+        let report = xray_from_delta(
+            weight_id,
+            &self.failing,
+            &self.delta,
+            head,
+            anchor_spectral_floor,
+            target_dtype,
+            None,
+        )?;
+        let brief = if self.twin_deltas.is_empty() {
+            report.to_agent_brief_json()?
+        } else {
+            let spread = self.spread(&report.causal_directions_vt)?;
+            report.render_brief(Some(&spread))?
+        };
+        Ok((report, brief))
+    }
+
+    // For each leading right singular vector v, measure ||(D_i - mean D)v||₂
+    // over samples. Include every twin in the RMS, even beyond the preview.
+    fn spread(&self, vt: &Matrix) -> Result<TwinSpread, WeightsError> {
+        let size = self.delta.data.len();
+        let count = self.twin_deltas.len() / size;
+        let mut rms = vec![0.0_f64; vt.rows.min(8)];
+        let mut preview = Vec::new();
+        for (i, twin) in self.twin_deltas.chunks_exact(size).enumerate() {
+            let mut deviations = Vec::new();
+            for (direction, total) in vt.data.chunks_exact(vt.cols).zip(&mut rms) {
+                let mut norm = 0.0_f64;
+                for (row, mean) in twin
+                    .chunks_exact(vt.cols)
+                    .zip(self.delta.data.chunks_exact(vt.cols))
+                {
+                    let projection = row
+                        .iter()
+                        .zip(mean)
+                        .zip(direction)
+                        .map(|((&v, &m), &axis)| (v - m) * axis)
+                        .sum::<f64>();
+                    norm = norm.hypot(projection);
+                }
+                *total = total.hypot(norm);
+                if i < 8 {
+                    deviations.push(norm);
+                }
+            }
+            if i < 8 {
+                preview.push(deviations);
+            }
+        }
+        for value in &mut rms {
+            *value /= (count as f64).sqrt();
+            if !value.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "cosmetic_twins spread".into(),
+                });
+            }
+        }
+        Ok(TwinSpread {
+            count,
+            rms,
+            preview,
+        })
+    }
+}
+
+struct TwinSpread {
+    count: usize,
+    rms: Vec<f64>,
+    preview: Vec<Vec<f64>>,
+}
+
 /// Complete counterfactual latent X-Ray result (`weights.xray`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct XrayReport {
@@ -373,8 +512,13 @@ impl XrayReport {
     /// agents calling `frob-mcp` (`weights.xray --format agent-brief`), reporting explicit
     /// `top_k_returned` vs `total_singular_modes` so nothing is truncated silently.
     pub fn to_agent_brief_json(&self) -> Result<String, WeightsError> {
+        self.render_brief(None)
+    }
+
+    fn render_brief(&self, twins: Option<&TwinSpread>) -> Result<String, WeightsError> {
         let mut top_k = self.singular_values.len().min(8);
         let mut dorm_k = self.dormant_candidates.len().min(16);
+        let mut preview = twins.map_or(0, |t| t.preview.len());
         // The brief is the only wire field carrying absolute sensitivity.
         // Keep small, nonzero gains distinguishable from a constant head.
         let sigma_max = if self.jacobian_sigma_max > 0.0 && self.jacobian_sigma_max < 1e-6 {
@@ -407,6 +551,27 @@ impl XrayReport {
                             &format!("{:.6}", self.causal_delta_norm),
                         )?;
                         o.str("causal_directions_digest", &self.causal_directions_digest)?;
+                        if let Some(twins) = twins {
+                            o.int53("cosmetic_twin_count", twins.count as i64)?;
+                            o.array("cosmetic_twin_deviations", |a| {
+                                for row in &twins.preview[..preview] {
+                                    a.push_array(|values| {
+                                        for &value in &row[..top_k] {
+                                            values.push_f64_shortest(value)?;
+                                        }
+                                        Ok(())
+                                    })?;
+                                }
+                                Ok(())
+                            })?;
+                            o.array("cosmetic_twin_spread", |a| {
+                                for &value in &twins.rms[..top_k] {
+                                    a.push_f64_shortest(value)?;
+                                }
+                                Ok(())
+                            })?;
+                            o.int53("cosmetic_twins_returned", preview as i64)?;
+                        }
                         o.array("dormant_candidates", |a| {
                             for &idx in &self.dormant_candidates[..dorm_k] {
                                 a.push_int53(idx as i64)?;
@@ -447,13 +612,20 @@ impl XrayReport {
                 })?
                 .as_str()
                 .to_owned();
-            if rendered.len() <= MAX_AGENT_BRIEF_BYTES || (top_k == 0 && dorm_k == 0) {
+            if rendered.len() <= MAX_AGENT_BRIEF_BYTES {
                 return Ok(rendered);
             }
-            if dorm_k > 0 {
+            if preview > 0 {
+                preview /= 2;
+            } else if dorm_k > 0 {
                 dorm_k /= 2;
-            } else {
+            } else if top_k > 0 {
                 top_k /= 2;
+            } else {
+                return Err(WeightsError::InvalidStoreInput {
+                    context: "agent_brief".into(),
+                    detail: "required fields exceed 4096 bytes".into(),
+                });
             }
         }
     }
@@ -471,9 +643,28 @@ pub fn compute_xray(
     target_dtype: TensorDtype,
     dormancy: Option<&DormancyReceipt>,
 ) -> Result<XrayReport, WeightsError> {
-    let delta = fail_traces.sub(pass_traces)?;
+    xray_from_delta(
+        weight_id,
+        fail_traces,
+        &fail_traces.sub(pass_traces)?,
+        head,
+        anchor_spectral_floor,
+        target_dtype,
+        dormancy,
+    )
+}
+
+fn xray_from_delta(
+    weight_id: WeightId,
+    fail_traces: &Matrix,
+    delta: &Matrix,
+    head: Option<&MlpHead>,
+    anchor_spectral_floor: f64,
+    target_dtype: TensorDtype,
+    dormancy: Option<&DormancyReceipt>,
+) -> Result<XrayReport, WeightsError> {
     let causal_delta_norm = delta.frobenius_norm();
-    let svd = thin_svd(&delta)?;
+    let svd = thin_svd(delta)?;
 
     let mut dir_bytes = Vec::new();
     for &v in &svd.vt.data {
@@ -539,6 +730,71 @@ pub fn compute_xray(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xray_cosmetic_twins_average_out_appearance_direction() {
+        let pass = Matrix::from_vec(2, 2, vec![3., 4., 1., -2.]).unwrap();
+        let mut twins = [4., 4., 1., -2.].repeat(4);
+        twins[15] += 1.;
+        let samples = TensorData::from_f64(vec![4, 2, 2], &twins, TensorDtype::F32).unwrap();
+        let traces = XrayTraces::new(Matrix::zeros(2, 2), &pass, Some(&samples)).unwrap();
+        assert_eq!(traces.delta.data, [1., 0., 0., 0.25]);
+        let (report, brief) = traces
+            .diagnose(
+                WeightId::from_hex_str(&"b".repeat(64)).unwrap(),
+                None,
+                0.,
+                TensorDtype::F32,
+            )
+            .unwrap();
+        assert_eq!(report.singular_values.len(), 2);
+        assert!((report.singular_values[0] - 1.).abs() < 1e-12);
+        assert!((report.singular_values[1] - 0.25).abs() < 1e-12);
+        let spread = traces.spread(&report.causal_directions_vt).unwrap();
+        assert_eq!(spread.count, 4);
+        assert_eq!(spread.preview[0], [0., 0.25]);
+        assert_eq!(spread.preview[3], [0., 0.75]);
+        assert_eq!(spread.rms[0], 0.);
+        assert!((spread.rms[1] - 3_f64.sqrt() / 4.).abs() < 1e-12);
+        assert!(brief.len() <= MAX_AGENT_BRIEF_BYTES);
+    }
+
+    #[test]
+    fn xray_spread_includes_twins_beyond_the_preview() {
+        let pass = Matrix::zeros(1, 1);
+        for last in [1., 10.] {
+            let mut data = [1.; 9];
+            data[8] = last;
+            let samples = TensorData::from_f64(vec![9, 1, 1], &data, TensorDtype::F64).unwrap();
+            let traces = XrayTraces::new(pass.clone(), &pass, Some(&samples)).unwrap();
+            let spread = traces.spread(&Matrix::identity(1)).unwrap();
+            assert_eq!(spread.count, 9);
+            assert_eq!(spread.preview.len(), 8);
+            if last == 1. {
+                assert_eq!(traces.delta.data, [1.]);
+                assert_eq!(spread.rms, [0.]);
+            } else {
+                assert_eq!(traces.delta.data, [2.]);
+                assert!((spread.rms[0] - 8_f64.sqrt()).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn xray_rejects_misaligned_twins_and_nonfinite_differences() {
+        let pass = Matrix::zeros(2, 2);
+        for dims in [vec![4, 2], vec![2, 1, 4], vec![1, 2, 4]] {
+            let bad = TensorData::from_f64(dims, &[0.; 8], TensorDtype::F64).unwrap();
+            assert!(XrayTraces::new(pass.clone(), &pass, Some(&bad)).is_err());
+        }
+        let twins = TensorData::from_f64(vec![2, 2, 2], &[f64::MAX; 8], TensorDtype::F64).unwrap();
+        assert!(XrayTraces::new(pass.clone(), &Matrix::zeros(1, 4), Some(&twins)).is_err());
+        let negative = Matrix::from_vec(2, 2, vec![-f64::MAX; 4]).unwrap();
+        assert!(matches!(
+            XrayTraces::new(pass, &negative, Some(&twins)),
+            Err(WeightsError::NonFinite { .. })
+        ));
+    }
 
     fn diagnose(readout: Option<Matrix>) -> XrayReport {
         // At the failing mean (the origin), tanh' is exactly one, so the

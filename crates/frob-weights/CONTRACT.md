@@ -10,12 +10,14 @@ Layer 4, Rank 8 — Decision plane — Tier Frontier (`WP-82`, `ADR-WS-09`, `UWS
 
 - Canonical SafeTensors checkpoints and `.fwpatch` (`frob.weightpatch/1`) artifacts with `frob.digests/1` and `frob.authorization/1` metadata.
 - Paired failing and passing activation traces (`f64` matrices), stratified multi-regime activation sweeps, paired horizontally-flipped visual latent samples, and cosmetic-twin / physical-safe twin sets.
+- For `weights xray --spec xray.json`, `fail_traces` and `pass_traces` are nonempty JSON matrices of equal shape. Each row is one sample. Optional `--cosmetic-twins twins.safetensors` supplies exactly one tensor named `activations`, shaped `[twins, samples, channels]`. Each twin must align with the same physical failure and passing samples. Use at least one twin. The reader checks the shape and values. The caller establishes physical alignment.
 - Typed `PatchSpec` requests selecting one of the five surgical operators (`DormantNeuronInject`, `SafeResidualSlot`, `RankKCausalEdit`, `NeuronSteerClamp`, `AnalyticalWeightCompile`).
 
 ## Outputs
 
 - Content-addressed `WeightId` (`w:<64-hex>`) and `PatchId` (`wp:<64-hex>`) identities, canonical SafeTensors `.fwpatch` and patched checkpoint bytes, `UlpFidelityReport`, `AgentSurgeryBrief` (`<= 4096` UTF-8 bytes), `DormancyReceipt`, `ProjectionReport`, and `BisectReport`.
 - All outputs carry constant-`false` no-authorization flags (`execution_authorized = false`, `hardware_safety_signoff = false`, `sim_to_real_certified = false`) and `reality: no-claim`.
+- With cosmetic twins, the singular values describe the mean of the twin-minus-pass matrices. The original failed trace still sets the evaluation point of the head Jacobian. For each reported right singular vector `v`, the brief gives each twin's deviation `‖(Dᵢ − mean D)v‖₂` over samples, where `Dᵢ` is twin `i` minus the passing trace. `cosmetic_twin_spread` is the root mean square of these deviations across all `cosmetic_twin_count` twins. `cosmetic_twin_deviations` previews the first `cosmetic_twins_returned` twins in file order, up to eight rows. Its columns follow `top_singular_values`.
 
 ## Invariants
 

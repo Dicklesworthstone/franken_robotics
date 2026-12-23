@@ -1,0 +1,15 @@
+[package]
+name = "frob-fmcp-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[[bin]]
+name = "frob-fmcp-probe"
+path = "probe.rs"
+
+[dependencies]
+fastmcp-rust = { path = "../fastmcp_rust/crates/fastmcp" }

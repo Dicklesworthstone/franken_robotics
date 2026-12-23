@@ -1,0 +1,6 @@
+# The first incompatible pin is retained after adoption (BD-037).
+upstream = "FD-FMCP-01"
+observed_at = "83e918637222a98bffc568ef29e1b6ec9a69722a"
+assertion = "sibling_channel_equals_t"
+observed = "nightly-2026-08-25"
+expected = "nightly-2026-08-31"

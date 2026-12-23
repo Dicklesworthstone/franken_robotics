@@ -1,0 +1,9 @@
+# synthetic
+# interventions on the independent BD-033, BD-034 and BD-036 hand cases
+heading_rad = 32
+speed_gap_femtometres_per_s = 600
+omit_sinc = true
+reverse_negative_clip = true
+read_stored_critic = true
+carry_history = true
+element_strides = [8, 4]

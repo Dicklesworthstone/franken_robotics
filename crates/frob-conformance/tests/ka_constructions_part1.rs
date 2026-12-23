@@ -28,6 +28,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "support/actuator_gates.rs"]
+mod actuator_gates;
 #[path = "support/construction_mechanics.rs"]
 mod construction_mechanics;
 
@@ -286,6 +288,123 @@ fn matches_baseline(rows: &KnownAnswers) -> bool {
 fn ka1_printed_values_unchanged() {
     let rows = KnownAnswers::load(&root()).unwrap().0;
     assert!(matches_baseline(&rows));
+}
+
+#[test]
+fn direct_g1_actuator_filters_run_their_checks_without_certifying_the_whole_gate() {
+    use frob_conformance::{
+        control_runner::{ControlRunnerConfig, ControlStatus, run_controls_for_gate_default},
+        tiers::{RunOptions, builtins, select_entries},
+    };
+    let table = builtins::g1_table()
+        .and_then(actuator_gates::extend)
+        .expect("actuator gates");
+    let ws = root();
+    let (controls, _) = Controls::load(&ws).expect("controls");
+    let mut cfg = ControlRunnerConfig::new(ws.clone(), Milestone::M1);
+    cfg.evidence_dir = None;
+    for (gate, sites, expected_ids) in [
+        (
+            "GATE-SINEW-01",
+            &[(Site::Referee, "N15a-24")][..],
+            &["NC-1451"][..],
+        ),
+        (
+            "GATE-SINEW-04",
+            &[(Site::Referee, "N15b-37")][..],
+            &["NC-1449", "NC-1450"][..],
+        ),
+        (
+            "GATE-SINEW-05",
+            &[(Site::Referee, "BD-072"), (Site::Host, "N15a-26")][..],
+            &["NC-1453"][..],
+        ),
+        (
+            "GATE-MARROW-06",
+            &[(Site::Referee, "N13-36")][..],
+            &["NC-1895", "NC-1896"][..],
+        ),
+    ] {
+        let opts = RunOptions {
+            filter: Some(gate.into()),
+            milestone: Milestone::M1,
+            ..RunOptions::from_env()
+        };
+        let selected = select_entries(&table, &opts).expect("direct gate filter");
+        assert_eq!(selected.entries.len(), sites.len(), "{gate}");
+        for &(site, owner) in sites {
+            let entry = selected
+                .entries
+                .iter()
+                .find(|e| e.site == site)
+                .expect("registered site");
+            let mut ctx = Ctx {
+                seed: 0,
+                tier: entry.tier,
+                site,
+                milestone: entry.milestone,
+                workspace_root: ws.clone(),
+                requested_count: None,
+                target_count: None,
+            };
+            let outcome = (entry.run)(&mut ctx);
+            assert!(
+                matches!(&outcome, Outcome::Obligation{reason} if reason.contains(owner)),
+                "{gate}: {outcome:?}"
+            );
+        }
+        for id in expected_ids {
+            assert!(
+                selected.entries.iter().any(|e| e.controls.contains(id)),
+                "{gate} missing {id}"
+            );
+            assert!(
+                controls
+                    .get(id)
+                    .expect("registered plant")
+                    .gate
+                    .iter()
+                    .any(|g| g == gate)
+            );
+        }
+        // KA-257 is a G0 mutation child. Its execution belongs to the tier
+        // runner, never a recursive build inside this integration test.
+        if gate == "GATE-MARROW-06" {
+            continue;
+        }
+        let report = run_controls_for_gate_default(gate, false, &controls, &cfg);
+        for id in expected_ids {
+            let line = report
+                .lines
+                .iter()
+                .find(|l| l.id == *id)
+                .expect("Sinew plant");
+            assert_eq!(line.status, ControlStatus::Caught, "{line:?}");
+        }
+    }
+}
+
+#[test]
+fn turn_controls_require_the_first_bad_prefix_from_the_g0_child() {
+    use frob_conformance::control_runner::expect_matches;
+    let (controls, _) = Controls::load(&root()).expect("controls");
+    let summary = "tier=G0 filter=KA-257 seed=9\n  entry ka:KA-257@host [host]: fail diff=KA-257 failed: turn counter diverged at prefix step 1 (angle 0.20 -> -0.20): reported 1 against f64 reference 0\ncounts: pass=0 fail=1 refused=0 skipped=0 obligations=0\nreceipt: out.json\n";
+    for id in ["NC-1895", "NC-1896"] {
+        let expected = &controls.get(id).expect("turn control").expect;
+        assert!(expect_matches(expected, summary), "{id}");
+        for bad in [
+            summary.replace("tier=G0", "tier=G1"),
+            summary.replace("prefix step 1", "prefix step 2"),
+            summary.replace(
+                "reported 1 against f64 reference 0",
+                "reported 2 against f64 reference 1",
+            ),
+            summary.replace("pass=0 fail=1", "pass=1 fail=0"),
+            summary.repeat(2),
+        ] {
+            assert!(!expect_matches(expected, &bad), "{id} accepted {bad}");
+        }
+    }
 }
 
 #[test]

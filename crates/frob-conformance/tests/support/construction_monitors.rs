@@ -3,7 +3,7 @@ use frob_conformance::{
     compendium::{
         d7::{self, Robustness},
         d8::SplitMix64,
-        rat::{r, ri},
+        rat::{Rat, r, ri},
     },
     tiers::{Budget, Ctx, Entry, Measured, Milestone, Outcome, Site, TableError, Tier, TierTable},
 };
@@ -96,6 +96,52 @@ fn rewrite(_: &mut Ctx) -> Outcome {
         count += 1;
     }
     exact("closed windows compared", count.to_string(), "45")
+}
+
+// Cross-check the D.7 witnesses used by the available controls. This
+// exercises the inclusive end and the undetermined tail at every tick.
+pub(super) fn compare_windows(
+    trace: &[Rat],
+    width: usize,
+    streamed: &[Robustness],
+) -> Result<(), String> {
+    if trace.is_empty() || trace.len() != streamed.len() {
+        return Err(format!(
+            "{} ticks, {} observations",
+            trace.len(),
+            streamed.len()
+        ));
+    }
+    for (start, observation) in streamed.iter().enumerate() {
+        let direct = d7::always_future_bruteforce(trace, start, width);
+        let delayed = start
+            .checked_add(width)
+            .map_or(Robustness::Undetermined, |end| {
+                d7::historically_past_bruteforce(trace, end, width)
+            });
+        if direct != delayed || *observation != direct {
+            return Err(format!(
+                "width={width} tick={start}: direct={direct:?} delayed={delayed:?} deque={observation:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn window_replay(ctx: &mut Ctx) -> Outcome {
+    let mut rng = SplitMix64::new(ctx.seed);
+    let mut trace = vec![ri(-10)];
+    trace.extend((1..64).map(|_| r((rng.next_u64() % 33) as i64 - 16, 4)));
+    trace.push(ri(-11));
+    for width in [0, 1, 7, 31, 64, 65] {
+        let (streamed, _) = d7::always_future_streaming_deque(&trace, width);
+        if let Err(e) = compare_windows(&trace, width, &streamed) {
+            return Outcome::fail(format!("seed={} {e}", ctx.seed));
+        }
+    }
+    Outcome::Obligation {
+        reason:"BD-121 still owns KA-597 across all operators and rates. N24a-42 also needs the nine N24c-06 refusal rows.".into(),
+    }
 }
 
 fn budget(_: &mut Ctx) -> Outcome {
@@ -209,6 +255,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             add("ka:KA-155@host", Host, FILTER, M4, filter);
         }
         Tier::G3Metamorphic => add("ka:KA-152@host", Host, ARENA, M1, rewrite),
+        Tier::G5Determinism => add("arena:window-replay@host", Host, ARENA, M1, window_replay),
         _ => return Ok(base),
     }
     TierTable::new(tier, &entries)?

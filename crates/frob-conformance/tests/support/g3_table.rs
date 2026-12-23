@@ -23,4 +23,5 @@ pub fn table() -> Result<TierTable, TableError> {
         .and_then(construction_scaling::extend)
         .and_then(ka_conventions_to_skeleton::extend_g3)
         .and_then(ka_decide::extend_g3)
+        .and_then(frob_conformance::control_runner::workspace::extend)
 }

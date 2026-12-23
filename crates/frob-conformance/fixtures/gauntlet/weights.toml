@@ -1,0 +1,15 @@
+# synthetic
+# hand cases from UWSP-01..04. Units are explicit to avoid floats in TOML.
+# Alter one F32 payload byte after the checkpoint digest was sealed.
+payload_xor = 1
+# Replace both paired forward passes with a constant action.
+constant_thousandths = 0
+# A sub-ULP bf16 patch at 1.0 and a texture-only change of trigger response.
+delta_millionths = 100
+twin_thousandths = 150
+# One worse case among ten, even though the intervention helps the paired suite.
+held_out_thousandths = 900
+# The same three edits as wsp_gauntlet_and_cert.sh, with recomputed outer roots.
+declared_e_final = 21
+execution_authorized = true
+stage_two = "owner:BD-267"

@@ -49,6 +49,8 @@ pub mod ka_decide;
 pub mod kinesis_cx;
 #[path = "../g0/kinesis_gates.rs"]
 pub mod kinesis_gates;
+#[path = "../g0/lemma_gates.rs"]
+pub mod lemma_gates;
 #[path = "../g0/pilot_funding.rs"]
 pub mod pilot_funding;
 #[path = "register_known_answers.rs"]
@@ -130,6 +132,10 @@ pub fn table() -> Result<TierTable, TableError> {
         .and_then(augur_gates::extend)
         .and_then(kinesis_cx::extend)
         .and_then(kinesis_gates::extend)
+        .and_then(lemma_gates::extend)
+        .and_then(frob_conformance::control_runner::lemma::extend)
+        .and_then(frob_conformance::control_runner::admission::extend)
+        .and_then(frob_conformance::control_runner::workspace::extend)
         .and_then(pilot_funding::extend)
         .and_then(sensorium_cx::extend)
         .and_then(sensorium_gates::extend)

@@ -1,0 +1,2 @@
+# synthetic
+envelope = "{\"authorization\":{\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"sim_to_real_certified\":\"false\"},\"result\":\"tested\"}"

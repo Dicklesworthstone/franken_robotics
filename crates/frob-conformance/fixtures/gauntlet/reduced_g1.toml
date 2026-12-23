@@ -1,0 +1,6 @@
+# synthetic
+# CX-431. Mass in 10^-8 kg, acceleration in 10^-2 m/s^2.
+reduced_mass = 3196314202
+assembly_mass = 3334014202
+gravity = 981
+support_newtons = 320

@@ -393,6 +393,53 @@ fn ka3_stance_witnesses() -> Result<(), String> {
 }
 
 #[test]
+fn monitor_gate_replays_closed_windows_without_claiming_the_full_campaign() {
+    use frob_conformance::{
+        compendium::d7::{self, Robustness},
+        tiers::select_entries,
+    };
+    let trace = [ri(1), ri(2), ri(-3)];
+    let (mut values, _) = d7::always_future_streaming_deque(&trace, 1);
+    let check = |values: &[Robustness]| construction_monitors::compare_windows(&trace, 1, values);
+    check(&values).expect("closed windows");
+    assert!(check(&values[..2]).is_err());
+    // Truncating the final window would report its only sample as a verdict.
+    values[2] = Robustness::Known(ri(-3));
+    assert!(check(&values).unwrap_err().contains("tick=2"));
+    values[2] = Robustness::Undetermined;
+    values[1] = Robustness::Known(ri(2));
+    assert!(check(&values).unwrap_err().contains("tick=1"));
+
+    let tier = Tier::G5Determinism;
+    let table = construction_monitors::extend(TierTable::new(tier, &[]).unwrap()).unwrap();
+    let opts = RunOptions {
+        filter: Some("GATE-ARENA-03".into()),
+        milestone: Milestone::M1,
+        ..RunOptions::from_env()
+    };
+    let selected = select_entries(&table, &opts).expect("arena gate");
+    assert_eq!(selected.entries.len(), 1);
+    let entry = &selected.entries[0];
+    assert_eq!(entry.site, Site::Host);
+    for seed in [0, 19, u64::MAX] {
+        let mut ctx = Ctx {
+            seed,
+            tier,
+            site: entry.site,
+            milestone: entry.milestone,
+            workspace_root: workspace_root(),
+            requested_count: None,
+            target_count: None,
+        };
+        let result = (entry.run)(&mut ctx);
+        assert!(
+            matches!(&result, Outcome::Obligation{reason} if reason.contains("KA-597")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn ka3_monitor_and_contact_witnesses() -> Result<(), String> {
     let ka = load();
     let monitors =

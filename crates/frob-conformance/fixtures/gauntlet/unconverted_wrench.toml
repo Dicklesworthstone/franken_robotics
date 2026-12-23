@@ -1,0 +1,5 @@
+# synthetic
+# CX-428. Unit force expressed in a frame rotated +90 degrees around z.
+# The offered world vector preserves the magnitude and copies the components.
+body = [1, 0, 0]
+world = [1, 0, 0]

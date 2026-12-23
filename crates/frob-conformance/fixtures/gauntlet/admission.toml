@@ -1,0 +1,21 @@
+# synthetic
+# stack snapshots for the admission writer and the prebuilt plants.
+dirty = "{\"duplicates\":[],\"repo_dirty\":false,\"siblings\":[{\"dirty\":true,\"fd\":\"FD-FSIM\",\"rev\":\"abababababababababababababababababababab\"}],\"toolchain\":\"nightly-2026-08-31\"}"
+duplicate = "{\"duplicates\":[\"asupersync 0.5.0\",\"asupersync 0.6.2\"],\"repo_dirty\":false,\"siblings\":[{\"dirty\":false,\"fd\":\"FD-FSIM\",\"rev\":\"abababababababababababababababababababab\"}],\"toolchain\":\"nightly-2026-08-31\"}"
+salt = "FRANKENSIM_DEPGRAPH_SALT"
+receipt = "FRANKENSIM_DEPGRAPH_RECEIPT"
+lockfile = "stack::admission::tests::rule1_lockfile_lacks_foundation"
+split_writer = "ledger::control_split_writer_caught"
+row_swap = "ledger::control_row_swap_caught"
+ulp = "g1_fd_digest_changes_on_ulp_perturbation"
+torque = "g1_fd_digest_changes_on_torque_perturbation"
+copied = "fixture_capture_record_consistent"
+same_version = "same_version_two_sources_fails"
+# BD-008 comparisons are still obligations. The version pair is synthetic.
+asup_pin = "=0.7.0"
+asup_single_wrong_version = "0.6.2"
+doctored_binary = "frob"
+inverse_packages = ["asupersync 0.5.0", "asupersync 0.6.2"]
+reported_packages = ["asupersync 0.6.2"]
+kernel_edit = "check_generated_detects_edit"
+mcp_extra = "mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool"

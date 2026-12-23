@@ -1,0 +1,4 @@
+# synthetic
+# N34p4-01:edge-against-rank (CX-363). Appended to the frob-arena manifest.
+[dependencies]
+frob-opt = { path = "../frob-opt" }

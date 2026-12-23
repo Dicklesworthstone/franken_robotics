@@ -1,0 +1,8 @@
+# synthetic
+# Three warm runs. Only check-generated is slowed. The median total is 61 s.
+check-layers = [4000, 4000, 4000]
+check-deps = [18000, 18000, 18000]
+check-unsafe = [3000, 3000, 3000]
+check-generated = [10000, 22000, 23000]
+check-contracts = [5000, 5000, 5000]
+check-stack = [9000, 9000, 9000]

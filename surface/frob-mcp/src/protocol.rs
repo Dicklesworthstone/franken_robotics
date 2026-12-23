@@ -777,6 +777,9 @@ fn dispatch_verb_in_process_with_session(
     let cx = DispatchCx::new();
     let mut stream = InProcess::new(pipeline, handler_table())
         .with_registries_root(registries_root)
+        .with_local_ledger(
+            cfg!(feature = "referee") && matches!(entry.name, "sim.run" | "eval.run"),
+        )
         .submit(&cx, &request)
         .map_err(|e| format!("in-process dispatch submit error: {e}"))?;
     while let Some(frame) = stream

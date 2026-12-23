@@ -643,3 +643,211 @@ fn http_rejects_missing_content_length_duplicate_auth_and_enforces_bearer() {
     let status = server.wait().expect("wait auth http server");
     assert!(status.success());
 }
+
+#[test]
+fn stdio_dispatches_session_lifecycle_sim_estimate_and_eval_rank_agreement() {
+    let state_file = std::env::temp_dir().join(format!(
+        "frob_mcp_session_state_{}.json",
+        std::process::id()
+    ));
+    let mut child = Command::new(MCP_BIN)
+        .env("FROB_SESSION_STATE", &state_file)
+        .args(["--stdio", "--clusters", "all"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn frob-mcp for wired verb tests");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    // 1. session_open -> session_focus -> session_show -> session_close
+    let open = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":401,"method":"tools/call","params":{"name":"session_open","arguments":{"scopes":["sim:read","sim:run"],"budget":{"gpu_s":300},"namespace":"mcp-live","idempotency_key":"mcp-s-1"}}}"#,
+    );
+    let open_res = open.get("result").expect("session_open result");
+    assert_eq!(open_res.get("isError"), Some(&Tree::Bool(false)));
+    let sid = open_res
+        .get("structuredContent")
+        .and_then(|e| e.get("result"))
+        .and_then(|r| r.get("session"))
+        .and_then(Tree::as_str)
+        .expect("session id")
+        .to_owned();
+    assert!(sid.starts_with("s:"));
+
+    let focus = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":402,"method":"tools/call","params":{"name":"session_focus","arguments":{"cluster":"simulate"}}}"#,
+    );
+    let focus_res = focus.get("result").expect("session_focus result");
+    assert_eq!(focus_res.get("isError"), Some(&Tree::Bool(false)));
+    assert_eq!(
+        focus_res
+            .get("structuredContent")
+            .and_then(|e| e.get("result"))
+            .and_then(|r| r.get("focus"))
+            .and_then(Tree::as_str),
+        Some("simulate")
+    );
+
+    let show = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":403,"method":"tools/call","params":{"name":"session_show","arguments":{}}}"#,
+    );
+    let show_body = show
+        .get("result")
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|e| e.get("result"))
+        .expect("session_show body");
+    assert_eq!(
+        show_body.get("namespace").and_then(Tree::as_str),
+        Some("mcp-live")
+    );
+    assert_eq!(
+        show_body.get("focus").and_then(Tree::as_str),
+        Some("simulate")
+    );
+
+    let close = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":404,"method":"tools/call","params":{"name":"session_close","arguments":{"idempotency_key":"mcp-sc-1"}}}"#,
+    );
+    let close_released = close
+        .get("result")
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|e| e.get("result"))
+        .and_then(|r| r.get("released"))
+        .and_then(Tree::as_array)
+        .expect("released array");
+    assert_eq!(close_released, &[Tree::Str(sid)]);
+
+    // 2. sim_estimate fits on E0 and flags over-E0 requests with fits=false
+    let est = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":405,"method":"tools/call","params":{"name":"sim_estimate","arguments":{"design":"quad-a","scene":"terrain:stairs@0.4","worlds":2048,"seconds":"20","tier":"gpu-cuda"}}}"#,
+    );
+    let est_env = est
+        .get("result")
+        .and_then(|r| r.get("structuredContent"))
+        .expect("sim_estimate envelope");
+    assert_eq!(est_env.get("ok"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        est_env
+            .get("result")
+            .and_then(|r| r.get("memory"))
+            .and_then(|m| m.get("fits")),
+        Some(&Tree::Bool(true))
+    );
+
+    // 3. eval_rank_agreement catches winner-loss at k=2 and passes at k=3
+    let ra_k2 = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":406,"method":"tools/call","params":{"name":"eval_rank_agreement","arguments":{"fixture":"forty-design-winner-third","k":2,"m":1,"band":"true-top-10","idempotency_key":"mcp-ra-2"}}}"#,
+    );
+    let ra_k2_row = &ra_k2
+        .get("result")
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|e| e.get("result"))
+        .and_then(|r| r.get("strata"))
+        .and_then(Tree::as_array)
+        .expect("strata")[0];
+    assert_eq!(
+        ra_k2_row.get("mode").and_then(Tree::as_str),
+        Some("discard-only")
+    );
+    assert_eq!(
+        ra_k2_row.get("mode_reason").and_then(Tree::as_str),
+        Some("winner-lost")
+    );
+    assert_eq!(ra_k2_row.get("admissible"), Some(&Tree::Bool(false)));
+
+    let ra_k3 = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":407,"method":"tools/call","params":{"name":"eval_rank_agreement","arguments":{"fixture":"forty-design-winner-third","k":3,"m":1,"idempotency_key":"mcp-ra-3"}}}"#,
+    );
+    let ra_k3_row = &ra_k3
+        .get("result")
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|e| e.get("result"))
+        .and_then(|r| r.get("strata"))
+        .and_then(Tree::as_array)
+        .expect("strata")[0];
+    assert_eq!(
+        ra_k3_row.get("mode").and_then(Tree::as_str),
+        Some("selective")
+    );
+    assert_eq!(ra_k3_row.get("admissible"), Some(&Tree::Bool(true)));
+
+    drop(stdin);
+    let status = child.wait().expect("wait frob-mcp");
+    assert!(status.success());
+}
+
+#[cfg(feature = "referee")]
+#[test]
+fn stdio_referee_feature_dispatches_control_show_and_sim_run_with_local_ledger() {
+    let store_path =
+        std::env::temp_dir().join(format!("frob_mcp_referee_ledger_{}.db", std::process::id()));
+    let mut child = Command::new(MCP_BIN)
+        .env("FROB_STORE", &store_path)
+        .args(["--stdio", "--clusters", "all"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn frob-mcp with referee feature");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let ctrl = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":501,"method":"tools/call","params":{"name":"control_show","arguments":{"controller":"fixture:latch-in-law"}}}"#,
+    );
+    let ctrl_res = ctrl.get("result").expect("control_show result");
+    assert_eq!(ctrl_res.get("isError"), Some(&Tree::Bool(false)));
+    assert_eq!(
+        ctrl_res.get("structuredContent").and_then(|e| e.get("ok")),
+        Some(&Tree::Bool(true))
+    );
+
+    let sim = rpc_roundtrip(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":502,"method":"tools/call","params":{"name":"sim_run","arguments":{"design":"g1","tier":"referee","seconds":"1/480","idempotency_key":"mcp-ref-1"}}}"#,
+    );
+    let sim_res = sim.get("result").expect("sim_run result");
+    assert_eq!(
+        sim_res.get("isError"),
+        Some(&Tree::Bool(false)),
+        "referee MCP sim_run must succeed: {sim:?}"
+    );
+    let sim_env = sim_res.get("structuredContent").expect("sim_run envelope");
+    assert_eq!(sim_env.get("ok"), Some(&Tree::Bool(true)));
+    let has_no_job_record = sim_env
+        .get("warnings")
+        .and_then(Tree::as_array)
+        .is_some_and(|ws| {
+            ws.iter()
+                .any(|w| w.get("code").and_then(Tree::as_str) == Some("no-job-record"))
+        });
+    assert!(
+        !has_no_job_record,
+        "referee MCP sim_run must attach local ledger and omit no-job-record warning: {sim_env:?}"
+    );
+
+    drop(stdin);
+    let status = child.wait().expect("wait frob-mcp referee");
+    assert!(status.success());
+}

@@ -24,5 +24,11 @@ frob-verbs = { path = "../../crates/frob-verbs" }
 [dev-dependencies]
 frob-core = { path = "../../crates/frob-core", features = ["test-support"] }
 
+[features]
+# UBR-03: referee is opt-in (`--features referee`) so default MCP builds stay isolated from volatile `../frankensim`.
+default = []
+referee = ["frob-verbs/referee"]
+frontier-equivariant = ["referee", "frob-verbs/frontier-equivariant"]
+
 [lints]
 workspace = true

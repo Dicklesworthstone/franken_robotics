@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # e2e: bead=FD-FMCP-01 milestone=M0 labels=m0,suite,tether,upstream gates=INT-FMCP-01 seed=0 timeout_s=3600 needs=cpu plants=raised-msrv,registry-package
 # Run by the batch verifier with the pinned sibling's Git objects and a native RCH worker.
+# Without --phase, run-all.sh uses the pin's recorded failure or the post-adoption checks.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
@@ -10,36 +11,36 @@ phase=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --phase)
-      if [ "$#" -lt 2 ] || [ -n "$phase" ]; then
+      if [ "$#" -lt 2 ] || [ -n "$phase" ] || { [ "$2" != pre ] && [ "$2" != post ]; }; then
         printf 'supply --phase pre or --phase post once\n' >&2
         exit 2
       fi
       phase="$2"
       shift 2 ;;
     --dry-run) E2E_DRY_RUN=1; shift ;;
-    *) printf 'usage: %s --phase pre|post [--dry-run]\n' "$0" >&2; exit 2 ;;
+    *) printf 'usage: %s [--phase pre|post] [--dry-run]\n' "$0" >&2; exit 2 ;;
   esac
 done
 if [ "${E2E_DRY_RUN:-0}" = 1 ]; then
   printf '[dry-run] upstream_fd_fmcp_01.sh\n'
   exit 77
 fi
-case "$phase" in
-  pre|post) ;;
-  *) printf 'choose --phase pre or --phase post\n' >&2; exit 2 ;;
+case "${E2E_PLANT_FAILURE:-}" in
+  ""|raised-msrv|registry-package) ;;
+  *) printf 'unknown FD-FMCP-01 plant\n' >&2; exit 2 ;;
 esac
 
 export RCH_REQUIRE_REMOTE=1 PYTHONDONTWRITEBYTECODE=1 CARGO_BUILD_JOBS=2
 export RCH_ENV_ALLOWLIST=RUSTUP_TOOLCHAIN,CARGO_BUILD_JOBS,RUST_TEST_THREADS
 export E2E_SCRATCH_ROOT="${E2E_SCRATCH_ROOT:-$(frob_scratch_dir frob-fmcp-e2e)}"
-targets=$(frob_target_dir "frob-fmcp-$phase-$$")
+targets=$(frob_target_dir "frob-fmcp-${phase:-auto}-$$")
 exports="$PWD/target/upstream-scratch"
 mkdir -p "$exports"
 frob_disk_preflight "$targets" 12
 frob_disk_preflight "$exports" 2
 frob_disk_preflight "$E2E_SCRATCH_ROOT" 1
 export CARGO_TARGET_DIR="$targets"
-e2e_init upstream_fd_fmcp_01 FD-FMCP-01 --phase "$phase"
+e2e_init upstream_fd_fmcp_01 FD-FMCP-01 --phase "${phase:-auto}"
 # The harness starts in its scratch directory. Cargo and the native test
 # binary both need the primary workspace as their working directory.
 cd "$E2E_REPO_ROOT" || exit 2
@@ -59,17 +60,34 @@ checked() {
   require_success "$label"
 }
 
-e2e_step pin "Read the FastMCP pin and compare both toolchains ($phase)"
+registry_control() {
+  e2e_step registry "Require the asupersync 0.5.0 finding on the published 0.13.0 graph"
+  checked registry_package "${probe[@]}" registry --dest "$work/registry"
+  e2e_cmd --name registry_metadata -- cargo metadata --offline --format-version 1 --manifest-path "$work/registry/Cargo.toml"
+  require_success registry_metadata
+  e2e_cmd --name check_deps --expect-exit 2 -- "${envelope[@]}" "$xtask" check-deps \
+    --root "$work/registry" --json
+  local code="$E2E_LAST_EXIT"
+  e2e_assert_eq dependency_refusal_exit "$code" 2
+  checked registry_package_is_refused "${probe[@]}" refusal --report "$E2E_LAST_STDOUT"
+  if e2e_plant registry-package; then
+    # Only a validated, specific dependency refusal can trip the planted assertion.
+    e2e_assert_eq registry-package_accepted "$code" 0
+  fi
+}
+
+e2e_step pin "Read the FastMCP pin and compare both toolchains"
 checked pinned_facts "${probe[@]}" inspect
+if [ -z "$phase" ]; then
+  phase=$(e2e_get /phase)
+fi
+e2e_assert_eq fixture_phase "$phase" "$(e2e_get /phase)"
 rev=$(e2e_get /revision)
 toolchain=$(e2e_get /toolchain)
 receipt=$(e2e_get /receipt)
 e2e_assert_digest_eq stack_receipt "$receipt" "$(cat receipts/HEAD)"
 export RUSTUP_TOOLCHAIN="$toolchain"
 work="$exports/fmcp-${E2E_RUN_ID}@$rev"
-checked stage "${envelope[@]}" "${probe[@]}" stage --dest "$work"
-e2e_assert_eq staged_pin "$(e2e_get /revision)" "$rev"
-sibling="$work/fastmcp_rust"
 checked compiler rustc -V
 checked no_msrv_bypass "${probe[@]}" no-bypass
 if [ "$phase" = pre ]; then
@@ -81,10 +99,35 @@ else
   fixture_exit=0
 fi
 
+# The shared runner injects one defect per invocation. Keep these checks independent
+# of the full workspace suite and of the other control.
+if ! e2e_plant registry-package; then
+  checked stage "${envelope[@]}" "${probe[@]}" stage --dest "$work"
+  e2e_assert_eq staged_pin "$(e2e_get /revision)" "$rev"
+  sibling="$work/fastmcp_rust"
+fi
+if e2e_plant raised-msrv; then
+  e2e_step minimum "Check the compiler against the raised minimum inherited by the facade"
+  checked raise_msrv "${envelope[@]}" "${probe[@]}" msrv --dest "$work/raised"
+  e2e_assert_eq original_supported "$(e2e_get /supports_original)" true
+  e2e_assert_eq planted_minimum "$(e2e_get /raised_msrv)" 1.200
+  e2e_assert_eq raised-msrv_supported "$(e2e_get /supports_raised)" true
+  exit 0
+fi
+
 e2e_step stack "Run the existing stack and upstream checks"
-e2e_cmd --name build_xtask -- cargo build --locked -j 2 -p xtask
-require_success build_xtask
-xtask="$targets/debug/xtask"
+if e2e_plant registry-package && [ -x "${FROB_XTASK_BIN:-}" ]; then
+  xtask="$FROB_XTASK_BIN"
+else
+  e2e_cmd --name build_xtask -- cargo build --locked -j 2 -p xtask
+  require_success build_xtask
+  xtask="$targets/debug/xtask"
+fi
+if e2e_plant registry-package; then
+  mkdir "$work"
+  registry_control
+  exit 0
+fi
 e2e_cmd --name check_stack --expect-exit 0,2 -- "${envelope[@]}" "$xtask" check-stack --root "$E2E_REPO_ROOT" --json
 e2e_metric stack_exit "$E2E_LAST_EXIT" code --observe
 e2e_assert_eq stack_report "$(e2e_get /check)" check-stack
@@ -119,14 +162,7 @@ e2e_assert_eq fixture_exit "$E2E_LAST_EXIT" "$fixture_exit"
 checked fixture_result "${probe[@]}" libtest --phase "$phase" --report "$E2E_LAST_STDOUT"
 e2e_assert_eq fixture_revision "$(e2e_get /revision)" "$rev"
 
-e2e_step registry "Require the asupersync 0.5.0 finding on the published 0.13.0 graph"
-checked registry_package "${probe[@]}" registry --dest "$work/registry"
-e2e_cmd --name registry_metadata -- cargo metadata --offline --format-version 1 --manifest-path "$work/registry/Cargo.toml"
-require_success registry_metadata
-e2e_cmd --name check_deps --expect-exit 2 -- "${envelope[@]}" "$xtask" check-deps \
-  --root "$work/registry" --json
-e2e_assert_eq dependency_refusal_exit "$E2E_LAST_EXIT" 2
-checked registry_package_is_refused "${probe[@]}" refusal --report "$E2E_LAST_STDOUT"
+registry_control
 
 e2e_step upstream "Build all targets and run the pinned FastMCP workspace suite on T"
 export CARGO_TARGET_DIR="$targets/upstream"

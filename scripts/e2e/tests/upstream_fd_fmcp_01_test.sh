@@ -19,11 +19,12 @@ bad_args() {
 preview --dry-run
 preview --phase pre --dry-run
 E2E_DRY_RUN=1 preview --phase post
-bad_args
+bad_args --phase ""
 bad_args --phase
 bad_args --phase typo
 bad_args --phase pre --phase post
 bad_args --unknown
+E2E_PLANT_FAILURE=typo bad_args
 
 scratch=$(frob_scratch_dir frob-fmcp-reader-tests)
 mkdir -p "$scratch"
@@ -40,6 +41,30 @@ import probe
 
 
 class ProbeReaders(unittest.TestCase):
+    def test_implicit_phase_requires_the_known_pin_or_alignment(self):
+        baseline = probe.read_toml(probe.HERE / "expected.toml")
+        facts = dict(channel=baseline["observed"], revision=baseline["observed_at"],
+                     toolchain=baseline["expected"])
+        self.assertEqual(probe.phase_for_pin(facts, baseline), "pre")
+        aligned = dict(facts, channel=facts["toolchain"], revision="a" * 40)
+        self.assertEqual(probe.phase_for_pin(aligned, baseline), "post")
+        for drift in [dict(facts, channel="nightly-2026-08-20"), dict(facts, revision="0" * 40)]:
+            with self.assertRaises(ValueError):
+                probe.phase_for_pin(drift, baseline)
+
+    def test_raised_minimum_must_reach_the_facade_without_editing_the_pin(self):
+        workspace = scratch / "minimum/fastmcp_rust"
+        facade = workspace / "crates/fastmcp/Cargo.toml"
+        facade.parent.mkdir(parents=True)
+        original = '[workspace.package]\nrust-version = "1.100"\n'
+        (workspace / "Cargo.toml").write_text(original)
+        facade.write_text('[package]\nrust-version.workspace = true\n')
+        self.assertEqual(probe.plant_msrv(workspace.parent / "raised", dict(msrv="1.100")), "1.200")
+        self.assertEqual((workspace / "Cargo.toml").read_text(), original)
+        facade.write_text('[package]\nrust-version = "1.100"\n')
+        with self.assertRaisesRegex(ValueError, "does not inherit"):
+            probe.plant_msrv(workspace.parent / "unaffected", dict(msrv="1.100"))
+
     def test_numeric_minimum(self):
         self.assertFalse(probe.compiler_supports("1.100", "rustc 1.99.0-nightly"))
         self.assertTrue(probe.compiler_supports("1.100", "rustc 1.100.0-nightly (abcdef 2026-08-30)"))

@@ -41,10 +41,12 @@ const NON_SAFARI_ENGINE = /Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i;
 /**
  * Choose safe renderer, shadow, and checkpoint startup defaults for the current device and URL query.
  *
- * Desktop Chromium keeps the default FrankenThreeD facade (`webgl`) and loads BADAS unless Data Saver is on.
- * Mobile devices and WebKit/Safari default to stock Three.js WebGL2 (36 MB heap vs. FrankenThreeD's 1.1 GB
- * and 1,200+ Metal shadow pipeline compiles), and mobile devices defer the BADAS checkpoint
- * download until the user explicitly opts in or passes `?badas=webgpu` / `?evaluation=lockstep`.
+ * Interactive browser sessions default to stock Three.js WebGL2 so the 3D scene runs smoothly without
+ * contending with the on-device BADAS WebGPU compute queue (or paying FrankenThreeD's ~1.1 GB JS heap
+ * and shadow pipeline compile overhead). Desktop Chromium lockstep evaluations (`?evaluation=lockstep`)
+ * retain FrankenThreeD (`webgl`) so historical evaluation harnesses stay bit-reproducible, and any
+ * session can still opt into FrankenThreeD with `?renderer=webgl` or `?renderer=webgpu`. Mobile devices
+ * and Data Saver browsers defer the BADAS download until the user explicitly opts in.
  */
 export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearchParams): KitchenRuntimeProfile {
   const ua = input.userAgent ?? '';
@@ -61,14 +63,15 @@ export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearc
   const isSafariEngine = /AppleWebKit/i.test(ua) && !NON_SAFARI_ENGINE.test(ua);
   const isWebKit = isIos || isSafariEngine;
 
+  const evaluateLockstep = query.get('evaluation') === 'lockstep';
   const rawRenderer = query.get('renderer');
   const explicitRenderer =
     rawRenderer && VALID_RENDERERS.has(rawRenderer as RendererRouteOption)
       ? (rawRenderer as RendererRouteOption)
       : null;
-  const rendererRequest: RendererRouteOption = explicitRenderer ?? (isMobile || isWebKit ? 'webgl2' : 'webgl');
+  const rendererRequest: RendererRouteOption =
+    explicitRenderer ?? (evaluateLockstep && !isMobile && !isWebKit ? 'webgl' : 'webgl2');
 
-  const evaluateLockstep = query.get('evaluation') === 'lockstep';
   const badasParam = (query.get('badas') ?? '').toLowerCase();
   const forceBadasOn = evaluateLockstep || badasParam === 'webgpu' || badasParam === 'fp32' || badasParam === 'on' || badasParam === '1' || badasParam === 'true';
   const forceBadasOff = !evaluateLockstep && (badasParam === 'off' || badasParam === 'pause' || badasParam === '0' || badasParam === 'false');

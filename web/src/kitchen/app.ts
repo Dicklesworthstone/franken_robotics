@@ -104,7 +104,7 @@ const evaluateLockstep = query.get('evaluation') === 'lockstep';
 const checkpoint = browserCheckpoint(query);
 const checkpointSize = checkpoint.download < 1e9 ? `${Math.ceil(checkpoint.download / 1e6)} MB`
   : `${(checkpoint.download / 1e9).toFixed(2)} GB`;
-const checkpointLabel = checkpoint.precision === 'fp32' ? 'FP32' : `${checkpoint.bits}-bit weights`;
+const checkpointLabel = checkpoint.precision === 'fp32' ? 'FP32' : `${checkpoint.bits}-bit WGSL`;
 const observeCamera = evaluateLockstep && query.get('cameraPolicy') === 'observe';
 /** The paired study's negative control arm: ignore risk and drive at the maximum allowed speed on each reply. */
 const controlCamera = evaluateLockstep && query.get('cameraPolicy') === 'control';

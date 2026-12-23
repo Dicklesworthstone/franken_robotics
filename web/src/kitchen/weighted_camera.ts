@@ -7,9 +7,10 @@ export const FRAME_PERIOD_S = 1 / 8;
 export const OPTICAL_STEP_S = FRAME_PERIOD_S / 4;
 export const BADAS_CHECKPOINT_SHA256 = 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7';
 export const BADAS_COMPACT = {
-  bits: 7, block: 128, bytes: 987_676_082, download: 987_501_302,
-  digest: '9163f44cb75b092480e268afc3aa3282833b24e9e5867c0482cf1c479b4d17b1',
-  precision: 'q7-f32',
+  schema: 'frob.badas.webgpu/3',
+  bits: 7, block: 128, bytes: 935_772_293, download: 935_740_312,
+  digest: '5890b031a0a536750b1068a6d7728e5c491af0486b471dd15ea87b50faaac44e',
+  precision: 'wgsl-q7a128-f32',
 } as const;
 const BADAS_REFERENCE = {
   download: 4_114_094_731,

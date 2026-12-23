@@ -76,12 +76,12 @@ describe('kitchen device runtime profile', () => {
     }
   });
 
-  test('preserves desktop Chromium FrankenThreeD and auto-BADAS defaults', () => {
+  test('defaults interactive desktop Chromium to stock WebGL2 with auto-BADAS, and keeps lockstep on FrankenThreeD', () => {
     const profile = resolveKitchenProfile(CHROME_DESKTOP, new URLSearchParams());
     expect(profile).toEqual({
       isMobile: false,
       isWebKit: false,
-      rendererRequest: 'webgl',
+      rendererRequest: 'webgl2',
       deferBadas: false,
       shadowMapSize: 2048,
       maxPixelRatio: 1.5,
@@ -90,13 +90,18 @@ describe('kitchen device runtime profile', () => {
       useDetailedStaff: true,
       preserveDrawingBuffer: true,
     });
+    const lockstep = resolveKitchenProfile(CHROME_DESKTOP, new URLSearchParams('evaluation=lockstep'));
+    expect(lockstep.rendererRequest).toBe('webgl');
+    expect(lockstep.deferBadas).toBe(false);
+    const explicitF3d = resolveKitchenProfile(CHROME_DESKTOP, new URLSearchParams('renderer=webgl'));
+    expect(explicitF3d.rendererRequest).toBe('webgl');
   });
 
   test('honors Data Saver on desktop without changing the renderer or overriding an explicit model request', () => {
     const desktop = {...CHROME_DESKTOP, saveData: true};
     const paused = resolveKitchenProfile(desktop, new URLSearchParams());
     expect(paused.deferBadas).toBe(true);
-    expect(paused.rendererRequest).toBe('webgl');
+    expect(paused.rendererRequest).toBe('webgl2');
     expect(paused.isMobile).toBe(false);
     for (const query of ['badas=webgpu', 'badas=fp32', 'evaluation=lockstep']) {
       expect(resolveKitchenProfile(desktop, new URLSearchParams(query)).deferBadas).toBe(false);

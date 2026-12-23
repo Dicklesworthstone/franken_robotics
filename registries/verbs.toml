@@ -6,6 +6,14 @@
 
 schema = "frob.verbs/1"
 
+# The public robot-docs example names this task before its design verbs
+# arrive. As in NJL-05, an empty task still offers the registered base tools.
+[[task_cluster]]
+name = "author"
+activity = "Make and change a design"
+default = false
+tools = []
+
 [[retired_name]]
 name = "autopsy.fork"
 use = ["run.fork"]

@@ -264,6 +264,26 @@ plant = "N23b-08:cx-258"
 nc = "NC-2615"
 
 [[entry]]
+seed = "CX-303"
+plant = "N28a-11:a23-additive-peak"
+nc = "NC-2738"
+
+[[entry]]
+seed = "CX-306"
+plant = "N28a-11:a20-no-approach-energy"
+nc = "NC-2735"
+
+[[entry]]
+seed = "CX-308"
+plant = "N28a-11:a22-instantaneous-current"
+nc = "NC-2737"
+
+[[entry]]
+seed = "CX-310"
+plant = "N28a-11:a21-content-only"
+nc = "NC-2736"
+
+[[entry]]
 seed = "CX-326"
 plant = "BD-389:cx-326"
 nc = "NC-1459"

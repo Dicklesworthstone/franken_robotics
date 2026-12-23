@@ -636,5 +636,14 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2732 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M1 | obligation | — | BD-142:missing-soak |
 | NC-2733 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M1 | obligation | — | BD-142:native-world-steps |
 | NC-2734 | GATE-SPARK-21 | GATE-SPARK-21 | planted-input | M1 | obligation | — | BD-142:missing-clause |
+| NC-2735 | GATE-ATEL-05 | GATE-ATEL-05 | mutation | M1 | obligation | — | N28a-11:a20-no-approach-energy |
+| NC-2736 | GATE-ATEL-05 | GATE-ATEL-05 | mutation | M1 | obligation | — | N28a-11:a21-content-only |
+| NC-2737 | GATE-ATEL-05 | GATE-ATEL-05 | mutation | M1 | obligation | — | N28a-11:a22-instantaneous-current |
+| NC-2738 | GATE-ATEL-05 | GATE-ATEL-05 | mutation | M1 | obligation | — | N28a-11:a23-additive-peak |
+| NC-2739 | GATE-ATEL-11 | GATE-ATEL-11 | planted-input | M1 | obligation | — | RC2-52:omitted-delivery |
+| NC-2740 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:omit-gear-ratio |
+| NC-2741 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:omit-node-version |
+| NC-2742 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:untracked-accessor |
+| NC-2743 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:stale-card-hit |
 
-Summary: 631 controls (obligation: 353, runnable: 278; history records: 0).
+Summary: 640 controls (obligation: 362, runnable: 278; history records: 0).

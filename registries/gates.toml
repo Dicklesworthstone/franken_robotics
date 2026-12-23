@@ -4778,12 +4778,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-ATEL-05"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:9e6ff544ba2ff3255a7c3dc414f52031e735f6953e449fbaa36c394c4aaf9e9b"
+claim_id = "clm:c73e49482d355b1ccc116760407b54acec4274b99758f149a28f95eb38646a47"
 section = "28.23"
 threshold = "Each analysis A-15 to A-26 passes its known answers (§28.22 and the owning chapters) and its negative control fails; the analyses marked ✓ keep `design check` under 2 s."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2735", "NC-2736", "NC-2737", "NC-2738"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4911,12 +4911,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-ATEL-11"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:6eb9a509c1b3f3d57b7e31c0cd7c2e087567eaa1f71a9a712cbb0a9cf77e1d70"
+claim_id = "clm:3299550e988de586eeeff9715f6f7e090e6c693ee0ce90f2d016708daff61d6d"
 section = "28.23"
 threshold = "Revalidation on the frozen 30-amendment campaign: every decision equals full recomputation; zero unsafe reuse; the stale-key mutant is caught; unnecessary invalidations are at most 20% of unaffected verdicts, counted and reported."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host"]
+controls = ["NC-2739"]
 
 [[gate.part]]
 milestone = "M1"
@@ -4945,12 +4945,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-ATEL-12"
 kind = "convergence"
 claim = "performance"
-claim_id = "clm:dd1ff764495579b2fac44b5dd7f0f0e2f30bc524216057636dd1efb041edf2d3"
+claim_id = "clm:ab818e5dd0218a0fa8d1c410916a9a7a3a22a5814f0d8abc55e96e59a82d7f53"
 section = "28.23"
 threshold = "PO-ATEL-07 holds; a shadow mismatch stops serving within one hit; `design check` after a one-parameter edit in 0.2 / 0.5 / 1.0 s at the 50th / 95th / 99th percentile."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G3:host"]
+controls = ["NC-2740", "NC-2741", "NC-2742", "NC-2743"]
 
 [[gate.part]]
 milestone = "M1"

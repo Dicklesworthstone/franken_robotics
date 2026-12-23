@@ -7788,3 +7788,120 @@ fixture = "crates/frob-conformance/fixtures/perf/parity/missing_clause.toml"
 due = "M1"
 state = "obligation"
 removed_check = "Account for each required measurement clause in the complete M1 record"
+
+[[control]]
+id = "NC-2735"
+seed = "GATE-ATEL-05"
+gate = ["GATE-ATEL-05"]
+kind = "mutation"
+target = "N28a-11:a20-no-approach-energy"
+defect = "Ignore the kinetic energy available on approach to the crossing"
+expect = "A-20 excludes a crossing although 0.90 J plus 0.05 J exceeds 0.94176 J"
+feature = "a20-no-approach-energy"
+due = "M1"
+state = "obligation"
+removed_check = "Count the admissible approach energy in the exclusion bound"
+
+[[control]]
+id = "NC-2736"
+seed = "GATE-ATEL-05"
+gate = ["GATE-ATEL-05"]
+kind = "mutation"
+target = "N28a-11:a21-content-only"
+defect = "Use packet contents without checking the delivery time"
+expect = "A-21 reports the packet delayed to tick 3 as serving both decisions"
+feature = "a21-content-only"
+due = "M1"
+state = "obligation"
+removed_check = "Compare delivery with the decision deadline"
+
+[[control]]
+id = "NC-2737"
+seed = "GATE-ATEL-05"
+gate = ["GATE-ATEL-05"]
+kind = "mutation"
+target = "N28a-11:a22-instantaneous-current"
+defect = "Treat motor current as instantaneous for both feedforward laws"
+expect = "A-22 gives 2.6917 for both laws, losing the stable case at 0.9207"
+feature = "a22-instantaneous-current"
+due = "M1"
+state = "obligation"
+removed_check = "Retain current dynamics in the stability computation"
+
+[[control]]
+id = "NC-2738"
+seed = "GATE-ATEL-05"
+gate = ["GATE-ATEL-05"]
+kind = "mutation"
+target = "N28a-11:a23-additive-peak"
+defect = "Sum individual actuator peaks even when their demands are staggered"
+expect = "A-23 rejects the feasible two-tick schedule"
+feature = "a23-additive-peak"
+due = "M1"
+state = "obligation"
+removed_check = "Check concurrent demand at each tick"
+
+[[control]]
+id = "NC-2739"
+seed = "GATE-ATEL-11"
+gate = ["GATE-ATEL-11"]
+kind = "planted-input"
+target = "RC2-52:omitted-delivery"
+defect = "Omit the on-time delivery field from the docking proof's dependency set"
+expect = "KA-106 shadow caught 1 stale verdict from omitted packet.on_time"
+fixture = "crates/frob-conformance/fixtures/gauntlet/omitted_delivery.toml"
+due = "M1"
+state = "obligation"
+removed_check = "Invalidate the cached verdict when the packet is delivered after the decision"
+
+[[control]]
+id = "NC-2740"
+seed = "GATE-ATEL-12"
+gate = ["GATE-ATEL-12"]
+kind = "mutation"
+target = "N28b-40:omit-gear-ratio"
+defect = "Leave the gear ratio out of the actuator envelope read set"
+expect = "Incremental and fresh findings mismatch after the first gear-ratio edit"
+feature = "frob-analyze/nc-2740"
+due = "M1"
+state = "obligation"
+removed_check = "Include every actuator input read by the analysis in its key"
+
+[[control]]
+id = "NC-2741"
+seed = "GATE-ATEL-12"
+gate = ["GATE-ATEL-12"]
+kind = "mutation"
+target = "N28b-40:omit-node-version"
+defect = "Compute a memo key without the node kind's version"
+expect = "The fresh result and the served hit mismatch after a mid-sequence version bump"
+feature = "frob-core/nc-2741"
+due = "M1"
+state = "obligation"
+removed_check = "Include the node version in the memo key"
+
+[[control]]
+id = "NC-2742"
+seed = "GATE-ATEL-12"
+gate = ["GATE-ATEL-12"]
+kind = "mutation"
+target = "N28b-40:untracked-accessor"
+defect = "Read one input directly outside the tracked view"
+expect = "The shadow comparison fails after that input changes or the private accessor fails to compile"
+feature = "frob-core/nc-2742"
+due = "M1"
+state = "obligation"
+removed_check = "Route each accessor through the tracked view"
+
+[[control]]
+id = "NC-2743"
+seed = "GATE-ATEL-12"
+gate = ["GATE-ATEL-12"]
+kind = "mutation"
+target = "N28b-40:stale-card-hit"
+defect = "Permit a cached analysis from an earlier actuator card revision"
+expect = "The served result and a fresh calculation mismatch after the actuator card changes"
+feature = "frob-chronicle/nc-2743"
+due = "M1"
+state = "obligation"
+removed_check = "Bind every hit to the current card revision"

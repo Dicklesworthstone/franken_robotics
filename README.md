@@ -236,14 +236,14 @@ say what a gate has recorded.
 | GATE-ATEL-02              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 2 caught       | —            |
 | GATE-ATEL-03              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-ATEL-04              | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
-| GATE-ATEL-05              | known-answer      | M1 (M1, M4)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-05              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-ATEL-06              | known-answer      | M1                                  | open                   |              | 0 of 11 caught      | —            |
 | GATE-ATEL-07              | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-ATEL-08              | design-comparison | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-ATEL-09              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-ATEL-10              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
-| GATE-ATEL-11              | known-answer      | M1 (M1, M3, M4)                     | open                   |              | **none registered** | —            |
-| GATE-ATEL-12              | performance       | M1 (M1, M2)                         | open                   |              | **none registered** | —            |
+| GATE-ATEL-11              | known-answer      | M1 (M1, M3, M4)                     | open                   |              | 0 of 1 caught       | —            |
+| GATE-ATEL-12              | performance       | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-ATEL-13              | known-answer      | M3 (M3, M4)                         | open                   |              | 0 of 2 caught       | —            |
 | GATE-ATEL-14              | known-answer      | M4                                  | open                   |              | **none registered** | —            |
 | GATE-ATEL-15              | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 171)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 168)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

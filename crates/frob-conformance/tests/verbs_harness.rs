@@ -22,8 +22,8 @@ use frob_conformance::verbs::{
     build_inverse_name_map, check_identities_agree_with_appendix_l, classify_accepted_diff,
     coverage::{LevelStatus, LoggedVerbCall, evaluate_coverage},
     expect::{
-        ExpectedAnnotations, ExpectedKeyRule, expect_verb, expected_common_properties,
-        expected_refusals, input_schema_contains_int53,
+        ExpectedAnnotations, ExpectedKeyRule, expect_registered_verb, expect_verb,
+        expected_common_properties, expected_refusals, input_schema_contains_int53,
     },
     load_identities, load_registry,
     mcp_client::{McpCallOutcome, McpToolInfo},
@@ -133,7 +133,7 @@ fn build_matching_cli_and_mcp(
             .get(&row.name)
             .map(String::as_str)
             .unwrap_or("{}");
-        let exp = expect_verb(row, raw, refusals, &[]);
+        let exp = expect_registered_verb(row, raw, refusals, doc);
         let mut props = Vec::new();
         for cp in &exp.common_properties {
             let mut fields = vec![("type", JsonValue::String("string".into()))];
@@ -270,6 +270,52 @@ fn parity_detects_missing_and_extra() {
     assert_eq!(rec.missing_mcp, vec!["alpha.two".to_owned()]);
     assert_eq!(rec.extra_mcp, vec!["alpha_ghost_mcp".to_owned()]);
     assert!(!rec.is_clean());
+}
+
+#[test]
+fn parity_requires_base_tags_from_outside_the_selected_family() {
+    let mut base = synth_row("session.focus", "session", VerbKind::Mutate, "M0");
+    base.task_clusters = vec!["base".into()];
+    base.key_optional = true;
+    let mut read = synth_row("doctor", "operator", VerbKind::Read, "M0");
+    read.task_clusters = vec!["orient".into()];
+    let doc = doc_from_rows(vec![base, read]);
+    let reg = refusals_reg();
+    let raw = BTreeMap::new();
+    let (cli, mut mcp) = build_matching_cli_and_mcp(&doc, &reg, &raw);
+    let compare = |surface: &McpSurfaceSnapshot| {
+        compare_surfaces(
+            &doc,
+            &reg,
+            &raw,
+            Some("session"),
+            "M0",
+            "in-process",
+            &cli,
+            Some(surface),
+            &[],
+        )
+    };
+    assert!(
+        compare(&mcp)
+            .field_diffs
+            .iter()
+            .all(|diff| diff.field != "tags")
+    );
+    let focus = mcp
+        .tools
+        .iter_mut()
+        .find(|t| t.name == "session_focus")
+        .unwrap();
+    assert!(focus.tags.iter().any(|tag| tag == "task:base"));
+    assert!(focus.tags.iter().any(|tag| tag == "task:orient"));
+    focus.tags.retain(|tag| tag != "task:orient");
+    let broken = compare(&mcp);
+    assert!(broken.field_diffs.iter().any(|diff| {
+        diff.verb == "session.focus"
+            && diff.field == "tags"
+            && diff.registry.contains("task:orient")
+    }));
 }
 
 #[test]
@@ -651,7 +697,7 @@ fn expectation_equals_derivation() {
             entry.name
         );
 
-        let exp = expect_verb(row, raw_in, &reg, &[]);
+        let exp = expect_registered_verb(row, raw_in, &reg, &doc);
         assert_eq!(exp.tags, entry.tags(), "tags mismatch on `{}`", entry.name);
         let ann = entry.annotations();
         assert_eq!(

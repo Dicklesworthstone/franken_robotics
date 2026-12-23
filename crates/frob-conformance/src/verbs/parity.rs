@@ -18,7 +18,7 @@ use frob_core::registry::refusals::RefusalRegistry;
 
 use crate::e2e::json::{JsonValue, obj};
 
-use super::expect::{ExpectedVerbSpec, MAX_DESCRIPTION_CHARS, expect_verb};
+use super::expect::{ExpectedVerbSpec, MAX_DESCRIPTION_CHARS, expect_registered_verb};
 use super::mcp_client::{McpCallOutcome, McpClient, McpToolInfo};
 use super::{
     BASE_MCP_TOOLS, COMPAT_TOOL_NAME, DiffClass, IdentityRow, RegistryDoc, VerbKind, VerbRow,
@@ -395,8 +395,7 @@ pub fn compare_surfaces(
             .get(&row.name)
             .map(String::as_str)
             .unwrap_or("{}");
-        let checks = doc.admission_checks_for(&row.name);
-        let expected = expect_verb(row, raw_in, refusals, &checks);
+        let expected = expect_registered_verb(row, raw_in, refusals, doc);
 
         compare_verb_fields(
             row,

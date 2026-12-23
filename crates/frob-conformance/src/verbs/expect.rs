@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use frob_core::json::{Json, Limits, admit};
 use frob_core::registry::refusals::RefusalRegistry;
 
-use super::{AdmissionCheckSpec, ParamSpec, VerbKind, VerbRow};
+use super::{AdmissionCheckSpec, ParamSpec, RegistryDoc, VerbKind, VerbRow};
 
 /// Expected `x-frob-key` rule on `idempotency_key`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,6 +67,32 @@ pub const REPORT_READER_REFUSALS: &[u16] = &[814, 816, 819, 873, 889, 895, 897];
 
 /// Maximum permitted MCP tool description length (`RL-11`).
 pub const MAX_DESCRIPTION_CHARS: usize = 800;
+
+/// Derive a served tool from the full registry, even for a single-family parity check.
+#[must_use]
+pub fn expect_registered_verb(
+    row: &VerbRow,
+    raw_input_schema: &str,
+    refusals: &RefusalRegistry,
+    doc: &RegistryDoc,
+) -> ExpectedVerbSpec {
+    let checks = doc.admission_checks_for(&row.name);
+    if row.task_clusters != ["base"] {
+        return expect_verb(row, raw_input_schema, refusals, &checks);
+    }
+    // A base tool also carries each task tag in the independent registry.
+    let mut tasks = BTreeSet::new();
+    for member in &doc.rows {
+        for task in &member.task_clusters {
+            if task != "base" {
+                tasks.insert(task);
+            }
+        }
+    }
+    let mut served = row.clone();
+    served.task_clusters.extend(tasks.into_iter().cloned());
+    expect_verb(&served, raw_input_schema, refusals, &checks)
+}
 
 /// Compute the complete independent expectation for `row` given its raw input schema JSON,
 /// active refusal registry, and any guarding `[[admission_check]]` rows.

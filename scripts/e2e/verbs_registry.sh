@@ -141,7 +141,9 @@ fi
 # ---------------------------------------------------------------------------
 e2e_step "parity_stdio" "Run frob-surface-diff parity over stdio"
 MCP_BIN=""
-PARITY_ARGS=(parity --milestone "${MILESTONE}" --frob "${FROB_BIN}" --json "${CLUSTER_ARGS[@]+"${CLUSTER_ARGS[@]}"}")
+# e2e_init changes into scratch. Keep registry inputs and run logs anchored
+# even when neither scratch nor the selected log directory is in the checkout.
+PARITY_ARGS=(parity --repo-root "${E2E_REPO_ROOT}" --milestone "${MILESTONE}" --frob "${FROB_BIN}" --json "${CLUSTER_ARGS[@]+"${CLUSTER_ARGS[@]}"}")
 if MCP_BIN="$(_verbs_resolve_mcp_bin)"; then
   PARITY_ARGS+=(--frob-mcp "${MCP_BIN}")
 else
@@ -188,7 +190,7 @@ if [ -n "${MCP_BIN}" ]; then
   if [ -s "${HTTP_PORT_FILE}" ]; then
     MCP_HTTP_ADDR="$(cat "${HTTP_PORT_FILE}")"
     e2e_cmd --name "surface_diff_parity_http" -- \
-      "${DIFF_BIN}" parity --milestone "${MILESTONE}" --frob "${FROB_BIN}" \
+      "${DIFF_BIN}" parity --repo-root "${E2E_REPO_ROOT}" --milestone "${MILESTONE}" --frob "${FROB_BIN}" \
       --mcp-url "http://${MCP_HTTP_ADDR}/mcp" --json "${CLUSTER_ARGS[@]+"${CLUSTER_ARGS[@]}"}"
     e2e_assert_eq "parity_http_exit" "${E2E_LAST_EXIT}" "0"
   else
@@ -205,7 +207,7 @@ fi
 # ---------------------------------------------------------------------------
 e2e_step "snapshot_check" "Check canonical D0 golden help snapshots under fixtures/golden/verbs/wm"
 e2e_cmd --name "surface_diff_snapshot_wm" -- \
-  "${DIFF_BIN}" snapshot --check --cluster wm --frob "${FROB_BIN}" --json
+  "${DIFF_BIN}" snapshot --repo-root "${E2E_REPO_ROOT}" --check --cluster wm --frob "${FROB_BIN}" --json
 e2e_assert_eq "snapshot_wm_exit" "${E2E_LAST_EXIT}" "0"
 e2e_metric "snapshot_diffs" "$(e2e_get /diffs)" "count" --gate GATE-TETHER-02
 
@@ -214,7 +216,8 @@ e2e_metric "snapshot_diffs" "$(e2e_get /diffs)" "count" --gate GATE-TETHER-02
 # ---------------------------------------------------------------------------
 e2e_step "e2e_coverage" "Evaluate e2e-coverage and LATE_ROWS self-check"
 e2e_cmd --name "surface_diff_e2e_coverage" -- \
-  "${DIFF_BIN}" e2e-coverage --milestone "${MILESTONE}" --frob "${FROB_BIN}" --json \
+  "${DIFF_BIN}" e2e-coverage --repo-root "${E2E_REPO_ROOT}" --logs-dir "${E2E_LOG_FILE%/*/*}" \
+  --milestone "${MILESTONE}" --frob "${FROB_BIN}" --json \
   "${CLUSTER_ARGS[@]+"${CLUSTER_ARGS[@]}"}" || true
 e2e_assert_json "coverage_schema" "/schema" "frob.verbs.coverage/1"
 e2e_assert_json "coverage_late_rows_clean" "/late_rows_self_check_errors" "[]"

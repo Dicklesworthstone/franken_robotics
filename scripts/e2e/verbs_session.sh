@@ -166,6 +166,9 @@ if [ "${session_linked}" = true ]; then
   e2e_step local_target "An explicit local session never falls back to the active session"
   local_env=(env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/local.db" "FROB_SESSION_STATE=${E2E_WORK_DIR}/local.sessions.json")
   cli=("${FROB_BIN}" --no-daemon --json session)
+  e2e_expect_refusal FROB-REF-805 3 -- "${local_env[@]}" "${cli[@]}" open --namespace alpha
+  e2e_assert_json open_requires_key /refusal/pointer /idempotency_key
+  e2e_cmd --name unkeyed_open_created_no_state -- test ! -e "${E2E_WORK_DIR}/local.sessions.json"
   e2e_cmd --name default_tools -- "${local_env[@]}" "${cli[@]}" show
   e2e_assert_json initial_focus /result/focus orient
   e2e_assert_eq initial_base_tool "$(jq -r '.result.tools | index("session_focus") != null' "${E2E_LAST_STDOUT}")" true
@@ -173,6 +176,10 @@ if [ "${session_linked}" = true ]; then
   alpha="$(e2e_get /result/session)"
   e2e_cmd --name open_beta -- "${local_env[@]}" "${cli[@]}" open --namespace beta --key open-beta
   beta="$(e2e_get /result/session)"
+  e2e_expect_refusal FROB-REF-805 3 -- "${local_env[@]}" "${cli[@]}" close
+  e2e_assert_json close_requires_key /refusal/pointer /idempotency_key
+  e2e_cmd --name still_active -- "${local_env[@]}" "${cli[@]}" show
+  e2e_assert_json unkeyed_close_preserves_active /result/namespace beta
   e2e_cmd --name focus_alpha -- "${local_env[@]}" "${cli[@]}" focus mission --session "${alpha}"
   focused="$(jq -c '[.result.tools[].name]' "${E2E_LAST_STDOUT}")"
   e2e_assert_eq mission_and_base "$(jq -r 'index("mission_check") != null and index("session_focus") != null' <<<"${focused}")" true
@@ -234,6 +241,17 @@ print(json.dumps({"distinct": len({sid for sid, _ in opened}), "retained": resol
 ' "${FROB_BIN}"
   e2e_assert_json distinct_sessions /distinct 12
   e2e_assert_json retained_sessions /retained 12
+
+  e2e_step damaged_state "A broken receipt cannot release a key or overwrite the saved sessions"
+  damaged="${E2E_WORK_DIR}/damaged.sessions.json"
+  damaged_env=(env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/damaged.db" "FROB_SESSION_STATE=${damaged}")
+  jq -ce 'del(.open_receipts["open-alpha"].digest)' "${E2E_WORK_DIR}/local.sessions.json" > "${damaged}"
+  cp "${damaged}" "${damaged}.before"
+  e2e_expect_refusal FROB-REF-802 3 -- "${damaged_env[@]}" "${cli[@]}" show
+  e2e_assert_json damaged_receipt_read /refusal/pointer /open_receipts/open-alpha/digest
+  e2e_expect_refusal FROB-REF-802 3 -- "${damaged_env[@]}" "${cli[@]}" open --namespace other --key open-alpha
+  e2e_assert_json damaged_receipt_write /refusal/pointer /open_receipts/open-alpha/digest
+  e2e_cmd --name preserved_state -- cmp "${damaged}.before" "${damaged}"
 fi
 
 verbs_cluster_conformance "session" "${FROB_MILESTONE:-M0}"

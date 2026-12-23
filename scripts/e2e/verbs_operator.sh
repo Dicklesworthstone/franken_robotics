@@ -49,6 +49,7 @@ repo = pathlib.Path(sys.argv[1])
 plant = sys.argv[2]
 
 verbs_doc = tomllib.loads((repo / "registries/verbs.toml").read_text(encoding="utf-8"))
+refusals_doc = tomllib.loads((repo / "registries/refusals.toml").read_text(encoding="utf-8"))
 alloc_doc = tomllib.loads((repo / "registries/refusal_allocations.toml").read_text(encoding="utf-8"))
 rows = [v for v in verbs_doc.get("verb", []) if v.get("cluster") == "operator"]
 
@@ -104,6 +105,7 @@ if not no_interim_dropped:
 out = {
     "cluster": "operator",
     "registry_verbs": len(rows),
+    "registry_refusals": len(refusals_doc["refusal"]),
     "unsettled_interims": len(served_unsettled),
     "no_alias": no_alias,
     "no_missing_row": no_missing_row,
@@ -129,6 +131,8 @@ e2e_metric "registry_verbs" "4" "count"
 if [ "${E2E_LAST_EXIT}" != "0" ]; then
   exit 1
 fi
+EXPECTED_REFUSALS="$(e2e_get /registry_refusals)"
+EXPECTED_INTERIMS="$(e2e_get /unsettled_interims)"
 
 if [ "${FAST_OFFLINE}" = "1" ] || [ ! -x "${FROB_BIN:-}" ]; then
   if [ "${FAST_OFFLINE}" = "1" ]; then
@@ -154,21 +158,29 @@ done
 
 e2e_step operator_contract "Verify doctor unknown section and schema byte-identical forms"
 e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" doctor --section kernelz --json
+# E2E_LAST_STDOUT is the path of the captured bytes for that invocation.
+assert_matching_schema() {
+  local observed="diff"
+  if [ ! -s "$2" ] || [ ! -s "${E2E_LAST_STDOUT}" ]; then
+    observed="missing or empty"
+  elif cmp -s "$2" "${E2E_LAST_STDOUT}"; then
+    observed="same"
+  fi
+  e2e_assert_eq "$1" "${observed}" "same"
+}
+
 e2e_cmd --name schema_pos -- "${FROB_BIN}" schema doctor --out --json
-POS_OUT="${E2E_WORK_DIR}/schema_pos.json"
-printf '%s' "${E2E_LAST_STDOUT}" > "${POS_OUT}"
+POS_OUT="${E2E_LAST_STDOUT}"
+e2e_assert_json "doctor_schema_id" "/result/schema/\$id" "frob.doctor.out/1"
 e2e_cmd --name schema_flag -- "${FROB_BIN}" schema --verb doctor --out --json
-FLAG_OUT="${E2E_WORK_DIR}/schema_flag.json"
-printf '%s' "${E2E_LAST_STDOUT}" > "${FLAG_OUT}"
-e2e_assert_eq "schema_pos_eq_flag" "$(cmp -s "${POS_OUT}" "${FLAG_OUT}" && echo same || echo diff)" "same"
+assert_matching_schema "schema_pos_eq_flag" "${POS_OUT}"
 
 e2e_cmd --name schema_bare -- "${FROB_BIN}" --json schema
-BARE_OUT="${E2E_WORK_DIR}/schema_bare.json"
-printf '%s' "${E2E_LAST_STDOUT}" > "${BARE_OUT}"
+BARE_OUT="${E2E_LAST_STDOUT}"
 e2e_cmd --name schema_refusals -- "${FROB_BIN}" schema --refusals --json
-REF_OUT="${E2E_WORK_DIR}/schema_refusals.json"
-printf '%s' "${E2E_LAST_STDOUT}" > "${REF_OUT}"
-e2e_assert_eq "schema_bare_eq_refusals" "$(cmp -s "${BARE_OUT}" "${REF_OUT}" && echo same || echo diff)" "same"
+assert_matching_schema "schema_bare_eq_refusals" "${BARE_OUT}"
+e2e_assert_eq "schema_refusal_count" "$(jq -er '.result.refusals | arrays | length' "${E2E_LAST_STDOUT}")" "${EXPECTED_REFUSALS}"
+e2e_assert_eq "schema_interim_count" "$(jq -er '.result.interims | arrays | length' "${E2E_LAST_STDOUT}")" "${EXPECTED_INTERIMS}"
 e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" schema --refusals --verbs --json
 
 verbs_cluster_conformance "operator" "${FROB_MILESTONE:-M0}"

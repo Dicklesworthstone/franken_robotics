@@ -56,6 +56,9 @@ frob mission synthesize <work>/dock_ka098_rev.fmission --out-dir <work>/store --
 frob mission new --template stance --set half_width=1/6..3/10 --out <work>/stance_ns13.fmission --json --no-daemon
 frob mission check <work>/stance_ns13.fmission --json --no-daemon
 frob mission synthesize <work>/stance_ns13.fmission --out-dir <work>/store --key rc24-stance-ns13 --json --no-daemon
+Replay docking and stance with their original keys and verify both replay flags and the audited evidence.
+frob mission synthesize <work>/stance_ns13.fmission --budget-steps 0 --out-dir <work>/store --key rc24-empty --json --no-daemon (twice)
+Retry after changing the mission or a proof in an isolated store (FROB-REF-803 and FROB-REF-819).
 frob mission show <answer_path> --json --no-daemon
 frob mission refute <answer_path> --json --no-daemon
 frob mission separate <answer_path> --json --no-daemon
@@ -517,6 +520,51 @@ PY
   done <<< "$rows"
 }
 
+check_synthesis_replay() {
+  local tag="$1" first="$2" mission="$3" key="$4" class="$5" outcome
+  shift 5
+  run_logged "retry_$tag" "$key" "$mission" 0 \
+    "$FROB_BIN" mission synthesize "$mission" --out-dir "${WORK_DIR}/store" --key "$key" "$@" --json --no-daemon
+  outcome="$(python3 - "$first" "$LAST_OUT" "$class" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    first = json.load(f)
+with open(sys.argv[2], encoding="utf-8") as f:
+    retry = json.load(f)
+expected = sys.argv[3]
+a, b = first["result"], retry["result"]
+checks = {
+    "first request": first["ok"] and a.pop("replayed_idempotent") is False,
+    "retry": retry["ok"] and retry.get("idempotent_replay") is True and b.pop("replayed_idempotent") is True,
+    "original answer": a == b,
+    "evidence": first["evidence"]["class"] == expected and first["evidence"] == retry["evidence"],
+    "verification": a["all_certificates_verified"] is (expected == "Certified") and bool(a["certificates"]) == (expected == "Certified"),
+    "charge": all(retry["cost"][k] == 0 for k in ("cpu_core_s", "gpu_s", "wall_ms")),
+}
+if expected == "Estimated":
+    checks["budget"] = a["budget_exhausted"] and a["steps_used"] == 0 and bool(a["undecided"])
+print(next((name for name, passed in checks.items() if not passed), expected))
+PY
+)"
+  if [ "$outcome" != "$class" ]; then
+    _log_assert replay "retry_$tag" eq fail "$outcome" "$class"
+    FAILURES=$((FAILURES + 1))
+    return 1
+  fi
+  _log_assert replay "retry_$tag" eq pass "$outcome" "$class"
+}
+
+check_replay_refusal() {
+  local tag="$1" expected="$2" observed
+  observed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["code"])' "$LAST_OUT")"
+  if [ "$observed" != "$expected" ]; then
+    _log_assert replay "$tag" negative-control fail "$observed" "$expected" false
+    FAILURES=$((FAILURES + 1))
+    return 1
+  fi
+  _log_assert replay "$tag" negative-control pass "$observed" "$expected" true
+}
+
 _log_start "${RAW_ARGV[@]+"${RAW_ARGV[@]}"}"
 : > "${WORK_DIR}/emitted_certs.tsv"
 
@@ -709,6 +757,39 @@ run_logged "cli_stance_refute" "none" "$STANCE_ANS" 0 \
   "$FROB_BIN" mission refute "$STANCE_ANS" --json --no-daemon
 run_logged "cli_stance_separate" "none" "$STANCE_ANS" 0 \
   "$FROB_BIN" mission separate "$STANCE_ANS" --json --no-daemon
+
+_log_step replay "Exact mission retries preserve the recorded answer and audited evidence"
+check_synthesis_replay dock "$DOCK_INC_ENV" "$WORK_DIR/dock_inc.fmission" rc24-dock-inc Certified
+check_synthesis_replay stance "$STANCE_ENV" "$WORK_DIR/stance_ns13.fmission" rc24-stance-ns13 Certified
+run_logged cli_empty rc24-empty "$WORK_DIR/stance_ns13.fmission" 0 \
+  "$FROB_BIN" mission synthesize "$WORK_DIR/stance_ns13.fmission" --out-dir "$WORK_DIR/store" \
+  --key rc24-empty --budget-steps 0 --json --no-daemon
+check_synthesis_replay empty "$LAST_OUT" "$WORK_DIR/stance_ns13.fmission" rc24-empty Estimated --budget-steps 0
+run_logged retry_conflict rc24-dock-inc "$WORK_DIR/stance_ns13.fmission" 7 \
+  "$FROB_BIN" mission synthesize "$WORK_DIR/stance_ns13.fmission" --out-dir "$WORK_DIR/store" \
+  --key rc24-dock-inc --json --no-daemon
+check_replay_refusal changed_request FROB-REF-803
+
+# Corrupt only an isolated run. Keep every proof used by the offline
+# auditor and its twenty mutations intact.
+replay_control=("$FROB_BIN" mission synthesize "$WORK_DIR/dock_inc.fmission" \
+  --out-dir "$WORK_DIR/mutants/replay" --key rc24-replay-control --json --no-daemon)
+run_logged replay_control rc24-replay-control "$WORK_DIR/dock_inc.fmission" 0 "${replay_control[@]}"
+python3 - "$LAST_OUT" "$WORK_DIR/mutants/replay" <<'PY'
+import json, sys
+from pathlib import Path
+record = json.loads(Path(sys.argv[1]).read_text())["result"]["certificates"][0]
+bundle = Path(record["bundle_path"]).resolve()
+if bundle.parent.parent != Path(sys.argv[2]).resolve():
+    raise SystemExit("unexpected proof directory")
+original = bundle.read_bytes()
+changed = original.replace(b'"probe":"5/8"', b'"probe":"1/2"', 1)
+if changed == original:
+    raise SystemExit("expected docking probe was absent")
+bundle.write_bytes(changed)
+PY
+run_logged retry_changed_proof rc24-replay-control "$WORK_DIR/dock_inc.fmission" 3 "${replay_control[@]}"
+check_replay_refusal changed_proof FROB-REF-819
 
 # ============================================================================
 # 3. MCP: Both templates through frob-mcp --stdio-once

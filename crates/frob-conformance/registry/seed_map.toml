@@ -354,6 +354,21 @@ plant = "N36p1-02:full-referee-coverage-claim"
 nc = "NC-2557"
 
 [[entry]]
+seed = "CX-403"
+plant = "N39a-37:wrong_arm_ceiling"
+nc = "NC-2749"
+
+[[entry]]
+seed = "CX-413"
+plant = "N39a-24:ledger_three_percent_open"
+nc = "NC-2748"
+
+[[entry]]
+seed = "CX-427"
+plant = "N39b-08:incumbent_pin_drift"
+nc = "NC-2744"
+
+[[entry]]
 seed = "CX-508"
 plant = "N33c-37:linear_phase_sampler"
 nc = "NC-2616"

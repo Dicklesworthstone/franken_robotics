@@ -536,15 +536,15 @@ say what a gate has recorded.
 | GATE-SPARK-21             | parity            | M0 (M0, M1)                         | open                   |              | 0 of 7 caught       | —            |
 | GATE-SPARK-22             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SPARK-23             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-TENFOLD-01           | parity            | M0                                  | open                   |              | **none registered** | —            |
-| GATE-TENFOLD-02           | performance       | M1                                  | open                   |              | **none registered** | —            |
+| GATE-TENFOLD-01           | parity            | M0                                  | open                   |              | 0 of 4 caught       | —            |
+| GATE-TENFOLD-02           | performance       | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-TENFOLD-03           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-04           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-05           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-06           | performance       | M3                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-07           | performance       | M7                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-08           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
-| GATE-TENFOLD-09           | performance       | M1 (M1, M2, M3, M4, M5, M6, M7, M8) | open                   |              | 0 of 7 caught       | —            |
+| GATE-TENFOLD-09           | performance       | M1 (M1, M2, M3, M4, M5, M6, M7, M8) | open                   |              | 0 of 8 caught       | —            |
 | GATE-TENFOLD-10           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-11           | known-answer      | M3 (M3, M7)                         | open                   |              | **none registered** | —            |
 | GATE-TENFOLD-12           | known-answer      | M7                                  | open                   |              | **none registered** | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 168)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 166)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

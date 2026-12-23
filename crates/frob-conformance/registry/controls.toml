@@ -7905,3 +7905,81 @@ feature = "frob-chronicle/nc-2743"
 due = "M1"
 state = "obligation"
 removed_check = "Bind every hit to the current card revision"
+
+[[control]]
+id = "NC-2744"
+seed = "GATE-TENFOLD-01"
+gate = ["GATE-TENFOLD-01"]
+kind = "planted-input"
+target = "N39b-08:incumbent_pin_drift"
+defect = "Supply a container digest that differs from the frozen rival audit"
+expect = "The pins check fails before the first timing"
+fixture = "crates/frob-conformance/fixtures/tenfold/controls/incumbent_pin_drift/"
+due = "M0"
+state = "obligation"
+removed_check = "Verify the audited container digest before measuring the incumbent"
+
+[[control]]
+id = "NC-2745"
+seed = "GATE-TENFOLD-01"
+gate = ["GATE-TENFOLD-01"]
+kind = "planted-input"
+target = "N40-12:open-incumbent-phases"
+defect = "Present an M0 incumbent timing with 3% of the measured clock unattributed"
+expect = "The 2% closure check excludes the ledger from the M0 ceilings"
+fixture = "crates/frob-conformance/fixtures/tenfold/controls/open_incumbent_phases.toml"
+due = "M0"
+state = "obligation"
+removed_check = "Close the agent-free phases against the measured clock"
+
+[[control]]
+id = "NC-2746"
+seed = "GATE-TENFOLD-01"
+gate = ["GATE-TENFOLD-01"]
+kind = "planted-input"
+target = "N40-12:published-as-measured"
+defect = "Copy a published comparator rate into the measured column without a run"
+expect = "The audit refuses a rate with no resolving timing receipt"
+fixture = "crates/frob-conformance/fixtures/tenfold/controls/published_as_measured.toml"
+due = "M0"
+state = "obligation"
+removed_check = "Resolve the measurement receipt of every rate cited in the baseline"
+
+[[control]]
+id = "NC-2747"
+seed = "GATE-TENFOLD-01"
+gate = ["GATE-TENFOLD-01"]
+kind = "planted-input"
+target = "N40-12:cold-rival"
+defect = "Substitute cold settings for the incumbent's audited warm configuration"
+expect = "The audit refuses the timing on a configuration mismatch"
+fixture = "crates/frob-conformance/fixtures/tenfold/controls/cold_rival.toml"
+due = "M0"
+state = "obligation"
+removed_check = "Match the active incumbent configuration to the frozen audit"
+
+[[control]]
+id = "NC-2748"
+seed = "GATE-TENFOLD-02"
+gate = ["GATE-TENFOLD-02"]
+kind = "planted-input"
+target = "N39a-24:ledger_three_percent_open"
+defect = "Declare a common-agent ledger closed with 3% of the compute unattributed"
+expect = "The 2% closure rule marks the ledger open and excludes it from the rival ceilings"
+fixture = "crates/frob-conformance/fixtures/tenfold/controls/ledger_three_percent_open/"
+due = "M1"
+state = "obligation"
+removed_check = "Exclude open common-agent ledgers from the ceiling calculation"
+
+[[control]]
+id = "NC-2749"
+seed = "GATE-TENFOLD-09"
+gate = ["GATE-TENFOLD-09"]
+kind = "mutation"
+target = "N39a-37:wrong_arm_ceiling"
+defect = "Use arm A's training share instead of the rival's closed ledger"
+expect = "The ceiling falls to 1.11 instead of the worked rival value of 2.206"
+feature = "wrong_arm_ceiling"
+due = "M1"
+state = "obligation"
+removed_check = "Select the closed rival ledger when computing the ceiling"

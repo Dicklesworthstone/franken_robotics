@@ -22,7 +22,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-21 | parity | open |  | 0 of 7 caught | — |
-| GATE-TENFOLD-01 | parity | open |  | **none registered** | — |
+| GATE-TENFOLD-01 | parity | open |  | 0 of 4 caught | — |
 | GATE-TETHER-03 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WS-01 | known-answer | open |  | **none registered** | — |
@@ -132,8 +132,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SKEL-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SKEL-11 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-21 | parity | open |  | 0 of 7 caught | — |
-| GATE-TENFOLD-02 | performance | open |  | **none registered** | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-02 | performance | open |  | 0 of 1 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TETHER-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TETHER-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TRAC-01 | known-answer | open |  | 0 of 4 caught | — |
@@ -256,7 +256,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SPARK-20 | performance | open |  | **none registered** | — |
 | GATE-SPARK-22 | known-answer | open |  | **none registered** | — |
 | GATE-SPARK-23 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TETHER-04 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TETHER-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TETHER-06 | known-answer | open |  | 0 of 2 caught | — |
@@ -398,7 +398,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TENFOLD-04 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-05 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-06 | performance | open |  | **none registered** | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TENFOLD-10 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-11 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-13 | design-comparison | open |  | **none registered** | — |
@@ -536,7 +536,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SKEL-10 | design-comparison | open |  | **none registered** | — |
 | GATE-SPARK-13 | performance | open |  | 0 of 1 caught | — |
 | GATE-SPARK-14 | performance | open |  | 0 of 1 caught | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TETHER-13 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-TRAC-08 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-11 | known-answer | open |  | **none registered** | — |
@@ -623,7 +623,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-LEMMA-05 | proof | open |  | **none registered** | — |
 | GATE-QUAL-03 | known-answer | open |  | **none registered** | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TRAC-09 | fidelity | open |  | **none registered** | — |
 | GATE-WS-02 | known-answer | open |  | **none registered** | — |
 | INT-FDGR-01 | known-answer | open |  | **none registered** | — |
@@ -669,7 +669,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-HAB-15 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-KIN-10 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-REFLEX-10 | design-comparison | open |  | 0 of 1 caught | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TRAC-09 | fidelity | open |  | **none registered** | — |
 | GATE-WM-02 | design-comparison | open |  | **none registered** | — |
 | INT-FSIM-17 | known-answer | open |  | **none registered** | — |
@@ -711,7 +711,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TENFOLD-05 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-07 | performance | open |  | **none registered** | — |
 | GATE-TENFOLD-08 | known-answer | open |  | **none registered** | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TENFOLD-11 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-12 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-13 | design-comparison | open |  | **none registered** | — |
@@ -731,7 +731,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-REFLEX-09 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-SHIELD-05 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-TENFOLD-09 | performance | open |  | 0 of 7 caught | — |
+| GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 
 ### Kill decisions
 

@@ -6239,12 +6239,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TENFOLD-01"
 kind = "program"
 claim = "parity"
-claim_id = "clm:6a3c0128bd580b3b91cd1183ae3e814f32a682a295e1555555490bec08e6616f"
+claim_id = "clm:9ea97fecc6bd3067e626ccd83b7038b692095e0e40784033d94170883decff0b"
 section = "39.18"
 threshold = "The rival audit and the incumbent phases that need no agent, measured on `trj`: the M0 rows of GATE-SPARK-21 (§39.11)"
 milestone = "M0"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host"]
+controls = ["NC-2744", "NC-2745", "NC-2746", "NC-2747"]
 
 [[gate.part]]
 milestone = "M0"
@@ -6257,12 +6257,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TENFOLD-02"
 kind = "program"
 claim = "performance"
-claim_id = "clm:f1d45b0359c88bcc4d3257bb92e818514e8cf4805c17f5038dab3766f3a2fc5e"
+claim_id = "clm:23a271757cfa6c730216111f2307f444a0864a741831a752ed009b414248e650"
 section = "39.18"
 threshold = "The incumbent design loop with the common agent, with closed phase ledgers (§39.11)"
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2748"]
 
 [[gate.part]]
 milestone = "M1"
@@ -6410,13 +6410,13 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TENFOLD-09"
 kind = "program"
 claim = "performance"
-claim_id = "clm:ef908cc8b4a852297b7ab52460b30bdeed6c3d379dad09c63754e34970b78799"
+claim_id = "clm:59564a8f83cad0be49d778c4af791ce16bd83ace20fc50777155071836456087"
 section = "39.18"
 threshold = "Ceiling before speed, program-wide (§39.8)"
 milestone = "M1"
 recurring = true
-tier = ["unassigned"]
-controls = ["NC-0665", "NC-0666", "NC-0667", "NC-0668", "NC-0669", "NC-0670", "NC-0671"]
+tier = ["G1:host"]
+controls = ["NC-0665", "NC-0666", "NC-0667", "NC-0668", "NC-0669", "NC-0670", "NC-0671", "NC-2749"]
 
 [[gate.part]]
 milestone = "M1"

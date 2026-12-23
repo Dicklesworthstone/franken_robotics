@@ -645,5 +645,11 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2741 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:omit-node-version |
 | NC-2742 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:untracked-accessor |
 | NC-2743 | GATE-ATEL-12 | GATE-ATEL-12 | mutation | M1 | obligation | — | N28b-40:stale-card-hit |
+| NC-2744 | GATE-TENFOLD-01 | GATE-TENFOLD-01 | planted-input | M0 | obligation | — | N39b-08:incumbent_pin_drift |
+| NC-2745 | GATE-TENFOLD-01 | GATE-TENFOLD-01 | planted-input | M0 | obligation | — | N40-12:open-incumbent-phases |
+| NC-2746 | GATE-TENFOLD-01 | GATE-TENFOLD-01 | planted-input | M0 | obligation | — | N40-12:published-as-measured |
+| NC-2747 | GATE-TENFOLD-01 | GATE-TENFOLD-01 | planted-input | M0 | obligation | — | N40-12:cold-rival |
+| NC-2748 | GATE-TENFOLD-02 | GATE-TENFOLD-02 | planted-input | M1 | obligation | — | N39a-24:ledger_three_percent_open |
+| NC-2749 | GATE-TENFOLD-09 | GATE-TENFOLD-09 | mutation | M1 | obligation | — | N39a-37:wrong_arm_ceiling |
 
-Summary: 640 controls (obligation: 362, runnable: 278; history records: 0).
+Summary: 646 controls (obligation: 368, runnable: 278; history records: 0).

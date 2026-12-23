@@ -640,12 +640,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FLN-01"
 kind = "admission"
 claim = "known-answer"
-claim_id = "INT-FLN-01"
+claim_id = "clm:c7e5cd5121a1ac102a3cc1e4394195bc5e94342bb4e54efcca9760b0ba61bade"
 section = "33.6"
 threshold = "`fln` builds on a Linux host, re-checks and seals one trivial theorem from `lean/`, and the capsule checks from an empty environment"
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2693"]
 
 [[gate.part]]
 milestone = "M5"
@@ -658,12 +658,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "INT-FLN-02"
 kind = "admission"
 claim = "known-answer"
-claim_id = "INT-FLN-02"
+claim_id = "clm:f6b0e58a3aafbe88686a7e9ff4b88563f89f6e3b4232e5b2451a4f56273ae448"
 section = "33.10"
 threshold = "The checker admits a true port identity and rejects its sign-mutated twin; axioms and coverage are listed"
 milestone = "M5"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2694", "NC-2695", "NC-2696", "NC-2697", "NC-2698"]
 
 [[gate.part]]
 milestone = "M5"

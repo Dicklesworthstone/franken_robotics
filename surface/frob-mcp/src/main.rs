@@ -31,8 +31,8 @@ Options:
   --http <127.0.0.1:port>  Run loopback HTTP POST /mcp JSON-RPC 2.0 server
   --port-file <path>       Write bound loopback host:port after HTTP listener binds
   --max-requests <n>       Exit cleanly after serving <n> HTTP requests (testing)
-  --clusters <all|name>    Restrict tools/list to one cluster or task cluster (default: all)
-  --with-verb-invoke       Advertise the MCP-only `verb_invoke` compatibility tool in tools/list
+  --clusters <all|a,b>     Register tools from the named clusters or tasks (default: all)
+  --with-verb-invoke       Enable the MCP-only `verb_invoke` tool for registered verbs
   --version                Print version and exit
   --help                   Print usage and exit
 ";
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut mode = Mode::Stdio;
     let mut cfg = ServerConfig {
-        cluster_filter: None,
+        selected_verbs: None,
         bearer_token: env::var("FROB_SESSION_TOKEN")
             .ok()
             .filter(|s| !s.trim().is_empty()),
@@ -153,15 +153,17 @@ fn main() -> ExitCode {
                     eprintln!("frob-mcp: --clusters requires a cluster name or `all`");
                     return ExitCode::from(2);
                 };
-                cfg.cluster_filter = Some(c.clone());
+                if let Err(error) = cfg.select_clusters(c) {
+                    eprintln!("frob-mcp: --clusters: {error}");
+                    return ExitCode::from(2);
+                }
             }
             s if s.starts_with("--clusters=") => {
                 let c = &s["--clusters=".len()..];
-                if c.is_empty() {
-                    eprintln!("frob-mcp: --clusters requires a cluster name or `all`");
+                if let Err(error) = cfg.select_clusters(c) {
+                    eprintln!("frob-mcp: --clusters: {error}");
                     return ExitCode::from(2);
                 }
-                cfg.cluster_filter = Some(c.to_owned());
             }
             "--with-verb-invoke" => {
                 cfg.advertise_verb_invoke = true;

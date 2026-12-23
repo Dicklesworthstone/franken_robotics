@@ -178,9 +178,15 @@ fn stdio_list_filters_include_all_exclude_any_and_preserve_base_tools() {
     let tasks: BTreeSet<_> = VERBS
         .iter()
         .flat_map(|entry| entry.task_clusters.iter().copied())
+        .chain(
+            frob_verbs::registry::TASK_CLUSTERS
+                .iter()
+                .map(|task| task.name),
+        )
         .filter(|t| *t != "base")
         .collect();
     assert!(tasks.contains("orient"));
+    assert!(tasks.contains("author"));
     for task in tasks {
         let tag = format!("task:{task}");
         let reply = list(&format!(r#"{{"includeTags":["{tag}","{tag}"]}}"#));

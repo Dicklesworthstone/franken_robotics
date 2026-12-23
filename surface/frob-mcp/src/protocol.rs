@@ -15,7 +15,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use frob_mcp::clusters::{all_clusters, validate_clusters};
+use frob_core::json::Json;
+use frob_mcp::clusters::{all_clusters, validate_clusters, weights_wm::WEIGHTS_WM_CLUSTERS};
 use frob_verbs::dispatch::{
     CommonArgs, Dispatch, DispatchCx, Frame, InProcess, InputSchema, OnCancel, Pipeline, Request,
     WireEnvelope,
@@ -23,18 +24,91 @@ use frob_verbs::dispatch::{
 use frob_verbs::envelope::{Tree, embedded_registry, specialized_document};
 use frob_verbs::handlers::handler_table;
 use frob_verbs::registry::{
-    VERBS, VerbEntry, lookup, lookup_input_schema, lookup_schema, lookup_tool, tool_name,
+    TASK_CLUSTERS, VERBS, VerbEntry, lookup, lookup_input_schema, lookup_schema, lookup_tool,
+    tool_name,
 };
 
 /// Server configuration for stdio and loopback HTTP MCP transports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerConfig {
-    /// Optional cluster filter (`None` or `"all"` serves every registered cluster).
-    pub cluster_filter: Option<String>,
+    /// One static registration set for both listing and dispatch. None serves all verbs.
+    pub selected_verbs: Option<BTreeSet<&'static str>>,
     /// Optional bearer token required on HTTP requests (`FROB_SESSION_TOKEN`).
     pub bearer_token: Option<String>,
-    /// Whether `tools/list` also advertises the MCP-only `verb_invoke` compatibility tool.
+    /// Whether to register the MCP-only `verb_invoke` compatibility tool.
     pub advertise_verb_invoke: bool,
+}
+
+impl ServerConfig {
+    /// Resolve the launch option once, before opening either transport.
+    pub fn select_clusters(&mut self, names: &str) -> Result<(), String> {
+        if names == "all" {
+            self.selected_verbs = None;
+            return Ok(());
+        }
+        let bounded = all_clusters();
+        let mut selected = BTreeSet::new();
+        for name in names.split(',').map(str::trim) {
+            if name.is_empty() || name == "all" {
+                return Err("use nonempty comma-separated cluster names or `all` alone".into());
+            }
+            // The four published Frontier profiles are exact partitions. In
+            // particular the wm-audit profile and task have different members.
+            if let Some(profile) = WEIGHTS_WM_CLUSTERS.iter().find(|c| c.name == name) {
+                selected.extend(profile.verbs.iter().copied());
+            } else if name != "base"
+                && (TASK_CLUSTERS.iter().any(|task| task.name == name)
+                    || VERBS
+                        .iter()
+                        .any(|entry| entry.task_clusters.contains(&name)))
+            {
+                selected.extend(
+                    VERBS
+                        .iter()
+                        .filter(|entry| {
+                            entry.task_clusters == ["base"] || entry.task_clusters.contains(&name)
+                        })
+                        .map(|entry| entry.name),
+                );
+            } else if let Some(group) = bounded.iter().find(|c| c.name == name) {
+                selected.extend(group.verbs.iter().copied());
+            } else if VERBS.iter().any(|entry| entry.cluster == name) {
+                // An entire family can span several bounded profiles.
+                selected.extend(
+                    VERBS
+                        .iter()
+                        .filter(|entry| entry.cluster == name)
+                        .map(|entry| entry.name),
+                );
+            } else {
+                return Err(format!("unknown cluster `{name}`"));
+            }
+        }
+        self.selected_verbs = Some(selected);
+        Ok(())
+    }
+
+    fn registers(&self, entry: &VerbEntry) -> bool {
+        self.selected_verbs
+            .as_ref()
+            .is_none_or(|verbs| verbs.contains(entry.name))
+    }
+}
+
+// A reply must be able to echo the ID exactly, before any tool mutates state.
+// The canonical writer accepts integral spellings like 2.0 and 20e-1 only
+// when normalizing them preserves the exact decimal value (N34-18).
+fn valid_request_id(id: &Tree) -> bool {
+    match id {
+        Tree::Str(_) => true,
+        Tree::Num(_) => {
+            id.as_int53().is_some()
+                || id
+                    .to_canonical()
+                    .is_ok_and(|number| Json::Num(number.as_str()).as_int53().is_ok())
+        }
+        _ => false,
+    }
 }
 
 /// Process a single raw JSON-RPC 2.0 request line.
@@ -57,26 +131,39 @@ pub fn handle_json_rpc_line(raw: &str, cfg: &ServerConfig) -> Result<Option<Stri
         }
     };
 
-    let id = req.get("id").cloned();
+    let id = req.get("id");
+    if id.is_some_and(|id| !valid_request_id(id)) {
+        return Ok(Some(encode_error(
+            &Tree::Null,
+            -32600,
+            "Invalid Request: use a string or an exact int53 for `id`",
+        )?));
+    }
+    if req.get("jsonrpc").and_then(Tree::as_str) != Some("2.0") {
+        return Ok(Some(encode_error(
+            id.unwrap_or(&Tree::Null),
+            -32600,
+            "Invalid Request: `jsonrpc` must be \"2.0\"",
+        )?));
+    }
     let Some(method) = req.get("method").and_then(Tree::as_str) else {
         return Ok(Some(encode_error(
-            id.as_ref().unwrap_or(&Tree::Null),
+            id.unwrap_or(&Tree::Null),
             -32600,
             "Invalid Request: missing string `method`",
         )?));
     };
 
     // Notifications carry no `id` and receive no JSON-RPC response.
-    if id.is_none() || method.starts_with("notifications/") {
+    let Some(req_id) = id else {
         return Ok(None);
-    }
-    let req_id = id.unwrap_or(Tree::Null);
+    };
     let params = match req.get("params") {
         None => Tree::Obj(vec![]),
         Some(obj @ Tree::Obj(_)) => obj.clone(),
         Some(_) => {
             return Ok(Some(encode_error(
-                &req_id,
+                req_id,
                 -32602,
                 "Invalid params: `params` must be a JSON object",
             )?));
@@ -84,13 +171,13 @@ pub fn handle_json_rpc_line(raw: &str, cfg: &ServerConfig) -> Result<Option<Stri
     };
 
     let response = match method {
-        "initialize" => handle_initialize(&req_id, &params)?,
-        "ping" => encode_result(&req_id, Tree::Obj(vec![]))?,
-        "tools/list" => handle_tools_list(&req_id, &params, cfg)?,
-        "tools/call" => handle_tools_call(&req_id, &params)?,
-        "resources/list" => handle_resources_list(&req_id)?,
-        "resources/read" => handle_resources_read(&req_id, &params)?,
-        other => encode_error(&req_id, -32601, &format!("Method not found: {other}"))?,
+        "initialize" => handle_initialize(req_id, &params)?,
+        "ping" => encode_result(req_id, Tree::Obj(vec![]))?,
+        "tools/list" => handle_tools_list(req_id, &params, cfg)?,
+        "tools/call" => handle_tools_call(req_id, &params, cfg)?,
+        "resources/list" => handle_resources_list(req_id)?,
+        "resources/read" => handle_resources_read(req_id, &params)?,
+        other => encode_error(req_id, -32601, &format!("Method not found: {other}"))?,
     };
     Ok(Some(response))
 }
@@ -492,27 +579,9 @@ fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
         Err(message) => return encode_error(req_id, -32602, &message),
     };
 
-    let cluster_filter = cfg
-        .cluster_filter
-        .as_deref()
-        .filter(|c| !c.is_empty() && *c != "all");
-    let matched_bounded_cluster: Option<BTreeSet<&str>> = cluster_filter.and_then(|cf| {
-        clusters
-            .iter()
-            .find(|c| c.name.as_ref() == cf)
-            .map(|c| c.verbs.iter().copied().collect())
-    });
-
     let mut tools = Vec::new();
     for entry in &VERBS {
-        if let Some(ref verb_set) = matched_bounded_cluster {
-            if !verb_set.contains(entry.name) {
-                continue;
-            }
-        } else if let Some(cf) = cluster_filter
-            && entry.cluster != cf
-            && !entry.task_clusters.contains(&cf)
-        {
+        if !cfg.registers(entry) {
             continue;
         }
         let tags = entry.tags();
@@ -626,7 +695,7 @@ fn build_verb_invoke_descriptor() -> Tree {
     ])
 }
 
-fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
+fn handle_tools_call(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result<String, String> {
     let Some(tool_raw) = params.get("name").and_then(Tree::as_str) else {
         return encode_error(req_id, -32602, "Invalid params: missing string `name`");
     };
@@ -644,6 +713,9 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
 
     // Support the declared `verb_invoke {verb, arguments}` compatibility wrapper.
     let (entry, call_args) = if tool_raw == "verb_invoke" {
+        if !cfg.advertise_verb_invoke {
+            return encode_error(req_id, -32602, "Unknown tool: verb_invoke");
+        }
         if let Some(entries) = raw_args.as_object() {
             for (k, _) in entries {
                 if k != "verb" && k != "arguments" {
@@ -662,7 +734,10 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
                 "Invalid params: `verb_invoke` requires string `arguments.verb`",
             );
         };
-        let Some(found) = lookup(vname).or_else(|| lookup_tool(vname)) else {
+        let Some(found) = lookup(vname)
+            .or_else(|| lookup_tool(vname))
+            .filter(|entry| cfg.registers(entry))
+        else {
             return encode_error(req_id, -32602, &format!("Unknown tool: {vname}"));
         };
         let inner = match raw_args.get("arguments") {
@@ -679,13 +754,17 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
         (found, inner)
     } else {
         // Unknown tool: exact JSON-RPC -32602 ("Unknown tool") per NJL-02 exemption `unknown-verb`.
-        let Some(found) = lookup_tool(tool_raw) else {
+        let Some(found) = lookup_tool(tool_raw).filter(|entry| cfg.registers(entry)) else {
             return encode_error(req_id, -32602, &format!("Unknown tool: {tool_raw}"));
         };
         (found, raw_args)
     };
 
-    let wire_env = dispatch_verb_in_process(entry, call_args)?;
+    let mut wire_env = dispatch_verb_in_process(entry, call_args)?;
+    if entry.name == "session.focus" && cfg.selected_verbs.is_some() && wire_env.exit().code() == 0
+    {
+        wire_env = with_static_focus_warning(&wire_env)?;
+    }
     let env_json = wire_env.as_str().to_owned();
     let exit_code = wire_env.exit().code();
     let is_error = !matches!(exit_code, 0 | 2 | 8);
@@ -702,6 +781,32 @@ fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
         ("structuredContent", wire_env.tree().clone()),
     ]);
     encode_result(req_id, result)
+}
+
+/// Only the MCP transport knows that this server's tool set is fixed. Preserve
+/// the recorded focus and validate the warning before emitting either copy.
+fn with_static_focus_warning(env: &WireEnvelope) -> Result<WireEnvelope, String> {
+    let mut body = env.tree().clone();
+    let Tree::Obj(fields) = &mut body else {
+        return Err("session.focus did not return an envelope object".into());
+    };
+    let Some((_, Tree::Arr(warnings))) = fields.iter_mut().find(|(name, _)| name == "warnings")
+    else {
+        return Err("session.focus envelope lacks warnings".into());
+    };
+    warnings.push(obj(vec![
+        ("code", Tree::Str("focus-static".into())),
+        (
+            "message",
+            Tree::Str("focus: static (the server's --clusters selection is unchanged)".into()),
+        ),
+    ]));
+    let bytes = body
+        .to_canonical()
+        .map_err(|e| format!("encode static focus: {e}"))?;
+    let registry = embedded_registry().map_err(|e| format!("embedded refusal registry: {e}"))?;
+    WireEnvelope::from_bytes(bytes.as_bytes(), registry)
+        .map_err(|e| format!("validate static focus: {e}"))
 }
 
 /// Dispatch `entry` live through `frob_verbs::dispatch::InProcess` (`handler_table()`),
@@ -885,4 +990,161 @@ fn obj(members: Vec<(&str, Tree)>) -> Tree {
             .map(|(k, v)| (k.to_owned(), v))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(addr: std::net::SocketAddr, payload: &str) -> Tree {
+        let mut client = TcpStream::connect_timeout(&addr, HTTP_IO_TIMEOUT).unwrap();
+        client.set_read_timeout(Some(HTTP_IO_TIMEOUT)).unwrap();
+        write!(
+            client,
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            payload.len()
+        ).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        let (status, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(status.starts_with("HTTP/1.1 200"), "{response}");
+        Tree::parse(body.trim().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn http_rejects_unencodable_ids_and_echoes_string_ids_exactly() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server =
+            std::thread::spawn(move || serve_http(listener, &ServerConfig::default(), Some(2)));
+        let bad = post(
+            addr,
+            r#"{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}"#,
+        );
+        assert_eq!(bad.get("id"), Some(&Tree::Null));
+        assert_eq!(
+            bad.get("error")
+                .unwrap()
+                .get("code")
+                .and_then(Tree::as_int53),
+            Some(-32600)
+        );
+        let good = post(
+            addr,
+            r#"{"jsonrpc":"2.0","id":"9007199254740993","method":"ping"}"#,
+        );
+        assert_eq!(
+            good.get("id").and_then(Tree::as_str),
+            Some("9007199254740993")
+        );
+        assert_eq!(good.get("result"), Some(&Tree::Obj(vec![])));
+        server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn rpc_distinguishes_invalid_requests_notifications_and_unknown_methods() {
+        let cfg = ServerConfig::default();
+        let request = |raw: &str| {
+            let reply = handle_json_rpc_line(raw, &cfg).unwrap().unwrap();
+            Tree::parse(reply.as_bytes()).unwrap()
+        };
+        for (raw, code) in [
+            ("{", -32700),
+            ("[]", -32600),
+            (r#"{"id":1,"method":"ping"}"#, -32600),
+            (r#"{"jsonrpc":2,"id":1,"method":"ping"}"#, -32600),
+            (r#"{"jsonrpc":"2.0","id":1,"method":false}"#, -32600),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"notifications/initialized"}"#,
+                -32601,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":false}"#,
+                -32602,
+            ),
+        ] {
+            let reply = request(raw);
+            assert_eq!(
+                reply
+                    .get("error")
+                    .unwrap()
+                    .get("code")
+                    .and_then(Tree::as_int53),
+                Some(code),
+                "{raw}"
+            );
+        }
+        for (id, expected) in [
+            ("2.000", 2),
+            ("-0.2e1", -2),
+            ("9007199254740991", 9007199254740991),
+        ] {
+            let reply = request(&format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping"}}"#));
+            assert_eq!(reply.get("id").and_then(Tree::as_int53), Some(expected));
+            assert_eq!(reply.get("result"), Some(&Tree::Obj(vec![])));
+        }
+        assert_eq!(
+            handle_json_rpc_line(
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                &cfg
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn http_static_registration_survives_tag_filters_and_checks_both_call_routes() {
+        let mut cfg = ServerConfig {
+            advertise_verb_invoke: true,
+            ..Default::default()
+        };
+        cfg.select_clusters("orient,simulate").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || serve_http(listener, &cfg, Some(4)));
+        let request = |method: &str, params: &str| {
+            let payload =
+                format!(r#"{{"jsonrpc":"2.0","id":27,"method":"{method}","params":{params}}}"#);
+            let reply = post(addr, &payload);
+            assert_eq!(reply.get("id").and_then(Tree::as_int53), Some(27));
+            reply
+        };
+        let filtered = request("tools/list", r#"{"includeTags":["kind:mutate"]}"#);
+        let tools = filtered
+            .get("result")
+            .unwrap()
+            .get("tools")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(
+            tools[0].get("name").and_then(Tree::as_str),
+            Some("session_focus")
+        );
+        let visible = request(
+            "tools/call",
+            r#"{"name":"capabilities","arguments":{"verb":"doctor"}}"#,
+        );
+        assert_eq!(
+            visible.get("result").unwrap().get("isError"),
+            Some(&Tree::Bool(false))
+        );
+        for params in [
+            r#"{"name":"mission_check"}"#,
+            r#"{"name":"verb_invoke","arguments":{"verb":"mission.check"}}"#,
+        ] {
+            let reply = request("tools/call", params);
+            assert_eq!(
+                reply
+                    .get("error")
+                    .unwrap()
+                    .get("code")
+                    .and_then(Tree::as_int53),
+                Some(-32602)
+            );
+        }
+        server.join().unwrap().unwrap();
+    }
 }

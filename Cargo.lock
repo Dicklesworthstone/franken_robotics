@@ -1096,6 +1096,7 @@ dependencies = [
  "frob-learn",
  "frob-lemma",
  "frob-mission",
+ "frob-opt",
  "frob-weights",
  "frob-worldmodel",
 ]

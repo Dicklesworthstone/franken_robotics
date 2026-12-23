@@ -67,7 +67,7 @@
         "gravity_m_s2": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
         "step_s": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
         "cone": {"enum": ["elliptic", "pyramidal"], "description": "Shape of the friction limit in the contact solve."},
-        "contact_profile": {"type": "object", "description": "The contact profile of registries/contact_profiles.toml that the run was solved with.", "required": ["name", "digest"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "BLAKE3 of every setting of the contact solve, the step included."}}},
+        "contact_profile": {"type": "object", "description": "The contact profile of registries/contact_profiles.toml that the run was solved with: the default, since sim run names no laws.", "required": ["name", "digest", "failing_laws", "defects"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "BLAKE3 of every setting of the contact solve, the step included."}, "failing_laws": {"type": "array", "items": {"type": "string"}, "description": "Laws of the engine-truth battery the profile fails; the run's answer carries those errors."}, "defects": {"type": "array", "items": {"type": "string"}, "description": "Open defects of the profile that no law fails on, each naming its Bead."}}},
         "ground": {
           "description": "The floor that scene flat added.",
           "type": ["object", "null"],

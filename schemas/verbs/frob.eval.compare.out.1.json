@@ -63,9 +63,13 @@
     },
     "contact_profile": {
       "type": "object",
+      "description": "The first profile of the order of registries/contact_profiles.toml that fails none of the laws in needs (RC2-12).",
       "required": [
         "name",
-        "digest"
+        "digest",
+        "needs",
+        "failing_laws",
+        "defects"
       ],
       "properties": {
         "name": {
@@ -74,6 +78,28 @@
         "digest": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        },
+        "needs": {
+          "description": "Laws of the engine-truth battery that the answer depends on.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "failing_laws": {
+          "description": "Laws the profile fails; none of them is in needs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "defects": {
+          "description": "Open defects of the profile that no law fails on, each naming its Bead.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
@@ -401,8 +427,17 @@
       "worlds_run": 1,
       "outcome": "completed",
       "contact_profile": {
-        "name": "round-newton",
-        "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        "name": "round-pgs-noslip-stiff",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "needs": [
+          "lip.front-0.4",
+          "lip.front-0.7",
+          "lip.front-1.0"
+        ],
+        "failing_laws": [],
+        "defects": [
+          "RC2-48: every lip is climbed 2.25 to 2.75 mm higher than friction allows, inside the 3 mm allowance"
+        ]
       },
       "steps": [
         "1/500",

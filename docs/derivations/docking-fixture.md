@@ -166,9 +166,10 @@ u_1(g) = 1/g − 2 u_0,    u_2(g) = u_0 − 1/g.
 - **`KA-025` (packet late):** Without `v_1`, any causal controller emits identical `(u_0, u_1, u_2)` in
   both worlds, forcing `x_3(2) = 2·x_3(1)`, which cannot satisfy `x_3(1) = x_3(2) = 1`.
 - **`KA-026` (third gain `g = 33/32` admitted):** The velocity gap between `g = 1` and `g = 33/32`
-  is `|v_1(33/32) − v_1(1)| = (1/32) u_0`. At error radius `ε = 1/64`, `2 ε = 1/32 ≥ (1/32) u_0`
-  for every `u_0 ≤ 1`, so `g = 1` and `g = 33/32` alias on `v_1`, exact docking becomes impossible,
-  and every previously feasible label reverses.
+  is `|v_1(33/32) − v_1(1)| = (1/32) u_0`. At any error radius `ε ≥ 1/64`, `2 ε ≥ 1/32 ≥ (1/32) u_0`
+  for every `u_0 ≤ 1`, which is every feasible probe when `U ≤ 3/2`. Then `g = 1` and `g = 33/32` alias on
+  `v_1`, exact docking becomes impossible, and every label that was feasible reverses. With `ε = 0` nothing
+  aliases and no label reverses.
 
 ## The third gain on two grids (KA-036)
 

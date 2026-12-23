@@ -11,6 +11,8 @@
 //! Determinism class D0: pure functions over their inputs; prints nothing (rule L-7).
 
 use super::LedgerSeed;
+use crate::compendium::d9::recovery_ratio;
+use crate::compendium::rat::Rat;
 use crate::register::kill::{KillMode, ScopeKind};
 
 /// Repository-relative path of this group's `--live --ids` list (`<KILL-ID> <kill_row_seed_hash>`).
@@ -151,17 +153,37 @@ pub const fn speed_fired(r_hat: Ratio, futility_stop: bool) -> bool {
     r_hat.below(3, 1) || futility_stop
 }
 
+/// One measure of a stratum (restricted mean time, or GPU-hours) on the declared incumbent B, the composed
+/// incumbent W and this system F, in one unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArmMeasure {
+    pub b: u64,
+    pub w: u64,
+    pub f: u64,
+}
+
+impl ArmMeasure {
+    /// W recovers at least 0.8 of F's gain over B on the log scale (ADR-TENFOLD-01). Where F does not beat B there
+    /// is no gain to recover.
+    #[must_use]
+    pub fn recovered(self) -> bool {
+        let rat = |v: u64| Rat::from_i128(i128::from(v), 1);
+        recovery_ratio(&rat(self.b), &rat(self.w), &rat(self.f))
+            .and_then(|r| r.cmp_share(4, 5))
+            .is_ok_and(|order| order.is_ge())
+    }
+}
+
 /// KILL-TENFOLD-TIE: arm C reaches the same accepted scope with a restricted mean time within a factor of 1.5 of
 /// arm A's; or the composed incumbent's recovery ratio is at least 0.8 on elapsed time and on compute.
 #[must_use]
-pub const fn tie_fired(
+pub fn tie_fired(
     same_scope: bool,
     rmt_c_over_a: Ratio,
-    recovery_time: Ratio,
-    recovery_compute: Ratio,
+    time: ArmMeasure,
+    compute: ArmMeasure,
 ) -> bool {
-    (same_scope && !rmt_c_over_a.above(3, 2))
-        || (!recovery_time.below(8, 10) && !recovery_compute.below(8, 10))
+    (same_scope && !rmt_c_over_a.above(3, 2)) || (time.recovered() && compute.recovered())
 }
 
 /// KILL-TENFOLD-LEVER: a mechanism's removable cost is under 10% of the measured loop.
@@ -698,22 +720,32 @@ mod tests {
     #[test]
     fn tie_either_clause() {
         let r = Ratio::new;
+        let m = |b, w, f| ArmMeasure { b, w, f };
+        let nothing = m(100, 100, 10);
         assert!(
-            tie_fired(true, r(3, 2), r(0, 1), r(0, 1)),
+            tie_fired(true, r(3, 2), nothing, nothing),
             "RMT_C ÷ RMT_A = 1.5 is within the factor"
         );
-        assert!(!tie_fired(true, r(151, 100), r(0, 1), r(0, 1)));
+        assert!(!tie_fired(true, r(151, 100), nothing, nothing));
         assert!(
-            !tie_fired(false, r(1, 1), r(0, 1), r(0, 1)),
+            !tie_fired(false, r(1, 1), nothing, nothing),
             "a narrower accepted scope is no tie"
         );
         assert!(
-            tie_fired(false, r(5, 1), r(8, 10), r(8, 10)),
+            tie_fired(false, r(2, 1), m(32, 2, 1), m(64, 4, 2)),
             "r_T = r_C = 0.8 fires the second clause"
         );
         assert!(
-            !tie_fired(false, r(5, 1), r(8, 10), r(7, 10)),
-            "r_C = 0.7 does not"
+            !tie_fired(false, r(2, 1), m(32, 2, 1), m(32, 3, 1)),
+            "r_C = 0.68 does not"
+        );
+        assert!(
+            !tie_fired(false, r(10, 1), m(1_000, 200, 20), m(1_000, 200, 20)),
+            "ten times faster than arm C is no tie, although arm C saves 40/49 of the time"
+        );
+        assert!(
+            !tie_fired(false, r(2, 1), m(10, 1, 10), m(10, 1, 10)),
+            "no gain over arm B, nothing to recover"
         );
     }
 

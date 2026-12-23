@@ -23,6 +23,7 @@
 //! determinism class D0. Every oracle returns its exact rational value alongside
 //! the inputs that produced it.
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use crate::compendium::rat::{Rat, r, ri};
@@ -494,18 +495,37 @@ pub fn check_population_claim_suite_size(
 // Row 5: Recovery ratio
 // ============================================================================
 
-/// Exact recovery ratio `r = (B - W) / (B - F)` for baseline `B`, composed `W`, and system `F`.
+/// How much of the gain of system `F` over baseline `B` the composed incumbent `W` recovers, on the log scale:
+/// `r = ln(B/W) / ln(B/F)`.
+///
+/// The logarithms are irrational, so the report keeps the three measures and `cmp_share` compares `r` exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryRatioReport {
     pub baseline_b: Rat,
     pub composed_w: Rat,
     pub system_f: Rat,
-    pub recovery_ratio: Rat,
 }
 
-/// Compute `r = (B - W) / (B - F)` in exact rational arithmetic.
+impl RecoveryRatioReport {
+    /// Order of `r` against the share `p/q`, for `0 < p <= q`.
+    ///
+    /// `r >= p/q` exactly when `W^q <= B^(q-p) * F^p`. This form also covers a measure of zero (an arm that uses no
+    /// GPU): `W = 0` recovers everything, and `F = 0 < W` leaves nothing recovered.
+    pub fn cmp_share(&self, p: u32, q: u32) -> Result<Ordering, D9Error> {
+        if p == 0 || p > q {
+            return Err(D9Error::domain(
+                "recovery_ratio",
+                format!("share {p}/{q} must lie in (0, 1]"),
+            ));
+        }
+        let bound = &self.baseline_b.powu(q - p) * &self.system_f.powu(p);
+        Ok(bound.cmp(&self.composed_w.powu(q)))
+    }
+}
+
+/// The recovery ratio of `W` between `B` and `F`.
 ///
-/// Refuses whenever `F` does not strictly beat `B` (`system_f >= baseline_b`).
+/// Refuses whenever `F` does not strictly beat `B` (`system_f >= baseline_b`): there is no gain to recover.
 pub fn recovery_ratio(
     baseline_b: &Rat,
     composed_w: &Rat,
@@ -535,40 +555,11 @@ pub fn recovery_ratio(
             system_f: system_f.clone(),
         });
     }
-
-    let num = baseline_b - composed_w;
-    let den = baseline_b - system_f;
-    let ratio = &num / &den;
-
     Ok(RecoveryRatioReport {
         baseline_b: baseline_b.clone(),
         composed_w: composed_w.clone(),
         system_f: system_f.clone(),
-        recovery_ratio: ratio,
     })
-}
-
-/// Maximum composed-incumbent measure `W` that achieves recovery ratio `>= target_r`:
-/// `W <= B - target_r * (B - F)`.
-pub fn composed_threshold_for_recovery(
-    baseline_b: &Rat,
-    system_f: &Rat,
-    target_r: &Rat,
-) -> Result<Rat, D9Error> {
-    if !baseline_b.is_pos() || system_f.is_neg() {
-        return Err(D9Error::domain(
-            "composed_threshold_for_recovery",
-            "baseline B must be > 0 and system F >= 0",
-        ));
-    }
-    if system_f >= baseline_b {
-        return Err(D9Error::SystemDoesNotBeatBaseline {
-            baseline_b: baseline_b.clone(),
-            system_f: system_f.clone(),
-        });
-    }
-    let gap = baseline_b - system_f;
-    Ok(baseline_b - &(target_r * &gap))
 }
 
 // ============================================================================

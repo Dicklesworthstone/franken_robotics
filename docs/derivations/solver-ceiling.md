@@ -12,15 +12,23 @@ carrier = "N00-17, BD-354"
 
 ## Derivation (DESIGN arithmetic)
 
-In the recorded solver comparison, the specialized batch runtime is `T_spec = 842.8 µs` and the
-non-solver residual (parsing, assembly, checking, serialization, harness; not separately timed)
-is `T_res = 575.7 µs` (with the composed solver taking `1.345×` specialized warm and `1.088×` cold).
+The recorded solver comparison has three warm medians:
 
-Even an infinitely fast solver (`T_solver → 0`) cannot reduce total wall time below `T_res`.
-The exact rational upper bound on observed batch speedup is therefore:
+| Quantity | Median |
+|---|---|
+| Composed batch, `T_comp` | 842.8 µs |
+| Specialized batch, `T_spec` | 610.1 µs |
+| Solver alone in the specialized batch, `T_solve` | 34.4 µs |
+
+The specialized solver leaves a residual `T_res = 610.1 − 34.4 = 575.7 µs` that it does not touch (parsing,
+assembly, checking, serialization, harness; not separately timed). The ratio of the batch medians is
+`842.8 / 610.1 ≈ 1.381`; the reported `1.345×` warm and `1.088×` cold are medians of the per-fixture ratios.
+
+Even an infinitely fast solver (`T_solve → 0`) leaves `T_res`. The exact upper bound on its speedup over the
+composed batch is therefore:
 
 ```text
-R_max = T_spec / T_res = 842.8 / 575.7 = 8428 / 5757 ≈ 1.463956922…
+R_max = T_comp / T_res = 842.8 / 575.7 = 8428 / 5757 ≈ 1.463956922…
 ```
 
 Rounded to two decimal places this prints `about 1.46×` (|1.46 − 8428/5757| ≈ 0.00396 ≤ 0.005).
@@ -28,7 +36,9 @@ Rounded to two decimal places this prints `about 1.46×` (|1.46 − 8428/5757| �
 ## Reconciliation (`REC-01`, `N38b-50`)
 
 An earlier prose attribution ("94% shared share", yielding `1.345 / 0.94 = 1.4308… ≈ 1.43×`)
-did not reconcile with the measured residual `575.7 µs` out of `842.8 µs` and was withdrawn.
+had no support in the measurements and was withdrawn. The residual is
+`575.7 / 610.1 = 94.4%` of the specialized batch, which is no share of the composed one and cannot be divided
+into `1.345`.
 The pinned rational value is `8428/5757` (`1.46`), never `1.43`.
 
 ## Obligation status

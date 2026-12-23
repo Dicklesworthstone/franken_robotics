@@ -58,11 +58,11 @@ arithmetic = "exact-rational"
 
 [[row]]
 name = "Recovery ratio"
-statement = "r_T = (T_B − T_W)/(T_B − T_F), and r_C likewise for compute, for the declared incumbent B, the composed incumbent W and this system F. If T_F = 0.10·T_B then r_T ≥ 0.8 exactly when T_W ≤ 0.28·T_B"
+statement = "r_T = ln(T_B/T_W)/ln(T_B/T_F), and r_C likewise for compute, for the declared incumbent B, the composed incumbent W and this system F; r_T ≥ p/q exactly when T_W^q ≤ T_B^(q−p)·T_F^p. If T_F = 0.10·T_B then r_T ≥ 0.8 exactly when T_W ≤ 10^(−4/5)·T_B ≈ 0.158·T_B"
 validity = "Defined when F beats B on that measure"
 used_in = ["§2.3", "§39.20"]
 oracle = "frob_conformance::compendium::d9::recovery_ratio"
-tests = ["d9_recovery_ratio_28_percent"]
+tests = ["d9_recovery_ratio_log_scale"]
 negative_control = "d9_nc_recovery_ratio_non_beating"
 carried_by = ["compendium-only"]
 arithmetic = "exact-rational"

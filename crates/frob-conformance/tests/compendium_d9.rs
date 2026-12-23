@@ -12,12 +12,14 @@
 //! `frob.testevidence/1` record when `FROB_TEST_EVIDENCE_DIR` is set so
 //! `scripts/e2e/compendium_laws.sh` logs one `assert` line per row and control.
 
+use std::cmp::Ordering;
+
 use frob_conformance::compendium::d9::{
     D9Error, EstimandLabel, FieldStorageKind, MissionOutcome, RateArmInput, RunRegime,
     ThroughputCell, ThroughputUnit, bucket_bounds, bucket_breakeven, bucket_caps,
     check_population_claim_suite_size, check_tenfold_estimand_label, compare_rmt_and_rate_ratios,
-    composed_threshold_for_recovery, format_throughput_row, mean_dropping_unresolved, mixing_ratio,
-    narrow_band_scene_memory, padding_overhead, rate_ratio, recovery_ratio, restricted_mean_time,
+    format_throughput_row, mean_dropping_unresolved, mixing_ratio, narrow_band_scene_memory,
+    padding_overhead, rate_ratio, recovery_ratio, restricted_mean_time,
     restricted_mean_time_and_ratio, scene_memory, smallest_suite_for_population_claim,
     units_of_throughput, verify_dense_scene_memory_quote,
 };
@@ -472,53 +474,50 @@ fn d9_nc_population_claim_24_families() {
 // ============================================================================
 
 #[test]
-fn d9_recovery_ratio_28_percent() {
-    let t_b = ri(100);
-    let t_f = ri(10);
-    let t_w = ri(28);
-    let rep = recovery_ratio(&t_b, &t_w, &t_f).expect("valid recovery ratio");
+fn d9_recovery_ratio_log_scale() {
+    let share = |b: i64, w: i64, f: i64, p: u32, q: u32| {
+        recovery_ratio(&ri(b), &ri(w), &ri(f))
+            .expect("F beats B")
+            .cmp_share(p, q)
+            .expect("share in (0, 1]")
+    };
 
-    assert_eq!(rep.baseline_b, t_b);
-    assert_eq!(rep.composed_w, t_w);
-    assert_eq!(rep.system_f, t_f);
-    assert_eq!(rep.recovery_ratio, r(4, 5)); // 0.8
+    // Exact equality: B/F = 2^5 and B/W = 2^4 give r = 4/5.
+    assert_eq!(share(32, 2, 1, 4, 5), Ordering::Equal);
+    // T_F = 0.10*T_B: r_T >= 0.8 iff T_W <= 10^(-4/5)*T_B = 0.1584...*T_B.
+    assert_eq!(share(10_000, 1_584, 1_000, 4, 5), Ordering::Greater);
+    assert_eq!(share(10_000, 1_585, 1_000, 4, 5), Ordering::Less);
+    // The scale of the measure drops out.
+    assert_eq!(share(50_000, 7_920, 5_000, 4, 5), Ordering::Greater);
+    assert_eq!(share(50_000, 7_925, 5_000, 4, 5), Ordering::Less);
 
-    // Threshold equivalence: T_F = 0.10*T_B => r_T >= 0.8 iff T_W <= 0.28*T_B.
-    let thresh = composed_threshold_for_recovery(&t_b, &t_f, &r(4, 5)).expect("threshold");
-    assert_eq!(thresh, ri(28));
-    assert!(
-        recovery_ratio(&t_b, &ri(27), &t_f)
-            .expect("below threshold")
-            .recovery_ratio
-            > r(4, 5)
-    );
-    assert!(
-        recovery_ratio(&t_b, &ri(29), &t_f)
-            .expect("above threshold")
-            .recovery_ratio
-            < r(4, 5)
-    );
+    // F is 50 times faster than B and 10 times faster than W: under half of the gain is recovered.
+    // The linear share (B - W)/(B - F), used before, is 40/49 here and called this a tie.
+    assert_eq!(share(1_000, 200, 20, 1, 2), Ordering::Less);
+    assert!(r(1_000 - 200, 1_000 - 20) > r(4, 5));
+    // The end points: W = B recovers nothing, W = F everything, W faster than F more than everything.
+    assert_eq!(share(100, 100, 10, 1, 100), Ordering::Less);
+    assert_eq!(share(100, 10, 10, 1, 1), Ordering::Equal);
+    assert_eq!(share(100, 8, 10, 1, 1), Ordering::Greater);
+    // Measures of zero, as for an arm that uses no GPU.
+    assert_eq!(share(50, 0, 5, 4, 5), Ordering::Greater);
+    assert_eq!(share(50, 5, 0, 1, 2), Ordering::Less);
 
-    // Same algebraic relation holds for compute r_C at arbitrary scale B = 500.
-    let c_b = ri(500);
-    let c_f = ri(50);
-    let c_thresh = composed_threshold_for_recovery(&c_b, &c_f, &r(4, 5)).expect("c_thresh");
-    assert_eq!(c_thresh, ri(140)); // 0.28 * 500
-    assert_eq!(
-        recovery_ratio(&c_b, &c_thresh, &c_f)
-            .expect("r_C")
-            .recovery_ratio,
-        r(4, 5)
-    );
+    // Recovering 0.8 of the gain and being ten times slower than F need B/F >= 10^5.
+    assert_eq!(share(99_999, 10, 1, 4, 5), Ordering::Less);
+    assert_eq!(share(100_000, 10, 1, 4, 5), Ordering::Equal);
+
+    let rep = recovery_ratio(&ri(32), &ri(2), &ri(1)).expect("valid");
+    assert!(rep.cmp_share(0, 5).is_err() && rep.cmp_share(6, 5).is_err());
 
     emit_law(
-        "d9_recovery_ratio_28_percent",
+        "d9_recovery_ratio_log_scale",
         "Recovery ratio",
         "frob_conformance::compendium::d9::recovery_ratio",
         true,
-        format!("r_T(100,28,10)={}, threshold={thresh}", rep.recovery_ratio),
-        "r_T=4/5, threshold=28 (0.28*T_B)".to_owned(),
-        Some("ratio"),
+        "r(32,2,1)=4/5; r(10000,1584,1000)>4/5>r(10000,1585,1000)".to_owned(),
+        "r_T=4/5 at B/F=2^5, B/W=2^4; threshold 10^(-4/5)*T_B".to_owned(),
+        None,
     );
 }
 

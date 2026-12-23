@@ -22,7 +22,7 @@ use frob_conformance::alloc::{
     ALLOCATIONS_PATH, AllocationLedger, BlockStatus, RegistryKind, validate_ledger,
     validate_provisional_tags,
 };
-use frob_conformance::compendium::rat::{r, ri};
+use frob_conformance::compendium::rat::{Rat, r, ri};
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::known_answers::{
     CoveragePlanTime, Eligibility, KNOWN_ANSWERS_PATH, PLAN_TIME_SEED_FIXTURE_PATH,
@@ -442,11 +442,13 @@ mod registry {
             assert!(1.0 - 11.0 * (20.0_f64.ln() / (2.0 * 182.0)).sqrt() >= 0.0);
             assert!(1.0 - 11.0 * (20.0_f64.ln() / (2.0 * 181.0)).sqrt() < 0.0);
 
-            // Recovery identity: T_F = (1/10) T_B, T_W = (7/25) T_B -> r_T = 4/5 exact.
-            let t_b = ri(100);
-            let t_f = r(1, 10) * t_b.clone();
-            let t_w = r(7, 25) * t_b.clone();
-            assert_eq!((t_b.clone() - t_w) / (t_b - t_f), r(4, 5));
+            // Recovery identity on the log scale: r >= 4/5 iff W^5 <= B * F^4.
+            let recovers = |b: Rat, w: Rat, f: Rat| w.powu(5) <= b * f.powu(4);
+            assert_eq!(ri(2).powu(5), ri(32) * ri(1).powu(4)); // B/F = 2^5, B/W = 2^4: r = 4/5
+            assert!(recovers(ri(1), r(1_584, 10_000), r(1, 10)));
+            assert!(!recovers(ri(1), r(1_585, 10_000), r(1, 10)));
+            assert!(!recovers(ri(1_000), ri(200), ri(20))); // the linear share is 40/49 here
+            assert!(r(800, 980) > r(4, 5));
 
             // Ablation bounds: s = 7/10 -> 10/7, 10/3; 50 designs -> 70/73, 73/70, 2/3.
             assert_eq!(ri(1) / r(7, 10), r(10, 7));

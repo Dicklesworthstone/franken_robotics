@@ -11,7 +11,7 @@ section = "§0.7"
 owner = ""
 fixture = "solver-ceiling"
 same_as = ""
-case = "Ceiling pre-check on the recorded solver comparison: a composed solver took 1.345× the time of a specialized one warm and 1.088× cold; the specialized batch held a residual of 575.7 µs the solver does not touch (parsing, assembly, checking, serialization, harness; not separately timed)"
+case = "Ceiling pre-check on the recorded solver comparison: a composed solver took 1.345× the time of a specialized one warm and 1.088× cold (medians of the per-fixture ratios). Warm medians: composed batch 842.8 µs, specialized batch 610.1 µs, of which its solver 34.4 µs, leaving a residual of 575.7 µs the solver does not touch (parsing, assembly, checking, serialization, harness; not separately timed)"
 truth = { kind = "text", value = "No solver could have shown more than about 1.46× (842.8 ÷ 575.7 = 8428/5757 = 1.4639…); a speed test whose claimed ratio exceeds its computed ceiling is refused before it is locked" }
 # 2026-12-19 (N00-33): exact rational 8428/5757 compared exactly; +/-0.005 on printed "about 1.46" (N38b-27 rule 2, aligned with REC-01 / N38b-50).
 tolerance = { kind = "printed-digits", digits = 2 }
@@ -23,6 +23,7 @@ label = "DESIGN arithmetic"
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-22 (N00-30, B1-01): the measured numbers and what they are medians of are stated in full; the ceiling is unchanged"
 
 [[ka]]
 id = "KA-002"
@@ -48,7 +49,7 @@ section = "§1.7"
 owner = ""
 fixture = "planar-drive-admission"
 same_as = ""
-case = "`fs-mbd` `planar_drive`: heading 32 rad, wheel speeds differing by 6 × 10⁻¹³ m/s, one second of travel"
+case = "`fs-mbd` `planar_drive`: heading 32 rad, wheel speeds 1 and 1 + 6 × 10⁻¹³ m/s, track 0.5 m, 400 steps of 1/400 s"
 truth = { kind = "text", value = "Displacement about (0.834, 0.551) m, checked against an independent SE(2) exponential" }
 # 2026-12-19 (N00-33): absolute 1e-9 m per component vs independent f64 SE(2) exponential; printed (0.834, 0.551) +/- 5e-4 m sanity bound.
 tolerance = { kind = "abs", value = "1e-9" }
@@ -60,6 +61,7 @@ label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; pin 08e9195c
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-22 (N00-30, B1-02): wheel speeds, track, step count and step size are stated, so the case can be recomputed"
 
 [[ka]]
 id = "KA-004"
@@ -472,8 +474,8 @@ section = "§7 NS-22"
 owner = "NS-22"
 fixture = "docking-fixture"
 same_as = ""
-case = "Docking with a third gain 33/32 admitted"
-truth = { kind = "text", value = "It aliases with gain 1 at an error radius of 1/64; exact docking becomes impossible; every label that was feasible reverses" }
+case = "Docking with a third gain 33/32 admitted, command bound U ≤ 3/2"
+truth = { kind = "text", value = "At any error radius of at least 1/64 it aliases with gain 1; exact docking becomes impossible; every label that was feasible reverses. At error radius 0 the three gains stay distinct and no label reverses" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
@@ -483,6 +485,7 @@ label = "DESIGN arithmetic"
 due = "M1"
 printed = ""
 slug = ""
+amendment = "2026-12-22 (N00-30, B1-03): the aliasing holds for error radii of at least 1/64 only, and the command bound is stated"
 
 [[ka]]
 id = "KA-027"
@@ -16986,16 +16989,17 @@ owner = "GATE-TENFOLD-13"
 fixture = "recovery-identity"
 same_as = ""
 case = "Recovery identity"
-truth = { kind = "text", value = "If T_F = (1/10)·T_B then r_T ≥ 4/5 (0.8) exactly when T_W ≤ (7/25)·T_B (0.28·T_B); T_F ≥ T_B gives no saving to recover (r undefined); T_W < T_F gives r > 1" }
+truth = { kind = "text", value = "r = ln(T_B/T_W)/ln(T_B/T_F), and r ≥ 4/5 (0.8) exactly when T_W⁵ ≤ T_B·T_F⁴; T_F = T_B/32 with T_W = T_B/16 gives r = 4/5; T_F = T_B/10 puts the threshold at 10^(−4/5)·T_B, between 0.1584·T_B and 0.1585·T_B; T_F ≥ T_B gives no gain to recover (r undefined); T_W < T_F gives r > 1" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Dividing by a non-positive saving", nc = [] }
+control = { text = "The linear share (T_B − T_W)/(T_B − T_F): 40/49 for T_B, T_W, T_F = 1000, 200, 20, a tie although F is ten times faster than W; and a ratio reported where T_F ≥ T_B", nc = [] }
 derivation = "docs/derivations/recovery-identity.md"
 label = "DESIGN"
 due = "M3"
 printed = ""
 slug = "TF-21"
+amendment = "2026-12-22 (N00-30, A-01; ADR-TENFOLD-01): the recovery ratio is read on the log scale, so the tie threshold changes"
 
 [[ka]]
 id = "KA-1013"

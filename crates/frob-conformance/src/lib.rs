@@ -74,6 +74,9 @@
 //! - `review_log`: specification provenance record (`docs/provenance/review_log.toml`),
 //!   deterministic `REVIEW_LOG.md` generator, pinned count checks, and append-only/discharge
 //!   verifier (`N00-05`).
+//! - `shield_levels`: calibration level, violation budget and confidence of runtime shields
+//!   (`registries/shield_levels.toml`, `frob.shield-levels/1`), their arithmetic, and the lint against
+//!   a second definition (`N22b-27`, `OPEN-SHIELD-2`).
 //! - `sibling_facts`: sibling fact registry (`registry/sibling_facts.toml`,
 //!   `frob.sibling-facts/1`), twelve probe kinds reading at pinned commits via `git show`,
 //!   report (`frob.sibling-facts.report/1`), `stale_fact` marking, posture reviews, and
@@ -160,6 +163,7 @@ pub mod registry {
 pub mod relations;
 pub mod review_log;
 pub mod session_record;
+pub mod shield_levels;
 pub mod sibling_facts;
 pub mod status_accounting;
 pub mod tenfold;

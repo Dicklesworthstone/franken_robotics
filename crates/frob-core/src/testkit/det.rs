@@ -263,11 +263,18 @@ pub fn lane<F: FnMut(LaneRun) -> Vec<CheckpointDigest>>(
 
 #[must_use]
 pub fn exact_binomial_upper_95(k: usize, n: usize) -> f64 {
+    exact_binomial_upper(k, n, 0.05)
+}
+
+/// The largest event probability that `k` events in `n` trials still allow at the one-sided error
+/// `tail` (0 to 1): the exact Clopper-Pearson upper bound.
+#[must_use]
+pub fn exact_binomial_upper(k: usize, n: usize, tail: f64) -> f64 {
     if n == 0 || k >= n {
         return 1.0;
     }
     if k == 0 {
-        return 1.0 - 0.05_f64.powf(1.0 / (n as f64));
+        return 1.0 - tail.powf(1.0 / (n as f64));
     }
     let mut lf = vec![0.0_f64; n + 1];
     for i in 1..=n {
@@ -280,7 +287,7 @@ pub fn exact_binomial_upper_95(k: usize, n: usize) -> f64 {
         let cdf: f64 = (0..=k)
             .map(|i| (lf[n] - lf[i] - lf[n - i] + (i as f64) * lp + ((n - i) as f64) * lq).exp())
             .sum();
-        if cdf > 0.05 {
+        if cdf > tail {
             lo = mid;
         } else {
             hi = mid;

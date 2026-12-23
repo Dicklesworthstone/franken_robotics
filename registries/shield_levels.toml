@@ -1,0 +1,22 @@
+# The numbers a runtime shield is judged by (N22b-27, open question OPEN-SHIELD-2).
+#
+# alpha: calibration level of the measured tracking margin. For an episode like the calibration
+#   episodes, the tracking error stays inside the margin with probability at least 1 - alpha.
+# violation_budget: the largest probability of a safety violation per episode at which a shield may
+#   still be called a shield. One number for every task family, or one [[family]] table (name,
+#   violation_budget) per family, always with a family named "default".
+# confidence: of every stated one-sided upper bound.
+#
+# Every reader takes them from here, through crates/frob-conformance/src/shield_levels.rs. Scripts use
+#   cargo run -p frob-conformance --example shield_levels -- --json
+# Do not write them anywhere else: `--lint` finds copies in crates and scripts.
+#
+# They are undecided. The source "default" means that the plan's conservative default holds, and the
+# loader refuses any other value until the owner has signed docs/adr/ADR-OPEN-SHIELD-2.md. Then the
+# source is that file, `decided_on` gives the day, and the row in registries/open.toml follows.
+# Fractions are exact and reduced.
+schema = "frob.shield-levels/1"
+alpha = "1/1000"
+violation_budget = "1/1000"
+confidence = "19/20"
+source = "default"

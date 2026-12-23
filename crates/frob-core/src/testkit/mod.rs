@@ -19,9 +19,9 @@ pub use gate::{
     CmpOp, GateLine, GateOutcome, GateReport, Measurement, NotEligibleReason, Threshold,
 };
 pub use l6_l7::{
-    CountingEvidenceSink, L6Violation, ParamSig, RecordedEvidenceCall, Sig, SigKind,
+    CountingEvidenceSink, L6Violation, NumberBinding, ParamSig, RecordedEvidenceCall, Sig, SigKind,
     assert_chunked_sink_usage, assert_no_bare_float, check_chunked_sink_usage, check_no_bare_float,
-    first_bare_float, public_signatures,
+    first_bare_float, number_bindings, public_signatures,
 };
 pub use registry::{
     CompareKind, Control, ControlCell, ControlKind, ControlObservation, ControlOutcome,

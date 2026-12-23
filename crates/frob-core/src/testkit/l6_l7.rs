@@ -1081,6 +1081,108 @@ fn inspect_attr(inner: &[Tok], attrs: &mut ItemAttrs) {
     }
 }
 
+/// A name that Rust source binds to a number written out in place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NumberBinding {
+    pub name: String,
+    pub value: f64,
+    /// 1-based line of the name.
+    pub line: usize,
+}
+
+/// Every `name = 1e-3`, `name: f64 = 1e-3` and `name: 1e-3` in `src`, outside comments and strings.
+/// A quotient of two numbers, such as `1.0 / 1000.0`, counts as one number. A number inside a longer
+/// expression does not count.
+#[must_use]
+pub fn number_bindings(src: &str) -> Vec<NumberBinding> {
+    let toks = lex_rust(src);
+    let mut out = Vec::new();
+    for (i, tok) in toks.iter().enumerate() {
+        let Some(name) = tok.as_ident() else {
+            continue;
+        };
+        // The type in `name: f64 = 1e-3` is not a second name; the end of the path `a::b` is one.
+        let is_type = i >= 2 && toks[i - 1].is_punct(':') && !toks[i - 2].is_punct(':');
+        if is_type {
+            continue;
+        }
+        if let Some(value) = bound_number(&toks[i + 1..]) {
+            out.push(NumberBinding {
+                name: name.to_owned(),
+                value,
+                line: tok.line,
+            });
+        }
+    }
+    out
+}
+
+fn bound_number(after: &[Tok]) -> Option<f64> {
+    let (first, rest) = after.split_first()?;
+    if first.is_punct('=') {
+        return whole_number(rest);
+    }
+    if !first.is_punct(':') || rest.first().is_some_and(|t| t.is_punct(':')) {
+        return None;
+    }
+    whole_number(rest).or_else(|| {
+        let end = rest
+            .iter()
+            .position(|t| matches!(t.kind, TokKind::Punct('=' | ',' | '{' | '}' | '(' | ')')))?;
+        rest[end]
+            .is_punct('=')
+            .then(|| whole_number(&rest[end + 1..]))
+            .flatten()
+    })
+}
+
+/// A number, or a quotient of two, that is the whole expression at the start of `toks`.
+fn whole_number(toks: &[Tok]) -> Option<f64> {
+    let (mut value, mut rest) = number(toks)?;
+    if rest.first().is_some_and(|t| t.is_punct('/')) {
+        let (divisor, after) = number(&rest[1..])?;
+        value /= divisor;
+        rest = after;
+    }
+    rest.first()
+        .is_none_or(|t| matches!(t.kind, TokKind::Punct(';' | ',' | ')' | '}' | ']')))
+        .then_some(value)
+}
+
+/// The lexer splits `1.5e-3_f64` at the dot and at the sign; this puts one number together again.
+fn number(toks: &[Tok]) -> Option<(f64, &[Tok])> {
+    let digits = |t: Option<&Tok>| match t.map(|t| &t.kind) {
+        Some(TokKind::Literal(s)) if s.starts_with(|c: char| c.is_ascii_digit()) => {
+            Some(s.replace('_', ""))
+        }
+        _ => None,
+    };
+    let mut text = digits(toks.first())?;
+    if text.starts_with("0x") || text.starts_with("0b") || text.starts_with("0o") {
+        return None;
+    }
+    let mut used = 1;
+    if toks.get(used).is_some_and(|t| t.is_punct('.')) {
+        used += 1;
+        if let Some(fraction) = digits(toks.get(used)) {
+            text = format!("{text}.{fraction}");
+            used += 1;
+        }
+    }
+    if text.ends_with(['e', 'E'])
+        && let Some(TokKind::Punct(sign @ ('+' | '-'))) = toks.get(used).map(|t| &t.kind)
+        && let Some(exponent) = digits(toks.get(used + 1))
+    {
+        text = format!("{text}{sign}{exponent}");
+        used += 2;
+    }
+    let bare = ["f64", "f32", "u64", "i64", "u32", "i32", "usize"]
+        .iter()
+        .find_map(|suffix| text.strip_suffix(suffix))
+        .unwrap_or(&text);
+    Some((bare.parse().ok()?, &toks[used..]))
+}
+
 /// Source declarations that can be checked without building a scratch tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceItem {
@@ -2216,6 +2318,58 @@ mod tests {
     use crate::id::hash_blob;
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn number_bindings_reads_every_spelling_of_one_number() {
+        for source in [
+            "const ALPHA: f64 = 1e-3;",
+            "let alpha = 0.001;",
+            "let alpha: f64 = 1.0e-3_f64;",
+            "static ALPHA: f64 = 0.001_000;",
+            "Config { alpha: 0.001 }",
+            "Config { alpha: 1e-3f64, beta: 2.0 }",
+            "self.alpha = 1.0 / 1000.0;",
+            "let alpha: Option<Level> = 1E-3;",
+            "levels::alpha = 1. / 1000.;",
+        ] {
+            let found = number_bindings(source);
+            let alpha: Vec<_> = found
+                .iter()
+                .filter(|b| b.name.eq_ignore_ascii_case("alpha"))
+                .collect();
+            assert_eq!(alpha.len(), 1, "{source}: {found:?}");
+            assert_eq!(alpha[0].value.to_bits(), 1e-3_f64.to_bits(), "{source}");
+            assert!(found.iter().all(|b| b.name != "f64"), "{source}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn number_bindings_skips_what_binds_no_number() {
+        for source in [
+            "// const ALPHA: f64 = 1e-3;",
+            "/* let alpha = 1e-3; */",
+            "let text = \"const ALPHA: f64 = 1e-3;\";",
+            "if alpha == 1e-3 {}",
+            "if alpha <= 1e-3 {}",
+            "let alpha = 1e-3 * scale;",
+            "let alpha = level(1e-3);",
+            "match alpha { alpha => 1e-3 }",
+            "fn f(alpha: f64, tail: f64) -> f64 { tail }",
+            "for alpha in 0..1 {}",
+            "let alpha = 0..5;",
+        ] {
+            let found = number_bindings(source);
+            assert!(
+                found.iter().all(|b| !b.name.eq_ignore_ascii_case("alpha")),
+                "{source}: {found:?}"
+            );
+        }
+        let lines = number_bindings("let a = 1;\n// b = 2\nlet c: u32 = 3;\n");
+        assert_eq!(
+            lines.iter().map(|b| (&*b.name, b.line)).collect::<Vec<_>>(),
+            [("a", 1), ("c", 3)]
+        );
+    }
 
     fn synthetic_crate(label: &str, files: &[(&str, &str)]) -> PathBuf {
         let base = env::var_os("BIG_SCRATCH")

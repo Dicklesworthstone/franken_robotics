@@ -463,8 +463,14 @@ fn capability_verb_filter_keeps_only_the_selected_verb() {
 }
 
 #[test]
-fn refusal_724_declared_session_and_available_help() {
-    let refused = checked(&call(&["session", "show", "--json"]), 5);
+fn refusal_724_unlinked_verb_and_available_help() {
+    // `sim.replay` remains unlinked in this build and must still refuse FROB-REF-724 (exit 5).
+    let refused = checked(
+        &call(&[
+            "sim", "replay", "--run", "r:19e2", "--world", "311", "--key", "rp-1", "--json",
+        ]),
+        5,
+    );
     assert_eq!(
         refused
             .get("refusal")
@@ -484,6 +490,170 @@ fn refusal_724_declared_session_and_available_help() {
             .get("idempotency_key")
             .is_some()
     );
+}
+
+#[test]
+fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let state_file = std::env::temp_dir().join(format!(
+        "frob_cli_session_state_{}_{nanos}.json",
+        std::process::id()
+    ));
+    let call_with_state = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_frob"))
+            .env_remove("FROB_DISPATCH")
+            .env_remove("FROB_SESSION")
+            .env("FROB_SESSION_STATE", &state_file)
+            .args(args)
+            .output()
+            .expect("run built frob CLI")
+    };
+
+    // 1. Live session lifecycle across separate CLI processes persisted via FROB_SESSION_STATE
+    let open = checked(
+        &call_with_state(&[
+            "session",
+            "open",
+            "--scopes",
+            "design:write,sim:run",
+            "--budget",
+            "gpu_s=600,cpu_core_s=7200",
+            "--namespace",
+            "cli-e2e",
+            "--key",
+            "cli-s-1",
+            "--json",
+        ]),
+        0,
+    );
+    let sid = open
+        .get("result")
+        .and_then(|r| r.get("session"))
+        .and_then(Tree::as_str)
+        .expect("session id")
+        .to_owned();
+    assert!(sid.starts_with("s:"));
+
+    let focus = checked(
+        &call_with_state(&["session", "focus", "mission", "--json"]),
+        0,
+    );
+    assert_eq!(
+        focus
+            .get("result")
+            .and_then(|r| r.get("focus"))
+            .and_then(Tree::as_str),
+        Some("mission")
+    );
+
+    let show = checked(&call_with_state(&["session", "show", "--json"]), 0);
+    let show_res = show.get("result").expect("show result");
+    assert_eq!(
+        show_res.get("namespace").and_then(Tree::as_str),
+        Some("cli-e2e")
+    );
+    assert_eq!(
+        show_res.get("focus").and_then(Tree::as_str),
+        Some("mission")
+    );
+
+    let close = checked(
+        &call_with_state(&["session", "close", "--key", "cli-sc-1", "--json"]),
+        0,
+    );
+    assert_eq!(
+        close
+            .get("result")
+            .and_then(|r| r.get("released"))
+            .and_then(Tree::as_array)
+            .unwrap(),
+        &[Tree::Str(sid)]
+    );
+
+    // 2. Live sim.estimate on the exact registry example
+    let est = checked(
+        &call(&[
+            "sim",
+            "estimate",
+            "quad-a",
+            "--scene",
+            "terrain:stairs@0.4",
+            "--worlds",
+            "2048",
+            "--seconds",
+            "20",
+            "--tier",
+            "gpu-cuda",
+            "--json",
+        ]),
+        0,
+    );
+    assert_eq!(
+        est.get("result")
+            .and_then(|r| r.get("memory"))
+            .and_then(|m| m.get("fits")),
+        Some(&Tree::Bool(true))
+    );
+
+    // 3. Live eval.rank-agreement wired to frob-opt::selecting_rung
+    let ra_k2 = checked(
+        &call(&[
+            "eval",
+            "rank-agreement",
+            "--fixture",
+            "forty-design-winner-third",
+            "--k",
+            "2",
+            "--m",
+            "1",
+            "--band",
+            "true-top-10",
+            "--key",
+            "cli-ra-k2",
+            "--json",
+        ]),
+        2,
+    );
+    let row_k2 = &ra_k2
+        .get("result")
+        .and_then(|r| r.get("strata"))
+        .and_then(Tree::as_array)
+        .unwrap()[0];
+    assert_eq!(
+        row_k2.get("mode").and_then(Tree::as_str),
+        Some("discard-only")
+    );
+    assert_eq!(
+        row_k2.get("mode_reason").and_then(Tree::as_str),
+        Some("winner-lost")
+    );
+
+    let ra_k3 = checked(
+        &call(&[
+            "eval",
+            "rank-agreement",
+            "--fixture",
+            "forty-design-winner-third",
+            "--k",
+            "3",
+            "--m",
+            "1",
+            "--key",
+            "cli-ra-k3",
+            "--json",
+        ]),
+        0,
+    );
+    let row_k3 = &ra_k3
+        .get("result")
+        .and_then(|r| r.get("strata"))
+        .and_then(Tree::as_array)
+        .unwrap()[0];
+    assert_eq!(row_k3.get("mode").and_then(Tree::as_str), Some("selective"));
+    assert_eq!(row_k3.get("admissible"), Some(&Tree::Bool(true)));
 }
 
 #[test]

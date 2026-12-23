@@ -16,13 +16,14 @@
     "in": {"$ref": "#/$defs/example"},
     "out": {"$ref": "#/$defs/example"},
     "refusals": {"type": "array"},
+    "interims": {"type": "array"},
     "verbs": {"type": "array"},
     "path_args": {"type": "array"}
   },
   "oneOf": [
     {"required": ["schema", "example"], "maxProperties": 2},
     {"required": ["in", "out"], "maxProperties": 2},
-    {"required": ["refusals"], "maxProperties": 1},
+    {"required": ["refusals", "interims"], "maxProperties": 2},
     {"required": ["verbs"], "maxProperties": 1},
     {"required": ["path_args"], "maxProperties": 1}
   ],

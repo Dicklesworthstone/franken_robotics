@@ -7,6 +7,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use frob_core::registry::refusal_allocations::{
+    AllocationLedger, EMBEDDED_REFUSAL_ALLOCATIONS_TOML, validate_ledger_and_interims,
+};
 use frob_verbs::{
     dispatch::{
         Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request, SessionAuth,
@@ -300,6 +303,46 @@ fn schema_bare_equals_refusals() {
             .rows()
             .len()
     );
+    // Beside the table, the interim list of N35-33 rule 7: one row per unsettled request of the
+    // allocation ledger, with `none` when the request has no interim code (BD-022, form 2).
+    let ledger =
+        AllocationLedger::from_bytes(EMBEDDED_REFUSAL_ALLOCATIONS_TOML.as_bytes()).unwrap();
+    let expected = validate_ledger_and_interims(embedded_registry().unwrap(), &ledger).unwrap();
+    let served = result
+        .get("result")
+        .unwrap()
+        .get("interims")
+        .and_then(Tree::as_array)
+        .unwrap();
+    assert!(!expected.is_empty(), "the ledger has unsettled requests");
+    assert_eq!(served.len(), expected.len());
+    for (row, entry) in served.iter().zip(&expected) {
+        assert!(matches!(entry.status.as_str(), "requested" | "held"));
+        assert_eq!(row.as_object().unwrap().len(), 6, "{row:?}");
+        let field = |key: &str| row.get(key).and_then(Tree::as_str);
+        assert_eq!(field("request"), Some(entry.slug.as_str()));
+        assert_eq!(field("detail"), Some(entry.detail.as_str()));
+        assert_eq!(field("pointer"), Some(entry.pointer.as_str()));
+        assert_eq!(field("owner"), Some(entry.owner.as_str()));
+        assert_eq!(field("status"), Some(entry.status.as_str()));
+        let interim = row.get("interim").unwrap();
+        match entry.codes.as_slice() {
+            [] => assert_eq!(interim.as_str(), Some("none")),
+            [code] => assert_eq!(interim.as_str(), Some(code.as_str())),
+            codes => {
+                let listed: Vec<_> = interim
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(Tree::as_str)
+                    .collect();
+                assert_eq!(
+                    listed,
+                    codes.iter().map(|c| Some(c.as_str())).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
 }
 
 #[test]

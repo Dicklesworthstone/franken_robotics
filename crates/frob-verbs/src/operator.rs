@@ -11,6 +11,9 @@ use frob_core::{
     id::hash_blob,
     refusal::{Repair, RetryPolicy},
     registry::{
+        refusal_allocations::{
+            AllocationLedger, EMBEDDED_REFUSAL_ALLOCATIONS_TOML, validate_ledger_and_interims,
+        },
         refusals::{RefusalRegistry, RefusalRow},
         toml,
     },
@@ -790,24 +793,51 @@ fn schema(req: &ResolvedRequest, reg: &RefusalRegistry) -> Result<Tree, HandlerF
             }
             Ok(object([("path_args", array(paths))]))
         }
-        _ => Ok(object([(
-            "refusals",
-            array(reg.rows().iter().map(|row| {
-                let mut members = Vec::from(refusal_row(row));
-                members.extend([
-                    ("message", text(&row.meaning)),
-                    ("name", text(&row.code)),
-                    ("raised_by", array(row.raised_by.iter().map(text))),
-                ]);
-                Tree::Obj(
-                    members
-                        .into_iter()
-                        .map(|(key, value)| (key.into(), value))
-                        .collect(),
-                )
-            })),
-        )])),
+        _ => Ok(object([
+            (
+                "refusals",
+                array(reg.rows().iter().map(|row| {
+                    let mut members = Vec::from(refusal_row(row));
+                    members.extend([
+                        ("message", text(&row.meaning)),
+                        ("name", text(&row.code)),
+                        ("raised_by", array(row.raised_by.iter().map(text))),
+                    ]);
+                    Tree::Obj(
+                        members
+                            .into_iter()
+                            .map(|(key, value)| (key.into(), value))
+                            .collect(),
+                    )
+                })),
+            ),
+            ("interims", interims(reg)?),
+        ])),
     }
+}
+
+/// The interim list of N35-33 rule 7: one row per request of the allocation ledger that is not
+/// yet settled, with the existing code it is raised under meanwhile (`none`, one code, or a list).
+/// Same rows, order and members as the ledger check of `xtask check-generated` prints.
+fn interims(reg: &RefusalRegistry) -> Result<Tree, HandlerFault> {
+    let ledger = AllocationLedger::from_bytes(EMBEDDED_REFUSAL_ALLOCATIONS_TOML.as_bytes())
+        .map_err(unmapped)?;
+    let entries = validate_ledger_and_interims(reg, &ledger).map_err(unmapped)?;
+    Ok(array(entries.into_iter().map(|entry| {
+        let interim = match entry.codes.as_slice() {
+            [] => text("none"),
+            [code] => text(code),
+            codes => array(codes.iter().map(text)),
+        };
+        object([
+            ("request", text(&entry.slug)),
+            ("interim", interim),
+            ("detail", text(&entry.detail)),
+            ("pointer", text(&entry.pointer)),
+            ("owner", text(&entry.owner)),
+            ("status", text(entry.status.as_str())),
+        ])
+    })))
 }
 
 fn collect_paths(entry: &VerbEntry, schema: &Tree, parent: &str, rows: &mut Vec<Tree>) {

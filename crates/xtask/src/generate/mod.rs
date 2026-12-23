@@ -1913,7 +1913,7 @@ fn run_bets_table(
         repair: "fix crates/frob-conformance/registry/bets.toml so it conforms to frob.bets/1"
             .to_owned(),
     })?;
-    let gates = crate::bets::GateSnapshot::from_bytes(&gates_bytes).map_err(|e| match e {
+    let mut gates = crate::bets::GateSnapshot::from_bytes(&gates_bytes).map_err(|e| match e {
         crate::bets::GateSnapshotError::InvalidStatus { gate_id, detail } => GeneratorError {
             rule: RULE_STATUS_INVALID,
             subject: gate_id,
@@ -1929,6 +1929,7 @@ fn run_bets_table(
             repair: "fix registries/gates.toml so it conforms to frob.gates/1".to_owned(),
         },
     })?;
+    gates.resolve_receipts(repo_root, &bets);
     let report = crate::bets::status_report(&bets, &gates, None, None);
     let block = crate::bets::render_readme_bets_table(&report, false);
     Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {

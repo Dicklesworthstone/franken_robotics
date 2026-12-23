@@ -14,8 +14,8 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-05 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-GAUNT-08 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-GAUNT-10 | known-answer | open |  | 0 of 35 caught | — |
-| GATE-LEMMA-00 | proof | open |  | **none registered** | — |
-| GATE-LEMMA-06 | known-answer | open |  | **none registered** | — |
+| GATE-LEMMA-00 | proof | open |  | 0 of 1 caught | — |
+| GATE-LEMMA-06 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-MARROW-01 | known-answer | open |  | 0 of 26 caught | — |
 | GATE-SPARK-00 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SPARK-01 | known-answer | open |  | 0 of 1 caught | — |
@@ -25,37 +25,37 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TENFOLD-01 | parity | open |  | 0 of 4 caught | — |
 | GATE-TETHER-03 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WS-01 | known-answer | open |  | **none registered** | — |
-| GATE-WS-04 | performance | open |  | **none registered** | — |
-| GATE-WS-05 | known-answer | open |  | **none registered** | — |
-| GATE-WS-06 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WS-07 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WS-09 | known-answer | open |  | **none registered** | — |
-| GATE-WSP-01 | known-answer | open |  | **none registered** | — |
-| GATE-WSP-02 | known-answer | open |  | **none registered** | — |
-| INT-ASUP-01 | known-answer | open |  | **none registered** | — |
-| INT-CUDA-01 | known-answer | open |  | **none registered** | — |
-| INT-FMCP-01 | known-answer | open |  | **none registered** | — |
-| INT-FNP-01 | known-answer | open |  | **none registered** | — |
-| INT-FNP-02 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-01 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-02 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-03 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-04 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-05 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-06 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-07 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-08 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-09 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-10 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-11 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-18 | known-answer | open |  | **none registered** | — |
-| INT-FSQL-01 | known-answer | open |  | **none registered** | — |
-| INT-FSYM-01 | known-answer | open |  | **none registered** | — |
-| INT-FSYM-02 | known-answer | open |  | **none registered** | — |
-| INT-FT-01 | known-answer | open |  | **none registered** | — |
-| INT-FT-02 | known-answer | open |  | **none registered** | — |
-| INT-TOOLCHAIN-01 | known-answer | open |  | **none registered** | — |
+| GATE-WS-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WS-04 | performance | open |  | 0 of 1 caught | — |
+| GATE-WS-05 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-WS-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-WS-07 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-WS-09 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WSP-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WSP-02 | known-answer | open |  | 0 of 1 caught | — |
+| INT-ASUP-01 | known-answer | open |  | 0 of 4 caught | — |
+| INT-CUDA-01 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FMCP-01 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FNP-01 | known-answer | open |  | 0 of 1 caught | — |
+| INT-FNP-02 | known-answer | open |  | 0 of 1 caught | — |
+| INT-FSIM-01 | known-answer | open |  | 0 of 5 caught | — |
+| INT-FSIM-02 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-03 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FSIM-04 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-05 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-06 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FSIM-07 | known-answer | open |  | 0 of 5 caught | — |
+| INT-FSIM-08 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-09 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FSIM-10 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-11 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-18 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FSQL-01 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSYM-01 | known-answer | open |  | 0 of 6 caught | — |
+| INT-FSYM-02 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FT-01 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FT-02 | known-answer | open |  | 0 of 3 caught | — |
+| INT-TOOLCHAIN-01 | known-answer | open |  | 0 of 1 caught | — |
 
 ### Kill decisions
 
@@ -99,7 +99,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-KIN-02 | parity | open |  | 0 of 1 caught | — |
 | GATE-KIN-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
-| GATE-LEMMA-04 | proof | open |  | **none registered** | — |
+| GATE-LEMMA-04 | proof | open |  | 0 of 1 caught | — |
 | GATE-MARROW-01 | known-answer | open |  | 0 of 26 caught | — |
 | GATE-MARROW-02 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-MARROW-06 | known-answer | open |  | 0 of 2 caught | — |
@@ -141,14 +141,14 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TRAC-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-12 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WS-02 | known-answer | open |  | **none registered** | — |
-| GATE-WS-03 | known-answer | open |  | **none registered** | — |
-| GATE-WS-08 | known-answer | open |  | **none registered** | — |
-| GATE-WSP-03 | design-comparison | open |  | **none registered** | — |
-| INT-FMCP-01 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-07 | known-answer | open |  | **none registered** | — |
-| INT-FSIM-16 | known-answer | open |  | **none registered** | — |
-| INT-FSQL-02 | known-answer | open |  | **none registered** | — |
+| GATE-WS-02 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WS-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-WS-08 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-WSP-03 | design-comparison | open |  | 0 of 8 caught | — |
+| INT-FMCP-01 | known-answer | open |  | 0 of 3 caught | — |
+| INT-FSIM-07 | known-answer | open |  | 0 of 5 caught | — |
+| INT-FSIM-16 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSQL-02 | known-answer | open |  | 0 of 5 caught | — |
 
 ### Kill decisions
 
@@ -269,9 +269,9 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TRAC-12 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WM-03 | parity | open |  | **none registered** | — |
-| GATE-WS-06 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WS-07 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WS-09 | known-answer | open |  | **none registered** | — |
+| GATE-WS-06 | known-answer | open |  | 0 of 2 caught | — |
+| GATE-WS-07 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-WS-09 | known-answer | open |  | 0 of 1 caught | — |
 | INT-ASUP-02 | known-answer | open |  | **none registered** | — |
 | INT-FJAX-01 | known-answer | open |  | **none registered** | — |
 
@@ -412,11 +412,11 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TETHER-16 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-05 | known-answer | open |  | **none registered** | — |
 | GATE-TRAC-07 | known-answer | open |  | **none registered** | — |
-| GATE-WS-07 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-WSP-03 | design-comparison | open |  | **none registered** | — |
+| GATE-WS-07 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-WSP-03 | design-comparison | open |  | 0 of 8 caught | — |
 | INT-F3D-01 | known-answer | open |  | **none registered** | — |
 | INT-FDGR-01 | known-answer | open |  | **none registered** | — |
-| INT-FMCP-01 | known-answer | open |  | **none registered** | — |
+| INT-FMCP-01 | known-answer | open |  | 0 of 3 caught | — |
 | INT-FSIM-13 | known-answer | open |  | **none registered** | — |
 | INT-FSIM-14 | known-answer | open |  | **none registered** | — |
 | INT-FTUI-01 | known-answer | open |  | **none registered** | — |
@@ -516,7 +516,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAIT-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-11 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-LEMMA-03 | known-answer | open |  | 0 of 7 caught | — |
-| GATE-LEMMA-04 | proof | open |  | **none registered** | — |
+| GATE-LEMMA-04 | proof | open |  | 0 of 1 caught | — |
 | GATE-MARROW-04 | known-answer | open |  | 0 of 11 caught | — |
 | GATE-NEMESIS-07 | known-answer | open |  | **none registered** | — |
 | GATE-PHYLUM-06 | design-comparison | open |  | **none registered** | — |
@@ -625,7 +625,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-QUAL-03 | known-answer | open |  | **none registered** | — |
 | GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TRAC-09 | fidelity | open |  | **none registered** | — |
-| GATE-WS-02 | known-answer | open |  | **none registered** | — |
+| GATE-WS-02 | known-answer | open |  | 0 of 1 caught | — |
 | INT-FDGR-01 | known-answer | open |  | **none registered** | — |
 | INT-FLN-01 | known-answer | open |  | 0 of 1 caught | — |
 | INT-FLN-02 | known-answer | open |  | 0 of 5 caught | — |

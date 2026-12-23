@@ -136,24 +136,25 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-analyze` | runs from frob | `frob`, `frob-mcp` | `analyze.symmetry` (referee) |
 | `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.compare` (referee), `eval.run` (referee) |
 | `frob-cert` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-chronicle` | runs from frob | `frob --features referee` | — |
+| `frob-chronicle` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-cli` | runs from frob | `frob` | — |
-| `frob-contact` | runs from frob | `frob --features referee` | — |
-| `frob-control` | runs from frob | `frob --features referee` | `control.show` (referee), `control.symmetry` (referee) |
+| `frob-contact` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
+| `frob-control` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `control.show` (referee), `control.symmetry` (referee) |
 | `frob-core` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-design` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-dyn` | runs from frob | `frob --features referee` | `sim.run` |
-| `frob-fsim` | runs from frob | `frob --features referee` | — |
-| `frob-learn` | runs from frob | `frob --features referee` | `train.start` (referee) |
+| `frob-dyn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `sim.estimate`, `sim.run` |
+| `frob-fsim` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
+| `frob-learn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `train.start` (referee) |
 | `frob-lemma` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-lie` | runs from frob | `frob --features referee` | — |
+| `frob-lie` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-mcp` | runs from frob | `frob-mcp` | — |
 | `frob-mission` | runs from frob | `frob`, `frob-mcp` | `mission.check`, `mission.new`, `mission.refute`, `mission.separate`, `mission.show`, `mission.synthesize` |
 | `frob-model` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-opt` | runs from frob | `frob`, `frob-mcp` | `eval.rank-agreement` |
 | `frob-scene` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-sense` | runs from frob | `frob --features referee` | — |
+| `frob-sense` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-spec` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-verbs` | runs from frob | `frob`, `frob-mcp` | `capabilities`, `doctor`, `robot-docs`, `schema` |
+| `frob-verbs` | runs from frob | `frob`, `frob-mcp` | `capabilities`, `doctor`, `robot-docs`, `schema`, `session.close`, `session.focus`, `session.open`, `session.show` |
 | `frob-weights` | runs from frob | `frob`, `frob-mcp` | `weights.bisect`, `weights.compose`, `weights.diff`, `weights.dormant`, `weights.inspect`, `weights.patch`, `weights.xray` |
 | `frob-worldmodel` | runs from frob | `frob`, `frob-mcp` | `wm.audit-physics`, `wm.decode-check`, `wm.dream-vs-referee`, `wm.export-audit`, `wm.head-refine`, `wm.infer`, `wm.load`, `wm.probe-latent`, `wm.render-set`, `wm.rollout` |
 | `frob-autopsy` | library with tests, not reachable yet | — | — |
@@ -165,7 +166,6 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-kir` | library with tests, not reachable yet | — | — |
 | `frob-lifecycle` | library with tests, not reachable yet | — | — |
 | `frob-nemesis` | library with tests, not reachable yet | — | — |
-| `frob-opt` | library with tests, not reachable yet | — | — |
 | `frob-phylum` | library with tests, not reachable yet | — | — |
 | `frob-shield` | library with tests, not reachable yet | — | — |
 | `frob-synth` | library with tests, not reachable yet | — | — |
@@ -173,7 +173,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
 | `xtask` | registry and tooling | `xtask` | — |
 
-Crates summary: 41 workspace members (runs from frob: 25, library with tests, not reachable yet: 14, registry and tooling: 2; linked verbs: 29 default, 35 with `--features referee`)
+Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 35 default, 41 with `--features referee`)
 <!-- crates:end -->
 
 The generated tables below give the current gate results and bet verdicts. Every artifact carries

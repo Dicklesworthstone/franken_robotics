@@ -7410,3 +7410,95 @@ feature = "mutant-rotor-diagonal"
 due = "M1"
 state = "obligation"
 removed_check = "Pull the full rotor inertia back through the joint coupling"
+
+# Primitive parity (BD-079) and the M1 transactional contact fixtures.
+[[control]]
+id = "NC-2706"
+seed = "GATE-TRAC-02"
+gate = ["GATE-TRAC-02"]
+kind = "mutation"
+target = "BD-079:full-extent-as-half"
+defect = "Use each full box extent as the support half-extent"
+expect = "A unit cube centred 0.51 m above the plane returns a gap of -0.49 m instead of 0.01 m"
+feature = "frob-contact/full-extent-as-half"
+due = "M1"
+state = "obligation"
+removed_check = "Halve the full lengths before evaluating the box support function"
+
+[[control]]
+id = "NC-2707"
+seed = "GATE-TRAC-02"
+gate = ["GATE-TRAC-02"]
+kind = "mutation"
+target = "BD-079:omit-capsule-radius"
+defect = "Subtract only one radius from the segment distance in a capsule pair"
+expect = "The signed gap exceeds the fs-query result by the second capsule radius, above 1e-9 m"
+feature = "frob-contact/omit-capsule-radius"
+due = "M1"
+state = "obligation"
+removed_check = "Subtract both capsule radii from the closest segment distance"
+
+[[control]]
+id = "NC-2708"
+seed = "GATE-TRAC-02"
+gate = ["GATE-TRAC-02"]
+kind = "mutation"
+target = "BD-079:reverse-pair-normal"
+defect = "Report the unit normal from B toward A for a separated pair"
+expect = "The normal difference has norm 2 even when the gaps agree"
+feature = "frob-contact/reverse-pair-normal"
+due = "M1"
+state = "obligation"
+removed_check = "Orient the witness normal from A toward B"
+
+[[control]]
+id = "NC-2709"
+seed = "GATE-TRAC-02"
+gate = ["GATE-TRAC-02"]
+kind = "mutation"
+target = "BD-079:bounding-sphere-substitution"
+defect = "Substitute a bounding sphere for an unsupported mesh-backed interior"
+expect = "The comparison count increases by 1 and the required unsupported-pair refusal disappears"
+feature = "frob-fsim/bounding-sphere-substitution"
+due = "M1"
+state = "obligation"
+removed_check = "Preserve the sibling refusal and count the pair as not comparable"
+
+[[control]]
+id = "NC-2710"
+seed = "GATE-TRAC-06"
+gate = ["GATE-TRAC-06"]
+kind = "mutation"
+target = "N18a-13:cx-169"
+defect = "Test only the two endpoint poses of the thin-barrier sweep"
+expect = "The sphere moves 10 mm in 2 ms and misses the 2 mm plate despite crossing it"
+feature = "frob-contact/cx-169"
+due = "M1"
+state = "obligation"
+removed_check = "Cover the entire transactional interval in the swept bounds"
+
+[[control]]
+id = "NC-2711"
+seed = "GATE-TRAC-06"
+gate = ["GATE-TRAC-06"]
+kind = "mutation"
+target = "N18a-14:cx-183"
+defect = "Copy tangential memory unchanged from the sill face to the edge and then to the top"
+expect = "The keep-memory sill run fails the refinement or unexplained-couple check"
+feature = "frob-contact/cx-183"
+due = "M1"
+state = "obligation"
+removed_check = "Migrate or reset the friction state when the supporting feature changes"
+
+[[control]]
+id = "NC-2712"
+seed = "GATE-TRAC-12"
+gate = ["GATE-TRAC-12"]
+kind = "mutation"
+target = "N18b-43:trac-arc"
+defect = "Set the sagitta dilation of the swept broad-phase box to zero"
+expect = "The chord-only box rejects an obstacle on the arc and the detection count falls below 1000"
+feature = "frob-contact/chord-only-swept-bound"
+due = "M1"
+state = "obligation"
+removed_check = "Enclose the curved motion between the sampled endpoints"

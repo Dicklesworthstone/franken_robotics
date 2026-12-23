@@ -1899,11 +1899,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TRAC-01"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:25a94639449d1c297c603fe86bd3ff92050ef370de5efddcbe48a3adfa5cfeb0"
+claim_id = "clm:69c73d76ec811d7f4b64c85c426fab4401eb3896626b326612836610d62e0a25"
 section = "18.17"
 threshold = "Every row of §18.16 that tests a Solid mechanism passes on `strict` and on `batch-cpu`, and on `referee` for the rows FrankenSim's solve can express (the list is recorded with the gate); rows for the fast law pass on GPU tiers within the stated creep."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:referee", "G1:lockstep"]
 controls = ["NC-1443", "NC-1444", "NC-1445", "NC-2692"]
 
 [[gate.part]]
@@ -1924,12 +1924,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TRAC-02"
 kind = "convergence"
 claim = "parity"
-claim_id = "clm:a3e81b0694a2a4af79ffee60a99be13b46f7d20cfe47016fa9bca14bf5ac66fa"
+claim_id = "clm:36fcae19d3f3a9c83c8ade457661077ceb3787f2f49b193d88f82678de55603e"
 section = "18.17"
 threshold = "Primitive pair distances and normals agree with `fs-query` within 10⁻⁹ m (`f64`) on 10⁶ random pairs."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G2:host"]
+controls = ["NC-2706", "NC-2707", "NC-2708", "NC-2709"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1996,12 +1996,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TRAC-06"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:a6569f7fc4c6c6eb95ec5eb331a60db6099f0713d1ecf33c525c2a1e48a24592"
+claim_id = "clm:7c059fd35ffaa8905c82694d825eb31604c1236cd54a29c7dfef319073c99261"
 section = "18.17"
 threshold = "Zero missed hits in 10⁶ randomized thin-barrier crossings under transactional profiles, and the endpoint-only mutation caught; on the sill, work and impulse within 1% of their refined values at h/4 and no couple above 10⁻⁹ N·m in `f64`; the capacity-bias comparison labeled."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:referee"]
+controls = ["NC-2710", "NC-2711"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8252,12 +8252,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-TRAC-12"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:acdfd8d052772a6e25f4545fdc497b64983fecd50457966069d3b70414013b57"
+claim_id = "clm:e889bf85ea5465e76eec1c0ea23377e5325526c775f96cedd0f10d10a0ebcca8"
 section = "18.20"
 threshold = "The arc fixture is detected on 1,000 of 1,000 seeded variants (radius 0.2 to 2 m, angle up to π, sphere radius 1 to 10 cm, an obstacle on the arc and outside the padded chord); the chord-only mutant fails the gate. On 10⁴ random two- and three-joint sweeps the bound of the second item contains 1,000 sampled path points per sweep with no exception. In the tunnelling audit (`contact.audit`) no missed contact is attributed to a broad-phase rejection."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee"]
+controls = ["NC-2712"]
 
 [[gate.part]]
 milestone = "M1"

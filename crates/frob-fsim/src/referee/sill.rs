@@ -28,6 +28,10 @@ pub const TARGET_SPEED_M_S: f64 = 0.30;
 pub const WHEELS: [&str; 4] = ["front_left", "front_right", "rear_left", "rear_right"];
 /// Payload box half sizes (N24b-05: 0.18 x 0.14 x 0.08 m).
 pub const PAYLOAD_HALF_M: [f64; 3] = [0.09, 0.07, 0.04];
+/// Laws of `registries/contact_profiles.toml` that a crossing depends on: the highest lip a slow
+/// cart with a driven front axle climbs, at each friction of the battery. A verb that runs this
+/// task chooses its contact profile by them (RC2-12, step 4).
+pub const LAWS: [&str; 3] = ["lip.front-0.4", "lip.front-0.7", "lip.front-1.0"];
 
 /// Everything a run adds to a design.
 #[derive(Debug, Clone, Copy, PartialEq)]

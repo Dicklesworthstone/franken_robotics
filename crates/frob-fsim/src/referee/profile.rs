@@ -233,8 +233,66 @@ pub struct ProfileRow {
     pub profile: ContactProfile,
     /// Laws of the battery this profile fails at its own step.
     pub failing_laws: Vec<String>,
+    /// Open defects of the profile that no law of the battery fails on, each naming its Bead. A verb
+    /// that runs under the profile prints them in its answer.
+    pub defects: Vec<String>,
     /// Why the profile is in the registry.
     pub note: String,
+}
+
+impl ProfileRow {
+    /// The first of `needs` that this profile fails, in the order of `needs`.
+    #[must_use]
+    pub fn first_failed<'a>(&self, needs: &[&'a str]) -> Option<&'a str> {
+        needs
+            .iter()
+            .copied()
+            .find(|law| self.failing_laws.iter().any(|f| f == law))
+    }
+}
+
+/// Why [`ContactProfiles::choose`] or [`ContactProfiles::require`] chose no profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoProfile {
+    /// A verb named a law that is not in the registry.
+    UnknownLaw(String),
+    /// A profile was named that is not in the registry.
+    UnknownProfile(String),
+    /// The named profile fails a law the verb needs. `passing` is the profile the verb would choose.
+    FailsLaw {
+        profile: String,
+        law: String,
+        passing: Option<String>,
+    },
+    /// No profile of the registry's order passes every law the verb needs.
+    NonePasses { needs: Vec<String> },
+}
+
+impl fmt::Display for NoProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownLaw(law) => write!(f, "`{law}` is not a law of {REGISTRY_PATH}"),
+            Self::UnknownProfile(name) => {
+                write!(f, "`{name}` is not a contact profile of {REGISTRY_PATH}")
+            }
+            Self::FailsLaw {
+                profile,
+                law,
+                passing,
+            } => {
+                write!(f, "contact profile `{profile}` fails the law `{law}`")?;
+                match passing {
+                    Some(p) => write!(f, "; `{p}` passes every law this answer needs"),
+                    None => write!(f, "; no profile of the registry passes every law needed"),
+                }
+            }
+            Self::NonePasses { needs } => write!(
+                f,
+                "no contact profile in the order of {REGISTRY_PATH} passes all of {}",
+                needs.join(", ")
+            ),
+        }
+    }
 }
 
 /// One law of the battery: how far a measurement may be from its closed form.
@@ -252,6 +310,9 @@ pub struct LawRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContactProfiles {
     pub default: String,
+    /// The profiles a verb that names laws may run under, in the order it tries them. Written in the
+    /// registry, so that two hosts choose the same profile; without it, the default alone.
+    pub order: Vec<String>,
     pub profiles: Vec<ProfileRow>,
     pub laws: Vec<LawRow>,
 }
@@ -284,6 +345,47 @@ impl ContactProfiles {
             .expect("parse checks that the default profile exists")
     }
 
+    fn known_laws(&self, needs: &[&str]) -> Result<(), NoProfile> {
+        match needs.iter().find(|law| self.law(law).is_none()) {
+            Some(law) => Err(NoProfile::UnknownLaw((*law).to_owned())),
+            None => Ok(()),
+        }
+    }
+
+    /// The profile a verb runs under when its answer depends on the laws `needs` and the caller named
+    /// none: the default for no laws, else the first profile of [`Self::order`] that fails none of
+    /// them.
+    pub fn choose(&self, needs: &[&str]) -> Result<&ProfileRow, NoProfile> {
+        self.known_laws(needs)?;
+        if needs.is_empty() {
+            return Ok(self.default_row());
+        }
+        self.order
+            .iter()
+            .filter_map(|name| self.get(name))
+            .find(|row| row.first_failed(needs).is_none())
+            .ok_or_else(|| NoProfile::NonePasses {
+                needs: needs.iter().map(|l| (*l).to_owned()).collect(),
+            })
+    }
+
+    /// The profile `name`, refused when it fails one of `needs`; the refusal names the law and the
+    /// profile [`Self::choose`] would take instead.
+    pub fn require(&self, name: &str, needs: &[&str]) -> Result<&ProfileRow, NoProfile> {
+        self.known_laws(needs)?;
+        let row = self
+            .get(name)
+            .ok_or_else(|| NoProfile::UnknownProfile(name.to_owned()))?;
+        match row.first_failed(needs) {
+            None => Ok(row),
+            Some(law) => Err(NoProfile::FailsLaw {
+                profile: name.to_owned(),
+                law: law.to_owned(),
+                passing: self.choose(needs).ok().map(|r| r.profile.name.clone()),
+            }),
+        }
+    }
+
     /// Read a registry and check it: known schema, every profile in range, unique names, a default
     /// that exists, and failing laws that are laws of the registry.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -294,6 +396,9 @@ impl ContactProfiles {
                 return Err(format!("schema is `{schema}`, expected `{SCHEMA}`"));
             }
             let default = top.require_str("default").map_err(|e| e.to_string())?;
+            let order = Some(strings(top, "order")?)
+                .filter(|o| !o.is_empty())
+                .unwrap_or_else(|| vec![default.clone()]);
             let profiles = top
                 .require_array("profile")
                 .map_err(|e| e.to_string())?
@@ -309,6 +414,7 @@ impl ContactProfiles {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Self {
                 default,
+                order,
                 profiles,
                 laws,
             })
@@ -336,6 +442,15 @@ impl ContactProfiles {
                 "the default profile `{}` is not in the registry",
                 self.default
             ));
+        }
+        let mut ordered = std::collections::BTreeSet::new();
+        for name in &self.order {
+            if self.get(name).is_none() {
+                return Err(format!("`order` names `{name}`, which is not a profile"));
+            }
+            if !ordered.insert(name.as_str()) {
+                return Err(format!("`order` names `{name}` twice"));
+            }
         }
         let mut ids = std::collections::BTreeSet::new();
         for law in &self.laws {
@@ -449,6 +564,7 @@ fn profile_fields(f: &mut Fields) -> Result<ProfileRow, String> {
         name: name.clone(),
     };
     let failing_laws = strings(f, "failing_laws").map_err(within)?;
+    let defects = strings(f, "defects").map_err(within)?;
     let note = f
         .opt_str("note")
         .map_err(|e| within(e.to_string()))?
@@ -456,6 +572,7 @@ fn profile_fields(f: &mut Fields) -> Result<ProfileRow, String> {
     Ok(ProfileRow {
         profile,
         failing_laws,
+        defects,
         note,
     })
 }
@@ -623,5 +740,141 @@ mod tests {
             ok.replace("impratio = \"1\"", "impratio = \"0\""),
             "impratio",
         );
+        refused(
+            ok.replace("default = \"p\"", "default = \"p\"\norder = [\"p\", \"q\"]"),
+            "`order` names `q`",
+        );
+        refused(
+            ok.replace("default = \"p\"", "default = \"p\"\norder = [\"p\", \"p\"]"),
+            "twice",
+        );
+    }
+
+    /// p (the default) fails a, q fails b, r fails c, and s fails nothing but is not in the order.
+    fn four() -> ContactProfiles {
+        let row = |name: &str, fails: &str| {
+            format!(
+                "[[profile]]\nname = \"{name}\"\ncone = \"elliptic\"\nsolver = \"pgs\"\niterations = 100\n\
+                 tolerance = \"1e-8\"\nimpratio = \"1\"\nnoslip_iterations = 20\n\
+                 contact_timeconst_s = \"0.02\"\nstep = \"1/500\"\nmin_edge_radius_m = \"0.002\"\n\
+                 failing_laws = [{fails}]\n\n"
+            )
+        };
+        let law = |id: &str| format!("[[law]]\nid = \"{id}\"\nallowance = \"1\"\nunit = \"%\"\n\n");
+        let text = format!(
+            "schema = \"{SCHEMA}\"\ndefault = \"p\"\norder = [\"p\", \"q\", \"r\"]\n\n{}{}{}{}{}{}{}",
+            row("p", "\"a\""),
+            row("q", "\"b\""),
+            row("r", "\"c\""),
+            row("s", ""),
+            law("a"),
+            law("b"),
+            law("c"),
+        );
+        ContactProfiles::parse(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_verb_runs_under_the_first_profile_of_the_order_that_passes_its_laws() {
+        let r = four();
+        let chosen = |needs: &[&str]| r.choose(needs).map(|row| row.profile.name.as_str());
+        assert_eq!(chosen(&[]), Ok("p"), "no laws: the default");
+        assert_eq!(chosen(&["b"]), Ok("p"), "the default passes b");
+        assert_eq!(chosen(&["a"]), Ok("q"));
+        assert_eq!(chosen(&["a", "b"]), Ok("r"));
+        assert_eq!(
+            chosen(&["a", "b", "c"]),
+            Err(NoProfile::NonePasses {
+                needs: vec!["a".into(), "b".into(), "c".into()]
+            }),
+            "s passes all three but is not in the order",
+        );
+        assert_eq!(chosen(&["z"]), Err(NoProfile::UnknownLaw("z".into())));
+    }
+
+    #[test]
+    fn a_named_profile_that_fails_a_needed_law_is_refused_with_one_that_passes() {
+        let r = four();
+        let named = |name: &str, needs: &[&str]| {
+            r.require(name, needs).map(|row| row.profile.name.as_str())
+        };
+        let refusal = named("p", &["b", "a"]).unwrap_err();
+        assert_eq!(
+            refusal,
+            NoProfile::FailsLaw {
+                profile: "p".into(),
+                law: "a".into(),
+                passing: Some("r".into()),
+            },
+            "q fails b, so r is the first of the order that passes both"
+        );
+        let text = refusal.to_string();
+        assert!(text.contains("`a`") && text.contains("`r`"), "{text}");
+        assert_eq!(
+            named("p", &["a"]).unwrap_err(),
+            NoProfile::FailsLaw {
+                profile: "p".into(),
+                law: "a".into(),
+                passing: Some("q".into()),
+            }
+        );
+        assert_eq!(named("p", &["b"]), Ok("p"));
+        assert_eq!(named("s", &["a", "b", "c"]), Ok("s"), "named, s may run");
+        assert_eq!(
+            named("r", &["a", "b", "c"]),
+            Err(NoProfile::FailsLaw {
+                profile: "r".into(),
+                law: "c".into(),
+                passing: None,
+            })
+        );
+        assert_eq!(named("t", &[]), Err(NoProfile::UnknownProfile("t".into())));
+        assert_eq!(named("p", &["z"]), Err(NoProfile::UnknownLaw("z".into())));
+    }
+
+    #[test]
+    fn a_profile_of_the_order_passes_the_sill_laws() {
+        let r = ContactProfiles::builtin();
+        let row = r
+            .choose(&super::super::sill::LAWS)
+            .unwrap_or_else(|e| panic!("the sill task could not run: {e}"));
+        assert!(row.first_failed(&super::super::sill::LAWS).is_none());
+    }
+
+    #[test]
+    fn the_built_in_choice_skips_exactly_the_profiles_that_fail_the_law() {
+        let r = ContactProfiles::builtin();
+        assert_eq!(
+            r.order.first(),
+            Some(&r.default),
+            "the order starts at the default"
+        );
+        for law in &r.laws {
+            let needs = [law.id.as_str()];
+            let Ok(row) = r.choose(&needs) else {
+                assert!(
+                    r.order
+                        .iter()
+                        .all(|n| r.get(n).unwrap().first_failed(&needs).is_some()),
+                    "`{}` is passed by a profile of the order, yet none was chosen",
+                    law.id
+                );
+                continue;
+            };
+            assert!(
+                row.first_failed(&needs).is_none(),
+                "{} fails {}",
+                row.profile.name,
+                law.id
+            );
+            for earlier in r.order.iter().take_while(|n| **n != row.profile.name) {
+                assert!(
+                    r.get(earlier).unwrap().first_failed(&needs).is_some(),
+                    "`{earlier}` passes `{}` and comes before `{}`",
+                    law.id,
+                    row.profile.name
+                );
+            }
+        }
     }
 }

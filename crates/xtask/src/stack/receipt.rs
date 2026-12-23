@@ -18,7 +18,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use frob_core::canon::{self, CanonError, Canonical, CanonicalBytes, Value};
 use frob_core::json::{self, Json, Limits};
@@ -550,14 +550,59 @@ fn os_str_to_bytes(s: &OsStr) -> Result<Vec<u8>, ReceiptError> {
 // Drift classification (`on-pin`, `stale-lock`, `drift` + reason)
 // ============================================================================
 
+/// One receipt may name the same checkout directly and through several peers'
+/// locks, each at a different pin. Share only the Git observations for this run.
+/// Keep HEAD lazy: dirty and unadmitted checkouts can be classified without it.
+#[derive(Default)]
+struct CheckoutReads {
+    by_dir: Mutex<BTreeMap<PathBuf, Arc<Checkout>>>,
+}
+
+#[derive(Default)]
+struct Checkout {
+    head: OnceLock<Result<String, ReceiptError>>,
+    dirty: OnceLock<Result<bool, ReceiptError>>,
+}
+
+impl CheckoutReads {
+    // Release the map lock before starting Git so unrelated directories stay parallel.
+    fn at(&self, dir: &Path) -> Arc<Checkout> {
+        self.by_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(dir.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    fn head(&self, dir: &Path) -> Result<String, ReceiptError> {
+        self.at(dir).head.get_or_init(|| head_rev(dir)).clone()
+    }
+
+    fn dirty(&self, dir: &Path) -> Result<bool, ReceiptError> {
+        self.at(dir)
+            .dirty
+            .get_or_init(|| is_dirty_tracked(dir))
+            .clone()
+    }
+}
+
 /// Classify a git checkout at `repo_dir` against expected commit `pin_rev`
 /// using strictly read-only `git --no-optional-locks` queries.
 pub fn classify_checkout(
     repo_dir: &Path,
     pin_rev: Option<&str>,
 ) -> Result<(DriftClass, Option<DriftReason>), ReceiptError> {
+    classify_checkout_in(&CheckoutReads::default(), repo_dir, pin_rev)
+}
+
+fn classify_checkout_in(
+    checkouts: &CheckoutReads,
+    repo_dir: &Path,
+    pin_rev: Option<&str>,
+) -> Result<(DriftClass, Option<DriftReason>), ReceiptError> {
     // Dirty has highest precedence over retreated/diverged/unknown-pin.
-    if is_dirty_tracked(repo_dir)? {
+    if checkouts.dirty(repo_dir)? {
         return Ok((DriftClass::Drift, Some(DriftReason::Dirty)));
     }
     let Some(pin) = pin_rev else {
@@ -570,7 +615,7 @@ pub fn classify_checkout(
         return Ok((DriftClass::Drift, Some(DriftReason::UnknownPin)));
     }
 
-    let head = head_rev(repo_dir)?;
+    let head = checkouts.head(repo_dir)?;
     if head == pin {
         return Ok((DriftClass::OnPin, None));
     }
@@ -628,8 +673,16 @@ pub fn classify_sibling_own_lock(
     sib_dir: &Path,
     lock_pin_rev: Option<&str>,
 ) -> Result<OwnLockEntry, ReceiptError> {
+    classify_own_lock_in(&CheckoutReads::default(), sib_dir, lock_pin_rev)
+}
+
+fn classify_own_lock_in(
+    checkouts: &CheckoutReads,
+    sib_dir: &Path,
+    lock_pin_rev: Option<&str>,
+) -> Result<OwnLockEntry, ReceiptError> {
     let own = parse_own_lock_entries(sib_dir)?;
-    let self_cls = classify_checkout(sib_dir, lock_pin_rev)?;
+    let self_cls = classify_checkout_in(checkouts, sib_dir, lock_pin_rev)?;
     let Some((file, hash, entries)) = own else {
         return Ok(OwnLockEntry {
             file: None,
@@ -655,7 +708,7 @@ pub fn classify_sibling_own_lock(
         if let Some(parent) = sib_parent {
             let dep_dir = parent.join(&dep_name);
             if dep_dir.is_dir() && dep_dir.join(".git").exists() {
-                pairs.push(classify_checkout(&dep_dir, Some(dep_pin.as_str()))?);
+                pairs.push(classify_checkout_in(checkouts, &dep_dir, Some(&dep_pin))?);
             }
         }
     }
@@ -994,11 +1047,12 @@ pub fn build_receipt(
 
     // Walking the checkouts takes most of the time and they are independent, so do it at once.
     // Results are taken in a fixed order: neither the receipt nor the first error depends on timing.
+    let checkouts = CheckoutReads::default();
     let (root, workspaces, siblings) = std::thread::scope(|scope| {
-        let root = scope.spawn(|| inspect_root(root_dir));
+        let root = scope.spawn(|| inspect_tree(root_dir, &checkouts));
         let siblings = scope.spawn(|| {
             map_parallel(&stack_lock.foundations, |row| {
-                inspect_sibling(root_dir, row, &patch_paths_by_crate)
+                inspect_sibling(root_dir, row, &patch_paths_by_crate, &checkouts)
             })
         });
         let workspaces = inspect_workspaces(root_dir);
@@ -1065,9 +1119,12 @@ fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
 }
 
 /// Revision, whether tracked files differ from it, and the tree hash if they do.
-fn inspect_root(root_dir: &Path) -> Result<(String, bool, Option<String>), ReceiptError> {
-    let repo_rev = head_rev(root_dir)?;
-    let repo_dirty = is_dirty_tracked(root_dir)?;
+fn inspect_tree(
+    root_dir: &Path,
+    checkouts: &CheckoutReads,
+) -> Result<(String, bool, Option<String>), ReceiptError> {
+    let repo_rev = checkouts.head(root_dir)?;
+    let repo_dirty = checkouts.dirty(root_dir)?;
     let repo_tree_hash = if repo_dirty {
         Some(tree_hash(root_dir)?)
     } else {
@@ -1150,6 +1207,7 @@ fn inspect_sibling(
     root_dir: &Path,
     row: &lock::Foundation,
     patch_paths_by_crate: &BTreeMap<String, String>,
+    checkouts: &CheckoutReads,
 ) -> Result<Option<SiblingEntry>, ReceiptError> {
     let rel_path = match row.path.as_ref().map(|p| p.as_str().to_owned()) {
         Some(p) => p,
@@ -1167,15 +1225,9 @@ fn inspect_sibling(
         )));
     }
 
-    let rev = head_rev(&sib_dir)?;
-    let dirty = is_dirty_tracked(&sib_dir)?;
-    let sib_tree_hash = if dirty {
-        Some(tree_hash(&sib_dir)?)
-    } else {
-        None
-    };
+    let (rev, dirty, sib_tree_hash) = inspect_tree(&sib_dir, checkouts)?;
     let pin_str = row.git_rev.as_ref().map(GitRev::as_str);
-    let own_lock = classify_sibling_own_lock(&sib_dir, pin_str)?;
+    let own_lock = classify_own_lock_in(checkouts, &sib_dir, pin_str)?;
 
     Ok(Some(SiblingEntry {
         fd: row.id.as_str().to_owned(),
@@ -1974,6 +2026,82 @@ admission_gate = \"INT-SIB-01\"\nfallback = \"synthetic fallback\"\n"
         assert!(d2.siblings[0].dirty);
         let h2 = d2.siblings[0].tree_hash.clone().expect("dirty tree_hash 2");
         assert_ne!(h1, h2);
+    }
+
+    #[test]
+    fn peer_and_direct_reads_share_one_checkout_but_compare_their_own_pins() {
+        let parent = fresh_dir("shared_peer");
+        let (repo, dep, first) = build_synthetic_stack(&parent, "../sib_crate");
+        let lock = lock::load(&repo.join("franken-stack.lock")).expect("stack lock");
+        let second = commit_file(&dep, "src/lib.rs", "pub const X: u32 = 2;\n", "v2");
+        let peer = parent.join("peer");
+        init_git_repo(&peer);
+        let peer_rev = commit_file(
+            &peer,
+            "SUITE.lock",
+            &format!("suite sib_crate commit={second}\n"),
+            "pin v2",
+        );
+        let reads = CheckoutReads::default();
+        let peer_lock = classify_own_lock_in(&reads, &peer, Some(&peer_rev)).expect("peer lock");
+        assert!(peer_lock.agrees);
+
+        // A second read of either HEAD or status would mix v2 with this later edit.
+        let third = commit_file(&dep, "src/lib.rs", "pub const X: u32 = 3;\n", "v3");
+        fs::write(dep.join("src/lib.rs"), "pub const X: u32 = 4;\n").expect("dirty v3");
+        let direct = |reads: &CheckoutReads| {
+            inspect_sibling(&repo, &lock.foundations[0], &BTreeMap::new(), reads)
+                .expect("inspect")
+                .expect("direct sibling")
+        };
+        // Direct entries and their peers can be inspected by different workers.
+        let observed = std::thread::scope(|scope| join(scope.spawn(|| direct(&reads))));
+        assert_eq!(observed.rev, second);
+        assert!(!observed.dirty);
+        assert_eq!(observed.tree_hash, None);
+        assert_eq!(observed.own_lock.class, DriftClass::StaleLock);
+        assert_eq!(observed.own_lock.reason, None);
+        assert_eq!(
+            classify_checkout_in(&reads, &dep, Some(&first)).expect("old pin"),
+            (DriftClass::StaleLock, None)
+        );
+
+        let fresh = direct(&CheckoutReads::default());
+        assert_eq!(fresh.rev, third);
+        assert!(fresh.dirty);
+        assert_eq!(fresh.tree_hash, Some(tree_hash(&dep).expect("v3 tree")));
+        assert_eq!(fresh.own_lock.reason, Some(DriftReason::Dirty));
+        let peer_lock = classify_sibling_own_lock(&peer, Some(&peer_rev)).expect("fresh peer");
+        assert_eq!(peer_lock.reason, Some(DriftReason::Dirty));
+    }
+
+    #[test]
+    fn classification_only_reads_head_when_the_pin_requires_it() {
+        let dir = fresh_dir("unborn_head");
+        init_git_repo(&dir);
+        let reads = CheckoutReads::default();
+        for pin in [None, Some("malformed")] {
+            assert_eq!(
+                classify_checkout_in(&reads, &dir, pin).expect("unknown pin"),
+                (DriftClass::Drift, Some(DriftReason::UnknownPin))
+            );
+        }
+        assert_eq!(
+            classify_checkout_in(&reads, &dir, Some("unadmitted")).expect("unadmitted"),
+            (DriftClass::OnPin, None)
+        );
+        let pin = "0123456789abcdef0123456789abcdef01234567";
+        assert!(matches!(
+            classify_checkout(&dir, Some(pin)),
+            Err(ReceiptError::Git(_))
+        ));
+
+        // The unknown and unadmitted pins must not have cached the unborn HEAD error.
+        let first = commit_file(&dir, "a.txt", "one\n", "first commit");
+        assert_eq!(
+            classify_checkout_in(&reads, &dir, Some(&first)).expect("first valid pin"),
+            (DriftClass::OnPin, None)
+        );
     }
 
     #[test]

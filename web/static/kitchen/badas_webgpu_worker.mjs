@@ -1,5 +1,8 @@
 /** Dedicated on-device BADAS 3.10.0 worker. init supplies a pinned same-origin manifest, followed by frob.kitchen.crew/1 packets. */
+import {checkEncoder, prepareEncoder} from './badas_encoder.mjs';
+
 const CHECKPOINT = 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7';
+const FP32_MANIFEST = '18889600c80a136f3fc54ce32e39c4151d37d20e89d4ffb3ae6c7dc9330320d6';
 const MODEL = 'empiricearth/badas-3.0@3.10.0';
 const PIXELS = 256 * 256,
   FRAME_BYTES = 3 * PIXELS,
@@ -8,6 +11,10 @@ const GRAPH_NAMES = [
   'stem.onnx',
   ...Array.from({ length: 40 }, (_, i) => 'layer-' + i + '.onnx'),
   'heads.onnx',
+];
+const PACKED_NAMES = [
+  'stem.onnx', 'heads.onnx', 'encoder.onnx', 'encoder-f16.onnx',
+  ...Array.from({length: 40}, (_, i) => 'layer-' + i),
 ];
 const SHA = /^[a-f0-9]{64}$/;
 const finite = Number.isFinite;
@@ -29,19 +36,28 @@ function sameOrigin(path, base) {
 
 class InvalidAsset extends Error {}
 
-async function download(url, limit, exact, label, signal) {
+async function download(url, limit, exact, label, signal, progress, idleMs = 120_000) {
   const bytes = new Uint8Array(limit);
-  let offset = 0;
+  let offset = 0, reported = 0;
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     const start = exact && offset < limit ? offset : 0;
     let delayMs = 250 * 2 ** attempt;
+    // A 24 MiB piece can take longer than two minutes. A wall-clock
+    // timeout would repeatedly restart a healthy transfer on a server
+    // without Range support. Keep just one timer per active request.
+    const timeout = new AbortController();
+    let lastByte = performance.now();
+    let timer = setTimeout(function checkIdle() {
+      const remaining = lastByte + idleMs - performance.now();
+      if (remaining > 0) timer = setTimeout(checkIdle, remaining);
+      else timeout.abort(new DOMException('Model download stalled', 'TimeoutError'));
+    }, idleMs);
     try {
-      const timeout = AbortSignal.timeout(120_000);
       const response = await fetch(url, {
         redirect: 'error',
         credentials: 'omit',
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        signal: signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal,
         headers: start ? { Range: 'bytes=' + start + '-' } : {},
       });
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range') ?? '');
@@ -79,6 +95,13 @@ async function download(url, limit, exact, label, signal) {
           }
           bytes.set(value, offset);
           offset += value.length;
+          if (value.length) lastByte = performance.now();
+          // A packed layer can take minutes on a slow connection. Send
+          // bounded progress even if a server ignores a retried Range.
+          if (progress && offset < limit && offset - reported >= 1024 * 1024) {
+            reported = offset;
+            progress(offset);
+          }
         }
       } finally {
         reader.releaseLock();
@@ -90,16 +113,26 @@ async function download(url, limit, exact, label, signal) {
       if (error instanceof InvalidAsset || attempt >= 3)
         throw Error(label + ' (' + new URL(url).pathname + '): ' + error.message, { cause: error });
       await new Promise((resolve) => setTimeout(resolve, delayMs));
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
 
-export async function downloadGraph(g, name, url, progress) {
-  const graph = new Uint8Array(g.bytes);
+export async function downloadGraph(g, name, url, progress, idleMs) {
+  // Most packed layers are already one part. Transfer ownership of that
+  // allocation directly, avoiding another layer-sized copy.
+  let graph = g.parts.length === 1 ? undefined : new Uint8Array(g.bytes);
   const group = new AbortController();
-  let offset = 0;
+  let offset = 0, reported = 0;
+  function report(n) {
+    if (n <= reported) return;
+    reported = n;
+    progress(n);
+  }
   // Keep at most two 24 MiB network pieces beside the one graph being assembled.
   for (let i = 0; i < g.parts.length; i += 2) {
+    const pending = [0, 0];
     const chunks = await Promise.all(
       g.parts
         .slice(i, i + 2)
@@ -110,6 +143,11 @@ export async function downloadGraph(g, name, url, progress) {
             true,
             name + ' part ' + (i + j + 1) + '/' + g.parts.length,
             group.signal,
+            n => {
+              pending[j] = n;
+              report(offset + pending[0] + pending[1]);
+            },
+            idleMs,
           ),
         ),
     ).catch((error) => {
@@ -117,26 +155,29 @@ export async function downloadGraph(g, name, url, progress) {
       throw error;
     });
     for (const chunk of chunks) {
-      graph.set(chunk, offset);
+      if (graph) graph.set(chunk, offset);
+      else graph = chunk;
       offset += chunk.length;
-      progress(offset);
+      report(offset);
     }
   }
-  if ((await hash(graph)) !== g.sha256) throw Error('Model weights failed SHA-256 for ' + name);
+  if (offset !== g.bytes || (await hash(graph)) !== g.sha256) throw Error('Model weights failed SHA-256 for ' + name);
   return graph;
 }
 
 export function validateManifest(m) {
+  const packed = m?.schema === 'frob.badas.webgpu/2';
+  const names = packed ? PACKED_NAMES : GRAPH_NAMES;
   if (
-    m?.schema !== 'frob.badas.webgpu/1' ||
+    (packed ? m.source_sha256 !== FP32_MANIFEST : m?.schema !== 'frob.badas.webgpu/1' || m.precision !== 'fp32') ||
     m.model_id !== MODEL ||
     m.checkpoint_sha256 !== CHECKPOINT ||
-    m.precision !== 'fp32' ||
     !m.graphs ||
-    Object.keys(m.graphs).length !== GRAPH_NAMES.length
+    Object.keys(m.graphs).length !== names.length
   )
-    throw Error('Expected the released FP32 BADAS 3.10.0 graph set');
-  for (const name of GRAPH_NAMES) {
+    throw Error('Expected the released FP32 BADAS 3.10.0 graph set or its pinned quantized export');
+  if (packed) checkEncoder(m);
+  for (const name of names) {
     const g = m.graphs[name];
     if (
       !g ||
@@ -158,14 +199,16 @@ export function validateManifest(m) {
   return m;
 }
 
-async function loadModel(message, post) {
+export async function loadModel(message, post) {
   if (!SHA.test(message.manifest_sha256) || typeof message.manifest_url !== 'string')
     throw Error('A pinned browser model manifest is required');
   const url = sameOrigin(message.manifest_url, self.location.href);
   progress(post, 'loading', 'manifest');
   const manifestBytes = await download(url, 1024 * 1024, false, 'Model manifest');
   if ((await hash(manifestBytes)) !== message.manifest_sha256) throw Error('Model manifest SHA-256 mismatch');
-  const { graphs } = validateManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
+  const manifest = validateManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
+  const {graphs} = manifest;
+  const packed = manifest.schema === 'frob.badas.webgpu/2';
   progress(post, 'loading', 'adapter');
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw Error('This browser did not provide a WebGPU adapter');
@@ -191,23 +234,32 @@ async function loadModel(message, post) {
     );
   }
   const cacheKey = (g) => new URL('./.badas-graphs/' + g.sha256, self.location.href).href;
-  const total = GRAPH_NAMES.reduce((n, k) => n + graphs[k].bytes, 0);
-  let completed = 0;
-  for (const name of GRAPH_NAMES) {
+  let total = Object.values(graphs).reduce((n, graph) => n + graph.bytes, 0);
+  let received = 0;
+  async function acquire(name) {
+    // The two small encoder templates are alternatives, chosen by device.
+    if (name === 'encoder.onnx' || name === 'encoder-f16.onnx')
+      total -= graphs[name === 'encoder.onnx' ? 'encoder-f16.onnx' : 'encoder.onnx'].bytes;
     const g = graphs[name],
       key = cacheKey(g);
+    let previous = 0;
+    const reportBytes = offset => {
+      if (offset === previous) return;
+      received += offset - previous;
+      previous = offset;
+      post({type: 'loading', graph: name, loaded_bytes: received, total_bytes: total});
+    };
     progress(post, 'loading', 'cache-check', name);
     const cached = await cache.match(key);
-    let found = false;
+    let graph;
     if (cached) {
       const stored = await cached.arrayBuffer();
-      found = stored.byteLength === g.bytes && (await hash(stored)) === g.sha256;
+      if (stored.byteLength === g.bytes && (await hash(stored)) === g.sha256)
+        graph = new Uint8Array(stored);
     }
-    if (!found) {
+    if (!graph) {
       progress(post, 'loading', 'download', name);
-      const graph = await downloadGraph(g, name, url, (offset) =>
-        post({ type: 'loading', graph: name, loaded_bytes: completed + offset, total_bytes: total }),
-      );
+      graph = await downloadGraph(g, name, url, reportBytes);
       try {
         progress(post, 'loading', 'cache-write', name);
         await cache.put(key, new Response(graph));
@@ -215,14 +267,24 @@ async function loadModel(message, post) {
         const isQuota = Boolean(error && typeof error === 'object' && error.name === 'QuotaExceededError');
         const detail = error && typeof error === 'object' && 'message' in error ? error.message : String(error);
         const message = isQuota
-          ? 'Browser storage is full — BADAS 3.0 needs 4.11 GB of free site storage. Continue with nominal SE(3) control or open on desktop.'
+          ? `Browser storage is full. BADAS 3.0 needs ${(total / 1e9).toFixed(2)} GB of site storage. Continue with nominal SE(3) control or open on desktop.`
           : `Could not cache ${name} in browser storage: ${detail}`;
         throw Error(message, { cause: error });
       }
     }
-    completed += g.bytes;
-    post({ type: 'loading', graph: name, loaded_bytes: completed, total_bytes: total });
+    reportBytes(g.bytes);
+    return graph;
   }
+
+  if (packed) {
+    const resident = await prepareEncoder(ort, manifest, acquire,
+      (stage, graph) => progress(post, 'loading', stage, graph), message.arithmetic === 'f16');
+    const predict = createBatchPredictor(ort, null, blake3, post, resident);
+    predict.close = resident.close;
+    predict.precision = resident.precision;
+    return predict;
+  }
+  for (const name of GRAPH_NAMES) await acquire(name);
 
   async function graphBytes(name) {
     const cached = await cache.match(cacheKey(graphs[name]));
@@ -237,7 +299,7 @@ async function loadModel(message, post) {
 }
 
 /** Run a shared graph pass while retaining ownership of every camera activation. */
-export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
+export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}, resident) {
   const report = (stage, graph, robotId) => progress(post, 'inference', stage, graph, robotId);
   async function readGraph(name) {
     report('graph-read', name);
@@ -252,9 +314,9 @@ export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
 
   // A graph is much larger than its activations. Read and verify each set of
   // weights once, then run every ready camera through that session separately.
-  async function runLayer(bytes, name, jobs) {
-    report('session-create', name);
-    const session = await ort.InferenceSession.create(bytes, {
+  async function runLayer(bytes, name, jobs, prepared) {
+    if (!prepared) report('session-create', name);
+    const session = prepared?.session ?? await ort.InferenceSession.create(bytes, {
       executionProviders: ['webgpu'],
       graphOptimizationLevel: 'all',
     });
@@ -277,7 +339,7 @@ export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
             inputs.sensor_speed = new ort.Tensor('float32', Float32Array.of(job.speed), [1]);
           }
           report('run', name, job.camera?.id);
-          values = await session.run(inputs);
+          values = await session.run(prepared?.inputs ? {...prepared.inputs, ...inputs} : inputs);
           if (!job.current()) continue;
           if (name === 'heads.onnx') {
             const heads = {};
@@ -291,6 +353,11 @@ export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
                 ...decodeHeads(heads, job.speed, job.previous),
               };
             }
+          } else if (prepared) {
+            // Ownership moves to this camera until its next layer consumes
+            // the tensor. No CPU readback of the 2048 x 1408 tokens.
+            job.tokens = values.tokens ?? values.next;
+            if (!job.tokens) throw Error('Missing BADAS activation at ' + name);
           } else {
             const tokens = values.tokens ?? values.next;
             report('readback', name, job.camera?.id);
@@ -299,12 +366,14 @@ export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
           }
         } finally {
           for (const tensor of new Set([...Object.values(inputs), ...Object.values(values ?? {})]))
-            tensor.dispose();
+            if (tensor !== job.tokens) tensor.dispose();
         }
       }
     } finally {
-      report('release', name);
-      await session.release();
+      if (!prepared) {
+        report('release', name);
+        await session.release();
+      }
     }
   }
 
@@ -313,9 +382,14 @@ export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
     report('batch-start');
     try {
       if (!jobs.some((job) => job.current())) return jobs.map(() => undefined);
-      let bytes = await readGraph(GRAPH_NAMES[0]);
+      let bytes = resident ? undefined : await readGraph(GRAPH_NAMES[0]);
       for (const [i, name] of GRAPH_NAMES.entries()) {
         if (!jobs.some((job) => job.current())) break;
+        if (resident) {
+          await runLayer(undefined, name, jobs, resident.prepare(i));
+          await resident.drain();
+          continue;
+        }
         const next = GRAPH_NAMES[i + 1];
         // A failed prefetch must not return control to the scheduler while the
         // current session still owns GPU work or input/output tensors.
@@ -447,7 +521,7 @@ export function decodeHeads(out, speed, previous) {
 }
 
 /** One waiting window per robot. Replacing a queued window keeps its turn. */
-export function createCrewScheduler(predictBatch, post, fail) {
+export function createCrewScheduler(predictBatch, post, fail, {realtime = false, manifestSha256} = {}) {
   const cameras = new Map(),
     generations = new Map(),
     queue = new Set();
@@ -461,7 +535,7 @@ export function createCrewScheduler(predictBatch, post, fail) {
     if (running || failed) return;
     // Eye readbacks for one exposure can complete on different event turns.
     // Never hold a complete clip indefinitely for a paused or removed camera.
-    if (Array.from(cameras.values()).some((c) => !c.pending && c.frames.length === CLIP - 1)) {
+    if (!realtime && Array.from(cameras.values()).some((c) => !c.pending && c.frames.length === CLIP - 1)) {
       joinTimer ??= setTimeout(drain, 400);
     } else {
       void drain();
@@ -469,8 +543,14 @@ export function createCrewScheduler(predictBatch, post, fail) {
   }
 
   function takeClip(camera) {
-    const { frames, completedAt } = camera.pending;
+    const { frames: completed, completedAt } = camera.pending;
+    // A live eye can acquire more exposures while a peer uses the GPU.
+    // Carry its turn forward to the newest consecutive window. The pending
+    // and partial windows are both discarded on any clock or identity gap.
+    const frames = realtime && camera.frames.length
+      ? completed.slice(camera.frames.length).concat(camera.frames) : completed;
     camera.pending = null;
+    queue.delete(camera);
     const current = () => cameras.get(camera.id) === camera && frames[0].seq > camera.interrupted;
     return { camera, frames, completedAt, current, previous: camera.previous };
   }
@@ -484,10 +564,10 @@ export function createCrewScheduler(predictBatch, post, fail) {
       while (queue.size) {
         const roster = Array.from(cameras.values());
         const start = roster.indexOf(lastServed) + 1;
-        const clips = [...roster.slice(start), ...roster.slice(0, start)]
-          .filter((camera) => queue.has(camera))
-          .map(takeClip);
-        queue.clear();
+        const ready = [...roster.slice(start), ...roster.slice(0, start)].filter(camera => queue.has(camera));
+        // With resident weights a live camera can return immediately after
+        // its own pass. Lockstep keeps the full synchronized crew batch.
+        const clips = (realtime ? ready.slice(0, 1) : ready).map(takeClip);
         lastServed = clips.at(-1).camera;
         const started = performance.now();
         const results = await predictBatch(clips);
@@ -506,6 +586,7 @@ export function createCrewScheduler(predictBatch, post, fail) {
             generation: camera.generation,
             prediction: {
               ...result.prediction,
+              ...(manifestSha256 && {manifest_sha256: manifestSha256, precision: predictBatch.precision ?? 'fp32'}),
               clip_blake3: result.clipHash,
               frame_seq: last.seq,
               capture_time_s: last.time,
@@ -590,13 +671,19 @@ export function createCrewScheduler(predictBatch, post, fail) {
       return reject('invalid');
     const last = camera.last;
     if (last && (seq <= last.seq || time < last.time || tick < last.tick)) return reject('late');
-    let binary;
+    let rgb;
     try {
-      binary = atob(message.rgb_base64);
+      if (typeof Uint8Array.fromBase64 === 'function') {
+        rgb = Uint8Array.fromBase64(message.rgb_base64);
+      } else {
+        const binary = atob(message.rgb_base64);
+        rgb = new Uint8Array(binary.length);
+        for (let i = 0; i < rgb.length; i++) rgb[i] = binary.charCodeAt(i);
+      }
     } catch {
       return reject('invalid');
     }
-    if (binary.length !== FRAME_BYTES) return reject('invalid');
+    if (rgb.length !== FRAME_BYTES) return reject('invalid');
     camera.last = { seq, time, tick };
     if (last && (last.time === time || last.tick === tick)) {
       camera.frames = [];
@@ -617,8 +704,6 @@ export function createCrewScheduler(predictBatch, post, fail) {
       camera.interrupted = seq - 1;
       post({ type: 'crew_restart', robot_id: id, generation: gen, frame_seq: seq });
     }
-    const rgb = new Uint8Array(FRAME_BYTES);
-    for (let i = 0; i < rgb.length; i++) rgb[i] = binary.charCodeAt(i);
     camera.frames.push({ rgb, seq, time, tick, speed });
     if (camera.frames.length !== CLIP) return;
     if (camera.pending)
@@ -651,7 +736,10 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof Dedicat
       state = 'loading';
       loadModel(packet, post)
         .then((predict) => {
-          handle = createCrewScheduler(predict, post, fail);
+          handle = createCrewScheduler(predict, post, fail, {
+            realtime: packet.realtime === true && !!predict.precision,
+            manifestSha256: packet.manifest_sha256,
+          });
           state = 'ready';
           post({
             type: 'ready',
@@ -659,6 +747,8 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof Dedicat
             model_source: 'badas3-webgpu',
             model_id: MODEL,
             device: 'webgpu',
+            precision: predict.precision ?? 'fp32',
+            manifest_sha256: packet.manifest_sha256,
             checkpoint_sha256: CHECKPOINT,
             crew: {
               protocol: 'frob.kitchen.crew/1',

@@ -87,7 +87,7 @@ pub fn handle_json_rpc_line(raw: &str, cfg: &ServerConfig) -> Result<Option<Stri
         "initialize" => handle_initialize(&req_id, &params)?,
         "ping" => encode_result(&req_id, Tree::Obj(vec![]))?,
         "tools/list" => handle_tools_list(&req_id, &params, cfg)?,
-        "tools/call" => handle_tools_call(&req_id, &params, cfg)?,
+        "tools/call" => handle_tools_call(&req_id, &params)?,
         "resources/list" => handle_resources_list(&req_id)?,
         "resources/read" => handle_resources_read(&req_id, &params)?,
         other => encode_error(&req_id, -32601, &format!("Method not found: {other}"))?,
@@ -457,6 +457,19 @@ fn handle_initialize(req_id: &Tree, params: &Tree) -> Result<String, String> {
     encode_result(req_id, result)
 }
 
+fn tag_filter<'a>(params: &'a Tree, name: &str) -> Result<BTreeSet<&'a str>, String> {
+    let Some(value) = params.get(name) else {
+        return Ok(BTreeSet::new());
+    };
+    let invalid = || format!("Invalid params: `{name}` must be an array of strings");
+    value
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|item| item.as_str().ok_or_else(invalid))
+        .collect()
+}
+
 fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result<String, String> {
     // Validate static <=7-tool cluster definitions against `frob_verbs::registry::VERBS`.
     let clusters = all_clusters();
@@ -470,29 +483,13 @@ fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
 
     let registry = embedded_registry().map_err(|e| format!("embedded refusal registry: {e}"))?;
 
-    let include_tags: BTreeSet<String> = match params.get("includeTags") {
-        None => BTreeSet::new(),
-        Some(Tree::Arr(arr)) => {
-            let mut tags = BTreeSet::new();
-            for item in arr {
-                let Some(s) = item.as_str() else {
-                    return encode_error(
-                        req_id,
-                        -32602,
-                        "Invalid params: `includeTags` elements must be strings",
-                    );
-                };
-                tags.insert(s.to_owned());
-            }
-            tags
-        }
-        Some(_) => {
-            return encode_error(
-                req_id,
-                -32602,
-                "Invalid params: `includeTags` must be an array of strings",
-            );
-        }
+    let include_tags = match tag_filter(params, "includeTags") {
+        Ok(tags) => tags,
+        Err(message) => return encode_error(req_id, -32602, &message),
+    };
+    let exclude_tags = match tag_filter(params, "excludeTags") {
+        Ok(tags) => tags,
+        Err(message) => return encode_error(req_id, -32602, &message),
     };
 
     let cluster_filter = cfg
@@ -519,10 +516,14 @@ fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
             continue;
         }
         let tags = entry.tags();
-        if !include_tags.is_empty() && !tags.iter().any(|t| include_tags.contains(t)) {
+        if !include_tags
+            .iter()
+            .all(|&wanted| tags.iter().any(|tag| tag == wanted))
+            || tags.iter().any(|tag| exclude_tags.contains(tag.as_str()))
+        {
             continue;
         }
-        tools.push(build_tool_descriptor(entry, registry)?);
+        tools.push(build_tool_descriptor(entry, registry, tags)?);
     }
 
     if cfg.advertise_verb_invoke && include_tags.is_empty() {
@@ -535,6 +536,7 @@ fn handle_tools_list(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
 fn build_tool_descriptor(
     entry: &VerbEntry,
     registry: &frob_core::registry::refusals::RefusalRegistry,
+    tags: Vec<String>,
 ) -> Result<Tree, String> {
     let raw_in = lookup_input_schema(entry.name)
         .ok_or_else(|| format!("missing embedded input schema for `{}`", entry.name))?;
@@ -552,7 +554,6 @@ fn build_tool_descriptor(
         .map_err(|e| format!("specialize output schema for `{}`: {e}", entry.name))?;
 
     let desc = entry.short_doc_with(raw_in, registry);
-    let tags = entry.tags();
     let ann = entry.annotations();
     let refusals: Vec<Tree> = entry
         .all_refusals_with(raw_in, registry)
@@ -625,7 +626,7 @@ fn build_verb_invoke_descriptor() -> Tree {
     ])
 }
 
-fn handle_tools_call(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result<String, String> {
+fn handle_tools_call(req_id: &Tree, params: &Tree) -> Result<String, String> {
     let Some(tool_raw) = params.get("name").and_then(Tree::as_str) else {
         return encode_error(req_id, -32602, "Invalid params: missing string `name`");
     };
@@ -684,8 +685,7 @@ fn handle_tools_call(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
         (found, raw_args)
     };
 
-    let wire_env =
-        dispatch_verb_in_process_with_session(entry, call_args, cfg.bearer_token.as_deref())?;
+    let wire_env = dispatch_verb_in_process(entry, call_args)?;
     let env_json = wire_env.as_str().to_owned();
     let exit_code = wire_env.exit().code();
     let is_error = !matches!(exit_code, 0 | 2 | 8);
@@ -706,16 +706,7 @@ fn handle_tools_call(req_id: &Tree, params: &Tree, cfg: &ServerConfig) -> Result
 
 /// Dispatch `entry` live through `frob_verbs::dispatch::InProcess` (`handler_table()`),
 /// matching `crates/frob-cli/src/main.rs` validation and execution path.
-#[allow(dead_code)]
 pub fn dispatch_verb_in_process(entry: &VerbEntry, args: Tree) -> Result<WireEnvelope, String> {
-    dispatch_verb_in_process_with_session(entry, args, None)
-}
-
-fn dispatch_verb_in_process_with_session(
-    entry: &VerbEntry,
-    args: Tree,
-    fallback_session: Option<&str>,
-) -> Result<WireEnvelope, String> {
     let registry = embedded_registry().map_err(|e| format!("embedded refusal registry: {e}"))?;
     let raw = lookup_input_schema(entry.name)
         .ok_or_else(|| format!("missing embedded input schema for `{}`", entry.name))?;
@@ -750,14 +741,9 @@ fn dispatch_verb_in_process_with_session(
         envelope_scope: str_arg("envelope_scope"),
     };
 
-    let session = env::var("FROB_SESSION")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            fallback_session
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned)
-        });
+    // BD-138: only the local selector identifies a session. The HTTP
+    // bearer is checked by the transport and must never select a record.
+    let session = env::var("FROB_SESSION").ok();
     let registries_root = env::var_os("FROB_REGISTRIES_ROOT")
         .map(PathBuf::from)
         .filter(|p| p.is_dir());

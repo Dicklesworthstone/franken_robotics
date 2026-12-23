@@ -6,6 +6,7 @@
 //! unknown-tool refusal, `FROB-REF-802` misspelt-parameter refusal, `verb_invoke` wrapper,
 //! and `frob://docs/clusters` resource (`BD-023`, `NJL-02`, `NJL-06`).
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
@@ -159,6 +160,132 @@ fn stdio_live_tools_list_in_process_dispatch_unknown_tool_and_clusters_resource(
 }
 
 #[test]
+fn stdio_list_filters_include_all_exclude_any_and_preserve_base_tools() {
+    let mut child = Command::new(MCP_BIN)
+        .args(["--stdio", "--clusters", "all", "--with-verb-invoke"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn stdio tag-filter server");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut list = |params: &str| {
+        let req = format!(r#"{{"jsonrpc":"2.0","id":17,"method":"tools/list","params":{params}}}"#);
+        let reply = rpc_roundtrip(&mut stdin, &mut stdout, &req);
+        assert_eq!(reply.get("id").and_then(Tree::as_int53), Some(17));
+        reply
+    };
+    let tasks: BTreeSet<_> = VERBS
+        .iter()
+        .flat_map(|entry| entry.task_clusters.iter().copied())
+        .filter(|t| *t != "base")
+        .collect();
+    assert!(tasks.contains("orient"));
+    for task in tasks {
+        let tag = format!("task:{task}");
+        let reply = list(&format!(r#"{{"includeTags":["{tag}","{tag}"]}}"#));
+        let expected: Vec<_> = VERBS
+            .iter()
+            .filter(|entry| entry.task_clusters == ["base"] || entry.task_clusters.contains(&task))
+            .map(|entry| entry.tool_name())
+            .collect();
+        assert_eq!(listed_names(&reply), expected, "{task}");
+        for tool in listed_tools(&reply) {
+            let tags = tool.get("tags").and_then(Tree::as_array).unwrap();
+            assert_eq!(
+                tags.iter()
+                    .filter(|t| t.as_str() == Some(tag.as_str()))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    for (params, names) in [
+        (
+            r#"{"includeTags":["cluster:operator","kind:mutate"]}"#,
+            vec![],
+        ),
+        (
+            r#"{"includeTags":["cluster:session","kind:read"]}"#,
+            vec!["session_show"],
+        ),
+        (
+            r#"{"includeTags":["cluster:session"],"excludeTags":["kind:run","kind:mutate"]}"#,
+            vec!["session_show"],
+        ),
+        (
+            r#"{"includeTags":["task:orient","cluster:session"],"excludeTags":["task:base","kind:run"]}"#,
+            vec!["session_show"],
+        ),
+        (
+            r#"{"includeTags":["task:orient"],"excludeTags":["task:orient"]}"#,
+            vec![],
+        ),
+        (r#"{"includeTags":["task:no-such-task"]}"#, vec![]),
+    ] {
+        assert_eq!(listed_names(&list(params)), names, "{params}");
+    }
+    let base = list(r#"{"includeTags":["task:base"]}"#);
+    let registered_base: Vec<_> = VERBS
+        .iter()
+        .filter(|entry| entry.task_clusters == ["base"])
+        .map(|entry| entry.tool_name())
+        .collect();
+    assert!(listed_names(&base).contains(&"session_focus"));
+    assert_eq!(listed_names(&base), registered_base);
+    for params in [
+        r#"{"includeTags":null}"#,
+        r#"{"includeTags":["cluster:wm",42]}"#,
+        r#"{"excludeTags":"kind:read"}"#,
+        r#"{"excludeTags":[false]}"#,
+    ] {
+        let reply = list(params);
+        assert_eq!(
+            reply
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(Tree::as_int53),
+            Some(-32602),
+            "{params}"
+        );
+        assert!(reply.get("result").is_none());
+    }
+    let all = list("{}");
+    let empty = list(r#"{"includeTags":[],"excludeTags":[]}"#);
+    assert_eq!(all, empty);
+    let names = listed_names(&all);
+    assert_eq!(names.len(), VERBS.len() + 1);
+    assert_eq!(names.last(), Some(&"verb_invoke"));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    // A matching request tag cannot broaden an explicit launch filter.
+    let once = Command::new(MCP_BIN).args([
+        "--clusters", "operator", "--stdio-once",
+        r#"{"jsonrpc":"2.0","id":18,"method":"tools/list","params":{"includeTags":["kind:mutate"]}}"#,
+    ]).output().unwrap();
+    assert!(once.status.success());
+    let reply = Tree::parse(once.stdout.as_slice().trim_ascii()).unwrap();
+    assert!(listed_tools(&reply).is_empty());
+}
+
+fn listed_tools(reply: &Tree) -> &[Tree] {
+    reply
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(Tree::as_array)
+        .expect("tools/list reply")
+}
+
+fn listed_names(reply: &Tree) -> Vec<&str> {
+    listed_tools(reply)
+        .iter()
+        .map(|tool| tool.get("name").and_then(Tree::as_str).unwrap())
+        .collect()
+}
+
+#[test]
 fn stdio_once_and_loopback_http_transport_work_end_to_end() {
     // 1. --stdio-once mode (used by scripts/e2e/verbs_registry_schema.sh Stage 4)
     let once = Command::new(MCP_BIN)
@@ -183,13 +310,14 @@ fn stdio_once_and_loopback_http_transport_work_end_to_end() {
         std::process::id()
     ));
     let mut server = Command::new(MCP_BIN)
+        .env_remove("FROB_SESSION_TOKEN")
         .args([
             "--http",
             "127.0.0.1:0",
             "--clusters",
             "all",
             "--max-requests",
-            "1",
+            "2",
             "--port-file",
         ])
         .arg(&port_file)
@@ -237,10 +365,21 @@ fn stdio_once_and_loopback_http_transport_work_end_to_end() {
         Some("capabilities")
     );
 
+    let body = r#"{"jsonrpc":"2.0","id":11,"method":"tools/list","params":{"includeTags":["cluster:session","kind:mutate"],"excludeTags":["task:housekeeping"]}}"#;
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let response = raw_http_exchange(&addr, req.as_bytes());
+    assert!(response.starts_with("HTTP/1.1 200 "));
+    let (_, payload) = response.split_once("\r\n\r\n").unwrap();
+    let filtered = Tree::parse(payload.as_bytes()).unwrap();
+    assert_eq!(listed_names(&filtered), ["session_focus"]);
+
     let status = server.wait().expect("wait http server");
     assert!(
         status.success(),
-        "frob-mcp --http --max-requests 1 should exit 0"
+        "frob-mcp --http --max-requests 2 should exit 0"
     );
 }
 
@@ -645,6 +784,89 @@ fn http_rejects_missing_content_length_duplicate_auth_and_enforces_bearer() {
 }
 
 #[test]
+fn stdio_transport_credentials_never_choose_a_local_session() {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let state = std::env::temp_dir().join(format!(
+        "frob_mcp_session_selector_{}_{timestamp}.json",
+        std::process::id()
+    ));
+    let call = |request: &str, bearer: &str, selector: Option<&str>| {
+        let mut cmd = Command::new(MCP_BIN);
+        cmd.env("FROB_SESSION_STATE", &state)
+            .env("FROB_SESSION_TOKEN", bearer)
+            .env_remove("FROB_SESSION");
+        if let Some(sid) = selector {
+            cmd.env("FROB_SESSION", sid);
+        }
+        let output = cmd.args(["--stdio-once", request]).output().unwrap();
+        assert!(output.status.success());
+        Tree::parse(output.stdout.as_slice().trim_ascii())
+            .unwrap()
+            .get("result")
+            .and_then(|r| r.get("structuredContent"))
+            .expect("session tool envelope")
+            .clone()
+    };
+    let open = |name: &str| {
+        let request = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"session_open","arguments":{{"namespace":"{name}","idempotency_key":"{name}"}}}}}}"#
+        );
+        call(&request, "transport-only", None)
+            .get("result")
+            .and_then(|r| r.get("session"))
+            .and_then(Tree::as_str)
+            .expect("session identifier")
+            .to_owned()
+    };
+    let alpha = open("alpha");
+    let beta = open("beta");
+    assert_ne!(alpha, beta);
+    let before = std::fs::read(&state).unwrap();
+    for tool in ["session_open", "session_close"] {
+        let request = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"{tool}","arguments":{{}}}}}}"#
+        );
+        let reply = call(&request, "transport-only", None);
+        let refusal = reply.get("refusal").expect("missing mutation key");
+        assert_eq!(
+            refusal.get("code").and_then(Tree::as_str),
+            Some("FROB-REF-805")
+        );
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some("/idempotency_key")
+        );
+        assert_eq!(std::fs::read(&state).unwrap(), before);
+    }
+    let show = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session_show","arguments":{}}}"#;
+    for (bearer, selector, namespace) in [
+        ("transport-only", None, "beta"),
+        (alpha.as_str(), None, "beta"),
+        (beta.as_str(), Some(alpha.as_str()), "alpha"),
+    ] {
+        let reply = call(show, bearer, selector);
+        let result = reply.get("result").expect("show local session");
+        assert_eq!(
+            result.get("namespace").and_then(Tree::as_str),
+            Some(namespace)
+        );
+    }
+    let bad = call(show, &beta, Some("s:ffffffffffffffff"));
+    let refusal = bad.get("refusal").expect("missing local selector");
+    assert_eq!(
+        refusal.get("code").and_then(Tree::as_str),
+        Some("FROB-REF-802")
+    );
+    assert_eq!(
+        refusal.get("pointer").and_then(Tree::as_str),
+        Some("/session")
+    );
+}
+
+#[test]
 fn stdio_dispatches_session_lifecycle_sim_estimate_and_eval_rank_agreement() {
     let state_file = std::env::temp_dir().join(format!(
         "frob_mcp_session_state_{}.json",
@@ -652,6 +874,8 @@ fn stdio_dispatches_session_lifecycle_sim_estimate_and_eval_rank_agreement() {
     ));
     let mut child = Command::new(MCP_BIN)
         .env("FROB_SESSION_STATE", &state_file)
+        .env_remove("FROB_SESSION")
+        .env("FROB_SESSION_TOKEN", "transport-only")
         .args(["--stdio", "--clusters", "all"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

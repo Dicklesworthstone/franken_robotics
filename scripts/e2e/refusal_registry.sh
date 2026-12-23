@@ -94,10 +94,22 @@ if sys.argv[3] == "named" and result["interims"] != registry["interims"]:
   e2e_assert_eq "schema_${1}_registry_content" "${E2E_LAST_EXIT}" "0"
 }
 
+# can_raise <bin> <code> <verb words...>: the binary links the verb and its help lists the code.
+# Presence comes from `capabilities`, which never refuses: asking an absent verb for its help
+# returns FROB-REF-801, and the runner counts any refusal it was not told to expect as a failure.
 can_raise() {
-  local code="$1"
-  shift
-  e2e_cmd --name "capability_${code}" --expect-exit 0,3 -- "${FROB_BIN}" "$@" --help --json
+  local bin="$1" code="$2"
+  shift 2
+  local verb
+  verb="$(IFS=.; echo "$*")"
+  "${bin}" capabilities --json | python3 -c '
+import json
+import sys
+
+rows = json.load(sys.stdin)["result"]["capabilities"]
+sys.exit(not any(row.get("verb") == sys.argv[1] and row.get("linked") for row in rows))
+' "${verb}" || return 1
+  e2e_cmd --name "capability_${code}" -- "${bin}" "$@" --help --json
   [ "${E2E_LAST_EXIT}" = 0 ] && python3 -c '
 import json
 import sys
@@ -115,14 +127,19 @@ if [ -n "${FROB_BIN:-}" ] && [ -x "${FROB_BIN}" ]; then
 
   e2e_step "stage3_refusal_provocations" "Require the registered code and exit from each available raising site"
   e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" schema n35-33-unknown-schema --json
-  if can_raise FROB-REF-103 design check; then
+  if can_raise "${FROB_BIN}" FROB-REF-103 design check; then
     fixture="${E2E_REPO_ROOT}/crates/frob-conformance/fixtures/design_golden/42_ref_dup_key.fbot"
     e2e_expect_refusal FROB-REF-103 3 -- "${FROB_BIN}" design check "${fixture}" --json
   else
     e2e_skip "capability absent: design.check FROB-REF-103 (N14-REF)"
   fi
-  if can_raise FROB-REF-761 sim run; then
-    e2e_expect_refusal FROB-REF-761 4 -- "${FROB_BIN}" sim run @fixture:envelope-two-device --key "$(e2e_key ref761)" --json
+  # sim.run admits through the referee group only; a default build answers FROB-REF-790. The
+  # E0 envelope allows one hour of wall time, and the referee reserves 60 s plus one minute per
+  # simulated second, so 100 s asks for 6,060 s and is refused at admission, before any work.
+  if [ -z "${FROB_REFEREE_BIN:-}" ] || [ ! -x "${FROB_REFEREE_BIN}" ]; then
+    e2e_skip "binary absent: FROB_REFEREE_BIN for sim.run FROB-REF-761 (N36-20)"
+  elif can_raise "${FROB_REFEREE_BIN}" FROB-REF-761 sim run; then
+    e2e_expect_refusal FROB-REF-761 4 -- "${FROB_REFEREE_BIN}" sim run g1 --tier referee --seconds 100 --key "$(e2e_key ref761)" --json
   else
     e2e_skip "capability absent: sim.run FROB-REF-761 (N36-20)"
   fi

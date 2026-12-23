@@ -277,6 +277,24 @@ impl<'a> BetDecisionContext<'a> {
 /// Convert a parsed [`Register`] into a [`GateSnapshot`] for [`verdict_at`] (`N00-28`).
 #[must_use]
 pub fn snapshot_from_register(register: &Register, exit_ms: &str) -> GateSnapshot {
+    snapshot_from_register_at(
+        register,
+        exit_ms,
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .as_path(),
+        None,
+    )
+}
+
+/// Read only the cited local receipts below the same root as the gate register.
+#[must_use]
+pub fn snapshot_from_register_at(
+    register: &Register,
+    exit_ms: &str,
+    root: &Path,
+    bets: Option<&BetRegister>,
+) -> GateSnapshot {
     let mut snap = GateSnapshot::default();
     for g in &register.gates {
         if g.is_kill() {
@@ -326,13 +344,8 @@ pub fn snapshot_from_register(register: &Register, exit_ms: &str) -> GateSnapsho
                 recorded_date: p.recorded.date.clone(),
                 recorded_session: p.recorded.session.clone(),
                 implemented_by: p.recorded.implemented_by.clone(),
-                controls_caught: None,
-                measured_values: BTreeMap::new(),
-                tenfold_verdict: None,
-                advantage_not_established: false,
-                schedule: None,
-                class_observations: BTreeMap::new(),
-                class_report_pending: !p.receipt.is_empty(),
+                receipt: p.receipt.clone(),
+                ..GatePartRecord::default()
             });
         }
         let default_ms = g
@@ -352,6 +365,20 @@ pub fn snapshot_from_register(register: &Register, exit_ms: &str) -> GateSnapsho
                 parts,
             },
         );
+    }
+    if let Some(bets) = bets {
+        snap.resolve_receipts(root, bets);
+    } else {
+        match crate::bets::evidence::registry(root) {
+            Ok(registry) => snap.resolve_receipts(root, &registry),
+            Err(e) => {
+                for (id, gate) in &mut snap.gates {
+                    for part in &mut gate.parts {
+                        part.evidence_error = Some(format!("{id}: {e}"));
+                    }
+                }
+            }
+        }
     }
     snap
 }
@@ -878,7 +905,10 @@ pub fn bet_status_from_register(
     live_adrs: Option<BTreeSet<String>>,
     variant_excluded_gates: BTreeMap<String, String>,
 ) -> BetExitRowReport {
-    let snap = snapshot_from_register(register, exit_ms);
+    let snap = match root {
+        Some(path) => snapshot_from_register_at(register, exit_ms, path, None),
+        None => snapshot_from_register(register, exit_ms),
+    };
     let ctx = BetDecisionContext::from_register(
         register,
         exit_ms,
@@ -1629,12 +1659,24 @@ mod tests {
             vec!["NC-0200"],
             Some(true),
             "0.72",
-            &[("baseline_traverse_fraction", "0.72")],
+            &[],
         );
+        snap.gates.get_mut("GATE-REFLEX-02").unwrap().parts[0]
+            .class_observations
+            .insert(
+                "quadruped".to_owned(),
+                ClassObservation {
+                    measured_values: BTreeMap::from([(
+                        "baseline_traverse_fraction".to_owned(),
+                        "0.72".to_owned(),
+                    )]),
+                    ..Default::default()
+                },
+            );
         let ctx = BetDecisionContext::from_snapshot(&snap, None);
         assert!(matches!(
             verdict_at(bet06, &snap, Some("M3")),
-            Verdict::Falsified { .. }
+            Verdict::HeldInPart { classes } if classes["quadruped"].is_falsified()
         ));
         let rep = bet_status(bet06, &snap, &ctx, "M3");
         assert_eq!(rep.exit_state.kind_str(), "open");

@@ -119,12 +119,99 @@ fn check_cards(ctx: &mut Ctx) -> Outcome {
     }
 }
 
-/// Expose the exact card checks to the G1 gate filter even before the study.
+// Independently solve the vertical force and zero moment equations using
+// the auditor's arithmetic. Do not reuse the host's D.6 formula or verdict.
+fn audit_midpoint() -> Result<String, Box<dyn std::error::Error>> {
+    use frob_cert::rational::Rational as Q;
+    let one = Q::one();
+    let two = Q::from_i64(2);
+    let a = (Q::from_i64(0), Q::from_i64_pair(19, 10)?);
+    let b = (Q::from_i64_pair(9, 10)?, Q::one());
+    let mid = (a.0.add(&b.0)?.div(&two)?, a.1.add(&b.1)?.div(&two)?);
+    let mut answer = String::new();
+    for ((shift, load), expected, feasible) in [
+        (a, "19/20", true),
+        (b, "19/20", true),
+        (mid, "841/800", false),
+    ] {
+        let left = one.negate().sub(&shift)?;
+        let right = one.sub(&shift)?;
+        let positive = left.negate().mul(&load)?.div(&right.sub(&left)?)?;
+        let negative = load.sub(&positive)?;
+        let moment = left.mul(&negative)?.add(&right.mul(&positive)?)?;
+        let inside = !negative.is_negative()
+            && !positive.is_negative()
+            && negative <= one
+            && positive <= one;
+        answer = positive.to_slash_string();
+        if !moment.is_zero() || inside != feasible || answer != expected {
+            return Err(format!("KA-101: load {load}, offset {shift}, pair forces {negative}, {positive}, moment {moment}").into());
+        }
+    }
+    Ok(answer)
+}
+
+fn auditor_force(_: &mut Ctx) -> Outcome {
+    match audit_midpoint() {
+        Err(e) => Outcome::fail(e.to_string()),
+        Ok(force) => Outcome::Pass {
+            measured: Some(crate::tiers::Measured::exact(
+                "midpoint force",
+                force,
+                "N",
+                "841/800",
+            )),
+            determinism: Some(frob_core::evidence::DetClass::D0Exact),
+            synthetic: true,
+        },
+    }
+}
+
+// This is a local digest check only. N25b-06 step 11 requires the receipt
+// assembled from the two-host run and its self-test.
+fn local_digests(ctx: &mut Ctx) -> Outcome {
+    use frob_cert::{
+        blake3,
+        json::{parse_canonical, serialize_canonical},
+        limits::COMPILED_LIMITS,
+    };
+    for file in [
+        "stance_inclusion.frobcert",
+        "docking_open_threshold.frobcert",
+    ] {
+        let path = ctx
+            .workspace_root
+            .join("crates/frob-cert/tests/golden")
+            .join(file);
+        let bytes = match std::fs::read(&path) {
+            Ok(v) => v,
+            Err(e) => return Outcome::fail(format!("{}: {e}", path.display())),
+        };
+        let doc = match parse_canonical(&bytes, &COMPILED_LIMITS) {
+            Ok(d) => d,
+            Err(e) => return Outcome::fail(format!("{file}: {e}")),
+        };
+        let replay = serialize_canonical(&doc);
+        let expected = frob_core::id::hash_blob(&bytes).to_hex();
+        if replay.as_bytes() != bytes
+            || blake3::to_hex(&blake3::hash(replay.as_bytes())) != expected
+        {
+            return Outcome::fail(format!(
+                "{file}: auditor serialization or digest differs from host"
+            ));
+        }
+    }
+    Outcome::Obligation {
+        reason:"N25b-06 requires the independent GPU-free host, every certified cell, wall time and the two-host digest comparison".into(),
+    }
+}
+
+/// Expose the card checks, the auditor's KA-101 and the local bundle comparison.
 pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     let mut entries = base.entries().to_vec();
-    entries.push(Entry {
+    let cards = Entry {
         id: "augur:amendment-cards@host",
-        tier: Tier::G1KnownAnswers,
+        tier: base.tier(),
         site: Site::Host,
         gates: &[GATE],
         controls: &[CASES[0].0, CASES[1].0, CASES[2].0],
@@ -132,7 +219,28 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         budget: Budget::DEFAULT,
         target_count: None,
         run: check_cards,
-    });
+    };
+    match base.tier() {
+        Tier::G1KnownAnswers => entries.extend([
+            cards,
+            Entry {
+                id: "ka:KA-101@auditor",
+                site: Site::Auditor,
+                gates: &["GATE-AUGUR-05"],
+                controls: &["NC-2753"],
+                run: auditor_force,
+                ..cards
+            },
+        ]),
+        Tier::G5Determinism => entries.push(Entry {
+            id: "augur:bundle-digests@host",
+            gates: &["GATE-AUGUR-05"],
+            controls: &["NC-2754", "NC-2755", "NC-2756"],
+            run: local_digests,
+            ..cards
+        }),
+        _ => return Ok(base),
+    }
     TierTable::new(base.tier(), &entries)?
         .with_controls(base.controls())
         .with_extensions(base.extensions())
@@ -230,6 +338,51 @@ mod tests {
                 score(truth, &good),
                 ControlEval::DidNotFail { .. }
             ));
+        }
+    }
+
+    #[test]
+    fn augur_auditor_solves_the_balance_and_local_digests_do_not_certify_two_hosts() {
+        for (base, site) in [
+            (builtins::g1_table(), Site::Auditor),
+            (builtins::g5_table(), Site::Host),
+        ] {
+            let table = base.and_then(extend).expect("Augur table");
+            let opts = RunOptions {
+                filter: Some("GATE-AUGUR-05".into()),
+                milestone: Milestone::M1,
+                ..RunOptions::from_env()
+            };
+            let selected = select_entries(&table, &opts).expect("gate filter");
+            let entry = selected
+                .entries
+                .iter()
+                .find(|e| e.site == site)
+                .expect("site");
+            let mut ctx = Ctx {
+                seed: 0,
+                tier: table.tier(),
+                site,
+                milestone: entry.milestone,
+                workspace_root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+                requested_count: None,
+                target_count: None,
+            };
+            let result = (entry.run)(&mut ctx);
+            if site == Site::Auditor {
+                assert_eq!(entry.id, "ka:KA-101@auditor");
+                assert!(
+                    matches!(&result, Outcome::Pass {measured:Some(m),synthetic:true,..} if m.met && m.value=="841/800"),
+                    "{result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&result,Outcome::Obligation{reason} if reason.contains("N25b-06")),
+                    "{result:?}"
+                );
+                ctx.workspace_root.push("registries/gates.toml");
+                assert!(matches!((entry.run)(&mut ctx), Outcome::Fail { .. }));
+            }
         }
     }
 

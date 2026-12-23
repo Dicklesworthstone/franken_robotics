@@ -414,6 +414,8 @@ impl Default for Budget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measured {
     pub(crate) parity: Option<crate::parity::Comparison>,
+    /// Optional bet class or device family for a scoped measurement.
+    pub class: Option<String>,
     pub name: String,
     pub value: String,
     pub unit: String,
@@ -424,6 +426,13 @@ pub struct Measured {
 }
 
 impl Measured {
+    /// Scope this measurement to one class registered for its bet.
+    #[must_use]
+    pub fn for_class(mut self, class: impl Into<String>) -> Self {
+        self.class = Some(class.into());
+        self
+    }
+
     /// Construct a passing exact measurement (value meets threshold).
     #[must_use]
     pub fn exact(
@@ -434,6 +443,7 @@ impl Measured {
     ) -> Self {
         Self {
             parity: None,
+            class: None,
             name: name.into(),
             value: value.into(),
             unit: unit.into(),
@@ -458,6 +468,7 @@ impl Measured {
         let threshold = format!("{} {b}", op.as_str());
         Self {
             parity: None,
+            class: None,
             name: name.into(),
             value: value.into(),
             unit: unit.into(),

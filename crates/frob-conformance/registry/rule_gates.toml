@@ -325,6 +325,26 @@ gates = ["INT-FLN-01", "INT-FLN-02"]
 source = "gates.toml:claim_id"
 
 [[rule]]
+id = "INV-SUITE-01"
+gates = ["INT-FSIM-11"]
+source = "gates.toml:claim_id"
+
+[[rule]]
+id = "INV-SUITE-02"
+gates = ["INT-ASUP-01", "INT-FMCP-01"]
+source = "gates.toml:claim_id"
+
+[[rule]]
+id = "INV-SUITE-03"
+gates = ["INT-CUDA-01", "INT-FNP-01", "INT-FNP-02", "INT-FSIM-01", "INT-FSIM-02", "INT-FSIM-03", "INT-FSIM-04", "INT-FSIM-05", "INT-FSIM-06", "INT-FSIM-07", "INT-FSIM-08", "INT-FSIM-09", "INT-FSIM-10", "INT-FSIM-16", "INT-FSQL-01", "INT-FSQL-02", "INT-FSYM-01", "INT-FSYM-02", "INT-FT-01", "INT-FT-02", "INT-TOOLCHAIN-01"]
+source = "gates.toml:claim_id"
+
+[[rule]]
+id = "INV-SUITE-05"
+gates = ["INT-FSIM-18"]
+source = "gates.toml:claim_id"
+
+[[rule]]
 id = "PO-ATEL-01"
 gates = ["GATE-ATEL-13"]
 source = "obligations.toml"

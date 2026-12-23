@@ -479,6 +479,86 @@ fn verdict_held_requires_caught_control() {
     );
 }
 
+#[test]
+fn passed_gates_without_values_cannot_hold_any_registered_bet() {
+    let bets = load_live_bets();
+    assert_eq!(bets.bets.len(), 39);
+    let mut incorrect = Vec::new();
+    for bet in &bets.bets {
+        let mut snap = GateSnapshot::default();
+        for id in &bet.deciding_gates {
+            let mut part = passing_part("M7", "all checks passed", &[]);
+            if bet.per_class {
+                part.class_observations
+                    .insert(bet.classes[0].clone(), ClassObservation::default());
+            }
+            snap.gates
+                .insert(id.clone(), make_gate(id, "M7", "pass", &["NC-0001"], part));
+        }
+        let v = verdict_at(bet, &snap, Some("M7"));
+        if v.is_held() {
+            incorrect.push(bet.id.clone());
+        }
+    }
+    assert!(
+        incorrect.is_empty(),
+        "held without measurements: {incorrect:?}"
+    );
+}
+
+#[test]
+fn due_quantities_require_their_own_source_even_if_every_gate_passed() {
+    let bets = load_live_bets();
+    for id in ["BET-09", "BET-03", "BET-06"] {
+        let bet = bets.get(id).expect(id);
+        let clause = &bet.falsifier[0];
+        let mut snap = GateSnapshot::default();
+        for gate in &bet.deciding_gates {
+            let mut part = passing_part("M3", "the text says 0.79", &[]);
+            if bet.per_class {
+                part.measured_values
+                    .insert(clause.quantity.clone(), "1".to_owned());
+                part.class_observations
+                    .insert("quadruped".to_owned(), ClassObservation::default());
+            } else if gate != &clause.source {
+                // Another gate cannot supply the source measurement.
+                part.measured_values
+                    .insert(clause.quantity.clone(), "0.79".to_owned());
+            }
+            snap.gates.insert(
+                gate.clone(),
+                make_gate(gate, "M3", "pass", &["NC-0001"], part),
+            );
+        }
+        let read = verdict_at(bet, &snap, Some("M3"));
+        let result = match &read {
+            Verdict::HeldInPart { classes } => &classes["quadruped"],
+            other => other,
+        };
+        let expected = format!("{} is not recorded at {}", clause.quantity, clause.source);
+        assert!(
+            matches!(result, Verdict::Untested { reason } if reason.contains(&expected)),
+            "{id}: {read:?}"
+        );
+    }
+
+    let bet = bets.get("BET-01").expect("BET-01");
+    let clause = &bet.falsifier[0];
+    let mut snap = GateSnapshot::default();
+    for gate in &bet.deciding_gates {
+        let mut part = passing_part("M2", "wrong unit not inferred from text", &[]);
+        if *gate == clause.source {
+            part.measured_values
+                .insert(clause.quantity.clone(), "99".to_owned());
+        }
+        snap.gates.insert(
+            gate.clone(),
+            make_gate(gate, "M2", "pass", &["NC-0001"], part),
+        );
+    }
+    assert_eq!(only_clause(&verdict(bet, &snap)).quantity, clause.quantity);
+}
+
 // ============================================================================
 // 8. verdict_falsified_on_clause
 // ============================================================================
@@ -757,7 +837,11 @@ fn import_lane_no_claim_is_untested_no_data() {
             "M5",
             "exact",
             &["NC-0001"],
-            passing_part("M5", "rehearsal ok", &[]),
+            passing_part(
+                "M5",
+                "rehearsal ok",
+                &[("band_issued_for_unbuilt_design", "0")],
+            ),
         ),
     );
     snap.gates.insert(
@@ -767,7 +851,11 @@ fn import_lane_no_claim_is_untested_no_data() {
             "M5",
             "drift ok",
             &["NC-0001"],
-            passing_part("M5", "drift ok", &[]),
+            passing_part(
+                "M5",
+                "drift ok",
+                &[("band_issued_after_exchangeability_alarm", "0")],
+            ),
         ),
     );
     snap.gates.insert(
@@ -1167,10 +1255,10 @@ fn tournament_classes_and_deciding_sources_are_closed_at_load() {
     );
     assert!(refused("scope = \"bet\"", "scope = \"all\"").contains("invalid clause scope"));
     assert!(refused("due = \"M7\"", "due = \"M9\"").contains("due milestone"));
-    assert!(refused("added = true", "added = false").contains("old_threshold"));
-    assert!(
-        refused("added = true", "added = true\nold_threshold = \"0\"").contains("old_threshold")
-    );
+    // Match an entire assignment. The registry header also explains `added = true`.
+    let added = "\nadded = true\n";
+    assert!(refused(added, "\nadded = false\n").contains("old_threshold"));
+    assert!(refused(added, "\nadded = true\nold_threshold = \"0\"\n").contains("old_threshold"));
 }
 
 #[test]
@@ -1211,6 +1299,10 @@ fn tournament_amendments_precede_measurement_and_preserve_log_recovery() {
         for gid in &bet.deciding_gates {
             let mut p = passing_part("M7", "log recovery", &[]);
             let mut obs = ClassObservation::default();
+            if gid == "GATE-TENFOLD-06" {
+                obs.measured_values
+                    .insert("composed_incumbent_time_ratio".to_owned(), "2".to_owned());
+            }
             if gid == &recovery.source {
                 obs.measured_values
                     .insert(recovery.quantity.clone(), ratio.to_owned());
@@ -1330,10 +1422,13 @@ fn gate_failed_short_of_falsifier() {
                 status: GateStatus::Fail,
                 measured: "0.62".to_owned(),
                 controls_caught: Some(true),
-                measured_values: BTreeMap::from([(
-                    "mixed_batch_ratio".to_owned(),
-                    "0.62".to_owned(),
-                )]),
+                measured_values: BTreeMap::from([
+                    ("mixed_batch_ratio".to_owned(), "0.62".to_owned()),
+                    (
+                        "incumbent_loss_both_metrics_flag".to_owned(),
+                        "0".to_owned(),
+                    ),
+                ]),
                 ..GatePartRecord::default()
             },
         ),
@@ -1378,6 +1473,21 @@ fn gate_failed_short_of_falsifier() {
     assert!(printed.contains("0.70"));
     assert!(printed.contains("0.50"));
 
+    let mut incomplete = snap_short.clone();
+    let gate = incomplete.gates.get_mut("GATE-SPARK-10").unwrap();
+    gate.parts[0].measured_values.clear();
+    assert!(
+        matches!(verdict(bet, &incomplete), Verdict::Untested { reason }
+        if reason.contains("bucket_count_required is not recorded at GATE-SPARK-10"))
+    );
+    incomplete.gates.get_mut("GATE-SPARK-10").unwrap().parts[0].status = GateStatus::NotRun;
+    assert!(matches!(
+        verdict(bet, &incomplete),
+        Verdict::Untested { .. }
+    ));
+    incomplete.kills.get_mut("KILL-PHYLUM").unwrap().fired = true;
+    assert!(verdict(bet, &incomplete).is_falsified());
+
     // (b) At 0.78 with GATE-PHYLUM-03 passing and caught control -> Held.
     let mut snap_held = snap_short.clone();
     snap_held.gates.insert(
@@ -1387,7 +1497,14 @@ fn gate_failed_short_of_falsifier() {
             "M2",
             "0.70",
             &["NC-0001"],
-            passing_part("M2", "0.78", &[("mixed_batch_ratio", "0.78")]),
+            passing_part(
+                "M2",
+                "0.78",
+                &[
+                    ("mixed_batch_ratio", "0.78"),
+                    ("incumbent_loss_both_metrics_flag", "0"),
+                ],
+            ),
         ),
     );
     assert_eq!(

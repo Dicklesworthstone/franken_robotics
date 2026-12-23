@@ -1321,25 +1321,24 @@ pub struct XtaskNeverInheritedDelegate {
 static XTASK_BIN_CACHE: OnceLock<PathBuf> = OnceLock::new();
 static USES_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn find_existing_xtask_bin(bin_name: &str) -> Option<PathBuf> {
+pub(crate) fn find_existing_xtask_bin(bin_name: &str) -> Option<PathBuf> {
     if let Ok(explicit) = env::var("FROB_XTASK_BIN") {
         let p = PathBuf::from(explicit);
         if p.is_file() {
             return Some(p);
         }
     }
-    if let Ok(exe) = env::current_exe() {
-        let mut cur = exe.parent();
-        for _ in 0..6 {
-            let Some(dir) = cur else { break };
-            let cand = dir.join(bin_name);
-            if cand.is_file() {
-                return Some(cand);
-            }
-            cur = dir.parent();
-        }
-    }
-    None
+    xtask_near(&env::current_exe().ok()?, bin_name)
+}
+
+// Both target/<profile>/deps and the nightly build/<package>/<hash>/out
+// layout must reach the same prebuilt binary. Never run Cargo in this lookup.
+pub(crate) fn xtask_near(exe: &Path, bin_name: &str) -> Option<PathBuf> {
+    exe.parent()?
+        .ancestors()
+        .take(6)
+        .map(|dir| dir.join(bin_name))
+        .find(|p| p.is_file())
 }
 
 fn resolve_xtask_binary(explicit: Option<&Path>, repo_root: &Path) -> Result<PathBuf, String> {

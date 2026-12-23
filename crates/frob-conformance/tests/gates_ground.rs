@@ -745,6 +745,7 @@ fn make_ground_01_receipt(commit: &str, controls: Vec<ReceiptControl>) -> Gauntl
             site: Site::Host,
             outcome: "pass".to_owned(),
             measured: Some(ReceiptMeasured {
+                class: None,
                 parity: None,
                 name: "misuses_refused".to_owned(),
                 value: "50/50".to_owned(),
@@ -2203,6 +2204,7 @@ state = "runnable"
             site: Site::Host,
             outcome: "pass".to_owned(),
             measured: Some(ReceiptMeasured {
+                class: None,
                 parity: None,
                 name: "form_a_cell_band".to_owned(),
                 value: "0.07 s (n=20, level=0.90)".to_owned(),

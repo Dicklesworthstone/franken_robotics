@@ -38,6 +38,8 @@ const INT53_MAX_U64: u64 = (1u64 << 53) - 1;
 /// Quantitative measurement recorded on one receipt entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptMeasured {
+    /// Registered class of this observation. Absent on aggregate and legacy entries.
+    pub class: Option<String>,
     /// Optional on legacy receipts. A G2 receipt is always parity even without it.
     pub parity: Option<Comparison>,
     pub name: String,
@@ -49,6 +51,9 @@ pub struct ReceiptMeasured {
 impl Canonical for ReceiptMeasured {
     fn write(&self, w: Value<'_>) -> Result<(), CanonError> {
         w.object(|o| {
+            if let Some(class) = &self.class {
+                o.str("class", class)?;
+            }
             o.str("name", &self.name)?;
             if let Some(comparison) = &self.parity {
                 o.member_term("parity", comparison)?;
@@ -639,6 +644,14 @@ fn validate_receipt_invariants(r: &GauntletReceipt) -> Result<(), ReceiptError> 
         });
     }
     for e in &r.entries {
+        if let Some(class) = e.measured.as_ref().and_then(|m| m.class.as_deref())
+            && (class.is_empty() || class.trim() != class || class.chars().any(char::is_control))
+        {
+            return Err(ReceiptError::InvalidField {
+                field: format!("entries[{}].measured.class", e.id),
+                detail: "class must be a nonempty, unpadded name".to_owned(),
+            });
+        }
         if !e.synthetic
             && e.measured
                 .as_ref()
@@ -846,7 +859,7 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
                 check_allowed_keys(
                     mv,
                     &format!("{label}.measured"),
-                    &["name", "parity", "threshold", "unit", "value"],
+                    &["class", "name", "parity", "threshold", "unit", "value"],
                 )?;
                 let parity = if let Some(p) = mv.get("parity") {
                     let field = format!("{label}.measured.parity");
@@ -873,6 +886,7 @@ fn decode_receipt_json(val: &Json<'_>) -> Result<GauntletReceipt, ReceiptError> 
                     None
                 };
                 Some(ReceiptMeasured {
+                    class: opt_str(mv, "class")?,
                     parity,
                     name: req_str(mv, "name")?,
                     value: req_str(mv, "value")?,

@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_conformance::bets::{
     BETS_REGISTRY_PATH, BetRegister, EXPECTED_DUE_COUNTS, GATES_REGISTRY_PATH, GatePartRecord,
-    GateSnapshot, GateStatus, render_readme_bets_table, status_report,
+    GateSnapshot, GateStatus, Verdict, render_readme_bets_table, status_report, verdict_at,
 };
 use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::exit::{
@@ -35,10 +35,16 @@ use frob_conformance::register::bets::{
     build_reverse_index, check_all_identifiers_resolve, check_base_bet_invariants,
     check_bet_citation, check_no_bet_table_in_gates_toml, check_readme_bets_table,
     due_counts_by_milestone, evaluate_bets_for_exit, snapshot_from_register,
+    snapshot_from_register_at,
 };
 use frob_conformance::register::milestones::MILESTONES_PATH;
 use frob_conformance::register::row::Status;
 use frob_conformance::register::validate::{Register, parse_register_bytes};
+use frob_conformance::tiers::{
+    ControlRunOutcome, GauntletReceipt, ReceiptControl, ReceiptCounts, ReceiptEntry, ReceiptGate,
+    ReceiptMeasured, Site, Tier,
+};
+use frob_core::id::hash_blob;
 use frob_core::testkit::registry::Controls;
 
 fn repo_root() -> PathBuf {
@@ -57,6 +63,405 @@ fn load_live() -> (BetRegister, Register, GateSnapshot, Vec<u8>) {
     let register = parse_register_bytes(&gates_bytes, GATES_REGISTRY_PATH).expect("parse Register");
     let snap = GateSnapshot::from_bytes(&gates_bytes).expect("parse GateSnapshot");
     (bets, register, snap, gates_bytes)
+}
+
+fn put_evidence(root: &Path, bytes: &[u8]) -> String {
+    let dir = root.join("receipts/gates");
+    fs::create_dir_all(&dir).unwrap();
+    let hex = hash_blob(bytes).to_hex();
+    fs::write(dir.join(format!("{hex}.json")), bytes).unwrap();
+    hex
+}
+
+fn test_receipt(
+    gate: &str,
+    status: Status,
+    readings: &[(&str, &str, &str, Option<&str>)],
+) -> GauntletReceipt {
+    let passing = status == Status::Pass;
+    let entries: Vec<_> = readings
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, value, unit, class))| ReceiptEntry {
+            id: format!("ka:test-{i}"),
+            site: Site::Host,
+            outcome: status.as_str().to_owned(),
+            measured: Some(ReceiptMeasured {
+                class: class.map(str::to_owned),
+                parity: None,
+                name: name.to_owned(),
+                value: value.to_owned(),
+                unit: unit.to_owned(),
+                threshold: "recorded".to_owned(),
+            }),
+            first_diff: None,
+            determinism: None,
+            synthetic: false,
+            reduced: None,
+        })
+        .collect();
+    let n = entries.len() as u64;
+    GauntletReceipt {
+        schema: "frob.gauntlet.receipt/1".to_owned(),
+        tier: Tier::G1KnownAnswers,
+        filter: format!("gate:{gate}"),
+        commit: "a".repeat(40),
+        dirty: false,
+        toolchain: "test".to_owned(),
+        fingerprint: "test-host".to_owned(),
+        seed: 42,
+        profile: "dev".to_owned(),
+        started: "2026-12-22T00:00:00Z".to_owned(),
+        wall_ms: 12,
+        entries,
+        controls: vec![ReceiptControl {
+            id: "NC-2598".to_owned(),
+            gate: gate.to_owned(),
+            outcome: ControlRunOutcome::Caught,
+        }],
+        gates: vec![ReceiptGate {
+            id: gate.to_owned(),
+            line: status.as_str().to_owned(),
+            reduced: None,
+        }],
+        counts: ReceiptCounts {
+            known_answers: None,
+            pass: if passing { n } else { 0 },
+            fail: if passing { 0 } else { n },
+            refused: 0,
+            skipped: 0,
+            obligations: 0,
+        },
+        session: "session:reviewer".to_owned(),
+        stack_receipt: frob_core::stack::BUILT_UNDER.receipt.to_string(),
+        stack_dev: false,
+        build_identity: "depgraph-receipt".to_owned(),
+        planted: None,
+    }
+}
+
+const BASELINE: &str = "baseline_traverse_fraction";
+const REFLEX: &str = "GATE-REFLEX-02";
+
+fn reflex_receipt(status: Status, value: &str) -> GauntletReceipt {
+    test_receipt(
+        REFLEX,
+        status,
+        &[(BASELINE, value, "fraction", Some("quadruped"))],
+    )
+}
+
+fn failed_reflex(root: &Path, register: &mut Register) {
+    let part = &mut register.get_mut(REFLEX).unwrap().parts[0];
+    part.status = Status::Fail;
+    part.measured = "0.72".to_owned();
+    let rec = reflex_receipt(Status::Fail, "0.72");
+    part.receipt = put_evidence(root, rec.to_canonical_bytes().unwrap().as_bytes());
+}
+
+#[test]
+fn passing_gate_reads_each_class_from_disk_and_detects_changed_receipt() {
+    let (bets, _, _, live) = load_live();
+    let root = scratch_fixture_dir("bet-observations");
+    let bet = bets.get("BET-06").unwrap();
+    let rec = test_receipt(
+        REFLEX,
+        Status::Pass,
+        &[
+            (BASELINE, "0.79", "fraction", Some("quadruped")),
+            (BASELINE, "4/5", "fraction", Some("biped")),
+        ],
+    );
+    let hash = put_evidence(&root, rec.to_canonical_bytes().unwrap().as_bytes());
+    let text = String::from_utf8(live).unwrap();
+    let (head, tail) = text.split_once("id = \"GATE-REFLEX-02\"").unwrap();
+    let tail = tail.replacen(
+        "status = \"not-run\"\nmeasured = \"\"",
+        &format!("status = \"pass\"\nmeasured = \"0.99 (display only)\"\nreceipt = \"{hash}\""),
+        1,
+    );
+    let path = root.join(GATES_REGISTRY_PATH);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, format!("{head}id = \"GATE-REFLEX-02\"{tail}")).unwrap();
+    let reg = parse_register_bytes(&fs::read(&path).unwrap(), GATES_REGISTRY_PATH).unwrap();
+    let read = || snapshot_from_register_at(&reg, "M3", &root, Some(&bets));
+    let mut direct = GateSnapshot::from_path_with_bets(&path, &root, &bets).unwrap();
+    let result = verdict_at(bet, &read(), Some("M3"));
+    assert_eq!(result, verdict_at(bet, &direct, Some("M3")));
+    let Verdict::HeldInPart { classes } = result else {
+        panic!("expected two classes")
+    };
+    assert!(
+        matches!(&classes["quadruped"], Verdict::Falsified { clauses, .. }
+        if clauses.len() == 1 && clauses[0].measured == "0.79" && clauses[0].threshold == "0.80")
+    );
+    assert!(classes["biped"].is_held());
+
+    // Keep the replacement canonical and decisive, so only the hash check can catch it.
+    let replacement = reflex_receipt(Status::Pass, "0.99")
+        .to_canonical_bytes()
+        .unwrap();
+    fs::write(
+        root.join(format!("receipts/gates/{hash}.json")),
+        replacement.as_bytes(),
+    )
+    .unwrap();
+    direct.resolve_receipts(&root, &bets);
+    for snap in [direct, read()] {
+        let v = verdict_at(bet, &snap, Some("M3"));
+        assert!(
+            matches!(&v, Verdict::Untested { reason } if reason.contains("receipt digest mismatch") && reason.contains(REFLEX)),
+            "{v:?}"
+        );
+    }
+}
+
+#[test]
+fn receipt_set_checks_all_members_units_scope_and_ambiguity() {
+    use frob_conformance::register::record::ReceiptSet;
+    let (bets, mut reg, _, _) = load_live();
+    let root = scratch_fixture_dir("bet-set");
+    let bet = bets.get("BET-06").unwrap();
+    let mut read = |hash: String| {
+        let part = &mut reg.get_mut(REFLEX).unwrap().parts[0];
+        part.status = Status::Pass;
+        part.receipt = hash;
+        let snap = snapshot_from_register_at(&reg, "M3", &root, Some(&bets));
+        verdict_at(bet, &snap, Some("M3"))
+    };
+    let put = |r: &GauntletReceipt| put_evidence(&root, r.to_canonical_bytes().unwrap().as_bytes());
+    let first = put(&reflex_receipt(Status::Pass, "0.79"));
+    let set = |member: String| {
+        let set = ReceiptSet::new(REFLEX, "M3", vec![first.clone(), member]);
+        put_evidence(&root, set.to_canonical_bytes().unwrap().as_bytes())
+    };
+    let mut second = reflex_receipt(Status::Pass, "0.79");
+    second.tier = Tier::G3Metamorphic;
+    assert!(read(set(put(&second))).is_falsified());
+    second.entries[0].measured.as_mut().unwrap().value = "0.81".to_owned();
+    let different = set(put(&second));
+    second.entries[0].measured.as_mut().unwrap().unit = "percent".to_owned();
+    let wrong_unit = put(&second);
+    second.entries[0].measured.as_mut().unwrap().unit = "fraction".to_owned();
+    second.entries[0].measured.as_mut().unwrap().class = None;
+    let aggregate = put(&second);
+    let unrelated = test_receipt(REFLEX, Status::Pass, &[("other", "0.99", "fraction", None)]);
+    let mut control = reflex_receipt(Status::Pass, "0.80");
+    assert!(read(put(&control)).is_held());
+    control.controls[0].outcome = ControlRunOutcome::Missed;
+    for r in [put(&control), {
+        control.controls.clear();
+        put(&control)
+    }] {
+        let result = read(r);
+        assert!(
+            matches!(&result, Verdict::HeldInPart { classes }
+            if matches!(&classes["quadruped"], Verdict::Untested { reason } if reason.contains("without a caught control"))),
+            "{result:?}"
+        );
+    }
+    for (hash, issue) in [
+        (different, "ambiguous baseline_traverse_fraction"),
+        (wrong_unit, "unit mismatch"),
+        (aggregate, "class scope"),
+        (
+            put(&unrelated),
+            "baseline_traverse_fraction is not recorded at GATE-REFLEX-02",
+        ),
+        (set("f".repeat(64)), "missing receipt"),
+        (set(first.clone()), "repeats a tier"),
+        (String::new(), "missing receipt"),
+        ("../outside".to_owned(), "invalid BLAKE3 digest"),
+    ] {
+        let v = read(hash);
+        assert!(
+            matches!(&v, Verdict::Untested { reason } if reason.contains(issue)),
+            "{issue}: {v:?}"
+        );
+    }
+}
+
+#[test]
+fn aggregate_receipt_checks_both_clauses_and_keeps_a_firing_reading() {
+    let (bets, mut reg, _, _) = load_live();
+    let root = scratch_fixture_dir("aggregate-bet");
+    let bet = bets.get("BET-01").unwrap();
+    let gate = "GATE-SPARK-03";
+    let mut read = |slowdown: &str, defects: Option<&str>| {
+        let mut readings = vec![(
+            "derived_vs_hand_tuned_slowdown_upper95",
+            slowdown,
+            "ratio",
+            None,
+        )];
+        if let Some(defects) = defects {
+            readings.push(("typed_vs_untyped_defect_rate_ratio", defects, "ratio", None));
+        }
+        let mut receipt = test_receipt(gate, Status::Pass, &readings);
+        let g = reg.get_mut(gate).unwrap();
+        receipt.controls[0].id.clone_from(&g.controls[0]);
+        let part = g.parts.iter_mut().find(|p| p.milestone == "M2").unwrap();
+        part.status = Status::Pass;
+        part.measured = "display only".to_owned();
+        part.receipt = put_evidence(&root, receipt.to_canonical_bytes().unwrap().as_bytes());
+        let snap = snapshot_from_register_at(&reg, "M2", &root, Some(&bets));
+        verdict_at(bet, &snap, Some("M2"))
+    };
+    assert!(read("13/10", Some("0.999")).is_held());
+    assert!(matches!(read("13/10", None), Verdict::Untested { reason }
+        if reason.contains("typed_vs_untyped_defect_rate_ratio is not recorded at GATE-SPARK-03")));
+    assert!(
+        matches!(read("1.3001", None), Verdict::Falsified { clauses, .. }
+        if clauses.len() == 1 && clauses[0].clause_id == "a" && clauses[0].measured == "1.3001")
+    );
+    assert!(
+        matches!(read("13/10", Some("1")), Verdict::Falsified { clauses, .. }
+        if clauses.len() == 1 && clauses[0].clause_id == "b")
+    );
+}
+
+#[test]
+fn schedule_receipts_distinguish_a_qualifying_delay_from_an_unrelated_slip() {
+    let (bets, mut reg, _, _) = load_live();
+    let root = scratch_fixture_dir("schedule-bet");
+    let gate = "GATE-PROG-SCHEDULE";
+    let mut read = |elapsed: &str, qualifying: &str, status: Status| {
+        let rec = test_receipt(
+            gate,
+            status,
+            &[
+                ("qualifying_schedule_overrun_weeks", elapsed, "weeks", None),
+                ("elapsed_weeks", elapsed, "weeks", None),
+                ("qualifying_blocked_weeks", qualifying, "weeks", None),
+                ("non_qualifying_blocked_weeks", "1", "weeks", None),
+            ],
+        );
+        let part = &mut reg.get_mut(gate).unwrap().parts[0];
+        part.status = status;
+        part.receipt = put_evidence(&root, rec.to_canonical_bytes().unwrap().as_bytes());
+        let snap = snapshot_from_register_at(&reg, "M1", &root, Some(&bets));
+        let observation = snap.gates[gate].parts[0].schedule.as_ref().unwrap();
+        assert_eq!(observation.qualifying_blocked_weeks, qualifying);
+        verdict_at(bets.get("BET-12").unwrap(), &snap, Some("M1"))
+    };
+    assert!(read("21/2", "0", Status::Pass).is_held());
+    assert!(read("12", "3/2", Status::Fail).is_falsified());
+    assert!(
+        matches!(read("12", "1", Status::Pass), Verdict::Held { through }
+        if through.contains("recorded slip"))
+    );
+}
+
+#[test]
+fn display_text_and_inline_classes_cannot_substitute_for_a_citation() {
+    let (bets, _, _, _) = load_live();
+    let root = scratch_fixture_dir("uncited-measurement");
+    let gates = root.join(GATES_REGISTRY_PATH);
+    fs::create_dir_all(gates.parent().unwrap()).unwrap();
+    fs::write(
+        &gates,
+        r#"schema = "frob.gates/1"
+[[gate]]
+id = "GATE-REFLEX-02"
+milestone = "M3"
+controls = ["NC-2598"]
+[[gate.part]]
+milestone = "M3"
+status = "pass"
+measured = "baseline_traverse_fraction=0.99"
+classes = { quadruped = { measured_values = { baseline_traverse_fraction = "0.99" } } }
+"#,
+    )
+    .unwrap();
+    let bet = bets.get("BET-06").unwrap();
+    let pure = GateSnapshot::from_bytes(&fs::read(&gates).unwrap()).unwrap();
+    assert!(pure.gates[REFLEX].parts[0].measured_values.is_empty());
+    assert!(
+        verdict_at(bet, &pure, Some("M3")).is_held(),
+        "positive inline fixture"
+    );
+    let disk = GateSnapshot::from_path_with_bets(&gates, &root, &bets).unwrap();
+    let result = verdict_at(bet, &disk, Some("M3"));
+    assert!(
+        matches!(&result, Verdict::Untested { reason } if reason.contains("missing receipt")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn tournament_requires_a_single_bound_report_and_explicit_unrun_strata() {
+    use frob_conformance::tenfold::ids::StratumId;
+    let (bets, mut reg, _, _) = load_live();
+    let root = scratch_fixture_dir("tournament-reports");
+    let bet = bets.get("BET-13").unwrap();
+    let gate = "GATE-TENFOLD-07";
+    let rec = test_receipt(gate, Status::Pass, &[("published", "1", "flag", None)]);
+    let hash = put_evidence(&root, rec.to_canonical_bytes().unwrap().as_bytes());
+    let rows: Vec<_> = StratumId::ALL.iter().map(|id| {
+        let name = id.as_str();
+        if name == "legged-quad" {
+            format!(r#"{{"class":"{name}","fired_kill_gates":[],"quantities":[],"status":"pass","tenfold_verdict":"measured"}}"#)
+        } else {
+            format!(r#"{{"class":"{name}","fired_kill_gates":[],"quantities":[],"status":"not-run"}}"#)
+        }
+    }).collect();
+    let table = |items: &[String]| {
+        format!(
+            r#"{{"classes":[{}],"gate":"{gate}","milestone":"M7","report_digest":"blake3:{}","schema":"frob.bet-observations/1"}}"#,
+            items.join(","),
+            "b".repeat(64)
+        )
+    };
+    let token = |doc: &str| format!("report=blake3:{}", put_evidence(&root, doc.as_bytes()));
+    let read = |reg: &mut Register, measured: &str| {
+        let g = reg.get_mut(gate).unwrap();
+        g.controls = vec!["NC-2598".to_owned()];
+        let p = &mut g.parts[0];
+        p.status = Status::Pass;
+        p.receipt = hash.clone();
+        p.measured = measured.to_owned();
+        let snap = snapshot_from_register_at(reg, "M7", &root, Some(&bets));
+        verdict_at(bet, &snap, Some("M7"))
+    };
+    let published = token(&table(&rows));
+    let result = read(&mut reg, &published);
+    let Verdict::Falsified { clauses, .. } = &result else {
+        panic!("zero confirmed: {result:?}")
+    };
+    assert_eq!(clauses[0].measured, "0");
+    assert_eq!(clauses[0].unrun_classes.len(), 10);
+    assert!(clauses[0].unrun_classes.iter().any(|c| c == "facility"));
+    let mut swapped = rows.clone();
+    swapped.swap(0, 1);
+    for (measured, issue) in [
+        ("publication".to_owned(), "missing report="),
+        (format!("{published}; {published}"), "duplicate report="),
+        ("report=blake3:abc".to_owned(), "report digest"),
+        (token(&table(&rows[1..])), "all eleven strata"),
+        (token(&table(&swapped)), "out-of-order class"),
+        (token(&table(&rows).replace("M7", "M3")), "milestone"),
+        (
+            token(&table(&rows).replace("measured", "unknown")),
+            "invalid ten-fold verdict",
+        ),
+    ] {
+        let v = read(&mut reg, &measured);
+        assert!(
+            matches!(&v, Verdict::Untested { reason } if reason.contains(issue)),
+            "{issue}: {v:?}"
+        );
+    }
+    let digest = published.strip_prefix("report=blake3:").unwrap();
+    fs::write(
+        root.join(format!("receipts/gates/{digest}.json")),
+        table(&rows).replace("measured", "ten-fold"),
+    )
+    .unwrap();
+    let v = read(&mut reg, &published);
+    assert!(
+        matches!(&v, Verdict::Untested { reason } if reason.contains("report digest mismatch")),
+        "{v:?}"
+    );
 }
 
 #[test]
@@ -94,21 +499,12 @@ fn rc48_failed_bet_undecided_blocks_m3_report() {
     let (bets, mut register, _, _) = load_live();
     // Mark GATE-REFLEX-02 (decider of BET-06, due at M3) as `fail` while KILL-BASELINE has no
     // kill decision on record.
-    let g = register
-        .gates
-        .iter_mut()
-        .find(|g| g.id == "GATE-REFLEX-02")
-        .expect("GATE-REFLEX-02 in register");
-    if let Some(p) = g.parts.iter_mut().find(|p| p.milestone == "M3") {
-        p.status = Status::Fail;
-        p.measured = "0.72".to_owned();
-    } else if let Some(p) = g.parts.first_mut() {
-        p.status = Status::Fail;
-        p.measured = "0.72".to_owned();
-    }
+    let root = scratch_fixture_dir("rc48");
+    failed_reflex(&root, &mut register);
 
     let ctrls = Controls::default();
     let opts = ExitQueryOptions {
+        root: Some(&root),
         bets: Some(&bets),
         check_bet_ledgers: true,
         ..ExitQueryOptions::default()
@@ -301,20 +697,11 @@ fn bets_registry_e2e_driver() {
                 return;
             }
             "failed-bet-undecided" => {
-                let g = register
-                    .gates
-                    .iter_mut()
-                    .find(|g| g.id == "GATE-REFLEX-02")
-                    .expect("GATE-REFLEX-02");
-                if let Some(part) = g.parts.iter_mut().find(|p| p.milestone == "M3") {
-                    part.status = Status::Fail;
-                    part.measured = "0.72".to_owned();
-                } else if let Some(part) = g.parts.first_mut() {
-                    part.status = Status::Fail;
-                    part.measured = "0.72".to_owned();
-                }
+                let root = scratch_fixture_dir("rc48-plant");
+                failed_reflex(&root, &mut register);
                 let ctrls = Controls::default();
                 let opts = ExitQueryOptions {
+                    root: Some(&root),
                     bets: Some(&bets),
                     check_bet_ledgers: true,
                     ..ExitQueryOptions::default()

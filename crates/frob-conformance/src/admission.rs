@@ -967,37 +967,7 @@ pub fn record(opts: &RecordOptions, input: &RecordInput) -> Result<RecordOutcome
             ));
         }
         // Rule 4 (`pass-on-dirty`): INV-SUITE-03 dirty-tree + asupersync-duplicate guard.
-        if sr_info.repo_dirty {
-            return Err(AdmissionError::new(
-                "pass-on-dirty",
-                "dirty-stack: repository working tree was dirty in stack receipt (INV-SUITE-03)",
-            ));
-        }
-        let dirty_sibs: Vec<&str> = sr_info
-            .siblings
-            .iter()
-            .filter(|s| s.dirty)
-            .map(|s| s.fd.as_str())
-            .collect();
-        if !dirty_sibs.is_empty() {
-            return Err(AdmissionError::new(
-                "pass-on-dirty",
-                format!(
-                    "dirty-stack: sibling checkout(s) were dirty in stack receipt: {} (INV-SUITE-03)",
-                    dirty_sibs.join(", ")
-                ),
-            ));
-        }
-        if sr_info
-            .duplicates
-            .iter()
-            .any(|d| d == "asupersync" || d.starts_with("asupersync "))
-        {
-            return Err(AdmissionError::new(
-                "pass-on-dirty",
-                "dirty-stack: stack receipt records duplicate asupersync package(s) (INV-SUITE-03)",
-            ));
-        }
+        sr_info.require_clean()?;
 
         // Rule 5 (`pass-without-control`).
         let any_caught = input.controls.iter().any(|c| c.caught);
@@ -1368,11 +1338,49 @@ struct SiblingSnap {
     dirty: bool,
 }
 
-struct StackReceiptSnap {
+pub(crate) struct StackReceiptSnap {
     repo_dirty: bool,
     toolchain: String,
     siblings: Vec<SiblingSnap>,
     duplicates: Vec<String>,
+}
+
+impl StackReceiptSnap {
+    /// The writer and the in-memory admission plants apply identical pass criteria.
+    pub(crate) fn require_clean(&self) -> Result<(), AdmissionError> {
+        if self.repo_dirty {
+            return Err(AdmissionError::new(
+                "pass-on-dirty",
+                "dirty-stack: repository working tree was dirty in stack receipt (INV-SUITE-03)",
+            ));
+        }
+        let dirty_sibs: Vec<&str> = self
+            .siblings
+            .iter()
+            .filter(|s| s.dirty)
+            .map(|s| s.fd.as_str())
+            .collect();
+        if !dirty_sibs.is_empty() {
+            return Err(AdmissionError::new(
+                "pass-on-dirty",
+                format!(
+                    "dirty-stack: sibling checkout(s) were dirty in stack receipt: {} (INV-SUITE-03)",
+                    dirty_sibs.join(", ")
+                ),
+            ));
+        }
+        if self
+            .duplicates
+            .iter()
+            .any(|d| d == "asupersync" || d.starts_with("asupersync "))
+        {
+            return Err(AdmissionError::new(
+                "pass-on-dirty",
+                "dirty-stack: stack receipt records duplicate asupersync package(s) (INV-SUITE-03)",
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn load_head_stack_receipt(repo_root: &Path) -> Result<(String, StackReceiptSnap), AdmissionError> {
@@ -1403,7 +1411,11 @@ fn load_head_stack_receipt(repo_root: &Path) -> Result<(String, StackReceiptSnap
             format!("stack receipt `receipts/{head}.json` tampered (actual BLAKE3 `{actual}`)"),
         ));
     }
-    let admitted = json::admit(&bytes, &Limits::default()).map_err(|e| {
+    Ok((head, decode_stack_snapshot(&bytes)?))
+}
+
+pub(crate) fn decode_stack_snapshot(bytes: &[u8]) -> Result<StackReceiptSnap, AdmissionError> {
+    let admitted = json::admit(bytes, &Limits::default()).map_err(|e| {
         AdmissionError::new("receipt-missing", format!("invalid receipt JSON: {e}"))
     })?;
     let v = admitted.value();
@@ -1430,15 +1442,12 @@ fn load_head_stack_receipt(repo_root: &Path) -> Result<(String, StackReceiptSnap
         })?;
         siblings.push(SiblingSnap { fd, rev, dirty });
     }
-    Ok((
-        head,
-        StackReceiptSnap {
-            repo_dirty,
-            toolchain,
-            siblings,
-            duplicates,
-        },
-    ))
+    Ok(StackReceiptSnap {
+        repo_dirty,
+        toolchain,
+        siblings,
+        duplicates,
+    })
 }
 
 fn resolve_foundation(gate: &str, explicit: Option<&str>) -> Result<String, AdmissionError> {

@@ -12,11 +12,14 @@ use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use frob_conformance::control_matrix;
+use frob_conformance::control_runner::augur;
 use frob_conformance::fixtures::shortcuts;
 use frob_conformance::tiers::{
     TableError, TierTable, builtins, runner::tier_main_with_peers, stance,
 };
 
+#[path = "support/actuator_gates.rs"]
+mod actuator_gates;
 #[path = "support/adopted.rs"]
 mod adopted;
 #[path = "support/algebra.rs"]
@@ -45,6 +48,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(c12::extend)
         .and_then(c15::extend)
         .and_then(construction_mechanics::extend)
+        .and_then(actuator_gates::extend)
         .and_then(construction_missions::extend)
         .and_then(construction_orbits::extend)
         .and_then(construction_monitors::extend)
@@ -53,6 +57,11 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(ka_conventions_to_skeleton::extend_g1)
         .and_then(ka_decide::extend_g1)
         .and_then(ka_part0_8_controls::extend)
+        .and_then(augur::extend)
+        .and_then(frob_conformance::control_runner::lemma::extend)
+        .and_then(frob_conformance::control_runner::admission::extend)
+        .and_then(frob_conformance::control_runner::workspace::extend)
+        .and_then(frob_conformance::control_runner::weights::extend)
         .and_then(lean_admission::extend)
         .and_then(stance::extend)
         .and_then(shortcuts::extend)

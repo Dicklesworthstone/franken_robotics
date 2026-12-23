@@ -37,8 +37,33 @@ pub const DEFINING_RULES: &[(&str, &str)] = &[
     ("GATE-GAUNT-01", "INV-GAUNT-02"),
     ("GATE-GAUNT-05", "INV-GAUNT-01"),
     ("GATE-GAUNT-10", "INV-GAUNT-06"),
+    ("INT-ASUP-01", "INV-SUITE-02"),
+    ("INT-CUDA-01", "INV-SUITE-03"),
     ("INT-FLN-01", "INV-LEMMA-06"),
     ("INT-FLN-02", "INV-LEMMA-06"),
+    ("INT-FMCP-01", "INV-SUITE-02"),
+    ("INT-FNP-01", "INV-SUITE-03"),
+    ("INT-FNP-02", "INV-SUITE-03"),
+    ("INT-FSIM-01", "INV-SUITE-03"),
+    ("INT-FSIM-02", "INV-SUITE-03"),
+    ("INT-FSIM-03", "INV-SUITE-03"),
+    ("INT-FSIM-04", "INV-SUITE-03"),
+    ("INT-FSIM-05", "INV-SUITE-03"),
+    ("INT-FSIM-06", "INV-SUITE-03"),
+    ("INT-FSIM-07", "INV-SUITE-03"),
+    ("INT-FSIM-08", "INV-SUITE-03"),
+    ("INT-FSIM-09", "INV-SUITE-03"),
+    ("INT-FSIM-10", "INV-SUITE-03"),
+    ("INT-FSIM-11", "INV-SUITE-01"),
+    ("INT-FSIM-16", "INV-SUITE-03"),
+    ("INT-FSIM-18", "INV-SUITE-05"),
+    ("INT-FSQL-01", "INV-SUITE-03"),
+    ("INT-FSQL-02", "INV-SUITE-03"),
+    ("INT-FSYM-01", "INV-SUITE-03"),
+    ("INT-FSYM-02", "INV-SUITE-03"),
+    ("INT-FT-01", "INV-SUITE-03"),
+    ("INT-FT-02", "INV-SUITE-03"),
+    ("INT-TOOLCHAIN-01", "INV-SUITE-03"),
 ];
 
 /// The tier word that declares no validity region yet.
@@ -381,6 +406,8 @@ mod tests {
         .to_string();
         assert_eq!(with_rule, expected);
         assert_eq!(defining_rule("GATE-GAUNT-10"), Some("INV-GAUNT-06"));
+        assert_eq!(defining_rule("INT-ASUP-01"), Some("INV-SUITE-02"));
+        assert_eq!(defining_rule("INT-FSIM-18"), Some("INV-SUITE-05"));
         assert_eq!(defining_rule("GATE-MARROW-01"), None);
     }
 

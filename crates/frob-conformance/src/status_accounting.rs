@@ -385,6 +385,7 @@ state = "runnable"
                 site: Site::Host,
                 outcome: "pass".to_owned(),
                 measured: Some(ReceiptMeasured {
+                    class: None,
                     parity: None,
                     name: "no_claim_raise_law".to_owned(),
                     value: "estimated".to_owned(),

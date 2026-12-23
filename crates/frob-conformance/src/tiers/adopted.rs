@@ -500,6 +500,7 @@ mod tests {
         ] {
             let mut row = known.get(id).unwrap().clone();
             let mut m = ReceiptMeasured {
+                class: None,
                 parity: None,
                 name: row.fixture.clone(),
                 unit: match id {

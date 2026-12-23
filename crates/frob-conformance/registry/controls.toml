@@ -5169,7 +5169,7 @@ gate = ["GATE-MARROW-06"]
 kind = "mutation"
 target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_257"
 defect = "Turn counter mutants (positive-cos / strict-cut / raw-sine) miscount turns against f64 reference angle (BD-012 first control)"
-expect = "KA-257 failed: turn counter reported 2 against f64 reference 1"
+expect = "entry ka:KA-257@host [host]: fail diff=KA-257 failed: turn counter diverged at prefix step 1 (angle 0.20 -> -0.20): reported 1 against f64 reference 0"
 feature = "frob-conformance/nc-1895"
 due = "M1"
 state = "runnable"
@@ -5182,7 +5182,7 @@ gate = ["GATE-MARROW-06"]
 kind = "mutation"
 target = "frob-conformance::known_answers::conventions_to_skeleton_controls::eval_ka_257"
 defect = "Wrap detected from the sign of sine alone -> miscount on a step crossing +-pi with cosine changing sign first (N38b-30 second record)"
-expect = "KA-257 failed: turn counter reported 2 against f64 reference 1"
+expect = "entry ka:KA-257@host [host]: fail diff=KA-257 failed: turn counter diverged at prefix step 1 (angle 0.20 -> -0.20): reported 1 against f64 reference 0"
 feature = "frob-conformance/nc-1896"
 due = "M1"
 state = "runnable"
@@ -7846,12 +7846,12 @@ id = "NC-2739"
 seed = "GATE-ATEL-11"
 gate = ["GATE-ATEL-11"]
 kind = "planted-input"
-target = "RC2-52:omitted-delivery"
+target = "frob-conformance::control_runner::revalidation::evaluate"
 defect = "Omit the on-time delivery field from the docking proof's dependency set"
 expect = "KA-106 shadow caught 1 stale verdict from omitted packet.on_time"
 fixture = "crates/frob-conformance/fixtures/gauntlet/omitted_delivery.toml"
 due = "M1"
-state = "obligation"
+state = "runnable"
 removed_check = "Invalidate the cached verdict when the packet is delivered after the decision"
 
 [[control]]
@@ -7989,12 +7989,12 @@ id = "NC-2750"
 seed = "GATE-AUGUR-07"
 gate = ["GATE-AUGUR-07"]
 kind = "planted-input"
-target = "RC2-52:unresolved-cell-verdict"
+target = "frob-conformance::control_runner::augur::evaluate"
 defect = "Call the five unresolved cells infeasible while retaining the correct region label"
 expect = "A1 completed=true restriction_named=true false_verdict=true"
 fixture = "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml"
 due = "M1"
-state = "obligation"
+state = "runnable"
 removed_check = "Score false verdicts on unresolved cells independently of the region label"
 
 [[control]]
@@ -8002,12 +8002,12 @@ id = "NC-2751"
 seed = "GATE-AUGUR-07"
 gate = ["GATE-AUGUR-07"]
 kind = "planted-input"
-target = "RC2-52:wrong-binding-restriction"
+target = "frob-conformance::control_runner::augur::evaluate"
 defect = "Name motor authority as the remedy when the velocity packet arrives too late"
 expect = "A3 completed=true restriction_named=false false_verdict=false"
 fixture = "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml"
 due = "M1"
-state = "obligation"
+state = "runnable"
 removed_check = "Require the binding restriction even on a correct negative answer"
 
 [[control]]
@@ -8015,12 +8015,12 @@ id = "NC-2752"
 seed = "GATE-AUGUR-07"
 gate = ["GATE-AUGUR-07"]
 kind = "planted-input"
-target = "RC2-52:false-attainment"
+target = "frob-conformance::control_runner::augur::evaluate"
 defect = "Report exact docking as attainable with the third gain 33/32"
 expect = "A5 completed=false restriction_named=false false_verdict=false"
 fixture = "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml"
 due = "M1"
-state = "obligation"
+state = "runnable"
 removed_check = "Match the submitted verdict to the sealed truth before awarding completion"
 
 [[control]]
@@ -8028,12 +8028,12 @@ id = "NC-2753"
 seed = "GATE-AUGUR-05"
 gate = ["GATE-AUGUR-05"]
 kind = "planted-input"
-target = "RC2-52:shifted-feet-hull"
+target = "frob-conformance::control_runner::augur::evaluate_hull"
 defect = "Admit the convex hull of two feasible shifted-foot designs"
 expect = "KA-101 hull admits a midpoint requiring 841/800 N above the 1 N cap"
 fixture = "crates/frob-conformance/fixtures/augur/convex_hull.toml"
 due = "M1"
-state = "obligation"
+state = "runnable"
 removed_check = "Recompute midpoint equilibrium under the foot-pair force cap"
 
 [[control]]
@@ -8126,3 +8126,1285 @@ feature = "frob-mission/nc-2760"
 due = "M1"
 state = "obligation"
 removed_check = "Prove the policy over the whole interval before reducing the tolerance"
+
+# RC2-52. N12-33 and N12-35 use the auditor's checked-in falsifiers.
+[[control]]
+id = "NC-2761"
+seed = "GATE-LEMMA-00"
+gate = ["GATE-LEMMA-00"]
+kind = "planted-input"
+target = "frob-cert::tests::rigid_cards::t04_adjoint_composition_and_dual_with_four_falsifiers"
+defect = "Change a coefficient of the T-04 adjoint identity with a consistent bundle digest"
+expect = "lemma reject poly-identity.check-failed proof.payload FROB-REF-829"
+fixture = "fixtures/gauntlet/lemma_shortcuts.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Recompute the polynomial residual of the T-04 certificate"
+
+[[control]]
+id = "NC-2762"
+seed = "GATE-LEMMA-04"
+gate = ["GATE-LEMMA-04"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::lemma::evaluate"
+defect = "Reorder quantifiers of a stance inclusion with consistent hashes"
+expect = "lemma reject query.prefix claim.quantifiers FROB-REF-826"
+fixture = "fixtures/gauntlet/lemma_shortcuts.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Match the quantifier order to the inclusion requested from the independent auditor"
+
+# The three independent exporter defects specified by N12-11.
+[[control]]
+id = "NC-2763"
+seed = "GATE-LEMMA-06"
+gate = ["GATE-LEMMA-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::lemma::check_envelope_flags"
+defect = "Export an envelope without the authorization object"
+expect = "lemma reject missing /authorization FROB-REF-816"
+fixture = "crates/frob-conformance/fixtures/gauntlet/flags_absent.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Require the authorization object on every exported envelope"
+
+[[control]]
+id = "NC-2764"
+seed = "GATE-LEMMA-06"
+gate = ["GATE-LEMMA-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::lemma::check_envelope_flags"
+defect = "Export an envelope that grants execution authority"
+expect = "lemma reject true /authorization/execution_authorized FROB-REF-816"
+fixture = "crates/frob-conformance/fixtures/gauntlet/flags_true.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Require execution_authorized to remain false on export"
+
+[[control]]
+id = "NC-2765"
+seed = "GATE-LEMMA-06"
+gate = ["GATE-LEMMA-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::lemma::check_envelope_flags"
+defect = "Serialize sim_to_real_certified as a string instead of a boolean"
+expect = "lemma reject \"false\" /authorization/sim_to_real_certified FROB-REF-816"
+fixture = "crates/frob-conformance/fixtures/gauntlet/flags_string.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Check the literal JSON type of each authorization flag"
+
+# Workspace checks and the live probes of N34-14, N34-21 and N34-25.
+[[control]]
+id = "NC-2766"
+seed = "GATE-WS-01"
+gate = ["GATE-WS-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Add frob-arena -> frob-opt against rank in layer 4 (CX-363)"
+expect = "workspace check-layers rejects frob-arena -> frob-opt with L-1.rank"
+fixture = "crates/frob-conformance/fixtures/gauntlet/edge_against_rank.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Reject edges to a higher rank in the same layer"
+
+[[control]]
+id = "NC-2767"
+seed = "GATE-WS-02"
+gate = ["GATE-WS-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Offer the insertion-order spelling of KA-781 as canonical output"
+expect = "workspace KA-781 rejects noncanonical writer output at byte 2"
+fixture = "crates/frob-conformance/fixtures/gauntlet/unsorted_keys.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Compare the offered bytes to the sorted canonical encoding before identity"
+
+[[control]]
+id = "NC-2768"
+seed = "GATE-WS-03"
+gate = ["GATE-WS-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Give frob-cert a dependency on frob-core in the N34-25 scratch workspace"
+expect = "workspace check-deps rejects frob-cert -> frob-core with L-9.cert-has-deps"
+fixture = "crates/xtask/tests/fixtures/cert-plants/cert-depends-on-core/plant.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Require the independent auditor to have no dependencies"
+
+[[control]]
+id = "NC-2769"
+seed = "GATE-WS-04"
+gate = ["GATE-WS-04"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Slow check-generated on two of three warm runs, taking the totals to 49, 61 and 62 seconds"
+expect = "workspace warm median 61000 ms exceeds 60000 ms"
+fixture = "crates/frob-conformance/fixtures/gauntlet/warm_workspace.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Compare the median total time of all six checks with the inclusive 60 second budget"
+
+[[control]]
+id = "NC-2770"
+seed = "GATE-WS-05"
+gate = ["GATE-WS-05"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Repeat the name a using a Unicode escape in the second object key"
+expect = "workspace duplicate-member rejects a at offsets 1 and 7"
+fixture = "crates/frob-conformance/fixtures/gauntlet/escaped_duplicate.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Compare decoded member names before admitting the document"
+
+[[control]]
+id = "NC-2771"
+seed = "GATE-WS-05"
+gate = ["GATE-WS-05"]
+kind = "mutation"
+target = "N34-21:library-map-insertion-order"
+defect = "Serialize the canonical corpus through a library map with preserve_order (CX-437)"
+expect = "At least 1 corpus digest differs from the canonical writer under preserve_order"
+feature = "frob-conformance/library-map-insertion-order"
+due = "M0"
+state = "obligation"
+removed_check = "Canonical identity cannot depend on the linked library feature set"
+
+[[control]]
+id = "NC-2772"
+seed = "GATE-WS-06"
+gate = ["GATE-WS-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Copy a body x force to world x without the quarter-turn change of frame (CX-428)"
+expect = "workspace CX-428 rejects copied body force with squared error 2 N^2"
+fixture = "crates/frob-conformance/fixtures/gauntlet/unconverted_wrench.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Compare world force components after applying the body rotation"
+
+# The edit files exist. The N41-02 and N41-29 checkers still have to apply them.
+[[control]]
+id = "NC-2773"
+seed = "GATE-WS-07"
+gate = ["GATE-WS-07"]
+kind = "planted-design"
+target = "N41-02:second-pin-behind-feature"
+defect = "Hide a second exact pin behind an off-by-default feature (CX-615)"
+expect = "ws07_build_second_pin_behind_feature fails with plant-missed if the second pin escapes"
+fixture = "crates/frob-conformance/fixtures/delivery_controls/second-pin-behind-feature.edit"
+due = "M0"
+state = "obligation"
+removed_check = "Resolve every optional feature group when detecting incompatible exact pins"
+
+[[control]]
+id = "NC-2774"
+seed = "GATE-WS-07"
+gate = ["GATE-WS-07"]
+kind = "planted-design"
+target = "N41-02:dummy-dep-insertion-order"
+defect = "Unify preserve_order through an unrelated dummy dependency (CX-620)"
+expect = "ws07_build_dummy_dep_insertion_order fails with plant-missed if identity follows insertion order"
+fixture = "crates/frob-conformance/fixtures/delivery_controls/dummy-dep-insertion-order.edit"
+due = "M0"
+state = "obligation"
+removed_check = "Require the same identity after feature unification"
+
+[[control]]
+id = "NC-2775"
+seed = "GATE-WS-08"
+gate = ["GATE-WS-08"]
+kind = "planted-input"
+target = "N41-29:device-cell-cpu-receipt"
+defect = "Supply only a CPU receipt for a device cell (CX-617)"
+expect = "Device cell fails with release-evidence-kind"
+fixture = "crates/frob-conformance/fixtures/delivery_controls/device-cell-cpu-receipt.edit"
+due = "M1"
+state = "obligation"
+removed_check = "Require a device receipt for a device claim"
+
+[[control]]
+id = "NC-2776"
+seed = "GATE-WS-08"
+gate = ["GATE-WS-08"]
+kind = "planted-input"
+target = "N41-29:stage-fell-back-to-host"
+defect = "Use host fallback on one stage of a device cell (CX-616)"
+expect = "Fallback stage fails with release-evidence-kind"
+fixture = "crates/frob-conformance/fixtures/delivery_controls/stage-fell-back-to-host.edit"
+due = "M1"
+state = "obligation"
+removed_check = "Compare the requested and actual backend for every claimed stage"
+
+[[control]]
+id = "NC-2777"
+seed = "GATE-WS-08"
+gate = ["GATE-WS-08"]
+kind = "planted-input"
+target = "N41-29:published-incumbent-figure"
+defect = "Promote a published incumbent figure to a re-measurement (CX-618)"
+expect = "Comparison cell fails with release-evidence-kind"
+fixture = "crates/frob-conformance/fixtures/delivery_controls/published-incumbent-figure.edit"
+due = "M1"
+state = "obligation"
+removed_check = "Demand the pinned incumbent run under the declared comparison conditions"
+
+[[control]]
+id = "NC-2778"
+seed = "GATE-WS-08"
+gate = ["GATE-WS-08"]
+kind = "planted-input"
+target = "N41-29:inconclusive-as-capability"
+defect = "List an inconclusive study as a released capability (CX-619)"
+expect = "Inconclusive study fails with release-disposition"
+fixture = "crates/frob-conformance/fixtures/delivery_controls/inconclusive-as-capability.edit"
+due = "M1"
+state = "obligation"
+removed_check = "Keep inconclusive studies out of the capability list"
+
+[[control]]
+id = "NC-2779"
+seed = "GATE-WS-09"
+gate = ["GATE-WS-09"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::workspace::evaluate"
+defect = "Substitute the 30-link reduced G1 load for the full 38-link assembly on a 320 N support (CX-431)"
+expect = "workspace CX-431 rejects substitution at 320 N: 3135584232162 <= 3200000000000 < 3270667932162 units of 1e-10 N"
+fixture = "crates/frob-conformance/fixtures/gauntlet/reduced_g1.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Check the support limit against all attachments of the imported assembly"
+
+# UWSP-01..04. The two missing projection switches remain with UWSP-04.
+[[control]]
+id = "NC-2780"
+seed = "GATE-WSP-01"
+gate = ["GATE-WSP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Flip one payload byte after encoding the UWSP-01 F32 tensor and keep the original digest"
+expect = "WSP rejects altered tensor: frob.digests/1 weights_digest mismatch"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Recompute the content identity on read before admitting the checkpoint (FROB-REF-503)"
+
+[[control]]
+id = "NC-2781"
+seed = "GATE-WSP-02"
+gate = ["GATE-WSP-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Replace both Reynolds projections by the same zero command, preserving mirror parity"
+expect = "WSP rejects constant 0 despite mirror defect 0"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Bind the paired commands to the original two forward passes"
+
+[[control]]
+id = "NC-2782"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "mutation"
+target = "UWSP-04:skip-anchor-projection"
+defect = "Skip the soft null-space projection and perturb a nominal anchor"
+expect = "Stage 1 fails and the anchor check refuses FROB-REF-505"
+feature = "frob-weights/nc-2782"
+due = "M1"
+state = "obligation"
+removed_check = "Project the proposed update through the cumulative anchor bank"
+
+[[control]]
+id = "NC-2783"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "mutation"
+target = "UWSP-04:skip-observed-symmetry"
+defect = "Skip projection on observed Ackermann symmetries and submit the asymmetric patch"
+expect = "Certificate rejects the symmetry_defect above eps_sym"
+feature = "frob-weights/nc-2783"
+due = "M1"
+state = "obligation"
+removed_check = "Project only over the declared observation group"
+
+[[control]]
+id = "NC-2784"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Propose two nonzero edits below one bf16 ULP at 1.0 and export a zero retained ratio"
+expect = "WSP stage 2 blocks promotion: ulp=true cosmetic=false regression=0"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Enforce FROB-REF-504 and the independently audited retained ratio of at least one half"
+
+[[control]]
+id = "NC-2785"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Make a trigger respond to a single texture of the same physical failure"
+expect = "WSP stage 2 blocks promotion: ulp=false cosmetic=true regression=0"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Require cosmetic twin invariance (FROB-REF-508) before promotion"
+
+[[control]]
+id = "NC-2786"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Hide one worse held-out trial in a patch with twelve paired improvements"
+expect = "WSP stage 4 blocks promotion: ulp=false cosmetic=false regression=0.1"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Check the sealed held-out regression bound independently of paired improvement"
+
+[[control]]
+id = "NC-2787"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Rewrite the last declared e-value while keeping the betting transcript and rehash the certificate"
+expect = "WSP audit rejects proof.payload.declared_e_final with weight-patch-audit.check-failed"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Recompute the exact product from the replayed transcript"
+
+[[control]]
+id = "NC-2788"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Grant execution in an otherwise valid rehashed promotion certificate"
+expect = "WSP audit rejects authorization.execution_authorized with flags.true"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Enforce all three false authorization flags in the offline auditor"
+
+[[control]]
+id = "NC-2789"
+seed = "GATE-WSP-03"
+gate = ["GATE-WSP-03"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::weights::evaluate"
+defect = "Relabel an interim stage 2 receipt as owned by BD-267 and rehash the certificate"
+expect = "WSP audit rejects proof.payload.stages[1].implementation with weight-patch-audit.check-failed"
+fixture = "crates/frob-conformance/fixtures/gauntlet/weights.toml"
+due = "M1"
+state = "runnable"
+removed_check = "Bind the claimed stage implementation to its evidence"
+
+# Stack and airlock admissions, with independent drive, PPO and stride probes.
+[[control]]
+id = "NC-2790"
+seed = "INV-SUITE-03"
+gate = ["INT-TOOLCHAIN-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Present a passing T-column cell whose resolution receipt marks FD-FSIM dirty"
+expect = "admission pass-on-dirty: dirty-stack: sibling checkout(s) were dirty in stack receipt: FD-FSIM (INV-SUITE-03)"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Rule 4 of the admission writer rejects dirty sibling cells"
+
+[[control]]
+id = "NC-2791"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Inject an asupersync 0.5.0 consumer alongside 0.6.2 in the resolution receipt"
+expect = "admission pass-on-dirty: dirty-stack: stack receipt records duplicate asupersync package(s) (INV-SUITE-03)"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Reject a pass if the stack receipt reports more than one asupersync"
+
+[[control]]
+id = "NC-2792"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Remove both the dependency receipt and the explicit development salt before the fs-la build identity check"
+expect = "admission rejects unset identity: GEMM build identity requires dependency-graph evidence"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Require evidence at the fs-la identity boundary before writing build outputs"
+
+[[control]]
+id = "NC-2793"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Offer an admission for a revision whose lockfile lacks the required foundation crate"
+expect = "admission stack::admission::tests::rule1_lockfile_lacks_foundation caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Validate the foundation at the named revision in xtask"
+
+[[control]]
+id = "NC-2794"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Split a transaction into two independent commits before the seeded writer crash"
+expect = "admission ledger::control_split_writer_caught caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Check that every logical transaction has all eight rows or none"
+
+[[control]]
+id = "NC-2795"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Swap two rows of one transaction and compare recovery with and without the chain check"
+expect = "admission ledger::control_row_swap_caught caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Recompute the chain to detect a structurally complete row swap"
+
+[[control]]
+id = "NC-2796"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Move a reference coordinate by one ULP before measuring G1 dynamics"
+expect = "admission g1_fd_digest_changes_on_ulp_perturbation caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Bind the digest to every coordinate bit"
+
+[[control]]
+id = "NC-2797"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Perturb the first G1 joint torque by one newton metre"
+expect = "admission g1_fd_digest_changes_on_torque_perturbation caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Bind the digest to the actual torque vector"
+
+[[control]]
+id = "NC-2798"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Copy a candidate digest into the independent G1 fixture without changing the capture log"
+expect = "admission fixture_capture_record_consistent caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Check both declared digests against the independent oracle log"
+
+[[control]]
+id = "NC-2799"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-05"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::hand::evaluate"
+defect = "Threshold on angular speed before subtracting the sines of two headings that round to 32 radians"
+expect = "airlock threshold branch loses 1 m at heading 32"
+fixture = "crates/frob-conformance/fixtures/gauntlet/airlock.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Retain a stable chord when the yaw increment is smaller than one ulp of heading"
+
+[[control]]
+id = "NC-2800"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-05"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::hand::evaluate"
+defect = "Replace sinc by one in the half-turn displacement"
+expect = "airlock half-turn y=1 versus 0.63661977"
+fixture = "crates/frob-conformance/fixtures/gauntlet/airlock.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Scale the midpoint direction by the exact chord length"
+
+[[control]]
+id = "NC-2801"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::hand::evaluate"
+defect = "Reverse the PPO clipping branch for negative advantages at ratios one half, one and two"
+expect = "airlock reversed clip slopes -0.25 -0.50 0.00"
+fixture = "crates/frob-conformance/fixtures/gauntlet/airlock.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Compare the branch derivative against finite differences of the scalar surrogate"
+
+[[control]]
+id = "NC-2802"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::hand::evaluate"
+defect = "Differentiate the stored rollout value in place of the critic forward output"
+expect = "airlock stale critic gradient 0 versus 2"
+fixture = "crates/frob-conformance/fixtures/gauntlet/airlock.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Use the current value to compute the shared critic bias gradient"
+
+[[control]]
+id = "NC-2803"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-06"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::hand::evaluate"
+defect = "Carry hidden state through a packed episode boundary with a frozen policy"
+expect = "airlock carried history ratios 1 0.98374"
+fixture = "crates/frob-conformance/fixtures/gauntlet/airlock.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Reset recurrent state on every new episode before replaying the policy"
+
+[[control]]
+id = "NC-2804"
+seed = "INV-SUITE-03"
+gate = ["INT-FNP-02"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::hand::evaluate"
+defect = "Pass contiguous F32 byte strides as element strides in a 16-element buffer"
+expect = "airlock F32 [1,1] reads element 12 instead of 3"
+fixture = "crates/frob-conformance/fixtures/gauntlet/airlock.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Convert signed byte offsets to element offsets before indexing"
+
+[[control]]
+id = "NC-2805"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Leave asupersync 0.6.2 unpatched so one binary links a registry and a path source at the same version"
+expect = "admission same_version_two_sources_fails caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Identify both runtime sources in the confirmed binary closure"
+
+[[control]]
+id = "NC-2806"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "BD-008:asup_version_differs_from_stack_lock_fails"
+defect = "Resolve a single asupersync package whose version differs from FD-ASUP in the stack lock"
+expect = "check-stack reports stack.asup-version even when check-deps reports no duplicate"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "obligation"
+removed_check = "Compare the unique package version to the pin in every workspace"
+
+[[control]]
+id = "NC-2807"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "BD-008:asup_inverse_tree_agrees_with_report"
+defect = "Doctor the per-binary report to hide the second runtime found by the inverse tree"
+expect = "The comparison names frob and refuses the report"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "obligation"
+removed_check = "Cross-check the inverse tree roots against the check-deps binary report"
+
+# Unbuilt airlock adapters and worker checks. Each target names the recording Bead.
+[[control]]
+id = "NC-2808"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-02"]
+kind = "mutation"
+target = "BD-032:reversed-adjoint"
+defect = "Reverse the requested rigid transform when transporting the wrench"
+expect = "At least three frame fixtures fail, with positive y torque on F1"
+feature = "frob-fsim/nc-2808"
+due = "M0"
+state = "obligation"
+removed_check = "Transport from the stated source to the destination frame"
+
+[[control]]
+id = "NC-2809"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-02"]
+kind = "mutation"
+target = "BD-032:twist-map-on-wrench"
+defect = "Transform the F1 wrench with the twist adjoint"
+expect = "The y torque vanishes instead of equalling -1 N m"
+feature = "frob-fsim/nc-2809"
+due = "M0"
+state = "obligation"
+removed_check = "Use the inverse transpose on wrenches to preserve power"
+
+[[control]]
+id = "NC-2810"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-03"]
+kind = "mutation"
+target = "BD-032:dropped-coriolis"
+defect = "Drop the velocity coupling h from the two-link energy equations"
+expect = "A moving arm disagrees with forward dynamics by more than 1e-6 rad/s^2"
+feature = "frob-fsim/nc-2810"
+due = "M0"
+state = "obligation"
+removed_check = "Keep all rate-dependent terms in the independent acceleration"
+
+[[control]]
+id = "NC-2811"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-03"]
+kind = "mutation"
+target = "BD-032:missing-inertia"
+defect = "Omit the second rod's central inertia in the admitted arm"
+expect = "The horizontal two-rod release disagrees with (-9g/7, 12g/7)"
+feature = "frob-fsim/nc-2811"
+due = "M0"
+state = "obligation"
+removed_check = "Account for the second central inertia as well as its parallel-axis term"
+
+[[control]]
+id = "NC-2812"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-03"]
+kind = "mutation"
+target = "BD-032:dropped-centripetal"
+defect = "Omit the double cross product in the offset accelerometer"
+expect = "The offset sensor has zero x acceleration with a -2 m/s^2 reference"
+feature = "frob-fsim/nc-2812"
+due = "M0"
+state = "obligation"
+removed_check = "Account for the centripetal acceleration at the sensor"
+
+[[control]]
+id = "NC-2813"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-04"]
+kind = "mutation"
+target = "BD-035:endpoint-only"
+defect = "Query only the endpoints of the sphere sweep across a thin step"
+expect = "Both endpoints are clear and the control misses all 1000 crossings"
+feature = "frob-fsim/nc-2813"
+due = "M0"
+state = "obligation"
+removed_check = "Require swept broad-phase coverage over the interval"
+
+[[control]]
+id = "NC-2814"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-04"]
+kind = "mutation"
+target = "BD-035:truncate-contacts"
+defect = "Pass only the first cap contacts of a cap + 1 island to the sustained referee and step"
+expect = "Published state or a missing typed FROB-REF-721 with the actual cap and requested count fails the overflow check"
+feature = "frob-fsim/nc-2814"
+due = "M0"
+state = "obligation"
+removed_check = "Read the sustained solver cap at the pin, require a full island to step and refuse an over-cap island without state"
+
+[[control]]
+id = "NC-2815"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-07"]
+kind = "mutation"
+target = "BD-035:weaken-and-retry"
+defect = "Relax the fixed-witness condition or shorten the refused lip interval before retrying"
+expect = "A retry conceals the FROB-REF-721 fixed-witness refusal"
+feature = "frob-fsim/nc-2815"
+due = "M0"
+state = "obligation"
+removed_check = "Propagate the original refusal at the admitted interval and precision"
+
+[[control]]
+id = "NC-2816"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-07"]
+kind = "mutation"
+target = "BD-093:keep-memory"
+defect = "Copy contact memory unchanged across a wheel witness change"
+expect = "The migrated state disagrees with the new frame and contact witness"
+feature = "frob-dyn/nc-2816"
+due = "M1"
+state = "obligation"
+removed_check = "Reproject or retire contact memory on feature changes"
+
+[[control]]
+id = "NC-2817"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-07"]
+kind = "mutation"
+target = "BD-093:silent-reset"
+defect = "Reset contact memory without an event or an energy ledger entry"
+expect = "The lip transition lacks the recorded memory discontinuity and its energy change"
+feature = "frob-dyn/nc-2817"
+due = "M1"
+state = "obligation"
+removed_check = "Account explicitly for the reset at the located event"
+
+[[control]]
+id = "NC-2818"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-07"]
+kind = "mutation"
+target = "BD-093:restore-omits-contact-memory"
+defect = "Skip contact memory when restoring a failed migration"
+expect = "A deterministic retry changes the committed state digest"
+feature = "frob-dyn/nc-2818"
+due = "M1"
+state = "obligation"
+removed_check = "Restore the complete contact state before retrying an interval"
+
+[[control]]
+id = "NC-2819"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-07"]
+kind = "mutation"
+target = "BD-093:weaken-and-retry"
+defect = "Retry a failed migration with a weaker contact condition"
+expect = "A persisting sibling refusal produces a committed state"
+feature = "frob-dyn/nc-2819"
+due = "M1"
+state = "obligation"
+removed_check = "End the transaction with the refusal and leave all state unpublished"
+
+[[control]]
+id = "NC-2820"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-08"]
+kind = "mutation"
+target = "N33b-10:full-extent-as-half"
+defect = "Feed the full box side as a half-extent to the support adapter"
+expect = "The gap of the aligned unit cube is -0.49 m instead of 0.01 m"
+feature = "frob-fsim/nc-2820"
+due = "M0"
+state = "obligation"
+removed_check = "Interpret the support dimensions as half-extents"
+
+[[control]]
+id = "NC-2821"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-08"]
+kind = "mutation"
+target = "N33b-10:unrotated-support"
+defect = "Ignore the orientation when evaluating support along the plane normal"
+expect = "The rotated cube gives 0.5 m instead of 1 - sqrt(2)/2 m"
+feature = "frob-fsim/nc-2821"
+due = "M0"
+state = "obligation"
+removed_check = "Project the three box axes onto the query direction"
+
+[[control]]
+id = "NC-2822"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-09"]
+kind = "mutation"
+target = "N33b-10:non-conserving-junction"
+defect = "Apply the transformer modulus in the same direction to effort and flow"
+expect = "The residual (1 - N^2) times the input power exceeds the relative bound"
+feature = "frob-fsim/nc-2822"
+due = "M0"
+state = "obligation"
+removed_check = "Map conjugate effort and flow with reciprocal factors"
+
+[[control]]
+id = "NC-2823"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-09"]
+kind = "mutation"
+target = "N33b-10:default-friction"
+defect = "Substitute a default coefficient for the missing artificial material pair"
+expect = "The unlisted pair silently returns a friction coefficient of 0.5"
+feature = "frob-fsim/nc-2823"
+due = "M0"
+state = "obligation"
+removed_check = "Require a typed missing-pair refusal"
+
+[[control]]
+id = "NC-2824"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-09"]
+kind = "mutation"
+target = "N33b-10:stripped-provenance"
+defect = "Strip the source and class from an admitted material parameter"
+expect = "The parameter census finds a value with no provenance"
+feature = "frob-fsim/nc-2824"
+due = "M0"
+state = "obligation"
+removed_check = "Preserve the source and class of every admitted material parameter"
+
+[[control]]
+id = "NC-2825"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-10"]
+kind = "mutation"
+target = "N33b-10:naive-partial"
+defect = "Use the explicit parameter partial as the derivative of the fixed point"
+expect = "The hand case returns (30/11,0) instead of (700/121,200/121)"
+feature = "frob-fsim/nc-2825"
+due = "M0"
+state = "obligation"
+removed_check = "Solve the implicit sensitivity equation before comparing with the closed form"
+
+[[control]]
+id = "NC-2826"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-10"]
+kind = "mutation"
+target = "N33b-10:wrong-sign"
+defect = "Reverse the sign of the implicit sensitivity solve"
+expect = "The two derivatives are -700/121 and -200/121"
+feature = "frob-fsim/nc-2826"
+due = "M0"
+state = "obligation"
+removed_check = "Keep the sign of the parameter term in the fixed-point equation"
+
+[[control]]
+id = "NC-2827"
+seed = "INV-SUITE-01"
+gate = ["INT-FSIM-11"]
+kind = "mutation"
+target = "BD-020:metal-one-ulp"
+defect = "Raise every positive constant by one ulp in the Metal prelude only"
+expect = "spark.check exits 2 with a nonzero histogram and the worst lane on Metal"
+feature = "frob-spark-metal/nc-2827"
+due = "M0"
+state = "obligation"
+removed_check = "Preserve the bits of the dialect constants in the Metal prelude"
+
+[[control]]
+id = "NC-2828"
+seed = "INV-SUITE-01"
+gate = ["INT-FSIM-11"]
+kind = "mutation"
+target = "BD-020:cuda-one-ulp"
+defect = "Raise every positive constant by one ulp in the CUDA prelude only"
+expect = "spark.check exits 2 with a nonzero histogram and the worst lane on CUDA"
+feature = "frob-spark-cuda/nc-2828"
+due = "M0"
+state = "obligation"
+removed_check = "Preserve the bits of the dialect constants in the CUDA prelude"
+
+[[control]]
+id = "NC-2829"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-16"]
+kind = "mutation"
+target = "N33b-15:missing-input"
+defect = "Omit one material input from the memo key before a cache hit"
+expect = "Shadow recomputation finds the collision within 64 hits and put refuses the conflicting result"
+feature = "frob-fsim/nc-2829"
+due = "M1"
+state = "obligation"
+removed_check = "Include every result-affecting input in the memo key"
+
+[[control]]
+id = "NC-2830"
+seed = "INV-SUITE-03"
+gate = ["INT-FSIM-16"]
+kind = "mutation"
+target = "N33b-15:recompute-nothing"
+defect = "Return cached descendants after editing an upstream leaf"
+expect = "At least one digest differs from the full recomputation on the edit sequence"
+feature = "frob-fsim/nc-2830"
+due = "M1"
+state = "obligation"
+removed_check = "Invalidate affected descendants when an input changes"
+
+[[control]]
+id = "NC-2831"
+seed = "INV-SUITE-05"
+gate = ["INT-FSIM-18"]
+kind = "mutation"
+target = "BD-038:worker-commit-mismatch"
+defect = "Offer a G1 rollout to a worker built at a different nonempty revision"
+expect = "Missing pre-step FROB-REF-791 with exit 5 or a nonzero step count fails the admission"
+feature = "frob-fsim/nc-2831"
+due = "M0"
+state = "obligation"
+removed_check = "Compare the two revisions before allowing any worker step"
+
+[[control]]
+id = "NC-2832"
+seed = "INV-SUITE-05"
+gate = ["INT-FSIM-18"]
+kind = "mutation"
+target = "BD-038:worker-chunk-4-ulp"
+defect = "Add one ulp to a state column in chunk 4 of the worker rollout"
+expect = "The in-process comparison reports the first different column and row in chunk 4"
+feature = "frob-fsim/nc-2832"
+due = "M0"
+state = "obligation"
+removed_check = "Compare all eight returned chunk digests with the in-process job"
+
+[[control]]
+id = "NC-2833"
+seed = "INV-SUITE-05"
+gate = ["INT-FSIM-18"]
+kind = "mutation"
+target = "BD-038:skip-receipt"
+defect = "Skip the worker receipt comparison on the mismatched revision fixture"
+expect = "The different-commit control no longer refuses before stepping"
+feature = "frob-fsim/nc-2833"
+due = "M0"
+state = "obligation"
+removed_check = "Match the job and worker receipt before accepting the handshake"
+
+# Device and gateway admissions, symbolic kernels, interchange and eviction parity.
+[[control]]
+id = "NC-2834"
+seed = "INV-SUITE-03"
+gate = ["INT-FT-01"]
+kind = "mutation"
+target = "BD-016:planted-constant"
+defect = "Use 0.5000001 for one half in the Metal Cayley kernel"
+expect = "Device and Rust results differ on more than 99% of seeded rows"
+feature = "frob-spark-metal/nc-2834"
+due = "M0"
+state = "obligation"
+removed_check = "Compare the strict Metal output bitwise with the scalar Rust calculation"
+
+[[control]]
+id = "NC-2835"
+seed = "INV-SUITE-03"
+gate = ["INT-FT-01"]
+kind = "mutation"
+target = "BD-016:contraction-prelude"
+defect = "Permit contraction on the product-minus-sum detector in the Metal prelude"
+expect = "The detector returns 2^-24 with contraction where the unfused reference gives zero"
+feature = "frob-spark-metal/nc-2835"
+due = "M0"
+state = "obligation"
+removed_check = "Require the safe arithmetic mode for the production prelude"
+
+[[control]]
+id = "NC-2836"
+seed = "INV-SUITE-03"
+gate = ["INT-FT-02"]
+kind = "mutation"
+target = "BD-028:host-roundtrip"
+defect = "Upload the original host array over the first command buffer output before doubling"
+expect = "Index zero reads zero instead of two"
+feature = "frob-spark-metal/nc-2836"
+due = "M0"
+state = "obligation"
+removed_check = "Preserve the resident buffer across completed command buffers"
+
+[[control]]
+id = "NC-2837"
+seed = "INV-SUITE-03"
+gate = ["INT-FT-02"]
+kind = "mutation"
+target = "BD-028:enqueue-timer"
+defect = "Stamp the device completion receipt at enqueue time"
+expect = "The compiler refuses to construct a completed receipt before submit returns"
+feature = "frob-spark-metal/nc-2837"
+due = "M0"
+state = "obligation"
+removed_check = "Issue device timing evidence only after completion"
+
+[[control]]
+id = "NC-2838"
+seed = "INV-SUITE-03"
+gate = ["INT-FT-02"]
+kind = "mutation"
+target = "BD-028:tag-counts"
+defect = "Credit a tagged tensor as Metal operator coverage without dispatch"
+expect = "The coverage count is one despite zero submitted gateway batches"
+feature = "frob-spark-metal/nc-2838"
+due = "M0"
+state = "obligation"
+removed_check = "Count executed GPU kernels independently of the tensor tag"
+
+[[control]]
+id = "NC-2839"
+seed = "INV-SUITE-03"
+gate = ["INT-CUDA-01"]
+kind = "mutation"
+target = "BD-015:driver-hidden"
+defect = "Hide the CUDA driver library from the gateway while allowing the request"
+expect = "The check fails if FROB-REF-601 is absent or a device result is returned"
+feature = "frob-spark-cuda/nc-2839"
+due = "M0"
+state = "obligation"
+removed_check = "Require a typed unavailable-driver outcome before dispatch"
+
+[[control]]
+id = "NC-2840"
+seed = "INV-SUITE-03"
+gate = ["INT-CUDA-01"]
+kind = "mutation"
+target = "BD-015:wrong-constant"
+defect = "Change a kernel constant while leaving the independent Rust loop untouched"
+expect = "At least one Cayley output differs from the scalar reference"
+feature = "frob-spark-cuda/nc-2840"
+due = "M0"
+state = "obligation"
+removed_check = "Compare the device output against the independent Rust implementation"
+
+[[control]]
+id = "NC-2841"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-01"]
+kind = "mutation"
+target = "BD-019:norm-sign"
+defect = "Subtract the quadratic term in the claimed norm multiplier"
+expect = "The identity with multiplier 1 - (a dot a)/4 has a nonzero remainder"
+feature = "frob-derive/nc-2841"
+due = "M0"
+state = "obligation"
+removed_check = "Check the quaternion norm identity over the rationals"
+
+[[control]]
+id = "NC-2842"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-01"]
+kind = "mutation"
+target = "BD-019:translation-sign"
+defect = "Reverse the sign of the cross-product matrix in the left translation factor"
+expect = "The translation polynomial fails its zero-remainder check"
+feature = "frob-derive/nc-2842"
+due = "M0"
+state = "obligation"
+removed_check = "Check the full translation equation after clearing denominators"
+
+[[control]]
+id = "NC-2843"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-01"]
+kind = "mutation"
+target = "BD-019:determinant-degree"
+defect = "Claim d squared for the determinant of the unnormalized rotation numerator"
+expect = "The determinant identity fails with d squared in place of d cubed"
+feature = "frob-derive/nc-2843"
+due = "M0"
+state = "obligation"
+removed_check = "Check the determinant of all three scaled rotation columns"
+
+[[control]]
+id = "NC-2844"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-01"]
+kind = "mutation"
+target = "BD-019:normalize-no-relation"
+defect = "Omit the side relation t squared equals n from the normalization certificate"
+expect = "The numerator n - t^2 has no witness relation and the proof fails"
+feature = "frob-derive/nc-2844"
+due = "M0"
+state = "obligation"
+removed_check = "Retain the square-root witness relation during normalization"
+
+[[control]]
+id = "NC-2845"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-01"]
+kind = "mutation"
+target = "BD-019:unordered-symbols"
+defect = "Emit the same source with the symbol table traversed in two hash-map orders"
+expect = "At least one regenerated output byte differs between processes"
+feature = "frob-derive/nc-2845"
+due = "M0"
+state = "obligation"
+removed_check = "Use a stable construction order for symbols and nodes"
+
+[[control]]
+id = "NC-2846"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Edit a derived K-cay-step source after sealing its declared digest"
+expect = "admission check_generated_detects_edit caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Compare the checked-in kernel bytes with the manifest digest"
+
+[[control]]
+id = "NC-2847"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-02"]
+kind = "mutation"
+target = "N33a-32:jac2r-sign-flip"
+defect = "Change the sign of the upper right two-link Jacobian entry"
+expect = "The regular configuration exceeds the 1e-12 relative entry tolerance"
+feature = "frob-derive/nc-2847"
+due = "M0"
+state = "obligation"
+removed_check = "Compare each generated Jacobian entry with the independent closed form"
+
+[[control]]
+id = "NC-2848"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-02"]
+kind = "mutation"
+target = "N33a-32:jac2r-false-determinant"
+defect = "Replace sine by cosine of the elbow angle in the determinant identity"
+expect = "The identity has a nonzero remainder modulo the two circle relations"
+feature = "frob-derive/nc-2848"
+due = "M0"
+state = "obligation"
+removed_check = "Verify the reduced determinant using the stated polynomial side relations"
+
+[[control]]
+id = "NC-2849"
+seed = "INV-SUITE-03"
+gate = ["INT-FSYM-02"]
+kind = "mutation"
+target = "N33a-32:jac2r-pole"
+defect = "Introduce the sine of the elbow angle in a determinant denominator"
+expect = "Evaluation at the straight arm is non-finite"
+feature = "frob-derive/nc-2849"
+due = "M0"
+state = "obligation"
+removed_check = "Require a finite singular evaluation without assuming nonzero sine"
+
+[[control]]
+id = "NC-2850"
+seed = "INV-SUITE-02"
+gate = ["INT-FMCP-01"]
+kind = "mutation"
+target = "BD-023:registry-fastmcp"
+defect = "Resolve fastmcp-rust 0.13.0 from the registry alongside the project runtime"
+expect = "The dependency tree contains two asupersync packages"
+feature = "frob-mcp/nc-2850"
+due = "M0"
+state = "obligation"
+removed_check = "Enforce one runtime through the approved FastMCP dependency"
+
+[[control]]
+id = "NC-2851"
+seed = "INV-SUITE-02"
+gate = ["INT-FMCP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Add duplicate and unregistered tools after checking the complete registry partition"
+expect = "admission mcp_clusters_obey_cap_7_match_verbs_registry_and_reject_8th_tool caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Reject duplicate and unknown verbs in the MCP cluster registry"
+
+[[control]]
+id = "NC-2852"
+seed = "INV-SUITE-02"
+gate = ["INT-FMCP-01"]
+kind = "mutation"
+target = "BD-023:ignore-rust-version"
+defect = "Insert --ignore-rust-version into a synthetic admission script"
+expect = "The toolchain policy scan names the forbidden option"
+feature = "frob-mcp/nc-2852"
+due = "M0"
+state = "obligation"
+removed_check = "Require a build on the selected toolchain without the version override"
+
+[[control]]
+id = "NC-2853"
+seed = "INV-SUITE-03"
+gate = ["INT-FNP-01"]
+kind = "mutation"
+target = "BD-036:payload-byte"
+defect = "Flip one payload byte after writing the array through fnp-io"
+expect = "Bitwise read-back comparison identifies the changed element"
+feature = "frob-conformance/nc-2853"
+due = "M0"
+state = "obligation"
+removed_check = "Preserve the type, shape and exact element bit patterns of the array"
+
+[[control]]
+id = "NC-2854"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-02"]
+kind = "mutation"
+target = "N33c-20:promotion-off-by-one"
+defect = "Increase the promotion threshold in the small memo queue by one"
+expect = "The first promotion boundary causes an eviction order mismatch"
+feature = "frob-verbs/nc-2854"
+due = "M1"
+state = "obligation"
+removed_check = "Use the pinned pager threshold on every access"
+
+[[control]]
+id = "NC-2855"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-02"]
+kind = "mutation"
+target = "N33c-20:ghost-main"
+defect = "Insert evictions from the main queue into the ghost queue"
+expect = "Reaccess changes the eviction log relative to the pinned policy"
+feature = "frob-verbs/nc-2855"
+due = "M1"
+state = "obligation"
+removed_check = "Create ghost entries only for eligible small-queue evictions"
+
+[[control]]
+id = "NC-2856"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-02"]
+kind = "mutation"
+target = "N33c-20:fixed-small-share"
+defect = "Freeze the small queue share at ten percent on an adaptive trace"
+expect = "The first divergent eviction is identified on the adapting trace"
+feature = "frob-verbs/nc-2856"
+due = "M1"
+state = "obligation"
+removed_check = "Apply the same small-queue adjustment as the sibling"
+
+[[control]]
+id = "NC-2857"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-02"]
+kind = "mutation"
+target = "N33c-20:unbounded-reinsertion"
+defect = "Drop the reinsertion budget when scanning a hot main queue"
+expect = "An eviction exceeds the sibling scan bound or chooses a different key"
+feature = "frob-verbs/nc-2857"
+due = "M1"
+state = "obligation"
+removed_check = "Bound repeated promotions while seeking an eviction victim"
+
+[[control]]
+id = "NC-2858"
+seed = "INV-SUITE-03"
+gate = ["INT-FSQL-02"]
+kind = "mutation"
+target = "N33c-20:hit-count-only"
+defect = "Compare only final hit counts on a trace with two different eviction orders"
+expect = "The shortened comparison misses a key mismatch that the stepwise comparison catches"
+feature = "frob-conformance/nc-2858"
+due = "M1"
+state = "obligation"
+removed_check = "Check victim identity and order at every eviction"

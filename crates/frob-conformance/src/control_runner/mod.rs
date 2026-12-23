@@ -19,14 +19,19 @@
 //! (`(workspace, fn(&Control) -> ControlLine)`), returning [`ControlStatus::Stale`] when
 //! no driver is registered for that workspace.
 
+pub mod admission;
+pub mod augur;
 pub mod examples;
 mod geometry;
 pub mod guard;
 pub mod history;
 pub mod ka3_constructions;
-mod lemma;
+pub mod lemma;
 pub mod mutation;
 pub mod register_ka;
+pub mod revalidation;
+pub mod weights;
+pub mod workspace;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -572,14 +577,18 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     if exp.is_empty() || obs.is_empty() {
         return false;
     }
+    if exp.starts_with("admission ") || exp.starts_with("airlock ") {
+        return exp == obs;
+    }
     // A refusal from a different rule or field is not the planted defect.
-    if exp.starts_with("lemma reject ") {
+    if exp.starts_with("lemma reject ") || exp.starts_with("workspace ") || exp.starts_with("WSP ")
+    {
         return exp == obs;
     }
     if exp == "expected Reject(kind.unknown, FROB-REF-823), got Accept" {
         return obs.lines().any(|line| line.trim() == exp);
     }
-    // A filtered G1 run can print the same number in the measured and
+    // A filtered run can print the same number in the measured and
     // reference columns. When a control specifies the full failed entry,
     // compare that entry verbatim in a single-law run, never just a decimal.
     if let Some(entry) = exp.strip_prefix("entry ka:") {
@@ -592,10 +601,14 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
         if !row.starts_with(&format!("{site} [{site}]: fail diff={ka} failed: ")) {
             return false;
         }
+        // KA-257 is a G0 law even when the G1 spring gate invokes it.
+        // Its two mutants first diverge at the zero crossing. Later
+        // crossings can cancel the error, so compare the entire prefix.
+        let tier = if ka == "KA-257" { "G0" } else { "G1" };
         let mut lines = obs.lines().map(str::trim);
         return lines
             .next()
-            .is_some_and(|line| line.starts_with(&format!("tier=G1 filter={ka} ")))
+            .is_some_and(|line| line.starts_with(&format!("tier={tier} filter={ka} ")))
             && lines.next() == Some(exp)
             && lines.next() == Some("counts: pass=0 fail=1 refused=0 skipped=0 obligations=0")
             && lines
@@ -1437,8 +1450,33 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    #[cfg(any(test, feature = "gauntlet-mutations"))]
+    if fx_rel == admission::hand::FIXTURE {
+        return admission::hand::evaluate(ctrl, &text);
+    }
+    if fx_rel == admission::FIXTURE {
+        return admission::evaluate(ctrl, &text);
+    }
+    if fx_rel == weights::FIXTURE {
+        return weights::evaluate(ctrl, &text);
+    }
+    if ctrl.target == workspace::TARGET {
+        return workspace::evaluate(ctrl, &config.workspace_root, &text);
+    }
+    if fx_rel == augur::FIXTURE {
+        return augur::evaluate(ctrl, &config.workspace_root, &text);
+    }
+    if fx_rel == augur::HULL {
+        return augur::evaluate_hull(ctrl, &text);
+    }
     if fx_rel == lemma::FIXTURE {
         return lemma::evaluate(ctrl, &config.workspace_root, &text);
+    }
+    if lemma::FLAG_FIXTURES.contains(&fx_rel) {
+        return lemma::evaluate_export(ctrl, &text);
+    }
+    if fx_rel == revalidation::FIXTURE {
+        return revalidation::evaluate(ctrl, &text);
     }
     if ctrl.target == "frob-conformance::known_answers::evaluate_row" {
         return crate::tiers::g1::plant(&config.workspace_root, &ctrl.id, &text);

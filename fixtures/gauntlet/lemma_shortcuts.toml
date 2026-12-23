@@ -36,3 +36,15 @@ file = "reject-flags.missing-signoff.frobcert"
 case = "CX-115"
 target = "frob-cert::tests::schema::flag_true_rejects"
 file = "reject-flags.true-execution-authorized.frobcert"
+
+# RC2-52. Reuse the auditor's existing negative specimens. Bind by
+# target and seed so a different specimen cannot satisfy a gate.
+[[bundle]]
+case = "GATE-LEMMA-00"
+target = "frob-cert::tests::rigid_cards::t04_adjoint_composition_and_dual_with_four_falsifiers"
+file = "reject-T-04-coefficient.frobcert"
+
+[[bundle]]
+case = "GATE-LEMMA-04"
+target = "frob-conformance::control_runner::lemma::evaluate"
+file = "reject-query.prefix-quantifiers-reordered.frobcert"

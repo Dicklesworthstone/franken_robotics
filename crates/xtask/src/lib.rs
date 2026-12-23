@@ -43,3 +43,8 @@ pub mod e2e_json;
 pub mod gate_claim_ids;
 #[path = "../../frob-conformance/src/review_log.rs"]
 pub mod review_log;
+#[path = "."]
+pub(crate) mod tenfold {
+    #[path = "../../frob-conformance/src/tenfold/stratum.rs"]
+    pub(crate) mod stratum;
+}

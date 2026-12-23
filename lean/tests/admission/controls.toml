@@ -1,0 +1,10 @@
+# Synthetic inputs for the capsule and statement mutations, INV-LEMMA-06.
+kind = "synthetic"
+payload_xor = 1
+other_mathlib = "0000000000000000000000000000000000000000"
+
+[wrong_sign]
+r = 3
+e2 = 2
+f1 = 5
+power = 60

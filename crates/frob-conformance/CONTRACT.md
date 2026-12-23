@@ -242,6 +242,19 @@ Harness records and scorer outputs carry evidence class **`Tested`** (never `Cer
 
 ---
 
+## Shield Levels (`N22b-27`, `frob.shield-levels/1`)
+
+`src/shield_levels.rs` reads `registries/shield_levels.toml`: the calibration level alpha of a runtime shield, its violation budget per episode (one number, or a table by task family with a `default` row) and the confidence of a stated bound. `examples/shield_levels.rs` prints the entry beside its register row.
+
+- **One source:** A number that `alpha` or `violation_budget` is bound to in a crate or script, equal to a value in force or to the default, is a second definition; `second_definitions` reports it and the test target fails.
+- **Default until decided:** While `OPEN-SHIELD-2` is open, only 1/1000, 1/1000 and 19/20 with `source = "default"` load. A decided entry names its record in `docs/adr/`, which the register accepts only when signed, and the day of the decision. `require_fixed_before` refuses levels that are not older than the first episode they judge.
+- **Exact:** Levels are reduced fractions strictly between 0 and 1. Minimum calibration size, conformal rank and allowed exceedances are integer arithmetic; upper bounds are exact binomial.
+- **Refusals name the field:** `LevelsError { field, message }`. The example exits 0, 2 (usage) or 3 (refused).
+
+Evidence class: **Known answer**, **Tested**, `G0`, determinism **D0**. The numbers describe the model and authorize nothing about a robot.
+
+---
+
 ## Worked-Card Goldens (`NEG-01`, `frob.card/1`)
 
 The worked-card golden subsystem (`src/cards.rs`, test target `tests/cards/mod.rs`, index `registries/cards/INDEX.toml`, card files `registries/cards/GB-nn.toml`; owned by `NEG-01`, Appendix E) turns the 41 worked arithmetic cards (`GB-01` through `GB-41`) into machine-verified DESIGN goldens so printed chapter numbers cannot drift from their defining formulas.

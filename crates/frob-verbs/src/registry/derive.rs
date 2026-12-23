@@ -1223,10 +1223,20 @@ impl VerbEntry {
         derive_short_doc(&EntryView::from_static(self), raw_input_schema, refusals)
     }
 
-    /// Generated MCP tags (`cluster:*`, `kind:*`, `task:*`, `tier:*`).
+    /// Derive tags against the whole table, even when listing only one cluster.
     #[must_use]
-    pub fn tags(&self) -> Vec<String> {
-        derive_tags(&EntryView::from_static(self))
+    pub(super) fn tags_in(&self, table: &[Self]) -> Vec<String> {
+        let mut view = EntryView::from_static(self);
+        if self.task_clusters == ["base"] {
+            // NJL-05: base tools stay discoverable under any real task filter.
+            let tasks: BTreeSet<_> = table
+                .iter()
+                .flat_map(|row| row.task_clusters.iter().copied())
+                .filter(|task| *task != "base")
+                .collect();
+            view.task_clusters.extend(tasks);
+        }
+        derive_tags(&view)
     }
 
     /// Derived MCP annotations (`read_only`, `idempotent`, `destructive`, `open_world_hint`).

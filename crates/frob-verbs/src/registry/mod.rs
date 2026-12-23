@@ -110,6 +110,12 @@ pub fn lookup_tool_in<'a>(table: &'a [VerbEntry], tool: &str) -> Option<&'a Verb
 }
 
 impl VerbEntry {
+    /// Generated MCP tags, including every registered task on base tools.
+    #[must_use]
+    pub fn tags(&self) -> Vec<String> {
+        self.tags_in(&VERBS)
+    }
+
     /// Compiled input schema with common properties and cross-action rules (NJL-01).
     pub fn input_schema_with_common_fields(
         &self,

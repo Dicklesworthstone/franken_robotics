@@ -19,19 +19,20 @@ use std::time::{Duration, Instant};
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
 };
-use frob_core::id::hash_blob;
+use frob_core::id::{Blake3, hash_blob};
 use frob_core::refusal::{Repair, RetryPolicy};
 
 use crate::dispatch::in_process::FnHandler;
 use crate::dispatch::{DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest};
 use crate::envelope::{
-    Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree, Warning,
+    Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree, Warning, escape_ptr,
 };
 use crate::operator::argument_fields;
 use crate::registry::{REGISTRY_DIGEST_HEX, VERBS, VerbEntry, names::is_base_verb, tool_name};
 
 const DEFAULT_FOCUS: &str = "orient";
 const DEFAULT_NAMESPACE: &str = "default";
+const STATE_SCHEMA: &str = "frob.session.state/1";
 
 pub(super) fn register(table: &mut HandlerTable) {
     table.register("session.open", Arc::new(FnHandler(session_open)));
@@ -124,6 +125,28 @@ fn unknown_session() -> HandlerFault {
     )
 }
 
+// The input schema leaves the key out of `required` so admission can
+// distinguish a missing key (805) from malformed arguments (802).
+fn mutation_key(req: &ResolvedRequest) -> Result<&str, HandlerFault> {
+    req.common
+        .idempotency_key
+        .as_deref()
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| {
+            let mut fields = argument_fields(
+                "idempotency_key",
+                &format!("{} requires an idempotency key.", req.verb),
+            );
+            fields.observed = "missing or blank".to_owned();
+            fields.required = "a non-empty idempotency key".to_owned();
+            fields.repairs = vec![Repair::new("Supply --key <string>")];
+            HandlerFault::Refused {
+                code: "FROB-REF-805".to_owned(),
+                fields,
+            }
+        })
+}
+
 fn key_conflict(key: &str) -> HandlerFault {
     HandlerFault::Refused {
         code: "FROB-REF-803".to_owned(),
@@ -172,28 +195,125 @@ fn u64_map_to_tree(map: &BTreeMap<String, u64>) -> Tree {
     Tree::Obj(map.iter().map(|(k, &v)| (k.clone(), num_u64(v))).collect())
 }
 
-fn parse_u64_map(node: Option<&Tree>) -> BTreeMap<String, u64> {
-    let mut out = BTreeMap::new();
-    if let Some(entries) = node.and_then(Tree::as_object) {
-        for (k, v) in entries {
-            if let Some(n) = v.as_int53()
-                && let Ok(u) = u64::try_from(n)
-            {
-                out.insert(k.clone(), u);
-            }
-        }
+fn damaged_state(path: &Path, pointer: &str, code: &str, required: &str) -> HandlerFault {
+    let pointer = if pointer.is_empty() { "/" } else { pointer };
+    let mut fields = argument_fields(
+        "session",
+        &format!(
+            "Invalid session state in {} at {pointer}. Expected {required}.",
+            path.display()
+        ),
+    );
+    fields.pointer = pointer.to_owned();
+    fields.observed = path.display().to_string();
+    fields.required = required.to_owned();
+    fields.repairs = vec![Repair::new(
+        "Restore the saved state from a valid copy or select a compatible session state file.",
+    )];
+    HandlerFault::Refused {
+        code: code.to_owned(),
+        fields,
     }
-    out
 }
 
-fn parse_string_vec(node: Option<&Tree>) -> Vec<String> {
-    node.and_then(Tree::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+/// A damaged record must never be silently dropped or rewritten with defaults.
+/// Carry the file and JSON pointer through every conversion, including map keys.
+struct Stored<'a> {
+    path: &'a Path,
+    pointer: String,
+    value: &'a Tree,
+}
+
+impl<'a> Stored<'a> {
+    fn invalid(&self, required: &str) -> HandlerFault {
+        damaged_state(self.path, &self.pointer, "FROB-REF-802", required)
+    }
+
+    fn child(&self, key: &str, value: &'a Tree) -> Self {
+        Self {
+            path: self.path,
+            pointer: format!("{}/{}", self.pointer, escape_ptr(key)),
+            value,
+        }
+    }
+
+    fn entries(&self) -> Result<&'a [(String, Tree)], HandlerFault> {
+        self.value
+            .as_object()
+            .ok_or_else(|| self.invalid("an object"))
+    }
+
+    fn only(&self, allowed: &[&str]) -> Result<(), HandlerFault> {
+        for (key, value) in self.entries()? {
+            if !allowed.contains(&key.as_str()) {
+                return Err(damaged_state(
+                    self.path,
+                    &self.child(key, value).pointer,
+                    "FROB-REF-891",
+                    &format!("a field defined by {STATE_SCHEMA}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn field(&self, name: &str) -> Result<Self, HandlerFault> {
+        self.value
+            .get(name)
+            .map(|v| self.child(name, v))
+            .ok_or_else(|| {
+                damaged_state(
+                    self.path,
+                    &format!("{}/{}", self.pointer, escape_ptr(name)),
+                    "FROB-REF-802",
+                    "a required field",
+                )
+            })
+    }
+
+    fn string(&self) -> Result<&'a str, HandlerFault> {
+        self.value
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| self.invalid("a non-empty string"))
+    }
+
+    fn strings(&self) -> Result<Vec<String>, HandlerFault> {
+        self.value
+            .as_array()
+            .ok_or_else(|| self.invalid("an array of strings"))?
+            .iter()
+            .enumerate()
+            .map(|(i, value)| {
+                self.child(&i.to_string(), value)
+                    .string()
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
+    fn amounts(&self) -> Result<BTreeMap<String, u64>, HandlerFault> {
+        self.entries()?
+            .iter()
+            .map(|(key, value)| {
+                let n = value
+                    .as_int53()
+                    .and_then(|v| u64::try_from(v).ok())
+                    .ok_or_else(|| {
+                        self.child(key, value)
+                            .invalid("a non-negative int53 amount")
+                    })?;
+                Ok((key.clone(), n))
+            })
+            .collect()
+    }
+
+    fn receipt_digest(&self) -> Result<String, HandlerFault> {
+        let digest = self.field("digest")?;
+        let hex = digest.string()?;
+        Blake3::from_hex(hex).map_err(|_| digest.invalid("a canonical request digest"))?;
+        Ok(hex.to_owned())
+    }
 }
 
 impl SessionState {
@@ -256,7 +376,7 @@ impl SessionState {
                 .collect(),
         );
         Tree::Obj(vec![
-            ("schema".to_owned(), text("frob.session.state/1")),
+            ("schema".to_owned(), text(STATE_SCHEMA)),
             (
                 "active_session".to_owned(),
                 self.active_session.as_deref().map_or(Tree::Null, text),
@@ -268,77 +388,106 @@ impl SessionState {
         ])
     }
 
-    fn from_tree(tree: &Tree) -> Self {
-        let active_session = tree
-            .get("active_session")
-            .and_then(Tree::as_str)
-            .map(str::to_owned);
-        let implicit_focus = tree
-            .get("implicit_focus")
-            .and_then(Tree::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_FOCUS)
-            .to_owned();
+    fn from_tree(tree: &Tree, path: &Path) -> Result<Self, HandlerFault> {
+        let root = Stored {
+            path,
+            pointer: String::new(),
+            value: tree,
+        };
+        root.only(&[
+            "schema",
+            "active_session",
+            "implicit_focus",
+            "sessions",
+            "open_receipts",
+            "close_receipts",
+        ])?;
+        if tree.get("schema").and_then(Tree::as_str) != Some(STATE_SCHEMA) {
+            return Err(damaged_state(path, "/schema", "FROB-REF-891", STATE_SCHEMA));
+        }
+        let implicit_focus = root.field("implicit_focus")?.string()?.to_owned();
+        let records = root.field("sessions")?;
         let mut sessions = BTreeMap::new();
-        if let Some(entries) = tree.get("sessions").and_then(Tree::as_object) {
-            for (id, node) in entries {
-                let rec = SessionRecord {
-                    id: node
-                        .get("id")
-                        .and_then(Tree::as_str)
-                        .unwrap_or(id)
-                        .to_owned(),
-                    namespace: node
-                        .get("namespace")
-                        .and_then(Tree::as_str)
-                        .unwrap_or(DEFAULT_NAMESPACE)
-                        .to_owned(),
-                    scopes: parse_string_vec(node.get("scopes")),
-                    budgets_left: parse_u64_map(node.get("budgets_left")),
-                    spend: parse_u64_map(node.get("spend")),
-                    focus: node
-                        .get("focus")
-                        .and_then(Tree::as_str)
-                        .unwrap_or(DEFAULT_FOCUS)
-                        .to_owned(),
-                    open: node.get("open").and_then(Tree::as_bool).unwrap_or(false),
-                };
-                sessions.insert(id.clone(), rec);
+        for (id, node) in records.entries()? {
+            let record = records.child(id, node);
+            record.only(&[
+                "id",
+                "namespace",
+                "scopes",
+                "budgets_left",
+                "spend",
+                "focus",
+                "open",
+            ])?;
+            let saved_id = record.field("id")?;
+            if saved_id.string()? != id {
+                return Err(saved_id.invalid("the matching session identifier"));
             }
+            let open = record.field("open")?;
+            let rec = SessionRecord {
+                id: id.clone(),
+                namespace: record.field("namespace")?.string()?.to_owned(),
+                scopes: record.field("scopes")?.strings()?,
+                budgets_left: record.field("budgets_left")?.amounts()?,
+                spend: record.field("spend")?.amounts()?,
+                focus: record.field("focus")?.string()?.to_owned(),
+                open: open
+                    .value
+                    .as_bool()
+                    .ok_or_else(|| open.invalid("a boolean"))?,
+            };
+            sessions.insert(id.clone(), rec);
         }
+        let active = root.field("active_session")?;
+        let active_session = match active.value {
+            Tree::Null => None,
+            Tree::Str(sid) if sessions.get(sid).is_some_and(|r| r.open) => Some(sid.clone()),
+            _ => return Err(active.invalid("an open session identifier or null")),
+        };
+
+        let opens = root.field("open_receipts")?;
         let mut open_receipts = BTreeMap::new();
-        if let Some(entries) = tree.get("open_receipts").and_then(Tree::as_object) {
-            for (k, node) in entries {
-                if let (Some(d), Some(s)) = (
-                    node.get("digest").and_then(Tree::as_str),
-                    node.get("session").and_then(Tree::as_str),
-                ) {
-                    open_receipts.insert(k.clone(), (d.to_owned(), s.to_owned()));
-                }
+        for (key, node) in opens.entries()? {
+            let receipt = opens.child(key, node);
+            receipt.only(&["digest", "session"])?;
+            let digest = receipt.receipt_digest()?;
+            let target = receipt.field("session")?;
+            let sid = target.string()?;
+            if !sessions.contains_key(sid) || sid != session_id(key, &digest) {
+                return Err(target.invalid("the session created by this receipt"));
             }
+            open_receipts.insert(key.clone(), (digest, sid.to_owned()));
         }
+        let closes = root.field("close_receipts")?;
         let mut close_receipts = BTreeMap::new();
-        if let Some(entries) = tree.get("close_receipts").and_then(Tree::as_object) {
-            for (k, node) in entries {
-                if let Some(d) = node.get("digest").and_then(Tree::as_str) {
-                    close_receipts.insert(
-                        k.clone(),
-                        CloseReceipt {
-                            request_digest: d.to_owned(),
-                            released: parse_string_vec(node.get("released")),
-                            spend: parse_u64_map(node.get("spend")),
-                        },
-                    );
-                }
+        for (key, node) in closes.entries()? {
+            let receipt = closes.child(key, node);
+            receipt.only(&["digest", "released", "spend"])?;
+            let released = receipt.field("released")?;
+            let ids = released.strings()?;
+            if ids.len() > 1
+                || ids
+                    .iter()
+                    .any(|sid| sessions.get(sid).is_none_or(|r| r.open))
+            {
+                return Err(released.invalid("an empty list or the closed session identifier"));
             }
+            close_receipts.insert(
+                key.clone(),
+                CloseReceipt {
+                    request_digest: receipt.receipt_digest()?,
+                    released: ids,
+                    spend: receipt.field("spend")?.amounts()?,
+                },
+            );
         }
-        Self {
+        Ok(Self {
             active_session,
             implicit_focus,
             sessions,
             open_receipts,
             close_receipts,
-        }
+        })
     }
 
     fn target_open_id(&self, req_session: Option<&str>) -> Result<Option<String>, HandlerFault> {
@@ -362,9 +511,9 @@ fn load_state_from_file(path: &Path) -> Result<SessionState, HandlerFault> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SessionState::default()),
         Err(e) => return Err(unmapped(format!("read session state: {e}"))),
     };
-    let tree =
-        Tree::parse(&raw).map_err(|e| unmapped(format!("parse session state: {}", e.message)))?;
-    Ok(SessionState::from_tree(&tree))
+    let tree = Tree::parse(&raw)
+        .map_err(|e| damaged_state(path, &e.pointer, "FROB-REF-802", "valid JSON"))?;
+    SessionState::from_tree(&tree, path)
 }
 
 /// Hold one stable file across the read, mutation and rename. Locking the
@@ -501,6 +650,11 @@ fn completed(verb: &str, body: &Tree) -> Result<Envelope, HandlerFault> {
     Envelope::completed(verb, json_body, evidence, Cost::ZERO).map_err(unmapped)
 }
 
+fn session_id(key: &str, digest_hex: &str) -> String {
+    let seed = format!("frob.session/1\0{key}\0{digest_hex}");
+    format!("s:{}", &hash_blob(seed.as_bytes()).to_hex()[..16])
+}
+
 fn session_open(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -546,13 +700,11 @@ fn session_open(
         }
     }
 
-    let key = req.common.idempotency_key.as_deref().unwrap_or("");
+    let key = mutation_key(req)?;
     let digest_hex = req.digest.to_hex();
 
     let (record, replay) = with_state_write(cx, ctx, None, |state| {
-        if !key.is_empty()
-            && let Some((prev_digest, prev_id)) = state.open_receipts.get(key)
-        {
+        if let Some((prev_digest, prev_id)) = state.open_receipts.get(key) {
             if prev_digest != &digest_hex {
                 return Err(key_conflict(key));
             }
@@ -563,8 +715,7 @@ fn session_open(
             return Ok((existing.clone(), true));
         }
 
-        let seed = format!("frob.session/1\0{key}\0{digest_hex}");
-        let id = format!("s:{}", &hash_blob(seed.as_bytes()).to_hex()[..16]);
+        let id = session_id(key, &digest_hex);
         let rec = SessionRecord {
             id: id.clone(),
             namespace,
@@ -576,9 +727,7 @@ fn session_open(
         };
         state.sessions.insert(id.clone(), rec.clone());
         state.active_session = Some(id.clone());
-        if !key.is_empty() {
-            state.open_receipts.insert(key.to_owned(), (digest_hex, id));
-        }
+        state.open_receipts.insert(key.to_owned(), (digest_hex, id));
         Ok((rec, false))
     })?;
 
@@ -736,13 +885,11 @@ fn session_close(
 ) -> Result<Envelope, HandlerFault> {
     cx.checkpoint().map_err(unmapped)?;
 
-    let key = req.common.idempotency_key.as_deref().unwrap_or("");
+    let key = mutation_key(req)?;
     let digest_hex = req.digest.to_hex();
 
     let (released, spend, replay) = with_state_write(cx, ctx, req.session.as_deref(), |state| {
-        if !key.is_empty()
-            && let Some(prev) = state.close_receipts.get(key)
-        {
+        if let Some(prev) = state.close_receipts.get(key) {
             // The process selector is outside the argument digest. A local close
             // releases just its target, which is already recorded in the receipt.
             let wrong_target = req
@@ -768,16 +915,14 @@ fn session_close(
             (Vec::new(), BTreeMap::new())
         };
 
-        if !key.is_empty() {
-            state.close_receipts.insert(
-                key.to_owned(),
-                CloseReceipt {
-                    request_digest: digest_hex,
-                    released: released.clone(),
-                    spend: spend.clone(),
-                },
-            );
-        }
+        state.close_receipts.insert(
+            key.to_owned(),
+            CloseReceipt {
+                request_digest: digest_hex,
+                released: released.clone(),
+                spend: spend.clone(),
+            },
+        );
         Ok((released, spend, false))
     })?;
 
@@ -883,6 +1028,61 @@ mod tests {
             assert_eq!(pointer, Some("/session"));
             assert!(!reply.as_str().contains(selector));
         }
+    }
+
+    #[test]
+    fn missing_mutation_keys_neither_create_nor_reset_nor_close_a_session() {
+        let store = scratch_store("mutation-keys");
+        let runner = session_runner(&store);
+        let path = store.with_extension("sessions.json");
+        let args = r#"{"namespace":"alpha"}"#;
+        let refuse = || {
+            for (verb, input) in [("session.open", args), ("session.close", "{}")] {
+                for key in [None, Some("   ")] {
+                    let reply = local_call(&runner, verb, input, None, key);
+                    assert_eq!(reply.exit().code(), 3, "{}", reply.as_str());
+                    assert_eq!(reply.refusal_code(), Some("FROB-REF-805"));
+                    let refusal = reply.tree().get("refusal").unwrap();
+                    assert_eq!(
+                        refusal.get("pointer").and_then(Tree::as_str),
+                        Some("/idempotency_key")
+                    );
+                    assert!(reply.as_str().contains("--key"));
+                }
+            }
+        };
+        refuse();
+        assert!(!path.exists());
+        assert!(!path.with_extension("json.lock").exists());
+        let malformed = local_call(&runner, "session.open", r#"{"namespace":42}"#, None, None);
+        assert_eq!(malformed.refusal_code(), Some("FROB-REF-802"));
+
+        let opened = local_call(&runner, "session.open", args, None, Some("create"));
+        assert_eq!(opened.exit().code(), 0);
+        let focus = local_call(
+            &runner,
+            "session.focus",
+            r#"{"cluster":"mission"}"#,
+            None,
+            None,
+        );
+        assert_eq!(focus.exit().code(), 0);
+        let before = std::fs::read(&path).unwrap();
+        refuse();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let shown = local_call(&runner, "session.show", "{}", None, None);
+        let state = shown.tree().get("result").unwrap();
+        assert_eq!(state.get("focus").and_then(Tree::as_str), Some("mission"));
+        assert_eq!(state.get("namespace").and_then(Tree::as_str), Some("alpha"));
+        let close = || local_call(&runner, "session.close", "{}", None, Some("release"));
+        let first = close();
+        assert_eq!(first.exit().code(), 0);
+        let replay = close();
+        assert_eq!(replay.tree().get("result"), first.tree().get("result"));
+        assert_eq!(
+            replay.tree().get("idempotent_replay"),
+            Some(&Tree::Bool(true))
+        );
     }
 
     #[test]
@@ -1127,6 +1327,112 @@ mod tests {
         assert_eq!(
             close_res.get("released").and_then(Tree::as_array).unwrap(),
             &[Tree::Str(sid)]
+        );
+    }
+
+    #[test]
+    fn damaged_state_file_is_refused_with_path_and_field_and_left_unchanged() {
+        let store = scratch_store("damaged");
+        let runner = session_runner(&store);
+        let path = store.with_extension("sessions.json");
+        let args = r#"{"namespace":"lab","scopes":["sim:run"],"budget":{"gpu_s":500}}"#;
+        let open = local_call(&runner, "session.open", args, None, Some("initial"));
+        assert_eq!(open.exit().code(), 0);
+        let close = local_call(&runner, "session.close", "{}", None, Some("release"));
+        assert_eq!(close.exit().code(), 0);
+        let valid = std::fs::read_to_string(&path).unwrap();
+        let state = super::load_state_from_file(&path).unwrap();
+        let (open_digest, sid) = &state.open_receipts["initial"];
+        let close_digest = &state.close_receipts["release"].request_digest;
+        let mutate = |before: &str, after: &str| {
+            let changed = valid.replacen(before, after, 1);
+            assert_ne!(changed, valid, "must change {before}");
+            changed
+        };
+        let check = |damaged: String, code: &str, pointer: &str| {
+            std::fs::write(&path, &damaged).unwrap();
+            for (verb, input, key) in [
+                ("session.show", "{}", None),
+                ("session.open", args, Some("initial")),
+                ("session.close", "{}", Some("release")),
+                ("session.focus", r#"{"cluster":"mission"}"#, None),
+            ] {
+                let reply = local_call(&runner, verb, input, None, key);
+                assert_eq!(
+                    reply.refusal_code(),
+                    Some(code),
+                    "{verb}: {}",
+                    reply.as_str()
+                );
+                assert_eq!(reply.exit().code(), 3);
+                let error = reply.tree().get("refusal").unwrap();
+                assert_eq!(error.get("pointer").and_then(Tree::as_str), Some(pointer));
+                let message = error.get("message").unwrap().as_str().unwrap();
+                assert!(message.contains(path.to_str().unwrap()));
+                assert_eq!(std::fs::read(&path).unwrap(), damaged.as_bytes());
+            }
+        };
+
+        check("{".into(), "FROB-REF-802", "/");
+        check(
+            mutate(super::STATE_SCHEMA, "frob.session.state/99"),
+            "FROB-REF-891",
+            "/schema",
+        );
+        check(
+            mutate("{", r#"{"future/field~":1,"#),
+            "FROB-REF-891",
+            "/future~1field~0",
+        );
+        check(
+            mutate(r#","open":false"#, ""),
+            "FROB-REF-802",
+            &format!("/sessions/{sid}/open"),
+        );
+        check(
+            mutate(r#""sim:run""#, "42"),
+            "FROB-REF-802",
+            &format!("/sessions/{sid}/scopes/0"),
+        );
+        for value in [r#""invalid""#, "-5", "1.5", "9007199254740992"] {
+            check(
+                mutate(":500", &format!(":{value}")),
+                "FROB-REF-802",
+                &format!("/sessions/{sid}/budgets_left/gpu_s"),
+            );
+        }
+        check(
+            mutate("null", &format!(r#""{sid}""#)),
+            "FROB-REF-802",
+            "/active_session",
+        );
+        check(
+            mutate(&format!(r#""digest":"{open_digest}","#), ""),
+            "FROB-REF-802",
+            "/open_receipts/initial/digest",
+        );
+        check(
+            mutate(close_digest, "damaged"),
+            "FROB-REF-802",
+            "/close_receipts/release/digest",
+        );
+        check(
+            mutate(r#""session":"s:"#, r#""session":"unknown:"#),
+            "FROB-REF-802",
+            "/open_receipts/initial/session",
+        );
+        check(
+            mutate(r#""released":["s:"#, r#""released":["unknown:"#),
+            "FROB-REF-802",
+            "/close_receipts/release/released",
+        );
+
+        std::fs::write(&path, valid).unwrap();
+        let replay = local_call(&runner, "session.close", "{}", None, Some("release"));
+        assert_eq!(replay.tree().get("result"), close.tree().get("result"));
+        assert_eq!(
+            replay.tree().get("idempotent_replay"),
+            Some(&Tree::Bool(true))
         );
     }
 

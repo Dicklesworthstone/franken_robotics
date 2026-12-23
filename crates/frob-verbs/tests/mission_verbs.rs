@@ -157,6 +157,390 @@ fn new_and_synth(
     (mpath, synth_env)
 }
 
+fn synth_args(path: &Path, store: &Path) -> Tree {
+    obj([
+        ("mission", s(path.to_str().unwrap())),
+        ("out_dir", s(store.to_str().unwrap())),
+    ])
+}
+
+fn assert_replay(first: &Tree, replay: &Tree, class: &str) {
+    assert_eq!(first.get("ok"), Some(&Tree::Bool(true)), "{first:?}");
+    assert_eq!(replay.get("ok"), Some(&Tree::Bool(true)), "{replay:?}");
+    assert_ne!(first.get("idempotent_replay"), Some(&Tree::Bool(true)));
+    assert_eq!(replay.get("idempotent_replay"), Some(&Tree::Bool(true)));
+    let evidence = first.get("evidence").unwrap();
+    assert_eq!(evidence.get("class").and_then(Tree::as_str), Some(class));
+    assert_eq!(replay.get("evidence"), Some(evidence));
+    let expected = first.get("result").unwrap();
+    assert_eq!(
+        expected.get("replayed_idempotent"),
+        Some(&Tree::Bool(false))
+    );
+    assert_eq!(
+        expected.get("all_certificates_verified"),
+        Some(&Tree::Bool(class == "Certified"))
+    );
+    let actual = replay.get("result").unwrap();
+    assert_eq!(actual.get("replayed_idempotent"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        actual.as_object().unwrap().len(),
+        expected.as_object().unwrap().len()
+    );
+    for (key, value) in expected.as_object().unwrap() {
+        if key != "replayed_idempotent" {
+            assert_eq!(actual.get(key), Some(value), "changed answer field {key}");
+        }
+    }
+    for name in ["wall_ms", "cpu_core_s", "gpu_s"] {
+        assert_eq!(
+            replay.get("cost").unwrap().get(name).and_then(Tree::as_f64),
+            Some(0.0),
+            "{name}"
+        );
+    }
+}
+
+fn assert_mission_refusal(env: &Tree, code: &str) {
+    assert_eq!(env.get("ok"), Some(&Tree::Bool(false)), "{env:?}");
+    assert_eq!(
+        env.get("refusal")
+            .and_then(|r| r.get("code"))
+            .and_then(Tree::as_str),
+        Some(code),
+        "{env:?}"
+    );
+    assert_ne!(env.get("idempotent_replay"), Some(&Tree::Bool(true)));
+}
+
+#[test]
+fn exact_retries_preserve_audited_evidence_without_writes_or_admission() {
+    let dir = temp_dir("replay");
+    let ledger = dir.join("ledger.db");
+    let d = dispatch().with_store_path(&ledger);
+    for (tag, template, parameter) in [
+        ("dock", "docking", "reading_error=1/4"),
+        ("alias", "docking", "reading_error=5/16"),
+        ("stance", "stance", "half_width=1/6..3/10"),
+    ] {
+        let (path, first) = new_and_synth(&d, &dir, tag, template, &[parameter], tag);
+        let certs = verify_all_certificates(&first);
+        assert!(!certs.is_empty());
+        let store = dir.join(format!("store-{tag}"));
+        let result = first.get("result").unwrap();
+        let answer = PathBuf::from(result.get("answer_path").unwrap().as_str().unwrap());
+        let mut files = vec![answer];
+        files.extend(
+            fs::read_dir(store.join("keys"))
+                .unwrap()
+                .map(|e| e.unwrap().path()),
+        );
+        for (_, bundle, query) in certs {
+            files.extend([bundle, query]);
+        }
+        // Backdate even byte-identical files to expose a silent solver re-run.
+        for path in &files {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+                .unwrap();
+        }
+        let snapshot = || {
+            files
+                .iter()
+                .map(|p| {
+                    (
+                        fs::metadata(p).unwrap().modified().unwrap(),
+                        fs::read(p).unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = snapshot();
+        #[cfg(feature = "meter")]
+        let meter_state = || {
+            (
+                frob_verbs::envelope_meter::Meter::at(&ledger)
+                    .total("adhoc")
+                    .unwrap()
+                    .rows,
+                frob_chronicle::m0::open(&ledger)
+                    .unwrap()
+                    .latest_commit_seq()
+                    .unwrap()
+                    .as_u64(),
+            )
+        };
+        #[cfg(feature = "meter")]
+        let admitted = meter_state();
+        for _ in 0..2 {
+            let replay = call(
+                &d,
+                "mission.synthesize",
+                synth_args(&path, &store),
+                Some(tag),
+            );
+            assert_replay(&first, &replay, "Certified");
+            verify_all_certificates(&replay);
+        }
+        assert_eq!(snapshot(), before, "{tag} rewrote stored evidence");
+        #[cfg(feature = "meter")]
+        {
+            assert!(admitted.0 > 0);
+            assert_eq!(meter_state(), admitted);
+        }
+    }
+}
+
+#[test]
+fn replay_distinguishes_empty_and_partly_certified_budgets() {
+    let d = dispatch();
+    let dir = temp_dir("replay-budget");
+    let (path, full) = new_and_synth(
+        &d,
+        &dir,
+        "budget",
+        "stance",
+        &["half_width=1/6..3/10"],
+        "full",
+    );
+    verify_all_certificates(&full);
+    let store = dir.join("store-budget");
+    for (budget, key, class) in [(0, "none", "Estimated"), (10, "partial", "Certified")] {
+        let args = obj([
+            ("mission", s(path.to_str().unwrap())),
+            ("out_dir", s(store.to_str().unwrap())),
+            ("budget_steps", Tree::Num(budget.to_string())),
+        ]);
+        let synth = |key| call(&d, "mission.synthesize", args.clone(), Some(key));
+        assert_mission_refusal(&synth("full"), "FROB-REF-803");
+        let first = synth(key);
+        let r = first.get("result").unwrap();
+        assert_eq!(r.get("budget_exhausted"), Some(&Tree::Bool(true)));
+        assert!(!r.get("undecided").unwrap().as_array().unwrap().is_empty());
+        assert_eq!(
+            r.get("certificates")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            budget == 0
+        );
+        assert_ne!(
+            r.get("answer_id"),
+            full.get("result").unwrap().get("answer_id")
+        );
+        assert_replay(&first, &synth(key), class);
+    }
+    assert_replay(
+        &full,
+        &call(
+            &d,
+            "mission.synthesize",
+            synth_args(&path, &store),
+            Some("full"),
+        ),
+        "Certified",
+    );
+}
+
+#[test]
+fn replay_rejects_changed_or_missing_proofs_and_answer() {
+    let d = dispatch();
+    let dir = temp_dir("replay-tamper");
+    let (path, first) = new_and_synth(&d, &dir, "fg", "docking", &["reading_error=1/4"], "fg");
+    let (_, other) = new_and_synth(&d, &dir, "other", "docking", &["reading_error=0"], "other");
+    let (_, bundle, query) = verify_all_certificates(&first).pop().unwrap();
+    let (_, other_bundle, other_query) = verify_all_certificates(&other).pop().unwrap();
+    let store = dir.join("store-fg");
+    let retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&path, &store),
+            Some("fg"),
+        )
+    };
+    let answer = PathBuf::from(
+        first
+            .get("result")
+            .unwrap()
+            .get("answer_path")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+    );
+    let original_answer = fs::read_to_string(&answer).unwrap();
+    let original_bundle = fs::read_to_string(&bundle).unwrap();
+    let original_query = fs::read(&query).unwrap();
+    let changed = original_bundle.replacen(r#""probe":"5/8""#, r#""probe":"1/2""#, 1);
+    assert_ne!(original_bundle, changed);
+    fs::write(&bundle, changed).unwrap();
+    let rejected = retry();
+    assert_mission_refusal(&rejected, "FROB-REF-819");
+    assert!(
+        rejected
+            .get("refusal")
+            .unwrap()
+            .get("message")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("offline auditor")
+    );
+
+    // This other pair really passes the offline auditor, for a different
+    // game with the same model and proof kind. It cannot replace ours.
+    fs::copy(&other_bundle, &bundle).unwrap();
+    fs::copy(&other_query, &query).unwrap();
+    assert_mission_refusal(&retry(), "FROB-REF-819");
+    fs::write(&bundle, &original_bundle).unwrap();
+    assert_mission_refusal(&retry(), "FROB-REF-819");
+    fs::write(&query, &original_query).unwrap();
+    assert_replay(&first, &retry(), "Certified");
+
+    let wrong = original_answer.replacen(r#""steps_used":3"#, r#""steps_used":2"#, 1);
+    assert_ne!(wrong, original_answer);
+    fs::write(&answer, wrong).unwrap();
+    assert_mission_refusal(&retry(), "FROB-REF-819");
+    fs::write(&answer, &original_answer).unwrap();
+    for file in [&query, &bundle, &answer] {
+        let saved = file.with_extension("saved");
+        fs::rename(file, &saved).unwrap();
+        assert_mission_refusal(&retry(), "FROB-REF-819");
+        assert!(!file.exists(), "replay regenerated {}", file.display());
+        fs::rename(saved, file).unwrap();
+    }
+    assert_replay(&first, &retry(), "Certified");
+}
+
+#[test]
+fn replay_refuses_misdirected_receipts_and_unbacked_verification_flags() {
+    use frob_core::id::hash_blob;
+    let d = dispatch();
+    let dir = temp_dir("replay-identity");
+    let (path, first) = new_and_synth(
+        &d,
+        &dir,
+        "none",
+        "docking",
+        &["gains=1,3/2,2", "reading_error=0"],
+        "none",
+    );
+    let (_, other) = new_and_synth(
+        &d,
+        &dir,
+        "other",
+        "docking",
+        &["reading_error=1/4"],
+        "other",
+    );
+    let store = dir.join("store-none");
+    let retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&path, &store),
+            Some("none"),
+        )
+    };
+    assert_replay(&first, &retry(), "Estimated");
+    let receipt = fs::read_dir(store.join("keys"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let raw = fs::read_to_string(&receipt).unwrap();
+    let path_of = |env: &Tree| {
+        env.get("result")
+            .unwrap()
+            .get("answer_path")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let answer = path_of(&first);
+    let foreign = path_of(&other);
+    let misdirected = raw.replace(&answer, &foreign);
+    for broken in [
+        misdirected,
+        raw.replace(r#""key":"none""#, r#""key":"other""#),
+        raw.replace("answer_digest", "obsolete_digest"),
+        "{".to_owned(),
+    ] {
+        assert_ne!(broken, raw);
+        fs::write(&receipt, broken).unwrap();
+        assert_mission_refusal(&retry(), "FROB-REF-819");
+    }
+
+    // Even if someone updates the receipt hash along with the claim, a
+    // Boolean cannot stand in for audited evidence.
+    let stored = fs::read_to_string(&answer).unwrap();
+    let edited = stored.replace(
+        r#""all_certificates_verified":false"#,
+        r#""all_certificates_verified":true"#,
+    );
+    assert_ne!(stored, edited);
+    let updated = raw.replace(
+        &hash_blob(stored.as_bytes()).to_hex(),
+        &hash_blob(edited.as_bytes()).to_hex(),
+    );
+    assert_ne!(updated, raw);
+    fs::write(&answer, edited).unwrap();
+    fs::write(&receipt, updated).unwrap();
+    assert_mission_refusal(&retry(), "FROB-REF-819");
+}
+
+#[test]
+fn replay_requires_distinct_stance_endpoints_even_with_a_matching_receipt() {
+    use frob_core::id::hash_blob;
+    let d = dispatch();
+    let dir = temp_dir("replay-endpoints");
+    let (path, first) = new_and_synth(&d, &dir, "st", "stance", &["half_width=1/6..3/10"], "st");
+    let store = dir.join("store-st");
+    let result = first.get("result").unwrap();
+    let answer = result.get("answer_path").unwrap().as_str().unwrap();
+    let records = result.get("certificates").unwrap().as_array().unwrap();
+    let lo = records[0].to_canonical().unwrap();
+    let hi = records[1].to_canonical().unwrap();
+    let lo_id = records[0].get("cell_id").unwrap().as_str().unwrap();
+    let hi_id = records[1].get("cell_id").unwrap().as_str().unwrap();
+    assert!(lo_id.ends_with("-lo") && hi_id.ends_with("-hi"));
+
+    // Both copies would audit successfully in isolation. Together they
+    // leave the upper endpoint of the reported interval unproved.
+    let original = fs::read_to_string(answer).unwrap();
+    let edited = original
+        .replace(hi.as_str(), lo.as_str())
+        .replace(hi_id, lo_id);
+    assert_eq!(edited.matches(lo.as_str()).count(), 2);
+    let receipt = fs::read_dir(store.join("keys"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let raw = fs::read_to_string(&receipt).unwrap();
+    let updated = raw.replace(
+        &hash_blob(original.as_bytes()).to_hex(),
+        &hash_blob(edited.as_bytes()).to_hex(),
+    );
+    assert_ne!(updated, raw);
+    fs::write(answer, edited).unwrap();
+    fs::write(receipt, updated).unwrap();
+    let replay = call(
+        &d,
+        "mission.synthesize",
+        synth_args(&path, &store),
+        Some("st"),
+    );
+    assert_mission_refusal(&replay, "FROB-REF-819");
+}
+
 #[test]
 fn acceptance_1_all_ten_known_answers_and_stance_boundary_through_verbs() {
     let d = dispatch();

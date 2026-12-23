@@ -19,7 +19,7 @@ use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, EvidenceClass, FlagSet, InputRef, RealityScope, Scope,
     TierMeet,
 };
-use frob_core::id::hash_blob;
+use frob_core::id::{Blake3, hash_blob};
 use frob_core::proof::{OrderedPorts, PortId};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_lemma::bundle::docking::{
@@ -455,6 +455,20 @@ fn audit_and_issue(
             ));
         }
     }
+    // An accepted proof of a different kind, class or root cannot attest
+    // to this cell. Apply the same checks to new and reopened bundles.
+    if report.kind.as_deref() != Some(kind)
+        || report.claim_class != Some(frob_cert::kinds::registry::Class::Certified)
+        || report.blake3_hex != written.bundle_digest.to_hex()
+        || report.declared_merkle_root.as_deref() != Some(written.merkle_root.to_hex().as_str())
+    {
+        return Err(refuse_cert_rejected(
+            cell_id,
+            "evidence.mismatch",
+            "certificates",
+            "audited proof kind, class, digest or Merkle root differs from the recorded evidence",
+        ));
+    }
     let recomputed = report.recomputed_values.as_ref().and_then(|v| {
         let s = frob_cert::json::serialize_canonical(v);
         Tree::parse(s.as_bytes()).ok()
@@ -482,6 +496,43 @@ fn audit_and_issue(
     })
 }
 
+fn synthesis_answer_id(request_digest: &str) -> String {
+    format!("ma:{}", &request_digest[..16])
+}
+
+fn artifact_paths(answer_dir: &Path, cell_id: &str) -> (PathBuf, PathBuf) {
+    let safe_id: String = cell_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    (
+        answer_dir.join(format!("{safe_id}.frobcert")),
+        answer_dir.join(format!("{safe_id}.query.json")),
+    )
+}
+
+fn certificate_record(art: &VerifiedArtifact, bundle_path: &Path, query_path: &Path) -> Tree {
+    obj([
+        ("cell_id", text(&art.cell_id)),
+        ("kind", text(art.kind)),
+        ("claim_kind", text(art.claim_kind)),
+        ("verdict", text("accept")),
+        ("claim_class", text("Certified")),
+        ("bundle_path", text(bundle_path.display())),
+        ("query_path", text(query_path.display())),
+        ("bundle_digest", text(art.written.bundle_digest.to_hex())),
+        ("query_digest", text(art.written.query_digest.to_hex())),
+        ("merkle_root", text(art.written.merkle_root.to_hex())),
+        ("recomputed", art.recomputed.clone().unwrap_or(Tree::Null)),
+    ])
+}
+
 fn write_verified_artifacts(
     answer_dir: &Path,
     artifacts: &[VerifiedArtifact],
@@ -489,36 +540,12 @@ fn write_verified_artifacts(
     fs::create_dir_all(answer_dir).map_err(|e| unmapped(format!("create answer dir: {e}")))?;
     let mut cert_records = Vec::with_capacity(artifacts.len());
     for art in artifacts {
-        let safe_id: String = art
-            .cell_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let bundle_path = answer_dir.join(format!("{safe_id}.frobcert"));
-        let query_path = answer_dir.join(format!("{safe_id}.query.json"));
+        let (bundle_path, query_path) = artifact_paths(answer_dir, &art.cell_id);
         fs::write(&bundle_path, &art.written.bundle_bytes)
             .map_err(|e| unmapped(format!("write bundle: {e}")))?;
         fs::write(&query_path, &art.written.query_bytes)
             .map_err(|e| unmapped(format!("write query: {e}")))?;
-        cert_records.push(obj([
-            ("cell_id", text(&art.cell_id)),
-            ("kind", text(art.kind)),
-            ("claim_kind", text(art.claim_kind)),
-            ("verdict", text("accept")),
-            ("claim_class", text("Certified")),
-            ("bundle_path", text(bundle_path.display())),
-            ("query_path", text(query_path.display())),
-            ("bundle_digest", text(art.written.bundle_digest.to_hex())),
-            ("query_digest", text(art.written.query_digest.to_hex())),
-            ("merkle_root", text(art.written.merkle_root.to_hex())),
-            ("recomputed", art.recomputed.clone().unwrap_or(Tree::Null)),
-        ]));
+        cert_records.push(certificate_record(art, &bundle_path, &query_path));
     }
     Ok(cert_records)
 }
@@ -532,22 +559,221 @@ fn map_alias_reason(r: AliasReason) -> AliasPairReason {
     }
 }
 
-fn check_idempotency_receipt(
+fn refuse_replay(path: &Path, reason: impl ToString) -> HandlerFault {
+    let reason = reason.to_string();
+    HandlerFault::Refused {
+        code: "FROB-REF-819".to_owned(),
+        fields: RefusalFields {
+            message: format!(
+                "cannot verify recorded mission evidence at {}: {reason}",
+                path.display()
+            ),
+            pointer: "/answer_path".to_owned(),
+            observed: reason,
+            required: "the recorded answer and its independently verified proof files".to_owned(),
+            unit: String::new(),
+            detail: None,
+            affected_claims: vec![],
+            retry: RetryPolicy::AfterChange,
+            repairs: vec![Repair::new(
+                "Restore the original answer, receipt and proof files or synthesize with a fresh key.",
+            )],
+        },
+    }
+}
+
+// Replay runs before admission. Bound the inputs before allocating, and
+// never follow a path supplied by a receipt or a certificate record.
+fn replay_bytes(path: &Path) -> Result<Vec<u8>, HandlerFault> {
+    use std::io::Read;
+    let meta = fs::symlink_metadata(path).map_err(|e| refuse_replay(path, e))?;
+    let limit = COMPILED_LIMITS.max_file_bytes;
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return Err(refuse_replay(
+            path,
+            "expected a regular file within the auditor size limit",
+        ));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(limit as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| refuse_replay(path, e))?;
+    if bytes.len() > limit {
+        return Err(refuse_replay(
+            path,
+            "file grew beyond the auditor size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn replay_claim(
+    answer_dir: &Path,
+    model: &str,
+    record: &Tree,
+    cell_id: &str,
+    kind: &'static str,
+    claim_kind: &'static str,
+) -> Result<ClaimProduct, HandlerFault> {
+    let (bundle_path, query_path) = artifact_paths(answer_dir, cell_id);
+    let bundle_bytes = replay_bytes(&bundle_path)?;
+    let query_bytes = replay_bytes(&query_path)?;
+    let query = Tree::parse(&query_bytes).map_err(|e| refuse_replay(&query_path, e.message))?;
+    if query.get("model").and_then(Tree::as_str) != Some(model) {
+        return Err(refuse_replay(&query_path, "wrong mission model"));
+    }
+    let written = WrittenBundle {
+        bundle_digest: hash_blob(&bundle_bytes),
+        query_digest: hash_blob(&query_bytes),
+        merkle_root: record
+            .get("merkle_root")
+            .and_then(Tree::as_str)
+            .and_then(|s| Blake3::from_hex(s).ok())
+            .ok_or_else(|| refuse_replay(&bundle_path, "invalid recorded Merkle root"))?,
+        bundle_bytes,
+        query_bytes,
+    };
+    let art = audit_and_issue(cell_id, kind, claim_kind, written)?;
+    // Reconstruct *all* fields, including the auditor's recomputed values.
+    // A different valid bundle must not stand in for the one we published.
+    let audited = certificate_record(&art, &bundle_path, &query_path);
+    if audited.to_canonical().map_err(unmapped)? != record.to_canonical().map_err(unmapped)? {
+        return Err(refuse_replay(
+            &bundle_path,
+            "recorded certificate differs from audited bytes",
+        ));
+    }
+    Ok(art.claim_product)
+}
+
+/// Follow the decided cells in publication order, requiring one record
+/// for each proof reference and no leftover records. Undecided cells
+/// never contribute claims. A stored verification bit is only a cross-check.
+fn replay_claims(
+    answer_dir: &Path,
+    doc: &ExactMissionDoc,
+    stored: &Tree,
+) -> Result<Vec<ClaimProduct>, HandlerFault> {
+    let invalid = || refuse_replay(answer_dir, "inconsistent cells or certificate references");
+    let mut records = stored
+        .get("certificates")
+        .and_then(Tree::as_array)
+        .ok_or_else(invalid)?
+        .iter();
+    let mut claims = Vec::new();
+    let joint = doc.quantifiers == QuantifierOrder::JointForAllWorlds;
+    for (group, claim_kind) in [
+        ("included", "family-inclusion"),
+        ("excluded", "family-exclusion"),
+    ] {
+        for cell in stored
+            .get(group)
+            .and_then(Tree::as_array)
+            .ok_or_else(invalid)?
+        {
+            let kind = match (doc.template(), group) {
+                (MissionTemplate::Docking, "included") => "finite-game",
+                (MissionTemplate::Docking, _) => "alias-pair",
+                (MissionTemplate::Stance, "included") => "lp-primal",
+                (MissionTemplate::Stance, _) => "lp-farkas",
+            };
+            let ids = if kind == "lp-primal" {
+                cell.get("certificate_ids")
+                    .and_then(Tree::as_array)
+                    .ok_or_else(invalid)?
+            } else {
+                match cell.get("certificate_id").ok_or_else(invalid)? {
+                    Tree::Null => &[],
+                    id => std::slice::from_ref(id),
+                }
+            };
+            // The joint solver publishes both endpoint witnesses for a
+            // non-point stance interval. A duplicate of one is insufficient.
+            let expected = if !joint {
+                0
+            } else if kind == "lp-primal" {
+                let interval = cell.get("interval").ok_or_else(invalid)?;
+                let lo = interval
+                    .get("lo")
+                    .and_then(Tree::as_str)
+                    .ok_or_else(invalid)?;
+                let hi = interval
+                    .get("hi")
+                    .and_then(Tree::as_str)
+                    .ok_or_else(invalid)?;
+                if lo == hi { 1 } else { 2 }
+            } else {
+                1
+            };
+            if ids.len() != expected {
+                return Err(invalid());
+            }
+            let region = cell.get("id").and_then(Tree::as_str).ok_or_else(invalid)?;
+            for (index, id) in ids.iter().enumerate() {
+                let cell_id = id.as_str().ok_or_else(invalid)?;
+                let suffix = match kind {
+                    "lp-primal" if index == 0 => "lp-primal-lo",
+                    "lp-primal" => "lp-primal-hi",
+                    "lp-farkas"
+                        if cell.get("farkas_mode").and_then(Tree::as_str)
+                            == Some("affine-rhs-interval") =>
+                    {
+                        "lp-farkas-affine"
+                    }
+                    _ => kind,
+                };
+                if cell_id != format!("{region}-{suffix}") {
+                    return Err(invalid());
+                }
+                let record = records.next().ok_or_else(invalid)?;
+                claims.push(replay_claim(
+                    answer_dir,
+                    doc.model(),
+                    record,
+                    cell_id,
+                    kind,
+                    claim_kind,
+                )?);
+            }
+        }
+    }
+    if records.next().is_some()
+        || stored
+            .get("all_certificates_verified")
+            .and_then(Tree::as_bool)
+            != Some(!claims.is_empty())
+    {
+        return Err(invalid());
+    }
+    Ok(claims)
+}
+
+fn replay_synthesis(
     store_dir: &Path,
     key: &str,
     req_digest_hex: &str,
-) -> Result<Option<PathBuf>, HandlerFault> {
+    doc: &ExactMissionDoc,
+    mission_digest: &str,
+) -> Result<Option<Envelope>, HandlerFault> {
     let key_hash = hash_blob(format!("mission.synthesize:{key}").as_bytes()).to_hex();
     let receipt_path = store_dir.join("keys").join(format!("{key_hash}.json"));
-    if !receipt_path.is_file() {
-        return Ok(None);
+    // Only an absent key is a cache miss. A broken receipt or missing
+    // answer must not trigger a second solver run and overwrite evidence.
+    if let Err(e) = fs::symlink_metadata(&receipt_path) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(refuse_replay(&receipt_path, e));
     }
-    let bytes = fs::read(&receipt_path).map_err(|e| unmapped(format!("read key receipt: {e}")))?;
-    let tree = Tree::parse(&bytes).map_err(|e| unmapped(e.message))?;
+    let bytes = replay_bytes(&receipt_path)?;
+    let tree = Tree::parse(&bytes).map_err(|e| refuse_replay(&receipt_path, e.message))?;
+    if tree.get("key").and_then(Tree::as_str) != Some(key) {
+        return Err(refuse_replay(&receipt_path, "wrong idempotency key"));
+    }
     let recorded_digest = tree
         .get("request_digest")
         .and_then(Tree::as_str)
-        .unwrap_or("");
+        .ok_or_else(|| refuse_replay(&receipt_path, "missing request digest"))?;
     if recorded_digest != req_digest_hex {
         return Err(HandlerFault::Refused {
             code: "FROB-REF-803".to_owned(),
@@ -568,13 +794,48 @@ fn check_idempotency_receipt(
             },
         });
     }
-    if let Some(ans_path) = tree.get("answer_path").and_then(Tree::as_str) {
-        let p = PathBuf::from(ans_path);
-        if p.is_file() {
-            return Ok(Some(p));
+    let answer_id = synthesis_answer_id(req_digest_hex);
+    let answer_dir = store_dir.join(&answer_id);
+    let path = answer_dir.join("answer.json");
+    let path_text = path.display().to_string();
+    if tree.get("answer_path").and_then(Tree::as_str) != Some(path_text.as_str()) {
+        return Err(refuse_replay(
+            &receipt_path,
+            "wrong answer path for this request",
+        ));
+    }
+    let bytes = replay_bytes(&path)?;
+    let stored = parse_stored_answer(&path, &bytes)?;
+    if tree.get("answer_digest").and_then(Tree::as_str) != Some(hash_blob(&bytes).to_hex().as_str())
+    {
+        return Err(refuse_replay(
+            &path,
+            "missing or inconsistent answer digest",
+        ));
+    }
+    for (name, expected) in [
+        ("answer_id", answer_id.as_str()),
+        ("answer_path", path_text.as_str()),
+        ("mission_digest", mission_digest),
+        ("model", doc.model()),
+        ("template", doc.template().as_str()),
+        ("quantifiers", doc.quantifiers.code(doc.template())),
+    ] {
+        if stored.get(name).and_then(Tree::as_str) != Some(expected) {
+            return Err(refuse_replay(
+                &path,
+                format!("wrong {name} for this mission"),
+            ));
         }
     }
-    Ok(None)
+    let claims = replay_claims(&answer_dir, doc, &stored)?;
+    let mut body = strip_stored_only_fields(&stored);
+    if let Tree::Obj(members) = &mut body {
+        members.push(("replayed_idempotent".to_owned(), Tree::Bool(true)));
+    }
+    Ok(Some(
+        certified_envelope("mission.synthesize", doc.model(), &body, &claims, 0)?.replayed(),
+    ))
 }
 
 fn save_idempotency_receipt(
@@ -582,6 +843,7 @@ fn save_idempotency_receipt(
     key: &str,
     req_digest_hex: &str,
     answer_path: &Path,
+    answer_digest: Blake3,
 ) -> Result<(), HandlerFault> {
     let keys_dir = store_dir.join("keys");
     fs::create_dir_all(&keys_dir).map_err(|e| unmapped(format!("create keys dir: {e}")))?;
@@ -591,6 +853,7 @@ fn save_idempotency_receipt(
         ("key", text(key)),
         ("request_digest", text(req_digest_hex)),
         ("answer_path", text(answer_path.display())),
+        ("answer_digest", text(answer_digest.to_hex())),
     ]);
     let canon = receipt.to_canonical().map_err(unmapped)?;
     fs::write(&receipt_path, canon.as_bytes())
@@ -682,15 +945,7 @@ fn prepare_mission_synthesize(
     .to_hex();
 
     // Idempotent replay check before admitting or running solver or writing artifacts.
-    if let Some(existing_answer_path) =
-        check_idempotency_receipt(&store_dir, &key, &req_digest_hex)?
-    {
-        let stored_tree = load_stored_answer_tree(&existing_answer_path)?;
-        let mut replay_body = strip_stored_only_fields(&stored_tree);
-        if let Tree::Obj(members) = &mut replay_body {
-            members.push(("replayed_idempotent".to_owned(), Tree::Bool(true)));
-        }
-        let env = estimated_envelope("mission.synthesize", doc.model(), &replay_body, 0)?;
+    if let Some(env) = replay_synthesis(&store_dir, &key, &req_digest_hex, &doc, &mission_digest)? {
         return Ok(Preflight::Replay(Box::new(env)));
     }
 
@@ -710,7 +965,7 @@ fn run_mission_synthesize(
     let started = Instant::now();
     cx.checkpoint().map_err(unmapped)?;
 
-    let answer_id = format!("ma:{}", &req_digest_hex[..16]);
+    let answer_id = synthesis_answer_id(&req_digest_hex);
     let answer_dir = store_dir.join(&answer_id);
     let answer_path = answer_dir.join("answer.json");
     let tpl = doc.template();
@@ -1143,7 +1398,13 @@ fn run_mission_synthesize(
     let stored_canon = stored_doc.to_canonical().map_err(unmapped)?;
     fs::write(&answer_path, stored_canon.as_bytes())
         .map_err(|e| unmapped(format!("write answer.json: {e}")))?;
-    save_idempotency_receipt(&store_dir, key, &req_digest_hex, &answer_path)?;
+    save_idempotency_receipt(
+        &store_dir,
+        key,
+        &req_digest_hex,
+        &answer_path,
+        hash_blob(stored_canon.as_bytes()),
+    )?;
 
     let mut response_body = answer_core;
     if let Tree::Obj(members) = &mut response_body {
@@ -1401,7 +1662,11 @@ fn load_stored_answer_tree(path: &Path) -> Result<Tree, HandlerFault> {
             format!("Check answer_path (I/O: {e})"),
         )
     })?;
-    let tree = Tree::parse(&bytes).map_err(|e| {
+    parse_stored_answer(path, &bytes)
+}
+
+fn parse_stored_answer(path: &Path, bytes: &[u8]) -> Result<Tree, HandlerFault> {
+    let tree = Tree::parse(bytes).map_err(|e| {
         refuse_arg(
             "/answer",
             path.display().to_string(),

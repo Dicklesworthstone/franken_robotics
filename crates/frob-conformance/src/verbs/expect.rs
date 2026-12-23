@@ -81,14 +81,12 @@ pub fn expect_registered_verb(
         return expect_verb(row, raw_input_schema, refusals, &checks);
     }
     // A base tool also carries each task tag in the independent registry.
-    let mut tasks = BTreeSet::new();
-    for member in &doc.rows {
-        for task in &member.task_clusters {
-            if task != "base" {
-                tasks.insert(task);
-            }
-        }
-    }
+    let tasks: BTreeSet<_> = doc
+        .declared_tasks
+        .iter()
+        .chain(doc.rows.iter().flat_map(|member| &member.task_clusters))
+        .filter(|name| name.as_str() != "base")
+        .collect();
     let mut served = row.clone();
     served.task_clusters.extend(tasks.into_iter().cloned());
     expect_verb(&served, raw_input_schema, refusals, &checks)

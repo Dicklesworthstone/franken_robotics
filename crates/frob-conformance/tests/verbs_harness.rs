@@ -113,6 +113,7 @@ fn doc_from_rows(rows: Vec<VerbRow>) -> RegistryDoc {
     RegistryDoc {
         schema: "frob.verbs/1".into(),
         rows,
+        declared_tasks: BTreeSet::new(),
         retired_names: BTreeSet::new(),
         admission_checks: vec![],
         digest_hex: "0".repeat(64),
@@ -279,7 +280,16 @@ fn parity_requires_base_tags_from_outside_the_selected_family() {
     base.key_optional = true;
     let mut read = synth_row("doctor", "operator", VerbKind::Read, "M0");
     read.task_clusters = vec!["orient".into()];
-    let doc = doc_from_rows(vec![base, read]);
+    let mut doc = parse_registry(
+        r#"schema = "frob.verbs/1"
+[[task_cluster]]
+name = "author"
+activity = "Make and change a design"
+tools = []
+"#,
+    )
+    .unwrap();
+    doc.rows = vec![base, read];
     let reg = refusals_reg();
     let raw = BTreeMap::new();
     let (cli, mut mcp) = build_matching_cli_and_mcp(&doc, &reg, &raw);
@@ -309,6 +319,7 @@ fn parity_requires_base_tags_from_outside_the_selected_family() {
         .unwrap();
     assert!(focus.tags.iter().any(|tag| tag == "task:base"));
     assert!(focus.tags.iter().any(|tag| tag == "task:orient"));
+    assert!(focus.tags.iter().any(|tag| tag == "task:author"));
     focus.tags.retain(|tag| tag != "task:orient");
     let broken = compare(&mcp);
     assert!(broken.field_diffs.iter().any(|diff| {

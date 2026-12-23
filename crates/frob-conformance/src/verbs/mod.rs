@@ -413,6 +413,8 @@ impl VerbRow {
 pub struct RegistryDoc {
     pub schema: String,
     pub rows: Vec<VerbRow>,
+    /// Names in the registry's task tables, including tasks with no members yet.
+    pub declared_tasks: BTreeSet<String>,
     pub retired_names: BTreeSet<String>,
     pub admission_checks: Vec<AdmissionCheckSpec>,
     pub digest_hex: String,
@@ -606,6 +608,18 @@ pub fn parse_registry(text: &str) -> Result<RegistryDoc, String> {
         }
     }
 
+    let mut declared_tasks = BTreeSet::new();
+    if let Some(arr) = opt_array(&doc, "task_cluster", "root")? {
+        for (i, item) in arr.iter().enumerate() {
+            let ctx = format!("task_cluster[{i}]");
+            let tbl = item
+                .value
+                .as_table()
+                .ok_or_else(|| format!("{ctx} must be a table"))?;
+            declared_tasks.insert(req_str(tbl, "name", &ctx)?);
+        }
+    }
+
     let mut retired_names = BTreeSet::new();
     if let Some(arr) = opt_array(&doc, "retired_name", "root")? {
         for (i, item) in arr.iter().enumerate() {
@@ -675,6 +689,7 @@ pub fn parse_registry(text: &str) -> Result<RegistryDoc, String> {
     Ok(RegistryDoc {
         schema,
         rows,
+        declared_tasks,
         retired_names,
         admission_checks,
         digest_hex,

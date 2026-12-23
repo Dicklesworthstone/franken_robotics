@@ -2858,31 +2858,45 @@ confined_to = [\"frob-conformance\"]\nadmission_gate = \"INT-FSIM-01\"\nfallback
             (&fx_tampered.base, &fx_tampered.repo),
         ];
 
+        // The same 200 seeded steps as one loop would take, sorted by fixture. A fixture is a tree of its
+        // own, so each gets a thread: its steps stay in order, and nothing else touches what it digests.
         let mut seed: u64 = 0x33A5_2026_1124_0001;
+        let mut steps: Vec<Vec<(u32, bool)>> = vec![Vec::new(); pool.len()];
         for step in 0..200u32 {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            let (base, repo) = pool[(seed as usize) % pool.len()];
-            let opts = if (seed & 1) == 0 {
-                VerifyOptions::default()
-            } else {
-                VerifyOptions {
-                    admitted: BTreeSet::new(),
-                    duplicates_override: Some(vec!["asupersync 0.5.0".to_owned()]),
-                }
-            };
-
-            let before = digest_tree(base);
-            let r1 = verify_repo(repo, &opts).expect("run 1");
-            let mid = digest_tree(base);
-            let r2 = verify_repo(repo, &opts).expect("run 2");
-            let after = digest_tree(base);
-
-            assert_eq!(r1, r2, "verify not deterministic on step {step}");
-            assert_eq!(before, mid, "verify run 1 mutated fixture on step {step}");
-            assert_eq!(mid, after, "verify run 2 mutated fixture on step {step}");
+            steps[(seed as usize) % pool.len()].push((step, (seed & 1) == 0));
         }
+        assert_eq!(steps.iter().map(Vec::len).sum::<usize>(), 200);
+        assert!(steps.iter().all(|s| !s.is_empty()), "every fixture is used");
+
+        std::thread::scope(|scope| {
+            for ((base, repo), steps) in pool.into_iter().zip(&steps) {
+                scope.spawn(move || {
+                    for &(step, default_opts) in steps {
+                        let opts = if default_opts {
+                            VerifyOptions::default()
+                        } else {
+                            VerifyOptions {
+                                admitted: BTreeSet::new(),
+                                duplicates_override: Some(vec!["asupersync 0.5.0".to_owned()]),
+                            }
+                        };
+
+                        let before = digest_tree(base);
+                        let r1 = verify_repo(repo, &opts).expect("run 1");
+                        let mid = digest_tree(base);
+                        let r2 = verify_repo(repo, &opts).expect("run 2");
+                        let after = digest_tree(base);
+
+                        assert_eq!(r1, r2, "verify not deterministic on step {step}");
+                        assert_eq!(before, mid, "verify run 1 mutated fixture on step {step}");
+                        assert_eq!(mid, after, "verify run 2 mutated fixture on step {step}");
+                    }
+                });
+            }
+        });
     }
 
     #[test]

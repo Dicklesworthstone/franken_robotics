@@ -4,6 +4,7 @@ export interface KitchenDeviceInput {
   userAgent: string;
   platform?: string;
   maxTouchPoints?: number;
+  saveData?: boolean;
   coarsePointer?: boolean;
   viewportWidth?: number;
   viewportHeight?: number;
@@ -16,7 +17,7 @@ export interface KitchenRuntimeProfile {
   isWebKit: boolean;
   /** Renderer route to request from `createKitchenRenderer`. */
   rendererRequest: RendererRouteOption;
-  /** True when the 4.11 GB on-device BADAS WebGPU download should wait for an explicit user tap. */
+  /** True when the on-device BADAS WebGPU download should wait for an explicit user tap. */
   deferBadas: boolean;
   /** Directional shadow map edge resolution in pixels. */
   shadowMapSize: number;
@@ -40,9 +41,9 @@ const NON_SAFARI_ENGINE = /Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i;
 /**
  * Choose safe renderer, shadow, and checkpoint startup defaults for the current device and URL query.
  *
- * Desktop Chromium keeps the default FrankenThreeD facade (`webgl`) and automatic on-device BADAS loading.
+ * Desktop Chromium keeps the default FrankenThreeD facade (`webgl`) and loads BADAS unless Data Saver is on.
  * Mobile devices and WebKit/Safari default to stock Three.js WebGL2 (36 MB heap vs. FrankenThreeD's 1.1 GB
- * and 1,200+ Metal shadow pipeline compiles), and mobile devices defer the 4.11 GB FP32 BADAS checkpoint
+ * and 1,200+ Metal shadow pipeline compiles), and mobile devices defer the BADAS checkpoint
  * download until the user explicitly opts in or passes `?badas=webgpu` / `?evaluation=lockstep`.
  */
 export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearchParams): KitchenRuntimeProfile {
@@ -69,9 +70,9 @@ export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearc
 
   const evaluateLockstep = query.get('evaluation') === 'lockstep';
   const badasParam = (query.get('badas') ?? '').toLowerCase();
-  const forceBadasOn = evaluateLockstep || badasParam === 'webgpu' || badasParam === 'on' || badasParam === '1' || badasParam === 'true';
+  const forceBadasOn = evaluateLockstep || badasParam === 'webgpu' || badasParam === 'fp32' || badasParam === 'on' || badasParam === '1' || badasParam === 'true';
   const forceBadasOff = !evaluateLockstep && (badasParam === 'off' || badasParam === 'pause' || badasParam === '0' || badasParam === 'false');
-  const deferBadas = forceBadasOn ? false : forceBadasOff ? true : isMobile;
+  const deferBadas = !forceBadasOn && (forceBadasOff || isMobile || input.saveData === true);
 
   const equipmentParam = (query.get('equipment') ?? '').toLowerCase();
   const useEquipmentTwin =
@@ -105,7 +106,10 @@ export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearc
 
 /** Read browser device signals safely in a window environment. */
 export function detectKitchenDevice(): KitchenDeviceInput {
+  const connection = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & {connection?: {saveData?: boolean}}).connection : undefined;
   return {
+    saveData: connection?.saveData,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
     platform: typeof navigator !== 'undefined' ? navigator.platform : '',
     maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { home, homeNav } from "./home";
 import { kitchenPage, patrolPage } from "./kitchen/page";
+import { BADAS_COMPACT } from "./kitchen/weighted_camera";
 import { origin, shell, type Shell } from "./layout";
 import { bytes, codeUnder, definitions, entries, ref, render, version, words } from "./plan";
 import { library, missing, reader, readerDock, search } from "./reader";
@@ -30,11 +31,13 @@ function treeBytes(dir: string): number {
 // Allow for the rendered plan, its download and search index, fonts, JS and
 // filesystem metadata in addition to the actual source asset trees.
 const siteBytes = treeBytes(join(root, "static")) + treeBytes(join(root, "media")) + 6 * bytes.length + 16 * 1024 ** 2;
-const { installBrowserCheckpoint } = await import(resolve(root, "../tools/kitchen_demo/package_browser_checkpoint.mjs"));
+const { installBrowserCheckpoint, installQuantizedCheckpoint } = await import(resolve(root, "../tools/kitchen_demo/package_browser_checkpoint.mjs"));
 const checkpoint = await installBrowserCheckpoint({
   siteRoot: out, siteBytes, runtimeDir: join(root, "node_modules/onnxruntime-web"), nobleDir: join(root, "node_modules/@noble/hashes"),
 });
 console.log(JSON.stringify({step: "checkpoint-installed", ...checkpoint}));
+const compact = await installQuantizedCheckpoint({siteRoot: out, siteBytes, model: BADAS_COMPACT});
+console.log(JSON.stringify({step: "compact-checkpoint-installed", ...compact}));
 
 function emit(path: string, data: string | Uint8Array) {
   const dest = join(out, path);

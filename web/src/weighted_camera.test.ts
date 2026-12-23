@@ -1,15 +1,47 @@
 import {expect, test} from 'bun:test';
-import {BADAS_CHECKPOINT_SHA256, CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage} from './kitchen/weighted_camera';
+import {BADAS_CHECKPOINT_SHA256, BADAS_COMPACT, CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, browserCheckpoint, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage} from './kitchen/weighted_camera';
 import {initKitchenWasm} from './kitchen/badas_edge';
 import {CommissaryFleetController} from './kitchen/lie_fleet';
 
+test('live physics advances through download, shader warmup and a full backlog while lockstep waits', () => {
+  const crew = new CrewCameras();
+  crew.roster(['a', 'b'], 0);
+  expect(crew.clockHold(false, false)).toBeNull();
+  expect(crew.clockHold(true, false)).toBe('connection');
+  const camera = crew.streams.get('b')!.camera;
+  for (let i = 0; i < 3 * CLIP_FRAMES; i++) {
+    camera.frame('rgb', {tick: 4 * i, timeS: i * FRAME_PERIOD_S, speedMps: 0.2});
+    expect(crew.clockHold(false, true)).toBeNull();
+    expect(crew.clockHold(true, true)).toBe(i + 1 < CLIP_FRAMES ? null : 'inference');
+  }
+  expect(crew.inferenceBacklogFull).toBe(true);
+  expect(cameraCommand(camera.controlPrediction, 6).source).toBe('idle');
+  crew.roster(['a'], 6);
+  expect(crew.clockHold(true, true)).toBeNull();
+});
+
+test('interactive views use the compact model and historical lockstep runs retain the reference', () => {
+  const model = (params: string) => browserCheckpoint(new URLSearchParams(params));
+  expect(model('')).toBe(BADAS_COMPACT);
+  expect(model('badas=off')).toBe(BADAS_COMPACT);
+  expect(model('badas=fp32').precision).toBe('fp32');
+  expect(model('evaluation=lockstep')).toBe(model('badas=fp32'));
+  expect(model('evaluation=lockstep&badas=webgpu')).toBe(BADAS_COMPACT);
+  expect(BADAS_COMPACT.download).toBeLessThan(model('badas=fp32').download * 0.3);
+});
+
 test('the kitchen requires the released checkpoint on this device and a native solver at tick zero', async () => {
   const ready = {type:'ready', mode:'nexar-hf', model_source:'badas3-webgpu', checkpoint_sha256:BADAS_CHECKPOINT_SHA256,
+    model_id:'empiricearth/badas-3.0@3.10.0', precision:BADAS_COMPACT.precision, manifest_sha256:BADAS_COMPACT.digest,
     crew:{protocol:'frob.kitchen.crew/1', window_frames:16, fps:8}};
-  requireKitchenCheckpoint(ready);
+  requireKitchenCheckpoint(ready, BADAS_COMPACT);
+  const reference = browserCheckpoint(new URLSearchParams('badas=fp32'));
+  expect(() => requireKitchenCheckpoint(ready, reference)).toThrow();
+  requireKitchenCheckpoint({...ready, precision:reference.precision, manifest_sha256:reference.digest}, reference);
   for (const bad of [{mode:'synthetic'}, {model_source:'badas-fpv-edge'}, {model_source:'badas3-mps'},
+    {model_id:undefined}, {precision:'fp32'}, {manifest_sha256:reference.digest},
     {checkpoint_sha256:undefined}, {checkpoint_sha256:'0'.repeat(64)}, {crew:{...ready.crew, fps:10}}]) {
-    expect(() => requireKitchenCheckpoint({...ready, ...bad})).toThrow();
+    expect(() => requireKitchenCheckpoint({...ready, ...bad}, BADAS_COMPACT)).toThrow();
   }
   await initKitchenWasm();
   const native = new CommissaryFleetController();

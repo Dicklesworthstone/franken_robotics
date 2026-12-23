@@ -1086,7 +1086,7 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
           <strong id="model-title">2. BADAS 3.0 · awaiting checkpoint</strong>
           <span class="flow-tag" id="wm-ring-fill">Clip 0/16</span>
         </div>
-        <p id="checkpoint-status" role="status">Starting the simulation. On phones the 4.11 GB model stays paused until you choose to load it.</p>
+        <p id="checkpoint-status" role="status">Starting the simulation. On phones, choose Load BADAS to download the model.</p>
         <p id="model-guide">The camera preview works while BADAS is paused. After a WebGPU prediction, <strong>Applied</strong> shows which frame the controller used. <strong>Baseline</strong> means it used none.</p>
         <div class="checkpoint-actions">
           <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>

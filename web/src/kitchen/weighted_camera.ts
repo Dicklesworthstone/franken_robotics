@@ -6,11 +6,30 @@ export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
 export const FRAME_PERIOD_S = 1 / 8;
 export const OPTICAL_STEP_S = FRAME_PERIOD_S / 4;
 export const BADAS_CHECKPOINT_SHA256 = 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7';
-export const BADAS_BROWSER_MANIFEST_SHA256 = '18889600c80a136f3fc54ce32e39c4151d37d20e89d4ffb3ae6c7dc9330320d6';
+export const BADAS_COMPACT = {
+  bits: 7, block: 128, bytes: 987_676_082, download: 987_501_302,
+  digest: '9163f44cb75b092480e268afc3aa3282833b24e9e5867c0482cf1c479b4d17b1',
+  precision: 'q7-f32',
+} as const;
+const BADAS_REFERENCE = {
+  download: 4_114_094_731,
+  digest: '18889600c80a136f3fc54ce32e39c4151d37d20e89d4ffb3ae6c7dc9330320d6',
+  precision: 'fp32',
+} as const;
+
+/** Historical evaluation URLs keep their FP32 reference. Request the live
+ * model explicitly with badas=webgpu when evaluating the compact export. */
+export function browserCheckpoint(query: URLSearchParams) {
+  const request = query.get('badas')?.toLowerCase();
+  return request === 'fp32' || (query.get('evaluation') === 'lockstep' && request !== 'webgpu')
+    ? BADAS_REFERENCE : BADAS_COMPACT;
+}
 
 /** The site and local launcher use the same released weights and camera protocol. */
-export function requireKitchenCheckpoint(packet: unknown) {
+export function requireKitchenCheckpoint(packet: unknown, expected: ReturnType<typeof browserCheckpoint>) {
   if (!record(packet) || packet.type !== 'ready' || packet.mode !== 'nexar-hf' ||
+      packet.manifest_sha256 !== expected.digest || packet.precision !== expected.precision ||
+      packet.model_id !== 'empiricearth/badas-3.0@3.10.0' ||
       packet.model_source !== 'badas3-webgpu' || packet.checkpoint_sha256 !== BADAS_CHECKPOINT_SHA256 || !record(packet.crew) ||
       packet.crew.protocol !== 'frob.kitchen.crew/1' || packet.crew.window_frames !== CLIP_FRAMES ||
       packet.crew.fps !== 8) {
@@ -372,5 +391,14 @@ export class CrewCameras {
   get inferenceBacklogFull() {
     for (const {camera} of this.streams.values()) if (camera.inferenceBacklogFull) return true;
     return false;
+  }
+
+  /** Only a repeatable evaluation waits for every camera. Live control already
+   * expires stale forecasts and falls back to the nominal route each tick. */
+  clockHold(lockstep: boolean, connected: boolean) {
+    if (!lockstep) return null;
+    if (!connected) return 'connection';
+    for (const {camera} of this.streams.values()) if (camera.waiting) return 'inference';
+    return null;
   }
 }

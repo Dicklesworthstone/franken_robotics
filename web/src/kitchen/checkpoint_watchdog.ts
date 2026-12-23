@@ -1,13 +1,13 @@
 type Phase = 'loading' | 'inference';
 
-// A download may use four 120-second attempts. Loading needs enough headroom
-// for that recovery; inference has a separate budget for each GPU operation.
+// A download may hit four 120-second stalls before giving up. A transfer
+// that keeps making progress can take longer. GPU operations have their own budget.
 export const CHECKPOINT_IDLE_MS: Readonly<Record<Phase, number>> = {
   loading: 10 * 60_000,
   inference: 3 * 60_000,
 };
 const STAGES: Record<Phase, ReadonlySet<string>> = {
-  loading: new Set(['manifest', 'adapter', 'runtime', 'cache-open', 'cache-check', 'download', 'cache-write']),
+  loading: new Set(['manifest', 'adapter', 'runtime', 'cache-open', 'cache-check', 'download', 'cache-write', 'session-create']),
   inference: new Set(['batch-start', 'graph-read', 'session-create', 'run', 'readback', 'release', 'batch-end']),
 };
 

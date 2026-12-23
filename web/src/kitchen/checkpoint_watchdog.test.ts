@@ -31,6 +31,14 @@ test('only increasing integer download bytes extend a loading deadline', () => {
   expect(watch.check(2 * loading - 1)).toMatch(/loading/);
 });
 
+test('creating a resident WebGPU session is progress during checkpoint loading', () => {
+  const watch = new CheckpointWatchdog();
+  watch.start(0);
+  watch.progress(progress('loading', 'session-create'), loading - 1);
+  expect(watch.check(loading)).toBeNull();
+  expect(watch.check(loading * 2 - 1)).toMatch(/loading/);
+});
+
 test('real graph progress allows a long full inference without a fixed total-time cutoff', () => {
   const watch = new CheckpointWatchdog();
   watch.start(0);

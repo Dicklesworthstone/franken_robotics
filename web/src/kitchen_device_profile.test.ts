@@ -92,6 +92,17 @@ describe('kitchen device runtime profile', () => {
     });
   });
 
+  test('honors Data Saver on desktop without changing the renderer or overriding an explicit model request', () => {
+    const desktop = {...CHROME_DESKTOP, saveData: true};
+    const paused = resolveKitchenProfile(desktop, new URLSearchParams());
+    expect(paused.deferBadas).toBe(true);
+    expect(paused.rendererRequest).toBe('webgl');
+    expect(paused.isMobile).toBe(false);
+    for (const query of ['badas=webgpu', 'badas=fp32', 'evaluation=lockstep']) {
+      expect(resolveKitchenProfile(desktop, new URLSearchParams(query)).deferBadas).toBe(false);
+    }
+  });
+
   test('routes iPhone Safari, iPhone Request Desktop Website, Chrome iOS, Android, and Playwright phone to WebGL2 with deferred BADAS', () => {
     for (const device of [IPHONE_SAFARI, IPHONE_DESKTOP_MODE, IPHONE_CHROME, ANDROID_CHROME, PLAYWRIGHT_PHONE]) {
       const profile = resolveKitchenProfile(device, new URLSearchParams());
@@ -145,6 +156,7 @@ describe('kitchen device runtime profile', () => {
       new URLSearchParams('evaluation=lockstep'),
     );
     expect(lockstep.deferBadas).toBe(false);
+    expect(resolveKitchenProfile(IPHONE_SAFARI, new URLSearchParams('badas=fp32')).deferBadas).toBe(false);
 
     const desktopPaused = resolveKitchenProfile(
       CHROME_DESKTOP,

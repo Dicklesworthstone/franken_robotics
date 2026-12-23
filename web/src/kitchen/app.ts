@@ -21,7 +21,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {initKitchenWasm, type WmPrediction} from './badas_edge';
-import {BADAS_BROWSER_MANIFEST_SHA256, BADAS_CHECKPOINT_SHA256, CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, badasControlAt, cameraCommand, negativeControlCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera} from './weighted_camera';
+import {BADAS_CHECKPOINT_SHA256, CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, badasControlAt, browserCheckpoint, cameraCommand, negativeControlCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera} from './weighted_camera';
 import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {rendererBadge} from './renderer_badge';
@@ -101,6 +101,10 @@ function selectedMealMenu(value: string | null = menuSelect.value) {
   return value === 'soup-and-broccoli' ? 'soup-and-broccoli' : 'minestrone';
 }
 const evaluateLockstep = query.get('evaluation') === 'lockstep';
+const checkpoint = browserCheckpoint(query);
+const checkpointSize = checkpoint.download < 1e9 ? `${Math.ceil(checkpoint.download / 1e6)} MB`
+  : `${(checkpoint.download / 1e9).toFixed(2)} GB`;
+const checkpointLabel = checkpoint.precision === 'fp32' ? 'FP32' : `${checkpoint.bits}-bit weights`;
 const observeCamera = evaluateLockstep && query.get('cameraPolicy') === 'observe';
 /** The paired study's negative control arm: ignore risk and drive at the maximum allowed speed on each reply. */
 const controlCamera = evaluateLockstep && query.get('cameraPolicy') === 'control';
@@ -134,7 +138,7 @@ let wm: WmPrediction | null = null;
 let workerMode: 'webgpu' | null = null;
 let workerStatus = badasDeferred
   ? (deviceProfile.isMobile
-    ? 'On-device BADAS (4.11 GB) is paused on mobile to stay within phone memory and storage limits. The kitchen runs live with FrankenSim physics and SE(3) control.'
+    ? `On-device BADAS (${checkpointSize}) is paused on mobile. The kitchen runs live with FrankenSim physics and SE(3) control.`
     : 'BADAS is paused. The kitchen runs live with FrankenSim physics and SE(3) control.')
   : 'Loading BADAS on this device';
 let modelError: string | null = null;
@@ -481,12 +485,8 @@ function physicsBackend(): string | null {
 }
 
 function serviceCameraHold() {
-  if (!controller?.robots.length) return null;
-  if (badasDeferred) return null;
-  if (!workerMode || !checkpointWorker) return 'connection';
-  if ([...crewCameras.streams.values()].some(({camera}) => camera.waiting && (evaluateLockstep || !camera.latest)))
-    return 'inference';
-  return crewCameras.inferenceBacklogFull ? 'inference' : null;
+  if (!controller?.robots.length || badasDeferred) return null;
+  return crewCameras.clockHold(evaluateLockstep, Boolean(workerMode && checkpointWorker));
 }
 
 function displayedExposure() {
@@ -557,6 +557,8 @@ function getStats() {
     wmMode: workerMode ?? (badasDeferred ? 'paused' : modelError ? 'unavailable' : 'loading'),
     checkpointStatus: workerStatus, checkpointError: modelError, checkpointBytes, checkpointTotal,
     checkpointSha256: workerMode ? BADAS_CHECKPOINT_SHA256 : null,
+    checkpointManifestSha256: workerMode ? checkpoint.digest : null,
+    checkpointPrecision: workerMode ? checkpoint.precision : null,
     cameraPolicy, evaluationLockstep: evaluateLockstep,
     worldAcceptance: worldAcceptanceOff ? 'off' : 'scene',
     speedInput: speedInput.source, speedNoiseStdMps: speedInput.sigma, speedBias: speedInput.bias, appearance,
@@ -654,7 +656,7 @@ function startCheckpoint() {
   checkpointBytes = checkpointTotal = 0;
   workerStatus = 'Loading BADAS on this device';
   try {
-    if (!navigator.gpu) throw new Error('This kitchen needs WebGPU. Open it in a WebGPU-enabled browser on a compatible device.');
+    if (!navigator.gpu) throw new Error('On-device BADAS needs a WebGPU-enabled browser and a compatible device.');
     const worker = new Worker('/kitchen/badas_webgpu_worker.mjs', {type: 'module', name: 'Kitchen BADAS 3.0'});
     checkpointWorker = worker;
     checkpointWatchdog.start(performance.now(), !document.hidden);
@@ -670,10 +672,10 @@ function startCheckpoint() {
           checkpointTotal = Number(packet.total_bytes) || 0;
           workerStatus = checkpointTotal ? `Loading BADAS on this device · ${(checkpointBytes / 1e9).toFixed(2)} / ${(checkpointTotal / 1e9).toFixed(2)} GB` : 'Initializing BADAS on this device';
         } else if (packet.type === 'ready' && !workerMode) {
-          requireKitchenCheckpoint(packet);
+          requireKitchenCheckpoint(packet, checkpoint);
           checkpointWatchdog.ready(performance.now());
           workerMode = 'webgpu';
-          workerStatus = 'BADAS 3.0 · on-device WebGPU';
+          workerStatus = `BADAS 3.0 · WebGPU · ${checkpointLabel}`;
           clearFpv(true);
         } else if (packet.type === 'crew_prediction' && workerMode) {
           const tick = controller?.tick ?? 0;
@@ -700,8 +702,8 @@ function startCheckpoint() {
     worker.addEventListener('messageerror', () => {
       if (checkpointWorker === worker && !shuttingDown) checkpointFailed('The on-device BADAS reply could not be read');
     });
-    worker.postMessage({type: 'init', manifest_url: `/kitchen/badas/${BADAS_BROWSER_MANIFEST_SHA256}/manifest.json`,
-      manifest_sha256: BADAS_BROWSER_MANIFEST_SHA256});
+    worker.postMessage({type: 'init', manifest_url: `/kitchen/badas/${checkpoint.digest}/manifest.json`,
+      manifest_sha256: checkpoint.digest, realtime: !evaluateLockstep});
     updateHud(performance.now());
   } catch (error) {
     checkpointFailed(error instanceof Error ? error.message : 'The on-device BADAS worker could not start');
@@ -1283,7 +1285,7 @@ async function captureFocalPreview() {
     const {readback} = await activeView.renderFpv(onboard, undefined, previewSensor);
     const pending = (readback as Promise<Uint8Array | null>)
       .then((pixels) => {
-        if (!pixels || shuttingDown || view !== activeView || !badasDeferred || workerMode) return;
+        if (!pixels || shuttingDown || view !== activeView || robotId !== focal || workerMode) return;
         for (let y = 0; y < FPV_SIZE; y++) {
           const srcRow = activeView.fpvBottomUp ? FPV_SIZE - 1 - y : y;
           for (let x = 0; x < FPV_SIZE; x++) {
@@ -1321,9 +1323,10 @@ async function captureCrew(captureS: number) {
   for (const [id, stream] of due) {
     if (state !== posed || !checkpointWorker || !workerMode) break;
     await captureOnboard(id, stream);
-    // Native GL fences and WebGPU copies can map while the next eye draws. The
-    // FrankenThreeD GL facade already orders the transfers on its device queue.
-    if (view.route === 'webgl') await fpvReadPending;
+    // Each eye has its own destination. The facade orders the texture
+    // copy before the next draw, so its CPU mapping can overlap that draw.
+    // Preserve recorder callbacks and evaluation ordering on the shared camera.
+    if (view.route === 'webgl' && (evaluateLockstep || exposureRecorder())) await fpvReadPending;
     else if (fpvReadPending) reads.push(fpvReadPending);
   }
   await Promise.all(reads);
@@ -1405,18 +1408,20 @@ function updateHud(now: number) {
   text('vision-feed-description', !robot ? 'Awaiting a robot camera.'
     : workerMode ? `BADAS reads ${crewCameras.streams.size} independent robot cameras on this device. This view shows the selected robot’s 16-frame clip.`
     : badasDeferred ? 'Live 256 × 256 camera on the selected robot. Load BADAS below for on-device trajectory inference.'
-    : 'Camera capture starts when the trained checkpoint is ready.');
+    : evaluateLockstep ? 'Camera capture starts when the trained checkpoint is ready.'
+    : 'Live camera preview. The robot follows its nominal route until a fresh prediction arrives.');
   text('control-source-title', observeCamera ? '3. Camera observation · nominal SE(3)' :
     controlCamera ? '3. Negative control · full speed, risk ignored' : '3. BADAS → SE(3) control');
-  text('model-title', workerMode ? '2. BADAS 3.0 · on-device WebGPU'
+  text('model-title', workerMode ? `2. ${workerStatus}`
     : badasDeferred ? (deviceProfile.isMobile ? '2. BADAS 3.0 · paused on mobile' : '2. BADAS 3.0 · paused')
     : '2. BADAS 3.0');
   text('checkpoint-status', workerStatus);
   $('checkpoint-status').hidden = !!workerMode;
   const retryBtn = $('checkpoint-retry') as HTMLButtonElement;
   retryBtn.hidden = Boolean(workerMode) || (!modelError && !badasDeferred);
-  text('checkpoint-retry', badasDeferred ? 'Load BADAS 3.0 (4.11 GB)' : 'Retry model loading');
-  $('checkpoint-continue').hidden = Boolean(workerMode) || badasDeferred || !modelError || evaluateLockstep;
+  text('checkpoint-retry', badasDeferred ? `Load BADAS 3.0 (${checkpointSize})` : 'Retry model loading');
+  $('checkpoint-continue').hidden = badasDeferred || evaluateLockstep;
+  text('checkpoint-continue', workerMode ? 'Pause BADAS' : modelError ? 'Continue without BADAS' : 'Cancel download');
   text('wm-ring-fill', `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`);
   const arcs = wm?.candidate_trajectories ?? [];
   text('wm-trajectory-label', wm ? `${arcs.length} trajectory modes` : 'Awaiting trajectory');
@@ -2163,7 +2168,7 @@ async function renderFrame(now: number) {
     // Expose only the snapshot whose CAD was actually posed for this draw.
     if (posed === state && !fpvReadPending && !webglContextLost) {
       if (sampleDue && workerMode && controller) await captureCrew(controller.sim_time_s);
-      else if (badasDeferred && !workerMode && !fpvPreviewFailed && controller && now >= nextPreviewAt) {
+      else if (!evaluateLockstep && !workerMode && !fpvPreviewFailed && controller && now >= nextPreviewAt) {
         nextPreviewAt = now + MOBILE_FPV_PREVIEW_INTERVAL_MS;
         await captureFocalPreview();
       }

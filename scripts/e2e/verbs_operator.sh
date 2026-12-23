@@ -156,6 +156,15 @@ for verb in capabilities doctor robot-docs schema; do
   e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" "${verb}" --misspelt-parameter --json
 done
 
+e2e_step task_guide "A task guide includes the focus tool and refuses an unknown task"
+e2e_cmd --name author_example -- "${FROB_BIN}" robot-docs --cluster author --json
+e2e_assert_eq author_base_once "$(jq -r '[.result.verbs[].entry.name | select(. == "session.focus")] | length' "${E2E_LAST_STDOUT}")" 1
+e2e_cmd --name mission_guide -- "${FROB_BIN}" robot-docs --cluster mission --json
+e2e_assert_eq guide_mission "$(jq -r '[.result.verbs[].entry.name] | index("mission.check") != null' "${E2E_LAST_STDOUT}")" true
+e2e_assert_eq guide_base_once "$(jq -r '[.result.verbs[].entry.name | select(. == "session.focus")] | length' "${E2E_LAST_STDOUT}")" 1
+e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" robot-docs --cluster misssion --json
+e2e_assert_json guide_bad_cluster /refusal/pointer /cluster
+
 e2e_step operator_contract "Verify doctor unknown section and schema byte-identical forms"
 e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" doctor --section kernelz --json
 # E2E_LAST_STDOUT is the path of the captured bytes for that invocation.

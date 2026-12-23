@@ -157,9 +157,43 @@ for verb in inspect diff xray dormant patch compose bisect eval promote; do
   e2e_assert_json "${verb}_cap_name" /result/capabilities/0/verb "${name}"
   e2e_assert_json "${verb}_cap_kind" /result/capabilities/0/kind "${kind}"
   e2e_assert_json "${verb}_cap_milestone" /result/capabilities/0/first_milestone "${milestone}"
+  if [ "${verb}" = xray ]; then xray_linked="$(e2e_get /result/capabilities/0/linked)"; fi
   e2e_cmd --name "${verb}_help" -- "${FROB_BIN}" weights "${verb}" --help --json
   e2e_assert_json "${verb}_help_entry" /result/entry/name "${name}"
   e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" weights "${verb}" --misspelt-parameter --json
 done
+
+if [ "${xray_linked}" = true ]; then
+  e2e_step cosmetic_twins "Average four appearance variants of one failure before computing its spectrum"
+  fixture="${E2E_REPO_ROOT}/crates/frob-verbs/tests/fixtures"
+  cache="${E2E_WORK_DIR}/variants.safetensors"
+  xray=(env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/xr.db" "${FROB_BIN}" --no-daemon --json
+    weights xray "${fixture}/tug-100011-tied-8.safetensors" --spec "${fixture}/tug-xray.json")
+  e2e_expect_refusal FROB-REF-802 3 -- "${xray[@]}" --key repaired --cosmetic-twins "${cache}"
+  e2e_assert_json missing_twin_path /refusal/pointer /cosmetic_twins
+  e2e_cmd --name twin_activations -- python3 -c '
+import json, struct, sys
+data = [1., 0.2, 0., 0.4] * 4
+data[-1] += 1.
+header = json.dumps({"activations":{"dtype":"F64","shape":[4,2,2],"data_offsets":[0,128]}}).encode()
+header += b" " * (-len(header) % 8)
+with open(sys.argv[1], "xb") as cache:
+    cache.write(struct.pack("<Q", len(header)) + header + struct.pack("<16d", *data))
+' "${cache}"
+  e2e_cmd --name repaired_twin_run -- "${xray[@]}" --key repaired --cosmetic-twins "${cache}"
+  e2e_assert_json twins_completed /ok true
+  e2e_assert_json twins_offline /result/execution_authorized false
+  e2e_assert_eq twin_spectrum "$(jq -r '
+    def close($target): (. - $target) | (if . < 0 then -. else . end) < 1e-12;
+    .result.top_singular_values | length == 2 and (.[0] | close(1)) and (.[1] | close(0.25))
+  ' "${E2E_LAST_STDOUT}")" true
+  e2e_assert_eq twin_brief "$(jq -r '
+    .result as $r | ($r.agent_brief_json | fromjson) as $b |
+    ($r.agent_brief_bytes <= 4096) and ($r.agent_brief_bytes == ($r.agent_brief_json | utf8bytelength))
+    and ($b.cosmetic_twin_count == 4) and ($b.cosmetic_twins_returned == 4)
+    and ($b.cosmetic_twin_spread[0] == 0) and ($b.cosmetic_twin_spread[1] > 0.43)
+    and ($b.cosmetic_twin_spread[1] < 0.44)
+  ' "${E2E_LAST_STDOUT}")" true
+fi
 
 verbs_cluster_conformance "weights" "${FROB_MILESTONE:-M0}"

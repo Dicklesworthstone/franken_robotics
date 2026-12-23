@@ -216,6 +216,28 @@ if [ "${session_linked}" = true ]; then
   e2e_assert_json beta_still_active /result/namespace beta
   e2e_assert_json beta_still_oriented /result/focus orient
 
+  e2e_step store_only "Separate CLI invocations preserve a session beside its configured ledger"
+  store_env=(env -u FROB_SESSION -u FROB_SESSION_STATE -u FROB_STATE "FROB_STORE=${E2E_WORK_DIR}/standalone.db")
+  e2e_cmd --name store_open -- "${store_env[@]}" "${cli[@]}" open --namespace standalone --key store-open
+  standalone="$(e2e_get /result/session)"
+  e2e_cmd --name store_focus -- "${store_env[@]}" "${cli[@]}" focus mission --session "${standalone}"
+  e2e_cmd --name store_retry -- "${store_env[@]}" "${cli[@]}" open --namespace standalone --key store-open
+  e2e_assert_json store_open_replayed /idempotent_replay true
+  e2e_assert_json store_replayed_identifier /result/session "${standalone}"
+  e2e_cmd --name store_show -- "${store_env[@]}" "${cli[@]}" show
+  e2e_assert_json store_namespace /result/namespace standalone
+  e2e_assert_json store_preserved_focus /result/focus mission
+  e2e_cmd --name other_store -- "${store_env[@]}" "FROB_STORE=${E2E_WORK_DIR}/local.db" "${cli[@]}" show
+  e2e_assert_json independent_store /result/namespace beta
+  e2e_cmd --name explicit_state -- "${store_env[@]}" "FROB_SESSION_STATE=${E2E_WORK_DIR}/local.sessions.json" "${cli[@]}" show
+  e2e_assert_json explicit_state_wins /result/namespace beta
+  e2e_cmd --name store_close -- "${store_env[@]}" "${cli[@]}" close --key store-close
+  e2e_assert_json store_released /result/released/0 "${standalone}"
+  e2e_cmd --name store_close_retry -- "${store_env[@]}" "${cli[@]}" close --key store-close
+  e2e_assert_json store_close_replayed /idempotent_replay true
+  e2e_assert_json store_release_replayed /result/released/0 "${standalone}"
+  e2e_cmd --name separate_sidecar -- jq -e '.schema == "frob.session.state/1"' "${E2E_WORK_DIR}/standalone.sessions.json"
+
   e2e_step concurrent_open "Separate CLI processes retain every acknowledged session"
   e2e_cmd --name concurrent_open -- "${local_env[@]}" python3 -c '
 from concurrent.futures import ThreadPoolExecutor

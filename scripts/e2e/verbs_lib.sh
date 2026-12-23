@@ -78,7 +78,8 @@ verbs_cluster_conformance() {
   fi
 
   local mcp_bin=""
-  local parity_args=(parity --cluster "${cluster}" --milestone "${milestone}" --frob "${FROB_BIN}" --json)
+  # e2e_init runs in scratch, which may be outside the checkout.
+  local parity_args=(parity --repo-root "${E2E_REPO_ROOT}" --cluster "${cluster}" --milestone "${milestone}" --frob "${FROB_BIN}" --json)
   if mcp_bin="$(_verbs_resolve_mcp_bin)"; then
     parity_args+=(--frob-mcp "${mcp_bin}")
   elif [ -n "${FROB_MCP_URL:-}" ]; then
@@ -102,7 +103,7 @@ verbs_cluster_conformance() {
   e2e_step "cluster_${cluster}_snapshot" "Verify D0 golden help snapshots for cluster ${cluster}"
   if [ -d "${E2E_REPO_ROOT}/fixtures/golden/verbs/${cluster}" ]; then
     e2e_cmd --name "surface_diff_snapshot_${cluster}" -- \
-      "${diff_bin}" snapshot --check --cluster "${cluster}" --frob "${FROB_BIN}" --json
+      "${diff_bin}" snapshot --repo-root "${E2E_REPO_ROOT}" --check --cluster "${cluster}" --frob "${FROB_BIN}" --json
     e2e_assert_eq "snapshot_${cluster}_exit" "${E2E_LAST_EXIT}" "0"
     e2e_assert_json "snapshot_${cluster}_diffs" "/diffs" "0"
   else
@@ -112,7 +113,7 @@ verbs_cluster_conformance() {
   e2e_step "cluster_${cluster}_daemon_mcp" "Check frobd --mcp parity (N32a-14, M2)"
   if [ -n "${FROBD_MCP_URL:-}" ]; then
     e2e_cmd --name "surface_diff_frobd_mcp_${cluster}" -- \
-      "${diff_bin}" parity --cluster "${cluster}" --milestone "${milestone}" \
+      "${diff_bin}" parity --repo-root "${E2E_REPO_ROOT}" --cluster "${cluster}" --milestone "${milestone}" \
       --frob "${FROB_BIN}" --mcp-url "${FROBD_MCP_URL}" --json
     e2e_assert_eq "frobd_mcp_parity_${cluster}_exit" "${E2E_LAST_EXIT}" "0"
   else

@@ -133,6 +133,7 @@ if [ "${FAST_OFFLINE}" = "1" ] || [ ! -x "${FROB_BIN:-}" ]; then
   exit 77
 fi
 
+session_linked=true
 for verb in focus open show close; do
   name="session.${verb}"
   case "${verb}" in
@@ -155,9 +156,84 @@ for verb in focus open show close; do
     e2e_cmd --name "${verb}_example" --expect-exit 0,2 -- "${FROB_BIN}" "${argv[@]:1}"
     e2e_assert_json "${verb}_example_ok" /ok true
   else
+    session_linked=false
     e2e_expect_refusal FROB-REF-724 5 -- "${FROB_BIN}" "${argv[@]:1}"
   fi
   e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" "${argv[@]:1}" --misspelt-parameter
 done
+
+if [ "${session_linked}" = true ]; then
+  e2e_step local_target "An explicit local session never falls back to the active session"
+  local_env=(env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/local.db" "FROB_SESSION_STATE=${E2E_WORK_DIR}/local.sessions.json")
+  cli=("${FROB_BIN}" --no-daemon --json session)
+  e2e_cmd --name default_tools -- "${local_env[@]}" "${cli[@]}" show
+  e2e_assert_json initial_focus /result/focus orient
+  e2e_assert_eq initial_base_tool "$(jq -r '.result.tools | index("session_focus") != null' "${E2E_LAST_STDOUT}")" true
+  e2e_cmd --name open_alpha -- "${local_env[@]}" "${cli[@]}" open --namespace alpha --key open-alpha
+  alpha="$(e2e_get /result/session)"
+  e2e_cmd --name open_beta -- "${local_env[@]}" "${cli[@]}" open --namespace beta --key open-beta
+  beta="$(e2e_get /result/session)"
+  e2e_cmd --name focus_alpha -- "${local_env[@]}" "${cli[@]}" focus mission --session "${alpha}"
+  focused="$(jq -c '[.result.tools[].name]' "${E2E_LAST_STDOUT}")"
+  e2e_assert_eq mission_and_base "$(jq -r 'index("mission_check") != null and index("session_focus") != null' <<<"${focused}")" true
+  for invalid in wm weights base; do
+    e2e_expect_refusal FROB-REF-802 3 -- "${local_env[@]}" "${cli[@]}" focus "${invalid}" --session "${alpha}"
+    e2e_assert_json "reject_${invalid}" /refusal/pointer /cluster
+  done
+  e2e_cmd --name retry_open_alpha -- "${local_env[@]}" "${cli[@]}" open --namespace alpha --key open-alpha
+  e2e_assert_json open_replayed /idempotent_replay true
+  e2e_assert_json opening_focus /result/focus orient
+  e2e_assert_json opening_identifier /result/session "${alpha}"
+  e2e_cmd --name show_alpha -- "${local_env[@]}" "FROB_SESSION=${alpha}" "${cli[@]}" show
+  e2e_assert_json current_focus /result/focus mission
+  e2e_assert_eq same_tools "$(jq -c '.result.tools' "${E2E_LAST_STDOUT}")" "${focused}"
+
+  missing=s:ffffffffffffffff
+  e2e_expect_refusal FROB-REF-802 3 -- "${local_env[@]}" "FROB_SESSION=${missing}" "${cli[@]}" show
+  e2e_assert_json unknown_show /refusal/pointer /session
+  e2e_expect_refusal FROB-REF-802 3 -- "${local_env[@]}" "${cli[@]}" focus mission --session "${missing}"
+  e2e_assert_json unknown_focus /refusal/pointer /session
+  e2e_expect_refusal FROB-REF-802 3 -- "${local_env[@]}" "${cli[@]}" close --session "${missing}" --key close-alpha
+  e2e_assert_json unknown_close /refusal/pointer /session
+
+  e2e_cmd --name close_alpha -- "${local_env[@]}" "FROB_SESSION=${alpha}" "${cli[@]}" close --key close-alpha
+  e2e_assert_json released_alpha /result/released/0 "${alpha}"
+  e2e_cmd --name retry_alpha -- "${local_env[@]}" "${cli[@]}" close --session "${alpha}" --key close-alpha
+  e2e_assert_json close_replayed /idempotent_replay true
+  e2e_assert_json replayed_alpha /result/released/0 "${alpha}"
+  e2e_expect_refusal FROB-REF-803 7 -- "${local_env[@]}" "${cli[@]}" close --session "${beta}" --key close-alpha
+  e2e_assert_json other_close_key /refusal/pointer /idempotency_key
+  e2e_expect_refusal FROB-REF-802 3 -- "${local_env[@]}" "FROB_SESSION=${alpha}" "${cli[@]}" close --key stale
+  e2e_assert_json closed_session /refusal/pointer /session
+  e2e_cmd --name still_active -- "${local_env[@]}" "${cli[@]}" show
+  e2e_assert_json beta_still_active /result/namespace beta
+  e2e_assert_json beta_still_oriented /result/focus orient
+
+  e2e_step concurrent_open "Separate CLI processes retain every acknowledged session"
+  e2e_cmd --name concurrent_open -- "${local_env[@]}" python3 -c '
+from concurrent.futures import ThreadPoolExecutor
+import json, subprocess, sys
+
+def call(*args):
+    command = [sys.argv[1], "--no-daemon", "--json", "session", *args]
+    return json.loads(subprocess.check_output(command, timeout=30))["result"]
+
+def start(i):
+    name = f"parallel-{i}"
+    result = call("open", "--namespace", name, "--key", name)
+    return result["session"], name
+
+def retained(pair):
+    sid, name = pair
+    return call("show", "--session", sid)["namespace"] == name
+
+with ThreadPoolExecutor(max_workers=4) as pool:
+    opened = list(pool.map(start, range(12)))
+    resolved = sum(pool.map(retained, opened))
+print(json.dumps({"distinct": len({sid for sid, _ in opened}), "retained": resolved}))
+' "${FROB_BIN}"
+  e2e_assert_json distinct_sessions /distinct 12
+  e2e_assert_json retained_sessions /retained 12
+fi
 
 verbs_cluster_conformance "session" "${FROB_MILESTONE:-M0}"

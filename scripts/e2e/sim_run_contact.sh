@@ -214,3 +214,28 @@ e2e_metric refused_corrected_meter_rows_before "${before_corrected}" count --obs
 e2e_metric refused_corrected_meter_rows_after "${after_corrected}" count --observe
 e2e_assert_json refused_key_is_free /result/reproduced false
 e2e_assert_eq refused_corrected_meter_row_settled "${after_corrected}" 1
+
+e2e_step fixture_pose "The controller supplies the pose and a refused override leaves its key free"
+fixture=(two-latch --task two-latch --controller fixture:latch-in-law --key fixture-pose)
+refuse_clean fixture_home FROB-REF-802 3 fixture.db "${fixture[@]}" --hold home
+e2e_assert_json fixture_home_pointer /refusal/pointer /hold
+e2e_assert_json fixture_home_observed /refusal/observed home
+refuse_clean fixture_joint FROB-REF-802 3 fixture.db "${fixture[@]}" --hold hip=0.1
+e2e_assert_json fixture_joint_pointer /refusal/pointer /hold
+e2e_assert_json fixture_joint_observed /refusal/observed hip=0.1
+
+fixture_db="${E2E_WORK_DIR}/fixture.db"
+e2e_cmd --name fixture_corrected -- env "FROB_STORE=${fixture_db}" \
+  "${FROB_BIN}" sim run "${fixture[@]}" --tier referee --json
+e2e_assert_json fixture_real_verdict /result/verdict/outcome satisfied
+e2e_assert_json fixture_steps /result/steps 1
+e2e_assert_json fixture_fresh /result/reproduced false
+e2e_assert_eq fixture_meter_settled "$(meter_rows "${fixture_db}")" 1
+fixture_run="$(e2e_get /result/run)"
+fixture_digest="$(e2e_get /result/final_state_digest)"
+e2e_cmd --name fixture_replay -- env "FROB_STORE=${fixture_db}" \
+  "${FROB_BIN}" sim run "${fixture[@]}" --tier referee --json
+e2e_assert_json fixture_key_replayed /idempotent_replay true
+e2e_assert_json fixture_same_run /result/run "${fixture_run}"
+e2e_assert_json fixture_same_digest /result/final_state_digest "${fixture_digest}"
+e2e_assert_eq fixture_replay_not_charged "$(meter_rows "${fixture_db}")" 1

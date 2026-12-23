@@ -7240,3 +7240,81 @@ expect = "The sliding box stops short of the closed form on floors of friction 0
 feature = "frob-verbs/nc-2692"
 due = "M2"
 state = "runnable"
+
+[[control]]
+id = "NC-2693"
+seed = "INV-LEMMA-06"
+gate = ["INT-FLN-01"]
+kind = "planted-input"
+target = "annex:lean::payload"
+defect = "Flip a byte inside the compiled theorem in a sealed trivial capsule"
+expect = "check fails with transport: byte-flipped payload"
+fixture = "lean/tests/admission/controls.toml"
+due = "M5"
+state = "runnable"
+removed_check = "Capsule payload integrity before semantic replay"
+
+[[control]]
+id = "NC-2694"
+seed = "INV-LEMMA-06"
+gate = ["INT-FLN-02"]
+kind = "planted-input"
+target = "annex:lean::PortTwinSorry"
+defect = "Admit the positive-effort gear statement using sorry"
+expect = "check fails with policy: sorry"
+fixture = "lean/tests/admission/PortTwinSorry.lean"
+due = "M5"
+state = "runnable"
+removed_check = "Transitive sorryAx exclusion at sealing"
+
+[[control]]
+id = "NC-2695"
+seed = "INV-LEMMA-06"
+gate = ["INT-FLN-02"]
+kind = "planted-input"
+target = "annex:lean::PortTwinAxiom"
+defect = "Prove the wrong gear sign by introducing the wrong_sign axiom"
+expect = "check fails with policy: axiom"
+fixture = "lean/tests/admission/PortTwinAxiom.lean"
+due = "M5"
+state = "runnable"
+removed_check = "Compare the proof's axiom dependencies with the pinned whitelist"
+
+[[control]]
+id = "NC-2696"
+seed = "INV-LEMMA-06"
+gate = ["INT-FLN-02"]
+kind = "planted-input"
+target = "annex:lean::tampered"
+defect = "Keep the compiled T-15 proof term and change the sign in its type"
+expect = "check fails with kernel: type mismatch"
+fixture = "lean/tests/admission/controls.toml"
+due = "M5"
+state = "runnable"
+removed_check = "Independent kernel check of the proof against the declared type"
+
+[[control]]
+id = "NC-2697"
+seed = "INV-LEMMA-06"
+gate = ["INT-FLN-02"]
+kind = "planted-input"
+target = "annex:lean::PortTwinNativeDecide"
+defect = "Use native_decide over ZMod 2 where the two effort signs agree"
+expect = "check fails with policy: native_decide"
+fixture = "lean/tests/admission/PortTwinNativeDecide.lean"
+due = "M5"
+state = "runnable"
+removed_check = "Reject proof dependencies on compiler evaluation at sealing"
+
+[[control]]
+id = "NC-2698"
+seed = "INV-LEMMA-06"
+gate = ["INT-FLN-02"]
+kind = "planted-input"
+target = "annex:lean::environment"
+defect = "Substitute a different Mathlib revision in the verifier's manifest"
+expect = "check fails with environment-mismatch"
+fixture = "lean/tests/admission/controls.toml"
+due = "M5"
+state = "runnable"
+removed_check = "Bind the capsule environment to the exact Mathlib commit"

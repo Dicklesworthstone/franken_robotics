@@ -34,6 +34,8 @@
 //! - `known_answers`: known-answer registry validator, five rules, derivation files,
 //!   eligibility states, carried v0.2 list audit, and D0 Markdown printouts (`N38a-12`,
 //!   `GATE-GAUNT-02`).
+//! - `external_review`: external review rounds on the specification and bead set
+//!   (`docs/provenance/external_review.toml`, `N00-30`).
 //! - `late_review`: independent mathematical and coherence review records for the sixty-six
 //!   late-added mechanisms (`docs/provenance/late_review.toml`, `N00-32`).
 //! - `controls`: negative-control registry validator, serializer, and `GATE-GAUNT-01`
@@ -123,6 +125,7 @@ pub mod doctrine;
 pub mod e2e;
 pub mod ev_matrix;
 pub mod exit;
+pub mod external_review;
 pub mod fixtures;
 pub mod gates_v0;
 pub mod goals;

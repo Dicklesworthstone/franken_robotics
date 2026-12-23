@@ -31,12 +31,14 @@ pub const REQUIRED_MILESTONES: &[&str] = &["M0", "M1"];
 
 /// Gates whose claim names a defining invariant besides the gate itself.
 ///
-/// These were the rows whose `claim_id` held an invariant's name before the ids were
-/// derived; the rule-to-gate map keeps resolving those invariants through this table.
+/// The rule-to-gate map resolves these invariants through the same table as the
+/// claim preimage, including the two admissions for sealed Lean capsules.
 pub const DEFINING_RULES: &[(&str, &str)] = &[
     ("GATE-GAUNT-01", "INV-GAUNT-02"),
     ("GATE-GAUNT-05", "INV-GAUNT-01"),
     ("GATE-GAUNT-10", "INV-GAUNT-06"),
+    ("INT-FLN-01", "INV-LEMMA-06"),
+    ("INT-FLN-02", "INV-LEMMA-06"),
 ];
 
 /// The tier word that declares no validity region yet.

@@ -320,6 +320,11 @@ gates = ["GATE-GAUNT-10"]
 source = "gates.toml:claim_id"
 
 [[rule]]
+id = "INV-LEMMA-06"
+gates = ["INT-FLN-01", "INT-FLN-02"]
+source = "gates.toml:claim_id"
+
+[[rule]]
 id = "PO-ATEL-01"
 gates = ["GATE-ATEL-13"]
 source = "obligations.toml"

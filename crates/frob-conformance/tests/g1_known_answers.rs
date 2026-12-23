@@ -29,6 +29,8 @@ pub mod g0_table;
 pub mod ka_doctrine;
 #[path = "support/ka_part0_8_controls.rs"]
 mod ka_part0_8_controls;
+#[path = "support/lean_admission.rs"]
+mod lean_admission;
 
 use g0_table::{
     c01, c02, c05, c12, c14, c15, construction_mechanics, construction_missions,
@@ -51,6 +53,7 @@ fn tables() -> Result<(TierTable, [TierTable; 5]), TableError> {
         .and_then(ka_conventions_to_skeleton::extend_g1)
         .and_then(ka_decide::extend_g1)
         .and_then(ka_part0_8_controls::extend)
+        .and_then(lean_admission::extend)
         .and_then(stance::extend)
         .and_then(shortcuts::extend)
         .and_then(adopted::extend)

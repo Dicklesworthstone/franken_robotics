@@ -63,8 +63,11 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertEqual(rep["digests_verified"], rep["materials_total"])
         self.assertEqual(rep["materials_total"], 107)
         self.assertEqual(rep["findings_total"], 219)
-        self.assertEqual(rep["critical_findings_open"], 51)
-        # Honest N00-30 invariant: open critical findings block review_complete()
+        # All 51 critical findings are applied/closed (br comment 6760 & 6891 on frob-n00-30-71en;
+        # ADR-TENFOLD-01 at 3e4b28a6; N00-KA/d9 at dfadf054e70814b0c29cf15fe30dbbd6656abb53).
+        self.assertEqual(rep["critical_findings_open"], 0)
+        # Deferred major findings (> stop_rule_max_major=3) still keep review_complete() false
+        # until majors are resolved or an owner proceed decision is recorded.
         self.assertFalse(rep["review_complete"])
 
     def test_synthetic_clean_review_completes_and_open_critical_blocks(self) -> None:

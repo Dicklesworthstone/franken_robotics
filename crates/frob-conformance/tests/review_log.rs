@@ -1056,15 +1056,21 @@ fn finding_without_disposition_fails() {
 #[test]
 fn critical_finding_open_blocks() {
     let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
-    // Committed N00-30 log carries genuine open critical findings and therefore MUST NOT
-    // report review_complete() == true until the lead applies fixes or owner signs off.
-    assert!(
-        ext.open_critical_count() > 0,
-        "committed external_review.toml records real open critical findings from Rounds A-C"
+    // All 51 critical findings from Rounds A-C have been applied and closed with tracker/commit
+    // references (br comments 6760 & 6891 on frob-n00-30-71en, ADR-TENFOLD-01, dfadf054).
+    assert_eq!(
+        ext.open_critical_count(),
+        0,
+        "all 51 critical findings in committed external_review.toml must be closed"
     );
+    // Reopening a single critical finding on the committed log must increment open_critical_count
+    // and keep review_complete() false.
+    let mut reopened = ext.clone();
+    reopened.rounds[0].findings[0].status = ExternalFindingStatus::Open;
+    assert_eq!(reopened.open_critical_count(), 1);
     assert!(
-        !review_complete(&ext),
-        "open critical findings in committed external_review.toml must keep review_complete() false"
+        !review_complete(&reopened),
+        "reopened critical finding must keep review_complete() false"
     );
 
     // Positive control: synthetic clean Rounds A, B, C meeting the stop rule complete cleanly.

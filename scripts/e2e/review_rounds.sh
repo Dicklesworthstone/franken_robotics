@@ -167,8 +167,8 @@ else
   e2e_assert_json "materials_total_107" "/materials_total" "107"
   e2e_assert_json "digests_verified_107" "/digests_verified" "107"
   e2e_assert_json "findings_total_219" "/findings_total" "219"
-  e2e_assert_json "critical_findings_open_51" "/critical_findings_open" "51"
-  e2e_assert_json "review_complete_false_while_crit_open" "/review_complete" "false"
+  e2e_assert_json "critical_findings_open_0" "/critical_findings_open" "0"
+  e2e_assert_json "review_complete_false_while_majors_deferred" "/review_complete" "false"
 
   # Print human-readable per-round table (required by N00-30 test plan)
   e2e_cmd --name "validate_external_review_table" -- \
@@ -181,8 +181,8 @@ else
   e2e_metric "rounds_recorded" "4" "rounds"
   e2e_metric "material_count" "107" "files"
   e2e_metric "findings_total" "219" "findings"
-  e2e_metric "open_findings" "219" "findings"
-  e2e_metric "critical_findings_open" "51" "findings"
+  e2e_metric "open_findings" "168" "findings"
+  e2e_metric "critical_findings_open" "0" "findings"
   e2e_metric "round_a_critical" "10" "findings"
   e2e_metric "round_b_critical" "22" "findings"
   e2e_metric "round_c_critical" "19" "findings"

@@ -48,12 +48,12 @@ function checkedBytes(value) {
 // Available space already excludes the old site, corrupt files and partial downloads.
 // A replacement .partial becomes the final inode by rename, so charge its full size once.
 export function checkpointBudget({cache, output, reusable, siteBytes = 0, runtimeBytes = runtimeBudget,
-  reserveBytes = 0, published = 0, hardLinks = true}) {
+  reserveBytes = 0, published = 0, hardLinks = true, totalBytes = packageBytes}) {
   for (const n of [cache.available, output.available, reusable, published, siteBytes, runtimeBytes, reserveBytes])
     checkedBytes(n);
   const same = cache.device === output.device;
-  const cacheBytes = checkedBytes(packageBytes - reusable);
-  const remaining = checkedBytes(packageBytes - published);
+  const cacheBytes = checkedBytes(checkedBytes(totalBytes) - reusable);
+  const remaining = checkedBytes(totalBytes - published);
   const copyBytes = same && hardLinks ? 0 : remaining;
   const site = checkedBytes(siteBytes + runtimeBytes + copyBytes);
   const volumes = same
@@ -79,7 +79,7 @@ async function volume(dir) {
   return {device:info.dev, available:checkedBytes(Number(fs.bavail * fs.bsize))};
 }
 
-async function packageIndex() {
+export async function packageIndex() {
   const text = await readFile(new URL('./badas_browser_parts.sha256', import.meta.url), 'utf8');
   const index = new Map(text.trim().split('\n').map(line => {
     const [hash, name] = line.split('  ');
@@ -249,6 +249,81 @@ export async function installBrowserCheckpoint({siteRoot, sourceDir = process.en
   }
   return {manifestUrl:prefix + '/manifest.json', manifestSha256, graphs:graphNames.length, parts, totalBytes,
     acquiredBytes, published, ...counts};
+}
+
+/** Derive the compact model from the site's verified reference installation.
+ * Keep it under a different digest, so rebuilding can never alter the reference
+ * or replace files a running preview has already opened. */
+export async function installQuantizedCheckpoint({siteRoot, cacheDir = cacheRoot(), siteBytes = 0, model}) {
+  const {bits, block, digest, bytes} = model;
+  if (!/^[0-9a-f]{64}$/.test(digest) || digest === manifestSha256 || ![4, 6, 7, 8].includes(bits) ||
+      ![64, 128].includes(block) || !Number.isSafeInteger(bytes) || bytes < 1)
+    throw Error('Invalid compact BADAS pin');
+  const source = join(siteRoot, 'kitchen/badas', manifestSha256);
+  const output = join(siteRoot, 'kitchen/badas', digest);
+  const cache = join(cacheDir, digest);
+  await mkdir(cache, {recursive:true});
+  const index = await packageIndex();
+  const notices = ['LICENSE', 'LICENSE-WEIGHTS', 'NOTICE'];
+  async function inspect() {
+    const manifest = await verified(join(cache, 'manifest.json'), 64 * 1024, digest);
+    if (!manifest) return;
+    const {graphs, precision, block: group, source_sha256} = JSON.parse(manifest);
+    if (precision !== 'q' + bits || group !== block || source_sha256 !== manifestSha256)
+      throw Error('Wrong compact BADAS source');
+    const files = new Map();
+    for (const graph of Object.values(graphs)) {
+      const hash = createHash('sha256');
+      for (const part of graph.parts) {
+        const data = await verifiedPart(part);
+        if (!data) return;
+        hash.update(data);
+        files.set(part.url, data.length);
+      }
+      if (hash.digest('hex') !== graph.sha256) return;
+    }
+    for (const name of notices) {
+      const data = await verified(join(cache, name), 128 * 1024, index.get(name));
+      if (!data) return;
+      files.set(name, data.length);
+    }
+    files.set('manifest.json', manifest.length);
+    if ([...files.values()].reduce((n, size) => n + size, 0) !== bytes) throw Error('Wrong compact BADAS size');
+    return files;
+  }
+  async function verifiedPart(part) {
+    if (!/^[\w-][\w.-]*$/.test(part.url) || part.bytes > chunkBytes) throw Error('Invalid compact BADAS part');
+    const path = join(cache, part.url);
+    const info = await retryEintr(() => stat(path)).catch(e => { if (e.code !== 'ENOENT') throw e; });
+    if (info?.isFile() && info.size === part.bytes) return local(path, part.bytes);
+  }
+  async function preflight(reusable, published = 0, hardLinks = true) {
+    const [cached, dest] = await Promise.all([volume(cache), volume(siteRoot)]);
+    requireCapacity(checkpointBudget({cache:cached, output:dest, siteBytes, runtimeBytes:0,
+      reserveBytes:Number(process.env.FROB_CHECKPOINT_RESERVE_BYTES ?? 0), totalBytes:bytes,
+      reusable, published, hardLinks}));
+  }
+  let files = await inspect();
+  const reused = Boolean(files);
+  await preflight(reused ? bytes : 0);
+  if (!files) {
+    const {quantizeCheckpoint} = await import('./quantize_browser_badas.mjs');
+    const packed = await quantizeCheckpoint(source, cache, {
+      bits, block, async write(path, data) {
+        if (!await verified(path, data.length, sha256(data))) await atomicBytes(path, data);
+      },
+    });
+    if (packed.manifestSha256 !== digest || !(files = await inspect()))
+      throw Error('Compact BADAS failed verification');
+  }
+  await mkdir(output, {recursive:true});
+  let published = 0;
+  // inspect() inserts the manifest last.
+  for (const [name, length] of files) {
+    await publishFile(join(cache, name), join(output, name), () => preflight(bytes, published, false));
+    published += length;
+  }
+  return {manifestSha256:digest, bits, published, reused, parts:files.size - notices.length - 1};
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

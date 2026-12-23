@@ -68,7 +68,7 @@ export async function verifyCrewShadows(k) {
     return begin.call(this, descriptor);
   };
   const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
-  async function group(shared, captureOverview = false) {
+  async function group(shared, captureOverview = false, overlap = false) {
     const previous = shadowPasses, started = performance.now();
     await view.render(overview, shared ? {tick: state.tick, camera: eye} : undefined);
     let main;
@@ -76,13 +76,14 @@ export async function verifyCrewShadows(k) {
       context.drawImage(canvas, 0, 0);
       main = context.getImageData(0, 0, copy.width, copy.height).data;
     }
-    const frames = [], eyeDraws = [];
+    const reads = [], eyeDraws = [];
     for (const id of ids) {
       check(cad.readEyeCamera(id, eye.position, eye.quaternion), 'Missing registered eye ' + id);
       const {readback} = await view.renderFpv(eye, state.tick, cad.visuals.get(id).eyeCamera);
-      frames.push(await readback);
+      reads.push(overlap ? readback : await readback);
       eyeDraws.push(view.renderer.info.f3d.nativeDrawCalls);
     }
+    const frames = await Promise.all(reads);
     const ms = performance.now() - started;
     const passes = shadowPasses - previous;
     check(passes === (shared ? 1 : 2), 'Unexpected directional GPU depth clears ' + JSON.stringify({shared, passes}));
@@ -97,6 +98,9 @@ export async function verifyCrewShadows(k) {
     const candidate = await group(true, true);
     check(same(reference.main, candidate.main), 'The overview pixels changed');
     check(candidate.frames.every((pixels, i) => same(pixels, eyes[i])), 'A mounted eye changed pixels');
+    const pipelined = await group(true, true, true);
+    check(same(reference.main, pipelined.main), 'Overlapping camera copies changed the overview');
+    check(pipelined.frames.every((pixels, i) => same(pixels, eyes[i])), 'Overlapping copies changed a mounted eye');
     const cooks = k.scene.getObjectByName('kitchen-staff').children;
     const bounds = cooks.map(cook => cook.userData.posedStaffSphere);
     check(bounds.length === 2 && bounds.every(s => s?.isSphere), 'Both fitted cooks need current bounds');
@@ -110,17 +114,23 @@ export async function verifyCrewShadows(k) {
     check(unculled.frames.every((pixels, i) => same(pixels, eyes[i])), 'Skipping an off-camera cook changed its eye image');
     check(unculled.eyeDraws.every((count, i) => count >= candidate.eyeDraws[i]) &&
       unculled.eyeDraws.some((count, i) => count > candidate.eyeDraws[i]), 'The three cameras must actually skip off-camera skin draws');
-    const baselineMs = [], sharedMs = [];
+    const baselineMs = [], sharedMs = [], pipelinedMs = [];
     for (const shared of [false, true, true, false, true, false, false, true, false, true, true, false]) {
       const result = await group(shared);
       check(result.frames.every((pixels, i) => same(pixels, eyes[i])), 'Timed capture changed pixels');
       (shared ? sharedMs : baselineMs).push(result.ms);
+      if (shared) {
+        const concurrent = await group(true, false, true);
+        check(concurrent.frames.every((pixels, i) => same(pixels, eyes[i])), 'Overlapped read changed pixels');
+        pipelinedMs.push(concurrent.ms);
+      }
     }
     const median = values => { const sorted = [...values].sort((a, b) => a - b); return (sorted[2] + sorted[3]) / 2; };
     return {route: view.route, tick: state.tick, fixtures: k.equipment.fixtures.size, ids, overviewBytes: reference.main.length,
       rgbaBytesPerEye: eyes.map(p => p.length), baselineShadowPasses: reference.passes, sharedShadowPasses: candidate.passes,
       unculledEyeDraws: unculled.eyeDraws, fittedEyeDraws: candidate.eyeDraws,
-      baselineMs, sharedMs, baselineMedianMs: median(baselineMs), sharedMedianMs: median(sharedMs)};
+      baselineMs, sharedMs, pipelinedMs, baselineMedianMs: median(baselineMs), sharedMedianMs: median(sharedMs),
+      pipelinedMedianMs: median(pipelinedMs)};
   } finally {
     encoder.beginRenderPass = begin;
     view.dispose();

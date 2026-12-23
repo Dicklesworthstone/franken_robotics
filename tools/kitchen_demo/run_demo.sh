@@ -97,7 +97,8 @@ if [[ $native_bridge == false ]]; then
     entry="$site_root/kitchen/index.html"
     if [[ ! -f $entry || $repo_root/COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md -nt $entry ||
           $web_dir/package.json -nt $entry || $web_dir/bun.lock -nt $entry ||
-          $demo_dir/package_browser_checkpoint.mjs -nt $entry || $demo_dir/badas_browser_parts.sha256 -nt $entry ]] ||
+          $demo_dir/package_browser_checkpoint.mjs -nt $entry || $demo_dir/badas_browser_parts.sha256 -nt $entry ||
+          $demo_dir/quantize_browser_badas.mjs -nt $entry ]] ||
        [[ -n $(find "$web_dir/src" "$web_dir/static" "$web_dir/media" -type f -newer "$entry" -print -quit) ]]; then
       if ! command -v bun >/dev/null || [[ ! -x $web_dir/node_modules/.bin/pagefind ]]; then
         printf '%s\n' 'Install the site dependencies with bun install --frozen-lockfile in web/, or pass --site-root with a built site.' >&2

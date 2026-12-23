@@ -254,6 +254,16 @@ def forecast(client, processor, pixels, speed, key):
                           output_quota_bytes=4 * 1024**2)
 
 
+def constant_body_twist(twist):
+    """Extrapolate the final accepted body velocity over the same native path as BADAS."""
+    vx, vy, wz = twist
+    t = np.arange(1, STEPS + 1) * DT
+    # Integrals of cos(wt) and sin(wt), including their zero-angular-speed limits.
+    si = t * np.sinc(wz * t / np.pi)
+    co = .5 * wz * t**2 * np.sinc(.5 * wz * t / np.pi)**2
+    return np.column_stack((si * vx - co * vy, co * vx + si * vy))
+
+
 def score(result, speed, truth, twist):
     require(result["model_mode"] == "badas3" and result["initialization"] == {"mode": "pretrained"}
             and result["speed_source"] == "sensor" and close(result["speed_mps"], speed, 1e-6)
@@ -264,12 +274,7 @@ def score(result, speed, truth, twist):
     errors = np.linalg.norm(paths - truth, axis=2)
     means = errors.mean(axis=1)
     oracle = int(np.argmin(means))
-    vx, vy, wz = twist
-    t = np.arange(1, STEPS + 1) * DT
-    # Integrals of cos(wt) and sin(wt), including their zero-angular-speed limits.
-    si = t * np.sinc(wz * t / np.pi)
-    co = .5 * wz * t**2 * np.sinc(.5 * wz * t / np.pi)**2
-    baseline = np.column_stack((si * vx - co * vy, co * vx + si * vy))
+    baseline = constant_body_twist(twist)
     baseline_errors = np.linalg.norm(baseline - truth, axis=1)
     probabilities = finite_array(result["trajectory_mode_probs"], (6,))
     risk = scalar(result["collision_risk"])
@@ -283,7 +288,7 @@ def score(result, speed, truth, twist):
                constant_body_twist_final_displacement_error_m=float(baseline_errors[-1]),
                actual_endpoint_forward_left_m=truth[-1].tolist(), predicted_endpoint_forward_left_m=paths[mode, -1].tolist(),
                constant_body_twist_endpoint_forward_left_m=baseline[-1].tolist(),
-               predicted_final_heading_rad=final_heading(paths[mode]), constant_body_twist_final_turn_rad=wz * HORIZON,
+               predicted_final_heading_rad=final_heading(paths[mode]), constant_body_twist_final_turn_rad=twist[2] * HORIZON,
                selected_mode_probability=float(probabilities[mode]), collision_risk=risk, risk_logit=logit,
                speed_head_mps=speed_head)
     return {**out, **paired(out)}

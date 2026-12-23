@@ -3,7 +3,7 @@ import {spawn, execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {createReadStream} from 'node:fs';
-import {cp, mkdir, mkdtemp, readFile, readdir, stat, symlink, utimes, writeFile} from 'node:fs/promises';
+import {cp, link, mkdir, mkdtemp, readFile, readdir, stat, symlink, utimes, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
@@ -11,7 +11,9 @@ import {basename, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import test from 'node:test';
-import {checkpointBudget, packageBytes, requireCapacity, retryEintr} from './package_browser_checkpoint.mjs';
+import {checkpointBudget, installQuantizedCheckpoint, packageBytes, requireCapacity, retryEintr} from './package_browser_checkpoint.mjs';
+import {quantizeCheckpoint} from './quantize_browser_badas.mjs';
+import {validateManifest} from '../../web/static/kitchen/badas_webgpu_worker.mjs';
 const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
 
 const site = process.env.KITCHEN_CHECKPOINT_TEST_SITE;
@@ -27,6 +29,9 @@ test('peak storage counts replacements once and rechecks remaining copies on a h
   assert.equal(plan(0).volumes[0].required, packageBytes + 1510);
   assert.equal(plan(packageBytes).volumes[0].required, 1510);
   assert.equal(plan(packageBytes - 14129).cacheBytes, 14129);
+  assert.equal(plan(200, {totalBytes:900}).volumes[0].required, 700 + 1510);
+  assert.equal(plan(900, {totalBytes:900, hardLinks:false, published:700}).volumes[0].required, 200 + 1510);
+  assert.throws(() => plan(901, {totalBytes:900}), RangeError);
   assert.equal(plan(0, {hardLinks:false}).volumes[0].required, packageBytes * 2 + 1510);
   const fallback = plan(packageBytes, {hardLinks:false, published:packageBytes - 1300, runtimeBytes:0});
   assert.equal(fallback.volumes[0].required, 2310);
@@ -91,6 +96,164 @@ const repo = fileURLToPath(new URL('../../', import.meta.url));
 const digest = data => createHash('sha256').update(data).digest('hex');
 const stamp = (step, started, observed) => console.log(JSON.stringify({step, elapsedMs:Date.now() - started, ...observed}));
 
+const compact = process.env.KITCHEN_COMPACT_TEST_DIR;
+test('the compact package has a pinned manifest, complete graphs and the original notices',
+  {skip:!compact && 'Supply KITCHEN_COMPACT_TEST_DIR from the digest-named site installation'}, async () => {
+    const data = await readFile(join(compact, 'manifest.json'));
+    assert.equal(digest(data), basename(compact));
+    const manifest = validateManifest(JSON.parse(data));
+    assert.equal(manifest.schema, 'frob.badas.webgpu/2');
+    assert.equal(manifest.source_sha256, manifestSha);
+    let bytes = 0;
+    for (const [name, graph] of Object.entries(manifest.graphs)) {
+      const hash = createHash('sha256');
+      for (const part of graph.parts) {
+        assert.equal(basename(part.url), part.url);
+        const piece = await readFile(join(compact, part.url));
+        assert.equal(piece.length, part.bytes);
+        hash.update(piece);
+        bytes += piece.length;
+      }
+      assert.equal(hash.digest('hex'), graph.sha256, name);
+    }
+    assert.ok(bytes < 0.3 * packageBytes);
+    const index = await readFile(new URL('./badas_browser_parts.sha256', import.meta.url), 'utf8');
+    for (const name of ['LICENSE', 'LICENSE-WEIGHTS', 'NOTICE'])
+      assert.ok(index.split('\n').includes(digest(await readFile(join(compact, name))) + '  ' + name));
+    for (const breakManifest of [
+      m => { m.source_sha256 = '0'.repeat(64); },
+      m => { m.precision = 'fp32'; },
+      m => { m.block = 0; },
+      m => { m.layout[10].dims[0]++; },
+      m => { m.layout[9].name = m.layout[0].name; },
+      m => { m.graphs['layer-39'].bytes--; },
+      m => { m.graphs['layer-2'].parts[0].bytes++; },
+    ]) {
+      const broken = structuredClone(manifest);
+      breakManifest(broken);
+      assert.throws(() => validateManifest(broken));
+    }
+  });
+
+const original = process.env.KITCHEN_COMPACT_TEST_SOURCE;
+test('the standalone packer rejects a damaged release notice before emitting any weights',
+  {skip:!original && 'Supply KITCHEN_COMPACT_TEST_SOURCE'}, async () => {
+    const source = await mkdtemp(join(process.env.BIG_SCRATCH || tmpdir(), 'frob-compact-notice-'));
+    for (const file of ['manifest.json', 'LICENSE', 'LICENSE-WEIGHTS']) {
+      await cp(join(original, file), join(source, file));
+    }
+    await writeFile(join(source, 'NOTICE'), 'truncated');
+    const target = join(source, 'export');
+    await assert.rejects(quantizeCheckpoint(source, target, {bits:7, block:128}), /Bad source notice NOTICE/);
+    await assert.rejects(stat(target), {code:'ENOENT'});
+  });
+
+test('the packed encoder preserves the original rotary positions and independent attention heads bit for bit',
+  {skip:(!compact || !original) && 'Supply KITCHEN_COMPACT_TEST_DIR and KITCHEN_COMPACT_TEST_SOURCE'}, async () => {
+    const require = createRequire(new URL('../../web/package.json', import.meta.url));
+    const {onnx} = require('./node_modules/onnxruntime-web/lib/onnxjs/ort-schema/protobuf/onnx.js');
+    const ort = require('onnxruntime-web');
+    ort.env.wasm.numThreads = 1;
+    const ids = names => names.map(name => '/layer/attention/' + name + '_output_0');
+    const inputs = ids(['Transpose_1', 'Transpose', 'Mul_24', 'Mul_25', 'Transpose_2']);
+    const outputs = ids(['Concat_9', 'Concat_19', 'MatMul_1']);
+    const dims = [1, 22, 2048, 64];
+    // Test all 22 heads on a shorter attention sequence to keep this CPU
+    // check small. The rotary tables use their full 2,048 positions.
+    const short = [1, 22, 19, 64];
+    const shapes = new Map([
+      [inputs[0], dims], [inputs[1], dims], [outputs[0], dims], [outputs[1], dims],
+      [inputs[2], short], [inputs[3], [1, 22, 64, 19]], [inputs[4], short], [outputs[2], short],
+    ]);
+    const info = name => ({name, type: {tensorType: {elemType: 1,
+      shape: {dim: shapes.get(name).map(dimValue => ({dimValue}))}}}});
+    // Vary both members of every channel pair, the unrotated tail, position
+    // and head. The opposite inputs also catch a query/key interchange.
+    const values = Float32Array.from({length: 22 * 2048 * 64}, (_, i) => ((i * 31) % 1009 - 504) / 128);
+    const feeds = Object.fromEntries(inputs.map((key, i) => {
+      const data = i < 2 ? (i ? values.map(x => -x) : values) : values.slice(i, i + 22 * 19 * 64);
+      return [key, new ort.Tensor('float32', data, shapes.get(key))];
+    }));
+    async function attention(dir, name, pin) {
+      const data = await readFile(join(dir, 'manifest.json'));
+      assert.equal(digest(data), pin);
+      const graph = JSON.parse(data).graphs[name];
+      const bytes = Buffer.concat(await Promise.all(graph.parts.map(part => readFile(join(dir, part.url)))));
+      assert.equal(digest(bytes), graph.sha256);
+      const model = onnx.ModelProto.decode(bytes);
+      // Extract the changed subgraphs from the real encoder, stopping at their inputs.
+      const needed = new Set(outputs), nodes = [];
+      for (const node of model.graph.node.reverse()) {
+        if (!node.output.some(key => needed.has(key) && !inputs.includes(key))) continue;
+        nodes.push(node);
+        for (const key of node.input) needed.add(key);
+      }
+      model.graph = {name: 'attention', node: nodes.reverse(), input: inputs.map(info), output: outputs.map(info)};
+      const session = await ort.InferenceSession.create(onnx.ModelProto.encode(model).finish(), {executionProviders:['wasm']});
+      try {
+        const result = await session.run(feeds);
+        return outputs.map(key => {
+          assert.deepEqual(result[key].dims, shapes.get(key));
+          return digest(result[key].data);
+        });
+      } finally {
+        await session.release();
+      }
+    }
+    const reference = await attention(original, 'layer-0.onnx', manifestSha);
+    assert.notEqual(reference[0], reference[1]);
+    assert.deepEqual(await attention(compact, 'encoder.onnx', basename(compact)), reference);
+    assert.deepEqual(await attention(compact, 'encoder-f16.onnx', basename(compact)), reference);
+  });
+
+test('an interrupted compact package stays unpublished until repaired and can then install offline',
+  {skip:(!compact || !original) && 'Supply KITCHEN_COMPACT_TEST_DIR and KITCHEN_COMPACT_TEST_SOURCE', timeout:900_000},
+  async () => {
+    const base = process.env.BIG_SCRATCH || tmpdir();
+    await exec(join(repo, 'scripts/lib/envelope.sh'), ['disk-preflight', base, '4']);
+    const root = await mkdtemp(join(base, 'frob-compact-repair-'));
+    const cacheDir = join(root, 'cache'), siteRoot = join(root, 'site');
+    const data = await readFile(join(compact, 'manifest.json'));
+    const manifest = validateManifest(JSON.parse(data));
+    const pin = digest(data);
+    assert.equal(pin, basename(compact));
+    const source = join(siteRoot, 'kitchen/badas', manifestSha);
+    const output = join(siteRoot, 'kitchen/badas', pin);
+    const cache = join(cacheDir, pin);
+    await mkdir(cache, {recursive:true});
+    await mkdir(join(siteRoot, 'kitchen/badas'), {recursive:true});
+    const missing = manifest.graphs['layer-2'].parts[0].url;
+    const good = manifest.graphs['layer-1'].parts[0].url;
+    let bytes = 0;
+    for (const name of await readdir(compact)) {
+      const src = join(compact, name), dst = join(cache, name);
+      bytes += (await stat(src)).size;
+      if (name === missing) await writeFile(dst, new Uint8Array(12));
+      else if ((await stat(src)).dev === (await stat(cache)).dev) await link(src, dst);
+      else await cp(src, dst);
+    }
+    const model = {digest:pin, bits:Number(manifest.precision.slice(1)), block:manifest.block, bytes};
+    const install = () => installQuantizedCheckpoint({siteRoot, cacheDir, model});
+    const retained = (await stat(join(cache, good))).ino;
+    await assert.rejects(install(), error => error.code === 'ENOENT' && error.path === join(source, 'manifest.json'));
+    await assert.rejects(stat(join(output, 'manifest.json')), {code:'ENOENT'});
+    await symlink(resolve(original), source, 'dir');
+    const repaired = await install();
+    assert.equal(repaired.reused, false);
+    assert.equal(repaired.published, bytes);
+    assert.equal((await stat(join(cache, good))).ino, retained);
+    assert.equal(digest(await readFile(join(output, 'manifest.json'))), pin);
+    assert.equal(digest(await readFile(join(output, missing))), digest(await readFile(join(compact, missing))));
+    const offline = join(root, 'offline');
+    await mkdir(offline);
+    const warm = await installQuantizedCheckpoint({siteRoot:offline, cacheDir, model});
+    assert.equal(warm.reused, true);
+    assert.equal(warm.published, bytes);
+    assert.equal(digest(await readFile(join(offline, 'kitchen/badas', pin, 'manifest.json'))), pin);
+    await assert.rejects(installQuantizedCheckpoint({siteRoot, cacheDir,
+      model:{...model, block:model.block === 64 ? 128 : 64}}), /Wrong compact BADAS source/);
+  });
+
 test('an offline interrupted installation preserves the old site and resumes every verified part',
   {skip:!site && 'Set KITCHEN_CHECKPOINT_TEST_SITE to the pinned site (no camera required)', timeout:540_000}, async t => {
     const started = Date.now();
@@ -110,7 +273,8 @@ test('an offline interrupted installation preserves the old site and resumes eve
     await symlink(join(repo, 'web/node_modules'), join(app, 'node_modules'), 'dir');
     for (const name of ['COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md', 'scripts', 'registries'])
       await symlink(join(repo, name), join(scratch, name));
-    for (const name of ['run_demo.sh', 'server.mjs', 'badas_pipe.mjs', 'package_browser_checkpoint.mjs', 'badas_browser_parts.sha256'])
+    for (const name of ['run_demo.sh', 'server.mjs', 'badas_pipe.mjs', 'package_browser_checkpoint.mjs',
+      'quantize_browser_badas.mjs', 'badas_browser_parts.sha256'])
       await cp(join(repo, 'tools/kitchen_demo', name), join(tools, name));
     const env = {...process.env, BIG_SCRATCH:scratch, FROB_BROWSER_CHECKPOINT_CACHE:cache,
       FROB_BROWSER_CHECKPOINT_DIR:source, FROB_ORT_NOTICES_DIR:notices, FROB_CHECKPOINT_RESERVE_BYTES:'0'};

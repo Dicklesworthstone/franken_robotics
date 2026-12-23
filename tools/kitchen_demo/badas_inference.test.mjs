@@ -106,6 +106,47 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('resident encoder reuses three sessions and only downloads final heads', async () => {
+  let reads = 0, drains = 0;
+  const rt = runtime({read: () => { reads++; }});
+  const sessions = await Promise.all(['stem.onnx', 'encoder.onnx', 'heads.onnx']
+    .map(name => rt.ort.InferenceSession.create(name)));
+  const layerNumbers = [];
+  const resident = {
+    prepare(i) {
+      layerNumbers.push(i);
+      return {session: sessions[i === 0 ? 0 : i === 41 ? 2 : 1]};
+    },
+    async drain() { drains++; },
+  };
+  const predict = createBatchPredictor(rt.ort, null, rt.blake3, undefined, resident);
+  for (let batch = 0; batch < 2; batch++) {
+    const results = await predict([clip(37), clip(91)]);
+    assert.notEqual(results[0].channels[0], results[1].channels[0]);
+    assert.ok(rt.tensors.every(t => t.disposals === 1));
+  }
+  assert.equal(reads, 2 * 2 * 5);
+  assert.equal(rt.sessions.length, 3);
+  assert.equal(rt.runs.filter(name => name === 'encoder.onnx').length, 2 * 2 * 40);
+  assert.equal(drains, 84);
+  assert.deepEqual(layerNumbers, Array.from({length: 84}, (_, i) => i % 42));
+  for (const session of sessions) await session.release();
+  rt.clean();
+});
+
+test('a resident layer failure disposes every outstanding camera activation', async () => {
+  const rt = runtime({run: name => { if (name === 'encoder.onnx') throw Error('device lost'); }});
+  const stem = await rt.ort.InferenceSession.create('stem.onnx');
+  const layer = await rt.ort.InferenceSession.create('encoder.onnx');
+  const predict = createBatchPredictor(rt.ort, null, rt.blake3, undefined, {
+    prepare: i => ({session: i === 0 ? stem : layer}), drain: async () => {},
+  });
+  await assert.rejects(predict([clip(), clip()]), /device lost/);
+  await stem.release();
+  await layer.release();
+  rt.clean();
+});
+
 test('a complete shared pass preserves each camera output and releases every ORT resource', async () => {
   const rt = runtime(), first = clip(37, 0.375), second = clip(91, 0.7);
   const results = await rt.predict([first, second]);

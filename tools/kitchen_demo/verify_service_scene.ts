@@ -90,6 +90,9 @@ assert(!needsSideDish || requestedMenu === "soup-and-broccoli",
   "The requested side-dish job or extra portions require the broccoli menu");
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 if (values.renderer) url.searchParams.set("renderer", values.renderer);
+// This scenario checks that a lost worker stops the entire evaluation
+// until every body has reconnected. Live service uses nominal control.
+if (values.reconnect) url.searchParams.set("evaluation", "lockstep");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -198,7 +201,7 @@ try {
     () => {
       const s = (window as any).__KITCHEN_DEMO__?.getStats();
       if (s?.checkpointError) throw Error(s.checkpointError);
-      return (s?.renderReady && s.tick > 0 && s.meal?.elapsedS >= 0.5) || s?.error;
+      return (s?.renderReady && s.wmMode === "webgpu" && s.tick > 0 && s.meal?.elapsedS >= 0.5) || s?.error;
     },
     null,
     { timeout: timeout * 1000 },

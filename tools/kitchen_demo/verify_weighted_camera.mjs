@@ -32,6 +32,112 @@ function appliedWindow({prediction, ...sample}, robot, generation, exposures) {
   return [sample, {...prediction, received_tick: applied.received_tick}];
 }
 
+async function verifyPausedPreview(page, before) {
+  await page.waitForFunction(({tick, frames}) => {
+    const s = window.__KITCHEN_DEMO__.getStats();
+    if (s.error || s.checkpointError) throw Error(s.error || s.checkpointError);
+    return s.wmMode === 'paused' && s.tick > tick && s.fpvFrames > frames && s.fpvRobot === s.focalRobot;
+  }, {tick: before.tick, frames: before.fpvFrames}, {timeout: 45000});
+  const s = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  assert.equal(s.stateLive, true);
+  assert.equal(s.serviceCameraHold, null);
+  assert.equal(s.checkpointPrecision, null);
+  assert.equal(s.lastAppliedPrediction, null);
+  assert.equal(s.submittedFrames, 0);
+  assert.deepEqual(s.crewCameras, []);
+  return s;
+}
+
+async function verifyMobileDeferral(browser, url, expectedManifest) {
+  const phone = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
+  const errors = [], requests = [];
+  phone.on('pageerror', error => errors.push(error.message));
+  phone.context().on('request', req => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith('/kitchen/badas/')) requests.push(path);
+  });
+  const mobileUrl = new URL(url);
+  mobileUrl.searchParams.delete('badas');
+  await phone.goto(mobileUrl.href);
+  await phone.waitForFunction(() => window.__KITCHEN_DEMO__?.getStats().renderReady, null, {timeout: 150000});
+  const preview = await verifyPausedPreview(phone, {tick: 0, fpvFrames: 0});
+  assert.equal(preview.mobileOptimized, true);
+  assert.deepEqual(requests, []);
+  const load = phone.locator('#checkpoint-retry');
+  assert.match(await load.textContent(), /Load BADAS 3\.0 \(\d+ MB\)/);
+  // Hold the real request open while the visitor cancels. No model pieces
+  // should reach the phone, even on a fast local server.
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await phone.context().route('**/kitchen/badas/*/manifest.json', async route => {
+    await pending;
+    await route.abort();
+  });
+  try {
+    const manifest = phone.context().waitForEvent('request', req => new URL(req.url()).pathname === expectedManifest);
+    await load.click();
+    await manifest;
+    const cancel = phone.locator('#checkpoint-continue');
+    assert.equal(await cancel.textContent(), 'Cancel download');
+    await cancel.click();
+  } finally {
+    release();
+  }
+  const resumed = await verifyPausedPreview(phone, await phone.evaluate(() => window.__KITCHEN_DEMO__.getStats()));
+  assert.deepEqual(requests, [expectedManifest]);
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({mobilePreview: preview.fpvFrames, cancelledAtTick: resumed.tick, requests}));
+  await phone.close();
+}
+
+async function verifyDataSaverAndFailure(browser, url, expectedManifest) {
+  const page = await browser.newPage({viewport: {width: 1280, height: 800}});
+  await page.addInitScript(() => Object.defineProperty(navigator.connection, 'saveData', {value: true}));
+  const errors = [], requests = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.context().on('request', req => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith('/kitchen/badas/')) requests.push(path);
+  });
+  const address = new URL(url);
+  address.searchParams.delete('badas');
+  await page.goto(address.href);
+  await page.waitForFunction(() => window.__KITCHEN_DEMO__?.getStats().renderReady, null, {timeout: 150000});
+  const preview = await verifyPausedPreview(page, {tick: 0, fpvFrames: 0});
+  assert.equal(preview.mobileOptimized, false);
+  assert.deepEqual(requests, [], 'Data Saver must defer the download on desktop');
+
+  // Alter just one byte of the served manifest. Its JSON still parses,
+  // so only the pin check can catch this before weights are requested.
+  await page.context().route('**/kitchen/badas/*/manifest.json', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, body: (await response.text()) + ' '});
+  });
+  const load = page.locator('#checkpoint-retry');
+  await load.click();
+  await page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().wmMode === 'unavailable');
+  const failed = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  assert.match(failed.checkpointError, /manifest SHA-256 mismatch/);
+  assert.equal(await load.textContent(), 'Retry model loading');
+  await page.waitForFunction(({tick, frames}) => {
+    const s = window.__KITCHEN_DEMO__.getStats();
+    if (s.error) throw Error(s.error);
+    return s.tick > tick && s.fpvFrames > frames && s.fpvRobot === s.focalRobot;
+  }, {tick: failed.tick, frames: failed.fpvFrames}, {timeout: 45000});
+  const live = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  assert.equal(live.serviceCameraHold, null);
+  assert.equal(live.lastAppliedPrediction, null);
+  assert.equal(live.submittedFrames, 0);
+  assert.deepEqual(live.crewCameras, []);
+  assert.deepEqual(requests, [expectedManifest]);
+  await page.locator('#checkpoint-continue').click();
+  await verifyPausedPreview(page, live);
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({dataSaverPreview: preview.fpvFrames, refused: failed.checkpointError,
+    ticksAfterFailure: live.tick - failed.tick, requests}));
+  await page.close();
+}
+
 const { values } = parseArgs({ options: {
   url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/' },
   robot: { type: 'string', default: 'humanoid' },
@@ -39,6 +145,7 @@ const { values } = parseArgs({ options: {
   physics: { type: 'string' },
   renderer: { type: 'string' },
   'from-catalog': { type: 'boolean', default: false },
+  'live-start': { type: 'boolean', default: false },
   'compare-motion': { type: 'boolean', default: false },
   'swap-peer-to': { type: 'string' },
   screenshot: { type: 'string' },
@@ -52,6 +159,20 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  // Delay only the first real manifest. A warm cache or fast network must
+  // not turn this into a test of an already initialized kitchen.
+  const manifest = '**/kitchen/badas/*/manifest.json';
+  let releaseManifest, requested;
+  if (values['live-start']) {
+    const gate = new Promise(resolve => { releaseManifest = resolve; });
+    requested = page.context().waitForEvent('request', {
+      predicate: req => /\/kitchen\/badas\/[a-f0-9]{64}\/manifest\.json$/.test(req.url()), timeout: 150000,
+    });
+    await page.context().route(manifest, async route => {
+      await gate;
+      await route.continue();
+    }, {times: 1});
+  }
   // Inspect the first clip on the wire, before its trained control can change
   // the trajectory. Each eye must supply its own complete RGB at the same tick.
   const firstClips = new Map(), simultaneous = new Map(), exposures = new Map();
@@ -84,6 +205,29 @@ try {
   } else {
     await page.goto(url.href);
   }
+  if (values['live-start']) {
+    try {
+      const request = await requested;
+      const before = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+      assert.equal(before.wmMode, 'loading');
+      assert.equal(before.evaluationLockstep, false);
+      await page.waitForFunction(({tick, frames}) => {
+        const s = window.__KITCHEN_DEMO__.getStats();
+        if (s.error || s.checkpointError) throw Error(s.error || s.checkpointError);
+        return s.tick >= tick + 8 && s.fpvFrames > frames && s.fpvRobot === s.focalRobot;
+      }, {tick: before.tick, frames: before.fpvFrames}, {timeout: 45000});
+      const during = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+      assert.equal(during.checkpointBytes, 0);
+      assert.equal(during.serviceCameraHold, null);
+      assert.equal(during.stateLive, true);
+      assert.equal(during.lastAppliedPrediction, null);
+      assert.equal(during.submittedFrames, 0, 'A preview must never enter a trained window');
+      console.log(JSON.stringify({liveStart: {manifest: new URL(request.url()).pathname,
+        ticks: during.tick - before.tick, previews: during.fpvFrames - before.fpvFrames}}));
+    } finally {
+      releaseManifest();
+    }
+  }
   await page.waitForFunction(() => {
     const s = window.__KITCHEN_DEMO__?.getStats();
     if (s?.checkpointError) throw new Error(s.checkpointError);
@@ -95,6 +239,12 @@ try {
     await page.locator('#add-robot').click();
   }
   const initial = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  if (values['live-start']) {
+    assert.match(initial.checkpointPrecision, /^q[4678]-f32$/);
+    assert.equal(initial.checkpointManifestSha256, new URL((await requested).url()).pathname.split('/').at(-2));
+    assert.equal(initial.checkpointBytes, initial.checkpointTotal);
+    assert.ok(initial.checkpointBytes > 0 && initial.checkpointBytes < 0.3 * 4_114_094_731);
+  }
   const scene = await page.request.get(new URL('/kitchen/assets/commissary_catering_3200.scene3d.v1.json', url).href);
   assert(scene.ok(), 'The served room geometry must be available');
   const {room_shell: room} = await scene.json();
@@ -188,9 +338,15 @@ try {
   }, { id: robot, after: result.applied.frame_seq }, { timeout: 150000 });
   const [second, secondPrediction] = appliedWindow(await nextObservation.jsonValue(), robot, initial.cameraGeneration, exposures);
   const wallBetweenWindowsS = (performance.now() - firstResultWall) / 1000;
-  const duration = second.captureTimeS - result.captureTimeS;
   if (!crew) assert.equal(second.frameSeq % 16, 0);
-  assert.equal(duration, (second.frameSeq - result.applied.frame_seq) / 8);
+  // A live download can end after a fractional 1/30 s preview tick.
+  // Verify the integer cadence and advance that exact time origin by the
+  // controller's 1/32 s steps to avoid cancellation in the timestamp delta.
+  const ticks = 4 * (second.frameSeq - result.applied.frame_seq);
+  assert.equal(second.applied.exposure_tick - result.applied.exposure_tick, ticks);
+  let expectedTime = result.captureTimeS;
+  for (let i = 0; i < ticks; i++) expectedTime += 1 / 32;
+  assert.equal(second.captureTimeS, expectedTime);
   assert(second.inferenceCount > result.inferenceCount);
   assert.equal(second.plan.length, 64);
   assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
@@ -214,18 +370,46 @@ try {
   const peerId = initial.robotIds.find((id, index) =>
     id !== robot && (!values.peer || initial.robotArchetypes[index] === values.peer));
   assert(peerId, 'Camera handoff requires a second robot in the kitchen');
-  let allCameras, firstClipDigests, pausedEyes;
-  if (crew) {
-    const each = await page.waitForFunction(() => {
-      const demo = window.__KITCHEN_DEMO__, {crewCameras} = demo.getStats(), fleet = demo.getLatestState().robots;
-      return crewCameras.length === fleet.length && crewCameras.every(c => {
+  async function observeCrew(focus) {
+    // Live eyes take turns. On a fast clock the first eye's control can
+    // expire before the last one returns. Witness two new applications per
+    // eye while each is actually steering. Keep the simultaneous check for
+    // the original verification path.
+    const turns = values['live-start'] && await page.evaluateHandle(() =>
+      new Map(window.__KITCHEN_DEMO__.getStats().crewCameras.map(c =>
+        [c.robot, {generation: c.generation, after: c.frames, count: 0}])));
+    const each = await page.waitForFunction(({turns, focus}) => {
+      const demo = window.__KITCHEN_DEMO__, stats = demo.getStats(), {crewCameras} = stats;
+      const fleet = demo.getLatestState().robots;
+      if (stats.error || stats.checkpointError) throw Error(stats.error || stats.checkpointError);
+      if (stats.focalRobot !== focus) throw Error('Selected camera changed while verifying controls');
+      if (!fleet.length || crewCameras.length !== fleet.length) return false;
+      const fresh = crewCameras.filter(c => {
         const r = fleet.find(entry => entry.id === c.robot), a = c.applied;
         return a?.robot_id === c.robot && a.generation === c.generation && a.source === 'badas3-webgpu' &&
           a.tick === a.received_tick + 1 && r?.wm_fusion.used_wm && r.wm_fusion.frame_seq === a.frame_seq &&
           Number.isFinite(c.latentNorm) && c.latentNorm > 0;
-      }) && crewCameras;
-    }, undefined, {timeout:150000});
-    allCameras = await each.jsonValue();
+      });
+      if (!turns) return fresh.length === fleet.length && crewCameras;
+      if (turns.size !== fleet.length) throw Error('Camera roster changed during live verification');
+      for (const c of fresh) {
+        const turn = turns.get(c.robot);
+        if (turn?.generation !== c.generation) throw Error('Camera identity changed during live verification');
+        const seq = c.applied.frame_seq;
+        if (seq <= turn.after || seq > c.frames || c.frames - seq > 32) continue;
+        turn.after = seq;
+        turn.count++;
+      }
+      return [...turns.values()].every(turn => turn.count >= 2) && crewCameras;
+    }, {turns, focus}, {timeout:150000});
+    const cameras = await each.jsonValue();
+    await each.dispose();
+    if (turns) await turns.dispose();
+    return cameras;
+  }
+  let allCameras, firstClipDigests, pausedEyes;
+  if (crew) {
+    allCameras = await observeCrew(robot);
     const eyes = allCameras.map(c => c.robot + '/' + c.generation), clips = eyes.map(key => firstClips.get(key));
     for (const clip of clips) assert(clip?.size === 16 && [...clip.values()].every(f => f.bytes === 256 * 256 * 3),
       'Each eye must supply a full 16-frame RGB clip');
@@ -318,8 +502,20 @@ try {
   assert.equal(peer.applied.capture_time_s, peerExposure.timeS);
   assert.equal(peer.channels, 1408);
   assert(peer.latentNorm > 0 && Number.isFinite(peer.latentNorm));
-  assert.equal(peer.previousUsedModel, crew);
-  assert.deepEqual(peer.activeRobots.sort(), crew ? [...initial.robotIds].sort() : [peerId]);
+  if (crew && values['live-start']) {
+    // Under the new focus even the *unselected* bodies must apply new
+    // predictions. No old "last applied" indicator can satisfy this check.
+    const afterSwitch = await observeCrew(peerId);
+    assert.deepEqual(afterSwitch.map(c => c.robot).sort(), [...initial.robotIds].sort());
+    for (const camera of afterSwitch) {
+      const before = allCameras.find(c => c.robot === camera.robot);
+      assert.equal(camera.generation, before.generation);
+      assert(camera.applied.frame_seq > before.frames);
+    }
+  } else {
+    assert.equal(peer.previousUsedModel, crew);
+    assert.deepEqual(peer.activeRobots.sort(), crew ? [...initial.robotIds].sort() : [peerId]);
+  }
   if (values.video) {
     await page.locator('#eye-pov').click();
     await page.waitForFunction(after => {
@@ -405,6 +601,17 @@ try {
     assert.deepEqual(finalRenderer.fallbacks, result.rendererFallbacks,
       'Renderer fell back after the first trained prediction: ' + finalRenderer.fallbacks.join('\n'));
     assert.equal(finalRenderer.backend, values.renderer, finalRenderer.fallbacks.join('\n'));
+  }
+  if (values['live-start']) {
+    const pause = page.locator('#checkpoint-continue');
+    assert.equal(await pause.textContent(), 'Pause BADAS');
+    await pause.click();
+    await verifyPausedPreview(page, await page.evaluate(() => window.__KITCHEN_DEMO__.getStats()));
+    assert.deepEqual(errors, []);
+    const current = page.url();
+    await page.close();
+    await verifyMobileDeferral(browser, current, new URL((await requested).url()).pathname);
+    await verifyDataSaverAndFailure(browser, current, new URL((await requested).url()).pathname);
   }
 } finally {
   await browser.close();

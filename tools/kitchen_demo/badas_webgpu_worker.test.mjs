@@ -116,6 +116,88 @@ test('a real interrupted HTTP piece can resume or restart without losing its ver
   }
 });
 
+test('parallel pieces keep progressing past the idle limit and only a stalled piece resumes',
+  {timeout: 30000}, async t => {
+    const mib = 1024 * 1024;
+    const first = Buffer.alloc(5 * mib, 19), second = Buffer.alloc(2 * mib, 63);
+    const requests = [], progress = [];
+    let ended = false;
+    const server = createServer((req, res) => {
+      requests.push([req.url, req.headers.range]);
+      if (req.url === '/steady') {
+        // A static server that ignores Range. The whole transfer takes
+        // longer than the configured idle timeout, each gap is shorter.
+        res.writeHead(200, {'Content-Length': first.length});
+        let offset = 0;
+        const send = () => {
+          if (res.destroyed) return;
+          res.write(first.subarray(offset, offset + mib));
+          offset += mib;
+          if (offset < first.length) setTimeout(send, 700);
+          else { ended = true; res.end(); }
+        };
+        send();
+      } else if (!req.headers.range) {
+        res.writeHead(200, {'Content-Length': second.length});
+        res.write(second.subarray(0, mib)); // Deliberately stall after 1 MiB.
+      } else {
+        res.writeHead(206, {'Content-Range': `bytes ${mib}-${second.length - 1}/${second.length}`});
+        res.end(second.subarray(mib));
+      }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise(resolve => server.close(resolve));
+    });
+    const original = Buffer.concat([first, second]);
+    const graph = {bytes: original.length, sha256: createHash('sha256').update(original).digest('hex'),
+      parts: [{url: 'steady', bytes: first.length}, {url: 'stall', bytes: second.length}]};
+    const received = await downloadGraph(graph, 'heads.onnx', 'http://127.0.0.1:' + server.address().port + '/',
+      n => progress.push({n, ended}), 2000);
+    assert.deepEqual(Buffer.from(received), original);
+    assert.equal(requests.filter(([path]) => path === '/steady').length, 1);
+    assert.deepEqual(requests.filter(([path]) => path === '/stall').map(([, range]) => range),
+      [undefined, 'bytes=' + mib + '-']);
+    assert.ok(progress.some(p => !p.ended && p.n >= 2 * mib));
+    assert.ok(progress.every(({n}, i) => i === 0 || n > progress[i - 1].n));
+    assert.equal(progress.at(-1).n, original.length);
+  });
+
+test('a single packed layer reports progress while the response is open, without counting a restart twice',
+  {timeout: 30000}, async t => {
+    const bytes = Buffer.alloc(3 * 1024 * 1024, 77);
+    const seen = [];
+    let requests = 0, resume;
+    const server = createServer((req, res) => {
+      ++requests;
+      res.writeHead(200, {'Content-Length': bytes.length});
+      if (requests === 1) {
+        resume = () => res.destroy();
+        res.write(bytes.subarray(0, bytes.length / 2));
+      } else {
+        // Ignore the resume range and restart from zero.
+        res.end(bytes);
+      }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise(resolve => server.close(resolve));
+    });
+    const asset = {bytes: bytes.length, parts: [{url: 'layer-2.0.bin', bytes: bytes.length}],
+      sha256: createHash('sha256').update(bytes).digest('hex')};
+    const data = await downloadGraph(asset, 'layer-2', 'http://127.0.0.1:' + server.address().port + '/', count => {
+      seen.push(count);
+      if (requests === 1) resume();
+    });
+    assert.equal(requests, 2);
+    assert.ok(seen[0] > 0 && seen[0] < bytes.length);
+    assert.ok(seen.every((count, i) => i === 0 || count > seen[i - 1]));
+    assert.equal(seen.at(-1), bytes.length);
+    assert.deepEqual(Buffer.from(data), bytes);
+  });
+
 test('the digest input is byte-identical to the native replay clip including its NPY header', () => {
   const data = [];
   const testCollector = {
@@ -275,6 +357,56 @@ test('synchronized cameras share a pass and preserve individual speed, cancellat
   releases.shift()();
   await nextTurn();
   assert.deepEqual(out.slice(3).map((m) => m.prediction.robot_inference_count), [2, 2]);
+});
+
+test('bad base64 or padding cannot consume an exposure and valid RGB retains every byte', async () => {
+  const messages = [], pixels = [];
+  const send = createCrewScheduler(async ([{frames}]) => {
+    pixels.push(...frames.map(f => f.rgb));
+    return [{channels: [], clipHash: 'c'.repeat(64), prediction: {}}];
+  }, message => messages.push(message), assert.fail);
+  send(track('eye'));
+  const bytes = Buffer.alloc(rgb.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i & 255;
+  const encoded = bytes.toString('base64');
+  for (const suffix of ['!', '=']) send({...frame('eye', 1), rgb_base64: encoded.slice(0, -1) + suffix});
+  for (let i = 1; i <= 16; i++) send({...frame('eye', i), rgb_base64: encoded});
+  await nextTurn();
+  assert.deepEqual(messages.map(p => p.reason ?? p.type), ['invalid', 'invalid', 'crew_prediction']);
+  assert.equal(pixels.length, 16);
+  for (const data of pixels) assert.equal(Buffer.compare(bytes, data), 0);
+});
+
+test('live cameras take turns on the latest 16 consecutive exposures and discard gaps', async () => {
+  const receipts = [], batches = [], finish = [];
+  const predict = clips => new Promise(resolve => {
+    batches.push(clips.map(({camera, frames}) => [camera.id, frames.map(f => f.seq)]));
+    finish.push(() => resolve([{channels: [], clipHash: 'c'.repeat(64), prediction: {}}]));
+  });
+  predict.precision = 'q7-f32';
+  const send = createCrewScheduler(predict, message => receipts.push(message), assert.fail,
+    {realtime: true, manifestSha256: '8'.repeat(64)});
+  for (const id of ['a', 'b', 'c']) send(track(id));
+  for (let i = 1; i <= 39; i++) for (const id of ['a', 'b', 'c']) send(frame(id, i));
+  // Camera c's pending window must be retired when it skips exposure 40.
+  send(frame('c', 41));
+  finish.shift()();
+  await nextTurn();
+  for (let i = 40; i <= 43; i++) send(frame('a', i));
+  finish.shift()();
+  await nextTurn();
+  finish.shift()();
+  await nextTurn();
+  const window = end => Array.from({length: 16}, (_, i) => end - 15 + i);
+  assert.deepEqual(batches, [[['a', window(16)]], [['b', window(39)]], [['a', window(43)]]]);
+  assert.deepEqual(receipts.filter(m => m.type === 'crew_prediction').map(m =>
+    [m.robot_id, m.prediction.window_first_seq, m.prediction.frame_seq, m.prediction.batch_size]),
+    [['a', 1, 16, 1], ['b', 24, 39, 1], ['a', 28, 43, 1]]);
+  for (const {prediction} of receipts.filter(m => m.type === 'crew_prediction')) {
+    assert.equal(prediction.precision, 'q7-f32');
+    assert.equal(prediction.manifest_sha256, '8'.repeat(64));
+  }
+  assert.ok(receipts.some(m => m.type === 'crew_restart' && m.frame_seq === 41));
 });
 
 test('a stalled peer on its last frame cannot starve a complete camera window', async () => {

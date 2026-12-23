@@ -2724,7 +2724,7 @@ removed_check = "N40-10/N40-29 nine-exit late parts (90) and late kill decisions
 [[control]]
 id = "NC-0645"
 seed = "KA-873"
-gate = ["GATE-GAUNT-10"]
+gate = ["GATE-GAUNT-10", "GATE-PROG-SCHEDULE"]
 kind = "planted-input"
 target = "frob-conformance::control_runner::register_ka::ka_873"
 defect = "CX-473: schedule-gate threshold relaxed above 10.5 weeks by altering M0/M1 planning estimates in milestones.toml"

@@ -441,7 +441,7 @@ say what a gate has recorded.
 | GATE-PHYLUM-07            | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-08            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-09            | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
-| GATE-PROG-SCHEDULE        | known-answer      | M1                                  | open                   |              | **none registered** | —            |
+| GATE-PROG-SCHEDULE        | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | 0 of 5 caught       | —            |
 | GATE-QUAL-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-QUAL-03              | known-answer      | M5                                  | open                   |              | **none registered** | —            |
@@ -795,7 +795,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 172)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 171)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

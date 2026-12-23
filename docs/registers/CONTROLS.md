@@ -228,7 +228,7 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0642 | KA-870 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_870 |
 | NC-0643 | KA-871 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::control_runner::register_ka::ka_871 |
 | NC-0644 | KA-872 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_872 |
-| NC-0645 | KA-873 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_873 |
+| NC-0645 | KA-873 | GATE-GAUNT-10, GATE-PROG-SCHEDULE | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_873 |
 | NC-0646 | KA-874 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_874 |
 | NC-0647 | KA-875 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_875 |
 | NC-0648 | KA-876 | GATE-GAUNT-10 | planted-input | M1 | runnable | — | frob-conformance::control_runner::register_ka::ka_876 |

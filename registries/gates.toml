@@ -6221,12 +6221,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-PROG-SCHEDULE"
 kind = "program"
 claim = "known-answer"
-claim_id = "clm:dbe156978f69a3f6de703ac342acd7b9d69318ae187aaefb6ab35917e3b972c0"
+claim_id = "clm:12350d4c62964662e4ceb2ba9829b93144b347c791fb35a6039aaed48e305763"
 section = "40.5"
 threshold = "The elapsed time of M0 plus M1 against the planning estimate of §43, with the cause of any slip attributed in the M1 exit review. Not met if the two milestones took more than 1.5 times their estimate because a sibling lacked a primitive, its upstream work item had not landed and no interim posture of Appendix F applied"
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host"]
+controls = ["NC-0645"]
 
 [[gate.part]]
 milestone = "M1"

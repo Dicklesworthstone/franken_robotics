@@ -86,6 +86,7 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 
 - Testing conventions and evidence discipline: `docs/testing/CONVENTIONS.md`.
 - `crates/frob-fsim/tests/groups.rs`: verifies `BUILT_WITH` across default, no-group (`mode-inproc`), and optional-group builds, `FROB-REF-790` fields and exit class 5 against `registries/refusals.toml`, disabled stub `GroupAbsent` returns, manifest-vs-`contract.toml` parity, `conformance` isolation (including planted `frob-verbs` fixture), public-API volatile-type scan, and `multiphysics` non-default check.
+- `crates/frob-fsim/tests/public_api.rs` (`N33c-29`): reads rustdoc's JSON of the default build and names every public item that mentions a volatile FrankenSim crate. The scanner is tested on two small crates; `scripts/e2e/suite_deps_rules.sh` runs it on this crate, unedited and with a planted re-export.
 - `crates/frob-fsim/tests/fixtures/frob_dyn_enables_structure/Cargo.toml`: planted negative-control fixture shipped here for `N33c-29`'s `airlock_fixture_frob_dyn_structure_refused` check-deps test (Review Note 3).
 - `crates/frob-fsim/tests/scene_contact.rs`: `RefereeScene` against closed forms (weight on a plane, holding and sliding on a slope, sliding distance in three directions), a standing quadruped from MJCF and URDF, a standing G1, restart from a checkpoint to the same bits, and refusals. Each physical check has a control with its cause removed.
 - `crates/frob-fsim/tests/admission_int_fsim_01.rs`: five-crate analytic smokes, build-identity check, `asupersync` count, and closure-count guard.

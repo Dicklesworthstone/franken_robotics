@@ -5,7 +5,8 @@
 //! resolved `cargo metadata` reads, committed `Cargo.lock` files, `franken-stack.lock`
 //! (`stack::lock::load`, N33a-03), `registries/siblings.toml` (`frob.siblings/1`, N33c-09),
 //! and posture-to-graph rules (`stack::posture::edge_allowed`, N33a-01):
-//! 1. L-2 (`fsim.volatile-edge`, `L-2.fs-qty-direct`, `L-2.airlock-reexport`)
+//! 1. L-2 (`fsim.volatile-edge`, `fsim.standalone-edge`, `L-2.fs-qty-direct`,
+//!    `L-2.airlock-reexport`)
 //! 2. L-4 (`L-4.foundation-confined`, `L-4.edge-spec`) via `stack::posture::edge_allowed`
 //! 3. L-5 (`L-5.third-party`, `L-5.serde-outside-boundary`, `L-5.serde-not-exact`)
 //!    and its named exceptions (`L-5.exception-*`, `check_deps_exception`, N37-31)
@@ -105,6 +106,9 @@ pub use crate::check_deps_spark::{
     RULE_SPARK_ANNEX_FORBIDDEN_PACKAGE, RULE_SPARK_CUDA_PIN_NOT_EXACT, RULE_SPARK_GPU_LINKS,
     RULE_SPARK_METAL_DIRECT_BINDING, SPARK_CUDA_REQUIRED_CUDARC_PIN, SPARK_POLICY_RULES,
 };
+use crate::check_deps_standalone::{
+    RULE_FSIM_STANDALONE_EDGE, StandaloneWorkspaces, is_worker_retarget_package,
+};
 use crate::report::FactValue;
 use crate::stack::lock::{self, Foundation, LockHook, RelPath, StackLock};
 use crate::stack::posture::{
@@ -153,6 +157,7 @@ pub const RULE_CORE_FORBIDDEN_PACKAGE: &str = "core.forbidden-package";
 /// Complete list of finding rule identifiers owned by `check-deps` (BD-003 + N33c-09 + N34p4-02 + N34-03 + N34-04 + N34-25).
 pub const OWNED_RULES: &[&str] = &[
     RULE_FSIM_VOLATILE_EDGE,
+    RULE_FSIM_STANDALONE_EDGE,
     RULE_L2_FS_QTY_DIRECT,
     RULE_L2_AIRLOCK_REEXPORT,
     RULE_L4_FOUNDATION_CONFINED,
@@ -1002,6 +1007,7 @@ pub fn check_deps_with_config(
     let mut cert_facts: Option<CertAuditFacts> = None;
     let mut ground_facts: Option<GroundFirewallFacts> = None;
     let mut json_guard_facts = JsonGuardFacts::from_lock(stack_lock);
+    let standalone = StandaloneWorkspaces::scan(repo_root, roots);
 
     for ws in roots {
         if !ws.has_manifest() {
@@ -1015,7 +1021,20 @@ pub fn check_deps_with_config(
             continue;
         }
 
-        let declared = load_declared_metadata(repo_root, ws).map_err(metadata_err_to_check_err)?;
+        let declared = match load_declared_metadata(repo_root, ws) {
+            Ok(declared) => declared,
+            Err(err) => {
+                // An edge into a standalone workspace can make Cargo refuse this one.
+                let edges = standalone.edges_from_manifests(ws);
+                if edges.is_empty() {
+                    return Err(metadata_err_to_check_err(err));
+                }
+                findings.extend(edges);
+                checked_workspaces.push(ws.name.clone());
+                continue;
+            }
+        };
+        findings.extend(standalone.edges(&declared.members));
         let resolved = match load_resolved_metadata(repo_root, ws) {
             Ok(r) => r,
             Err(MetadataLoadError::ResolutionConflict { detail }) => {
@@ -1313,6 +1332,7 @@ pub fn check_deps_with_config(
         "workspaces_checked".to_owned(),
         FactValue::str_array(checked_workspaces),
     );
+    facts.insert("workspaces_skipped".to_owned(), standalone.to_fact_value());
     let cert_facts = cert_facts.unwrap_or_else(|| CertAuditFacts::absent(stack_lock));
     facts.insert("frob_cert".to_owned(), cert_facts.to_fact_value());
     let ground_facts = ground_facts.unwrap_or_else(|| GroundFirewallFacts::absent(repo_root));
@@ -1381,7 +1401,11 @@ fn evaluate_workspace(
         }
 
         let from_is_core = is_core_package(pkg, ws_kind, crate_map);
-        let from_id = confinement_subject_for(pkg);
+        let from_id = if is_worker_retarget_package(ws, pkg) {
+            "frob-fsim"
+        } else {
+            confinement_subject_for(pkg)
+        };
 
         for dep in &pkg.dependencies {
             // Step 5b: L-9.cert-dependent (only frob-verbs, frob-cli, frob-conformance may depend on frob-cert).
@@ -1563,26 +1587,10 @@ fn evaluate_workspace(
                             continue;
                         }
                     }
-                } else if pkg.name != "frob-fsim" {
-                    let src_desc = dep
-                        .sibling_rel_path
-                        .as_deref()
-                        .or(dep.source.as_deref())
-                        .unwrap_or("<path>");
-                    findings.push(Finding {
-                        rule: RULE_FSIM_VOLATILE_EDGE,
-                        subject: format!("{} -> {}", pkg.name, dep.name),
-                        path: pkg.rel_manifest.clone(),
-                        line: None,
-                        message: format!(
-                            "crate `{}` has a direct {} dependency on volatile FrankenSim crate `{}` ({src_desc}); only `frob-fsim` may depend on non-bedrock FrankenSim crates (rule L-2, INV-SUITE-01)",
-                            pkg.name, dep.kind, dep.name
-                        ),
-                        repair: format!(
-                            "remove `{}` from `{}` and route FrankenSim physics/volatile calls through the airlock crate `frob-fsim`",
-                            dep.name, pkg.name
-                        ),
-                    });
+                } else if let Some(finding) =
+                    volatile_edge_finding(ws, pkg, dep, stack_lock, bedrock)
+                {
+                    findings.push(finding);
                     // DESIGN (BD-003): one finding per defect — no L-4 finding on this edge.
                     continue;
                 }
@@ -1640,6 +1648,44 @@ fn evaluate_workspace(
     if ws_kind == WorkspaceKind::Core {
         check_deps_exception::scan_exception_uses(members, stack_lock, findings);
     }
+}
+
+/// INV-SUITE-01 on one declared edge: a finding when `dep` is a volatile FrankenSim crate and
+/// `pkg` is neither `frob-fsim` nor the manifest-only package of `worker/` that re-targets it.
+#[must_use]
+pub fn volatile_edge_finding(
+    ws: &WorkspaceRoot,
+    pkg: &PackageMeta,
+    dep: &DeclaredDep,
+    stack_lock: &StackLock,
+    bedrock: &BedrockDirectConfig,
+) -> Option<Finding> {
+    if !is_frankensim_dep(dep, find_fsim_foundation(stack_lock))
+        || bedrock.contains(&dep.name)
+        || pkg.name == "frob-fsim"
+        || is_worker_retarget_package(ws, pkg)
+    {
+        return None;
+    }
+    let src_desc = dep
+        .sibling_rel_path
+        .as_deref()
+        .or(dep.source.as_deref())
+        .unwrap_or("<path>");
+    Some(Finding {
+        rule: RULE_FSIM_VOLATILE_EDGE,
+        subject: format!("{} -> {}", pkg.name, dep.name),
+        path: pkg.rel_manifest.clone(),
+        line: None,
+        message: format!(
+            "crate `{}` has a direct {} dependency on volatile FrankenSim crate `{}` ({src_desc}); only `frob-fsim` may depend on non-bedrock FrankenSim crates (rule L-2, INV-SUITE-01)",
+            pkg.name, dep.kind, dep.name
+        ),
+        repair: format!(
+            "remove `{}` from `{}` and route FrankenSim physics/volatile calls through the airlock crate `frob-fsim`",
+            dep.name, pkg.name
+        ),
+    })
 }
 
 fn check_serde_boundary(pkg: &PackageMeta, dep: &DeclaredDep, findings: &mut Vec<Finding>) {

@@ -739,6 +739,28 @@ pub fn find_toolchain_files(repo_root: &Path) -> Vec<String> {
     found
 }
 
+/// Directories that hold no Rust workspace of this repository: version control, build output,
+/// scratch trees and the non-Rust subprojects.
+pub(crate) fn is_uncovered_dir(name: &str) -> bool {
+    name == ".rch-tmp"
+        || name.starts_with(".rch-target-")
+        || matches!(
+            name,
+            ".git"
+                | "target"
+                | ".beads"
+                | ".ruff_cache"
+                | ".ee"
+                | ".local-implementation"
+                | ".ntm"
+                | "repro"
+                | "planning"
+                | "node_modules"
+                | "lean"
+                | "viewer"
+        )
+}
+
 fn walk_toolchain_files(repo_root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
     if depth > 6 {
         return;
@@ -754,24 +776,7 @@ fn walk_toolchain_files(repo_root: &Path, dir: &Path, depth: usize, out: &mut Ve
             continue;
         };
         if path.is_dir() {
-            if name == ".rch-tmp"
-                || name.starts_with(".rch-target-")
-                || matches!(
-                    name,
-                    ".git"
-                        | "target"
-                        | ".beads"
-                        | ".ruff_cache"
-                        | ".ee"
-                        | ".local-implementation"
-                        | ".ntm"
-                        | "repro"
-                        | "planning"
-                        | "node_modules"
-                        | "lean"
-                        | "viewer"
-                )
-            {
+            if is_uncovered_dir(name) {
                 continue;
             }
             walk_toolchain_files(repo_root, &path, depth + 1, out);

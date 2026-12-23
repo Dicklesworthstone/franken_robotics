@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N33c-09 milestone=M0 labels=suite,xtask,workspace seed=1 needs=cpu
+# e2e: bead=N33c-09 milestone=M0 labels=suite,xtask,workspace seed=1 timeout_s=3300 needs=cpu
 #
 # End-to-end verification of `xtask check-deps` suite deny rules (bead N33c-09):
 #   - Plant 1 (`asup.v0_5_0`): path dependency resolving `asupersync 0.5.0`
@@ -12,6 +12,9 @@
 #   - Plant 8 (`suite.egg`): `frob-kir` depending on `egg`
 #   - Clean tree: `cargo xtask check-deps` on the clean repository with all optional features
 #   - Plant 9 (`json.exact-pin-conflict`, N33c-38): dummy crate pinning `serde_json = "=1.0.151"` on `frob-io`
+#   - Plants A to F (N33c-29) on a copy of the real tree: a volatile FrankenSim edge outside the airlock, a
+#     re-export through it, a second asupersync by version and by source, an unlisted airlock group, and an
+#     edge into a standalone probe workspace; per-binary `asupersync_packages_per_binary` metrics
 #   - Per-binary `serde_json_versions` metrics + offline `pin_conflict_probe_test.sh` (N33c-38)
 #
 # Owned by N33c-09; N33c-29 and N33c-38 extend this script with their own plants.
@@ -50,9 +53,12 @@ _init_plant_env() {
   local base="${E2E_WORK_DIR}/plant_${label}"
   local repo="${base}/repo"
   local reg="${base}/local-reg"
-  mkdir -p "${repo}/crates" "${repo}/registries" "${reg}" "${base}/.cargo"
+  mkdir -p "${repo}/crates/frob-fsim" "${repo}/registries" "${reg}" "${base}/.cargo"
   cp "${E2E_REPO_ROOT}/franken-stack.lock" "${repo}/franken-stack.lock"
   cp "${E2E_REPO_ROOT}/registries/siblings.toml" "${repo}/registries/siblings.toml"
+  # The copied stack lock names FD-FSIM, so check-deps needs the airlock's table of direct crates (N33a-12).
+  sed -n '/^\[bedrock_direct\]/,$p' "${E2E_REPO_ROOT}/crates/frob-fsim/contract.toml" \
+    > "${repo}/crates/frob-fsim/contract.toml"
   cat > "${base}/.cargo/config.toml" <<EOF
 [source.crates-io]
 replace-with = "local-reg"
@@ -109,13 +115,10 @@ _write_ws_crate() {
 }
 
 _write_root_workspace() {
-  local repo="$1" exclude_line="$2"
-  {
-    printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n'
-    if [ -n "${exclude_line}" ]; then
-      printf '%s\n' "${exclude_line}"
-    fi
-  } > "${repo}/Cargo.toml"
+  local repo="$1" excluded="$2"
+  # `crates/frob-fsim` holds only the copied table and no manifest, so it is never a member.
+  printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\nexclude = ["crates/frob-fsim"%s]\n' \
+    "${excluded:+, ${excluded}}" > "${repo}/Cargo.toml"
 }
 
 _gen_lock() {
@@ -255,7 +258,7 @@ _run_plant_check "franken_kernel_normal" "L-4.foundation-confined" "${B4}/repo" 
 # ---------------------------------------------------------------------------
 e2e_step "plant_derive_fj_egraph" "derive/ dependency on fj-egraph must fail with suite.forbidden-package"
 B5="$(_init_plant_env "derive_fj_egraph")"
-_write_root_workspace "${B5}/repo" 'exclude = ["derive"]'
+_write_root_workspace "${B5}/repo" '"derive"'
 _write_ws_crate "${B5}/repo" "crates/frob-core" "frob-core" "0" "1" ""
 _write_sib_crate "${B5}" "frankenjax/crates/fj-egraph" "fj-egraph" "0.1.0" ""
 _write_ws_crate "${B5}/repo" "derive/frob-derive" "frob-derive" '"annex"' "1" '[workspace]
@@ -412,6 +415,320 @@ e2e_metric "roundtrips_ok_trace_id" "10000" "count" ">=" "10000"
 e2e_metric "roundtrips_ok_decision_id" "10000" "count" ">=" "10000"
 e2e_metric "roundtrips_ok_decision_policy_id" "10000" "count" ">=" "10000"
 e2e_metric "parser_disagreements" "0" "count" "==" "0"
+
+# ---------------------------------------------------------------------------
+# Steps 13-20 (N33c-29): plants A to F of INV-SUITE-01 and INV-SUITE-02 on a copy of the real tree,
+# with the real siblings linked beside it. On each planted copy `check-deps` (for plant B the
+# public-API test of the airlock) must name the invariant, and the other five checks must report
+# exactly what they report on the clean copy. One line is left out of that comparison: check-stack's
+# `stack.lockfile` says that the lockfile is not the one of the newest receipt, which any edit of a
+# dependency causes until a new receipt is written.
+# ---------------------------------------------------------------------------
+INV_BASE="${E2E_WORK_DIR}/inv_suite"
+INV_REPO="${INV_BASE}/franken_robotics"
+INV_XTASK="${XTASK_TARGET_DIR}/debug/xtask"
+INV_API_TARGET="${XTASK_TARGET_DIR}/public-api"
+INV_OTHER_CHECKS="check-layers check-unsafe check-generated check-contracts check-stack"
+INV_EDITED="Cargo.toml Cargo.lock .cargo/config.toml crates/frob-analyze/Cargo.toml crates/frob-verbs/Cargo.toml crates/frob-fsim/src/lib.rs"
+
+_inv_copy_tree() {
+  local sibling name objects
+  mkdir -p "${INV_REPO}"
+  # `frob-core` embeds one file of `planning/`, so the copy needs that one to compile.
+  (cd "${E2E_REPO_ROOT}" && {
+    git ls-files -z -- . ':!planning' ':!.beads' ':!web' ':!artifacts' ':!COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md'
+    git ls-files -z -- planning/fable/blend/APPENDIX_O_REFUSALS.md
+  } | tar -cf - --null -T -) | tar -xf - -C "${INV_REPO}"
+  for sibling in "${E2E_REPO_ROOT}"/../*/; do
+    sibling="$(cd "${sibling}" && pwd -P)"
+    name="$(basename "${sibling}")"
+    if [ "${sibling}" != "${E2E_REPO_ROOT}" ] && [ ! -e "${INV_BASE}/${name}" ]; then
+      ln -s "${sibling}" "${INV_BASE}/${name}"
+    fi
+  done
+  # Admission records cite commits, so the copy reads the real repository's objects.
+  objects="$(git -C "${E2E_REPO_ROOT}" rev-parse --path-format=absolute --git-path objects)"
+  git -C "${INV_REPO}" init -q
+  printf '%s\n' "${objects}" > "${INV_REPO}/.git/objects/info/alternates"
+  git -C "${INV_REPO}" add .
+  git -C "${INV_REPO}" -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m "copy of the real tree"
+}
+
+_inv_reset() {
+  local f
+  for f in ${INV_EDITED}; do
+    cp "${E2E_REPO_ROOT}/${f}" "${INV_REPO}/${f}"
+  done
+}
+
+_inv_package() {
+  local dir="${INV_BASE}/planted_crates/$1" name="$2" version="$3" rest="$4"
+  mkdir -p "${dir}/src"
+  printf '[package]\nname = "%s"\nversion = "%s"\nedition = "2021"\n\n%s\n' "${name}" "${version}" "${rest}" > "${dir}/Cargo.toml"
+  printf '// planted package\n' > "${dir}/src/lib.rs"
+}
+
+# Add one line below `[dependencies]` of a manifest, then bring the copy's lockfile up to date.
+_inv_add_dep() {
+  python3 - "${INV_REPO}/$1" "$2" <<'PY'
+import pathlib, sys
+path, line = pathlib.Path(sys.argv[1]), sys.argv[2]
+text = path.read_text(encoding="utf-8")
+head = "\n[dependencies]\n"
+if text.count(head) != 1:
+    sys.exit(f"{path}: expected exactly one [dependencies] table")
+path.write_text(text.replace(head, head + line + "\n"), encoding="utf-8")
+PY
+}
+
+_inv_lock() {
+  local prev_dir="${PWD}"
+  cd "${INV_REPO}" || return 1
+  e2e_cmd --name "inv_lock_$1" -- cargo update --workspace --offline
+  cd "${prev_dir}" || return 1
+}
+
+# Reports of the five checks that own none of the plants. Exit 0 or 2 is a report, anything else an error.
+_inv_other_checks() {
+  local label="$1" check rc
+  for check in ${INV_OTHER_CHECKS}; do
+    rc=0
+    "${INV_XTASK}" "${check}" --root "${INV_REPO}" --json \
+      > "${INV_BASE}/${label}.${check}.json" 2> "${INV_BASE}/${label}.${check}.err" || rc=$?
+    if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 2 ]; then
+      e2e_assert_eq "inv_${label}_${check}_reports" "exit ${rc}, see ${INV_BASE}/${label}.${check}.err" "exit 0 or 2"
+    fi
+  done
+}
+
+# Names of the checks whose findings differ between a planted copy and the clean one.
+_inv_changed_checks() {
+  # shellcheck disable=SC2086 # one argument per check
+  python3 - "${INV_BASE}" "$1" ${INV_OTHER_CHECKS} <<'PY'
+import json, pathlib, sys
+base, label, checks = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+
+def report(which, check):
+    try:
+        found = json.loads((base / f"{which}.{check}.json").read_text(encoding="utf-8"))["findings"]
+    except (ValueError, KeyError):
+        return f"no report for {which}"
+    return [f for f in found if f["rule"] != "stack.lockfile"]
+
+changed = [c for c in checks if report(label, c) != report("clean", c)]
+print(",".join(changed) or "none")
+PY
+}
+
+# _inv_check_deps <letter> <expected rule> <text that one finding of that rule must contain>...
+_inv_check_deps() {
+  local letter="$1" rule="$2"
+  shift 2
+  PLANTS_TOTAL=$((PLANTS_TOTAL + 1))
+  e2e_cmd --name "inv_check_deps_${letter}" --expect-exit 2 -- \
+    "${INV_XTASK}" check-deps --root "${INV_REPO}" --json
+  local out="${INV_BASE}/${letter}.check-deps.json" exit_code="${E2E_LAST_EXIT}" verdict changed
+  cp "${E2E_LAST_STDOUT}" "${out}"
+  verdict="$(python3 - "${out}" "${rule}" "$@" <<'PY'
+import json, sys
+path, rule, texts = sys.argv[1], sys.argv[2], sys.argv[3:]
+findings = json.load(open(path, encoding="utf-8"))["findings"]
+lines = [f"{f['subject']} | {f['message']}" for f in findings if f["rule"] == rule]
+if any(all(t in line for t in texts) for line in lines):
+    print("caught")
+else:
+    print("missed: rules " + (",".join(sorted({f["rule"] for f in findings})) or "none"))
+PY
+)"
+  _inv_other_checks "${letter}"
+  changed="$(_inv_changed_checks "${letter}")"
+  if [ "${exit_code}" -eq 2 ] && [ "${verdict}" = "caught" ]; then
+    PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
+  fi
+  e2e_assert_eq "plant_${letter}" "exit ${exit_code} ${rule} ${verdict}" "exit 2 ${rule} caught" \
+    --nc "NC-N33c-29-${letter}"
+  e2e_assert_eq "plant_${letter}_changes_no_other_check" "${changed}" "none"
+}
+
+# The public-API test of the airlock on the copy; prints nothing, sets E2E_LAST_*.
+_inv_public_api() {
+  local prev_dir="${PWD}"
+  cd "${E2E_REPO_ROOT}" || return 1
+  e2e_cmd --name "inv_public_api_$1" --expect-exit "$2" -- \
+    env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
+    "FROB_PUBLIC_API_ROOT=${INV_REPO}" "FROB_PUBLIC_API_TARGET=${INV_API_TARGET}" \
+    cargo test --locked --offline -p frob-fsim --test public_api -- \
+    --ignored --exact airlock_public_api_names_no_volatile_crate
+  cd "${prev_dir}" || return 1
+}
+
+e2e_step "inv_suite_clean_copy" "The unedited copy passes, and its binaries, default groups and skipped workspaces are as registered"
+_inv_copy_tree
+e2e_cmd --name "inv_check_deps_clean" -- "${INV_XTASK}" check-deps --root "${INV_REPO}" --json
+cp "${E2E_LAST_STDOUT}" "${INV_BASE}/clean.check-deps.json"
+e2e_assert_eq "inv_clean_copy_exit_0" "${E2E_LAST_EXIT}" "0"
+_inv_other_checks "clean"
+_inv_rows="$(python3 - "${INV_BASE}/clean.check-deps.json" <<'PY'
+import json, sys
+facts = json.load(open(sys.argv[1], encoding="utf-8"))["facts"]
+for row in facts["binaries"].values():
+    print("binary", row["binary"], len(row["packages"]), row["asupersync"])
+for path, reason in facts["workspaces_skipped"].items():
+    print("skipped", path, reason.replace(" ", "-"), "-")
+PY
+)"
+_inv_binaries=0
+_inv_skipped=0
+while read -r _kind _name _value _version; do
+  case "${_kind}" in
+    binary)
+      _inv_binaries=$((_inv_binaries + 1))
+      if [ "${_version}" = "none" ]; then
+        e2e_metric "asupersync_packages_per_binary_${_name}" "${_value}" "packages" "==" "0"
+      else
+        e2e_metric "asupersync_packages_per_binary_${_name}" "${_value}" "packages" "==" "1"
+      fi
+      if [ "${_name}" = "frob-verify" ]; then
+        e2e_assert_eq "auditor_links_no_asupersync" "${_value}" "0"
+      fi
+      ;;
+    skipped)
+      _inv_skipped=$((_inv_skipped + 1))
+      ;;
+  esac
+done <<EOF
+${_inv_rows}
+EOF
+e2e_assert_eq "inv_binaries_reported" "${_inv_binaries}" "10"
+e2e_metric "standalone_workspaces_skipped" "${_inv_skipped}" "count" ">=" "1"
+if grep -q '^skipped tools/pilots/docking_exact standalone ' <<< "${_inv_rows}"; then
+  e2e_assert_eq "standalone_pilot_listed" "listed" "listed"
+else
+  e2e_assert_eq "standalone_pilot_listed" "missing" "listed"
+fi
+
+_prev_dir="${PWD}"
+cd "${E2E_REPO_ROOT}" || exit 1
+e2e_cmd --name "inv_suite_rust_tests" -- \
+  env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
+  cargo test --locked --offline -p xtask --test check_deps_inv_suite --test deps_suite -- \
+  check_deps_inv_suite airlock_fixture_frob_dyn_structure_refused
+cd "${_prev_dir}" || exit 1
+for _test in airlock_fixture_frob_dyn_structure_refused check_deps_inv_suite::real_default_groups_are_three; do
+  if grep -q "^test ${_test} \.\.\. ok$" "${E2E_LAST_STDOUT}"; then
+    e2e_assert_eq "${_test##*::}" "ok" "ok"
+  else
+    e2e_assert_eq "${_test##*::}" "not ok" "ok"
+  fi
+done
+
+e2e_step "plant_a_volatile_edge" "Plant A: frob-analyze depends on fs-mbd"
+_inv_reset
+_inv_add_dep crates/frob-analyze/Cargo.toml 'fs-mbd = { path = "../../../frankensim/crates/fs-mbd", default-features = false }'
+_inv_lock A
+_inv_check_deps A "fsim.volatile-edge" "INV-SUITE-01" "frob-analyze -> fs-mbd"
+
+e2e_step "plant_b_reexport" "Plant B: frob-fsim re-exports a type of fs-mbd"
+_inv_reset
+_inv_public_api clean 0
+e2e_assert_eq "airlock_public_api_clean" "${E2E_LAST_EXIT}" "0"
+PLANTS_TOTAL=$((PLANTS_TOTAL + 1))
+printf '\n/// Planted by scripts/e2e/suite_deps_rules.sh.\npub use fs_mbd::articulated::ArticulatedModel;\n' \
+  >> "${INV_REPO}/crates/frob-fsim/src/lib.rs"
+_inv_public_api B 101
+_inv_verdict="missed"
+# shellcheck disable=SC2016 # the backticks belong to the message
+if grep -q '^frob_fsim::ArticulatedModel: names `fs_mbd::articulated::ArticulatedModel` (fs_mbd)$' \
+  "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}"; then
+  _inv_verdict="caught"
+fi
+if [ "${E2E_LAST_EXIT}" -eq 101 ] && [ "${_inv_verdict}" = "caught" ]; then
+  PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
+fi
+e2e_assert_eq "plant_B" "exit ${E2E_LAST_EXIT} public_api ${_inv_verdict}" "exit 101 public_api caught" --nc "NC-N33c-29-B"
+_inv_other_checks B
+e2e_assert_eq "plant_B_changes_no_other_check" "$(_inv_changed_checks B)" "none"
+
+e2e_step "plant_c_second_runtime" "Plant C: a dummy dependency of frob-verbs brings asupersync 0.5.0"
+_inv_reset
+_inv_package asupersync-0.5.0 asupersync 0.5.0 '[workspace]'
+_inv_package dummy-old-runtime dummy-old-runtime 0.1.0 '[workspace]
+
+[dependencies]
+asupersync = { path = "../asupersync-0.5.0" }'
+_inv_add_dep crates/frob-verbs/Cargo.toml 'dummy-old-runtime = { path = "../../../planted_crates/dummy-old-runtime" }'
+_inv_lock C
+_inv_asup="$(python3 - "${E2E_REPO_ROOT}/franken-stack.lock" <<'PY'
+import re, sys
+row = re.search(r'id = "FD-ASUP"\n.*?\nversion = "=([^"]+)"', open(sys.argv[1], encoding="utf-8").read(), re.S)
+print(row.group(1))
+PY
+)"
+_inv_check_deps C "asup.duplicate" "INV-SUITE-02" "core:frob (frob-cli)" "asupersync 0.5.0" "asupersync ${_inv_asup}" \
+  "frob-verbs -> dummy-old-runtime -> asupersync"
+if grep -q '"asup.v0_5_0"' "${INV_BASE}/C.check-deps.json"; then
+  e2e_assert_eq "plant_C_also_fires_the_deny_row" "asup.v0_5_0" "asup.v0_5_0"
+else
+  e2e_assert_eq "plant_C_also_fires_the_deny_row" "missing" "asup.v0_5_0"
+fi
+
+e2e_step "plant_d_two_sources" "Plant D: the pinned asupersync version from a second source"
+_inv_reset
+_inv_package "registry/asupersync-${_inv_asup}" asupersync "${_inv_asup}" ''
+printf '{"files":{}}\n' > "${INV_BASE}/planted_crates/registry/asupersync-${_inv_asup}/.cargo-checksum.json"
+_inv_package dummy-registry-runtime dummy-registry-runtime 0.1.0 "[workspace]
+
+[dependencies]
+asupersync = { version = \"=${_inv_asup}\", registry = \"planted\" }"
+cat >> "${INV_REPO}/.cargo/config.toml" <<EOF
+
+[registries.planted]
+index = "sparse+https://planted.invalid/index/"
+
+[source.planted]
+registry = "sparse+https://planted.invalid/index/"
+replace-with = "planted-directory"
+
+[source.planted-directory]
+directory = "${INV_BASE}/planted_crates/registry"
+EOF
+_inv_add_dep crates/frob-verbs/Cargo.toml 'dummy-registry-runtime = { path = "../../../planted_crates/dummy-registry-runtime" }'
+_inv_lock D
+_inv_check_deps D "asup.duplicate" "INV-SUITE-02" "core:frob (frob-cli)" "registry \`planted\`" \
+  "frob-verbs -> dummy-registry-runtime -> asupersync"
+
+e2e_step "plant_e_group" "Plant E: frob-verbs enables the multiphysics group it is not listed for"
+_inv_reset
+python3 - "${INV_REPO}/crates/frob-verbs/Cargo.toml" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = 'frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }'
+if text.count(old) != 1:
+    sys.exit(f"{path}: the frob-fsim line changed")
+path.write_text(text.replace(old, old.replace("optional", 'features = ["multiphysics"], optional')), encoding="utf-8")
+PY
+_inv_lock E
+_inv_check_deps E "fsim.group-not-allowed" "INV-SUITE-01" "frob-verbs" "multiphysics"
+
+e2e_step "plant_f_standalone_edge" "Plant F: frob-verbs depends on an fs-la admission probe"
+_inv_reset
+mkdir -p "${INV_REPO}/tests/admission/fs_la/src"
+cat > "${INV_REPO}/tests/admission/fs_la/Cargo.toml" <<'EOF'
+[package]
+name = "frob-probe-fs-la"
+version = "0.0.1"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+fs-la = { path = "../../../../frankensim/crates/fs-la", default-features = false }
+EOF
+printf '// planted probe\n' > "${INV_REPO}/tests/admission/fs_la/src/lib.rs"
+_inv_add_dep crates/frob-verbs/Cargo.toml 'frob-probe-fs-la = { path = "../../tests/admission/fs_la" }'
+_inv_lock F
+_inv_check_deps F "fsim.standalone-edge" "INV-SUITE-01" "frob-verbs -> frob-probe-fs-la" "tests/admission/fs_la"
 
 e2e_metric "plants_planted" "${PLANTS_TOTAL}" "count"
 e2e_metric "plants_caught" "${PLANTS_CAUGHT}" "count"

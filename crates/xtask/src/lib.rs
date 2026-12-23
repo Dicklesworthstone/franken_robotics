@@ -13,6 +13,7 @@ pub mod check_deps_exception;
 pub mod check_deps_ground;
 pub mod check_deps_json;
 pub mod check_deps_spark;
+pub mod check_deps_standalone;
 pub mod check_generated;
 pub mod check_layers;
 pub mod check_unsafe;

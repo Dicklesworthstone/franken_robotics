@@ -12,6 +12,8 @@ exclude = [
     "derive",
     "bindings",
     "worker",
+    "tests/admission",
+    "tools/oracle",
     "tools/pilots/docking_exact",
     "tools/pilots/foundry_tolerance",
     "tools/pilots/foundry_packet",

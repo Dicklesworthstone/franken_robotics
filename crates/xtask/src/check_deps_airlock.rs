@@ -89,6 +89,9 @@ impl BedrockDirectConfig {
     }
 }
 
+/// Package of the independent auditor binary `frob-verify` (L-9): it links no runtime at all.
+const AUDITOR_PACKAGE: &str = "frob-cert";
+
 /// Canonical default airlock groups of `frob-fsim` (excluding non-group build-mode features such as `mode-inproc`).
 const CANONICAL_DEFAULT_AIRLOCK_GROUPS: [&str; 3] = ["geometry", "ledger", "referee"];
 
@@ -164,11 +167,38 @@ impl BinaryAsupFact {
 /// is confirmed for that package alone via `cargo tree -p <pkg> -e normal,build --prefix depth`
 /// so workspace-wide feature unification never produces false positives. Fail-closed: if
 /// confirmation cannot run, the candidate is reported with `confirmed: false`.
+///
+/// The limit is one package, and none for the independent auditor (`frob-cert`).
 pub fn evaluate_binary_asupersync(
     ws: &WorkspaceRoot,
     declared_members: &[PackageMeta],
     resolved_default: &ResolvedWorkspace,
     resolved_all: Option<&ResolvedWorkspace>,
+    findings: &mut Vec<Finding>,
+) -> Vec<BinaryAsupFact> {
+    evaluate_binary_asupersync_with(
+        ws,
+        declared_members,
+        resolved_default,
+        resolved_all,
+        &mut |pkg_name, all_features| {
+            confirm_binary_asupersync_via_tree(ws, pkg_name, all_features)
+        },
+        findings,
+    )
+}
+
+/// `confirm(package, all_features)`: the `asupersync` packages that a build of that package alone
+/// links.
+pub type ConfirmBinary<'a> = dyn FnMut(&str, bool) -> Result<Vec<AsupInstance>, String> + 'a;
+
+/// The rule of [`evaluate_binary_asupersync`] with the per-package confirmation passed in.
+pub fn evaluate_binary_asupersync_with(
+    ws: &WorkspaceRoot,
+    declared_members: &[PackageMeta],
+    resolved_default: &ResolvedWorkspace,
+    resolved_all: Option<&ResolvedWorkspace>,
+    confirm: &mut ConfirmBinary<'_>,
     findings: &mut Vec<Finding>,
 ) -> Vec<BinaryAsupFact> {
     let members_by_id: BTreeMap<&str, &PackageMeta> = declared_members
@@ -212,14 +242,15 @@ pub fn evaluate_binary_asupersync(
                 )
             });
 
+        let limit = usize::from(pkg.name != AUDITOR_PACKAGE);
         let default_asups = collect_binary_asupersync_closure(resolved_default, pkg_id);
         let mut reported_duplicate = false;
-        let confirmed_default: Vec<AsupInstance> = if default_asups.len() > 1 {
+        let confirmed_default: Vec<AsupInstance> = if default_asups.len() > limit {
             let tree_res = tree_cache
                 .entry((pkg.name.clone(), false))
-                .or_insert_with(|| confirm_binary_asupersync_via_tree(ws, &pkg.name, false));
+                .or_insert_with(|| confirm(&pkg.name, false));
             match tree_res {
-                Ok(confirmed) if confirmed.len() > 1 => {
+                Ok(confirmed) if confirmed.len() > limit => {
                     reported_duplicate = true;
                     findings.push(build_asup_duplicate_finding(
                         ws,
@@ -263,7 +294,7 @@ pub fn evaluate_binary_asupersync(
             // metadata when confirmed present so machine-local paths never leak into facts.
             let tree_res = tree_cache
                 .entry((pkg.name.clone(), false))
-                .or_insert_with(|| confirm_binary_asupersync_via_tree(ws, &pkg.name, false));
+                .or_insert_with(|| confirm(&pkg.name, false));
             match tree_res {
                 Ok(confirmed) if confirmed.is_empty() => Vec::new(),
                 Ok(confirmed) if confirmed.len() > 1 => {
@@ -290,12 +321,12 @@ pub fn evaluate_binary_asupersync(
         // appear when optional features of this binary are turned on.
         if !reported_duplicate && let Some(ra) = resolved_all {
             let all_asups = collect_binary_asupersync_closure(ra, pkg_id);
-            if all_asups.len() > 1 {
+            if all_asups.len() > limit {
                 let tree_res = tree_cache
                     .entry((pkg.name.clone(), true))
-                    .or_insert_with(|| confirm_binary_asupersync_via_tree(ws, &pkg.name, true));
+                    .or_insert_with(|| confirm(&pkg.name, true));
                 match tree_res {
-                    Ok(confirmed) if confirmed.len() > 1 => {
+                    Ok(confirmed) if confirmed.len() > limit => {
                         findings.push(build_asup_duplicate_finding(
                             ws,
                             &pkg.name,
@@ -550,6 +581,8 @@ pub fn parse_cargo_tree_depth_asupersync(stdout: &str) -> Vec<AsupInstance> {
                     || inner.starts_with("https://")
                     || inner.starts_with("git+")
                     || inner.starts_with("registry+")
+                    // A registry other than crates.io is printed by its name.
+                    || inner.starts_with("registry `")
                 {
                     inner.to_owned()
                 } else {
@@ -596,20 +629,31 @@ fn build_asup_duplicate_finding(
     let err_suffix = confirm_error
         .map(|e| format!("; confirmation error: {e}"))
         .unwrap_or_default();
+    let (what, repair) = if pkg_name == AUDITOR_PACKAGE {
+        (
+            "`asupersync` packages; the independent auditor must link none",
+            format!("remove every dependency of `{pkg_name}`; `{bin_name}` stays on `std` alone"),
+        )
+    } else {
+        (
+            "distinct `asupersync` packages",
+            format!(
+                "align all dependencies of `{pkg_name}` onto the single `asupersync` package/source pinned in franken-stack.lock so `{bin_name}` links at most one `asupersync` runtime"
+            ),
+        )
+    };
     Finding {
         rule: RULE_ASUP_DUPLICATE,
         subject: format!("{}:{bin_name} ({pkg_name})", ws.name),
         path: rel_manifest.to_owned(),
         line: None,
         message: format!(
-            "binary `{bin_name}` (package `{pkg_name}`, workspace `{}`, mode `{mode}`, confirmed: {confirmed}) links {} distinct `asupersync` packages (INV-SUITE-02): {}{err_suffix}",
+            "binary `{bin_name}` (package `{pkg_name}`, workspace `{}`, mode `{mode}`, confirmed: {confirmed}) links {} {what} (INV-SUITE-02): {}{err_suffix}",
             ws.name,
             instances.len(),
             details.join("; ")
         ),
-        repair: format!(
-            "align all dependencies of `{pkg_name}` onto the single `asupersync` package/source pinned in franken-stack.lock so `{bin_name}` links at most one `asupersync` runtime"
-        ),
+        repair,
     }
 }
 
@@ -1089,31 +1133,7 @@ pub fn check_airlock_manifest_file(
         .ok_or_else(|| format!("{}: missing `[package].name`", manifest_path.display()))?
         .to_owned();
 
-    let mut deps = Vec::new();
-    for (section, kind) in [
-        ("dependencies", DepKind::Normal),
-        ("dev-dependencies", DepKind::Dev),
-        ("build-dependencies", DepKind::Build),
-    ] {
-        if let Some(tbl) = root.get(section).and_then(Value::as_table) {
-            parse_manifest_dep_section(tbl, kind, &mut deps);
-        }
-    }
-    if let Some(target_tbl) = root.get("target").and_then(Value::as_table) {
-        for (_, target_sp) in target_tbl.iter() {
-            if let Some(tt) = target_sp.value.as_table() {
-                for (section, kind) in [
-                    ("dependencies", DepKind::Normal),
-                    ("dev-dependencies", DepKind::Dev),
-                    ("build-dependencies", DepKind::Build),
-                ] {
-                    if let Some(tbl) = tt.get(section).and_then(Value::as_table) {
-                        parse_manifest_dep_section(tbl, kind, &mut deps);
-                    }
-                }
-            }
-        }
-    }
+    let deps = parse_manifest_deps(&root);
 
     let mut features = BTreeMap::new();
     if let Some(ftbl) = root.get("features").and_then(Value::as_table) {
@@ -1148,7 +1168,30 @@ pub fn check_airlock_manifest_file(
     Ok(findings)
 }
 
-fn parse_manifest_dep_section(tbl: &Table, kind: DepKind, out: &mut Vec<DeclaredDep>) {
+/// Every dependency entry of a manifest, `[target.*]` tables included. `path` stays as written.
+pub(crate) fn parse_manifest_deps(root: &Table) -> Vec<DeclaredDep> {
+    const SECTIONS: [(&str, DepKind); 3] = [
+        ("dependencies", DepKind::Normal),
+        ("dev-dependencies", DepKind::Dev),
+        ("build-dependencies", DepKind::Build),
+    ];
+    let targets = root.get("target").and_then(Value::as_table);
+    let per_target = targets
+        .into_iter()
+        .flat_map(Table::iter)
+        .filter_map(|(_, target)| target.value.as_table());
+    let mut deps = Vec::new();
+    for table in std::iter::once(root).chain(per_target) {
+        for (section, kind) in SECTIONS {
+            if let Some(entries) = table.get(section).and_then(Value::as_table) {
+                parse_manifest_dep_section(entries, kind, &mut deps);
+            }
+        }
+    }
+    deps
+}
+
+pub(crate) fn parse_manifest_dep_section(tbl: &Table, kind: DepKind, out: &mut Vec<DeclaredDep>) {
     for (dep_key, sp) in tbl.iter() {
         let mut actual_name = dep_key.clone();
         let mut rename = None;

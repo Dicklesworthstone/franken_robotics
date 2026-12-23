@@ -369,6 +369,13 @@ impl CheckReport {
                 out.push('\n');
             }
         }
+        if let Some(FactValue::Object(skipped)) = self.facts.get("workspaces_skipped") {
+            for (dir, reason) in skipped {
+                if let FactValue::Str(reason) = reason {
+                    let _ = writeln!(out, "skipped workspace {dir}: {reason}");
+                }
+            }
+        }
         if let (Some(FactValue::Array(crates)), Some(FactValue::Object(ws_total))) =
             (self.facts.get("crates"), self.facts.get("workspace_total"))
         {

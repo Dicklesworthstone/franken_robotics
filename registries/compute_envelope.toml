@@ -45,6 +45,23 @@ decision = "Owner, in the session that asked for the kitchen-realism Beads to be
 token = "owner-2026-12-11-long-runs"
 expires = "2027-03-31"
 
+[[request]]
+id = "R-E0-RCH-ICYMINK-2026-12-23"
+parent = ""
+packages = ["rch-icymink-20261223"]
+scope = "IcyMink's current FrankenRobotics session only, one remote-only RCH check at a time. Up to 43200 s waiting in the queue and up to 3600 s building. No extra compute or local fallback."
+admits = ["label:rch-icymink-20261223"]
+class = "E0"
+limits = { mem_gib = 16, cores = 8, wall_s_per_run = 46800, devices = 1 }
+not_approved_fallback = "run E0 (3600 s total)"
+open_question = ""
+status = "approved"
+approved_by = "owner"
+date = "2026-12-23"
+decision = "Owner, 2026-12-23 18:58 UTC, in response to the 12-hour RCH queue request with a one-hour build cap, 16 GiB and 8 cores, one request at a time, for this session only. \"Approve the longer queue wait only\""
+token = "owner-2026-12-23-icymink-rch-queue"
+expires = "2026-12-24"
+
 # Consolidated above-E0 work-package requests (N44-01 / RCB-02).
 # A request stays closed until explicitly approved by the owner. The amendment
 # for R15 below narrows one metered pilot. It does not ratify class E1.

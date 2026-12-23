@@ -7318,3 +7318,95 @@ fixture = "lean/tests/admission/controls.toml"
 due = "M5"
 state = "runnable"
 removed_check = "Bind the capsule environment to the exact Mathlib commit"
+
+# M1 Skeleton and Sinew. Use the plant identifiers of the chapter CX rows.
+[[control]]
+id = "NC-2699"
+seed = "GATE-SKEL-03"
+gate = ["GATE-SKEL-03"]
+kind = "mutation"
+target = "BD-109:cx-134"
+defect = "Rank the diff-drive wheel edit at a 12 mm lip by lever arm alone"
+expect = "The 60 to 75 mm radius edit is ranked as an improvement despite push over load falling from 0.750 to 0.646"
+feature = "cx-134"
+due = "M1"
+state = "obligation"
+removed_check = "Compare the push to load ratio at both wheel radii"
+
+[[control]]
+id = "NC-2700"
+seed = "GATE-SKEL-11"
+gate = ["GATE-SKEL-11"]
+kind = "mutation"
+target = "N14b-33:fold-offset-term"
+defect = "Drop the parallel-axis term when folding a welded child into its parent"
+expect = "The hand case returns 0.03 on all three diagonal entries and misses 0.09 kg m² on each transverse axis"
+feature = "fold-offset-term"
+due = "M1"
+state = "obligation"
+removed_check = "Translate the child's inertia to the parent frame before addition"
+
+[[control]]
+id = "NC-2701"
+seed = "GATE-SINEW-06"
+gate = ["GATE-SINEW-06"]
+kind = "mutation"
+target = "N15a-16:mutant-envelope-no-ellipse"
+defect = "Omit the voltage ellipse from the motor torque envelope"
+expect = "At 1.5 times base speed the envelope grants full peak torque instead of 59 percent"
+feature = "mutant-envelope-no-ellipse"
+due = "M1"
+state = "obligation"
+removed_check = "Intersect the current limit with the speed-dependent voltage ellipse"
+
+[[control]]
+id = "NC-2702"
+seed = "GATE-SINEW-07"
+gate = ["GATE-SINEW-07"]
+kind = "mutation"
+target = "BD-075:mutant-bus-clip-demand"
+defect = "Clip the requested bus power to the supply ceiling before solving the step"
+expect = "A demand above 7200 W completes a step with no brownout event"
+feature = "mutant-bus-clip-demand"
+due = "M1"
+state = "obligation"
+removed_check = "Test the original demand against the quadratic bus power ceiling"
+
+[[control]]
+id = "NC-2703"
+seed = "GATE-SINEW-07"
+gate = ["GATE-SINEW-07"]
+kind = "mutation"
+target = "N15b-03:mutant-battery-clip-soc"
+defect = "Clamp the state of charge to zero and keep supplying power"
+expect = "The exhausted cell supplies another step instead of producing FROB-REF-135"
+feature = "mutant-battery-clip-soc"
+due = "M1"
+state = "obligation"
+removed_check = "Stop discharge when the remaining charge cannot cover the step"
+
+[[control]]
+id = "NC-2704"
+seed = "GATE-SINEW-10"
+gate = ["GATE-SINEW-10"]
+kind = "mutation"
+target = "N15b-10:mutant-torque-box"
+defect = "Replace the coupled rotor torque image by independent joint limits"
+expect = "The one-rotor transmission accepts (1, -1) N m outside the span of (1, 1)"
+feature = "mutant-torque-box"
+due = "M1"
+state = "obligation"
+removed_check = "Test torque membership in the image of the transposed coupling"
+
+[[control]]
+id = "NC-2705"
+seed = "GATE-SINEW-10"
+gate = ["GATE-SINEW-10"]
+kind = "mutation"
+target = "N15b-11:mutant-rotor-diagonal"
+defect = "Discard the cross terms of the shared rotor's reflected inertia"
+expect = "The two velocity witnesses both return 1 J in place of 0 J and 2 J"
+feature = "mutant-rotor-diagonal"
+due = "M1"
+state = "obligation"
+removed_check = "Pull the full rotor inertia back through the joint coupling"

@@ -1167,7 +1167,7 @@ section = "14.15"
 threshold = "Each of the eighteen archetypes compiles, passes stages 1 to 6 of `design check` with no refusal, has the symmetry groups on file, and stands or rolls under its baseline controller at the milestone GATE-REFLEX-01 gives for it."
 milestone = "M1"
 tier = ["G1:host"]
-controls = []
+controls = ["NC-2699"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1296,11 +1296,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-01"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:1483289b598a708a2645ad400b4b141ac400d726ca7ca7c070a07dcab47e3f9f"
+claim_id = "clm:77718f3e82722c581c250e67d477deccd0712b581a1da9d00ba586597df34ce5"
 section = "15.14"
 threshold = "Known answers within 1%: stall torque, no-load speed, electrical and mechanical time constants of a DC motor step, thermal steady-state rise ΔT = P·R_th."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:referee"]
 controls = ["NC-1451"]
 
 [[gate.part]]
@@ -1359,11 +1359,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-04"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:88550dc2f7036c3a2d1047731030646e0e385f0031f7071b7e4b32a5bced39dc"
+claim_id = "clm:0491d7802a6247d06e9b040316b55275d7bb893548087d02e26f2040cadb15ab"
 section = "15.14"
 threshold = "The six cases of §15.6: breakaway within one step of τ_s/r; amplitude loss per cycle within 2% of 4·τ_c/k; drift at most ε·t; zero output motion inside the gap; loop width within 1% of β; closure speed and energy loss within 1%. Referee exact; batched tiers within their stated regularization."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:referee"]
 controls = ["NC-1449", "NC-1450"]
 
 [[gate.part]]
@@ -1386,11 +1386,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-05"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:ed6473fa5a5c247a3818ebd4b3dc96dd54091c7a4b111e7f8bd757bd18f30bf1"
+claim_id = "clm:67040f3f9718f811123e83f8d918cf15f4b35256a48c652f3501dd381d87a989"
 section = "15.14"
 threshold = "Thermal: equilibrium, time constant, critical current and time to limit within 0.5% of the closed forms of §15.7; the two-node condition; tangency under torque holding within 1%; the worked card's 20 A point admitted by the constant-resistance check and refused by the corrected one."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:host", "G1:referee"]
 controls = ["NC-1453"]
 
 [[gate.part]]
@@ -1404,12 +1404,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-06"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:0e6b4eff61b99a8fef6304e9702e0a8ba0e21077ce5a7842291fe55c86c74004"
+claim_id = "clm:4e3da9ffb2a5cd91e79d0b3a9880d79df059d2f6954c4387951fec958e61d5f2"
 section = "15.14"
 threshold = "The five closed forms of §15.8 within 0.5%; over 10⁴ random operating points the inscribed-circle envelope never exceeds the hexagon envelope."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G0:host", "G1:host"]
+controls = ["NC-2701"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1422,12 +1422,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-07"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:7550510f5ebbe9704b2827036d98d6300d5d4d4924db92abcf800be5fd6d6a03"
+claim_id = "clm:8a7286028918da5e4bb908b15360d94d257b413b79c3c8a7f4bb139b96ef2f9b"
 section = "15.14"
 threshold = "Battery and bus: the step response's drop and both time constants within 1%; the ceiling E²/(4·R) and the voltage at a given power within 0.1%; a demand above the ceiling produces a brownout event in 100 of 100 trials and never a completed step; exhaustion refuses."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host", "G1:referee", "G4:referee"]
+controls = ["NC-2702", "NC-2703"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1440,11 +1440,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-08"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:7ec851dac9b0cf2f7e5800073894b758e84b9698cc68fd2fc1e0c02a8a56d9b2"
+claim_id = "clm:400f2d6327f4dfb43e5199bcb7fcb80868cbc8ac897faebb83ebb2125dac68e2"
 section = "15.14"
 threshold = "Passivity and second law: over 10⁶ random operating points in all four quadrants every loss and every entropy production is nonnegative; the single-multiplier gear fixture refuses; every card in the catalog passes `actuator.check`."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G0:host"]
 controls = ["NC-1454"]
 
 [[gate.part]]
@@ -8189,11 +8189,11 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-MARROW-06"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:d7b8c55203043f9353475c945f3d7dd6ec4276f2e1533480e6ee264955e8be31"
+claim_id = "clm:4298940b16503935976d38fbc0e3ac9003aa9e5baa68f890db46999c789a5dc6"
 section = "13.11"
 threshold = "The spring fixture is exact to 10⁻¹² in double precision on the referee and within 10⁻⁵ relative on device tiers; snapshot, restore and teleport preserve k on 10⁴ random states; the mutant that omits k from the snapshot is caught by an energy jump of π² J; `sense.alias` returns the witness for a single-turn encoder and none for a multi-turn encoder."
 milestone = "M1"
-tier = ["unassigned"]
+tier = ["G1:referee"]
 controls = ["NC-1895", "NC-1896"]
 
 [[gate.part]]
@@ -8221,7 +8221,7 @@ section = "14.17"
 threshold = "On 10³ random trees with fixed joints the folded model's mass, first moment and pseudo-inertia equal the sums over the unfolded links exactly in rationals and to 10⁻¹² relative in double precision; forward dynamics of the folded model and of the unfolded model with the joints held as constraints on the referee agree to 10⁻⁹; every named attachment resolves to the same world pose at 100 random configurations. The hand case is exact, and the mutant without the offset term fails it. The `g1-reduced-30` profile reports its omissions, sums to 31.96314202 kg, and the 320 N fixture passes on it and fails on the full import."
 milestone = "M1"
 tier = ["G1:host", "G1:referee"]
-controls = []
+controls = ["NC-2700"]
 
 [[gate.part]]
 milestone = "M1"
@@ -8234,12 +8234,12 @@ recorded = { date = "", session = "", implemented_by = "" }
 id = "GATE-SINEW-10"
 kind = "convergence"
 claim = "known-answer"
-claim_id = "clm:5e2f93587fb43222bed31d9edd5b66adcd9917f8bb715e9fccb1460155a81754"
+claim_id = "clm:8e1b667a7dc8ad93e163de046b49d9f77d4017ad6f89cfe51034635721b82af2"
 section = "15.15"
 threshold = "The one-rotor table is exact: the envelope has one generator (1, 1) N·m, the command (1, −1) N·m is refused as outside the image, the reflected inertia is [[1, 1], [1, 1]] and the two energies are 0 J and 2 J; the diagonal mutant reports 1 J twice and fails. For 10³ random couplings with up to four motors and six joints the power τ_jointᵀ·q̇ equals τ_motorᵀ·θ̇ to 10⁻¹², and the mass matrix with pulled-back rotors equals the mass matrix of the model with explicit rotor coordinates to 10⁻¹⁰. The signed motion witness passes on every card of the catalog and fails on each card with its ratio negated."
 milestone = "M1"
-tier = ["unassigned"]
-controls = []
+tier = ["G1:host"]
+controls = ["NC-2704", "NC-2705"]
 
 [[gate.part]]
 milestone = "M1"

@@ -218,7 +218,6 @@ frob-design = { path = "../frob-design", optional = true }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }
 frob-kir = { path = "../frob-kir", default-features = false, optional = true }
 frob-lie = { path = "../frob-lie", optional = true }
-frob-mission = { path = "../frob-mission" }
 frob-scene = { path = "../frob-scene", optional = true }
 frob-verbs = { path = "../frob-verbs", default-features = false, optional = true }
 frob-worldmodel = { path = "../frob-worldmodel", optional = true }
@@ -243,6 +242,7 @@ frob-kir = { path = "../frob-kir", default-features = false }
 frob-lemma = { path = "../frob-lemma" }
 frob-lie = { path = "../frob-lie", default-features = false, features = ["testkit"] }
 frob-lifecycle = { path = "../frob-lifecycle" }
+frob-mission = { path = "../frob-mission" }
 frob-nemesis = { path = "../frob-nemesis" }
 frob-scene = { path = "../frob-scene", default-features = false }
 frob-shield = { path = "../frob-shield" }

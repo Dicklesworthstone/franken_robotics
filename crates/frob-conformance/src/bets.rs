@@ -39,9 +39,6 @@ use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
 use crate::tenfold::stratum::StratumId;
 
-#[path = "bets/evidence.rs"]
-pub mod evidence;
-
 /// Schema identifier of `crates/frob-conformance/registry/bets.toml`.
 pub const BETS_SCHEMA: &str = "frob.bets/1";
 
@@ -1655,10 +1652,9 @@ pub struct GatePartRecord {
     pub advantage_not_established: bool,
     pub schedule: Option<ScheduleReading>,
     pub class_observations: BTreeMap<String, ClassObservation>,
-    /// The only on-disk source of typed quantities. The measured text is for display.
-    pub receipt: String,
-    /// A missing or invalid citation is never a table of zero confirmations.
-    pub evidence_error: Option<String>,
+    /// A receipt reference without its class table is different from a
+    /// published table in which every stratum was skipped (N40-16, step 6).
+    pub class_report_pending: bool,
 }
 
 impl Default for GatePartRecord {
@@ -1676,8 +1672,7 @@ impl Default for GatePartRecord {
             advantage_not_established: false,
             schedule: None,
             class_observations: BTreeMap::new(),
-            receipt: String::new(),
-            evidence_error: None,
+            class_report_pending: false,
         }
     }
 }
@@ -1781,25 +1776,9 @@ pub struct GateSnapshot {
 impl GateSnapshot {
     /// Load `registries/gates.toml` from disk.
     pub fn from_path(path: &Path) -> Result<Self, GateSnapshotError> {
-        let root = path
-            .parent()
-            .and_then(Path::parent)
-            .unwrap_or(Path::new("."));
-        let bets = evidence::registry(root).map_err(GateSnapshotError::Io)?;
-        Self::from_path_with_bets(path, root, &bets)
-    }
-
-    /// Load an alternate register with an explicit root for its content-addressed files.
-    pub fn from_path_with_bets(
-        path: &Path,
-        root: &Path,
-        bets: &BetRegister,
-    ) -> Result<Self, GateSnapshotError> {
         let bytes = fs::read(path)
             .map_err(|e| GateSnapshotError::Io(format!("cannot read `{}`: {e}", path.display())))?;
-        let mut snapshot = Self::from_bytes(&bytes)?;
-        snapshot.resolve_receipts(root, bets);
-        Ok(snapshot)
+        Self::from_bytes(&bytes)
     }
 
     /// Parse `registries/gates.toml` (`frob.gates/1`) strictly via `frob_core::registry::toml`.
@@ -2070,6 +2049,19 @@ fn parse_gate_part(
             }
         }
     }
+    // Also parse key=value tokens embedded in `measured` (e.g. "metal_throughput_ratio_vs_4090=0.22").
+    for tok in measured.split([',', ';', ' ']) {
+        if let Some((k, v)) = tok.split_once('=') {
+            let k = k.trim();
+            let v = v.trim();
+            if !k.is_empty() && !v.is_empty() && ExactNum::parse(v).is_ok() {
+                measured_values
+                    .entry(k.to_owned())
+                    .or_insert_with(|| v.to_owned());
+            }
+        }
+    }
+
     let tenfold_verdict = ptbl
         .get("tenfold_verdict")
         .and_then(Value::as_str)
@@ -2145,8 +2137,7 @@ fn parse_gate_part(
         }
     }
 
-    let receipt = ptbl.get("receipt").and_then(Value::as_str).unwrap_or("");
-    let mut part = GatePartRecord {
+    Ok(GatePartRecord {
         milestone,
         status,
         measured,
@@ -2159,14 +2150,12 @@ fn parse_gate_part(
         advantage_not_established,
         schedule,
         class_observations,
-        receipt: receipt.to_owned(),
-        evidence_error: None,
-    };
-    if !receipt.is_empty() {
-        // Inline values support pure unit fixtures only. They cannot replace a citation.
-        part.clear_readings("receipt has not been verified".to_owned());
-    }
-    Ok(part)
+        class_report_pending: ptbl.get("classes").is_none()
+            && ptbl
+                .get("receipt")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty()),
+    })
 }
 
 // ============================================================================
@@ -2435,7 +2424,7 @@ fn tournament_verdict(
     let result = gates.gates.get(&clause.source).and_then(|gate| {
         let part = gate.latest_part(Some(due))?;
         (part.milestone == due
-            && part.evidence_error.is_none()
+            && !part.class_report_pending
             && matches!(part.status, GateStatus::Pass | GateStatus::Fail))
         .then_some((gate, part))
     });
@@ -2448,12 +2437,7 @@ fn tournament_verdict(
                 .iter()
                 .any(|k| gates.kills.get(k).is_some_and(|k| k.fired)))
         .then(|| Verdict::Untested {
-            reason: gates
-                .gates
-                .get(&clause.source)
-                .and_then(|gate| gate.latest_part(Some(due)))
-                .and_then(|p| p.evidence_error.clone())
-                .unwrap_or_else(|| format!("{} has no class report at {due}", clause.source)),
+            reason: format!("{} has no class report at {due}", clause.source),
         });
     };
     let mut confirmed = 0_i64;
@@ -2511,7 +2495,6 @@ fn passed_with_control(gates: &GateSnapshot, id: &str, at: Option<&str>) -> bool
     gates.gates.get(id).is_some_and(|gate| {
         gate.latest_part(at).is_some_and(|p| {
             p.status == GateStatus::Pass
-                && p.evidence_error.is_none()
                 && gate.part_has_caught_control(p)
                 && !is_session_implementer(&p.recorded_session, &p.implemented_by)
         })
@@ -2570,6 +2553,7 @@ fn evaluate_single(
 
     // C. Collect measured values across due deciding gates (and class observation when scoped).
     let mut measured_by_gate_and_qty: BTreeMap<(&str, &str), String> = BTreeMap::new();
+    let mut measured_by_qty: BTreeMap<&str, String> = BTreeMap::new();
     let mut tenfold_verdict: Option<TenfoldStratumVerdict> = None;
     let mut advantage_not_established = false;
     let mut unverified = None;
@@ -2581,28 +2565,33 @@ fn evaluate_single(
         let Some(p) = g.latest_part(current_milestone) else {
             continue;
         };
-        if p.status == GateStatus::Killed && !fired_kills.contains(gid) {
-            fired_kills.push(gid.clone());
-        }
-        if !matches!(p.status, GateStatus::Pass | GateStatus::Fail) {
-            continue;
-        }
-        if let Some(error) = &p.evidence_error {
-            unverified.get_or_insert_with(|| error.clone());
-            continue;
-        }
-        if let Some(obs) = class_filter.and_then(|name| p.class_observations.get(name))
-            && !matches!(
-                obs.status.unwrap_or(p.status),
-                GateStatus::Pass | GateStatus::Fail
-            )
-        {
-            continue;
+        if matches!(bet.id.as_str(), "BET-13" | "BET-14" | "BET-17") {
+            if !matches!(p.status, GateStatus::Pass | GateStatus::Fail) {
+                continue;
+            }
+            if p.class_report_pending
+                && matches!(
+                    gid.as_str(),
+                    "GATE-TENFOLD-06" | "GATE-TENFOLD-07" | "GATE-TENFOLD-13" | "GATE-CORTEX-12"
+                )
+            {
+                unverified = Some(format!("{gid} needs its class report"));
+                continue;
+            }
+            if let Some(obs) = class_filter.and_then(|name| p.class_observations.get(name))
+                && !matches!(
+                    obs.status.unwrap_or(p.status),
+                    GateStatus::Pass | GateStatus::Fail
+                )
+            {
+                continue;
+            }
         }
         if let Some(cname) = class_filter {
             if let Some(obs) = p.class_observations.get(cname) {
                 for (q, v) in &obs.measured_values {
                     measured_by_gate_and_qty.insert((gid.as_str(), q.as_str()), v.clone());
+                    measured_by_qty.insert(q.as_str(), v.clone());
                 }
                 if obs.tenfold_verdict.is_some() {
                     tenfold_verdict = obs.tenfold_verdict;
@@ -2611,9 +2600,10 @@ fn evaluate_single(
                     advantage_not_established = true;
                 }
             }
-        } else if !bet.per_class {
+        } else {
             for (q, v) in &p.measured_values {
                 measured_by_gate_and_qty.insert((gid.as_str(), q.as_str()), v.clone());
+                measured_by_qty.insert(q.as_str(), v.clone());
             }
             if p.tenfold_verdict.is_some() {
                 tenfold_verdict = p.tenfold_verdict;
@@ -2627,12 +2617,12 @@ fn evaluate_single(
     // D. Special BET-13 ten-fold reading (N00-28 §3):
     //    `withdrawn` falsifies this class; `measured` (ratio 3..10) stays `Untested` printing ratio;
     //    `Held` requires `ten-fold` verdict plus passing gated controls.
-    let tenfold_ratio = measured_by_gate_and_qty.get(&("GATE-TENFOLD-06", "tenfold_ratio"));
     if bet.id == "BET-13" {
         if tenfold_verdict == Some(TenfoldStratumVerdict::Withdrawn) {
-            let ratio_str = tenfold_ratio
+            let ratio_str = measured_by_qty
+                .get("tenfold_ratio")
                 .cloned()
-                .unwrap_or_else(|| "withdrawn".to_owned());
+                .unwrap_or_else(|| "<3".to_owned());
             let mut clauses = Vec::new();
             if let Some(cl) = bet.falsifier.first() {
                 clauses.push(cl.fired(ratio_str));
@@ -2644,17 +2634,18 @@ fn evaluate_single(
                 fallback_in_force: fb,
             };
         }
-        if tenfold_verdict == Some(TenfoldStratumVerdict::Measured)
-            && fired_kills.is_empty()
-            && let Some(ratio) = tenfold_ratio
-        {
+        if tenfold_verdict == Some(TenfoldStratumVerdict::Measured) && fired_kills.is_empty() {
+            let ratio = measured_by_qty
+                .get("tenfold_ratio")
+                .cloned()
+                .unwrap_or_else(|| "3..10".to_owned());
             // Still falsify if measured ratio is strictly < 3.
-            if let Ok(r) = ExactNum::parse(ratio)
+            if let Ok(r) = ExactNum::parse(&ratio)
                 && r < ExactNum::from_int(3)
             {
                 let cl = &bet.falsifier[0];
                 return Verdict::Falsified {
-                    clauses: vec![cl.fired(ratio.clone())],
+                    clauses: vec![cl.fired(ratio)],
                     kill_gates: fired_kills,
                     fallback_in_force: kill_fallback
                         .unwrap_or_else(|| bet.fallback_summary().to_owned()),
@@ -2669,40 +2660,44 @@ fn evaluate_single(
     // E. A validity gate authorizes a reading in either direction. The wrong
     // gate cannot supply a value, even if it happens to use the same key.
     let mut fired_clauses = Vec::new();
-    let mut missing = None;
+    let mut missing_rank = None;
     for cl in &bet.falsifier {
         if cl.whole_bet_due.is_some() {
             continue;
         }
-        // A later gate is not due. A pending or blocked gate keeps its own
-        // status below. Free text and same-name readings elsewhere cannot
-        // take the place of this source's measurement.
-        if !gates
-            .gates
-            .get(&cl.source)
-            .and_then(|g| g.latest_part(current_milestone))
-            .is_some_and(|p| matches!(p.status, GateStatus::Pass | GateStatus::Fail))
+        let recorded = measured_by_gate_and_qty.get(&(cl.source.as_str(), cl.quantity.as_str()));
+        let raw_val = if let Some(gate) = &cl.validity_gate {
+            if recorded.is_some() && !passed_with_control(gates, gate, current_milestone) {
+                unverified = Some(format!("{} needs a passed {gate}", cl.source));
+                continue;
+            }
+            if recorded.is_none() && measured_by_qty.contains_key(cl.quantity.as_str()) {
+                unverified = Some(format!("{} must be recorded at {}", cl.quantity, cl.source));
+                continue;
+            }
+            recorded
+        } else if bet.id == "BET-17"
+            || (bet.id == "BET-14" && cl.quantity == "incumbent_recovery_ratio")
         {
-            continue;
-        }
-        let raw_val = measured_by_gate_and_qty.get(&(cl.source.as_str(), cl.quantity.as_str()));
-        if let Some(gate) = &cl.validity_gate
-            && raw_val.is_some()
-            && !passed_with_control(gates, gate, current_milestone)
-        {
-            unverified = Some(format!("{} needs a passed {gate}", cl.source));
-            continue;
-        }
+            recorded
+        } else {
+            recorded.or_else(|| measured_by_qty.get(cl.quantity.as_str()))
+        };
         let measurement = raw_val.and_then(|v| ExactNum::parse(v).ok());
-        let valid = measurement.is_some_and(|v| match cl.quantity.as_str() {
-            "top10_survivor_count" => v.den() == 1 && (0..=10).contains(&v.num()),
-            "winner_discarded_count" => v.den() == 1 && v.num() >= 0,
-            "kendall_tau_lower_bound" => (-v.den()..=v.den()).contains(&v.num()),
-            _ => true,
-        });
-        if !valid {
-            missing.get_or_insert(cl);
-            continue;
+        if bet.id == "BET-17" {
+            // Rank agreement is per class. Aggregate or incomplete reports
+            // cannot establish it, but another observed clause can refute it.
+            let valid = class_filter.is_some()
+                && measurement.is_some_and(|v| match cl.quantity.as_str() {
+                    "top10_survivor_count" => v.den() == 1 && (0..=10).contains(&v.num()),
+                    "winner_discarded_count" => v.den() == 1 && v.num() >= 0,
+                    "kendall_tau_lower_bound" => (-v.den()..=v.den()).contains(&v.num()),
+                    _ => true,
+                });
+            if !valid {
+                missing_rank.get_or_insert(cl);
+                continue;
+            }
         }
         if let (Some(val_str), Some(meas)) = (raw_val, measurement)
             && let Ok(thresh) = ExactNum::parse(&cl.threshold)
@@ -2730,12 +2725,6 @@ fn evaluate_single(
     if bet.id == "BET-14" && advantage_not_established {
         return Verdict::Untested {
             reason: "engine advantage over ablation arm not established".to_owned(),
-        };
-    }
-    if let Some(cl) = missing {
-        let scope = if bet.per_class { " (per-class)" } else { "" };
-        return Verdict::Untested {
-            reason: format!("{} is not recorded at {}{scope}", cl.quantity, cl.source),
         };
     }
 
@@ -2812,13 +2801,15 @@ fn evaluate_single(
                     .find(|c| {
                         c.source == gid
                             && c.gate_threshold.is_some()
-                            && measured_by_gate_and_qty.contains_key(&(gid, c.quantity.as_str()))
+                            && (measured_by_gate_and_qty.contains_key(&(gid, c.quantity.as_str()))
+                                || measured_by_qty.contains_key(c.quantity.as_str()))
                     })
                     .or_else(|| {
                         bet.falsifier.iter().find(|c| {
                             c.source == gid
-                                && measured_by_gate_and_qty
+                                && (measured_by_gate_and_qty
                                     .contains_key(&(gid, c.quantity.as_str()))
+                                    || measured_by_qty.contains_key(c.quantity.as_str()))
                         })
                     })
                     .or_else(|| {
@@ -2831,6 +2822,7 @@ fn evaluate_single(
                     .and_then(|c| {
                         measured_by_gate_and_qty
                             .get(&(gid, c.quantity.as_str()))
+                            .or_else(|| measured_by_qty.get(c.quantity.as_str()))
                             .cloned()
                     })
                     .unwrap_or_else(|| p.measured.clone());
@@ -2904,9 +2896,14 @@ fn evaluate_single(
         };
     }
 
+    if let Some(cl) = missing_rank {
+        return Verdict::Untested {
+            reason: format!("{} needs a valid per-class {}", cl.source, cl.quantity),
+        };
+    }
     // For BET-13 without explicit `ten-fold` token, verify ratio >= 10 before granting `Held`.
     if bet.id == "BET-13" && tenfold_verdict != Some(TenfoldStratumVerdict::TenFold) {
-        if let Some(ratio_str) = tenfold_ratio
+        if let Some(ratio_str) = measured_by_qty.get("tenfold_ratio")
             && let Ok(r) = ExactNum::parse(ratio_str)
             && r < ExactNum::from_int(10)
         {
@@ -4167,7 +4164,7 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
             return Err(3);
         }
     };
-    let gates = match GateSnapshot::from_path_with_bets(&resolved_gates, &base_root, &bets) {
+    let gates = match GateSnapshot::from_path(&resolved_gates) {
         Ok(g) => g,
         Err(e) => {
             let _ = writeln!(stderr, "bets: {e}");

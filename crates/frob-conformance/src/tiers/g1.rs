@@ -404,7 +404,6 @@ fn observe(
                 result.synthetic = synthetic;
                 result.determinism = determinism;
                 result.measured = measured.map(|m| ReceiptMeasured {
-                    class: m.class,
                     parity: m.parity,
                     name: m.name,
                     value: m.value,

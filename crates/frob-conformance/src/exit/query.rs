@@ -29,7 +29,7 @@ use crate::gates_v0::GATES_PATH;
 use crate::pilots::{PILOTS_PATH, PilotRegister, PilotResult, load_register};
 use crate::register::bets::{
     BetDecisionContext, BetGateCitation, BetsExitSection, evaluate_bets_for_exit,
-    snapshot_from_register_at,
+    snapshot_from_register,
 };
 use crate::register::kill::{
     AmendmentField, KillDecision, KillDueContext, KillDueStatus, KillMode, KillOutcome, ScopeKind,
@@ -1363,12 +1363,7 @@ pub fn query_exit_in_memory(
     // Evaluate the "Bets" exit section and checks (a)-(d) when the bet register is provided
     // (`N40-31` §3 & §4).
     let bets_section = opts.bets.map(|bet_reg| {
-        let gates_snap = snapshot_from_register_at(
-            register,
-            exit_ms,
-            opts.root.unwrap_or(Path::new(".")),
-            Some(bet_reg),
-        );
+        let gates_snap = snapshot_from_register(register, exit_ms);
         let mut variant_map = BTreeMap::new();
         if let Some(v) = active_variant {
             for vg in &v.gates {

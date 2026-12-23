@@ -2172,7 +2172,6 @@ pub fn write_doctrine_structure_receipt(
             site: Site::Host,
             outcome: if d4_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
-                class: None,
                 parity: None,
                 name: "relations_blake3".to_owned(),
                 value: report.hashes.relations_blake3.clone(),
@@ -2193,7 +2192,6 @@ pub fn write_doctrine_structure_receipt(
             site: Site::Host,
             outcome: if d9_ok { "pass" } else { "fail" }.to_owned(),
             measured: Some(ReceiptMeasured {
-                class: None,
                 parity: None,
                 name: "counterexamples_blake3".to_owned(),
                 value: report.hashes.counterexamples_blake3.clone(),

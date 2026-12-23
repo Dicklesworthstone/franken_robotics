@@ -227,7 +227,6 @@ fn entry_ok(id: &str, val: &str, unit: &str) -> ReceiptEntry {
         site: Site::Host,
         outcome: "pass".to_owned(),
         measured: Some(ReceiptMeasured {
-            class: None,
             parity: None,
             name: "rho".to_owned(),
             value: val.to_owned(),
@@ -404,100 +403,6 @@ fn hygiene_gate_refuses_a_partial_selection() {
     );
     assert!(err.detail.contains("par:oracle-fixtures@host"));
     assert_eq!(fs::read(&gates).unwrap(), before);
-}
-
-#[test]
-fn receipt_class_is_optional_canonical_and_digest_bound() {
-    let mut rec = make_receipt(
-        &"a".repeat(40),
-        Tier::G1KnownAnswers,
-        "GATE-REFLEX-02",
-        "pass",
-        vec![],
-        vec![entry_ok("ka:wheel", "0.79", "fraction")],
-    );
-    let old = rec.to_canonical_bytes().expect("legacy receipt");
-    assert!(std::str::from_utf8(old.as_bytes()).unwrap().contains(
-        r#""measured":{"name":"rho","threshold":"<= 0.95","unit":"fraction","value":"0.79"}"#
-    ));
-    assert_eq!(
-        GauntletReceipt::from_canonical_bytes(old.as_bytes()).unwrap(),
-        rec
-    );
-    rec.entries[0].measured.as_mut().unwrap().class = Some("quadruped".to_owned());
-    let scoped = rec.to_canonical_bytes().expect("class receipt");
-    assert_ne!(hash_blob(old.as_bytes()), hash_blob(scoped.as_bytes()));
-    assert_eq!(
-        GauntletReceipt::from_canonical_bytes(scoped.as_bytes()).unwrap(),
-        rec
-    );
-    for bad in ["", " quadruped", "quad\nruped"] {
-        rec.entries[0].measured.as_mut().unwrap().class = Some(bad.to_owned());
-        assert!(rec.to_canonical_bytes().is_err(), "invalid class {bad:?}");
-    }
-}
-
-#[test]
-fn recorder_requires_bet_quantity_unit_and_class_before_writing() {
-    use frob_conformance::bets::{Verdict, evidence, verdict_at};
-    use frob_conformance::register::bets::snapshot_from_register_at;
-    let repo = ScratchRepo::new("bet-receipt", &["session:s1"]);
-    let gate = "GATE-REFLEX-02";
-    let initial = std_gate_toml(gate, "known-answer", CLAIM_A, "\"NC-0001\", \"NC-0002\"")
-        .replace("M0", "M3");
-    let gates = repo.write_gates(&initial);
-    repo.write_controls(&std_controls_two().replace("GATE-TEST-01", gate));
-    let mut receipt = make_receipt(
-        &repo.head,
-        Tier::G1KnownAnswers,
-        gate,
-        "pass",
-        vec![
-            ctrl("NC-0001", gate, ControlRunOutcome::Caught),
-            ctrl("NC-0002", gate, ControlRunOutcome::Caught),
-        ],
-        vec![entry_ok("ka:wheel", "0.79", "fraction")],
-    );
-    let quantity = "baseline_traverse_fraction";
-    for (name, unit, class, why) in [
-        ("unrelated", "fraction", Some("quadruped"), "needs"),
-        (quantity, "percent", Some("quadruped"), "unit mismatch"),
-        (quantity, "fraction", None, "class"),
-        (quantity, "fraction", Some("unregistered"), "class"),
-    ] {
-        let m = receipt.entries[0].measured.as_mut().unwrap();
-        m.name = name.to_owned();
-        m.unit = unit.to_owned();
-        m.class = class.map(str::to_owned);
-        let (_, hash) = repo.write_receipt(&receipt);
-        let err = record_gate(&base_opts(&repo, gate, hash.clone(), "session:s2"))
-            .expect_err("invalid bet observations must not be recorded");
-        assert_eq!(err.reason, "bet-measurement-invalid", "{err:?}");
-        for word in ["BET-06", gate, quantity, why] {
-            assert!(err.detail.contains(word), "{word} missing from {err:?}");
-        }
-        assert_eq!(fs::read_to_string(&gates).unwrap(), initial);
-        assert!(
-            !repo
-                .root
-                .join(format!("receipts/gates/{hash}.json"))
-                .exists()
-        );
-    }
-    receipt.entries[0].measured.as_mut().unwrap().class = Some("quadruped".to_owned());
-    let (_, hash) = repo.write_receipt(&receipt);
-    let out = record_gate(&base_opts(&repo, gate, hash.clone(), "session:s2")).expect("record");
-    assert_eq!(out.part.status, Status::Pass);
-    assert_eq!(out.part.receipt, hash);
-    let register =
-        parse_register_bytes(&fs::read(gates).unwrap(), "registries/gates.toml").unwrap();
-    let bets = evidence::registry(&repo.root).unwrap();
-    let snap = snapshot_from_register_at(&register, "M3", &repo.root, Some(&bets));
-    let result = verdict_at(bets.get("BET-06").unwrap(), &snap, Some("M3"));
-    assert!(
-        matches!(&result, Verdict::HeldInPart { classes } if classes["quadruped"].is_falsified()),
-        "{result:?}"
-    );
 }
 
 #[test]

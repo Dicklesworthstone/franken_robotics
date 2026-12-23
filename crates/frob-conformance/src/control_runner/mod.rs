@@ -19,16 +19,14 @@
 //! (`(workspace, fn(&Control) -> ControlLine)`), returning [`ControlStatus::Stale`] when
 //! no driver is registered for that workspace.
 
-pub mod augur;
 pub mod examples;
 mod geometry;
 pub mod guard;
 pub mod history;
 pub mod ka3_constructions;
-pub mod lemma;
+mod lemma;
 pub mod mutation;
 pub mod register_ka;
-pub mod revalidation;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -1439,20 +1437,8 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
-    if fx_rel == augur::FIXTURE {
-        return augur::evaluate(ctrl, &config.workspace_root, &text);
-    }
-    if fx_rel == augur::HULL {
-        return augur::evaluate_hull(ctrl, &text);
-    }
     if fx_rel == lemma::FIXTURE {
         return lemma::evaluate(ctrl, &config.workspace_root, &text);
-    }
-    if lemma::FLAG_FIXTURES.contains(&fx_rel) {
-        return lemma::evaluate_export(ctrl, &text);
-    }
-    if fx_rel == revalidation::FIXTURE {
-        return revalidation::evaluate(ctrl, &text);
     }
     if ctrl.target == "frob-conformance::known_answers::evaluate_row" {
         return crate::tiers::g1::plant(&config.workspace_root, &ctrl.id, &text);

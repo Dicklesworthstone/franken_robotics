@@ -248,7 +248,6 @@ fn synthetic_entry(id: &str) -> ReceiptEntry {
         site: Site::Host,
         outcome: "pass".to_owned(),
         measured: Some(ReceiptMeasured {
-            class: None,
             parity: None,
             name: "wheel_loop_radii_measured_and_target".to_owned(),
             value: "0.9207/1.4820".to_owned(),
@@ -275,7 +274,6 @@ fn dev_oracle_entry(id: &str) -> ReceiptEntry {
         site: Site::Host,
         outcome: "pass".to_owned(),
         measured: Some(ReceiptMeasured {
-            class: None,
             parity: Some(comp),
             name: "pilot_margin".to_owned(),
             value: "0.02".to_owned(),
@@ -295,7 +293,6 @@ fn real_entry(id: &str) -> ReceiptEntry {
         site: Site::Referee,
         outcome: "pass".to_owned(),
         measured: Some(ReceiptMeasured {
-            class: None,
             parity: None,
             name: "bench_residual".to_owned(),
             value: "0.004".to_owned(),

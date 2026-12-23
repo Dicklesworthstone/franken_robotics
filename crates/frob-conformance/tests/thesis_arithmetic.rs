@@ -28,42 +28,7 @@ use frob_conformance::thesis::report::{
     ceilings_side_by_side,
 };
 
-#[path = "support/ka_part0_8_controls.rs"]
-mod ka_part0_8_controls;
-
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
-
-#[test]
-fn ceiling_filter_selects_all_seven_calculators_with_their_controls() {
-    use frob_conformance::tiers::{Milestone, RunOptions, builtins, select_entries};
-
-    let table = builtins::g1_table()
-        .and_then(ka_part0_8_controls::extend)
-        .expect("G1 ceiling table");
-    let opts = RunOptions {
-        filter: Some("GATE-TENFOLD-09".to_owned()),
-        milestone: Milestone::M1,
-        ..RunOptions::from_env()
-    };
-    let selected = select_entries(&table, &opts).expect("ceiling gate filter");
-    let rows: Vec<_> = selected
-        .entries
-        .iter()
-        .map(|entry| (entry.id, entry.controls))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            ("ka:KA-009@host", &["NC-0665"][..]),
-            ("ka:KA-010@host", &["NC-0666"][..]),
-            ("ka:KA-011@host", &["NC-0667"][..]),
-            ("ka:KA-012@host", &["NC-0668"][..]),
-            ("ka:KA-013@host", &["NC-0669"][..]),
-            ("ka:KA-015@host", &["NC-0670"][..]),
-            ("ka:KA-016@host", &["NC-0671"][..]),
-        ]
-    );
-}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

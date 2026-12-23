@@ -1,6 +1,6 @@
 //! Host observations for the mission and sensing constructions.
 //! A host result supplies neither an auditor verdict nor a runnable control.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use frob_conformance::compendium::{
     d5::MatQ,
@@ -8,12 +8,18 @@ use frob_conformance::compendium::{
     d8::SplitMix64,
     rat::{Rat, r, ri},
 };
-use frob_conformance::control_runner::revalidation::{delivery_witness, docking_query as query};
 use frob_conformance::tiers::{
     Budget, Ctx, Entry, Measured, Milestone, Outcome, Site, TableError, Tier, TierTable,
 };
-use frob_core::evidence::DetClass;
+use frob_core::{
+    evidence::DetClass,
+    id::hash_blob,
+    proof::{CellRef, ProofRef},
+};
 use frob_lie::{LieError, So3, So3Ops, So3Tangent, Vec3};
+use frob_mission::revalidate::{
+    Amendment, FieldRef, Provenance, RevalidationIndex, RevalidationScope, missing_dependencies,
+};
 
 fn exact(name: &str, observed: String, expected: &str) -> Outcome {
     if observed != expected {
@@ -23,6 +29,17 @@ fn exact(name: &str, observed: String, expected: &str) -> Outcome {
         measured: Some(Measured::exact(name, observed, "exact", expected)),
         determinism: Some(DetClass::D0Exact),
         synthetic: true,
+    }
+}
+
+fn query(eps: Rat, packet_on_time: bool) -> d6::DockingQuery {
+    d6::DockingQuery {
+        u_max: r(3, 4),
+        eps,
+        gains: vec![ri(1), ri(2)],
+        packet_on_time,
+        pos_tol: ri(0),
+        require_v2_nonneg: false,
     }
 }
 
@@ -285,19 +302,65 @@ fn sets(_: &mut Ctx) -> Outcome {
 }
 
 fn stale_verdict(_: &mut Ctx) -> Outcome {
-    match delivery_witness(true) {
-        Ok(false) => {}
-        Ok(true) => return Outcome::fail("complete delivery support retained a stale verdict"),
-        Err(error) => return Outcome::fail(error),
+    let delivery = FieldRef::new("packet.on_time").unwrap();
+    let noise = FieldRef::new("packet.noisy").unwrap();
+    let before = BTreeMap::from([(delivery.clone(), true), (noise.clone(), false)]);
+    let mut after = before.clone();
+    after.insert(delivery.clone(), false);
+    let evaluate = |inputs: &BTreeMap<FieldRef, bool>| {
+        let eps = if inputs[&noise] { r(3, 8) } else { ri(0) };
+        d6::docking_query_feasible(&query(eps, inputs[&delivery]))
+    };
+    let baseline = evaluate(&before);
+    let fresh = evaluate(&after);
+    if !baseline || fresh {
+        return Outcome::fail("moving delivery past the decision must reverse docking");
     }
-    match delivery_witness(false) {
-        Ok(caught) => exact(
-            "omitted dependencies caught",
-            usize::from(caught).to_string(),
-            "1",
-        ),
-        Err(error) => Outcome::fail(error),
+    let edit = Amendment::between(hash_blob(b"on-time"), hash_blob(b"late"), &before, &after);
+    let cell = CellRef::new("docking").unwrap();
+    let mut caught = BTreeSet::new();
+    for omit in [false, true] {
+        let mut fields = BTreeSet::from([noise.clone(), delivery.clone()]);
+        if omit {
+            fields.remove(&delivery);
+        }
+        let proof = ProofRef::new("packet-policy").unwrap();
+        let claim = (cell.clone(), Provenance::product(fields.iter().cloned()));
+        let index = RevalidationIndex::new(edit.from_id, BTreeMap::from([(proof, claim)]));
+        let Ok(mask) = index.revalidate(&edit, RevalidationScope::TouchedObligationsOnly) else {
+            return Outcome::fail("revalidation rejected its own source");
+        };
+        let inherited = mask.inherited.contains(&cell);
+        if !mask.verifies(&index, &edit)
+            || mask.invalidated.contains(&cell) == inherited
+            || inherited != omit
+        {
+            return Outcome::fail(format!(
+                "unexpected delivery mask, omitted={omit}: {mask:?}"
+            ));
+        }
+        // Index and full scan can agree on an incomplete proof. Shadow
+        // recomputation must discover the omission independently of both.
+        let missing = missing_dependencies(
+            &fields,
+            before.keys().cloned(),
+            &[u8::from(baseline)],
+            |field| {
+                let mut changed = before.clone();
+                changed.insert(field.clone(), !before[field]);
+                vec![u8::from(evaluate(&changed))]
+            },
+        );
+        let promoted = if inherited { baseline } else { fresh };
+        if (promoted != fresh) != omit
+            || missing.contains(&delivery) != omit
+            || missing.len() != usize::from(omit)
+        {
+            return Outcome::fail(format!("shadow mismatch, omitted={omit}: {missing:?}"));
+        }
+        caught.extend(missing);
     }
+    exact("omitted dependencies caught", caught.len().to_string(), "1")
 }
 
 fn duality(ctx: &mut Ctx) -> Outcome {

@@ -1667,6 +1667,9 @@ pub fn verify_fixture_change_against_baseline(
 /// explicitly owned by other conformance suites (still checked to begin with
 /// `# synthetic` and never claim `kind = "oracle"`).
 const REGISTERED_SYNTHETIC_FIXTURES: &[&str] = &[
+    "crates/frob-conformance/fixtures/augur/convex_hull.toml",
+    "crates/frob-conformance/fixtures/augur/gate07_transcripts.toml",
+    "crates/frob-conformance/fixtures/gauntlet/omitted_delivery.toml",
     "crates/frob-conformance/fixtures/n38b30/ka210_differing_histories.toml",
     "crates/frob-conformance/fixtures/n38b30/ka210_edited_arrival_on_time.toml",
     "crates/frob-conformance/fixtures/tether/exit_table.toml",

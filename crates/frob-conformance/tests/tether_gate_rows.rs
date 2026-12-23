@@ -772,7 +772,6 @@ fn make_tether_03_receipt(commit: &str, controls: Vec<ReceiptControl>) -> Gauntl
             site: Site::Host,
             outcome: "pass".to_owned(),
             measured: Some(ReceiptMeasured {
-                class: None,
                 parity: None,
                 name: "conformance_cases_passed".to_owned(),
                 value: "24/24".to_owned(),

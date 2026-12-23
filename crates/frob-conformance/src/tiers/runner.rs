@@ -318,7 +318,6 @@ pub fn run_with_peers(
             } => {
                 let measured_failed = measured.as_ref().filter(|m| !m.met);
                 let rec = measured.as_ref().map(|m| ReceiptMeasured {
-                    class: m.class.clone(),
                     parity: m.parity.clone(),
                     name: m.name.clone(),
                     value: m.value.clone(),
@@ -354,7 +353,6 @@ pub fn run_with_peers(
                 (
                     "fail",
                     measured.as_ref().map(|m| ReceiptMeasured {
-                        class: m.class.clone(),
                         parity: m.parity.clone(),
                         name: m.name.clone(),
                         value: m.value.clone(),

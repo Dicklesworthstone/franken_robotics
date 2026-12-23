@@ -482,12 +482,12 @@ fn ka_016(_ctx: &mut Ctx) -> Outcome {
 
 pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     let mut entries = base.entries().to_vec();
-    let mut add = |id, gates, controls, run: fn(&mut Ctx) -> Outcome| {
+    let mut add = |id, controls, run: fn(&mut Ctx) -> Outcome| {
         entries.push(Entry {
             id,
             tier: Tier::G1KnownAnswers,
             site: Site::Host,
-            gates,
+            gates: &[],
             controls,
             milestone: Milestone::M0,
             budget: Budget::DEFAULT,
@@ -495,18 +495,17 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             run,
         });
     };
-    add("ka:KA-001@host", &[], &[], ka_001);
-    add("ka:KA-003@host", &[], &[], ka_003);
-    add("ka:KA-004@host", &[], &[], ka_004);
-    add("ka:KA-006@host", &[], &[], ka_006);
-    const CEILING: &[&str] = &["GATE-TENFOLD-09"];
-    add("ka:KA-009@host", CEILING, &["NC-0665"], ka_009);
-    add("ka:KA-010@host", CEILING, &["NC-0666"], ka_010);
-    add("ka:KA-011@host", CEILING, &["NC-0667"], ka_011);
-    add("ka:KA-012@host", CEILING, &["NC-0668"], ka_012);
-    add("ka:KA-013@host", CEILING, &["NC-0669"], ka_013);
-    add("ka:KA-015@host", CEILING, &["NC-0670"], ka_015);
-    add("ka:KA-016@host", CEILING, &["NC-0671"], ka_016);
+    add("ka:KA-001@host", &[], ka_001);
+    add("ka:KA-003@host", &[], ka_003);
+    add("ka:KA-004@host", &[], ka_004);
+    add("ka:KA-006@host", &[], ka_006);
+    add("ka:KA-009@host", &["NC-0665"], ka_009);
+    add("ka:KA-010@host", &["NC-0666"], ka_010);
+    add("ka:KA-011@host", &["NC-0667"], ka_011);
+    add("ka:KA-012@host", &["NC-0668"], ka_012);
+    add("ka:KA-013@host", &["NC-0669"], ka_013);
+    add("ka:KA-015@host", &["NC-0670"], ka_015);
+    add("ka:KA-016@host", &["NC-0671"], ka_016);
     TierTable::new(base.tier(), &entries)?
         .with_controls(base.controls())
         .with_extensions(base.extensions())

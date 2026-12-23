@@ -2115,11 +2115,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             id: spec.binding_id,
             tier: Tier::G0Laws,
             site: Site::Host,
-            gates: if spec.id == "KA-873" {
-                &["GATE-GAUNT-10", "GATE-GAUNT-02", "GATE-PROG-SCHEDULE"]
-            } else {
-                &["GATE-GAUNT-10", "GATE-GAUNT-02"]
-            },
+            gates: &["GATE-GAUNT-10", "GATE-GAUNT-02"],
             controls: spec.controls,
             milestone: spec.due,
             budget: Budget::DEFAULT,

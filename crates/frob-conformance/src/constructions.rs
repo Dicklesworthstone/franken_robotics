@@ -2440,7 +2440,6 @@ pub fn write_d2_receipt(
         site: Site::Host,
         outcome,
         measured: Some(ReceiptMeasured {
-            class: None,
             parity: None,
             name: "constructions_register_blake3".to_owned(),
             value: report.register_blake3.clone(),

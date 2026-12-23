@@ -37,6 +37,8 @@ use frob_core::canon::{self, CanonError, Canonical, Value as CanonValue};
 use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
+use crate::tenfold::stratum::StratumId;
+
 /// Schema identifier of `crates/frob-conformance/registry/bets.toml`.
 pub const BETS_SCHEMA: &str = "frob.bets/1";
 
@@ -512,6 +514,10 @@ pub struct FalsifierClause {
     pub unit: String,
     pub source: String,
     pub description: String,
+    /// A whole-bet clause is evaluated once after all classes, starting at this milestone.
+    pub whole_bet_due: Option<String>,
+    /// Independent check of the measuring procedure, never a source of measurements.
+    pub validity_gate: Option<String>,
 }
 
 /// Fallback declaration on a `[[bet]]` row (`fallback = { text = "...", kill_gate = "..." }`).
@@ -526,7 +532,8 @@ pub struct BetFallback {
 pub struct ThresholdAmendment {
     pub date: String,
     pub clause_id: String,
-    pub old_threshold: String,
+    /// Absent only on an explicitly added clause.
+    pub old_threshold: Option<String>,
     pub new_threshold: String,
     pub reason: String,
     /// Optional explicit measurement date governed by this amendment.
@@ -909,6 +916,40 @@ fn parse_bet_row(tbl: Table, fallback_ctx: &str) -> Result<BetRow, BetLoadError>
             message: "bet must name at least one deciding gate".to_owned(),
         });
     }
+    let tournament = matches!(ctx, "BET-13" | "BET-14");
+    if tournament
+        || deciding_gates
+            .iter()
+            .all(|g| g.starts_with("GATE-TENFOLD-"))
+    {
+        let mut strata = BTreeSet::new();
+        for class in &classes {
+            let Some(stratum) = StratumId::from_name(class) else {
+                return Err(BetLoadError::Schema {
+                    context: ctx.to_owned(),
+                    message: format!(
+                        "unknown ten-fold class `{class}` (known strata: {})",
+                        StratumId::ALL.map(StratumId::as_str).join(", ")
+                    ),
+                });
+            };
+            if !strata.insert(stratum) {
+                return Err(BetLoadError::Schema {
+                    context: ctx.to_owned(),
+                    message: format!("duplicate ten-fold stratum `{class}`"),
+                });
+            }
+        }
+        if tournament && (!per_class || strata.len() != StratumId::ALL.len()) {
+            return Err(BetLoadError::Schema {
+                context: ctx.to_owned(),
+                message: format!(
+                    "expected one class per registered stratum ({})",
+                    StratumId::ALL.map(StratumId::as_str).join(", ")
+                ),
+            });
+        }
+    }
     if milestones.is_empty() {
         return Err(BetLoadError::Schema {
             context: ctx.to_owned(),
@@ -933,7 +974,31 @@ fn parse_bet_row(tbl: Table, fallback_ctx: &str) -> Result<BetRow, BetLoadError>
                 message: "expected table for [[bet.falsifier]]".to_owned(),
             });
         };
-        falsifier.push(parse_falsifier_clause(ctbl, &cctx)?);
+        let clause = parse_falsifier_clause(ctbl, &cctx)?;
+        if !deciding_gates.contains(&clause.source) {
+            return Err(BetLoadError::Schema {
+                context: cctx,
+                message: format!(
+                    "clause `{}` reads `{}`, which is not a deciding gate of {ctx}",
+                    clause.id, clause.source
+                ),
+            });
+        }
+        if let Some(due) = &clause.whole_bet_due
+            && (ctx != "BET-13"
+                || clause.quantity != "tenfold_confirmed_strata_count"
+                || !milestones.contains(due)
+                || clause.validity_gate.is_some())
+        {
+            return Err(BetLoadError::Schema {
+                context: cctx,
+                message: format!(
+                    "unsupported whole-bet clause `{}` at {due}",
+                    clause.quantity
+                ),
+            });
+        }
+        falsifier.push(clause);
     }
 
     let mut amendments = Vec::with_capacity(amendments_raw.len());
@@ -1040,8 +1105,27 @@ fn parse_falsifier_clause(tbl: Table, ctx: &str) -> Result<FalsifierClause, BetL
         .opt_str("description")
         .map_err(|e| BetLoadError::Toml(e.to_string()))?
         .unwrap_or_default();
+    let scope = f
+        .opt_str("scope")
+        .map_err(|e| BetLoadError::Toml(e.to_string()))?;
+    let due = f
+        .opt_str("due")
+        .map_err(|e| BetLoadError::Toml(e.to_string()))?;
+    let validity_gate = f
+        .opt_str("validity_gate")
+        .map_err(|e| BetLoadError::Toml(e.to_string()))?;
     f.finish().map_err(|e| BetLoadError::Toml(e.to_string()))?;
 
+    let whole_bet_due = match (scope.as_deref(), due) {
+        (None, None) => None,
+        (Some("bet"), Some(m)) if milestone_ord(&m).is_some() => Some(m),
+        (scope, due) => {
+            return Err(BetLoadError::Schema {
+                context: ctx.to_owned(),
+                message: format!("invalid clause scope {scope:?} or due milestone {due:?}"),
+            });
+        }
+    };
     let comparator = Comparator::parse(&cmp_raw).map_err(|message| BetLoadError::Schema {
         context: ctx.to_owned(),
         message,
@@ -1056,6 +1140,8 @@ fn parse_falsifier_clause(tbl: Table, ctx: &str) -> Result<FalsifierClause, BetL
         unit,
         source,
         description,
+        whole_bet_due,
+        validity_gate,
     })
 }
 
@@ -1067,9 +1153,18 @@ fn parse_amendment(tbl: Table, ctx: &str) -> Result<ThresholdAmendment, BetLoadE
     let clause_id = f
         .require_str("clause_id")
         .map_err(|e| BetLoadError::Toml(e.to_string()))?;
-    let old_threshold = f
-        .require_str("old_threshold")
-        .map_err(|e| BetLoadError::Toml(e.to_string()))?;
+    let added = f
+        .opt_bool("added")
+        .map_err(|e| BetLoadError::Toml(e.to_string()))?
+        .unwrap_or(false);
+    let old_threshold = if added {
+        None
+    } else {
+        Some(
+            f.require_str("old_threshold")
+                .map_err(|e| BetLoadError::Toml(e.to_string()))?,
+        )
+    };
     let new_threshold = f
         .require_str("new_threshold")
         .map_err(|e| BetLoadError::Toml(e.to_string()))?;
@@ -1370,11 +1465,13 @@ pub fn preregistered(
                 detail: format!("invalid ISO amendment date `{}`", am.date),
             });
         }
-        if let Err(err) = ExactNum::parse(&am.old_threshold) {
+        if let Some(old) = &am.old_threshold
+            && let Err(err) = ExactNum::parse(old)
+        {
             missing.push(PreregMissing {
                 kind: MissingKind::NonNumericAmendmentThreshold,
                 field: format!("amendment[{idx}].old_threshold"),
-                detail: format!("non-numeric old_threshold `{}`: {err}", am.old_threshold),
+                detail: format!("non-numeric old_threshold `{old}`: {err}"),
             });
         }
         if let Err(err) = ExactNum::parse(&am.new_threshold) {
@@ -1555,6 +1652,9 @@ pub struct GatePartRecord {
     pub advantage_not_established: bool,
     pub schedule: Option<ScheduleReading>,
     pub class_observations: BTreeMap<String, ClassObservation>,
+    /// A receipt reference without its class table is different from a
+    /// published table in which every stratum was skipped (N40-16, step 6).
+    pub class_report_pending: bool,
 }
 
 impl Default for GatePartRecord {
@@ -1572,6 +1672,7 @@ impl Default for GatePartRecord {
             advantage_not_established: false,
             schedule: None,
             class_observations: BTreeMap::new(),
+            class_report_pending: false,
         }
     }
 }
@@ -1995,7 +2096,12 @@ fn parse_gate_part(
             if let Value::Table(obs_tbl) = &csp.value {
                 let mut obs = ClassObservation::default();
                 if let Some(st) = obs_tbl.get("status").and_then(Value::as_str) {
-                    obs.status = GateStatus::parse(st).ok();
+                    obs.status = Some(GateStatus::parse(st).map_err(|detail| {
+                        GateSnapshotError::InvalidStatus {
+                            gate_id: gate_id.to_owned(),
+                            detail: format!("class `{cname}`: {detail}"),
+                        }
+                    })?);
                 }
                 obs.controls_caught = obs_tbl.get("controls_caught").and_then(Value::as_bool);
                 obs.tenfold_verdict = obs_tbl
@@ -2044,6 +2150,11 @@ fn parse_gate_part(
         advantage_not_established,
         schedule,
         class_observations,
+        class_report_pending: ptbl.get("classes").is_none()
+            && ptbl
+                .get("receipt")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty()),
     })
 }
 
@@ -2061,6 +2172,23 @@ pub struct FiredClause {
     pub threshold: String,
     pub unit: String,
     pub source: String,
+    /// Kept separate so the measured count remains an exact numeric string.
+    pub unrun_classes: Vec<String>,
+}
+
+impl FalsifierClause {
+    fn fired(&self, measured: String) -> FiredClause {
+        FiredClause {
+            clause_id: self.id.clone(),
+            quantity: self.quantity.clone(),
+            comparator: self.comparator,
+            measured,
+            threshold: self.threshold.clone(),
+            unit: self.unit.clone(),
+            source: self.source.clone(),
+            unrun_classes: Vec::new(),
+        }
+    }
 }
 
 /// One deciding gate that failed short of the bet's falsifier (`GateFailedShort`).
@@ -2162,6 +2290,9 @@ impl Verdict {
                         "clause {} ({}={} {} {} {})",
                         c.clause_id, c.quantity, c.measured, c.comparator, c.threshold, c.unit
                     ));
+                    if !c.unrun_classes.is_empty() {
+                        triggers.push(format!("not run: {}", c.unrun_classes.join(", ")));
+                    }
                 }
                 for kg in kill_gates {
                     triggers.push(format!("{kg} fired"));
@@ -2258,19 +2389,116 @@ pub fn verdict_at(bet: &BetRow, gates: &GateSnapshot, current_milestone: Option<
                 }
             }
         }
-        if !class_names.is_empty() {
-            let mut per_class_map = BTreeMap::new();
-            for cname in class_names {
-                let cv = evaluate_single(bet, gates, current_milestone, Some(&cname));
-                per_class_map.insert(cname, cv);
-            }
-            return Verdict::HeldInPart {
-                classes: per_class_map,
-            };
+        if matches!(bet.id.as_str(), "BET-13" | "BET-14") {
+            class_names.retain(|name| bet.classes.contains(name));
+        }
+        let mut classes = BTreeMap::new();
+        for name in class_names {
+            let reading = evaluate_single(bet, gates, current_milestone, Some(&name));
+            classes.insert(name, reading);
+        }
+        if let Some(v) = tournament_verdict(bet, gates, current_milestone, &mut classes) {
+            return v;
+        }
+        if !classes.is_empty() {
+            return Verdict::HeldInPart { classes };
         }
     }
 
     evaluate_single(bet, gates, current_milestone, None)
+}
+
+/// Read the whole-bet clause once, from the final tournament. Neither a pilot
+/// result nor a reporter-supplied aggregate can confirm a sealed stratum.
+fn tournament_verdict(
+    bet: &BetRow,
+    gates: &GateSnapshot,
+    current_milestone: Option<&str>,
+    classes: &mut BTreeMap<String, Verdict>,
+) -> Option<Verdict> {
+    let clause = bet.falsifier.iter().find(|cl| cl.whole_bet_due.is_some())?;
+    let due = clause.whole_bet_due.as_deref()?;
+    if current_milestone.is_some_and(|m| milestone_ord(m) < milestone_ord(due)) {
+        return None;
+    }
+    let result = gates.gates.get(&clause.source).and_then(|gate| {
+        let part = gate.latest_part(Some(due))?;
+        (part.milestone == due
+            && !part.class_report_pending
+            && matches!(part.status, GateStatus::Pass | GateStatus::Fail))
+        .then_some((gate, part))
+    });
+    let Some((gate, part)) = result else {
+        // An unrun tournament cannot overturn an independent withdrawal or kill.
+        return (current_milestone.is_some()
+            && !classes.values().any(Verdict::is_falsified)
+            && !bet
+                .kill_gates
+                .iter()
+                .any(|k| gates.kills.get(k).is_some_and(|k| k.fired)))
+        .then(|| Verdict::Untested {
+            reason: format!("{} has no class report at {due}", clause.source),
+        });
+    };
+    let mut confirmed = 0_i128;
+    let mut unrun = Vec::new();
+    for name in &bet.classes {
+        let observation = part.class_observations.get(name).filter(|obs| {
+            matches!(
+                obs.status.unwrap_or(part.status),
+                GateStatus::Pass | GateStatus::Fail
+            )
+        });
+        let Some(obs) = observation else {
+            unrun.push(name.clone());
+            if !classes.get(name).is_some_and(Verdict::is_falsified) {
+                classes.insert(
+                    name.clone(),
+                    Verdict::Untested {
+                        reason: format!("not run at {}", clause.source),
+                    },
+                );
+            }
+            continue;
+        };
+        if obs.tenfold_verdict == Some(TenfoldStratumVerdict::TenFold)
+            && obs.status.unwrap_or(part.status) == GateStatus::Pass
+            && obs.controls_caught != Some(false)
+            && gate.part_has_caught_control(part)
+            && !is_session_implementer(&part.recorded_session, &part.implemented_by)
+        {
+            confirmed += 1;
+        }
+    }
+    let threshold = ExactNum::parse(&clause.threshold).ok()?;
+    if !clause
+        .comparator
+        .eval(ExactNum::from_int(confirmed), threshold)
+    {
+        return None;
+    }
+    let mut fired = clause.fired(confirmed.to_string());
+    fired.unrun_classes = unrun;
+    Some(Verdict::Falsified {
+        clauses: vec![fired],
+        kill_gates: bet
+            .kill_gates
+            .iter()
+            .filter(|id| gates.kills.get(*id).is_some_and(|k| k.fired))
+            .cloned()
+            .collect(),
+        fallback_in_force: bet.fallback_summary().to_owned(),
+    })
+}
+
+fn passed_with_control(gates: &GateSnapshot, id: &str, at: Option<&str>) -> bool {
+    gates.gates.get(id).is_some_and(|gate| {
+        gate.latest_part(at).is_some_and(|p| {
+            p.status == GateStatus::Pass
+                && gate.part_has_caught_control(p)
+                && !is_session_implementer(&p.recorded_session, &p.implemented_by)
+        })
+    })
 }
 
 fn evaluate_single(
@@ -2328,6 +2556,7 @@ fn evaluate_single(
     let mut measured_by_qty: BTreeMap<&str, String> = BTreeMap::new();
     let mut tenfold_verdict: Option<TenfoldStratumVerdict> = None;
     let mut advantage_not_established = false;
+    let mut unverified = None;
 
     for gid in &bet.deciding_gates {
         let Some(g) = gates.gates.get(gid) else {
@@ -2336,6 +2565,28 @@ fn evaluate_single(
         let Some(p) = g.latest_part(current_milestone) else {
             continue;
         };
+        if matches!(bet.id.as_str(), "BET-13" | "BET-14" | "BET-17") {
+            if !matches!(p.status, GateStatus::Pass | GateStatus::Fail) {
+                continue;
+            }
+            if p.class_report_pending
+                && matches!(
+                    gid.as_str(),
+                    "GATE-TENFOLD-06" | "GATE-TENFOLD-07" | "GATE-TENFOLD-13" | "GATE-CORTEX-12"
+                )
+            {
+                unverified = Some(format!("{gid} needs its class report"));
+                continue;
+            }
+            if let Some(obs) = class_filter.and_then(|name| p.class_observations.get(name))
+                && !matches!(
+                    obs.status.unwrap_or(p.status),
+                    GateStatus::Pass | GateStatus::Fail
+                )
+            {
+                continue;
+            }
+        }
         if let Some(cname) = class_filter {
             if let Some(obs) = p.class_observations.get(cname) {
                 for (q, v) in &obs.measured_values {
@@ -2374,15 +2625,7 @@ fn evaluate_single(
                 .unwrap_or_else(|| "<3".to_owned());
             let mut clauses = Vec::new();
             if let Some(cl) = bet.falsifier.first() {
-                clauses.push(FiredClause {
-                    clause_id: cl.id.clone(),
-                    quantity: cl.quantity.clone(),
-                    comparator: cl.comparator,
-                    measured: ratio_str,
-                    threshold: cl.threshold.clone(),
-                    unit: cl.unit.clone(),
-                    source: cl.source.clone(),
-                });
+                clauses.push(cl.fired(ratio_str));
             }
             let fb = kill_fallback.unwrap_or_else(|| bet.fallback_summary().to_owned());
             return Verdict::Falsified {
@@ -2402,15 +2645,7 @@ fn evaluate_single(
             {
                 let cl = &bet.falsifier[0];
                 return Verdict::Falsified {
-                    clauses: vec![FiredClause {
-                        clause_id: cl.id.clone(),
-                        quantity: cl.quantity.clone(),
-                        comparator: cl.comparator,
-                        measured: ratio,
-                        threshold: cl.threshold.clone(),
-                        unit: cl.unit.clone(),
-                        source: cl.source.clone(),
-                    }],
+                    clauses: vec![cl.fired(ratio)],
                     kill_gates: fired_kills,
                     fallback_in_force: kill_fallback
                         .unwrap_or_else(|| bet.fallback_summary().to_owned()),
@@ -2422,26 +2657,37 @@ fn evaluate_single(
         }
     }
 
-    // E. Evaluate all falsifier clauses against recorded numeric measurements.
+    // E. A validity gate authorizes a reading in either direction. The wrong
+    // gate cannot supply a value, even if it happens to use the same key.
     let mut fired_clauses = Vec::new();
     for cl in &bet.falsifier {
-        let raw_val = measured_by_gate_and_qty
-            .get(&(cl.source.as_str(), cl.quantity.as_str()))
-            .or_else(|| measured_by_qty.get(cl.quantity.as_str()));
+        if cl.whole_bet_due.is_some() {
+            continue;
+        }
+        let recorded = measured_by_gate_and_qty.get(&(cl.source.as_str(), cl.quantity.as_str()));
+        let raw_val = if let Some(gate) = &cl.validity_gate {
+            if recorded.is_some() && !passed_with_control(gates, gate, current_milestone) {
+                unverified = Some(format!("{} needs a passed {gate}", cl.source));
+                continue;
+            }
+            if recorded.is_none() && measured_by_qty.contains_key(cl.quantity.as_str()) {
+                unverified = Some(format!("{} must be recorded at {}", cl.quantity, cl.source));
+                continue;
+            }
+            recorded
+        } else if bet.id == "BET-17"
+            || (bet.id == "BET-14" && cl.quantity == "incumbent_recovery_ratio")
+        {
+            recorded
+        } else {
+            recorded.or_else(|| measured_by_qty.get(cl.quantity.as_str()))
+        };
         if let Some(val_str) = raw_val
             && let (Ok(meas), Ok(thresh)) =
                 (ExactNum::parse(val_str), ExactNum::parse(&cl.threshold))
             && cl.comparator.eval(meas, thresh)
         {
-            fired_clauses.push(FiredClause {
-                clause_id: cl.id.clone(),
-                quantity: cl.quantity.clone(),
-                comparator: cl.comparator,
-                measured: val_str.clone(),
-                threshold: cl.threshold.clone(),
-                unit: cl.unit.clone(),
-                source: cl.source.clone(),
-            });
+            fired_clauses.push(cl.fired(val_str.clone()));
         }
     }
 
@@ -2452,6 +2698,10 @@ fn evaluate_single(
             kill_gates: fired_kills,
             fallback_in_force,
         };
+    }
+
+    if let Some(reason) = unverified {
+        return Verdict::Untested { reason };
     }
 
     // F. Special BET-14 reading: neither Held nor Falsified where engine advantage over the
@@ -2466,6 +2716,13 @@ fn evaluate_single(
     let cap_ord = current_milestone.and_then(milestone_ord);
     let mut due_gates: Vec<&str> = Vec::new();
     for gid in &bet.deciding_gates {
+        if let Some(cap) = cap_ord
+            && bet.falsifier.iter().any(|cl| {
+                cl.source == *gid && cl.whole_bet_due.as_deref().and_then(milestone_ord) > Some(cap)
+            })
+        {
+            continue;
+        }
         if let Some(cap) = cap_ord
             && let Some(g) = gates.gates.get(gid)
             && let Some(g_ord) = milestone_ord(&g.milestone)
@@ -2499,9 +2756,11 @@ fn evaluate_single(
         };
         let (eff_status, eff_caught) = if let Some(cname) = class_filter
             && let Some(obs) = p.class_observations.get(cname)
+            && (!bet.thesis || matches!(p.status, GateStatus::Pass | GateStatus::Fail))
         {
             let st = obs.status.unwrap_or(p.status);
             let caught = match obs.controls_caught {
+                Some(b) if bet.thesis => b && g.part_has_caught_control(p),
                 Some(b) => !g.controls.is_empty() && b,
                 None => g.part_has_caught_control(p),
             };
@@ -2680,18 +2939,10 @@ fn evaluate_bet12_schedule(
         // Branch 2: T > 10.5 and T - B_q <= 10.5 -> qualifying sibling cause is but-for cause.
         let cl = &bet.falsifier[0];
         Verdict::Falsified {
-            clauses: vec![FiredClause {
-                clause_id: cl.id.clone(),
-                quantity: cl.quantity.clone(),
-                comparator: cl.comparator,
-                measured: format!(
-                    "T={}w, B_q={}w",
-                    sched.elapsed_weeks, sched.qualifying_blocked_weeks
-                ),
-                threshold: cl.threshold.clone(),
-                unit: cl.unit.clone(),
-                source: cl.source.clone(),
-            }],
+            clauses: vec![cl.fired(format!(
+                "T={}w, B_q={}w",
+                sched.elapsed_weeks, sched.qualifying_blocked_weeks
+            ))],
             kill_gates: Vec::new(),
             fallback_in_force: bet.fallback_summary().to_owned(),
         }
@@ -3383,6 +3634,20 @@ pub fn validate_against_gates(
                 });
             }
         }
+        for clause in &bet.falsifier {
+            if let Some(gate) = &clause.validity_gate
+                && !gates.gates.contains_key(gate)
+            {
+                findings.push(BetValidationFinding {
+                    bet_id: bet.id.clone(),
+                    rule: "bets.unknown-validity-gate",
+                    detail: format!(
+                        "clause `{}` requires unknown validity gate `{gate}`",
+                        clause.id
+                    ),
+                });
+            }
+        }
         for kid in &bet.kill_gates {
             if !gates.kills.contains_key(kid) {
                 findings.push(BetValidationFinding {
@@ -3425,14 +3690,23 @@ impl Canonical for FalsifierClause {
         w.object(|o| {
             o.str("comparator", self.comparator.as_str())?;
             o.str("description", &self.description)?;
+            if let Some(due) = &self.whole_bet_due {
+                o.str("due", due)?;
+            }
             if let Some(gt) = &self.gate_threshold {
                 o.str("gate_threshold", gt)?;
             }
             o.str("id", &self.id)?;
             o.str("quantity", &self.quantity)?;
+            if self.whole_bet_due.is_some() {
+                o.str("scope", "bet")?;
+            }
             o.str("source", &self.source)?;
             o.str("threshold", &self.threshold)?;
             o.str("unit", &self.unit)?;
+            if let Some(gate) = &self.validity_gate {
+                o.str("validity_gate", gate)?;
+            }
             Ok(())
         })
     }
@@ -3441,13 +3715,18 @@ impl Canonical for FalsifierClause {
 impl Canonical for ThresholdAmendment {
     fn write(&self, w: CanonValue<'_>) -> Result<(), CanonError> {
         w.object(|o| {
+            if self.old_threshold.is_none() {
+                o.bool("added", true)?;
+            }
             o.str("clause_id", &self.clause_id)?;
             o.str("date", &self.date)?;
             if let Some(md) = &self.measurement_date {
                 o.str("measurement_date", md)?;
             }
             o.str("new_threshold", &self.new_threshold)?;
-            o.str("old_threshold", &self.old_threshold)?;
+            if let Some(old) = &self.old_threshold {
+                o.str("old_threshold", old)?;
+            }
             o.str("reason", &self.reason)?;
             Ok(())
         })
@@ -3559,6 +3838,14 @@ impl Canonical for FiredClause {
             o.str("source", &self.source)?;
             o.str("threshold", &self.threshold)?;
             o.str("unit", &self.unit)?;
+            if !self.unrun_classes.is_empty() {
+                o.array("unrun_classes", |a| {
+                    for name in &self.unrun_classes {
+                        a.push_str(name);
+                    }
+                    Ok(())
+                })?;
+            }
             Ok(())
         })
     }

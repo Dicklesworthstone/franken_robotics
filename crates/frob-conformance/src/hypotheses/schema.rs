@@ -1,13 +1,15 @@
 //! Schema, strict TOML loader, state counts, and scope binding for the hypothesis
 //! verdict register (`frob.hypothesis/1`, `N00-10`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
+use crate::bets::{BetRegister, GateSnapshot};
 use crate::hypotheses::lint::Pattern;
 
 /// Schema identifier of `crates/frob-conformance/registry/hypotheses.toml`.
@@ -129,6 +131,8 @@ pub struct HypothesisRow {
     pub reversal_decision: Option<String>,
     pub banned: Vec<String>,
     pub settled_by: Vec<String>,
+    /// Why the proposed test has no registered decision yet.
+    pub unsettled: Option<String>,
     pub settling_test: Option<String>,
     pub sources: Vec<String>,
     pub history: Vec<HistoryEntry>,
@@ -337,7 +341,40 @@ impl ScopeFinding {
     }
 }
 
+/// Use the same gate and bet readers as the verdict engine. Embedded and
+/// scratch hypotheses resolve against the same snapshot, independent of cwd.
+type Milestones = BTreeMap<String, Vec<String>>;
+
+fn references() -> Result<&'static Milestones, RegisterError> {
+    static INDEX: OnceLock<Result<Milestones, RegisterError>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let gates = GateSnapshot::from_bytes(include_bytes!("../../../../registries/gates.toml"))
+            .map_err(|e| RegisterError::Toml(format!("registries/gates.toml: {e}")))?;
+        let bets = BetRegister::from_bytes(include_bytes!("../../registry/bets.toml"))
+            .map_err(|e| RegisterError::Toml(format!("registry/bets.toml: {e}")))?;
+        let mut index = Milestones::new();
+        for (id, gate) in gates.gates {
+            let due: BTreeSet<_> = gate.parts.into_iter().map(|p| p.milestone).collect();
+            index.insert(id, due.into_iter().collect());
+        }
+        for (id, kill) in gates.kills {
+            index.insert(id, vec![kill.milestone]);
+        }
+        for bet in bets.bets {
+            index.insert(bet.id, bet.milestones);
+        }
+        Ok(index)
+    }).as_ref().map_err(Clone::clone)
+}
+
 impl HypothesisRegister {
+    /// Scheduled milestones for a registered gate, kill gate or bet. A
+    /// registered but unscheduled import gate has an empty slice.
+    #[must_use]
+    pub fn reference_milestones(id: &str) -> Option<&'static [String]> {
+        references().ok()?.get(id).map(Vec::as_slice)
+    }
+
     /// Load and validate the embedded committed register.
     pub fn load_embedded() -> Result<Self, RegisterError> {
         Self::from_bytes(EMBEDDED_HYPOTHESES_TOML.as_bytes())
@@ -352,6 +389,33 @@ impl HypothesisRegister {
 
     /// Parse and validate a `frob.hypothesis/1` register from raw TOML bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, RegisterError> {
+        let register = Self::parse_rows(bytes)?;
+        let index = references()?;
+        let check = |row_id: &str, field: &str, ids: &[String]| {
+            for id in ids {
+                if !index.contains_key(id) {
+                    return Err(RegisterError::InvalidField {
+                        row_id: row_id.to_owned(),
+                        field: field.to_owned(),
+                        reason: format!("unknown gate or bet `{id}`"),
+                    });
+                }
+            }
+            Ok(())
+        };
+        for row in &register.hypotheses {
+            check(&row.id, "binds", &row.binds)?;
+            check(&row.id, "settled_by", &row.settled_by)?;
+        }
+        for row in &register.disagreements {
+            check(&row.id, "settled_by", &row.settled_by)?;
+        }
+        Ok(register)
+    }
+
+    // Change-rule comparisons must still read the history in pre-correction
+    // git blobs. Only a current register is resolved against today's ids.
+    pub(super) fn parse_rows(bytes: &[u8]) -> Result<Self, RegisterError> {
         let root = toml::parse(bytes).map_err(|e| RegisterError::Toml(e.to_string()))?;
         let mut top = Fields::new(root, "hypotheses.toml");
 
@@ -685,7 +749,7 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
     let binds_arr = f
         .require_array("binds")
         .map_err(|e| RegisterError::Toml(e.to_string()))?;
-    let binds = parse_str_array(&binds_arr, &id, "binds", false).map_err(|e| f.fail(e))?;
+    let binds = parse_str_array(&binds_arr, &id, "binds", true).map_err(|e| f.fail(e))?;
     let binds_text = opt_non_empty_str(&mut f, "binds_text")?;
     let reversal = opt_non_empty_str(&mut f, "reversal")?;
     let reversal_proposed = opt_non_empty_str(&mut f, "reversal_proposed")?;
@@ -709,7 +773,24 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
         .require_array("settled_by")
         .map_err(|e| RegisterError::Toml(e.to_string()))?;
     let settled_by =
-        parse_str_array(&settled_arr, &id, "settled_by", false).map_err(|e| f.fail(e))?;
+        parse_str_array(&settled_arr, &id, "settled_by", true).map_err(|e| f.fail(e))?;
+    let unsettled = f.opt_str("unsettled").map_err(|e| RegisterError::Toml(e.to_string()))?;
+    if settled_by.is_empty() != unsettled.is_some()
+        || unsettled.as_deref().is_some_and(|s| s.trim().is_empty())
+    {
+        return Err(f.fail(RegisterError::InvalidField {
+            row_id: id,
+            field: "unsettled".to_owned(),
+            reason: "supply a non-empty unsettled reason exactly when settled_by is empty".to_owned(),
+        }));
+    }
+    if binds.is_empty() && unsettled.is_none() {
+        return Err(f.fail(RegisterError::InvalidField {
+            row_id: id,
+            field: "binds".to_owned(),
+            reason: "a row with settling references needs a binding".to_owned(),
+        }));
+    }
     let settling_test = opt_non_empty_str(&mut f, "settling_test")?;
     let sources_arr = f
         .opt_array("sources")
@@ -761,6 +842,7 @@ fn parse_hypothesis_row(tbl: Table, idx: usize) -> Result<HypothesisRow, Registe
         reversal_decision,
         banned,
         settled_by,
+        unsettled,
         settling_test,
         sources,
         history,

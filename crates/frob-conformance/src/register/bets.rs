@@ -332,6 +332,7 @@ pub fn snapshot_from_register(register: &Register, exit_ms: &str) -> GateSnapsho
                 advantage_not_established: false,
                 schedule: None,
                 class_observations: BTreeMap::new(),
+                class_report_pending: !p.receipt.is_empty(),
             });
         }
         let default_ms = g
@@ -1758,7 +1759,7 @@ mod tests {
         let (bets, mut snap, _) = load_live_bets_and_gates();
         let bet13 = bets.get("BET-13").expect("BET-13");
         let mut class_obs = BTreeMap::new();
-        for stratum in ["wheeled", "quadruped", "humanoid"] {
+        for stratum in ["wheeled", "legged-quad", "legged-biped"] {
             let mut mv = BTreeMap::new();
             mv.insert("tenfold_ratio".to_owned(), "6".to_owned());
             class_obs.insert(
@@ -1798,6 +1799,25 @@ mod tests {
         );
         assert_eq!(rep.exit_state.kind_str(), "untested");
         assert!(!rep.blocks);
+    }
+
+    #[test]
+    fn bet13_receipt_without_the_tournament_report_cannot_count_zero() {
+        let (bets, _, bytes) = load_live_bets_and_gates();
+        let mut register = parse_register_bytes(&bytes, GATES_REGISTRY_PATH).expect("load gates");
+        let gate = register
+            .get_mut("GATE-TENFOLD-07")
+            .expect("sealed tournament");
+        let part = &mut gate.parts[0];
+        part.status = crate::register::row::Status::Pass;
+        part.measured = "report digest only".to_owned();
+        part.receipt = "synthetic-receipt".to_owned();
+        let snap = super::snapshot_from_register(&register, "M7");
+        let v = verdict_at(bets.get("BET-13").expect("BET-13"), &snap, Some("M7"));
+        assert!(
+            matches!(&v, Verdict::Untested { reason } if reason.contains("GATE-TENFOLD-07")),
+            "{v:?}"
+        );
     }
 
     #[test]

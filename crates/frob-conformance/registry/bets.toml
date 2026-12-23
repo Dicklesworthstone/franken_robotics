@@ -5,6 +5,9 @@
 # literals (thresholds are exact decimal or rational strings), no multiline strings, no dotted keys.
 # Thresholds are TARGETs until a gate records a measured value and change afterwards only by a
 # dated `[[bet.amendment]]` written strictly before the measurement it governs.
+# A new clause uses `added = true` in place of an old threshold. A clause with
+# scope "bet" is read once at its due milestone. A validity gate checks the
+# measuring procedure and supplies no measurements of its own.
 #
 # Readers:
 #   - `frob-conformance::bets` (`--example bets -- status --json`)
@@ -462,7 +465,7 @@ statement = "On at least one named stratum of the sealed mission suite, restrict
 tier = "Solid"
 thesis = true
 per_class = true
-classes = ["legged-quadruped", "wheeled", "envelope", "sensing"]
+classes = ["legged-quad", "legged-biped", "wheeled", "tracked", "hybrid", "envelope", "sensing", "rebody", "failure", "throughput", "facility"]
 arms = ["strongest composed rival frozen after development tuning"]
 potency_controls = ["precomputed-lever-ceiling", "locked-rival-easy-wins-and-unresolved-missions", "hidden-consequential-edits"]
 fallback = { text = "The speed claim for that class is withdrawn from the thesis, the README and every report; speed-only work packages for the class are re-planned; the product is described for that class by the capabilities that do not depend on speed, and by its measured ratio", kill_gate = "KILL-TENFOLD-SPEED" }
@@ -486,6 +489,24 @@ unit = "ratio"
 source = "GATE-TENFOLD-06"
 description = "Measured ratio under 3 withdraws the speed claim for that class; 3 to 10 is published as measured without ten-fold; Held requires at least one stratum confirmed at ten-fold (>= 10)."
 
+[[bet.falsifier]]
+id = "b"
+scope = "bet"
+due = "M7"
+quantity = "tenfold_confirmed_strata_count"
+comparator = "<"
+threshold = "1"
+unit = "strata"
+source = "GATE-TENFOLD-07"
+description = "At M7 no registered stratum is confirmed at ten-fold. Name every unrun stratum and count it as unconfirmed."
+
+[[bet.amendment]]
+date = "2026-12-23"
+clause_id = "b"
+added = true
+new_threshold = "1"
+reason = "ADR-TENFOLD-01 item 6 adds the M7 confirmation count over all eleven registered strata."
+
 [[bet]]
 id = "BET-14"
 name = "The mechanisms need this engine"
@@ -493,7 +514,7 @@ statement = "A composed incumbent engine with our layer on top cannot match our 
 tier = "Solid"
 thesis = true
 per_class = true
-classes = ["legged-quadruped", "wheeled", "envelope", "sensing"]
+classes = ["legged-quad", "legged-biped", "wheeled", "tracked", "hybrid", "envelope", "sensing", "rebody", "failure", "throughput", "facility"]
 arms = ["composed incumbent arm C", "our layer over incumbent engine arm D"]
 potency_controls = ["pre-sealing-rival-reproduction-within-10pct", "locked-rival-easy-win-per-stratum"]
 fallback = { text = "Say so; ship the layer over that engine for that stratum behind the same verbs, schemas and checker; keep engine work for the engine-internal gaps only (two documented: a mixed-topology batch with run-to-run replay, and the Metal tier; two unverified and checked before they are relied on: replay of one world outside its batch, and solver-internal certificates); spend the research budget on the first mission the program cannot resolve", kill_gate = "KILL-TENFOLD-TIE" }
@@ -523,7 +544,14 @@ comparator = ">="
 threshold = "0.80"
 unit = "ratio"
 source = "GATE-TENFOLD-13"
-description = "Composed incumbent recovery ratio is at least 0.80 on elapsed time and on compute."
+description = "The composed incumbent recovers at least 0.80 of the savings on both elapsed time and compute, each measured on a log scale."
+
+[[bet.amendment]]
+date = "2026-12-23"
+clause_id = "b"
+old_threshold = "0.80"
+new_threshold = "0.80"
+reason = "ADR-TENFOLD-01 items 1 and 6 specify log-scale recovery for elapsed time and compute across the eleven registered strata."
 
 [[bet]]
 id = "BET-15"
@@ -640,8 +668,33 @@ quantity = "winner_discarded_count"
 comparator = ">"
 threshold = "0"
 unit = "count"
-source = "GATE-REFLEX-04"
+source = "GATE-CORTEX-12"
+validity_gate = "GATE-CORTEX-21"
 description = "A cut sized from tau alone discards the higher rung's best design in the calibration set."
+
+[[bet.falsifier]]
+id = "c"
+quantity = "top10_survivor_count"
+comparator = "<"
+threshold = "8"
+unit = "designs"
+source = "GATE-CORTEX-12"
+validity_gate = "GATE-CORTEX-21"
+description = "Fewer than eight of the higher rung's top ten designs survive the cut."
+
+[[bet.amendment]]
+date = "2026-12-23"
+clause_id = "b"
+old_threshold = "0"
+new_threshold = "0"
+reason = "ADR-TENFOLD-01 item 9 moves the winner check from GATE-REFLEX-04 to the real designs in GATE-CORTEX-12 after GATE-CORTEX-21 passes."
+
+[[bet.amendment]]
+date = "2026-12-23"
+clause_id = "c"
+added = true
+new_threshold = "8"
+reason = "ADR-TENFOLD-01 item 9 requires at least eight of the top ten real designs to survive the same verified check."
 
 [[bet]]
 id = "BET-18"

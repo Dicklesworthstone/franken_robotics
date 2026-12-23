@@ -327,7 +327,7 @@ pub fn load_base_from_git(repo_root: &Path, rel_path: &str) -> Result<GitBase, R
             String::from_utf8_lossy(&show.stderr).trim()
         )));
     }
-    Ok(GitBase::Present(HypothesisRegister::from_bytes(
+    Ok(GitBase::Present(HypothesisRegister::parse_rows(
         &show.stdout,
     )?))
 }

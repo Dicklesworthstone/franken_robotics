@@ -22,6 +22,7 @@ use frob_conformance::bets::{
     verdict, verdict_at, write_decision_record,
 };
 use frob_conformance::hypotheses::HypothesisRegister;
+use frob_conformance::tenfold::ids::StratumId;
 use frob_core::json::{Limits, admit};
 
 fn repo_root() -> PathBuf {
@@ -346,7 +347,7 @@ fn threshold_edit_after_measurement_rejected() {
     bet.amendments = vec![ThresholdAmendment {
         date: "2026-12-10".to_owned(),
         clause_id: "a".to_owned(),
-        old_threshold: "0.25".to_owned(),
+        old_threshold: Some("0.25".to_owned()),
         new_threshold: "0.20".to_owned(),
         reason: "post-hoc relaxation".to_owned(),
         measurement_date: None,
@@ -745,9 +746,9 @@ fn bet13_needs_ten_fold_verdict() {
     let bets = load_live_bets();
     let bet = bets.get("BET-13").expect("BET-13");
 
-    // Case A: every stratum `measured` at ratio 6 -> neither Held nor Falsified.
+    // Case A at M3: every stratum `measured` at ratio 6 -> neither Held nor Falsified.
     let mut classes_all_measured = BTreeMap::new();
-    for stratum in ["legged-quadruped", "wheeled"] {
+    for stratum in &bet.classes {
         classes_all_measured.insert(
             stratum.to_owned(),
             ClassObservation {
@@ -760,21 +761,20 @@ fn bet13_needs_ten_fold_verdict() {
         );
     }
     let mut snap_a = GateSnapshot::default();
-    for gid in ["GATE-TENFOLD-06", "GATE-TENFOLD-07"] {
-        let mut p = passing_part("M7", "measured 6x", &[]);
-        p.class_observations = classes_all_measured.clone();
-        snap_a.gates.insert(
-            gid.to_owned(),
-            make_gate(gid, "M7", ">= 10", &["NC-0001"], p),
-        );
-    }
-    let va = verdict(bet, &snap_a);
+    let mut pilot = passing_part("M3", "measured 6x", &[]);
+    pilot.class_observations = classes_all_measured.clone();
+    snap_a.gates.insert(
+        "GATE-TENFOLD-06".to_owned(),
+        make_gate("GATE-TENFOLD-06", "M3", ">= 10", &["NC-0001"], pilot),
+    );
+    let va = verdict_at(bet, &snap_a, Some("M3"));
     assert!(!va.is_held(), "measured ratio 6 must NOT be Held: {va:?}");
     assert!(
         !va.is_falsified(),
         "measured ratio 6 must NOT be Falsified: {va:?}"
     );
     if let Verdict::HeldInPart { classes } = &va {
+        assert_eq!(classes.len(), StratumId::ALL.len());
         for (st, cv) in classes {
             assert!(
                 matches!(cv, Verdict::Untested { reason } if reason.contains('6')),
@@ -785,12 +785,12 @@ fn bet13_needs_ten_fold_verdict() {
         panic!("expected HeldInPart map for BET-13 strata, got {va:?}");
     }
 
-    // Case B: one stratum `ten-fold` (ratio 12) -> Held for that stratum;
+    // Case B at M3: one stratum `ten-fold` (ratio 12) -> Held for that stratum;
     //         one stratum `withdrawn` (ratio 2.1) -> Falsified for that class only;
     //         one stratum `measured` (ratio 6) -> Untested.
     let mut classes_mixed = BTreeMap::new();
     classes_mixed.insert(
-        "legged-quadruped".to_owned(),
+        "legged-quad".to_owned(),
         ClassObservation {
             status: Some(GateStatus::Pass),
             controls_caught: Some(true),
@@ -821,19 +821,17 @@ fn bet13_needs_ten_fold_verdict() {
     );
 
     let mut snap_b = GateSnapshot::default();
-    for gid in ["GATE-TENFOLD-06", "GATE-TENFOLD-07"] {
-        let mut p = passing_part("M7", "mixed strata", &[]);
-        p.class_observations = classes_mixed.clone();
-        snap_b.gates.insert(
-            gid.to_owned(),
-            make_gate(gid, "M7", ">= 10", &["NC-0001"], p),
-        );
-    }
-    let vb = verdict(bet, &snap_b);
+    let mut pilot = passing_part("M3", "mixed strata", &[]);
+    pilot.class_observations = classes_mixed;
+    snap_b.gates.insert(
+        "GATE-TENFOLD-06".to_owned(),
+        make_gate("GATE-TENFOLD-06", "M3", ">= 10", &["NC-0001"], pilot),
+    );
+    let vb = verdict_at(bet, &snap_b, Some("M3"));
     match vb {
         Verdict::HeldInPart { classes } => {
             assert!(matches!(
-                classes.get("legged-quadruped"),
+                classes.get("legged-quad"),
                 Some(Verdict::Held { .. })
             ));
             assert!(matches!(
@@ -846,6 +844,311 @@ fn bet13_needs_ten_fold_verdict() {
             ));
         }
         other => panic!("expected HeldInPart for BET-13 mixed strata, got {other:?}"),
+    }
+
+    // Case C: publish exactly A's readings at M7. Only the whole-bet clause fires.
+    let mut sealed = passing_part(
+        "M7",
+        "published 6x",
+        &[("tenfold_confirmed_strata_count", "9")],
+    );
+    sealed.class_observations = classes_all_measured;
+    let gate = "GATE-TENFOLD-07";
+    snap_a.gates.insert(
+        gate.to_owned(),
+        make_gate(gate, "M7", "published", &["NC-0001"], sealed),
+    );
+    assert_eq!(verdict_at(bet, &snap_a, Some("M3")), va);
+    let final_reading = verdict_at(bet, &snap_a, Some("M7"));
+    assert_eq!(final_reading, verdict(bet, &snap_a));
+    let fired = only_clause(&final_reading);
+    assert_eq!(fired.clause_id, "b");
+    assert_eq!(fired.quantity, "tenfold_confirmed_strata_count");
+    assert_eq!(fired.source, gate);
+    assert_eq!(fired.measured, "0");
+    assert!(fired.unrun_classes.is_empty());
+
+    // A provisional confirmation in the pilot cannot rescue the final publication.
+    let mut provisional = snap_a.clone();
+    let pilot = &mut provisional
+        .gates
+        .get_mut("GATE-TENFOLD-06")
+        .expect("pilot")
+        .parts[0];
+    let quad = pilot
+        .class_observations
+        .get_mut("legged-quad")
+        .expect("quad");
+    quad.tenfold_verdict = Some(TenfoldStratumVerdict::TenFold);
+    quad.measured_values
+        .insert("tenfold_ratio".to_owned(), "12".to_owned());
+    assert!(verdict_at(bet, &provisional, Some("M3")).is_held());
+    assert_eq!(verdict_at(bet, &provisional, Some("M7")), final_reading);
+
+    // Removing b must actually change the M7 answer.
+    let mut missing_clause = bet.clone();
+    missing_clause.falsifier.retain(|cl| cl.id != "b");
+    assert!(!verdict_at(&missing_clause, &snap_a, Some("M7")).is_falsified());
+
+    // A missing or explicitly unrun stratum cannot indefinitely postpone a decision.
+    let part = &mut snap_a.gates.get_mut(gate).expect("sealed").parts[0];
+    part.class_observations
+        .remove("facility")
+        .expect("facility");
+    let stale = part.class_observations.get_mut("hybrid").expect("hybrid");
+    stale.status = Some(GateStatus::NotRun);
+    stale.tenfold_verdict = Some(TenfoldStratumVerdict::TenFold);
+    let partial = verdict_at(bet, &snap_a, Some("M7"));
+    assert_eq!(only_clause(&partial).unrun_classes, ["hybrid", "facility"]);
+    assert_eq!(only_clause(&partial).measured, "0");
+    assert!(
+        partial
+            .display_string()
+            .contains("not run: hybrid, facility")
+    );
+
+    // A valid M7 confirmation holds that class. The skipped classes remain visible.
+    let part = &mut snap_a.gates.get_mut(gate).expect("sealed").parts[0];
+    let biped = part
+        .class_observations
+        .get_mut("legged-biped")
+        .expect("biped");
+    biped.tenfold_verdict = Some(TenfoldStratumVerdict::TenFold);
+    biped
+        .measured_values
+        .insert("tenfold_ratio".to_owned(), "12".to_owned());
+    let Verdict::HeldInPart { classes } = verdict_at(bet, &snap_a, Some("M7")) else {
+        panic!("one confirmed stratum must hold");
+    };
+    assert_eq!(classes.len(), 11);
+    assert_eq!(
+        classes["legged-biped"],
+        Verdict::Held {
+            through: "M7".to_owned()
+        }
+    );
+    assert!(!classes["wheeled"].is_held());
+    assert!(classes["facility"].display_string().contains("not run"));
+    let part = &mut snap_a.gates.get_mut(gate).expect("sealed").parts[0];
+    part.class_observations
+        .get_mut("legged-biped")
+        .expect("biped")
+        .controls_caught = Some(false);
+    assert_eq!(
+        only_clause(&verdict_at(bet, &snap_a, Some("M7"))).clause_id,
+        "b"
+    );
+
+    // An entirely empty publication counts zero. An unpublished gate stays open.
+    snap_a.gates.get_mut(gate).expect("sealed").parts[0]
+        .class_observations
+        .clear();
+    let empty = verdict_at(bet, &snap_a, Some("M7"));
+    assert_eq!(only_clause(&empty).unrun_classes, bet.classes);
+    for status in [GateStatus::NotRun, GateStatus::Blocked, GateStatus::NoClaim] {
+        snap_a.gates.get_mut(gate).expect("sealed").parts[0].status = status;
+        let open = verdict_at(bet, &snap_a, Some("M7"));
+        assert!(
+            matches!(&open, Verdict::Untested { reason } if reason.contains(gate)),
+            "{open:?}"
+        );
+    }
+}
+
+fn only_clause(v: &Verdict) -> &frob_conformance::bets::FiredClause {
+    let clauses = match v {
+        Verdict::Falsified { clauses, .. } => clauses.as_slice(),
+        _ => &[],
+    };
+    assert_eq!(clauses.len(), 1, "expected a single falsifier, got {v:?}");
+    &clauses[0]
+}
+
+#[test]
+fn bet17_recall_and_winner_require_a_verified_real_design_record() {
+    let bets = load_live_bets();
+    let bet = bets.get("BET-17").expect("BET-17");
+    let experiment = "GATE-CORTEX-12";
+    let check = "GATE-CORTEX-21";
+    let fixture = passing_part("M3", "tau=41/45", &[]);
+    let read =
+        |source: &str, survivors: &str, discarded: &str, check_part: Option<GatePartRecord>| {
+            let mut snap = GateSnapshot::default();
+            for gid in &bet.deciding_gates {
+                let mut part = passing_part("M4", "real designs", &[]);
+                let mut obs = ClassObservation::default();
+                if gid == "GATE-ATEL-07" {
+                    obs.measured_values
+                        .insert("kendall_tau_lower_bound".to_owned(), "0.91".to_owned());
+                }
+                if gid == source {
+                    obs.measured_values
+                        .insert("top10_survivor_count".to_owned(), survivors.to_owned());
+                    obs.measured_values
+                        .insert("winner_discarded_count".to_owned(), discarded.to_owned());
+                }
+                part.class_observations.insert("quadruped".to_owned(), obs);
+                snap.gates.insert(
+                    gid.clone(),
+                    make_gate(gid, "M4", "designs", &["NC-2628"], part),
+                );
+            }
+            if let Some(p) = check_part {
+                snap.gates.insert(
+                    check.to_owned(),
+                    make_gate(check, "M3", "fixture", &["NC-2622"], p),
+                );
+            }
+            let Verdict::HeldInPart { mut classes } = verdict_at(bet, &snap, Some("M4")) else {
+                panic!("a per-class experiment must produce a class verdict");
+            };
+            classes.remove("quadruped").expect("quadruped")
+        };
+    for (survivors, discarded, clause, value, unit) in [
+        ("7", "0", "c", "7", "designs"),
+        ("8", "1", "b", "1", "count"),
+    ] {
+        let result = read(experiment, survivors, discarded, Some(fixture.clone()));
+        let fired = only_clause(&result);
+        assert_eq!(fired.clause_id, clause);
+        assert_eq!(fired.source, experiment);
+        assert_eq!(fired.measured, value);
+        assert_eq!(fired.unit, unit);
+    }
+    assert!(read(experiment, "8", "0", Some(fixture.clone())).is_held());
+    let misplaced = read("GATE-REFLEX-04", "7", "1", Some(fixture.clone()));
+    assert!(
+        matches!(&misplaced, Verdict::Untested { reason } if reason.contains(experiment)),
+        "{misplaced:?}"
+    );
+
+    let mut failed = fixture.clone();
+    failed.status = GateStatus::Fail;
+    let mut missed = fixture.clone();
+    missed.controls_caught = Some(false);
+    let mut self_certified = fixture.clone();
+    self_certified
+        .recorded_session
+        .clone_from(&fixture.implemented_by);
+    let mut future = fixture;
+    future.milestone = "M5".to_owned();
+    for check_part in [
+        None,
+        Some(GatePartRecord::default()),
+        Some(failed),
+        Some(missed),
+        Some(self_certified),
+        Some(future),
+    ] {
+        for (survivors, discarded) in [("7", "0"), ("8", "0"), ("8", "1")] {
+            let v = read(experiment, survivors, discarded, check_part.clone());
+            assert!(
+                matches!(&v, Verdict::Untested { reason } if reason.contains(check)),
+                "{v:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tournament_classes_and_deciding_sources_are_closed_at_load() {
+    let bets = load_live_bets();
+    for id in ["BET-13", "BET-14"] {
+        let bet = bets.get(id).expect("tournament bet");
+        assert_eq!(bet.classes.len(), StratumId::ALL.len());
+        for (name, expected) in bet.classes.iter().zip(StratumId::ALL) {
+            assert_eq!(
+                StratumId::parse(name, "classes").expect("known class"),
+                expected
+            );
+        }
+    }
+    let live = fs::read_to_string(repo_root().join(BETS_REGISTRY_PATH)).expect("read bets.toml");
+    let refused = |from: &str, to: &str| {
+        assert!(live.contains(from), "no mutation target: {from}");
+        BetRegister::from_bytes(live.replacen(from, to, 1).as_bytes())
+            .expect_err(to)
+            .to_string()
+    };
+    let error = refused("\"legged-quad\"", "\"legged-quadruped\"");
+    assert!(
+        error.contains("BET-13") && error.contains("legged-quadruped"),
+        "{error}"
+    );
+    assert!(
+        error.contains(&StratumId::ALL.map(StratumId::as_str).join(", ")),
+        "{error}"
+    );
+    assert!(refused("\"legged-quad\", ", "").contains("one class per registered stratum"));
+    assert!(refused("\"legged-biped\"", "\"legged-quad\"").contains("duplicate"));
+    let error = refused("source = \"GATE-CORTEX-12\"", "source = \"GATE-CORTEX-21\"");
+    assert!(
+        error.contains("BET-17") && error.contains("not a deciding gate"),
+        "{error}"
+    );
+    assert!(refused("scope = \"bet\"", "scope = \"all\"").contains("invalid clause scope"));
+    assert!(refused("due = \"M7\"", "due = \"M9\"").contains("due milestone"));
+    assert!(refused("added = true", "added = false").contains("old_threshold"));
+    assert!(
+        refused("added = true", "added = true\nold_threshold = \"0\"").contains("old_threshold")
+    );
+}
+
+#[test]
+fn tournament_amendments_precede_measurement_and_preserve_log_recovery() {
+    let bets = load_live_bets();
+    for (id, amendments) in [("BET-13", 1), ("BET-14", 1), ("BET-17", 2)] {
+        let bet = bets.get(id).expect("amended bet");
+        assert_eq!(bet.amendments.len(), amendments);
+        preregistered(bet, &PreregContext::default()).expect("amendments valid");
+        for am in &bet.amendments {
+            let cl = bet
+                .falsifier
+                .iter()
+                .find(|c| c.id == am.clause_id)
+                .expect("clause");
+            assert_eq!(cl.threshold, am.new_threshold);
+            assert!(am.reason.contains("ADR-TENFOLD-01"));
+            let mut ctx = PreregContext::default();
+            ctx.measurement_dates
+                .insert(cl.source.clone(), am.date.clone());
+            let violations = preregistered(bet, &ctx).expect_err("same-day amendment");
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.kind == MissingKind::AmendmentAfterMeasurement)
+            );
+        }
+    }
+    let bet = bets.get("BET-14").expect("BET-14");
+    let recovery = bet
+        .falsifier
+        .iter()
+        .find(|c| c.id == "b")
+        .expect("recovery");
+    assert!(recovery.description.contains("log scale"));
+    for (ratio, ties) in [("0.7999", false), ("0.80", true)] {
+        let mut snap = GateSnapshot::default();
+        for gid in &bet.deciding_gates {
+            let mut p = passing_part("M7", "log recovery", &[]);
+            let mut obs = ClassObservation::default();
+            if gid == &recovery.source {
+                obs.measured_values
+                    .insert(recovery.quantity.clone(), ratio.to_owned());
+            }
+            p.class_observations.insert("legged-biped".to_owned(), obs);
+            snap.gates
+                .insert(gid.clone(), make_gate(gid, "M7", "0.80", &["NC-0001"], p));
+        }
+        let Verdict::HeldInPart { classes } = verdict_at(bet, &snap, Some("M7")) else {
+            panic!("expected recovery verdict by stratum");
+        };
+        let v = &classes["legged-biped"];
+        assert_eq!(v.is_falsified(), ties);
+        assert_eq!(v.is_held(), !ties);
+        if ties {
+            assert_eq!(only_clause(v).source, "GATE-TENFOLD-13");
+        }
     }
 }
 

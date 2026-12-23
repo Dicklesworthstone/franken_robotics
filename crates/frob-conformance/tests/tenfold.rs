@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// one-to-one by `#[path]` modules in `kit/scorer/src/lib.rs`.
 pub const BOUNDARY_FILES: &[&str] = &[
     "tenfold/ids.rs",
+    "tenfold/stratum.rs",
     "tenfold/refusal.rs",
     "tenfold/canon.rs",
     "tenfold/records/mission.rs",

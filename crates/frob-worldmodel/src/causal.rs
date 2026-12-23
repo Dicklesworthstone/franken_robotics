@@ -40,6 +40,13 @@ pub struct DoseResponsePoint {
     pub off_manifold_l2: f64,
 }
 
+/// Interchange measurements, independent of any erasure or random controls.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterchangeReport {
+    pub dose_response: Vec<DoseResponsePoint>,
+    pub observed_slope: f64,
+}
+
 /// Complete causal probing & dose-response report (`wm.probe-latent --mode causal`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CausalProbeReport {
@@ -201,15 +208,16 @@ pub fn run_leace_erasure(
     run_leace_erasure_with_controls(latents, targets, seed, 1)
 }
 
-/// Fit and evaluate exact LEACE erasure of scalar concept `targets` from latent representations
-/// `latents`, averaged against `random_controls` independent seeded random-subspace draws
-/// (`0` disables random-subspace controls and reports `r2_after_random_control = 0.0`).
-pub fn run_leace_erasure_with_controls(
-    latents: &[Vec<f64>],
-    targets: &[f64],
-    seed: u64,
-    random_controls: usize,
-) -> Result<LeaceReport, WorldModelError> {
+// Both interventions fit the same direction. Only erasure needs a dense latent covariance.
+struct ConceptFit {
+    mean_x: Vec<f64>,
+    mean_y: f64,
+    sigma_xy: Vec<f64>,
+    var_y: f64,
+    encoding_direction: Vec<f64>,
+}
+
+fn fit_concept(latents: &[Vec<f64>], targets: &[f64]) -> Result<ConceptFit, WorldModelError> {
     let n = latents.len();
     if n < 4 || targets.len() != n {
         return Err(WorldModelError::ProbeInput {
@@ -248,20 +256,96 @@ pub fn run_leace_erasure_with_controls(
     }
     mean_y /= n as f64;
 
-    // Centered covariance Sigma_XX (d x d) and cross-covariance Sigma_XY (d x 1).
-    let mut sigma_xx = Matrix::zeros(d, d);
     let mut sigma_xy = vec![0.0; d];
     let mut var_y = 0.0;
-    let mut raw_frob_sq = 0.0;
     for i in 0..n {
         let dy = targets[i] - mean_y;
         var_y += dy * dy;
         for j in 0..d {
-            let dxj = latents[i][j] - mean_x[j];
+            sigma_xy[j] += (latents[i][j] - mean_x[j]) * dy;
+        }
+    }
+    let inv_n = 1.0 / n as f64;
+    var_y *= inv_n;
+    if !var_y.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE covariance overflowed finite floating-point range".to_owned(),
+        });
+    }
+    if var_y <= 1e-15 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "target concept has zero variance".to_owned(),
+        });
+    }
+    for xy in &mut sigma_xy {
+        *xy *= inv_n;
+        if !xy.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "LEACE cross-covariance overflowed finite floating-point range".to_owned(),
+            });
+        }
+    }
+    let encoding_direction: Vec<f64> = sigma_xy.iter().map(|&c| c / var_y).collect();
+    if encoding_direction.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "LEACE encoding direction overflowed finite floating-point range".to_owned(),
+        });
+    }
+    Ok(ConceptFit {
+        mean_x,
+        mean_y,
+        sigma_xy,
+        var_y,
+        encoding_direction,
+    })
+}
+
+/// The eraser materializes several width-by-width f64 arrays. Bound each one
+/// independently of the much smaller input cache, including on 32-bit hosts.
+pub fn check_leace_width(width: usize) -> Result<(), WorldModelError> {
+    let bytes = width
+        .checked_mul(width)
+        .and_then(|n| n.checked_mul(size_of::<f64>()));
+    if bytes.is_none_or(|n| n > crate::MAX_ARRAY_BYTES) {
+        return Err(WorldModelError::InvalidArgument {
+            field: "latents".to_owned(),
+            detail: format!(
+                "LEACE covariance for {width} channels exceeds the {} byte array limit",
+                crate::MAX_ARRAY_BYTES
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Fit and evaluate exact LEACE erasure of scalar concept `targets` from latent representations
+/// `latents`, averaged against `random_controls` independent seeded random-subspace draws
+/// (`0` disables random-subspace controls and reports `r2_after_random_control = 0.0`).
+pub fn run_leace_erasure_with_controls(
+    latents: &[Vec<f64>],
+    targets: &[f64],
+    seed: u64,
+    random_controls: usize,
+) -> Result<LeaceReport, WorldModelError> {
+    check_leace_width(latents.first().map_or(0, Vec::len))?;
+    let ConceptFit {
+        mean_x,
+        mean_y,
+        sigma_xy,
+        var_y,
+        encoding_direction,
+    } = fit_concept(latents, targets)?;
+    let n = latents.len();
+    let d = mean_x.len();
+    let inv_n = 1.0 / n as f64;
+    let mut sigma_xx = Matrix::zeros(d, d);
+    let mut raw_frob_sq = 0.0;
+    for row in latents {
+        for j in 0..d {
+            let dxj = row[j] - mean_x[j];
             raw_frob_sq += dxj * dxj;
-            sigma_xy[j] += dxj * dy;
             for k in j..d {
-                let dxk = latents[i][k] - mean_x[k];
+                let dxk = row[k] - mean_x[k];
                 let cur = sigma_xx.get(j, k) + dxj * dxk;
                 sigma_xx.set(j, k, cur);
                 if j != k {
@@ -270,16 +354,9 @@ pub fn run_leace_erasure_with_controls(
             }
         }
     }
-    let inv_n = 1.0 / n as f64;
-    var_y *= inv_n;
-    if !var_y.is_finite() || !raw_frob_sq.is_finite() {
+    if !raw_frob_sq.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "LEACE covariance overflowed finite floating-point range".to_owned(),
-        });
-    }
-    if var_y <= 1e-15 {
-        return Err(WorldModelError::ProbeInput {
-            detail: "target concept has zero variance".to_owned(),
         });
     }
     let mut max_diag = 0.0_f64;
@@ -294,13 +371,7 @@ pub fn run_leace_erasure_with_controls(
         max_diag = max_diag.max(diag.abs());
     }
     let reg = (1e-10 * max_diag).max(1e-24);
-    for (j, xy) in sigma_xy.iter_mut().enumerate() {
-        *xy *= inv_n;
-        if !xy.is_finite() {
-            return Err(WorldModelError::ProbeInput {
-                detail: "LEACE cross-covariance overflowed finite floating-point range".to_owned(),
-            });
-        }
+    for j in 0..d {
         for k in 0..d {
             let mut v = sigma_xx.get(j, k) * inv_n;
             if j == k {
@@ -314,13 +385,6 @@ pub fn run_leace_erasure_with_controls(
             }
             sigma_xx.set(j, k, v);
         }
-    }
-
-    let encoding_direction: Vec<f64> = sigma_xy.iter().map(|&c| c / var_y).collect();
-    if encoding_direction.iter().any(|v| !v.is_finite()) {
-        return Err(WorldModelError::ProbeInput {
-            detail: "LEACE encoding direction overflowed finite floating-point range".to_owned(),
-        });
     }
 
     // Eigendecompose symmetric PSD Sigma_XX = V diag(lambda) V^T.
@@ -513,6 +577,30 @@ pub fn run_causal_probe(
     )
 }
 
+/// Mean and centered sum of squares for an identifiable interchange sweep.
+/// A fixed absolute variance cutoff would depend on the caller's dose units.
+pub fn dose_moments(deltas: &[f64]) -> Result<(f64, f64), WorldModelError> {
+    if deltas.iter().any(|v| !v.is_finite()) || !deltas.windows(2).any(|pair| pair[0] != pair[1]) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "dose-response sweep requires at least two distinct finite deltas".to_owned(),
+        });
+    }
+    let mean = deltas.iter().sum::<f64>() / deltas.len() as f64;
+    let sum_sq = deltas
+        .iter()
+        .map(|delta| {
+            let d = delta - mean;
+            d * d
+        })
+        .sum::<f64>();
+    if !sum_sq.is_finite() || sum_sq <= 0.0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "dose-response variance must be positive and finite".to_owned(),
+        });
+    }
+    Ok((mean, sum_sq))
+}
+
 /// Run full causal probe with configurable number of random-subspace control draws (`UWM-08`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_causal_probe_with_controls(
@@ -526,21 +614,7 @@ pub fn run_causal_probe_with_controls(
     seed: u64,
     random_controls: usize,
 ) -> Result<CausalProbeReport, WorldModelError> {
-    let leace = run_leace_erasure_with_controls(latents, targets, seed, random_controls)?;
-    let d = leace.encoding_direction.len();
-    if head_weights.len() != d
-        || head_weights.iter().any(|v| !v.is_finite())
-        || !head_bias.is_finite()
-    {
-        return Err(WorldModelError::ProbeInput {
-            detail: format!("head_weights must be finite of width {d}"),
-        });
-    }
-    if deltas.len() < 2 || deltas.iter().any(|v| !v.is_finite()) {
-        return Err(WorldModelError::ProbeInput {
-            detail: "dose-response sweep requires >= 2 finite deltas".to_owned(),
-        });
-    }
+    let moments = dose_moments(deltas)?;
     if !slope_tolerance.is_finite() || slope_tolerance < 0.0 {
         return Err(WorldModelError::ProbeInput {
             detail: "slope_tolerance must be finite and >= 0".to_owned(),
@@ -553,22 +627,80 @@ pub fn run_causal_probe_with_controls(
             detail: "target_slope must be finite when provided".to_owned(),
         });
     }
+    let leace = run_leace_erasure_with_controls(latents, targets, seed, random_controls)?;
+    let InterchangeReport {
+        dose_response,
+        observed_slope,
+    } = interchange_sweep(
+        latents,
+        &leace.encoding_direction,
+        head_weights,
+        head_bias,
+        deltas,
+        moments,
+    )?;
+    let slope_ok = match target_slope {
+        Some(expected) => (observed_slope - expected).abs() <= slope_tolerance,
+        None => true,
+    };
+    let causal_verdict_pass = leace.r2_before > 0.5
+        && leace.r2_after_leace < 1e-3
+        && leace.post_erasure_max_cov < 1e-6
+        && leace.causal_specificity_gap > 0.25
+        && slope_ok;
 
-    if leace.encoding_direction.iter().any(|v| !v.is_finite()) {
+    Ok(CausalProbeReport {
+        leace,
+        dose_response,
+        observed_slope,
+        target_slope,
+        causal_verdict_pass,
+    })
+}
+
+/// Fit a concept direction and measure the head response without building an eraser.
+pub fn run_interchange_probe(
+    latents: &[Vec<f64>],
+    targets: &[f64],
+    head_weights: &[f64],
+    head_bias: f64,
+    deltas: &[f64],
+) -> Result<InterchangeReport, WorldModelError> {
+    let moments = dose_moments(deltas)?;
+    let fit = fit_concept(latents, targets)?;
+    interchange_sweep(
+        latents,
+        &fit.encoding_direction,
+        head_weights,
+        head_bias,
+        deltas,
+        moments,
+    )
+}
+
+fn interchange_sweep(
+    latents: &[Vec<f64>],
+    direction: &[f64],
+    head_weights: &[f64],
+    head_bias: f64,
+    deltas: &[f64],
+    (mean_d, den): (f64, f64),
+) -> Result<InterchangeReport, WorldModelError> {
+    let d = direction.len();
+    if head_weights.len() != d
+        || head_weights.iter().any(|v| !v.is_finite())
+        || !head_bias.is_finite()
+    {
         return Err(WorldModelError::ProbeInput {
-            detail: "LEACE encoding direction contains non-finite value".to_owned(),
+            detail: format!("head_weights must be finite of width {d}"),
         });
     }
-    let dir_max = leace
-        .encoding_direction
-        .iter()
-        .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    let dir_max = direction.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
     let dir_norm = if dir_max == 0.0 {
         0.0
     } else {
         dir_max
-            * leace
-                .encoding_direction
+            * direction
                 .iter()
                 .map(|v| {
                     let s = v / dir_max;
@@ -588,7 +720,7 @@ pub fn run_causal_probe_with_controls(
         for row in latents {
             let mut val = head_bias;
             for j in 0..d {
-                let z_int = row[j] + delta * leace.encoding_direction[j];
+                let z_int = row[j] + delta * direction[j];
                 val += head_weights[j] * z_int;
             }
             out_sum += val;
@@ -609,58 +741,113 @@ pub fn run_causal_probe_with_controls(
 
     // Ordinary least-squares slope of mean_head_output vs delta.
     let m = dose_response.len() as f64;
-    let mean_d = dose_response.iter().map(|p| p.delta).sum::<f64>() / m;
     let mean_o = dose_response
         .iter()
         .map(|p| p.mean_head_output)
         .sum::<f64>()
         / m;
-    if !mean_d.is_finite() || !mean_o.is_finite() {
+    if !mean_o.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "causal dose-response mean overflowed finite floating-point range".to_owned(),
         });
     }
     let mut num = 0.0;
-    let mut den = 0.0;
     for p in &dose_response {
         let dd = p.delta - mean_d;
         num += dd * (p.mean_head_output - mean_o);
-        den += dd * dd;
     }
-    if !num.is_finite() || !den.is_finite() {
+    if !num.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "causal dose-response slope regression overflowed finite range".to_owned(),
         });
     }
-    let observed_slope = if den <= 1e-15 { 0.0 } else { num / den };
+    let observed_slope = num / den;
     if !observed_slope.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "causal dose-response observed slope is non-finite".to_owned(),
         });
     }
 
-    let slope_ok = match target_slope {
-        Some(expected) => (observed_slope - expected).abs() <= slope_tolerance.abs(),
-        None => true,
-    };
-    let causal_verdict_pass = leace.r2_before > 0.5
-        && leace.r2_after_leace < 1e-3
-        && leace.post_erasure_max_cov < 1e-6
-        && leace.causal_specificity_gap > 0.25
-        && slope_ok;
-
-    Ok(CausalProbeReport {
-        leace,
+    Ok(InterchangeReport {
         dose_response,
         observed_slope,
-        target_slope,
-        causal_verdict_pass,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flat_dose_axis_is_not_a_flat_response() {
+        let y = [-2.0, -1.0, 1.0, 2.0];
+        let z: Vec<_> = y.iter().map(|&v| vec![v, 0.0]).collect();
+        let sweep = |deltas: &[f64]| run_interchange_probe(&z, &y, &[1.0, 0.0], 0.0, deltas);
+        for doses in [
+            &[][..],
+            &[0.0],
+            &[1.0, 1.0],
+            &[0.1, 0.1, 0.1],
+            &[0.0, 1e-200],
+            &[0.0, f64::INFINITY],
+        ] {
+            assert!(matches!(
+                sweep(doses),
+                Err(WorldModelError::ProbeInput { .. })
+            ));
+            assert!(matches!(
+                run_causal_probe(&z, &y, &[1.0, 0.0], 0.0, doses, Some(0.0), 0.01, 9),
+                Err(WorldModelError::ProbeInput { .. })
+            ));
+        }
+        for scale in [1.0, 1e-9] {
+            let doses = [-scale, 0.0, 0.0, scale];
+            let slope = sweep(&doses).unwrap().observed_slope;
+            assert!((slope - 1.0).abs() < 1e-6, "scale={scale} slope={slope}");
+            let flat = run_interchange_probe(&z, &y, &[0.0, 1.0], 4.0, &doses).unwrap();
+            assert_eq!(flat.observed_slope, 0.0);
+        }
+    }
+
+    #[test]
+    fn only_erasure_needs_the_quadratic_workspace() {
+        let limit = (crate::MAX_ARRAY_BYTES / size_of::<f64>()).isqrt();
+        assert!(check_leace_width(limit).is_ok());
+        assert!(check_leace_width(limit + 1).is_err());
+        assert!(check_leace_width(usize::MAX).is_err());
+        // The rejected erasure input has constant labels so even a missing
+        // width guard cannot cause an oversized test allocation.
+        let y = [-2.0, -1.0, 1.0, 2.0];
+        let mut z = vec![vec![0.0; limit + 1]; y.len()];
+        for (row, &value) in z.iter_mut().zip(&y) {
+            row[0] = value;
+        }
+        assert!(matches!(
+            run_leace_erasure(&z, &[0.0; 4], 1),
+            Err(WorldModelError::InvalidArgument { field, .. }) if field == "latents"
+        ));
+        let mut weights = vec![0.0; limit + 1];
+        weights[0] = 1.0;
+        let report = run_interchange_probe(&z, &y, &weights, 0.0, &[-1.0, 1.0]).unwrap();
+        assert_eq!(report.observed_slope, 1.0);
+    }
+
+    #[test]
+    fn interchange_needs_only_the_concept_direction_and_a_finite_response() {
+        // A finite dose response exists even when the latent covariance would overflow.
+        let y = [-2.0, -1.0, 1.0, 2.0];
+        let z: Vec<_> = y.iter().map(|&v| vec![1e160 * v, 0.0]).collect();
+        assert!(run_leace_erasure(&z, &y, 1).is_err());
+        let sweep = run_interchange_probe(&z, &y, &[1e-160, 0.0], 2.0, &[-1.0, 0.0, 1.0]).unwrap();
+        assert!((sweep.observed_slope - 1.0).abs() < 1e-12);
+        assert_eq!(sweep.dose_response.len(), 3);
+        for point in sweep.dose_response {
+            assert!((point.mean_head_output - (2.0 + point.delta)).abs() < 1e-12);
+            assert!(point.off_manifold_l2.is_finite());
+        }
+        assert!(run_interchange_probe(&z, &y, &[1.0], 0.0, &[0.0, 1.0]).is_err());
+        assert!(run_interchange_probe(&z, &y, &[1.0, 0.0], 0.0, &[0.0, f64::NAN]).is_err());
+    }
 
     #[test]
     fn leace_destroys_linear_decodability_and_beats_random_subspace_control() {

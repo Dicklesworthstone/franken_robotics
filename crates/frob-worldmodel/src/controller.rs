@@ -3397,12 +3397,13 @@ fn wrap_angle(a: f64) -> f64 {
     }
 }
 
+fn covers_time(traj: &[TrajectoryPoint], target_t: f64) -> bool {
+    traj.first().is_some_and(|p| target_t >= p.t_s - 1e-9)
+        && traj.last().is_some_and(|p| target_t <= p.t_s + 1e-9)
+}
+
 fn nearest_idx_at_time(traj: &[TrajectoryPoint], target_t: f64) -> Option<usize> {
-    if traj.is_empty() {
-        return None;
-    }
-    let last_t = traj.last()?.t_s;
-    if target_t > last_t + 1e-9 || target_t < traj[0].t_s - 1e-9 {
+    if !covers_time(traj, target_t) {
         return None;
     }
     let mut best_i = 0usize;
@@ -3537,9 +3538,20 @@ pub fn evaluate_dream_vs_referee(
         let mut best_fde = f64::INFINITY;
         let mut best_cand_idx = 0usize;
         let mut best_pt_idx = 0usize;
-        let mut weighted_fde_sum = 0.0;
-        let mut covering_prob = 0.0;
-        let mut unweighted_fde_sum = 0.0;
+        // Condition on this horizon before multiplying by distances. Even a
+        // subnormal probability can carry most of the mass still in range.
+        let covering_prob: f64 = cand_pts
+            .iter()
+            .zip(candidates)
+            .filter(|(pts, _)| covers_time(pts, h))
+            .map(|(_, cand)| cand.probability)
+            .sum();
+        if !covering_prob.is_finite() {
+            return Err(WorldModelError::PhysicsAuditInput {
+                detail: format!("candidate probability sum overflowed at horizon {h}s"),
+            });
+        }
+        let mut exp_fde = 0.0;
         let mut covering_count = 0usize;
 
         for (ci, pts) in cand_pts.iter().enumerate() {
@@ -3549,10 +3561,11 @@ pub fn evaluate_dream_vs_referee(
             covering_count += 1;
             let cp = pts[pi];
             let dist = (cp.x_m - ref_pt.x_m).hypot(cp.y_m - ref_pt.y_m);
-            let p = candidates[ci].probability;
-            weighted_fde_sum += p * dist;
-            covering_prob += p;
-            unweighted_fde_sum += dist;
+            exp_fde += if covering_prob > 0.0 {
+                (candidates[ci].probability / covering_prob) * dist
+            } else {
+                dist
+            };
             if dist < best_fde {
                 best_fde = dist;
                 best_cand_idx = ci;
@@ -3575,11 +3588,9 @@ pub fn evaluate_dream_vs_referee(
             violated = true;
             continue;
         }
-        let exp_fde = if covering_prob > 1e-12 {
-            weighted_fde_sum / covering_prob
-        } else {
-            unweighted_fde_sum / covering_count as f64
-        };
+        if covering_prob == 0.0 {
+            exp_fde /= covering_count as f64;
+        }
 
         let best_pts = &cand_pts[best_cand_idx];
         let prefix: Vec<TrajectoryPoint> = best_pts
@@ -3895,6 +3906,57 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-513");
+    }
+
+    #[test]
+    fn dream_vs_referee_preserves_rare_mode_odds_at_long_horizons() {
+        let reference = [0.0, 1.0, 2.0, 3.0].map(|t_s| TrajectoryPoint {
+            x_m: 10.0 * t_s,
+            y_m: 0.0,
+            t_s,
+        });
+        let score = |paths: &[CandidateTrajectory]| {
+            evaluate_dream_vs_referee(
+                "wm:test",
+                paths,
+                &reference,
+                &VehicleKinematics::passenger_car(),
+                0.85,
+                &[2.0, 3.0],
+                5.0,
+            )
+        };
+        let path = |mode_index, probability, end| CandidateTrajectory {
+            mode_index,
+            probability,
+            waypoints: vec![[0.0, 0.0, 0.0], end],
+        };
+        let tiny = f64::from_bits(1);
+        for (p, scale) in [
+            (0.25, 1.0),
+            (2.0_f64.powi(-50), 1.0),
+            (tiny, 1.0),
+            (tiny, 0.25),
+            (0.0, 1.0),
+        ] {
+            let mut paths = [
+                path(0, 1.0 - 4.0 * p, [10.0, 0.0, 1.0]),
+                path(1, p, [20.0, scale, 2.0]),
+                path(2, 3.0 * p, [20.0, 3.0 * scale, 2.0]),
+            ];
+            for _ in 0..2 {
+                let rep = score(&paths).unwrap();
+                let expected = if p == 0.0 { 2.0 } else { 2.5 } * scale;
+                assert_eq!(rep.per_horizon[0].best_of_k_fde_m, Some(scale));
+                assert_eq!(rep.per_horizon[0].expected_fde_m, Some(expected));
+                assert_eq!(rep.per_horizon[1].status, "not-predicted");
+                assert_eq!(rep.per_horizon[1].expected_fde_m, None);
+                assert_eq!(rep.trust_horizon_s, 2.0);
+                paths.reverse();
+            }
+        }
+        let huge = path(0, f64::MAX, [20.0, 1.0, 2.0]);
+        assert!(score(&[huge.clone(), huge]).is_err());
     }
 
     #[test]

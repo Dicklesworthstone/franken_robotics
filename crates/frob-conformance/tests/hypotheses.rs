@@ -656,6 +656,20 @@ fn exit_review_report_change_rule_and_repo_tree_lint() {
         tree_findings.is_empty(),
         "workspace tree wording lint failed: {tree_findings:?}"
     );
+
+    // The exemption covers the generated non-goal page alone: a hand-written page with the same text is
+    // still flagged.
+    let scope_doc = fs::read_to_string(root.join("docs/SCOPE.md")).expect("read docs/SCOPE.md");
+    assert!(lint_text(&reg, "docs/SCOPE.md", &scope_doc).is_empty());
+    let flagged: std::collections::BTreeSet<String> =
+        lint_text(&reg, "docs/scope-notes.md", &scope_doc)
+            .into_iter()
+            .map(|f| f.row_id)
+            .collect();
+    assert!(
+        flagged.contains("H-02") && flagged.contains("H-04"),
+        "a hand-written page must stay under the lint, got {flagged:?}"
+    );
 }
 
 #[test]

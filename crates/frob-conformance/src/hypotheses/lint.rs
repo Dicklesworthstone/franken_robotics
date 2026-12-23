@@ -26,6 +26,8 @@ pub const RULE_UNLABELLED_NUMBER: &str = "hyp.unlabelled-number";
 /// The generated printout of the counterexample register is exempt for the same reason: its
 /// shortcut column states the shortcut each row refutes (CX-176 states the one H-15 bans), and its
 /// source, `counterexamples.toml`, is not an input of this lint.
+/// So is the generated non-goal page (`N00-23`): it names the claims that are out of scope in order
+/// to exclude them (NONGOAL-10 excludes the one H-02 bans, NONGOAL-13 the one H-04 bans).
 pub const EXEMPT_PATHS: &[&str] = &[
     "registries/killed_ideas.toml",
     "docs/decisions/killed-ideas.md",
@@ -33,6 +35,7 @@ pub const EXEMPT_PATHS: &[&str] = &[
     "docs/registers/HYPOTHESES.md",
     "docs/delivery/register/REGISTER.md",
     "docs/registers/COUNTEREXAMPLES.md",
+    "docs/SCOPE.md",
 ];
 
 /// One wording-lint finding.

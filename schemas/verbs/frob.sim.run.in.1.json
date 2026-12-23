@@ -6,16 +6,16 @@
   "required": ["design", "tier"],
   "properties": {
     "design": {"type": "string", "minLength": 1, "description": "g1, quadruped-12, or a relative path to a robot file (.xml for MJCF, .urdf). With controller and task: the two-latch and quad-sym fixtures."},
-    "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Requires the matching task."},
+    "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Supply the matching design and task. Omit scene and hold because the fixture sets both the world and the initial pose."},
     "task": {"type": "string", "minLength": 1},
     "tier": {"enum": ["referee", "batch-cpu", "gpu-cuda", "gpu-metal"]},
     "scene": {"type": "string", "pattern": "^flat(:(0|[1-9][0-9]*)([.][0-9]+)?)?$", "description": "flat adds a level floor under the robot's lowest point. Its sliding friction defaults to 0.8. Use flat:0.4 to request 0.4. Robot materials of priority 1 share the decision and higher priorities override it. Omit scene for a file with its own floor."},
-    "hold": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Pose to start in and hold: home, or joint=value pairs separated by commas, in rad or m. Joints not named start at 0. Without hold the joints are loose and the file's controls stay at 0."},
+    "hold": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "For a robot scene, start in and hold home or a comma-separated list of joint=value pairs in rad or m. Unnamed joints start at 0. Without hold the joints are loose and the file's controls stay at 0. Omit hold for controller fixtures."},
     "seconds": {
       "type": "string",
       "pattern": "^([1-9][0-9]*([.][0-9]+|/[1-9][0-9]*)?|0[.][0-9]*[1-9][0-9]*)$",
       "default": "2",
-      "description": "Exact positive decimal or fraction in seconds. It must be a whole number of steps: 1/480 s for g1 without scene and hold, else the step the robot file states."
+      "description": "Exact positive decimal or fraction in seconds. Use whole 1/480 s steps for g1 with neither scene nor hold. Robot scenes use the contact profile's step, reported in scene.step_s. Any change to the file's timestep appears in import_loss. Controller fixtures run for one second and require a cap of at least one second in whole 1/480 s steps."
     },
     "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
     "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 1},

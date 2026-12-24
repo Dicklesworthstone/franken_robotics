@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
-use frob_core::testkit::registry::{Controls, Relations};
+use frob_core::testkit::registry::{Controls, RelationRow, Relations};
 use frob_core::testkit::{GateOutcome, GateReport, Threshold};
 
 use crate::control_runner::mutation::MUTATION_CHILD;
@@ -30,7 +30,9 @@ use super::receipt::{
     ReceiptError, ReceiptGate, ReceiptMeasured, format_text_summary_with_controls, write_receipt,
 };
 use super::select::{SelectError, select_entries};
-use super::{ControlRunOutcome, Ctx, DeviceAvailability, Milestone, Outcome, TierTable};
+use super::{
+    ControlRunOutcome, Ctx, DeviceAvailability, Entry, Milestone, Outcome, ReducedCount, TierTable,
+};
 
 /// Options controlling one tier run.
 #[derive(Debug, Clone)]
@@ -154,6 +156,111 @@ impl TierRunOutput {
     }
 }
 
+/// Run one entry at its site. A G3 entry is also held to its registered relation.
+fn run_entry(
+    entry: &Entry,
+    relation: Option<&RelationRow>,
+    opts: &RunOptions,
+    count_override: Option<u64>,
+    mutant: bool,
+) -> (Outcome, Option<ReducedCount>) {
+    let mut ctx = Ctx {
+        seed: opts.seed,
+        tier: entry.tier,
+        site: entry.site,
+        milestone: opts.milestone,
+        workspace_root: opts.workspace_root.clone(),
+        requested_count: count_override.or_else(|| {
+            (relation.is_some() && entry.site == super::Site::Referee)
+                .then_some(relations::REFEREE_COUNT)
+        }),
+        target_count: entry.target_count,
+    };
+    let reduced = ctx.reduced();
+    let outcome = match entry.site.check_available(&opts.devices) {
+        Ok(()) => {
+            let result = (entry.run)(&mut ctx);
+            match relation {
+                Some(row) => relations::check_outcome(row, &ctx, mutant, result),
+                None => result,
+            }
+        }
+        Err(why) => Outcome::Skipped { why },
+    };
+    (outcome, reduced)
+}
+
+/// Result of [`run_entries_only`]: how the entries ended, and each one that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntriesOnly {
+    pub filter: String,
+    pub counts: ReceiptCounts,
+    pub failures: Vec<String>,
+}
+
+/// Run every selected entry once and nothing else.
+///
+/// The product suite calls this (`--entries-only`), so a red row shows without the hours of
+/// planted builds that the controls need. No control runs, no gate line is computed and no
+/// receipt is written: nothing here can be cited for a gate. Without a filter it selects the
+/// rows of every milestone, not only the current one.
+pub fn run_entries_only(table: &TierTable, opts: &RunOptions) -> Result<EntriesOnly, RunError> {
+    let mut selection = opts.clone();
+    if selection.filter.is_none() {
+        selection.filter = Some(format!("due:{}", Milestone::M8.as_str()));
+    }
+    let mut rows = Relations::default();
+    if table.tier() == super::Tier::G3Metamorphic {
+        (rows, _) =
+            Relations::load(&opts.workspace_root).map_err(|e| RunError::Registry(e.to_string()))?;
+    }
+    let selected = select_entries(table, &selection).map_err(RunError::Selection)?;
+    let mut counts = ReceiptCounts::default();
+    let mut failures = Vec::new();
+    for entry in &selected.entries {
+        let relation = rows.get(super::select::row_stem(entry.id));
+        let (outcome, _) = run_entry(entry, relation, opts, selected.count_override, false);
+        let failure = match outcome {
+            Outcome::Pass { measured, .. } => match measured.filter(|m| !m.met) {
+                None => {
+                    counts.pass += 1;
+                    continue;
+                }
+                Some(m) => {
+                    counts.fail += 1;
+                    format!(
+                        "measured {}={} {} failed threshold {}",
+                        m.name, m.value, m.unit, m.threshold
+                    )
+                }
+            },
+            Outcome::Fail { first_diff, .. } => {
+                counts.fail += 1;
+                first_diff
+            }
+            Outcome::Refused { code, detail } => {
+                counts.refused += 1;
+                format!("{code}: {detail}")
+            }
+            Outcome::Skipped { .. } => {
+                counts.skipped += 1;
+                continue;
+            }
+            Outcome::Obligation { .. } => {
+                counts.obligations += 1;
+                continue;
+            }
+            Outcome::NoClaim { .. } => continue,
+        };
+        failures.push(format!("{} [{}]: {failure}", entry.id, entry.site.as_str()));
+    }
+    Ok(EntriesOnly {
+        filter: selected.filter_label,
+        counts,
+        failures,
+    })
+}
+
 /// Execute `table` under `opts`, write the canonical hash-named receipt, and
 /// return the structured result.
 pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, RunError> {
@@ -254,30 +361,13 @@ pub fn run_with_peers(
 
     for entry in &selected.entries {
         let relation = rows.get(super::select::row_stem(entry.id));
-        let mut ctx = Ctx {
-            seed: opts.seed,
-            tier: table.tier(),
-            site: entry.site,
-            milestone: opts.milestone,
-            workspace_root: opts.workspace_root.clone(),
-            requested_count: selected.count_override.or_else(|| {
-                (relation.is_some() && entry.site == super::Site::Referee)
-                    .then_some(relations::REFEREE_COUNT)
-            }),
-            target_count: entry.target_count,
-        };
-        let reduced = ctx.reduced();
-
-        let outcome = match entry.site.check_available(&opts.devices) {
-            Ok(()) => {
-                let result = (entry.run)(&mut ctx);
-                match relation {
-                    Some(row) => relations::check_outcome(row, &ctx, mutant.is_some(), result),
-                    None => result,
-                }
-            }
-            Err(why) => Outcome::Skipped { why },
-        };
+        let (outcome, reduced) = run_entry(
+            entry,
+            relation,
+            opts,
+            selected.count_override,
+            mutant.is_some(),
+        );
 
         // Enforce Reality-only NoClaim rule before updating any gate accumulator.
         if let Outcome::NoClaim { ref reason } = outcome {
@@ -732,6 +822,7 @@ fn finish_run(
 /// - `--count <N>` (reduced-count execution)
 /// - `--receipts-dir <dir>` (override receipt output directory)
 /// - `--list` (list registered entry IDs and exit 0)
+/// - `--entries-only` (run the rows without controls, gate lines or a receipt)
 /// - Ignores benign Cargo/libtest flags (`--nocapture`, `--show-output`, `--exact`, `--quiet`)
 ///
 /// Always prints `receipt: <path>` as the exact last line of stdout on a completed run,
@@ -745,6 +836,7 @@ pub fn tier_main_with_peers(table: &TierTable, peers: &[TierTable]) -> ExitCode 
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut opts = RunOptions::from_env();
     let mut list_only = false;
+    let mut entries_only = false;
 
     let mut i = 0usize;
     while i < raw_args.len() {
@@ -752,6 +844,10 @@ pub fn tier_main_with_peers(table: &TierTable, peers: &[TierTable]) -> ExitCode 
         match arg.as_str() {
             "--list" => {
                 list_only = true;
+                i += 1;
+            }
+            "--entries-only" => {
+                entries_only = true;
                 i += 1;
             }
             "--nocapture" | "--show-output" | "--exact" | "--quiet" | "--ignored"
@@ -845,6 +941,10 @@ pub fn tier_main_with_peers(table: &TierTable, peers: &[TierTable]) -> ExitCode 
         return ExitCode::SUCCESS;
     }
 
+    if entries_only {
+        return entries_only_main(table, &opts);
+    }
+
     match run_with_peers(table, peers, &opts) {
         Ok(out) => {
             use std::io::{self, Write};
@@ -865,6 +965,40 @@ pub fn tier_main_with_peers(table: &TierTable, peers: &[TierTable]) -> ExitCode 
         }
         Err(err) => {
             use std::io::{self, Write};
+            let _ = writeln!(io::stderr(), "tier {}: {err}", table.tier().target_name());
+            ExitCode::from(101)
+        }
+    }
+}
+
+fn entries_only_main(table: &TierTable, opts: &RunOptions) -> ExitCode {
+    use std::io::{self, Write};
+    match run_entries_only(table, opts) {
+        Ok(run) => {
+            let mut stdout = io::stdout();
+            let c = &run.counts;
+            let _ = writeln!(
+                stdout,
+                "entries only: tier={} filter={} pass={} fail={} refused={} skipped={} obligations={}; no control ran, no receipt",
+                table.tier().code(),
+                run.filter,
+                c.pass,
+                c.fail,
+                c.refused,
+                c.skipped,
+                c.obligations
+            );
+            // Last, because the suite prints the last line of a failed program.
+            for failure in &run.failures {
+                let _ = writeln!(stdout, "  entry {failure}");
+            }
+            if run.failures.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(101)
+            }
+        }
+        Err(err) => {
             let _ = writeln!(io::stderr(), "tier {}: {err}", table.tier().target_name());
             ExitCode::from(101)
         }

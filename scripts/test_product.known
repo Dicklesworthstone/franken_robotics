@@ -3,6 +3,7 @@
 #   known <package>/<target> <test name> <bead id> <reason…>
 #   alone <package>/<target> <test name> <reason…>
 #   skip  <package>/<target> <reason…>
+#   rows  <package>/<target> <reason…>
 #
 # A known failure names the Bead that clears it. When it passes, or the binary stops listing it,
 # test_product.sh says so and fails, so the line is removed in the same commit that makes it pass.
@@ -10,7 +11,9 @@
 # tests finish (for wall-clock tests sensitive to concurrent disk I/O); if the binary stops listing
 # it, test_product.sh fails so stale entries are removed.
 # A skipped binary is reported as not run, never as passed. `<target>` is `lib` for a crate's unit
-# tests.
+# tests. A `rows` program is a gauntlet tier, started with --entries-only: every registered row of
+# every milestone runs once, but no control and no gate line. A red row fails the suite; the controls
+# stay not run, and the summary says so.
 
 known frob-verbs/one_name mechanisms_have_one_name frob-verbs-eval-utbd5 eval.preanalyze is due in the active eval cluster and lands with VERBS-eval
 known frob-conformance/std_test_lint due_rows_have_tests frob-bd-021-3jns KA-211 and KA-220 need the kernel certificates of BD-021, KA-221 the compile-fail suite of N12-11 (WAITING_ROWS in std_test_lint.rs)
@@ -24,8 +27,8 @@ alone xtask/cert_rules clean_tree_auditor_rules_and_gate_ws_03_clause_a_within_b
 #   CARGO_BUILD_JOBS=1 cargo test --locked -p frob-conformance --test <name>
 skip frob-conformance/control_runner starts a cargo build per planted mutant
 skip frob-conformance/cx_marrow starts a cargo build per planted mutant
-skip frob-conformance/g0_laws starts a cargo build per planted mutant
-skip frob-conformance/g1_known_answers starts a cargo build per planted mutant
-skip frob-conformance/g3_metamorphic starts a cargo build per planted mutant
+rows frob-conformance/g0_laws its controls start a cargo build per planted mutant
+rows frob-conformance/g1_known_answers its controls start a cargo build per planted mutant
+rows frob-conformance/g3_metamorphic its controls start a cargo build per planted mutant
 skip frob-conformance/ka_controls_part0_8 starts a cargo build per planted mutant, sharing one target dir per process
 skip xtask/plants starts cargo builds on scratch trees; two of its tests wait on frob-bd-004-nuv (check-stack must find nothing on the real tree)

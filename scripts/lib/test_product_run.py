@@ -17,9 +17,11 @@ out, killed by a signal, exited without a result line, ran nothing). A binary is
 of its tests failed, else `not-run` when it was skipped, could not list its tests, or any test was
 not run, else `passed`. Nothing that did not run is counted as passed.
 
-The known list (`scripts/test_product.known`) has three kinds of line:
+The known list (`scripts/test_product.known`) has four kinds of line:
   known <package>/<target> <test name> <bead id> <reason…>   a failure that is tracked elsewhere
   skip  <package>/<target> <reason…>                         a binary this runner does not start
+  rows  <package>/<target> <reason…>                         a tier program started with --entries-only: its rows
+                                                             run, its controls do not
   alone <package>/<target> <test name> <reason…>             a test started one at a time after all others finish
 A known failure that passes, or a known/alone entry that the binary no longer lists, fails the run,
 so the list cannot go stale.
@@ -89,6 +91,7 @@ class Binary:
     executable: str
     manifest_dir: str
     harness: bool = True
+    args: tuple[str, ...] = ()  # for a harness = false program
 
     @property
     def key(self) -> str:
@@ -177,13 +180,17 @@ def read_artifacts(stream) -> list[Binary]:
     return sorted(found.values(), key=lambda b: (b.package, b.kind != "lib", b.target))
 
 
-def read_known(path: Path | None) -> tuple[dict[str, dict[str, str]], dict[str, str], dict[str, dict[str, str]]]:
-    """(known failures: key -> {test -> 'bead: reason'}, skips: key -> reason, alone: key -> {test -> reason})."""
+def read_known(
+    path: Path | None,
+) -> tuple[dict[str, dict[str, str]], dict[str, str], dict[str, dict[str, str]], dict[str, str]]:
+    """(known failures: key -> {test -> 'bead: reason'}, skips: key -> reason, alone: key -> {test -> reason},
+    rows only: key -> reason)."""
     known: dict[str, dict[str, str]] = {}
     skips: dict[str, str] = {}
     alone: dict[str, dict[str, str]] = {}
+    rows: dict[str, str] = {}
     if path is None:
-        return known, skips, alone
+        return known, skips, alone, rows
     for n, raw in enumerate(path.read_text().splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -193,13 +200,16 @@ def read_known(path: Path | None) -> tuple[dict[str, dict[str, str]], dict[str, 
             known.setdefault(parts[1], {})[parts[2]] = f"{parts[3]}: {' '.join(parts[4:])}"
         elif parts[0] == "skip" and len(parts) >= 3:
             skips[parts[1]] = " ".join(parts[2:])
+        elif parts[0] == "rows" and len(parts) >= 3:
+            rows[parts[1]] = " ".join(parts[2:])
         elif parts[0] == "alone" and len(parts) >= 4:
             alone.setdefault(parts[1], {})[parts[2]] = " ".join(parts[3:])
         else:
             raise ValueError(
-                f"{path}:{n}: expected `known KEY TEST BEAD REASON…`, `skip KEY REASON…`, or `alone KEY TEST REASON…`"
+                f"{path}:{n}: expected `known KEY TEST BEAD REASON…`, `skip KEY REASON…`, `rows KEY REASON…`, "
+                f"or `alone KEY TEST REASON…`"
             )
-    return known, skips, alone
+    return known, skips, alone, rows
 
 
 def cargo_env(root: Path) -> dict[str, str]:
@@ -356,7 +366,7 @@ def safe_name(s: str) -> str:
 def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log_dir: Path) -> TestOutcome:
     log = log_dir / safe_name(b.key.replace("/", "__")) / (safe_name(test) + ".log")
     log.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [b.executable] if test == "" else [b.executable, "--exact", test]
+    cmd = [b.executable, *b.args] if test == "" else [b.executable, "--exact", test]
     start = time.monotonic()
     with open(log, "w") as out:
         with _LIVE_LOCK:
@@ -461,7 +471,7 @@ def main() -> int:
     try:
         with open(args.artifacts) as fh:
             binaries = read_artifacts(fh)
-        known, skips, alone = read_known(args.known)
+        known, skips, alone, rows = read_known(args.known)
     except (OSError, ValueError) as e:
         print(f"test_product: {e}", file=sys.stderr)
         return 2
@@ -473,6 +483,12 @@ def main() -> int:
         print(f"test_product: {len(missing)} test executables of the build are not on this machine "
               f"(first: {missing[0]}); run the tests where they were built", file=sys.stderr)
         return 2
+    unexpected: list[str] = []
+    for b in binaries:
+        if b.key in rows and b.harness:
+            unexpected.append(f"KNOWN LIST rows names {b.key}, which is not a tier program")
+        elif b.key in rows:
+            b.args = ("--entries-only",)
     args.log_dir.mkdir(parents=True, exist_ok=True)
     base_env = cargo_env(args.root)
     started = time.monotonic()
@@ -505,7 +521,6 @@ def main() -> int:
     for o in outcomes:
         by_key.setdefault(o.binary.key, []).append(o)
     status: dict[str, str] = {}
-    unexpected: list[str] = []
     still_known: list[str] = []
     now_passing: list[str] = []
     for p in sorted(plans, key=lambda p: p.binary.key):
@@ -520,6 +535,8 @@ def main() -> int:
                     unexpected.append(f"KNOWN LIST known names {k}, which is also skipped")
                 if k in alone:
                     unexpected.append(f"KNOWN LIST alone names {k}, which is also skipped")
+                if k in rows:
+                    unexpected.append(f"KNOWN LIST rows names {k}, which is also skipped")
             continue
         status[k] = ("failed" if any(o.status == "failed" for o in results)
                      else "not-run" if any(o.status == "not-run" for o in results) else "passed")
@@ -549,6 +566,9 @@ def main() -> int:
     for key in skips:
         if key not in status:
             unexpected.append(f"KNOWN LIST skip names {key}, which the build did not produce")
+    for key in rows:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST rows names {key}, which the build did not produce")
     for key in alone:
         if key not in status:
             unexpected.append(f"KNOWN LIST alone names {key}, which the build did not produce")
@@ -568,6 +588,7 @@ def main() -> int:
         "not_run": count("not-run"),
         "skipped": sorted(f"{k}: {r}" for k, r in skips.items() if k in status),
         "alone": alone_ran,
+        "rows_only": sorted(f"{k}: {r}" for k, r in rows.items() if k in status),
         "tests_passed": tests("passed"),
         "tests_failed": tests("failed"),
         "tests_not_run": tests("not-run"),
@@ -585,6 +606,8 @@ def main() -> int:
           f"{summary['tests_not_run']} not run, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
     for line in summary["skipped"]:
         print(f"  skipped {line}")
+    for line in summary["rows_only"]:
+        print(f"  rows only, no control ran: {line}")
     for line in summary["alone"]:
         print(f"  ran alone {line}")
     for line in still_known:

@@ -69,7 +69,9 @@ pub use receipt::{
     ReceiptError, ReceiptGate, ReceiptMeasured, format_text_summary, read_and_verify_receipt,
     write_receipt,
 };
-pub use runner::{RunError, RunOptions, TierRunOutput, run_tier, tier_main};
+pub use runner::{
+    EntriesOnly, RunError, RunOptions, TierRunOutput, run_entries_only, run_tier, tier_main,
+};
 pub use select::{
     Filter, FilterExtension, FilterResolution, FilterResolverFn, SelectError, SelectedEntries,
     parse_filter, row_key, select_entries,

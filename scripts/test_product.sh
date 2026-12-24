@@ -5,7 +5,8 @@
 #                           [--artifacts JSON] [--log-dir DIR]
 #
 # Scope: every workspace test binary except the suites that start a cargo build of their own per
-# planted mutant or scratch tree; scripts/test_product.known skips those by name.
+# planted mutant or scratch tree; scripts/test_product.known skips those by name. Of the three
+# gauntlet tiers among them it runs the rows and leaves out the controls.
 #
 # 1. `cargo test --workspace --locked --no-run --message-format=json-render-diagnostics` builds the
 #    test executables (plain `cargo`, rule 1) into `frob_target_dir test-product` unless

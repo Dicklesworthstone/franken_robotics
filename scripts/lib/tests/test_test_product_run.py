@@ -205,16 +205,18 @@ class Parsing(unittest.TestCase):
     def test_known_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "known"
-            p.write_text("# c\nknown a/t one frob-x-1 because\nskip a/slow starts cargo\nalone a/t timed wall-clock budget\n")
+            p.write_text("# c\nknown a/t one frob-x-1 because\nskip a/slow starts cargo\nalone a/t timed wall-clock budget\n"
+                         "rows a/tier controls build mutants\n")
             self.assertEqual(
                 tpr.read_known(p),
                 (
                     {"a/t": {"one": "frob-x-1: because"}},
                     {"a/slow": "starts cargo"},
                     {"a/t": {"timed": "wall-clock budget"}},
+                    {"a/tier": "controls build mutants"},
                 ),
             )
-            for bad in ("known a/t one\n", "alone a/t one\n", "bogus a/t reason\n"):
+            for bad in ("known a/t one\n", "alone a/t one\n", "rows a/tier\n", "bogus a/t reason\n"):
                 p.write_text(bad)
                 with self.assertRaises(ValueError, msg=bad):
                     tpr.read_known(p)
@@ -635,6 +637,42 @@ EOF
         r = self.run_runner("skip p/slow sleeps\nknown p/slow s frob-x-1 hidden\n")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("KNOWN LIST known names p/slow, which is also skipped", r.stdout)
+
+    def tier_artifacts(self, body: str) -> None:
+        """A build of one libtest binary and one tier program (harness = false)."""
+        (self.d / "Cargo.toml").write_text('[package]\nname = "p"\n\n[[test]]\nname = "tier"\nharness = false\n')
+        good = fake_libtest(self.d, "good", {"a": "ok"})
+        tier = program(self.d, "tier", body)
+        self.artifacts.write_text("\n".join([
+            artifact("p", "good", "test", good, str(self.d)),
+            artifact("p", "tier", "test", tier, str(self.d)),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]) + "\n")
+
+    def test_rows_program_runs_with_entries_only_and_says_so(self):
+        self.tier_artifacts('[ "$#" = 1 ] && [ "$1" = --entries-only ] || exit 9\necho "entries only: pass=3 fail=0"\n')
+        r = self.run_runner("rows p/tier controls build mutants\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("rows only, no control ran: p/tier: controls build mutants", r.stdout)
+        self.assertEqual(self.summary()["rows_only"], ["p/tier: controls build mutants"])
+        self.assertEqual(self.summary()["binaries_run"], 2)
+        # Without the line the program is started plainly, which this one refuses.
+        self.assertEqual(self.run_runner("").returncode, 1)
+
+    def test_a_red_row_fails_the_run_and_is_printed(self):
+        self.tier_artifacts('echo "entries only: pass=2 fail=1"\necho "  entry g::row [host]: controls-mismatch"\nexit 101\n')
+        r = self.run_runner("rows p/tier controls build mutants\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAILED p/tier: exited 101: entry g::row [host]: controls-mismatch", r.stdout)
+
+    def test_rows_line_must_name_a_built_tier_program_that_is_not_skipped(self):
+        self.tier_artifacts("exit 0\n")
+        r = self.run_runner("rows p/tier x\nskip p/tier y\nrows p/good z\nrows p/gone z\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for want in ("KNOWN LIST rows names p/tier, which is also skipped",
+                     "KNOWN LIST rows names p/good, which is not a tier program",
+                     "KNOWN LIST rows names p/gone, which the build did not produce"):
+            self.assertIn(want, r.stdout)
 
     def test_skip_for_unbuilt_binary_exits_one(self):
         # AmberForest #55306 item 3: a skip naming a binary absent from the build is refused.

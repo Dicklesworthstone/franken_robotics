@@ -24,8 +24,8 @@ use frob_conformance::tiers::builtins::{
 use frob_conformance::tiers::{
     Budget, ControlRunOutcome, ControlSpec, Ctx, DeviceAvailability, Entry, FilterExtension,
     FilterResolution, Measured, Milestone, Outcome, ReceiptError, ReducedCount, RunError,
-    RunOptions, SelectError, Site, TableError, Tier, TierTable, read_and_verify_receipt, run_tier,
-    select_entries, validate_disjoint_tiers,
+    RunOptions, SelectError, Site, TableError, Tier, TierTable, read_and_verify_receipt,
+    run_entries_only, run_tier, select_entries, validate_disjoint_tiers,
 };
 use frob_core::id::hash_blob;
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
@@ -807,6 +807,89 @@ fn skip_counted_not_passed() {
         "a skipped site must never yield a passing gate line"
     );
     assert_eq!(out.receipt.gates[0].line, "not-eligible");
+}
+
+/// The product suite runs a tier this way: a red row of any milestone must show, no control may
+/// start (each can cost a build), and nothing may be left behind that looks like gate evidence.
+#[test]
+fn entries_only_shows_red_rows_without_controls_or_a_receipt() {
+    static CONTROL_RAN: AtomicU64 = AtomicU64::new(0);
+    fn count_control(_ctx: &mut Ctx) -> ControlRunOutcome {
+        CONTROL_RAN.fetch_add(1, Ordering::Relaxed);
+        ControlRunOutcome::Caught
+    }
+    fn unmet_bound(_ctx: &mut Ctx) -> Outcome {
+        let mut measured = Measured::exact("rows", "3", "rows", "== 8");
+        measured.met = false;
+        Outcome::pass(measured)
+    }
+    const CONTROLS: &[ControlSpec] = &[ControlSpec {
+        id: "NC-0001",
+        gate: "GATE-GAUNT-01",
+        run: count_control,
+    }];
+    let entry = |id, site, milestone, run| Entry {
+        id,
+        tier: Tier::G0Laws,
+        site,
+        gates: &["GATE-GAUNT-01"],
+        controls: &["NC-0001"],
+        milestone,
+        budget: Budget::DEFAULT,
+        target_count: None,
+        run,
+    };
+    let green = [
+        entry("law:good@host", Site::Host, Milestone::M0, ok_entry),
+        entry("law:device@cuda", Site::Cuda, Milestone::M0, ok_entry),
+    ];
+    let red = [
+        green[0],
+        green[1],
+        entry(
+            "law:late@referee",
+            Site::Referee,
+            Milestone::M8,
+            fail_wrong_tol_referee,
+        ),
+        entry("law:bound@host", Site::Host, Milestone::M2, unmet_bound),
+    ];
+    let ws = scratch_dir("entries-only");
+    let receipts = ws.join("receipts");
+    let mut opts = RunOptions::for_scratch(ws.clone(), receipts.clone());
+    opts.devices = DeviceAvailability::from_spec("cpu,referee");
+    let table = |rows: &[Entry]| {
+        TierTable::new(Tier::G0Laws, rows)
+            .expect("table")
+            .with_controls(CONTROLS)
+    };
+
+    let run = run_entries_only(&table(&green), &opts).expect("green table");
+    assert_eq!((run.counts.pass, run.counts.skipped), (1, 1));
+    assert!(run.failures.is_empty(), "{:?}", run.failures);
+
+    let run = run_entries_only(&table(&red), &opts).expect("red table");
+    assert_eq!(
+        (run.counts.pass, run.counts.fail, run.counts.skipped),
+        (1, 2, 1)
+    );
+    let shown = run.failures.join("\n");
+    assert!(
+        shown.contains("law:late@referee [referee]: referee tolerance"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("law:bound@host [host]: measured rows=3 rows failed"),
+        "{shown}"
+    );
+
+    assert_eq!(CONTROL_RAN.load(Ordering::Relaxed), 0, "a control ran");
+    assert!(!receipts.exists(), "a receipt was written");
+
+    // The ordinary run of the same table does both, so the two checks above can fail.
+    opts.filter = Some("law:good".to_owned());
+    run_tier(&table(&green), &opts).expect("ordinary run");
+    assert!(CONTROL_RAN.load(Ordering::Relaxed) > 0 && receipts.exists());
 }
 
 // ============================================================================

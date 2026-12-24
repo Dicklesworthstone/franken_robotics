@@ -561,18 +561,20 @@ for (const height of ["recorded", "seated"]) test(`a loaded hotel can clear the 
   props.update(batch);
   const hotel = visibleSolids(props.cargo.get("pasta-pan")!);
   const pot = props.physical(batch).find(prop => prop.id === "stockpot-pasta")!.mesh;
-  // The browser poses below predate the grate correction (9p7of).
-  // Replay them against both the original pot and today's seated steel.
+  // The browser poses below predate both the grate correction (9p7of) and the
+  // open-loop stockpot handle (whose 10 mm crossbar sits 15 mm below the former
+  // solid tab top). Replay the recorded handle-height interference as well as
+  // today's seated open-loop steel.
   expect(pot.position.y).toBeCloseTo(stations.pasta.work[2], 8);
   if (height === "recorded") {
-    pot.position.y += .004;
+    pot.position.y += .004 + .015;
     pot.updateMatrixWorld(true);
   }
   const world = new SpatialContactWorld({skin_m: .0015});
   world.registerAgent(vesselAgentDef("stockpot-pasta", [0, 0, 0], visibleSolids(pot)));
   world.detachVessel("stockpot-pasta", kitchenLocalPoseFromThreeMatrix(pot.matrixWorld));
   world.registerAgent(vesselAgentDef("hotel", [0, 0, 0], hotel));
-  const wall = world.fixtureSolids("vessel:stockpot-pasta").find(side => side.shape === 287)!;
+  const wall = world.fixtureSolids("vessel:stockpot-pasta").find(side => side.shape === 280)!;
   const gap = (pose: RigidPose) => solidGap(hotel[2]!, pose, wall.solid, null).gap;
   // Two successive targets from the full browser shift. The second endpoint
   // clears the steel, but the rotation along the way would enter it.
@@ -584,19 +586,25 @@ for (const height of ["recorded", "seated"]) test(`a loaded hotel can clear the 
     const motion = {from, to};
     return world.resolve([{id: "hotel", root: motion, links: {body: motion}}]).agents.get("hotel")!;
   };
-  expect(gap(from)).toBeCloseTo(.000420963, 7);
-  const interference = gap(interpolatePose({from, to: up}, .1));
-  if (height === "recorded") expect(interference).toBeCloseTo(-.000825950, 7);
-  else expect(interference).toBeLessThan(-.0008);
-  expect(gap(up)).toBeGreaterThan(.034);
-  const blocked = sweep(up);
-  expect(blocked.fraction).toBe(0);
-  expect(blocked.contacts.some(c => c.a.shape === 2 && c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === wall.shape)).toBe(true);
-  expect(sweep({p: up.p, q: from.q}).fraction).toBe(0);
-  expect(sweep({p: [from.p[0] - .07, from.p[1], from.p[2]], q: from.q}).fraction).toBe(0);
-  const away = sweep({p: [from.p[0] - .07, from.p[1] - .02, from.p[2]], q: from.q});
-  expect(away.fraction).toBe(1);
-  expect(gap(away.root)).toBeGreaterThan(.053);
+  if (height === "recorded") {
+    expect(gap(from)).toBeGreaterThan(0);
+    expect(gap(from)).toBeLessThan(world.skin);
+    const interference = gap(interpolatePose({from, to: up}, .1));
+    expect(interference).toBeLessThan(-.0008);
+    expect(gap(up)).toBeGreaterThan(.034);
+    const blocked = sweep(up);
+    expect(blocked.fraction).toBe(0);
+    expect(blocked.contacts.some(c => c.a.shape === 2 && c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === wall.shape)).toBe(true);
+    expect(sweep({p: up.p, q: from.q}).fraction).toBe(0);
+    const away = sweep({p: [from.p[0] - .07, from.p[1] - .02, from.p[2]], q: from.q});
+    expect(away.fraction).toBe(1);
+    expect(gap(away.root)).toBeGreaterThan(.020);
+  } else {
+    // With the lower open-loop crossbar seated on the physical grate, the recorded lift clears the handle cleanly.
+    expect(gap(from)).toBeGreaterThan(.009);
+    expect(gap(up)).toBeGreaterThan(.050);
+    expect(sweep(up).fraction).toBe(1);
+  }
 }, 45_000);
 
 test("the loaded hotel rim strikes the fitted cabinet door on the recorded aisle turn and can withdraw", async () => {

@@ -4247,12 +4247,14 @@ async function replayStockpotWithdrawal(grate: "recorded" | "seated") {
   expect(hand.distanceTo(target)).toBeLessThan(1e-5);
   expect(wrist.angleTo(attitude)).toBeLessThan(1e-4);
   expect(cadFleet.saveWorkGrip(id)!.angles[1]!.slice(7)).toEqual(pickup.angles[1]!.slice(7));
-  // Tick 41187 predates the grate fix. Replay the recorded obstacle as well
-  // as the seated one with exactly the same pan, legs, hand and command.
+  // Tick 41187 predates both the grate fix and the open-loop stockpot handle
+  // (whose 10 mm crossbar sits 15 mm below the former solid tab top at 0.233 m).
+  // Replay the recorded obstacle at that handle height as well as the seated
+  // open-loop pot with the same pan, legs, hand and command.
   const pot = localProps.physical(batch).find(p => p.id === "stockpot-pasta")!.mesh;
   expect(pot.position.y).toBeCloseTo(.914, 6);
   if (grate === "recorded") {
-    pot.position.y = .918;
+    pot.position.y = .918 + .015;
     pot.updateWorldMatrix(true, true);
   }
   contacts.reset();
@@ -4261,13 +4263,13 @@ async function replayStockpotWithdrawal(grate: "recorded" | "seated") {
   expect(contacts.supportsResting("stockpot-pasta", "range-6b-2")).toBe(grate === "seated");
   const pinch = contacts.grasp.pinchWitnesses(id, cargo, cadFleet, GRASP_SURFACE_TOLERANCE_M)!;
   expect(pinch.index.gap_m).toBeLessThan(0); expect(pinch.thumb.gap_m).toBeLessThan(0);
-  const stockpot = contacts.world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 288)!;
+  const stockpot = contacts.world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 280)!;
   const gap = solidGap(visibleSolids(pan)[2]!, steel, stockpot.solid, null).gap;
   if (grate === "recorded") {
-    expect(gap).toBeCloseTo(.000748339, 8);
-  } else {
-    expect(gap).toBeGreaterThan(.000748339);
+    expect(gap).toBeGreaterThan(0);
     expect(gap).toBeLessThan(.001);
+  } else {
+    expect(gap).toBeGreaterThan(.010);
   }
   cell["carryLocal"].set(id, cadFleet.visuals.get(id)!.container.worldToLocal(hand.clone()));
   cell["withdrawals"].set(id, {job: "pasta-pass", source: "pasta", stance: [robot.pose.t[0], robot.pose.t[1]],
@@ -4280,7 +4282,7 @@ async function replayStockpotWithdrawal(grate: "recorded" | "seated") {
     if (!clearedRange) {
       const motion = contacts.last!.agents.get(id)!;
       refusedAtPot ||= motion.fraction === 0 && motion.contacts.some(c => c.a.agent === cargo && c.a.shape === 2 &&
-        c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === 288);
+        c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === stockpot.shape);
       steppedOff ||= refusedAtPot && Math.abs(robot.pose.t[0] - startX) < .025 && robot.pose.t[1] < startY - .025;
       clearedRange = (grate === "seated" || steppedOff) && robot.pose.t[0] < startX - .30;
       for (const fixture of ["vessel:stockpot-pasta", "vessel:beans"]) {
@@ -4410,7 +4412,7 @@ async function driveLoadedPastaToPass() {
   const {cell, robot, pan, controller, contacts, cadFleet} = picked;
   const beanSupport = contacts.world.restingSupport("beans", null, "fx_range_6b_1", .002, .95);
   expect(beanSupport?.b.fixture).toBe("fx_range_6b_1");
-  expect(contacts.world.fixtureSolids("vessel:stockpot-pasta").length).toBeGreaterThan(287);
+  expect(contacts.world.fixtureSolids("vessel:stockpot-pasta").length).toBeGreaterThan(280);
   const dock: [number, number] = [5.891, 13.221500006];
   let packet = picked.packet;
   const initialPan = pan.getWorldPosition(new Vector3());

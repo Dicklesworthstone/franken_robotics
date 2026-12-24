@@ -701,13 +701,31 @@ fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
 
 #[test]
 fn rank_agreement_requires_the_last_requested_finalist() {
+    // A referee build records each eval run; without a store path that lands in the crate folder.
+    let store = std::env::temp_dir().join(format!(
+        "frob-cli-finalist-{}-{}.db",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let call_with_store = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_frob"))
+            .env_remove("FROB_DISPATCH")
+            .env_remove("FROB_SESSION")
+            .env("FROB_STORE", &store)
+            .args(args)
+            .output()
+            .expect("run the built CLI")
+    };
     // The winner stays first, but the fixture exchanges ranks 21 and 22.
     for (k, key, exit, recall) in [
         ("21", "cli-ra-m21-k21", 2, 0.952381),
         ("22", "cli-ra-m21-k22", 0, 1.0),
     ] {
         let env = checked(
-            &call(&[
+            &call_with_store(&[
                 "eval",
                 "rank-agreement",
                 "--fixture",

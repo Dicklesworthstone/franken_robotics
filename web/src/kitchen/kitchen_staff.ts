@@ -49,7 +49,7 @@
  */
 
 import { handModel, handPoses, type StaffDigitAngles } from './staff_hand_contacts';
-import type { RigidPose } from './spatial_contacts';
+import { solidGap, type RigidPose } from './spatial_contacts';
 
 export type Vec3 = [number, number, number];
 /** Quaternion in three.js order: x, y, z, w. */
@@ -858,6 +858,33 @@ export function inSupportPolygon(com: [number, number], left: Vec3, right: Vec3,
 // ---------------------------------------------------------------------------------------------------------------
 // Public frame types
 
+/** Per-hand articulated grip parameters for a two-handed prep touch (`StaffDispatch.grip_frame`). */
+export interface StaffHandGripFrame {
+  /** Target wrist flexion angle about the forearm flexion axis [rad], within the rig's `wrist_flex` ROM. */
+  wrist_flex_rad?: number;
+  /** Signed elbow swivel about the shoulder-to-hand axis [rad], within [-2.65, 2.65]. */
+  elbow_swivel_rad?: number;
+  /** Finger curl `[thumb, index]` in `[0, 1]` between open and closed postures. */
+  finger_flex?: readonly [number, number];
+}
+
+/** World-frame hand orientation lock carried rigidly with a held two-handle vessel. */
+export interface StaffHeldHandFrame {
+  /** Kitchen-frame vector from the right controlled socket to the left controlled socket at grip admission [m]. */
+  span: Vec3;
+  /** Kitchen-frame world quaternion of `hand_L` at grip admission. */
+  hand_L_q: Quat;
+  /** Kitchen-frame world quaternion of `hand_R` at grip admission. */
+  hand_R_q: Quat;
+  /** Optional vessel cylinder reference for forearm clearance during online elbow swivel optimization. */
+  pot?: {
+    middle: Vec3;
+    rest: RigidPose;
+    radius_m: number;
+    half_height_m: number;
+  };
+}
+
 export interface StaffDispatch {
   /** Stable person id, e.g. `cook-01`. */
   staff_id: string;
@@ -927,6 +954,12 @@ export interface StaffDispatch {
   right_elbow_swivel_rad?: number;
   /** Optional spine twist for a reach with planted feet [rad]. Negative brings the right shoulder forward. */
   torso_yaw_rad?: number;
+  /** Per-hand articulated grip frame (wrist flex, elbow swivel, finger flex, and optional held orientation lock). */
+  grip_frame?: {
+    L?: StaffHandGripFrame;
+    R?: StaffHandGripFrame;
+    held?: StaffHeldHandFrame;
+  };
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -1253,7 +1286,10 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       const left: Vec3 | null = l ? [l.x, l.y, l.z] : null;
       const midpoint = left ? scale(add(left, w), 0.5) : null;
       const leftSocket: StaffSocket = d.left_pinch ? 'pinch_grip_L' : 'grip_L';
-      return {...task, left, right: w, sockets: {L: leftSocket, R: 'pinch_grip_R'}, reach: {L: left, R: w},
+      const wrist = d.grip_frame
+        ? {L: d.grip_frame.L?.wrist_flex_rad ?? 0, R: d.grip_frame.R?.wrist_flex_rad ?? 0}
+        : task.wrist;
+      return {...task, wrist, left, right: w, sockets: {L: leftSocket, R: 'pinch_grip_R'}, reach: {L: left, R: w},
         carriedMass: midpoint ? d.load?.mass_kg ?? 0 : 0,
         carryAhead: midpoint ? Math.max(0, worldToCookLocal(root, d.load?.center_m ?? midpoint)[1]) : BOTH_CARRY_AHEAD_M};
     }
@@ -1416,7 +1452,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       else sm.handR = current;
     }
     const tuckChanged = !task && sm.handTucked[side] !== tucked;
-    if (!snap && current && (sm.handTask[side] !== (task !== null) || socketChanged || tuckChanged)) {
+    if (!snap && current && !(d.grip_frame?.held && task !== null && sm.handTask[side] && sm.handSocket[side] === socket) &&
+        (sm.handTask[side] !== (task !== null) || socketChanged || tuckChanged)) {
       sm.handFrom[side] = current;
       sm.handT[side] = 0;
       sm.tuckMove[side] = tuckChanged ? (tucked ? 1 : -1) : 0;
@@ -1447,7 +1484,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   };
   const wantL = handOver('L', t.left, freeL, tuckL);
   const wantR = handOver('R', t.right, freeR);
-  if (!snap && !d.load && sm.elbowSwivelL < wantSwivelL && sm.handL && sm.handR) {
+  if (!snap && !d.load && rimYaw !== undefined && sm.elbowSwivelL < wantSwivelL && sm.handL && sm.handR) {
     // Keep the loaded rim level while rotating the elbow up and in
     // before drawing it back past the filler post.
     if (sm.elbowSwivelL < 2.15) {
@@ -1466,7 +1503,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       : HAND_TARGET_SPEED_M_S;
     return approachVec(from, want, speed * dt);
   };
-  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR && !d.left_pinch) {
+  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR && (!d.left_pinch || Boolean(d.grip_frame?.held))) {
     // Both wrists hold the same rigid vessel. Stepping independently tilts a level pan when
     // one flange has farther to travel. Move the midpoint and rotate the pair together.
     const half = scale(sub(sm.handL, sm.handR), 0.5), nextHalf = scale(sub(wantL, wantR), 0.5);
@@ -1477,7 +1514,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const angle = qAngle(QUAT_IDENTITY, turn);
     // Bound each wrist's path by translation, arc length and any measured change in span.
     const travel = norm(shift) + Math.max(radius, nextRadius) * angle + Math.abs(nextRadius - radius);
-    const speed = Math.min(HAND_TARGET_SPEED_M_S, Math.sqrt(2 * TOUCH_BRAKE_M_S2 * travel));
+    const maxSpeed = d.grip_frame?.held ? 0.55 : HAND_TARGET_SPEED_M_S;
+    const speed = Math.min(maxSpeed, Math.sqrt(2 * TOUCH_BRAKE_M_S2 * travel));
     const u = travel < 1e-9 ? 1 : Math.min(1, speed * dt / travel);
     if (u === 1 || radius < 1e-9 || nextRadius < 1e-9) {
       sm.handL = add(sm.handL, scale(sub(wantL, sm.handL), u));
@@ -1762,9 +1800,39 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arms: Record<'L' | 'R', ArmSolution | null> = {L: null, R: null};
   let gazeYaw = sm.neckYaw;
   let gazePitch = sm.neckPitch;
-  const wantSwivelR = clamp(d.right_elbow_swivel_rad ?? (rimYaw === undefined ? 0 : Math.PI / 3), 0, MAX_RIGHT_ELBOW_SWIVEL_RAD);
+  if (d.grip_frame?.L?.elbow_swivel_rad !== undefined) {
+    wantSwivelL = clamp(d.grip_frame.L.elbow_swivel_rad, -MAX_RIGHT_ELBOW_SWIVEL_RAD, MAX_RIGHT_ELBOW_SWIVEL_RAD);
+  }
+  const heldFrame = d.grip_frame?.held;
+  const droopHeldRight = Boolean(heldFrame && !heldFrame.pot && d.right_elbow_swivel_rad === undefined);
+  const wantSwivelR = !droopHeldRight && d.grip_frame?.R?.elbow_swivel_rad !== undefined
+    ? clamp(d.grip_frame.R.elbow_swivel_rad, -MAX_RIGHT_ELBOW_SWIVEL_RAD, MAX_RIGHT_ELBOW_SWIVEL_RAD)
+    : clamp(d.right_elbow_swivel_rad ?? (rimYaw === undefined ? 0 : Math.PI / 3), 0, MAX_RIGHT_ELBOW_SWIVEL_RAD);
   const elbowSwivelL = snap ? wantSwivelL : approach(sm.elbowSwivelL, wantSwivelL, ELBOW_SWIVEL_RATE_RAD_S * dt);
   const elbowSwivelR = snap ? wantSwivelR : approach(sm.elbowSwivelR, wantSwivelR, ELBOW_SWIVEL_RATE_RAD_S * dt);
+  let holdOrientation: {L: Quat; R: Quat} | undefined;
+  let heldPotPose: RigidPose | undefined;
+  let heldRoll = 0;
+  if (heldFrame && t.left && t.right) {
+    const workLeft = cookLocalToWorld(root, sm.handL);
+    const workRight = cookLocalToWorld(root, sm.handR);
+    const next = sub(workLeft, workRight);
+    const prior = heldFrame.span;
+    const roll = Math.atan2(prior[1] * next[2] - prior[2] * next[1], prior[1] * next[1] + prior[2] * next[2]);
+    heldRoll = Math.abs(roll);
+    const pitch = qAxis(AXIS_X, roll);
+    holdOrientation = {
+      L: qNormalize(qMul(pitch, heldFrame.hand_L_q)),
+      R: qNormalize(qMul(pitch, heldFrame.hand_R_q)),
+    };
+    if (heldFrame.pot) {
+      heldPotPose = {
+        p: add(scale(add(workLeft, workRight), 0.5), qRotate(pitch, sub(heldFrame.pot.rest.p, heldFrame.pot.middle))),
+        q: qNormalize(qMul(pitch, heldFrame.pot.rest.q)),
+      };
+    }
+  }
+  const HELD_WRIST_RATE_RAD_S = 6.0;
   for (let i = 0; i < n; i++) {
     const b = bones[i]!;
     const name = b.name;
@@ -1808,10 +1876,21 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     } else if (name === 'upper_arm_L' || name === 'upper_arm_R') {
       P[i] = fk(i);
       const shoulderLocal = worldToCookLocal(root, P[i]!);
-      const target = side === 'L' ? sm.handL : sm.handR;
+      let target = side === 'L' ? sm.handL : sm.handR;
+      const fore = bones[bone(rig, `forearm_${side}`)]!;
+      const hand = bones[bone(rig, `hand_${side}`)]!;
+      const wristOrientation = holdOrientation?.[side];
+      if (wristOrientation) {
+        const socketOffset = t.sockets[side] === 'pinch_grip_L'
+          ? leftPinchOffset()
+          : sub(bones[bone(rig, t.sockets[side])]!.head, hand.head);
+        const wristCentre = sub(cookLocalToWorld(root, target), qRotate(wristOrientation, socketOffset));
+        target = worldToCookLocal(root, wristCentre);
+      }
       const sol = solveArm2Link(shoulderLocal, target, side === 'L' ? -1 : 1, p, rom);
       // Correction 7: keep fs-mbd's elbow direction, place the controlled socket exactly (correction 9).
-      const {l1, l2} = arm[side];
+      const l1 = arm[side].l1;
+      const l2 = wristOrientation ? dist(hand.head, fore.head) : arm[side].l2;
       // Soft reach limit: past (1 - ARM_SOFT_FRACTION) of full reach the socket approaches full extension
       // exponentially, so the elbow straightens smoothly instead of at an unbounded rate.
       const full = l1 + l2;
@@ -1821,29 +1900,156 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       const dSoft = full - soft;
       const reachTo = dTarget > dSoft ? add(shoulderLocal, scale(toTarget, (dSoft + soft * (1 - Math.exp(-(dTarget - dSoft) / soft))) / dTarget)) : target;
       let pole = sub(sol.elbow, shoulderLocal);
-      const dReach = norm(sub(reachTo, shoulderLocal));
-      const swivel = side === 'R' ? elbowSwivelR : -elbowSwivelL;
-      if (Math.abs(swivel) > 1e-6 && dReach > 1e-6) {
-        const u = scale(sub(reachTo, shoulderLocal), 1 / dReach);
-        const perp = sub(pole, scale(u, dot(pole, u)));
-        if (norm(perp) > 1e-6) {
-          const e1 = unit(perp);
-          const e2 = unit(cross(e1, u));
-          // Mirror the swivel about each shoulder-to-hand axis to raise both elbows outwards.
-          pole = add(scale(e1, Math.cos(swivel)), scale(e2, Math.sin(swivel)));
+      let elbowLocal: Vec3;
+      if (wristOrientation && !(side === 'R' && droopHeldRight)) {
+        if (st.prevLocal) {
+          const prevDir = qRotate(qMul(Q[b.parent]!, st.prevLocal[i]!), sub(fore.head, b.head));
+          pole = sub(worldToCookLocal(root, add(prevDir, P[i]!)), shoulderLocal);
         }
+        const baseElbow = solveLeg(shoulderLocal, reachTo, l1, l2, pole);
+        elbowLocal = baseElbow;
+        const axis = unit(sub(reachTo, shoulderLocal));
+        const along = unit(sub(hand.head, fore.head));
+        const flex = arm[side].axis;
+        const deviation = unit(cross(along, flex));
+        const wristWorld = cookLocalToWorld(root, reachTo);
+        const chestQNow = Q[bone(rig, 'spine_03')]!;
+        const restHandDir = unit(sub(hand.tail, hand.head));
+        const signed = (df: Vec3, dh: Vec3, ax: Vec3) => Math.atan2(dot(cross(df, dh), ax), dot(df, dh));
+        const restWrist = signed(along, restHandDir, flex);
+        const foreRadius = rig.capsules.find(c => c.capsule_id === `forearm_${side}`)!.radius_m;
+        const potCyl = heldFrame?.pot
+          ? {kind: 'cylinder' as const, rTop: heldFrame.pot.radius_m, rBottom: heldFrame.pot.radius_m,
+            halfHeight: heldFrame.pot.half_height_m, c: [0, 0, heldFrame.pot.half_height_m] as Vec3}
+          : null;
+        const score = (candidate: Vec3) => {
+          const elbowWorld = cookLocalToWorld(root, candidate);
+          const upperQ = swingTo(i, sub(fore.head, b.head), sub(elbowWorld, P[i]!));
+          const foreQ0 = qNormalize(qMul(qFromTo(unit(qRotate(upperQ, along)), unit(sub(wristWorld, elbowWorld))), upperQ));
+          const rel0 = qMul(qConj(foreQ0), wristOrientation);
+          const twist = wrapAngle(2 * Math.atan2(dot([rel0[0], rel0[1], rel0[2]], along), rel0[3]));
+          const twistClamped = clamp(twist, -1.55, 1.55);
+          const foreQ = qNormalize(qMul(foreQ0, qAxis(along, twistClamped)));
+          const wRel = qMul(qConj(foreQ), wristOrientation);
+          const q = wRel[3] < 0 ? ([-wRel[0], -wRel[1], -wRel[2], -wRel[3]] as Quat) : wRel;
+          const ang = 2 * Math.acos(clamp(q[3], -1, 1));
+          const v = ang > 1e-8 ? scale(unit([q[0], q[1], q[2]]), ang) : ([0, 0, 0] as Vec3);
+          const lateral = dot(v, deviation);
+          const fDir = unit(sub(wristWorld, elbowWorld));
+          const hDir = qRotate(wristOrientation, restHandDir);
+          const measWrist = wrapAngle(signed(fDir, hDir, qRotate(foreQ, flex)) - restWrist);
+          const uDir = unit(sub(elbowWorld, P[i]!));
+          const dd = qRotate(qConj(chestQNow), uDir);
+          const sign = side === 'L' ? -1 : 1;
+          const shFlex = Math.atan2(dd[1], -dd[2]) * DEG;
+          const shAbd = Math.atan2(Math.max(sign * dd[0], 0), Math.max(Math.hypot(dd[1], -dd[2]), 1e-4)) * DEG;
+          const elFlex = Math.acos(clamp(dot(uDir, fDir), -1, 1)) * DEG;
+          let pen = 0;
+          if (shFlex < rom.shoulder_flex[0] + 4) pen += 5 * (rom.shoulder_flex[0] + 4 - shFlex) ** 2;
+          if (shFlex < rom.shoulder_flex[0] + 1.5) pen += 1e4 * (rom.shoulder_flex[0] + 1.5 - shFlex) ** 2;
+          if (shFlex > rom.shoulder_flex[1] - 4) pen += 5 * (shFlex - (rom.shoulder_flex[1] - 4)) ** 2;
+          if (shFlex > rom.shoulder_flex[1] - 1.5) pen += 1e4 * (shFlex - (rom.shoulder_flex[1] - 1.5)) ** 2;
+          if (shAbd > rom.shoulder_abd[1] - 4) pen += 5 * (shAbd - (rom.shoulder_abd[1] - 4)) ** 2;
+          if (shAbd > rom.shoulder_abd[1] - 1.5) pen += 1e4 * (shAbd - (rom.shoulder_abd[1] - 1.5)) ** 2;
+          if (elFlex > rom.elbow_flex[1] - 4) pen += 5 * (elFlex - (rom.elbow_flex[1] - 4)) ** 2;
+          if (elFlex > rom.elbow_flex[1] - 1.5) pen += 1e4 * (elFlex - (rom.elbow_flex[1] - 1.5)) ** 2;
+          const wLo = rom.wrist_flex[0] * RAD + 0.14;
+          const wHi = rom.wrist_flex[1] * RAD - 0.14;
+          const wHardLo = rom.wrist_flex[0] * RAD + 0.05;
+          const wHardHi = rom.wrist_flex[1] * RAD - 0.05;
+          if (measWrist < wLo) pen += 500 * (wLo - measWrist) ** 2;
+          if (measWrist > wHi) pen += 500 * (measWrist - wHi) ** 2;
+          if (measWrist < wHardLo) pen += 1e5 * (wHardLo - measWrist) ** 2;
+          if (measWrist > wHardHi) pen += 1e5 * (measWrist - wHardHi) ** 2;
+          pen += 40 * Math.max(0, Math.abs(lateral) - 0.45) ** 2 + 40 * Math.max(0, Math.abs(twist) - 1.38) ** 2;
+          pen += 1e5 * Math.max(0, Math.abs(lateral) - 0.60) ** 2 + 1e5 * Math.max(0, Math.abs(twist) - 1.50) ** 2;
+          pen += 0.25 * (measWrist ** 2 + lateral ** 2 + 0.3 * twist ** 2);
+          if (rig.preset === 'p05' && side === 'R' && (d.right_elbow_swivel_rad ?? 0) > 0 && heldRoll > 0.12) {
+            const wantZ = P[i]![2] + 0.16 * Math.min(1, d.right_elbow_swivel_rad! / 1.5);
+            if (elbowWorld[2] < wantZ) pen += 2000 * (wantZ - elbowWorld[2]) ** 2;
+          }
+          if (heldPotPose && potCyl) {
+            // Check the proximal 70% of the forearm so the wrist endpoint beside the handle does not mask elbow clearance.
+            const midFore: Vec3 = [
+              elbowWorld[0] + 0.7 * (wristWorld[0] - elbowWorld[0]),
+              elbowWorld[1] + 0.7 * (wristWorld[1] - elbowWorld[1]),
+              elbowWorld[2] + 0.7 * (wristWorld[2] - elbowWorld[2]),
+            ];
+            const gap = solidGap({kind: 'capsule', a: elbowWorld, b: midFore, r: foreRadius}, null, potCyl, heldPotPose).gap;
+            const tiltBoost = Math.min(1, heldRoll);
+            const softClear = 0.024 + 0.030 * tiltBoost;
+            const hardClear = 0.014 + 0.012 * tiltBoost;
+            if (gap < softClear) pen += (100 * (softClear - gap)) ** 2;
+            if (gap < hardClear) pen += (1200 * (hardClear - gap)) ** 2;
+          }
+          return pen;
+        };
+        let best = score(baseElbow);
+        const maxStep = Math.max(5.5 * Math.max(dt, 0), 0);
+        if (maxStep > 1e-6) {
+          for (const frac of [-1, -0.5, -0.25, 0.25, 0.5, 1]) {
+            const candidate = add(shoulderLocal, qRotate(qAxis(axis, frac * maxStep), sub(baseElbow, shoulderLocal)));
+            const cost = score(candidate);
+            if (cost < best - 1e-7) {
+              elbowLocal = candidate;
+              best = cost;
+            }
+          }
+        }
+      } else {
+        const dReach = norm(sub(reachTo, shoulderLocal));
+        const swivel = side === 'R' ? elbowSwivelR : -elbowSwivelL;
+        if (Math.abs(swivel) > 1e-6 && dReach > 1e-6) {
+          const u = scale(sub(reachTo, shoulderLocal), 1 / dReach);
+          const perp = sub(pole, scale(u, dot(pole, u)));
+          if (norm(perp) > 1e-6) {
+            const e1 = unit(perp);
+            const e2 = unit(cross(e1, u));
+            // Mirror the swivel about each shoulder-to-hand axis to raise both elbows outwards.
+            pole = add(scale(e1, Math.cos(swivel)), scale(e2, Math.sin(swivel)));
+          }
+        }
+        elbowLocal = solveLeg(shoulderLocal, reachTo, l1, l2, pole);
       }
-      const elbowLocal = solveLeg(shoulderLocal, reachTo, l1, l2, pole);
       const handLocal = add(elbowLocal, scale(unit(sub(reachTo, elbowLocal)), l2));
       arms[side] = {elbow: cookLocalToWorld(root, elbowLocal), hand: cookLocalToWorld(root, handLocal)};
-      const fore = bones[bone(rig, `forearm_${side}`)]!;
       Q[i] = swingTo(i, sub(fore.head, b.head), sub(arms[side]!.elbow, P[i]!));
     } else if (name === 'forearm_L' || name === 'forearm_R') {
       P[i] = fk(i);
-      Q[i] = swingTo(i, arm[side].link, sub(arms[side]!.hand, P[i]!));
+      const wantQ = holdOrientation?.[side];
+      const realFore = sub(bones[bone(rig, `hand_${side}`)]!.head, b.head);
+      Q[i] = swingTo(i, wantQ ? realFore : arm[side].link, sub(arms[side]!.hand, P[i]!));
+      if (wantQ) {
+        const along = unit(realFore);
+        const relative = qMul(qConj(Q[i]!), wantQ);
+        const targetTwist = clamp(wrapAngle(2 * Math.atan2(dot([relative[0], relative[1], relative[2]], along), relative[3])), -1.55, 1.55);
+        Q[i] = qNormalize(qMul(Q[i]!, qAxis(along, targetTwist)));
+      }
     } else if (name === 'hand_L' || name === 'hand_R') {
       P[i] = fk(i);
       Q[i] = qNormalize(qMul(Q[b.parent]!, arm[side].wristQ));
+      const wantQ = holdOrientation?.[side];
+      if (wantQ) {
+        const foreQ = Q[b.parent]!;
+        const relative = qMul(qConj(foreQ), wantQ);
+        const q = relative[3] < 0 ? ([-relative[0], -relative[1], -relative[2], -relative[3]] as Quat) : relative;
+        const angle = 2 * Math.acos(clamp(q[3], -1, 1));
+        const v = angle > 1e-8 ? scale(unit([q[0], q[1], q[2]]), angle) : ([0, 0, 0] as Vec3);
+        const fore = bones[b.parent]!;
+        const along = unit(sub(b.head, fore.head));
+        const flex = arm[side].axis;
+        const deviation = unit(cross(along, flex));
+        const limited = add(
+          add(
+            scale(along, clamp(dot(v, along), -0.20, 0.20)),
+            scale(flex, clamp(dot(v, flex), rom.wrist_flex[0] * RAD + 0.03, rom.wrist_flex[1] * RAD - 0.03)),
+          ),
+          scale(deviation, clamp(dot(v, deviation), -0.65, 0.65)),
+        );
+        const limNorm = norm(limited);
+        const desired = limNorm > 1e-9 ? qAxis(scale(limited, 1 / limNorm), limNorm) : QUAT_IDENTITY;
+        Q[i] = qNormalize(qMul(foreQ, desired));
+      }
     } else if (name === 'thigh_L' || name === 'thigh_R') {
       P[i] = fk(i);
       const shin = bones[side === 'L' ? iShinL : iShinR]!;
@@ -2071,9 +2277,15 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     bladeClearance = dot(sub(sockets.claw_grip_L, sockets.pinch_grip_R), unit(nWorld));
   }
   const handSockets = {left: t.left ? t.sockets.L : null, right: t.right ? t.sockets.R : null};
+  const fingerFlex = d.grip_frame
+    ? {
+      ...(d.grip_frame.L?.finger_flex ? {L: d.grip_frame.L.finger_flex} : {}),
+      ...(d.grip_frame.R?.finger_flex ? {R: d.grip_frame.R.finger_flex} : {}),
+    }
+    : undefined;
   return {
     bones: bonePoses,
-    handPoses: handPoses(rig.preset,bonePoses,handSockets,t.gesture,st.digits ??= {},dt,d.open_pinch),
+    handPoses: handPoses(rig.preset, bonePoses, handSockets, t.gesture, st.digits ??= {}, dt, d.open_pinch, fingerFlex),
     local,
     sockets,
     volumes,
@@ -2267,6 +2479,36 @@ export class KitchenStaffCrew {
       checkFinite('right_elbow_swivel_rad', cmd.right_elbow_swivel_rad);
       if (cmd.right_elbow_swivel_rad < 0 || cmd.right_elbow_swivel_rad > MAX_RIGHT_ELBOW_SWIVEL_RAD) {
         throw new Error(`staff dispatch: right_elbow_swivel_rad must be in [0, ${MAX_RIGHT_ELBOW_SWIVEL_RAD}]`);
+      }
+    }
+    if (cmd.grip_frame) {
+      const rigRom = (existing?.rig ?? this.rig(cmd.preset ?? 'p50')).rom;
+      for (const side of ['L', 'R'] as const) {
+        const gf = cmd.grip_frame[side];
+        if (!gf) continue;
+        if (gf.wrist_flex_rad !== undefined) {
+          checkFinite(`grip_frame.${side}.wrist_flex_rad`, gf.wrist_flex_rad);
+          if (gf.wrist_flex_rad < rigRom.wrist_flex[0] * RAD || gf.wrist_flex_rad > rigRom.wrist_flex[1] * RAD) {
+            throw new Error(`staff dispatch: grip_frame.${side}.wrist_flex_rad exceeds wrist ROM`);
+          }
+        }
+        if (gf.elbow_swivel_rad !== undefined) {
+          checkFinite(`grip_frame.${side}.elbow_swivel_rad`, gf.elbow_swivel_rad);
+          if (Math.abs(gf.elbow_swivel_rad) > MAX_RIGHT_ELBOW_SWIVEL_RAD) {
+            throw new Error(`staff dispatch: grip_frame.${side}.elbow_swivel_rad must be in [-${MAX_RIGHT_ELBOW_SWIVEL_RAD}, ${MAX_RIGHT_ELBOW_SWIVEL_RAD}]`);
+          }
+        }
+        if (gf.finger_flex !== undefined) {
+          checkFinite(`grip_frame.${side}.finger_flex`, gf.finger_flex[0], gf.finger_flex[1]);
+          if (gf.finger_flex[0] < 0 || gf.finger_flex[0] > 1 || gf.finger_flex[1] < 0 || gf.finger_flex[1] > 1) {
+            throw new Error(`staff dispatch: grip_frame.${side}.finger_flex entries must be in [0, 1]`);
+          }
+        }
+      }
+      if (cmd.grip_frame.held) {
+        const h = cmd.grip_frame.held;
+        checkFinite('grip_frame.held', ...h.span, ...h.hand_L_q, ...h.hand_R_q);
+        if (norm(h.span) < 1e-4) throw new Error('staff dispatch: grip_frame.held.span must be non-zero');
       }
     }
     if (cmd.walk_facing_rad !== undefined) {

@@ -10,10 +10,10 @@ import {
   Quaternion,
   Vector3,
 } from "three";
-import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
+import type { StaffFrame, StaffHandGripFrame, StaffHeldHandFrame, StaffMotionProposal } from "./kitchen_staff";
 import type { PhysicalProp } from "./meal_props";
 import { stockpotOpening } from "./meal_pour";
-import { kitchenLocalPoseFromThreeMatrix, type RigidPose } from "./spatial_contacts";
+import { kitchenLocalPoseFromThreeMatrix, type RigidPose, type Vec3 } from "./spatial_contacts";
 
 const up = new Vector3(0, 1, 0), one = new Vector3(1, 1, 1), gravity = 9.80665, density = 1000;
 const vector = (v: readonly number[]) => new Vector3(v[0], v[2], -v[1]!);
@@ -137,6 +137,10 @@ export class StockpotFinish {
   readonly radius: number;
   readonly left: Vector3;
   readonly right: Vector3;
+  readonly baseLeft: Vector3;
+  readonly baseRight: Vector3;
+  acceptedHandles?: { left: Vector3; right: Vector3 };
+  heldFrame?: StaffHeldHandFrame;
   private readonly grateCentre: Vector3;
   private rangeSupported: boolean | null = null;
   private readonly footprint: Vector3[] = [];
@@ -177,6 +181,8 @@ export class StockpotFinish {
       pot.worldToLocal(shell!.localToWorld(new Vector3(middle.x + x, bounds.max.y - below, z)));
     this.left = handle(-.041, bounds.min.z + .003, .056);
     this.right = handle(-.041, bounds.max.z - .010, .052);
+    this.baseLeft = this.left.clone();
+    this.baseRight = this.right.clone();
     // The thermal model supplies the 2.2 kg tare. Weight the original
     // uniform-gauge shell and handle triangles to locate that mass.
     this.steelCentre = new Vector3();
@@ -263,9 +269,47 @@ export class StockpotFinish {
   release() {
     for (const row of this.mounted ?? []) row.parent.attach(row.node);
     this.mounted = undefined;
+    this.acceptedHandles = undefined;
+    this.heldFrame = undefined;
+    this.left.copy(this.baseLeft);
+    this.right.copy(this.baseRight);
     this.hardwareKg = 0;
     this.steelAndHardware.copy(this.steelCentre);
     this.surface.visible = false;
+  }
+  setCookGrips(leftLocalThree: Vector3, rightLocalThree: Vector3) {
+    if (this.acceptedHandles) {
+      this.left.copy(this.acceptedHandles.left);
+      this.right.copy(this.acceptedHandles.right);
+    } else {
+      this.left.copy(leftLocalThree);
+      this.right.copy(rightLocalThree);
+    }
+  }
+  admitGrip(f: StaffFrame) {
+    const leftW = vector(f.sockets.pinch_grip_L);
+    const rightW = vector(f.sockets.pinch_grip_R);
+    this.pot.updateWorldMatrix(true, false);
+    this.acceptedHandles = {
+      left: this.pot.worldToLocal(leftW.clone()),
+      right: this.pot.worldToLocal(rightW.clone()),
+    };
+    this.left.copy(this.acceptedHandles.left);
+    this.right.copy(this.acceptedHandles.right);
+    const sL = f.sockets.pinch_grip_L, sR = f.sockets.pinch_grip_R;
+    const span: Vec3 = [sL[0] - sR[0], sL[1] - sR[1], sL[2] - sR[2]];
+    const middle: Vec3 = [0.5 * (sL[0] + sR[0]), 0.5 * (sL[1] + sR[1]), 0.5 * (sL[2] + sR[2])];
+    this.heldFrame = {
+      span,
+      hand_L_q: [...f.bones.hand_L!.q],
+      hand_R_q: [...f.bones.hand_R!.q],
+      pot: {
+        middle,
+        rest: this.pose(),
+        radius_m: this.opening.radius + 0.012,
+        half_height_m: this.height * 0.5 + 0.020,
+      },
+    };
   }
   accept(p: RigidPose) {
     apply(this.pot, p);
@@ -287,15 +331,16 @@ export class StockpotFinish {
   hands(p: RigidPose) {
     return { leftTarget: transform(this.left, p), target: transform(this.right, p) };
   }
-  gripError(f: StaffFrame, p = this.pose()) {
+  gripError(f: StaffFrame, p = this.pose(), leftPinch = Boolean(this.acceptedHandles)) {
     const hands = this.hands(p);
+    const leftSocket = leftPinch ? f.sockets.pinch_grip_L : f.sockets.grip_L;
     return Math.max(
       hands.target.distanceTo(vector(f.sockets.pinch_grip_R)),
-      hands.leftTarget.distanceTo(vector(f.sockets.grip_L)),
+      hands.leftTarget.distanceTo(vector(leftSocket)),
     );
   }
-  fit(s: StaffMotionProposal) {
-    const left = vector(s.sockets_to.grip_L),
+  fit(s: StaffMotionProposal, leftPinch = Boolean(this.acceptedHandles)) {
+    const left = vector(leftPinch ? s.sockets_to.pinch_grip_L : s.sockets_to.grip_L),
       right = vector(s.sockets_to.pinch_grip_R),
       current = this.pose();
     const from = this.left.clone().sub(this.right), to = left.clone().sub(right);
@@ -416,6 +461,8 @@ const kettleTasks = [
   "align-handles",
   "beside-handles",
   "outside-handles",
+  "lower-outside-handles",
+  "open-handles",
   "reach-kettle",
   "lift-kettle",
   "pull-kettle",
@@ -436,10 +483,52 @@ const kettleTasks = [
   "return-range",
   "back-kettle",
   "reseat-kettle",
+  "open-release",
+  "out-release",
+  "lift-release",
   "release-kettle",
   "done",
 ] as const;
 type Task = typeof kettleTasks[number];
+
+interface CrossbarGripSpec {
+  L: { localKitchen: Vec3; wristFlexRad: number; elbowSwivelRad: number; fingerFlex: readonly [number, number] };
+  R: { localKitchen: Vec3; wristFlexRad: number; elbowSwivelRad: number; fingerFlex: readonly [number, number] };
+  openFlex: { L: readonly [number, number]; R: readonly [number, number] };
+  beside: { x: number; y: number };
+  outside: { y: number; leftZ: number; rightZ: number };
+  lower?: { y: number; leftZ: number; rightZ: number };
+}
+
+/**
+ * Fitted open-crossbar bilateral pinch targets in pot-local kitchen axes `[x, y, z]`
+ * for each donor rig (`p50`, `p95`, `p05`), keeping wrist flexion centered with ample ROM
+ * headroom across lift, valve clearance, and 90° pour while preserving >5 mm bean-tray clearance.
+ */
+const KETTLE_CROSSBAR_GRIPS: Record<StaffFrame["preset"], CrossbarGripSpec> = {
+  p50: {
+    L: { localKitchen: [-0.01481, 0.18185, 0.20654], wristFlexRad: 0.85, elbowSwivelRad: 0.0, fingerFlex: [0.65, 0.57] },
+    R: { localKitchen: [-0.02124, -0.18265, 0.21000], wristFlexRad: 0.85, elbowSwivelRad: -0.3, fingerFlex: [0.60, 0.56] },
+    openFlex: { L: [0, 0], R: [0, 0] },
+    beside: { x: -0.100, y: 0.110 },
+    outside: { y: 0.110, leftZ: -0.022, rightZ: 0.055 },
+  },
+  p95: {
+    L: { localKitchen: [-0.00291, 0.18431, 0.21928], wristFlexRad: -0.20, elbowSwivelRad: 0.75, fingerFlex: [0.85, 0.85] },
+    R: { localKitchen: [-0.02114, -0.19109, 0.22390], wristFlexRad: 0.10, elbowSwivelRad: 1.35, fingerFlex: [0.82, 0.74] },
+    openFlex: { L: [0.85, 0], R: [0.82, 0] },
+    beside: { x: -0.075, y: 0.145 },
+    outside: { y: 0.100, leftZ: -0.018, rightZ: 0.018 },
+    lower: { y: 0.012, leftZ: -0.010, rightZ: 0.014 },
+  },
+  p05: {
+    L: { localKitchen: [-0.01512, 0.18246, 0.20918], wristFlexRad: 0.80, elbowSwivelRad: -0.3, fingerFlex: [0.72, 0.70] },
+    R: { localKitchen: [-0.02076, -0.18493, 0.20749], wristFlexRad: 0.65, elbowSwivelRad: 0.0, fingerFlex: [0.70, 0.60] },
+    openFlex: { L: [0, 0], R: [0, 0] },
+    beside: { x: -0.100, y: 0.155 },
+    outside: { y: 0.155, leftZ: -0.022, rightZ: 0.055 },
+  },
+};
 
 export class KettleFinishAction {
   private task: Task = "take-tray";
@@ -453,6 +542,12 @@ export class KettleFinishAction {
   private residualLip: number | null = null;
   private preset: StaffFrame["preset"] = "p50";
   private gripSamples = 0;
+  private bilateralGripSamples = 0;
+  private lostGripSteps = 0;
+  private bilateralHeld = false;
+  private reachSettle = 0;
+  private releaseSettle = 0;
+  private releaseHeldFrame?: StaffHeldHandFrame;
   private peakGripError = 0;
   private peakTilt = 0;
   constructor(readonly kettle: StockpotFinish, private pan: Object3D, private readonly trayRest: Vector3) {}
@@ -462,7 +557,11 @@ export class KettleFinishAction {
     this.roll = 0;
     this.task = "take-tray";
     this.residualBottom = this.residualLip = null;
-    this.gripSamples = this.peakGripError = this.peakTilt = 0;
+    this.gripSamples = this.bilateralGripSamples = this.lostGripSteps = this.peakGripError = this.peakTilt = 0;
+    this.bilateralHeld = false;
+    this.reachSettle = 0;
+    this.releaseSettle = 0;
+    this.releaseHeldFrame = undefined;
     this.kettle.reset();
   }
   private prepare() {
@@ -500,8 +599,23 @@ export class KettleFinishAction {
         "align-handles",
         "beside-handles",
         "outside-handles",
+        "lower-outside-handles",
+        "open-handles",
         "reach-kettle",
+        "open-release",
+        "out-release",
+        "lift-release",
         "release-kettle",
+        "done",
+      ].includes(this.task);
+  }
+  private usesBilateralPinch() {
+    return !this.trayStage() &&
+      ![
+        "retreat-aisle",
+        "return-aisle",
+        "front-kettle",
+        "align-handles",
         "done",
       ].includes(this.task);
   }
@@ -549,13 +663,18 @@ export class KettleFinishAction {
       // the clamped rests have rolled clear. Retrace this arc on righting.
       // Once clear of the ladle, move upstream of the fast stream so its
       // horizontal travel ends inside the hotel pan even at full tilt.
-      lip.z += -.025 + .045 * this.rollProgress(.80, .40);
-      lip.y += .56 - .31 * this.rollProgress(.15) - .06 * this.rollProgress(.60, .45);
-      lip.x += .029 - .04 * this.rollProgress(.65, .40);
+      lip.z += -.055 + .075 * this.rollProgress(.80, .40);
+      lip.y += .65 - .38 * this.rollProgress(.15) - .06 * this.rollProgress(.60, .45);
+      lip.x -= .011;
+    } else if (this.preset === "p95") {
+      // Taller cook holds the pouring lip higher so the lower left loop stays comfortably inside arm reach at full tilt.
+      lip.x += .005;
+      lip.y += .56 - .06 * this.rollProgress(.50);
+      lip.z += .035;
     } else {
-      // Above the ladle stand, ease the lip down to keep elbow bend at full tilt.
+      // Above the ladle stand, ease the lip down to keep shoulder flexion and forearm clearance at full tilt.
       lip.x += .029;
-      lip.y += .56 - .13 * this.rollProgress(.65);
+      lip.y += .56 - .22 * this.rollProgress(.50);
       lip.z += .035;
     }
     if (this.task === "lift-kettle" || this.task === "back-kettle") {
@@ -570,8 +689,9 @@ export class KettleFinishAction {
     if (this.task === "carry-hotel" || this.task === "return-hotel") {
       return k.translated(new Vector3(-.49, .21, .62));
     }
+    const valveZ = this.preset === "p95" ? 1.22 : 1.02;
     if (this.task === "round-valve" || this.task === "clear-valve") {
-      return k.translated(new Vector3(-.49, .31, 1.02));
+      return k.translated(new Vector3(-.49, .31, valveZ));
     }
     if (["over-plate", "leave-plate", "above-valve", "above-plate"].includes(this.task)) {
       const upright = k.over(lip, 0, -1);
@@ -580,9 +700,9 @@ export class KettleFinishAction {
       const lift = short ? .44 : .49;
       return k.translated(
         new Vector3(
-          upright.p[0] - k.initial.p[0] - (short ? .045 : 0),
+          upright.p[0] - k.initial.p[0] - (short ? .065 : 0),
           raised ? lift : .31,
-          1.02,
+          valveZ,
         ),
       );
     }
@@ -590,13 +710,24 @@ export class KettleFinishAction {
       return k.over(lip, this.task === "right-kettle" ? -this.roll : 0, -1);
     }
     if (this.task === "tilt-kettle" || this.task === "drain-kettle") return k.over(lip, -this.roll, -1);
+    if (["open-release", "out-release", "lift-release", "release-kettle", "done"].includes(this.task)) {
+      return k.pose();
+    }
     return k.initial;
   }
   plan(preset?: StaffFrame["preset"]) {
     if (preset) this.preset = preset;
     this.prepare();
+    const spec = KETTLE_CROSSBAR_GRIPS[this.preset];
+    const leftPinch = this.usesBilateralPinch();
+    if (leftPinch) {
+      this.kettle.setCookGrips(vector(spec.L.localKitchen), vector(spec.R.localKitchen));
+    } else if (!this.kettle.acceptedHandles) {
+      this.kettle.setCookGrips(this.kettle.baseLeft, this.kettle.baseRight);
+    }
     const pouring = ["align-hotel", "tilt-kettle", "drain-kettle", "right-kettle"].includes(this.task);
     let target: Vector3, leftTarget: Vector3 | undefined, stancePoint: Vector3;
+    let gripFrame: { L?: StaffHandGripFrame; R?: StaffHandGripFrame; held?: StaffHeldHandFrame } | undefined;
     if (this.trayStage()) {
       const goal = this.trayGoal();
       target = transform(this.trayOriginalGrip!, goal);
@@ -619,12 +750,29 @@ export class KettleFinishAction {
     } else {
       const goal = this.potGoal();
       ({ target, leftTarget } = this.kettle.hands(goal));
-      if (this.task === "release-kettle" || this.task === "done") {
-        target.add(new Vector3(-.09, .10, .025));
-        // Withdraw the shorter forearm above the parked bean tray's knob.
-        leftTarget.add(this.preset === "p05"
-          ? new Vector3(-.04, .14, .035)
-          : new Vector3(-.09, .10, -.025));
+      const openFrame = {
+        L: { wrist_flex_rad: spec.L.wristFlexRad, elbow_swivel_rad: spec.L.elbowSwivelRad, finger_flex: spec.openFlex.L },
+        R: { wrist_flex_rad: spec.R.wristFlexRad, elbow_swivel_rad: spec.R.elbowSwivelRad, finger_flex: spec.openFlex.R },
+      };
+      if (this.task === "open-release") {
+        // Keep the seated wrist orientation steady while uncurling digits off both crossbars.
+        gripFrame = { ...openFrame, held: this.releaseHeldFrame };
+      } else if (this.task === "out-release") {
+        // Mirror lower-outside-handles: slide clear of the handle struts before lifting.
+        const lo = spec.lower ?? { y: 0, leftZ: spec.outside.leftZ, rightZ: spec.outside.rightZ };
+        target.add(new Vector3(0, lo.y, lo.rightZ));
+        leftTarget.add(new Vector3(0, lo.y, lo.leftZ));
+        gripFrame = this.preset === "p95" ? { ...openFrame, held: this.releaseHeldFrame } : openFrame;
+      } else if (this.task === "lift-release") {
+        // Mirror outside-handles: lift vertically clear of the parked bean tray before pulling back.
+        target.add(new Vector3(0, spec.outside.y, spec.outside.rightZ));
+        leftTarget.add(new Vector3(0, spec.outside.y, spec.outside.leftZ));
+        gripFrame = openFrame;
+      } else if (this.task === "release-kettle" || this.task === "done") {
+        // Mirror beside-handles: withdraw the forearm high above the parked bean tray's knob.
+        target.add(new Vector3(spec.beside.x, spec.beside.y, spec.outside.rightZ));
+        leftTarget.add(new Vector3(spec.beside.x, spec.beside.y, 0));
+        if (this.task === "release-kettle") gripFrame = openFrame;
       }
       const inAisle = [
         "pull-kettle",
@@ -639,33 +787,62 @@ export class KettleFinishAction {
       const plate = pouring || ["over-plate", "leave-plate", "above-plate", "above-valve"].includes(this.task);
       const towardPan = this.kettle.initial.p[1] - goal.p[1] + .023;
       const frontReach = this.preset === "p95" ? -.23 : -.135;
+      const inAisleX = this.preset === "p95" ? -.745 : -.710;
       stancePoint = this.source().clone().add(
         // Leave room for the rim-mounted tipping rests as both hands pull the pot into the aisle.
-        new Vector3(inAisle ? -.710 : plate ? -.015 : frontReach, 0, towardPan),
+        new Vector3(inAisle ? inAisleX : plate ? -.015 : frontReach, 0, towardPan),
       );
       if (pouring) {
         // Approach from the open end of the griddle and keep the rear elbow on
         // the aisle side of the fixed pot-filler valve as the wrists roll.
         if (this.preset === "p05") stancePoint.x += .030;
-        stancePoint.z = (target.z + leftTarget.z) / 2 + .13;
+        stancePoint.z = (target.z + leftTarget.z) / 2 + (this.preset === "p50" ? .13 : .04);
       } else if (plate && this.preset === "p05") {
-        // Stand farther under the left loop so the forearm clears the
-        // upright kettle when lowering it past the valve.
+        // Stand closer and farther under the left loop so the shorter cook stays inside arm reach when lifting past the valve.
+        stancePoint.x += .030;
         stancePoint.z -= .025;
       }
       if (this.task === "front-kettle" || this.task === "align-handles") {
         target.x = this.source().x - (this.task === "front-kettle" ? .486 : .286);
-        target.y -= .045;
-        // Pass the left glove above the parked bean tray's knob, then lower
-        // onto the loop after the forearm has also cleared the steel.
+        target.y += .065;
+        // Pass both gloves well above the parked carrier rims before lowering onto the loops.
         leftTarget.x = target.x;
-        leftTarget.y += .024;
+        leftTarget.y += .065;
       } else if (this.task === "beside-handles") {
-        target.add(new Vector3(-.075, -.035, 0));
-        leftTarget.add(new Vector3(-.070, .005, 0));
+        target.add(new Vector3(spec.beside.x, spec.beside.y, spec.outside.rightZ));
+        leftTarget.add(new Vector3(spec.beside.x, spec.beside.y, 0));
+        gripFrame = openFrame;
       } else if (this.task === "outside-handles") {
-        target.add(new Vector3(-.025, -.015, 0));
-        leftTarget.add(new Vector3(-.030, -.011, 0));
+        target.add(new Vector3(0, spec.outside.y, spec.outside.rightZ));
+        leftTarget.add(new Vector3(0, spec.outside.y, spec.outside.leftZ));
+        gripFrame = openFrame;
+      } else if (this.task === "lower-outside-handles") {
+        const lo = spec.lower ?? { y: 0, leftZ: spec.outside.leftZ, rightZ: spec.outside.rightZ };
+        target.add(new Vector3(0, lo.y, lo.rightZ));
+        leftTarget.add(new Vector3(0, lo.y, lo.leftZ));
+        gripFrame = openFrame;
+      } else if (this.task === "open-handles") {
+        // Wrap the open thumb/index jaw around both open crossbars before closing onto steel.
+        if (this.preset === "p95") {
+          target.add(new Vector3(0, 0, .006));
+          gripFrame = {
+            L: openFrame.L,
+            R: { ...openFrame.R, finger_flex: [spec.R.fingerFlex[0], 0.45] },
+          };
+        } else {
+          gripFrame = openFrame;
+        }
+      } else if (this.task === "reach-kettle") {
+        gripFrame = {
+          L: { wrist_flex_rad: spec.L.wristFlexRad, elbow_swivel_rad: spec.L.elbowSwivelRad, finger_flex: spec.L.fingerFlex },
+          R: { wrist_flex_rad: spec.R.wristFlexRad, elbow_swivel_rad: spec.R.elbowSwivelRad, finger_flex: spec.R.fingerFlex },
+        };
+      } else if (this.carriesPot()) {
+        gripFrame = {
+          L: { wrist_flex_rad: spec.L.wristFlexRad, elbow_swivel_rad: spec.L.elbowSwivelRad, finger_flex: spec.L.fingerFlex },
+          R: { wrist_flex_rad: spec.R.wristFlexRad, elbow_swivel_rad: spec.R.elbowSwivelRad, finger_flex: spec.R.fingerFlex },
+          held: this.kettle.heldFrame,
+        };
       }
     }
     const rightElbowSwivelRad = pouring
@@ -675,6 +852,8 @@ export class KettleFinishAction {
       key: "soup-kettle/" + this.task + "/" + this.roll.toFixed(3),
       target,
       leftTarget,
+      leftPinch,
+      gripFrame,
       stancePoint,
       gesture: "touch" as const,
       held: this.carriesTray() || this.carriesPot(),
@@ -698,12 +877,15 @@ export class KettleFinishAction {
     }
     if (this.kettle.assembly) {
       const potHeld = this.carriesPot();
+      const canMove = potHeld && rig && this.bilateralHeld;
       rows.push({
         id: this.kettle.id,
         mesh: this.kettle.pot,
         variant: "with clamped ingredient rests",
         holder: potHeld ? worker : null,
-        motion: potHeld && rig ? { from: this.kettle.pose(), to: this.kettle.fit(rig) } : undefined,
+        motion: potHeld && rig
+          ? { from: this.kettle.pose(), to: canMove ? this.kettle.fit(rig, true) : this.kettle.pose() }
+          : undefined,
       });
     }
     return rows;
@@ -725,14 +907,19 @@ export class KettleFinishAction {
     if (!this.carriesTray()) return null;
     return this.kettle.bindings!.produceLoad();
   }
-  update(f: StaffFrame, kg: number, dt: number, airborne: number, rangeSupported?: boolean) {
+  update(f: StaffFrame, kg: number, dt: number, airborne: number, rangeSupported?: boolean, bilateralGrip = false) {
     if (rangeSupported !== undefined) this.kettle.setRangeSupport(rangeSupported);
-    const plan = this.plan(), right = vector(f.sockets.pinch_grip_R), left = vector(f.sockets.grip_L);
+    const plan = this.plan();
+    const right = vector(f.sockets.pinch_grip_R);
+    const left = vector(plan.leftPinch ? f.sockets.pinch_grip_L : f.sockets.grip_L);
     const result = { kg: 0, edge: new Vector3(), velocity: new Vector3() };
     if (this.carriesPot()) {
+      this.bilateralHeld = bilateralGrip;
+      if (bilateralGrip) this.bilateralGripSamples++;
+      else this.lostGripSteps++;
       const flow = this.kettle.flow(kg, dt);
       this.gripSamples++;
-      this.peakGripError = Math.max(this.peakGripError, this.kettle.gripError(f));
+      this.peakGripError = Math.max(this.peakGripError, this.kettle.gripError(f, undefined, plan.leftPinch));
       this.peakTilt = Math.max(this.peakTilt, flow.fluid.roll);
       result.kg = flow.kg;
       result.edge = flow.fluid.edge;
@@ -741,18 +928,34 @@ export class KettleFinishAction {
       result.velocity = radial.normalize().multiplyScalar(
         .45 * Math.sqrt(2 * gravity * Math.max(0, flow.fluid.head)),
       );
+      if (!bilateralGrip) return result;
     }
+    const tol = ["outside-handles", "lower-outside-handles", "open-handles", "reach-kettle"].includes(this.task) ? .004 : .018;
     if (
-      f.phase !== "working" || right.distanceTo(plan.target) > .018 ||
-      plan.leftTarget && left.distanceTo(plan.leftTarget) > .018
+      f.phase !== "working" || right.distanceTo(plan.target) > tol ||
+      plan.leftTarget && left.distanceTo(plan.leftTarget) > tol
     ) return result;
-    if (this.carriesPot() && this.kettle.gripError(f) > .022) return result;
+    if (this.carriesPot() && this.kettle.gripError(f, undefined, plan.leftPinch) > .022) return result;
+    if (["outside-handles", "lower-outside-handles", "open-handles"].includes(this.task) && plan.gripFrame) {
+      const q = f.audit.joint_angles_deg;
+      const wL = plan.gripFrame.L?.wrist_flex_rad ?? 0, wR = plan.gripFrame.R?.wrist_flex_rad ?? 0;
+      if (Math.abs(q.wrist_flex_l * Math.PI / 180 - wL) > .035 ||
+          Math.abs(q.wrist_flex_r * Math.PI / 180 - wR) > .035) return result;
+    }
     switch (this.task) {
       case "seat-tray":
         if (vector(this.trayAccepted!.p).distanceTo(vector(this.trayPark!.p)) >= .006) return result;
         break;
       case "reach-kettle":
-        if (this.kettle.gripError(f) >= .016) return result;
+        // Require verified opposed thumb+index contacts on BOTH open crossbars to settle before mounting and lifting.
+        if (!bilateralGrip || this.kettle.gripError(f, undefined, true) >= .005) {
+          this.reachSettle = 0;
+          return result;
+        }
+        if (++this.reachSettle < 6) return result;
+        this.reachSettle = 0;
+        this.kettle.admitGrip(f);
+        this.bilateralHeld = true;
         this.kettle.mount();
         break;
       case "align-hotel":
@@ -781,9 +984,24 @@ export class KettleFinishAction {
         break;
       case "reseat-kettle":
         if (!this.kettle.onRing || vector(this.kettle.pose().p).distanceTo(vector(this.kettle.initial.p)) >= .006) return result;
-        break;
-      case "release-kettle":
+        this.releaseHeldFrame = this.kettle.heldFrame;
         this.kettle.release();
+        this.bilateralHeld = false;
+        break;
+      case "open-release":
+        // Wait until fingers have fully uncurled off both crossbars before sliding outboard.
+        if (bilateralGrip) {
+          this.releaseSettle = 0;
+          return result;
+        }
+        if (++this.releaseSettle < 10) return result;
+        this.releaseSettle = 0;
+        break;
+      case "out-release":
+        this.releaseHeldFrame = undefined;
+        break;
+      case "lift-release":
+      case "release-kettle":
         break;
     }
     this.task = kettleTasks[kettleTasks.indexOf(this.task) + 1] ?? "done";
@@ -795,6 +1013,8 @@ export class KettleFinishAction {
   get motion() {
     return {
       kettleGripSamples: this.gripSamples,
+      kettleBilateralGripSamples: this.bilateralGripSamples,
+      kettleLostGripSteps: this.lostGripSteps,
       peakKettleGripErrorM: this.peakGripError,
       peakKettleTiltRad: this.peakTilt,
     };

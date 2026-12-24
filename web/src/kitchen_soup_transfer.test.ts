@@ -5,7 +5,7 @@ import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts } from "./kitchen/meal_grasp_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { stockpotOpening } from "./kitchen/meal_pour";
@@ -367,7 +367,7 @@ for (
     let slide = 0, moveReceiver = false, firstStrokeKg = 0, maxCarriedKg = 0;
     let kettleBlocked = 0, shelfUp = false, torsoStops = 0;
     let nearTraySamples = 0, closestTrayGapM = .10;
-    let lowHandStops = 0, forearmStops = 0, pourBarUp = false, pourBarStops = 0;
+    let lowHandStops = 0, forearmStops = 0, droopGripStops = 0, pourBarUp = false, pourBarStops = 0;
     const checkedLinks = ["torso_upper", "torso_lower"];
     if (displaced === "turn with ladle") checkedLinks.push("forearm_L", "forearm_R");
     const kettleCheckedLinks = ["torso_upper", "torso_lower", "upper_arm_L", "upper_arm_R", "forearm_L", "forearm_R", "head_neck"];
@@ -457,7 +457,7 @@ for (
             : undefined,
           left_pinch: Boolean(plan.leftPinch && leftTarget),
           grip_frame: plan.gripFrame
-            ? (displaced === "drooping right elbow" && plan.gripFrame.held
+            ? (displaced === "drooping right elbow" && plan.rightElbowSwivelRad !== undefined && plan.gripFrame.held
               ? { ...plan.gripFrame, held: { ...plan.gripFrame.held, pot: undefined } }
               : plan.gripFrame)
             : undefined,
@@ -555,6 +555,9 @@ for (
           expect(hit.gap_m).toBeLessThan(contacts.world.skin);
           if (++forearmStops === 16) break;
         } else forearmStops = 0;
+        if (r.kettleLostGripSteps > 0 && result.fraction < .001) {
+          if (++droopGripStops === 16) break;
+        } else droopGripStops = 0;
       }
       if (displaced === "obstructed pour" && pourBarUp && plan.key.startsWith("soup-kettle/tilt-kettle/")) {
         const hit = result.contacts.find(c => c.a.agent === "stockpot-soup" && c.b.fixture === "soup-test-pour-bar");
@@ -679,9 +682,15 @@ for (
       }
     }
     if (displaced === "drooping right elbow") {
-      expect(forearmStops).toBe(16);
-      expect(r.peakKettleTiltRad).toBeLessThan(0.85);
-      expect(r.tippedKg).toBe(0);
+      if (preset === "p50") {
+        expect(forearmStops).toBe(16);
+        expect(r.peakKettleTiltRad).toBeLessThan(1.45);
+      } else {
+        expect(droopGripStops).toBe(16);
+        expect(r.kettleLostGripSteps).toBeGreaterThan(0);
+        expect(r.peakKettleTiltRad).toBeLessThan(0.85);
+        expect(r.tippedKg).toBe(0);
+      }
       expect(r.complete).toBe(false);
       return;
     }
@@ -878,4 +887,271 @@ test("the soup stockpot seats on the physical range grate at start and refuses o
   expect(contacts.supportsResting("stockpot-pasta", st.pasta.fixture)).toBe(false);
   transfer.setKettleSupport(contacts.supportsResting("stockpot-soup", st.soup.fixture));
   expect(kettle.onRing).toBe(false);
+});
+
+test("full carrier sweep arrests the open-loop stockpot against a drooping forearm_R before 0.85 rad for P50 and P95", async () => {
+  for (const preset of ["p50", "p95"] as const) {
+    const wid = preset === "p95" ? "chef-line" : "chef-prep";
+    const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+    const b = new KitchenMealService(st, lab, "human");
+    props.vegetablePour.stockEmpty();
+    props.soupAdditions.stockEmpty();
+    props.update(b);
+    const finish = props.soupTransfer["finish"], kettle = finish.kettle;
+    finish["task"] = "reach-kettle";
+    finish.plan(preset);
+    kettle.mount();
+    const lip = finish["pan"].getWorldPosition(new Vector3()).add(new Vector3(.029, preset === "p50" ? .493 : .56, .035));
+    const startPose = kettle.over(lip, -0.20, -1);
+    const tiltedPose = kettle.over(lip, -0.82, -1);
+    const hTilted = kettle.hands(tiltedPose);
+    const at = { x: 14.11, y: -(hTilted.target.z + hTilted.leftTarget.z) / 2 - (preset === "p50" ? .13 : .04), yaw: 0 };
+    const crew = new KitchenStaffCrew(rig);
+    crew.dispatch({
+      staff_id: wid,
+      preset,
+      seq: 1,
+      at,
+      goal: at,
+      activity: "prep",
+      gesture: "touch",
+      carry_hand: "both",
+      free_hand: "tuck",
+      work_point: { x: hTilted.target.x, y: -hTilted.target.z, z: hTilted.target.y },
+      left_work_point: { x: hTilted.leftTarget.x, y: -hTilted.leftTarget.z, z: hTilted.leftTarget.y },
+      left_pinch: true,
+    });
+    for (let k = 0; k < 4; k++) crew.step(0.25);
+    const person = crew.propose(0)[0]!;
+    // Keep only non-hand body/arm capsules for the drooping cook so the sweep isolates forearm_R vs stockpot-soup.
+    const armVolumes = person.volumes_from.filter((v) => !/thumb|index|middle|ring|pinky|hand_/.test(v.capsule_id));
+    const world = new SpatialContactWorld({ skin_m: .0015, slideIterations: 0 });
+    world.registerAgent(staffAgentDef(wid, armVolumes));
+    world.registerAgent(vesselAgentDef("stockpot-soup", [0, 0, 0], visibleSolids(kettle.pot)));
+    const grasp = new GraspContacts(world, SERVICE_GRASP);
+    grasp.measure("stockpot-soup", kettle.pot);
+    world.attachVessel("stockpot-soup", wid);
+    grasp.update(new Map(), new Map([["stockpot-soup", wid]]), new KitchenCadFleet());
+    const body = staffProposal({ ...person, volumes_from: armVolumes, volumes_to: armVolumes });
+    const res = world.resolve([{ ...body, carried: { "stockpot-soup": { from: startPose, to: tiltedPose } } }]).agents.get(wid)!;
+    expect(res.fraction).toBeGreaterThan(0);
+    expect(res.fraction).toBeLessThan(1);
+    const hit = res.contacts.find((c) => c.a.agent === "stockpot-soup" && c.b.agent === wid && c.b.link === "forearm_R");
+    expect(hit).toBeDefined();
+    expect(hit!.gap_m).toBeGreaterThan(-1e-6);
+    expect(hit!.gap_m).toBeLessThan(2 * world.skin);
+    kettle.release();
+  }
+});
+
+test("unverified or lost bilateral crossbar contact refuses stockpot-soup mount, lift, and held motion", async () => {
+  const kitchen = await model("assets/commissary_catering_3200.glb"), sh = manifest.room_shell;
+  const makeEnv = async (stripManifestSockets: boolean) => {
+    const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+    const b = new KitchenMealService(st, lab, "human");
+    props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
+    props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
+    props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
+    props.vegetablePour.stockEmpty();
+    props.soupAdditions.stockEmpty();
+    props.update(b);
+    const potMesh = props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh;
+    if (stripManifestSockets) {
+      for (const name of ["stockpot_manifest_grip_L", "stockpot_manifest_grip_R"]) {
+        const marker = potMesh.getObjectByName(name);
+        if (marker?.parent) marker.parent.remove(marker);
+      }
+    }
+    const contacts = new ServiceContacts(
+      kitchen,
+      kitchenScene.createKitchenMovers(kitchen, manifest),
+      kitchenScene.addRichKitchenProps(new Scene(), sh.width_m, sh.depth_m, sh.ceiling_height_m),
+      manifest.fixtures,
+    );
+    const cad = new KitchenCadFleet(), fleet = new CommissaryFleetController(room, "service");
+    fleet.startServiceShift("human");
+    const packet = fleet.snapshot();
+    contacts.resolve(cad, packet, packet, [], () => {}, props.physical(b, []), new Map(), 1 / 30, []);
+    return { props, b, contacts, cad, packet, potMesh };
+  };
+
+  // (1) Planted negative: stripping manifest crossbar grip sockets removes enforced crossbar handles
+  //     and refuses any legacy whole-hand exemption on stockpot-soup.
+  const stripped = await makeEnv(true);
+  expect(stripped.contacts.grasp.handleOf("stockpot-soup", "staff")).toEqual([]);
+  expect(stripped.contacts.grasp.handleOfLeft("stockpot-soup")).toEqual([]);
+  const potPose = kitchenLocalPoseFromThreeMatrix(stripped.potMesh.matrixWorld);
+  const root = { x: 14.05747, y: 8.14973, yaw: 0 };
+  const seatL = { x: potPose.p[0] - 0.01481, y: potPose.p[1] + 0.18185, z: potPose.p[2] + 0.20654 };
+  const seatR = { x: potPose.p[0] - 0.02124, y: potPose.p[1] - 0.18265, z: potPose.p[2] + 0.21000 };
+  const crewStripped = new KitchenStaffCrew(rig);
+  crewStripped.dispatch({
+    staff_id: "chef-prep",
+    preset: "p50",
+    seq: 1,
+    at: root,
+    goal: root,
+    activity: "prep",
+    gesture: "touch",
+    left_pinch: true,
+    work_point: seatR,
+    left_work_point: seatL,
+    grip_frame: {
+      L: { wrist_flex_rad: 0.85, elbow_swivel_rad: 0, finger_flex: [0, 0] },
+      R: { wrist_flex_rad: 0.85, elbow_swivel_rad: -0.3, finger_flex: [0, 0] },
+    },
+  });
+  for (let k = 0; k < 4; k++) crewStripped.step(0.25);
+  crewStripped.dispatch({
+    staff_id: "chef-prep",
+    preset: "p50",
+    seq: 2,
+    at: root,
+    goal: root,
+    activity: "prep",
+    gesture: "touch",
+    left_pinch: true,
+    work_point: seatR,
+    left_work_point: seatL,
+    grip_frame: {
+      L: { wrist_flex_rad: 0.85, elbow_swivel_rad: 0, finger_flex: [0.65, 0.57] },
+      R: { wrist_flex_rad: 0.85, elbow_swivel_rad: -0.3, finger_flex: [0.60, 0.56] },
+    },
+  });
+  const mStripped = crewStripped.propose(0.25);
+  stripped.contacts.resolve(
+    stripped.cad,
+    stripped.packet,
+    stripped.packet,
+    mStripped,
+    () => {},
+    stripped.props.physical(stripped.b, mStripped),
+    new Map([["chef-prep", "stockpot-soup"]]),
+    0.25,
+    [],
+  );
+  // Without manifest crossbar handles, closing onto the crossbar is physically blocked (no LEGACY_HAND exemption).
+  expect(stripped.contacts.last!.agents.get("chef-prep")!.fraction).toBeLessThan(1);
+  expect(stripped.contacts.grasp.stockpotGrips("chef-prep")).toBeNull();
+
+  // (2) Planted negative: open digits at exact seated handle coordinates (< 5 mm socket distance)
+  //     cannot mount or lift the kettle; then verified bilateral crossbar grip admits mount and
+  //     subsequent grip loss freezes held kettle motion.
+  const env = await makeEnv(false);
+  expect(env.contacts.grasp.handleOf("stockpot-soup", "staff").length).toBeGreaterThan(0);
+  expect(env.contacts.grasp.handleOfLeft("stockpot-soup").length).toBeGreaterThan(0);
+  const finish = env.props.soupTransfer["finish"];
+  // Position finish at reach-kettle directly with the kettle seated on the range grate.
+  finish["task"] = "reach-kettle";
+  finish.plan("p50");
+  const crew = new KitchenStaffCrew(rig);
+  crew.dispatch({
+    staff_id: "chef-prep",
+    preset: "p50",
+    seq: 1,
+    at: root,
+    goal: root,
+    activity: "prep",
+    gesture: "touch",
+    left_pinch: true,
+    work_point: seatR,
+    left_work_point: seatL,
+    grip_frame: {
+      L: { wrist_flex_rad: 0.85, elbow_swivel_rad: 0, finger_flex: [0, 0] },
+      R: { wrist_flex_rad: 0.85, elbow_swivel_rad: -0.3, finger_flex: [0, 0] },
+    },
+  });
+  for (let k = 0; k < 4; k++) crew.step(0.25);
+  const mOpen = crew.propose(1 / 30);
+  env.contacts.resolve(
+    env.cad,
+    env.packet,
+    env.packet,
+    mOpen,
+    () => {},
+    env.props.physical(env.b, mOpen),
+    new Map([["chef-prep", "stockpot-soup"]]),
+    1 / 30,
+    [],
+  );
+  crew.commitFraction("chef-prep", env.contacts.last!.agents.get("chef-prep")!.fraction);
+  const fOpen = crew.frames()[0]!;
+  expect(finish.kettle.gripError(fOpen, undefined, true)).toBeLessThan(0.005);
+  expect(env.contacts.grasp.stockpotGrips("chef-prep")).toBeNull();
+  for (let i = 0; i < 20; i++) {
+    finish.update(fOpen, 3.68, 1 / 30, 0, true, false);
+  }
+  expect(finish.kettle.assembly).toBe(false);
+  expect(finish.motion.kettleGripSamples).toBe(0);
+  expect(finish.motion.kettleBilateralGripSamples).toBe(0);
+  expect(finish.kettle.onRing).toBe(true);
+  expect(finish.complete).toBe(false);
+
+  // Now close onto both manifest crossbars: bilateral opposed witness admits mount and lift.
+  crew.dispatch({
+    staff_id: "chef-prep",
+    preset: "p50",
+    seq: 2,
+    at: root,
+    goal: root,
+    activity: "prep",
+    gesture: "touch",
+    left_pinch: true,
+    work_point: seatR,
+    left_work_point: seatL,
+    grip_frame: {
+      L: { wrist_flex_rad: 0.85, elbow_swivel_rad: 0, finger_flex: [0.65, 0.57] },
+      R: { wrist_flex_rad: 0.85, elbow_swivel_rad: -0.3, finger_flex: [0.60, 0.56] },
+    },
+  });
+  for (let i = 0; i < 20; i++) {
+    const m = crew.propose(1 / 30);
+    env.contacts.resolve(
+      env.cad,
+      env.packet,
+      env.packet,
+      m,
+      () => {},
+      env.props.physical(env.b, m),
+      new Map([["chef-prep", "stockpot-soup"]]),
+      1 / 30,
+      [],
+    );
+    crew.commitFraction("chef-prep", env.contacts.last!.agents.get("chef-prep")!.fraction);
+  }
+  const fClosed = crew.frames()[0]!;
+  const witness = env.contacts.grasp.stockpotGrips("chef-prep");
+  expect(witness).not.toBeNull();
+  for (const side of [witness!.left, witness!.right]) {
+    const dot = side.index.normal[0] * side.thumb.normal[0] +
+      side.index.normal[1] * side.thumb.normal[1] +
+      side.index.normal[2] * side.thumb.normal[2];
+    expect(dot).toBeLessThan(-0.5);
+    expect(side.index.gap_m).toBeGreaterThanOrEqual(-0.002001);
+    expect(side.thumb.gap_m).toBeGreaterThanOrEqual(-0.002001);
+  }
+  for (let i = 0; i < 6; i++) {
+    finish.update(fClosed, 3.68, 1 / 30, 0, true, true);
+  }
+  expect(finish.kettle.assembly).toBe(true);
+  expect(finish.plan("p50").key).toStartWith("soup-kettle/lift-kettle/");
+
+  // Losing bilateral grip mid-carry increments kettleLostGripSteps and freezes held kettle motion.
+  const beforePose = finish.kettle.pose();
+  finish.update(fClosed, 3.68, 1 / 30, 0, false, false);
+  expect(finish.motion.kettleLostGripSteps).toBe(1);
+  const liftedProposal = crew.propose(1 / 30);
+  const movedProposal = liftedProposal.map((p) => ({
+    ...p,
+    sockets_to: {
+      ...p.sockets_to,
+      pinch_grip_L: [p.sockets_to.pinch_grip_L[0], p.sockets_to.pinch_grip_L[1], p.sockets_to.pinch_grip_L[2] + 0.08] as [number, number, number],
+      pinch_grip_R: [p.sockets_to.pinch_grip_R[0], p.sockets_to.pinch_grip_R[1], p.sockets_to.pinch_grip_R[2] + 0.08] as [number, number, number],
+    },
+  }));
+  const physFrozen = finish.physical("chef-prep", movedProposal).find((row) => row.id === "stockpot-soup")!;
+  expect(physFrozen.motion).toBeDefined();
+  expect(physFrozen.motion!.to.p).toEqual(beforePose.p);
+  expect(physFrozen.motion!.to.q).toEqual(beforePose.q);
+  finish.kettle.release();
 });

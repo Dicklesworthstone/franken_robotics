@@ -32,6 +32,7 @@ export function handPoses(
   angles: StaffDigitAngles,
   dt: number,
   openPinch = false,
+  fingerFlex?: Partial<Record<"L" | "R", readonly [number, number]>>,
 ): Record<string, RigidPose> {
   const model = handModel(preset), poses: Record<string, RigidPose> = {};
   const left = handShape(sockets.left, gesture), right = openPinch ? "flat" : handShape(sockets.right, gesture);
@@ -45,7 +46,16 @@ export function handPoses(
         q: from.fromArray(wrist.q).multiply(to.fromArray(model.basis[side])).normalize().toArray(),
       };
     } else {
-      const goal = b.angles[side === "L" ? left : right]!;
+      let goal = b.angles[side === "L" ? left : right]!;
+      const curl = fingerFlex?.[side];
+      if (curl) {
+        const thumb = b.name.startsWith("thumb");
+        const mix = thumb ? curl[0] : curl[1];
+        goal = from.fromArray(thumb ? b.angles.claw! : b.angles.flat!)
+          .slerp(to.fromArray(goal), mix)
+          .normalize()
+          .toArray();
+      }
       const prior = angles[b.name];
       angles[b.name] = prior
         ? from.fromArray(prior).rotateTowards(to.fromArray(goal), 8 * dt).normalize().toArray()

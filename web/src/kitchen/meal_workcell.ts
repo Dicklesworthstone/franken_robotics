@@ -3404,7 +3404,8 @@ export class MealWorkcell {
             : undefined,
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
-        left_pinch: Boolean(pour?.leftPinch && left),
+        left_pinch: Boolean((pour?.leftPinch || (tool && "leftPinch" in tool && tool.leftPinch)) && left),
+        grip_frame: tool && "gripFrame" in tool ? (tool.gripFrame as Parameters<KitchenStaffCrew["dispatch"]>[0]["grip_frame"]) : undefined,
         preserve_work_grip: keepWorkingGrip,
         torso_yaw_rad: tool && "torsoYawRad" in tool && typeof tool.torsoYawRad === "number"
           ? tool.torsoYawRad : undefined,
@@ -5263,7 +5264,8 @@ export class MealWorkcell {
       const drain = this.props.pastaDrain.observe(this.batch, a, f, this.stepSeconds);
       const drained = drain && this.batch.receivePastaDrain(f.staff_id, drain) && drain.complete;
       const kettleSupported = this.contacts.supportsResting("stockpot-soup", this.stations.soup.fixture);
-      const scoop = this.props.soupTransfer.observe(this.batch, a, f, this.stepSeconds, kettleSupported);
+      const bilateralKettleGrip = Boolean(this.contacts.grasp.stockpotGrips(f.staff_id));
+      const scoop = this.props.soupTransfer.observe(this.batch, a, f, this.stepSeconds, kettleSupported, bilateralKettleGrip);
       const ladled = scoop && this.batch.receiveSoupLadle(f.staff_id, scoop) && scoop.complete;
       const dressing = this.props.broccoliFinish.observe(this.batch, a, f, this.stepSeconds, supported);
       const dressed = dressing && this.batch.side.receiveFinish(dressing) && dressing.complete;

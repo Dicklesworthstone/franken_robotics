@@ -192,7 +192,7 @@ export function refreshSyncedFleet(cad: KitchenCadFleet) {
 export const SERVICE_GRASP: GraspOptions = {
   enforce: (kind, _worker, prop) => kind === "quad-arm" || (kind === "g1" || kind === "mobile-manipulator") && prop === "pasta-filler" ||
     kind === "optimus" && (prop === "produce" || prop === "beans" || prop === "pasta-pan" || prop === "broccoli-stock" || prop === "side-lemons" || prop === "side-dressing" || prop === "dry-pasta" || prop === "rinse-sprayer") ||
-    kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop)),
+    kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop) || prop === "stockpot-soup"),
 };
 
 /** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */

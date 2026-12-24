@@ -8,7 +8,7 @@ import {
   SphereGeometry,
   Vector3,
 } from "three";
-import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
+import type { StaffFrame, StaffHandGripFrame, StaffHeldHandFrame, StaffMotionProposal } from "./kitchen_staff";
 import { type InletPassage, StockpotInlet, stockpotOpening } from "./meal_pot_filler";
 import type { MealAssignment, MealDock } from "./meal_service";
 import type { PhysicalProp } from "./meal_props";
@@ -99,6 +99,8 @@ const soupMat = new MeshStandardMaterial({ color: 0x994624, roughness: 0.27 });
 export interface SoupTransferReading {
   kettleOnRing: boolean;
   kettleGripSamples: number;
+  kettleBilateralGripSamples: number;
+  kettleLostGripSteps: number;
   peakKettleGripErrorM: number;
   peakKettleTiltRad: number;
   tippedKg: number;
@@ -547,6 +549,8 @@ export class SoupPanTransfer {
     key: string;
     target: Vector3;
     leftTarget?: Vector3;
+    leftPinch?: boolean;
+    gripFrame?: { L?: StaffHandGripFrame; R?: StaffHandGripFrame; held?: StaffHeldHandFrame };
     stancePoint: Vector3;
     gesture: "touch";
     held: boolean;
@@ -753,7 +757,14 @@ export class SoupPanTransfer {
   setKettleSupport(supported: boolean | null) {
     this.finish.kettle.setRangeSupport(supported);
   }
-  observe(b: Batch, a: MealAssignment, f: StaffFrame, dt: number, kettleSupported?: boolean): SoupTransferReading | null {
+  observe(
+    b: Batch,
+    a: MealAssignment,
+    f: StaffFrame,
+    dt: number,
+    kettleSupported?: boolean,
+    bilateralKettleGrip = false,
+  ): SoupTransferReading | null {
     if (kettleSupported !== undefined) this.finish.kettle.setRangeSupport(kettleSupported);
     if (!this.ownership(b, a) || f.staff_id !== a.worker) return null;
     const h = this.active!;
@@ -767,7 +778,7 @@ export class SoupPanTransfer {
     this.fall(stepS);
     if (h.step === "done") return this.snapshot();
     if (h.step === "finish") {
-      const flow = this.finish.update(f, b.soupKettle.contentsKg, stepS, this.parcels.length);
+      const flow = this.finish.update(f, b.soupKettle.contentsKg, stepS, this.parcels.length, undefined, bilateralKettleGrip);
       if (flow.kg > 0) {
         this.chargedKg += flow.kg;
         this.tipped += flow.kg;

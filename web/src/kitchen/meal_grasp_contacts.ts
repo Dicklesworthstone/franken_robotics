@@ -30,6 +30,9 @@ const workingLeftThumb = ["thumb_02_L", "thumb_03_L"] as const;
 export function isCookPinchTray(prop: string | null | undefined): prop is "produce" | "beans" {
   return prop === "produce" || prop === "beans";
 }
+export function isCookBilateralVessel(prop: string | null | undefined): prop is "stockpot-soup" {
+  return prop === "stockpot-soup";
+}
 const controlIndex = ["index_01_R", ...workingIndex];
 const controls = new Map([
   ["water", "pasta-filler"],
@@ -136,7 +139,9 @@ export class GraspContacts {
   measure(prop: string, mesh: Object3D): number[] {
     mesh.updateWorldMatrix(true, true);
     const inv = new Matrix4().copy(mesh.matrixWorld).invert(), at = new Vector3(), found = new Set<number>();
-    const handles = isCookPinchTray(prop) ? {staff: [] as number[], leftStaff: [] as number[], robot: [] as number[]} : undefined;
+    const handles = isCookPinchTray(prop) || isCookBilateralVessel(prop)
+      ? {staff: [] as number[], leftStaff: [] as number[], robot: [] as number[]}
+      : undefined;
     for (const name of GRIP_ANCHORS) {
       const anchor = mesh.getObjectByName(name);
       if (!anchor) continue;
@@ -147,12 +152,28 @@ export class GraspContacts {
         handles[name === "meal_grip_cook" ? "staff" : "robot"] = shapes;
       }
     }
-    if (handles) {
+    if (handles && isCookPinchTray(prop)) {
       const leftAnchor = mesh.getObjectByName("meal_grip_cook_left");
       if (leftAnchor) {
         leftAnchor.getWorldPosition(at).applyMatrix4(inv);
         handles.leftStaff = this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0).map(s => s.shape);
       }
+    }
+    if (handles && isCookBilateralVessel(prop)) {
+      // Locate each open-loop crossbar hull from the upstream manifest grip sockets (grip_L / grip_R).
+      for (const socketName of ["stockpot_manifest_grip_L", "stockpot_manifest_grip_R"] as const) {
+        const marker = mesh.getObjectByName(socketName);
+        if (!marker) continue;
+        marker.getWorldPosition(at).applyMatrix4(inv);
+        const pt = kitchenFromThree(at.x, at.y, at.z);
+        const shapes = this.world.solidsNear(prop, pt, 0.0005).map(s => s.shape);
+        for (const shape of shapes) found.add(shape);
+        // In the pot's local kitchen frame (+X forward, +Y left, +Z up), assign +Y to the cook's left bar and -Y to right.
+        if (pt[1] >= 0) handles.leftStaff.push(...shapes);
+        else handles.staff.push(...shapes);
+      }
+      handles.leftStaff = [...new Set(handles.leftStaff)].sort((a, b) => a - b);
+      handles.staff = [...new Set(handles.staff)].sort((a, b) => a - b);
     }
     const shapes = [...found].sort((a, b) => a - b);
     if (handles) this.trayHandles.set(prop, handles);
@@ -161,15 +182,49 @@ export class GraspContacts {
   }
 
   handleOf(prop: string, kind?: string): readonly number[] {
-    if (isCookPinchTray(prop) && kind && (kind === "staff" || kind === "optimus" || prop === "produce")) {
+    if ((isCookPinchTray(prop) || isCookBilateralVessel(prop)) && kind && (kind === "staff" || kind === "optimus" || prop === "produce")) {
       return this.trayHandles.get(prop)?.[kind === "staff" ? "staff" : "robot"] ?? [];
     }
     return this.handles.get(prop) ?? [];
   }
 
-  /** Secondary left-hand cook grip shapes (e.g. rear-left stainless knob on produce carrier). */
+  /** Secondary left-hand cook grip shapes (e.g. rear-left stainless knob on produce carrier or left stockpot crossbar). */
   handleOfLeft(prop: string): readonly number[] {
     return this.trayHandles.get(prop)?.leftStaff ?? [];
+  }
+
+  /** Signed opposing thumb/index witnesses on BOTH stockpot crossbars within the compliant pad give. */
+  stockpotGrips(
+    worker: string,
+    withinM = GRASP_SURFACE_TOLERANCE_M,
+  ): { left: { index: ContactPoint; thumb: ContactPoint }; right: { index: ContactPoint; thumb: ContactPoint } } | null {
+    const prop = "stockpot-soup";
+    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return null;
+    const findSide = (
+      indexLinks: readonly string[],
+      thumbLinks: readonly string[],
+      handle: readonly number[],
+    ): { index: ContactPoint; thumb: ContactPoint } | null => {
+      if (!handle.length) return null;
+      const collect = (links: readonly string[]) => links
+        .flatMap(link => this.world.gapsBetween({ agent: worker, link }, { agent: prop, shape: handle }, withinM))
+        .filter(c => c.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M);
+      const thumbs = collect(thumbLinks);
+      let best: { index: ContactPoint; thumb: ContactPoint; score: number } | null = null;
+      for (const index of collect(indexLinks)) {
+        for (const thumb of thumbs) {
+          if (thumb.b.shape !== index.b.shape) continue;
+          const dot = thumb.normal[0] * index.normal[0] + thumb.normal[1] * index.normal[1] + thumb.normal[2] * index.normal[2];
+          if (dot >= -0.5) continue;
+          const score = Math.max(index.gap_m, thumb.gap_m);
+          if (!best || score < best.score) best = { index, thumb, score };
+        }
+      }
+      return best ? { index: best.index, thumb: best.thumb } : null;
+    };
+    const left = findSide(workingLeftIndex, workingLeftThumb, this.handleOfLeft(prop));
+    const right = findSide(workingIndex, workingThumb, this.handleOf(prop, "staff"));
+    return left && right ? { left, right } : null;
   }
 
   /** Signed opposing thumb/index readings on the secondary left-hand cook knob. */
@@ -250,10 +305,11 @@ export class GraspContacts {
     const vis = fleet.visuals.get(worker);
     if (!vis) {
       const fixed = prop && isFixedStaffControl(prop);
+      const pinchDigits = isCookPinchTray(prop) || isCookBilateralVessel(prop);
       return {
         kind: "staff",
         side: fixed || isCookPinchTray(prop) ? "right" : undefined,
-        selectors: (fixed ? controlIndex : isCookPinchTray(prop) ? [...workingThumb, ...workingIndex] : staffHandLinks)
+        selectors: (fixed ? controlIndex : pinchDigits ? [...workingThumb, ...workingIndex] : staffHandLinks)
           .map((link) => ({ agent: worker, link })),
         legacy: staffHandLinks,
       };
@@ -329,7 +385,7 @@ export class GraspContacts {
         }
         if (held) sweep.add(worker);
       } else if (!(requested && ((hand.kind === "g1" || hand.kind === "mobile-manipulator") && prop === "pasta-filler" ||
-        hand.kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop))))) {
+        hand.kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop) || isCookBilateralVessel(prop))))) {
         for (const link of hand.legacy) {
           const key = ["exempt", worker, prop, link].join("|");
           keep.add(key);

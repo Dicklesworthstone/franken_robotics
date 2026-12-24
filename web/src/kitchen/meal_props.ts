@@ -24,6 +24,13 @@ import {warmerPanSeat} from "./meal_warmer";
 import {HotPanCarry} from "./meal_hot_carry";
 import {produceMassProperties, shiftInertiaToCom, type SymInertia3} from "./produce_load";
 import {familyBowlProfile} from "./family_bowl";
+import stockpot20Manifest from "../../static/kitchen/meal/NSF-STOCKPOT-20QT.scene3d.v1.json";
+import stockpot8Manifest from "../../static/kitchen/meal/NSF-STOCKPOT-8QT.scene3d.v1.json";
+
+const stockpotManifests: Record<string, typeof stockpot20Manifest> = {
+  "NSF-STOCKPOT-20QT": stockpot20Manifest,
+  "NSF-STOCKPOT-8QT": stockpot8Manifest,
+};
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
@@ -272,6 +279,23 @@ export class MealProps {
     const asset=await load(id);
     const bounds=new Box3().setFromObject(asset),center=bounds.getCenter(new Vector3());
     asset.position.set(-center.x,-bounds.min.y,-center.z);
+    const manifest=stockpotManifests[id];
+    const fixture=manifest?.fixtures[0];
+    if(fixture){
+      const m=manifest.coordinate_contract.blender_to_gltf_matrix;
+      for(const socket of fixture.sockets){
+        if(socket.socket_id!=="grip_L"&&socket.socket_id!=="grip_R")continue;
+        const [bx=0,by=0,bz=0]=socket.local_pos_m;
+        const marker=new Object3D();
+        marker.name="stockpot_manifest_"+socket.socket_id;
+        marker.position.set(
+          m[0]![0]!*bx+m[0]![1]!*by+m[0]![2]!*bz+m[0]![3]!,
+          m[1]![0]!*bx+m[1]![1]!*by+m[1]![2]!*bz+m[1]![3]!,
+          m[2]![0]!*bx+m[2]![1]!*by+m[2]![2]!*bz+m[2]![3]!,
+        );
+        asset.add(marker);
+      }
+    }
     const placed=new Group();placed.add(asset);return placed;
   }
   static async load(stations:MealStations,read?:(id:string)=>Promise<Object3D>) {

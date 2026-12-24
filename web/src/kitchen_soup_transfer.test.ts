@@ -226,7 +226,7 @@ test("soup divided by a rim reaches the lower parked lid in the same ballistic s
   }
 });
 
-const kettleHandleApproach = new Set(["front-kettle", "align-handles", "beside-handles", "outside-handles", "reach-kettle"]);
+const kettleHandleApproach = new Set(["front-kettle", "align-handles", "beside-handles", "outside-handles", "lower-outside-handles", "open-handles", "reach-kettle"]);
 test("the cook's torso arrests an inward sweep of the deep stockpot ladle and lets the cook draw it clear", async () => {
   const id = "deep-stockpot-ladle", worker = "chef-prep";
   const props = await MealProps.load(st, (name) => model("meal/" + name + ".glb"));
@@ -455,6 +455,12 @@ for (
           left_work_point: leftTarget
             ? { x: leftTarget.x, y: -leftTarget.z, z: leftTarget.y }
             : undefined,
+          left_pinch: Boolean(plan.leftPinch && leftTarget),
+          grip_frame: plan.gripFrame
+            ? (displaced === "drooping right elbow" && plan.gripFrame.held
+              ? { ...plan.gripFrame, held: { ...plan.gripFrame.held, pot: undefined } }
+              : plan.gripFrame)
+            : undefined,
         });
         same = 0;
         last = key;
@@ -523,7 +529,8 @@ for (
       const realHand = new Vector3(hand[0], hand[2], -hand[1]);
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
       const kettleSupported = contacts.supportsResting("stockpot-soup", st.soup.fixture);
-      const r = transfer.observe(b, a, frame, dt, kettleSupported)!;
+      const bilateralKettleGrip = Boolean(contacts.grasp.stockpotGrips(worker.id));
+      const r = transfer.observe(b, a, frame, dt, kettleSupported, bilateralKettleGrip)!;
       if (!displaced && plan.key.startsWith("soup-kettle/reseat-kettle/")) {
         // The last loaded pose must already bear on the grate before the hands let go.
         expect(plan.held).toBe(true);
@@ -597,7 +604,7 @@ for (
         9,
       );
       // A second poll of one accepted frame cannot credit another sample or another scoop.
-      expect(transfer.observe(b, a, frame, dt, kettleSupported)).toEqual(r);
+      expect(transfer.observe(b, a, frame, dt, kettleSupported, bilateralKettleGrip)).toEqual(r);
       submerged ||= r.tipImmersionM >= 0.012;
       airborne ||= r.airborneKg > 0;
       if (
@@ -729,6 +736,9 @@ for (
       expect(r.heelBottomClearanceM!).toBeLessThan(.012);
       expect(r.strokes).toBeGreaterThanOrEqual(7);
       expect(r.kettleGripSamples).toBeGreaterThan(100);
+      expect(r.kettleBilateralGripSamples).toBe(r.kettleGripSamples);
+      expect(r.kettleLostGripSteps).toBe(0);
+      expect(contacts.grasp.faults().filter((a) => a.enforced || a.prop === "stockpot-soup")).toHaveLength(0);
       expect(r.peakKettleGripErrorM).toBeLessThan(.022);
       expect(r.peakKettleTiltRad).toBeGreaterThan(1.53);
       expect(maxCarriedKg).toBeGreaterThan(6.85);

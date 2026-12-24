@@ -769,9 +769,9 @@ export class KettleFinishAction {
         leftTarget.add(new Vector3(0, spec.outside.y, spec.outside.leftZ));
         gripFrame = openFrame;
       } else if (this.task === "release-kettle" || this.task === "done") {
-        // Mirror beside-handles: withdraw the forearm high above the parked bean tray's knob.
-        target.add(new Vector3(spec.beside.x, spec.beside.y, spec.outside.rightZ));
-        leftTarget.add(new Vector3(spec.beside.x, spec.beside.y, 0));
+        // Mirror beside-handles and clear the adjacent soup-base can before workcell withdrawal.
+        target.add(new Vector3(spec.beside.x - .06, spec.beside.y + .04, 0));
+        leftTarget.add(new Vector3(spec.beside.x - .06, spec.beside.y + .04, 0));
         if (this.task === "release-kettle") gripFrame = openFrame;
       }
       const inAisle = [

@@ -193,13 +193,13 @@ function atSoupPot(a: MealAssignment | undefined) {
 function isBilateralProduce(a: MealAssignment | undefined) {
   return a?.id === "load-veg" || a?.id === "return-veg-tray";
 }
-const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.75;
+const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.65;
 // Physically bounded stop-step deceleration for a 3.3 kg tray suspended ~99 mm below two
 // 17.5 mm pinch knobs: stays well below the static+dynamic friction-couple ceiling.
-const PRODUCE_CARRY_HOLD_BRAKE_M_S2 = 1.15;
-const PRODUCE_CARRY_YAW_RATE_RAD_S = 0.90;
-const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 1.6;
-const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 1.1;
+const PRODUCE_CARRY_HOLD_BRAKE_M_S2 = 0.95;
+const PRODUCE_CARRY_YAW_RATE_RAD_S = 0.65;
+const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 1.1;
+const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 0.9;
 /** Physiological 20 deg wrist flexion during bilateral produce carry keeps both thumbs 2-3 mm clear of the welded knob stems across P05/P50/P95. */
 const PRODUCE_CARRY_WRIST_FLEX_RAD = 0.35;
 function bilateralProduceGripFrame(wristFlexRad: number, leftSwivel?: number): Parameters<KitchenStaffCrew["dispatch"]>[0]["grip_frame"] {

@@ -10,6 +10,8 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -429,6 +431,8 @@ fn launch(
 
 struct Process {
     child: Child,
+    /// Set once the child has ended, so that nobody goes on trying to connect to it.
+    gone: Arc<AtomicBool>,
     /// Frames for the thread that writes to the worker. `None` closes the worker's input.
     input: Option<Sender<Vec<u8>>>,
     frames: Receiver<Result<Frame, ProtocolError>>,
@@ -451,6 +455,7 @@ impl Process {
         let (input, to_write) = mpsc::channel::<Vec<u8>>();
         // One frame waits here and the rest in the worker, so a slow client does not fill the memory.
         let (received, frames) = mpsc::sync_channel(1);
+        let gone = Arc::new(AtomicBool::new(false));
         match &config.transport {
             Transport::Pipe => {
                 let to = child.stdin.take().expect("it is piped");
@@ -460,9 +465,10 @@ impl Process {
             }
             Transport::Socket(path) => {
                 let (path, deadline) = (path.clone(), Instant::now() + config.start_timeout);
+                let gone = Arc::clone(&gone);
                 thread::spawn(move || {
                     // Without a connection both ends are dropped, and `frames` ends.
-                    let Some(socket) = connect(&path, deadline) else {
+                    let Some(socket) = connect(&path, deadline, &gone) else {
                         return;
                     };
                     let Ok(from) = socket.try_clone() else { return };
@@ -474,11 +480,32 @@ impl Process {
         }
         Ok(Self {
             child,
+            gone,
             input: Some(input),
             frames,
             hello: None,
             ended: false,
         })
+    }
+
+    /// The first frame. A worker that cannot open its socket ends without a word, so its end is watched too.
+    fn first_frame(
+        &mut self,
+        within: Duration,
+    ) -> Result<Result<Frame, ProtocolError>, RecvTimeoutError> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.frames.recv_timeout(left.min(POLL)) {
+                Err(RecvTimeoutError::Timeout) if !left.is_zero() => {
+                    if matches!(self.child.try_wait(), Ok(Some(_))) {
+                        // What it still wrote is read to its end, and `frames` ends after that.
+                        self.gone.store(true, Ordering::Relaxed);
+                    }
+                }
+                first => return first,
+            }
+        }
     }
 
     fn shake_hands(&mut self, config: &Config) -> Result<(), NoWorker> {
@@ -488,11 +515,18 @@ impl Process {
             required,
         };
         let none = |observed| no(Case::NoHandshake, observed, "a hello frame".into());
-        let hello = match self.frames.recv_timeout(config.start_timeout) {
+        let hello = match self.first_frame(config.start_timeout) {
             Ok(Ok(Frame::Hello(hello))) => self.hello.insert(hello),
             Ok(Ok(other)) => return Err(none(format!("a frame of kind {}", other.kind()))),
             Ok(Err(e)) => return Err(none(e.to_string())),
-            Err(RecvTimeoutError::Disconnected) => return Err(none("no connection".into())),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(none(match self.child.try_wait() {
+                    Ok(Some(status)) => {
+                        format!("no connection, and the worker ended with {status}")
+                    }
+                    _ => "no connection".into(),
+                }));
+            }
             Err(RecvTimeoutError::Timeout) => {
                 let seconds = config.start_timeout.as_secs_f64();
                 return Err(none(format!("no frame within {seconds} s")));
@@ -557,12 +591,14 @@ impl Drop for Process {
     }
 }
 
-fn connect(path: &Path, deadline: Instant) -> Option<UnixStream> {
+fn connect(path: &Path, deadline: Instant, gone: &AtomicBool) -> Option<UnixStream> {
     loop {
+        // Asked before the attempt: a worker that was gone by then opens no socket any more.
+        let is_last = gone.load(Ordering::Relaxed) || Instant::now() >= deadline;
         match UnixStream::connect(path) {
             Ok(socket) => return Some(socket),
-            Err(_) if Instant::now() < deadline => thread::sleep(POLL),
-            Err(_) => return None,
+            Err(_) if is_last => return None,
+            Err(_) => thread::sleep(POLL),
         }
     }
 }

@@ -296,6 +296,22 @@ fn silent_worker_refuses_791() {
     assert_eq!(no.observed, "a frame of kind 4");
 }
 
+/// A path too long for a socket has this effect, for example. The start limit here is a minute.
+#[test]
+fn a_worker_that_ends_before_it_opens_its_socket_is_refused_at_once() {
+    let dir = Dir::new("closed");
+    let mut config = config(dir.script("exit 3"));
+    config.transport = Transport::Socket(dir.0.join("none.sock"));
+    let begun = Instant::now();
+    let (no, events) = refused(config, Case::NoHandshake);
+    assert!(begun.elapsed() < PATIENCE / 2, "{:?}", begun.elapsed());
+    assert_eq!(
+        no.observed,
+        "no connection, and the worker ended with exit status: 3"
+    );
+    assert_eq!(kinds(&events), ["started", "refused"]);
+}
+
 #[test]
 fn receipt_mismatch_refuses_791() {
     let dir = Dir::new("receipt");

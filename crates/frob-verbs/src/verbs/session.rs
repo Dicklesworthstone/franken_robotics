@@ -517,9 +517,19 @@ fn load_state_from_file(path: &Path) -> Result<SessionState, HandlerFault> {
     SessionState::from_tree(&tree, path)
 }
 
+/// The held writer lock. A child process that another thread starts shares the
+/// open file until it runs its program, so closing it can release the lock late.
+struct WriterLock(fs::File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Hold one stable file across the read, mutation and rename. Locking the
 /// state file itself would leave the replacement inode unlocked.
-fn lock_writer(cx: &DispatchCx, path: &Path) -> Result<fs::File, HandlerFault> {
+fn lock_writer(cx: &DispatchCx, path: &Path) -> Result<WriterLock, HandlerFault> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -539,7 +549,7 @@ fn lock_writer(cx: &DispatchCx, path: &Path) -> Result<fs::File, HandlerFault> {
     loop {
         cx.checkpoint().map_err(unmapped)?;
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(WriterLock(file)),
             Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -1196,6 +1206,23 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let state = super::load_state_from_file(&path).unwrap();
         assert_eq!(state.implicit_focus, "mission");
+    }
+
+    #[test]
+    fn a_released_writer_lock_is_free_while_a_child_still_shares_the_file() {
+        let store = scratch_store("inherited");
+        let path = store.with_extension("sessions.json");
+        let held = super::lock_writer(&DispatchCx::new(), &path).unwrap();
+        // A cloned handle shares the lock, as the copy in a new child process does.
+        let inherited = held.0.try_clone().unwrap();
+        let peer = std::fs::File::open(path.with_extension("json.lock")).unwrap();
+        assert!(matches!(
+            peer.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        peer.try_lock().unwrap();
+        drop(inherited);
     }
 
     #[test]

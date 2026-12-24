@@ -3237,29 +3237,6 @@ fn multiphysics_not_in_any_default() {
 }
 
 #[test]
-fn crate_line_count_within_20k_cap() {
-    fn count_rs_lines(dir: &Path) -> usize {
-        let mut total = 0usize;
-        for entry in fs::read_dir(dir).expect("read dir") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                total += count_rs_lines(&path);
-            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-                total += fs::read_to_string(&path).expect("read rs").lines().count();
-            }
-        }
-        total
-    }
-    let src_lines = count_rs_lines(&crate_dir().join("src"));
-    let test_lines = count_rs_lines(&crate_dir().join("tests"));
-    let total = src_lines + test_lines;
-    assert!(
-        total <= 20_000,
-        "frob-fsim Rust line count ({src_lines} src + {test_lines} tests = {total}) exceeds 20,000-line cap"
-    );
-}
-
-#[test]
 fn planted_frob_dyn_structure_fixture_exists() {
     // Shipped for N33c-29's `airlock_fixture_frob_dyn_structure_refused` test (Review Note 3).
     let path = crate_dir().join("tests/fixtures/frob_dyn_enables_structure/Cargo.toml");

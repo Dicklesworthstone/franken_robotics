@@ -1526,9 +1526,10 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       : HAND_TARGET_SPEED_M_S;
     return approachVec(from, want, speed * dt);
   };
-  const bilateralCarryPair = d.carry_hand === 'both' && sm.handTask.L && sm.handTask.R &&
-    sm.handL !== null && sm.handR !== null &&
-    Math.abs(dist(sm.handL, sm.handR) - dist(wantL, wantR)) < 0.025;
+  const bilateralCarryPair = d.carry_hand === 'both' && d.max_hand_accel_m_s2 !== undefined &&
+    sm.handTask.L && sm.handTask.R && sm.handL !== null && sm.handR !== null &&
+    Math.abs(dist(sm.handL, sm.handR) - dist(wantL, wantR)) < 0.025 &&
+    dist(sm.handR, wantR) > 1e-4;
   if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR &&
       (!d.left_pinch || Boolean(d.grip_frame?.held) || bilateralCarryPair)) {
     // Both wrists hold the same rigid vessel. Stepping independently tilts a level pan when

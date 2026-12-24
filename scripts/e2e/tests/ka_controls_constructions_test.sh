@@ -135,23 +135,61 @@ EOF
 cat > "${_SCRATCH_CATCH}/g1_real_fail.out" <<'EOF'
 tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
   entry ka:KA-067@host [host]: fail projector not idempotent
+  control NC-1268 (GATE-MARROW-02): caught
 receipt: target/gauntlet/receipts/0000.json
 error: test failed, to rerun pass `-p frob-conformance --test g1_known_answers`
 EOF
 cat > "${_SCRATCH_CATCH}/g1_wrong_ka.out" <<'EOF'
 tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
   entry ka:KA-999@host [host]: fail unrelated
+  control NC-1268 (GATE-MARROW-02): caught
+receipt: target/gauntlet/receipts/0000.json
+EOF
+# Real g1-tier output from NC-1268 (KA-067 witnessed inside KA-258 diff after `: fail`).
+cat > "${_SCRATCH_CATCH}/g1_nc1268_witness_diff.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-258@host [host]: fail diff=KA-258: KA-067 KA-249 C3 observed trace numerator -3-3*z, fixes mode one false, expected 3*z and true
+  control NC-1268 (GATE-MARROW-02): caught
+receipt: target/gauntlet/receipts/0000.json
+EOF
+cat > "${_SCRATCH_CATCH}/g1_nc1268_other_control.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-258@host [host]: fail diff=KA-258: KA-067 KA-249 C3 observed trace numerator -3-3*z, fixes mode one false, expected 3*z and true
+  control NC-9999 (GATE-MARROW-02): caught
+receipt: target/gauntlet/receipts/0000.json
+EOF
+cat > "${_SCRATCH_CATCH}/g1_nc1268_missing_ka.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-258@host [host]: fail diff=KA-258: KA-249 C3 observed trace numerator -3-3*z, fixes mode one false, expected 3*z and true
+  control NC-1268 (GATE-MARROW-02): caught
+receipt: target/gauntlet/receipts/0000.json
+EOF
+cat > "${_SCRATCH_CATCH}/g1_nc1268_missing_verdict.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-258@host [host]: fail diff=KA-258: KA-067 KA-249 C3 observed trace numerator -3-3*z, fixes mode one false, expected 3*z and true
+receipt: target/gauntlet/receipts/0000.json
+EOF
+cat > "${_SCRATCH_CATCH}/g1_nc1268_ka_prefix_collision.out" <<'EOF'
+tier=G1 filter=GATE-MARROW-02 seed=0 stack_receipt=sr:abc stack_dev=false build_identity=dev-salt
+  entry ka:KA-258@host [host]: fail diff=KA-258: KA-0671 KA-249 C3 observed trace numerator -3-3*z
+  control NC-1268 (GATE-MARROW-02): caught
 receipt: target/gauntlet/receipts/0000.json
 EOF
 
-if _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_real_fail.out" \
-  && ! _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_compile_err.out" \
-  && ! _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_exit97.out" \
-  && ! _mutation_output_proves_runtime_catch "law-suite" "0" "KA-045" "${_SCRATCH_CATCH}/law_zero_tests.out" \
-  && _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_real_fail.out" \
-  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/law_compile_err.out" \
-  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_wrong_ka.out"; then
-  pass "_mutation_output_proves_runtime_catch requires real test/tier failure and rejects compile errors and exit 97"
+if _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_real_fail.out" "NC-1201" \
+  && ! _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_compile_err.out" "NC-1201" \
+  && ! _mutation_output_proves_runtime_catch "law-suite" "101" "KA-045" "${_SCRATCH_CATCH}/law_exit97.out" "NC-1201" \
+  && ! _mutation_output_proves_runtime_catch "law-suite" "0" "KA-045" "${_SCRATCH_CATCH}/law_zero_tests.out" "NC-1201" \
+  && _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_real_fail.out" "NC-1268" \
+  && _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_nc1268_witness_diff.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/law_compile_err.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_wrong_ka.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_nc1268_other_control.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_nc1268_missing_ka.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_nc1268_missing_verdict.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_nc1268_ka_prefix_collision.out" "NC-1268" \
+  && ! _mutation_output_proves_runtime_catch "g1-tier" "101" "KA-067" "${_SCRATCH_CATCH}/g1_nc1268_witness_diff.out" ""; then
+  pass "_mutation_output_proves_runtime_catch requires real test/tier failure, exact control verdict, and word-bounded KA on either side of : fail"
 else
   fail "_mutation_output_proves_runtime_catch misclassified one or more synthetic outputs"
 fi

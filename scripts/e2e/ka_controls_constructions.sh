@@ -269,7 +269,7 @@ _plant_output_proves_catch() {
 # Verify a mutation run compiled and failed at runtime in an actual test (`law-suite`)
 # or tier entry (`g1-tier`), never counting a compile error or exit-97 abort as caught.
 _mutation_output_proves_runtime_catch() {
-  local route_kind="$1" exit_code="$2" ka_id="$3" out_file="$4"
+  local route_kind="$1" exit_code="$2" ka_id="$3" out_file="$4" nc_id="${5:-}"
   [ "${exit_code}" = "101" ] || return 1
   [ -f "${out_file}" ] || return 1
   if _cargo_output_has_compile_error "${out_file}"; then
@@ -283,8 +283,13 @@ _mutation_output_proves_runtime_catch() {
       return 0
       ;;
     g1-tier)
+      local failed_entries
+      [ -n "${nc_id}" ] || return 1
       grep -Eq '^tier=G[0-5] ' "${out_file}" || return 1
-      grep -Eq "^  entry .*${ka_id}.*: fail" "${out_file}" || return 1
+      failed_entries="$(grep -E '^  entry .*: fail([[:space:]]|$)' "${out_file}" || true)"
+      [ -n "${failed_entries}" ] || return 1
+      printf '%s\n' "${failed_entries}" | grep -Eq "(^|[^0-9A-Za-z])${ka_id}([^0-9A-Za-z]|$)" || return 1
+      grep -Eq "^  control ${nc_id} \([A-Z0-9-]+\): caught$" "${out_file}" || return 1
       grep -Eq '^receipt: ' "${out_file}" || return 1
       return 0
       ;;
@@ -597,7 +602,7 @@ while IFS="$(printf '\t')" read -r _ka _role _owner _oms _due _nc _state _kind _
     "${_mut_cmd[@]}" || true
   _mut_out="${E2E_WORK_DIR}/mut_${_nc}.combined.out"
   _combined_output_file "${_mut_out}"
-  if _mutation_output_proves_runtime_catch "${_rkind}" "${E2E_LAST_EXIT}" "${_ka}" "${_mut_out}"; then
+  if _mutation_output_proves_runtime_catch "${_rkind}" "${E2E_LAST_EXIT}" "${_ka}" "${_mut_out}" "${_nc}"; then
     _controls_caught=$((_controls_caught + 1))
     _e2e_emit_assert "control_${_ka}_${_nc}_caught" negative-control pass --caught true \
       --nc "${_nc}" --gate "GATE-GAUNT-01" \

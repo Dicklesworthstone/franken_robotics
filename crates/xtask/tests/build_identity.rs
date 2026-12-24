@@ -50,6 +50,17 @@ fn make_scratch_dir(label: &str) -> PathBuf {
     fs::canonicalize(&dir).unwrap_or(dir)
 }
 
+/// Where the workspace in `scratch` builds: a folder of its own under `RCH_TARGET_BASE`, where idle
+/// targets are cleared, or inside the workspace when that is not set.
+fn target_dir_for(scratch: &Path) -> PathBuf {
+    match env::var_os("RCH_TARGET_BASE") {
+        Some(base) if !base.is_empty() => {
+            PathBuf::from(base).join(scratch.file_name().expect("scratch dir name"))
+        }
+        _ => scratch.join("target"),
+    }
+}
+
 /// Create a scratch directory guaranteed to lie outside `repo_root()` so Cargo's
 /// upward `.cargo/config.toml` walk cannot inherit the repository's `[env]` table
 /// when `TMPDIR` points inside `<repo>/.rch-tmp/` on remote build workers.
@@ -265,7 +276,7 @@ fn build_frob_core_scratch(
         .join("frankensim");
 
     let root = make_scratch_dir(label);
-    let target_dir = root.join("target");
+    let target_dir = target_dir_for(&root);
 
     write_file(
         &root.join("Cargo.toml"),
@@ -708,7 +719,7 @@ fn fail_closed_without_salt() {
         fs::canonicalize(parent.join("asupersync")).expect("sibling ../asupersync must exist");
 
     let scratch = make_scratch_dir_outside_repo("fail-closed-fs-la");
-    let target_dir = scratch.join("target");
+    let target_dir = target_dir_for(&scratch);
 
     write_file(
         &scratch.join("Cargo.toml"),
@@ -780,7 +791,7 @@ asupersync = {{ path = \"{}\" }}\n",
 #[test]
 fn nested_workspaces_see_salt() {
     let scratch = make_scratch_dir_outside_repo("nested-workspaces");
-    let target_dir = scratch.join("target");
+    let target_dir = target_dir_for(&scratch);
 
     write_file(
         &scratch.join(".cargo/config.toml"),
@@ -861,7 +872,7 @@ fn nested_workspaces_see_salt() {
 #[test]
 fn env_table_survives_env_u() {
     let scratch = make_scratch_dir("env-u-survives");
-    let target_dir = scratch.join("target");
+    let target_dir = target_dir_for(&scratch);
 
     write_file(
         &scratch.join(".cargo/config.toml"),

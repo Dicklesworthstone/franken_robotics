@@ -51,6 +51,17 @@ fn make_scratch_dir(label: &str) -> PathBuf {
     fs::canonicalize(&dir).unwrap_or(dir)
 }
 
+/// Where the workspace in `scratch` builds: a folder of its own under `RCH_TARGET_BASE`, where idle
+/// targets are cleared, or inside the workspace when that is not set.
+fn target_dir_for(scratch: &Path) -> PathBuf {
+    match env::var_os("RCH_TARGET_BASE") {
+        Some(base) if !base.is_empty() => {
+            PathBuf::from(base).join(scratch.file_name().expect("scratch dir name"))
+        }
+        _ => scratch.join("target"),
+    }
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).expect("create scratch destination dir");
     for entry in fs::read_dir(src).expect("read source dir") {
@@ -237,7 +248,7 @@ impl ScratchWorkspace {
             .join("frankensim");
 
         let root = make_scratch_dir(label);
-        let target_dir = root.join("target");
+        let target_dir = target_dir_for(&root);
 
         // Workspace manifest and license.
         write_file(

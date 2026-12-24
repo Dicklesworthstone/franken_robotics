@@ -365,6 +365,21 @@ fn exact_stance_vertices_accept_with_recomputed_quantities() {
     assert_eq!(report.canonical_bytes.as_deref(), Some(bytes.as_slice()));
 }
 
+/// The committed positive specimen is this file's own stance, byte for byte.
+#[test]
+fn committed_stance_specimen_is_the_built_bundle_and_is_accepted() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/specimens/lp-primal/accept-stance.frobcert"
+    );
+    let committed = fs::read(path).expect("committed stance specimen");
+    assert!(
+        committed == bytes(stance()),
+        "the committed specimen differs from the built bundle"
+    );
+    assert_eq!(audit_bytes(&committed).verdict, Verdict::Accept);
+}
+
 #[test]
 fn multilinear_law_is_feasible_between_the_vertices() {
     assert_eq!(audit_bytes(&bytes(stance())).verdict, Verdict::Accept);

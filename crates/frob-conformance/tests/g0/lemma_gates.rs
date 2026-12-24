@@ -101,7 +101,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             run: |ctx| {
                 replay(
                     ctx,
-                    "golden/stance_inclusion.frobcert",
+                    "specimens/lp-primal/accept-stance.frobcert",
                     "N12-35 second-machine replay of the entire mission slice",
                 )
             },

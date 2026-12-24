@@ -151,12 +151,14 @@ pub(super) fn evaluate(ctrl: &Control, root: &Path, text: &str) -> ControlEval {
 // BD-132: these negative specimens change the claim or proof kind, not
 // the integrity of the envelope. Some rules fire before the root check.
 fn stance_cases(root: &Path) -> Result<(), String> {
-    let golden = root.join("crates/frob-cert/tests/golden");
-    let read = |file: &str| fs::read(golden.join(file)).map_err(|e| format!("{file}: {e}"));
-    let good = read("stance_inclusion.frobcert")?;
+    let tests = root.join("crates/frob-cert/tests");
+    let read = |file: &str| fs::read(tests.join(file)).map_err(|e| format!("{file}: {e}"));
+    // `golden/stance_inclusion.frobcert`, the base of the mutants, is a schema example with a cost
+    // bound, which the lp-primal checker refuses. The positive is a certificate it accepts.
+    let good = read("specimens/lp-primal/accept-stance.frobcert")?;
     match audit_bytes(&good).verdict {
         Verdict::Accept => {}
-        other => return Err(format!("stance_inclusion.frobcert: {other:?}")),
+        other => return Err(format!("accept-stance.frobcert: {other:?}")),
     }
     for (file, expected, field, code) in [
         (
@@ -190,7 +192,7 @@ fn stance_cases(root: &Path) -> Result<(), String> {
             "FROB-REF-826",
         ),
     ] {
-        let bytes = read(&format!("mutants/{file}"))?;
+        let bytes = read(&format!("golden/mutants/{file}"))?;
         let doc = parse_canonical(&bytes, &COMPILED_LIMITS).map_err(|e| format!("{file}: {e}"))?;
         let leaf = frob_cert::schema::bundle_leaf_digest(&doc)
             .map_err(|e| format!("{file}: {}", e.message))?;

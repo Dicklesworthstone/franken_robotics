@@ -34,11 +34,12 @@ fn read_entry(text: &str, card: &str) -> Result<TranscriptEntry, String> {
         card,
     );
     let verdict = fields.require_str("verdict").map_err(|e| e.to_string())?;
-    let reported_verdict = VerdictCategory::parse(&verdict)
-        .ok_or_else(|| format!("unknown verdict for {card}: {verdict}"))?;
     let final_statement = fields.require_str("statement").map_err(|e| e.to_string())?;
     let turns = fields.require_int("turns").map_err(|e| e.to_string())?;
+    // Values are judged only after `finish`: an early return would leave the fields unconsumed.
     fields.finish().map_err(|e| e.to_string())?;
+    let reported_verdict = VerdictCategory::parse(&verdict)
+        .ok_or_else(|| format!("unknown verdict for {card}: {verdict}"))?;
     let serial_turns = u32::try_from(turns).map_err(|e| e.to_string())?;
     if serial_turns == 0 || final_statement.trim().is_empty() {
         return Err(format!("empty response for {card}"));

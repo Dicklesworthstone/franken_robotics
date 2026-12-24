@@ -323,7 +323,7 @@ fn stdio_once_and_loopback_http_transport_work_end_to_end() {
             "--clusters",
             "all",
             "--max-requests",
-            "2",
+            "3",
             "--port-file",
         ])
         .arg(&port_file)
@@ -371,21 +371,36 @@ fn stdio_once_and_loopback_http_transport_work_end_to_end() {
         Some("capabilities")
     );
 
-    let body = r#"{"jsonrpc":"2.0","id":11,"method":"tools/list","params":{"includeTags":["cluster:session","kind:mutate"],"excludeTags":["task:housekeeping"]}}"#;
-    let req = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let response = raw_http_exchange(&addr, req.as_bytes());
-    assert!(response.starts_with("HTTP/1.1 200 "));
-    let (_, payload) = response.split_once("\r\n\r\n").unwrap();
-    let filtered = Tree::parse(payload.as_bytes()).unwrap();
-    assert_eq!(listed_names(&filtered), ["session_focus"]);
+    // A base tool belongs to every task, so excluding any task hides it too.
+    for (id, filter, names) in [
+        (
+            11,
+            r#"{"includeTags":["cluster:session","kind:mutate","task:orient"],"excludeTags":["kind:read"]}"#,
+            &["session_focus"][..],
+        ),
+        (
+            12,
+            r#"{"includeTags":["cluster:session","kind:mutate"],"excludeTags":["task:housekeeping"]}"#,
+            &[][..],
+        ),
+    ] {
+        let body =
+            format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/list","params":{filter}}}"#);
+        let req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let response = raw_http_exchange(&addr, req.as_bytes());
+        assert!(response.starts_with("HTTP/1.1 200 "));
+        let (_, payload) = response.split_once("\r\n\r\n").unwrap();
+        let filtered = Tree::parse(payload.as_bytes()).unwrap();
+        assert_eq!(listed_names(&filtered), names, "{filter}");
+    }
 
     let status = server.wait().expect("wait http server");
     assert!(
         status.success(),
-        "frob-mcp --http --max-requests 2 should exit 0"
+        "frob-mcp --http --max-requests 3 should exit 0"
     );
 }
 

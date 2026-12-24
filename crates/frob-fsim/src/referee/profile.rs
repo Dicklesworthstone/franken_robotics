@@ -832,6 +832,8 @@ mod tests {
         assert_eq!(named("p", &["z"]), Err(NoProfile::UnknownLaw("z".into())));
     }
 
+    // `sill` exists only with the `referee` feature; the rest of this module does not need it.
+    #[cfg(feature = "referee")]
     #[test]
     fn a_profile_of_the_order_passes_the_sill_laws() {
         let r = ContactProfiles::builtin();

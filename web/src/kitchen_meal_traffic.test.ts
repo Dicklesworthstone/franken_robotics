@@ -1,9 +1,10 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
-import {Box3, Mesh, SphereGeometry, Vector3} from 'three';
+import {Box3, Group, Mesh, Scene, SphereGeometry, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {addPack, meshesReady} from './figures/three-kit';
 import * as thermal from '../static/kitchen/thermal/fs_kitchen_engine.js';
+import {initKitchenWasm} from './kitchen/badas_edge';
 import {KitchenCadFleet} from './kitchen/body_mesh';
 import {kitchenRobotBody} from './kitchen/contact_footprints';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
@@ -13,7 +14,8 @@ import {fittedStaffRetreatClear, ServiceContacts, visibleSolids} from './kitchen
 import {MealProps} from './kitchen/meal_props';
 import {KitchenWalkMap} from './kitchen/meal_navigation';
 import {KitchenMealService, mealStations, minestroneIngredients, type FloorPoint} from './kitchen/meal_service';
-import {measureKitchenLab} from './kitchen/meal_thermal';
+import {measureKitchenLab, withColdChain, withRangeBurners} from './kitchen/meal_thermal';
+import {MealWorkcell} from './kitchen/meal_workcell';
 import {
   MealTraffic,
   SEPARATION_DOCK_M,
@@ -2431,4 +2433,247 @@ describe('meal traffic decisions with a robot', () => {
     expect(sillPlan.waitFor).toBe('fx_walkin_freezer_10x14');
     expect(sillPlan.route[0]![0]).toBeGreaterThan(sillPose[0] + 0.15);
   });
+
+  test('loaded prep cook carrying produce asks idle Optimus to clear the board aisle instead of flip-flopping detour/go (frob-kitchen-loaded-prep-optimus-toe-5xr8v)', () => {
+    const walk = walkMap();
+    const cookAt = {x: 1.738, y: 12.859, yaw: Math.PI / 2};
+    const soupApron: FloorPoint = [13.152, 8.145];
+    // Wide loaded aisle dispatched by MealWorkcell around the center islands (~15.8 m, so the
+    // ~17.3 m west-end detour around the prep table falls within DETOUR_SLACK_M = 3 m).
+    const eastAisle: FloorPoint[] = [[7.4, 12.8], [7.4, 9.5], [12.3, 9.5], soupApron];
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id: 'chef-prep', seq: 1, preset: 'p50', at: cookAt, goal: cookAt, activity: 'walk'});
+    const baseCook = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+    const loadedCook: TrafficAgent = {
+      ...baseCook,
+      carrying_kg: 3.31,
+      footprint: convexHull([...baseCook.footprint, [1.58, 13.30], [1.90, 13.30], [1.58, 13.02], [1.90, 13.02]]),
+    };
+    const radius = 0.84763;
+
+    // 1. Without loadedTurnM, the grid finds the narrow west-end detour past the prep table,
+    // which cannot clear the 0.85 m loaded turn radius — and once chosen, state stays 'detour'
+    // across subsequent observe() frames instead of oscillating detour <-> go.
+    for (const optPos of [[2.481, 13.042], [2.7954, 12.9151]] as FloorPoint[]) {
+      const opt = robotAgent('optimus-01', 'optimus', optPos[0], optPos[1], -3.10, 'idle');
+      const unguarded = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      unguarded.observe(0, [loadedCook, opt]);
+      unguarded.plan(opt.id, opt.position, opt.position, opt.yaw);
+      unguarded.plan(loadedCook.id, loadedCook.position, soupApron, 0);
+      unguarded.dispatchedWalk(loadedCook.id, eastAisle);
+      unguarded.observe(0.1875, [loadedCook, opt]);
+      const first = unguarded.current(loadedCook.id)!;
+      expect(first.state).toBe('detour');
+      expect(first.route.some((p, i, path) =>
+        !walk.clear(path[i - 1] ?? loadedCook.position, p, {halfX: radius, halfY: radius}))).toBe(true);
+      unguarded.observe(0.1875, [loadedCook, opt]);
+      expect(unguarded.current(loadedCook.id)!.state).toBe('detour');
+      expect(unguarded.revision(loadedCook.id)).toBe(first.revision);
+    }
+
+    // 2. With loadedTurnM published for produce carry, idle Optimus makes way out of the board aisle
+    // while chef-prep holds, then chef-prep resumes 'go' down the wide aisle once Optimus clears.
+    for (const optPos of [[2.481, 13.042], [2.7954, 12.9151]] as FloorPoint[]) {
+      const opt = robotAgent('optimus-01', 'optimus', optPos[0], optPos[1], -3.10, 'idle');
+      const cook: TrafficAgent = {...loadedCook, loadedTurnM: radius};
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      traffic.observe(0, [cook, opt]);
+      traffic.plan(opt.id, opt.position, opt.position, opt.yaw);
+      traffic.plan(cook.id, cook.position, soupApron, 0);
+      traffic.dispatchedWalk(cook.id, eastAisle);
+      traffic.observe(0.1875, [cook, opt]);
+      expect(traffic.current(cook.id)).toMatchObject({state: 'hold', waitFor: 'optimus-01'});
+      const yieldPlan = traffic.current(opt.id)!;
+      expect(yieldPlan).toMatchObject({state: 'make-way', waitFor: 'chef-prep'});
+      const bay = yieldPlan.route.at(-1)!;
+      const clearedOpt = robotAgent('optimus-01', 'optimus', bay[0], bay[1], opt.yaw, 'idle');
+      traffic.observe(0.1875, [cook, clearedOpt]);
+      traffic.observe(0.30, [cook, clearedOpt]);
+      expect(traffic.current(cook.id)).toMatchObject({state: 'go', waitFor: null});
+    }
+
+    // 3. Working-robot negative control: a working Optimus is never asked to make way.
+    const workingOpt = robotAgent('optimus-01', 'optimus', 2.481, 13.042, -3.10, 'working');
+    const guardedWorking = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const cookWithTurn: TrafficAgent = {...loadedCook, loadedTurnM: radius};
+    guardedWorking.observe(0, [cookWithTurn, workingOpt]);
+    guardedWorking.plan(workingOpt.id, workingOpt.position, workingOpt.position, workingOpt.yaw);
+    guardedWorking.plan(cookWithTurn.id, cookWithTurn.position, soupApron, 0);
+    guardedWorking.dispatchedWalk(cookWithTurn.id, eastAisle);
+    guardedWorking.observe(0.1875, [cookWithTurn, workingOpt]);
+    expect(guardedWorking.current(workingOpt.id)!.waitFor).toBeNull();
+    expect(guardedWorking.current(cookWithTurn.id)).toMatchObject({state: 'hold', waitFor: 'optimus-01'});
+
+    // 4. Goal-occupancy check: when Optimus stands inside chef-prep's board pickup goal margin,
+    // resolve() refuses a bogus start-cell stub and asks idle Optimus to make way.
+    const approachCrew = new KitchenStaffCrew(rigs);
+    approachCrew.dispatch({
+      staff_id: 'chef-prep', seq: 1, preset: 'p50', activity: 'walk',
+      at: {x: 1.54, y: 13.237, yaw: 0.65}, goal: {x: 1.76, y: 13.41, yaw: Math.PI / 2},
+    });
+    const approaching = staffTrafficAgent(approachCrew.frames()[0]!, 'crossing');
+    const boardOpt = robotAgent('optimus-01', 'optimus', 2.481, 13.042, -3.10, 'idle');
+    const approachTraffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    approachTraffic.observe(0, [approaching, boardOpt]);
+    approachTraffic.plan(boardOpt.id, boardOpt.position, boardOpt.position, boardOpt.yaw);
+    approachTraffic.plan(approaching.id, approaching.position, [1.76, 13.41], Math.PI / 2);
+    approachTraffic.observe(0.1875, [approaching, boardOpt]);
+    expect(approachTraffic.current(boardOpt.id)).toMatchObject({state: 'make-way', waitFor: 'chef-prep'});
+    expect(approachTraffic.current(approaching.id)).toMatchObject({state: 'hold', waitFor: 'optimus-01'});
+  });
+
+  test('previously failing prep shoe-to-Optimus-toe board-aisle stride is still physically rejected by ServiceContacts (frob-kitchen-loaded-prep-optimus-toe-5xr8v)', async () => {
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const fleet = new CommissaryFleetController(room, 'service');
+    fleet.startServiceShift('hybrid');
+    const opt = fleet.robots.find(r => r.id === 'optimus-01')!;
+    fleet.robots = [opt];
+    const ox = 2.481, oy = 13.042, oyaw = -3.10;
+    opt.pose = {t: [ox, oy, 0], q: quatFromRpy(0, 0, oyaw)};
+    opt.yaw_rad = oyaw;
+    fleet.setTaskPath(opt.id, [[ox, oy, 0]], 'Stand by', {yaw: oyaw, toleranceM: 0.025});
+
+    const cad = new KitchenCadFleet(), rootScene = new Scene();
+    rootScene.add(glbScene.clone(true), cad.group);
+    const contacts = new ServiceContacts(glbScene);
+    const idle = {source: 'idle', frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0} as const;
+    const crew = new KitchenStaffCrew(rigs);
+    const start = {x: ox - 0.78, y: oy - 0.02, yaw: 0};
+    crew.dispatch({staff_id: 'chef-prep', seq: 1, preset: 'p50', activity: 'carry', at: start, goal: {x: ox + 1.0, y: oy - 0.02, yaw: 0}});
+
+    let clearSteps = 0, toeRejection = false, rejectedFraction = 1;
+    for (let tick = 0; tick < 30; tick++) {
+      const proposals = crew.propose(1 / 30);
+      const from = fleet.snapshot();
+      const to = fleet.step(1 / 30, idle);
+      const accepted = contacts.resolve(cad, from, to, proposals, f => cad.sync(f.robots, opt.id, null, false), [], new Map(), 1 / 30, [], undefined, {
+        pose: (id, frac) => crew.previewFraction(id, frac), physical: () => [],
+      });
+      const frac = accepted.get('chef-prep') ?? 1;
+      crew.commitFraction('chef-prep', frac);
+      if (frac === 1) {
+        clearSteps++;
+        continue;
+      }
+      rejectedFraction = frac;
+      const cs = contacts.last?.agents.get('chef-prep')?.contacts.filter(c => !c.compliant) ?? [];
+      toeRejection = cs.some(c =>
+        (c.a.agent === 'chef-prep' && /^foot_[LR]$/.test(c.a.link ?? '') && c.b.agent === 'optimus-01' && /^(left|right)\.toe$/.test(c.b.link ?? '')) ||
+        (c.b.agent === 'chef-prep' && /^foot_[LR]$/.test(c.b.link ?? '') && c.a.agent === 'optimus-01' && /^(left|right)\.toe$/.test(c.a.link ?? '')),
+      );
+      break;
+    }
+    expect(clearSteps).toBeGreaterThan(0);
+    expect(rejectedFraction).toBeLessThan(1);
+    expect(toeRejection).toBe(true);
+  }, 30000);
+
+  test.each([
+    {label: 'board-aisle 2.481 at 30 Hz', optPose: [2.481, 13.042, -3.10] as [number, number, number], hz: 30},
+    {label: 'board-aisle 2.481 at 32 Hz', optPose: [2.481, 13.042, -3.10] as [number, number, number], hz: 32},
+    {label: 'working-control 2.795 at 30 Hz', optPose: [2.7954, 12.9151, -3.10] as [number, number, number], hz: 30},
+  ])('live loaded prep cook clears parked Optimus ($label), pours all produce, and returns the tray (frob-kitchen-loaded-prep-optimus-toe-5xr8v)', async ({optPose, hz}) => {
+    const dir = new URL('../static/kitchen/', import.meta.url);
+    const bytes = (p: string) => Bun.file(new URL(p, dir)).arrayBuffer();
+    const loader = new GLTFLoader();
+    const readGltf = async (p: string) => (await loader.parseAsync(await bytes(p), '')).scene;
+    await MeshoptDecoder.ready;
+    addPack('g1', new Uint8Array(await Bun.file(new URL('../static/figures/g1.bin', import.meta.url)).arrayBuffer()), MeshoptDecoder);
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    thermal.initSync({module: await bytes('thermal/fs_kitchen_engine_bg.wasm')});
+    const sceneJson = await Bun.file(new URL('assets/commissary_catering_3200.scene3d.v1.json', dir)).json();
+    const [kitchen, equip] = await Promise.all([readGltf('assets/commissary_catering_3200.glb'), readGltf('fixtures/equipment_contacts.glb')]);
+    const {installEquipmentContacts} = await import(new URL('equipment.mjs', dir).href);
+    const {createKitchenMovers, addRichKitchenProps} = await import(new URL('kitchen_scene.mjs', dir).href);
+    const twin = await import(new URL('twin/frob_kitchen_twin.js', dir).href);
+    twin.initSync({module: await bytes('twin/frob_kitchen_twin_bg.wasm')});
+    const cold = await import(new URL('twin/frob_kitchen_cold.js', dir).href);
+    cold.initSync({module: await bytes('twin/frob_kitchen_cold_bg.wasm')});
+    const fullLab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold);
+    const stations = mealStations(sceneJson.fixtures);
+    const props = await MealProps.load(stations, id => readGltf('meal/' + id + '.glb'));
+    installEquipmentContacts(kitchen, sceneJson, equip);
+
+    const rootScene = new Scene();
+    rootScene.add(kitchen);
+    const movers = createKitchenMovers(kitchen, sceneJson) as {rack: Group} & NonNullable<ConstructorParameters<typeof ServiceContacts>[1]>;
+    rootScene.add(movers.rack);
+    const equipment = addRichKitchenProps(rootScene, sceneJson.room_shell.width_m, sceneJson.room_shell.depth_m, sceneJson.room_shell.ceiling_height_m);
+    const contacts = new ServiceContacts(kitchen, movers, equipment, sceneJson.fixtures);
+    const cadFleet = new KitchenCadFleet();
+    rootScene.add(cadFleet.group);
+    const controller = new CommissaryFleetController(room, 'service');
+    const cell = new MealWorkcell({scene: rootScene, controller, cadFleet, contacts, manifest: sceneJson, prepPreset: 'p50'}, stations, rigs, fullLab, props);
+    const batch = new KitchenMealService(stations, fullLab, 'prep-relief-supply', 'minestrone', 'storage');
+    for (const done of ['board-setup', 'base', 'water', 'produce', 'beans', 'dry', 'wash', 'board', 'soup-water', 'knife'] as const) {
+      batch.completed.add(done);
+    }
+    batch.lots.base.at = 'soup';
+    batch.lots.beans.at = 'soup';
+    batch.lots['dry-pasta'].at = 'pasta';
+    batch.lots.produce.at = 'board';
+    cell.start('prep-relief-supply', 'minestrone', batch);
+
+    const [ox, oy, oyaw] = optPose;
+    const opt = controller.robots.find(r => r.archetype_id === 'optimus')!;
+    opt.pose = {t: [ox, oy, 0], q: quatFromRpy(0, 0, oyaw)};
+    opt.yaw_rad = oyaw;
+    controller.setTaskPath(opt.id, [[ox, oy, 0]], 'Stand by', {yaw: oyaw, toleranceM: 0.025});
+    (cell as unknown as {waiting: Map<string, FloorPoint>}).waiting.set(opt.id, [ox, oy]);
+
+    const quad = controller.robots.find(r => r.archetype_id === 'quad-arm')!;
+    quad.pose = {t: [12.24, 6.49, 0], q: quatFromRpy(0, 0, -1.59)};
+    quad.yaw_rad = -1.59;
+    controller.setTaskPath(quad.id, [[12.24, 6.49, 0]], 'Stand by', {yaw: -1.59, toleranceM: 0.025});
+
+    const internal = cell as unknown as {
+      crew: {release(id: string): void; dispatch(cmd: unknown): void; frames(): StaffFrame[]};
+      people: StaffFrame[];
+      commandSeq: number;
+      traffic?: MealTraffic;
+    };
+    internal.crew.release('chef-line');
+    internal.crew.release('chef-prep');
+    internal.crew.dispatch({
+      staff_id: 'chef-line', seq: ++internal.commandSeq, preset: 'p95', activity: 'walk',
+      at: {x: 13.82, y: 9.76, yaw: 1.49}, goal: {x: 13.82, y: 9.76, yaw: 1.49},
+    });
+    internal.crew.dispatch({
+      staff_id: 'chef-prep', seq: ++internal.commandSeq, preset: 'p50', activity: 'walk',
+      at: {x: 1.517276, y: 13.217885, yaw: Math.PI / 2}, goal: {x: 1.517276, y: 13.217885, yaw: Math.PI / 2},
+    });
+    internal.people = internal.crew.frames();
+
+    const dt = 1 / hz;
+    const idle = {source: 'idle', frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0} as const;
+    let packet = controller.snapshot();
+    let optMadeWay = false, shoeToeHits = 0, detourGoFlips = 0, lastState = '';
+    for (let tick = 0; tick < hz * 160 && !batch.completed.has('return-veg-tray'); tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idle);
+      cell.afterStep(packet);
+      const trO = internal.traffic?.current('optimus-01');
+      if (trO?.state === 'make-way' && trO.waitFor === 'chef-prep') optMadeWay = true;
+      const trP = internal.traffic?.current('chef-prep');
+      if (trP) {
+        if (lastState === 'detour' && trP.state === 'go' && trP.reason === 'around optimus-01') detourGoFlips++;
+        lastState = trP.state;
+      }
+      const pRes = contacts.last?.agents.get('chef-prep');
+      if (pRes?.contacts.some(c => !c.compliant && (c.a.agent === 'optimus-01' || c.b.agent === 'optimus-01'))) {
+        shoeToeHits++;
+      }
+    }
+    const snap = cell.snapshot()!;
+    cell.dispose();
+    expect(optMadeWay).toBe(true);
+    expect(shoeToeHits).toBe(0);
+    expect(detourGoFlips).toBe(0);
+    expect(batch.completed.has('load-veg')).toBe(true);
+    expect(batch.completed.has('return-veg-tray')).toBe(true);
+    expect(snap.vegetableTransfer?.complete).toBe(true);
+    expect(snap.vegetableTransfer?.receivedKg).toBeCloseTo(0.8646604553125, 5);
+    expect(snap.vegetableTransfer?.spilledTotalKg).toBe(0);
+    expect(snap.vegetableTransfer?.wrench?.refusedSteps).toBe(0);
+  }, 420000);
 });

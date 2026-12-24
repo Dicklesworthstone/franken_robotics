@@ -24,6 +24,7 @@ use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
 };
 use frob_core::id::hash_blob;
+use frob_core::json::INT53_MAX;
 use frob_core::registries::ComputeRegistries;
 
 use crate::dispatch::in_process::FnHandler;
@@ -35,6 +36,7 @@ const MAX_PATH_BYTES: usize = 512;
 const MAX_ROBOT_BYTES: u64 = 4 * 1024 * 1024;
 const PAGE_ALIGN_BYTES: u64 = 4096;
 const MIN_PER_WORLD_BYTES: u64 = 32_768;
+const MAX_INT53_U64: u64 = INT53_MAX as u64;
 
 pub(super) fn register(table: &mut HandlerTable) {
     table.register("sim.estimate", Arc::new(FnHandler(sim_estimate)));
@@ -48,11 +50,31 @@ fn num_u64(n: u64) -> Tree {
     Tree::Num(n.to_string())
 }
 
-fn num_f64(v: f64) -> Tree {
-    let clean = if !v.is_finite() || v == 0.0 { 0.0 } else { v };
-    let rounded = (clean * 1_000.0).round() / 1_000.0;
-    let final_v = if rounded == 0.0 { 0.0 } else { rounded };
-    Tree::Num(format!("{final_v}"))
+fn format_positive_seconds(v: f64, parameter: &str, observed: &str) -> Result<Tree, HandlerFault> {
+    if !v.is_finite() || v <= 0.0 {
+        return Err(bad_input(
+            parameter,
+            observed,
+            "finite positive estimated duration in seconds",
+        ));
+    }
+    // Round sub-trillion-second durations to milliseconds; larger finite durations
+    // already carry whole-second (or wider) precision and multiplying by 1,000 would
+    // risk overflowing binary64.
+    let rounded = if v < 1.0e12 {
+        let ms = (v * 1_000.0).round() / 1_000.0;
+        if ms.is_finite() && ms > 0.0 { ms } else { v }
+    } else {
+        v.round()
+    };
+    if !rounded.is_finite() || rounded <= 0.0 {
+        return Err(bad_input(
+            parameter,
+            observed,
+            "finite positive estimated duration in seconds",
+        ));
+    }
+    Ok(Tree::Num(format!("{rounded:e}")))
 }
 
 fn unmapped(error: impl ToString) -> HandlerFault {
@@ -453,23 +475,71 @@ fn estimate_in_root(
     } else {
         MIN_PER_WORLD_BYTES
     };
-    let per_world_bytes = raw_per_world.div_ceil(PAGE_ALIGN_BYTES) * PAGE_ALIGN_BYTES;
-    let total_bytes = tier
-        .fixed_overhead_bytes
-        .saturating_add(per_world_bytes.saturating_mul(worlds));
+    let per_world_bytes = raw_per_world
+        .div_ceil(PAGE_ALIGN_BYTES)
+        .checked_mul(PAGE_ALIGN_BYTES)
+        .filter(|&bytes| bytes <= MAX_INT53_U64)
+        .ok_or_else(|| {
+            bad_input(
+                "design",
+                design_arg,
+                "design whose per-world memory fits within exact int53 bytes",
+            )
+        })?;
+    let total_bytes = per_world_bytes
+        .checked_mul(worlds)
+        .and_then(|world_bytes| tier.fixed_overhead_bytes.checked_add(world_bytes))
+        .filter(|&bytes| bytes <= MAX_INT53_U64)
+        .ok_or_else(|| {
+            let max_worlds =
+                MAX_INT53_U64.saturating_sub(tier.fixed_overhead_bytes) / per_world_bytes;
+            bad_input(
+                "worlds",
+                &worlds.to_string(),
+                &format!(
+                    "world count <= {max_worlds} so estimated memory fits within exact int53 bytes"
+                ),
+            )
+        })?;
 
     // Analytical step-time estimate with wide honest uncalibrated 90% interval (GATE-TETHER-11).
     let steps = (seconds * tier.step_hz).ceil().max(1.0);
+    if !steps.is_finite() {
+        return Err(bad_input(
+            "seconds",
+            seconds_str,
+            "duration whose step count fits in finite binary64",
+        ));
+    }
     let complexity_scale = ((design.dof as f64 / 18.0).max(0.5)) * scene.step_mul;
-    let compute_s = (worlds as f64) * steps * (tier.us_per_world_step * 1e-6) * complexity_scale;
+    let per_step_s = (tier.us_per_world_step * 1e-6) * complexity_scale;
+    let per_world_compute_s = steps * per_step_s;
+    let per_world_hi_s = ((tier.startup_s + per_world_compute_s).max(0.01) * 2.5).max(0.005);
+    if !per_world_compute_s.is_finite() || !per_world_hi_s.is_finite() {
+        return Err(bad_input(
+            "seconds",
+            seconds_str,
+            "duration whose estimated time interval fits in finite binary64 seconds",
+        ));
+    }
+    let compute_s = per_world_compute_s * (worlds as f64);
     let point_s = (tier.startup_s + compute_s).max(0.01);
     let lo_s = (point_s * 0.5).max(0.005);
     let hi_s = (point_s * 2.5).max(lo_s);
+    if !(compute_s.is_finite() && point_s.is_finite() && lo_s.is_finite() && hi_s.is_finite()) {
+        return Err(bad_input(
+            "worlds",
+            &worlds.to_string(),
+            "world count whose estimated time interval fits in finite binary64 seconds",
+        ));
+    }
 
+    let time_lo = format_positive_seconds(lo_s, "seconds", seconds_str)?;
+    let time_hi = format_positive_seconds(hi_s, "seconds", seconds_str)?;
     let (dev_lo, dev_hi) = if tier.uses_gpu_device {
-        (lo_s, hi_s)
+        (time_lo.clone(), time_hi.clone())
     } else {
-        (0.0, 0.0)
+        (Tree::Num("0".to_owned()), Tree::Num("0".to_owned()))
     };
 
     let scope = req
@@ -482,7 +552,7 @@ fn estimate_in_root(
     let today = today_utc();
     let active = class_in_force(&scope, policy, &today);
 
-    let wall_s_upper = if !hi_s.is_finite() || hi_s >= u64::MAX as f64 {
+    let wall_s_upper = if hi_s >= u64::MAX as f64 {
         u64::MAX
     } else {
         (hi_s.ceil() as u64).max(1)
@@ -531,8 +601,8 @@ fn estimate_in_root(
         (
             "time".to_owned(),
             Tree::Obj(vec![
-                ("lo_s".to_owned(), num_f64(lo_s)),
-                ("hi_s".to_owned(), num_f64(hi_s)),
+                ("lo_s".to_owned(), time_lo),
+                ("hi_s".to_owned(), time_hi),
                 ("level".to_owned(), Tree::Num("0.9".to_owned())),
                 ("calibrated".to_owned(), Tree::Bool(false)),
                 ("stratum".to_owned(), text(&stratum)),
@@ -540,10 +610,7 @@ fn estimate_in_root(
         ),
         (
             "device_seconds".to_owned(),
-            Tree::Obj(vec![
-                ("lo".to_owned(), num_f64(dev_lo)),
-                ("hi".to_owned(), num_f64(dev_hi)),
-            ]),
+            Tree::Obj(vec![("lo".to_owned(), dev_lo), ("hi".to_owned(), dev_hi)]),
         ),
         (
             "envelope".to_owned(),
@@ -591,8 +658,10 @@ fn sim_estimate(
 mod tests {
     use std::collections::BTreeMap;
 
+    use frob_core::json::INT53_MAX;
+
     use crate::dispatch::{Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request};
-    use crate::envelope::{Schema, Tree, embedded_registry};
+    use crate::envelope::{Schema, Tree, embedded_registry, envelope_schema};
     use crate::handlers::handler_table;
     use crate::registry::{VERBS, lookup, lookup_input_schema, lookup_schema};
 
@@ -616,6 +685,10 @@ mod tests {
             .expect("submit")
             .into_parts()
             .expect("terminal envelope");
+        envelope_schema(&entry)
+            .expect("compile sim.estimate envelope schema")
+            .validate(env.tree())
+            .expect("sim.estimate wire envelope must validate against frob.envelope/1");
         env
     }
 
@@ -728,6 +801,287 @@ mod tests {
                 "{bad} -> {}",
                 env.as_str()
             );
+        }
+    }
+
+    #[test]
+    fn refuses_overflowing_seconds_with_802_instead_of_zero_time() {
+        for (body, expected_ptr, expected_obs) in [
+            (
+                r#"{"design":"g1","tier":"gpu-cuda","seconds":"1e308","worlds":1}"#,
+                "/seconds",
+                "1e308",
+            ),
+            (
+                r#"{"design":"g1","tier":"referee","seconds":"1e306","worlds":1}"#,
+                "/seconds",
+                "1e306",
+            ),
+            (
+                r#"{"design":"g1","tier":"referee","seconds":"1e305","worlds":1000000}"#,
+                "/worlds",
+                "1000000",
+            ),
+        ] {
+            let env = run_sim_estimate(body);
+            assert_eq!(env.exit().code(), 3, "{body} -> {}", env.as_str());
+            assert_eq!(env.tree().get("ok"), Some(&Tree::Bool(false)));
+            assert_eq!(env.refusal_code(), Some("FROB-REF-802"), "{}", env.as_str());
+            let refusal = env.tree().get("refusal").expect("refusal block");
+            assert_eq!(
+                refusal.get("pointer").and_then(Tree::as_str),
+                Some(expected_ptr),
+                "{body} -> {}",
+                env.as_str()
+            );
+            assert_eq!(
+                refusal.get("observed").and_then(Tree::as_str),
+                Some(expected_obs),
+                "{body} -> {}",
+                env.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_unrepresentable_world_counts_with_802_instead_of_990() {
+        // Confirm exact per-world memory for g1 on gpu-cuda to test the exact int53 byte boundary.
+        let one = run_sim_estimate(r#"{"design":"g1","worlds":1,"seconds":"1","tier":"gpu-cuda"}"#);
+        assert_eq!(one.exit().code(), 0, "{}", one.as_str());
+        let one_mem = one.tree().get("result").unwrap().get("memory").unwrap();
+        let per_world = one_mem
+            .get("per_world_bytes")
+            .and_then(Tree::as_int53)
+            .unwrap() as u64;
+        let fixed_overhead =
+            one_mem.get("total_bytes").and_then(Tree::as_int53).unwrap() as u64 - per_world;
+        let max_worlds = ((INT53_MAX as u64) - fixed_overhead) / per_world;
+
+        for body in [
+            format!(r#"{{"design":"g1","worlds":{INT53_MAX},"seconds":"1","tier":"referee"}}"#),
+            format!(r#"{{"design":"g1","worlds":{INT53_MAX},"seconds":"1","tier":"gpu-cuda"}}"#),
+            format!(
+                r#"{{"design":"g1","worlds":{},"seconds":"1","tier":"gpu-cuda"}}"#,
+                max_worlds + 1
+            ),
+        ] {
+            let env = run_sim_estimate(&body);
+            assert_eq!(env.exit().code(), 3, "{body} -> {}", env.as_str());
+            assert_eq!(env.tree().get("ok"), Some(&Tree::Bool(false)));
+            assert_eq!(env.refusal_code(), Some("FROB-REF-802"), "{}", env.as_str());
+            let refusal = env.tree().get("refusal").expect("refusal block");
+            assert_eq!(
+                refusal.get("pointer").and_then(Tree::as_str),
+                Some("/worlds"),
+                "{body} -> {}",
+                env.as_str()
+            );
+        }
+
+        // The exact maximum representable world count stays a clean over-budget exit 2.
+        let at_cap = run_sim_estimate(&format!(
+            r#"{{"design":"g1","worlds":{max_worlds},"seconds":"1","tier":"gpu-cuda"}}"#
+        ));
+        assert_eq!(at_cap.exit().code(), 2, "{}", at_cap.as_str());
+        assert_eq!(at_cap.tree().get("ok"), Some(&Tree::Bool(true)));
+        let res = at_cap.tree().get("result").unwrap();
+        validate_output(res);
+        let total = res
+            .get("memory")
+            .and_then(|m| m.get("total_bytes"))
+            .and_then(Tree::as_int53)
+            .expect("exact int53 total_bytes");
+        assert!(total <= INT53_MAX);
+        assert_eq!(
+            total as u64,
+            fixed_overhead + per_world * max_worlds,
+            "byte total must be exact with no saturation or rounding loss"
+        );
+        assert_eq!(
+            res.get("memory").and_then(|m| m.get("fits")),
+            Some(&Tree::Bool(false))
+        );
+        let lo_s = res
+            .get("time")
+            .and_then(|t| t.get("lo_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        let hi_s = res
+            .get("time")
+            .and_then(|t| t.get("hi_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        assert!(lo_s > 0.0 && lo_s.is_finite() && hi_s >= lo_s && hi_s.is_finite());
+        assert_eq!(
+            res.get("device_seconds")
+                .and_then(|d| d.get("lo"))
+                .and_then(Tree::as_f64),
+            Some(lo_s)
+        );
+        assert_eq!(
+            res.get("device_seconds")
+                .and_then(|d| d.get("hi"))
+                .and_then(Tree::as_f64),
+            Some(hi_s)
+        );
+    }
+
+    #[test]
+    fn finite_large_and_normal_estimates_preserve_nonzero_time_and_tier_device_seconds() {
+        // Large finite duration stays nonzero and valid on both GPU and CPU tiers.
+        let gpu_huge_t =
+            run_sim_estimate(r#"{"design":"g1","tier":"gpu-cuda","seconds":"1e305","worlds":1}"#);
+        assert_eq!(gpu_huge_t.exit().code(), 2, "{}", gpu_huge_t.as_str());
+        assert_eq!(gpu_huge_t.tree().get("ok"), Some(&Tree::Bool(true)));
+        let g_res = gpu_huge_t.tree().get("result").unwrap();
+        validate_output(g_res);
+        let g_lo = g_res
+            .get("time")
+            .and_then(|t| t.get("lo_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        let g_hi = g_res
+            .get("time")
+            .and_then(|t| t.get("hi_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        assert!(g_lo > 0.0 && g_lo.is_finite() && g_hi >= g_lo && g_hi.is_finite());
+        assert_eq!(
+            g_res
+                .get("device_seconds")
+                .and_then(|d| d.get("lo"))
+                .and_then(Tree::as_f64),
+            Some(g_lo)
+        );
+        assert_eq!(
+            g_res
+                .get("device_seconds")
+                .and_then(|d| d.get("hi"))
+                .and_then(Tree::as_f64),
+            Some(g_hi)
+        );
+        assert_eq!(
+            g_res
+                .get("envelope")
+                .and_then(|e| e.get("needed"))
+                .and_then(Tree::as_str),
+            Some("above-E3")
+        );
+
+        let cpu_huge_t =
+            run_sim_estimate(r#"{"design":"g1","tier":"referee","seconds":"1e305","worlds":1}"#);
+        assert_eq!(cpu_huge_t.exit().code(), 2, "{}", cpu_huge_t.as_str());
+        let c_res = cpu_huge_t.tree().get("result").unwrap();
+        validate_output(c_res);
+        let c_lo = c_res
+            .get("time")
+            .and_then(|t| t.get("lo_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        let c_hi = c_res
+            .get("time")
+            .and_then(|t| t.get("hi_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        assert!(c_lo > 0.0 && c_lo.is_finite() && c_hi >= c_lo && c_hi.is_finite());
+        assert_eq!(
+            c_res
+                .get("device_seconds")
+                .and_then(|d| d.get("lo"))
+                .and_then(Tree::as_f64),
+            Some(0.0)
+        );
+        assert_eq!(
+            c_res
+                .get("device_seconds")
+                .and_then(|d| d.get("hi"))
+                .and_then(Tree::as_f64),
+            Some(0.0)
+        );
+
+        // Ordinary over-budget GPU request stays exit 2 with nonzero device_seconds.
+        let gpu_over_mem =
+            run_sim_estimate(r#"{"design":"g1","tier":"gpu-cuda","worlds":200000,"seconds":"2"}"#);
+        assert_eq!(gpu_over_mem.exit().code(), 2, "{}", gpu_over_mem.as_str());
+        assert_eq!(gpu_over_mem.tree().get("ok"), Some(&Tree::Bool(true)));
+        let om_res = gpu_over_mem.tree().get("result").unwrap();
+        validate_output(om_res);
+        assert_eq!(
+            om_res.get("memory").and_then(|m| m.get("fits")),
+            Some(&Tree::Bool(false))
+        );
+        assert_ne!(
+            om_res
+                .get("envelope")
+                .and_then(|e| e.get("needed"))
+                .and_then(Tree::as_str),
+            Some("E0")
+        );
+        let om_lo = om_res
+            .get("time")
+            .and_then(|t| t.get("lo_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        let om_hi = om_res
+            .get("time")
+            .and_then(|t| t.get("hi_s"))
+            .and_then(Tree::as_f64)
+            .unwrap();
+        assert!(om_lo > 0.0 && om_hi >= om_lo);
+        assert_eq!(
+            om_res
+                .get("device_seconds")
+                .and_then(|d| d.get("lo"))
+                .and_then(Tree::as_f64),
+            Some(om_lo)
+        );
+        assert_eq!(
+            om_res
+                .get("device_seconds")
+                .and_then(|d| d.get("hi"))
+                .and_then(Tree::as_f64),
+            Some(om_hi)
+        );
+
+        // Verify all four tiers: CPU tiers report zero device_seconds, GPU tiers report nonzero.
+        for (tier, expects_gpu) in [
+            ("referee", false),
+            ("batch-cpu", false),
+            ("gpu-cuda", true),
+            ("gpu-metal", true),
+        ] {
+            let env = run_sim_estimate(&format!(
+                r#"{{"design":"g1","tier":"{tier}","worlds":1,"seconds":"1e-9"}}"#
+            ));
+            assert_eq!(env.exit().code(), 0, "{tier} -> {}", env.as_str());
+            let res = env.tree().get("result").unwrap();
+            validate_output(res);
+            let lo_s = res
+                .get("time")
+                .and_then(|t| t.get("lo_s"))
+                .and_then(Tree::as_f64)
+                .unwrap();
+            let hi_s = res
+                .get("time")
+                .and_then(|t| t.get("hi_s"))
+                .and_then(Tree::as_f64)
+                .unwrap();
+            let d_lo = res
+                .get("device_seconds")
+                .and_then(|d| d.get("lo"))
+                .and_then(Tree::as_f64)
+                .unwrap();
+            let d_hi = res
+                .get("device_seconds")
+                .and_then(|d| d.get("hi"))
+                .and_then(Tree::as_f64)
+                .unwrap();
+            assert!(lo_s > 0.0 && hi_s >= lo_s, "{tier}");
+            if expects_gpu {
+                assert_eq!((d_lo, d_hi), (lo_s, hi_s), "{tier}");
+            } else {
+                assert_eq!((d_lo, d_hi), (0.0, 0.0), "{tier}");
+            }
         }
     }
 }

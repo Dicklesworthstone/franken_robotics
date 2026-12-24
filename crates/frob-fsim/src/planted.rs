@@ -8,7 +8,10 @@ pub const CATALOG: Catalog = Catalog::new(
         "digest-without-events",
         "digest-without-index",
         "ignore-resume",
+        "no-close-on-drop",
         "sender-tick-range",
+        "unbounded-restart",
+        "warn-on-mismatch",
     ],
     &[],
 );

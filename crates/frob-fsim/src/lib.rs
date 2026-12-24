@@ -30,6 +30,8 @@ pub mod optimize;
 pub mod planted;
 pub mod referee;
 pub mod refuse;
+#[cfg(any(feature = "mode-remote", test))]
+pub mod remote;
 #[cfg(feature = "referee")]
 pub mod rollout;
 pub mod spectral;

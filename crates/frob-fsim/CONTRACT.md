@@ -63,7 +63,7 @@ defects for negative controls, refused in release builds).
 ## Refusals
 
 - `FROB-REF-790` (`foundation-group-absent`, exit class 5, `retry: after-change`): raised by `require` (and via `GroupAbsent::into_refusal`) when a requested airlock group is not compiled into this binary. Carries `pointer = "foundation/<group>/compiled"`, `observed` = `BUILT_WITH`, `required` = missing group name. Ranked repairs live in `registries/refusals.toml` (`N33-REF`) and are attached by the verb envelope builder (`N33c-32`).
-- `FROB-REF-791`, `FROB-REF-792` and `FROB-REF-802`: sent by the referee worker, see below (`N33c-12`).
+- `FROB-REF-791`, `FROB-REF-792` and `FROB-REF-802`: sent by the referee worker, see below (`N33c-12`). `FROB-REF-791` also comes from the supervisor (`N33c-13`).
 
 ## Determinism class
 
@@ -94,6 +94,7 @@ defects for negative controls, refused in release builds).
 - `crates/frob-fsim/tests/admission_int_fsim_01.rs`: five-crate analytic smokes, build-identity check, `asupersync` count, and closure-count guard.
 - `crates/frob-fsim/src/job/tests.rs` (`N33c-10`): every frame kind there and back, damaged frames, the partition, and fixture frames against hashes computed outside this crate. `scripts/e2e/fsim_job_protocol.sh` runs them in both build modes and in release.
 - `crates/frob-fsim/src/rollout/tests.rs` and `crates/frob-fsim/tests/worker.rs` (`N33c-12`): rollouts against the step of `RefereeDynamics`, free fall and a landing ball, and the real worker process against the rollout in this process, killed, cancelled, resumed and abandoned. `scripts/e2e/fsim_worker.sh` adds the builds and a worker of another stack.
+- `crates/frob-fsim/src/remote/supervisor/tests.rs` (`N33c-13`): each refusal, deaths, stalls and stops with real processes. `scripts/e2e/fsim_worker_supervision.sh` adds the tests that need the real worker.
 - `crates/frob-fsim/tests/ledger_forced_kill.rs`, `crates/frob-fsim/src/ledger/tests.rs`, `tests/admission/recompute_int_fsql_01_chain.py`, and `tests/admission/int_fsql_01_input.json`: `BD-009` / `INT-FSQL-01` unit suite, 100-seed forced-kill harness (including 10 recovery kills), two negative controls (`--plant split-writer`, `--plant row-swap`), and independent BLAKE3 reference verifier.
 
 ## Known gaps
@@ -249,6 +250,24 @@ than the core. The core workspace builds the same binary for its tests.
 
 Determinism: the same chunks for the same job on the same platform. Debug and release builds agree
 (`scripts/e2e/fsim_worker.sh`).
+
+## Supervisor (`N33c-13`, `ADR-SUITE-02`)
+
+`remote::Supervisor` owns one worker process for one job at a time. It starts the worker, checks its `hello`,
+replaces it when it dies and stops it when dropped. Frames pass through unchanged.
+
+- **Which program.** `remote::worker_path`: the option `--referee-worker`, else `FROB_FSIM_WORKER`, else
+  `frob-fsim-worker` beside the running program. Never a path from a job or a design.
+- **`FROB-REF-791`**, with `pointer` under `referee/worker/`: `absent`, `no-handshake`, `protocol`, `receipt` or
+  `development-build` before any frame is sent, and `lost` once three workers have died with one job. `lost` names
+  the last chunk received. The worker is gone when the refusal is returned.
+- **Death.** The worker's output ends, or is not what a worker sends, or stays silent for the watchdog's time (60 s
+  unless configured) while a job runs. Then `receive` returns `NewWorker`, and the client sends `resume` and the
+  job again.
+- **Stop.** Closing the input ends a worker at once. One that has not exited after 2 s is killed. If the core is
+  killed, the operating system closes the input.
+- **Events.** Each start, accepted or refused `hello`, death and stop goes to a function that the owner supplies,
+  with process number and receipt.
 
 ## Bedrock-direct dependencies (`N33a-12`)
 

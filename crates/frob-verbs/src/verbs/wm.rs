@@ -5346,12 +5346,23 @@ fn prepare_dream_vs_referee(
             ];
             if let Some(v) = hm.ade_m {
                 m.push(("ade_m".into(), num_f64(v)?));
+                m.push(("interpolation".into(), Tree::Str("linear".into())));
             }
             if let Some(v) = hm.best_of_k_fde_m {
                 m.push(("best_of_k_fde_m".into(), num_f64(v)?));
             }
             if let Some(v) = hm.expected_fde_m {
                 m.push(("expected_fde_m".into(), num_f64(v)?));
+            }
+            for (name, value) in [
+                ("heading_error_rad", hm.heading_error_rad),
+                ("speed_error_mps", hm.speed_error_mps),
+                ("expected_heading_error_rad", hm.expected_heading_error_rad),
+                ("expected_speed_error_mps", hm.expected_speed_error_mps),
+            ] {
+                if let Some(v) = value {
+                    m.push((name.into(), num_f64(v)?));
+                }
             }
             if let Some(v) = hm.friction_circle_excess_mps2 {
                 m.push(("friction_circle_excess_mps2".into(), num_f64(v)?));

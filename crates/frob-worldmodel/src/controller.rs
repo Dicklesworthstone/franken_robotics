@@ -3314,10 +3314,32 @@ pub struct HorizonMetric {
     pub ade_m: Option<f64>,
     pub best_of_k_fde_m: Option<f64>,
     pub expected_fde_m: Option<f64>,
+    /// Motion errors of the minimum-FDE trajectory, when it has a time span.
     pub heading_error_rad: Option<f64>,
     pub speed_error_mps: Option<f64>,
+    /// Conditional expectations over the same covering modes as expected FDE.
+    pub expected_heading_error_rad: Option<f64>,
+    pub expected_speed_error_mps: Option<f64>,
     pub friction_circle_excess_mps2: Option<f64>,
     pub feasibility_gap: Option<f64>,
+}
+
+impl HorizonMetric {
+    fn uncovered(horizon_s: f64) -> Self {
+        Self {
+            horizon_s,
+            status: "not-predicted".to_owned(),
+            ade_m: None,
+            best_of_k_fde_m: None,
+            expected_fde_m: None,
+            heading_error_rad: None,
+            speed_error_mps: None,
+            expected_heading_error_rad: None,
+            expected_speed_error_mps: None,
+            friction_circle_excess_mps2: None,
+            feasibility_gap: None,
+        }
+    }
 }
 
 /// Complete open-loop `dream-vs-referee` trust-horizon evaluation report (`UWM-03`).
@@ -3397,40 +3419,67 @@ fn wrap_angle(a: f64) -> f64 {
     }
 }
 
-fn covers_time(traj: &[TrajectoryPoint], target_t: f64) -> bool {
-    traj.first().is_some_and(|p| target_t >= p.t_s - 1e-9)
-        && traj.last().is_some_and(|p| target_t <= p.t_s + 1e-9)
+/// Repeated clock increments can end a few ulps short of a nominal horizon.
+/// Keep the existing 1 ns tolerance, but sample only inside the observed span.
+fn covered_time(traj: &[TrajectoryPoint], target_t: f64) -> Option<f64> {
+    let first = traj.first()?.t_s;
+    let last = traj.last()?.t_s;
+    (target_t >= first - 1e-9 && target_t <= last + 1e-9).then(|| target_t.clamp(first, last))
 }
 
-fn nearest_idx_at_time(traj: &[TrajectoryPoint], target_t: f64) -> Option<usize> {
-    if !covers_time(traj, target_t) {
-        return None;
-    }
-    let mut best_i = 0usize;
-    let mut best_dt = (traj[0].t_s - target_t).abs();
-    for (i, p) in traj.iter().enumerate() {
-        let dt = (p.t_s - target_t).abs();
-        if dt < best_dt {
-            best_dt = dt;
-            best_i = i;
+fn valid_timeline(traj: &[TrajectoryPoint]) -> bool {
+    traj.windows(2).all(|w| w[1].t_s > w[0].t_s)
+        && traj
+            .first()
+            .zip(traj.last())
+            .is_none_or(|(a, b)| (b.t_s - a.t_s).is_finite())
+}
+
+struct TrajectorySample<'a> {
+    position: TrajectoryPoint,
+    left: &'a TrajectoryPoint,
+    right: &'a TrajectoryPoint,
+}
+
+impl TrajectorySample<'_> {
+    fn heading_and_speed(&self) -> Option<(f64, f64)> {
+        // A single waypoint supports a distance but has no measured velocity.
+        let dt = self.right.t_s - self.left.t_s;
+        if dt == 0.0 {
+            return None;
         }
+        let dx = self.right.x_m - self.left.x_m;
+        let dy = self.right.y_m - self.left.y_m;
+        Some((dy.atan2(dx), dx.hypot(dy) / dt))
     }
-    Some(best_i)
 }
 
-fn heading_and_speed_at(traj: &[TrajectoryPoint], idx: usize) -> (f64, f64) {
-    if traj.len() < 2 {
-        return (0.0, 0.0);
+/// Linear between fixes, exact at a knot. Use the bracketing segment for
+/// velocity between knots and a centered (one-sided at either end) difference
+/// on the original grid at a knot.
+fn sample_at_time(traj: &[TrajectoryPoint], target_t: f64) -> Option<TrajectorySample<'_>> {
+    let target_t = covered_time(traj, target_t)?;
+    let i = traj.partition_point(|p| p.t_s < target_t);
+    if i == 0 || traj[i].t_s == target_t {
+        return Some(TrajectorySample {
+            position: traj[i],
+            left: &traj[i.saturating_sub(1)],
+            right: &traj[(i + 1).min(traj.len() - 1)],
+        });
     }
-    let (a, b) = if idx > 0 {
-        (&traj[idx - 1], &traj[idx])
-    } else {
-        (&traj[0], &traj[1])
-    };
-    let dt = (b.t_s - a.t_s).abs().max(1e-9);
-    let dx = b.x_m - a.x_m;
-    let dy = b.y_m - a.y_m;
-    (dy.atan2(dx), dx.hypot(dy) / dt)
+    let left = &traj[i - 1];
+    let right = &traj[i];
+    let fraction = (target_t - left.t_s) / (right.t_s - left.t_s);
+    let lerp = |a: f64, b: f64| (1.0 - fraction) * a + fraction * b;
+    Some(TrajectorySample {
+        position: TrajectoryPoint {
+            x_m: lerp(left.x_m, right.x_m),
+            y_m: lerp(left.y_m, right.y_m),
+            t_s: target_t,
+        },
+        left,
+        right,
+    })
 }
 
 fn candidate_to_points(cand: &CandidateTrajectory) -> Vec<TrajectoryPoint> {
@@ -3483,11 +3532,13 @@ pub fn evaluate_dream_vs_referee(
             });
         }
     }
-    if referee_traj.windows(2).any(|w| w[1].t_s < w[0].t_s) {
+    if !valid_timeline(referee_traj) {
         return Err(WorldModelError::PhysicsAuditInput {
-            detail: "referee_traj timestamps must be non-decreasing".to_owned(),
+            detail: "referee_traj needs strictly increasing timestamps and a finite span"
+                .to_owned(),
         });
     }
+    let mut cand_pts = Vec::with_capacity(candidates.len());
     for (ci, cand) in candidates.iter().enumerate() {
         if !cand.probability.is_finite() || cand.probability < 0.0 {
             return Err(WorldModelError::PhysicsAuditInput {
@@ -3501,14 +3552,17 @@ pub fn evaluate_dream_vs_referee(
                 });
             }
         }
-        if cand.waypoints.windows(2).any(|w| w[1][2] < w[0][2]) {
+        let points = candidate_to_points(cand);
+        if !valid_timeline(&points) {
             return Err(WorldModelError::PhysicsAuditInput {
-                detail: format!("candidate {ci} timestamps must be non-decreasing"),
+                detail: format!(
+                    "candidate {ci} needs strictly increasing timestamps and a finite span"
+                ),
             });
         }
+        cand_pts.push(points);
     }
 
-    let cand_pts: Vec<Vec<TrajectoryPoint>> = candidates.iter().map(candidate_to_points).collect();
     let mut sorted_h = horizons_s.to_vec();
     sorted_h.sort_by(|a, b| a.total_cmp(b));
 
@@ -3517,109 +3571,102 @@ pub fn evaluate_dream_vs_referee(
     let mut violated = false;
 
     for &h in &sorted_h {
-        let Some(ref_idx) = nearest_idx_at_time(referee_traj, h) else {
-            per_horizon.push(HorizonMetric {
-                horizon_s: h,
-                status: "not-predicted".to_owned(),
-                ade_m: None,
-                best_of_k_fde_m: None,
-                expected_fde_m: None,
-                heading_error_rad: None,
-                speed_error_mps: None,
-                friction_circle_excess_mps2: None,
-                feasibility_gap: None,
-            });
+        let Some(reference) = sample_at_time(referee_traj, h) else {
+            per_horizon.push(HorizonMetric::uncovered(h));
             violated = true;
             continue;
         };
-        let ref_pt = referee_traj[ref_idx];
-        let (ref_yaw, ref_speed) = heading_and_speed_at(referee_traj, ref_idx);
+        let ref_pt = reference.position;
+        let (ref_yaw, ref_speed) =
+            reference
+                .heading_and_speed()
+                .ok_or_else(|| WorldModelError::PhysicsAuditInput {
+                    detail: "reference motion requires two distinct timestamps".to_owned(),
+                })?;
 
         let mut best_fde = f64::INFINITY;
         let mut best_cand_idx = 0usize;
-        let mut best_pt_idx = 0usize;
+        let mut best_time = h;
+        let mut best_motion = None;
         // Condition on this horizon before multiplying by distances. Even a
         // subnormal probability can carry most of the mass still in range.
-        let covering_prob: f64 = cand_pts
+        let (covering_prob, covering_count) = cand_pts
             .iter()
             .zip(candidates)
-            .filter(|(pts, _)| covers_time(pts, h))
-            .map(|(_, cand)| cand.probability)
-            .sum();
+            .filter(|(pts, _)| covered_time(pts, h).is_some())
+            .fold((0.0, 0usize), |(mass, count), (_, cand)| {
+                (mass + cand.probability, count + 1)
+            });
+        if covering_count == 0 {
+            per_horizon.push(HorizonMetric::uncovered(h));
+            violated = true;
+            continue;
+        }
         if !covering_prob.is_finite() {
             return Err(WorldModelError::PhysicsAuditInput {
                 detail: format!("candidate probability sum overflowed at horizon {h}s"),
             });
         }
         let mut exp_fde = 0.0;
-        let mut covering_count = 0usize;
+        let mut expected_motion = Some((0.0, 0.0));
 
         for (ci, pts) in cand_pts.iter().enumerate() {
-            let Some(pi) = nearest_idx_at_time(pts, h) else {
+            let Some(sample) = sample_at_time(pts, h) else {
                 continue;
             };
-            covering_count += 1;
-            let cp = pts[pi];
+            let cp = sample.position;
             let dist = (cp.x_m - ref_pt.x_m).hypot(cp.y_m - ref_pt.y_m);
-            exp_fde += if covering_prob > 0.0 {
-                (candidates[ci].probability / covering_prob) * dist
+            let motion = sample
+                .heading_and_speed()
+                .map(|(yaw, speed)| (wrap_angle(yaw - ref_yaw).abs(), (speed - ref_speed).abs()));
+            if !dist.is_finite()
+                || motion.is_some_and(|(yaw, speed)| !yaw.is_finite() || !speed.is_finite())
+            {
+                return Err(WorldModelError::PhysicsAuditInput {
+                    detail: format!("candidate {ci} motion or distance overflowed at horizon {h}s"),
+                });
+            }
+            let weight = if covering_prob > 0.0 {
+                candidates[ci].probability / covering_prob
             } else {
-                dist
+                1.0 / covering_count as f64
             };
+            exp_fde += weight * dist;
+            if weight > 0.0 {
+                expected_motion = expected_motion
+                    .zip(motion)
+                    .map(|((head, speed), (dh, dv))| (head + weight * dh, speed + weight * dv));
+            }
             if dist < best_fde {
                 best_fde = dist;
                 best_cand_idx = ci;
-                best_pt_idx = pi;
+                best_time = cp.t_s;
+                best_motion = motion;
             }
         }
 
-        if covering_count == 0 {
-            per_horizon.push(HorizonMetric {
-                horizon_s: h,
-                status: "not-predicted".to_owned(),
-                ade_m: None,
-                best_of_k_fde_m: None,
-                expected_fde_m: None,
-                heading_error_rad: None,
-                speed_error_mps: None,
-                friction_circle_excess_mps2: None,
-                feasibility_gap: None,
-            });
-            violated = true;
-            continue;
-        }
-        if covering_prob == 0.0 {
-            exp_fde /= covering_count as f64;
-        }
-
         let best_pts = &cand_pts[best_cand_idx];
-        let prefix: Vec<TrajectoryPoint> = best_pts
-            .iter()
-            .copied()
-            .filter(|p| p.t_s <= h + 1e-9)
-            .collect();
+        let prefix = &best_pts[..best_pts.partition_point(|p| p.t_s <= best_time)];
         let mut ade_sum = 0.0;
         let mut ade_n = 0usize;
-        for pt in &prefix {
-            if let Some(ri) = nearest_idx_at_time(referee_traj, pt.t_s) {
-                let rp = referee_traj[ri];
+        for pt in prefix {
+            if let Some(reference) = sample_at_time(referee_traj, pt.t_s) {
+                let rp = reference.position;
                 ade_sum += (pt.x_m - rp.x_m).hypot(pt.y_m - rp.y_m);
                 ade_n += 1;
             }
         }
-        let ade = if ade_n > 0 {
-            ade_sum / ade_n as f64
-        } else {
-            best_fde
-        };
-        let (cand_yaw, cand_speed) = heading_and_speed_at(best_pts, best_pt_idx);
-        let heading_err = wrap_angle(cand_yaw - ref_yaw).abs();
-        let speed_err = (cand_speed - ref_speed).abs();
+        // Include the interpolated endpoint once when h falls between samples.
+        if prefix.last().is_none_or(|p| p.t_s != best_time) {
+            ade_sum += best_fde;
+            ade_n += 1;
+        }
+        let ade = ade_sum / ade_n as f64;
 
         let (friction_excess, feasibility_gap) = if prefix.len() >= 3 {
             let score = audit_trajectory(
                 format!("h{h:.2}"),
-                &prefix,
+                prefix,
                 kinematics,
                 mu,
                 STANDARD_GRAVITY_MPS2,
@@ -3632,8 +3679,7 @@ pub fn evaluate_dream_vs_referee(
         if !(best_fde.is_finite()
             && exp_fde.is_finite()
             && ade.is_finite()
-            && heading_err.is_finite()
-            && speed_err.is_finite()
+            && expected_motion.is_none_or(|(yaw, speed)| yaw.is_finite() && speed.is_finite())
             && friction_excess.is_finite()
             && feasibility_gap.is_finite())
         {
@@ -3653,12 +3699,18 @@ pub fn evaluate_dream_vs_referee(
 
         per_horizon.push(HorizonMetric {
             horizon_s: h,
-            status: "scored".to_owned(),
+            status: if h < referee_traj[1].t_s - referee_traj[0].t_s {
+                "label-limited".to_owned()
+            } else {
+                "scored".to_owned()
+            },
             ade_m: Some(ade),
             best_of_k_fde_m: Some(best_fde),
             expected_fde_m: Some(exp_fde),
-            heading_error_rad: Some(heading_err),
-            speed_error_mps: Some(speed_err),
+            heading_error_rad: best_motion.map(|(yaw, _)| yaw),
+            speed_error_mps: best_motion.map(|(_, speed)| speed),
+            expected_heading_error_rad: expected_motion.map(|(yaw, _)| yaw),
+            expected_speed_error_mps: expected_motion.map(|(_, speed)| speed),
             friction_circle_excess_mps2: Some(friction_excess),
             feasibility_gap: Some(feasibility_gap),
         });
@@ -3906,6 +3958,170 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-513");
+    }
+
+    #[test]
+    fn dream_vs_referee_counts_a_summed_clock_endpoint_once() {
+        let mut t = 0.0;
+        let mut points = vec![[0.0, 0.0, t]];
+        for step in 1..=10 {
+            t += 0.1;
+            points.push([f64::from(step) / 10.0, 0.0, t]);
+        }
+        assert!(t < 1.0);
+        let moving = CandidateTrajectory {
+            mode_index: 0,
+            probability: 1.0,
+            waypoints: points,
+        };
+        let still = CandidateTrajectory {
+            mode_index: 0,
+            probability: 1.0,
+            waypoints: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+        let samples = candidate_to_points(&moving);
+        assert_eq!(sample_at_time(&samples, 1.0).unwrap().position.t_s, t);
+        assert_eq!(sample_at_time(&samples, -1e-10).unwrap().position.t_s, 0.0);
+        assert!(sample_at_time(&samples, 1.0 + 1e-6).is_none());
+        // Either clock can drift. A duplicated endpoint would bias ADE above 0.5 m.
+        for (observed, predicted) in [(&still, &moving), (&moving, &still)] {
+            let report = evaluate_dream_vs_referee(
+                "wm:clock",
+                std::slice::from_ref(predicted),
+                &candidate_to_points(observed),
+                &VehicleKinematics::passenger_car(),
+                0.85,
+                &[1.0, 1.0 + 1e-6],
+                1.5,
+            )
+            .unwrap();
+            assert_eq!(report.trust_horizon_s, 1.0);
+            let endpoint = &report.per_horizon[0];
+            assert_eq!(endpoint.status, "scored");
+            assert_eq!(endpoint.best_of_k_fde_m, Some(1.0));
+            assert!((endpoint.ade_m.unwrap() - 0.5).abs() < 1e-12);
+            assert_eq!(report.per_horizon[1].status, "not-predicted");
+        }
+    }
+
+    #[test]
+    fn dream_vs_referee_aligns_different_sample_rates_without_extrapolation() {
+        let straight = |steps: usize| {
+            (0..=steps)
+                .map(|i| {
+                    let t_s = 3.0 * i as f64 / steps as f64;
+                    TrajectoryPoint {
+                        x_m: 10.0 * t_s,
+                        y_m: 0.0,
+                        t_s,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let score = |observed: &[TrajectoryPoint], predicted: &[TrajectoryPoint]| {
+            let path = CandidateTrajectory {
+                mode_index: 0,
+                probability: 1.0,
+                waypoints: predicted.iter().map(|p| [p.x_m, p.y_m, p.t_s]).collect(),
+            };
+            evaluate_dream_vs_referee(
+                "wm:grid",
+                &[path],
+                observed,
+                &VehicleKinematics::passenger_car(),
+                0.85,
+                &[0.5, 1.0, 1.5, 2.0, 3.0, 4.0],
+                1.0,
+            )
+        };
+        let sparse = straight(3);
+        let dense = straight(6);
+        for (observed, predicted) in [(&sparse, &dense), (&dense, &sparse)] {
+            let report = score(observed, predicted).unwrap();
+            assert_eq!(report.trust_horizon_s, 3.0);
+            assert_eq!(
+                report.per_horizon[0].status,
+                if observed.len() == 4 {
+                    "label-limited"
+                } else {
+                    "scored"
+                }
+            );
+            for metric in &report.per_horizon[..5] {
+                assert_eq!(metric.ade_m, Some(0.0));
+                assert_eq!(metric.best_of_k_fde_m, Some(0.0));
+                assert_eq!(metric.expected_fde_m, Some(0.0));
+                assert_eq!(metric.heading_error_rad, Some(0.0));
+                assert_eq!(metric.speed_error_mps, Some(0.0));
+            }
+            assert_eq!(report.per_horizon[5].status, "not-predicted");
+            assert_eq!(report.per_horizon[5].expected_speed_error_mps, None);
+        }
+        let mut divergent = dense.clone();
+        divergent[3].y_m = 2.0;
+        let report = score(&sparse, &divergent).unwrap();
+        assert_eq!(report.per_horizon[2].best_of_k_fde_m, Some(2.0));
+        assert_eq!(report.per_horizon[3].best_of_k_fde_m, Some(0.0));
+        assert_eq!(report.trust_horizon_s, 1.0);
+        let mut duplicate = sparse.clone();
+        duplicate[1].t_s = duplicate[0].t_s;
+        assert!(score(&duplicate, &dense).is_err());
+        assert!(score(&dense, &duplicate).is_err());
+        let single = score(&dense, &sparse[1..2]).unwrap();
+        assert_eq!(single.per_horizon[1].best_of_k_fde_m, Some(0.0));
+        assert_eq!(single.per_horizon[1].heading_error_rad, None);
+        assert_eq!(single.per_horizon[1].expected_speed_error_mps, None);
+    }
+
+    #[test]
+    fn dream_vs_referee_heading_and_speed_error_known_answer() {
+        let ray = |speed: f64, angle: f64| {
+            [0.0, 0.5, 1.0].map(|t| [speed * t * angle.cos(), speed * t * angle.sin(), t])
+        };
+        let run = |observed, predicted: &[CandidateTrajectory]| {
+            let reference =
+                ray(12.0, observed).map(|[x_m, y_m, t_s]| TrajectoryPoint { x_m, y_m, t_s });
+            evaluate_dream_vs_referee(
+                "wm:angles",
+                predicted,
+                &reference,
+                &VehicleKinematics::passenger_car(),
+                0.85,
+                &[0.5, 1.0],
+                5.0,
+            )
+            .unwrap()
+        };
+        let candidate = |mode_index, probability, speed, heading| CandidateTrajectory {
+            mode_index,
+            probability,
+            waypoints: ray(speed, heading).to_vec(),
+        };
+        let paths = [candidate(0, 0.25, 10.0, 0.0), candidate(1, 0.75, 16.0, 0.5)];
+        for metric in run(0.1, &paths).per_horizon {
+            assert!((metric.heading_error_rad.unwrap() - 0.1).abs() < 1e-12);
+            assert!((metric.speed_error_mps.unwrap() - 2.0).abs() < 1e-12);
+            assert!((metric.expected_heading_error_rad.unwrap() - 0.325).abs() < 1e-12);
+            assert!((metric.expected_speed_error_mps.unwrap() - 3.5).abs() < 1e-12);
+        }
+        let wrapped = run(-3.1, &[candidate(0, 1.0, 12.0, 3.1)]);
+        assert!(
+            (wrapped.per_horizon[1].heading_error_rad.unwrap() - (std::f64::consts::TAU - 6.2))
+                .abs()
+                < 1e-12
+        );
+
+        // At an interior knot the centered velocity uses both adjacent segments.
+        let corner = [0.0_f64, 1.0, 2.0].map(|t_s| TrajectoryPoint {
+            x_m: t_s,
+            y_m: (t_s - 1.0).abs(),
+            t_s,
+        });
+        let (heading, speed) = sample_at_time(&corner, 1.0)
+            .unwrap()
+            .heading_and_speed()
+            .unwrap();
+        assert_eq!((heading, speed), (0.0, 1.0));
     }
 
     #[test]

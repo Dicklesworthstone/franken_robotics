@@ -1164,14 +1164,12 @@ fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
 
 #[cfg(feature = "handlers")]
 fn probe_runner() -> impl Fn(&str, Tree) -> frob_verbs::dispatch::WireEnvelope {
-    use frob_verbs::dispatch::{
-        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
-    };
+    use frob_verbs::dispatch::{Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request};
     use frob_verbs::handlers::handler_table;
 
     let registry = embedded_registry().unwrap();
     let mut schemas = BTreeMap::new();
-    for name in ["wm.infer", "wm.probe-latent"] {
+    for name in ["wm.infer", "wm.probe-latent", "wm.dream-vs-referee"] {
         let entry = lookup(name).unwrap();
         let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
         let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
@@ -1185,11 +1183,13 @@ fn probe_runner() -> impl Fn(&str, Tree) -> frob_verbs::dispatch::WireEnvelope {
     let cx = DispatchCx::new();
 
     move |verb: &str, args: Tree| {
-        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
-        match stream.next_frame(&cx).unwrap().unwrap() {
-            Frame::Envelope(env) => env,
-            Frame::Progress(_) => panic!("unexpected progress frame"),
-        }
+        let stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+        let (progress, envelope) = stream.into_parts().expect("terminal WM envelope");
+        assert!(
+            progress.is_empty(),
+            "{verb} emitted unexpected progress: {progress:?}"
+        );
+        envelope
     }
 }
 
@@ -1223,6 +1223,84 @@ fn causal_inputs(tmp: &std::path::Path) -> (std::path::PathBuf, std::path::PathB
     )
     .unwrap();
     (causal_cache, probe_file)
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn dream_scoring_reports_aligned_velocity_errors_and_missing_coverage() {
+    use std::fs;
+
+    let dir = scratch_meter_store().with_extension("grids");
+    fs::create_dir_all(&dir).unwrap();
+    let clips = dir.join("paths.json");
+    fs::write(
+        &clips,
+        br#"{
+        "referee":[[0,0,0],[10,0,1],[20,0,2]],
+        "candidates":[
+            {"probability":0.25,"waypoints":[[0,0,0],[5,0,0.5],[10,0,1],[15,0,1.5],[20,0,2]]},
+            {"probability":0.75,"waypoints":[[0,0,0],[0,6,1],[0,12,2]]}
+        ]
+    }"#,
+    )
+    .unwrap();
+    let env = probe_runner()(
+        "wm.dream-vs-referee",
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str("badas3-test".into())),
+            (
+                "clips".into(),
+                Tree::Str(clips.to_string_lossy().into_owned()),
+            ),
+            ("horizons".into(), Tree::Str("0.5,1.5,2,3".into())),
+            ("idempotency_key".into(), Tree::Str("grids".into())),
+        ]),
+    );
+    assert_eq!(env.exit().code(), 0, "{}", env.as_str());
+    let body = env.tree();
+    let result = body.get("result").unwrap();
+    assert_eq!(
+        result.get("trust_horizon_s").and_then(Tree::as_f64),
+        Some(2.0)
+    );
+    assert_eq!(
+        result.get("execution_authorized").and_then(Tree::as_bool),
+        Some(false)
+    );
+    let metrics = result.get("per_horizon").and_then(Tree::as_array).unwrap();
+    assert_eq!(metrics.len(), 4);
+    assert_eq!(
+        metrics[0].get("status").and_then(Tree::as_str),
+        Some("label-limited")
+    );
+    let h = &metrics[1];
+    assert_eq!(
+        h.get("interpolation").and_then(Tree::as_str),
+        Some("linear")
+    );
+    for field in [
+        "ade_m",
+        "best_of_k_fde_m",
+        "heading_error_rad",
+        "speed_error_mps",
+    ] {
+        assert_eq!(h.get(field).and_then(Tree::as_f64), Some(0.0), "{field}");
+    }
+    assert_eq!(
+        h.get("expected_speed_error_mps").and_then(Tree::as_f64),
+        Some(3.0)
+    );
+    let angle = h
+        .get("expected_heading_error_rad")
+        .and_then(Tree::as_f64)
+        .unwrap();
+    assert!((angle - 0.75 * std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    assert_eq!(
+        metrics[3].get("status").and_then(Tree::as_str),
+        Some("not-predicted")
+    );
+    assert!(metrics[3].get("heading_error_rad").is_none());
+    assert!(metrics[3].get("expected_speed_error_mps").is_none());
 }
 
 #[cfg(feature = "handlers")]

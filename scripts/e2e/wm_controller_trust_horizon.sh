@@ -47,6 +47,9 @@ for name, p in [("ordinary", 0.25), ("rare", 2**-50), ("zero", 0)]:
         dict(probability=3*p, waypoints=reference[:2] + [[20,3,2]]),
     ]
     Path(name + ".json").write_text(json.dumps(dict(referee=reference, candidates=paths)))
+grid = [dict(probability=0.25, waypoints=[[5*i, 0, i/2] for i in range(7)]),
+        dict(probability=0.75, waypoints=[[0, 6*i, i] for i in range(4)])]
+Path("grid.json").write_text(json.dumps(dict(referee=reference, candidates=grid)))
 '
     for mix in ordinary rare zero; do
       e2e_cmd --name "score_${mix}" -- env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/score.db" \
@@ -59,6 +62,20 @@ for name, p in [("ordinary", 0.25), ("rare", 2**-50), ("zero", 0)]:
       e2e_assert_json "${mix}_uncovered" /result/per_horizon/2/status not-predicted
       e2e_assert_json "${mix}_unauthorized" /result/execution_authorized false
     done
+
+    e2e_step "sample_times" "Compare the same straight motion sampled at 1 and 2 Hz"
+    e2e_cmd --name score_grid -- env -u FROB_SESSION "FROB_STORE=${E2E_WORK_DIR}/score.db" \
+      "${FROB_BIN}" --no-daemon --json wm dream-vs-referee badas3-test \
+      --clips "${E2E_WORK_DIR}/grid.json" --horizons 0.5,1.5,2,3,4 --tol-m 1 --key score-grid
+    e2e_assert_json grid_trust /result/trust_horizon_s 3
+    e2e_assert_json grid_resolution /result/per_horizon/0/status label-limited
+    e2e_assert_json grid_interpolation /result/per_horizon/1/interpolation linear
+    e2e_assert_json grid_ade /result/per_horizon/1/ade_m 0
+    e2e_assert_json grid_fde /result/per_horizon/1/best_of_k_fde_m 0
+    e2e_assert_json grid_heading /result/per_horizon/1/heading_error_rad 0
+    e2e_assert_json grid_speed /result/per_horizon/1/speed_error_mps 0
+    e2e_assert_json grid_mean_speed /result/per_horizon/1/expected_speed_error_mps 3
+    e2e_assert_json grid_uncovered /result/per_horizon/4/status not-predicted
   fi
   if [ "${1:-}" = "--score-only" ]; then exit 0; fi
 fi

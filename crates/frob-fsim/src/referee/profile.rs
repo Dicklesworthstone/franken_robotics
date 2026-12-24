@@ -386,6 +386,15 @@ impl ContactProfiles {
         }
     }
 
+    /// The profile of a request: [`Self::require`] for the one the caller named (`--contact-profile`),
+    /// else [`Self::choose`].
+    pub fn resolve(&self, named: Option<&str>, needs: &[&str]) -> Result<&ProfileRow, NoProfile> {
+        match named {
+            Some(name) => self.require(name, needs),
+            None => self.choose(needs),
+        }
+    }
+
     /// Read a registry and check it: known schema, every profile in range, unique names, a default
     /// that exists, and failing laws that are laws of the registry.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -830,6 +839,37 @@ mod tests {
         );
         assert_eq!(named("t", &[]), Err(NoProfile::UnknownProfile("t".into())));
         assert_eq!(named("p", &["z"]), Err(NoProfile::UnknownLaw("z".into())));
+    }
+
+    // `sill` exists only with the `referee` feature; the rest of this module does not need it.
+    #[cfg(feature = "referee")]
+    #[test]
+    fn a_request_takes_the_named_profile_or_else_the_chosen_one() {
+        let r = four();
+        let resolved = |named: Option<&str>, needs: &[&str]| {
+            r.resolve(named, needs).map(|row| row.profile.name.as_str())
+        };
+        assert_eq!(
+            resolved(None, &["a"]),
+            Ok("q"),
+            "unnamed: chosen by the laws"
+        );
+        assert_eq!(
+            resolved(None, &[]),
+            Ok("p"),
+            "unnamed, no laws: the default"
+        );
+        assert_eq!(resolved(Some("s"), &["a"]), Ok("s"), "named and passing");
+        assert_eq!(resolved(Some("s"), &[]), Ok("s"), "named, no laws");
+        assert_eq!(
+            resolved(Some("p"), &["a"]),
+            Err(NoProfile::FailsLaw {
+                profile: "p".into(),
+                law: "a".into(),
+                passing: Some("q".into()),
+            }),
+            "named and failing: refused, not replaced by the chosen one"
+        );
     }
 
     // `sill` exists only with the `referee` feature; the rest of this module does not need it.

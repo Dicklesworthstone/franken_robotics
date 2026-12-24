@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use super::*;
 use crate::dispatch::{CommonArgs, InputSchema, Pipeline, Request};
 use crate::envelope::{Outcome, Schema, embedded_registry};
-use crate::registry::{lookup, lookup_schema};
+use crate::registry::{lookup, lookup_input_schema, lookup_schema};
 
 const CART_60: &str = include_str!("../../../../fixtures/flagship/cart-60.xml");
 const CART_75: &str = include_str!("../../../../fixtures/flagship/cart-75.xml");
@@ -231,6 +231,86 @@ fn bad_arguments_are_refused_before_any_run() {
         Err("FROB-REF-802".into()),
         "a cart without a payload site"
     );
+}
+
+/// `--contact-profile` (RC2-12, acceptance 5): a named profile that passes the lip laws is taken as
+/// named; one that fails a lip law is refused with that law and a profile that passes.
+#[test]
+fn a_named_contact_profile_runs_or_is_refused_with_the_law_and_one_that_passes() {
+    let dir = carts();
+    let registry = ContactProfiles::builtin();
+    let checked = |name: &str| {
+        let mut a = args(4);
+        a.push(("contact_profile", text(name)));
+        check(&request(&a), &dir)
+    };
+    let passing = registry.choose(&sill::LAWS).unwrap();
+    let ok = checked(&passing.profile.name).unwrap();
+    assert!(std::ptr::eq(ok.profile, passing), "named and passing");
+
+    let failing = registry
+        .profiles
+        .iter()
+        .find(|row| row.first_failed(&sill::LAWS).is_some())
+        .expect("a registry profile that fails a lip law, as the default does today");
+    let law = failing.first_failed(&sill::LAWS).unwrap();
+    let Err(HandlerFault::Refused { code, fields }) = checked(&failing.profile.name) else {
+        panic!("{} fails {law} and was not refused", failing.profile.name)
+    };
+    assert_eq!(code, "FROB-REF-802");
+    assert_eq!(fields.pointer, "/contact_profile");
+    assert_eq!(fields.observed, failing.profile.name);
+    assert_eq!(
+        fields.required,
+        format!("a contact profile that passes {law}")
+    );
+    assert_eq!(fields.detail.as_deref(), Some("contact-profile-fails-law"));
+    assert!(
+        fields.message.contains(&format!("`{law}`"))
+            && fields
+                .message
+                .contains(&format!("`{}`", passing.profile.name)),
+        "{}",
+        fields.message
+    );
+    assert_eq!(
+        fields.repairs[0].action,
+        format!("--contact-profile {}", passing.profile.name)
+    );
+}
+
+/// Every verb argument named `contact_profile` offers exactly the registry's profiles, so a new
+/// row cannot be left out of one. Eval compare and sim run take it.
+#[test]
+fn every_contact_profile_argument_lists_every_registry_profile() {
+    let registry: Vec<&str> = ContactProfiles::builtin()
+        .profiles
+        .iter()
+        .map(|row| row.profile.name.as_str())
+        .collect();
+    let mut verbs = Vec::new();
+    for entry in crate::registry::VERBS.iter() {
+        let Some(raw) = lookup_input_schema(entry.name) else {
+            continue;
+        };
+        let schema = Tree::parse(raw.as_bytes()).unwrap();
+        let Some(argument) = schema
+            .get("properties")
+            .and_then(|p| p.get("contact_profile"))
+        else {
+            continue;
+        };
+        let offered: Vec<&str> = argument
+            .get("enum")
+            .and_then(Tree::as_array)
+            .unwrap_or_else(|| panic!("{}: properties.contact_profile.enum", entry.name))
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        assert_eq!(offered, registry, "{}", entry.name);
+        verbs.push(entry.name);
+    }
+    assert_eq!(verbs, ["eval.compare", "sim.run"]);
 }
 
 /// One world through `check` and `finish`: the answer fits its schema, and the fixture carts get

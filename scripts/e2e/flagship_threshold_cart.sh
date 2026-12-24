@@ -148,3 +148,13 @@ e2e_expect_refusal FROB-REF-724 5 -- "${FROB_BIN}" eval compare cart-60.urdf "${
   --task sill-crossing --worlds 1 --run-seed 1 --tier referee --json
 e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" eval compare "${A}" "${B}" \
   --task sill-crossing --worlds 4 --world 4 --run-seed 1 --tier referee --json
+# A named profile that fails a lip law (the default does) is refused with the law and a profile that
+# passes (RC2-12, acceptance 5); a name the registry lacks is refused by the input schema.
+e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" eval compare "${A}" "${B}" \
+  --task sill-crossing --worlds 1 --run-seed 1 --tier referee --contact-profile round-newton --json
+e2e_assert_json named_profile_pointer /refusal/pointer /contact_profile
+e2e_assert_json named_profile_law /refusal/required "a contact profile that passes lip.front-0.7"
+e2e_assert_json named_profile_passing /refusal/repairs/0/action "--contact-profile round-pgs-noslip-stiff"
+e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" eval compare "${A}" "${B}" \
+  --task sill-crossing --worlds 1 --run-seed 1 --tier referee --contact-profile round-cone --json
+e2e_assert_json unknown_profile_pointer /refusal/pointer /contact_profile

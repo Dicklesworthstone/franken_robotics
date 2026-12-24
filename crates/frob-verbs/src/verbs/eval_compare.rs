@@ -10,9 +10,10 @@
 //! world re-run alone gives the same digest. A crossing depends on the lip laws of the
 //! engine-truth battery ([`sill::LAWS`]), so the comparison runs under the first contact profile of
 //! the registry's order that passes all of them, and its answer names that profile with its failing
-//! laws and open defects (RC2-12, step 4). Every world runs at that profile's step and at half of
-//! it; a world whose outcome differs between them is `unresolved`, and a run the engine refuses is
-//! `unknown`. Neither counts as a pass or a fail.
+//! laws and open defects (RC2-12, step 4). `--contact-profile` names one instead; a profile that
+//! fails one of those laws is refused with the law and a profile that passes it. Every world runs
+//! at that profile's step and at half of it; a world whose outcome differs between them is
+//! `unresolved`, and a run the engine refuses is `unknown`. Neither counts as a pass or a fail.
 
 // Handlers return frob-core's public `Refusal` envelope unboxed, as the other verbs do.
 #![allow(clippy::result_large_err)]
@@ -29,7 +30,7 @@ use frob_core::fork::WorldAddr;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_fsim::referee::Rational;
-use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
+use frob_fsim::referee::profile::{ContactProfiles, NoProfile, ProfileRow};
 use frob_fsim::referee::sill::{self, Cart, SillOutcome, SillWorld};
 
 use super::sim_run::read_robot_file;
@@ -78,6 +79,33 @@ fn bad_input(field: &str, observed: &str, required: &str) -> HandlerFault {
     refused("FROB-REF-802", fields)
 }
 
+/// `--contact-profile` named a profile that fails a law the sill task needs, or one the registry
+/// does not have (RC2-12, acceptance 5). The refusal names the law and a profile that passes it.
+fn profile_refused(name: &str, why: &NoProfile) -> HandlerFault {
+    let mut fields = argument_fields("contact_profile", &why.to_string());
+    fields.observed = name.into();
+    fields.repairs = vec![Repair::new(
+        "Leave out --contact-profile to run under the profile the registry's order gives.",
+    )];
+    match why {
+        NoProfile::FailsLaw { law, passing, .. } => {
+            fields.required = format!("a contact profile that passes {law}");
+            fields.detail = Some("contact-profile-fails-law".into());
+            if let Some(passing) = passing {
+                fields.repairs.insert(
+                    0,
+                    Repair::with_detail(
+                        format!("--contact-profile {passing}"),
+                        format!("passes {}", sill::LAWS.join(", ")),
+                    ),
+                );
+            }
+        }
+        _ => fields.required = "a contact profile of registries/contact_profiles.toml".into(),
+    }
+    refused("FROB-REF-802", fields)
+}
+
 fn unavailable(field: &str, observed: &str, required: &str) -> HandlerFault {
     let mut fields = argument_fields(field, "not implemented in this build");
     fields.observed = observed.into();
@@ -99,7 +127,8 @@ struct Arm {
 struct Checked {
     baseline: Arm,
     candidate: Arm,
-    /// The profile of the registry's order that passes [`sill::LAWS`] (RC2-12, step 4).
+    /// The profile `--contact-profile` named, else the first of the registry's order that passes
+    /// [`sill::LAWS`] (RC2-12, step 4).
     profile: &'static ProfileRow,
     steps: [Rational; 2],
     start: &'static str,
@@ -192,9 +221,15 @@ fn check(req: &ResolvedRequest, root: &Path) -> Result<Checked, HandlerFault> {
     };
     let baseline = arm(req, "baseline", root)?;
     let candidate = arm(req, "candidate", root)?;
+    let named = string("contact_profile");
     let profile = ContactProfiles::builtin()
-        .choose(&sill::LAWS)
-        .map_err(|e| unmapped(format!("the sill task has no contact profile: {e}")))?;
+        .resolve(named, &sill::LAWS)
+        .map_err(|e| match (named, e) {
+            (Some(name), e @ (NoProfile::FailsLaw { .. } | NoProfile::UnknownProfile(_))) => {
+                profile_refused(name, &e)
+            }
+            (_, e) => unmapped(format!("the sill task has no contact profile: {e}")),
+        })?;
     let half = Rational::new(profile.profile.step.num(), 2 * profile.profile.step.den())
         .ok_or_else(|| unmapped("the contact profile's step has no half"))?;
     Ok(Checked {

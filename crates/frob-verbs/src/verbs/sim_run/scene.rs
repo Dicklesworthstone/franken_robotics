@@ -16,7 +16,7 @@ use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::BUILT_UNDER;
-use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
+use frob_fsim::referee::profile::{ContactProfile, ContactProfiles, ProfileRow};
 use frob_fsim::referee::scene::{
     FLOOR_PRIORITY, FrictionSource, GroundFriction, LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S,
     SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions, SceneRobot,
@@ -134,12 +134,20 @@ fn prepare_at(
     );
     let floor = string("scene").map(floor_friction).transpose()?;
     let hold = string("hold");
+    let profile = &contact_profile(string("contact_profile"))?.profile;
     let Prepared {
         mut scene,
         control,
         ground,
         servos,
-    } = prepare(&file, is_mjcf, robot == Some(SceneRobot::G1), floor, hold)?;
+    } = prepare(
+        &file,
+        is_mjcf,
+        robot == Some(SceneRobot::G1),
+        floor,
+        hold,
+        profile,
+    )?;
 
     let facts = scene.facts().clone();
     // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
@@ -482,6 +490,9 @@ fn finish_scene(
     if let Some(hold) = hold.as_deref() {
         argv.extend(["--hold", hold]);
     }
+    if let Some(name) = req.args.get("contact_profile").and_then(Tree::as_str) {
+        argv.extend(["--contact-profile", name]);
+    }
     argv.push("--json");
     let argv = argv.into_iter().map(text).collect();
     let produced = Produced {
@@ -539,6 +550,21 @@ struct Totals {
     dissipated: f64,
     numerical_loss: f64,
     residual: f64,
+}
+
+/// The profile `--contact-profile` names, else the registry's default. `sim run` names no laws
+/// (RC2-12, step 4), so every profile of the registry may run; its answer lists the laws it fails.
+fn contact_profile(named: Option<&str>) -> Result<&'static ProfileRow, HandlerFault> {
+    ContactProfiles::builtin()
+        .resolve(named, &[])
+        .map_err(|e| match named {
+            Some(name) => bad_input(
+                "contact_profile",
+                name,
+                "a contact profile of registries/contact_profiles.toml",
+            ),
+            None => unmapped(e),
+        })
 }
 
 /// The registry row of the profile a run was solved with, so that the answer can print the laws it
@@ -635,8 +661,12 @@ fn prepare(
     stands_as_loaded: bool,
     floor: Option<f64>,
     hold: Option<&str>,
+    profile: &ContactProfile,
 ) -> Result<Prepared, HandlerFault> {
-    let options = SceneOptions::default();
+    let options = SceneOptions {
+        profile: profile.clone(),
+        ..SceneOptions::default()
+    };
     let mut scene = if is_mjcf {
         RefereeScene::from_mjcf(file, &options)
     } else {

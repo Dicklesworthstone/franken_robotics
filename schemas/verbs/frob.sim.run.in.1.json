@@ -19,7 +19,8 @@
     },
     "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
     "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 1},
-    "perturb_ulp": {"const": "q0"}
+    "perturb_ulp": {"const": "q0"},
+    "contact_profile": {"enum": ["mjcf-silent", "round-newton", "round-newton-impratio100", "round-pgs-noslip", "round-newton-impratio100-stiff", "round-pgs-noslip-stiff"], "description": "Contact settings to solve with, a profile of registries/contact_profiles.toml. Without it, the registry's default. Only a robot scene takes it: a robot file, quadruped-12, or g1 with scene or hold."}
   },
   "additionalProperties": false,
   "examples": [{"design": "g1", "tier": "referee"}, {"design": "g1", "tier": "referee", "scene": "flat", "hold": "home"}]

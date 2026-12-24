@@ -246,6 +246,70 @@ fn g1_stands_on_the_floor_and_the_answer_fits_its_schema() {
     schema.validate(result).unwrap();
 }
 
+/// `--contact-profile` (RC2-12, acceptance 5): `sim run` names no laws, so any registry profile
+/// runs. The answer names the one solved with, with its digest, failing laws and defects, and the
+/// run is another one than under the default.
+#[test]
+fn a_named_contact_profile_is_solved_with_and_named_in_the_answer() {
+    let dir = scratch();
+    fs::write(dir.join("slider.xml"), SLIDER).unwrap();
+    let registry = ContactProfiles::builtin();
+    let named = registry
+        .profiles
+        .iter()
+        .rev()
+        .find(|row| row.profile.name != registry.default)
+        .expect("a registry profile other than the default");
+    let unnamed = [
+        ("design", "slider.xml"),
+        ("scene", "flat:0.4"),
+        ("seconds", "0.1"),
+    ];
+    let mut args = unnamed.to_vec();
+    args.push(("contact_profile", &named.profile.name));
+    let envelope = try_run(&dir, &args).unwrap();
+    let answer = result(&envelope);
+    assert_eq!(
+        string(answer, "scene/contact_profile/name"),
+        named.profile.name
+    );
+    assert_eq!(
+        string(answer, "scene/contact_profile/digest"),
+        named.profile.digest()
+    );
+    let listed = |path: &str| -> Vec<String> {
+        at(answer, path)
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|t| t.as_str().expect("text").to_owned())
+            .collect()
+    };
+    assert_eq!(
+        listed("scene/contact_profile/failing_laws"),
+        named.failing_laws
+    );
+    assert_eq!(listed("scene/contact_profile/defects"), named.defects);
+    let recorded = listed("recorded_command");
+    assert!(
+        recorded
+            .windows(2)
+            .any(|w| w[0] == "--contact-profile" && w[1] == named.profile.name),
+        "the recorded command runs the same profile again: {recorded:?}"
+    );
+    let plain = try_run(&dir, &unnamed).unwrap();
+    let plain = result(&plain);
+    assert_eq!(
+        string(plain, "scene/contact_profile/name"),
+        registry.default
+    );
+    assert_ne!(
+        string(plain, "run"),
+        string(answer, "run"),
+        "the profile is part of the run's identity"
+    );
+}
+
 #[test]
 fn control_a_g1_that_holds_nothing_falls() {
     let args = [("design", "g1"), ("scene", "flat")];
@@ -306,7 +370,8 @@ fn an_old_flat_episode_is_preserved_without_a_determinism_finding() {
         panic!("unexpected replay in an empty directory")
     };
     // Recreate the pre-RC2-49 manifest independently, then actually solve the old mix.
-    let mut old = prepare(SLIDER, true, false, None, Some("home")).unwrap();
+    let default = ContactProfile::default_profile();
+    let mut old = prepare(SLIDER, true, false, None, Some("home"), &default).unwrap();
     old.scene.add_ground_with_priority(-0.05, 0.8, 0).unwrap();
     let stack = stack_identity_tree(&BUILT_UNDER);
     let ground = object([("height_m", num(-0.05)), ("friction", num(0.8))]);

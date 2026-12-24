@@ -58,6 +58,17 @@
       "type": "string",
       "pattern": "^(0|[1-9][0-9]{0,19})$",
       "x-frob-int-type": "u64str"
+    },
+    "contact_profile": {
+      "enum": [
+        "mjcf-silent",
+        "round-newton",
+        "round-newton-impratio100",
+        "round-pgs-noslip",
+        "round-newton-impratio100-stiff",
+        "round-pgs-noslip-stiff"
+      ],
+      "description": "Contact settings to solve every world with, a profile of registries/contact_profiles.toml. Without it, the first profile of the registry's order that passes the lip laws the sill task needs. A profile that fails one of them is refused, naming the law and a profile that passes."
     }
   },
   "additionalProperties": false,

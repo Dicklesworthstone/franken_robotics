@@ -120,6 +120,15 @@ if [ -z "${E2E_PLANT_FAILURE:-}" ] || e2e_plant floor-priority; then
     "${FROB_BIN}" sim run rubber.xml --scene flat --hold home --seconds 0.1 --tier referee --key rubber --no-daemon
   e2e_assert_eq rubber_notice "$(tail -n 1 "${E2E_LAST_STDOUT}")" \
     "Requested floor friction 0.8. Contacts used 0.5 (robot)."
+  # A named contact profile is solved with and named (RC2-12). round-pgs-noslip passes the
+  # stopping law as well, so the box still stops at v squared over twice mu g.
+  record_load smooth_pgs
+  e2e_cmd --name smooth_pgs -- env "FROB_STORE=${E2E_WORK_DIR}/slides.db" \
+    "${FROB_BIN}" sim run slider.xml --scene flat:0.4 --hold home --seconds 1.5 \
+    --tier referee --contact-profile round-pgs-noslip --key smooth_pgs --json --no-daemon
+  e2e_assert_json smooth_pgs_profile /result/scene/contact_profile/name round-pgs-noslip
+  e2e_assert_close smooth_pgs_distance "$(e2e_get /result/scene/base/displacement_xy_m)" \
+    "$(python3 -c 'print(2.0**2 / (2 * 0.4 * 9.81))')" rel 0.02 m
 fi
 
 e2e_step g1 "The G1 stands on a flat floor for 2 s"
@@ -206,6 +215,8 @@ refuse_clean broken_xml FROB-REF-802 3 c.db broken.xml --key refused
 refuse_clean urdf_no_home FROB-REF-802 3 c.db quadruped12.urdf --key refused --hold home
 refuse_clean symlink_escape FROB-REF-734 5 c.db link.xml --key refused
 refuse_clean parent_escape FROB-REF-734 5 c.db ../quadruped12.xml --key refused
+# g1 alone solves no contact, so a contact profile would change nothing (RC2-12).
+refuse_clean g1_alone_profile FROB-REF-802 3 c.db g1 --contact-profile round-newton --key refused
 # A refused request leaves its key free: the corrected one runs under the same key and settles 1 meter row.
 before_corrected="$(meter_rows "${E2E_WORK_DIR}/c.db")"
 sim refused c.db quadruped12.xml --hold home --seconds 0.1
@@ -223,6 +234,9 @@ e2e_assert_json fixture_home_observed /refusal/observed home
 refuse_clean fixture_joint FROB-REF-802 3 fixture.db "${fixture[@]}" --hold hip=0.1
 e2e_assert_json fixture_joint_pointer /refusal/pointer /hold
 e2e_assert_json fixture_joint_observed /refusal/observed hip=0.1
+# The fixture brings its own world, which the contact profiles do not apply to (RC2-12).
+refuse_clean fixture_profile FROB-REF-802 3 fixture.db "${fixture[@]}" --contact-profile round-newton
+e2e_assert_json fixture_profile_pointer /refusal/pointer /contact_profile
 
 fixture_db="${E2E_WORK_DIR}/fixture.db"
 e2e_cmd --name fixture_corrected -- env "FROB_STORE=${fixture_db}" \

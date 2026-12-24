@@ -48,6 +48,59 @@ fn field<'a>(result: &'a Tree, name: &str) -> &'a str {
     result.get(name).and_then(Tree::as_str).unwrap()
 }
 
+/// A robot scene takes `--contact-profile`; the runs that would ignore it refuse it (RC2-12).
+#[test]
+fn a_contact_profile_is_refused_by_the_runs_that_would_ignore_it() {
+    let entry = lookup("sim.run").unwrap();
+    let refusals = embedded_registry().unwrap();
+    let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+    let schema = entry.input_schema_with_common_fields_json(raw).unwrap();
+    let schema = InputSchema::compile_for(entry, &schema, refusals).unwrap();
+    let pipeline = Pipeline::new(
+        vec![*entry],
+        [("sim.run".to_owned(), schema)].into(),
+        refusals.clone(),
+    );
+    let applies = |args: &[(&str, &str)]| {
+        let mut members = vec![("tier".to_owned(), text("referee"))];
+        members.extend(args.iter().map(|(k, v)| ((*k).to_owned(), text(v))));
+        let req = Request::new("sim.run", Tree::Obj(members));
+        let req = pipeline.prepare(&req).unwrap().unwrap();
+        super::super::contact_profile_applies(&req).map_err(|fault| match fault {
+            HandlerFault::Refused { code, fields } => (code, fields.pointer, fields.observed),
+            other => panic!("not a refusal: {other:?}"),
+        })
+    };
+    let refusal = Err((
+        "FROB-REF-802".to_owned(),
+        "/contact_profile".to_owned(),
+        "round-pgs-noslip".to_owned(),
+    ));
+    let profile = ("contact_profile", "round-pgs-noslip");
+    assert_eq!(applies(&[("design", "g1"), profile]), refusal, "g1 alone");
+    assert_eq!(
+        applies(&[
+            ("design", "two-latch"),
+            ("controller", "fixture:latch-in-law"),
+            ("task", "two-latch"),
+            profile
+        ]),
+        refusal,
+        "a controller fixture"
+    );
+    assert_eq!(
+        applies(&[("design", "g1"), ("scene", "flat"), profile]),
+        Ok(())
+    );
+    assert_eq!(
+        applies(&[("design", "g1"), ("hold", "home"), profile]),
+        Ok(())
+    );
+    assert_eq!(applies(&[("design", "quadruped-12"), profile]), Ok(()));
+    assert_eq!(applies(&[("design", "robot.xml"), profile]), Ok(()));
+    assert_eq!(applies(&[("design", "g1")]), Ok(()), "no profile named");
+}
+
 #[test]
 fn chunk_boundaries_m0() {
     assert_eq!(

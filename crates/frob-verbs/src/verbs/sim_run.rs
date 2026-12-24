@@ -44,7 +44,33 @@ fn is_robot_file(design: &str) -> bool {
     design.ends_with(".xml") || design.ends_with(".urdf")
 }
 
+/// `--contact-profile` sets the contact of a robot scene, so only a scene takes it: a robot file,
+/// quadruped-12, or g1 with `--scene` or `--hold` (RC2-12). g1 alone solves no contact, and a
+/// controller fixture brings its own world, which the profiles do not apply to. Either would ignore
+/// the profile, so it is refused instead.
+fn contact_profile_applies(req: &ResolvedRequest) -> Result<(), HandlerFault> {
+    let string = |name| req.args.get(name).and_then(crate::envelope::Tree::as_str);
+    let Some(name) = string("contact_profile") else {
+        return Ok(());
+    };
+    let fixture = string("controller").is_some() || string("task").is_some();
+    let g1_alone =
+        string("design") == Some("g1") && string("scene").is_none() && string("hold").is_none();
+    if !(fixture || g1_alone) {
+        return Ok(());
+    }
+    let mut fields = argument_fields(
+        "contact_profile",
+        "only a robot scene runs under a contact profile; this run would ignore it",
+    );
+    fields.observed = name.into();
+    fields.required =
+        "a robot scene: a robot file, quadruped-12, or g1 with --scene or --hold".into();
+    Err(refused("FROB-REF-802", fields))
+}
+
 fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
+    contact_profile_applies(req)?;
     let string = |name| req.args.get(name).and_then(crate::envelope::Tree::as_str);
     if string("controller").is_some() || string("task").is_some() {
         #[cfg(feature = "referee")]

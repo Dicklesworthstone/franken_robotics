@@ -74,6 +74,10 @@ const REHEARSAL_HELD_ADR: &str = "docs/adr/rehearsal-not-fired.md";
 /// listed here will fail `m2_no_gpu` with `device-only-gate-in-m2` (`RC-49`).
 pub const M2_NO_GPU_VARIANT_GATES: &[(&str, &str)] = &[
     (
+        "GATE-CHRON-04",
+        "Device part of the chunk protocol: no admitted, ratified device",
+    ),
+    (
         "GATE-SPARK-02",
         "CPU against each device: no admitted, ratified device",
     ),

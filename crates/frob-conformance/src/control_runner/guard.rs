@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use frob_core::registry::toml::{self, Value as TomlValue};
-use frob_core::testkit::registry::{ControlKind, Controls};
+use frob_core::testkit::registry::{ControlKind, ControlState, Controls};
 
 use super::mutation::{load_crate_planted_catalog, resolve_crate_and_feature};
 use super::{detect_annex_workspace, is_not_yet_due};
@@ -146,6 +146,10 @@ pub fn check_mutation_guard(
             continue;
         };
         controls_checked += 1;
+        // The mutant of an obligation, or of a control due later (N38a-15 leaves owner sites
+        // unbound until M2), may not exist yet. The control runner reports the row as an
+        // obligation or not-yet-due, so its missing feature is reported once it is runnable.
+        let awaited = ctrl.state == ControlState::Obligation || is_not_yet_due(ctrl, run_milestone);
 
         let uses_planted = manifest.features.contains_key("planted");
         let declared_as_feature = manifest.features.contains_key(&feat_name);
@@ -157,7 +161,7 @@ pub fn check_mutation_guard(
                 .map(|cat| cat.contains(&feat_name))
                 .unwrap_or(false);
             if !in_catalog {
-                if is_not_yet_due(ctrl, run_milestone) {
+                if awaited {
                     continue;
                 }
                 violations.push(GuardViolation {
@@ -209,10 +213,7 @@ pub fn check_mutation_guard(
         }
 
         if !declared_as_feature {
-            // A control due after the run milestone may still await its owner's mutant
-            // (N38a-15 leaves owner sites unbound until M2). The control runner reports it
-            // not-yet-due, so its missing feature is reported once it falls due.
-            if is_not_yet_due(ctrl, run_milestone) {
+            if awaited {
                 continue;
             }
             violations.push(GuardViolation {

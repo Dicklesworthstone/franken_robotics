@@ -74,6 +74,10 @@ use frob_conformance::register::{
     GateRow, Part, Recorded, Register, Status, ValidationContext, Violation, load as load_register,
     parse_register_bytes, validate as validate_register,
 };
+use frob_conformance::tiers::{
+    ControlRunOutcome, GauntletReceipt, ReceiptControl, ReceiptCounts, ReceiptEntry, ReceiptGate,
+    ReceiptMeasured, Site, Tier,
+};
 use frob_core::id::hash_blob;
 use frob_core::proof::ProofKind;
 use frob_core::registry::toml::{self as frob_toml, Fields};
@@ -1045,6 +1049,67 @@ fn commit_receipt(root: &Path, body: &str) -> String {
     hex
 }
 
+/// Commits a synthetic failing receipt of GATE-REFLEX-02. A bet's verdict reads the cited
+/// receipt, so a failed part without one leaves BET-06 untested instead of falsified.
+fn commit_failed_reflex_receipt(root: &Path, fraction: &str) -> String {
+    let gate = "GATE-REFLEX-02".to_owned();
+    let receipt = GauntletReceipt {
+        schema: "frob.gauntlet.receipt/1".to_owned(),
+        tier: Tier::G1KnownAnswers,
+        filter: format!("gate:{gate}"),
+        commit: COMMIT_SHA.to_owned(),
+        dirty: false,
+        toolchain: "test".to_owned(),
+        fingerprint: "test-host".to_owned(),
+        seed: 42,
+        profile: "dev".to_owned(),
+        started: "2026-12-22T00:00:00Z".to_owned(),
+        wall_ms: 12,
+        entries: vec![ReceiptEntry {
+            id: "ka:rc48".to_owned(),
+            site: Site::Host,
+            outcome: "fail".to_owned(),
+            measured: Some(ReceiptMeasured {
+                class: Some("quadruped".to_owned()),
+                parity: None,
+                name: "baseline_traverse_fraction".to_owned(),
+                value: fraction.to_owned(),
+                unit: "fraction".to_owned(),
+                threshold: ">= 0.80".to_owned(),
+            }),
+            first_diff: None,
+            determinism: None,
+            synthetic: false,
+            reduced: None,
+        }],
+        controls: vec![ReceiptControl {
+            id: "NC-2598".to_owned(),
+            gate: gate.clone(),
+            outcome: ControlRunOutcome::Caught,
+        }],
+        gates: vec![ReceiptGate {
+            id: gate,
+            line: "fail".to_owned(),
+            reduced: None,
+        }],
+        counts: ReceiptCounts {
+            known_answers: None,
+            pass: 0,
+            fail: 1,
+            refused: 0,
+            skipped: 0,
+            obligations: 0,
+        },
+        session: "session:reviewer".to_owned(),
+        stack_receipt: frob_core::stack::BUILT_UNDER.receipt.to_string(),
+        stack_dev: false,
+        build_identity: "depgraph-receipt".to_owned(),
+        planted: None,
+    };
+    let bytes = receipt.to_canonical_bytes().expect("serialize receipt");
+    commit_receipt(root, bytes.as_str())
+}
+
 fn synthetic_controls(caught: bool) -> Controls {
     let toml = format!(
         "schema = \"frob.gauntlet.controls/1\"\n\
@@ -1728,21 +1793,21 @@ recorded = { date = \"\", session = \"\", implemented_by = \"\" }
             let bets = BetRegister::from_path(&ws.join(BETS_REGISTRY_PATH)).expect("load bets");
             let mut reg = load_register(&ws.join(GATES_PATH)).expect("load gates.toml");
             if apply_defect {
+                let receipt = commit_failed_reflex_receipt(&scratch, "0.72");
                 let g = reg
                     .gates
                     .iter_mut()
                     .find(|g| g.id == "GATE-REFLEX-02")
                     .expect("GATE-REFLEX-02");
-                if let Some(p) = g.parts.iter_mut().find(|p| p.milestone == "M3") {
-                    p.status = Status::Fail;
-                    p.measured = "0.72".to_owned();
-                } else if let Some(p) = g.parts.first_mut() {
-                    p.status = Status::Fail;
-                    p.measured = "0.72".to_owned();
-                }
+                let at = g.parts.iter().position(|p| p.milestone == "M3");
+                let p = &mut g.parts[at.unwrap_or(0)];
+                p.status = Status::Fail;
+                p.measured = "0.72".to_owned();
+                p.receipt = receipt;
             }
             let ctrls = Controls::default();
             let opts = ExitQueryOptions {
+                root: Some(&scratch),
                 bets: Some(&bets),
                 check_bet_ledgers: true,
                 ..ExitQueryOptions::default()
@@ -2609,8 +2674,9 @@ fn mutants_touch_scratch_only() {
 
     for spec in REGISTER_CONTROLS_TABLE {
         if spec.catching_bead_closed {
-            let err = run_closed_operation(&ws, spec.operation, true)
-                .expect_err("closed mutant must fail on scratch copy");
+            let Err(err) = run_closed_operation(&ws, spec.operation, true) else {
+                panic!("{} ({}) passes on its scratch copy", spec.cx_id, spec.plant);
+            };
             assert_eq!(err, spec.expected_reason, "{}", spec.cx_id);
         }
     }

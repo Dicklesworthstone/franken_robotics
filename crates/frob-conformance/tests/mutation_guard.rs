@@ -99,6 +99,67 @@ fn conformance_crate_release_compile_fail() {
     );
 }
 
+/// An obligation says that its mutant does not exist yet. A runnable control has no such excuse,
+/// whether its crate declares one feature per defect or lists them in `src/planted.rs`.
+#[test]
+fn only_an_obligation_may_miss_its_mutant() {
+    for (state, violations) in [("obligation", 0), ("runnable", 1)] {
+        for planted in ["", "planted = [\"conformance\"]\n"] {
+            let ws = scratch_dir(&format!("missing_mutant_{state}"));
+            let owner = ws.join("crates/frob-actuate");
+            fs::create_dir_all(owner.join("src")).expect("mkdir owner");
+            fs::create_dir_all(ws.join("crates/frob-conformance/registry")).expect("mkdir reg");
+            fs::write(
+                ws.join("crates/frob-conformance/registry/controls.toml"),
+                format!(
+                    r#"schema = "frob.gauntlet.controls/1"
+
+[[control]]
+id = "NC-0412"
+seed = "CX-262"
+gate = ["GATE-ARENA-04"]
+kind = "mutation"
+target = "frob-actuate::stage::integrate"
+defect = "explicit Euler"
+expect = "spectral radius 1.497"
+feature = "cx-262"
+due = "M0"
+state = "{state}"
+"#
+                ),
+            )
+            .expect("write controls");
+            fs::write(
+                owner.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = \"frob-actuate\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+                     [features]\nconformance = []\n{planted}"
+                ),
+            )
+            .expect("write owner manifest");
+            fs::write(
+                owner.join("src/lib.rs"),
+                "#[cfg(all(feature = \"conformance\", not(debug_assertions)))]\n\
+                 compile_error!(\"frob-actuate: conformance is not for release builds\");\n",
+            )
+            .expect("write owner lib.rs");
+            fs::write(
+                owner.join("src/planted.rs"),
+                "pub const CATALOG: &[&str] = &[];\n",
+            )
+            .expect("write empty catalogue");
+            let report = check_mutation_guard(&ws, false).expect("check the scratch workspace");
+            let missing = report
+                .violations
+                .iter()
+                .filter(|v| v.rule == "feature-missing" && v.feature == "cx-262")
+                .count();
+            assert_eq!(missing, violations, "{state} {planted:?}: {report:?}");
+            assert_eq!(report.violations.len(), violations, "{state}: {report:?}");
+        }
+    }
+}
+
 #[test]
 fn product_binary_with_conformance_rejected() {
     let ws = scratch_dir("prod_bin_guard");

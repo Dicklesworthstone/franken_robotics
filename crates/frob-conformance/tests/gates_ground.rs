@@ -2206,10 +2206,11 @@ state = "runnable"
             measured: Some(ReceiptMeasured {
                 class: None,
                 parity: None,
-                name: "form_a_cell_band".to_owned(),
-                value: "0.07 s (n=20, level=0.90)".to_owned(),
-                unit: "s".to_owned(),
-                threshold: "first real cell scored on sealed real data".to_owned(),
+                // The quantity BET-28 reads here, so that only the origin is wrong.
+                name: "coverage_shortfall_below_nominal".to_owned(),
+                value: "0.02".to_owned(),
+                unit: "fraction".to_owned(),
+                threshold: "<= 0.06 (n=20, level=0.90)".to_owned(),
             }),
             first_diff: None,
             determinism: Some(DetClass::D0Exact),

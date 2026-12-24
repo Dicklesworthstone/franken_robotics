@@ -486,7 +486,8 @@ fn parse_milestone(m: &str) -> Option<u32> {
 /// - the modules those binaries include with `#[path = "..."]`, directly or through another
 ///   included module (`g0_laws.rs` → `support/g0_table.rs` → `support/c01.rs`);
 /// - the library modules under `crates/frob-conformance/src` that build or extend a
-///   `TierTable` (`tiers/builtins.rs`, `status_accounting.rs`, …).
+///   `TierTable` (`tiers/builtins.rs`, `status_accounting.rs`, …), or that add rows to the
+///   `&mut Vec<Entry>` another module puts into one (`control_runner/admission/hand.rs`).
 ///
 /// A support file that no tier binary reaches binds nothing.
 fn runner_entry_sources(root: &Path) -> BTreeSet<PathBuf> {
@@ -525,7 +526,10 @@ fn runner_entry_sources(root: &Path) -> BTreeSet<PathBuf> {
     );
     for p in lib {
         if p.extension().and_then(|s| s.to_str()) == Some("rs")
-            && fs::read_to_string(&p).is_ok_and(|src| strip_rust(&src, true).contains("TierTable"))
+            && fs::read_to_string(&p).is_ok_and(|src| {
+                let clean = strip_rust(&src, true);
+                clean.contains("TierTable") || clean.contains("&mut Vec<Entry>")
+            })
         {
             sources.insert(p);
         }
@@ -1479,10 +1483,22 @@ fn runner_entries_follow_tier_includes_and_lib_tables() {
         "pub fn extend(t: TierTable) -> TierTable { let _ = (\"ka:bd042-ka-903@auditor\", \"NC-0904\"); t }\n",
     )
     .expect("write lib table");
+    fs::write(
+        src.join("tiers/rows.rs"),
+        "pub fn extend(rows: &mut Vec<Entry>) { rows.push(Entry { controls: &[\"NC-0908\"], ..x() }) }\n",
+    )
+    .expect("write lib rows");
     fs::write(src.join("notes.rs"), "pub const NOTE: &str = \"KA-905\";\n")
         .expect("write unrelated lib file");
     let entries = collect_runner_entries(&ws);
-    for bound in ["KA-901", "bd042-ka-903", "NC-0904", "KA-906", "KA-907"] {
+    for bound in [
+        "KA-901",
+        "bd042-ka-903",
+        "NC-0904",
+        "KA-906",
+        "KA-907",
+        "NC-0908",
+    ] {
         assert!(
             entries.contains(bound),
             "{bound} must count as bound: {entries:?}"

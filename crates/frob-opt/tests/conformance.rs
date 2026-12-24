@@ -38,6 +38,24 @@ fn n23b_35_cx511_forty_design_rung_rejects_k2_and_accepts_k3() {
 }
 
 #[test]
+fn selecting_rung_requires_finite_regret_only_at_the_requested_cut() {
+    let predicted = [7., 9., 8., 6., 5., 4.];
+    for loss in [f64::from_bits(1), 1e-9, 1e308, f64::MAX] {
+        let truth = [loss, 0., -1., -2., -3., -4.];
+        let cut = finalist_check(&truth, &predicted, 2, 1, 0.7, 0.0).unwrap();
+        assert!(!cut.winner.winner_contained);
+        assert_eq!(cut.winner.retained_regret, loss);
+    }
+
+    let truth = [1e308, -9.9e307, -1e308, -1.01e308, -1.1e308, -1.2e308];
+    assert!(finalist_check(&truth, &predicted, 2, 1, 0.7, 0.0).is_none());
+    assert!(winner_check(&truth, &predicted, 2, 0.7, 0.0).is_none());
+    let kept = finalist_check(&truth, &predicted, 3, 1, 0.7, 0.0).unwrap();
+    assert!(kept.admissible);
+    assert_eq!(kept.winner.retained_regret, 0.0);
+}
+
+#[test]
 fn finalist_check_counts_the_whole_true_tie_in_any_input_order() {
     let truth = [9.0, 8.0, 8.0, 7.0, 6.0, 5.0];
     let predicted = [9.0, 8.0, 6.0, 7.0, 5.0, 4.0];

@@ -66,6 +66,8 @@ pub fn kendall_tau(true_scores: &[f64], predicted_scores: &[f64]) -> Option<f64>
 /// 1. `kendall_tau >= min_tau`
 /// 2. True #1 design is contained inside the retained top `k` (`winner_contained`)
 /// 3. Regret `(true_best - best_retained_true) <= max_regret`
+///
+/// Returns `None` for invalid inputs or a regret outside the finite binary64 range.
 #[must_use]
 pub fn winner_check(
     true_scores: &[f64],
@@ -80,6 +82,7 @@ pub fn winner_check(
 /// Audit the top `m` true designs at predicted retention `k` (higher scores are better).
 /// All designs tied with the m-th true score are finalists. In a predicted tie the
 /// non-finalists come first, so the last finalist occupies the worst rank of its group.
+/// Returns `None` for invalid inputs or a regret outside the finite binary64 range.
 #[must_use]
 pub fn finalist_check(
     true_scores: &[f64],
@@ -149,7 +152,11 @@ pub fn finalist_check(
         .iter()
         .map(|&idx| true_scores[idx])
         .fold(f64::NEG_INFINITY, f64::max);
-    let retained_regret = (true_best - best_retained_true).max(0.0);
+    // Finite scores of opposite signs can overflow at a cut that loses the winner.
+    let retained_regret = true_best - best_retained_true;
+    if !retained_regret.is_finite() {
+        return None;
+    }
 
     let refusal_reason = if tau < min_tau {
         Some("kendall-tau-below-threshold")

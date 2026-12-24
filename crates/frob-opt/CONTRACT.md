@@ -18,7 +18,7 @@ Layer 4, Rank 7 — Decision plane — Tier Solid+Frontier (§28, `N28b`/`N28c`/
 ## Invariants
 
 - **Prefix-verified first-change (`N28b-02`):** Non-monotone edit histories such as `(pass, fail, pass, pass, pass, fail)` report the true earliest failing edit (`index 1`) rather than a binary-search bracket around the last transition.
-- **Winner-containment & regret cut (`N23b-35:cx-511`):** High Kendall tau never overrides a retention cutoff `k` that discards the true #1 design or breaches the regret threshold.
+- **Winner-containment & regret cut (`N23b-35:cx-511`):** High Kendall tau never overrides a retention cutoff `k` that discards the true #1 design or breaches the regret threshold. Both checks return `None` if the loss at this cut exceeds the finite binary64 range.
 - **Finalist containment.** `winner_check` accepts any tied winner at the winner gate. `finalist_check` also requires every design tied with or above the m-th true score. Recall uses the size of this expanded set. Predicted ties place non-finalists first to measure the worst cut.
 - **Defensive mixture & weight-product guard (`N24c-31`):** Zero or negative defensive mixture `eps <= 0` is refused; realized sample variance is reported alongside forecast variance; composing item-bank weights with tier-correction weights is refused fail-closed (`refuse_with_tier_correction`).
 - **Curve-unfit refusal (`N28c-35`):** Fits failing the residual/R^2 threshold return `CurveFitOutcome::CurveUnfit` rather than an extrapolated `J_inf`.

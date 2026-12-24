@@ -60,9 +60,9 @@ fn num_i64(n: impl ToString) -> Tree {
     Tree::Num(n.to_string())
 }
 
-fn num_f64(v: f64) -> Tree {
-    let clean = if !v.is_finite() || v == 0.0 { 0.0 } else { v };
-    let rounded = (clean * 1_000_000.0).round() / 1_000_000.0;
+// Only the bounded correlations, intervals and recall use six decimal places.
+fn rounded_fraction(v: f64) -> Tree {
+    let rounded = (v * 1_000_000.0).round() / 1_000_000.0;
     let final_v = if rounded == 0.0 { 0.0 } else { rounded };
     Tree::Num(format!("{final_v}"))
 }
@@ -465,7 +465,11 @@ fn validate_pair(pair: &str) -> Result<(), HandlerFault> {
 }
 
 fn prepare(req: &ResolvedRequest, _ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
-    let prepared = check_request(req, Path::new("."))?;
+    prepare_in(req, Path::new("."))
+}
+
+fn prepare_in(req: &ResolvedRequest, root: &Path) -> Result<Preflight, HandlerFault> {
+    let prepared = check_request(req, root)?;
     Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
         cx.checkpoint().map_err(unmapped)?;
         execute(&req.verb, &prepared)
@@ -636,7 +640,13 @@ fn evaluate_stratum(
         MAX_SELECTIVE_REGRET,
     )
     .ok_or_else(|| {
-        unmapped("frob_opt::selecting_rung::finalist_check rejected validated scores")
+        // check_request has validated each score and the cut bounds. The difference
+        // between the winner and the best retained score can still overflow.
+        bad_input(
+            "designs",
+            "retained regret exceeds the finite numeric range",
+            "scores with finite regret at the requested cut",
+        )
     })?;
     let verdict = &cut.winner;
 
@@ -677,23 +687,30 @@ fn evaluate_stratum(
         ("stratum".to_owned(), text(&s.stratum)),
         ("mode".to_owned(), text(mode)),
         ("mode_reason".to_owned(), text(mode_reason)),
-        ("tau".to_owned(), num_f64(verdict.kendall_tau)),
+        ("tau".to_owned(), rounded_fraction(verdict.kendall_tau)),
         (
             "interval".to_owned(),
-            Tree::Arr(vec![num_f64(ci_lo), num_f64(ci_hi)]),
+            Tree::Arr(vec![rounded_fraction(ci_lo), rounded_fraction(ci_hi)]),
         ),
         ("permitted_use".to_owned(), text(permitted_use)),
-        ("top_k_recall".to_owned(), num_f64(cut.top_k_recall)),
+        (
+            "top_k_recall".to_owned(),
+            rounded_fraction(cut.top_k_recall),
+        ),
         ("containment_rank".to_owned(), num_i64(cut.containment_rank)),
-        ("regret".to_owned(), num_f64(verdict.retained_regret)),
+        // Regret has the units of the input scores. Preserve its round-trip digits.
+        (
+            "regret".to_owned(),
+            Tree::Num(format!("{:e}", verdict.retained_regret)),
+        ),
         ("admissible".to_owned(), Tree::Bool(admissible)),
     ];
 
     if let Some((tau_band, b_lo, b_hi)) = band_stats {
-        fields.push(("tau_band".to_owned(), num_f64(tau_band)));
+        fields.push(("tau_band".to_owned(), rounded_fraction(tau_band)));
         fields.push((
             "band_interval".to_owned(),
-            Tree::Arr(vec![num_f64(b_lo), num_f64(b_hi)]),
+            Tree::Arr(vec![rounded_fraction(b_lo), rounded_fraction(b_hi)]),
         ));
     }
 
@@ -741,18 +758,32 @@ fn execute(verb: &str, prepared: &PreparedAgreement) -> Result<Envelope, Handler
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::io::Write as _;
+    use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use frob_opt::selecting_rung::kendall_tau;
 
+    use crate::dispatch::in_process::CheckedHandler;
     use crate::dispatch::{
-        CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
+        CommonArgs, Dispatch, DispatchCx, HandlerContext, InProcess, InputSchema, Pipeline,
+        Request, ResolvedRequest, WireEnvelope,
     };
     use crate::envelope::{Schema, Tree, embedded_registry};
     use crate::handlers::handler_table;
     use crate::registry::{VERBS, lookup, lookup_input_schema, lookup_schema};
 
-    fn run_eval_rank_agreement(body: &str, key: &str) -> crate::dispatch::WireEnvelope {
+    fn run_eval_rank_agreement(body: &str, key: &str) -> WireEnvelope {
+        run_in(body, key, None)
+    }
+
+    fn run_score_file(payload: &str, k: usize) -> WireEnvelope {
+        let body =
+            format!(r#"{{"designs":"scores.json","pair":"surrogate,referee","k":{k},"m":1}}"#);
+        run_in(&body, "ra-json", Some(payload))
+    }
+
+    fn run_in(body: &str, key: &str, scores: Option<&str>) -> WireEnvelope {
         let entry = *lookup("eval.rank-agreement").expect("eval.rank-agreement registered");
         let reg = embedded_registry().expect("embedded refusals");
         let raw = lookup_input_schema(entry.name).expect("input schema");
@@ -765,7 +796,31 @@ mod tests {
             InputSchema::compile_for(&entry, &merged, reg).expect("compile input schema"),
         );
         let pipeline = Pipeline::new(VERBS.to_vec(), schemas, reg.clone());
-        let runner = InProcess::new(pipeline, handler_table());
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("frob_eval_ra_test_{}_{nanos}", std::process::id()));
+        let store = dir.join("ledger.db");
+        let mut table = handler_table();
+        if let Some(payload) = scores {
+            // Use the real preflight and dispatch without changing the process working directory.
+            fs::create_dir(&dir).expect("create temp test dir");
+            fs::File::create_new(dir.join("scores.json"))
+                .expect("create score file")
+                .write_all(payload.as_bytes())
+                .expect("write score json");
+            table.register(
+                entry.name,
+                Arc::new(CheckedHandler(
+                    move |req: &ResolvedRequest, _: &HandlerContext<'_>| {
+                        super::prepare_in(req, &dir)
+                    },
+                )),
+            );
+        }
+        let runner = InProcess::new(pipeline, table).with_store_path(store);
         let req = Request::new(
             entry.name,
             Tree::parse(body.as_bytes()).expect("parse args"),
@@ -911,52 +966,46 @@ mod tests {
     }
 
     #[test]
+    fn real_scores_preserve_finite_regret_and_refuse_overflow() {
+        let wide = "1e308,-9.9e307,-1e308,-1.01e308,-1.1e308,-1.2e308";
+        let run = |truth: &str, k| {
+            let payload =
+                format!(r#"{{"true_scores":[{truth}],"predicted_scores":[7,9,8,6,5,4]}}"#);
+            run_score_file(&payload, k)
+        };
+        for (truth, k, exit, loss) in [
+            ("1e-9,0,-1,-2,-3,-4", 2, 2, 1e-9),
+            ("1e308,0,-1,-2,-3,-4", 2, 2, 1e308),
+            (wide, 3, 0, 0.0),
+        ] {
+            let wire = run(truth, k);
+            assert_eq!(wire.exit().code(), exit, "{}", wire.as_str());
+            let result = wire.tree().get("result").unwrap();
+            validate_output_schema(result);
+            assert_eq!(result.get("synthetic"), Some(&Tree::Bool(false)));
+            let row = &result.get("strata").and_then(Tree::as_array).unwrap()[0];
+            assert_eq!(row.get("regret").and_then(Tree::as_f64), Some(loss));
+            assert_eq!(row.get("admissible"), Some(&Tree::Bool(exit == 0)));
+        }
+        let refused = run(wide, 2);
+        assert_eq!(refused.exit().code(), 3, "{}", refused.as_str());
+        assert_eq!(refused.refusal_code(), Some("FROB-REF-802"));
+        let refusal = refused.tree().get("refusal").unwrap();
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some("/designs")
+        );
+    }
+
+    #[test]
     fn real_json_score_file_runs_non_synthetic_multi_stratum_evaluation() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("frob_eval_ra_test_{}_{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp test dir");
-        let file = dir.join("scores.json");
         let payload = r#"{
             "strata": [
                 {"stratum": "flat-walk", "true_scores": [10.0, 8.0, 6.0, 4.0, 2.0], "predicted_scores": [10.0, 8.0, 6.0, 4.0, 2.0]},
                 {"stratum": "stairs", "true_scores": [10.0, 8.0, 6.0, 4.0, 2.0], "predicted_scores": [6.0, 10.0, 8.0, 4.0, 2.0]}
             ]
         }"#;
-        fs::write(&file, payload).expect("write score json");
-
-        let entry = *lookup("eval.rank-agreement").expect("eval.rank-agreement registered");
-        let reg = embedded_registry().expect("embedded refusals");
-        let raw = lookup_input_schema(entry.name).expect("input schema");
-        let merged = entry
-            .input_schema_with_common_fields_json(raw)
-            .expect("merge common fields");
-        let mut schemas = BTreeMap::new();
-        schemas.insert(
-            entry.name.to_owned(),
-            InputSchema::compile_for(&entry, &merged, reg).expect("compile input schema"),
-        );
-        let pipeline = Pipeline::new(VERBS.to_vec(), schemas, reg.clone());
-        let req = Request::new(
-            entry.name,
-            Tree::parse(br#"{"designs":"scores.json","pair":"surrogate,referee","k":2,"m":1}"#)
-                .expect("parse args"),
-        )
-        .with_common(CommonArgs {
-            idempotency_key: Some("ra-json".to_owned()),
-            ..Default::default()
-        });
-        let resolved = pipeline
-            .prepare(&req)
-            .expect("prepare")
-            .expect("valid request");
-        let prepared =
-            super::check_request(&resolved, &dir).expect("load scores.json from temp root");
-        let env = super::execute(entry.name, &prepared).expect("execute rank-agreement");
-        let wire = crate::dispatch::WireEnvelope::from_envelope(&env, reg).expect("wire envelope");
+        let wire = run_score_file(payload, 2);
 
         assert_eq!(wire.exit().code(), 2, "{}", wire.as_str());
         let res = wire.tree().get("result").unwrap();

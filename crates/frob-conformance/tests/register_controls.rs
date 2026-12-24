@@ -2560,10 +2560,10 @@ fn run_single_row_case(cx_id: &str) {
     }
 }
 
-/// Read milestone (`"M0"`..`"M8"`) for a bead key from `planning/fable/beads/defs/u40/<key>.md`.
+/// Read milestone (`"M0"`..`"M8"`) for a bead key from `planning/fable/beads/defs/U40/<key>.md`.
 fn bead_milestone_from_defs(ws: &Path, bead_key: &str) -> String {
     let p = ws
-        .join("planning/fable/beads/defs/u40")
+        .join("planning/fable/beads/defs/U40")
         .join(format!("{bead_key}.md"));
     let text = fs::read_to_string(&p).expect("read bead def markdown");
     text.lines()
@@ -2929,7 +2929,7 @@ fn due_counts() {
         let due = row.due.as_deref().expect("row carries due");
         *counts.entry(due).or_insert(0) += 1;
 
-        // Every row's `due` equals the earliest milestone among its catching beads in defs/u40/.
+        // Every row's `due` equals the earliest milestone among its catching beads in defs/U40/.
         let earliest = spec
             .catching_beads
             .iter()

@@ -51,7 +51,10 @@ pub(super) fn heading(attitude: So3, axis: usize) -> Option<(f64, Vector)> {
 }
 
 fn yaw_rotation(yaw: f64) -> Square<3> {
-    let (s, c) = yaw.sin_cos();
+    // Keep sin and cos as distinct libm calls across debug and release so LLVM does
+    // not fuse them into __sincos_stret/sincos with a 1-ULP release rounding difference.
+    let s = yaw.sin();
+    let c = std::hint::black_box(yaw).cos();
     [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]]
 }
 

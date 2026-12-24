@@ -3,6 +3,15 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(feature = "conformance", not(debug_assertions)))]
+compile_error!(
+    "frob-control feature `conformance` is forbidden in release builds \
+     (`not(debug_assertions)`); see N38b-04 / ADR-GAUNT-03"
+);
+
+#[cfg(feature = "planted")]
+pub(crate) mod planted;
+
 pub mod cart_ctrl;
 pub mod estimate;
 pub mod iekf_se23;

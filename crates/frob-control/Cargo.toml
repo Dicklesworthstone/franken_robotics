@@ -25,5 +25,12 @@ frob-sense = { path = "../frob-sense" }
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }
 
+[features]
+default = []
+# Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
+conformance = []
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-control/<id>.
+planted = ["conformance"]
+
 [lints]
 workspace = true

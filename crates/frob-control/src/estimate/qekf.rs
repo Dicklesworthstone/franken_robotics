@@ -305,7 +305,13 @@ impl QuaternionEkf {
         let r = matrix(self.pose.attitude.matrix());
         let dt2 = 0.5 * dt * dt;
         let omega = scale(sub(imu.gyro, self.bias.gyro), dt);
-        let force = apply(r, sub(imu.specific_force, self.bias.accel));
+        let specific_force =
+            if frob_core::planted!(crate::planted::CATALOG, "inekf-planted-accel-bias") {
+                add(imu.specific_force, [0.2, 0., 0.])
+            } else {
+                imu.specific_force
+            };
+        let force = apply(r, sub(specific_force, self.bias.accel));
         let a = add(force, self.gravity);
         self.pose.position = add(
             self.pose.position,
@@ -502,9 +508,18 @@ impl QuaternionEkf {
             }
             Cholesky::factor(&noise, 3)?;
             let slipping = speed > self.noise.slip_mps;
+            if RIGHT
+                && slipping
+                && frob_core::planted!(crate::planted::CATALOG, "inekf-drop-slipping-contact")
+            {
+                continue;
+            }
             record.speed[id] = Some(Velocity::new(speed));
             record.slipping[id] = slipping;
-            if slipping {
+            if slipping
+                && !(RIGHT
+                    && frob_core::planted!(crate::planted::CATALOG, "inekf-trust-slipping-contact"))
+            {
                 factors[id] = self.noise.slip_factor;
             }
             let at = record.dimension;
@@ -526,7 +541,12 @@ impl QuaternionEkf {
             } else {
                 continue;
             };
-            if !RIGHT {
+            if !RIGHT
+                || frob_core::planted!(
+                    crate::planted::CATALOG,
+                    "inekf-comparator-rank-linearization"
+                )
+            {
                 block(&mut h, at, 0, skew(rotated), 1.);
             }
             add_block(

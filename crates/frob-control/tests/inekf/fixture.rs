@@ -17,6 +17,11 @@ const TAU: f64 = std::f64::consts::TAU;
 pub fn add(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] + b[i])
 }
+/// Separate `sin` and `cos` calls behind `black_box` so LLVM cannot fuse them
+/// into `__sincos_stret`/`sincos` in release builds (1-ULP difference vs debug).
+pub fn sin_cos_det(angle: f64) -> (f64, f64) {
+    (angle.sin(), std::hint::black_box(angle).cos())
+}
 pub fn sub(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -146,7 +151,7 @@ impl Trot {
 
     pub fn kinematics(&self, t: f64) -> (Pose, Vector, Pose) {
         let f = TAU * self.stride;
-        let (s, c) = (f * t).sin_cos();
+        let (s, c) = sin_cos_det(f * t);
         let (roll, pitch) = (self.tilt * s, self.tilt * c);
         let (roll_dt, pitch_dt) = (self.tilt * f * c, -self.tilt * f * s);
         let attitude = rot([0., pitch, 0.]).compose(rot([roll, 0., 0.])).unwrap();
@@ -350,7 +355,7 @@ pub fn wheel_run(model: &FilterManifest, slip: bool) -> Run {
     let dt = 4. * TAU / steps as f64;
     let sample = |i: u64| {
         let angle = i as f64 * dt * 0.5;
-        let (s, c) = angle.sin_cos();
+        let (s, c) = sin_cos_det(angle);
         Pose {
             attitude: rot([0., 0., angle + 0.25 * TAU]),
             velocity: [-0.5 * s, 0.5 * c, 0.],

@@ -119,7 +119,12 @@ fn dynamics(state: &QuaternionEkf) -> Covariance {
     let mut a = [[0.; MAX_STATE]; MAX_STATE];
     let n = state.dimension();
     let r = matrix(state.pose.attitude.matrix());
-    block(&mut a, 3, 0, skew(state.gravity), 1.);
+    let g_sign = if frob_core::planted!(crate::planted::CATALOG, "inekf-flip-gravity-skew") {
+        -1.
+    } else {
+        1.
+    };
+    block(&mut a, 3, 0, skew(state.gravity), g_sign);
     block(&mut a, 6, 3, ID, 1.);
     block(&mut a, 0, n - 6, r, -1.);
     block(&mut a, 3, n - 3, r, -1.);

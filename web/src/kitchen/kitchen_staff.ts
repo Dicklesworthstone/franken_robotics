@@ -1238,7 +1238,8 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
   const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0, carryAhead: BOTH_CARRY_AHEAD_M};
   const keepWorkingGrip = d.activity === 'prep' && d.preserve_work_grip &&
-    (!plan.arrived || !plan.aligned || (d.max_walk_accel_m_s2 !== undefined && plan.speed > 0.03));
+    (!plan.arrived || !plan.aligned || (d.max_walk_accel_m_s2 !== undefined && plan.speed > 0.03) ||
+      (!d.work_point && !d.gesture));
   if ((d.activity === 'carry' && d.keep_grip || keepWorkingGrip) && st.kept) {
     // The hands stay as accepted when this was dispatched, riding with the body; the load hangs from them.
     const k = st.kept;
@@ -2812,7 +2813,10 @@ export class KitchenStaffCrew {
     };
     const maxArriveYaw = m.dispatch.max_yaw_rate_rad_s ?? ARRIVE_TURN_RATE_RAD_S;
     const maxWalkYaw = m.dispatch.max_yaw_rate_rad_s ?? WALK_TURN_RATE_RAD_S;
-    if (this.arrivedAt(m, waypoints, x, y)) yaw = stepYaw(angleDelta(yaw, this.targetYaw(m)), maxArriveYaw);
+    const finalWp = waypoints.length <= 1 ? (waypoints[0] ?? m.dispatch.goal) : undefined;
+    const alignFinalYaw = yawAccel !== undefined && facing === undefined && finalWp !== undefined &&
+      m.dispatch.goal.yaw !== undefined && Math.hypot(finalWp.x - x, finalWp.y - y) <= 0.35;
+    if (this.arrivedAt(m, waypoints, x, y) || alignFinalYaw) yaw = stepYaw(angleDelta(yaw, this.targetYaw(m)), maxArriveYaw);
     else if (speed > 0.02) {
       // A facing-held walk keeps (or turns to) its commanded facing; the gait steps along moveDir regardless.
       const heading = facing ?? Math.atan2(moveDir[1], moveDir[0]);
@@ -2943,8 +2947,8 @@ export class KitchenStaffCrew {
     // Only the vias the accepted root actually reached are consumed.
     const waypoints = [...m.waypoints];
     while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
-    const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
     const velDt = m.dispatch.max_walk_accel_m_s2 !== undefined ? p.dt : dt;
+    const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, velDt > 0 ? moved / velDt : 0, moveDir);
     plan.vel = velDt > 0 ? [(accepted.x - from.x) / velDt, (accepted.y - from.y) / velDt] : [0, 0];
     plan.yawRate = velDt > 0 ? angleDelta(from.yaw, accepted.yaw) / velDt : 0;
     const state = copyPoseState(m);

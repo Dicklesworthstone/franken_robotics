@@ -12,7 +12,7 @@ import {stockpotOpening} from "./kitchen/meal_pot_filler";
 import {KitchenMealService,mealStations,type MealRole} from "./kitchen/meal_service";
 import {measureKitchenLab,withColdChain,withRangeBurners} from "./kitchen/meal_thermal";
 import {ServiceContacts,visibleSolids} from "./kitchen/meal_contacts";
-import {KitchenStaffCrew,parseStaffManifest,type StaffPreset} from "./kitchen/kitchen_staff";
+import {KitchenStaffCrew,parseStaffManifest,worldToCookLocal,type StaffPreset} from "./kitchen/kitchen_staff";
 import {handModel} from "./kitchen/staff_hand_contacts";
 import {MealWorkcell,sideGripCarry} from "./kitchen/meal_workcell";
 import {KitchenWalkMap} from "./kitchen/meal_navigation";
@@ -1234,3 +1234,182 @@ test("bilateral board lift backs straight off the counter clear of prep-knife wh
   expect(snap.vegetableTransfer!.spilledTotalKg).toBe(0);
   expect(snap.vegetableTransfer!.wrench!.refusedSteps).toBe(0);
 },180000);
+
+test("preserve_work_grip without work_point/gesture keeps both bilateral pinches locked after arrival instead of dropping into chop (frob-3kmgq)",async()=>{
+  const {rigs}=await loadBilateralAssets();
+  const crew=new KitchenStaffCrew(rigs);
+  const dt=1/32;
+  const start={x:5.0,y:10.0,yaw:0};
+  crew.dispatch({
+    staff_id:"chef-prep",seq:1,preset:"p50",at:start,goal:start,
+    activity:"prep",gesture:"touch",carry_hand:"both",left_pinch:true,
+    work_point:{x:5.45,y:9.84,z:1.16},
+    left_work_point:{x:5.45,y:10.16,z:1.16},
+    load:{id:"produce",mass_kg:3.3,size_m:[0.32,0.26,0.10]},
+  });
+  for(let i=0;i<32;i++)crew.step(dt);
+  const before=crew.frames()[0]!;
+  const origR=worldToCookLocal(before.root,before.sockets.pinch_grip_R);
+  const origL=worldToCookLocal(before.root,before.sockets.pinch_grip_L);
+  const origSpan=Math.hypot(origR[0]-origL[0],origR[1]-origL[1],origR[2]-origL[2]);
+
+  // Simulate MealWorkcell's bilateral preserveDetour dispatch (activity: "prep", preserve_work_grip: true, no gesture/work_point).
+  crew.dispatch({
+    staff_id:"chef-prep",seq:2,
+    goal:{x:5.35,y:10.15},
+    activity:"prep",carry_hand:"both",preserve_work_grip:true,
+    max_walk_accel_m_s2:0.50,max_yaw_rate_rad_s:0.50,max_yaw_accel_rad_s2:0.75,max_hand_accel_m_s2:0.75,
+    load:{id:"produce",mass_kg:3.3,size_m:[0.32,0.26,0.10]},
+  });
+  let arrivedTicks=0,maxLocalDriftM=0,maxSpanErrM=0;
+  for(let i=0;i<160;i++){
+    const frame=crew.step(dt)[0]!;
+    expect(frame.gesture).toBeNull();
+    const curR=worldToCookLocal(frame.root,frame.sockets.pinch_grip_R);
+    const curL=worldToCookLocal(frame.root,frame.sockets.pinch_grip_L);
+    maxLocalDriftM=Math.max(
+      maxLocalDriftM,
+      Math.hypot(curR[0]-origR[0],curR[1]-origR[1],curR[2]-origR[2]),
+      Math.hypot(curL[0]-origL[0],curL[1]-origL[1],curL[2]-origL[2]),
+    );
+    const span=Math.hypot(curR[0]-curL[0],curR[1]-curL[1],curR[2]-curL[2]);
+    maxSpanErrM=Math.max(maxSpanErrM,Math.abs(span-origSpan));
+    if(frame.phase==="working")arrivedTicks++;
+  }
+  expect(arrivedTicks).toBeGreaterThan(20);
+  expect(maxLocalDriftM).toBeLessThan(0.002);
+  expect(maxSpanErrM).toBeLessThan(0.001);
+},30000);
+
+test("P95 chef-line backs straight off soup-water at 32 Hz without wedging right fingers on vessel:base",async()=>{
+  const {room,baseKitchen,baseEquip,fullLab,rigs,installEquipmentContacts,createKitchenMovers,addRichKitchenProps}=await loadBilateralAssets();
+  const kitchen=baseKitchen.clone(true),equip=baseEquip.clone(true);
+  installEquipmentContacts(kitchen,scene,equip);
+  const rootScene=new Scene();rootScene.add(kitchen);
+  const movers=createKitchenMovers(kitchen,scene) as {rack:Group}&NonNullable<ConstructorParameters<typeof ServiceContacts>[1]>;
+  rootScene.add(movers.rack);
+  const shell=scene.room_shell;
+  const equipment=addRichKitchenProps(rootScene,shell.width_m,shell.depth_m,shell.ceiling_height_m);
+  const contacts=new ServiceContacts(kitchen,movers,equipment,scene.fixtures);
+  const cadFleet=new KitchenCadFleet();rootScene.add(cadFleet.group);
+  const controller=new CommissaryFleetController(room,"service");
+  const props=await ready();
+  const cell=new MealWorkcell({scene:rootScene,controller,cadFleet,contacts,manifest:scene,prepPreset:"p50"},stations,rigs,fullLab,props);
+  const batch=new KitchenMealService(stations,fullLab,"prep-relief-supply","minestrone","storage");
+  for(const done of ["board-setup","base","water","produce","beans","dry","wash","board"] as const){
+    batch.completed.add(done);
+  }
+  batch.lots.base.at="soup";batch.lots.beans.at="soup";batch.lots["dry-pasta"].at="pasta";batch.lots.produce.at="board";
+  cell.start("prep-relief-supply","minestrone",batch);
+  // Mirror the exact t=188s 32 Hz prep-relief-supply witness where quad-arm-01 sits north of soup,
+  // triggering chef-line's post-soup-water detour around quad-arm-01.
+  const quad=controller.robots.find(r=>r.archetype_id==="quad-arm")!;
+  const quadYaw=0.42491694216089443;
+  quad.pose={t:[12.269541,9.140844,0],q:[0,0,Math.sin(quadYaw/2),Math.cos(quadYaw/2)]};
+  quad.yaw_rad=quadYaw;
+  controller.setTaskPath(quad.id,[[12.274751,9.143269,0]],"Park north of soup",{yaw:quadYaw,toleranceM:0.025});
+  const crew=(cell as unknown as {
+    crew:{release(id:string):void;dispatch(cmd:unknown):void;frames():unknown[]};
+    people:unknown[];commandSeq:number;
+  });
+  crew.crew.release("chef-prep");
+  crew.crew.release("chef-line");
+  crew.crew.dispatch({
+    staff_id:"chef-prep",seq:++crew.commandSeq,preset:"p50",activity:"walk",
+    at:{x:1.517276,y:13.396401,yaw:Math.PI/2},
+    goal:{x:1.517276,y:13.396401,yaw:Math.PI/2},
+  });
+  crew.crew.dispatch({
+    staff_id:"chef-line",seq:++crew.commandSeq,preset:"p95",activity:"walk",
+    at:{x:13.76228,y:9.633457,yaw:Math.PI},
+    goal:{x:13.76228,y:9.633457,yaw:Math.PI},
+  });
+  crew.people=crew.crew.frames();
+
+  const dt=1/32,idle={source:"idle",frame_seq:0,latency_ms:0,collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:0} as const;
+  let packet=controller.snapshot(),sawValveRelease=false,baseFingerHits=0,clearedApron=false,soupStanceX=0;
+  for(let tick=0;tick<32*30;tick++){
+    cell.beforeStep(dt,packet);
+    packet=controller.step(dt,idle);
+    cell.afterStep(packet);
+    const snap=cell.snapshot()!;
+    const line=snap.people.find(p=>p.id==="chef-line");
+    if(batch.assignments.get("chef-line")?.id==="soup-water"&&line){
+      soupStanceX=line.root.x;
+    }
+    if(snap.releases.some(r=>r.id==="chef-line"&&r.object==="soup-addition-water-valve")){
+      sawValveRelease=true;
+    }
+    const cl=contacts.last?.agents.get("chef-line");
+    if(cl&&batch.completed.has("soup-water")){
+      if(cl.contacts.some(c=>!c.compliant&&(c.b.fixture==="vessel:base"||c.a.fixture==="vessel:base"))){
+        baseFingerHits++;
+      }
+    }
+    if(batch.completed.has("soup-water")&&sawValveRelease&&line&&
+        !snap.releases.some(r=>r.id==="chef-line")&&line.root.x<soupStanceX-0.30){
+      clearedApron=true;
+      break;
+    }
+  }
+  cell.dispose();
+  expect(batch.completed.has("soup-water")).toBe(true);
+  expect(sawValveRelease).toBe(true);
+  expect(baseFingerHits).toBe(0);
+  expect(clearedApron).toBe(true);
+},120000);
+
+test("32 Hz vegetable pour with sub-millimetre seated pinchOffset lowers cleanly to rest without fixed-point stall",async()=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"prep-relief-supply");
+  const tray=props.cargo.get("produce")!,pour=props.vegetablePour;
+  batch.completed.add("knife");batch.lots.produce.holder="chef-prep";props.update(batch);
+  const world=new SpatialContactWorld({skin_m:0.0015});
+  world.addFixturesFromGltf(await read("assets/commissary_catering_3200.glb"));
+  for(const prop of props.physical(batch).filter(p=>p.id==="stockpot-soup"||p.id==="soup-tipping-rest")){
+    world.registerAgent(vesselAgentDef(prop.id,[0,0,0],visibleSolids(prop.mesh)));
+    world.detachVessel(prop.id,kitchenLocalPoseFromThreeMatrix(prop.mesh.matrixWorld));
+  }
+  world.registerAgent(vesselAgentDef("carrier",[0,0,0],visibleSolids(tray)));
+  const park=pour.parkedPose(),hover:RigidPose={q:park.q,p:[park.p[0],park.p[1],park.p[2]+0.075]};
+  const contact={world,carrier:"carrier",holder:"chef-prep",baseShape:props.produceBaseShape};
+  const amount=batch.lots.produce.kg,dt=1/32;
+  // Exact -0.90 mm horizontal / -0.08 mm vertical pinch offset recorded at t=539s on 32 Hz prep-relief-supply,
+  // which previously produced a +0.005294 rad > advance (0.005273 rad) fixed-point stall during phase="lower".
+  const recordedPinchOffset=new Vector3(-0.0009007756638,-0.0000843135425,-0.0000146414320);
+
+  props.accept("produce",hover);
+  let actual=hover,maxAngle=0,sawLower=false;
+  let hand=props.cargoGripWorld("produce",new Vector3(),"cook")!.add(recordedPinchOffset);
+  let lastTransfer=pour.observe(dt,amount,"cook",hand,contact);
+  expect(pour.plan("cook").phase).toBe("seat");
+
+  for(let tick=0;tick<32*12&&!pour.complete;tick++){
+    const plan=pour.plan("cook");
+    if(plan.phase==="lower")sawLower=true;
+    const desiredHand=plan.phase==="seat"
+      ?plan.target.clone().add(recordedPinchOffset)
+      :plan.target.clone();
+    const stepVec=desiredHand.clone().sub(hand).clampLength(0,0.20*dt);
+    const nextHand=hand.clone().add(stepVec);
+    const motion=pour.motion({from:asPose(hand),to:asPose(nextHand)},"cook",dt,"chef-prep",contact);
+    const to=motion?.to??{q:actual.q,p:[actual.p[0]+stepVec.x,actual.p[1]-stepVec.z,actual.p[2]+stepVec.y] as [number,number,number]};
+    const advance={from:actual,to};
+    const resolved=world.resolve([{id:"carrier",root:advance,links:{body:advance}}]).agents.get("carrier")!;
+    actual=interpolatePose(advance,resolved.fraction);
+    props.accept("produce",actual);
+    hand=plan.phase==="seat"
+      ?props.cargoGripWorld("produce",new Vector3(),"cook")!.add(recordedPinchOffset)
+      :hand.clone().lerp(nextHand,resolved.fraction);
+    lastTransfer=pour.observe(dt,amount,"cook",hand,contact);
+    const tilt=2*Math.acos(Math.min(1,Math.abs(actual.q[3])));
+    if(tilt>maxAngle)maxAngle=tilt;
+  }
+  const finalTilt=2*Math.acos(Math.min(1,Math.abs(actual.q[3])));
+  expect(maxAngle).toBeGreaterThan(0.8);
+  expect(sawLower).toBe(true);
+  expect(finalTilt).toBeLessThan(0.018);
+  expect(pour.complete).toBe(true);
+  expect(pour.plan("cook").phase).toBe("parked");
+  expect(lastTransfer.receivedKg).toBeCloseTo(amount,6);
+  expect(lastTransfer.spilledTotalKg).toBe(0);
+},30000);

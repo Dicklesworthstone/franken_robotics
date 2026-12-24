@@ -193,13 +193,13 @@ function atSoupPot(a: MealAssignment | undefined) {
 function isBilateralProduce(a: MealAssignment | undefined) {
   return a?.id === "load-veg" || a?.id === "return-veg-tray";
 }
-const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.65;
+const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.50;
 // Physically bounded stop-step deceleration for a 3.3 kg tray suspended ~99 mm below two
 // 17.5 mm pinch knobs: stays well below the static+dynamic friction-couple ceiling.
-const PRODUCE_CARRY_HOLD_BRAKE_M_S2 = 0.95;
-const PRODUCE_CARRY_YAW_RATE_RAD_S = 0.65;
-const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 1.1;
-const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 0.9;
+const PRODUCE_CARRY_HOLD_BRAKE_M_S2 = 0.70;
+const PRODUCE_CARRY_YAW_RATE_RAD_S = 0.50;
+const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 0.75;
+const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 0.75;
 /** Physiological 20 deg wrist flexion during bilateral produce carry keeps both thumbs 2-3 mm clear of the welded knob stems across P05/P50/P95. */
 const PRODUCE_CARRY_WRIST_FLEX_RAD = 0.35;
 function bilateralProduceGripFrame(wristFlexRad: number, leftSwivel?: number): Parameters<KitchenStaffCrew["dispatch"]>[0]["grip_frame"] {
@@ -5345,7 +5345,7 @@ export class MealWorkcell {
           // Evaluate over the full tick duration (matching observeAccepted) so sub-millisecond
           // contact bisection previews (timeScale << 1) do not amplify 40-micron IK residuals by 1/dt.
           const gated = this.props.produceCarry.gateMotion(proposed, this.stepSeconds, input);
-          if (gated.refused) this.produceCarryRefusedThisTick = true;
+          this.produceCarryRefusedThisTick = gated.refused;
           return gated.motion;
         }
         return null;
@@ -5730,9 +5730,9 @@ export class MealWorkcell {
           ? this.batch.cargo(a.id)
           : fixedControl
           ? fixedControl
-          // The P50 hand clips the stock tray when it drops into the
-          // turn from the filler. The other rigs clear it without a step.
-          : a.id === "soup-water" && f.preset === "p50"
+          // Back straight off the range before turning from the pot filler so no cook's
+          // relaxing fingers clip the stock tray at 30 Hz or 32 Hz.
+          : a.id === "soup-water"
           ? "soup-addition-water-valve"
           : a.id === "drain"
           ? "pasta-oil-bottle"

@@ -277,7 +277,7 @@ export class VegetablePour {
   }
   private raised(angle:number){
     const s=this.supported!;
-    return s.arm.clone().applyAxisAngle(s.axis,angle).add(s.pivot);
+    return s.arm.clone().applyAxisAngle(s.axis,angle).add(s.pivot).add(s.pinchOffset);
   }
   private raisedLeft(angle:number){
     const s=this.supported!;
@@ -452,7 +452,7 @@ export class VegetablePour {
     // Correct the actual grip-to-fulcrum offset; a transported tray can arrive with a small yaw deviation.
     if(this.rearSeat){
       const s=this.rearSeat;
-      target=grip.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot);
+      target=grip.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot).add(s.pinchOffset);
       if(carryLeft){
         leftTarget=carryLeft.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot);
         leftPinch=true;
@@ -494,7 +494,7 @@ export class VegetablePour {
       }else if(this.phase==="release-left"||this.phase==="parked"){
         // The rear pads arrest the tray slightly above zero pitch. Keep the
         // right pinch on the actual knob while the left hand withdraws.
-        target=grip.getWorldPosition(new Vector3());
+        target=grip.getWorldPosition(new Vector3()).add(this.supported.pinchOffset);
         const knob=this.phase==="release-left"?this.raisedLeft(angle):undefined;
         if(knob){
           leftTarget=knob.clone().add(this.leftOutboardOffset());

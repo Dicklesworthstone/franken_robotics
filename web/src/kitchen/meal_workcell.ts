@@ -190,10 +190,10 @@ function atSoupPot(a: MealAssignment | undefined) {
 function isBilateralProduce(a: MealAssignment | undefined) {
   return a?.id === "load-veg" || a?.id === "return-veg-tray";
 }
-const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 1.1;
-const PRODUCE_CARRY_YAW_RATE_RAD_S = 1.25;
-const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 2.5;
-const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 1.8;
+const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.75;
+const PRODUCE_CARRY_YAW_RATE_RAD_S = 0.90;
+const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 1.6;
+const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 1.6;
 const bilateralCarryOutR = new Vector3(-0.22, 0.28, 0.94);
 const bilateralCarryOutL = new Vector3(-0.22, 0.28, -0.94);
 
@@ -361,6 +361,9 @@ export class MealWorkcell {
       clearFinger?: Vector3;
       leftTarget?: Vector3;
       leftPinch?: boolean;
+      openElapsedS?: number;
+      retractTarget?: Vector3;
+      retractLeftTarget?: Vector3;
       wristAtRelease?: Quaternion;
       liftingOffCuff?: boolean;
       liftingOffTray?: boolean;
@@ -1302,7 +1305,8 @@ export class MealWorkcell {
     }
     const goal = motion.steps[motion.index];
     const bilateralLift = worker.role === "cook" && cargo === "produce" && isBilateralProduce(assignment);
-    if (goal && this.palm(id, this.at) && this.at.distanceTo(goal) < (bilateralLift ? 0.004 : 0.025)) {
+    if (goal && this.palm(id, this.at) && this.at.distanceTo(goal) < (bilateralLift ? 0.010 : 0.025) &&
+        (!bilateralLift || this.props.produceCarry.lastSpeedMps() < 0.04)) {
       motion.index++;
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);
@@ -1514,6 +1518,7 @@ export class MealWorkcell {
             carry_hand: bilateralProduce || !keepPinch ? "both" : "right",
             free_hand: keepPinch && motion.source === "cooler" ? "tuck" : undefined,
             keep_grip: keepPinch || cargo === "soup-pan" || bilateralProduce,
+            grip_frame: bilateralProduce && motion.source === "soup" ? { L: { elbow_swivel_rad: 0.75 } } : undefined,
             max_walk_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_WALK_ACCEL_M_S2 : undefined,
             max_yaw_rate_rad_s: bilateralProduce ? PRODUCE_CARRY_YAW_RATE_RAD_S : undefined,
             max_yaw_accel_rad_s2: bilateralProduce ? PRODUCE_CARRY_YAW_ACCEL_RAD_S2 : undefined,
@@ -1527,8 +1532,9 @@ export class MealWorkcell {
             faceDockOnApproach: backingFromRange || backingFromSink,
           });}
       }
-      const arrival = motion.opening ? .005 : backingFromRange ? toleranceM : bilateralLift ? .015 : .055;
-      if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > arrival) {
+      const arrival = motion.opening ? .005 : backingFromRange ? toleranceM : bilateralLift ? .032 : .055;
+      const bilateralStillMoving = bilateralLift && (this.people.find(p => p.staff_id === id)?.speed_m_s ?? 0) > 0.06;
+      if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > arrival || bilateralStillMoving) {
         return true;
       }
       if (backingFromSink) {
@@ -1613,6 +1619,7 @@ export class MealWorkcell {
         work_point: { x: aim.x, y: -aim.z, z: aim.y },
         left_work_point: left && { x: left.x, y: -left.z, z: left.y },
         left_pinch: bilateralProduce,
+        grip_frame: bilateralProduce && motion.source === "soup" ? { L: { elbow_swivel_rad: 0.75 } } : undefined,
         max_hand_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_HAND_ACCEL_M_S2 : undefined,
         load: bilateralProduce ? this.measuredStaffLoad(id, "produce") : undefined,
         free_hand: !left && motion.source === "cooler" ? "tuck" : undefined,
@@ -1986,15 +1993,31 @@ export class MealWorkcell {
       this.intermediate.delete(worker.id);
       this.ready.delete(worker.id);
       if (worker.role === "cook") {
+        const bilateralOpen = release.object === "produce" && release.job === "return-veg-tray" && Boolean(other);
+        if (bilateralOpen) {
+          // Stage 0: hold both wrists on the seated knobs while both gloves open flat,
+          // then retract outboard so neither thumb catches its sphere.
+          const cookFrame = this.people.find(p => p.staff_id === worker.id);
+          const lp = cookFrame?.sockets.pinch_grip_L;
+          release.retractTarget = aim.clone();
+          release.retractLeftTarget = other!.clone();
+          release.target = this.at.clone();
+          release.leftTarget = lp ? new Vector3(lp[0], lp[2], -lp[1]) : other!.clone();
+          release.openElapsedS = 0;
+          this.claimedTarget.set(worker.id, release.target);
+        }
+        const curAim = release.target!;
+        const curLeft = release.leftTarget;
         this.crew.dispatch({
-          open_pinch: release.object === "produce" && release.station === "sink",
+          open_pinch: release.object === "produce" && (release.station === "sink" || release.job === "return-veg-tray"),
+          open_left_pinch: bilateralOpen,
           staff_id: worker.id,
           seq: ++this.commandSeq,
           goal: { x, y, yaw: release.yaw },
           activity: "prep",
           gesture: "touch",
-          work_point: { x: aim.x, y: -aim.z, z: aim.y },
-          left_work_point: other && { x: other.x, y: -other.z, z: other.y },
+          work_point: { x: curAim.x, y: -curAim.z, z: curAim.y },
+          left_work_point: curLeft && { x: curLeft.x, y: -curLeft.z, z: curLeft.y },
           left_pinch: release.leftPinch,
         });
       } else {
@@ -2020,6 +2043,29 @@ export class MealWorkcell {
           });
         }
       }
+    }
+    if (worker.role === "cook" && release.retractTarget && release.retractLeftTarget) {
+      release.openElapsedS = (release.openElapsedS ?? 0) + this.stepSeconds;
+      if (release.openElapsedS < 0.22) return true;
+      release.target = release.retractTarget;
+      release.leftTarget = release.retractLeftTarget;
+      release.retractTarget = undefined;
+      release.retractLeftTarget = undefined;
+      this.claimedTarget.set(worker.id, release.target);
+      const [rx, ry] = release.stance;
+      this.crew.dispatch({
+        open_pinch: true,
+        open_left_pinch: true,
+        staff_id: worker.id,
+        seq: ++this.commandSeq,
+        goal: { x: rx, y: ry, yaw: release.yaw },
+        activity: "prep",
+        gesture: "touch",
+        work_point: { x: release.target.x, y: -release.target.z, z: release.target.y },
+        left_work_point: { x: release.leftTarget.x, y: -release.leftTarget.z, z: release.leftTarget.y },
+        left_pinch: true,
+      });
+      return true;
     }
     const paddle = worker.archetype === "optimus" && release.job === "wash";
     const openWidth = paddle || (release.unheld && !release.unopposedPad && release.object !== "beans") ? 0.048 :
@@ -2439,10 +2485,10 @@ export class MealWorkcell {
       : undefined;
     const bilateralProduceHeld = Boolean(cook && assignment && b.lots.produce.holder === worker.id && isBilateralProduce(assignment));
     const pour = atSoupPot(assignment) ? this.props.vegetablePour.plan(worker.role, bilateralProduceHeld) : undefined;
-    // At the shorter cook's dock the front lip already overlaps the rear
-    // bracket in plan. Raise the tray in the aisle before the final stride.
-    const liftTray = cook?.preset === "p05" && pour?.phase === "approach";
-    const transitPinch = liftTray ? Math.min(pour.stancePoint.y, this.crew.rig(cook.preset).profile.eye)
+    // At the cook's dock the front lip overlaps the stockpot rim / rear bracket in plan when carried
+    // at board-lift height (or for P05). Raise the tray on the free apron before the final stride.
+    const liftTray = Boolean(cook && (cook.preset === "p05" || bilateralProduceHeld) && pour?.phase === "approach");
+    const transitPinch = liftTray && cook && pour ? Math.min(pour.stancePoint.y + (bilateralProduceHeld ? 0.045 : 0), this.crew.rig(cook.preset).profile.eye)
       : ovenLift ?? (sinkCargo && assignment ? this.target(assignment).y + .03 : undefined);
     const holdingLift = cook && assignment?.id === "broccoli-hold" && assignment.phase === "deliver"
       ? this.target(assignment).y + warmerTransitClearanceM : undefined;
@@ -2523,10 +2569,16 @@ export class MealWorkcell {
     }
     const atApron = cook && apron && !apron.aligned && apron.task === approachKey &&
       Math.hypot(cook.root.x - apron.at[0], cook.root.y - apron.at[1]) < 0.055 &&
-      Math.cos(cook.root.yaw - apron.facing) > Math.cos(0.045);
+      Math.cos(cook.root.yaw - apron.facing) > Math.cos(0.045) &&
+      !(bilateralProduceHeld && cook.speed_m_s > 0.04);
     if (atApron) {
       const transitCargo = liftTray ? "produce" : ovenCargo ?? sinkCargo;
-      if (transitPinch !== undefined && transitCargo && Math.abs(cook.sockets.pinch_grip_R[2] - transitPinch) > 0.012) {
+      const bilateralLiftSettling = liftTray && bilateralProduceHeld &&
+        this.routes.get(worker.id) === approachKey + "/lift" &&
+        this.props.produceCarry.lastSpeedMps() >= 0.04;
+      const liftTol = liftTray && bilateralProduceHeld ? 0.008 : 0.012;
+      if (transitPinch !== undefined && transitCargo &&
+          (Math.abs(cook.sockets.pinch_grip_R[2] - transitPinch) > liftTol || bilateralLiftSettling)) {
         // Set the held load's height on the free floor before crossing the appliance face.
         const liftKey = approachKey + "/lift";
         if (this.routes.get(worker.id) !== liftKey) {
@@ -2538,14 +2590,19 @@ export class MealWorkcell {
             this.crew.dispatch({
               staff_id: worker.id,
               seq: ++this.commandSeq,
-              goal: { x: apron.at[0], y: apron.at[1], yaw: apron.facing },
+              goal: { x: cook.root.x, y: cook.root.y, yaw: apron.facing },
               walk_facing_rad: apron.facing,
               activity: "prep",
               gesture: "touch",
               carry_hand: "both",
               left_pinch: true,
+              preserve_work_grip: true,
               work_point: { x: rp[0], y: rp[1], z: rp[2] + dz },
               left_work_point: { x: lp[0], y: lp[1], z: lp[2] + dz },
+              grip_frame: { L: { elbow_swivel_rad: 0.75 } },
+              max_walk_accel_m_s2: PRODUCE_CARRY_WALK_ACCEL_M_S2,
+              max_yaw_rate_rad_s: PRODUCE_CARRY_YAW_RATE_RAD_S,
+              max_yaw_accel_rad_s2: PRODUCE_CARRY_YAW_ACCEL_RAD_S2,
               max_hand_accel_m_s2: PRODUCE_CARRY_HAND_ACCEL_M_S2,
               load: this.measuredStaffLoad(worker.id, transitCargo),
             });
@@ -3418,8 +3475,9 @@ export class MealWorkcell {
           // Lift a side-held bin without drawing its rear edge across the cook's chest.
           // The loaded pinch already cleared the real steel during the approach.
           const boardSetdown = assignment?.id === "board" && assignment.phase === "deliver";
-          const loadedReach = cook && (pour || boardSetdown || assignment?.station === "dish-return") && produceCarry?.side_grip
-            ? Math.max(produceCarry.side_grip.pinch_ahead_m, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
+          const loadedReach = cook && (pour || boardSetdown || assignment?.station === "dish-return") &&
+            (produceCarry?.side_grip || bilateralProduceHeld)
+            ? Math.max(produceCarry?.side_grip?.pinch_ahead_m ?? 0.20, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
             : undefined;
           // The soup hotel and carried bean tray also need their leading rim to stay ahead of the chest.
           const apronReach = (soupSetdown || beanSetdown) && cook ? Math.max(0.20, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
@@ -3574,7 +3632,13 @@ export class MealWorkcell {
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
         left_pinch: Boolean((bilateralLeftPinch || pour?.leftPinch || (tool && "leftPinch" in tool && tool.leftPinch)) && left),
-        grip_frame: tool && "gripFrame" in tool ? (tool.gripFrame as Parameters<KitchenStaffCrew["dispatch"]>[0]["grip_frame"]) : undefined,
+        open_left_pinch: Boolean(bilateralProduce && pour && pour.phase === "release-carry-left"),
+        grip_frame: tool && "gripFrame" in tool
+          ? (tool.gripFrame as Parameters<KitchenStaffCrew["dispatch"]>[0]["grip_frame"])
+          : (bilateralProduce && pour && (pour.phase === "approach" || pour.phase === "seat" || pour.phase === "release-carry-left")) ||
+              (bilateralProduceCollect && assignment?.station === "soup")
+          ? { L: { elbow_swivel_rad: 0.75 } }
+          : undefined,
         preserve_work_grip: keepWorkingGrip,
         max_walk_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_WALK_ACCEL_M_S2 : undefined,
         max_yaw_rate_rad_s: bilateralProduce ? PRODUCE_CARRY_YAW_RATE_RAD_S : undefined,

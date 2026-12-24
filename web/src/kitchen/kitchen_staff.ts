@@ -950,6 +950,8 @@ export interface StaffDispatch {
   preserve_work_grip?: boolean;
   /** Uncurl the right glove while retracting after an accepted set-down. */
   open_pinch?: boolean;
+  /** Uncurl the left glove to flat while releasing a left carry grip on an accepted support. */
+  open_left_pinch?: boolean;
   /** Outward/upward swivel of the right elbow about the shoulder-to-hand axis [rad], clamped to [0, 2.65]. */
   right_elbow_swivel_rad?: number;
   /** Optional spine twist for a reach with planted feet [rad]. Negative brings the right shoulder forward. */
@@ -1231,7 +1233,8 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
     ? ([waypoint.x, waypoint.y, p.eye - 0.15] as Vec3)
     : cookLocalToWorld(root, [0, 1.25, p.eye - 0.1]);
   const none = {wrist: {L: 0, R: 0}, guard: false, gesture: null, carry: null, carriedMass: 0, carryAhead: BOTH_CARRY_AHEAD_M};
-  const keepWorkingGrip = d.activity === 'prep' && d.preserve_work_grip && (!plan.arrived || !plan.aligned);
+  const keepWorkingGrip = d.activity === 'prep' && d.preserve_work_grip &&
+    (!plan.arrived || !plan.aligned || (d.max_walk_accel_m_s2 !== undefined && plan.speed > 0.03));
   if ((d.activity === 'carry' && d.keep_grip || keepWorkingGrip) && st.kept) {
     // The hands stay as accepted when this was dispatched, riding with the body; the load hangs from them.
     const k = st.kept;
@@ -1445,13 +1448,21 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arm = {L: armGeometry('L', t.sockets.L, sm.wrist.L), R: armGeometry('R', t.sockets.R, sm.wrist.R)};
   // Switching between a free hang and a task grip, to another gesture or to another socket, the controlled socket
   // moves along a smoothstep from where it was, starting and ending at the gesture's own pace.
+  const prevMode = sm.handMode;
   const mode = t.gesture ?? (t.carry ? ((d.keep_grip || d.preserve_work_grip) && st.kept ? 'carry-kept' : `carry-${t.carry.hand}`) : 'free');
-  const modeChanged = sm.handMode !== mode;
+  const modeChanged = prevMode !== mode;
   sm.handMode = mode;
   const handOver = (side: 'L' | 'R', task: Vec3 | null, free: Vec3, tucked = false): Vec3 => {
     const want = task ? worldToCookLocal(root, task) : free;
     const socket = t.sockets[side];
-    const socketChanged = sm.handSocket[side] !== socket || (modeChanged && task !== null);
+    // Switching between a seated bilateral touch and carry-kept with the same sockets already
+    // gripping the load must stay locked to the body from tick 1 (no lag/catch-up acceleration spike).
+    const keepingBilateralGrip = Boolean(
+      d.load && d.carry_hand === 'both' && (d.keep_grip || d.preserve_work_grip) &&
+      task !== null && sm.handTask[side] && sm.handSocket[side] === socket &&
+      ((prevMode === 'touch' && mode === 'carry-kept') || (prevMode === 'carry-kept' && mode === 'touch'))
+    );
+    const socketChanged = sm.handSocket[side] !== socket || (modeChanged && task !== null && !keepingBilateralGrip);
     let current = side === 'L' ? sm.handL : sm.handR;
     if (!snap && current && socketChanged && sm.prevSockets) {
       // The last step into the work stance can change the gesture while both
@@ -2308,7 +2319,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     : undefined;
   return {
     bones: bonePoses,
-    handPoses: handPoses(rig.preset, bonePoses, handSockets, t.gesture, st.digits ??= {}, dt, d.open_pinch, fingerFlex),
+    handPoses: handPoses(rig.preset, bonePoses, handSockets, t.gesture, st.digits ??= {}, dt, d.open_pinch, fingerFlex, d.open_left_pinch),
     local,
     sockets,
     volumes,
@@ -2865,8 +2876,9 @@ export class KitchenStaffCrew {
     const waypoints = [...m.waypoints];
     while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
-    plan.vel = dt > 0 ? [(accepted.x - from.x) / dt, (accepted.y - from.y) / dt] : [0, 0];
-    plan.yawRate = dt > 0 ? angleDelta(from.yaw, accepted.yaw) / dt : 0;
+    const velDt = m.dispatch.max_walk_accel_m_s2 !== undefined ? p.dt : dt;
+    plan.vel = velDt > 0 ? [(accepted.x - from.x) / velDt, (accepted.y - from.y) / velDt] : [0, 0];
+    plan.yawRate = velDt > 0 ? angleDelta(from.yaw, accepted.yaw) / velDt : 0;
     const state = copyPoseState(m);
     const dispatch = p.dispatch ?? m.dispatch;
     const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch, p.bracedArm);

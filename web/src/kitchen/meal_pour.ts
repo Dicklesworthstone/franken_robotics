@@ -146,6 +146,8 @@ export class VegetablePour {
   private supported?:{holder:string;pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;leftArm?:Vector3;carryLeftArm?:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
   private twoHandActive=false;
   private leftAcquireStage:0|1=0;
+  private carryLeftReleaseStage:0|1=0;
+  private carryLeftReleaseTimer=0;
   private carryLeftReleaseTarget?:Vector3;
   private lastSlipped=false;
   private motionRefusedThisTick=false;
@@ -217,7 +219,7 @@ export class VegetablePour {
   reset(){
     this.releaseGrip();
     this.phase="approach";this.supported=undefined;this.lastRole=undefined;this.observedStep=0;
-    this.twoHandActive=false;this.leftAcquireStage=0;this.carryLeftReleaseTarget=undefined;this.lastSlipped=false;this.motionRefusedThisTick=false;this.lastKinematics=undefined;this.lastWrenchContext=undefined;this.wrenchAudit=undefined;
+    this.twoHandActive=false;this.leftAcquireStage=0;this.carryLeftReleaseStage=0;this.carryLeftReleaseTimer=0;this.carryLeftReleaseTarget=undefined;this.lastSlipped=false;this.motionRefusedThisTick=false;this.lastKinematics=undefined;this.lastWrenchContext=undefined;this.wrenchAudit=undefined;
     this.received=this.spilled=this.initialKg=0;this.startedEmpty=false;
     for(const p of this.pieces){p.position.copy(p.start);p.velocity.set(0,0,0);p.state="tray";p.speed=0;}
     this.render();
@@ -265,8 +267,8 @@ export class VegetablePour {
     return this.tray.getObjectByName("meal_grip_cook_carry_left");
   }
   private carryLeftOutboardOffset(){
-    // Withdraw off the upper-left free-carry knob along the open mouth of the left hand pocket.
-    return new Vector3(-0.22,0.28,-0.94).normalize().multiplyScalar(0.11).applyQuaternion(this.upright);
+    // Withdraw off the upper-left free-carry knob along the mirrored open mouth of the left hand pocket.
+    return new Vector3(-0.44,0.23,-0.866).normalize().multiplyScalar(0.11).applyQuaternion(this.upright);
   }
   private currentAngle(){
     const s=this.supported;if(!s)return 0;
@@ -469,11 +471,18 @@ export class VegetablePour {
       const angle=this.currentAngle();
       if(this.phase==="release-carry-left"){
         target=this.raised(0);
-        if(this.carryLeftReleaseTarget){
+        const carryPos=this.carryLeftHandle()?.getWorldPosition(new Vector3());
+        if(this.carryLeftReleaseStage===0&&carryPos){
+          // Stage 0: hold left wrist stationary while the glove opens flat off the upper knob.
+          leftTarget=carryPos;
+          leftPinch=true;
+          key="release-carry-left/open";
+        }else if(this.carryLeftReleaseTarget){
+          // Stage 1: retract the flat open left hand outboard before approaching the rear pour knob.
           leftTarget=this.carryLeftReleaseTarget.clone();
           leftPinch=true;
+          key="release-carry-left/retract";
         }
-        key="release-carry-left";
       }else if(this.phase==="acquire-left"){
         target=this.raised(0);
         const knob=this.raisedLeft(0);
@@ -638,6 +647,8 @@ export class VegetablePour {
           if(contact.wrench&&role==="cook"){
             if(contact.wrench.carryLeftHeld&&carryLeftObj&&leftArm){
               this.carryLeftReleaseTarget=carryLeftObj.getWorldPosition(new Vector3()).add(this.carryLeftOutboardOffset());
+              this.carryLeftReleaseStage=0;
+              this.carryLeftReleaseTimer=0;
               this.twoHandActive=true;
               this.leftAcquireStage=0;
               this.phase="release-carry-left";
@@ -668,11 +679,20 @@ export class VegetablePour {
         const carryObj=this.carryLeftHandle();
         const carryPos=carryObj?carryObj.getWorldPosition(new Vector3()):undefined;
         const lp=contact?.wrench?.leftPinchWorld;
-        const clear=!carryPos||!lp||lp.distanceTo(carryPos)>0.065;
-        if(clear){
-          this.carryLeftReleaseTarget=undefined;
-          this.leftAcquireStage=0;
-          this.phase="acquire-left";
+        if(this.carryLeftReleaseStage===0){
+          this.carryLeftReleaseTimer+=dt;
+          if(this.carryLeftReleaseTimer>=0.22||!carryPos||!lp){
+            this.carryLeftReleaseStage=1;
+          }
+        }else{
+          const clear=!carryPos||!lp||lp.distanceTo(carryPos)>0.065;
+          if(clear){
+            this.carryLeftReleaseStage=0;
+            this.carryLeftReleaseTimer=0;
+            this.carryLeftReleaseTarget=undefined;
+            this.leftAcquireStage=0;
+            this.phase="acquire-left";
+          }
         }
       }else if(this.phase==="acquire-left"){
         const knob=this.raisedLeft(0);

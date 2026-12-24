@@ -148,6 +148,11 @@ export class ProduceBilateralCarry {
     this.lastKinematics = undefined;
   }
 
+  lastSpeedMps() {
+    const v = this.lastKinematics?.linearVel;
+    return v ? Math.hypot(v[0], v[1], v[2]) : 0;
+  }
+
   grips() {
     this.tray.updateWorldMatrix(true, false);
     return {
@@ -203,6 +208,7 @@ export class ProduceBilateralCarry {
     to: RigidPose,
     dt: number,
     input: ProduceFreeCarryStepInput,
+    contactFrame: "from" | "to" = "from",
   ): { feasibility: WrenchFeasibility; linearAccelMps2: number; angularAccelRps2: number } {
     const kin = rigidStepKinematics(
       from,
@@ -213,11 +219,13 @@ export class ProduceBilateralCarry {
       this.lastKinematics?.angularVel,
       this.lastKinematics?.dt ?? dt,
     );
-    const inertiaWorld = rotateInertiaWorld(input.dynamics.inertiaLocal, from.q);
+    const poseAtContacts = contactFrame === "to" ? to : from;
+    const comAtContacts = contactFrame === "to" ? kin.comTo : kin.comFrom;
+    const inertiaWorld = rotateInertiaWorld(input.dynamics.inertiaLocal, poseAtContacts.q);
     const feasibility = solveGraspWrench({
       dynamics: {
         massKg: input.dynamics.kg,
-        comKitchen: kin.comFrom,
+        comKitchen: comAtContacts,
         inertiaWorld,
         linearAccelKitchen: kin.linearAccel,
         angularVelKitchen: kin.angularVel,
@@ -260,7 +268,7 @@ export class ProduceBilateralCarry {
     refused = false,
   ): WrenchFeasibility {
     const prior = this.lastKinematics?.pose ?? acceptedPose;
-    const { feasibility, linearAccelMps2, angularAccelRps2 } = this.evaluateStep(prior, acceptedPose, dt, input);
+    const { feasibility, linearAccelMps2, angularAccelRps2 } = this.evaluateStep(prior, acceptedPose, dt, input, "to");
     const kin = rigidStepKinematics(
       prior,
       acceptedPose,

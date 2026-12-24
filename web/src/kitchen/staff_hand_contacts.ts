@@ -33,9 +33,10 @@ export function handPoses(
   dt: number,
   openPinch = false,
   fingerFlex?: Partial<Record<"L" | "R", readonly [number, number]>>,
+  openLeftPinch = false,
 ): Record<string, RigidPose> {
   const model = handModel(preset), poses: Record<string, RigidPose> = {};
-  const left = handShape(sockets.left, gesture), right = openPinch ? "flat" : handShape(sockets.right, gesture);
+  const left = openLeftPinch ? "flat" : handShape(sockets.left, gesture), right = openPinch ? "flat" : handShape(sockets.right, gesture);
   const from = new Quaternion(), to = new Quaternion();
   for (const b of model.bones) {
     const side = b.name.endsWith("_L") ? "L" : "R";

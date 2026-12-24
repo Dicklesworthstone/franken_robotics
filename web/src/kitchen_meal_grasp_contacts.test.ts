@@ -691,7 +691,7 @@ for (const slip of [false, true]) test(slip
       if (batch.lots.produce.holder === id) {
         expect(assignment.phase).toBe("deliver");
         expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
-        expect(packet.robots[0]?.payload?.mass_kg).toBeCloseTo(2.16551816495, 8);
+        expect(packet.robots[0]?.payload?.mass_kg).toBeCloseTo(2.21463726979, 8);
         tray.getWorldPosition(position);
         // A lift alone can wedge the tray under the sprayer. Require
         // actual travel into the aisle with the load still on the bar.
@@ -2628,12 +2628,14 @@ test("the cooler pickup rolls both linings onto the steel without driving the ri
     if (pinched) opposedSteps++;
     if (batch.lots.produce.holder === id) {
       expect(pinched).toBe(true);
-      // The loaded tray and robot bar weigh 2.08314443 kg before the two cook grips.
+      // The loaded tray and robot bar weigh 2.08314443 kg before the three cook grips
+      // (right bail, rear-left rack pour knob, and upper-left free-carry knob).
       // Each 17.5 mm faceted knob weighs 21.70575 g, supported by 7.6 mm OD, 1 mm wall tubes.
       const rightTubeM = (.154 + .0047 - .037) + Math.hypot(.022, .0047, .050) - .006;
       const leftTubeM = (.190 - .1585) + Math.hypot(.030, .025, .015) - .006;
-      const supportKg = (rightTubeM + leftTubeM) * Math.PI * (.0038 ** 2 - .0028 ** 2) * 7900;
-      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.08314443 + 2 * .02170575 + supportKg, 6);
+      const carryLeftTubeM = (.154 + .0047 - .037) + Math.hypot(.022, .0047, .0465) - .006;
+      const supportKg = (rightTubeM + leftTubeM + carryLeftTubeM) * Math.PI * (.0038 ** 2 - .0028 ** 2) * 7900;
+      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.08314443 + 3 * .02170575 + supportKg, 6);
       heldSteps++;
     }
   }
@@ -2726,7 +2728,7 @@ for (const path of ["early stride", "rapid descent", "clear"] as const) test.eac
     expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
     expect(move.carried.produce).toBeDefined();
     expect(batch.lots.produce.kg).toBeCloseTo(.8646604553125, 9);
-    expect(localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.16551816495, 8);
+    expect(localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.21463726979, 8);
     const angles = cadFleet.saveWorkGrip(id)!.angles[1]!;
     expect(angles.slice(4)).toEqual(left.slice(4));
     expect(Math.abs(angles[0]! - shoulder)).toBeLessThanOrEqual(.35 * dt + 1e-12);
@@ -2816,7 +2818,7 @@ test("the loaded board approach keeps its precision dock clear on both sides of 
     const face = controller.map.static_aabbs.find(b => b.id === "preptable-prep-3")!.min_m[1];
     // At the last step the empty thumb can meet the front of the steel
     // before the knees finish rising. Only draw back the free shoulder.
-    expect(robot.payload?.mass_kg).toBeCloseTo(2.16551816495, 8);
+    expect(robot.payload?.mass_kg).toBeCloseTo(2.21463726979, 8);
     const work = cadFleet.workArmAngles(id)!;
     const walk = controller["worldArmPosture"](robot, fleet, false, true)!;
     const dock = controller["worldArmPosture"](robot, fleet, true, false)!;
@@ -3203,7 +3205,7 @@ test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf 
       "right.hip.yaw": -.006990853, "right.hip.roll": -.039571396, "right.hip.pitch": .365579286,
       "right.knee": -.653758236, "right.ankle.pitch": .288185078, "right.ankle.roll": .039571355,
     }});
-  controller.setPayload(id, 2.16551816495, [.598686682, .124708949, 1.015955636]);
+  controller.setPayload(id, 2.21463726979, [.598686682, .124708949, 1.015955636]);
   controller.setTaskPath(id, [dock], "Collect produce", {yaw: -Math.PI, toleranceM: .008});
   robot.task!.holding = true;
   let packet = controller.snapshot();
@@ -3223,7 +3225,7 @@ test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf 
     packet = controller.step(1 / hz, idleCamera);
     cell.afterStep(packet);
     if (contacts.grasp.opposedPinch(id, "produce", cadFleet)) acceptedGrips++;
-    expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.16551816495, 8);
+    expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.21463726979, 8);
     rise = Math.max(rise, pan.getWorldPosition(at).y - start.y);
     if (rise < .045) expect(packet.robots[0]!.pose_blender_m.yaw).toBeCloseTo(yaw, 6);
   }

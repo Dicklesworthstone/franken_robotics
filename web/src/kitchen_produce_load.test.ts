@@ -2,6 +2,7 @@ import {expect, test} from "bun:test";
 import {Box3, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {produceMassProperties} from "./kitchen/produce_load";
+import {rotateInertiaWorld,solveGraspWrench} from "./kitchen/pour_wrench";
 import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations, minestroneIngredients} from "./kitchen/meal_service";
 import {measureKitchenLab} from "./kitchen/meal_thermal";
@@ -252,4 +253,117 @@ test("only diced vegetables still in the mounted tray contribute to the carrier 
   expect(full.kg-empty.kg).toBeCloseTo(trayKg,9);
   const emptyMoment=tray.worldToLocal(empty.centre.clone()).multiplyScalar(empty.kg);
   expect(fullMoment.sub(emptyMoment).distanceTo(moment)).toBeLessThan(1e-8);
+});
+
+test("the mirrored upper-left carry knob and its welded support tubes are weighed into tare mass/inertia and clear food (frob-3kmgq)", async () => {
+  const props = await ready(), batch = new KitchenMealService(stations, lab, "human", "minestrone", "storage");
+  const tray = props.cargo.get("produce")!, groups = tray.children.filter(n => n instanceof Group);
+  const raw = groups.find(n => n.getObjectByName("carrot-on-board"))!;
+  const cut = groups.find(n => n.getObjectByName("diced vegetable pour chute"))!;
+  const carryKnob = tray.getObjectByName("carry cook grip left") as Mesh;
+  const carryTubes = tray.children.filter((n): n is Mesh => n instanceof Mesh && n.name === "carry cook grip support");
+  const carryAnchor = tray.getObjectByName("meal_grip_cook_carry_left");
+  expect(carryKnob).toBeDefined();
+  expect(carryAnchor).toBeDefined();
+  expect(carryTubes).toHaveLength(2);
+  expect(carryAnchor!.position.distanceTo(carryKnob.position)).toBeLessThan(1e-9);
+  const fullTare = produceMassProperties(tray, raw, cut);
+  tray.remove(carryKnob);
+  const withoutKnob = produceMassProperties(tray, raw, cut);
+  // 17.5 mm faceted 304 stainless sphere weighs 21.70575 g.
+  expect(fullTare.tare.kg - withoutKnob.tare.kg).toBeCloseTo(0.02170575, 6);
+  const expectedDMoment = carryKnob.position.clone().multiplyScalar(fullTare.tare.kg - withoutKnob.tare.kg);
+  expect(fullTare.tare.moment.clone().sub(withoutKnob.tare.moment).distanceTo(expectedDMoment)).toBeLessThan(1e-6);
+  // Removing the two 7.6 mm OD / 1 mm wall tubes drops tare by their exact hollow-cylinder stainless mass.
+  for (const tube of carryTubes) tray.remove(tube);
+  const withoutCarryHandle = produceMassProperties(tray, raw, cut);
+  const carryTubeLenM = (0.154 + 0.0047 - 0.037) + Math.hypot(0.022, 0.0047, 0.0465) - 0.006;
+  const expectedTubeKg = carryTubeLenM * Math.PI * (0.0038 ** 2 - 0.0028 ** 2) * 7900;
+  expect(withoutKnob.tare.kg - withoutCarryHandle.tare.kg).toBeCloseTo(expectedTubeKg, 5);
+  expect(fullTare.tare.inertiaOrigin[0]).toBeGreaterThan(withoutCarryHandle.tare.inertiaOrigin[0]);
+  expect(fullTare.tare.inertiaOrigin[2]).toBeGreaterThan(withoutCarryHandle.tare.inertiaOrigin[2]);
+});
+
+test("all three cooks close simultaneous opposed R+L board pinches clear of all welded stems with feasible free-carry equilibrium at mu=0.6 and mu=0.3 (frob-3kmgq)", async () => {
+  const props = await ready(), batch = new KitchenMealService(stations, lab, "human", "minestrone", "storage");
+  batch.completed.add("knife");
+  props.update(batch);
+  const tray = props.cargo.get("produce")!;
+  const rightKnob = tray.getObjectByName("cook bail") as Mesh;
+  const leftKnob = tray.getObjectByName("carry cook grip left") as Mesh;
+  const stems = tray.children
+    .filter((n): n is Mesh => n instanceof Mesh && (n.name === "welded bail support" || n.name === "carry cook grip support"))
+    .flatMap(m => {
+      tray.updateWorldMatrix(true, true);
+      const inv = tray.matrixWorld.clone().invert();
+      return meshSolids(m, new Matrix4().multiplyMatrices(inv, m.matrixWorld));
+    });
+  expect(stems).toHaveLength(4);
+
+  const pan: RigidPose = {
+    p: [1.754319286, 13.951546419, 0.933177971],
+    q: [-0.000259867, 0.000559791, 0.706935363, 0.707277889],
+  };
+  const goalR = transformPoint(pan, [rightKnob.position.x, -rightKnob.position.z, rightKnob.position.y]);
+  const goalL = transformPoint(pan, [leftKnob.position.x, -leftKnob.position.z, leftKnob.position.y]);
+  const midX = 0.5 * (goalR[0] + goalL[0]), midY = 0.5 * (goalR[1] + goalL[1]);
+  const root = { x: midX, y: midY - 0.59, yaw: Math.PI / 2 };
+  const rigManifest = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", dir)).json());
+  const world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
+  world.registerAgent(vesselAgentDef("produce", [0, 0, 0], visibleSolids(tray)));
+  world.detachVessel("produce", pan);
+  const grasp = new GraspContacts(world);
+  grasp.measure("produce", tray);
+  const dyn = props.produceDynamicsLocal(batch.lots.produce.kg, true);
+
+  for (const preset of ["p95", "p50", "p05"] as const) {
+    const crew = new KitchenStaffCrew(rigManifest);
+    const wf = preset === "p95" ? 0.35 : 0;
+    crew.dispatch({
+      staff_id: "cook", preset, seq: 1, at: root, goal: root,
+      activity: "prep", gesture: "touch", carry_hand: "both", left_pinch: true,
+      work_point: { x: goalR[0], y: goalR[1], z: goalR[2] },
+      left_work_point: { x: goalL[0], y: goalL[1], z: goalL[2] },
+      grip_frame: wf !== 0 ? { L: { wrist_flex_rad: wf }, R: { wrist_flex_rad: wf } } : undefined,
+    });
+    let frame = crew.frames()[0]!;
+    for (let tick = 0; tick < 80; tick++) frame = crew.step(1 / 30)[0]!;
+    const hands = handPoses(preset, frame.bones, frame.hand_sockets, frame.gesture, { ...frame.digit_angles }, 0);
+    const digits = handModel(preset).bones;
+    world.registerAgent({ id: preset, kind: "human", links: digits.map(b => ({ id: b.name, shapes: [{ kind: "hull", points: b.vertices }] })) });
+    world.setAgentPose(preset, planarPose(root.x, root.y, root.yaw), hands);
+    for (const bone of digits) {
+      const shape: SolidShape = { kind: "hull", points: bone.vertices };
+      for (const stem of stems) {
+        expect(solidGap(shape, hands[bone.name]!, stem, pan).gap, `${preset} ${bone.name}`).toBeGreaterThan(0.0004);
+      }
+    }
+    const rPinch = grasp.pinchWitnesses(preset, "produce", { visuals: new Map(), saveWorkGrip: () => undefined }, 0);
+    const lPinch = grasp.leftPinchWitnesses(preset, "produce", 0, "carry");
+    expect(rPinch, `${preset} right pinch`).not.toBeNull();
+    expect(lPinch, `${preset} left carry pinch`).not.toBeNull();
+    const padContacts = grasp.staffPadContacts(preset, "produce", 0.004, "carry");
+    for (const padMu of [0.6, 0.3]) {
+      const res = solveGraspWrench({
+        dynamics: {
+          massKg: dyn.kg,
+          comKitchen: transformPoint(pan, dyn.comLocalKitchen),
+          inertiaWorld: rotateInertiaWorld(dyn.inertiaLocal, pan.q),
+          linearAccelKitchen: [0, 0, 0],
+          angularVelKitchen: [0, 0, 0],
+          angularAccelKitchen: [0, 0, 0],
+        },
+        rollerSupports: [],
+        padContacts,
+        wrists: { R: frame.bones.hand_R?.head, L: frame.bones.hand_L?.head },
+        freeCarry: true,
+        capacity: { padMu },
+      });
+      expect(res.feasible, `${preset} mu=${padMu}`).toBe(true);
+      expect(res.mode).toBe("two-hand");
+      expect(res.forceResidualN).toBeLessThan(1e-9);
+      expect(res.momentResidualNm).toBeLessThan(1e-9);
+      expect(res.saturation.maxRatio).toBeLessThan(0.8);
+    }
+  }
 });

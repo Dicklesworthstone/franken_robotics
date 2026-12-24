@@ -1330,6 +1330,7 @@ await writeShiftLine(
     servingSoup: final.servingSoup,
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
+    produceCarryWrench: final.produceCarryWrench,
     dicedTrip: checkTrayRelease ? dicedTrip : undefined,
     trayReleaseM,
     emptyTrayReturn: checkEmptyReturn ? emptyReturn : undefined,
@@ -1548,6 +1549,17 @@ if (values.job === "load-veg" || values.complete && values.opening === "storage"
       poured.spilledTotalKg < 1e-9,
     "The accepted carrier did not empty into the soup pot and return to its rest",
   );
+  const loadedCarry = final.produceCarryWrench?.loaded;
+  if (loadedCarry && loadedCarry.evaluatedSteps > 0) {
+    assert(
+      loadedCarry.feasible && loadedCarry.refusedSteps === 0 &&
+        loadedCarry.opposedRightSteps === loadedCarry.evaluatedSteps &&
+        loadedCarry.opposedLeftSteps === loadedCarry.evaluatedSteps &&
+        loadedCarry.peakForceResidualN < 1e-9 && loadedCarry.peakMomentResidualNm < 1e-9 &&
+        loadedCarry.capacity.calibration === "modeled",
+      `Unconstrained bilateral loaded produce carry failed audit: ${JSON.stringify(loadedCarry)}`,
+    );
+  }
 }
 if (checkEmptyReturn) {
   assert(emptyReturn.rack && emptyReturn.drainboard && emptyReturn.handClear &&
@@ -1556,6 +1568,17 @@ if (checkEmptyReturn) {
   assert(final.history.some(h => h.id === "return-veg-tray" && h.worker === emptyReturn.worker));
   assert(!final.releases.some(r => r.id === emptyReturn.worker && r.object === "produce"),
     "The cook must back away from the supported dirty tray without striking the dish table");
+  const emptyCarry = final.produceCarryWrench?.empty;
+  if (emptyCarry && emptyCarry.evaluatedSteps > 0) {
+    assert(
+      emptyCarry.feasible && emptyCarry.refusedSteps === 0 &&
+        emptyCarry.opposedRightSteps === emptyCarry.evaluatedSteps &&
+        emptyCarry.opposedLeftSteps === emptyCarry.evaluatedSteps &&
+        emptyCarry.peakForceResidualN < 1e-9 && emptyCarry.peakMomentResidualNm < 1e-9 &&
+        emptyCarry.capacity.calibration === "modeled",
+      `Unconstrained bilateral empty produce return failed audit: ${JSON.stringify(emptyCarry)}`,
+    );
+  }
 }
 if (checkValve || values.complete && values.opening === "storage") {
   const water = final.soupAdditions.firstWater;

@@ -114,6 +114,7 @@ interface Withdrawal {
   tuckLeft?: Vector3;
   opening?: boolean;
   sinkCorner?: FloorPoint;
+  sinkLowered?: boolean;
   blockedSince?: number;
   retryAfter?: number;
   deliveryYaw?: number;
@@ -193,6 +194,9 @@ function isBilateralProduce(a: MealAssignment | undefined) {
   return a?.id === "load-veg" || a?.id === "return-veg-tray";
 }
 const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.75;
+// Physically bounded stop-step deceleration for a 3.3 kg tray suspended ~99 mm below two
+// 17.5 mm pinch knobs: stays well below the static+dynamic friction-couple ceiling.
+const PRODUCE_CARRY_HOLD_BRAKE_M_S2 = 1.15;
 const PRODUCE_CARRY_YAW_RATE_RAD_S = 0.90;
 const PRODUCE_CARRY_YAW_ACCEL_RAD_S2 = 1.6;
 const PRODUCE_CARRY_HAND_ACCEL_M_S2 = 1.1;
@@ -1072,9 +1076,11 @@ export class MealWorkcell {
             ? bilateralProduceGripFrame(holdWf,
                 cook.sockets.pinch_grip_L[2] > 1.24 || (cook.preset === "p05" && this.batch?.assignments.get(worker.id)?.id === "return-veg-tray") ? 0.75 : undefined)
             : undefined,
-          max_walk_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_WALK_ACCEL_M_S2 : undefined,
+          max_walk_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_HOLD_BRAKE_M_S2 : undefined,
+          brake_to_stop: bilateralProduce ? true : undefined,
           max_yaw_rate_rad_s: bilateralProduce ? PRODUCE_CARRY_YAW_RATE_RAD_S : undefined,
           max_yaw_accel_rad_s2: bilateralProduce ? PRODUCE_CARRY_YAW_ACCEL_RAD_S2 : undefined,
+          max_hand_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_HAND_ACCEL_M_S2 : undefined,
         });
       }
       return;
@@ -1598,6 +1604,12 @@ export class MealWorkcell {
           this.options.controller.setTaskPath(id, [[...next, 0]], "Clear the drainboard", {
             yaw: heading, toleranceM, faceDockOnApproach: true,
           });
+          return true;
+        }
+        // Undo the lifted shoulder compensation while still planted at the clear
+        // placement dock so the tray does not drop during the first walking stride.
+        if (motion.liftGrip) {
+          motion.sinkLowered = true;
           return true;
         }
         // The fleet can counterbalance the load during placement only
@@ -3155,7 +3167,10 @@ export class MealWorkcell {
                 cook.sockets.pinch_grip_L[2] > 1.24 || (cook.preset === "p05" && assignment?.id === "return-veg-tray") ? 0.75 : undefined,
               )
             : undefined,
-          max_walk_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_WALK_ACCEL_M_S2 : undefined,
+          max_walk_accel_m_s2: bilateralProduce
+            ? (traffic?.state === "hold" ? PRODUCE_CARRY_HOLD_BRAKE_M_S2 : PRODUCE_CARRY_WALK_ACCEL_M_S2)
+            : undefined,
+          brake_to_stop: bilateralProduce && traffic?.state === "hold" && !decision.via.length ? true : undefined,
           max_yaw_rate_rad_s: bilateralProduce ? PRODUCE_CARRY_YAW_RATE_RAD_S : undefined,
           max_yaw_accel_rad_s2: bilateralProduce ? PRODUCE_CARRY_YAW_ACCEL_RAD_S2 : undefined,
           max_hand_accel_m_s2: bilateralProduce ? PRODUCE_CARRY_HAND_ACCEL_M_S2 : undefined,
@@ -3756,7 +3771,7 @@ export class MealWorkcell {
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
         left_pinch: Boolean((bilateralLeftPinch || pour?.leftPinch || (tool && "leftPinch" in tool && tool.leftPinch)) && left),
-        open_pinch: Boolean(soupReturnCollect && stage.step < 4),
+        open_pinch: Boolean(soupReturnCollect && cook?.preset === "p05" && stage.step < 4),
         open_left_pinch: Boolean((bilateralProduce && pour && pour.phase === "release-carry-left") || (soupReturnCollect && stage.step < 4)),
         grip_frame: tool && "gripFrame" in tool
           ? (tool.gripFrame as Parameters<KitchenStaffCrew["dispatch"]>[0]["grip_frame"])
@@ -4295,7 +4310,7 @@ export class MealWorkcell {
             this.traffic?.waitingForSeparation(r.id))) continue;
       // Counter the first knee bend with the loaded arm while over the
       // shelf. Holding only the joint angles lowers the tray into its support.
-      if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) {
+      if (withdraw && !withdraw.cleared && !withdraw.sinkLowered && withdraw.index === withdraw.steps.length && carry) {
         if (withdraw.liftHeight !== undefined && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
           const height = withdraw.liftHeight;
           // At full extension over the sink, wrist IK folds the loaded
@@ -4331,12 +4346,12 @@ export class MealWorkcell {
       }
       // Keep the settled pinch through the final chassis turn. Reaching for the pass
       // while still sideways can fold the loaded shoulder into the waist housing.
-      if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
+      if (r.archetype_id === "optimus" && a?.phase === "deliver" && (withdraw?.cleared || withdraw?.sinkLowered) && carry &&
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
             a.id === "dry" && withdraw.source === "pantry" && (!withdraw.placingOnPass || withdraw.dryLifted) ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) &&
-          !((this.options.controller.isTaskDocked(r.id) || boardDockHeld) && (a.id !== "dry" || separation < 0.15))) {
+          !(!withdraw?.sinkLowered && (this.options.controller.isTaskDocked(r.id) || boardDockHeld) && (a.id !== "dry" || separation < 0.15))) {
         if (withdraw.loadUpInWrist) {
           // Once clear, undo the knee compensation without opening the hand.
           // Limit the whole move by its largest joint change at the loaded

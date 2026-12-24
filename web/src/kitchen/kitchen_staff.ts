@@ -965,6 +965,8 @@ export interface StaffDispatch {
   max_walk_speed_m_s?: number;
   /** Optional linear walking acceleration bound [m/s²] for smooth loaded carries. */
   max_walk_accel_m_s2?: number;
+  /** Decelerate smoothly to a dead stop in place under `max_walk_accel_m_s2` without backtracking to the initial hold point. */
+  brake_to_stop?: boolean;
   /** Optional yaw rate bound [rad/s] for smooth loaded turns. */
   max_yaw_rate_rad_s?: number;
   /** Optional yaw angular acceleration bound [rad/s²] for smooth loaded turns. */
@@ -1148,8 +1150,10 @@ interface SmoothState {
   handTucked: {L: boolean; R: boolean};
   /** The current hand-over tucks the hand (1), untucks it (-1), or neither (0). */
   tuckMove: {L: number; R: number};
-  /** Current linear speed of a coupled two-hand move [m/s], for smooth acceleration ramping. */
-  pairSpeed?: number;
+  /** Current cook-local midpoint velocity of a coupled two-hand move [m/s], for smooth 3D acceleration ramping. */
+  pairVel?: Vec3;
+  /** Current cook-local angular velocity of a coupled two-hand handle pair [rad/s], for smooth rotational ramping. */
+  pairAngVel?: Vec3;
 }
 
 interface SimState {
@@ -1458,7 +1462,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     // Switching between a seated bilateral touch and carry-kept with the same sockets already
     // gripping the load must stay locked to the body from tick 1 (no lag/catch-up acceleration spike).
     const keepingBilateralGrip = Boolean(
-      d.load && d.carry_hand === 'both' && (d.keep_grip || d.preserve_work_grip) &&
+      d.load && d.carry_hand === 'both' && d.max_walk_accel_m_s2 !== undefined &&
+      (d.keep_grip || d.preserve_work_grip) &&
       task !== null && sm.handTask[side] && sm.handSocket[side] === socket &&
       ((prevMode === 'touch' && mode === 'carry-kept') || (prevMode === 'carry-kept' && mode === 'touch'))
     );
@@ -1528,8 +1533,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   };
   const bilateralCarryPair = d.carry_hand === 'both' && d.max_hand_accel_m_s2 !== undefined &&
     sm.handTask.L && sm.handTask.R && sm.handL !== null && sm.handR !== null &&
-    Math.abs(dist(sm.handL, sm.handR) - dist(wantL, wantR)) < 0.025 &&
-    dist(sm.handR, wantR) > 1e-4;
+    Math.abs(dist(sm.handL, sm.handR) - dist(wantL, wantR)) < 0.025;
   if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR &&
       (!d.left_pinch || Boolean(d.grip_frame?.held) || bilateralCarryPair)) {
     // Both wrists hold the same rigid vessel. Stepping independently tilts a level pan when
@@ -1540,29 +1544,81 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const shift = sub(scale(add(wantL, wantR), 0.5), centre);
     const turn = qFromTo(unit(half), unit(nextHalf));
     const angle = qAngle(QUAT_IDENTITY, turn);
-    // Bound each wrist's path by translation, arc length and any measured change in span.
-    const travel = norm(shift) + Math.max(radius, nextRadius) * angle + Math.abs(nextRadius - radius);
     const maxSpeed = d.grip_frame?.held ? 0.55 : HAND_TARGET_SPEED_M_S;
     const accelLimit = d.max_hand_accel_m_s2;
-    const brakeAccel = accelLimit !== undefined ? Math.min(TOUCH_BRAKE_M_S2, accelLimit) : TOUCH_BRAKE_M_S2;
-    let speed = Math.min(maxSpeed, Math.sqrt(2 * brakeAccel * travel));
     if (accelLimit !== undefined && dt > 1e-9) {
-      speed = Math.min(speed, (sm.pairSpeed ?? 0) + accelLimit * dt);
-    }
-    sm.pairSpeed = travel < 1e-6 ? 0 : speed;
-    const u = travel < 1e-9 ? 1 : Math.min(1, speed * dt / travel);
-    if (u === 1 || radius < 1e-9 || nextRadius < 1e-9) {
-      sm.handL = add(sm.handL, scale(sub(wantL, sm.handL), u));
-      sm.handR = add(sm.handR, scale(sub(wantR, sm.handR), u));
-    } else {
-      const axis = unit([turn[0], turn[1], turn[2]]);
-      const offset = scale(qRotate(qAxis(axis, angle * u), unit(half)), radius + u * (nextRadius - radius));
-      const mid = add(centre, scale(shift, u));
+      // Exact discrete-time 3D velocity-ramped midpoint motion: guarantees ||dv/dt|| <= accelLimit
+      // on both final stopping ticks and 90-degree waypoint direction changes.
+      const brakeAccel = Math.min(TOUCH_BRAKE_M_S2, accelLimit);
+      const shiftLen = norm(shift);
+      const prevVel: Vec3 = sm.pairVel ?? [0, 0, 0];
+      let desVel: Vec3 = [0, 0, 0];
+      if (shiftLen > 1e-9) {
+        const discreteBrake = 0.5 * brakeAccel * dt * (Math.sqrt(1 + 8 * shiftLen / (brakeAccel * dt * dt)) - 1);
+        const desSpeed = Math.min(maxSpeed, discreteBrake, shiftLen / dt);
+        desVel = scale(shift, desSpeed / shiftLen);
+      }
+      const dv = sub(desVel, prevVel);
+      const dvLen = norm(dv);
+      const maxDv = accelLimit * dt;
+      const nextVel: Vec3 = dvLen <= maxDv ? desVel : add(prevVel, scale(dv, maxDv / dvLen));
+      const mid = add(centre, scale(nextVel, dt));
+      sm.pairVel = norm(nextVel) < 1e-9 && shiftLen < 1e-9 ? [0, 0, 0] : nextVel;
+      let offset: Vec3;
+      if (radius < 1e-9 || nextRadius < 1e-9) {
+        const u = shiftLen > 1e-9 ? Math.min(1, norm(nextVel) * dt / shiftLen) : 1;
+        offset = add(half, scale(sub(nextHalf, half), u));
+        sm.pairAngVel = [0, 0, 0];
+      } else {
+        const angAccel = d.max_yaw_accel_rad_s2 ?? (accelLimit / Math.max(radius, nextRadius, 0.05));
+        const maxAngSpeed = d.max_yaw_rate_rad_s ?? (maxSpeed / Math.max(radius, nextRadius, 0.05));
+        const prevAngVel: Vec3 = sm.pairAngVel ?? [0, 0, 0];
+        let desAngVel: Vec3 = [0, 0, 0];
+        if (angle > 1e-9) {
+          const axis = unit([turn[0], turn[1], turn[2]]);
+          const discreteAngBrake = 0.5 * angAccel * dt * (Math.sqrt(1 + 8 * angle / (angAccel * dt * dt)) - 1);
+          const desAngSpeed = Math.min(maxAngSpeed, discreteAngBrake, angle / dt);
+          desAngVel = scale(axis, desAngSpeed);
+        }
+        const dw = sub(desAngVel, prevAngVel);
+        const dwLen = norm(dw);
+        const maxDw = angAccel * dt;
+        const nextAngVel: Vec3 = dwLen <= maxDw ? desAngVel : add(prevAngVel, scale(dw, maxDw / dwLen));
+        const wLen = norm(nextAngVel);
+        sm.pairAngVel = wLen < 1e-9 && angle < 1e-9 ? [0, 0, 0] : nextAngVel;
+        const dr = nextRadius - radius;
+        const radDist = Math.abs(dr);
+        const radStep = radDist > 1e-9
+          ? Math.min(radDist, Math.min(maxSpeed, 0.5 * brakeAccel * dt * (Math.sqrt(1 + 8 * radDist / (brakeAccel * dt * dt)) - 1)) * dt)
+          : 0;
+        const steppedRadius = radius + Math.sign(dr) * radStep;
+        offset = wLen > 1e-9
+          ? scale(qRotate(qAxis(scale(nextAngVel, 1 / wLen), wLen * dt), unit(half)), steppedRadius)
+          : scale(unit(half), steppedRadius);
+      }
       sm.handL = add(mid, offset);
       sm.handR = sub(mid, offset);
+    } else {
+      // Bound each wrist's path by translation, arc length and any measured change in span.
+      const travel = norm(shift) + Math.max(radius, nextRadius) * angle + Math.abs(nextRadius - radius);
+      const speed = Math.min(maxSpeed, Math.sqrt(2 * TOUCH_BRAKE_M_S2 * travel));
+      const u = travel < 1e-9 ? 1 : Math.min(1, speed * dt / travel);
+      sm.pairVel = [0, 0, 0];
+      sm.pairAngVel = [0, 0, 0];
+      if (u === 1 || radius < 1e-9 || nextRadius < 1e-9) {
+        sm.handL = add(sm.handL, scale(sub(wantL, sm.handL), u));
+        sm.handR = add(sm.handR, scale(sub(wantR, sm.handR), u));
+      } else {
+        const axis = unit([turn[0], turn[1], turn[2]]);
+        const offset = scale(qRotate(qAxis(axis, angle * u), unit(half)), radius + u * (nextRadius - radius));
+        const mid = add(centre, scale(shift, u));
+        sm.handL = add(mid, offset);
+        sm.handR = sub(mid, offset);
+      }
     }
   } else {
-    sm.pairSpeed = 0;
+    sm.pairVel = [0, 0, 0];
+    sm.pairAngVel = [0, 0, 0];
     sm.handL = moveHand(sm.handL, wantL, t.left);
     sm.handR = moveHand(sm.handR, wantR, t.right);
   }
@@ -2653,7 +2709,7 @@ export class KitchenStaffCrew {
       const d = Math.hypot(dx, dy);
       let desVel: [number, number] = [0, 0];
       let dir: [number, number] = moveDir;
-      if (wp && (!final || d > STOP_RADIUS_M)) {
+      if (!m.dispatch.brake_to_stop && wp && (!final || d > STOP_RADIUS_M)) {
         dir = d > 1e-9 ? [dx / d, dy / d] : moveDir;
         const remaining = pathLength(waypoints, x, y);
         let targetSpeed = Math.min(maxSpeed, Math.sqrt(2 * smoothWalkAccel * Math.max(remaining - STOP_RADIUS_M, 0)));
@@ -2680,7 +2736,7 @@ export class KitchenStaffCrew {
         : [prevVel[0] + dvx * (maxDv / dv), prevVel[1] + dvy * (maxDv / dv)];
       let stepX = vel[0] * stepDt;
       let stepY = vel[1] * stepDt;
-      if (wp && final && d > STOP_RADIUS_M) {
+      if (!m.dispatch.brake_to_stop && wp && final && d > STOP_RADIUS_M) {
         const along = stepX * dir[0] + stepY * dir[1];
         if (along > d && Math.hypot(vel[0], vel[1]) <= maxDv + 0.08) {
           const scaleBack = d / along;
@@ -2691,8 +2747,12 @@ export class KitchenStaffCrew {
       }
       x += stepX;
       y += stepY;
-      while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - x, waypoints[0]!.y - y) <= ARRIVE_RADIUS_M) {
-        waypoints.shift();
+      if (m.dispatch.brake_to_stop) {
+        waypoints.splice(0, waypoints.length, {x, y});
+      } else {
+        while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - x, waypoints[0]!.y - y) <= ARRIVE_RADIUS_M) {
+          waypoints.shift();
+        }
       }
       speed = Math.hypot(vel[0], vel[1]);
       if (speed > 1e-6) moveDir = [vel[0] / speed, vel[1] / speed];
@@ -2734,14 +2794,12 @@ export class KitchenStaffCrew {
         nextYawRate = dt > 1e-9 ? dYaw / dt : 0;
         return wrapAngle(yaw + dYaw);
       }
-      const brakeRate = Math.sign(delta) * Math.min(maxRate, Math.sqrt(2 * yawAccel * Math.abs(delta)));
-      const targetRate = Math.abs(delta) < 1e-6 ? 0 : clamp(delta / dt, -Math.abs(brakeRate), Math.abs(brakeRate));
+      const discreteBrake = 0.5 * yawAccel * dt * (Math.sqrt(1 + 8 * Math.abs(delta) / (yawAccel * dt * dt)) - 1);
+      const brakeMag = Math.min(maxRate, discreteBrake);
+      const targetRate = Math.abs(delta) < 1e-9 ? 0 : clamp(delta / dt, -brakeMag, brakeMag);
       const rampedRate = approach(prevYawRate, targetRate, yawAccel * dt);
-      const dYaw = Math.abs(rampedRate * dt) > Math.abs(delta) && rampedRate * delta > 0
-        ? delta
-        : rampedRate * dt;
-      nextYawRate = dYaw / dt;
-      return wrapAngle(yaw + dYaw);
+      nextYawRate = Math.abs(rampedRate) < 1e-9 && Math.abs(delta) < 1e-9 ? 0 : rampedRate;
+      return wrapAngle(yaw + nextYawRate * dt);
     };
     const maxArriveYaw = m.dispatch.max_yaw_rate_rad_s ?? ARRIVE_TURN_RATE_RAD_S;
     const maxWalkYaw = m.dispatch.max_yaw_rate_rad_s ?? WALK_TURN_RATE_RAD_S;

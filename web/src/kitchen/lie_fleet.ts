@@ -2192,7 +2192,9 @@ export class CommissaryFleetController {
       // Desired body-frame twist from left-invariant SE(3) Lie control law. A robot standing in FrankenSim's world is
       // steered within what its whole-body controller follows (`control.rs` `Controller::envelope`), and its heading
       // more gently, since its body turns over its steps rather than at once.
-      const walkMax = inWorld ? Math.min(spec.max_speed_mps, WORLD_WALK_MAX_MPS) : spec.max_speed_mps;
+      const worldWalkCap = robot.archetype_id === "optimus" && robot.payload?.counterbalance
+        ? 0.22 : WORLD_WALK_MAX_MPS;
+      const walkMax = inWorld ? Math.min(spec.max_speed_mps, worldWalkCap) : spec.max_speed_mps;
       const turnMax = inWorld ? Math.min(spec.max_omega_rps, WORLD_TURN_MAX_RPS) : spec.max_omega_rps;
       let cmdVx = 0, cmdVy = 0, cmdWz = 0;
       // The travel frame for backing is a half-turn about body z. Angular

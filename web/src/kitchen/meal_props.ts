@@ -172,8 +172,9 @@ function handlingBar(root:Object3D,cookBarZ?:number,fittedFor?:"produce"|"beans"
       const leftAnchor=new Object3D();leftAnchor.name="meal_grip_cook_left";leftAnchor.position.copy(leftKnob);root.add(leftAnchor);
       // Mirrored upper-left 17.5 mm stainless knob near COM-X for unconstrained two-hand
       // free carry (board -> range and range -> dish return) with >= 25 mm tabletop clearance
-      // across P05/P50/P95 while keeping the lower aft rear cook grip intact for rack tipping.
-      const carryLeftKnob=new Vector3(0.005,highY,-sideZ);
+      // across P05/P50/P95, aligned to the -0.205 m outboard plane of rear cook grip so cooler
+      // shelf separation from side-lemons remains > 100 mm while keeping rear cook grip intact.
+      const carryLeftKnob=new Vector3(0.005,highY,-0.205);
       const carryLeftButton=part(root,new SphereGeometry(.00875,24,16),bowlSteel,carryLeftKnob.x,carryLeftKnob.y,carryLeftKnob.z);
       carryLeftButton.name="carry cook grip left";
       const carryBend=new Vector3(carryLeftKnob.x+.022,carryLeftKnob.y+.0047,-cookBarZ);

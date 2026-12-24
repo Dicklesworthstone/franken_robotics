@@ -1,21 +1,24 @@
 import {expect,test} from "bun:test";
-import {Box3,BoxGeometry,CylinderGeometry,Group,InstancedMesh,Matrix4,Mesh,Quaternion,Raycaster,Vector3} from "three";
+import {Box3,BoxGeometry,CylinderGeometry,Group,InstancedMesh,Matrix4,Mesh,Quaternion,Raycaster,Scene,Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import {MeshoptDecoder} from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import {addPack} from "./figures/three-kit";
+import {initKitchenWasm} from "./kitchen/badas_edge";
 import {MealProps} from "./kitchen/meal_props";
 import {vegetableGripReading} from "./kitchen/meal_panel";
 import {VEGETABLE_POUR_COOK_STANCE,vegetablePourStance,type PourWrenchContext} from "./kitchen/meal_pour";
-import {DEFAULT_P50_GRASP_CAPACITY,solveGraspWrench,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
+import {DEFAULT_P50_GRASP_CAPACITY,rotateInertiaWorld,solveGraspWrench,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
 import {stockpotOpening} from "./kitchen/meal_pot_filler";
 import {KitchenMealService,mealStations,type MealRole} from "./kitchen/meal_service";
-import {measureKitchenLab} from "./kitchen/meal_thermal";
+import {measureKitchenLab,withColdChain,withRangeBurners} from "./kitchen/meal_thermal";
 import {ServiceContacts,visibleSolids} from "./kitchen/meal_contacts";
-import {KitchenStaffCrew,parseStaffManifest} from "./kitchen/kitchen_staff";
+import {KitchenStaffCrew,parseStaffManifest,type StaffPreset} from "./kitchen/kitchen_staff";
 import {handModel} from "./kitchen/staff_hand_contacts";
-import {sideGripCarry} from "./kitchen/meal_workcell";
+import {MealWorkcell,sideGripCarry} from "./kitchen/meal_workcell";
 import {solidsFootprint} from "./kitchen/meal_traffic";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
-import {CommissaryFleetController} from "./kitchen/lie_fleet";
-import {composePose,interpolatePose,kitchenLocalPoseFromThreeMatrix,planarPose,solidGap,SpatialContactWorld,staffAgentDef,vesselAgentDef,type RigidPose} from "./kitchen/spatial_contacts";
+import {CommissaryFleetController,manifestFromKitchenFiles} from "./kitchen/lie_fleet";
+import {composePose,interpolatePose,kitchenLocalPoseFromThreeMatrix,planarPose,solidGap,SpatialContactWorld,staffAgentDef,transformPoint,vesselAgentDef,type RigidPose} from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const directory=new URL("../static/kitchen/",import.meta.url),loader=new GLTFLoader();
@@ -877,3 +880,267 @@ test.each([
     if(mode==="separated-pads")expect(audit!.reason).toBe("separated-pads");
   }
 },25000);
+
+test("unconstrained free-carry 6-DOF wrench solver enforces bilateral support, friction, capacity, and pad geometry (frob-3kmgq)",async()=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"human");
+  batch.completed.add("knife");props.update(batch);
+  const tray=props.cargo.get("produce")!;
+  const dyn=props.produceDynamicsLocal(batch.lots.produce.kg,true);
+  const pose:RigidPose={p:[0,0,1.15],q:[0,0,0,1]};
+  const rKnob=tray.getObjectByName("meal_grip_cook")!.position;
+  const lKnob=tray.getObjectByName("meal_grip_cook_carry_left")!.position;
+  const H_R:[number,number,number]=transformPoint(pose,[rKnob.x,-rKnob.z,rKnob.y]);
+  const H_L:[number,number,number]=transformPoint(pose,[lKnob.x,-lKnob.z,lKnob.y]);
+  const makePair=(hand:"R"|"L",c:[number,number,number],gapM=-0.0005):WrenchPadContact[]=>[
+    {hand,link:`thumb_03_${hand}`,point:[c[0],c[1],c[2]+0.00875],normalIntoTray:[0,0,-1],gapM},
+    {hand,link:`index_03_${hand}`,point:[c[0],c[1],c[2]-0.00875],normalIntoTray:[0,0,1],gapM},
+  ];
+  const baseDynamics={
+    massKg:dyn.kg,
+    comKitchen:transformPoint(pose,dyn.comLocalKitchen),
+    inertiaWorld:rotateInertiaWorld(dyn.inertiaLocal,pose.q),
+    linearAccelKitchen:[0,0,0] as [number,number,number],
+    angularVelKitchen:[0,0,0] as [number,number,number],
+    angularAccelKitchen:[0,0,0] as [number,number,number],
+  };
+  const wrists={R:[H_R[0]-0.07,H_R[1],H_R[2]-0.02] as [number,number,number],L:[H_L[0]-0.07,H_L[1],H_L[2]-0.02] as [number,number,number]};
+  const bothPads=[...makePair("R",H_R),...makePair("L",H_L)];
+
+  const ok=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads,wrists,freeCarry:true});
+  expect(ok.feasible).toBe(true);
+  expect(ok.mode).toBe("two-hand");
+  expect(ok.forceResidualN).toBeLessThan(1e-9);
+  expect(ok.momentResidualNm).toBeLessThan(1e-9);
+  expect(ok.capacity.calibration).toBe("modeled");
+
+  const missingLeft=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:makePair("R",H_R),wrists,freeCarry:true});
+  expect(missingLeft.feasible).toBe(false);
+  expect(missingLeft.reason).toBe("missing-support");
+
+  const frictionless=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads,wrists,freeCarry:true,capacity:{padMu:0}});
+  expect(frictionless.feasible).toBe(false);
+  expect(frictionless.reason).toBe("friction-slip");
+
+  const lowPinch=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads,wrists,freeCarry:true,capacity:{maxPinchN:5}});
+  expect(lowPinch.feasible).toBe(false);
+  expect(lowPinch.reason).toBe("pinch-exceeded");
+
+  const lowWrist=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads,wrists,freeCarry:true,capacity:{maxWristTorqueNm:0.10}});
+  expect(lowWrist.feasible).toBe(false);
+  expect(lowWrist.reason).toBe("wrist-torque-exceeded");
+
+  const lowHandForce=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads,wrists,freeCarry:true,capacity:{maxHandForceN:5}});
+  expect(lowHandForce.feasible).toBe(false);
+  expect(lowHandForce.reason).toBe("hand-force-exceeded");
+
+  const separated=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads.map(p=>({...p,gapM:0.004})),wrists,freeCarry:true});
+  expect(separated.feasible).toBe(false);
+  expect(separated.reason).toBe("separated-pads");
+
+  const pastGive=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads.map(p=>({...p,gapM:-0.003})),wrists,freeCarry:true});
+  expect(pastGive.feasible).toBe(false);
+  expect(pastGive.reason).toBe("past-give");
+});
+
+test("reproduces the recorded t589.03 torso approach (+0.623 mm) and 7.64 deg turn refusal, and proves bilateral carry keeps clear separation (frob-3kmgq)",async()=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"human");
+  batch.completed.add("knife");props.update(batch);
+  const tray=props.cargo.get("produce")!;
+  const baseSolid=visibleSolids(tray)[props.produceBaseShape]!;
+  const rigManifest=parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json",directory)).json());
+  const crew=new KitchenStaffCrew(rigManifest);
+  const root={x:11.697553425460113,y:10.653105516988354,yaw:0.19471537743063871};
+  const from:RigidPose={
+    p:[12.004939682837584,10.80399616372835,1.0927465098870912],
+    q:[0.00013093792442142086,0.0005598421341307195,0.0970748834414644,0.9952769144498786],
+  };
+  const to:RigidPose={
+    p:[12.00254220224155,10.875460058964187,1.0927465098870908],
+    q:[0.00009335189044798677,0.000567321231534318,0.16316189710380097,0.9865991408700564],
+  };
+  // Verify the recorded attempted turn angle is 7.64 deg.
+  const qDot=Math.abs(from.q[0]*to.q[0]+from.q[1]*to.q[1]+from.q[2]*to.q[2]+from.q[3]*to.q[3]);
+  const turnDeg=2*Math.acos(Math.min(1,qDot))*180/Math.PI;
+  expect(turnDeg).toBeCloseTo(7.64,1);
+
+  crew.dispatch({staff_id:"chef-prep",preset:"p50",seq:1,at:root,goal:root,activity:"walk"});
+  const frame=crew.frames()[0]!;
+  const torsoVol=frame.volumes.find(v=>v.capsule_id==="torso_upper")!;
+  // At t=589.033 s the loaded carry forward torso lean places the upper-chest capsule surface
+  // at the recorded contact point [11.935423345, 10.699962588, 1.095335745] with normal n and +0.623296 mm gap.
+  const recNormal:[number,number,number]=[0.9811523071632234,0.19323292753353122,-0.0010889743362039795];
+  const recPoint:[number,number,number]=[11.935423345000086,10.699962587611791,1.0953357452627206];
+  const recGap=0.0006232956345926521;
+  const cx=recPoint[0]-(torsoVol.radius_m+0.5*recGap)*recNormal[0];
+  const cy=recPoint[1]-(torsoVol.radius_m+0.5*recGap)*recNormal[1];
+  const dx=cx-torsoVol.p0[0],dy=cy-torsoVol.p0[1],dz=recPoint[2]-torsoVol.p0[2];
+  const torsoCap={
+    kind:"capsule" as const,
+    a:[torsoVol.p0[0]+dx,torsoVol.p0[1]+dy,torsoVol.p0[2]+dz] as [number,number,number],
+    b:[torsoVol.p1[0]+dx,torsoVol.p1[1]+dy,torsoVol.p1[2]+dz] as [number,number,number],
+    r:torsoVol.radius_m,
+  };
+  const startGap=solidGap(baseSolid,from,torsoCap,null).gap;
+  expect(startGap).toBeCloseTo(recGap,6);
+  // Across the unguarded 7.64 deg turn arc, the base stays strictly positive-clearance (> 0.3 mm).
+  let minArcGap=Infinity;
+  for(let i=0;i<=64;i++)minArcGap=Math.min(minArcGap,solidGap(baseSolid,interpolatePose({from,to},i/64),torsoCap,null).gap);
+  expect(minArcGap).toBeGreaterThan(0.0003);
+
+  // Under the live 1.5 mm navigation skin, attempting the 7.64 deg turn from +0.623 mm is conservatively refused (fraction 0).
+  const world=new SpatialContactWorld({skin_m:0.0015,slideIterations:0});
+  world.addFixture("torso",[{shape:torsoCap}]);
+  world.registerAgent(vesselAgentDef("produce",[0,0,0],[baseSolid]));
+  const refused=world.resolve([{id:"produce",root:{from,to},links:{body:{from,to}}}]).agents.get("produce")!;
+  expect(refused.fraction).toBe(0);
+  expect(refused.contacts[0]?.b.fixture).toBe("torso");
+
+  // With the bilateral carry stance at the same root & yaw, shifting the tray to the 0.44 m bilateral carry reach
+  // clears torso_upper by > 15 mm across the entire 7.64 deg turn so the swept step is accepted (fraction 1).
+  const fwd=[Math.cos(root.yaw),Math.sin(root.yaw)] as const;
+  const bilatFrom:RigidPose={p:[root.x+0.44*fwd[0],root.y+0.44*fwd[1],1.16-0.154],q:from.q};
+  const bilatTo:RigidPose={p:[root.x+0.44*Math.cos(root.yaw+turnDeg*Math.PI/180),root.y+0.44*Math.sin(root.yaw+turnDeg*Math.PI/180),1.16-0.154],q:to.q};
+  expect(solidGap(baseSolid,bilatFrom,torsoCap,null).gap).toBeGreaterThan(0.015);
+  const accepted=world.resolve([{id:"produce",root:{from:bilatFrom,to:bilatTo},links:{body:{from:bilatFrom,to:bilatTo}}}]).agents.get("produce")!;
+  expect(accepted.fraction).toBe(1);
+  expect(accepted.contacts).toHaveLength(0);
+});
+
+let cachedBilateralAssets:Promise<{
+  room:ReturnType<typeof manifestFromKitchenFiles>;
+  baseKitchen:Group;
+  baseEquip:Group;
+  fullLab:ReturnType<typeof measureKitchenLab>;
+  rigs:ReturnType<typeof parseStaffManifest>;
+  installEquipmentContacts:(k:Group,m:unknown,e:Group)=>void;
+  createKitchenMovers:(k:Group,m:unknown)=>ReturnType<typeof Object>;
+  addRichKitchenProps:(s:Scene,w:number,d:number,h:number)=>Group;
+}>|undefined;
+
+function loadBilateralAssets(){
+  return cachedBilateralAssets??=(async()=>{
+    await MeshoptDecoder.ready;
+    addPack("g1",new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin",import.meta.url)).arrayBuffer()),MeshoptDecoder);
+    await initKitchenWasm();
+    const meta=await Bun.file(new URL("assets/commissary_catering_3200.site_metadata.json",directory)).json();
+    const room=manifestFromKitchenFiles(meta,scene);
+    const [baseKitchen,baseEquip]=await Promise.all([read("assets/commissary_catering_3200.glb"),read("fixtures/equipment_contacts.glb")]);
+    const {installEquipmentContacts}=await import(new URL("equipment.mjs",directory).href);
+    const {createKitchenMovers,addRichKitchenProps}=await import(new URL("kitchen_scene.mjs",directory).href);
+    const twin=await import(new URL("twin/frob_kitchen_twin.js",directory).href);
+    twin.initSync({module:await bytes("twin/frob_kitchen_twin_bg.wasm")});
+    const cold=await import(new URL("twin/frob_kitchen_cold.js",directory).href);
+    cold.initSync({module:await bytes("twin/frob_kitchen_cold_bg.wasm")});
+    const fullLab=withColdChain(withRangeBurners(lab,twin),cold);
+    const rigs=parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json",directory)).json());
+    return {room,baseKitchen,baseEquip,fullLab,rigs,installEquipmentContacts,createKitchenMovers,addRichKitchenProps};
+  })();
+}
+
+async function runLiveBilateralCircuit(preset:StaffPreset,hz:30|32,overrideCapacity?:Partial<GraspCapacityLimits>){
+  const {room,baseKitchen,baseEquip,fullLab,rigs,installEquipmentContacts,createKitchenMovers,addRichKitchenProps}=await loadBilateralAssets();
+  const kitchen=baseKitchen.clone(true),equip=baseEquip.clone(true);
+  installEquipmentContacts(kitchen,scene,equip);
+  const rootScene=new Scene();rootScene.add(kitchen);
+  const movers=createKitchenMovers(kitchen,scene) as {rack:Group}&NonNullable<ConstructorParameters<typeof ServiceContacts>[1]>;
+  rootScene.add(movers.rack);
+  const shell=scene.room_shell;
+  const equipment=addRichKitchenProps(rootScene,shell.width_m,shell.depth_m,shell.ceiling_height_m);
+  const contacts=new ServiceContacts(kitchen,movers,equipment,scene.fixtures);
+  const cadFleet=new KitchenCadFleet();rootScene.add(cadFleet.group);
+  const controller=new CommissaryFleetController(room,"service");
+  const props=await ready();
+  const cell=new MealWorkcell({scene:rootScene,controller,cadFleet,contacts,manifest:scene,prepPreset:preset},stations,rigs,fullLab,props);
+  if(overrideCapacity)cell.setProduceCarryCapacity(overrideCapacity);
+  const batch=new KitchenMealService(stations,fullLab,"human","minestrone","storage");
+  for(const done of ["board-setup","base","water","produce","beans","dry","wash","board","soup-water","knife","broth","beans-in"] as const){
+    batch.completed.add(done);
+  }
+  batch.lots.base.at="soup";batch.lots.beans.at="soup";batch.lots["dry-pasta"].at="pasta";batch.lots.produce.at="board";
+  cell.start("human","minestrone",batch);
+  // Keep single-cook shift deterministic for the bilateral circuit test.
+  (cell as unknown as {crew:{release(id:string):void;frames():unknown[]};people:unknown[]}).crew.release("chef-line");
+  (cell as unknown as {crew:{frames():unknown[]};people:unknown[]}).people=
+    (cell as unknown as {crew:{frames():unknown[]}}).crew.frames();
+
+  const dt=1/hz,maxS=overrideCapacity?16:100;
+  const idle={source:"idle",frame_seq:0,latency_ms:0,collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:0} as const;
+  let packet=controller.snapshot(),overlapTicks=0;
+  for(let tick=0;tick<Math.ceil(maxS/dt);tick++){
+    cell.beforeStep(dt,packet);
+    packet=controller.step(dt,idle);
+    cell.afterStep(packet);
+    const cp=contacts.last?.agents.get("chef-prep");
+    if(cp&&cp.contacts.some(c=>c.gap_m<0&&!c.compliant))overlapTicks++;
+    if(batch.completed.has("load-veg")&&batch.completed.has("return-veg-tray")){
+      const rel=cell.snapshot()!.releases;
+      if(!rel.some(r=>r.id==="chef-prep"&&r.object==="produce"))break;
+    }
+  }
+  const snap=cell.snapshot()!;
+  const faults=contacts.grasp.faults();
+  const loadVegDone=batch.completed.has("load-veg");
+  const returnDone=batch.completed.has("return-veg-tray");
+  const holder=batch.lots.produce.holder;
+  cell.dispose();
+  return {snap,faults,overlapTicks,loadVegDone,returnDone,holder};
+}
+
+test.each([
+  ["p50",30],
+  ["p50",32],
+  ["p95",30],
+  ["p95",32],
+  ["p05",30],
+  ["p05",32],
+] as const)("unassisted live bilateral board->range->rack-pour->dish-return circuit passes for %s at %i Hz (frob-3kmgq)",async(preset,hz)=>{
+  const {snap,faults,overlapTicks,loadVegDone,returnDone}=await runLiveBilateralCircuit(preset,hz);
+  expect(loadVegDone).toBe(true);
+  expect(returnDone).toBe(true);
+  expect(overlapTicks).toBe(0);
+  expect(faults).toHaveLength(0);
+
+  // Unconstrained free carry (loaded + empty) is audited separately from the explicitly supported rack pour.
+  const carry=snap.produceCarryWrench!;
+  expect(carry).toBeDefined();
+  expect(carry.loaded.feasible).toBe(true);
+  expect(carry.loaded.refusedSteps).toBe(0);
+  expect(carry.loaded.evaluatedSteps).toBeGreaterThan(500);
+  expect(carry.loaded.opposedRightSteps).toBe(carry.loaded.evaluatedSteps);
+  expect(carry.loaded.opposedLeftSteps).toBe(carry.loaded.evaluatedSteps);
+  expect(carry.loaded.peakForceResidualN).toBeLessThan(1e-9);
+  expect(carry.loaded.peakMomentResidualNm).toBeLessThan(1e-9);
+  expect(carry.loaded.capacity.calibration).toBe("modeled");
+
+  expect(carry.empty.feasible).toBe(true);
+  expect(carry.empty.evaluatedSteps).toBeGreaterThan(500);
+  expect(carry.empty.opposedRightSteps).toBe(carry.empty.evaluatedSteps);
+  expect(carry.empty.opposedLeftSteps).toBeGreaterThanOrEqual(carry.empty.evaluatedSteps-1);
+  expect(carry.empty.peakForceResidualN).toBeLessThan(1e-9);
+  expect(carry.empty.peakMomentResidualNm).toBeLessThan(1e-9);
+  expect(carry.empty.capacity.calibration).toBe("modeled");
+
+  const pour=snap.vegetableTransfer!;
+  expect(pour.complete).toBe(true);
+  expect(pour.receivedKg).toBeGreaterThan(0.86);
+  expect(pour.spilledTotalKg).toBe(0);
+  expect(pour.wrench).toBeDefined();
+  expect(pour.wrench!.warmStart).toBe(false);
+  expect(pour.wrench!.feasible).toBe(true);
+  expect(pour.wrench!.mode).toBe("two-hand");
+  expect(pour.wrench!.refusedSteps).toBe(0);
+  expect(pour.wrench!.slippedSteps).toBe(0);
+  expect(pour.wrench!.peakForceResidualN).toBeLessThan(1e-9);
+  expect(pour.wrench!.peakMomentResidualNm).toBeLessThan(1e-9);
+},180000);
+
+test.each([
+  ["frictionless",{padMu:0}],
+  ["over-capacity-pinch",{maxPinchN:8}],
+] as const)("live MealWorkcell refuses unconstrained free-carry pickup under %s capacity gate (frob-3kmgq)",async(_label,cap)=>{
+  const {loadVegDone,holder,overlapTicks,faults}=await runLiveBilateralCircuit("p50",30,cap);
+  expect(loadVegDone).toBe(false);
+  expect(holder).toBeNull();
+  expect(overlapTicks).toBe(0);
+  expect(faults).toHaveLength(0);
+},120000);

@@ -2712,7 +2712,12 @@ export class KitchenStaffCrew {
       if (!m.dispatch.brake_to_stop && wp && (!final || d > STOP_RADIUS_M)) {
         dir = d > 1e-9 ? [dx / d, dy / d] : moveDir;
         const remaining = pathLength(waypoints, x, y);
-        let targetSpeed = Math.min(maxSpeed, Math.sqrt(2 * smoothWalkAccel * Math.max(remaining - STOP_RADIUS_M, 0)));
+        const brakeDist = Math.max(remaining - STOP_RADIUS_M, 0);
+        // Exact discrete-time braking speed: reaches STOP_RADIUS_M without exceeding smoothWalkAccel on the final tick.
+        const discreteBrake = stepDt > 1e-9
+          ? 0.5 * smoothWalkAccel * stepDt * (Math.sqrt(1 + 8 * brakeDist / (smoothWalkAccel * stepDt * stepDt)) - 1)
+          : Math.sqrt(2 * smoothWalkAccel * brakeDist);
+        let targetSpeed = Math.min(maxSpeed, discreteBrake);
         if (waypoints.length > 1) {
           const next = waypoints[1]!;
           const nDx = next.x - wp.x, nDy = next.y - wp.y, nD = Math.hypot(nDx, nDy);
@@ -2736,13 +2741,17 @@ export class KitchenStaffCrew {
         : [prevVel[0] + dvx * (maxDv / dv), prevVel[1] + dvy * (maxDv / dv)];
       let stepX = vel[0] * stepDt;
       let stepY = vel[1] * stepDt;
-      if (!m.dispatch.brake_to_stop && wp && final && d > STOP_RADIUS_M) {
+      if (!m.dispatch.brake_to_stop && wp && final && d > STOP_RADIUS_M && stepDt > 1e-9) {
         const along = stepX * dir[0] + stepY * dir[1];
-        if (along > d && Math.hypot(vel[0], vel[1]) <= maxDv + 0.08) {
+        if (along > d) {
           const scaleBack = d / along;
-          stepX *= scaleBack;
-          stepY *= scaleBack;
-          vel = stepDt > 1e-9 ? [stepX / stepDt, stepY / stepDt] : [0, 0];
+          const candVx = (stepX * scaleBack) / stepDt;
+          const candVy = (stepY * scaleBack) / stepDt;
+          if (Math.hypot(candVx - prevVel[0], candVy - prevVel[1]) <= maxDv + 1e-9) {
+            stepX *= scaleBack;
+            stepY *= scaleBack;
+            vel = [candVx, candVy];
+          }
         }
       }
       x += stepX;

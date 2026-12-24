@@ -1457,7 +1457,10 @@ export class MealWorkcell {
       }
       const bilateralSoupExit = worker.role === "cook" && cargo === "produce" && assignment.id === "return-veg-tray" && motion.source === "soup";
       if (!motion.exit) {
-        if (worker.role === "cook" && motion.source === "board") {
+        // A bilateral produce lift holds both hands extended over the prep board; a diagonal
+        // peer-avoiding retreat slides the right index finger across the parked prep knife
+        // before clearing the counter depth, so back straight off the board first.
+        if (worker.role === "cook" && motion.source === "board" && !bilateralLift) {
           motion.exit = this.retreatFromStation(worker, motion.stance, motion.yaw);
         }
         const sweep = this.loadedAisles.get(id);

@@ -15,6 +15,7 @@ import {ServiceContacts,visibleSolids} from "./kitchen/meal_contacts";
 import {KitchenStaffCrew,parseStaffManifest,type StaffPreset} from "./kitchen/kitchen_staff";
 import {handModel} from "./kitchen/staff_hand_contacts";
 import {MealWorkcell,sideGripCarry} from "./kitchen/meal_workcell";
+import {KitchenWalkMap} from "./kitchen/meal_navigation";
 import {solidsFootprint} from "./kitchen/meal_traffic";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {CommissaryFleetController,manifestFromKitchenFiles} from "./kitchen/lie_fleet";
@@ -1144,3 +1145,92 @@ test.each([
   expect(overlapTicks).toBe(0);
   expect(faults).toHaveLength(0);
 },120000);
+
+test("bilateral board lift backs straight off the counter clear of prep-knife when Optimus is parked east of the board (frob-3kmgq)",async()=>{
+  const {room,baseKitchen,baseEquip,fullLab,rigs,installEquipmentContacts,createKitchenMovers,addRichKitchenProps}=await loadBilateralAssets();
+  const walkMap=new KitchenWalkMap(room.room_width_m,room.room_depth_m,room.static_aabbs,0.30,1.85);
+  // Exact prep-relief-supply board stance and nearby Optimus witness where walkMap.retreat()
+  // picks a -pi/4 west-southwest diagonal across the parked prep-knife.
+  const boardStance:[number,number]=[1.5172476673661355,13.396266377603123];
+  const optParked:[number,number]=[2.432248389698449,13.039357825147956];
+  const diagonal=walkMap.retreat(boardStance,boardStance,Math.PI/2,[optParked]);
+  expect(diagonal).toBeDefined();
+  expect(diagonal![0]).toBeLessThan(boardStance[0]-0.25);
+
+  const kitchen=baseKitchen.clone(true),equip=baseEquip.clone(true);
+  installEquipmentContacts(kitchen,scene,equip);
+  const rootScene=new Scene();rootScene.add(kitchen);
+  const movers=createKitchenMovers(kitchen,scene) as {rack:Group}&NonNullable<ConstructorParameters<typeof ServiceContacts>[1]>;
+  rootScene.add(movers.rack);
+  const shell=scene.room_shell;
+  const equipment=addRichKitchenProps(rootScene,shell.width_m,shell.depth_m,shell.ceiling_height_m);
+  const contacts=new ServiceContacts(kitchen,movers,equipment,scene.fixtures);
+  const cadFleet=new KitchenCadFleet();rootScene.add(cadFleet.group);
+  const controller=new CommissaryFleetController(room,"service");
+  const props=await ready();
+  const cell=new MealWorkcell({scene:rootScene,controller,cadFleet,contacts,manifest:scene,prepPreset:"p50"},stations,rigs,fullLab,props);
+  const batch=new KitchenMealService(stations,fullLab,"prep-relief-supply","minestrone","storage");
+  for(const done of ["board-setup","base","water","produce","beans","dry","wash","board","soup-water","knife","broth","beans-in"] as const){
+    batch.completed.add(done);
+  }
+  batch.lots.base.at="soup";batch.lots.beans.at="soup";batch.lots["dry-pasta"].at="pasta";batch.lots.produce.at="board";
+  cell.start("prep-relief-supply","minestrone",batch);
+  // Position chef-prep at the post-knife board stance and Optimus parked east of the board aisle.
+  const prep=controller.robots.find(r=>r.archetype_id==="optimus")!;
+  const optYaw=-3.0892862702696;
+  prep.pose={t:[optParked[0],optParked[1],0],q:[0,0,Math.sin(optYaw/2),Math.cos(optYaw/2)]};
+  prep.yaw_rad=optYaw;
+  controller.setTaskPath(prep.id,[[optParked[0],optParked[1],0]],"Park east of board",{yaw:optYaw,toleranceM:0.025});
+  (cell as unknown as {crew:{release(id:string):void;dispatch(cmd:unknown):void;frames():unknown[]};people:unknown[]}).crew.release("chef-line");
+  (cell as unknown as {crew:{dispatch(cmd:unknown):void;frames():unknown[]};people:unknown[]}).crew.dispatch({
+    staff_id:"chef-prep",seq:1,preset:"p50",activity:"walk",
+    at:{x:boardStance[0],y:boardStance[1],yaw:Math.PI/2},
+    goal:{x:boardStance[0],y:boardStance[1],yaw:Math.PI/2},
+  });
+  (cell as unknown as {crew:{frames():unknown[]};people:unknown[]}).people=
+    (cell as unknown as {crew:{frames():unknown[]}}).crew.frames();
+
+  const dt=1/30,idle={source:"idle",frame_seq:0,latency_ms:0,collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:0} as const;
+  let packet=controller.snapshot(),overlapTicks=0,knifeContacts=0,clearedStraightSouth=false,pickupX:number|null=null;
+  for(let tick=0;tick<Math.ceil(110/dt);tick++){
+    cell.beforeStep(dt,packet);
+    packet=controller.step(dt,idle);
+    cell.afterStep(packet);
+    const cp=contacts.last?.agents.get("chef-prep");
+    if(cp){
+      if(cp.contacts.some(c=>c.gap_m<0&&!c.compliant))overlapTicks++;
+      if(cp.contacts.some(c=>!c.compliant&&(c.a.fixture==="vessel:prep-knife"||c.b.fixture==="vessel:prep-knife"||c.a.agent==="prep-knife"||c.b.agent==="prep-knife"))){
+        knifeContacts++;
+      }
+    }
+    const snap=cell.snapshot()!;
+    const cook=snap.people.find(p=>p.id==="chef-prep");
+    if(batch.lots.produce.holder==="chef-prep"&&cook){
+      if(pickupX===null)pickupX=cook.root.x;
+      if(cook.root.y<=boardStance[1]-0.50&&Math.abs(cook.root.x-pickupX)<0.08&&Math.abs(cook.root.yaw-Math.PI/2)<0.12){
+        clearedStraightSouth=true;
+      }
+    }
+    if(batch.completed.has("load-veg")&&batch.completed.has("return-veg-tray")){
+      if(!snap.releases.some(r=>r.id==="chef-prep"&&r.object==="produce"))break;
+    }
+  }
+  const snap=cell.snapshot()!;
+  const faults=contacts.grasp.faults();
+  cell.dispose();
+
+  expect(clearedStraightSouth).toBe(true);
+  expect(knifeContacts).toBe(0);
+  expect(overlapTicks).toBe(0);
+  expect(faults).toHaveLength(0);
+  expect(batch.completed.has("load-veg")).toBe(true);
+  expect(batch.completed.has("return-veg-tray")).toBe(true);
+  expect(snap.produceCarryWrench!.loaded.feasible).toBe(true);
+  expect(snap.produceCarryWrench!.loaded.refusedSteps).toBe(0);
+  expect(snap.produceCarryWrench!.empty.feasible).toBe(true);
+  expect(snap.produceCarryWrench!.empty.refusedSteps).toBe(0);
+  expect(snap.vegetableTransfer!.complete).toBe(true);
+  expect(snap.vegetableTransfer!.receivedKg).toBeGreaterThan(0.86);
+  expect(snap.vegetableTransfer!.spilledTotalKg).toBe(0);
+  expect(snap.vegetableTransfer!.wrench!.refusedSteps).toBe(0);
+},180000);

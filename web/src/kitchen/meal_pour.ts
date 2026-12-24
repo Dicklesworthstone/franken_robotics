@@ -16,7 +16,7 @@ import {
 import type { SymInertia3 } from "./produce_load";
 import type { StaffPreset } from "./kitchen_staff";
 
-type Phase = "approach" | "seat" | "acquire-left" | "tilt" | "drain" | "lower" | "release-left" | "parked";
+type Phase = "approach" | "seat" | "release-carry-left" | "acquire-left" | "tilt" | "drain" | "lower" | "release-left" | "parked";
 type Piece = {kind:number; matrix:Matrix4; flightMatrix:Matrix4;start:Vector3; position:Vector3; velocity:Vector3; speed:number;
   radius:number; flatHeight:number; slopeHeight:number; restHeight:number;
   state:"tray"|"air"|"miss"|"pot"|"spill"; fraction:number};
@@ -33,6 +33,8 @@ export interface PourWrenchContext {
   warmStart?: boolean;
   /** Optional accepted world Three position of the left pinch socket (`pinch_grip_L`), for left-hand staging. */
   leftPinchWorld?: Vector3;
+  /** True while the cook's left hand is still on the upper-left free-carry knob and must transfer on the rack. */
+  carryLeftHeld?: boolean;
 }
 export interface VegetableWrenchAudit {
   warmStart: boolean;
@@ -141,9 +143,10 @@ export class VegetablePour {
   private readonly rollerHalfLength=0.029;
   private rearSeat?:{holder:string;role:MealRole;pivot:Vector3;axis:Vector3;travel:number;pinchOffset:Vector3};
   private bearingContacts:(()=>void)[]=[];
-  private supported?:{holder:string;pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;leftArm?:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
+  private supported?:{holder:string;pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;leftArm?:Vector3;carryLeftArm?:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
   private twoHandActive=false;
   private leftAcquireStage:0|1=0;
+  private carryLeftReleaseTarget?:Vector3;
   private lastSlipped=false;
   private motionRefusedThisTick=false;
   private lastKinematics?:{pose:RigidPose;linearVel:Vec3;angularVel:Vec3};
@@ -214,7 +217,7 @@ export class VegetablePour {
   reset(){
     this.releaseGrip();
     this.phase="approach";this.supported=undefined;this.lastRole=undefined;this.observedStep=0;
-    this.twoHandActive=false;this.leftAcquireStage=0;this.lastSlipped=false;this.motionRefusedThisTick=false;this.lastKinematics=undefined;this.lastWrenchContext=undefined;this.wrenchAudit=undefined;
+    this.twoHandActive=false;this.leftAcquireStage=0;this.carryLeftReleaseTarget=undefined;this.lastSlipped=false;this.motionRefusedThisTick=false;this.lastKinematics=undefined;this.lastWrenchContext=undefined;this.wrenchAudit=undefined;
     this.received=this.spilled=this.initialKg=0;this.startedEmpty=false;
     for(const p of this.pieces){p.position.copy(p.start);p.velocity.set(0,0,0);p.state="tray";p.speed=0;}
     this.render();
@@ -257,6 +260,13 @@ export class VegetablePour {
   }
   private leftHandle(){
     return this.tray.getObjectByName("meal_grip_cook_left");
+  }
+  private carryLeftHandle(){
+    return this.tray.getObjectByName("meal_grip_cook_carry_left");
+  }
+  private carryLeftOutboardOffset(){
+    // Withdraw off the upper-left free-carry knob along the open mouth of the left hand pocket.
+    return new Vector3(-0.22,0.28,-0.94).normalize().multiplyScalar(0.11).applyQuaternion(this.upright);
   }
   private currentAngle(){
     const s=this.supported;if(!s)return 0;
@@ -431,8 +441,9 @@ export class VegetablePour {
     for(const release of this.bearingContacts)release();
     this.bearingContacts.length=0;
   }
-  plan(role:MealRole){
+  plan(role:MealRole,bilateralCarry=false){
     const grip=this.handle(role),stancePoint=grip.position.clone().sub(pivotLocal).applyQuaternion(this.upright).add(this.fulcrum);
+    const carryLeft=role==="cook"&&bilateralCarry?this.carryLeftHandle():null;
     let target=stancePoint.clone(),key:string=this.phase;
     let leftTarget:Vector3|undefined;
     let leftPinch=false;
@@ -440,14 +451,30 @@ export class VegetablePour {
     if(this.rearSeat){
       const s=this.rearSeat;
       target=grip.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot);
+      if(carryLeft){
+        leftTarget=carryLeft.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot);
+        leftPinch=true;
+      }
       key="seat/rear-pad";
     }else if(this.phase==="approach"||this.phase==="seat"){
       const d=this.fulcrum.clone().sub(this.tray.localToWorld(pivotLocal.clone()));
       target=grip.getWorldPosition(new Vector3()).add(d);
       target.y+=this.phase==="approach"?0.075:-0.003;
+      if(carryLeft){
+        leftTarget=carryLeft.getWorldPosition(new Vector3()).add(d);
+        leftTarget.y+=this.phase==="approach"?0.075:-0.003;
+        leftPinch=true;
+      }
     }else if(this.supported){
       const angle=this.currentAngle();
-      if(this.phase==="acquire-left"){
+      if(this.phase==="release-carry-left"){
+        target=this.raised(0);
+        if(this.carryLeftReleaseTarget){
+          leftTarget=this.carryLeftReleaseTarget.clone();
+          leftPinch=true;
+        }
+        key="release-carry-left";
+      }else if(this.phase==="acquire-left"){
         target=this.raised(0);
         const knob=this.raisedLeft(0);
         if(knob){
@@ -503,7 +530,7 @@ export class VegetablePour {
     if(!s)return null;
     const accepted=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
     const from=this.handle(role).getWorldPosition(new Vector3()),pinch=v(grip.from).sub(s.pinchOffset);
-    if(holder!==s.holder||role!==this.lastRole||dt<=0||this.phase==="parked"||this.phase==="acquire-left"||this.phase==="release-left"||pinch.distanceTo(from)>0.032)return {from:accepted,to:accepted};
+    if(holder!==s.holder||role!==this.lastRole||dt<=0||this.phase==="parked"||this.phase==="release-carry-left"||this.phase==="acquire-left"||this.phase==="release-left"||pinch.distanceTo(from)>0.032)return {from:accepted,to:accepted};
     // When the hand reaches a waypoint before the loaded carrier, its observed absolute position
     // continues to supply torque while the rate-limited, swept carrier catches up.
     const arm=v(grip.to).sub(s.pinchOffset).sub(s.pivot),a=this.currentAngle();
@@ -595,26 +622,37 @@ export class VegetablePour {
           const arm=grip.clone().sub(this.fulcrum),radial=new Vector3(-1,0,0).applyQuaternion(q);radial.y=0;radial.normalize();
           const leftObj=this.leftHandle();
           const leftArm=leftObj?leftObj.getWorldPosition(new Vector3()).sub(this.fulcrum):undefined;
+          const carryLeftObj=this.carryLeftHandle();
+          const carryLeftArm=carryLeftObj?carryLeftObj.getWorldPosition(new Vector3()).sub(this.fulcrum):undefined;
           // The bearing centre stays fixed, including the actual gap at the accepted pose.
           this.supported={holder:contact.holder,pivot:this.fulcrum.clone(),localPivot:this.tray.worldToLocal(this.fulcrum.clone()),
-            rotation:q,arm,leftArm,radial,axis:radial.clone().cross(up).normalize(),pinchOffset:acceptedPinch.clone().sub(grip)};
+            rotation:q,arm,leftArm,carryLeftArm,radial,axis:radial.clone().cross(up).normalize(),pinchOffset:acceptedPinch.clone().sub(grip)};
           this.lastWrenchContext=contact;
           const nowPose=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
           this.lastKinematics={pose:nowPose,linearVel:[0,0,0],angularVel:[0,0,0]};
-          // When a grasp wrench context is supplied for the cook, test whether single-hand
-          // support can actually lift off the rear pads before advancing; otherwise engage
-          // the rear-left cook grip with the second hand while seated on the 3-point rack.
+          // When a grasp wrench context is supplied for the cook:
+          // - if the cook arrived holding the upper-left free-carry knob, the real 3-point rack now
+          //   bears the tray; transfer left-hand support off the carry knob onto rear cook grip.
+          // - otherwise test single-hand lift off the rear pads before advancing; if infeasible,
+          //   engage the rear-left cook grip with the second hand while seated on the 3-point rack.
           if(contact.wrench&&role==="cook"){
-            const probe=this.evaluateStepWrench(contact,nowPose,nowPose,dt,false);
-            if(probe&&!probe.feasible&&leftArm){
-              this.recordAudit(contact.wrench,probe,true,false);
+            if(contact.wrench.carryLeftHeld&&carryLeftObj&&leftArm){
+              this.carryLeftReleaseTarget=carryLeftObj.getWorldPosition(new Vector3()).add(this.carryLeftOutboardOffset());
               this.twoHandActive=true;
               this.leftAcquireStage=0;
-              this.phase="acquire-left";
+              this.phase="release-carry-left";
             }else{
-              if(probe)this.recordAudit(contact.wrench,probe,false,false);
-              this.twoHandActive=false;
-              this.phase="tilt";
+              const probe=this.evaluateStepWrench(contact,nowPose,nowPose,dt,false);
+              if(probe&&!probe.feasible&&leftArm){
+                this.recordAudit(contact.wrench,probe,true,false);
+                this.twoHandActive=true;
+                this.leftAcquireStage=0;
+                this.phase="acquire-left";
+              }else{
+                if(probe)this.recordAudit(contact.wrench,probe,false,false);
+                this.twoHandActive=false;
+                this.phase="tilt";
+              }
             }
           }else{
             this.twoHandActive=false;
@@ -626,7 +664,17 @@ export class VegetablePour {
     if(contact?.wrench)this.lastWrenchContext=contact;
     if(this.supported&&dt>0&&this.phase!=="parked"){
       const nowPose=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
-      if(this.phase==="acquire-left"){
+      if(this.phase==="release-carry-left"){
+        const carryObj=this.carryLeftHandle();
+        const carryPos=carryObj?carryObj.getWorldPosition(new Vector3()):undefined;
+        const lp=contact?.wrench?.leftPinchWorld;
+        const clear=!carryPos||!lp||lp.distanceTo(carryPos)>0.065;
+        if(clear){
+          this.carryLeftReleaseTarget=undefined;
+          this.leftAcquireStage=0;
+          this.phase="acquire-left";
+        }
+      }else if(this.phase==="acquire-left"){
         const knob=this.raisedLeft(0);
         const lp=contact?.wrench?.leftPinchWorld;
         if(knob&&lp){

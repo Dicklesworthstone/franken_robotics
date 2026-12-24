@@ -117,7 +117,7 @@ export function produceMassProperties(carrier: Object3D, whole: Group, diced: Gr
   }
   for (const node of carrier.children) {
     if (!(node instanceof Mesh)) continue;
-    if ((node.name === "cook bail" || node.name === "rear cook grip") && node.geometry instanceof SphereGeometry) {
+    if ((node.name === "cook bail" || node.name === "rear cook grip" || node.name === "carry cook grip left") && node.geometry instanceof SphereGeometry) {
       const {volume, centroid} = solidVolume(node, carrier), kg = volume * steelDensity;
       tare.kg += kg;
       tare.moment.addScaledVector(centroid, kg);

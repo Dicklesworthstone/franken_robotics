@@ -12,6 +12,7 @@ import {cupProfile, fitCookwareGrain, MealUtensil} from "./meal_utensils";
 import {bowlAperture} from "./serving_ladle";
 import {MealToolsWork} from "./meal_tools_work";
 import {fitVegetableChute,VegetablePour} from "./meal_pour";
+import {ProduceBilateralCarry} from "./produce_carry";
 import {StoveStirring} from "./meal_stirring";
 import {PastaStockPour} from "./meal_pasta_pour";
 import {PastaDrain} from "./meal_pasta_drain";
@@ -169,6 +170,22 @@ function handlingBar(root:Object3D,cookBarZ?:number,fittedFor?:"produce"|"beans"
         tube.quaternion.setFromUnitVectors(new Vector3(0,1,0),axis.normalize());
       }
       const leftAnchor=new Object3D();leftAnchor.name="meal_grip_cook_left";leftAnchor.position.copy(leftKnob);root.add(leftAnchor);
+      // Mirrored upper-left 17.5 mm stainless knob near COM-X for unconstrained two-hand
+      // free carry (board -> range and range -> dish return) with >= 25 mm tabletop clearance
+      // across P05/P50/P95 while keeping the lower aft rear cook grip intact for rack tipping.
+      const carryLeftKnob=new Vector3(0.005,highY,-sideZ);
+      const carryLeftButton=part(root,new SphereGeometry(.00875,24,16),bowlSteel,carryLeftKnob.x,carryLeftKnob.y,carryLeftKnob.z);
+      carryLeftButton.name="carry cook grip left";
+      const carryBend=new Vector3(carryLeftKnob.x+.022,carryLeftKnob.y+.0047,-cookBarZ);
+      const carryWeld=carryLeftKnob.clone().addScaledVector(carryBend.clone().sub(carryLeftKnob).normalize(),.006);
+      const carryFoot=new Vector3(carryBend.x,.037,-cookBarZ);
+      for(const [a,b] of [[carryFoot,carryBend],[carryBend,carryWeld]] as const){
+        const axis=b.clone().sub(a),mid=a.clone().lerp(b,.5);
+        const tube=part(root,new CylinderGeometry(.0038,.0038,axis.length(),16),bowlSteel,mid.x,mid.y,mid.z);
+        tube.name="carry cook grip support";
+        tube.quaternion.setFromUnitVectors(new Vector3(0,1,0),axis.normalize());
+      }
+      const carryLeftAnchor=new Object3D();carryLeftAnchor.name="meal_grip_cook_carry_left";carryLeftAnchor.position.copy(carryLeftKnob);root.add(carryLeftAnchor);
     }
     return;
   }
@@ -252,6 +269,7 @@ export class MealProps {
   private readonly carrySizes=new Map<CargoId,[number,number,number]>();
   readonly tools:MealToolsWork;
   readonly vegetablePour:VegetablePour;
+  readonly produceCarry:ProduceBilateralCarry;
   readonly pastaPour:PastaStockPour;
   readonly pastaDrain:PastaDrain;
   readonly pastaFiller:PastaPotFiller;
@@ -383,6 +401,7 @@ export class MealProps {
       });
     }
     this.vegetablePour=new VegetablePour(veg,this.diced,soupPot,stations.soup.yaw);
+    this.produceCarry=new ProduceBilateralCarry(veg);
     this.root.add(this.vegetablePour.rack,this.vegetablePour.piecesInWorld);
     this.fixed.push({id:"soup-tipping-rest",mesh:this.vegetablePour.rack,holder:null});
     this.soupAdditions=new SoupStockAdditions(this.cargo.get("base")!,this.cargo.get("beans")!,soupPot,stations.soup);
@@ -568,7 +587,7 @@ export class MealProps {
     node.rotation.set(0,dock.yaw,0);
   }
   reset(){
-    this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.rinse.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();
+    this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.produceCarry.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.rinse.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();
     for(const lid of this.kettleLids.values())lid.reset();
   }
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
@@ -891,9 +910,16 @@ export class MealProps {
     }
     return {kg,centre:this.cargo.get("produce")!.localToWorld(moment.divideScalar(kg)),size_m:this.carrySizes.get("produce")!};
   }
-  /** World-space position of a cargo prop's secondary left-hand cook grip anchor, when fitted. */
+  /** World-space position of a cargo prop's secondary left-hand cook pour grip anchor, when fitted. */
   cargoLeftGripWorld(id:CargoId,target:Vector3):Vector3|null {
     const obj=this.cargo.get(id),anchor=obj?.getObjectByName("meal_grip_cook_left");
+    if(!obj||!anchor)return null;
+    obj.updateWorldMatrix(true,true);
+    return anchor.getWorldPosition(target);
+  }
+  /** World-space position of a cargo prop's upper-left cook free-carry grip anchor, when fitted. */
+  cargoCarryLeftGripWorld(id:CargoId,target:Vector3):Vector3|null {
+    const obj=this.cargo.get(id),anchor=obj?.getObjectByName("meal_grip_cook_carry_left");
     if(!obj||!anchor)return null;
     obj.updateWorldMatrix(true,true);
     return anchor.getWorldPosition(target);

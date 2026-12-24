@@ -961,6 +961,14 @@ export interface StaffDispatch {
     held?: StaffHeldHandFrame;
   };
   max_walk_speed_m_s?: number;
+  /** Optional linear walking acceleration bound [m/s²] for smooth loaded carries. */
+  max_walk_accel_m_s2?: number;
+  /** Optional yaw rate bound [rad/s] for smooth loaded turns. */
+  max_yaw_rate_rad_s?: number;
+  /** Optional yaw angular acceleration bound [rad/s²] for smooth loaded turns. */
+  max_yaw_accel_rad_s2?: number;
+  /** Optional bilateral hand linear acceleration bound [m/s²] for smooth loaded lifts and set-downs. */
+  max_hand_accel_m_s2?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
    * of travel: a short service backstep or sidestep, e.g. 0.45 m straight back out of a walk-in with a tray, keeping
@@ -1138,6 +1146,8 @@ interface SmoothState {
   handTucked: {L: boolean; R: boolean};
   /** The current hand-over tucks the hand (1), untucks it (-1), or neither (0). */
   tuckMove: {L: number; R: number};
+  /** Current linear speed of a coupled two-hand move [m/s], for smooth acceleration ramping. */
+  pairSpeed?: number;
 }
 
 interface SimState {
@@ -1166,6 +1176,8 @@ interface Plan {
   /** Path length left to the goal from `to` [m]. */
   remaining: number;
   speed: number;
+  vel?: [number, number];
+  yawRate?: number;
   moveDir: [number, number];
   arrived: boolean;
   aligned: boolean;
@@ -1503,7 +1515,11 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       : HAND_TARGET_SPEED_M_S;
     return approachVec(from, want, speed * dt);
   };
-  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR && (!d.left_pinch || Boolean(d.grip_frame?.held))) {
+  const bilateralCarryPair = d.carry_hand === 'both' && sm.handTask.L && sm.handTask.R &&
+    sm.handL !== null && sm.handR !== null &&
+    Math.abs(dist(sm.handL, sm.handR) - dist(wantL, wantR)) < 0.025;
+  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR &&
+      (!d.left_pinch || Boolean(d.grip_frame?.held) || bilateralCarryPair)) {
     // Both wrists hold the same rigid vessel. Stepping independently tilts a level pan when
     // one flange has farther to travel. Move the midpoint and rotate the pair together.
     const half = scale(sub(sm.handL, sm.handR), 0.5), nextHalf = scale(sub(wantL, wantR), 0.5);
@@ -1515,7 +1531,13 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     // Bound each wrist's path by translation, arc length and any measured change in span.
     const travel = norm(shift) + Math.max(radius, nextRadius) * angle + Math.abs(nextRadius - radius);
     const maxSpeed = d.grip_frame?.held ? 0.55 : HAND_TARGET_SPEED_M_S;
-    const speed = Math.min(maxSpeed, Math.sqrt(2 * TOUCH_BRAKE_M_S2 * travel));
+    const accelLimit = d.max_hand_accel_m_s2;
+    const brakeAccel = accelLimit !== undefined ? Math.min(TOUCH_BRAKE_M_S2, accelLimit) : TOUCH_BRAKE_M_S2;
+    let speed = Math.min(maxSpeed, Math.sqrt(2 * brakeAccel * travel));
+    if (accelLimit !== undefined && dt > 1e-9) {
+      speed = Math.min(speed, (sm.pairSpeed ?? 0) + accelLimit * dt);
+    }
+    sm.pairSpeed = travel < 1e-6 ? 0 : speed;
     const u = travel < 1e-9 ? 1 : Math.min(1, speed * dt / travel);
     if (u === 1 || radius < 1e-9 || nextRadius < 1e-9) {
       sm.handL = add(sm.handL, scale(sub(wantL, sm.handL), u));
@@ -1528,6 +1550,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       sm.handR = sub(mid, offset);
     }
   } else {
+    sm.pairSpeed = 0;
     sm.handL = moveHand(sm.handL, wantL, t.left);
     sm.handR = moveHand(sm.handR, wantR, t.right);
   }
@@ -2139,8 +2162,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     };
   } else if (t.carry?.load) {
     const load = t.carry.load;
-    const gl = sockets.grip_L;
-    const gr = sockets.grip_R;
+    const gl = sockets[t.sockets.L];
+    const gr = sockets[t.sockets.R];
     const across = unit([gr[0] - gl[0], gr[1] - gl[1], 0]);
     const fwd: Vec3 = [Math.cos(root.yaw), Math.sin(root.yaw), 0];
     const forward = unit(sub(fwd, scale(across, dot(fwd, across))));
@@ -2511,6 +2534,22 @@ export class KitchenStaffCrew {
         if (norm(h.span) < 1e-4) throw new Error('staff dispatch: grip_frame.held.span must be non-zero');
       }
     }
+    if (cmd.max_walk_accel_m_s2 !== undefined) {
+      checkFinite('max_walk_accel_m_s2', cmd.max_walk_accel_m_s2);
+      if (!(cmd.max_walk_accel_m_s2 > 0)) throw new Error('staff dispatch: max_walk_accel_m_s2 must be > 0');
+    }
+    if (cmd.max_yaw_rate_rad_s !== undefined) {
+      checkFinite('max_yaw_rate_rad_s', cmd.max_yaw_rate_rad_s);
+      if (!(cmd.max_yaw_rate_rad_s > 0)) throw new Error('staff dispatch: max_yaw_rate_rad_s must be > 0');
+    }
+    if (cmd.max_yaw_accel_rad_s2 !== undefined) {
+      checkFinite('max_yaw_accel_rad_s2', cmd.max_yaw_accel_rad_s2);
+      if (!(cmd.max_yaw_accel_rad_s2 > 0)) throw new Error('staff dispatch: max_yaw_accel_rad_s2 must be > 0');
+    }
+    if (cmd.max_hand_accel_m_s2 !== undefined) {
+      checkFinite('max_hand_accel_m_s2', cmd.max_hand_accel_m_s2);
+      if (!(cmd.max_hand_accel_m_s2 > 0)) throw new Error('staff dispatch: max_hand_accel_m_s2 must be > 0');
+    }
     if (cmd.walk_facing_rad !== undefined) {
       checkFinite('walk_facing_rad', cmd.walk_facing_rad);
       const from = existing?.state.root ?? cmd.at ?? cmd.goal;
@@ -2587,39 +2626,126 @@ export class KitchenStaffCrew {
     let yaw = r.yaw;
     let speed = 0;
     let moveDir: [number, number] = m.plan.moveDir;
-    // Correction 6: accelerate and brake at WALK_ACCEL_M_S2, stopping on the goal.
-    const remaining = pathLength(waypoints, x, y);
-    const brake = Math.sqrt(2 * WALK_ACCEL_M_S2 * Math.max(remaining - STOP_RADIUS_M, 0));
-    const vNow = clamp(Math.min(maxSpeed, brake, m.plan.speed + WALK_ACCEL_M_S2 * Math.max(dt, 0)), 0, maxSpeed);
-    let budget = Math.max(vNow, remaining > STOP_RADIUS_M ? 0.05 : 0) * Math.max(dt, 0);
-    while (waypoints.length) {
-      const wp = waypoints[0]!;
-      const final = waypoints.length === 1;
-      const dx = wp.x - x;
-      const dy = wp.y - y;
-      const d = Math.hypot(dx, dy);
-      if (final ? d <= STOP_RADIUS_M : d <= ARRIVE_RADIUS_M) {
-        if (final) break;
+    let vel: [number, number] = [0, 0];
+    const smoothWalkAccel = m.dispatch.max_walk_accel_m_s2;
+    if (smoothWalkAccel !== undefined) {
+      const stepDt = Math.max(dt, 0);
+      while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - x, waypoints[0]!.y - y) <= ARRIVE_RADIUS_M) {
         waypoints.shift();
-        continue;
       }
-      const stepLen = Math.min(budget, d);
-      if (stepLen <= 0) break;
-      moveDir = [dx / d, dy / d];
-      x += moveDir[0] * stepLen;
-      y += moveDir[1] * stepLen;
-      budget -= stepLen;
-      if (budget <= 1e-12 || final) break;
+      const prevVel: [number, number] = m.plan.vel ?? [m.plan.speed * m.plan.moveDir[0], m.plan.speed * m.plan.moveDir[1]];
+      const wp = waypoints[0];
+      const final = waypoints.length <= 1;
+      const dx = wp ? wp.x - x : 0;
+      const dy = wp ? wp.y - y : 0;
+      const d = Math.hypot(dx, dy);
+      let desVel: [number, number] = [0, 0];
+      let dir: [number, number] = moveDir;
+      if (wp && (!final || d > STOP_RADIUS_M)) {
+        dir = d > 1e-9 ? [dx / d, dy / d] : moveDir;
+        const remaining = pathLength(waypoints, x, y);
+        let targetSpeed = Math.min(maxSpeed, Math.sqrt(2 * smoothWalkAccel * Math.max(remaining - STOP_RADIUS_M, 0)));
+        if (waypoints.length > 1) {
+          const next = waypoints[1]!;
+          const nDx = next.x - wp.x, nDy = next.y - wp.y, nD = Math.hypot(nDx, nDy);
+          if (nD > 1e-6) {
+            const cosTurn = clamp((dir[0] * nDx + dir[1] * nDy) / nD, -1, 1);
+            if (cosTurn < 0.96) {
+              const vCorner = cosTurn < 0.5 ? 0.04 : 0.12 * cosTurn;
+              const brakeCorner = Math.sqrt(vCorner * vCorner + 2 * smoothWalkAccel * Math.max(d - ARRIVE_RADIUS_M, 0));
+              targetSpeed = Math.min(targetSpeed, brakeCorner);
+            }
+          }
+        }
+        if (targetSpeed < 0.02) targetSpeed = Math.min(maxSpeed, Math.max(targetSpeed, Math.min(0.05, smoothWalkAccel * Math.max(stepDt, 0.01))));
+        desVel = [dir[0] * targetSpeed, dir[1] * targetSpeed];
+      }
+      const dvx = desVel[0] - prevVel[0], dvy = desVel[1] - prevVel[1];
+      const dv = Math.hypot(dvx, dvy);
+      const maxDv = smoothWalkAccel * stepDt;
+      vel = dv <= maxDv || stepDt <= 1e-9
+        ? desVel
+        : [prevVel[0] + dvx * (maxDv / dv), prevVel[1] + dvy * (maxDv / dv)];
+      let stepX = vel[0] * stepDt;
+      let stepY = vel[1] * stepDt;
+      if (wp && final && d > STOP_RADIUS_M) {
+        const along = stepX * dir[0] + stepY * dir[1];
+        if (along > d && Math.hypot(vel[0], vel[1]) <= maxDv + 0.08) {
+          const scaleBack = d / along;
+          stepX *= scaleBack;
+          stepY *= scaleBack;
+          vel = stepDt > 1e-9 ? [stepX / stepDt, stepY / stepDt] : [0, 0];
+        }
+      }
+      x += stepX;
+      y += stepY;
+      while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - x, waypoints[0]!.y - y) <= ARRIVE_RADIUS_M) {
+        waypoints.shift();
+      }
+      speed = Math.hypot(vel[0], vel[1]);
+      if (speed > 1e-6) moveDir = [vel[0] / speed, vel[1] / speed];
+    } else {
+      // Correction 6: accelerate and brake at WALK_ACCEL_M_S2, stopping on the goal.
+      const remaining = pathLength(waypoints, x, y);
+      const brake = Math.sqrt(2 * WALK_ACCEL_M_S2 * Math.max(remaining - STOP_RADIUS_M, 0));
+      const vNow = clamp(Math.min(maxSpeed, brake, m.plan.speed + WALK_ACCEL_M_S2 * Math.max(dt, 0)), 0, maxSpeed);
+      let budget = Math.max(vNow, remaining > STOP_RADIUS_M ? 0.05 : 0) * Math.max(dt, 0);
+      while (waypoints.length) {
+        const wp = waypoints[0]!;
+        const final = waypoints.length === 1;
+        const dx = wp.x - x;
+        const dy = wp.y - y;
+        const d = Math.hypot(dx, dy);
+        if (final ? d <= STOP_RADIUS_M : d <= ARRIVE_RADIUS_M) {
+          if (final) break;
+          waypoints.shift();
+          continue;
+        }
+        const stepLen = Math.min(budget, d);
+        if (stepLen <= 0) break;
+        moveDir = [dx / d, dy / d];
+        x += moveDir[0] * stepLen;
+        y += moveDir[1] * stepLen;
+        budget -= stepLen;
+        if (budget <= 1e-12 || final) break;
+      }
+      const travelled = Math.hypot(x - r.x, y - r.y);
+      speed = dt > 0 ? travelled / dt : 0;
+      vel = dt > 0 ? [(x - r.x) / dt, (y - r.y) / dt] : [0, 0];
     }
-    const travelled = Math.hypot(x - r.x, y - r.y);
-    speed = dt > 0 ? travelled / dt : 0;
-    if (this.arrivedAt(m, waypoints, x, y)) yaw = wrapAngle(yaw + clamp(angleDelta(yaw, this.targetYaw(m)), -ARRIVE_TURN_RATE_RAD_S * dt, ARRIVE_TURN_RATE_RAD_S * dt));
+    const yawAccel = m.dispatch.max_yaw_accel_rad_s2;
+    const prevYawRate = m.plan.yawRate ?? 0;
+    let nextYawRate = 0;
+    const stepYaw = (delta: number, maxRate: number) => {
+      if (yawAccel === undefined || dt <= 1e-9) {
+        const dYaw = clamp(delta, -maxRate * dt, maxRate * dt);
+        nextYawRate = dt > 1e-9 ? dYaw / dt : 0;
+        return wrapAngle(yaw + dYaw);
+      }
+      const brakeRate = Math.sign(delta) * Math.min(maxRate, Math.sqrt(2 * yawAccel * Math.abs(delta)));
+      const targetRate = Math.abs(delta) < 1e-6 ? 0 : clamp(delta / dt, -Math.abs(brakeRate), Math.abs(brakeRate));
+      const rampedRate = approach(prevYawRate, targetRate, yawAccel * dt);
+      const dYaw = Math.abs(rampedRate * dt) > Math.abs(delta) && rampedRate * delta > 0
+        ? delta
+        : rampedRate * dt;
+      nextYawRate = dYaw / dt;
+      return wrapAngle(yaw + dYaw);
+    };
+    const maxArriveYaw = m.dispatch.max_yaw_rate_rad_s ?? ARRIVE_TURN_RATE_RAD_S;
+    const maxWalkYaw = m.dispatch.max_yaw_rate_rad_s ?? WALK_TURN_RATE_RAD_S;
+    if (this.arrivedAt(m, waypoints, x, y)) yaw = stepYaw(angleDelta(yaw, this.targetYaw(m)), maxArriveYaw);
     else if (speed > 0.02) {
       // A facing-held walk keeps (or turns to) its commanded facing; the gait steps along moveDir regardless.
       const heading = facing ?? Math.atan2(moveDir[1], moveDir[0]);
-      yaw = wrapAngle(yaw + clamp(angleDelta(yaw, heading), -WALK_TURN_RATE_RAD_S * dt, WALK_TURN_RATE_RAD_S * dt));
+      yaw = stepYaw(angleDelta(yaw, heading), maxWalkYaw);
+    } else if (yawAccel !== undefined && dt > 1e-9) {
+      nextYawRate = approach(prevYawRate, 0, yawAccel * dt);
+      yaw = wrapAngle(yaw + nextYawRate * dt);
     }
-    return {plan: this.planAt(m, waypoints, {x, y, yaw}, speed, moveDir), waypoints};
+    const outPlan = this.planAt(m, waypoints, {x, y, yaw}, speed, moveDir);
+    outPlan.vel = vel;
+    outPlan.yawRate = nextYawRate;
+    return {plan: outPlan, waypoints};
   }
 
   private arrivedAt(m: Member, waypoints: {x: number; y: number}[], x: number, y: number) {
@@ -2739,6 +2865,8 @@ export class KitchenStaffCrew {
     const waypoints = [...m.waypoints];
     while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
+    plan.vel = dt > 0 ? [(accepted.x - from.x) / dt, (accepted.y - from.y) / dt] : [0, 0];
+    plan.yawRate = dt > 0 ? angleDelta(from.yaw, accepted.yaw) / dt : 0;
     const state = copyPoseState(m);
     const dispatch = p.dispatch ?? m.dispatch;
     const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch, p.bracedArm);

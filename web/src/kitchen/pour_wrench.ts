@@ -105,6 +105,8 @@ export interface GraspWrenchProblem {
   padContacts: readonly WrenchPadContact[];
   /** Actual wrist joint centres in world kitchen axes [m] for wrist-torque computation. */
   wrists: { R?: Vec3; L?: Vec3 };
+  /** True during unconstrained free carry (no rack/roller expected); diagnoses true hand/friction cause instead of no-roller. */
+  freeCarry?: boolean;
   capacity?: Partial<GraspCapacityLimits>;
 }
 
@@ -127,6 +129,7 @@ export type WrenchFailureReason =
   | "separated-pads"
   | "past-give"
   | "no-roller"
+  | "missing-support"
   | "pinch-exceeded"
   | "wrist-torque-exceeded"
   | "hand-force-exceeded"
@@ -980,7 +983,7 @@ export function solveGraspWrench(problem: GraspWrenchProblem): WrenchFeasibility
   }
 
   // Diagnose the limiting physical cause when infeasible
-  if (activeRollers.length === 0 && activeRearPads.length === 0) {
+  if (!problem.freeCarry && activeRollers.length === 0 && activeRearPads.length === 0) {
     return baseFailure("no-roller");
   }
   if (handsBase.R.separatedContacts > 0 || handsBase.L.separatedContacts > 0) {
@@ -988,6 +991,10 @@ export function solveGraspWrench(problem: GraspWrenchProblem): WrenchFeasibility
   }
   const tryRelax = (patch: Partial<GraspCapacityLimits>) =>
     solveWrenchCore(problem, { ...cap, ...patch }, activePads, activeRollers, activeRearPads, refPoint, requiredForceN, requiredMomentAtRefNm) !== null;
+  if (problem.freeCarry) {
+    if (cap.padMu <= 1e-12) return baseFailure("friction-slip");
+    if (mode === "single-hand") return baseFailure("missing-support");
+  }
   if (tryRelax({ maxPinchN: Infinity })) return baseFailure("pinch-exceeded");
   if (tryRelax({ maxWristTorqueNm: Infinity })) return baseFailure("wrist-torque-exceeded");
   if (tryRelax({ maxHandForceN: Infinity })) return baseFailure("hand-force-exceeded");

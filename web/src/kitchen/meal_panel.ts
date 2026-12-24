@@ -31,6 +31,7 @@ export function vegetableGripReading(audit?: VegetableWrenchAudit): string | und
       "separated-pads": "fingers apart",
       "past-give": "pad compression",
       "no-roller": "roller contact lost",
+      "missing-support": "second hand lost",
       "pinch-exceeded": "pinch force",
       "wrist-torque-exceeded": "wrist torque",
       "hand-force-exceeded": "hand force",

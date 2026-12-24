@@ -119,7 +119,13 @@ interface Pair {
  */
 export class GraspContacts {
   private readonly handles = new Map<string, number[]>();
-  private readonly trayHandles = new Map<string, {staff: number[]; leftStaff: number[]; robot: number[]}>();
+  private readonly trayHandles = new Map<string, {
+    staff: number[];
+    leftStaff: number[];
+    carryLeftStaff: number[];
+    pourLeftStaff: number[];
+    robot: number[];
+  }>();
   private readonly rules = new Map<string, Array<() => void>>();
   private readonly sweeps = new Map<string, () => void>();
   private pairs: Pair[] = [];
@@ -140,7 +146,7 @@ export class GraspContacts {
     mesh.updateWorldMatrix(true, true);
     const inv = new Matrix4().copy(mesh.matrixWorld).invert(), at = new Vector3(), found = new Set<number>();
     const handles = isCookPinchTray(prop) || isCookBilateralVessel(prop)
-      ? {staff: [] as number[], leftStaff: [] as number[], robot: [] as number[]}
+      ? {staff: [] as number[], leftStaff: [] as number[], carryLeftStaff: [] as number[], pourLeftStaff: [] as number[], robot: [] as number[]}
       : undefined;
     for (const name of GRIP_ANCHORS) {
       const anchor = mesh.getObjectByName(name);
@@ -156,8 +162,14 @@ export class GraspContacts {
       const leftAnchor = mesh.getObjectByName("meal_grip_cook_left");
       if (leftAnchor) {
         leftAnchor.getWorldPosition(at).applyMatrix4(inv);
-        handles.leftStaff = this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0).map(s => s.shape);
+        handles.pourLeftStaff = this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0).map(s => s.shape);
       }
+      const carryLeftAnchor = mesh.getObjectByName("meal_grip_cook_carry_left");
+      if (carryLeftAnchor) {
+        carryLeftAnchor.getWorldPosition(at).applyMatrix4(inv);
+        handles.carryLeftStaff = this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0).map(s => s.shape);
+      }
+      handles.leftStaff = [...new Set([...handles.pourLeftStaff, ...handles.carryLeftStaff])].sort((a, b) => a - b);
     }
     if (handles && isCookBilateralVessel(prop)) {
       // Locate each open-loop crossbar hull from the upstream manifest grip sockets (grip_L / grip_R).
@@ -188,9 +200,13 @@ export class GraspContacts {
     return this.handles.get(prop) ?? [];
   }
 
-  /** Secondary left-hand cook grip shapes (e.g. rear-left stainless knob on produce carrier or left stockpot crossbar). */
-  handleOfLeft(prop: string): readonly number[] {
-    return this.trayHandles.get(prop)?.leftStaff ?? [];
+  /** Secondary left-hand cook grip shapes (produce carry/pour knobs or left stockpot crossbar). */
+  handleOfLeft(prop: string, mode: "any" | "carry" | "pour" = "any"): readonly number[] {
+    const entry = this.trayHandles.get(prop);
+    if (!entry) return [];
+    if (mode === "carry") return entry.carryLeftStaff;
+    if (mode === "pour") return entry.pourLeftStaff;
+    return entry.leftStaff;
   }
 
   /** Signed opposing thumb/index witnesses on BOTH stockpot crossbars within the compliant pad give. */
@@ -228,9 +244,9 @@ export class GraspContacts {
   }
 
   /** Signed opposing thumb/index readings on the secondary left-hand cook knob. */
-  leftPinchWitnesses(worker: string, prop: string, withinM: number): {index: ContactPoint; thumb: ContactPoint} | null {
+  leftPinchWitnesses(worker: string, prop: string, withinM: number, mode: "any" | "carry" | "pour" = "any"): {index: ContactPoint; thumb: ContactPoint} | null {
     if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return null;
-    const handle = this.handleOfLeft(prop);
+    const handle = this.handleOfLeft(prop, mode);
     if (!handle.length) return null;
     const contacts = (links: readonly string[]) => links
       .flatMap(link => this.world.gapsBetween({ agent: worker, link }, { agent: prop, shape: handle }, withinM))
@@ -245,7 +261,7 @@ export class GraspContacts {
   }
 
   /** Collect measured right- and left-hand pad contacts on a cook-pinch tray for wrench equilibrium checks. */
-  staffPadContacts(worker: string, prop: string, withinM: number): WrenchPadContact[] {
+  staffPadContacts(worker: string, prop: string, withinM: number, leftMode: "any" | "carry" | "pour" = "any"): WrenchPadContact[] {
     if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return [];
     const out: WrenchPadContact[] = [];
     const collect = (hand: "R" | "L", links: readonly string[], shapes: readonly number[]) => {
@@ -268,7 +284,7 @@ export class GraspContacts {
       }
     };
     collect("R", [...workingIndex, ...workingThumb], this.handleOf(prop, "staff"));
-    collect("L", [...workingLeftIndex, ...workingLeftThumb], this.handleOfLeft(prop));
+    collect("L", [...workingLeftIndex, ...workingLeftThumb], this.handleOfLeft(prop, leftMode));
     return out;
   }
 

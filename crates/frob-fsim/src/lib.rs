@@ -13,13 +13,21 @@
 //! `unsafe`; zero stdout/stderr printing (rule L-7); zero fallback default for
 //! the FrankenSim build-identity environment variable.
 
+#[cfg(all(feature = "planted", not(debug_assertions)))]
+compile_error!(
+    "frob-fsim: feature `planted` (deliberate defects for negative controls) is forbidden under release builds"
+);
+
 pub mod actuation;
 pub mod convert;
 pub mod geometry;
 pub mod groups;
+pub mod job;
 pub mod ledger;
 pub mod multiphysics;
 pub mod optimize;
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod referee;
 pub mod refuse;
 pub mod spectral;

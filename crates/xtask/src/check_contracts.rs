@@ -576,7 +576,8 @@ pub const KEYS: &[KeySpec] = &[
 ];
 
 /// Non-group `frob-fsim` features omitted from `contract.toml` feature-group records (N33a-11).
-const FROB_FSIM_NON_GROUP_FEATURES: &[&str] = &["mode-inproc", "mode-remote", "conformance"];
+const FROB_FSIM_NON_GROUP_FEATURES: &[&str] =
+    &["mode-inproc", "mode-remote", "conformance", "planted"];
 
 const VALID_DETERMINISM: &[&str] = &["D0", "D1", "D2", "D3", "D4"];
 const VALID_EVIDENCE: &[&str] = &["Estimated", "Tested", "Certified", "Proved"];

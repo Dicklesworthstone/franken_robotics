@@ -993,9 +993,15 @@ fn group_records_match_manifest() {
         .and_then(Value::as_table)
         .expect("contract.toml must have [features]");
 
-    let non_group: BTreeSet<&str> = ["default", "mode-inproc", "mode-remote", "conformance"]
-        .into_iter()
-        .collect();
+    let non_group: BTreeSet<&str> = [
+        "default",
+        "mode-inproc",
+        "mode-remote",
+        "conformance",
+        "planted",
+    ]
+    .into_iter()
+    .collect();
     let manifest_group_keys: BTreeSet<String> = m_feats
         .iter()
         .map(|(k, _)| k.clone())
@@ -1117,7 +1123,7 @@ fn conformance_feature_is_not_a_group() {
         .get("features")
         .and_then(Value::as_table)
         .expect("contract.toml [features]");
-    for non_group in ["conformance", "mode-inproc", "mode-remote"] {
+    for non_group in ["conformance", "mode-inproc", "mode-remote", "planted"] {
         assert!(
             c_feats.get(non_group).is_none(),
             "non-group feature `{non_group}` must be absent from contract.toml [features]"

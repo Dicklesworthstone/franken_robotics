@@ -16,8 +16,8 @@ use crate::refuse::group_absent_refusal;
 /// The nine runtime airlock feature groups of `frob-fsim`.
 ///
 /// The dev-only `harness` group, the `optimize-race` M1 sub-feature, the build
-/// modes (`mode-inproc`, `mode-remote`), and the non-group `conformance`
-/// feature are intentionally absent from `Group`.
+/// modes (`mode-inproc`, `mode-remote`), and the non-group `conformance` and
+/// `planted` features are intentionally absent from `Group`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
     Referee,
@@ -106,7 +106,7 @@ impl fmt::Display for Group {
 /// Compile-time set of runtime airlock groups enabled in this build of `frob-fsim`.
 ///
 /// Identical in debug and release builds for the same Cargo feature set; excludes
-/// `mode-inproc`, `mode-remote`, `conformance`, `harness`, and `optimize-race`.
+/// `mode-inproc`, `mode-remote`, `conformance`, `planted`, `harness`, and `optimize-race`.
 pub const BUILT_WITH: &[Group] = &[
     #[cfg(feature = "referee")]
     Group::Referee,

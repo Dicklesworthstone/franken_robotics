@@ -109,6 +109,9 @@ mode-remote = []
 # Non-group admission-probe feature (frob-conformance only; off by default).
 conformance = ["mode-inproc"]
 
+# Deliberate defects of `src/planted.rs`, one of them chosen by FROB_PLANTED. Never in a release build.
+planted = ["conformance"]
+
 # Ten airlock feature groups plus the M1 `optimize-race` sub-feature (Review Note 1).
 referee = [
     "dep:fs-mbd",

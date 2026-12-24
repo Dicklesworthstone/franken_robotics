@@ -28,8 +28,9 @@ traits, a static feature-group registry, and structured `FROB-REF-790` refusals
 | `harness` | off (dev-only) | none (test/oracle support) | `fs-roofline`, `fs-detaudit`, `fs-propcheck`, `fs-render`, `fs-la` (oracle only), `fs-ir` (test only) | dev-dependencies of `frob-fsim` and `frob-conformance` | `INT-FSIM-01` |
 
 Non-group features declared in `Cargo.toml` and excluded from `Group`, `BUILT_WITH`, and `contract.toml`:
-`mode-inproc`, `mode-remote` (enables no group), and `conformance = ["mode-inproc"]` (off by default,
-enabling `frob_fsim::conformance` for `frob-conformance` only).
+`mode-inproc`, `mode-remote` (enables no group), `conformance = ["mode-inproc"]` (off by default,
+enabling `frob_fsim::conformance` for `frob-conformance` only), and `planted = ["conformance"]` (deliberate
+defects for negative controls, refused in release builds).
 
 ## Inputs
 
@@ -50,7 +51,7 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 ## Invariants
 
 - **Airlock confinement (`INV-SUITE-01`, rule `L-2`):** No volatile FrankenSim crate or type is publicly re-exported or named in any public signature of `frob-fsim`.
-- **Single data authority:** `crates/frob-fsim/contract.toml` `[features.*]` and `GROUP_REGISTRY` match `Cargo.toml` `[features]` (excluding `default`, `mode-inproc`, `mode-remote`, and `conformance`).
+- **Single data authority:** `crates/frob-fsim/contract.toml` `[features.*]` and `GROUP_REGISTRY` match `Cargo.toml` `[features]` (excluding `default`, `mode-inproc`, `mode-remote`, `conformance`, and `planted`).
 - **In-process implication:** Every group feature (and `optimize-race`) implies `mode-inproc`; `mode-remote` enables no group; `conformance` implies only `mode-inproc` and is enabled by no manifest outside `frob-conformance`.
 - **Zero-cost refusal before work:** `require` checks `BUILT_WITH` in declared order and returns `FROB-REF-790` on the first absent group without charging any budget.
 - **Disabled stubs are pure:** Every disabled group's stub constructors return `Err(GroupAbsent { group })` and reference zero `fs-*` crates.
@@ -90,6 +91,7 @@ enabling `frob_fsim::conformance` for `frob-conformance` only).
 - `crates/frob-fsim/tests/fixtures/frob_dyn_enables_structure/Cargo.toml`: planted negative-control fixture shipped here for `N33c-29`'s `airlock_fixture_frob_dyn_structure_refused` check-deps test (Review Note 3).
 - `crates/frob-fsim/tests/scene_contact.rs`: `RefereeScene` against closed forms (weight on a plane, holding and sliding on a slope, sliding distance in three directions), a standing quadruped from MJCF and URDF, a standing G1, restart from a checkpoint to the same bits, and refusals. Each physical check has a control with its cause removed.
 - `crates/frob-fsim/tests/admission_int_fsim_01.rs`: five-crate analytic smokes, build-identity check, `asupersync` count, and closure-count guard.
+- `crates/frob-fsim/src/job/tests.rs` (`N33c-10`): every frame kind there and back, damaged frames, the partition, and fixture frames against hashes computed outside this crate. `scripts/e2e/fsim_job_protocol.sh` runs them in both build modes and in release.
 - `crates/frob-fsim/tests/ledger_forced_kill.rs`, `crates/frob-fsim/src/ledger/tests.rs`, `tests/admission/recompute_int_fsql_01_chain.py`, and `tests/admission/int_fsql_01_input.json`: `BD-009` / `INT-FSQL-01` unit suite, 100-seed forced-kill harness (including 10 recovery kills), two negative controls (`--plant split-writer`, `--plant row-swap`), and independent BLAKE3 reference verifier.
 
 ## Known gaps
@@ -176,6 +178,42 @@ In-process adapter `frob_fsim::referee::InProcRefereeDynamics` over FrankenSim's
   - **No adjoints / automatic differentiation** (plain `f64` only, not generic over a differentiation scalar; no articulated adjoints).
   - **`f64` only** and single-world unbatched execution; the underlying Lie-midpoint integrator is neither energy-exact nor variational/symplectic.
   - Full `FROB-REF-792` upstream refusal mapping lands in `N33a-13`; compiled design lowering lands in `BD-061`; worker-process remote serving lands in `BD-038`/`N33c-11`.
+
+## Job protocol (`N33c-10`, `ADR-SUITE-02`)
+
+`frob_fsim::job` is what the core and a referee worker process say to each other in mode `remote`. It is the
+same in both build modes and names no FrankenSim type. The unit is a whole rollout; there is no call per tick.
+
+One frame is the payload length (`u32` LE), a kind byte and the payload. The payload is the header length
+(`u32` LE), a canonical JSON header and the binary blocks in header order, at most 1 GiB together. A header
+refers to a block by its length and BLAKE3, holds no fractions, and writes whole numbers above 2^53 - 1 as
+decimal strings.
+
+| Kind | Frame | Direction | Header members (`*` refers to a block) |
+|---|---|---|---|
+| 1 | `hello` | worker to client, first and once | `features` (`capacities`, `groups`), `pid`, `protocol`, `receipt_class`, `stack_receipt` |
+| 2 | `job` | client to worker | `cadence`, `control*`, `horizon`, `initial_states*`, `job_hash`, `model*`, `outputs`, `scene*`, `seeds`, `stack_receipt` |
+| 3 | `chunk` | worker to client | `columns*`, `digest`, `events*`, `final`, `first_step`, `index`, `job_hash`, `last_step` |
+| 4 | `refuse` | worker to client | `code`, `job_hash`, `upstream_reason` |
+| 5 | `resume` | client to worker, with a resubmitted job | `job_hash`, `next_index` |
+| 6 | `cancel` | client to worker | `job_hash` |
+
+- **Hash rule.** `job_hash` is the BLAKE3 of the job's header without `job_hash`, followed by its blocks. The same
+  job always has the same hash, so submitting it twice is harmless.
+- **Partition rule.** With `C = chunk_steps` (250 unless the job says otherwise), chunk `k` holds the steps from
+  `k * C` up to, and not including, `min((k + 1) * C, horizon)`. The last one is `final`. A job of zero steps has
+  one empty chunk, with `last_step` written as `"none"`. `Chunk::check_place` refuses any other range, so a
+  sender cannot make chunks overlap.
+- **Digest rule.** A chunk's `digest` is the BLAKE3 of the job hash, `index`, `first_step` and the step count (each
+  `u64` LE), the columns and the events. Two runs of a job have equal digests exactly when their outputs are the
+  same bits.
+- **One spelling.** `decode` writes the header of what it read again and refuses the frame unless the bytes are the
+  same. Damage to a job or a chunk is therefore always found. The other four kinds carry no hash of their
+  content, and the local pipe or socket is trusted for them.
+- **Who may work.** `Hello::check` refuses a worker with another protocol string or another stack receipt. The
+  supervisor (`N33c-13`) reports that as `FROB-REF-791`.
+
+Determinism `D0`. The hashes of the fixture frames in the tests were computed outside this crate and are pinned.
 
 ## Bedrock-direct dependencies (`N33a-12`)
 

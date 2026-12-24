@@ -2,8 +2,8 @@
 # The `[features.*]` records are the single data authority for airlock group
 # allow-lists, default membership, crates, traits, milestones, and admission gates
 # (read by `xtask check-deps` in N34-03/N33b-09 and `frob capabilities` in N33c-32).
-# Non-group features (`mode-inproc`, `mode-remote`, `conformance`) are intentionally
-# absent from `[features]` (N33a-11).
+# Non-group features (`mode-inproc`, `mode-remote`, `conformance`, `planted`) are
+# intentionally absent from `[features]` (N33a-11).
 
 [crate]
 name = "frob-fsim"

@@ -342,7 +342,8 @@ fn extract_prefixed_ids(text: &str, prefix: &str) -> Vec<String> {
     let plen = prefix.len();
     let mut i = 0usize;
     while i + plen < bytes.len() {
-        if &text[i..i + plen] == prefix {
+        // Compared as bytes, because `i` may lie inside a character.
+        if bytes[i..i + plen] == *prefix.as_bytes() {
             let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
             let mut j = i + plen;
             while j < bytes.len() && bytes[j].is_ascii_digit() {
@@ -2253,4 +2254,18 @@ pub fn write_doctrine_structure_receipt(
 
     let (path, hash) = write_receipt(receipts_dir, &receipt)?;
     Ok((receipt, path, hash))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_prefixed_ids;
+
+    #[test]
+    fn ids_are_found_beside_letters_outside_ascii() {
+        assert_eq!(
+            extract_prefixed_ids("ρ(g)·χ, NC-1268; ιNC-0007 ι, xNC-9", "NC-"),
+            ["NC-1268", "NC-0007"]
+        );
+        assert!(extract_prefixed_ids("χ̄ − NC-", "NC-").is_empty());
+    }
 }

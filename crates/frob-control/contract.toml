@@ -31,6 +31,8 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+conformance = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }
 
 [api.float_ok]
 "estimate" = "Mixed-unit tangent, covariance and innovation arrays in SI coordinates, dimensionless normalized errors, ratios and chi-square probabilities. Physical scalars use Time, Length, Angle and Velocity (N22a-02)."

@@ -15,7 +15,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `4xx` | Control and estimation | 3 | 17 | 3 | 0 | ok (82 free 3-digit) |
 | `5xx` | Learning and evaluation protocol | 3 | 56 | 36 | 0 | ok (2 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
-| `7xx` | Budget and capability | 4 | 19 | 14 | 0 | ok (78 free 3-digit) |
+| `7xx` | Budget and capability | 4 | 19 | 16 | 0 | ok (77 free 3-digit) |
 | `8xx` | Evidence and protocol | 3 | 94 | 33 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
 | `9xx` | Internal | 9 | 0 | 1 | 0 | ok (97 free 3-digit) |
 
@@ -134,6 +134,8 @@ _No rows registered yet at current milestone._
 | `FROB-REF-734` | A path outside the session's roots (path-outside-roots) or unprotected safety.toml configuration; observed in {empty, control-character, absolute, parent-component, backslash, too-long, symlink-escape, symlink-in-write-path, not-regular, hard-linked-target, root-unset, config-unprotected}; never prints a host path | §37.12 | 5 |
 | `FROB-REF-761` | Job exceeds compute envelope in force for its scope (scope order: frob-launch launcher token, cited --envelope-scope, verb-derived scope e.g. train.family, else adhoc at default E0: 16 GiB, 8 cores, 1 hour, 1 device). Triggers: demand exceeds class or approved per-run/cumulative limit across (1) memory, (2) cores, (3) devices, (4) wall-time interval upper end, (5) cumulative device-hours, or (6) approved scope limit; approved pretraining E3 without written ceiling and kill rule; child run verb exceeding launcher token declaration; cited envelope_scope contradicting launcher token (pointer /envelope_scope; observed cited scope; required token scope; repairs in order: drop the citation so the token scope applies, or run under a launcher of the cited scope). Raised before allocation after FROB-REF-602 and FROB-REF-704 (daemon campaign without approved envelope), before FROB-REF-701 (session budget); pointer limit crossed; observed demand vector and sim.estimate class; required class in force and limits | §35.11 | 4 |
 | `FROB-REF-790` | This binary was built without the airlock feature group the verb needs | §33.16 | 5 |
+| `FROB-REF-791` | The referee worker is absent, or was built under a different stack receipt than the job names | §33.16 | 5 |
+| `FROB-REF-792` | The referee refused for a reason that has no code of its own. The upstream message is given unchanged | §33.16 | 5 |
 
 ## Family `8xx` — Evidence and protocol
 

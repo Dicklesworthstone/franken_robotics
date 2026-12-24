@@ -3157,7 +3157,7 @@ section = "22.18"
 threshold = "Filter consistency inside χ² bounds on the simulated IMU; position drift under 2% of distance on a flat trot, scored by the gauge rule; PO-REFLEX-01; the comparator's `overconfident` flag fires on a planted bias."
 milestone = "M1"
 tier = ["G1:host", "G1:referee"]
-controls = ["NC-2576"]
+controls = ["NC-2576", "NC-2859", "NC-2860", "NC-2861", "NC-2862", "NC-2863"]
 
 [[gate.part]]
 milestone = "M1"

@@ -31,7 +31,7 @@ section = "§0.7"
 owner = ""
 fixture = "fixed-n-verdicts"
 same_as = ""
-case = "Reachable verdicts of a frozen fixed-n rule with 64 pairs"
+case = "Reachable verdicts of a frozen fixed-n rule with 64 pairs: two-sided 97.5% exact Clopper–Pearson intervals on the two discordance probabilities, indifference band ±0.05"
 truth = { kind = "text", value = "Three of its four verdicts are reachable at n = 64; the fourth (a tie) is first reachable at 86 pairs" }
 tolerance = { kind = "exact" }
 tier = "G0"
@@ -42,6 +42,7 @@ label = "DESIGN arithmetic"
 due = "M1"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (N00-30, B1-08): the interval level and the band are stated; at two-sided 95% the tie would first be reachable at 72 pairs"
 
 [[ka]]
 id = "KA-003"
@@ -108,7 +109,7 @@ fixture = "ppo-update-admission"
 same_as = ""
 case = "`ppo_update`: critic gradient into the shared bias"
 truth = { kind = "text", value = "Non-zero, equal to the gradient of the squared-error objective" }
-# 2026-12-19 (N00-33): relative 1e-12 in double precision against central finite difference (step 1e-6), and strictly non-zero.
+# 2026-12-19 (N00-33): relative 1e-12 in double precision against central finite difference (step 1e-2; at 1e-6 cancellation alone costs 3e-11), and strictly non-zero.
 tolerance = { kind = "rel", value = "1e-12" }
 tier = "G1"
 sites = ["host"]
@@ -125,17 +126,18 @@ section = "§1.7"
 owner = ""
 fixture = "stride-convention"
 same_as = ""
-case = "Stride convention between `franken_numpy` and `frankentorch`"
-truth = { kind = "text", value = "The converted stride reads 3" }
+case = "Stride convention between `franken_numpy` and `frankentorch`: index [1, 1] of a contiguous 2×2 single-precision view, strides (8, 4) in bytes and (2, 1) in elements"
+truth = { kind = "text", value = "The converted strides read element 3" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "An unconverted stride, which reads 12", nc = [] }
+control = { text = "Unconverted byte strides, which read element 12", nc = [] }
 derivation = "docs/derivations/stride-convention.md"
 label = "FACT (franken_numpy/frankentorch §1.7 stride report; pins 1c6450814ade / d138a752cf7f)"
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (N00-30, B1-07): the view of §33.11 is stated, and 3 and 12 are element indices, not strides"
 
 [[ka]]
 id = "KA-008"
@@ -181,7 +183,7 @@ owner = ""
 fixture = "amdahl-step-share"
 same_as = ""
 case = "Engine-speed ceiling at fixed sample count, step share s"
-truth = { kind = "text", value = "At most 1/(1 − s): about 7.7× at s = 0.87 (100/13), 6.7× at s = 0.85 (20/3), 1.9× at s = 0.46 (50/27), about 1.4× at s = 0.29 (100/71)" }
+truth = { kind = "text", value = "At most 1/(1 − s): about 7.7× at s = 0.87 (100/13), 6.7× at s = 0.85 (20/3), 1.9× at s = 0.46 (50/27). An infinitely fast physics kernel at 0.29 of one environment step speeds that step, not training, by at most about 1.4× (100/71)" }
 tolerance = { kind = "printed-digits", digits = 1 }
 tier = "G1"
 sites = ["host"]
@@ -192,6 +194,7 @@ label = "DESIGN arithmetic"
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (N00-30, A-20): 0.29 is the physics share of one environment step, not the step's share of training; no number changed"
 
 [[ka]]
 id = "KA-011"
@@ -293,7 +296,7 @@ section = "§2.4"
 owner = ""
 fixture = "thesis-ceilings"
 same_as = ""
-case = "Paired tier correction, tier correlation ρ, free fast-tier samples"
+case = "Paired tier correction with the optimal control-variate coefficient, tier correlation ρ, free fast-tier samples"
 truth = { kind = "text", value = "Gain 1/(1 − ρ²): 1.96× at ρ = 0.7 (printed 2×), 3.05× at ρ = 0.82 (printed 3×), 10.26× at ρ = 0.95 (printed 10×)" }
 tolerance = { kind = "exact" }
 tier = "G1"
@@ -305,6 +308,7 @@ label = "DESIGN arithmetic"
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (N00-30, A-20): the gain holds for the optimal control-variate coefficient, not for plain differencing"
 
 [[ka]]
 id = "KA-017"
@@ -439,7 +443,7 @@ owner = "NS-22"
 fixture = "docking-fixture"
 same_as = ""
 case = "Docking, tolerable sensor error ε"
-truth = { kind = "text", value = "Feasible exactly when ε < (U + 1/2)/4; choosing probe and feedback together raises the tolerable error from 1/8 to 5/16 on the same actuator" }
+truth = { kind = "text", value = "For U ≥ 1/2, feasible exactly when ε < (U + 1/2)/4; for U < 1/2 gain 1 cannot dock at all. At U = 3/4, choosing probe and feedback together raises the tolerable error from 1/8 (probe 1/4) to 5/16 (probe 5/8) on the same actuator" }
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["auditor"]
@@ -449,6 +453,7 @@ label = "DESIGN arithmetic"
 due = "M1"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (N00-30, B1-05): the bound needs U ≥ 1/2, and the actuator and probes behind 1/8 and 5/16 are stated"
 
 [[ka]]
 id = "KA-025"

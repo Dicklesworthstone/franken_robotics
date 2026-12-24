@@ -628,6 +628,26 @@ fn thesis_rows_recompute() {
     }
 }
 
+#[test]
+fn fixed_n_tie_needs_86_pairs_at_the_stated_level() {
+    let (_, ka, _) = load_live();
+    // Upper exact Clopper-Pearson bound with no discordant pair among n, one-sided tail given.
+    let upper = |n: i32, tail: f64| 1.0 - tail.powf(1.0 / f64::from(n));
+    let first_tie = |tail: f64| (1..1000).find(|&n| upper(n, tail) <= 0.05).unwrap();
+
+    assert_eq!(first_tie(0.0125), 86, "two-sided 97.5% intervals");
+    assert!((upper(64, 0.0125) - 0.0662).abs() < 5e-5);
+    assert_eq!(
+        first_tie(0.025),
+        72,
+        "two-sided 95% intervals give another number"
+    );
+
+    let row = ka.get("KA-002").unwrap();
+    assert!(truth_text(row).contains("86 pairs"));
+    assert!(row.case.contains("97.5%") && row.case.contains("±0.05"));
+}
+
 // ---------------------------------------------------------------------------
 // 3. stance_rows_recompute
 // ---------------------------------------------------------------------------
@@ -698,11 +718,12 @@ fn stance_rows_recompute() {
     assert!(alloc_q.iter().all(|&fi| fi > Rat::int(0) && fi < f_max));
 
     // KA-022: passive equal-spring suspension at b = 1/4 m -> (175, 115, 85, 25) N.
-    let m_y = w * x_com; // 60 N*m
-    let m_x = w * y_com; // 30 N*m
+    // First moments of the load; the support torque with +z up is (p_y, -p_x) (KA-160).
+    let p_x = w * x_com; // 60 N*m
+    let p_y = w * y_com; // 30 N*m
     let base = w / Rat::int(4); // 100 N
-    let dx = (m_y / (Rat::int(4) * a * a)) * a; // 45 N
-    let dy = (m_x / (Rat::int(4) * b_quarter * b_quarter)) * b_quarter; // 30 N
+    let dx = (p_x / (Rat::int(4) * a * a)) * a; // 45 N
+    let dy = (p_y / (Rat::int(4) * b_quarter * b_quarter)) * b_quarter; // 30 N
     let springs = [
         base + dx + dy,
         base + dx - dy,
@@ -783,6 +804,29 @@ fn docking_rows_recompute() {
     assert!(opt_g2.iter().all(|u| u.abs() <= u_cap));
     // Velocity reading gap is (2 - 1) * u0_opt = 5/8, so strict separation holds iff 2*eps < 5/8 <=> eps < 5/16.
     assert_eq!((Rat::int(2) - Rat::int(1)) * u0_opt / Rat::int(2), r(5, 16));
+
+    // The bound needs U >= 1/2: gain 1 wants 1 - U <= u0 <= U, which is empty below it.
+    for (cap, docks) in [
+        (Rat::int(0), false),
+        (r(1, 4), false),
+        (r(49, 100), false),
+        (r(1, 2), true),
+        (r(3, 4), true),
+        (Rat::int(1), true),
+    ] {
+        let lowest = Rat::int(1) - cap;
+        assert_eq!(lowest <= cap, docks, "gain 1 docks at U = {cap:?}");
+        let highest = (cap + r(1, 2)) / Rat::int(2);
+        assert_eq!(
+            lowest <= highest,
+            docks,
+            "a common probe exists at U = {cap:?}"
+        );
+        assert!(
+            (cap + r(1, 2)) / Rat::int(4) > Rat::int(0),
+            "the bare formula promises a tolerance at every U, docking or not"
+        );
+    }
 
     // KA-025: packet late -> same open-loop sequence gives x_3(g=2) = 2 * x_3(g=1) != 1 simultaneously.
     let (x1, _) = simulate_docking(Rat::int(1), cmds_g1);
@@ -1193,19 +1237,22 @@ fn ka_007_stride_byte_to_element_conversion() {
     assert!(deriv.contains("1c6450814adedf930d57985256f38b30a4def450"));
     assert!(deriv.contains("d138a752cf7fe4abd5ba4baae3f6597c2202461e"));
 
-    // 4-byte f32 array with 3-element row stride: franken_numpy stores byte stride 12,
-    // while frankentorch indexes in elements (12 / 4 = 3).
-    let item_bytes: usize = std::mem::size_of::<f32>();
-    assert_eq!(item_bytes, 4);
-    let numpy_row_byte_stride: usize = 12;
-    assert_eq!(numpy_row_byte_stride % item_bytes, 0);
-    let torch_row_elem_stride = numpy_row_byte_stride / item_bytes;
-    assert_eq!(torch_row_elem_stride, 3);
+    // A contiguous 2x2 f32 view over a 16-element buffer (§33.11, KA-777): franken_numpy stores
+    // byte strides (8, 4), frankentorch indexes in elements, here (2, 1).
+    let buffer: [f32; 16] = std::array::from_fn(|i| i as f32);
+    let read = |strides: [usize; 2], index: [usize; 2]| {
+        buffer[strides[0] * index[0] + strides[1] * index[1]]
+    };
+    let byte_strides = [8_usize, 4];
+    let item_bytes = std::mem::size_of::<f32>();
+    assert!(byte_strides.iter().all(|s| s % item_bytes == 0));
+    let elem_strides = byte_strides.map(|s| s / item_bytes);
+    assert_eq!(elem_strides, [2, 1]);
+    assert_eq!(read(elem_strides, [1, 1]).to_bits(), 3.0_f32.to_bits());
+    assert!(truth_text(row).contains("element 3"));
 
-    // Negative control: passing the unconverted byte stride reads element offset 12 instead of 3.
-    let unconverted_elem_stride = numpy_row_byte_stride;
-    assert_eq!(unconverted_elem_stride, 12);
-    assert_ne!(unconverted_elem_stride, torch_row_elem_stride);
+    // Negative control: the byte strides copied verbatim address element 12, in bounds, with no fault.
+    assert_eq!(read(byte_strides, [1, 1]).to_bits(), 12.0_f32.to_bits());
 }
 
 #[test]

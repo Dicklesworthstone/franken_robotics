@@ -129,14 +129,15 @@ pub enum RmtOutcome {
 }
 
 /// Result of [`general_bound`]: ceiling `1/(1 - f + f/r + h)`, unremovable share
-/// `u = 1 - f + h`, and the `u > 1/10` flag.
+/// `u = 1 - f + h`, and the flag that no finite speedup of the improved part reaches ten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneralBoundResult {
     /// Exact speedup ceiling `1 / (1 - f + f/r + h)`.
     pub ceiling: Q,
     /// Unremovable baseline fraction `u = 1 - f + h`.
     pub unremovable: Q,
-    /// `true` iff `u > 1/10` (`tenfold_unreachable_in_this_stage`).
+    /// `true` iff ten-fold stays out of reach however large the finite speedup is: `u > 1/10`,
+    /// or `u = 1/10` with a finite `r` (the ceiling then approaches 10 and never reaches it).
     pub tenfold_unreachable_in_this_stage: bool,
 }
 
@@ -592,7 +593,7 @@ pub fn max_trained_fraction_note(fraction: &Option<Q>) -> &'static str {
 
 /// Ceiling 6 (general bound): `1 / (1 - f + f/r + h)` and unremovable share `u = 1 - f + h`.
 ///
-/// Sets `tenfold_unreachable_in_this_stage = true` iff `u > 1/10`.
+/// Sets `tenfold_unreachable_in_this_stage = true` iff `u > 1/10`, or `u = 1/10` and `r` is finite.
 /// Requires `f in [0, 1]`, `h >= 0`, `r > 0` (when finite), and denominator `> 0`.
 pub fn general_bound(f: &Q, r: &Speedup, h: &Q) -> Result<GeneralBoundResult, ThesisRefusal> {
     let one = Rational::one();
@@ -644,7 +645,9 @@ pub fn general_bound(f: &Q, r: &Speedup, h: &Q) -> Result<GeneralBoundResult, Th
         .map_err(|e| ThesisRefusal::arith("general_bound", e))?;
     let one_tenth =
         Rational::from_i64_pair(1, 10).map_err(|e| ThesisRefusal::arith("general_bound", e))?;
-    let tenfold_unreachable_in_this_stage = unremovable > one_tenth;
+    // At u = 1/10 the ceiling is 10 only for an infinite r; any finite r leaves f/r > 0.
+    let tenfold_unreachable_in_this_stage =
+        unremovable > one_tenth || (unremovable == one_tenth && improved_term.is_positive());
 
     Ok(GeneralBoundResult {
         ceiling,
@@ -701,6 +704,9 @@ pub fn pruning_cap(p: &Q) -> Result<Q, ThesisRefusal> {
 }
 
 /// Ceiling 9 (paired tier correction): `1 / (1 - rho^2)` for correlation `rho in (-1, 1)`.
+///
+/// Holds for the optimal control-variate coefficient. Plain differencing of paired samples
+/// (coefficient 1) at equal variances gains only `1 / (2 (1 - rho))`, below one for `rho < 1/2`.
 pub fn paired_gain(rho: &Q) -> Result<Q, ThesisRefusal> {
     let one = Rational::one();
     let neg_one = Rational::from_i64(-1);
@@ -734,6 +740,9 @@ pub fn paired_gain(rho: &Q) -> Result<Q, ThesisRefusal> {
 /// Applies each lever in declared order to the time left by earlier levers. Refuses any
 /// lever whose speedup was measured on work that an earlier lever already removed (such
 /// as multiplying a pruning ratio by a GPU speedup measured on the unpruned full set).
+///
+/// A lever carries no overhead of its own here, so the result is an upper bound on the
+/// composed ratio. Overhead belongs in [`general_bound`]'s `h`.
 pub fn compose(levers: &[Lever]) -> Result<Q, ThesisRefusal> {
     if levers.is_empty() {
         return Err(ThesisRefusal::domain(

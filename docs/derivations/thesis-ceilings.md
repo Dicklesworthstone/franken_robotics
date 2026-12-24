@@ -73,20 +73,27 @@ carrier = "N39b-22"
   - At `f = 97/100`, `r = 40`, `h = 2/100`: denominator `3/100 + 97/4000 + 2/100 = 297/4000 = 0.07425`,
     reciprocal `4000/297 ≈ 13.468…` (`13.47`).
   - At `f = 85/100`, `r → ∞`, `h = 0`: `1 / (1 − 85/100) = 20/3 ≈ 6.666… < 10`.
+  - With the unremovable share `u = 1 − f + h`, ten-fold is out of reach for every finite `r` when `u ≥ 1/10`.
+    At `u = 1/10` exactly (`f = 23/25`, `h = 1/50`) the ceiling is `1 / (1/10 + f/r) < 10` for finite `r`
+    and equals `10` only in the limit `r → ∞`.
 
 - **`KA-015` (pruning trivial failures, §2.2):** Eliminating `16%` degenerate candidates reduces trainings by at most
   `1 / (1 − 16/100) = 100/84 = 25/21 ≈ 1.1904…` (`1.19×`).
 
 - **`KA-016` (paired tier correction, §2.4):** In the limit of free fast-tier samples with tier correlation `ρ`,
-  control-variate variance reduction yields gain `1 / (1 − ρ²)`:
+  a control variate with the optimal coefficient `β = ρ·σ_Y/σ_X` yields gain `1 / (1 − ρ²)`:
   - `ρ = 7/10`: `1 / (51/100) = 100/51 ≈ 1.9607…` (`1.96×`, printed `2×`).
   - `ρ = 82/100`: `1 / (819/2500) = 2500/819 ≈ 3.0525…` (`3.05×`, printed `3×`).
   - `ρ = 95/100`: `1 / (39/400) = 400/39 ≈ 10.2564…` (`10.26×`, printed `10×`).
+  - Plain differencing (`β = 1`) at equal variances gains `1 / (2·(1 − ρ))` instead: `5/3 ≈ 1.67×`, `25/9 ≈ 2.78×`
+    and `10×` at the same three correlations, and it loses samples (`< 1×`) for `ρ < 1/2`.
 
 ## Obligation status
 
 - **2026-12-19 (`N00-33`):** Registered mutation controls `NC-0665` (`KA-009`, `nc-0665`), `NC-0667` (`KA-011`, `nc-0667`), `NC-0668` (`KA-012`, `nc-0668`), `NC-0669` (`KA-013`, `nc-0669`), `NC-0670` (`KA-015`, `nc-0670`), and `NC-0671` (`KA-016`, `nc-0671`) against `GATE-TENFOLD-09` and `GATE-GAUNT-02`, closing all thesis control obligations.
-- `KA-014` carries a stated negative control (registered as `nc` by `N38b-05`).
+- `KA-014` states a negative control that has no `NC` record yet. The refusal it names is tested as a refusal
+  (`thesis_arithmetic`, `compendium_d9`: `compose` rejects a speedup measured on work already removed); no
+  mutation removes that refusal.
 
 ## Ten-Fold Harness Alias (`KA-1006`, `same_as = "KA-009"`)
 

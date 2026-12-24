@@ -158,8 +158,10 @@ u_1(g) = 1/g − 2 u_0,    u_2(g) = u_0 − 1/g.
   - `g = 2`: `(u_0, u_1, u_2) = (1/4, 0, −1/4)`, giving `(x_3, v_3) = (1, 0)` with `max |u_k| = 1/4 ≤ U`.
 - **`KA-024` (tolerable sensor error `ε`):** Separating `v_1(1) = u_0` and `v_1(2) = 2 u_0` under
   bounded sensor error `|e| ≤ ε` requires `2 ε < |2 u_0 − u_0| = u_0`, i.e., `ε < u_0 / 2`.
-  Actuator feasibility `|u_1(2)| = |1/2 − 2 u_0| ≤ U` restricts `u_0 ≤ (U + 1/2)/2`, so
-  `ε < (U + 1/2)/4` is necessary and sufficient. At `U = 3/4`:
+  Actuator feasibility `|u_1(2)| = |1/2 − 2 u_0| ≤ U` restricts `u_0 ≤ (U + 1/2)/2`, and
+  `|u_2(1)| = |u_0 − 1| ≤ U` requires `u_0 ≥ 1 − U`. The two leave a probe exactly when `U ≥ 1/2`, and there
+  `ε < (U + 1/2)/4` is necessary and sufficient. For `U < 1/2` gain 1 cannot dock at all, since `u_0 ≤ U < 1 − U`,
+  so the formula's positive value there has no meaning. At `U = 3/4`:
   - Fixed probe `u_0 = 1/4` tolerates `ε < 1/8`.
   - Jointly chosen probe `u_0 = (3/4 + 1/2)/2 = 5/8` (`g=1: (5/8, −1/4, −3/8)`, `g=2: (5/8, −3/4, 1/8)`)
     raises the tolerable error from `1/8` to `5/16`.

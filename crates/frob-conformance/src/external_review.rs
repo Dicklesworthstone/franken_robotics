@@ -35,6 +35,7 @@ pub const RULE_APPLIED_REF_MISSING: &str = "ext_review.applied-ref-missing";
 pub const RULE_INDEPENDENCE_MISSING: &str = "ext_review.independence-missing";
 pub const RULE_NEGATIVE_CONTROL_FAILED: &str = "ext_review.negative-control-failed";
 pub const RULE_COUNTS_MISMATCH: &str = "ext_review.counts-mismatch";
+pub const RULE_STOP_RULE_MISMATCH: &str = "ext_review.stop-rule-mismatch";
 pub const RULE_REQUIRED_ROUND_MISSING: &str = "ext_review.required-round-missing";
 pub const RULE_ROUND_LINK_INVALID: &str = "ext_review.round-link-invalid";
 
@@ -333,7 +334,8 @@ impl ExternalReview {
         let required_stop_ok = REQUIRED_ROUND_CODES.iter().all(|req| {
             self.rounds
                 .iter()
-                .find(|r| r.code == *req)
+                .filter(|r| r.code == *req)
+                .max_by_key(|r| r.review_log_round)
                 .is_some_and(|r| r.stop_rule_met)
         });
         required_stop_ok || !self.owner_proceed_decision.trim().is_empty()
@@ -464,8 +466,10 @@ pub fn validate_independence(review: &ExternalReview) -> Vec<ExternalReviewViola
     out
 }
 
-/// Verify required rounds A/B/C exist, counts match findings, and the pre-Round-B negative
-/// control caught at least `required_min_caught` (minimum 2) of >= 3 planted defects.
+/// Verify required rounds A/B/C exist, counts match findings, `stop_rule_met` follows from the
+/// round's own counts, a repeated round follows its predecessor on changed text, and the
+/// pre-Round-B negative control caught at least `required_min_caught` (minimum 2) of >= 3 planted
+/// defects.
 #[must_use]
 pub fn validate_counts_and_control(review: &ExternalReview) -> Vec<ExternalReviewViolation> {
     let mut out = Vec::new();
@@ -490,8 +494,44 @@ pub fn validate_counts_and_control(review: &ExternalReview) -> Vec<ExternalRevie
     }
 
     let mut seen_codes = BTreeSet::new();
+    let mut seen_log_rounds = BTreeSet::new();
+    let mut previous_by_code: BTreeMap<&str, &ExternalRound> = BTreeMap::new();
     for round in &review.rounds {
         seen_codes.insert(round.code.as_str());
+        if !seen_log_rounds.insert(round.review_log_round) {
+            out.push(ExternalReviewViolation {
+                rule: RULE_ROUND_LINK_INVALID,
+                subject: format!("round:{}", round.code),
+                message: format!(
+                    "round `{}` duplicates review_log_round {}",
+                    round.code, round.review_log_round
+                ),
+            });
+        }
+        if let Some(previous) = previous_by_code.insert(round.code.as_str(), round) {
+            let mut refuse = |why: String| {
+                out.push(ExternalReviewViolation {
+                    rule: RULE_ROUND_LINK_INVALID,
+                    subject: format!("round:{}", round.code),
+                    message: format!("repeated round `{}` {why}", round.code),
+                });
+            };
+            if round.review_log_round <= previous.review_log_round {
+                refuse(format!(
+                    "review_log_round {} must exceed prior round {}",
+                    round.review_log_round, previous.review_log_round
+                ));
+            }
+            // A round is repeated because its text was corrected (step 7 of `N00-30`).
+            if round
+                .materials
+                .iter()
+                .all(|m| previous.materials.contains(m))
+            {
+                refuse("read no material that changed since its previous run".into());
+            }
+        }
+
         let mut c = 0u32;
         let mut m = 0u32;
         let mut n = 0u32;
@@ -509,6 +549,21 @@ pub fn validate_counts_and_control(review: &ExternalReview) -> Vec<ExternalRevie
                 message: format!(
                     "round `{}` declared counts ({}/{}/{}) != actual ({c}/{m}/{n})",
                     round.code, round.counts.critical, round.counts.major, round.counts.minor
+                ),
+            });
+        }
+        // The rule is about what a full round found. Closing findings later does not change it.
+        let expected_stop = c <= review.stop_rule_max_critical && m <= review.stop_rule_max_major;
+        if round.stop_rule_met != expected_stop {
+            out.push(ExternalReviewViolation {
+                rule: RULE_STOP_RULE_MISMATCH,
+                subject: format!("round:{}", round.code),
+                message: format!(
+                    "round `{}` stop_rule_met={} contradicts actual counts ({c} critical, {m} major; max {}/{})",
+                    round.code,
+                    round.stop_rule_met,
+                    review.stop_rule_max_critical,
+                    review.stop_rule_max_major
                 ),
             });
         }

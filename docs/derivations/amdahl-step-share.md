@@ -22,7 +22,14 @@ the Amdahl ceiling `1 / (1 − s)`:
 | Rough-terrain humanoid | `87/100` | `100/13` | `7.692307…` | `about 7.7×` |
 | Dexterous hand | `85/100` | `20/3` | `6.666666…` | `6.7×` |
 | Cart-pole | `46/100` | `50/27` | `1.851851…` | `1.9×` |
-| Physics-only on another stack | `29/100` | `100/71` | `1.408450…` | `about 1.4×` |
+| Physics kernel as a share of one environment step (another stack) | `29/100` | `100/71` | `1.408450…` | `about 1.4×` |
+
+The first three shares are shares of training wall time, all from one stack. The fourth is not: physics is
+`29%` of the environment step on another stack, so `100/71` bounds the speedup of that step. The gain in
+training time is smaller, because the step is itself only part of training; its share on that stack is not known.
+
+A step 1.5 times slower lengthens training by `1 + s/2`. For the measured training shares `0.46` to `0.87` that is
+`1.23` to about `1.44`. A lower end of `1.15` comes from reading the physics share `0.29` as a training share.
 
 ## Reconciliation (`REC-02`, `N38b-51`)
 

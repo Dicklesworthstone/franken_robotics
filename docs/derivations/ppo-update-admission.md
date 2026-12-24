@@ -41,6 +41,9 @@ carrier = "BD-034"
 2. **`KA-005` (negative advantage clipping side):** With a negative advantage `A < 0`, the PPO clipped
    surrogate `min(r·A, clip(r, 1−ε, 1+ε)·A)` must bound `r` on the `1 − ε` side; the reported defect
    applies the clip on the wrong side of the ratio.
-3. **`KA-006` (critic gradient into shared bias):** The critic squared-error objective must propagate a
-   non-zero gradient equal to `∂L_V / ∂b` into the shared bias parameter; the reported defect produces
-   a zero gradient.
+3. **`KA-006` (critic gradient into shared bias):** The critic squared-error objective
+   `L_V = ½·(V(b) − R)²` must propagate a non-zero gradient `∂L_V / ∂b = V − R` into the shared bias
+   parameter; the reported defect produces a zero gradient.
+
+`KA-774` (§33.11) states defects 1 and 3 again on one packed fixture (`V = 2`, `R = 0`, gradient `2`) with the wider
+tolerance `1e-6` of a single-precision run. Where both rows apply, the narrower tolerance of `KA-004` and `KA-006` holds.

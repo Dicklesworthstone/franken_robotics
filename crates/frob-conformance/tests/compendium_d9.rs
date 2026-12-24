@@ -572,6 +572,21 @@ fn d9_speedup_bound_values_and_limits() {
     let h_hi = general_bound(&qr(4, 5), &Speedup::Finite(q_int(10)), &qr(1, 10)).expect("h_hi");
     assert!(h_hi.ceiling < h_lo.ceiling, "monotone decreasing in h");
 
+    // At an unremovable share of exactly 1/10 the ceiling reaches 10 only for an infinite r.
+    for finite in [10, 40, 1_000_000] {
+        let edge = general_bound(&qr(23, 25), &Speedup::Finite(q_int(finite)), &qr(1, 50))
+            .expect("u = 1/10, finite r");
+        assert_eq!(edge.unremovable, qr(1, 10));
+        assert!(edge.ceiling < q_int(10));
+        assert!(
+            edge.tenfold_unreachable_in_this_stage,
+            "r = {finite} stays below ten at u = 1/10"
+        );
+    }
+    let edge_inf = general_bound(&qr(23, 25), &Speedup::Infinite, &qr(1, 50)).expect("u = 1/10");
+    assert_eq!(edge_inf.ceiling, q_int(10));
+    assert!(!edge_inf.tenfold_unreachable_in_this_stage);
+
     emit_law(
         "d9_speedup_bound_values_and_limits",
         "General speed-up bound",

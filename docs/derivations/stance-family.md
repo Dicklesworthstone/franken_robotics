@@ -162,7 +162,9 @@ f_4 = f_4
   `0 ≤ f_i ≤ 160 N` with `5 N` reserve.
 - **`KA-022` (passive equal-spring amendment at `b = 1/4 m`):** Four identical linear springs under a rigid
   deck produce the affine load distribution
-  `f(x_i, y_i) = W/4 + (M_y / (4 a²)) x_i + (M_x / (4 b²)) y_i = 100 ± 45 ± 30 N`, giving
+  `f(x_i, y_i) = W/4 + (P_x / (4 a²)) x_i + (P_y / (4 b²)) y_i = 100 ± 45 ± 30 N`, where
+  `(P_x, P_y) = (W·x_c, W·y_c) = (60, 30) N·m` are first moments of the load. The support torque with `+z` up is
+  `(τ_x, τ_y) = (P_y, −P_x)` (`KA-160`), so a torque must not be put in their place. The formula gives
   `(175, 115, 85, 25) N`. Because `175 N > 160 N`, `result.revalidate` withdraws the earlier inner set.
 
 ## Obligation status

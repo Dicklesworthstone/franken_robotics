@@ -19,9 +19,10 @@ use frob_conformance::external_review::{
     EXTERNAL_REVIEW_SCHEMA, ExternalDisposition, ExternalFinding, ExternalFindingStatus,
     ExternalReview, ExternalSeverity, RULE_APPLIED_REF_MISSING, RULE_DISPOSITION_MISSING,
     RULE_INDEPENDENCE_MISSING, RULE_MATERIAL_DIGEST_INVALID, RULE_MATERIAL_DIGEST_MISSING,
-    review_complete, validate_against_review_log as validate_external_against_review_log,
-    validate_dispositions, validate_external_review, validate_independence,
-    validate_material_digests,
+    RULE_ROUND_LINK_INVALID, RULE_STOP_RULE_MISMATCH, review_complete,
+    validate_against_review_log as validate_external_against_review_log,
+    validate_counts_and_control, validate_dispositions, validate_external_review,
+    validate_independence, validate_material_digests,
 };
 use frob_conformance::late_review::{
     BLOCKED_BY_REVIEW_LABEL, BeadState, EXPECTED_MECHANISM_COUNT, FindingDisposition,
@@ -1158,4 +1159,119 @@ fn independence_statement_present() {
         "independence statement omitting author or non-authorship must fail with {RULE_INDEPENDENCE_MISSING}, got {v:?}"
     );
     assert!(!review_complete(&missing));
+}
+
+#[test]
+fn stop_rule_flag_cannot_contradict_round_counts() {
+    let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
+
+    // Forging stop_rule_met = true on initial Rounds A..C (which have critical > 0 and major > 3)
+    // must fail with RULE_STOP_RULE_MISMATCH and keep review_complete() false.
+    let mut forged = ext.clone();
+    for round in &mut forged.rounds {
+        round.stop_rule_met = true;
+    }
+    let v_forged = validate_counts_and_control(&forged);
+    assert!(
+        v_forged.iter().any(|v| v.rule == RULE_STOP_RULE_MISMATCH),
+        "forged stop_rule_met=true must fail with {RULE_STOP_RULE_MISMATCH}, got {v_forged:?}"
+    );
+    assert!(
+        !review_complete(&forged),
+        "forged stop_rule_met=true must never satisfy review_complete()"
+    );
+
+    // Closing every finding does not change what the rounds found, and so neither their flags.
+    let mut all_closed = ext.clone();
+    for finding in all_closed.rounds.iter_mut().flat_map(|r| &mut r.findings) {
+        finding.status = ExternalFindingStatus::Closed;
+    }
+    assert!(
+        !validate_counts_and_control(&all_closed)
+            .iter()
+            .any(|v| v.rule == RULE_STOP_RULE_MISMATCH)
+    );
+    assert!(!review_complete(&all_closed));
+
+    // Conversely, marking stop_rule_met = false on a clean round also fails RULE_STOP_RULE_MISMATCH.
+    let mut clean = synthetic_clean_external_review(&ext);
+    clean.rounds[0].stop_rule_met = false;
+    let v_false = validate_counts_and_control(&clean);
+    assert!(
+        v_false.iter().any(|v| v.rule == RULE_STOP_RULE_MISMATCH),
+        "stop_rule_met=false on clean round must fail with {RULE_STOP_RULE_MISMATCH}, got {v_false:?}"
+    );
+    assert!(!review_complete(&clean));
+}
+
+#[test]
+fn repeated_round_stands_in_for_initial_run_without_hiding_open_criticals() {
+    let ext = ExternalReview::load(&repo_root()).expect("load external_review.toml");
+    assert!(
+        !review_complete(&ext),
+        "committed log without repeat rounds or owner decision must remain incomplete"
+    );
+
+    // Append clean repeated runs of Rounds A, B, and C with strictly higher review_log_round.
+    let mut with_repeats = ext.clone();
+    let base_next = with_repeats
+        .rounds
+        .iter()
+        .map(|r| r.review_log_round)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for (offset, code) in ["A", "B", "C"].iter().enumerate() {
+        let mut repeat = ext
+            .rounds
+            .iter()
+            .find(|r| r.code == *code)
+            .expect("initial required round")
+            .clone();
+        repeat.review_log_round = base_next + offset as u32;
+        repeat.findings.clear();
+        repeat.counts.critical = 0;
+        repeat.counts.major = 0;
+        repeat.counts.minor = 0;
+        repeat.stop_rule_met = true;
+        with_repeats.rounds.push(repeat);
+    }
+    // The same text read once more is no repeat.
+    let same_text = validate_counts_and_control(&with_repeats);
+    assert_eq!(same_text.len(), 3, "{same_text:?}");
+    assert!(same_text.iter().all(|v| v.rule == RULE_ROUND_LINK_INVALID));
+    assert!(!review_complete(&with_repeats));
+    for repeat in with_repeats.rounds.iter_mut().rev().take(3) {
+        repeat.materials[0].sha256 = "5".repeat(64);
+    }
+    assert!(
+        validate_external_review(&with_repeats).is_empty(),
+        "valid repeated rounds failed validation: {:?}",
+        validate_external_review(&with_repeats)
+    );
+    assert!(
+        review_complete(&with_repeats),
+        "clean repeated rounds A/B/C with zero open criticals must complete review"
+    );
+
+    // Reopening a single critical finding in the initial Round A must STILL block review_complete().
+    let mut reopened = with_repeats.clone();
+    reopened.rounds[0].findings[0].status = ExternalFindingStatus::Open;
+    assert_eq!(reopened.open_critical_count(), 1);
+    assert!(
+        !review_complete(&reopened),
+        "open critical in initial run must still block review_complete() even after a clean repeat"
+    );
+
+    // A repeated round whose review_log_round does not exceed its predecessor fails RULE_ROUND_LINK_INVALID.
+    let mut bad_order = with_repeats;
+    if let Some(last) = bad_order.rounds.last_mut() {
+        last.review_log_round = 1;
+    }
+    let v_order = validate_counts_and_control(&bad_order);
+    assert!(
+        v_order.iter().any(|v| v.rule == RULE_ROUND_LINK_INVALID),
+        "non-monotonic repeated round must fail with {RULE_ROUND_LINK_INVALID}, got {v_order:?}"
+    );
+    assert!(!review_complete(&bad_order));
 }

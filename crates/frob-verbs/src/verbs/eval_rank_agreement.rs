@@ -743,7 +743,7 @@ fn execute(verb: &str, prepared: &PreparedAgreement) -> Result<Envelope, Handler
         FlagSet::new(),
     );
     let evidence =
-        EvidenceBlock::from_claim_product(&product, &format!("m:{}", &prepared.input_digest_hex))
+        EvidenceBlock::from_claim_product(&product, &format!("m:{}", prepared.input_digest_hex))
             .map_err(unmapped)?;
 
     let build = if all_admissible {

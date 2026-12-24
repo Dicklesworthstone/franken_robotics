@@ -741,41 +741,81 @@ fn d5_maxplus_two_cycle_mean_4() {
     assert_eq!(eig_vec, vec![ri(0), ri(1)]);
 
     // KA 2: 4-leg quadruped trot schedule (Lopes et al.):
-    // Case A (stance-limited): tau_g = 3/10, tau_f = 1/5, tau_delta = 0 => stride = 2*3/10 = 3/5.
+    // Case A: stance + flight dominates. Both self-loops are critical,
+    // and the second diagonal can follow anywhere in [1/5, 3/10].
     let trot_stance = maxplus_trot_schedule_matrix(&r(3, 10), &r(1, 5), &Rat::zero());
     assert!(maxplus_is_irreducible(&trot_stance));
     let (stride_a, phase_a) = maxplus_eigenvector(&trot_stance).expect("trot eigenpair");
     assert_eq!(
         stride_a,
-        r(3, 5),
-        "stance-limited trot stride period must be 3/5"
+        r(1, 2),
+        "one leg needs 3/10 s on the ground followed by 1/5 s in flight"
     );
     assert!(maxplus_verify_eigenpair(&trot_stance, &stride_a, &phase_a));
-    // Diagonal pairs {FL, HR} at phase 0 and {FR, HL} at half-stride 3/10.
     assert_eq!(phase_a[0], phase_a[1]);
     assert_eq!(phase_a[2], phase_a[3]);
-    assert_eq!(&phase_a[2] - &phase_a[0], r(3, 10));
+    let delay = &phase_a[2] - &phase_a[0];
+    assert!((r(1, 5)..=r(3, 10)).contains(&delay));
+    for d in [r(1, 5), r(1, 4), r(3, 10)] {
+        let x = [ri(0), ri(0), d.clone(), d];
+        assert!(maxplus_verify_eigenpair(&trot_stance, &stride_a, &x));
+        assert!(!maxplus_verify_eigenpair(&trot_stance, &r(3, 5), &x));
+    }
 
-    // Case B (swing-limited): tau_g = 3/10, tau_f = 2/5, tau_delta = 0 => stride = 7/10.
+    // Case B: both flights must finish, each taking 2/5 s.
     let trot_swing = maxplus_trot_schedule_matrix(&r(3, 10), &r(2, 5), &Rat::zero());
     let (stride_b, phase_b) = maxplus_eigenvector(&trot_swing).expect("swing trot eigenpair");
     assert_eq!(
         stride_b,
-        r(7, 10),
-        "swing-limited trot stride period must be 7/10"
+        r(4, 5),
+        "two 2/5 s flights cannot fit into a 7/10 s period"
     );
+    assert_eq!(phase_b, [ri(0), ri(0), r(2, 5), r(2, 5)]);
     assert!(maxplus_verify_eigenpair(&trot_swing, &stride_b, &phase_b));
+    assert!(!maxplus_verify_eigenpair(&trot_swing, &r(7, 10), &phase_b));
 
     emit_law(
         "d5_maxplus_two_cycle_mean_4",
         "Max-plus eigenproblem",
         "frob_conformance::compendium::d5::maxplus_eigenvalue",
         true,
-        "2-cycle lambda=4 (x=[0,1]); trot strides 3/5 and 7/10 exact".into(),
+        format!("2-cycle lambda={lambda} (x=[0,1]); trot strides {stride_a} and {stride_b} exact"),
         "lambda=4 and trot eigenvalue equals hand stride period".into(),
         None,
         None,
     );
+}
+
+#[test]
+fn trot_matrix_matches_lift_then_fly_for_both_diagonals() {
+    use frob_conformance::compendium::d5::maxplus_mat_vec;
+
+    // Construct event times directly. This also checks the order in
+    // which the two pairs see an old versus a new touchdown.
+    for (g, f, delta, expected) in [
+        (r(3, 10), r(1, 5), r(1, 20), r(1, 2)),
+        (r(2, 5), r(1, 5), r(1, 20), r(3, 5)),
+        (r(1, 5), r(3, 10), ri(0), r(3, 5)),
+        (r(2, 5), r(3, 10), ri(0), r(7, 10)),
+    ] {
+        let a = maxplus_trot_schedule_matrix(&g, &f, &delta);
+        assert_eq!(maxplus_eigenvalue(&a), Some(expected));
+        for delay in [ri(-1), ri(0), r(1, 4), r(7, 20), ri(1)] {
+            let left = r(2, 3);
+            let right = &left + &delay;
+            let lift_a = (&left + &g).max(&right + &delta);
+            let next_a = &lift_a + &f;
+            let lift_b = (&right + &g).max(&next_a + &delta);
+            let next_b = &lift_b + &f;
+            let input = [left.clone(), left, right.clone(), right].map(Some);
+            let want = [next_a.clone(), next_a, next_b.clone(), next_b].map(Some);
+            assert_eq!(
+                maxplus_mat_vec(&a, &input),
+                want,
+                "g={g} f={f} delta={delta} delay={delay}"
+            );
+        }
+    }
 }
 
 #[test]

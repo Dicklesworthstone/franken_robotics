@@ -1390,11 +1390,13 @@ pub fn maxplus_wrong_max_entry(a: &MaxPlusMat) -> Option<Rat> {
 /// `[FL, HR, FR, HL]` (diagonal pair A = `{FL, HR}`, diagonal pair B = `{FR, HL}`),
 /// with stance duration `tau_g`, swing duration `tau_f`, and inter-pair clearance `tau_delta`.
 ///
-/// The stride period computed by hand is `max(tau_g + tau_f, 2·(tau_g + tau_delta))`.
+/// Each diagonal lifts off after both its own minimum stance and the
+/// overlap after the other touchdown. It then spends `tau_f` in flight.
+/// The stride period is `max(tau_g + tau_f, 2·(tau_f + tau_delta))`.
 #[must_use]
 pub fn maxplus_trot_schedule_matrix(tau_g: &Rat, tau_f: &Rat, tau_delta: &Rat) -> MaxPlusMat {
     let self_cycle = tau_g + tau_f;
-    let half_alt = tau_g + tau_delta;
+    let half_alt = tau_f + tau_delta;
     let two_alt = &half_alt + &half_alt;
     let b_from_a = &self_cycle + &half_alt;
     let b_from_b = if self_cycle >= two_alt {

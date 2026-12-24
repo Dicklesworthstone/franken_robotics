@@ -9408,3 +9408,63 @@ feature = "frob-conformance/nc-2858"
 due = "M1"
 state = "obligation"
 removed_check = "Check victim identity and order at every eviction"
+
+[[control]]
+id = "NC-2859"
+seed = "GATE-REFLEX-03"
+gate = ["GATE-REFLEX-03"]
+kind = "mutation"
+target = "frob-control::estimate::qekf::QuaternionEkf::measure"
+defect = "Add the conventional comparator's moving-estimate orientation column skew(rotated) to the invariant filter's observation Jacobian H (BD-114 PO-REFLEX-01)"
+expect = "unobservable_subspace_dim4 fails: unobservable null-space rank drops from 4 to 3 (spurious observable yaw) across 1000 seeds on GATE-REFLEX-03"
+feature = "inekf-comparator-rank-linearization"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2860"
+seed = "GATE-REFLEX-03"
+gate = ["GATE-REFLEX-03"]
+kind = "mutation"
+target = "frob-control::estimate::qekf::QuaternionEkf::predict_nominal"
+defect = "Inject an unmodeled 0.2 m/s^2 accelerometer-x bias during nominal IMU propagation on the frozen-walk flat-trot stream (BD-114 KA-555)"
+expect = "planted_bias_sets_overconfident fails: clean frozen-walk stream flags overconfident = true with coverage below 0.8 and elevated NEES on GATE-REFLEX-03"
+feature = "inekf-planted-accel-bias"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2861"
+seed = "GATE-REFLEX-03"
+gate = ["GATE-REFLEX-03"]
+kind = "mutation"
+target = "frob-control::estimate::qekf::QuaternionEkf::measure"
+defect = "Ignore slip down-weighting (retain slip variance factor 1.0 instead of slip_factor) so the invariant filter trusts a slipping foot contact (BD-114)"
+expect = "slipping_contact_downweighted_not_dropped fails: aligned position drift fraction exceeds 0.02 (above the 2% GATE-REFLEX-03 drift limit) on the slip fixture"
+feature = "inekf-trust-slipping-contact"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2862"
+seed = "GATE-REFLEX-03"
+gate = ["GATE-REFLEX-03"]
+kind = "mutation"
+target = "frob-control::estimate::qekf::QuaternionEkf::measure"
+defect = "Silently drop a slipping foot contact from the update without emitting a contact-downweighted event (BD-114)"
+expect = "slipping_contact_downweighted_not_dropped fails: contact_events emits 0 contact-downweighted records instead of 1 on the first slipping tick (tick 56)"
+feature = "inekf-drop-slipping-contact"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2863"
+seed = "GATE-REFLEX-03"
+gate = ["GATE-REFLEX-03"]
+kind = "mutation"
+target = "frob-control::estimate::qekf::invariant::dynamics"
+defect = "Flip the sign of the gravity skew block g^ in A[3..6, 0..3] from +skew(gravity) to -skew(gravity) (BD-114)"
+expect = "linearization_matches_finite_differences fails: A[3..6, 0..3] disagrees with finite differences by > 19 m/s^2 (exceeding 1e-6 tolerance)"
+feature = "inekf-flip-gravity-skew"
+due = "M1"
+state = "runnable"

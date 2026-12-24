@@ -301,6 +301,26 @@ pub fn resolve_mutation_route(
         });
     }
 
+    if crate_name == "frob-control" {
+        let test = match feature.as_str() {
+            "inekf-comparator-rank-linearization" => Some("unobservable_subspace_dim4"),
+            "inekf-planted-accel-bias" => Some("planted_bias_sets_overconfident"),
+            "inekf-trust-slipping-contact" | "inekf-drop-slipping-contact" => {
+                Some("slipping_contact_downweighted_not_dropped")
+            }
+            "inekf-flip-gravity-skew" => Some("linearization_matches_finite_differences"),
+            _ => None,
+        };
+        if let Some(name) = test {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "inekf".to_owned(),
+                test_name: Some(name.to_owned()),
+            });
+        }
+    }
+
     if crate_name == "frob-design" {
         let test = match (control.target.as_str(), feature.as_str()) {
             ("N10a-11:ka-077", "ka-077") => Some("b3_divergent_loop"),

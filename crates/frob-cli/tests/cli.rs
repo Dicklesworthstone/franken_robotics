@@ -700,6 +700,44 @@ fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
 }
 
 #[test]
+fn rank_agreement_requires_the_last_requested_finalist() {
+    // The winner stays first, but the fixture exchanges ranks 21 and 22.
+    for (k, key, exit, recall) in [
+        ("21", "cli-ra-m21-k21", 2, 0.952381),
+        ("22", "cli-ra-m21-k22", 0, 1.0),
+    ] {
+        let env = checked(
+            &call(&[
+                "eval",
+                "rank-agreement",
+                "--fixture",
+                "forty-design-selective",
+                "--k",
+                k,
+                "--m",
+                "21",
+                "--band",
+                "true-top-10",
+                "--key",
+                key,
+                "--json",
+            ]),
+            exit,
+        );
+        let result = env.get("result").unwrap();
+        assert_eq!(result.get("synthetic"), Some(&Tree::Bool(true)));
+        let row = &result.get("strata").and_then(Tree::as_array).unwrap()[0];
+        assert_eq!(
+            row.get("containment_rank").and_then(Tree::as_int53),
+            Some(22)
+        );
+        assert_eq!(row.get("top_k_recall").and_then(Tree::as_f64), Some(recall));
+        assert_eq!(row.get("admissible"), Some(&Tree::Bool(exit == 0)));
+        assert_eq!(row.get("regret").and_then(Tree::as_f64), Some(0.0));
+    }
+}
+
+#[test]
 fn schema_declared_examples_validate() {
     for (id, _) in &frob_verbs::registry::SCHEMAS {
         let output = call(&["schema", id.as_str(), "--json"]);

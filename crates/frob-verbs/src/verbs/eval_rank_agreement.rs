@@ -2,8 +2,8 @@
 //! `GATE-CORTEX-21`, `N23b-35:cx-511`).
 //!
 //! Measures exact Kendall rank correlation `tau-a`, deterministic paired bootstrap 95% intervals,
-//! true-top-`B` band agreement, top-`m`-in-top-`k` recall, true-winner predicted containment rank,
-//! and retained regret via `frob_opt::selecting_rung::{kendall_tau, winner_check}`.
+//! true-top-`B` band agreement, top-`m`-in-top-`k` recall, finalist containment rank,
+//! and retained regret via `frob_opt::selecting_rung::{kendall_tau, finalist_check}`.
 //!
 //! Supports:
 //! - Named diagnostic fixtures (`--fixture forty-design-winner-third`, `forty-design-selective`,
@@ -27,7 +27,7 @@ use frob_core::evidence::{
 };
 use frob_core::id::hash_blob;
 use frob_core::refusal::{Repair, RetryPolicy};
-use frob_opt::selecting_rung::{kendall_tau, winner_check};
+use frob_opt::selecting_rung::{finalist_check, kendall_tau};
 
 use crate::dispatch::in_process::CheckedHandler;
 use crate::dispatch::{HandlerContext, HandlerTable, Preflight, ResolvedRequest};
@@ -617,29 +617,6 @@ fn bootstrap_tau_ci(true_scores: &[f64], predicted_scores: &[f64], point_tau: f6
     (lo, hi)
 }
 
-fn top_m_in_top_k_recall(true_scores: &[f64], predicted_scores: &[f64], k: usize, m: usize) -> f64 {
-    let n = true_scores.len();
-    let mut true_order: Vec<usize> = (0..n).collect();
-    true_order.sort_by(|&a, &b| {
-        true_scores[b]
-            .total_cmp(&true_scores[a])
-            .then_with(|| a.cmp(&b))
-    });
-    let mut pred_order: Vec<usize> = (0..n).collect();
-    pred_order.sort_by(|&a, &b| {
-        predicted_scores[b]
-            .total_cmp(&predicted_scores[a])
-            .then_with(|| true_scores[a].total_cmp(&true_scores[b]))
-            .then_with(|| a.cmp(&b))
-    });
-    let retained = &pred_order[..k];
-    let hits = true_order[..m]
-        .iter()
-        .filter(|idx| retained.contains(idx))
-        .count();
-    (hits as f64 / m as f64).clamp(0.0, 1.0)
-}
-
 fn evaluate_stratum(
     s: &StratumScores,
     k_opt: Option<usize>,
@@ -648,19 +625,22 @@ fn evaluate_stratum(
 ) -> Result<(Tree, bool), HandlerFault> {
     let n = s.true_scores.len();
     let k = k_opt.unwrap_or_else(|| (n / 10).clamp(1, n));
-    let m = m_opt.unwrap_or(1).min(n);
+    let m = m_opt.unwrap_or(1);
 
-    let verdict = winner_check(
+    let cut = finalist_check(
         &s.true_scores,
         &s.predicted_scores,
         k,
+        m,
         MIN_SELECTIVE_TAU,
         MAX_SELECTIVE_REGRET,
     )
-    .ok_or_else(|| unmapped("frob_opt::selecting_rung::winner_check rejected validated scores"))?;
+    .ok_or_else(|| {
+        unmapped("frob_opt::selecting_rung::finalist_check rejected validated scores")
+    })?;
+    let verdict = &cut.winner;
 
     let (ci_lo, ci_hi) = bootstrap_tau_ci(&s.true_scores, &s.predicted_scores, verdict.kendall_tau);
-    let recall = top_m_in_top_k_recall(&s.true_scores, &s.predicted_scores, k, m);
 
     let band_stats = if let Some(bn) = band_top_n {
         let mut true_order: Vec<usize> = (0..n).collect();
@@ -683,7 +663,7 @@ fn evaluate_stratum(
     };
 
     let band_ok = band_stats.is_none_or(|(tb, _, _)| tb >= MIN_BAND_SELECTIVE_TAU);
-    let (mode, mode_reason, permitted_use, admissible) = if verdict.accepted && band_ok {
+    let (mode, mode_reason, permitted_use, admissible) = if cut.admissible && band_ok {
         ("selective", "measured", "select", true)
     } else if !verdict.winner_contained && verdict.kendall_tau >= MIN_DISCARD_TAU {
         ("discard-only", "winner-lost", "discard", false)
@@ -703,11 +683,8 @@ fn evaluate_stratum(
             Tree::Arr(vec![num_f64(ci_lo), num_f64(ci_hi)]),
         ),
         ("permitted_use".to_owned(), text(permitted_use)),
-        ("top_k_recall".to_owned(), num_f64(recall)),
-        (
-            "containment_rank".to_owned(),
-            num_i64(verdict.true_winner_predicted_rank),
-        ),
+        ("top_k_recall".to_owned(), num_f64(cut.top_k_recall)),
+        ("containment_rank".to_owned(), num_i64(cut.containment_rank)),
         ("regret".to_owned(), num_f64(verdict.retained_regret)),
         ("admissible".to_owned(), Tree::Bool(admissible)),
     ];
@@ -869,6 +846,34 @@ mod tests {
         assert_eq!(s3.get("admissible"), Some(&Tree::Bool(true)));
         assert_eq!(s3.get("regret").and_then(Tree::as_f64), Some(0.0));
         assert_eq!(s3.get("top_k_recall").and_then(Tree::as_f64), Some(1.0));
+    }
+
+    #[test]
+    fn rank_agreement_rejects_a_short_cut_even_when_the_winner_survives() {
+        let env = run_eval_rank_agreement(
+            r#"{"fixture":"forty-design-winner-third","k":3,"m":4,"band":"true-top-10"}"#,
+            "ra-short-cut",
+        );
+        assert_eq!(env.exit().code(), 2, "{}", env.as_str());
+        let result = env.tree().get("result").unwrap();
+        validate_output_schema(result);
+        let row = &result.get("strata").and_then(Tree::as_array).unwrap()[0];
+        assert_eq!(
+            row.get("containment_rank").and_then(Tree::as_int53),
+            Some(4)
+        );
+        assert_eq!(row.get("top_k_recall").and_then(Tree::as_f64), Some(0.75));
+        assert_eq!(row.get("admissible"), Some(&Tree::Bool(false)));
+        assert_eq!(row.get("mode").and_then(Tree::as_str), Some("discard-only"));
+        assert_eq!(
+            row.get("mode_reason").and_then(Tree::as_str),
+            Some("measured")
+        );
+        assert_eq!(
+            row.get("permitted_use").and_then(Tree::as_str),
+            Some("discard")
+        );
+        assert_eq!(row.get("regret").and_then(Tree::as_f64), Some(0.0));
     }
 
     #[test]

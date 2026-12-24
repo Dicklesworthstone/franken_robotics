@@ -3,7 +3,7 @@
 use frob_opt::curve_fit::{CurveFitOutcome, fit_controller_budget_curve};
 use frob_opt::item_bank::{ItemBankError, estimate_defensive_mixture, refuse_with_tier_correction};
 use frob_opt::lineage::bisect;
-use frob_opt::selecting_rung::winner_check;
+use frob_opt::selecting_rung::{finalist_check, winner_check};
 
 #[test]
 fn n28b_02_non_monotone_history_reports_true_first_failure() {
@@ -35,6 +35,60 @@ fn n23b_35_cx511_forty_design_rung_rejects_k2_and_accepts_k3() {
     assert!(k3.winner_contained);
     assert!(k3.accepted);
     assert!(k3.retained_regret.abs() < 1.0e-12);
+}
+
+#[test]
+fn finalist_check_counts_the_whole_true_tie_in_any_input_order() {
+    let truth = [9.0, 8.0, 8.0, 7.0, 6.0, 5.0];
+    let predicted = [9.0, 8.0, 6.0, 7.0, 5.0, 4.0];
+    let cut = finalist_check(&truth, &predicted, 2, 2, 0.7, 0.0).unwrap();
+    assert!(cut.winner.accepted);
+    assert_eq!(cut.containment_rank, 4);
+    assert_eq!(cut.top_k_recall, 2.0 / 3.0);
+    assert!(!cut.admissible);
+    let mut reordered = predicted;
+    reordered.swap(1, 2);
+    assert_eq!(
+        finalist_check(&truth, &reordered, 2, 2, 0.7, 0.0),
+        Some(cut)
+    );
+
+    let kept = finalist_check(&truth, &predicted, 4, 2, 0.7, 0.0).unwrap();
+    assert_eq!(kept.containment_rank, 4);
+    assert_eq!(kept.top_k_recall, 1.0);
+    assert!(kept.admissible);
+}
+
+#[test]
+fn finalist_check_uses_the_worst_predicted_rank_including_signed_zero() {
+    let truth = [9.0, 8.0, 7.0, 6.0];
+    for predicted in [[9.0, 0.0, -0.0, -1.0], [9.0, 7.0, 7.0, 6.0]] {
+        let cut = finalist_check(&truth, &predicted, 2, 2, 0.7, 0.0).unwrap();
+        assert_eq!(cut.containment_rank, 3);
+        assert_eq!(cut.top_k_recall, 0.5);
+        assert!(!cut.admissible);
+        let kept = finalist_check(&truth, &predicted, 3, 2, 0.7, 0.0).unwrap();
+        assert_eq!(kept.top_k_recall, 1.0);
+        assert!(kept.admissible);
+    }
+}
+
+#[test]
+fn finalist_check_distinguishes_all_tied_winners_from_any_winner() {
+    let truth = [9.0, 9.0, 7.0, 6.0];
+    let predicted = [9.0, 8.0, 7.0, 6.0];
+    let cut = finalist_check(&truth, &predicted, 1, 1, 0.7, 0.0).unwrap();
+    assert_eq!(
+        cut.winner,
+        winner_check(&truth, &predicted, 1, 0.7, 0.0).unwrap()
+    );
+    assert!(cut.winner.accepted);
+    assert_eq!(cut.containment_rank, 2);
+    assert_eq!(cut.top_k_recall, 0.5);
+    assert!(!cut.admissible);
+    for (k, m) in [(0, 1), (1, 0), (5, 1), (1, 5)] {
+        assert!(finalist_check(&truth, &predicted, k, m, 0.7, 0.0).is_none());
+    }
 }
 
 #[test]

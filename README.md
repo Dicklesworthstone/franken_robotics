@@ -447,7 +447,7 @@ say what a gate has recorded.
 | GATE-QUAL-03              | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | 0 of 1 caught       | —            |
 | GATE-REFLEX-02            | design-comparison | M3                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-REFLEX-03            | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-03            | known-answer      | M1                                  | open                   |              | 0 of 6 caught       | —            |
 | GATE-REFLEX-04            | design-comparison | M3 (M3, M4)                         | open                   |              | 0 of 1 caught       | —            |
 | GATE-REFLEX-05            | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-REFLEX-06            | design-comparison | M4                                  | open                   |              | 0 of 2 caught       | —            |

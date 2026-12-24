@@ -1091,7 +1091,9 @@ export class MealTraffic {
       // someone else), clearing our route and the circle we turn in; else wait for them.
       if (!pinned && t.goal) {
         const {firm, movable} = this.routeZones(t);
-        const around = this.search(t, t.goal, firm.concat(movable), []);
+        const around = this.standable(t, t.goal, this.bodyZones(other))
+          ? this.search(t, t.goal, firm.concat(movable), [])
+          : null;
         // The traffic grid checks chassis clearance against fixtures.
         // When the pan would swing into steel, ask the idle peer to move
         // off the fitted aisle before attempting a turn around them.
@@ -1104,10 +1106,15 @@ export class MealTraffic {
           // The workcell rebuilds a "go" route from the destination.
           // Keep the intermediate points around a parked robot too,
           // or an approaching walker aims straight through its legs.
+          const hasBend = around.route.length > 1 && around.route.slice(0, -1).some(p =>
+            Math.hypot(p[0] - t.agent.position[0], p[1] - t.agent.position[1]) > ARRIVE_M);
           const detour = Boolean(t.dispatchedRoute) ||
-            t.agent.kind === "robot" && other.agent.activity === "idle" &&
-            (other.agent.kind === "person" ||
-              t.agent.activity === "crossing" && !t.agent.carrying_kg && around.route.length > 1);
+            t.plan?.state === "detour" ||
+            (Boolean(t.agent.loadedTurnM) && hasBend) ||
+            other.agent.activity === "idle" &&
+            (t.agent.kind === "person" && other.agent.kind === "robot" && hasBend ||
+              t.agent.kind === "robot" && (other.agent.kind === "person" ||
+                t.agent.activity === "crossing" && !t.agent.carrying_kg && around.route.length > 1));
           this.setPlan(t, detour ? "detour" : "go", around.route, null, `around ${other.agent.id}`);
           return;
         }

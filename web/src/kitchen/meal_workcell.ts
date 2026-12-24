@@ -698,7 +698,8 @@ export class MealWorkcell {
       const assignment = b.assignments.get(agent.id), item = assignment && b.cargo(assignment.id);
       if (!item || b.lots[item].holder !== agent.id) return agent;
       agent.carrying_kg = this.carriedMass(agent.id, b.lots[item].kg);
-      if (agent.kind === "robot" && item === "pasta-pan") {
+      if (agent.kind === "robot" && item === "pasta-pan" ||
+          agent.kind === "person" && item === "produce") {
         agent.loadedTurnM = this.loadedAisles.get(agent.id)?.radius;
       }
       const mesh = this.props.cargo.get(item);

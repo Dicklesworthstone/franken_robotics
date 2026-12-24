@@ -105,7 +105,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-MARROW-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-PROG-SCHEDULE | known-answer | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-REFLEX-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-03 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-SAFE-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-10 | known-answer | open |  | 0 of 1 caught | — |

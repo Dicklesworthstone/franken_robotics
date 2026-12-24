@@ -760,5 +760,10 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2856 | INV-SUITE-03 | INT-FSQL-02 | mutation | M1 | obligation | — | N33c-20:fixed-small-share |
 | NC-2857 | INV-SUITE-03 | INT-FSQL-02 | mutation | M1 | obligation | — | N33c-20:unbounded-reinsertion |
 | NC-2858 | INV-SUITE-03 | INT-FSQL-02 | mutation | M1 | obligation | — | N33c-20:hit-count-only |
+| NC-2859 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::measure |
+| NC-2860 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::predict_nominal |
+| NC-2861 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::measure |
+| NC-2862 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::measure |
+| NC-2863 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::invariant::dynamics |
 
-Summary: 755 controls (obligation: 434, runnable: 321; history records: 0).
+Summary: 760 controls (obligation: 434, runnable: 326; history records: 0).

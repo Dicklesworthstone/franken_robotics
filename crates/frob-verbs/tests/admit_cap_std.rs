@@ -15,7 +15,8 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -322,7 +323,8 @@ struct SwapReport {
 }
 
 /// One round of helper `k`: `a<k>` is a directory of `R`, then in turn a link to `S` and a link to
-/// that directory, then the directory again.
+/// that directory, then the directory again. Each swap waits for its `turn`; the last one returns
+/// whether the caller is still there.
 ///
 /// A directory can only be exchanged for a link with two renames, and between them `a<k>` does not
 /// exist. That gap is longer than the time between a check and an open, so on its own it hides the
@@ -331,68 +333,102 @@ struct SwapReport {
 /// The link to `S` is relative. Linux can cut the target of a replaced link short (see
 /// [`SwapReport::at_root`]), and an absolute target cut short is `/`: the wrong opener, run as root,
 /// would then write to the root of the file system.
-fn swap_round(arena: &Arena, k: usize, count: &AtomicU64) {
-    let outside = Path::new("../S");
+fn swap_round(arena: &Arena, k: usize, count: &AtomicU64, turn: &dyn Fn() -> bool) -> bool {
     let path = |name: &str| arena.root.join(format!("{name}{k}"));
     let (a, dir, next) = (path("a"), path("dir"), path("next"));
-    let point_to = |target: &Path| {
-        symlink(target, &next).expect("make the next link");
-        fs::rename(&next, &a).expect("put the next link at a");
+    let (inside, outside) = (PathBuf::from(format!("dir{k}")), Path::new("../S"));
+    // The next link is made before the wait, so that only a rename follows it.
+    let prepare = |target: &Path| symlink(target, &next).expect("make the next link");
+    let replace = || fs::rename(&next, &a).expect("put the next link at a");
+    let swap = |change: &dyn Fn()| {
+        let more = turn();
+        change();
         count.fetch_add(1, Ordering::Release);
+        more
     };
-    fs::rename(&a, &dir).expect("move the directory away");
-    point_to(outside);
+    prepare(outside);
+    swap(&|| {
+        fs::rename(&a, &dir).expect("move the directory away");
+        replace();
+    });
     for _ in 0..8 {
-        point_to(Path::new(&format!("dir{k}")));
-        point_to(outside);
+        prepare(&inside);
+        swap(&replace);
+        prepare(outside);
+        swap(&replace);
     }
-    fs::remove_file(&a).expect("remove the link");
-    fs::rename(&dir, &a).expect("move the directory back");
-    count.fetch_add(1, Ordering::Release);
+    swap(&|| {
+        fs::remove_file(&a).expect("remove the link");
+        fs::rename(&dir, &a).expect("move the directory back");
+    })
 }
 
-/// Create 1,000 files as `a<k>/out-<i>` while helper `k` runs [`swap_round`] without a pause.
-/// At least one swap separates two calls, whatever the load of the machine is.
+/// Create 1,000 files as `a<k>/out-<i>`. During each call helper `k` replaces `a<k>`, which leads to
+/// a directory of `R`, by the link to `S`. After the call it makes the next swap of [`swap_round`],
+/// which leads back into `R`.
+///
+/// A helper that swaps at its own pace meets the few microseconds between a check and an open only
+/// now and then, and on a loaded machine in none of 1,000 calls. So it is told of each call `AHEAD`
+/// of time, and swaps after an offset that follows the opener: a refused call means that the swap
+/// came before the path was looked up, and the next one comes a microsecond later; a call that
+/// created its file means that it came after, and the next one comes a microsecond earlier.
 fn swap(arena: &Arena, opener: &dyn Opener, helpers: usize) -> SwapReport {
+    const AHEAD: Duration = Duration::from_micros(200);
+    const NUDGE: Duration = Duration::from_micros(1);
     for k in 0..helpers {
         fs::create_dir(arena.root.join(format!("a{k}"))).expect("create R/a");
     }
-    let stop = AtomicBool::new(false);
     let swaps: Vec<AtomicU64> = (0..helpers).map(|_| AtomicU64::new(0)).collect();
     let (mut created, mut refused) = (0, 0);
 
     thread::scope(|scope| {
+        let mut tell = Vec::with_capacity(helpers);
         for (k, count) in swaps.iter().enumerate() {
-            let stop = &stop;
+            let (sender, told) = mpsc::channel::<Duration>();
+            tell.push(sender);
             scope.spawn(move || {
-                while !stop.load(Ordering::Acquire) {
-                    swap_round(arena, k, count);
-                }
+                let turn = || loop {
+                    match told.try_recv() {
+                        Ok(offset) => {
+                            let at = Instant::now() + offset;
+                            while Instant::now() < at {
+                                std::hint::spin_loop();
+                            }
+                            return true;
+                        }
+                        Err(TryRecvError::Empty) => thread::yield_now(),
+                        Err(TryRecvError::Disconnected) => return false,
+                    }
+                };
+                while swap_round(arena, k, count, &turn) {}
             });
         }
         // A helper that died would never swap again; the caller then reports too few calls.
         let deadline = Instant::now() + Duration::from_secs(300);
-        'calls: for i in 0..CALLS {
+        let mut offset = AHEAD;
+        for i in 0..CALLS {
             let k = i % helpers;
-            let seen = swaps[k].load(Ordering::Acquire);
-            while swaps[k].load(Ordering::Acquire) == seen {
-                if Instant::now() > deadline {
-                    break 'calls;
-                }
-                thread::yield_now();
-            }
-            // The start moves through the 0 to 49 microseconds after a swap, so that calls do not
-            // all meet the same phase of the next one.
-            let start = Instant::now() + Duration::from_micros(i as u64 % 50);
+            let both = swaps[k].load(Ordering::Acquire) + 2;
+            let start = Instant::now() + AHEAD;
+            let during = tell[k].send(offset);
             while Instant::now() < start {
                 std::hint::spin_loop();
             }
-            match opener.create_new(&format!("a{k}/out-{i}"), b"x") {
-                Ok(()) => created += 1,
-                Err(_) => refused += 1,
+            if opener.create_new(&format!("a{k}/out-{i}"), b"x").is_ok() {
+                created += 1;
+                offset = offset.saturating_sub(NUDGE);
+            } else {
+                refused += 1;
+                offset += NUDGE;
+            }
+            let after = tell[k].send(Duration::ZERO);
+            while during.is_ok() && after.is_ok() && swaps[k].load(Ordering::Acquire) < both {
+                if Instant::now() > deadline {
+                    return;
+                }
+                thread::yield_now();
             }
         }
-        stop.store(true, Ordering::Release);
     });
 
     let files = |dir: &Path| {

@@ -1,0 +1,96 @@
+# The referee worker (N33c-12): the binary of `frob-fsim` with a lockfile of its own, so that it can stay on an older
+# FrankenSim pin while the core moves. There is no source here. Build it with `scripts/build/worker.sh`.
+[workspace]
+
+[package]
+name = "frob-fsim-worker"
+version = "0.0.1"
+edition = "2024"
+license-file = "../LICENSE"
+repository = "https://github.com/Dicklesworthstone/franken_robotics"
+authors = ["FrankenRobotics contributors"]
+publish = false
+description = "The referee worker process of frob-fsim, built at its own FrankenSim pin (ADR-SUITE-02)."
+
+[[bin]]
+name = "frob-fsim-worker"
+path = "../crates/frob-fsim/src/bin/frob-fsim-worker.rs"
+
+[dependencies]
+frob-fsim = { path = "../crates/frob-fsim", default-features = false, features = ["mode-inproc", "referee", "geometry", "ledger"] }
+
+[lints.rust]
+unsafe_code = "deny"
+deprecated = "deny"
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
+# Cargo takes neither patches nor profiles from a path dependency, so the root manifest's are repeated here.
+[patch.crates-io]
+asupersync = { path = "../../asupersync" }
+
+[profile.dev.package.fs-blake3]
+opt-level = 3
+
+[profile.dev.package.fsqlite]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ast]
+opt-level = 1
+
+[profile.dev.package.fsqlite-btree]
+opt-level = 1
+
+[profile.dev.package.fsqlite-core]
+opt-level = 1
+
+[profile.dev.package.fsqlite-error]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-fts5]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-icu]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-json]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-misc]
+opt-level = 1
+
+[profile.dev.package.fsqlite-ext-rtree]
+opt-level = 1
+
+[profile.dev.package.fsqlite-func]
+opt-level = 1
+
+[profile.dev.package.fsqlite-mvcc]
+opt-level = 1
+
+[profile.dev.package.fsqlite-observability]
+opt-level = 1
+
+[profile.dev.package.fsqlite-pager]
+opt-level = 1
+
+[profile.dev.package.fsqlite-parser]
+opt-level = 1
+
+[profile.dev.package.fsqlite-planner]
+opt-level = 1
+
+[profile.dev.package.fsqlite-types]
+opt-level = 1
+
+[profile.dev.package.fsqlite-vdbe]
+opt-level = 1
+
+[profile.dev.package.fsqlite-vfs]
+opt-level = 1
+
+[profile.dev.package.fsqlite-wal]
+opt-level = 1

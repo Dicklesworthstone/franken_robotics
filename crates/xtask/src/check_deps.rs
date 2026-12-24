@@ -1207,9 +1207,16 @@ pub fn check_deps_with_config(
         all_binary_facts.extend(bin_facts);
 
         // N34-03 Step 10: Airlock feature groups read dynamically from `crates/frob-fsim/contract.toml` (INV-SUITE-01).
+        // The package of `worker/` is the airlock itself, not a consumer of its groups.
+        let consumers: Vec<PackageMeta> = declared
+            .members
+            .iter()
+            .filter(|pkg| !is_worker_retarget_package(ws, pkg))
+            .cloned()
+            .collect();
         let airlock_map = check_deps_airlock::evaluate_airlock_groups(
             repo_root,
-            &declared.members,
+            &consumers,
             &resolved,
             &mut findings,
         )

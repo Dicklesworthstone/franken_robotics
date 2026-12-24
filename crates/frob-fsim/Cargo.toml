@@ -212,6 +212,12 @@ harness = [
     "mode-inproc",
 ]
 
+# Also built in the `worker/` workspace, with its own lockfile (N33c-12).
+[[bin]]
+name = "frob-fsim-worker"
+path = "src/bin/frob-fsim-worker.rs"
+required-features = ["mode-inproc"]
+
 [[test]]
 name = "admission_int_fsim_01"
 path = "tests/admission_int_fsim_01.rs"
@@ -236,6 +242,11 @@ required-features = ["referee"]
 [[test]]
 name = "scene_contact"
 path = "tests/scene_contact.rs"
+required-features = ["referee"]
+
+[[test]]
+name = "worker"
+path = "tests/worker.rs"
 required-features = ["referee"]
 
 [[test]]

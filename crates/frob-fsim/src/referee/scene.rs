@@ -195,7 +195,8 @@ pub struct SceneContact {
 
 /// Energy terms of one step, in joules.
 ///
-/// `stored_change = external_work - dissipated - numerical_loss + residual`.
+/// `stored_change = external_work - dissipated - numerical_loss + residual`. The external work includes
+/// that of gravity and of the constraints. `constraint_work` states the latter once more.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StepEnergy {
     pub kinetic: f64,
@@ -829,6 +830,27 @@ impl RefereeScene {
         self.scene
             .world
             .reset_state(0.0, &q, &v)
+            .map_err(upstream)?;
+        self.fault = None;
+        Ok(())
+    }
+
+    /// Start at time 0 from a state in the coordinates of [`Self::state`]. Joint ranges are not
+    /// checked: a running robot can be a little outside them.
+    pub fn start_from(&mut self, state: &RefereeState) -> Result<(), RefereeRefusal> {
+        for (field, values, count) in [
+            ("q", &state.q, self.facts.nq as usize),
+            ("v", &state.v, self.facts.nv as usize),
+        ] {
+            if values.len() != count {
+                return Err(RefereeRefusal::length_mismatch(field, count, values.len()));
+            }
+            finite(field, values)?;
+        }
+        self.scene.reset_to_neutral().map_err(upstream)?;
+        self.scene
+            .world
+            .reset_state(0.0, &state.q, &state.v)
             .map_err(upstream)?;
         self.fault = None;
         Ok(())

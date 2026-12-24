@@ -5,8 +5,9 @@
 //! job alone, so a restarted worker produces the same chunks and the client can continue after the last
 //! one it holds. No FrankenSim type appears here: the module is the same in both build modes.
 //!
-//! [`wire`] turns these values into frames. Everything is exact (class D0).
+//! [`content`] defines what a job's blocks contain. [`wire`] turns these values into frames. Everything is exact (class D0).
 
+pub mod content;
 #[cfg(test)]
 mod tests;
 pub mod wire;
@@ -383,7 +384,9 @@ fn chunk_digest(job_hash: &Blake3, extent: &Extent, columns: &[u8], events: &[u8
     hasher.update(&extent.first_step.to_le_bytes());
     hasher.update(&extent.steps.to_le_bytes());
     hasher.update(columns);
-    hasher.update(events);
+    if !frob_core::planted!(crate::planted::CATALOG, "digest-without-events") {
+        hasher.update(events);
+    }
     hasher.finalize()
 }
 
@@ -484,7 +487,7 @@ pub struct Refuse {
     pub upstream_reason: String,
 }
 
-/// Sent with a resubmitted job: the client holds every chunk before `next_index`.
+/// Sent just before a resubmitted job: the client holds every chunk before `next_index`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Resume {
     pub job_hash: Blake3,
@@ -508,6 +511,8 @@ pub enum ProtocolError {
     /// Payload size in bytes, over [`wire::MAX_FRAME_BYTES`].
     TooLarge(u64),
     UnknownKind(u8),
+    /// A frame of a known kind that the receiver does not take.
+    Unexpected(u8),
     /// A header that cannot be read, or a value that cannot be written as one.
     Header(String),
     /// The header is not the one that belongs to the frame's content. The first difference is at this
@@ -533,6 +538,7 @@ impl fmt::Display for ProtocolError {
                 wire::MAX_FRAME_BYTES
             ),
             Self::UnknownKind(kind) => write!(f, "unknown frame kind {kind}"),
+            Self::Unexpected(kind) => write!(f, "a frame of kind {kind} does not belong here"),
             Self::Header(why) => write!(f, "bad frame header: {why}"),
             Self::Mismatch(at) => write!(
                 f,

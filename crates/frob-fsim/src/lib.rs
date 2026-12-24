@@ -30,9 +30,13 @@ pub mod optimize;
 pub mod planted;
 pub mod referee;
 pub mod refuse;
+#[cfg(feature = "referee")]
+pub mod rollout;
 pub mod spectral;
 pub mod stats;
 pub mod structure;
+#[cfg(feature = "mode-inproc")]
+pub mod worker;
 pub mod worker_client;
 pub mod worker_session;
 

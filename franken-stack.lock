@@ -19,6 +19,7 @@ allowed_in = ["frob-io", "frob-verbs", "frob-chronicle", "frob-design", "frob-sp
 [json_library.features]
 frob = []
 frob-e2e = []
+frob-fsim-worker = ["alloc", "indexmap", "preserve_order", "std"]
 frob-launch = []
 frob-mcp = []
 frob-surface-diff = []

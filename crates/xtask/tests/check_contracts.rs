@@ -1127,6 +1127,37 @@ fn dependency_target_needs_contract() {
     assert_eq!(f_solo[0].rule, RULE_CONTRACT_MISSING);
 }
 
+/// `N33c-12`: the worker's contract is that of `frob-fsim`; with code of its own the package needs one.
+#[test]
+fn worker_package_needs_no_contract_of_its_own() {
+    for own_code in [false, true] {
+        let root = make_scratch_dir("worker-contract");
+        write_file(
+            &root.join("Cargo.toml"),
+            "[workspace]\nresolver = \"3\"\nmembers = []\nexclude = [\"worker\"]\n",
+        );
+        seed_registries(&root);
+        write_file(&root.join("worker-main.rs"), "fn main() {}\n");
+        write_file(
+            &root.join("worker/Cargo.toml"),
+            "[workspace]\n\n[package]\nname = \"frob-fsim-worker\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n[[bin]]\nname = \"frob-fsim-worker\"\npath = \"../worker-main.rs\"\n",
+        );
+        if own_code {
+            write_file(&root.join("worker/src/lib.rs"), "pub fn id() {}\n");
+        }
+        let roots = [
+            WorkspaceRoot::core(&root),
+            WorkspaceRoot::retarget("worker", "worker", root.join("worker")),
+        ];
+        let outcome = check_contracts(&root, &roots).expect("check_contracts");
+        let missing = outcome
+            .findings
+            .iter()
+            .any(|f| f.rule == RULE_CONTRACT_MISSING && f.subject == "frob-fsim-worker");
+        assert_eq!(missing, own_code, "{:?}", outcome.findings);
+    }
+}
+
 // ============================================================================
 // Templates pass & clean repository tree check
 // ============================================================================

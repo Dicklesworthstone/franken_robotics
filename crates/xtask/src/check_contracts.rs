@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use frob_core::contract::{GateDeclErrorKind, GateRole, read_gate_decls, read_gate_decls_str_all};
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
+use crate::check_deps_standalone::is_worker_retarget_package;
 use crate::check_unsafe::{DOORWAY_SITES, DoorwaySite};
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::{
@@ -695,7 +696,9 @@ pub fn check_contracts_with_options(
             }
         })?;
         checked_workspaces.push(ws.name.clone());
-        all_members.extend(declared.members);
+        // The contract of the worker is that of `frob-fsim`, whose binary it builds.
+        let crates = declared.members.into_iter();
+        all_members.extend(crates.filter(|pkg| !is_worker_retarget_package(ws, pkg)));
     }
 
     all_members.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.rel_dir.cmp(&b.rel_dir)));

@@ -41,7 +41,9 @@ pub enum Frame {
 }
 
 impl Frame {
-    const fn kind(&self) -> u8 {
+    /// The kind byte of the frame.
+    #[must_use]
+    pub const fn kind(&self) -> u8 {
         match self {
             Self::Hello(_) => 1,
             Self::Job(_) => 2,
@@ -398,7 +400,7 @@ fn whole(o: &mut Object<'_>, name: &str, n: u64) -> Result<(), CanonError> {
     o.member(name, |v| write_whole(v, n))
 }
 
-fn write_whole(v: Value<'_>, n: u64) -> Result<(), CanonError> {
+pub(crate) fn write_whole(v: Value<'_>, n: u64) -> Result<(), CanonError> {
     match i64::try_from(n) {
         Ok(small) if small <= INT53_MAX => v.int53(small),
         _ => {

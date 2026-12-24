@@ -474,6 +474,45 @@ fn unlisted_crate_fails() {
     assert_eq!(outcome.findings[0].path, "crates/frob-extra/Cargo.toml");
 }
 
+/// `N33c-12`: the manifest in `worker/` builds a binary of `frob-fsim`. With code of its own it is a crate without a row.
+#[test]
+fn worker_package_is_a_target_not_a_crate() {
+    for (dir, own_code, unlisted) in [
+        ("worker", false, false),
+        ("worker", true, true),
+        ("crates/frob-fsim-worker", true, true),
+    ] {
+        let root = make_scratch_dir("worker-package");
+        write_workspace(&root, &["crates/*"], &["worker"]);
+        write_crate(&root, "crates/frob-core", "frob-core", "0", 1, "", "");
+        let mut roots = vec![WorkspaceRoot::core(&root)];
+        let mut rest = "";
+        if dir == "worker" {
+            roots.push(WorkspaceRoot::retarget("worker", dir, root.join(dir)));
+            rest = "[workspace]\n\n[[bin]]\nname = \"frob-fsim-worker\"\npath = \"../worker-main.rs\"\n";
+        }
+        write_file(&root.join("worker-main.rs"), "fn main() {}\n");
+        if own_code {
+            write_crate(&root, dir, "frob-fsim-worker", "", 0, rest, "");
+        } else {
+            write_file(
+                &root.join(dir).join("Cargo.toml"),
+                &format!(
+                    "# synthetic\n[package]\nname = \"frob-fsim-worker\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n{rest}"
+                ),
+            );
+        }
+        let outcome = check_layers(&root, &roots).expect("check_layers");
+        let found: Vec<(&str, &str)> = outcome
+            .findings
+            .iter()
+            .map(|f| (f.rule, f.subject.as_str()))
+            .collect();
+        let want = [(RULE_UNLISTED_CRATE, "frob-fsim-worker")];
+        assert_eq!(found, &want[..usize::from(unlisted)], "{dir} {own_code}");
+    }
+}
+
 #[test]
 fn metadata_mismatch_fails() {
     let root = make_scratch_dir("metadata-mismatch");

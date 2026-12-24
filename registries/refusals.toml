@@ -802,6 +802,24 @@ repairs = ["Use a build that has the group (frob capabilities --json lists this 
 raised_by = ["N33a-11", "N33c-32"]
 
 [[refusal]]
+code = "FROB-REF-791"
+meaning = "The referee worker is absent, or was built under a different stack receipt than the job names"
+defined_in = "§33.16"
+exit = 5
+retry = "after-change"
+repairs = ["Rebuild the worker at the pinned commit with scripts/build/worker.sh", "Run cargo xtask check-stack and resolve the drift it reports", "If the worker is meant to stay on an older pin, set worker_rev in the stack lock and name that receipt in the job", "Use mode inproc if this binary has it"]
+raised_by = ["N33c-12", "N33c-13"]
+
+[[refusal]]
+code = "FROB-REF-792"
+meaning = "The referee refused for a reason that has no code of its own. The upstream message is given unchanged"
+defined_in = "§33.16"
+exit = 5
+retry = "after-change"
+repairs = ["Fix the input the upstream reason names, or lower the model as the airlock's contract states", "For a numerical limit of an upstream routine, use the path this project owns for that quantity, which reports unsupported", "Record any other case as an upstream work item with a reproducing fixture"]
+raised_by = ["N33a-13", "N33c-12"]
+
+[[refusal]]
 code = "FROB-REF-801"
 meaning = "Unknown verb on the CLI (names no registry entry; MCP answers an unknown tool with JSON-RPC -32602; pointer /verb; due M0)"
 defined_in = "§32.18"
@@ -817,7 +835,7 @@ defined_in = "§32.18"
 exit = 3
 retry = "after-change"
 repairs = ["Use the nearest valid parameter name and check the reported pointer against the required schema", "frob schema <id>"]
-raised_by = ["BD-005", "N32a-02", "N32a-03", "BD-022", "BD-023", "all-verbs"]
+raised_by = ["BD-005", "N32a-02", "N32a-03", "BD-022", "BD-023", "N33c-12", "all-verbs"]
 
 [[refusal]]
 code = "FROB-REF-803"

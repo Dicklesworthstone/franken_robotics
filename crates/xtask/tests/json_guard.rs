@@ -1002,6 +1002,13 @@ fn per_binary_sets_differ_legitimately() {
 
 #[test]
 fn binary_without_boundary_crate_must_not_link() {
+    // The referee worker gets the library with FrankenSim (`N33c-12`); nothing else may.
+    for (name, refused) in [("rogue-bin", true), ("frob-fsim-worker", false)] {
+        binary_that_links_a_sibling(name, refused);
+    }
+}
+
+fn binary_that_links_a_sibling(name: &str, refused: bool) {
     let env = JsonSynthEnv::new("unlisted-binary-no-boundary");
     env.write_workspace(&["crates/*"]);
     env.write_sibling(
@@ -1010,14 +1017,14 @@ fn binary_without_boundary_crate_must_not_link() {
         "0.1.0",
         "[dependencies]\nserde_json = \"=1.0.154\"\n",
     );
-    // `rogue-bin` links `serde_json` via `sib-json` with NO crate from `allowed_in` in its closure.
+    // The binary links `serde_json` via `sib-json` with NO crate from `allowed_in` in its closure.
     env.write_crate(
-        "crates/rogue-bin",
-        "rogue-bin",
+        &format!("crates/{name}"),
+        name,
         7,
         2,
         "[dependencies]\nsib-json = { path = \"../../../sib-json\" }\n",
-        Some("rogue-bin"),
+        Some(name),
     );
     let extra_fd = JsonSynthEnv::foundation_row("FDSIBJ", "sib-json", "../sib-json", "[\"any\"]");
     env.write_stack_lock(
@@ -1030,17 +1037,19 @@ fn binary_without_boundary_crate_must_not_link() {
             "frob-spec",
             "frob-mcp",
         ],
-        "rogue-bin = [\"std\"]\n",
+        &format!("{name} = [\"std\"]\n"),
         &extra_fd,
     );
     env.generate_lockfile();
 
     let out = env.run_check();
-    assert!(
+    let subject = format!("{name} -> serde_json");
+    assert_eq!(
         out.findings
             .iter()
-            .any(|f| f.rule == RULE_JSON_UNLISTED_BINARY && f.subject == "rogue-bin -> serde_json"),
-        "binary with no boundary crate linking serde_json must fail `{RULE_JSON_UNLISTED_BINARY}`, got {:?}",
+            .any(|f| f.rule == RULE_JSON_UNLISTED_BINARY && f.subject == subject),
+        refused,
+        "{name}: {:?}",
         out.findings
     );
 }
@@ -1286,8 +1295,18 @@ fn live_workspace_json_guard_is_clean_and_deterministic() {
     };
     assert_eq!(
         lines.len(),
-        10,
-        "expected all 10 core workspace binaries (frob, frob-e2e, frob-launch, frob-mcp, frob-surface-diff, frob-tenfold, frob-tenfold-score, frob-verify, pilot-coupling-budget, xtask), got: {lines:?}"
+        11,
+        "expected all 11 core workspace binaries (frob, frob-e2e, frob-fsim-worker, frob-launch, frob-mcp, frob-surface-diff, frob-tenfold, frob-tenfold-score, frob-verify, pilot-coupling-budget, xtask), got: {lines:?}"
+    );
+    // The referee worker is the one binary that links the library, and only through FrankenSim (`N33c-12`).
+    let linking: Vec<&FactValue> = lines
+        .iter()
+        .filter(|v| !matches!(v, FactValue::Str(s) if s.contains(" count=0 ")))
+        .collect();
+    assert!(
+        matches!(linking[..], [FactValue::Str(s)] if s.starts_with("frob-fsim-worker ")
+            && s.ends_with("features=[alloc,indexmap,preserve_order,std]")),
+        "only the worker links serde_json: {linking:?}"
     );
     let verify_line = lines
         .iter()

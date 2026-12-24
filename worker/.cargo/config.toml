@@ -1,0 +1,3 @@
+# The same build identity as in the root's .cargo/config.toml and in the FD-FSIM row of franken-stack.lock (N33a-08).
+[env]
+FRANKENSIM_DEPGRAPH_SALT = "franken-robotics-dev-v1"

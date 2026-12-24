@@ -42,6 +42,10 @@ pub const RULE_JSON_DIRECT_OUTSIDE_BOUNDARY: &str = "json.direct-outside-boundar
 pub const RULE_JSON_FEATURE_DRIFT: &str = "json.feature-drift";
 /// Rule identifier: a binary links the JSON library with no `allowed_in` crate in its closure.
 pub const RULE_JSON_UNLISTED_BINARY: &str = "json.unlisted-binary";
+
+/// The two packages that build the referee worker. It links FrankenSim and nothing of ours above it, so the
+/// library comes with FrankenSim. `json.direct-outside-boundary` still keeps both from naming it (`N33c-12`).
+const WORKER_PACKAGES: [&str; 2] = ["frob-fsim", "frob-fsim-worker"];
 /// Rule identifier: conflicting exact version pins on the JSON library under all-features resolution.
 pub const RULE_JSON_EXACT_PIN_CONFLICT: &str = "json.exact-pin-conflict";
 
@@ -539,7 +543,9 @@ pub fn evaluate_json_workspace(
         } else {
             None
         };
-        if let Some((inst, mode)) = unlisted_instance {
+        if let Some((inst, mode)) = unlisted_instance
+            && !WORKER_PACKAGES.contains(&pkg.name.as_str())
+        {
             findings.push(Finding {
                 rule: RULE_JSON_UNLISTED_BINARY,
                 subject: format!("{bin_name} -> {}", cfg.package),

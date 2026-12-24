@@ -19,6 +19,7 @@ use std::path::Path;
 
 use frob_core::registry::toml::{self, Value};
 
+use crate::check_deps_standalone::is_worker_retarget_package;
 use crate::cli::{CheckContext, CheckError, CheckOutcome};
 use crate::crate_map::{
     CRATE_MAP, CrateRow, Finding, Layer, TOMBSTONES, Tombstone, WorkspaceMember, lookup_in,
@@ -127,6 +128,8 @@ pub fn check_layers_with_tables(
         let ws_members: Vec<WorkspaceMember> = declared
             .members
             .iter()
+            // A binary of `frob-fsim`, not a crate: it has no row (`N34-02`, item 7).
+            .filter(|pkg| !is_worker_retarget_package(ws, pkg))
             .map(PackageMeta::to_workspace_member)
             .collect();
         let link_refs: Vec<&str> = ws.link_packages.iter().map(String::as_str).collect();

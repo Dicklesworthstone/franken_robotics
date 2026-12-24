@@ -173,6 +173,10 @@ pub enum RefusalCode {
     FrobRef761 = 761,
     /// FROB-REF-790 (§33.16): This binary was built without the airlock feature group the verb needs
     FrobRef790 = 790,
+    /// FROB-REF-791 (§33.16): The referee worker is absent, or was built under a different stack receipt than the job names
+    FrobRef791 = 791,
+    /// FROB-REF-792 (§33.16): The referee refused for a reason that has no code of its own. The upstream message is given unchanged
+    FrobRef792 = 792,
     /// FROB-REF-801 (§32.18): Unknown verb on the CLI (names no registry entry; MCP answers an unknown tool with JSON-RPC -32602; pointer /verb; due M0)
     FrobRef801 = 801,
     /// FROB-REF-802 (§32.18): Arguments fail the schema, including an unknown parameter or a sync_wait_ms outside 0..=30000 (pointer /sync_wait_ms or offending parameter; nothing charged; due M0)
@@ -328,6 +332,8 @@ impl RefusalCode {
         Self::FrobRef734,
         Self::FrobRef761,
         Self::FrobRef790,
+        Self::FrobRef791,
+        Self::FrobRef792,
         Self::FrobRef801,
         Self::FrobRef802,
         Self::FrobRef803,
@@ -467,6 +473,8 @@ impl RefusalCode {
             Self::FrobRef734 => "FROB-REF-734",
             Self::FrobRef761 => "FROB-REF-761",
             Self::FrobRef790 => "FROB-REF-790",
+            Self::FrobRef791 => "FROB-REF-791",
+            Self::FrobRef792 => "FROB-REF-792",
             Self::FrobRef801 => "FROB-REF-801",
             Self::FrobRef802 => "FROB-REF-802",
             Self::FrobRef803 => "FROB-REF-803",
@@ -590,6 +598,8 @@ impl RefusalCode {
             "FROB-REF-734" => Some(Self::FrobRef734),
             "FROB-REF-761" => Some(Self::FrobRef761),
             "FROB-REF-790" => Some(Self::FrobRef790),
+            "FROB-REF-791" => Some(Self::FrobRef791),
+            "FROB-REF-792" => Some(Self::FrobRef792),
             "FROB-REF-801" => Some(Self::FrobRef801),
             "FROB-REF-802" => Some(Self::FrobRef802),
             "FROB-REF-803" => Some(Self::FrobRef803),

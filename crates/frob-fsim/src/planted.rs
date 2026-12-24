@@ -4,6 +4,11 @@ use frob_core::planted::Catalog;
 
 pub const CATALOG: Catalog = Catalog::new(
     "frob-fsim",
-    &["digest-without-index", "sender-tick-range"],
+    &[
+        "digest-without-events",
+        "digest-without-index",
+        "ignore-resume",
+        "sender-tick-range",
+    ],
     &[],
 );

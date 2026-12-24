@@ -16,6 +16,7 @@ use fs_mbd::articulated::{
 };
 use fs_mbd::robot_models::{CatalogRobotModel, unitree_g1_29dof};
 
+use super::scene::StepEnergy;
 use super::{
     CatalogRobot, CoordEntry, CoordKind, CoordLayout, ModelFacts, ORIENTATION_PARAMETERIZATION,
     Rational, RefereeDynamics, RefereeModel, RefereeRefusal, RefereeRefusalKind, RefereeState,
@@ -99,6 +100,58 @@ impl InProcRefereeDynamics {
             momentum.linear_momentum_world.z,
         ))
     }
+
+    /// [`RefereeDynamics::step_free`] with the energy terms of the step.
+    ///
+    /// Only the kinetic energy is stored, so `residual` is the integration error.
+    pub fn step_free_with_energy(
+        &self,
+        m: &RefereeModel,
+        s: &RefereeState,
+        tau: &[f64],
+        h: Rational,
+    ) -> Result<(RefereeState, StepEnergy), RefereeRefusal> {
+        let inner = m.inner();
+        let dt = h.to_f64().ok_or_else(|| {
+            RefereeRefusal::new(
+                RefereeRefusalKind::InvalidStep,
+                format!(
+                    "step duration `{}/{}` must be strictly positive and finite",
+                    h.num(),
+                    h.den()
+                ),
+            )
+        })?;
+        let (base, q_joints, v_joints) = validate_and_unpack(inner.facts(), s, tau)?;
+        let motion_state = FreeFloatingMotionState {
+            base,
+            joint_position: q_joints.to_vec(),
+            joint_velocity: v_joints.to_vec(),
+        };
+        let external = vec![Wrench::default(); inner.model().link_count()];
+        let loads = FreeFloatingMotionLoads {
+            generalized_force: tau,
+            external_body_wrench: &external,
+            gravity_world: Vec3::new(0.0, 0.0, -STANDARD_GRAVITY_M_S2),
+        };
+        let step =
+            step_free_floating(inner.model(), &motion_state, loads, dt, || false).map_err(|e| {
+                RefereeRefusal::new(
+                    RefereeRefusalKind::Upstream,
+                    format!("upstream step_free_floating refused: {e}"),
+                )
+            })?;
+        let energy = StepEnergy {
+            kinetic: step.momentum_after.kinetic_energy,
+            stored_change: step.kinetic_energy_change,
+            external_work: step.actuator_work + step.external_work + step.constraint_work,
+            constraint_work: step.constraint_work,
+            dissipated: 0.0,
+            numerical_loss: 0.0,
+            residual: step.kinetic_work_residual,
+        };
+        Ok((pack_state(&step.state_after), energy))
+    }
 }
 
 impl RefereeDynamics for InProcRefereeDynamics {
@@ -175,37 +228,8 @@ impl RefereeDynamics for InProcRefereeDynamics {
         tau: &[f64],
         h: Rational,
     ) -> Result<RefereeState, RefereeRefusal> {
-        let inner = m.inner();
-        let dt = h.to_f64().ok_or_else(|| {
-            RefereeRefusal::new(
-                RefereeRefusalKind::InvalidStep,
-                format!(
-                    "step duration `{}/{}` must be strictly positive and finite",
-                    h.num(),
-                    h.den()
-                ),
-            )
-        })?;
-        let (base, q_joints, v_joints) = validate_and_unpack(inner.facts(), s, tau)?;
-        let motion_state = FreeFloatingMotionState {
-            base,
-            joint_position: q_joints.to_vec(),
-            joint_velocity: v_joints.to_vec(),
-        };
-        let external = vec![Wrench::default(); inner.model().link_count()];
-        let loads = FreeFloatingMotionLoads {
-            generalized_force: tau,
-            external_body_wrench: &external,
-            gravity_world: Vec3::new(0.0, 0.0, -STANDARD_GRAVITY_M_S2),
-        };
-        let step =
-            step_free_floating(inner.model(), &motion_state, loads, dt, || false).map_err(|e| {
-                RefereeRefusal::new(
-                    RefereeRefusalKind::Upstream,
-                    format!("upstream step_free_floating refused: {e}"),
-                )
-            })?;
-        Ok(pack_state(&step.state_after))
+        self.step_free_with_energy(m, s, tau, h)
+            .map(|(state, _)| state)
     }
 
     fn describe(&self, m: &RefereeModel) -> ModelFacts {

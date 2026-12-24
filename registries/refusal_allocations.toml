@@ -518,6 +518,19 @@ status = "requested"
 reason = "owner-decision"
 
 [[request]]
+request = "referee-upstream-refusal"
+requested_by = "N33-REF"
+defined_in = "§33.16"
+order_hint = 1
+condition = "The referee refused for a reason that has no dedicated code"
+family = 7
+subfamily = "79x"
+proposed = 792
+interim = "none"
+assigned = "FROB-REF-792"
+status = "assigned"
+
+[[request]]
 request = "stream-entity-hash-collision"
 requested_by = "N35-23"
 defined_in = "§35.11"

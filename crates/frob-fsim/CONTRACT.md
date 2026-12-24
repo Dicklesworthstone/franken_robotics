@@ -63,6 +63,7 @@ defects for negative controls, refused in release builds).
 ## Refusals
 
 - `FROB-REF-790` (`foundation-group-absent`, exit class 5, `retry: after-change`): raised by `require` (and via `GroupAbsent::into_refusal`) when a requested airlock group is not compiled into this binary. Carries `pointer = "foundation/<group>/compiled"`, `observed` = `BUILT_WITH`, `required` = missing group name. Ranked repairs live in `registries/refusals.toml` (`N33-REF`) and are attached by the verb envelope builder (`N33c-32`).
+- `FROB-REF-791`, `FROB-REF-792` and `FROB-REF-802`: sent by the referee worker, see below (`N33c-12`).
 
 ## Determinism class
 
@@ -92,12 +93,13 @@ defects for negative controls, refused in release builds).
 - `crates/frob-fsim/tests/scene_contact.rs`: `RefereeScene` against closed forms (weight on a plane, holding and sliding on a slope, sliding distance in three directions), a standing quadruped from MJCF and URDF, a standing G1, restart from a checkpoint to the same bits, and refusals. Each physical check has a control with its cause removed.
 - `crates/frob-fsim/tests/admission_int_fsim_01.rs`: five-crate analytic smokes, build-identity check, `asupersync` count, and closure-count guard.
 - `crates/frob-fsim/src/job/tests.rs` (`N33c-10`): every frame kind there and back, damaged frames, the partition, and fixture frames against hashes computed outside this crate. `scripts/e2e/fsim_job_protocol.sh` runs them in both build modes and in release.
+- `crates/frob-fsim/src/rollout/tests.rs` and `crates/frob-fsim/tests/worker.rs` (`N33c-12`): rollouts against the step of `RefereeDynamics`, free fall and a landing ball, and the real worker process against the rollout in this process, killed, cancelled, resumed and abandoned. `scripts/e2e/fsim_worker.sh` adds the builds and a worker of another stack.
 - `crates/frob-fsim/tests/ledger_forced_kill.rs`, `crates/frob-fsim/src/ledger/tests.rs`, `tests/admission/recompute_int_fsql_01_chain.py`, and `tests/admission/int_fsql_01_input.json`: `BD-009` / `INT-FSQL-01` unit suite, 100-seed forced-kill harness (including 10 recovery kills), two negative controls (`--plant split-writer`, `--plant row-swap`), and independent BLAKE3 reference verifier.
 
 ## Known gaps
 
 - Remaining adapter bodies for other groups land only with their owning admission beads (`N33a-14..19`, `N33a-30..31`, `N33b-11..16`); `referee` (`BD-007`) and `ledger` v0 (`BD-009`) landed.
-- Upstream refusal conversion (`FROB-REF-792`) lands in `N33a-13`; `mode-remote` client and mutually-exclusive mode compile guards land in `N33c-11`.
+- The worker reports every refusal of the engine as `FROB-REF-792`; `N33a-13` adds the codes for capacity and indeterminate contact, and the conversion in process; `mode-remote` client and mutually-exclusive mode compile guards land in `N33c-11`.
 - Verb-level `needs_groups` checking, `admitted` status, and ranked-repair envelope attachment land in `N33c-32`; `check-deps` airlock consumer allow-lists land in `N34-03` / `N33b-09` / `N33c-29`.
 
 ## Ledger adapter (`ledger` group, `BD-009`, `INT-FSQL-01`)
@@ -214,6 +216,39 @@ decimal strings.
   supervisor (`N33c-13`) reports that as `FROB-REF-791`.
 
 Determinism `D0`. The hashes of the fixture frames in the tests were computed outside this crate and are pinned.
+
+## Worker process (`N33c-12`, `ADR-SUITE-02`)
+
+`frob-fsim-worker` runs jobs of the protocol above for one client, over standard input and output or, with
+`--socket PATH`, over a local socket that it creates. `scripts/build/worker.sh` builds it in the `worker/`
+workspace, which has a lockfile of its own and no source, so that the worker can stay on an older FrankenSim pin
+than the core. The core workspace builds the same binary for its tests.
+
+**Content of a job** (`job::content`). Numbers in blocks are `f64` LE.
+
+| Block | Content |
+|---|---|
+| `model` | `{"catalog":"g1"}`, or a robot file: `{"mjcf":TEXT}` or `{"floating_base":BOOL,"urdf":TEXT}` |
+| `scene` | `{}` for a catalog robot, which moves freely and touches nothing. For a file `{"effort_servos":BOOL,"ground":null or {"friction":F,"z_m":Z},"profile":NAME}` |
+| `initial_states` | for each world its positions, then its velocities |
+| `control` | a schedule: for each step one number per control input, the same for all worlds. A zero-step job has one row. Programs are refused |
+
+- **One rollout.** `rollout::Rollout` computes the chunks for an in-process caller and for the worker. Its module
+  documentation defines samples, columns and events.
+- **`hello`.** The worker names the stack receipt it was built under, its groups, and two limits read from
+  FrankenSim's constants. Without `FROB_STACK_RECEIPT` the `worker/` build fails. `receipt_class` is `gate` only
+  if that receipt was verified just before the build and is the one the libraries were built under.
+- **Refusals.** `FROB-REF-791` for a job of another stack, before its model is read. `FROB-REF-802` if the job
+  itself is at fault, `FROB-REF-792` with FrankenSim's own text if the engine refuses, and `FROB-REF-790` if the
+  worker was built without the referee.
+- **`resume`** comes just before the job it belongs to. The worker keeps no state between processes: it computes
+  the job from step 0 again and leaves out the chunks the client has.
+- **`cancel`** takes effect at the next step. The worker then sends nothing more for that job.
+- **End.** The process exits as soon as its input is closed, even in the middle of a step or while its output is
+  blocked. A frame it cannot read, or does not take, ends it with a reason on standard error and exit code 1.
+
+Determinism: the same chunks for the same job on the same platform. Debug and release builds agree
+(`scripts/e2e/fsim_worker.sh`).
 
 ## Bedrock-direct dependencies (`N33a-12`)
 

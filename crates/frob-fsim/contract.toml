@@ -13,7 +13,7 @@ plane = "compute"
 determinism = "D0"
 evidence = "Tested"
 gates = []
-refusals = ["FROB-REF-790"]
+refusals = ["FROB-REF-790", "FROB-REF-791", "FROB-REF-792", "FROB-REF-802"]
 
 [budgets]
 wall_ms = 50

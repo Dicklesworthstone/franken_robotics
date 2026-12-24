@@ -22,7 +22,7 @@ mod check_deps_inv_suite {
         check_deps, discover_workspace_roots, volatile_edge_finding,
     };
     use xtask::check_deps_airlock::{
-        AsupInstance, BedrockDirectConfig, evaluate_airlock_groups,
+        AsupInstance, BedrockDirectConfig, RULE_FSIM_GROUP_NOT_ALLOWED, evaluate_airlock_groups,
         evaluate_binary_asupersync_with, load_bedrock_direct, parse_cargo_tree_depth_asupersync,
     };
     use xtask::check_deps_standalone::{
@@ -414,19 +414,26 @@ mod check_deps_inv_suite {
             (
                 "own-code",
                 Some("fn main() {\n    fs_mbd::step();\n}\n"),
-                vec![RULE_FSIM_VOLATILE_EDGE],
+                vec![RULE_FSIM_GROUP_NOT_ALLOWED, RULE_FSIM_VOLATILE_EDGE],
             ),
         ] {
             let env = Env::new(&format!("worker-{label}"), &["worker"]);
+            // Here the airlock is a crate of the workspace, as in the repository.
+            env.write(
+                "Cargo.toml",
+                "# synthetic workspace\n[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\nexclude = [\"worker\"]\n",
+            );
+            let groups = "[features]\ndefault = [\"mode-inproc\", \"referee\", \"geometry\", \"ledger\"]\nmode-inproc = []\nreferee = []\ngeometry = []\nledger = []";
+            env.krate("crates/frob-fsim", "frob-fsim", "0", 2, groups);
             env.sibling("frankensim/crates/fs-mbd", "fs-mbd", "0.1.0", "");
             env.krate("crates/frob-core", "frob-core", "0", 1, "");
-            // Every binary has a row in the stack lock's table of JSON features.
+            // Every binary has a row in the stack lock's table of JSON features. This one links no JSON library.
             let lock = fs::read_to_string(env.repo.join("franken-stack.lock")).expect("lock");
-            let table = "[json_library.features]\n";
-            assert_eq!(lock.matches(table).count(), 1);
+            let row = "frob-fsim-worker = [\"alloc\", \"indexmap\", \"preserve_order\", \"std\"]\n";
+            assert_eq!(lock.matches(row).count(), 1);
             env.write(
                 "franken-stack.lock",
-                &lock.replace(table, &format!("{table}frob-fsim-worker = []\n")),
+                &lock.replace(row, "frob-fsim-worker = []\n"),
             );
             env.write("worker-main/main.rs", "fn main() {}\n");
             let path = if main.is_some() {
@@ -437,7 +444,7 @@ mod check_deps_inv_suite {
             env.write(
                 "worker/Cargo.toml",
                 &format!(
-                    "# synthetic worker\n[workspace]\n\n[package]\nname = \"frob-fsim-worker\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n[[bin]]\nname = \"frob-fsim-worker\"\npath = \"{path}\"\n\n[dependencies]\nfs-mbd = {{ path = \"../../frankensim/crates/fs-mbd\", default-features = false }}\n"
+                    "# synthetic worker\n[workspace]\n\n[package]\nname = \"frob-fsim-worker\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n[[bin]]\nname = \"frob-fsim-worker\"\npath = \"{path}\"\n\n[dependencies]\nfs-mbd = {{ path = \"../../frankensim/crates/fs-mbd\", default-features = false }}\nfrob-fsim = {{ path = \"../crates/frob-fsim\", default-features = false, features = [\"referee\"] }}\n"
                 ),
             );
             if let Some(main) = main {

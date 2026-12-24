@@ -544,11 +544,12 @@ impl RefusalRegistry {
         Ok(reg)
     }
 
-    /// Check refusal references in a verb registry. Verb metadata and retired names are
-    /// validated by the verb registry loader.
+    /// Check refusal references in a verb registry. Verb metadata, task clusters and retired
+    /// names are validated by the verb registry loader.
     pub fn validate_verb_refusals(&self, verbs_bytes: &[u8]) -> Result<(), RefusalRegistryError> {
         let mut fields = Fields::new(toml::parse(verbs_bytes)?, "<verbs>");
         let _schema = fields.opt_str("schema")?;
+        let _ = fields.opt_array("task_cluster")?;
         let _ = fields.opt_array("retired_name")?;
         let verbs = fields.opt_array("verb")?.unwrap_or_default();
         fields.finish()?;

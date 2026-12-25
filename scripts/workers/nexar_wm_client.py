@@ -4,7 +4,8 @@
 This is an out-of-core experiment building block, not a replacement for model
 admission, pilot registration, or the native statistical analysis. It launches
 only the adjacent worker script with a fixed argv. NumPy is optional until an
-array is staged or returned; transport and file verification use the stdlib.
+array is staged or returned. Live file verification can use the same optional
+single-threaded BLAKE3 binding as the worker.
 """
 
 import ast
@@ -59,8 +60,17 @@ class WorkerRefusal(ClientError):
         super().__init__(f"worker refused job: {self.status}")
 
 
-def _hasher():
+def _hasher(mode="nexar-hf"):
+    """Return streaming update and digest functions without changing file I/O."""
     global _BLAKE3
+    if mode == "nexar-hf":
+        try:
+            from blake3 import blake3
+        except ImportError:
+            pass
+        else:
+            native = blake3(max_threads=1)
+            return native.update, native.digest
     if _BLAKE3 is None:
         source = Path(__file__).resolve().parents[2] / "tools/oracle/design_canon/blake3_ref.py"
         spec = importlib.util.spec_from_file_location("frob_client_blake3", source)
@@ -69,7 +79,8 @@ def _hasher():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         _BLAKE3 = module
-    return _BLAKE3.Blake3Hasher()
+    reference = _BLAKE3.Blake3Hasher()
+    return reference.update, reference.finalize
 
 
 def _name(value, *, limit=128):
@@ -100,23 +111,24 @@ def _open_regular(path, *, dir_fd=None):
 
 def hash_file(path):
     """Stream a regular file into BLAKE3 without loading its contents into RAM."""
-    hasher = _hasher()
     with os.fdopen(_open_regular(path), "rb") as handle:
+        update, finish = _hasher()
         while chunk := handle.read(1024 * 1024):
-            hasher.update(chunk)
-    return hasher.finalize().hex()
+            update(chunk)
+    return finish().hex()
 
 
 def hash_bytes(payload):
     """Hash in-memory identity bytes with the same BLAKE3 implementation."""
-    hasher = _hasher()
-    hasher.update(payload)
-    return hasher.finalize().hex()
+    update, finish = _hasher()
+    update(payload)
+    return finish().hex()
 
 
-def _snapshot(fd, *, deadline=None):
-    hasher, data = _hasher(), bytearray()
+def _snapshot(fd, *, deadline=None, mode="nexar-hf"):
+    data = bytearray()
     with os.fdopen(fd, "rb") as handle:
+        update, finish = _hasher(mode)
         initial = os.fstat(handle.fileno()).st_size
         if initial > MAX_ARRAY_BYTES:
             raise ClientError("array exceeds file bounds")
@@ -128,11 +140,11 @@ def _snapshot(fd, *, deadline=None):
             data.extend(chunk)
             if len(data) > MAX_ARRAY_BYTES:
                 raise ClientError("array exceeds file bounds")
-            hasher.update(chunk)
+            update(chunk)
         if len(data) != initial:
             raise ClientError("array changed size while being read")
     _deadline(deadline)
-    return bytes(data), hasher.finalize().hex()
+    return bytes(data), finish().hex()
 
 
 def _shape(value):
@@ -341,11 +353,11 @@ class WorkerClient:
         if name.casefold() in {entry.casefold() for entry in os.listdir(self._scratch_fd)}:
             raise ClientError("staged file already exists")
         if digest is None:
-            hasher = _hasher()
+            update, finish = _hasher(self.mode)
             for start in range(0, len(payload), 1024 * 1024):
                 _deadline(deadline)
-                hasher.update(memoryview(payload)[start:start + 1024 * 1024])
-            digest = hasher.finalize().hex()
+                update(memoryview(payload)[start:start + 1024 * 1024])
+            digest = finish().hex()
         _deadline(deadline)
         try:
             fd = os.open(
@@ -365,7 +377,7 @@ class WorkerClient:
         self._usable()
         _name(name)
         deadline = self._new_deadline()
-        payload, digest = _snapshot(_open_regular(source_path), deadline=deadline)
+        payload, digest = _snapshot(_open_regular(source_path), deadline=deadline, mode=self.mode)
         return self._stage(name, payload, deadline=deadline, digest=digest)
 
     def stage_array(self, name, array):
@@ -393,7 +405,7 @@ class WorkerClient:
         has_size = isinstance(descriptor, dict) and "bytes" in descriptor
         _descriptor(descriptor, require_size=has_size)
         payload, digest = _snapshot(
-            _open_regular(descriptor["name"], dir_fd=self._scratch_fd), deadline=deadline,
+            _open_regular(descriptor["name"], dir_fd=self._scratch_fd), deadline=deadline, mode=self.mode,
         )
         if digest != descriptor["blake3"]:
             raise ClientError("array BLAKE3 digest does not match")

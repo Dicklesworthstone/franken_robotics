@@ -9,10 +9,12 @@ import importlib.util
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
 
 CLIENT_PATH = Path(__file__).resolve().parents[1] / "nexar_wm_client.py"
@@ -96,6 +98,35 @@ class ClientTestCase(unittest.TestCase):
 
 
 class WorkerClientTests(ClientTestCase):
+    @unittest.skipUnless(importlib.util.find_spec("blake3"), "optional native blake3 unavailable")
+    def test_live_file_and_buffer_hashes_match_reference_across_chunk_boundaries(self):
+        import blake3
+
+        pattern = bytes(range(251)) * (2**20 // 251 + 1)
+        for length in (0, 1, 63, 64, 65, 1023, 1024, 1025, 2**20 - 1, 2**20, 2**20 + 1):
+            with self.subTest(length=length):
+                payload = pattern[:length]
+                self.source.write_bytes(payload)
+                with mock.patch.dict(sys.modules, {"blake3": None}):
+                    expected = CLIENT.hash_bytes(payload)
+                with mock.patch.object(blake3, "blake3", wraps=blake3.blake3) as native:
+                    self.assertEqual(CLIENT.hash_file(self.source), expected)
+                    self.assertEqual(CLIENT.hash_bytes(payload), expected)
+                    self.assertEqual(native.call_args_list, [mock.call(max_threads=1)] * 2)
+
+    def test_live_staging_falls_back_and_observes_the_snapshot_deadline(self):
+        client = self.client(mode="nexar-hf")
+        synthetic = self.client().stage_file("reference.npy", self.source)
+        with mock.patch.dict(sys.modules, {"blake3": None}):
+            live = client.stage_file("live.npy", self.source)
+            self.assertEqual(live["blake3"], synthetic["blake3"])
+            self.assertEqual(CLIENT.hash_file(self.source), live["blake3"])
+        # Let the first read complete, then expire the request before EOF.
+        with mock.patch.object(CLIENT.time, "monotonic", side_effect=[0., 1., 90.]):
+            with self.assertRaisesRegex(CLIENT.ClientError, "timed out"):
+                client.stage_file("expired.npy", self.source)
+        self.assertFalse((self.scratch / "expired.npy").exists())
+
     def test_construction_is_lazy_and_staging_copies_authenticated_snapshot(self):
         client = self.client()
         self.assertIsNone(client.pid)
@@ -558,6 +589,33 @@ class WorkerClientTests(ClientTestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy is required for array API tests")
 class WorkerClientArrayTests(ClientTestCase):
+    @unittest.skipUnless(importlib.util.find_spec("blake3"), "optional native blake3 unavailable")
+    def test_live_snapshots_and_staging_authenticate_the_same_npy_as_synthetic(self):
+        import blake3
+        import numpy as np
+
+        values = np.arange(2**18 + 3, dtype="<f4")
+        np.save(self.source, values, allow_pickle=False)
+        with mock.patch.object(blake3, "blake3", side_effect=AssertionError("synthetic must use the oracle")):
+            expected = self.client().stage_file("reference.npy", self.source)["blake3"]
+        client = self.client(mode="nexar-hf")
+        with mock.patch.object(blake3, "blake3", wraps=blake3.blake3) as native:
+            staged = client.stage_file("frames.npy", self.source)
+            generated = client.stage_array("array.npy", values)
+            self.assertEqual(staged["blake3"], expected)
+            self.assertEqual(generated["blake3"], expected)
+            snapshot = client.read_array(staged)
+            self.assertFalse(snapshot.flags.writeable)
+            with (self.scratch / "frames.npy").open("r+b") as handle:
+                handle.seek(-4, os.SEEK_END)
+                handle.write(struct.pack("<f", -1.))
+            np.testing.assert_array_equal(snapshot, values)
+            with self.assertRaisesRegex(CLIENT.ClientError, "BLAKE3 digest"):
+                client._verified(staged)
+            with self.assertRaisesRegex(CLIENT.ClientError, "authenticated numeric decoding"):
+                client.read_array(staged)
+            self.assertEqual(native.call_args_list, [mock.call(max_threads=1)] * 5)
+
     def test_array_api_preserves_shape_dtype_layout_and_authenticated_snapshot(self):
         import numpy as np
 

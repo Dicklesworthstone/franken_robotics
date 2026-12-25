@@ -119,10 +119,13 @@ Synthetic mode needs only Python's standard library and the checked-in
 It produces deterministic synthetic predictions and `[1, latent_dim]`
 arrays. These are test data, not physical or learned-model evidence.
 
-Live workers use the single-threaded, in-process `blake3` binding when the
-worker interpreter has it installed. Both hashing implementations read the
-same bounded chunks from the same open file descriptor. Live workers use
-the checked-in reference if the binding is unavailable. On the kitchen
+Live workers, the Python session client and the offline capture, fitting and
+analysis commands use the single-threaded, in-process `blake3` binding when
+their interpreter has it installed. Both hashing implementations read the
+same bounded chunks from the same open file descriptor. The checked-in
+reference remains the fallback and handles synthetic IPC. For large video
+windows, install the binding in both the client and worker environments so
+that staging and verification fit within the request timeout. On the kitchen
 runtime's macOS arm64 CPython 3.12 environment, install the pinned wheel with
 
 ```sh

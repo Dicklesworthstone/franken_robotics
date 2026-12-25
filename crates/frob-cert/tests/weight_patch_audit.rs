@@ -969,25 +969,32 @@ mod payload_unit_tests {
     #[test]
     fn weight_patch_audit_rejects_out_of_scope_envelope_fields() {
         use crate::{BundleFixture, Verdict, audit_bytes};
-        use frob_cert::blake3;
-        use frob_cert::json::{parse_canonical, serialize_canonical};
+        use frob_cert::json::parse_canonical;
+        use frob_cert::schema::bundle_leaf_digest;
 
         let (bundle, _) = BundleFixture::valid('a', "split-mu").build();
         let base_doc = parse_canonical(bundle.as_bytes(), &COMPILED_LIMITS).unwrap();
 
-        let reseal = |mut doc: JsonValue| -> Vec<u8> {
-            if let JsonValue::Obj(ref mut entries) = doc {
+        let upsert_field = |obj: &mut JsonValue, key: &str, value: JsonValue| {
+            if let JsonValue::Obj(entries) = obj {
                 for (k, v) in entries.iter_mut() {
-                    if k == "lineage" {
-                        set_field(v, "merkle_root", JsonValue::Str(String::new()));
+                    if k == key {
+                        *v = value;
+                        return;
                     }
                 }
+                entries.push((key.to_owned(), value));
+                entries.sort_by(|(a, _), (b, _)| a.cmp(b));
             }
-            let root = blake3::hash_hex(serialize_canonical(&doc).as_bytes());
+        };
+
+        let reseal = |mut doc: JsonValue| -> Vec<u8> {
+            let leaf = bundle_leaf_digest(&doc).expect("compute leaf digest");
+            let root = blake3::to_hex(&leaf);
             if let JsonValue::Obj(ref mut entries) = doc {
                 for (k, v) in entries.iter_mut() {
                     if k == "lineage" {
-                        set_field(v, "merkle_root", JsonValue::Str(root.clone()));
+                        upsert_field(v, "merkle_root", JsonValue::Str(root.clone()));
                     }
                 }
             }
@@ -999,7 +1006,7 @@ mod payload_unit_tests {
         if let JsonValue::Obj(ref mut entries) = with_cost {
             for (k, v) in entries.iter_mut() {
                 if k == "claim" {
-                    set_field(
+                    upsert_field(
                         v,
                         "cost_bounds",
                         JsonValue::Obj(vec![
@@ -1043,7 +1050,7 @@ mod payload_unit_tests {
         if let JsonValue::Obj(ref mut entries) = with_receipt {
             for (k, v) in entries.iter_mut() {
                 if k == "proof" {
-                    set_field(
+                    upsert_field(
                         v,
                         "receipt",
                         JsonValue::Obj(vec![("fake".into(), JsonValue::Bool(true))]),

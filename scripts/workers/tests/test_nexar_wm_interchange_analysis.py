@@ -229,6 +229,19 @@ class InterchangeAnalysisTests(unittest.TestCase):
             compare.assert_not_called()
         self.assertFalse((self.last_out / "analysis.json").exists())
 
+    def test_repeated_donor_still_requires_each_source_jobs_own_head(self):
+        self.campaign_path = self.root / "connected-campaign" / "report.json"
+        doc = self.read_json(self.campaign_path)
+        source, other = (case["source"] for case in doc["cases"][:2])
+        head = source["heads"]["speed"]
+        donor = other["heads"]["speed"]["output"]
+        self.assertEqual(head["output"]["blake3"], donor["blake3"])
+        self.assertNotEqual(head["output"]["name"], donor["name"])
+        index = source["outputs"].index(head["output"])
+        source["outputs"][index] = head["output"] = donor
+        self.write_json(self.campaign_path, doc)
+        self.refusal()
+
     def test_truthful_wrong_anchor_source_activation_and_source_head_refuse(self):
         original_report = self.campaign_path.read_bytes()
         for defect in ("anchor_binding", "source_activation", "source_head"):

@@ -21,7 +21,7 @@ import numpy as np
 
 try:
     from .nexar_wm_activation import ActivationError, collect_activation_data
-    from .nexar_wm_client import ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
+    from .nexar_wm_client import SCHEMA as IPC_SCHEMA, ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
     from .nexar_wm_effects import (
         EffectError, compare_effects, compare_interchange_effects,
         interchange_group_components, normalized_head_effects, train_head_variance,
@@ -34,13 +34,13 @@ try:
     from .nexar_wm_retention import RetentionError, assess_probe_retention
     from .nexar_wm_tokens import TokenReprobeError, assess_token_erasure
     from .nexar_wm_interventions import (
-        CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CASES,
-        ExperimentError, _DIGEST, _FILE, _authorization, _edit_digest,
+        CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
+        ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
         _lineage, _mark_set, _validate_description,
     )
 except ImportError:
     from nexar_wm_activation import ActivationError, collect_activation_data
-    from nexar_wm_client import ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
+    from nexar_wm_client import SCHEMA as IPC_SCHEMA, ClientError, _npy_metadata, _open_regular, _snapshot, hash_bytes
     from nexar_wm_effects import (
         EffectError, compare_effects, compare_interchange_effects,
         interchange_group_components, normalized_head_effects, train_head_variance,
@@ -53,8 +53,8 @@ except ImportError:
     from nexar_wm_retention import RetentionError, assess_probe_retention
     from nexar_wm_tokens import TokenReprobeError, assess_token_erasure
     from nexar_wm_interventions import (
-        CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CASES,
-        ExperimentError, _DIGEST, _FILE, _authorization, _edit_digest,
+        CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
+        ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
         _lineage, _mark_set, _validate_description,
     )
 
@@ -124,6 +124,14 @@ class _Budget:
         self.used += size
 
 
+def _no_authority(flags):
+    # A JSON number such as 0 compares equal to False in Python. Require the
+    # exact flag set and literal booleans on both reports and worker replies.
+    expected = _authorization()
+    return (isinstance(flags, dict) and flags.keys() == expected.keys()
+            and all(value is False for value in flags.values()))
+
+
 class _Bundle:
     """Bounded snapshots of a report and the artifacts actually consumed.
 
@@ -146,10 +154,8 @@ class _Bundle:
         budget.charge(len(raw))
         self.identity = {"schema": schema, "bytes": len(raw), "blake3": digest}
         self.document = doc = _document(raw)
-        if doc.get("schema") != schema or doc.get("authorization") != _authorization():
+        if doc.get("schema") != schema or not _no_authority(doc.get("authorization")):
             raise AnalysisError("invalid analysis input schema or authorization")
-        if any(value is not False for value in doc["authorization"].values()):
-            raise AnalysisError("analysis inputs cannot grant authorization")
         self.internal_mark = _mark(doc.get("mark"))
         values = doc.get("artifacts")
         if schema == CAPTURE_SCHEMA and isinstance(values, dict):
@@ -301,7 +307,7 @@ def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
     config = run.get("configuration", {})
     if config.get("tap") != fitted.tap or capture.get("tap_selection") != fitted.selection or config.get("selection") != fitted.selection:
         raise AnalysisError("capture, fit and campaign tap selection mismatch")
-    if alpha not in config.get("alphas", []):
+    if alpha not in _alphas(config.get("alphas")):
         raise AnalysisError("selected alpha was not run in the campaign")
     settings = capture.get("settings", {})
     if any(settings.get(key) != config.get(key) for key in ("seed", "device")):
@@ -337,6 +343,8 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
     for index, row in enumerate(rows):
         if not isinstance(row, dict) or type(row.get("row")) is not int or row["row"] != index or row.get("group_id") != fitted.split["row_groups"][index]:
             raise AnalysisError("capture row identity differs from the fitted split")
+        if row.get("job_id") != f"capture_{index:04d}":
+            raise AnalysisError("capture prediction job differs from its row")
         if row.get("initialization") != {"mode": "pretrained"}:
             raise AnalysisError("capture row initialization is not pretrained")
         frame = captured.reference(row.get("frames"))
@@ -402,7 +410,66 @@ def _factor_inputs(campaign, inputs, expected, fitted):
             raise AnalysisError("campaign factor differs from the authenticated fitted factor")
 
 
-def _observation(arm, alpha, campaign, fitted, factor_inputs):
+def _prediction_checker(run, fitted):
+    """Match each consumed inference to one recorded request, including controls."""
+    records = run.document.get("requests")
+    # The producer also records the shared describe and shutdown requests.
+    if not isinstance(records, list) or not 1 <= len(records) <= MAX_CAMPAIGN_FORWARDS + 2:
+        raise AnalysisError("invalid campaign request inventory")
+    requests = {}
+    for record in records:
+        job_id = record.get("job_id") if isinstance(record, dict) else None
+        if not isinstance(job_id, str) or not job_id or job_id in requests:
+            raise AnalysisError("missing or duplicate campaign request identity")
+        requests[job_id] = record
+    config = run.document["configuration"]
+    description = run.document["description"]["description"]
+    mode = "badas3" if description.get("model_type") == "badas3" else "nexar-hf"
+
+    def check(response, frames, dose=None, factors=None):
+        job = "infer" if factors is None else "infer-edit"
+        if (not isinstance(response, dict) or response.get("schema") != IPC_SCHEMA
+                or response.get("job") != job or response.get("status") != "ok"
+                or response.get("model_mode") != mode
+                or response.get("initialization") != {"mode": "pretrained"}):
+            raise AnalysisError("campaign prediction requires a successful matching inference")
+        if not _no_authority(response.get("authorization")):
+            raise AnalysisError("invalid prediction authorization")
+        job_id = response.get("job_id")
+        request = requests.pop(job_id, None) if isinstance(job_id, str) else None
+        if request is None or request.get("job") != job or request.get("inputs") != [frames]:
+            raise AnalysisError("campaign prediction job differs from its recorded input")
+        params = request.get("params")
+        if (not isinstance(params, dict) or params.get("seed") != config.get("seed")
+                or params.get("init") != "pretrained" or params.get("init_seed") != "0"
+                or params.get("tap_layers") != config.get("read_taps")):
+            raise AnalysisError("campaign prediction request settings differ from the run")
+        outputs = response.get("outputs")
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            raise AnalysisError("invalid prediction output inventory")
+        names = {item.get("name") for item in outputs if isinstance(item.get("name"), str)}
+        if len(names) != len(outputs):
+            raise AnalysisError("missing or duplicate prediction output name")
+        if factors is None:
+            if "edit" in params or "edit" in response:
+                raise AnalysisError("unexpected edit on an unedited prediction")
+            return
+        receipt = response.get("edit")
+        if (not isinstance(receipt, dict) or params.get("edit") != factors
+                or params.get("tap") != fitted.tap or receipt.get("tap") != fitted.tap
+                or type(params.get("alpha")) not in (int, float) or params["alpha"] != dose
+                or type(receipt.get("alpha")) not in (int, float) or receipt["alpha"] != dose):
+            raise AnalysisError("campaign prediction edit differs from its request or dose")
+        selection = {key: receipt[key] for key in ("output_path", "invocation") if key in receipt}
+        expected = _edit_digest({"tap": fitted.tap, "alpha": dose, "edit": factors}, fitted.selection)
+        if (receipt.get("blake3") != expected
+                or json.dumps(selection, sort_keys=True) != json.dumps(fitted.selection, sort_keys=True)):
+            raise AnalysisError("campaign edit receipt differs from the selected fitted intervention")
+
+    return check
+
+
+def _observation(arm, alpha, check, frames, factors, zero, baseline):
     observations = arm.get("observations")
     if not isinstance(observations, list) or not 1 <= len(observations) <= 64:
         raise AnalysisError("invalid campaign observation count")
@@ -410,17 +477,17 @@ def _observation(arm, alpha, campaign, fitted, factor_inputs):
     if len(matches) != 1:
         raise AnalysisError("selected dose is missing or duplicated in an arm")
     observation = matches[0]
-    response = observation.get("response", {})
-    receipt = response.get("edit", {})
-    selection = {key: receipt[key] for key in ("output_path", "invocation") if key in receipt}
-    expected = _edit_digest({"tap": fitted.tap, "alpha": alpha, "edit": factor_inputs}, fitted.selection)
-    if receipt.get("blake3") != expected or receipt.get("tap") != fitted.tap or receipt.get("alpha") != alpha or selection != fitted.selection:
-        raise AnalysisError("campaign edit receipt differs from the selected fitted intervention")
+    check(observation.get("response"), frames, alpha, factors)
+    controls = arm["controls"]
+    check(controls["zero_edit"]["response"], frames, 1., {**factors, "u": zero})
+    check(controls["self_anchor"]["response"], frames, 1., {**factors, "anchor": baseline})
     return observation
 
 
 def _campaign_observations(run, fitted, cases, alpha, budget):
     """Bind factor data and selected-dose receipts before numerical summaries."""
+    check = _prediction_checker(run, fitted)
+    zero = _input_descriptor(run.inventory["zero_u.npy"])
     observations = []
     for case in cases:
         budget.checkpoint()
@@ -430,7 +497,14 @@ def _campaign_observations(run, fitted, cases, alpha, budget):
         # Interchange anchors are the observed source tensors. Their identity
         # and values are bound to the source capture by activation validation.
         _factor_inputs(run, case["inputs"], expected, fitted)
-        primary = _observation(case, alpha, run, fitted, case["inputs"])
+        frames = case["inputs"]["frames"]
+        check(case["baseline"], frames)
+        if fitted.method == "interchange":
+            check(case["source"], case["inputs"]["source_frames"])
+        tap_name = case["baseline"]["job_id"] + "." + fitted.tap.replace("/", "_") + ".npy"
+        baseline = _input_descriptor(run.inventory[tap_name])
+        factors = {role: case["inputs"][role] for role in ("u", "v", "anchor")}
+        primary = _observation(case, alpha, check, frames, factors, zero, baseline)
         arms = case.get("control_arms")
         if not isinstance(arms, list) or len(arms) != len(fitted.controls):
             raise AnalysisError("campaign random-control inventory differs from the fit")
@@ -440,7 +514,8 @@ def _campaign_observations(run, fitted, cases, alpha, budget):
                 raise AnalysisError("campaign random-control names or order differ from the fit")
             factors = {role: fitted.inventory[expected[role].name] for role in ("u", "v")}
             _factor_inputs(run, arm.get("inputs"), factors, fitted)
-            controls.append(_observation(arm, alpha, run, fitted, {**arm["inputs"], "anchor": case["inputs"]["anchor"]}))
+            edit = {**arm["inputs"], "anchor": case["inputs"]["anchor"]}
+            controls.append(_observation(arm, alpha, check, frames, edit, zero, baseline))
         observations.append((primary, controls))
     return observations
 
@@ -498,23 +573,24 @@ def _edited_training_readout(captured, readout, fitted, rows, training_runs, nat
     return edited, checks
 
 
-def _head(bundle, entry, name, declaration):
-    if not isinstance(entry, dict) or entry.get("kind") != declaration["kind"] or entry.get("shape") != declaration["output_shape"]:
+def _head(bundle, response, name, declaration):
+    entry = response.get("heads", {}).get(name)
+    if (not isinstance(entry, dict) or entry.get("kind") != declaration["kind"]
+            or entry.get("shape") != declaration["output_shape"]
+            or any(type(n) is not int for n in entry["shape"])):
         raise AnalysisError("prediction head contract mismatch: " + name)
-    array = bundle.array(entry.get("output"))
+    prefix = "worker/" if bundle.prefix == "capture" else ""
+    output = entry.get("output")
+    if not isinstance(output, dict) or output.get("name") != f"{prefix}{response['job_id']}.head.{name}.npy":
+        raise AnalysisError("prediction head does not belong to its inference job: " + name)
+    if bundle.prefix == "campaign":
+        outputs = response.get("outputs")
+        if output not in outputs:
+            raise AnalysisError("prediction head is absent from its response inventory")
+    array = bundle.array(output)
     if list(array.shape) != declaration["output_shape"] or not array.size:
         raise AnalysisError("prediction head array has an empty or inconsistent shape")
     return array
-
-
-def _response_head(bundle, response, name, declaration):
-    if not isinstance(response, dict) or response.get("initialization") != {"mode": "pretrained"}:
-        raise AnalysisError("prediction initialization is not pretrained")
-    entry = response.get("heads", {}).get(name)
-    outputs = response.get("outputs")
-    if not isinstance(entry, dict) or not isinstance(outputs, list) or entry.get("output") not in outputs:
-        raise AnalysisError("prediction head is absent from its response inventory")
-    return _head(bundle, entry, name, declaration)
 
 
 def _controls(campaign, controls, baseline, name, declaration, config):
@@ -523,10 +599,10 @@ def _controls(campaign, controls, baseline, name, declaration, config):
     zero, anchor = controls["zero_edit"], controls["self_anchor"]
     if zero.get("bit_identical") is not True or anchor.get("allclose") is not True:
         raise AnalysisError("matched intervention controls did not pass")
-    actual = _response_head(campaign, zero.get("response"), name, declaration)
+    actual = _head(campaign, zero.get("response"), name, declaration)
     if actual.dtype != baseline.dtype or actual.tobytes() != baseline.tobytes():
         raise AnalysisError("zero-edit prediction differs from baseline")
-    actual = _response_head(campaign, anchor.get("response"), name, declaration)
+    actual = _head(campaign, anchor.get("response"), name, declaration)
     atol, rtol = anchor.get("atol"), anchor.get("rtol")
     if any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1 for value in (atol, rtol)):
         raise AnalysisError("invalid self-anchor tolerances")
@@ -728,21 +804,21 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
             train = np.empty((len(train_rows), *shape), dtype=np.float64)
             for index, row in enumerate(train_rows):
                 budget.checkpoint()
-                train[index] = _head(captured, rows[row].get("heads", {}).get(name), name, declaration)
+                train[index] = _head(captured, rows[row], name, declaration)
             normalization = train_head_variance(train)
             normalization["mean"] = normalization["mean"].tolist()
             del train
             primary_effects, random_effects = [], []
             for case, picked, (primary, control_observations) in zip(cases, selected, observations, strict=True):
                 budget.checkpoint()
-                baseline = _response_head(run, case.get("baseline"), name, declaration)
-                captured_baseline = _head(captured, rows[picked["capture_row"]].get("heads", {}).get(name), name, declaration)
-                if baseline.dtype != captured_baseline.dtype or not np.array_equal(baseline, captured_baseline):
+                baseline = _head(run, case["baseline"], name, declaration)
+                captured_baseline = _head(captured, rows[picked["capture_row"]], name, declaration)
+                if baseline.dtype != captured_baseline.dtype or baseline.tobytes() != captured_baseline.tobytes():
                     raise AnalysisError("campaign baseline differs from the captured heldout prediction")
                 del captured_baseline
                 if interchange:
-                    source = _response_head(run, case["source"], name, declaration)
-                    captured_source = _head(captured, rows[picked["source_capture_row"]].get("heads", {}).get(name), name, declaration)
+                    source = _head(run, case["source"], name, declaration)
+                    captured_source = _head(captured, rows[picked["source_capture_row"]], name, declaration)
                     if source.dtype != captured_source.dtype or source.tobytes() != captured_source.tobytes():
                         raise AnalysisError("campaign source differs from the captured heldout prediction")
                     del source, captured_source
@@ -750,7 +826,7 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 effects = []
                 for arm, observation in zip(arms, [primary, *control_observations], strict=True):
                     _controls(run, arm.get("controls"), baseline, name, declaration, config)
-                    edited = _response_head(run, observation.get("response"), name, declaration)
+                    edited = _head(run, observation["response"], name, declaration)
                     # Scalar summaries in report.json are deliberately not the
                     # source of measurements: derive each effect from bytes.
                     effect = normalized_head_effects(baseline[None, ...], edited[None, ...], variance=normalization["variance"])

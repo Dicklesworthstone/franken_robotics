@@ -342,6 +342,118 @@ class CampaignAnalysisTests(unittest.TestCase):
                     self.refusal()
                 normalize.assert_not_called()
 
+    def use_two_case_campaign(self):
+        # Exercise real requests and files, retaining just the two windows
+        # needed to mix up jobs across cases in the negative tests.
+        self.campaign_path = self.run_campaign(rows=self.read_json(self.capture_path)["rows"][4:6])
+
+    def test_prediction_heads_cannot_borrow_another_jobs_output(self):
+        # Even with an intact artifact inventory and a matching descriptor
+        # in the response, a file belongs to just one inference job.
+        self.use_two_case_campaign()
+        first = self.analyze()["heads"]["speed"]["comparison"]["effects"]["primary"][0]
+        self.assertAlmostEqual(first, 12.25)
+        original = self.read_json(self.campaign_path)
+        for role in ("primary", "random", "zero", "self", "baseline", "trajectory"):
+            with self.subTest(role=role):
+                doc = copy.deepcopy(original)
+                case = doc["cases"][0]
+                name = "distance" if role == "trajectory" else "speed"
+                baseline = case["baseline"]
+                zero = case["controls"]["zero_edit"]["response"]
+                response = {
+                    "primary": case["observations"][-1]["response"],
+                    "random": case["control_arms"][0]["observations"][-1]["response"],
+                    "zero": zero,
+                    "self": case["control_arms"][0]["controls"]["self_anchor"]["response"],
+                    "baseline": baseline,
+                    "trajectory": case["observations"][-1]["response"],
+                }[role]
+                donor = zero if role == "baseline" else baseline
+                head = response["heads"][name]
+                index = response["outputs"].index(head["output"])
+                replacement = donor["heads"][name]["output"]
+                self.assertNotEqual(head["output"]["name"], replacement["name"])
+                response["outputs"][index] = head["output"] = replacement
+                self.write_json(self.campaign_path, doc)
+                self.refusal()
+
+    def test_capture_predictions_are_bound_to_the_training_and_heldout_rows(self):
+        self.use_two_case_campaign()
+        original = self.read_json(self.capture_path)
+        for row, other in ((0, 1), (0, 2), (4, 5)):
+            with self.subTest(row=row, other=other):
+                doc = copy.deepcopy(original)
+                dst, src = (doc["rows"][i]["heads"]["speed"] for i in (row, other))
+                if other == 2:
+                    # Equal values do not make two capture rows interchangeable.
+                    self.assertEqual(dst["output"]["blake3"], src["output"]["blake3"])
+                dst["output"] = src["output"]
+                self.write_json(self.capture_path, doc)
+                args = self.arguments()
+                with self.assertRaisesRegex(analysis.AnalysisError, "prediction head.*job"):
+                    analysis.analyze_campaign(**args)
+                self.assertFalse((self.last_out / "analysis.json").exists())
+        doc = copy.deepcopy(original)
+        doc["rows"][0]["job_id"] = doc["rows"][1]["job_id"]
+        doc["rows"][0]["heads"] = doc["rows"][1]["heads"]
+        self.write_json(self.capture_path, doc)
+        self.refusal()
+
+    def test_response_and_request_must_describe_the_selected_inference(self):
+        self.use_two_case_campaign()
+        original = self.read_json(self.campaign_path)
+        for defect in ("case", "control", "status", "mode", "job", "authorization", "numeric_flag",
+                       "report_flag", "extra_flag", "receipt", "selection", "dose", "request", "request_dose",
+                       "init_seed", "duplicate_output", "duplicate", "missing"):
+            with self.subTest(defect=defect):
+                doc = copy.deepcopy(original)
+                case = doc["cases"][0]
+                observation = case["observations"][-1]
+                response = observation["response"]
+                request = next(item for item in doc["requests"] if item["job_id"] == response["job_id"])
+                if defect == "case":
+                    observation["response"] = doc["cases"][1]["observations"][-1]["response"]
+                elif defect == "control":
+                    case["control_arms"][0]["controls"]["self_anchor"] = case["controls"]["self_anchor"]
+                elif defect == "status":
+                    response["status"] = "error"
+                elif defect == "mode":
+                    response["model_mode"] = "synthetic"
+                elif defect == "job":
+                    response["job"] = "infer"
+                elif defect == "authorization":
+                    response["authorization"]["execution_authorized"] = True
+                elif defect == "numeric_flag":
+                    response["authorization"]["hardware_safety_signoff"] = 0
+                elif defect == "report_flag":
+                    doc["authorization"]["execution_authorized"] = 0
+                elif defect == "extra_flag":
+                    response["authorization"]["additional_flag"] = False
+                elif defect == "receipt":
+                    response["edit"]["alpha"] = True
+                elif defect == "selection":
+                    response["edit"]["invocation"] = False
+                elif defect == "dose":
+                    doc["configuration"]["alphas"] = [0., True]
+                elif defect == "request":
+                    request["inputs"] = [doc["cases"][1]["inputs"]["frames"]]
+                elif defect == "request_dose":
+                    request["params"]["alpha"] = .5
+                elif defect == "init_seed":
+                    request["params"]["init_seed"] = "37"
+                elif defect == "duplicate_output":
+                    head = response["heads"]["speed"]["output"]
+                    response["outputs"].append({**head, "blake3": "f" * 64})
+                elif defect == "duplicate":
+                    doc["requests"].append(request)
+                else:
+                    doc["requests"].remove(request)
+                self.write_json(self.campaign_path, doc)
+                with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as variance:
+                    self.refusal()
+                    variance.assert_not_called()
+
     def test_selector_seed_device_and_checkpoint_identity_mismatches_refuse(self):
         original = self.read_json(self.campaign_path)
         changes = [

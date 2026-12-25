@@ -194,13 +194,13 @@ pub fn fit_clip_grouped_ridge(
     let best_alpha = if train_clips.len() >= 2 && alphas.len() > 1 {
         let (sub_tr, sub_val) = split_samples_by_clip(train_samples, 0.25)?;
         let mut best_a = alphas[0];
-        let mut best_mse = f64::INFINITY;
+        let mut best_rmse = f64::INFINITY;
         for &alpha in alphas {
             let (w, b, mean, std) = fit_standardized_ridge(&sub_tr, d, alpha)?;
             let preds = predict_standardized(&sub_val, &w, b, &mean, &std);
-            let mse = compute_mse(&sub_val, &preds);
-            if mse < best_mse {
-                best_mse = mse;
+            let rmse = compute_rmse(&sub_val, &preds);
+            if rmse < best_rmse {
+                best_rmse = rmse;
                 best_a = alpha;
             }
         }
@@ -213,7 +213,7 @@ pub fn fit_clip_grouped_ridge(
     let (w, intercept, mean, std) = fit_standardized_ridge(train_samples, d, best_alpha)?;
     let preds = predict_standardized(test_samples, &w, intercept, &mean, &std);
     let held_out_r2 = compute_r2(test_samples, &preds);
-    let held_out_rmse = compute_mse(test_samples, &preds).sqrt();
+    let held_out_rmse = compute_rmse(test_samples, &preds);
 
     // Un-standardize back into raw latent coordinates so callers computing
     // `dot(report.weights, z) + report.intercept` obtain exact predictions:
@@ -437,7 +437,7 @@ fn predict_standardized(
         .collect()
 }
 
-fn compute_mse(samples: &[ProbeSample], preds: &[f64]) -> f64 {
+fn compute_rmse(samples: &[ProbeSample], preds: &[f64]) -> f64 {
     let mut max_err = 0.0_f64;
     for (s, &p) in samples.iter().zip(preds.iter()) {
         let e = (s.target - p).abs();
@@ -456,37 +456,59 @@ fn compute_mse(samples: &[ProbeSample], preds: &[f64]) -> f64 {
         let scaled = (s.target - p) / max_err;
         sum += scaled * scaled;
     }
-    (sum / (samples.len().max(1) as f64)) * max_err * max_err
+    // Take the root before restoring units: the RMS can fit even when its square cannot.
+    (sum / (samples.len().max(1) as f64)).sqrt() * max_err
 }
 
 fn compute_r2(samples: &[ProbeSample], preds: &[f64]) -> f64 {
-    let nf = samples.len().max(1) as f64;
-    let y_mean = samples.iter().map(|s| s.target).sum::<f64>() / nf;
-    if !y_mean.is_finite() {
-        return f64::NAN;
-    }
-    let mut scale = 0.0_f64;
-    for (s, &p) in samples.iter().zip(preds.iter()) {
-        let r = (s.target - p).abs();
-        let t = (s.target - y_mean).abs();
-        if !r.is_finite() || !t.is_finite() {
+    scaled_r2(samples.iter().map(|s| s.target), preds, false)
+}
+
+// Center and scale before computing the mean and squaring. A fixed tolerance
+// on either sum of squares makes the score depend on the target's units.
+fn scaled_r2(
+    targets: impl ExactSizeIterator<Item = f64> + Clone,
+    preds: &[f64],
+    require_finite_sums: bool,
+) -> f64 {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut max_error = 0.0_f64;
+    for (y, &p) in targets.clone().zip(preds) {
+        let error = (y - p).abs();
+        if !error.is_finite() {
             return f64::NAN;
         }
-        scale = scale.max(r).max(t);
+        lo = lo.min(y);
+        hi = hi.max(y);
+        max_error = max_error.max(error);
     }
-    if scale <= 1e-15 {
+    let origin = lo.midpoint(hi);
+    let scale = max_error.max(hi - origin).max(origin - lo);
+    if scale == 0.0 {
         return 1.0;
     }
+    let centered = |y: f64| (y - origin) / scale;
+    let mean = targets.clone().map(centered).sum::<f64>() / targets.len() as f64;
     let mut ss_res = 0.0;
     let mut ss_tot = 0.0;
-    for (s, &p) in samples.iter().zip(preds.iter()) {
-        let r = (s.target - p) / scale;
-        let t = (s.target - y_mean) / scale;
+    for (y, &p) in targets.zip(preds) {
+        let r = (y - p) / scale;
+        let t = centered(y) - mean;
         ss_res += r * r;
         ss_tot += t * t;
     }
-    if ss_tot <= 1e-30 {
-        if ss_res <= 1e-30 { 1.0 } else { 0.0 }
+    // Bootstrap and temporal controls refuse overflowing raw sums. Ridge
+    // reports already accept large targets when the scaled ratio is finite.
+    if require_finite_sums && !(ss_res.max(ss_tot) * scale * scale).is_finite() {
+        return f64::NAN;
+    }
+    if lo == hi {
+        // Exact predictions on a constant target returned above.
+        0.0
+    } else if ss_tot == 0.0 {
+        // The residual dwarfs a nonzero spread and the ratio cannot fit.
+        f64::NAN
     } else {
         1.0 - (ss_res / ss_tot)
     }
@@ -1108,21 +1130,7 @@ pub struct PairedDeltaR2Interval {
 }
 
 fn r2_from_slice(y_true: &[f64], y_pred: &[f64]) -> f64 {
-    let n = y_true.len().max(1) as f64;
-    let mean = y_true.iter().sum::<f64>() / n;
-    let mut ss_res = 0.0;
-    let mut ss_tot = 0.0;
-    for (&y, &p) in y_true.iter().zip(y_pred.iter()) {
-        let r = y - p;
-        let t = y - mean;
-        ss_res += r * r;
-        ss_tot += t * t;
-    }
-    if ss_tot <= 1e-15 {
-        if ss_res <= 1e-15 { 1.0 } else { 0.0 }
-    } else {
-        1.0 - (ss_res / ss_tot)
-    }
+    scaled_r2(y_true.iter().copied(), y_pred, true)
 }
 
 struct SplitMix64(u64);
@@ -1543,6 +1551,60 @@ pub struct TemporalMetamorphicReport {
     pub reading: TemporalMetamorphicReading,
 }
 
+// Least-squares intercept and slope on aligned finite pairs. Both the
+// temporal calibration and sensor reliability use cov(x,y) / var(x).
+// None means that x is constant, for which the two controls differ.
+fn control_regression(
+    x: &[f64],
+    y: &[f64],
+    context: &str,
+) -> Result<Option<(f64, f64)>, WorldModelError> {
+    let n = x.len() as f64;
+    let coordinates = |values: &[f64]| {
+        let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let origin = lo.midpoint(hi);
+        // Keep even subnormal differences visible when squaring.
+        let scale = (hi - origin).max(origin - lo).max(f64::MIN_POSITIVE);
+        let mean = values.iter().map(|&v| (v - origin) / scale).sum::<f64>() / n;
+        (origin, scale, mean)
+    };
+    let (x0, sx, mx) = coordinates(x);
+    let (y0, sy, my) = coordinates(y);
+    let mut sxx = 0.0;
+    let mut sxy = 0.0;
+    for (&xi, &yi) in x.iter().zip(y) {
+        let dx = (xi - x0) / sx - mx;
+        let dy = (yi - y0) / sy - my;
+        sxx += dx * dx;
+        sxy += dx * dy;
+    }
+    // Retain the controls' overflow refusal in the original units.
+    if !(sxx * sx * sx).is_finite() || !(sxy * sx * sy).is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: format!("{context} variance or covariance overflowed finite range"),
+        });
+    }
+    if sxx == 0.0 {
+        return Ok(None);
+    }
+    let normalized_slope = sxy / sxx;
+    let units = sy / sx;
+    let slope = if units.is_finite() {
+        normalized_slope * units
+    } else {
+        // A large scale ratio can still describe a flat response.
+        normalized_slope * sy / sx
+    };
+    let intercept = (-slope).mul_add(x0, y0) + (my - normalized_slope * mx) * sy;
+    if !intercept.is_finite() || !slope.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: format!("{context} coefficients overflowed finite range"),
+        });
+    }
+    Ok(Some((intercept, slope)))
+}
+
 /// Evaluate temporal metamorphic control (`UWM-02` §2c).
 ///
 /// Calibrates `v_tilde = a + b * v_hat` on `(val_pred_w1, val_true)`, computes
@@ -1594,33 +1656,9 @@ pub fn evaluate_temporal_metamorphic(
         });
     }
     // Ordinary least-squares calibration v_tilde = a + b * v_hat on validation groups.
-    let nvf = nv as f64;
-    let mx = val_pred_w1.iter().sum::<f64>() / nvf;
-    let my = val_true.iter().sum::<f64>() / nvf;
-    let mut sxx = 0.0;
-    let mut sxy = 0.0;
-    for (&x, &y) in val_pred_w1.iter().zip(val_true.iter()) {
-        sxx += (x - mx) * (x - mx);
-        sxy += (x - mx) * (y - my);
-    }
-    if !(mx.is_finite() && my.is_finite() && sxx.is_finite() && sxy.is_finite()) {
-        return Err(WorldModelError::ProbeInput {
-            detail: "temporal metamorphic calibration overflowed finite floating-point range"
-                .to_owned(),
-        });
-    }
-    let (cal_a, cal_b) = if sxx > 1e-12 {
-        let b = sxy / sxx;
-        (my - b * mx, b)
-    } else {
-        (0.0, 1.0)
-    };
-    if !(cal_a.is_finite() && cal_b.is_finite()) {
-        return Err(WorldModelError::ProbeInput {
-            detail: "temporal metamorphic calibration coefficients overflowed finite range"
-                .to_owned(),
-        });
-    }
+    let (cal_a, cal_b) =
+        control_regression(val_pred_w1, val_true, "temporal metamorphic calibration")?
+            .unwrap_or((0.0, 1.0));
 
     let mut ratios = Vec::new();
     for i in 0..nt {
@@ -1728,32 +1766,18 @@ pub fn estimate_noise_ceiling(
             detail: "noise ceiling requires >= 2 paired sensor readings".to_owned(),
         });
     }
-    let nf = sensor_a.len() as f64;
-    let ma = sensor_a.iter().sum::<f64>() / nf;
-    let mb = sensor_b.iter().sum::<f64>() / nf;
-    let mut var_a = 0.0;
-    let mut cov_ab = 0.0;
-    for (&a, &b) in sensor_a.iter().zip(sensor_b.iter()) {
-        if !a.is_finite() || !b.is_finite() {
-            return Err(WorldModelError::ProbeInput {
-                detail: "non-finite sensor reading in noise ceiling".to_owned(),
-            });
-        }
-        var_a += (a - ma) * (a - ma);
-        cov_ab += (a - ma) * (b - mb);
-    }
-    if !var_a.is_finite() || !cov_ab.is_finite() {
+    if sensor_a.iter().chain(sensor_b).any(|v| !v.is_finite()) {
         return Err(WorldModelError::ProbeInput {
-            detail: "noise ceiling variance or covariance overflowed finite range".to_owned(),
+            detail: "non-finite sensor reading in noise ceiling".to_owned(),
         });
     }
-    if var_a <= 1e-15 {
+    let Some((_, slope)) = control_regression(sensor_a, sensor_b, "noise ceiling")? else {
         return Ok(NoiseCeilingResult::CeilingInvalid {
             stratum,
             reason: "zero sensor variance".to_owned(),
         });
-    }
-    let rel = (cov_ab / var_a).clamp(0.0, 1.0);
+    };
+    let rel = slope.clamp(0.0, 1.0);
     Ok(NoiseCeilingResult::Valid {
         stratum,
         reliability_r2_ceiling: rel,
@@ -2397,6 +2421,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn probe_ridge_preserves_small_errors_and_validation_order() {
+        let pair = |clip: &str, amplitude: f64| {
+            [-1.0, 1.0].map(|x| ProbeSample {
+                clip_id: clip.to_owned(),
+                latent: vec![x],
+                target: amplitude * x,
+            })
+        };
+        let tiny = 2.0_f64.powi(-600);
+        let train = pair("train", 0.0);
+        for u in [1.0, tiny, f64::MIN_POSITIVE, f64::from_bits(1)] {
+            let test = pair("test", u);
+            let report = fit_clip_grouped_ridge("pool", "v", "m/s", &train, &test, &[1.0]).unwrap();
+            assert_eq!(report.held_out_r2, 0.0);
+            assert_eq!(report.shuffled_control_r2, 0.0);
+            assert_eq!(report.held_out_rmse, u);
+        }
+
+        // Each clip is a complete line. Both validation MSEs round to zero,
+        // but only the unpenalized fit recovers its slope.
+        let train = [pair("a", tiny), pair("b", tiny)].concat();
+        let test = pair("test", tiny);
+        let report =
+            fit_clip_grouped_ridge("pool", "v", "m/s", &train, &test, &[2.0, 0.0]).unwrap();
+        assert_eq!(report.best_alpha, 0.0);
+        assert!(report.held_out_rmse < tiny * 1e-12);
+    }
+
+    #[test]
     fn probe_report_weights_and_intercept_predict_in_raw_latent_coordinates() {
         // Non-zero-mean, non-unit-scale latents: y = 3.5 + 0.25 * z0 - 0.5 * z1.
         let mut train = Vec::new();
@@ -2739,6 +2792,79 @@ mod tests {
     }
 
     #[test]
+    fn probe_grouped_intervals_preserve_small_target_variation() {
+        let groups = ["a", "a", "b", "b"].map(str::to_owned);
+        let bases = BTreeMap::from([("mean".to_owned(), vec![0.0; 4])]);
+        // Both groups have mean zero. In every resample the reversed layer
+        // has four times the error sum of squares of the mean predictor.
+        for u in [
+            1.0,
+            2.0_f64.powi(-30),
+            2.0_f64.powi(-600),
+            f64::from_bits(1),
+        ] {
+            let y = [u, -u, -u, u];
+            let reversed = y.map(|v| -v);
+            let ci =
+                paired_group_bootstrap_delta_r2(&groups, &y, &reversed, &bases, 41, 42).unwrap();
+            assert_eq!(ci.layer_r2, -3.0);
+            assert_eq!(ci.best_baseline_r2, 0.0);
+            assert_eq!(ci.delta_r2, -3.0);
+            assert_eq!((ci.ci95_low, ci.ci95_high), (-3.0, -3.0));
+            let selection = select_validation_layer_and_simultaneous_ci(
+                &["reversed".to_owned(), "perfect".to_owned()],
+                &[0.5, 0.25],
+                &groups,
+                &y,
+                &[reversed.to_vec(), y.to_vec()],
+                &bases,
+                41,
+                42,
+            )
+            .unwrap();
+            assert_eq!(selection.chosen_test_r2, -3.0);
+            assert_eq!(selection.chosen_test_delta_r2, -3.0);
+            assert_eq!(selection.profile[0].pointwise_ci95, (-3.0, -3.0));
+            assert_eq!(selection.profile[0].simultaneous_ci95, (-3.0, -3.0));
+            assert_eq!(selection.profile[1].simultaneous_ci95, (1.0, 1.0));
+            assert_eq!(r2_from_slice(&[u; 4], &[u; 4]), 1.0);
+            assert_eq!(r2_from_slice(&[u; 4], &[0.0; 4]), 0.0);
+        }
+        // The mean of adjacent floats is not representable in the original units.
+        let next = 1.0 + f64::EPSILON;
+        assert_eq!(r2_from_slice(&[1.0, next], &[next, 1.0]), -3.0);
+        assert!(!r2_from_slice(&[0.0, f64::from_bits(1)], &[1.0; 2]).is_finite());
+    }
+
+    #[test]
+    fn probe_temporal_reversed_predictions_stay_negative_across_units() {
+        let val = [1.0, 2.0, 3.0, 4.0];
+        let u = 2.0_f64.powi(-30);
+        for unit in [1.0, 1024.0] {
+            let lo = unit * (1.0 - u);
+            let hi = unit * (1.0 + u);
+            let w1 = [hi, lo, hi, lo];
+            let report = evaluate_temporal_metamorphic(
+                &val,
+                &val,
+                &[lo, hi, lo, hi],
+                &w1,
+                &w1.map(|p| 2.0 * p),
+                &[0.0; 4],
+                0.5 * unit,
+                3.0 * unit,
+                (1.5, 2.5),
+                0.5,
+            )
+            .unwrap();
+            assert_eq!(report.rho_stride, 2.0);
+            assert_eq!(report.r2_w1, -3.0);
+            assert_eq!(report.shuffle_drop, 0.0);
+            assert_eq!(report.reading, TemporalMetamorphicReading::Mixed);
+        }
+    }
+
+    #[test]
     fn probe_temporal_metamorphic_classifies_temporal_vs_context() {
         let val_true: Vec<f64> = (1..=20).map(|i| i as f64).collect();
         // Ridge shrinkage example: uncalibrated prediction = 2.0 + 0.8 * v.
@@ -2791,6 +2917,74 @@ mod tests {
         assert_eq!(rep_ctx.reading, TemporalMetamorphicReading::SceneContext);
         assert!((rep_ctx.rho_stride - 1.0).abs() < 1e-9);
         assert!(rep_ctx.shuffle_drop.abs() < 1e-9);
+    }
+
+    #[test]
+    fn probe_temporal_calibration_preserves_small_validation_spreads() {
+        let u = 2.0_f64.powi(-30);
+        for unit in [1.0, 1024.0] {
+            let offsets = [u, -u, u, -u];
+            let truth = offsets.map(|d| (2.0 + 2.0 * d) * unit);
+            let pred = offsets.map(|d| (2.0 + d) * unit);
+            let w1 = [2.0, 2.25, 2.5, 2.75].map(|v| v * unit);
+            let evaluate = |validation: &[f64]| {
+                evaluate_temporal_metamorphic(
+                    &truth,
+                    validation,
+                    &w1,
+                    &w1,
+                    &w1.map(|p| 2.0 * p),
+                    &[0.0; 4],
+                    unit,
+                    10.0 * unit,
+                    (1.5, 2.5),
+                    0.5,
+                )
+                .unwrap()
+            };
+            // The calibrated velocity is 2 * prediction - 2 * unit.
+            // The middle two ratios are 8/3 and 14/5.
+            let report = evaluate(&pred);
+            assert_eq!(report.calibration_a, -2.0 * unit);
+            assert_eq!(report.calibration_b, 2.0);
+            assert!((report.rho_stride - 41.0 / 15.0).abs() < 1e-12);
+            assert_eq!(report.reading, TemporalMetamorphicReading::Mixed);
+
+            let flat = evaluate(&[2.0 * unit; 4]);
+            assert_eq!((flat.calibration_a, flat.calibration_b), (0.0, 1.0));
+            assert_eq!(flat.rho_stride, 2.0);
+        }
+    }
+
+    #[test]
+    fn probe_noise_ceiling_distinguishes_constant_and_small_signals() {
+        // The balanced sensor example has covariance 4u² and variance 5u².
+        for u in [2.0_f64.powi(-30), 2.0_f64.powi(-600), f64::from_bits(1)] {
+            let a = [-3.0, -3.0, -1.0, -1.0, 1.0, 1.0, 3.0, 3.0].map(|v| v * u);
+            let b = [-3.0, -1.0, -3.0, -1.0, 1.0, 3.0, 1.0, 3.0].map(|v| v * u);
+            let NoiseCeilingResult::Valid {
+                reliability_r2_ceiling,
+                n_samples,
+                ..
+            } = estimate_noise_ceiling("road", &a, &b, false, None).unwrap()
+            else {
+                panic!("nonzero variation at scale {u}");
+            };
+            assert!((reliability_r2_ceiling - 0.8).abs() < 1e-12);
+            assert_eq!(n_samples, 8);
+        }
+        let flat = [1_000_000_000.1; 7];
+        assert!(matches!(
+            estimate_noise_ceiling("road", &flat, &flat, false, None).unwrap(),
+            NoiseCeilingResult::CeilingInvalid { reason, .. } if reason == "zero sensor variance"
+        ));
+        assert!(matches!(
+            estimate_noise_ceiling("tunnel", &flat, &flat, true, Some("GPS lost")).unwrap(),
+            NoiseCeilingResult::CeilingInvalid { reason, .. } if reason == "GPS lost"
+        ));
+        assert!(
+            estimate_noise_ceiling("road", &[0.0, 1.0], &[0.0, f64::NAN], false, None).is_err()
+        );
     }
 
     #[test]

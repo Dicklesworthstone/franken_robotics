@@ -12,10 +12,10 @@ pub fn reflected_rotor_inertia(
 ) -> MomentOfInertia {
     let j = rotor_inertia.value();
     let n = gear_ratio.value();
-    if !j.is_finite() || !n.is_finite() {
+    if !j.is_finite() || j < 0.0 || !n.is_finite() {
         return MomentOfInertia::new(f64::NAN);
     }
-    MomentOfInertia::new(j.max(0.0) * n * n)
+    MomentOfInertia::new(j * n * n)
 }
 
 /// Active-set bilateral torque bound row emitted to the joint dynamics solver (`ADR-SINEW-03`).

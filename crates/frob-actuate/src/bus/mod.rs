@@ -45,12 +45,16 @@ impl BatteryBusModel {
         let v_term = v_oc - i * raw_r;
         let p_deliv = v_term * i;
         let p_loss = i * i * raw_r;
+        let power_finite = p_deliv.is_finite() && p_loss.is_finite();
         BusState {
             terminal_voltage: Voltage::new(v_term),
             bus_power_delivered: Power::new(p_deliv),
             internal_heat_loss: Power::new(p_loss),
-            under_voltage_fault: !v_term.is_finite() || !v_min.is_finite() || v_term < v_min,
-            over_current_fault: !i_max.is_finite() || i > i_max,
+            under_voltage_fault: !v_term.is_finite()
+                || !v_min.is_finite()
+                || !power_finite
+                || v_term < v_min,
+            over_current_fault: !i_max.is_finite() || i_max < 0.0 || !power_finite || i > i_max,
         }
     }
 }

@@ -50,12 +50,12 @@ impl PowerInvariantDqCurrent {
     #[must_use]
     pub fn copper_loss(self, phase_resistance: Resistance) -> Power {
         let r = phase_resistance.value();
-        if !r.is_finite() {
+        if !r.is_finite() || r < 0.0 {
             return Power::new(f64::NAN);
         }
         let id = self.i_d.value();
         let iq = self.i_q.value();
-        Power::new(r.max(0.0) * (id * id + iq * iq))
+        Power::new(r * (id * id + iq * iq))
     }
 }
 

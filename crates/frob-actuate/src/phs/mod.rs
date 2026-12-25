@@ -45,11 +45,17 @@ impl MotorPhsElement {
         let j = self.rotor_inertia.value();
         let i = state.current.value();
         let w = state.rotor_speed.value();
-        if !l.is_finite() || !j.is_finite() || !i.is_finite() || !w.is_finite() {
+        if !l.is_finite()
+            || l < 0.0
+            || !j.is_finite()
+            || j < 0.0
+            || !i.is_finite()
+            || !w.is_finite()
+        {
             return Energy::new(f64::NAN);
         }
-        let h_mag = 0.5 * l.max(0.0) * i * i;
-        let h_kin = 0.5 * j.max(0.0) * w * w;
+        let h_mag = 0.5 * l * i * i;
+        let h_kin = 0.5 * j * w * w;
         Energy::new(h_mag + h_kin)
     }
 

@@ -102,10 +102,17 @@ impl ThermalModel {
         let r_th = raw_r_th.max(min_eps);
         let c_th = raw_c_th.max(min_eps);
         let dt_s = raw_dt.max(0.0);
-        let t_eq = t_amb + p_j.value() * r_th;
         let tau = r_th * c_th;
-        let decay = (-dt_s / tau).exp();
-        let t_next = t_eq + (temp.value() - t_eq) * decay;
+        let x = dt_s / tau;
+        let one_minus_decay = -(-x).exp_m1();
+        let heating = if dt_s == 0.0 {
+            0.0
+        } else if x.is_finite() && x < 1.0 && x > 0.0 {
+            (p_j.value() / c_th) * dt_s * (one_minus_decay / x)
+        } else {
+            p_j.value() * r_th * one_minus_decay
+        };
+        let t_next = temp.value() + (t_amb - temp.value()) * one_minus_decay + heating;
         let p_cool = Power::new((temp.value() - t_amb) / r_th);
         let next_temp = Temperature::new(t_next);
         ThermalStepOutcome {

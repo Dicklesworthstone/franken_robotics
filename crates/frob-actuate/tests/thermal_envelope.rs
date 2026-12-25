@@ -469,3 +469,93 @@ max_winding_temp_k = "393.15"
         ));
     }
 }
+
+#[test]
+fn thermal_ode_avoids_cancellation_bus_flags_overflow_and_negative_passivity_returns_nan() {
+    use frob_actuate::convention::PowerInvariantDqCurrent;
+    use frob_actuate::phs::{MotorPhsElement, MotorPhsState};
+    use frob_actuate::rows::reflected_rotor_inertia;
+    use frob_core::qty::{Inductance, MomentOfInertia};
+
+    // 1. Insulated/high-R_th winding already above max_temp (400 K) at 1 kHz step:
+    //    t_eq + (temp - t_eq) * decay previously cancelled to 0.0 K (derate = 1.0, over_temp = false).
+    let insulated = ThermalModel {
+        winding_resistance: Resistance::new(0.4),
+        thermal_resistance: ThermalResistance::new(1.0e14),
+        heat_capacity: HeatCapacity::new(40.0),
+        ambient_temp: Temperature::new(298.15),
+        derate_start_temp: Temperature::new(353.15),
+        max_temp: Temperature::new(393.15),
+    };
+    let step = insulated.step(
+        Temperature::new(400.0),
+        Current::new(1000.0),
+        Time::new(0.001),
+    );
+    assert!(step.over_temperature);
+    assert_eq!(step.derate_factor.value(), 0.0);
+    assert!(
+        (step.next_temp.value() - 410.0).abs() < 1.0e-6,
+        "expected ~410.0 K, got {}",
+        step.next_temp.value()
+    );
+
+    // dt = 0.0 at huge current must keep temp = 400.0 K (not cancel to 0.0 K).
+    let standard = ThermalModel {
+        thermal_resistance: ThermalResistance::new(2.0),
+        ..insulated
+    };
+    let zero_dt = standard.step(Temperature::new(400.0), Current::new(5.0e9), Time::new(0.0));
+    assert!(zero_dt.over_temperature);
+    assert_eq!(zero_dt.derate_factor.value(), 0.0);
+    assert!((zero_dt.next_temp.value() - 400.0).abs() < 1.0e-9);
+
+    // 2. BatteryBusModel must flag overflowing regenerative power/loss and negative discharge limit.
+    let bus = BatteryBusModel {
+        open_circuit_voltage: Voltage::new(24.0),
+        internal_resistance: Resistance::new(0.05),
+        min_bus_voltage: Voltage::new(18.0),
+        max_discharge_current: Current::new(40.0),
+    };
+    let regen_overflow = bus.evaluate_bus(Current::new(-1.0e200));
+    assert!(regen_overflow.over_current_fault);
+    assert!(regen_overflow.under_voltage_fault);
+
+    let neg_limit_bus = BatteryBusModel {
+        max_discharge_current: Current::new(-10.0),
+        ..bus
+    };
+    assert!(
+        neg_limit_bus
+            .evaluate_bus(Current::new(-20.0))
+            .over_current_fault
+    );
+
+    // 3. Negative R / L / J must return NaN rather than clamping to 0.0 (masking passivity violation).
+    let dq = PowerInvariantDqCurrent {
+        i_d: Current::new(0.0),
+        i_q: Current::new(10.0),
+    };
+    assert!(dq.copper_loss(Resistance::new(-0.5)).value().is_nan());
+
+    let bad_phs = MotorPhsElement {
+        inductance: Inductance::new(-0.001),
+        resistance: Resistance::new(0.5),
+        torque_constant: TorqueConstant::new(0.12),
+        rotor_inertia: MomentOfInertia::new(0.0002),
+    };
+    assert!(
+        bad_phs
+            .hamiltonian_energy(MotorPhsState {
+                current: Current::new(10.0),
+                rotor_speed: AngularVelocity::new(0.0),
+            })
+            .value()
+            .is_nan()
+    );
+    assert!(
+        reflected_rotor_inertia(MomentOfInertia::new(-0.001), Ratio::new(10.0))
+            .value()
+            .is_nan()
+    );
+}

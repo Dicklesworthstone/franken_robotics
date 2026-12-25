@@ -226,9 +226,13 @@ def paired_ratio_bounds(a, b):
         # normal range, even at the half-ulp boundary.
         lifted = np.ldexp(left, 53) / right
         exact = bool(np.all(lifted == lifted[0]))
+        # Equal quotients may come from very different operand scales.
+        # Take the log of their shared lifted value once.
+        mean = math.log(float(lifted[0])) - 53 * math.log(2.)
+    elif exact:
+        mean = math.log(float(ratios[0]))
     if exact:
         point = lower = upper = float(ratios[0])
-        mean = math.log(point) if point >= normal_min else math.log(left[0]) - math.log(right[0])
         sd = 0.0
     else:
         # Direct division is accurate near one. Even a nonzero subnormal
@@ -236,10 +240,12 @@ def paired_ratio_bounds(a, b):
         with np.errstate(divide="ignore", over="ignore", under="ignore", invalid="ignore"):
             normal = np.isfinite(ratios) & (ratios >= normal_min)
             logs = np.where(normal, np.log(ratios), np.log(left) - np.log(right))
-        origin = float(logs[0])
-        offsets = [float(value) - origin for value in logs]
+        # Subtracting the first log before summation can erase small terms
+        # when large reciprocal pairs cancel. Center only for dispersion,
+        # correcting for the rounding of the mean for tightly spaced logs.
+        mean = math.fsum(logs) / count
+        offsets = [float(value) - mean for value in logs]
         offset_mean = math.fsum(offsets) / count
-        mean = origin + offset_mean
         sd = math.sqrt(math.fsum((value - offset_mean) ** 2 for value in offsets) / (count - 1))
         margin = student_t95(count - 1) * sd / math.sqrt(count)
         try:

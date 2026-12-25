@@ -150,6 +150,35 @@ class PairedBoundTests(unittest.TestCase):
         self.assertAlmostEqual(swapped["upper_bound"], 1 / original["lower_bound"], places=14)
         self.assertNotAlmostEqual(swapped["lower_bound"], 1 / original["lower_bound"], places=6)
 
+    def test_reciprocal_extremes_preserve_small_log_contributions_in_any_order(self):
+        step = 2.**-46
+        left = np.array([2.**900, 2.**-900] + [1. + step] * 8)
+        right = np.array([2.**-900, 2.**900] + [1.] * 8)
+        expected = 8 * math.log1p(step) / 10
+        original = effects.paired_ratio_bounds(left, right)
+        for shift in range(len(left)):
+            with self.subTest(shift=shift):
+                bounds = effects.paired_ratio_bounds(np.roll(left, shift), np.roll(right, shift))
+                self.assertAlmostEqual(bounds["mean_ln"], expected, delta=2 * math.ulp(expected))
+                self.assertEqual(bounds["geometric_mean"], math.exp(expected))
+                self.assertEqual(bounds, original)
+
+    def test_nearby_large_logs_keep_their_spread_around_a_rounded_mean(self):
+        # The exact mean lies halfway between adjacent floating-point values.
+        logs = [600., math.nextafter(600., math.inf)] * 5
+        bounds = effects.paired_ratio_bounds(np.exp(logs), np.ones(10))
+        expected = math.ulp(600.) / 2 * math.sqrt(10 / 9)
+        self.assertAlmostEqual(bounds["sd_ln"], expected, delta=2 * math.ulp(expected))
+
+    def test_constant_subnormal_log_does_not_depend_on_first_scale(self):
+        tiny = math.ulp(0.)
+        left, right = np.array([tiny, 3 * tiny] * 5), np.array([1., 3.] * 5)
+        bounds = effects.paired_ratio_bounds(left, right)
+        self.assertEqual(bounds, effects.paired_ratio_bounds(left[::-1], right[::-1]))
+        self.assertEqual(bounds["lower_bound"], tiny)
+        self.assertEqual(bounds["sd_ln"], 0.)
+        self.assertAlmostEqual(bounds["mean_ln"], math.log(tiny), delta=math.ulp(math.log(tiny)))
+
     def test_logs_handle_division_overflow_when_endpoints_are_representable(self):
         a = np.array([1e300, 1e-300] * 10)
         result = effects.paired_ratio_bounds(a, a[::-1])
@@ -232,6 +261,23 @@ class EffectComparisonTests(unittest.TestCase):
             self.assertAlmostEqual(report["geometric_mean"], 1., places=12)
             self.assertAlmostEqual(report["lower_bound"] * report["upper_bound"], 1., places=12)
         json.dumps([primary, aa], allow_nan=False)
+
+    def test_aa_threshold_is_invariant_to_clip_order_and_group_names(self):
+        # With one low pair and 49 equal ones the lower log bound reduces
+        # to log(4) - (1 + t) * (log(4) - log(low)) / 50.
+        low = 3.279295964272605e-11
+        random = np.column_stack(([low] + [4.] * 49, np.ones(50)))
+        expected = math.exp(math.log(4.) - (1 + effects.student_t95(49)) * (math.log(4.) - math.log(low)) / 50)
+        self.assertLess(expected, 1.02)
+        for unit in ("group", "clip"):
+            with self.subTest(unit=unit):
+                options = {"pairing_unit": unit, "effect_floor": 1e-12}
+                first = self.compare(np.ones(50), random, **options)["aa"]
+                last = self.compare(np.ones(50), random[::-1], **options)["aa"]
+                self.assertEqual(first["bounds"], last["bounds"])
+                for aa in (first, last):
+                    self.assertAlmostEqual(aa["bounds"]["lower_bound"], expected, delta=6 * math.ulp(expected))
+                    self.assertFalse(aa["clears_threshold"])
 
     def test_flooring_precedes_random_and_group_averaging(self):
         result = self.compare([.02], [[0., .4]], effect_floor=.1)

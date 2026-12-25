@@ -8,8 +8,8 @@ use frob_cert::blake3;
 use frob_cert::json::{JsonValue, parse_canonical, serialize_canonical};
 use frob_cert::kinds::registry::Class;
 use frob_cert::kinds::rules::{
-    REFUSAL_CLASS_ABOVE_CAP, REFUSAL_FLAG_VIOLATION, REFUSAL_QUERY_MISMATCH,
-    REFUSAL_SIDE_OR_FIELD, REFUSAL_UNKNOWN_PROOF_KIND, RuleId,
+    REFUSAL_CLASS_ABOVE_CAP, REFUSAL_FLAG_VIOLATION, REFUSAL_QUERY_MISMATCH, REFUSAL_SIDE_OR_FIELD,
+    REFUSAL_UNKNOWN_PROOF_KIND, RuleId,
 };
 use frob_cert::limits::{COMPILED_LIMITS, REFUSAL_ARITHMETIC_MALFORMED};
 use frob_cert::schema::{
@@ -77,10 +77,18 @@ fn recompute_single_merkle_and_serialize(doc: &mut JsonValue) -> Vec<u8> {
     if let JsonValue::Obj(entries) = doc {
         entries.sort_by(|(a, _), (b, _)| a.cmp(b));
     }
-    if doc.get("lineage").and_then(|l| l.get("merkle_root")).is_some() {
+    if doc
+        .get("lineage")
+        .and_then(|l| l.get("merkle_root"))
+        .is_some()
+    {
         let leaf = bundle_leaf_digest(doc).expect("compute leaf digest");
         let hex = blake3::to_hex(&leaf);
-        obj_set(obj_get_mut(doc, "lineage"), "merkle_root", JsonValue::Str(hex));
+        obj_set(
+            obj_get_mut(doc, "lineage"),
+            "merkle_root",
+            JsonValue::Str(hex),
+        );
     }
     serialize_canonical(doc).into_bytes()
 }
@@ -118,7 +126,10 @@ fn make_minimal_kernel_bundle(with_review: bool) -> Vec<u8> {
         ("domain".into(), domain.clone()),
         ("policy_class".into(), policy_class),
         ("quantifiers".into(), quantifiers.clone()),
-        ("schema".into(), JsonValue::Str("frob.kernel.query/1".into())),
+        (
+            "schema".into(),
+            JsonValue::Str("frob.kernel.query/1".into()),
+        ),
     ]);
     let query_bytes = serialize_canonical(&query_obj);
     let query_hash = blake3::hash_hex(query_bytes.as_bytes());
@@ -154,7 +165,10 @@ fn make_minimal_kernel_bundle(with_review: bool) -> Vec<u8> {
             JsonValue::Obj(vec![
                 ("clocks".into(), JsonValue::Arr(vec![])),
                 ("frame".into(), JsonValue::Str("SO(3) right-hand".into())),
-                ("ports_ordered".into(), JsonValue::Arr(vec![JsonValue::Str("omega".into())])),
+                (
+                    "ports_ordered".into(),
+                    JsonValue::Arr(vec![JsonValue::Str("omega".into())]),
+                ),
                 ("units".into(), JsonValue::Str("dimensionless".into())),
             ]),
         ),
@@ -196,7 +210,10 @@ fn make_minimal_kernel_bundle(with_review: bool) -> Vec<u8> {
                 ("bytes".into(), JsonValue::Str(query_bytes)),
             ]),
         ),
-        ("schema".into(), JsonValue::Str(BUNDLE_SCHEMA_VERSION.into())),
+        (
+            "schema".into(),
+            JsonValue::Str(BUNDLE_SCHEMA_VERSION.into()),
+        ),
     ];
     if with_review {
         entries.push((
@@ -223,7 +240,11 @@ fn specimen_parses() {
     assert!(!validated.bundle.flags.hardware_safety_signoff);
     assert!(!validated.bundle.flags.sim_to_real_certified);
     assert_eq!(
-        validated.bundle.review.as_ref().map(|r| r.equations_reviewed),
+        validated
+            .bundle
+            .review
+            .as_ref()
+            .map(|r| r.equations_reviewed),
         Some(false)
     );
 }
@@ -259,7 +280,11 @@ fn flag_true_rejects() {
         "sim_to_real_certified",
     ] {
         let mut doc = load_stance_json();
-        obj_set(obj_get_mut(&mut doc, "authorization"), flag, JsonValue::Bool(true));
+        obj_set(
+            obj_get_mut(&mut doc, "authorization"),
+            flag,
+            JsonValue::Bool(true),
+        );
         let bytes = recompute_single_merkle_and_serialize(&mut doc);
         let err = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS).unwrap_err();
         assert_eq!(err.rule, RuleId::FlagsTrue);
@@ -314,7 +339,12 @@ fn ka_216_missing_flag_rejects_and_every_golden_has_three_false_flags() {
             "hardware_safety_signoff",
             "sim_to_real_certified",
         ] {
-            assert_eq!(flags.get(flag), Some(&JsonValue::Bool(false)), "{flag} in {}", path.display());
+            assert_eq!(
+                flags.get(flag),
+                Some(&JsonValue::Bool(false)),
+                "{flag} in {}",
+                path.display()
+            );
         }
     }
 }
@@ -369,7 +399,10 @@ fn moment_as_torque_rejects() {
     // Passing planar first moment (60, 30) in proof.payload.torque where 3D (30, -60, 0) N*m is expected.
     let mut doc = load_stance_json();
     let bad_torque = JsonValue::Obj(vec![
-        ("frame".into(), JsonValue::Str("footprint centre, +z up".into())),
+        (
+            "frame".into(),
+            JsonValue::Str("footprint centre, +z up".into()),
+        ),
         ("origin".into(), JsonValue::Str("footprint centre".into())),
         ("quantity".into(), JsonValue::Str("first-moment".into())),
         ("sign".into(), JsonValue::Str("+z up right-hand".into())),
@@ -377,8 +410,14 @@ fn moment_as_torque_rejects() {
         (
             "value".into(),
             JsonValue::Arr(vec![
-                JsonValue::Arr(vec![JsonValue::Str("60".into()), JsonValue::Str("1".into())]),
-                JsonValue::Arr(vec![JsonValue::Str("30".into()), JsonValue::Str("1".into())]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("60".into()),
+                    JsonValue::Str("1".into()),
+                ]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("30".into()),
+                    JsonValue::Str("1".into()),
+                ]),
             ]),
         ),
     ]);
@@ -396,7 +435,10 @@ fn moment_as_torque_rejects() {
     // Even when relabeled quantity="torque" with 3D (60, 30, 0), +z up sign convention catches it.
     let mut doc2 = load_stance_json();
     let wrong_sign = JsonValue::Obj(vec![
-        ("frame".into(), JsonValue::Str("footprint centre, +z up".into())),
+        (
+            "frame".into(),
+            JsonValue::Str("footprint centre, +z up".into()),
+        ),
         ("origin".into(), JsonValue::Str("footprint centre".into())),
         ("quantity".into(), JsonValue::Str("torque".into())),
         ("sign".into(), JsonValue::Str("+z up right-hand".into())),
@@ -404,8 +446,14 @@ fn moment_as_torque_rejects() {
         (
             "value".into(),
             JsonValue::Arr(vec![
-                JsonValue::Arr(vec![JsonValue::Str("60".into()), JsonValue::Str("1".into())]),
-                JsonValue::Arr(vec![JsonValue::Str("30".into()), JsonValue::Str("1".into())]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("60".into()),
+                    JsonValue::Str("1".into()),
+                ]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("30".into()),
+                    JsonValue::Str("1".into()),
+                ]),
                 JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())]),
             ]),
         ),
@@ -461,7 +509,10 @@ fn rational_negative_denominator_rejects() {
     obj_set(
         obj_get_mut(obj_get_mut(&mut doc, "domain"), "cell"),
         "lo",
-        JsonValue::Arr(vec![JsonValue::Str("3".into()), JsonValue::Str("-14".into())]),
+        JsonValue::Arr(vec![
+            JsonValue::Str("3".into()),
+            JsonValue::Str("-14".into()),
+        ]),
     );
     let bytes = recompute_single_merkle_and_serialize(&mut doc);
     let err = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS).unwrap_err();
@@ -489,7 +540,11 @@ fn merkle_root_recomputed() {
     let slices: Vec<&[u8]> = files.iter().map(Vec::as_slice).collect();
     let summary = verify_bundle_set_bytes(&slices, false).expect("six-entry set must verify");
     assert!(summary.merkle_recomputed);
-    assert!(summary.rejection.is_none(), "unexpected set rejection: {:?}", summary.rejection);
+    assert!(
+        summary.rejection.is_none(),
+        "unexpected set rejection: {:?}",
+        summary.rejection
+    );
     assert_eq!(summary.level_widths, vec![6, 3, 2, 1]);
 
     // Single bundle alone reports recomputed = false (does not fail on set root).
@@ -517,7 +572,12 @@ fn open_threshold_roundtrip() {
     let bytes = load_golden("docking_open_threshold.frobcert");
     let validated = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS)
         .expect("docking open threshold (eps < 5/16 at U = 3/4) must validate");
-    let cb = validated.bundle.claim.cost_bounds.as_ref().expect("cost_bounds");
+    let cb = validated
+        .bundle
+        .claim
+        .cost_bounds
+        .as_ref()
+        .expect("cost_bounds");
     assert!(!cb.attained);
     assert!(cb.strict);
     assert_eq!(cb.bound.as_ref().unwrap().to_slash_string(), "5/16");
@@ -535,7 +595,12 @@ fn attained_minimum_requires_lower_bound() {
     let bytes = load_golden("stance_inclusion.frobcert");
     let validated = validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS)
         .expect("attained minimum with matching lower bound must pass");
-    let cb = validated.bundle.claim.cost_bounds.as_ref().expect("cost_bounds");
+    let cb = validated
+        .bundle
+        .claim
+        .cost_bounds
+        .as_ref()
+        .expect("cost_bounds");
     assert!(cb.attained);
     assert_eq!(cb.incumbent.as_ref().unwrap().to_slash_string(), "3/14");
     assert_eq!(cb.lower_bound.as_ref().unwrap().to_slash_string(), "3/14");
@@ -587,7 +652,9 @@ fn merkle_change_one_entry_changes_root() {
     let modified = verify_bundle_set_bytes(&mod_slices, false).unwrap();
     assert!(modified.merkle_recomputed);
     assert_ne!(modified.merkle_root.as_deref(), Some(orig_root.as_str()));
-    let rej = modified.rejection.expect("mutated set must fail hash.merkle-root");
+    let rej = modified
+        .rejection
+        .expect("mutated set must fail hash.merkle-root");
     assert_eq!(rej.rule, RuleId::HashMerkleRoot);
 }
 
@@ -681,7 +748,10 @@ fn equations_missing_rejects() {
 
     // Absent primitive_equations key -> side.equations-missing (FROB-REF-829).
     let mut doc2 = load_stance_json();
-    assert!(obj_remove(obj_get_mut(&mut doc2, "proof"), "primitive_equations"));
+    assert!(obj_remove(
+        obj_get_mut(&mut doc2, "proof"),
+        "primitive_equations"
+    ));
     let bytes2 = recompute_single_merkle_and_serialize(&mut doc2);
     let err2 = validate_bundle_bytes(&bytes2, None, &COMPILED_LIMITS).unwrap_err();
     assert_eq!(err2.rule, RuleId::SideEquationsMissing);
@@ -709,11 +779,17 @@ fn minimum_without_lower_bound_rejects() {
             ("attained".into(), JsonValue::Bool(true)),
             (
                 "incumbent".into(),
-                JsonValue::Arr(vec![JsonValue::Str("5".into()), JsonValue::Str("16".into())]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("5".into()),
+                    JsonValue::Str("16".into()),
+                ]),
             ),
             (
                 "lower_bound".into(),
-                JsonValue::Arr(vec![JsonValue::Str("5".into()), JsonValue::Str("16".into())]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("5".into()),
+                    JsonValue::Str("16".into()),
+                ]),
             ),
             ("strict".into(), JsonValue::Bool(true)),
             ("unit".into(), JsonValue::Str("m".into())),
@@ -732,7 +808,10 @@ fn mass_without_weighting_rejects() {
         "unresolved_mass",
         JsonValue::Obj(vec![(
             "value".into(),
-            JsonValue::Arr(vec![JsonValue::Str("1".into()), JsonValue::Str("10".into())]),
+            JsonValue::Arr(vec![
+                JsonValue::Str("1".into()),
+                JsonValue::Str("10".into()),
+            ]),
         )]),
     );
     let bytes = recompute_single_merkle_and_serialize(&mut doc);
@@ -753,7 +832,10 @@ fn interval_without_declaration_rejects() {
             ),
             (
                 "lo".into(),
-                JsonValue::Arr(vec![JsonValue::Str("3".into()), JsonValue::Str("14".into())]),
+                JsonValue::Arr(vec![
+                    JsonValue::Str("3".into()),
+                    JsonValue::Str("14".into()),
+                ]),
             ),
         ]),
     );
@@ -818,7 +900,11 @@ fn golden_files_roundtrip() {
     let mut files = Vec::new();
     collect_frobcert_files(&golden_dir(), &mut files);
     files.sort();
-    assert_eq!(files.len(), 8, "expected 8 golden bundles (stance, docking, 6-entry)");
+    assert_eq!(
+        files.len(),
+        8,
+        "expected 8 golden bundles (stance, docking, 6-entry)"
+    );
 
     for p in &files {
         let bytes = fs::read(p).unwrap();
@@ -863,7 +949,10 @@ fn review_true_with_wrong_digest_rejects() {
         JsonValue::Obj(vec![
             ("equations_digest".into(), JsonValue::Str("0".repeat(64))),
             ("equations_reviewed".into(), JsonValue::Bool(true)),
-            ("review_record".into(), JsonValue::Str(format!("rec:{}", "1".repeat(64)))),
+            (
+                "review_record".into(),
+                JsonValue::Str(format!("rec:{}", "1".repeat(64))),
+            ),
             ("scope".into(), JsonValue::Str("stance-family".into())),
         ]),
     );
@@ -876,7 +965,11 @@ fn review_true_with_wrong_digest_rejects() {
 #[test]
 fn review_true_with_matching_digest_accepts() {
     let mut doc = load_stance_json();
-    let eq_val = doc.get("proof").unwrap().get("primitive_equations").unwrap();
+    let eq_val = doc
+        .get("proof")
+        .unwrap()
+        .get("primitive_equations")
+        .unwrap();
     let eq_digest = blake3::hash_hex(serialize_canonical(eq_val).as_bytes());
     obj_set(
         &mut doc,
@@ -884,7 +977,10 @@ fn review_true_with_matching_digest_accepts() {
         JsonValue::Obj(vec![
             ("equations_digest".into(), JsonValue::Str(eq_digest.clone())),
             ("equations_reviewed".into(), JsonValue::Bool(true)),
-            ("review_record".into(), JsonValue::Str(format!("rec:{}", "a".repeat(64)))),
+            (
+                "review_record".into(),
+                JsonValue::Str(format!("rec:{}", "a".repeat(64))),
+            ),
             ("scope".into(), JsonValue::Str("stance-family".into())),
         ]),
     );
@@ -904,7 +1000,10 @@ fn review_true_without_digest_rejects() {
         "review",
         JsonValue::Obj(vec![
             ("equations_reviewed".into(), JsonValue::Bool(true)),
-            ("review_record".into(), JsonValue::Str(format!("rec:{}", "a".repeat(64)))),
+            (
+                "review_record".into(),
+                JsonValue::Str(format!("rec:{}", "a".repeat(64))),
+            ),
             ("scope".into(), JsonValue::Str("stance-family".into())),
         ]),
     );
@@ -927,7 +1026,12 @@ fn unknown_kind_consistent_hashes_rejects() {
     let bytes = recompute_single_merkle_and_serialize(&mut doc);
     let report = audit_bytes(&bytes);
     match report.verdict {
-        Verdict::Reject { rule, refusal, path, .. } => {
+        Verdict::Reject {
+            rule,
+            refusal,
+            path,
+            ..
+        } => {
             assert_eq!(rule, RuleId::KindUnknown.as_str());
             assert_eq!(refusal, Some(REFUSAL_UNKNOWN_PROOF_KIND));
             assert_eq!(path, "proof.kind");
@@ -953,12 +1057,23 @@ fn policy_class_mismatch_rejects() {
     // Under --features gauntlet-mutations,nc-omit-policy-class this test MUST FAIL.
     let bytes = load_golden("stance_inclusion.frobcert");
     let doc = load_stance_json();
-    let embedded_q_str = doc.get("query").unwrap().get("bytes").unwrap().as_str().unwrap();
+    let embedded_q_str = doc
+        .get("query")
+        .unwrap()
+        .get("bytes")
+        .unwrap()
+        .as_str()
+        .unwrap();
 
     // This schematic fixture passes generic rules; the implemented LP checker
     // must still refuse its unsupported broad family and cost claim.
     validate_bundle_bytes(&bytes, Some(embedded_q_str.as_bytes()), &COMPILED_LIMITS).unwrap();
-    let own_rep = audit_bytes_with_query(&bytes, Some(embedded_q_str.as_bytes()), COMPILED_LIMITS, false);
+    let own_rep = audit_bytes_with_query(
+        &bytes,
+        Some(embedded_q_str.as_bytes()),
+        COMPILED_LIMITS,
+        false,
+    );
     assert!(
         matches!(own_rep.verdict, Verdict::Reject { .. }),
         "a schematic schema fixture must not establish a mission claim, got {:?}",
@@ -976,7 +1091,12 @@ fn policy_class_mismatch_rejects() {
 
     let rep = audit_bytes_with_query(&bytes, Some(&late_q_bytes), COMPILED_LIMITS, false);
     match rep.verdict {
-        Verdict::Reject { rule, refusal, path, .. } => {
+        Verdict::Reject {
+            rule,
+            refusal,
+            path,
+            ..
+        } => {
             assert_eq!(rule, RuleId::QueryPolicyClass.as_str());
             assert_eq!(refusal, Some(REFUSAL_QUERY_MISMATCH));
             assert_eq!(path, "plant.policy_class");
@@ -1037,7 +1157,9 @@ fn not_implemented_kind_runs_generic_rules() {
             assert_eq!(rule, RuleId::QueryPrefix.as_str());
             assert_eq!(refusal, Some(REFUSAL_QUERY_MISMATCH));
         }
-        other => panic!("not-implemented kind with generic defect must Reject(query.prefix), got {other:?}"),
+        other => panic!(
+            "not-implemented kind with generic defect must Reject(query.prefix), got {other:?}"
+        ),
     }
 }
 
@@ -1174,7 +1296,11 @@ fn golden_mutants_manifest_all_match() {
     }
     flush(&mut rows, &mut file, &mut rule, &mut refusal, &mut path);
 
-    assert!(rows.len() >= 20, "expected >= 20 generic mutants, found {}", rows.len());
+    assert!(
+        rows.len() >= 20,
+        "expected >= 20 generic mutants, found {}",
+        rows.len()
+    );
     for (fname, exp_rule, exp_refusal, exp_path) in rows {
         let bytes = fs::read(mut_dir.join(&fname))
             .unwrap_or_else(|e| panic!("missing mutant {fname}: {e}"));
@@ -1217,7 +1343,10 @@ fn unresolved_mass_rejects_arbitrary_object_and_out_of_range_interval() {
         obj_get_mut(&mut doc, "claim"),
         "unresolved_mass",
         JsonValue::Obj(vec![
-            ("value".into(), JsonValue::Obj(vec![("foo".into(), JsonValue::Str("bar".into()))])),
+            (
+                "value".into(),
+                JsonValue::Obj(vec![("foo".into(), JsonValue::Str("bar".into()))]),
+            ),
             ("weighting".into(), JsonValue::Str("uniform".into())),
         ]),
     );
@@ -1235,10 +1364,22 @@ fn unresolved_mass_rejects_arbitrary_object_and_out_of_range_interval() {
             (
                 "value".into(),
                 JsonValue::Obj(vec![
-                    ("hi".into(), JsonValue::Arr(vec![JsonValue::Str("3".into()), JsonValue::Str("2".into())])),
+                    (
+                        "hi".into(),
+                        JsonValue::Arr(vec![
+                            JsonValue::Str("3".into()),
+                            JsonValue::Str("2".into()),
+                        ]),
+                    ),
                     ("impl".into(), JsonValue::Str("frob-cert/dyadic-1".into())),
                     ("kind".into(), JsonValue::Str("interval".into())),
-                    ("lo".into(), JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())])),
+                    (
+                        "lo".into(),
+                        JsonValue::Arr(vec![
+                            JsonValue::Str("0".into()),
+                            JsonValue::Str("1".into()),
+                        ]),
+                    ),
                     ("precision".into(), JsonValue::Int(64)),
                 ]),
             ),
@@ -1259,10 +1400,22 @@ fn unresolved_mass_rejects_arbitrary_object_and_out_of_range_interval() {
             (
                 "value".into(),
                 JsonValue::Obj(vec![
-                    ("hi".into(), JsonValue::Arr(vec![JsonValue::Str("1".into()), JsonValue::Str("4".into())])),
+                    (
+                        "hi".into(),
+                        JsonValue::Arr(vec![
+                            JsonValue::Str("1".into()),
+                            JsonValue::Str("4".into()),
+                        ]),
+                    ),
                     ("impl".into(), JsonValue::Str("frob-cert/dyadic-1".into())),
                     ("kind".into(), JsonValue::Str("interval".into())),
-                    ("lo".into(), JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())])),
+                    (
+                        "lo".into(),
+                        JsonValue::Arr(vec![
+                            JsonValue::Str("0".into()),
+                            JsonValue::Str("1".into()),
+                        ]),
+                    ),
                     ("precision".into(), JsonValue::Int(64)),
                 ]),
             ),
@@ -1308,7 +1461,10 @@ fn nested_rationals_supports_slash_form_and_rejects_unreduced_slash() {
     obj_set(
         obj_get_mut(obj_get_mut(&mut doc, "proof"), "payload"),
         "multipliers",
-        JsonValue::Arr(vec![JsonValue::Str("1/2".into()), JsonValue::Str("3/4".into())]),
+        JsonValue::Arr(vec![
+            JsonValue::Str("1/2".into()),
+            JsonValue::Str("3/4".into()),
+        ]),
     );
     let bytes = recompute_single_merkle_and_serialize(&mut doc);
     assert!(validate_bundle_bytes(&bytes, None, &COMPILED_LIMITS).is_ok());
@@ -1317,7 +1473,10 @@ fn nested_rationals_supports_slash_form_and_rejects_unreduced_slash() {
     obj_set(
         obj_get_mut(obj_get_mut(&mut bad, "proof"), "payload"),
         "multipliers",
-        JsonValue::Arr(vec![JsonValue::Str("1/2".into()), JsonValue::Str("2/4".into())]),
+        JsonValue::Arr(vec![
+            JsonValue::Str("1/2".into()),
+            JsonValue::Str("2/4".into()),
+        ]),
     );
     let bad_bytes = recompute_single_merkle_and_serialize(&mut bad);
     let err = validate_bundle_bytes(&bad_bytes, None, &COMPILED_LIMITS).unwrap_err();
@@ -1360,7 +1519,10 @@ fn make_accepting_ldlt_doc(diag_a: i64, class_label: &str) -> JsonValue {
                 ),
             ]),
         ),
-        ("chart".into(), JsonValue::Str("fixed matrix instance".into())),
+        (
+            "chart".into(),
+            JsonValue::Str("fixed matrix instance".into()),
+        ),
     ]);
     let policy_class = JsonValue::Obj(vec![
         ("kind".into(), JsonValue::Str("fixed-matrix".into())),
@@ -1373,7 +1535,10 @@ fn make_accepting_ldlt_doc(diag_a: i64, class_label: &str) -> JsonValue {
         ("model".into(), JsonValue::Str("matrix:synthetic".into())),
         ("policy_class".into(), policy_class),
         ("quantifiers".into(), JsonValue::Arr(vec![])),
-        ("schema".into(), JsonValue::Str("frob.kernel.query/1".into())),
+        (
+            "schema".into(),
+            JsonValue::Str("frob.kernel.query/1".into()),
+        ),
         (
             "statement".into(),
             JsonValue::Obj(vec![
@@ -1475,7 +1640,10 @@ fn make_accepting_ldlt_doc(diag_a: i64, class_label: &str) -> JsonValue {
                 ("bytes".into(), JsonValue::Str(query_bytes)),
             ]),
         ),
-        ("schema".into(), JsonValue::Str(BUNDLE_SCHEMA_VERSION.into())),
+        (
+            "schema".into(),
+            JsonValue::Str(BUNDLE_SCHEMA_VERSION.into()),
+        ),
     ];
     entries.sort_by(|(a, _), (b, _)| a.cmp(b));
     JsonValue::Obj(entries)
@@ -1568,12 +1736,18 @@ fn set_scope_six_leaf_accepting_tree_odd_carry_weakest_tested_and_order_invarian
 
     // Permuted order (Tested member moved to index 1): still accepts with identical root.
     let perm_indices = [3usize, 5, 0, 4, 1, 2];
-    let perm_slices: Vec<&[u8]> = perm_indices.iter().map(|&i| six_bytes[i].as_slice()).collect();
+    let perm_slices: Vec<&[u8]> = perm_indices
+        .iter()
+        .map(|&i| six_bytes[i].as_slice())
+        .collect();
     let perm_report = audit_set_with_query(&perm_slices, None, COMPILED_LIMITS, false);
     assert_eq!(perm_report.overall, "accept");
     let perm_set = perm_report.set.as_ref().expect("permuted set summary");
     assert!(perm_set.recomputed);
-    assert_eq!(perm_set.merkle_root.as_deref(), Some(expected_root.as_str()));
+    assert_eq!(
+        perm_set.merkle_root.as_deref(),
+        Some(expected_root.as_str())
+    );
     assert_eq!(perm_set.level_widths, vec![6, 3, 2, 1]);
     assert_eq!(perm_set.class, Some(Class::Tested));
     assert_eq!(perm_set.weakest_entry, Some(1));
@@ -1596,7 +1770,10 @@ fn set_scope_six_leaf_accepting_tree_odd_carry_weakest_tested_and_order_invarian
     assert!(mut_set.recomputed);
     assert_ne!(mut_set.merkle_root.as_deref(), Some(expected_root.as_str()));
     assert_eq!(mut_set.rule, Some(RuleId::HashMerkleRoot.as_str()));
-    assert_eq!(mut_set.path.as_deref(), Some("bundles[0].lineage.merkle_root"));
+    assert_eq!(
+        mut_set.path.as_deref(),
+        Some("bundles[0].lineage.merkle_root")
+    );
 
     let mut_schema = verify_bundle_set_bytes_with_query(&mutated_slices, None, false)
         .expect("returns summary with root mismatch rejection");
@@ -1636,13 +1813,21 @@ fn set_scope_rejects_duplicates_mismatched_roots_unknown_schema_and_schemaless_i
     assert_eq!(single.reports[0].verdict, Verdict::Accept);
     let single_set = single.set.as_ref().expect("singleton set summary");
     assert!(!single_set.recomputed);
-    assert_eq!(single_set.merkle_root.as_deref(), Some(b1_declared.as_str()));
+    assert_eq!(
+        single_set.merkle_root.as_deref(),
+        Some(b1_declared.as_str())
+    );
     assert_eq!(single_set.level_widths, vec![1]);
     assert_eq!(single_set.class, Some(Class::Certified));
     assert!(single_set.rule.is_none());
 
     // 2. Pure duplicate set rejects with hash.merkle-duplicate.
-    let dup = audit_set_with_query(&[b1.as_slice(), b1.as_slice()], None, COMPILED_LIMITS, false);
+    let dup = audit_set_with_query(
+        &[b1.as_slice(), b1.as_slice()],
+        None,
+        COMPILED_LIMITS,
+        false,
+    );
     assert_eq!(dup.overall, "reject");
     let dup_set = dup.set.as_ref().expect("dup set summary");
     assert!(!dup_set.recomputed);
@@ -1653,7 +1838,12 @@ fn set_scope_rejects_duplicates_mismatched_roots_unknown_schema_and_schemaless_i
     assert_eq!(dup_schema_err.rule, RuleId::HashMerkleDuplicate);
 
     // 3. Two individually valid leaves with mismatched declared roots reject with hash.merkle-root.
-    let pair = audit_set_with_query(&[b1.as_slice(), b2.as_slice()], None, COMPILED_LIMITS, false);
+    let pair = audit_set_with_query(
+        &[b1.as_slice(), b2.as_slice()],
+        None,
+        COMPILED_LIMITS,
+        false,
+    );
     assert_eq!(pair.overall, "reject");
     let pair_set = pair.set.as_ref().expect("pair set summary");
     assert!(pair_set.recomputed);
@@ -1878,4 +2068,165 @@ fn offered_query_and_canonical_only_scope_contract() {
     assert_eq!(dup_q_schema.rule, RuleId::QueryMismatch);
     assert_eq!(dup_q_schema.refusal, Some(REFUSAL_QUERY_MISMATCH));
     assert_eq!(dup_q_schema.path, "bundles[0].query.bytes");
+}
+
+#[test]
+fn query_assumption_class_domain_metadata_and_caller_bigint_limits_are_enforced() {
+    use frob_cert::audit_bytes_with_options;
+    use frob_cert::json::parse_canonical;
+    use frob_cert::limits::Limits;
+
+    // 1. Stripping or upgrading an Estimated class on a query assumption must reject (never bypass Rule 6).
+    let mut doc = make_accepting_ldlt_doc(2, "Certified");
+    let q_str = doc
+        .get("query")
+        .and_then(|q| q.get("bytes"))
+        .and_then(JsonValue::as_str)
+        .expect("query bytes")
+        .to_owned();
+    let mut q_val = parse_canonical(q_str.as_bytes(), &COMPILED_LIMITS).unwrap();
+    obj_set(
+        &mut q_val,
+        "assumptions",
+        JsonValue::Arr(vec![JsonValue::Obj(vec![
+            ("class".into(), JsonValue::Str("Estimated".into())),
+            ("id".into(), JsonValue::Str("mass-model".into())),
+            ("survives".into(), JsonValue::Str("grow".into())),
+            ("value".into(), JsonValue::Str("fit".into())),
+        ])]),
+    );
+    let q_bytes = serialize_canonical(&q_val);
+    let q_hash = frob_cert::blake3::hash_hex(q_bytes.as_bytes());
+    obj_set(
+        obj_get_mut(&mut doc, "query"),
+        "bytes",
+        JsonValue::Str(q_bytes.clone()),
+    );
+    obj_set(
+        obj_get_mut(&mut doc, "query"),
+        "blake3",
+        JsonValue::Str(q_hash),
+    );
+    // Bundle strips "class" from the matching assumption.
+    obj_set(
+        &mut doc,
+        "assumptions",
+        JsonValue::Arr(vec![JsonValue::Obj(vec![
+            ("id".into(), JsonValue::Str("mass-model".into())),
+            ("survives".into(), JsonValue::Str("grow".into())),
+            ("value".into(), JsonValue::Str("fit".into())),
+        ])]),
+    );
+    let bytes_stripped = recompute_single_merkle_and_serialize(&mut doc);
+    let rep_stripped = audit_bytes_with_query(
+        &bytes_stripped,
+        Some(q_bytes.as_bytes()),
+        COMPILED_LIMITS,
+        false,
+    );
+    assert!(
+        matches!(
+            rep_stripped.verdict,
+            Verdict::Reject { rule, .. } if rule == RuleId::QueryAssumptions.as_str()
+        ),
+        "dropping query assumption class must reject, got {:?}",
+        rep_stripped.verdict
+    );
+
+    // 2. Contradictory domain metadata (e.g. unit / cell.topology) between query and bundle must reject.
+    let mut dom_doc = make_accepting_ldlt_doc(2, "Certified");
+    let dom_q_str = dom_doc
+        .get("query")
+        .and_then(|q| q.get("bytes"))
+        .and_then(JsonValue::as_str)
+        .expect("query bytes")
+        .to_owned();
+    let mut dom_q_val = parse_canonical(dom_q_str.as_bytes(), &COMPILED_LIMITS).unwrap();
+    obj_set(
+        obj_get_mut(&mut dom_q_val, "domain"),
+        "unit",
+        JsonValue::Str("m".into()),
+    );
+    let dom_q_bytes = serialize_canonical(&dom_q_val);
+    let dom_q_hash = frob_cert::blake3::hash_hex(dom_q_bytes.as_bytes());
+    obj_set(
+        obj_get_mut(&mut dom_doc, "query"),
+        "bytes",
+        JsonValue::Str(dom_q_bytes.clone()),
+    );
+    obj_set(
+        obj_get_mut(&mut dom_doc, "query"),
+        "blake3",
+        JsonValue::Str(dom_q_hash),
+    );
+    obj_set(
+        obj_get_mut(&mut dom_doc, "domain"),
+        "unit",
+        JsonValue::Str("mm".into()),
+    );
+    let bytes_dom = recompute_single_merkle_and_serialize(&mut dom_doc);
+    let rep_dom = audit_bytes_with_query(
+        &bytes_dom,
+        Some(dom_q_bytes.as_bytes()),
+        COMPILED_LIMITS,
+        false,
+    );
+    assert!(
+        matches!(
+            rep_dom.verdict,
+            Verdict::Reject { rule, .. } if rule == RuleId::QueryDomain.as_str()
+        ),
+        "contradictory domain unit must reject with QueryDomain, got {:?}",
+        rep_dom.verdict
+    );
+
+    // 3. Caller-supplied Limits::max_bigint_bits must reject oversized rationals in domain.cell.hi.
+    let mut lim_doc = make_accepting_ldlt_doc(2, "Certified");
+    let big_hi = JsonValue::Arr(vec![
+        JsonValue::Str("1000000000000".into()),
+        JsonValue::Str("1".into()),
+    ]);
+    let lim_q_str = lim_doc
+        .get("query")
+        .and_then(|q| q.get("bytes"))
+        .and_then(JsonValue::as_str)
+        .expect("query bytes")
+        .to_owned();
+    let mut lim_q_val = parse_canonical(lim_q_str.as_bytes(), &COMPILED_LIMITS).unwrap();
+    obj_set(
+        obj_get_mut(obj_get_mut(&mut lim_q_val, "domain"), "cell"),
+        "hi",
+        big_hi.clone(),
+    );
+    let lim_q_bytes = serialize_canonical(&lim_q_val);
+    let lim_q_hash = frob_cert::blake3::hash_hex(lim_q_bytes.as_bytes());
+    obj_set(
+        obj_get_mut(&mut lim_doc, "query"),
+        "bytes",
+        JsonValue::Str(lim_q_bytes),
+    );
+    obj_set(
+        obj_get_mut(&mut lim_doc, "query"),
+        "blake3",
+        JsonValue::Str(lim_q_hash),
+    );
+    obj_set(
+        obj_get_mut(obj_get_mut(&mut lim_doc, "domain"), "cell"),
+        "hi",
+        big_hi,
+    );
+    let bytes_lim = recompute_single_merkle_and_serialize(&mut lim_doc);
+    let tight = Limits {
+        max_bigint_bits: 16,
+        ..COMPILED_LIMITS
+    };
+    let rep_lim = audit_bytes_with_options(&bytes_lim, tight, false);
+    assert!(
+        matches!(
+            rep_lim.verdict,
+            Verdict::Reject { rule, .. } if rule == RuleId::LimitsExceeded.as_str()
+        ),
+        "40-bit integer in domain.cell.hi under 16-bit limit must reject with LimitsExceeded, got {:?}",
+        rep_lim.verdict
+    );
 }

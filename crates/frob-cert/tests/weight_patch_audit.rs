@@ -941,4 +941,121 @@ mod payload_unit_tests {
         assert_eq!(err_entries.rule, RuleId::LimitsExceeded);
         assert_eq!(err_entries.refusal, None);
     }
+
+    #[test]
+    fn negative_betting_fraction_on_losing_patch_must_reject() {
+        use crate::{BundleFixture, Verdict, audit_bytes};
+
+        // Soundness regression: lambda = -1 on 8 consecutive losses (outcome = 0) yields
+        // (1 + (-1)*(0 - 1/2))^8 = (3/2)^8 > 20, which previously certified a 100%-losing patch!
+        let mut fix = BundleFixture::valid('a', "split-mu");
+        fix.step_count = 8;
+        fix.lam = (-1, 1);
+        fix.out = (0, 1);
+        let (bundle, _) = fix.build();
+        let rep = audit_bytes(bundle.as_bytes());
+        assert!(
+            matches!(
+                rep.verdict,
+                Verdict::Reject { rule, ref path, .. }
+                    if rule == RuleId::WeightPatchAuditCheckFailed.as_str()
+                        && path == "proof.payload.e_process_steps[0].lambda"
+            ),
+            "negative lambda must be rejected, got {:?}",
+            rep.verdict
+        );
+    }
+
+    #[test]
+    fn weight_patch_audit_rejects_out_of_scope_envelope_fields() {
+        use crate::{BundleFixture, Verdict, audit_bytes};
+        use frob_cert::blake3;
+        use frob_cert::json::{parse_canonical, serialize_canonical};
+
+        let (bundle, _) = BundleFixture::valid('a', "split-mu").build();
+        let base_doc = parse_canonical(bundle.as_bytes(), &COMPILED_LIMITS).unwrap();
+
+        let reseal = |mut doc: JsonValue| -> Vec<u8> {
+            if let JsonValue::Obj(ref mut entries) = doc {
+                for (k, v) in entries.iter_mut() {
+                    if k == "lineage" {
+                        set_field(v, "merkle_root", JsonValue::Str(String::new()));
+                    }
+                }
+            }
+            let root = blake3::hash_hex(serialize_canonical(&doc).as_bytes());
+            if let JsonValue::Obj(ref mut entries) = doc {
+                for (k, v) in entries.iter_mut() {
+                    if k == "lineage" {
+                        set_field(v, "merkle_root", JsonValue::Str(root.clone()));
+                    }
+                }
+            }
+            serialize_canonical(&doc).into_bytes()
+        };
+
+        // 1. Unchecked claim.cost_bounds must reject.
+        let mut with_cost = base_doc.clone();
+        if let JsonValue::Obj(ref mut entries) = with_cost {
+            for (k, v) in entries.iter_mut() {
+                if k == "claim" {
+                    set_field(
+                        v,
+                        "cost_bounds",
+                        JsonValue::Obj(vec![
+                            ("attained".into(), JsonValue::Bool(true)),
+                            (
+                                "gap".into(),
+                                JsonValue::Arr(vec![
+                                    JsonValue::Str("0".into()),
+                                    JsonValue::Str("1".into()),
+                                ]),
+                            ),
+                            (
+                                "incumbent".into(),
+                                JsonValue::Arr(vec![
+                                    JsonValue::Str("0".into()),
+                                    JsonValue::Str("1".into()),
+                                ]),
+                            ),
+                            (
+                                "lower_bound".into(),
+                                JsonValue::Arr(vec![
+                                    JsonValue::Str("0".into()),
+                                    JsonValue::Str("1".into()),
+                                ]),
+                            ),
+                            ("unit".into(), JsonValue::Str("N".into())),
+                        ]),
+                    );
+                }
+            }
+        }
+        let rep_cost = audit_bytes(&reseal(with_cost));
+        assert!(
+            matches!(rep_cost.verdict, Verdict::Reject { rule, .. } if rule == RuleId::KindOutOfScope.as_str()),
+            "unexpected verdict for cost_bounds: {:?}",
+            rep_cost.verdict
+        );
+
+        // 2. Unchecked proof.receipt must reject.
+        let mut with_receipt = base_doc;
+        if let JsonValue::Obj(ref mut entries) = with_receipt {
+            for (k, v) in entries.iter_mut() {
+                if k == "proof" {
+                    set_field(
+                        v,
+                        "receipt",
+                        JsonValue::Obj(vec![("fake".into(), JsonValue::Bool(true))]),
+                    );
+                }
+            }
+        }
+        let rep_rec = audit_bytes(&reseal(with_receipt));
+        assert!(
+            matches!(rep_rec.verdict, Verdict::Reject { rule, .. } if rule == RuleId::SchemaUnknownField.as_str()),
+            "unexpected verdict for proof.receipt: {:?}",
+            rep_rec.verdict
+        );
+    }
 }

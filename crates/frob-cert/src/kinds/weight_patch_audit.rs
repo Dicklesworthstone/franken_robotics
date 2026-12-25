@@ -399,6 +399,21 @@ fn check_outward_upper(
 fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
     ensure!(bundle.claim.kind == "qualification-receipt" => KindOutOfScope, "claim.kind",
         "weight-patch-audit v1 requires claim.kind == 'qualification-receipt'");
+    ensure!(bundle.claim.quantifiers.is_empty() => KindOutOfScope, "claim.quantifiers",
+        "weight-patch-audit v1 requires an empty quantifier prefix");
+    ensure!(bundle.claim.cost_bounds.is_none() => KindOutOfScope, "claim.cost_bounds",
+        "weight-patch-audit v1 does not check cost_bounds");
+    ensure!(bundle.claim.unresolved_mass.is_none() => KindOutOfScope, "claim.unresolved_mass",
+        "weight-patch-audit v1 does not check unresolved_mass");
+    ensure!(bundle.lineage.alpha_spend.is_empty() => KindOutOfScope, "lineage.alpha_spend",
+        "weight-patch-audit v1 does not permit lineage.alpha_spend");
+    ensure!(bundle.proof.side_conditions.is_empty() => SideConditionRejected, "proof.side_conditions",
+        "weight-patch-audit v1 does not permit unverified side_conditions");
+    ensure!(bundle.proof.required_side_conditions.is_empty() => SideConditionRejected,
+        "proof.required_side_conditions",
+        "weight-patch-audit v1 does not permit required_side_conditions");
+    ensure!(bundle.proof.equations_dag.is_none() => KindOutOfScope, "proof.equations_dag",
+        "weight-patch-audit v1 does not permit proof.equations_dag");
     ensure!(bundle.proof.primitive_equations.len() == 1 && bundle.proof.primitive_equations[0] == PRIMITIVE_EQUATION =>
         SideConditionRejected, "proof.primitive_equations",
         format!("expected the single primitive equation '{PRIMITIVE_EQUATION}'"));
@@ -523,7 +538,7 @@ pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSumma
         format!("held_out_regression ({held_out_reg}) exceeds max_regression ({max_reg})"));
 
     let alpha = req_rational(payload, "alpha", path, max_bits)?;
-    let (one, neg_one) = (Rational::one(), Rational::from_i64(-1));
+    let one = Rational::one();
     ensure!(alpha > Rational::zero() && alpha <= one => WeightPatchAuditCheckFailed,
         "proof.payload.alpha", "alpha must lie in (0, 1]");
     let declared_e_final = req_rational(payload, "declared_e_final", path, max_bits)?;
@@ -546,8 +561,8 @@ pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSumma
         closed(step, STEP_KEYS, &sp)?;
         let lam = req_rational(step, "lambda", &sp, max_bits)?;
         let out = req_rational(step, "outcome", &sp, max_bits)?;
-        ensure!(lam >= neg_one && lam <= one => WeightPatchAuditCheckFailed, format!("{sp}.lambda"),
-            "betting fraction lambda must lie in [-1, 1]");
+        ensure!(lam >= Rational::zero() && lam <= one => WeightPatchAuditCheckFailed, format!("{sp}.lambda"),
+            "betting fraction lambda must lie in [0, 1] for one-sided superiority null H0: E[y] <= 1/2");
         ensure!(out >= Rational::zero() && out <= one => WeightPatchAuditCheckFailed, format!("{sp}.outcome"),
             "paired outcome must lie in [0, 1]");
         let factor = out

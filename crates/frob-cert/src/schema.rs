@@ -544,7 +544,7 @@ pub fn validate_bundle_value(
         if finite_game_p || alias_pair_p {
             finite_game::validate_raw_domain(val.get("domain").unwrap(), "domain")?;
         }
-        Some(parse_domain(val.get("domain").unwrap(), "domain")?)
+        Some(parse_domain(val.get("domain").unwrap(), "domain", limits)?)
     };
     let (proof, raw_primitive_eqs) = parse_proof_structure(raw_proof)?;
     let checker = parse_checker(val.get("checker").unwrap())?;
@@ -552,14 +552,14 @@ pub fn validate_bundle_value(
     let lineage = parse_lineage(val.get("lineage").unwrap())?;
 
     if !bounded_profile {
-        validate_r5_intervals_in_value(&proof.payload, "proof.payload")?;
+        validate_r5_intervals_in_value(&proof.payload, "proof.payload", limits)?;
     }
     for (k, p) in [
         ("cost_bounds", "claim.cost_bounds"),
         ("unresolved_mass", "claim.unresolved_mass"),
     ] {
         if let Some(v) = claim_val.get(k) {
-            validate_r5_intervals_in_value(v, p)?;
+            validate_r5_intervals_in_value(v, p, limits)?;
         }
     }
     let actual_qhash = blake3::hash_hex(query.bytes.as_bytes());
@@ -637,19 +637,19 @@ pub fn validate_bundle_value(
         format!("proof kind {:?} v{} is disabled-pending-cause", proof.kind, proof.version));
 
     // RULE 4: Query match (FROB-REF-826).
-    let prebound_domain = (affine_lp || interval_box_p || finite_game_p || alias_pair_p)
-        .then(|| val.get("domain").unwrap());
+    let raw_domain = val.get("domain").unwrap();
+    let prebound_domain = affine_lp || interval_box_p || finite_game_p || alias_pair_p;
     let domain = match domain {
         Some(d) => d,
         None if interval_box_p => parse_bound_interval_box_domain(
-            val.get("domain").unwrap(),
+            raw_domain,
             &proof,
             query.bytes.as_bytes(),
             offered_query_bytes,
             limits,
         )?,
         None => parse_bound_lp_interval_domain(
-            val.get("domain").unwrap(),
+            raw_domain,
             &proof.payload,
             query.bytes.as_bytes(),
             offered_query_bytes,
@@ -669,13 +669,14 @@ pub fn validate_bundle_value(
         }
     }
     let q_bytes = offered_query_bytes.unwrap_or(query.bytes.as_bytes());
-    validate_query_match(
+    let mut query_assumptions = validate_query_match(
         q_bytes,
         &claim_basic,
         &domain,
         &assumptions,
         &plant,
         limits,
+        raw_domain,
         prebound_domain,
     )?;
     if kind_row.status() == KindStatus::Enabled {
@@ -689,21 +690,24 @@ pub fn validate_bundle_value(
                 | "lp-farkas"
                 | "finite-game"
                 | "alias-pair"
+                | "weight-patch-audit"
         ) {
             for key in ["equations_dag", "receipt"] {
                 ensure!(raw_proof.get(key).is_none() => SchemaUnknownField, format!("proof.{key}"),
                     "field is outside the implemented proof profile");
             }
         }
-        validate_query_match(
+        let embedded_assumptions = validate_query_match(
             query.bytes.as_bytes(),
             &claim_basic,
             &domain,
             &assumptions,
             &plant,
             limits,
+            raw_domain,
             prebound_domain,
         )?;
+        query_assumptions.extend(embedded_assumptions);
         let embedded = parse_query_json(query.bytes.as_bytes(), true, limits)?;
         if let Some(offered) = offered_query_bytes {
             let offered = parse_query_json(offered, false, limits)?;
@@ -718,7 +722,7 @@ pub fn validate_bundle_value(
         "proof.primitive_equations must be a non-empty list of non-empty equations (R2)");
     validate_side_conditions(kind_row, &proof)?;
     if !bounded_profile {
-        validate_typed_fields(&proof.payload, &definitions)?;
+        validate_typed_fields(&proof.payload, &definitions, limits)?;
     }
     let cost_bounds = validate_cost_bounds_opt(
         claim_val
@@ -729,6 +733,7 @@ pub fn validate_bundle_value(
         } else {
             "proof.payload.cost_bounds"
         },
+        limits,
     )?;
     let unresolved_mass = validate_unresolved_mass_opt(
         claim_val
@@ -739,6 +744,7 @@ pub fn validate_bundle_value(
         } else {
             "proof.payload.unresolved_mass"
         },
+        limits,
     )?;
     let mut claim = claim_basic;
     claim.cost_bounds = cost_bounds;
@@ -753,6 +759,12 @@ pub fn validate_bundle_value(
         if let Some(ic) = a.class {
             ensure!(claim.class <= ic => ClassAboveInput, format!("assumptions[{idx}].class"),
                 format!("claim class {} exceeds assumption {:?} class {ic}", claim.class, a.id));
+        }
+    }
+    for (idx, a) in query_assumptions.iter().enumerate() {
+        if let Some(ic) = a.class {
+            ensure!(claim.class <= ic => ClassAboveInput, format!("query.assumptions[{idx}].class"),
+                format!("claim class {} exceeds query assumption {:?} class {ic}", claim.class, a.id));
         }
     }
     if let Some(mc) = plant.model_class {
@@ -1218,23 +1230,39 @@ fn parse_plant(val: &JsonValue) -> Result<PlantRef, RuleRejection> {
     })
 }
 
-fn parse_rational_value(val: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
+fn parse_rational_value(
+    val: &JsonValue,
+    path: &str,
+    limits: &Limits,
+) -> Result<Rational, RuleRejection> {
     let map_err = |e: ArithError| match e {
         ArithError::LimitsExceeded { .. } => rej(RuleId::LimitsExceeded, path, e.to_string()),
         _ => rej(RuleId::NumRationalForm, path, e.to_string()),
     };
-    match val {
-        JsonValue::Arr(_) => val.parse_rational_pair().map_err(map_err),
-        JsonValue::Str(_) => val.parse_rational_slash().map_err(map_err),
-        _ => err(
-            RuleId::NumRationalForm,
-            path,
-            "expected exact rational pair [\"p\",\"q\"] or strict rational string",
-        ),
-    }
+    let r = match val {
+        JsonValue::Arr(_) => val.parse_rational_pair().map_err(map_err)?,
+        JsonValue::Str(_) => val.parse_rational_slash().map_err(map_err)?,
+        _ => {
+            return err(
+                RuleId::NumRationalForm,
+                path,
+                "expected exact rational pair [\"p\",\"q\"] or strict rational string",
+            );
+        }
+    };
+    let max_bits = limits.max_bigint_bits.min(COMPILED_LIMITS.max_bigint_bits);
+    r.num()
+        .check_limit(max_bits)
+        .and_then(|()| r.den().check_limit(max_bits))
+        .map_err(|e| rej(RuleId::LimitsExceeded, path, e.to_string()))?;
+    Ok(r)
 }
 
-fn parse_rational_coord_list(val: &JsonValue, path: &str) -> Result<Vec<Rational>, RuleRejection> {
+fn parse_rational_coord_list(
+    val: &JsonValue,
+    path: &str,
+    limits: &Limits,
+) -> Result<Vec<Rational>, RuleRejection> {
     let arr = val.as_arr().ok_or_else(|| {
         rej(
             RuleId::NumRationalForm,
@@ -1244,11 +1272,11 @@ fn parse_rational_coord_list(val: &JsonValue, path: &str) -> Result<Vec<Rational
     })?;
     ensure!(!arr.is_empty() => SchemaFieldType, path, "cell bound cannot be empty");
     if arr[0].as_str().is_some() {
-        return Ok(vec![parse_rational_value(val, path)?]);
+        return Ok(vec![parse_rational_value(val, path, limits)?]);
     }
     arr.iter()
         .enumerate()
-        .map(|(i, item)| parse_rational_value(item, &format!("{path}[{i}]")))
+        .map(|(i, item)| parse_rational_value(item, &format!("{path}[{i}]"), limits))
         .collect()
 }
 
@@ -1327,7 +1355,7 @@ fn parse_bound_lp_interval_domain(
     lp_farkas_interval::parse_bounded_domain(domain, limits)
 }
 
-fn parse_domain(val: &JsonValue, path: &str) -> Result<Domain, RuleRejection> {
+fn parse_domain(val: &JsonValue, path: &str, limits: &Limits) -> Result<Domain, RuleRejection> {
     req_obj(val, &["cell", "chart", "closed", "unit"], path)?;
     let chart = req_non_empty_str(val, "chart", &format!("{path}.chart"))?.into();
     let cp = format!("{path}.cell");
@@ -1348,8 +1376,8 @@ fn parse_domain(val: &JsonValue, path: &str) -> Result<Domain, RuleRejection> {
     )?;
     let lo_v = missing(cell, "lo", &format!("{cp}.lo"))?;
     let hi_v = missing(cell, "hi", &format!("{cp}.hi"))?;
-    let lo = parse_rational_coord_list(lo_v, &format!("{cp}.lo"))?;
-    let hi = parse_rational_coord_list(hi_v, &format!("{cp}.hi"))?;
+    let lo = parse_rational_coord_list(lo_v, &format!("{cp}.lo"), limits)?;
+    let hi = parse_rational_coord_list(hi_v, &format!("{cp}.hi"), limits)?;
     ensure!(lo.len() == hi.len() => SchemaFieldType, &cp,
         format!("domain.cell.lo dim {} != hi dim {}", lo.len(), hi.len()));
     for (i, (l, h)) in lo.iter().zip(&hi).enumerate() {
@@ -1590,7 +1618,11 @@ fn validate_authorization_flags(opt: Option<&JsonValue>) -> Result<NoAuthorizati
     })
 }
 
-fn validate_r5_intervals_in_value(val: &JsonValue, path: &str) -> Result<(), RuleRejection> {
+fn validate_r5_intervals_in_value(
+    val: &JsonValue,
+    path: &str,
+    limits: &Limits,
+) -> Result<(), RuleRejection> {
     match val {
         JsonValue::Obj(entries) => {
             if str_at(val, "kind") == Some("interval")
@@ -1612,6 +1644,7 @@ fn validate_r5_intervals_in_value(val: &JsonValue, path: &str) -> Result<(), Rul
                         )
                     })?,
                     &format!("{path}.lo"),
+                    limits,
                 )?;
                 let hi = parse_rational_value(
                     val.get("hi").ok_or_else(|| {
@@ -1622,6 +1655,7 @@ fn validate_r5_intervals_in_value(val: &JsonValue, path: &str) -> Result<(), Rul
                         )
                     })?,
                     &format!("{path}.hi"),
+                    limits,
                 )?;
                 ensure!(lo <= hi => NumIntervalDecl, path, "interval lower bound exceeds upper bound");
                 return Ok(());
@@ -1629,16 +1663,16 @@ fn validate_r5_intervals_in_value(val: &JsonValue, path: &str) -> Result<(), Rul
             for (k, v) in entries {
                 let cp = format!("{path}.{k}");
                 if k == "forces_newton" || k.starts_with("forces_newton_") || k == "multipliers" {
-                    validate_nested_rationals(v, &cp)?;
+                    validate_nested_rationals(v, &cp, limits)?;
                 } else {
-                    validate_r5_intervals_in_value(v, &cp)?;
+                    validate_r5_intervals_in_value(v, &cp, limits)?;
                 }
             }
             Ok(())
         }
         JsonValue::Arr(items) => {
             for (i, item) in items.iter().enumerate() {
-                validate_r5_intervals_in_value(item, &format!("{path}[{i}]"))?;
+                validate_r5_intervals_in_value(item, &format!("{path}[{i}]"), limits)?;
             }
             Ok(())
         }
@@ -1646,9 +1680,13 @@ fn validate_r5_intervals_in_value(val: &JsonValue, path: &str) -> Result<(), Rul
     }
 }
 
-fn validate_nested_rationals(val: &JsonValue, path: &str) -> Result<(), RuleRejection> {
+fn validate_nested_rationals(
+    val: &JsonValue,
+    path: &str,
+    limits: &Limits,
+) -> Result<(), RuleRejection> {
     if matches!(val, JsonValue::Str(_)) {
-        parse_rational_value(val, path)?;
+        parse_rational_value(val, path, limits)?;
         return Ok(());
     }
     let arr = val
@@ -1660,15 +1698,16 @@ fn validate_nested_rationals(val: &JsonValue, path: &str) -> Result<(), RuleReje
             .iter()
             .all(|x| x.as_str().is_some_and(|s| !s.contains('/')))
     {
-        parse_rational_value(val, path)?;
+        parse_rational_value(val, path, limits)?;
         return Ok(());
     }
     for (i, item) in arr.iter().enumerate() {
-        validate_nested_rationals(item, &format!("{path}[{i}]"))?;
+        validate_nested_rationals(item, &format!("{path}[{i}]"), limits)?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_query_match(
     offered_query_bytes: &[u8],
     claim: &ClaimStatement,
@@ -1676,25 +1715,26 @@ fn validate_query_match(
     assumptions: &[Assumption],
     plant: &PlantRef,
     limits: &Limits,
-    prebound_domain: Option<&JsonValue>,
-) -> Result<(), RuleRejection> {
+    raw_domain: &JsonValue,
+    prebound_domain: bool,
+) -> Result<Vec<Assumption>, RuleRejection> {
     let q_val = parse_query_json(offered_query_bytes, false, limits)?;
     ensure!(q_val.as_obj().is_some() => QueryMismatch, "query.bytes", "offered query must be a JSON object");
     let q_quantifiers = extract_query_quantifiers(&q_val)?;
     ensure!(q_quantifiers == claim.quantifiers => QueryPrefix, "claim.quantifiers",
         format!("bundle quantifier prefix {:?} does not match offered query prefix {q_quantifiers:?}", claim.quantifiers));
     let q_dom = qget(&q_val, "domain", RuleId::QueryDomain, "domain")?;
-    let dom_ok = match prebound_domain {
-        Some(raw) => same_canon(q_dom, raw),
-        None => {
-            parse_domain(q_dom, "offered_query.domain").map_err(|e| {
+    let dom_ok = if prebound_domain {
+        same_canon(q_dom, raw_domain)
+    } else {
+        same_canon(q_dom, raw_domain)
+            && parse_domain(q_dom, "offered_query.domain", limits).map_err(|e| {
                 rej(
                     RuleId::QueryDomain,
                     "domain",
                     format!("offered query domain invalid: {}", e.message),
                 )
             })? == *domain
-        }
     };
     ensure!(dom_ok => QueryDomain, "domain", "bundle domain does not match offered query domain");
     let q_av = qget(
@@ -1710,7 +1750,7 @@ fn validate_query_match(
             format!("offered query assumptions invalid: {}", e.message),
         )
     })?;
-    ensure!(assumption_sets_equal(assumptions, &q_assumptions) => QueryAssumptions, "assumptions",
+    ensure!(assumption_sets_compatible(assumptions, &q_assumptions) => QueryAssumptions, "assumptions",
         "bundle assumption set does not match offered query assumption set");
     if !crate::planted!(crate::planted::CATALOG, "nc-omit-policy-class") {
         let q_pc = qget(
@@ -1723,7 +1763,7 @@ fn validate_query_match(
         ensure!(plant.policy_class == recomp => QueryPolicyClass, "plant.policy_class",
             format!("bundle plant.policy_class {:?} does not match recomputed digest {recomp:?} of offered query policy_class", plant.policy_class));
     }
-    Ok(())
+    Ok(q_assumptions)
 }
 
 fn extract_query_quantifiers(q_val: &JsonValue) -> Result<Vec<String>, RuleRejection> {
@@ -1765,23 +1805,41 @@ fn extract_query_quantifiers(q_val: &JsonValue) -> Result<Vec<String>, RuleRejec
     Ok(out)
 }
 
-fn assumption_sets_equal(a: &[Assumption], b: &[Assumption]) -> bool {
-    if a.len() != b.len() {
+/// Check that `bundle_assumptions` match `query_assumptions` on core identity and never
+/// drop or weaken (upgrade) a `class` declared on a query assumption (bundle-side tightening
+/// from `None` to `Some(bc)` or `Some(qc)` to `Some(bc <= qc)` remains allowed).
+fn assumption_sets_compatible(
+    bundle_assumptions: &[Assumption],
+    query_assumptions: &[Assumption],
+) -> bool {
+    if bundle_assumptions.len() != query_assumptions.len() {
         return false;
     }
     let key = |x: &Assumption| {
         (
-            x.id.clone(),
-            x.survives,
-            x.value.as_ref().map(serialize_canonical),
-            x.blake3.clone(),
+            (
+                x.id.clone(),
+                x.survives,
+                x.value.as_ref().map(serialize_canonical),
+                x.blake3.clone(),
+            ),
+            x.class,
         )
     };
-    let (mut sa, mut sb): (Vec<_>, Vec<_>) =
-        (a.iter().map(key).collect(), b.iter().map(key).collect());
-    sa.sort();
+    let (mut sb, mut sq): (Vec<_>, Vec<_>) = (
+        bundle_assumptions.iter().map(key).collect(),
+        query_assumptions.iter().map(key).collect(),
+    );
     sb.sort();
-    sa == sb
+    sq.sort();
+    sb.iter().zip(sq.iter()).all(|((kb, cb), (kq, cq))| {
+        kb == kq
+            && match (cb, cq) {
+                (Some(bc), Some(qc)) => bc <= qc,
+                (None, Some(_)) => false,
+                (_, None) => true,
+            }
+    })
 }
 
 fn validate_side_conditions(kind_row: &KindRow, proof: &BundleProof) -> Result<(), RuleRejection> {
@@ -1806,7 +1864,11 @@ fn validate_side_conditions(kind_row: &KindRow, proof: &BundleProof) -> Result<(
     Ok(())
 }
 
-fn validate_typed_fields(payload: &JsonValue, defs: &Definitions) -> Result<(), RuleRejection> {
+fn validate_typed_fields(
+    payload: &JsonValue,
+    defs: &Definitions,
+    limits: &Limits,
+) -> Result<(), RuleRejection> {
     let Some(entries) = payload.as_obj() else {
         return Ok(());
     };
@@ -1827,6 +1889,7 @@ fn validate_typed_fields(payload: &JsonValue, defs: &Definitions) -> Result<(), 
                 2,
                 &["N*m", "N·m"],
                 defs,
+                limits,
             )
         })
         .transpose()?
@@ -1839,6 +1902,7 @@ fn validate_typed_fields(payload: &JsonValue, defs: &Definitions) -> Result<(), 
             3,
             &["N*m", "N·m"],
             defs,
+            limits,
         )?;
         if let Some([px, py]) = &fm
             && defs.frame.contains("+z up")
@@ -1900,6 +1964,7 @@ fn validate_typed_physical_vector(
     expected_dim: usize,
     allowed_units: &[&str],
     defs: &Definitions,
+    limits: &Limits,
 ) -> Result<Vec<Rational>, RuleRejection> {
     validate_typed_field_metadata(
         val,
@@ -1919,13 +1984,14 @@ fn validate_typed_physical_vector(
         format!("typed field {path:?} ({expected_quantity}) expects {expected_dim} components, got {}", arr.len()));
     arr.iter()
         .enumerate()
-        .map(|(i, item)| parse_rational_value(item, &format!("{path}.value[{i}]")))
+        .map(|(i, item)| parse_rational_value(item, &format!("{path}.value[{i}]"), limits))
         .collect()
 }
 
 fn validate_cost_bounds_opt(
     opt: Option<&JsonValue>,
     path: &str,
+    limits: &Limits,
 ) -> Result<Option<CostBounds>, RuleRejection> {
     let Some(val) = opt else { return Ok(None) };
     let entries = val.as_obj().ok_or_else(|| {
@@ -1977,6 +2043,7 @@ fn validate_cost_bounds_opt(
             val.get(k)
                 .ok_or_else(|| rej(RuleId::ClaimMinimumUnbounded, &p, msg))?,
             &p,
+            limits,
         )
     };
     if attained {
@@ -1995,7 +2062,7 @@ fn validate_cost_bounds_opt(
         let gap = match val.get("gap") {
             None => Some(Rational::zero()),
             Some(gv) => {
-                let g = parse_rational_value(gv, &format!("{path}.gap"))?;
+                let g = parse_rational_value(gv, &format!("{path}.gap"), limits)?;
                 ensure!(g.is_zero() => ClaimMinimumUnbounded, format!("{path}.gap"), "attained minimum must have zero gap");
                 Some(g)
             }
@@ -2043,6 +2110,7 @@ fn validate_cost_bounds_opt(
 fn validate_unresolved_mass_opt(
     opt: Option<&JsonValue>,
     path: &str,
+    limits: &Limits,
 ) -> Result<Option<UnresolvedMass>, RuleRejection> {
     let Some(val) = opt else { return Ok(None) };
     let entries = val.as_obj().ok_or_else(|| {
@@ -2084,12 +2152,20 @@ fn validate_unresolved_mass_opt(
                 .is_some_and(|p| p >= 1);
         ensure!(is_iv => SchemaFieldType, format!("{path}.value"),
             "unresolved_mass object value must be a declared R5 interval in [0, 1]");
-        let lo = parse_rational_value(value.get("lo").unwrap(), &format!("{path}.value.lo"))?;
-        let hi = parse_rational_value(value.get("hi").unwrap(), &format!("{path}.value.hi"))?;
+        let lo = parse_rational_value(
+            value.get("lo").unwrap(),
+            &format!("{path}.value.lo"),
+            limits,
+        )?;
+        let hi = parse_rational_value(
+            value.get("hi").unwrap(),
+            &format!("{path}.value.hi"),
+            limits,
+        )?;
         ensure!(lo <= hi && !lo.is_negative() && hi <= Rational::one() => SchemaFieldType,
             format!("{path}.value"), "unresolved_mass interval bounds must satisfy 0 <= lo <= hi <= 1");
     } else {
-        let r = parse_rational_value(value, &format!("{path}.value"))?;
+        let r = parse_rational_value(value, &format!("{path}.value"), limits)?;
         ensure!(!r.is_negative() && r <= Rational::one() => SchemaFieldType, format!("{path}.value"),
             "unresolved_mass probability value must lie in [0, 1]");
     }

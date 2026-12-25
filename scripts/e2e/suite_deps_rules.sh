@@ -520,6 +520,18 @@ print(",".join(changed) or "none")
 PY
 }
 
+# The registered control of each plant.
+_inv_control() {
+  case "$1" in
+    A) printf 'NC-2888' ;;
+    B) printf 'NC-2889' ;;
+    C) printf 'NC-2890' ;;
+    D) printf 'NC-2805' ;;
+    E) printf 'NC-2891' ;;
+    F) printf 'NC-2892' ;;
+  esac
+}
+
 # _inv_check_deps <letter> <expected rule> <text that one finding of that rule must contain>...
 _inv_check_deps() {
   local letter="$1" rule="$2"
@@ -546,7 +558,7 @@ PY
     PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
   fi
   e2e_assert_eq "plant_${letter}" "exit ${exit_code} ${rule} ${verdict}" "exit 2 ${rule} caught" \
-    --nc "NC-N33c-29-${letter}"
+    --nc "$(_inv_control "${letter}")"
   e2e_assert_eq "plant_${letter}_changes_no_other_check" "${changed}" "none"
 }
 
@@ -645,7 +657,7 @@ fi
 if [ "${E2E_LAST_EXIT}" -eq 101 ] && [ "${_inv_verdict}" = "caught" ]; then
   PLANTS_CAUGHT=$((PLANTS_CAUGHT + 1))
 fi
-e2e_assert_eq "plant_B" "exit ${E2E_LAST_EXIT} public_api ${_inv_verdict}" "exit 101 public_api caught" --nc "NC-N33c-29-B"
+e2e_assert_eq "plant_B" "exit ${E2E_LAST_EXIT} public_api ${_inv_verdict}" "exit 101 public_api caught" --nc "$(_inv_control B)"
 _inv_other_checks B
 e2e_assert_eq "plant_B_changes_no_other_check" "$(_inv_changed_checks B)" "none"
 

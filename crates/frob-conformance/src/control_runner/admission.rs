@@ -51,6 +51,8 @@ fn artifact_name(key: &str, artifact: &Path) -> bool {
         "FROB_REFEREE_TEST_BIN" => "referee",
         "FROB_LEDGER_TEST_BIN" => "ledger_forced_kill",
         "FROB_DEPS_SUITE_TEST_BIN" => "deps_suite",
+        "FROB_INV_SUITE_TEST_BIN" => "check_deps_inv_suite",
+        "FROB_PUBLIC_API_TEST_BIN" => "public_api",
         "FROB_GENERATED_TEST_BIN" => "check_generated",
         "FROB_DERIVE_CODEGEN_TEST_BIN" => "codegen",
         "FROB_MCP_CLUSTER_TEST_BIN" => "cluster_parity",
@@ -172,7 +174,7 @@ fn run(ctrl: &Control, text: &str) -> Result<ControlEval, String> {
     }
     let gate = match ctrl.id.as_str() {
         "NC-2790" => TOOLCHAIN,
-        "NC-2791" | "NC-2805" => ASUP,
+        "NC-2791" | "NC-2805" | "NC-2888" | "NC-2889" | "NC-2890" | "NC-2891" | "NC-2892" => ASUP,
         "NC-2792" | "NC-2793" | "NC-2796" | "NC-2797" | "NC-2798" => FSIM,
         "NC-2794" | "NC-2795" => FSQL,
         "NC-2846" => FSYM,
@@ -273,6 +275,31 @@ fn run(ctrl: &Control, text: &str) -> Result<ControlEval, String> {
             "same_version",
             "same_version_two_sources_fails",
         ),
+        ("INV-SUITE-02", "NC-2888") => exact(
+            "FROB_INV_SUITE_TEST_BIN",
+            "volatile_edge",
+            "check_deps_inv_suite::inv_suite_01_planted_volatile_edge",
+        ),
+        ("INV-SUITE-02", "NC-2889") => exact(
+            "FROB_PUBLIC_API_TEST_BIN",
+            "volatile_reexport",
+            "scanner_finds_every_kind_of_leak",
+        ),
+        ("INV-SUITE-02", "NC-2890") => exact(
+            "FROB_DEPS_SUITE_TEST_BIN",
+            "second_runtime",
+            "second_asupersync_by_path_fails",
+        ),
+        ("INV-SUITE-02", "NC-2891") => exact(
+            "FROB_DEPS_SUITE_TEST_BIN",
+            "unlisted_group",
+            "airlock_fixture_frob_dyn_structure_refused",
+        ),
+        ("INV-SUITE-02", "NC-2892") => exact(
+            "FROB_INV_SUITE_TEST_BIN",
+            "standalone_edge",
+            "check_deps_inv_suite::inv_suite_01_standalone_edge_fails",
+        ),
         ("INV-SUITE-03", "NC-2846") => exact(
             "FROB_GENERATED_TEST_BIN",
             "kernel_edit",
@@ -333,7 +360,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         Tier::G0Laws => entries.push(cell),
         Tier::G1KnownAnswers => entries.extend([
             Entry {
-                id: "admission:asupersync@host", gates: &[ASUP], controls: &["NC-2791","NC-2805","NC-2806","NC-2807"],
+                id: "admission:asupersync@host", gates: &[ASUP], controls: &["NC-2791","NC-2805","NC-2806","NC-2807","NC-2888","NC-2889","NC-2890","NC-2891","NC-2892"],
                 run: |_| match check_stack(CLEAN) {
                     Err(e) => Outcome::fail(e.to_string()),
                     Ok(()) => baseline("FROB_DEPS_SUITE_TEST_BIN","one_asupersync_per_binary",
@@ -457,7 +484,10 @@ mod tests {
             (
                 ASUP,
                 Site::Host,
-                &["NC-2791", "NC-2805", "NC-2806", "NC-2807"][..],
+                &[
+                    "NC-2791", "NC-2805", "NC-2806", "NC-2807", "NC-2888", "NC-2889", "NC-2890",
+                    "NC-2891", "NC-2892",
+                ][..],
             ),
             (FSIM, Site::Host, &["NC-2792", "NC-2793"][..]),
             (FSIM, Site::Referee, &["NC-2796", "NC-2797", "NC-2798"][..]),

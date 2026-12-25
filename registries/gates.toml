@@ -483,7 +483,7 @@ section = "33.6"
 threshold = "`cargo tree -d` shows one asupersync package in each workspace, the same published version in all of them, and no binary links two. This is the gate that proves FD-ASUP-01"
 milestone = "M0"
 tier = ["G1:host"]
-controls = ["NC-2791", "NC-2805", "NC-2806", "NC-2807"]
+controls = ["NC-2791", "NC-2805", "NC-2806", "NC-2807", "NC-2888", "NC-2889", "NC-2890", "NC-2891", "NC-2892"]
 
 [[gate.part]]
 milestone = "M0"

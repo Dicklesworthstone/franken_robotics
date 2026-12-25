@@ -9468,3 +9468,68 @@ expect = "linearization_matches_finite_differences fails: A[3..6, 0..3] disagree
 feature = "inekf-flip-gravity-skew"
 due = "M1"
 state = "runnable"
+
+[[control]]
+id = "NC-2888"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Give frob-analyze a path dependency on the volatile FrankenSim crate fs-mbd"
+expect = "admission check_deps_inv_suite::inv_suite_01_planted_volatile_edge caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Refuse every direct edge to a volatile FrankenSim crate that does not start at the airlock"
+
+[[control]]
+id = "NC-2889"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Re-export and name types of a volatile crate in the public API of a crate that wraps it"
+expect = "admission scanner_finds_every_kind_of_leak caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Resolve every path in the public API to the crate that defines it"
+
+[[control]]
+id = "NC-2890"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Bring asupersync 0.5.0 into a binary that already links the pinned runtime through a dummy dependency of frob-verbs"
+expect = "admission second_asupersync_by_path_fails caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Count the asupersync packages in the closure of every binary"
+
+[[control]]
+id = "NC-2891"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Let frob-dyn enable the airlock group structure whose record does not list it as a consumer"
+expect = "admission airlock_fixture_frob_dyn_structure_refused caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Compare the enabled airlock groups of every crate with the consumers in the group records"
+
+[[control]]
+id = "NC-2892"
+seed = "INV-SUITE-02"
+gate = ["INT-ASUP-01"]
+kind = "planted-input"
+target = "frob-conformance::control_runner::admission::evaluate"
+defect = "Give frob-verbs a path dependency on the standalone admission probe of fs-la"
+expect = "admission check_deps_inv_suite::inv_suite_01_standalone_edge_fails caught its planted defect"
+fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
+due = "M0"
+state = "runnable"
+removed_check = "Refuse an edge from a shipped workspace into a standalone one"

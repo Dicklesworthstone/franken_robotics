@@ -8,6 +8,7 @@ worker and Hugging Face loader path.
 import copy
 import io
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -628,6 +629,72 @@ class InterventionRunnerTests(unittest.TestCase):
         random_tap = next(row for row in random_last["outputs"] if row["name"] == "c00_d02.hidden.npy")
         np.testing.assert_array_equal(client.read_array(random_tap), [[1.0, 4.0]])
         self.assertEqual(report["usage"]["retained_array_bytes"], sum(row["bytes"] for row in report["artifacts"]))
+
+    def test_retained_head_change_survives_individual_square_underflow(self):
+        from nexar_wm_effects import normalized_head_effects
+
+        # Four coordinates contribute a quarter of the smallest binary64 each.
+        step = 2.0**-538
+        original = self.client.stage_array
+
+        def tiny_path(client, name, value):
+            if name.endswith(".head.distance.npy"):
+                changed = name.split(".")[0] in {"dose_00", "p00_d00", "c00_d00", "p00c00d00"}
+                value = np.full_like(value, step if changed else 0.)
+            return original(client, name, value)
+
+        for run, arguments in ((experiment.run_experiment, self.kwargs),
+                               (experiment.run_campaign, self.campaign_kwargs)):
+            with self.subTest(run=run.__name__), patch.object(self.client, "stage_array", tiny_path):
+                args = arguments(alphas=[1.], control_arms=self.matched_controls())
+                run(**args)
+                report = json.loads((args["out_dir"] / "report.json").read_text())
+                case = report["cases"][0] if "cases" in report else report
+                for arm, result in (("primary", case), ("unused-direction", case["control_arms"][0])):
+                    head = result["observations"][0]["heads"]["distance"]
+                    before, after = (np.load(args["out_dir"] / head[key]["name"], allow_pickle=False)
+                                     for key in ("baseline", "edited"))
+                    np.testing.assert_array_equal(after - before, np.full((2, 2), step))
+                    expected = normalized_head_effects(before[None], after[None], variance=1.)[0]
+                    self.assertEqual(expected, math.ulp(0.))
+                    rows = [row for row in report["measurements"] if row["edited"] == head["edited"]]
+                    self.assertEqual([row["arm"] for row in rows], [arm])
+                    for record in (head, rows[0]):
+                        self.assertEqual(record["max_abs"], step)
+                        self.assertEqual(record["squared_l2"], expected)
+
+    def test_head_change_preserves_scalar_vector_empty_and_mixed_scales(self):
+        key = ("head", "test")
+        descriptors = {key: {}}
+        for values, maximum, total in (
+            (-3., 3., 9.), ([], 0., 0.), ([0., -0.], 0., 0.),
+            ([3., -4., 2.**-538], 4., 25.), ([2.**511, -2.**511], 2.**511, 2.**1023),
+            ([2.**-538, -2.**-538, 2.**-538, 3 * 2.**-538], 3 * 2.**-538, 3 * math.ulp(0.)),
+        ):
+            with self.subTest(values=values), np.errstate(all="raise"):
+                array = np.asarray(values)
+                head = experiment._head_changes(
+                    {key: np.zeros_like(array)}, {key: array}, descriptors, descriptors,
+                    {"test": {"kind": "speed"}}, np,
+                )["test"]
+                self.assertEqual(head["shape"], list(array.shape))
+                self.assertEqual((head["max_abs"], head["squared_l2"]), (maximum, total))
+                np.testing.assert_array_equal(array, values)
+
+    def test_unrepresentable_squared_change_prevents_publication(self):
+        original = self.client.stage_array
+
+        def huge_path(client, name, value):
+            if name == "p00_d00.head.distance.npy":
+                value = np.full_like(value, 1e200)
+            return original(client, name, value)
+
+        args = self.campaign_kwargs(alphas=[1.])
+        with patch.object(self.client, "stage_array", huge_path):
+            with self.assertRaisesRegex(experiment.ExperimentError, "head-change summary"):
+                experiment.run_campaign(**args)
+        self.assertTrue(self.client.instances[-1].closed)
+        self.assertFalse((args["out_dir"] / "report.json").exists())
 
     def test_self_anchor_tolerance_is_relative_to_baseline_for_all_arms(self):
         original = self.client.stage_array

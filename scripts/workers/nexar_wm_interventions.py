@@ -535,10 +535,15 @@ def _head_changes(baseline, edited, baseline_descriptors, edited_descriptors, he
         if before.shape != after.shape:
             raise ExperimentError("prediction shape changed during the dose sweep")
         try:
-            with np.errstate(over="raise", invalid="raise"):
-                delta = after.astype(np.float64) - before.astype(np.float64)
+            with np.errstate(over="raise", invalid="raise", under="ignore"):
+                delta = np.subtract(after, before, dtype=np.float64).reshape(-1)
                 max_abs = float(np.max(np.abs(delta))) if delta.size else 0.0
-                squared_l2 = float(np.sum(delta * delta, dtype=np.float64))
+                # As in normalized_head_effects, square in power-of-two units.
+                # The total can be representable even when each square rounds to zero.
+                exponent = math.frexp(max_abs)[1]
+                np.ldexp(delta, -exponent, out=delta)
+                np.square(delta, out=delta)
+                squared_l2 = math.ldexp(float(np.sum(delta)), 2 * exponent)
         except (FloatingPointError, OverflowError):
             raise ExperimentError("head-change summary exceeds finite numeric bounds") from None
         if not math.isfinite(max_abs) or not math.isfinite(squared_l2):

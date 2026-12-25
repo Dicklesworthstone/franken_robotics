@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { captureSet, expandNuisancePairs, parseAssetsToml, runCapture, verifyFrameReplays } from "../capture.mjs";
+import {
+  captureSet, expandNuisancePairs, parseAssetsToml, runCapture, verifyFrameReplays, verifyStaticPoseIdentity,
+} from "../capture.mjs";
 import {
   DEFAULT_LOCK_PATH, DEFAULT_REPO_ROOT, detectPlatform, parseBrowsersLock, resolveLockedBinary, resolveLockedNode,
 } from "../../../viewer/build/browser.mjs";
@@ -70,6 +72,38 @@ test("frame replay rejects missing reads and a one-bit difference in either sess
   }
 });
 
+test("static identity checks every available double-speed frame, independent of clip order", () => {
+  const make = (clip_id, speed_mps, length) => ({
+    clip_id, family: "static",
+    frames: Array.from({ length }, (_, k) => ({
+      x_m: speed_mps * k / 8, y_m: 0, yaw_rad: 0, speed_mps, actors: [],
+    })),
+  });
+  const slow = make("static_002", 4, 19), fast = make("static_000", 8, 11);
+  const fastest = make("static_001", 16, 4), variant = make("changed", 8, 19);
+  const clips = [fast, fastest, slow, variant];
+  const grid = { clips, pairs: [{ kind: "nuisance", base_clip_id: slow.clip_id, variant_clip_id: "changed" }] };
+  const reads = [];
+  const read = (id, k) => {
+    reads.push([id, k]);
+    const frame = clips.find(c => c.clip_id === id).frames[k];
+    return Buffer.from([frame.x_m * 8, 80, 90, 255]);
+  };
+  assert.equal(verifyStaticPoseIdentity(grid, read), true);
+  assert.equal(reads.length, 2 * (10 + 4));
+  assert.deepEqual(reads.slice(-2), [[slow.clip_id, 18], [fast.clip_id, 9]]);
+  assert.ok(!reads.some(([id]) => id === "changed"));
+  assert.throws(() => verifyStaticPoseIdentity(grid, (id, k) => {
+    const rgba = read(id, k);
+    if (id === fast.clip_id && k === 9) rgba[1] ^= 1;
+    return rgba;
+  }), /pose-identity RGBA/);
+  fast.frames[9].x_m += 1;
+  assert.throws(() => verifyStaticPoseIdentity(grid, read), /pose-identity labels/);
+  for (const subset of [[], [slow], [slow, fastest], [make("a", 5, 2), make("b", 10, 2)]])
+    assert.equal(verifyStaticPoseIdentity({ clips: subset }, () => assert.fail("no measurable pair")), false);
+});
+
 test("plain capture measures pair and fresh-session WebGL2 replay before publication", { timeout: 120000 }, async t => {
   const platform = detectPlatform();
   const lock = parseBrowsersLock(await readFile(DEFAULT_LOCK_PATH, "utf8"));
@@ -105,6 +139,10 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   await assert.rejects(runCapture(args), /pair inventory/);
   await writeFile(planPath, JSON.stringify({ ...spec, pairs: [{ base_clip_id: "absent" }] }));
   await assert.rejects(runCapture(args), /Missing pair base/);
+  for (const clip_id of ["", ".", "two..dots", "sub/name", "sub\\name", 42]) {
+    await writeFile(planPath, JSON.stringify({ ...spec, clips: [...spec.clips, makeClip(clip_id, 5, 35)] }));
+    await assert.rejects(runCapture(args), /Invalid capture clip_id/);
+  }
   await writeFile(planPath, JSON.stringify(spec));
   const registry = await readFile(assetsTomlPath, "utf8");
   const localAssets = join(workDir, "assets.toml");
@@ -148,6 +186,18 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   assert.equal(rerun.stdout.trim(), digest);
   await assert.rejects(runCapture(args), /published capture/);
   assert.deepEqual(JSON.parse(await readFile(manifestPath)), manifest);
+
+  // A short cruise needs fresh-session evidence but carries no static pose claim.
+  const short = makeClip("cruise_000", 10, 35);
+  short.frames.length = 4;
+  await writeFile(planPath, JSON.stringify({ camera: spec.camera, seed: 1, clips: [short] }));
+  const plain = join(workDir, "short");
+  const resultShort = await runCapture({ ...args, framesDir: plain });
+  const saved = JSON.parse(await readFile(join(plain, "capture_manifest.json")));
+  assert.equal(resultShort.poseIdentityOk, false);
+  assert.equal(saved.reproducibility.pose_identity_bytes, false);
+  assert.equal(saved.reproducibility.bytes_reproducible_same_host, true);
+  assert.equal(saved.clips[0].frames.length, 4);
 });
 
 test("CLI records both pairs and replays every base frame in a new browser", {

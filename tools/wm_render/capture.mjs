@@ -100,6 +100,11 @@ function replaySample(plan) {
   // without pairs use the first clip, just like the rerender-base command.
   const clips = new Map(plan.clips.map(clip => [clip.clip_id, clip]));
   if (!clips.size || clips.size !== plan.clips.length) throw new Error('Expected unique capture clips');
+  // Match the importer's clip_id contract before using a name for rawframe I/O.
+  for (const id of clips.keys()) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(id) || id === '.' || id.includes('..'))
+      throw new Error('Invalid capture clip_id');
+  }
   const { pairs = [] } = plan;
   if (!Array.isArray(pairs)) throw new Error('Expected a pair inventory');
   const bases = pairs.length ? pairs.map(pair => pair?.base_clip_id) : [plan.clips[0].clip_id];
@@ -129,6 +134,38 @@ export function verifyFrameReplays(sample) {
   // before reporting the two independent reads of the first base frame.
   return { pairBaseDigests: [frameDigest(sample[0].original), frameDigest(sample[0].repeated)],
     reproducibleSameHost };
+}
+
+export function verifyStaticPoseIdentity(plan, readRgba) {
+  // Nuisance variants inherit the static family but deliberately change its appearance.
+  const variants = new Set((plan.pairs ?? []).filter(p => p.kind === 'nuisance').map(p => p.variant_clip_id));
+  const clips = plan.clips.filter(c => !variants.has(c.clip_id) &&
+    (c.family === 'static' || (c.family == null && /^static_\d+$/.test(c.clip_id))));
+  // Older plans omit speed labels. Compare advances over the same frame period in that case.
+  const labelled = clips.every(c => c.frames[0]?.speed_mps !== undefined);
+  const speed = c => labelled ? c.frames[0].speed_mps : c.frames[1]?.x_m - c.frames[0]?.x_m;
+  let measured = false;
+  for (const slow of clips) {
+    const v = speed(slow);
+    if (!Number.isFinite(v) || v <= 0) continue;
+    for (const fast of clips) {
+      if (speed(fast) !== 2 * v) continue;
+      const count = Math.min(fast.frames.length, Math.ceil(slow.frames.length / 2));
+      // The common starting pose alone says nothing about the speed relationship.
+      if (count < 2) continue;
+      for (let k = 0; k < count; k++) {
+        const a = slow.frames[2 * k], b = fast.frames[k];
+        if (a.actors?.length || b.actors?.length ||
+            !['x_m', 'y_m', 'yaw_rad'].every(key => Number.isFinite(a[key]) && a[key] === b[key]))
+          throw new Error('Static pose-identity labels differ');
+        const left = readRgba(slow.clip_id, 2 * k), right = readRgba(fast.clip_id, k);
+        if (!Buffer.isBuffer(left) || !left.length || !Buffer.isBuffer(right) || !left.equals(right))
+          throw new Error('WebGL2 capture failed static pose-identity RGBA check');
+      }
+      measured = true;
+    }
+  }
+  return measured;
 }
 
 function makeManifest(identity, assets, clipsOut, replay, poseIdentity, platform) {
@@ -205,7 +242,6 @@ export async function runCapture({
   fs.mkdirSync(framesDir, { recursive: true });
   const clipsOut = [];
   const sampledFrames = new Map(sample.map(item => [item.frame, item]));
-  const rgbaByKey = new Map();
   const { meta } = await inBrowser(async sess => {
     const backendTag = `${sess.meta.family}-${sess.meta.rasterizer.toLowerCase().includes('swiftshader') ? 'swiftshader' : 'webgl2'}`;
     for (const clip of plan.clips) {
@@ -221,25 +257,21 @@ export async function runCapture({
         timestamps.push(Number(fr.timestamp_ms));
         const item = sampledFrames.get(fr);
         if (item) item.original = rgba;
-        if (clip.clip_id === 'static_000' || clip.clip_id === 'static_001')
-          rgbaByKey.set(`${clip.clip_id}:${k}`, rgba);
       }
       clipsOut.push({ clip_id: clip.clip_id, timestamps_ms: timestamps, frames: relPaths });
     }
     for (const item of sample) item.repeated = await render(sess, item.clip, item.frame);
   });
 
-  // Verify static pose-identity on real WebGL2 output (`static_001[k]` == `static_000[2*k]`).
-  let poseIdentityOk = true;
-  for (let k = 0; k < 8; k++) {
-    const b10 = rgbaByKey.get(`static_001:${k}`);
-    const b5 = rgbaByKey.get(`static_000:${2 * k}`);
-    if (!b10 || !b5 || !b10.equals(b5)) {
-      poseIdentityOk = false;
-      break;
-    }
-  }
-  assert.equal(poseIdentityOk, true, 'WebGL2 capture failed static pose-identity RGBA check');
+  // Compare the saved payloads without retaining every static clip in memory.
+  const files = new Map(clipsOut.map(c => [c.clip_id, c.frames]));
+  const poseIdentityOk = verifyStaticPoseIdentity(plan, (id, k) => {
+    const raw = fs.readFileSync(path.join(framesDir, files.get(id)[k]));
+    const start = raw.indexOf(10) + 1;
+    if (!start || raw.length - start !== width * height * 4)
+      throw new Error('Incomplete static rawframe');
+    return raw.subarray(start);
+  });
 
   const fresh = await inBrowser(async sess => {
     for (const item of sample) item.fresh = await render(sess, item.clip, item.frame);

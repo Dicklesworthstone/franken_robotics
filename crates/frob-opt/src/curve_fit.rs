@@ -22,6 +22,27 @@ pub enum CurveFitOutcome {
     },
 }
 
+// Scale a nonempty finite column before squaring. Keep only the exponent of
+// the peak magnitude so division by the scale preserves significand bits.
+// The smallest normal power of two also works for zero and subnormal data.
+fn scale_column(values: &mut [f64]) -> (f64, f64, f64) {
+    let peak = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let exponent = peak.to_bits() & f64::INFINITY.to_bits();
+    let scale = f64::from_bits(exponent).max(f64::MIN_POSITIVE);
+    let origin = values[0] / scale;
+    let mut sum = 0.0;
+    for value in values.iter_mut() {
+        *value /= scale;
+        // Sum differences so a repeated value (e.g. 1/3) is its exact mean.
+        sum += *value - origin;
+    }
+    // Express the old sum-of-squares floor relative to the actual peak.
+    // This also handles subnormal peaks smaller than the scaling factor.
+    let scaled_peak = peak / scale;
+    let floor = 1.0e-18 * scaled_peak * scaled_peak;
+    (scale, origin + sum / values.len() as f64, floor)
+}
+
 /// Fit an inverse-budget model `J(b) = j_inf + slope * (1 / b)` by ordinary least squares,
 /// returning [`CurveFitOutcome::CurveUnfit`] whenever `r_squared < min_r_squared` or
 /// `max_abs_residual > max_residual` (`N28c-35:curve-fit-threshold`).
@@ -47,9 +68,8 @@ pub fn fit_controller_budget_curve(
         };
     }
 
-    let n = points.len() as f64;
-    let xs: Vec<f64> = points.iter().map(|&(b, _)| 1.0 / b).collect();
-    let ys: Vec<f64> = points.iter().map(|&(_, j)| j).collect();
+    let mut xs: Vec<f64> = points.iter().map(|&(b, _)| 1.0 / b).collect();
+    let mut ys: Vec<f64> = points.iter().map(|&(_, j)| j).collect();
     if xs.iter().any(|x| !x.is_finite()) {
         return CurveFitOutcome::CurveUnfit {
             r_squared: 0.0,
@@ -59,19 +79,11 @@ pub fn fit_controller_budget_curve(
         };
     }
 
-    let mean_x = xs.iter().sum::<f64>() / n;
-    let mean_y = ys.iter().sum::<f64>() / n;
-    if !mean_x.is_finite() || !mean_y.is_finite() {
-        return CurveFitOutcome::CurveUnfit {
-            r_squared: 0.0,
-            max_abs_residual: f64::INFINITY,
-            reason: "nonfinite-fit-overflow",
-            no_auth: NoAuthorization::VALUE,
-        };
-    }
-
+    // A fixed tolerance on a sum of squares depends on the caller's units.
+    let (x_scale, mean_x, x_floor) = scale_column(&mut xs);
+    let (y_scale, mean_y, y_floor) = scale_column(&mut ys);
     let sxx: f64 = xs.iter().map(|&x| (x - mean_x) * (x - mean_x)).sum();
-    if !sxx.is_finite() || sxx <= 1.0e-18 {
+    if sxx <= x_floor {
         return CurveFitOutcome::CurveUnfit {
             r_squared: 0.0,
             max_abs_residual: f64::INFINITY,
@@ -115,7 +127,30 @@ pub fn fit_controller_budget_curve(
         ss_tot += dy * dy;
     }
 
-    if !ss_res.is_finite() || !ss_tot.is_finite() {
+    let r_squared = if ss_tot > y_floor {
+        1.0 - ss_res / ss_tot
+    } else if ss_res <= y_floor {
+        1.0
+    } else {
+        0.0
+    };
+
+    // Convert the model and the absolute error back to the input units.
+    // The ratio of scales can overflow even for a representable slope.
+    let ratio = y_scale / x_scale;
+    let original_slope = if ratio.is_normal() {
+        slope * ratio
+    } else {
+        slope * y_scale / x_scale
+    };
+    let j_inf = j_inf * y_scale;
+    let max_abs_residual = max_abs_residual * y_scale;
+    if !original_slope.is_finite()
+        || (slope != 0.0 && original_slope == 0.0)
+        || !j_inf.is_finite()
+        || !max_abs_residual.is_finite()
+        || !r_squared.is_finite()
+    {
         return CurveFitOutcome::CurveUnfit {
             r_squared: 0.0,
             max_abs_residual: f64::INFINITY,
@@ -124,19 +159,7 @@ pub fn fit_controller_budget_curve(
         };
     }
 
-    let r_squared = if ss_tot > 1.0e-18 {
-        1.0 - (ss_res / ss_tot)
-    } else if ss_res <= 1.0e-18 {
-        1.0
-    } else {
-        0.0
-    };
-
-    if !r_squared.is_finite()
-        || !max_abs_residual.is_finite()
-        || r_squared < min_r_squared
-        || max_abs_residual > max_residual
-    {
+    if r_squared < min_r_squared || max_abs_residual > max_residual {
         return CurveFitOutcome::CurveUnfit {
             r_squared,
             max_abs_residual,
@@ -147,7 +170,7 @@ pub fn fit_controller_budget_curve(
 
     CurveFitOutcome::Fitted {
         j_inf,
-        slope,
+        slope: original_slope,
         r_squared,
         max_abs_residual,
         no_auth: NoAuthorization::VALUE,

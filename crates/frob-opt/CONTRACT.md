@@ -21,7 +21,7 @@ Layer 4, Rank 7 — Decision plane — Tier Solid+Frontier (§28, `N28b`/`N28c`/
 - **Winner-containment & regret cut (`N23b-35:cx-511`):** High Kendall tau never overrides a retention cutoff `k` that discards the true #1 design or breaches the regret threshold. Both checks return `None` if the loss at this cut exceeds the finite binary64 range.
 - **Finalist containment.** `winner_check` accepts any tied winner at the winner gate. `finalist_check` also requires every design tied with or above the m-th true score. Recall uses the size of this expanded set. Predicted ties place non-finalists first to measure the worst cut.
 - **Defensive mixture & weight-product guard (`N24c-31`):** Zero or negative defensive mixture `eps <= 0` is refused; realized sample variance is reported alongside forecast variance; composing item-bank weights with tier-correction weights is refused fail-closed (`refuse_with_tier_correction`).
-- **Curve-unfit refusal (`N28c-35`):** Fits failing the residual/R^2 threshold return `CurveFitOutcome::CurveUnfit` rather than an extrapolated `J_inf`.
+- **Curve-unfit refusal (`N28c-35`).** The inverse-budget fit measures near-constant columns against 10⁻¹⁸ times each column's squared peak magnitude. Coefficients and the absolute residual bound use the original units. A degenerate budget grid, an unrepresentable slope, or failure of either threshold returns `CurveFitOutcome::CurveUnfit`.
 - **Workspace hygiene (L-1, L-6, L-7, L-11):** Layer 4, rank 7, decision plane; `#![forbid(unsafe_code)]`; zero stdout/stderr printing; zero cyclic edge to `frob-arena` (rank 6).
 
 ## Refusals

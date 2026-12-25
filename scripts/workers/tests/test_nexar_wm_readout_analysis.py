@@ -118,6 +118,13 @@ class ReadoutAnalysisTests(unittest.TestCase):
             self.refusal(**settings)
         self.assertTrue(changed, "the mutation must follow actual readout array consumption")
 
+    def test_readout_capture_cannot_change_the_loaded_device(self):
+        document = self.read_json(self.readout_path)
+        document["description"]["device"] = "mps:0"
+        self.write_json(self.readout_path, document)
+        self.refusal(activation_atol=1e-10, activation_rtol=1e-10,
+                     readout_captures=[self.readout_path], readout_ridge_alpha=0.)
+
     def test_readout_configuration_requires_bounded_captures_and_explicit_ridge_and_tolerances(self):
         invalid = [
             {"readout_captures": str(self.readout_path)},

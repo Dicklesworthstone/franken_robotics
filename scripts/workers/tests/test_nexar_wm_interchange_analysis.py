@@ -215,6 +215,12 @@ class InterchangeAnalysisTests(unittest.TestCase):
             self.assertEqual(retained["interchange_pairing"]["component_scope"], "full_campaign")
             self.assertEqual(retained["interchange_pairing"]["retained_case_component_ids"][:2], [components[0]] * 2)
 
+    def test_interchange_source_requires_the_same_device_as_its_baseline(self):
+        document = self.read_json(self.campaign_path)
+        document["cases"][0]["source"]["device"] = "cuda:1"
+        self.write_json(self.campaign_path, document)
+        self.refusal()
+
     def test_training_source_bytes_cannot_be_relabelled_as_heldout(self):
         campaign, captured = self.read_json(self.campaign_path), self.read_json(self.capture_path)
         descriptor = campaign["cases"][0]["inputs"]["source_frames"]

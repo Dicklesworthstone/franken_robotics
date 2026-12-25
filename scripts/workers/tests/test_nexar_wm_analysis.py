@@ -507,6 +507,109 @@ class CampaignAnalysisTests(unittest.TestCase):
                     self.refusal()
                     variance.assert_not_called()
 
+    def test_campaign_session_requires_successful_unprivileged_control_jobs(self):
+        self.use_two_case_campaign()
+        original = self.read_json(self.campaign_path)
+        capture = self.read_json(self.capture_path)
+        for role in ("description", "shutdown", "capture_shutdown"):
+            for key, bad in (("schema", "other"), ("job", "infer"), ("job_id", "wrong"),
+                             ("model_mode", "synthetic"), ("status", "invalid-request"),
+                             ("outputs", [{}]), ("authorization", {**analysis._authorization(),
+                                                                   "execution_authorized": True})):
+                with self.subTest(role=role, key=key):
+                    doc, captured = copy.deepcopy(original), copy.deepcopy(capture)
+                    response = captured["shutdown"] if role == "capture_shutdown" else doc[role]
+                    response[key] = bad
+                    self.write_json(self.capture_path, captured)
+                    self.write_json(self.campaign_path, doc)
+                    self.refusal()
+        self.write_json(self.capture_path, capture)
+        for job in ("describe", "shutdown"):
+            for defect in ("missing", "inputs", "params", "job"):
+                with self.subTest(job=job, defect=defect):
+                    doc = copy.deepcopy(original)
+                    request = next(row for row in doc["requests"] if row["job_id"] == job)
+                    if defect == "missing":
+                        doc["requests"].remove(request)
+                    else:
+                        request[defect] = {"inputs": [{}], "params": {"seed": "42"}, "job": "infer"}[defect]
+                    self.write_json(self.campaign_path, doc)
+                    self.refusal()
+
+    def test_analysis_binds_actual_devices_to_the_capture_and_each_selected_prediction(self):
+        self.use_two_case_campaign()
+        capture = self.read_json(self.capture_path)
+        campaign = self.read_json(self.campaign_path)
+        # The protocol fixture predates device reporting. Keep its results
+        # readable, then add consistent recorded evidence (no GPU execution).
+        legacy = self.analyze()
+        capture["settings"]["device"] = campaign["configuration"]["device"] = "cuda"
+        capture["description"]["device"] = campaign["description"]["description"]["device"] = "cuda:2"
+        for case in campaign["cases"]:
+            case["baseline"]["device"] = "cuda:2"
+            for arm in [case, *case["control_arms"]]:
+                for row in [*arm["controls"].values(), *arm["observations"]]:
+                    row["response"]["device"] = "cuda:2"
+        self.write_json(self.capture_path, capture)
+        self.write_json(self.campaign_path, campaign)
+        self.assertEqual(self.analyze()["heads"], legacy["heads"])
+
+        case = campaign["cases"][0]
+        for role, entry in (
+            ("capture", capture["description"]), ("campaign", campaign["description"]["description"]),
+            ("baseline", case["baseline"]), ("edit", case["observations"][-1]["response"]),
+            ("primary_zero", case["controls"]["zero_edit"]["response"]),
+            ("control", case["control_arms"][0]["observations"][-1]["response"]),
+            ("control_self", case["control_arms"][0]["controls"]["self_anchor"]["response"]),
+        ):
+            for value in ("cuda:3", "cpu", None, "absent"):
+                with self.subTest(role=role, device=value):
+                    if value == "absent":
+                        entry.pop("device")
+                    else:
+                        entry["device"] = value
+                    self.write_json(self.capture_path, capture)
+                    self.write_json(self.campaign_path, campaign)
+                    entry["device"] = "cuda:2"
+                    with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as variance:
+                        self.refusal()
+                        variance.assert_not_called()
+
+    def test_matching_malformed_settings_do_not_establish_worker_identity(self):
+        self.use_two_case_campaign()
+        capture = self.read_json(self.capture_path)
+        campaign = self.read_json(self.campaign_path)
+        for key, invalid in (
+            ("seed", (True, 17, None, "-1", "017", str(2**64))),
+            ("device", (None, "auto", "gpu", "cuda:3")),
+        ):
+            for value in invalid:
+                with self.subTest(key=key, value=value):
+                    a, b = copy.deepcopy(capture), copy.deepcopy(campaign)
+                    a["settings"][key] = b["configuration"][key] = value
+                    if key == "seed":
+                        for request in b["requests"]:
+                            if "seed" in request["params"]:
+                                request["params"]["seed"] = value
+                    self.write_json(self.capture_path, a)
+                    self.write_json(self.campaign_path, b)
+                    self.refusal()
+        for defect in ("backend", "capture_selector", "campaign_selector", "wrong_backend", "bad_ordinal"):
+            with self.subTest(defect=defect):
+                a, b = copy.deepcopy(capture), copy.deepcopy(campaign)
+                if defect == "backend":
+                    a["description"]["model_type"] = "badas3"
+                elif defect == "capture_selector":
+                    a["tap_selection"]["invocation"] = False
+                elif defect == "campaign_selector":
+                    b["configuration"]["selection"]["invocation"] = False
+                else:
+                    value = "cuda:0" if defect == "wrong_backend" else "cpu:invalid"
+                    a["description"]["device"] = b["description"]["description"]["device"] = value
+                self.write_json(self.capture_path, a)
+                self.write_json(self.campaign_path, b)
+                self.refusal()
+
     def test_selector_seed_device_and_checkpoint_identity_mismatches_refuse(self):
         original = self.read_json(self.campaign_path)
         changes = [

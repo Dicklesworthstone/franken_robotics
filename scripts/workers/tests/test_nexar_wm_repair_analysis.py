@@ -140,6 +140,13 @@ class RepairAnalysisTests(unittest.TestCase):
                 self.refusal(**self.settings(readout_training_campaigns=paths))
                 probe.assert_not_called()
 
+    def test_edited_training_campaign_cannot_change_the_loaded_device(self):
+        path = self.training_paths[0]
+        document = self.read_json(path)
+        document["cases"][0]["baseline"]["device"] = "mps:0"
+        self.write_json(path, document)
+        self.refusal(**self.settings())
+
     def test_wrong_dose_factors_and_control_activations_refuse_before_any_probe(self):
         report_path = self.training_paths[0]
         original_report = report_path.read_bytes()

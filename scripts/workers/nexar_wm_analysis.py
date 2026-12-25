@@ -14,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -27,7 +28,7 @@ try:
         interchange_group_components, normalized_head_effects, train_head_variance,
     )
     from .nexar_wm_factors import MAX_ARRAY_BYTES
-    from .nexar_wm_fit import FitError, _manifest as _fit_manifest
+    from .nexar_wm_fit import FitError, _manifest as _fit_manifest, _selection
     from .nexar_wm_fitted import FittedBundle, _document, _group
     from .nexar_wm_manifold import ManifoldError, assess_manifold
     from .nexar_wm_readout import ReadoutError, collect_readout_data
@@ -46,7 +47,7 @@ except ImportError:
         interchange_group_components, normalized_head_effects, train_head_variance,
     )
     from nexar_wm_factors import MAX_ARRAY_BYTES
-    from nexar_wm_fit import FitError, _manifest as _fit_manifest
+    from nexar_wm_fit import FitError, _manifest as _fit_manifest, _selection
     from nexar_wm_fitted import FittedBundle, _document, _group
     from nexar_wm_manifold import ManifoldError, assess_manifold
     from nexar_wm_readout import ReadoutError, collect_readout_data
@@ -266,6 +267,38 @@ def _same_identity(left, right, label):
         raise AnalysisError(label + " identity mismatch")
 
 
+def _control_reply(reply, job):
+    if (not isinstance(reply, dict) or reply.get("schema") != IPC_SCHEMA
+            or reply.get("job") != job or reply.get("job_id") != job
+            or reply.get("status") != "ok" or reply.get("model_mode") != "nexar-hf"
+            or reply.get("outputs") != [] or not _no_authority(reply.get("authorization"))):
+        raise AnalysisError(f"invalid recorded worker {job} response")
+
+
+def _bind_worker_session(capture, run):
+    """Require the same worker facts for the original and auxiliary captures."""
+    settings, config = capture["settings"], run["configuration"]
+    seed, device = settings.get("seed"), settings.get("device")
+    if (not isinstance(seed, str) or not re.fullmatch(r"0|[1-9][0-9]{0,19}", seed)
+            or int(seed) >= 2**64 or device not in ("cpu", "mps", "cuda")
+            or seed != config.get("seed") or device != config.get("device")):
+        raise AnalysisError("invalid or mismatched capture and campaign seed or device")
+    _control_reply(capture.get("shutdown"), "shutdown")
+    _control_reply(run.get("description"), "describe")
+    _control_reply(run.get("shutdown"), "shutdown")
+    original, loaded = capture["description"], run["description"]["description"]
+    if original.get("model_type") != loaded.get("model_type"):
+        raise AnalysisError("capture and campaign model types differ")
+    # Older workers omitted the actual device throughout. Once recorded, the
+    # loaded device (including its ordinal) must agree across the whole run.
+    if "device" in original or "device" in loaded:
+        actual = loaded.get("device")
+        if (not isinstance(actual, str) or not re.fullmatch(r"(cpu|mps|cuda)(?::[0-9]+)?", actual)
+                or actual.partition(":")[0] != device or original.get("device") != actual):
+            raise AnalysisError("capture and campaign worker devices differ")
+    _selection(capture.get("tap_selection"))
+
+
 def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
     capture, fit, run = captured.document, fitted.document, campaign.document
     if fitted.method not in ("leace", "interchange"):
@@ -308,13 +341,12 @@ def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
         if array.shape != (len(fitted.split["row_groups"]), width):
             raise AnalysisError("captured fitting array dimensions differ from the split or factor dimensions")
     config = run.get("configuration", {})
-    if config.get("tap") != fitted.tap or capture.get("tap_selection") != fitted.selection or config.get("selection") != fitted.selection:
+    _bind_worker_session(capture, run)
+    if (config.get("tap") != fitted.tap or capture["tap_selection"] != fitted.selection
+            or _selection(config.get("selection")) != fitted.selection):
         raise AnalysisError("capture, fit and campaign tap selection mismatch")
     if alpha not in _alphas(config.get("alphas")):
         raise AnalysisError("selected alpha was not run in the campaign")
-    settings = capture.get("settings", {})
-    if any(settings.get(key) != config.get(key) for key in ("seed", "device")):
-        raise AnalysisError("capture and campaign seed or device mismatch")
     if config.get("initialization") != {"mode": "pretrained"}:
         raise AnalysisError("campaign initialization is not pretrained")
     capture_ids, campaign_ids = capture.get("identities", {}), run.get("identities", {})
@@ -425,6 +457,11 @@ def _prediction_checker(run, fitted):
         if not isinstance(job_id, str) or not job_id or job_id in requests:
             raise AnalysisError("missing or duplicate campaign request identity")
         requests[job_id] = record
+    for job in ("describe", "shutdown"):
+        control = requests.pop(job, None)
+        if (control is None or control.get("job") != job or control.get("inputs") != []
+                or control.get("params") != {}):
+            raise AnalysisError(f"invalid recorded worker {job} request")
     config = run.document["configuration"]
     description = run.document["description"]["description"]
     mode = "badas3" if description.get("model_type") == "badas3" else "nexar-hf"
@@ -438,6 +475,9 @@ def _prediction_checker(run, fitted):
             raise AnalysisError("campaign prediction requires a successful matching inference")
         if not _no_authority(response.get("authorization")):
             raise AnalysisError("invalid prediction authorization")
+        if (("device" in response) != ("device" in description)
+                or response.get("device") != description.get("device")):
+            raise AnalysisError("campaign inference device differs from the loaded worker")
         job_id = response.get("job_id")
         request = requests.pop(job_id, None) if isinstance(job_id, str) else None
         if request is None or request.get("job") != job or request.get("inputs") != [frames]:
@@ -764,6 +804,7 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         for path in readout_captures:
             budget.checkpoint()
             readout = _Bundle(path, CAPTURE_SCHEMA, budget, stack, mark)
+            _bind_worker_session(readout.document, run.document)
             data = collect_readout_data(
                 captured, readout, fitted, run, rows, cases, selected, observations,
                 checkpoint=budget.checkpoint,

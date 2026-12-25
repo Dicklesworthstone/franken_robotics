@@ -8752,10 +8752,10 @@ gate = ["INT-FSIM-02"]
 kind = "mutation"
 target = "BD-032:reversed-adjoint"
 defect = "Reverse the requested rigid transform when transporting the wrench"
-expect = "At least three frame fixtures fail, with positive y torque on F1"
+expect = "the y torque of the hand wrench is off by 2.000 N m"
 feature = "frob-fsim/nc-2808"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Transport from the stated source to the destination frame"
 
 [[control]]
@@ -8765,10 +8765,10 @@ gate = ["INT-FSIM-02"]
 kind = "mutation"
 target = "BD-032:twist-map-on-wrench"
 defect = "Transform the F1 wrench with the twist adjoint"
-expect = "The y torque vanishes instead of equalling -1 N m"
+expect = "the y torque of the hand wrench is off by 1.000 N m"
 feature = "frob-fsim/nc-2809"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Use the inverse transpose on wrenches to preserve power"
 
 [[control]]
@@ -8778,10 +8778,10 @@ gate = ["INT-FSIM-03"]
 kind = "mutation"
 target = "BD-032:dropped-coriolis"
 defect = "Drop the velocity coupling h from the two-link energy equations"
-expect = "A moving arm disagrees with forward dynamics by more than 1e-6 rad/s^2"
+expect = "the closed form is off by 1.500 rad/s^2 at the first joint"
 feature = "frob-fsim/nc-2810"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Keep all rate-dependent terms in the independent acceleration"
 
 [[control]]
@@ -8791,10 +8791,10 @@ gate = ["INT-FSIM-03"]
 kind = "mutation"
 target = "BD-032:missing-inertia"
 defect = "Omit the second rod's central inertia in the admitted arm"
-expect = "The horizontal two-rod release disagrees with (-9g/7, 12g/7)"
+expect = "released from horizontal: -14.715 rad/s^2 at the first joint"
 feature = "frob-fsim/nc-2811"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Account for the second central inertia as well as its parallel-axis term"
 
 [[control]]
@@ -8804,10 +8804,10 @@ gate = ["INT-FSIM-03"]
 kind = "mutation"
 target = "BD-032:dropped-centripetal"
 defect = "Omit the double cross product in the offset accelerometer"
-expect = "The offset sensor has zero x acceleration with a -2 m/s^2 reference"
+expect = "the point is off by 2.000 m/s^2 along x"
 feature = "frob-fsim/nc-2812"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Account for the centripetal acceleration at the sensor"
 
 [[control]]

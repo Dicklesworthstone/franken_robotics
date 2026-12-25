@@ -12,4 +12,8 @@ mod planar_chord;
 #[path = "../../../frob-conformance/src/oracles/planar_chord_planted.rs"]
 mod planar_chord_planted;
 
+mod record;
+
+mod int_fsim_02;
+mod int_fsim_03;
 mod int_fsim_05;

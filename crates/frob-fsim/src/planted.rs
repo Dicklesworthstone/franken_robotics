@@ -12,6 +12,11 @@ pub const CATALOG: Catalog = Catalog::new(
         "sender-tick-range",
         "unbounded-restart",
         "warn-on-mismatch",
+        "nc-2808",
+        "nc-2809",
+        "nc-2810",
+        "nc-2811",
+        "nc-2812",
     ],
     &[],
 );

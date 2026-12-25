@@ -220,6 +220,24 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // The defects of the airlock's admission tests (BD-032) live in those tests. Each one is caught by
+    // the hand case whose failure names its number.
+    if crate_name == "frob-fsim" && control.target.starts_with("BD-032:") {
+        let test = match feature.as_str() {
+            "nc-2808" | "nc-2809" => "int_fsim_02::fsim02_hand_wrench_pushforward",
+            "nc-2810" => "int_fsim_03::fsim03_two_rods_moved_by_their_rates",
+            "nc-2811" => "int_fsim_03::fsim03_two_rods_from_horizontal",
+            "nc-2812" => "int_fsim_03::fsim03_point_motion_hand_case",
+            _ => return Err(format!("unknown admission defect {feature}")),
+        };
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "admission".to_owned(),
+            test_name: Some(test.to_owned()),
+        });
+    }
+
     if gate_id == relations::GATE {
         let (rows, _) = Relations::load(workspace_root).map_err(|e| e.to_string())?;
         let mut parents = rows.all().iter().filter(|r| {

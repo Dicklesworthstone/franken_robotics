@@ -211,6 +211,77 @@ fn flat_floor_control_runs_the_slider_laws_with_the_referee_linked() {
     }
 }
 
+#[test]
+fn admission_defects_run_the_hand_case_that_names_their_number() {
+    let root = workspace_root();
+    let (controls, _) = Controls::load(&root).expect("controls.toml");
+    let failures = [
+        (
+            "NC-2808",
+            "INT-FSIM-02",
+            "int_fsim_02::fsim02_hand_wrench_pushforward",
+            "the y torque of the hand wrench is off by 2.000 N m: [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]",
+        ),
+        (
+            "NC-2809",
+            "INT-FSIM-02",
+            "int_fsim_02::fsim02_hand_wrench_pushforward",
+            "the y torque of the hand wrench is off by 1.000 N m: [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]",
+        ),
+        (
+            "NC-2810",
+            "INT-FSIM-03",
+            "int_fsim_03::fsim03_two_rods_moved_by_their_rates",
+            "the closed form is off by 1.500 rad/s^2 at the first joint: [2.2525847061816636e-16, -1.1262923530908316e-15]",
+        ),
+        (
+            "NC-2811",
+            "INT-FSIM-03",
+            "int_fsim_03::fsim03_two_rods_from_horizontal",
+            "released from horizontal: -14.715 rad/s^2 at the first joint",
+        ),
+        (
+            "NC-2812",
+            "INT-FSIM-03",
+            "int_fsim_03::fsim03_point_motion_hand_case",
+            "the point is off by 2.000 m/s^2 along x: [0.0, 1.5, 0.0]",
+        ),
+    ];
+    for (id, gate, test, failure) in failures {
+        let control = controls.get(id).expect(id);
+        assert_eq!(control.gate, [gate], "{id}");
+        let route =
+            resolve_mutation_route(&root, control, gate, "g1_known_answers", false).expect(id);
+        let args = inspect_cargo_args(&root, &route, false);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert!(
+            args.ends_with(&[
+                "-p",
+                "frob-fsim",
+                "--features",
+                "planted",
+                "--test",
+                "admission",
+                "--",
+                test,
+            ]),
+            "{id}: {args:?}"
+        );
+        assert!(expect_matches(&control.expect, failure), "{id}");
+        assert!(
+            !expect_matches(
+                &control.expect,
+                "released from horizontal: -12.613 rad/s^2 at the first joint"
+            ),
+            "{id}: the clean reading"
+        );
+    }
+    // The two wrench defects fail the same test, so only their numbers tell them apart.
+    for (id, other) in [("NC-2808", failures[1].3), ("NC-2809", failures[0].3)] {
+        assert!(!expect_matches(&controls.get(id).expect(id).expect, other));
+    }
+}
+
 fn parse_gates(raw: &str) -> GateRegistry {
     GateRegistry::parse_str(raw, GATES_PATH).expect("parse scratch gates.toml")
 }

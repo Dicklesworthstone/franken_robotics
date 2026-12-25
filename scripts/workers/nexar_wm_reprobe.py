@@ -120,21 +120,36 @@ def _ridge_weights(decomposition, centered_targets, ridge_alpha, cutoff):
 def _scores(targets, predictions):
     if targets.shape != predictions.shape or not np.isfinite(predictions).all():
         raise ReprobeError("held-out predictions have invalid shape or finite values")
-    _target_mean, centered = _center(targets)
     results = []
     for column in range(targets.shape[1]):
-        residual = predictions[:, column] - targets[:, column]
+        target = targets[:, column]
+        prediction = predictions[:, column]
+        # Center in power-of-two units. The raw span may overflow, or its
+        # mean may fall between two subnormal numbers.
+        exponent = math.frexp(float(np.max(np.abs(target))))[1]
+        _, centered = _center(np.ldexp(target, -exponent))
+        target_scale = float(np.max(np.abs(centered)))
+
+        # Keep small errors in their own units. If an individual difference
+        # overflows, its RMS across all the rows can still be representable.
+        shift = 0
+        try:
+            residual = prediction - target
+        except FloatingPointError:
+            shift = 1
+            residual = .5 * prediction - .5 * target
         residual_scale = float(np.max(np.abs(residual)))
-        rmse = 0.0 if residual_scale == 0 else residual_scale * math.sqrt(
-            float(np.mean((residual / residual_scale) ** 2))
+        residual_power = 0.0 if residual_scale == 0 else float(
+            np.mean((residual / residual_scale) ** 2)
         )
-        target_scale = float(np.max(np.abs(centered[:, column])))
+        rmse = math.ldexp(residual_scale * math.sqrt(residual_power), shift)
         if target_scale == 0:
             r2, reason = None, "constant_heldout_target"
         else:
-            denominator = float(np.sum((centered[:, column] / target_scale) ** 2))
-            numerator = float(np.sum((residual / target_scale) ** 2))
-            r2, reason = 1.0 - numerator / denominator, None
+            target_power = float(np.mean((centered / target_scale) ** 2))
+            ratio = math.ldexp(residual_scale, shift - exponent) / target_scale
+            # Apply the power ratio before squaring the scale ratio.
+            r2, reason = 1.0 - ratio * (ratio * (residual_power / target_power)), None
         if not math.isfinite(rmse) or (r2 is not None and not math.isfinite(r2)):
             raise ReprobeError("held-out scores exceeded finite bounds")
         results.append({"r2": r2, "rmse": rmse, "r2_unavailable_reason": reason})

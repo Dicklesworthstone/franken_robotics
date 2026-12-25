@@ -130,6 +130,33 @@ class PooledReprobeTests(unittest.TestCase):
         self.assertEqual(result["erased"]["targets"][0]["r2"], 0.)
         self.assertGreater(result["settings"]["svd_cutoff"], 1e-10)
 
+    def test_heldout_scores_preserve_units_per_column_and_row_order(self):
+        # Predict the low endpoint of each equally weighted pair. The
+        # residual sum of squares is twice the centered sum in each column.
+        steps = np.array([math.ulp(0.), 1., 1e308, math.ulp(1.)])
+        low = np.array([0., 0., 0., 1.])
+        high = low + steps
+        for order in ([low, high, high, low], [high, low, high, low]):
+            result = self.assess(train_targets=np.tile(low, (4, 1)), heldout_targets=order)
+            for arm in [result["baseline"], result["erased"], *result["random_controls"]]:
+                for score, step in zip(arm["targets"], steps, strict=True):
+                    self.assertEqual(score["r2"], -1.)
+                    self.assertIsNone(score["r2_unavailable_reason"])
+                    self.assertEqual(score["rmse"], float(step) * math.sqrt(.5))
+            json.dumps(result, allow_nan=False)
+
+    def test_extreme_opposite_errors_are_scored_only_if_the_result_fits(self):
+        # One error of 2e308 across four rows has finite RMS 1e308.
+        train = np.full(4, 1e308)
+        result = self.assess(train_targets=train, heldout_targets=[-1e308, 1e308, 1e308, 1e308])
+        score = result["baseline"]["targets"][0]
+        self.assertEqual(score["rmse"], 1e308)
+        self.assertAlmostEqual(score["r2"], -1. / 3.)
+        with self.assertRaises(reprobe.ReprobeError):
+            self.assess(train_targets=train, heldout_targets=-train)
+        with self.assertRaises(reprobe.ReprobeError):
+            self.assess(train_targets=train, heldout_targets=[0., math.ulp(0.)] * 2)
+
     def test_constant_heldout_targets_have_rmse_but_undefined_r2(self):
         result = self.assess(heldout_targets=np.ones(4))
         self.assertIsNone(result["baseline"]["targets"][0]["r2"])

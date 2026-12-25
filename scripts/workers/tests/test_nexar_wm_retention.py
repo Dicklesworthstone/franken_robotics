@@ -108,6 +108,18 @@ class ProbeRetentionTests(unittest.TestCase):
         self.assertEqual(first["fit"], second["fit"])
         self.assertNotEqual(first["baseline"], second["baseline"])
 
+    def test_readout_scores_survive_extreme_units_without_changing_the_fit(self):
+        train = np.zeros_like(self.targets)
+        for u in (1., 1e308, float.fromhex("0x1p-1074")):
+            result = self.assess(train_targets=train, heldout_targets=[u, -u, 0.])
+            for arm in [result["baseline"], *result["arms"]]:
+                score = arm["targets"][0]
+                self.assertEqual(score["r2"], 0.)
+                self.assertEqual(score["rmse"], u * float(np.sqrt(2. / 3.)))
+            for arm in result["arms"]:
+                self.assertIsNone(arm["targets"][0]["retention_ratio"])
+            json.dumps(result, allow_nan=False)
+
     def test_constant_heldout_target_has_explicit_unavailable_r2_and_ratio(self):
         result = self.assess(heldout_targets=np.full((3, 1), 3.))
         baseline = result["baseline"]["targets"][0]

@@ -102,7 +102,11 @@ def normalized_head_effects(baseline_outputs, edited_outputs, *, variance):
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
             scaled = (edited - baseline).reshape(baseline.shape[0], -1) / math.sqrt(denominator)
-            effects = np.sum(scaled * scaled, axis=1)
+            # Individual squares can round to zero while their sum still
+            # fits. Work in power-of-two units independently for each row.
+            _, exponents = np.frexp(np.max(np.abs(scaled), axis=1))
+            np.ldexp(scaled, -exponents[:, None], out=scaled)
+            effects = np.ldexp(np.sum(scaled * scaled, axis=1), 2 * exponents)
         if not np.isfinite(effects).all():
             raise EffectError("normalized head effects exceed finite numeric bounds")
         return effects
@@ -201,8 +205,8 @@ def paired_ratio_bounds(a, b):
     """Paired a/b bounds; n>=10, one-sided 95% at each endpoint.
 
     The symmetric interval has central coverage 90%, conditional on the usual
-    independent approximately symmetric log-ratio sampling model. Identical
-    floating-point input ratios return that ratio exactly at both endpoints.
+    independent approximately symmetric log-ratio sampling model. Constant
+    ratios return the input ratio exactly at both endpoints.
     """
     left, right = _array(a, "numerator effects", max_rank=1), _array(b, "denominator effects", max_rank=1)
     if left.shape != right.shape:
@@ -214,15 +218,24 @@ def paired_ratio_bounds(a, b):
         raise EffectError("paired ratio measurements must be positive")
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         ratios = left / right
+    normal_min = np.finfo(np.float64).tiny
     exact = bool(np.isfinite(ratios).all() and np.all(ratios > 0) and np.all(ratios == ratios[0]))
+    if exact and ratios[0] < normal_min:
+        # Distinct ratios can round to the same subnormal. Lifting the
+        # numerator by 53 bits puts every positive such quotient in the
+        # normal range, even at the half-ulp boundary.
+        lifted = np.ldexp(left, 53) / right
+        exact = bool(np.all(lifted == lifted[0]))
     if exact:
         point = lower = upper = float(ratios[0])
-        mean, sd = math.log(point), 0.0
+        mean = math.log(point) if point >= normal_min else math.log(left[0]) - math.log(right[0])
+        sd = 0.0
     else:
-        # Direct division improves cancellation when safe; logarithm
-        # differences handle otherwise overflowing/underflowing ratios.
+        # Direct division is accurate near one. Even a nonzero subnormal
+        # quotient may have lost most of its precision before the log.
         with np.errstate(divide="ignore", over="ignore", under="ignore", invalid="ignore"):
-            logs = np.where(np.isfinite(ratios) & (ratios > 0), np.log(ratios), np.log(left) - np.log(right))
+            normal = np.isfinite(ratios) & (ratios >= normal_min)
+            logs = np.where(normal, np.log(ratios), np.log(left) - np.log(right))
         origin = float(logs[0])
         offsets = [float(value) - origin for value in logs]
         offset_mean = math.fsum(offsets) / count

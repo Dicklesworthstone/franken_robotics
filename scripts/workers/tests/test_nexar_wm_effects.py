@@ -60,6 +60,21 @@ class HeadEffectTests(unittest.TestCase):
             expected, rtol=1e-13,
         )
 
+    def test_tiny_coordinate_changes_contribute_before_squaring_rounds_to_zero(self):
+        edited = np.zeros((3, 64, 64))
+        edited[0] = 2. ** -540
+        edited[1, 0, 0] = 2. ** -534
+        # 4096 * 2^-1080 = 2^-1068, the same energy as one 2^-534 change.
+        actual = effects.normalized_head_effects(np.zeros_like(edited), edited, variance=1.)
+        np.testing.assert_array_equal(actual, [2. ** -1068, 2. ** -1068, 0.])
+        comparison = effects.compare_effects(
+            actual, np.zeros((3, 1)), effect_floor=math.ulp(0.), group_ids=["x", "y", "z"],
+        )
+        self.assertEqual(comparison["ranks"]["midrank"], [2., 2., 1.5])
+        self.assertEqual(comparison["floor_counts"]["primary"], 1)
+        with self.assertRaises(effects.EffectError):
+            effects.normalized_head_effects([[0., 0.]], [[1e154, 1e154]], variance=1.)
+
     def test_constant_decimal_underflow_and_overflow_variances_refuse(self):
         for data in (np.full((17, 3), .1), [[0.], [1e-200]], [[-1e200], [1e200]], [[1.]]):
             with self.subTest(data=data):
@@ -141,6 +156,29 @@ class PairedBoundTests(unittest.TestCase):
         self.assertAlmostEqual(result["mean_ln"], 0., places=12)
         self.assertTrue(0 < result["lower_bound"] < 1 < result["upper_bound"] < math.inf)
 
+    def test_reciprocal_pairs_cancel_even_with_a_subnormal_quotient(self):
+        tiny = math.ulp(0.)
+        a, b = np.array([tiny, 1.5] * 5), np.array([1.5, tiny] * 5)
+        expected_sd = (math.log(1.5) - math.log(tiny)) * math.sqrt(10. / 9.)
+        for left, right in [(a, b), (b, a), (np.sort(a), np.sort(b)[::-1])]:
+            bound = effects.paired_ratio_bounds(left, right)
+            self.assertAlmostEqual(bound["mean_ln"], 0., places=12)
+            self.assertAlmostEqual(bound["sd_ln"], expected_sd, places=11)
+            self.assertAlmostEqual(bound["geometric_mean"], 1., places=12)
+            self.assertAlmostEqual(bound["lower_bound"] * bound["upper_bound"], 1., places=12)
+
+    def test_rounded_subnormal_quotients_do_not_hide_dispersion(self):
+        tiny = math.ulp(0.)
+        # Both quotients round to the smallest subnormal, but the log
+        # ratios differ by ln(1.5). The endpoint values themselves fit.
+        bound = effects.paired_ratio_bounds([tiny] * 10, [1., 1.5] * 5)
+        self.assertAlmostEqual(bound["sd_ln"], .5 * math.log(1.5) * math.sqrt(10. / 9.), places=12)
+        self.assertAlmostEqual(bound["mean_ln"], math.log(tiny) - .5 * math.log(1.5), places=12)
+        constant = effects.paired_ratio_bounds([tiny, tiny * 2] * 5, [1., 2.] * 5)
+        self.assertEqual(constant["sd_ln"], 0.)
+        self.assertEqual(constant["lower_bound"], tiny)
+        self.assertEqual(constant["upper_bound"], tiny)
+
     def test_nonpositive_small_n_and_unrepresentable_endpoints_refuse(self):
         for a, b in (
             ([1.] * 9, [1.] * 9),
@@ -181,6 +219,19 @@ class EffectComparisonTests(unittest.TestCase):
         options = {"effect_floor": .01, "group_ids": [f"group-{i:03d}" for i in range(len(primary))]}
         options.update(changes)
         return effects.compare_effects(primary, random, **options)
+
+    def test_grouped_primary_and_aa_retain_reciprocal_log_bounds(self):
+        tiny = math.ulp(0.)
+        a, b = np.array([tiny, 1.5] * 5), np.array([1.5, tiny] * 5)
+        groups = [f"g{i // 2}" for i in range(20)]
+        primary = self.compare(a.repeat(2), b.repeat(2)[:, None], effect_floor=tiny, group_ids=groups)
+        controls = np.column_stack([a, b]).repeat(2, axis=0)
+        aa = self.compare(np.ones(20), controls, effect_floor=tiny, group_ids=groups)
+        for report in [primary["bounds"], aa["aa"]["bounds"]]:
+            self.assertEqual(report["n"], 10)
+            self.assertAlmostEqual(report["geometric_mean"], 1., places=12)
+            self.assertAlmostEqual(report["lower_bound"] * report["upper_bound"], 1., places=12)
+        json.dumps([primary, aa], allow_nan=False)
 
     def test_flooring_precedes_random_and_group_averaging(self):
         result = self.compare([.02], [[0., .4]], effect_floor=.1)

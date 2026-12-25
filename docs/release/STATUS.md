@@ -33,7 +33,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-WS-09 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WSP-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-WSP-02 | known-answer | open |  | 0 of 1 caught | — |
-| INT-ASUP-01 | known-answer | open |  | 0 of 4 caught | — |
+| INT-ASUP-01 | known-answer | open |  | 0 of 9 caught | — |
 | INT-CUDA-01 | known-answer | open |  | 0 of 2 caught | — |
 | INT-FMCP-01 | known-answer | open |  | 0 of 3 caught | — |
 | INT-FNP-01 | known-answer | open |  | 0 of 1 caught | — |
@@ -42,7 +42,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | INT-FSIM-02 | known-answer | open |  | 0 of 2 caught | — |
 | INT-FSIM-03 | known-answer | open |  | 0 of 3 caught | — |
 | INT-FSIM-04 | known-answer | open |  | 0 of 2 caught | — |
-| INT-FSIM-05 | known-answer | open |  | 0 of 2 caught | — |
+| INT-FSIM-05 | known-answer | open |  | 0 of 3 caught | — |
 | INT-FSIM-06 | known-answer | open |  | 0 of 3 caught | — |
 | INT-FSIM-07 | known-answer | open |  | 0 of 5 caught | — |
 | INT-FSIM-08 | known-answer | open |  | 0 of 2 caught | — |

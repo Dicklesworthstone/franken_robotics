@@ -709,11 +709,11 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2805 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2806 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | obligation | — | BD-008:asup_version_differs_from_stack_lock_fails |
 | NC-2807 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | obligation | — | BD-008:asup_inverse_tree_agrees_with_report |
-| NC-2808 | INV-SUITE-03 | INT-FSIM-02 | mutation | M0 | obligation | — | BD-032:reversed-adjoint |
-| NC-2809 | INV-SUITE-03 | INT-FSIM-02 | mutation | M0 | obligation | — | BD-032:twist-map-on-wrench |
-| NC-2810 | INV-SUITE-03 | INT-FSIM-03 | mutation | M0 | obligation | — | BD-032:dropped-coriolis |
-| NC-2811 | INV-SUITE-03 | INT-FSIM-03 | mutation | M0 | obligation | — | BD-032:missing-inertia |
-| NC-2812 | INV-SUITE-03 | INT-FSIM-03 | mutation | M0 | obligation | — | BD-032:dropped-centripetal |
+| NC-2808 | INV-SUITE-03 | INT-FSIM-02 | mutation | M0 | runnable | — | BD-032:reversed-adjoint |
+| NC-2809 | INV-SUITE-03 | INT-FSIM-02 | mutation | M0 | runnable | — | BD-032:twist-map-on-wrench |
+| NC-2810 | INV-SUITE-03 | INT-FSIM-03 | mutation | M0 | runnable | — | BD-032:dropped-coriolis |
+| NC-2811 | INV-SUITE-03 | INT-FSIM-03 | mutation | M0 | runnable | — | BD-032:missing-inertia |
+| NC-2812 | INV-SUITE-03 | INT-FSIM-03 | mutation | M0 | runnable | — | BD-032:dropped-centripetal |
 | NC-2813 | INV-SUITE-03 | INT-FSIM-04 | mutation | M0 | obligation | — | BD-035:endpoint-only |
 | NC-2814 | INV-SUITE-03 | INT-FSIM-04 | mutation | M0 | obligation | — | BD-035:truncate-contacts |
 | NC-2815 | INV-SUITE-03 | INT-FSIM-07 | mutation | M0 | obligation | — | BD-035:weaken-and-retry |
@@ -721,13 +721,13 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2817 | INV-SUITE-03 | INT-FSIM-07 | mutation | M1 | obligation | — | BD-093:silent-reset |
 | NC-2818 | INV-SUITE-03 | INT-FSIM-07 | mutation | M1 | obligation | — | BD-093:restore-omits-contact-memory |
 | NC-2819 | INV-SUITE-03 | INT-FSIM-07 | mutation | M1 | obligation | — | BD-093:weaken-and-retry |
-| NC-2820 | INV-SUITE-03 | INT-FSIM-08 | mutation | M0 | obligation | — | N33b-10:full-extent-as-half |
-| NC-2821 | INV-SUITE-03 | INT-FSIM-08 | mutation | M0 | obligation | — | N33b-10:unrotated-support |
-| NC-2822 | INV-SUITE-03 | INT-FSIM-09 | mutation | M0 | obligation | — | N33b-10:non-conserving-junction |
-| NC-2823 | INV-SUITE-03 | INT-FSIM-09 | mutation | M0 | obligation | — | N33b-10:default-friction |
-| NC-2824 | INV-SUITE-03 | INT-FSIM-09 | mutation | M0 | obligation | — | N33b-10:stripped-provenance |
-| NC-2825 | INV-SUITE-03 | INT-FSIM-10 | mutation | M0 | obligation | — | N33b-10:naive-partial |
-| NC-2826 | INV-SUITE-03 | INT-FSIM-10 | mutation | M0 | obligation | — | N33b-10:wrong-sign |
+| NC-2820 | INV-SUITE-03 | INT-FSIM-08 | mutation | M0 | runnable | — | N33b-10:full-extent-as-half |
+| NC-2821 | INV-SUITE-03 | INT-FSIM-08 | mutation | M0 | runnable | — | N33b-10:unrotated-support |
+| NC-2822 | INV-SUITE-03 | INT-FSIM-09 | mutation | M0 | runnable | — | N33b-10:non-conserving-junction |
+| NC-2823 | INV-SUITE-03 | INT-FSIM-09 | mutation | M0 | runnable | — | N33b-10:default-friction |
+| NC-2824 | INV-SUITE-03 | INT-FSIM-09 | mutation | M0 | runnable | — | N33b-10:stripped-provenance |
+| NC-2825 | INV-SUITE-03 | INT-FSIM-10 | mutation | M0 | runnable | — | N33b-10:naive-partial |
+| NC-2826 | INV-SUITE-03 | INT-FSIM-10 | mutation | M0 | runnable | — | N33b-10:wrong-sign |
 | NC-2827 | INV-SUITE-01 | INT-FSIM-11 | mutation | M0 | obligation | — | BD-020:metal-one-ulp |
 | NC-2828 | INV-SUITE-01 | INT-FSIM-11 | mutation | M0 | obligation | — | BD-020:cuda-one-ulp |
 | NC-2829 | INV-SUITE-03 | INT-FSIM-16 | mutation | M1 | obligation | — | N33b-15:missing-input |
@@ -765,5 +765,11 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2861 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::measure |
 | NC-2862 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::measure |
 | NC-2863 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::invariant::dynamics |
+| NC-2871 | KA-776 | INT-FSIM-05 | mutation | M0 | runnable | — | frob-conformance::oracles::planar_chord::sinc |
+| NC-2888 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
+| NC-2889 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
+| NC-2890 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
+| NC-2891 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
+| NC-2892 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 
-Summary: 760 controls (obligation: 434, runnable: 326; history records: 0).
+Summary: 766 controls (obligation: 422, runnable: 344; history records: 0).

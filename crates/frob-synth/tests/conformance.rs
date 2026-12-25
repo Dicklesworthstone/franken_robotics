@@ -137,3 +137,71 @@ axle_torque = 2.4 N*m
         .expect("valid gain must win over invalid gains");
     assert_eq!(best.gains, PdGains { kp: 12.0, kd: 1.5 });
 }
+
+#[test]
+fn co_synthesis_enforces_torque_budget_axle_cap_and_survives_nonfinite_grid_entries() {
+    let base_fbot = "\
+name = \"threshold-cart\"
+family = \"wheeled-cart\"
+wheel_radius = 60 mm
+chassis_mass = 8.5 kg
+axle_torque = 2.4 N*m
+";
+    let motor = MotorEnvelope {
+        torque_constant: TorqueConstant::new(0.25),
+        phase_resistance: Resistance::new(0.4),
+        max_bus_voltage: Voltage::new(24.0),
+        max_phase_current: Current::new(15.0),
+    };
+
+    // 1. Candidate axle_torque = 5.0 N*m violates max_torque_budget = 3.0 N*m -> must be infeasible.
+    let over_budget = CoSynthesisSpec {
+        base_fbot_source: base_fbot.to_owned(),
+        motor,
+        wheel_radius_candidates: vec![Length::new(0.075)],
+        axle_torque_candidates: vec![Torque::new(5.0)],
+        gain_candidates: vec![PdGains { kp: 12.0, kd: 1.5 }],
+        lip_height: Length::new(0.012),
+        front_axle_load: Force::new(41.69),
+        friction: FrictionCoefficient::new(0.85),
+        max_torque_budget: Torque::new(3.0),
+    };
+    let rep_over = run_bounded_co_synthesis(&over_budget).expect("over-budget eval");
+    assert_eq!(rep_over.feasible_count, 0);
+    assert!(rep_over.best_feasible.is_none());
+
+    // 2. PD nominal step 70 * 0.05 = 3.5 N*m exceeds candidate axle_torque = 2.4 N*m
+    //    even though it is below max_torque_budget = 4.0 N*m -> must be infeasible.
+    let over_axle = CoSynthesisSpec {
+        axle_torque_candidates: vec![Torque::new(2.4)],
+        gain_candidates: vec![PdGains { kp: 70.0, kd: 1.5 }],
+        max_torque_budget: Torque::new(4.0),
+        ..over_budget.clone()
+    };
+    let rep_axle = run_bounded_co_synthesis(&over_axle).expect("over-axle eval");
+    assert_eq!(rep_axle.feasible_count, 0);
+    assert!(rep_axle.best_feasible.is_none());
+
+    // 3. NaN / mm-overflowing grid candidates must mark themselves infeasible without aborting
+    //    valid candidates in the same grid.
+    let mixed_grid = CoSynthesisSpec {
+        wheel_radius_candidates: vec![
+            Length::new(f64::NAN),
+            Length::new(1.0e306),
+            Length::new(0.075),
+        ],
+        axle_torque_candidates: vec![Torque::new(f64::NAN), Torque::new(2.4)],
+        gain_candidates: vec![PdGains { kp: 12.0, kd: 1.5 }],
+        max_torque_budget: Torque::new(4.0),
+        ..over_budget
+    };
+    let rep_mixed = run_bounded_co_synthesis(&mixed_grid).expect("mixed grid must not abort");
+    assert_eq!(rep_mixed.evaluated_count, 6);
+    assert_eq!(rep_mixed.feasible_count, 1);
+    let best = rep_mixed
+        .best_feasible
+        .as_ref()
+        .expect("valid candidate wins");
+    assert!((best.wheel_radius.value() - 0.075).abs() < 1e-12);
+    assert!((best.axle_torque.value() - 2.4).abs() < 1e-12);
+}

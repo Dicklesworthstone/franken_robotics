@@ -4,9 +4,10 @@
  * Renders offline synthetic frames strictly from (pose: x_m, y_m, yaw_rad, actors, factors, camera),
  * never from clip_id, frame_index, or timestamp_ms, preserving exact static pose identity.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+// preview.mjs embeds this entire module as a data URL. The Three.js scene
+// must link without resolving any Node modules or touching CLI globals.
+const inNode = typeof process !== 'undefined' && Boolean(process.versions?.node);
+const nodeCrypto = inNode ? await import('node:crypto') : null;
 
 export const SCENE_SHADER_VS = `#version 300 es
 precision highp float;
@@ -76,7 +77,8 @@ void main() {
 }`;
 
 export function shaderHash() {
-  const h = crypto.createHash('sha256');
+  if (!nodeCrypto) throw new Error('The WebGL2 scene generator requires Node.js');
+  const h = nodeCrypto.createHash('sha256');
   h.update('frob.wm.renderset.webgl2/1\n');
   h.update(SCENE_SHADER_VS);
   h.update('\n---\n');
@@ -428,7 +430,9 @@ export function mountScene(THREE, renderer, clip) {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (inNode && process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href) {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
   const args = process.argv.slice(2);
   const idxPlan = args.indexOf('--plan');
   const idxOut = args.indexOf('--out');

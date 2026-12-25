@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { mountScene } from "../scene.mjs";
+import { mountScene, SCENE_SHADER_VS, SCENE_SHADER_FS } from "../scene.mjs";
 import { buildPreview } from "../preview.mjs";
 
 const clipPath = fileURLToPath(new URL("../../../fixtures/wm/renderset/crossing.preview.json", import.meta.url));
@@ -23,6 +23,38 @@ function inspectRenderer() {
     render(scene, camera) { this.scene = scene; this.camera = camera; },
   };
 }
+
+test("embedded scene loads with no Node globals or module resolver", async () => {
+  // The preview imports this file verbatim from a data URL. Check the
+  // module graph even on hosts without an installed browser.
+  const source = await readFile(new URL("../scene.mjs", import.meta.url));
+  const probe = `
+    import { readFileSync } from "node:fs";
+    import { createContext, SourceTextModule } from "node:vm";
+    const scene = new SourceTextModule(readFileSync(0, "utf8"), { context: createContext({}) });
+    await scene.link(name => { throw new Error("Unexpected scene dependency: " + name); });
+    await scene.evaluate();
+    if (typeof scene.namespace.mountScene !== "function") throw new Error("Missing scene entry point");
+  `;
+  execFileSync(process.execPath, ["--experimental-vm-modules", "--input-type=module", "-e", probe],
+    { input: source, timeout: 15000 });
+});
+
+test("standalone scene CLI retains the WebGL2 shader identity and requested dimensions", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "renderset-scene-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const plan = join(dir, "camera.json"), out = join(dir, "scene.html");
+  await writeFile(plan, JSON.stringify({ camera: { width: 160, height: 120 } }));
+  const script = fileURLToPath(new URL("../scene.mjs", import.meta.url));
+  const result = JSON.parse(execFileSync(process.execPath, [script, "--plan", plan, "--out", out],
+    { timeout: 15000 }));
+  const hash = createHash("sha256").update("frob.wm.renderset.webgl2/1\n")
+    .update(SCENE_SHADER_VS).update("\n---\n").update(SCENE_SHADER_FS).digest("hex");
+  assert.deepEqual(result, { schema: "frob.wm.scene/1", shader_hash: "sha256:" + hash, out });
+  const html = await readFile(out, "utf8");
+  assert.ok(html.includes(JSON.stringify(result.shader_hash)));
+  assert.match(html, /<canvas id="c" width="160" height="120">/);
+});
 
 test("frame poses map forward and left to the Three camera and actors", async () => {
   const source = structuredClone(clip);

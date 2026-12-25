@@ -98,6 +98,12 @@ fn bad_request_for(entry: &VerbEntry) -> Request {
             set_field(&mut args, "design", Tree::Str("g1".to_owned()));
             set_field(&mut args, "tier", Tree::Str("batch-cpu".to_owned()));
         }
+        "sim.replay" => {
+            args = Tree::Obj(vec![
+                ("run".to_owned(), Tree::Str(format!("r:{}", "0".repeat(64)))),
+                ("world".to_owned(), Tree::Num("0".to_owned())),
+            ]);
+        }
         "eval.run" => {
             set_field(
                 &mut args,

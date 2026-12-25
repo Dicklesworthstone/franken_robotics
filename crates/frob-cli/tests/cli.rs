@@ -507,10 +507,15 @@ fn capability_verb_filter_keeps_only_the_selected_verb() {
 
 #[test]
 fn refusal_724_unlinked_verb_and_available_help() {
-    // `sim.replay` remains unlinked in this build and must still refuse FROB-REF-724 (exit 5).
+    // `.fmcw` replay reader is unlinked before N26a-19 and refuses FROB-REF-724 (exit 5).
     let refused = checked(
         &call(&[
-            "sim", "replay", "--run", "r:19e2", "--world", "311", "--key", "rp-1", "--json",
+            "sim",
+            "replay",
+            "counter.fmcw",
+            "--key",
+            "rp-fmcw",
+            "--json",
         ]),
         5,
     );
@@ -535,6 +540,99 @@ fn refusal_724_unlinked_verb_and_available_help() {
     );
 }
 
+#[cfg(feature = "referee")]
+#[test]
+fn sim_run_then_sim_replay_verifies_bitwise_via_cli() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let store = std::env::temp_dir().join(format!(
+        "frob_cli_sim_replay_{}_{nanos}.db",
+        std::process::id()
+    ));
+    let call_store = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_frob"))
+            .env_remove("FROB_DISPATCH")
+            .env_remove("FROB_SESSION")
+            .env("FROB_STORE", &store)
+            .args(args)
+            .output()
+            .expect("run built frob CLI")
+    };
+
+    // 1. Run a short referee G1 rollout (12 steps at 480 Hz -> 1 chunk)
+    let sim_out = call_store(&[
+        "sim",
+        "run",
+        "g1",
+        "--tier",
+        "referee",
+        "--seconds",
+        "0.025",
+        "--key",
+        "cli-sr-1",
+        "--json",
+    ]);
+    let sim_code = sim_out.status.code().expect("exit code");
+    assert!(sim_code == 0 || sim_code == 2, "{sim_out:?}");
+    let sim_env = checked(&sim_out, u8::try_from(sim_code).unwrap());
+    let run_id = sim_env
+        .get("result")
+        .unwrap()
+        .get("run")
+        .and_then(Tree::as_str)
+        .unwrap();
+
+    // 2. Replay by --run + --world -> exit 0, Bitwise
+    let rp_env = checked(
+        &call_store(&[
+            "sim", "replay", "--run", run_id, "--world", "0", "--key", "cli-rp-1", "--json",
+        ]),
+        0,
+    );
+    let rp_res = rp_env.get("result").unwrap();
+    assert_eq!(rp_res.get("class").and_then(Tree::as_str), Some("D2"));
+    assert_eq!(rp_res.get("from").and_then(Tree::as_int53), Some(0));
+    assert_eq!(rp_res.get("to").and_then(Tree::as_int53), Some(12));
+    assert_eq!(
+        rp_res.get("compared_points").and_then(Tree::as_int53),
+        Some(1)
+    );
+    assert_eq!(rp_res.get("result").and_then(Tree::as_str), Some("Bitwise"));
+
+    // 3. Replay by positional episode id -> exit 0, Bitwise
+    let ep_arg = format!("{run_id}/0/0");
+    let rp_ep = checked(
+        &call_store(&["sim", "replay", &ep_arg, "--key", "cli-rp-2", "--json"]),
+        0,
+    );
+    assert_eq!(
+        rp_ep
+            .get("result")
+            .unwrap()
+            .get("result")
+            .and_then(Tree::as_str),
+        Some("Bitwise")
+    );
+
+    // 4. Unknown run id refuses FROB-REF-802 (exit 3)
+    let missing = checked(
+        &call_store(&[
+            "sim", "replay", "--run", "r:19e2", "--world", "0", "--key", "cli-rp-3", "--json",
+        ]),
+        3,
+    );
+    assert_eq!(
+        missing
+            .get("refusal")
+            .unwrap()
+            .get("code")
+            .and_then(Tree::as_str),
+        Some("FROB-REF-802")
+    );
+}
+
 #[test]
 fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
     let nanos = SystemTime::now()
@@ -545,11 +643,14 @@ fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
         "frob_cli_session_state_{}_{nanos}.json",
         std::process::id()
     ));
+    // A referee build records each eval run; without a store path that lands in the crate folder.
+    let store = state_file.with_extension("db");
     let call_with_state = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_frob"))
             .env_remove("FROB_DISPATCH")
             .env_remove("FROB_SESSION")
             .env("FROB_SESSION_STATE", &state_file)
+            .env("FROB_STORE", &store)
             .args(args)
             .output()
             .expect("run built frob CLI")
@@ -643,7 +744,7 @@ fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
 
     // 3. Live eval.rank-agreement wired to frob-opt::selecting_rung
     let ra_k2 = checked(
-        &call(&[
+        &call_with_state(&[
             "eval",
             "rank-agreement",
             "--fixture",
@@ -675,7 +776,7 @@ fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
     );
 
     let ra_k3 = checked(
-        &call(&[
+        &call_with_state(&[
             "eval",
             "rank-agreement",
             "--fixture",

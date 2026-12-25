@@ -26,6 +26,9 @@ mod mission;
 mod session;
 #[path = "verbs/sim_estimate.rs"]
 mod sim_estimate;
+#[cfg(feature = "referee")]
+#[path = "verbs/sim_replay.rs"]
+mod sim_replay;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
 #[cfg(feature = "referee")]
@@ -61,6 +64,8 @@ pub fn handler_table() -> HandlerTable {
     mission::register(&mut table);
     session::register(&mut table);
     sim_estimate::register(&mut table);
+    #[cfg(feature = "referee")]
+    sim_replay::register(&mut table);
     sim_run::register(&mut table);
     #[cfg(feature = "referee")]
     train::register(&mut table);

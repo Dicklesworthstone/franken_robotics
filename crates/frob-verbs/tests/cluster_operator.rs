@@ -572,16 +572,76 @@ mod live_handlers {
 
     #[test]
     fn kind_behaviour() {
-        let dispatch = make_in_process();
-        // `sim.replay` remains unlinked in this build and exercises the step-6 FROB-REF-724 gate.
-        let env = run_req(
-            &dispatch,
-            &Request::new(
-                "sim.replay",
-                Tree::parse(br#"{"run":"r:19e2","world":311,"idempotency_key":"op-724"}"#).unwrap(),
-            ),
-        );
-        assert_eq!(env.exit().code(), 5);
-        assert_eq!(env.refusal_code(), Some("FROB-REF-724"));
+        #[cfg(not(feature = "referee"))]
+        {
+            let dispatch = make_in_process();
+            // `sim.replay` remains unlinked without `referee` and exercises step-6 FROB-REF-724.
+            let env = run_req(
+                &dispatch,
+                &Request::new(
+                    "sim.replay",
+                    Tree::parse(br#"{"run":"r:19e2","world":311,"idempotency_key":"op-724"}"#)
+                        .unwrap(),
+                ),
+            );
+            assert_eq!(env.exit().code(), 5);
+            assert_eq!(env.refusal_code(), Some("FROB-REF-724"));
+        }
+
+        #[cfg(feature = "referee")]
+        {
+            // Step-6 unlinked-verb gate still returns FROB-REF-724 (exit 5) when no handler is bound.
+            let reg = embedded_registry().expect("embedded refusals");
+            let mut schemas = BTreeMap::new();
+            for entry in &VERBS {
+                let raw = lookup_input_schema(entry.name).expect("input schema");
+                let merged = entry
+                    .input_schema_with_common_fields_json(raw)
+                    .expect("derived schema");
+                schemas.insert(
+                    entry.name.to_owned(),
+                    InputSchema::compile_for(entry, &merged, reg).expect("compile schema"),
+                );
+            }
+            let empty_dispatch = InProcess::new(
+                Pipeline::new(VERBS.to_vec(), schemas, reg.clone()),
+                frob_verbs::dispatch::HandlerTable::new(),
+            );
+            let unlinked = run_req(
+                &empty_dispatch,
+                &Request::new(
+                    "sim.replay",
+                    Tree::parse(br#"{"run":"r:19e2","world":311,"idempotency_key":"op-724"}"#)
+                        .unwrap(),
+                ),
+            );
+            assert_eq!(unlinked.exit().code(), 5);
+            assert_eq!(unlinked.refusal_code(), Some("FROB-REF-724"));
+
+            // With `referee` enabled, `sim.replay` is linked: `.fmcw` refuses FROB-REF-724 (exit 5)
+            // and a missing recorded run refuses FROB-REF-802 (exit 3).
+            let dispatch = make_in_process();
+            let fmcw = run_req(
+                &dispatch,
+                &Request::new(
+                    "sim.replay",
+                    Tree::parse(br#"{"episode":"counter.fmcw","idempotency_key":"op-fmcw"}"#)
+                        .unwrap(),
+                ),
+            );
+            assert_eq!(fmcw.exit().code(), 5);
+            assert_eq!(fmcw.refusal_code(), Some("FROB-REF-724"));
+
+            let missing = run_req(
+                &dispatch,
+                &Request::new(
+                    "sim.replay",
+                    Tree::parse(br#"{"run":"r:19e2","world":311,"idempotency_key":"op-missing"}"#)
+                        .unwrap(),
+                ),
+            );
+            assert_eq!(missing.exit().code(), 3);
+            assert_eq!(missing.refusal_code(), Some("FROB-REF-802"));
+        }
     }
 }

@@ -632,12 +632,12 @@ pub(super) mod stack_guard {
 
 #[cfg(feature = "referee")]
 #[path = "sim_run/scene.rs"]
-mod scene;
+pub(super) mod scene;
 #[cfg(feature = "referee")]
 pub(super) use scene::read_robot_file;
 
 #[cfg(feature = "referee")]
-mod referee {
+pub(super) mod referee {
     use frob_chronicle::m0::{
         self, CHUNK_STEPS, DEFAULT_STEPS, Manifest, TICKS_PER_SECOND, TableId,
     };
@@ -665,7 +665,11 @@ mod referee {
     const ORACLE: &[u8] =
         include_bytes!("../../../../tests/fixtures/oracle/fsim/g1_fd_digest.toml");
 
-    pub(super) fn bad_input(field: &str, value: &str, requirement: &str) -> HandlerFault {
+    pub(in crate::handlers) fn bad_input(
+        field: &str,
+        value: &str,
+        requirement: &str,
+    ) -> HandlerFault {
         let mut fields = argument_fields(field, requirement);
         fields.observed = value.into();
         fields.required = requirement.into();
@@ -737,7 +741,7 @@ mod referee {
         a
     }
 
-    fn model_identity(facts: &ModelFacts) -> Result<String, HandlerFault> {
+    pub(in crate::handlers) fn model_identity(facts: &ModelFacts) -> Result<String, HandlerFault> {
         fn coords(entries: &[CoordEntry]) -> Tree {
             Tree::Arr(
                 entries
@@ -781,7 +785,7 @@ mod referee {
     }
 
     /// FrankenSim revision this binary was built against.
-    pub(super) fn foundation_pin() -> Result<String, HandlerFault> {
+    pub(in crate::handlers) fn foundation_pin() -> Result<String, HandlerFault> {
         let lock = toml::parse(LOCK).map_err(unmapped)?;
         lock_pin(&lock)
             .map(str::to_owned)
@@ -820,7 +824,7 @@ mod referee {
         }
     }
 
-    pub(super) fn chunk_ranges(steps: i64) -> impl Iterator<Item = (i64, i64)> {
+    pub(in crate::handlers) fn chunk_ranges(steps: i64) -> impl Iterator<Item = (i64, i64)> {
         (0..steps)
             .step_by(CHUNK_STEPS as usize)
             .map(move |start| (start, (start + CHUNK_STEPS).min(steps)))
@@ -835,7 +839,7 @@ mod referee {
     /// one-ULP control perturbation observable across the full 960-step
     /// rollout (`BD-024`).
     #[cfg(any(feature = "conformance", test))]
-    pub(super) fn perturb_one_ulp(value: f64) -> f64 {
+    pub(in crate::handlers) fn perturb_one_ulp(value: f64) -> f64 {
         let scale = value.abs().max(1.0);
         value + (scale.next_up() - scale)
     }

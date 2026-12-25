@@ -611,7 +611,7 @@ fn into_body([w, x, y, z]: [f64; 4], v: [f64; 3]) -> [f64; 3] {
 }
 
 /// The contact profile's step as an exact fraction of a second.
-fn step_length(step_s: f64) -> Result<(i64, i64, Rational), HandlerFault> {
+pub(in crate::handlers) fn step_length(step_s: f64) -> Result<(i64, i64, Rational), HandlerFault> {
     exact_fraction(&step_s.to_string())
         .filter(|&(n, d)| n <= INT53_MAX as u128 && d <= INT53_MAX as u128)
         .map(|(n, d)| (n as i64, d as i64, Rational::from_raw(n as u64, d as u64)))

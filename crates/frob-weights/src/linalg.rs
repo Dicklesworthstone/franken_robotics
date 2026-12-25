@@ -89,7 +89,36 @@ impl Matrix {
 
     #[must_use]
     pub fn frobenius_norm(&self) -> f64 {
-        self.data.iter().map(|x| x * x).sum::<f64>().sqrt()
+        let mut scale = 0.0_f64;
+        let mut has_inf = false;
+        for &x in &self.data {
+            if x.is_nan() {
+                return f64::NAN;
+            }
+            if x.is_infinite() {
+                has_inf = true;
+                continue;
+            }
+            let ax = x.abs();
+            if ax > scale {
+                scale = ax;
+            }
+        }
+        if has_inf {
+            return f64::INFINITY;
+        }
+        if scale == 0.0 {
+            return 0.0;
+        }
+        let sum_sq: f64 = self
+            .data
+            .iter()
+            .map(|&x| {
+                let s = x / scale;
+                s * s
+            })
+            .sum();
+        scale * sum_sq.sqrt()
     }
 
     pub fn add(&self, other: &Self) -> Result<Self, WeightsError> {
@@ -867,5 +896,36 @@ mod tests {
         let w = ridge_solve_svd(&z, &[1e200, -2e200], 1.0).expect("ridge solve");
         assert!((w[0] - 1.0).abs() < 1e-12, "w0={}", w[0]);
         assert!((w[1] + 2.0).abs() < 1e-12, "w1={}", w[1]);
+    }
+
+    #[test]
+    fn frobenius_norm_avoids_overflow_and_underflow_across_extreme_scales() {
+        assert_eq!(Matrix::zeros(0, 0).frobenius_norm(), 0.0);
+        assert_eq!(Matrix::zeros(2, 2).frobenius_norm(), 0.0);
+        let exact = Matrix::from_vec(1, 2, vec![3.0, -4.0]).unwrap();
+        assert!((exact.frobenius_norm() - 5.0).abs() <= 1e-12);
+
+        for scale in [1e200_f64, 1e-200_f64, 1e-320_f64] {
+            let m = Matrix::from_vec(2, 2, vec![scale, -scale, scale, scale]).unwrap();
+            let norm = m.frobenius_norm();
+            let expected = 2.0 * scale;
+            assert!(
+                norm.is_finite() && ((norm - expected).abs() <= 1e-12 * expected),
+                "scale={scale}: got norm={norm}, expected={expected}"
+            );
+        }
+
+        let nan_mat = Matrix {
+            rows: 1,
+            cols: 2,
+            data: vec![f64::INFINITY, f64::NAN],
+        };
+        assert!(nan_mat.frobenius_norm().is_nan());
+        let inf_mat = Matrix {
+            rows: 1,
+            cols: 2,
+            data: vec![1.0, f64::NEG_INFINITY],
+        };
+        assert!(inf_mat.frobenius_norm().is_infinite());
     }
 }

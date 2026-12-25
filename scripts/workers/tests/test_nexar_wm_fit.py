@@ -3,6 +3,7 @@
 import copy
 import itertools
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -314,6 +315,71 @@ class FactorPreparationTests(unittest.TestCase):
         np.testing.assert_allclose(distance, [[-4., 16.], [-8., 32.]], atol=1e-11)
         self.assertEqual(len(report["measurements"]), 12)
         self.assertTrue((campaign_out / "report.json").exists())
+
+    def test_absent_adjacent_concept_refuses_without_publishing_artifacts(self):
+        for label, a, b in (
+            ("unit", 1.0, math.nextafter(1.0, 2.0)),
+            ("big", float(2**53), float(2**53) + 2.0),
+        ):
+            # Training rows form a balanced independent crossing; held-out rows are
+            # perfectly correlated to verify held-out data never leaks into centering.
+            self.latents = np.array([
+                [a, 0.0], [a, 0.0], [b, 0.0], [b, 0.0], [10.0, 0.0], [20.0, 0.0],
+            ], dtype=float)
+            self.targets = np.array([a, b, a, b, 10.0, 20.0], dtype=float)
+            self.write_arrays()
+            for method in ("leace", "interchange"):
+                destination = self.root / f"absent-{label}-{method}"
+                with self.subTest(label=label, method=method):
+                    with self.assertRaisesRegex(fitting.FitError, "rank 0"):
+                        self.run_fit(out_dir=destination, method=method, ridge_alpha=1e-6)
+                    self.assertFalse(destination.exists())
+                    self.assert_no_report(destination)
+
+        # CLI must also refuse and publish nothing for the exact balanced crossing.
+        cli_out = self.root / "absent-cli"
+        command = [
+            sys.executable, str(WORKERS / "nexar_wm_fit.py"),
+            "--manifest", str(self.manifest), "--out-dir", str(cli_out),
+            "--mark", "synthetic", "--method", "leace", "--random-controls", "2", "--seed", "5",
+        ]
+        env = {**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stderr)["status"], "refused")
+        self.assertFalse(cli_out.exists())
+
+    def test_correlated_adjacent_bundle_publishes_exact_scale_and_preserves_split(self):
+        a = 1.0
+        b = math.nextafter(a, 2.0)
+        half_step = (b - a) * 0.5
+        ridge = 1e-6
+        self.latents = np.array([
+            [a, 0.0], [a, 0.0], [b, 0.0], [b, 0.0], [5.0, 9.0], [9.0, -2.0],
+        ], dtype=float)
+        self.targets = np.array([a, a, b, b, 100.0, -100.0], dtype=float)
+        self.write_arrays()
+        first_out = self.root / "adj-first"
+        first = self.run_fit(out_dir=first_out, method="leace", ridge_alpha=ridge, random_controls=2, seed=7)
+        np.testing.assert_allclose(self.read_array("scale.npy", first_out), [half_step, 1.0], rtol=1e-14)
+        np.testing.assert_allclose(
+            self.read_array("filters.npy", first_out), [[half_step / (1.0 + ridge)], [0.0]], rtol=1e-14,
+        )
+        np.testing.assert_allclose(
+            self.read_array("u.npy", first_out) @ self.read_array("v.npy", first_out).T,
+            [[1.0, 0.0], [0.0, 0.0]], atol=1e-13,
+        )
+        self.assertEqual(first["diagnostics"]["constant_feature_indices"], [1])
+
+        # Mutating held-out rows must leave every fitted array byte-identical.
+        self.latents[4:] = [[1e30, -1e30], [-1e30, 1e30]]
+        self.targets[4:] = [-1e40, 1e40]
+        self.write_arrays()
+        second_out = self.root / "adj-second"
+        self.run_fit(out_dir=second_out, method="leace", ridge_alpha=ridge, random_controls=2, seed=7)
+        for name in first["artifacts"]:
+            if name.endswith(".npy"):
+                self.assertEqual((first_out / name).read_bytes(), (second_out / name).read_bytes(), name)
 
 
 if __name__ == "__main__":

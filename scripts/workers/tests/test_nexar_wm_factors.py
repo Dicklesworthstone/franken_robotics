@@ -1,6 +1,8 @@
 """Analytic and numerical invariants for training-only intervention fitting."""
 
 import importlib.util
+import itertools
+import math
 import sys
 from pathlib import Path
 import unittest
@@ -220,6 +222,169 @@ class InterventionFactorTests(unittest.TestCase):
                     factors.fit_intervention_factors(latents, np.full(19, value), random_controls=0)
                 with self.assertRaises(factors.FactorError):
                     factors.fit_intervention_factors(np.full((19, 2), value), latents[:, 0], random_controls=0)
+
+    def test_balanced_crossings_refuse_rank_zero_across_scales_and_row_orders(self):
+        two_level_cases = (
+            (0.0, 1.0),
+            (0.1, 0.2),
+            (1.0, math.nextafter(1.0, 2.0)),
+            (float(2**53), float(2**53) + 2.0),
+            (1e-100, math.nextafter(1e-100, 1.0)),
+        )
+        for a, b in two_level_cases:
+            base_x = np.array([[a, 0.0], [a, 0.0], [b, 0.0], [b, 0.0]], dtype=float)
+            base_y = np.array([a, b, a, b], dtype=float)
+            for perm in itertools.permutations(range(4)):
+                order = list(perm)
+                for method in ("leace", "interchange"):
+                    with self.subTest(a=a, b=b, perm=order, method=method):
+                        with self.assertRaisesRegex(factors.FactorError, "rank 0; 1"):
+                            factors.fit_intervention_factors(
+                                base_x[order], base_y[order], method=method, random_controls=0,
+                            )
+
+        rng = np.random.default_rng(17)
+        u_one = math.ulp(1.0)
+        three_level_cases = (
+            [0.0, 1.0, 3.0],
+            [0.1, 0.2, 0.3],
+            [1.0, 1.0 + u_one, 1.0 + 3.0 * u_one],
+            [float(2**53), float(2**53) + 2.0, float(2**53) + 6.0],
+        )
+        for values in three_level_cases:
+            base_x = np.array([[u, 0.0] for u in values for _ in values], dtype=float)
+            base_y = np.array([v for _ in values for v in values], dtype=float)
+            orders = (list(range(9)), list(reversed(range(9))), rng.permutation(9).tolist())
+            for order in orders:
+                for method in ("leace", "interchange"):
+                    with self.subTest(values=values[0], order=order[:3], method=method):
+                        with self.assertRaisesRegex(factors.FactorError, "rank 0; 1"):
+                            factors.fit_intervention_factors(
+                                base_x[order], base_y[order], method=method, random_controls=0,
+                            )
+
+        # Collinear features crossed with an independent target still report rank 0.
+        grid = [(u, v, w) for u in (0.0, 1.0, 3.0) for v in (0.0, 1.0, 3.0) for w in (0.0, 1.0, 3.0)]
+        collinear_x = np.array([[u, v, u + v] for u, v, _ in grid], dtype=float)
+        indep_y = np.array([w for _, _, w in grid], dtype=float)
+        for method in ("leace", "interchange"):
+            with self.assertRaisesRegex(factors.FactorError, "rank 0; 1"):
+                factors.fit_intervention_factors(
+                    collinear_x, indep_y, method=method, ridge_alpha=0.0, random_controls=0,
+                )
+
+    def test_dependent_joint_concepts_refuse_at_actual_rank_in_adjacent_units(self):
+        a = 1.0
+        u = math.ulp(a)
+        c = a + u
+        x_two = np.array([[a, a], [a, c], [c, a], [c, c]], dtype=float)
+        # Affine-shifted duplicate targets have true rank 1 despite opposite midpoint rounding.
+        y_dup = np.array([[a, c], [a, c], [c, c + u], [c, c + u]], dtype=float)
+        for method in ("leace", "interchange"):
+            with self.assertRaisesRegex(factors.FactorError, "rank 1; 2"):
+                factors.fit_intervention_factors(x_two, y_dup, method=method, random_controls=0)
+
+        # Centered {-1, 1} target paired with raw adjacent X[:, 0] is also exact rank 1.
+        for base, step in ((float(2**53), 2.0), (-float(2**54), 4.0)):
+            hi = base + step
+            x_big = np.array([[base, base], [base, hi], [hi, base], [hi, hi]], dtype=float)
+            y_big = np.column_stack(([-1.0, -1.0, 1.0, 1.0], x_big[:, 0]))
+            for method in ("leace", "interchange"):
+                for ridge in (0.0, 1.0):
+                    with self.assertRaisesRegex(factors.FactorError, "rank 1; 2"):
+                        factors.fit_intervention_factors(
+                            x_big, y_big, method=method, ridge_alpha=ridge, random_controls=0,
+                        )
+
+        # Three jointly requested targets where the third is y0 + y1 - a have actual rank 2.
+        x_three = np.array(
+            [[a, a, a], [a, c, c], [c, a, c], [c, c, a]], dtype=float,
+        )
+        y_rank2 = np.array(
+            [[a, a, a], [a, c, c], [c, a, c], [c, c, a + 2.0 * u]], dtype=float,
+        )
+        for method in ("leace", "interchange"):
+            with self.assertRaisesRegex(factors.FactorError, "rank 2; 3"):
+                factors.fit_intervention_factors(x_three, y_rank2, method=method, random_controls=0)
+
+        # One real target plus one scale-inflated independent 3x3 crossing has actual rank 1.
+        vals = (0.0, 1.0, 3.0)
+        grid = [(u_v, v_v, w_v) for u_v in vals for v_v in vals for w_v in vals]
+        x_grid = np.array([[u_v, v_v] for u_v, v_v, _ in grid], dtype=float)
+        y_mix = np.column_stack(([u_v for u_v, _, _ in grid], [1e12 * w_v for _, _, w_v in grid]))
+        for method in ("leace", "interchange"):
+            with self.assertRaisesRegex(factors.FactorError, "rank 1; 2"):
+                factors.fit_intervention_factors(x_grid, y_mix, method=method, random_controls=0)
+            with self.assertRaisesRegex(factors.FactorError, "rank 0; 2"):
+                factors.fit_intervention_factors(
+                    x_grid, np.column_stack((y_mix[:, 1], y_mix[:, 1] * 0.5)),
+                    method=method, random_controls=0,
+                )
+
+    def test_correlated_adjacent_and_small_signal_fits_retain_exact_scale_and_controls(self):
+        ridge = 1e-6
+        for a, b in ((1.0, math.nextafter(1.0, 2.0)), (float(2**53), float(2**53) + 2.0)):
+            half_step = (b - a) * 0.5
+            x = np.array([[a, 0.0], [a, 0.0], [b, 0.0], [b, 0.0]], dtype=float)
+            y = np.array([a, a, b, b], dtype=float)
+            for method in ("leace", "interchange"):
+                with self.subTest(a=a, method=method):
+                    fitted = factors.fit_intervention_factors(
+                        x, y, method=method, ridge_alpha=ridge, random_controls=3, seed=11,
+                    )
+                    self.assertEqual(fitted["rank"], 1)
+                    self.assertEqual(fitted["diagnostics"]["constant_feature_indices"], [1])
+                    np.testing.assert_allclose(fitted["scale"], [half_step, 1.0], rtol=1e-14, atol=0.0)
+                    np.testing.assert_allclose(
+                        fitted["filters"], [[half_step / (1.0 + ridge)], [0.0]], rtol=1e-14, atol=0.0,
+                    )
+                    np.testing.assert_allclose(
+                        fitted["u"] @ fitted["v"].T, [[1.0, 0.0], [0.0, 0.0]], rtol=1e-13, atol=1e-13,
+                    )
+                    self.assertEqual(len(fitted["random_controls"]), 3)
+                    np.testing.assert_array_equal(fitted["u"][1], [0.0])
+                    np.testing.assert_array_equal(fitted["v"][1], [0.0])
+                    for arm in fitted["random_controls"]:
+                        np.testing.assert_allclose(arm["v"].T @ arm["u"], [[1.0]], rtol=1e-12, atol=1e-12)
+                    unreg = factors.fit_intervention_factors(
+                        x, y, method=method, ridge_alpha=0.0, random_controls=2, seed=11,
+                    )
+                    for arm in unreg["random_controls"]:
+                        np.testing.assert_allclose(arm["v"].T @ arm["u"], [[1.0]], rtol=1e-12, atol=1e-12)
+                        np.testing.assert_array_equal(arm["u"][1], [0.0])
+                        np.testing.assert_array_equal(arm["v"][1], [0.0])
+
+        # Small-signal correlation and tiny target units both remain resolvable with exact scale.
+        x_sig = np.array([[0.0, 1.0], [0.0, -1.0], [1.0, 1.0], [1.0, -1.0]], dtype=float)
+        for sig, expected_filter in ((1e-8, 0.5e-8 / (1.0 + ridge)),):
+            y_sig = np.array([0.0, 1.0, sig, 1.0 + sig], dtype=float)
+            for method in ("leace", "interchange"):
+                fitted = factors.fit_intervention_factors(
+                    x_sig, y_sig, method=method, ridge_alpha=ridge, random_controls=2, seed=13,
+                )
+                self.assertEqual(fitted["rank"], 1)
+                np.testing.assert_allclose(fitted["scale"], [0.5, 1.0], rtol=1e-14, atol=0.0)
+                np.testing.assert_allclose(
+                    fitted["filters"], [[expected_filter], [-0.5 / (1.0 + ridge)]],
+                    rtol=1e-7, atol=1e-14,
+                )
+                np.testing.assert_allclose(fitted["v"].T @ fitted["u"], [[1.0]], atol=1e-12)
+                for arm in fitted["random_controls"]:
+                    np.testing.assert_allclose(arm["v"].T @ arm["u"], [[1.0]], atol=1e-12)
+
+        # Tiny-unit target retains rank 1 and exact scale.
+        x_tiny = np.array([[0.0, 0.0], [0.0, 0.0], [2.0, 0.0], [2.0, 0.0]], dtype=float)
+        y_tiny = np.array([-1e-200, -1e-200, 1e-200, 1e-200], dtype=float)
+        for method in ("leace", "interchange"):
+            fitted = factors.fit_intervention_factors(
+                x_tiny, y_tiny, method=method, ridge_alpha=ridge, random_controls=2, seed=19,
+            )
+            self.assertEqual(fitted["rank"], 1)
+            np.testing.assert_allclose(fitted["scale"], [1.0, 1.0], rtol=1e-14)
+            np.testing.assert_allclose(
+                fitted["filters"], [[1e-200 / (1.0 + ridge)], [0.0]], rtol=1e-13, atol=0.0,
+            )
+            np.testing.assert_allclose(fitted["u"] @ fitted["v"].T, [[1.0, 0.0], [0.0, 0.0]], atol=1e-13)
 
 
 if __name__ == "__main__":

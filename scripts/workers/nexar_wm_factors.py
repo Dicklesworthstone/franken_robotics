@@ -89,6 +89,32 @@ def _relative_error(residual, reference):
     return numerator / denominator
 
 
+def _column_mean(array):
+    # Shift each column into power-of-two units so large sums never overflow
+    # and subnormal columns never underflow before division.
+    _, exponents = np.frexp(np.max(np.abs(array), axis=0))
+    return np.ldexp(np.mean(np.ldexp(array, -exponents), axis=0), exponents)
+
+
+def _center_columns(array, constant):
+    # Center with a training-only origin plus residual offsets so midpoints
+    # between adjacent floats never round onto an endpoint before subtraction.
+    mean = array[0].copy()
+    centered = np.zeros_like(array)
+    active = ~constant
+    if np.any(active):
+        values = array[:, active]
+        origin = _column_mean(values)
+        offsets = values - origin
+        correction = _column_mean(offsets)
+        centered_active = offsets - correction
+        residual = _column_mean(centered_active)
+        centered_active = centered_active - residual
+        centered[:, active] = centered_active
+        mean[active] = origin + (correction + residual)
+    return mean, centered
+
+
 def _rank(singular_values, rank_rtol):
     # A purely relative threshold preserves rank when target units change.
     if singular_values.size == 0 or singular_values[0] <= 0:
@@ -96,7 +122,10 @@ def _rank(singular_values, rank_rtol):
     return int(np.count_nonzero(singular_values > rank_rtol * singular_values[0]))
 
 
-def _factorize(covariance, cross_covariance, *, method, ridge_alpha, random_controls, seed, rank_rtol):
+def _factorize(
+    covariance, cross_covariance, *, method, ridge_alpha, random_controls, seed,
+    rank_rtol, training_correlation=None,
+):
     width, targets = cross_covariance.shape
     magnitude = _max_abs(covariance)
     symmetry_error = _max_abs(covariance - covariance.T)
@@ -117,7 +146,7 @@ def _factorize(covariance, cross_covariance, *, method, ridge_alpha, random_cont
     empirical_basis = eigenvectors[:, eigenvalues > 0]
     empirical_cross = empirical_basis @ (empirical_basis.T @ cross_covariance)
     empirical_support_error = _relative_error(cross_covariance - empirical_cross, cross_covariance)
-    if empirical_support_error > _INVARIANT_TOLERANCE:
+    if training_correlation is None and empirical_support_error > _INVARIANT_TOLERANCE:
         raise FactorError("target covariance leaves the input covariance support")
     unregularized_rank = _rank(eigenvalues[::-1], rank_rtol)
     regularized = eigenvalues + ridge_alpha
@@ -132,7 +161,7 @@ def _factorize(covariance, cross_covariance, *, method, ridge_alpha, random_cont
         )
     supported_cross = basis @ (basis.T @ cross_covariance)
     support_error = _relative_error(cross_covariance - supported_cross, cross_covariance)
-    if support_error > _INVARIANT_TOLERANCE:
+    if training_correlation is None and support_error > _INVARIANT_TOLERANCE:
         raise FactorError("target covariance leaves the retained covariance support")
     roots = np.sqrt(values)
     sqrt_basis, inverse_sqrt_basis = basis * roots, basis / roots
@@ -141,10 +170,36 @@ def _factorize(covariance, cross_covariance, *, method, ridge_alpha, random_cont
     if not np.isfinite(singular).all():
         raise FactorError("concept decomposition exceeded finite bounds")
     rank = _rank(singular, rank_rtol)
+    if training_correlation is not None:
+        standardized, unit_targets = training_correlation
+        whitened_z = standardized @ inverse_sqrt_basis
+        whitened_corr = (whitened_z.T @ unit_targets) / standardized.shape[0]
+        corr_singular = np.linalg.svd(whitened_corr, compute_uv=False)
+        if not np.isfinite(corr_singular).all():
+            raise FactorError("concept decomposition exceeded finite bounds")
+        max_gain = (
+            math.sqrt(float(eigenvalues[-1]) / float(eigenvalues[-1] + ridge_alpha))
+            if eigenvalues[-1] > 0.0 else 0.0
+        )
+        corr_floor = max(
+            rank_rtol,
+            64 * np.finfo(np.float64).eps * math.sqrt(standardized.shape[0] * width),
+        )
+        corr_reference = max(max_gain, float(corr_singular[0])) if corr_singular.size else max_gain
+        corr_rank = (
+            int(np.count_nonzero(corr_singular > corr_floor * corr_reference))
+            if corr_reference > 0.0 else 0
+        )
+        rank = min(rank, corr_rank)
     if rank != targets:
         raise FactorError(
             f"concept covariance has rank {rank}; {targets} independent targets are required"
         )
+    if training_correlation is not None:
+        if empirical_support_error > _INVARIANT_TOLERANCE:
+            raise FactorError("target covariance leaves the input covariance support")
+        if support_error > _INVARIANT_TOLERANCE:
+            raise FactorError("target covariance leaves the retained covariance support")
     # Resolve SVD signs before emitting factors. The product is sign invariant,
     # but the individual arrays are retained as reproducible experiment inputs.
     for column in range(rank):
@@ -168,8 +223,15 @@ def _factorize(covariance, cross_covariance, *, method, ridge_alpha, random_cont
         raise FactorError("interchange readout identity is numerically unresolved")
     u, v = (leace_u, leace_v) if method == "leace" else (patterns, filters)
     identity_error = _max_abs(v.T @ u - np.eye(rank))
-    erased_cross = cross_covariance - u @ (v.T @ cross_covariance)
-    erasure_error = _relative_error(erased_cross, cross_covariance)
+    cross_mag = _max_abs(cross_covariance)
+    _, cross_exp = math.frexp(cross_mag) if cross_mag > 0.0 else (0.0, 0)
+    # Only rescale tiny cross-covariances upward so v.T @ cross cannot underflow;
+    # keep large cross-covariances unscaled so genuine overflow still refuses.
+    cross_shift = min(0, cross_exp)
+    scaled_cross = np.ldexp(cross_covariance, -cross_shift)
+    erased_scaled = scaled_cross - u @ (v.T @ scaled_cross)
+    erasure_error = _relative_error(erased_scaled, scaled_cross)
+    erased_max_abs = math.ldexp(_max_abs(erased_scaled), cross_shift)
     if max(identity_error, erasure_error) > _INVARIANT_TOLERANCE:
         raise FactorError("factor projection is numerically unresolved")
 
@@ -204,7 +266,7 @@ def _factorize(covariance, cross_covariance, *, method, ridge_alpha, random_cont
             "cross_covariance_support_relative_error": support_error,
             "input_cross_covariance_support_relative_error": empirical_support_error,
             "projection_identity_max_abs": identity_error,
-            "erased_cross_covariance_max_abs": _max_abs(erased_cross),
+            "erased_cross_covariance_max_abs": erased_max_abs,
             "erased_cross_covariance_relative_error": erasure_error,
             "interchange_readout_identity_max_abs": readout_error,
             "random_projection_identity_max_abs": random_identity_error,
@@ -276,25 +338,34 @@ def fit_intervention_factors(
         raise FactorError("training rows and target dimensions are incompatible")
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
-            mean, target_mean = latents.mean(axis=0), targets.mean(axis=0)
             # A repeated non-binary float can have a rounded reduction mean.
             # Recognize constants in the original samples, not their residuals,
             # so roundoff cannot invent a feature or a target concept.
             constant = np.all(latents == latents[0], axis=0)
             constant_targets = np.all(targets == targets[0], axis=0)
-            mean[constant] = latents[0, constant]
-            target_mean[constant_targets] = targets[0, constant_targets]
-            centered = latents - mean
-            scale = np.sqrt(np.mean(centered * centered, axis=0))
+            mean, centered = _center_columns(latents, constant)
+            target_mean, centered_targets = _center_columns(targets, constant_targets)
+            scale = np.sqrt(_column_mean(centered * centered))
             if np.any((scale == 0) & ~constant):
                 raise FactorError("nonconstant training feature variance underflowed")
             scale[constant] = 1.0
             standardized = centered / scale
             covariance = (standardized.T @ standardized) / count
-            cross = (standardized.T @ (targets - target_mean)) / count
+            _, target_exps = np.frexp(np.max(np.abs(centered_targets), axis=0))
+            scaled_targets = np.ldexp(centered_targets, -target_exps)
+            scaled_target_scale = np.sqrt(_column_mean(scaled_targets * scaled_targets))
+            unit_targets = np.zeros_like(scaled_targets)
+            active_targets = ~constant_targets & (scaled_target_scale > 0.0)
+            unit_targets[:, active_targets] = (
+                scaled_targets[:, active_targets] / scaled_target_scale[active_targets]
+            )
+            cross = np.ldexp((standardized.T @ scaled_targets) / count, target_exps)
+            if not np.isfinite(cross).all():
+                raise FactorError("training cross-covariance exceeded finite bounds")
             result = _factorize(
                 covariance, cross, method=method, ridge_alpha=ridge_alpha,
                 random_controls=random_controls, seed=seed, rank_rtol=rank_rtol,
+                training_correlation=(standardized, unit_targets),
             )
             # Conversion applies to every arm, not just the primary factors.
             raw_identity_error = 0.0

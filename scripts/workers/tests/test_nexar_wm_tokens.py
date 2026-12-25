@@ -64,6 +64,21 @@ class TokenErasureTests(unittest.TestCase):
         self.assertFalse(result["token_level_erasure_verified"])
         json.dumps(result, allow_nan=False)
 
+    def test_adjacent_labels_do_not_hide_signal_in_opposite_token_positions(self):
+        signs = np.array([-1., -1., 1., 1.])
+        x = self.token_signal(signs)
+        y = np.where(signs < 0, 1., np.nextafter(1., 2.))
+        result = self.assess(
+            train_tokens=x, train_targets=y, heldout_tokens=x, heldout_targets=y,
+            shuffle_group_permutation={"a": "b", "b": "c", "c": "d", "d": "a"},
+        )
+        self.assertEqual(result["status"], "token-level-residual")
+        self.assertFalse(result["sampled_erasure_passed"])
+        self.assertEqual(result["checks"][0]["residual_positions"], [0, 1])
+        for position in result["positions"]:
+            self.assertAlmostEqual(position["erased"]["targets"][0]["r2"], 1., places=13)
+            self.assertAlmostEqual(position["null"]["targets"][0]["r2"], 0., places=13)
+
     def test_actual_edited_heldout_tokens_are_scored_without_changing_fits(self):
         fits = []
         original = reprobe._ridge_weights

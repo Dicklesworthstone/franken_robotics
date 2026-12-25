@@ -18,10 +18,14 @@ import numpy as np
 
 try:
     from .nexar_wm_factors import MAX_FEATURES, MAX_RANDOM_CONTROLS, MAX_SAMPLES, MAX_TARGETS
-    from .nexar_wm_reprobe import ReprobeError, _center, _groups, _number, _ridge_weights, _scores, _svd
+    from .nexar_wm_reprobe import (
+        ReprobeError, _center, _groups, _number, _relative_to, _ridge_weights, _scores, _svd, _training_targets,
+    )
 except ImportError:
     from nexar_wm_factors import MAX_FEATURES, MAX_RANDOM_CONTROLS, MAX_SAMPLES, MAX_TARGETS
-    from nexar_wm_reprobe import ReprobeError, _center, _groups, _number, _ridge_weights, _scores, _svd
+    from nexar_wm_reprobe import (
+        ReprobeError, _center, _groups, _number, _relative_to, _ridge_weights, _scores, _svd, _training_targets,
+    )
 
 
 SCHEMA = "frob.wm.probe-retention/1"
@@ -134,7 +138,8 @@ def _assess(train_latents, train_targets, heldout_latents, heldout_targets, edit
     training, labels, natural, heldout_labels, edited = copied[:5]
     edited_training = copied[5] if edited_training is not None else None
     check()
-    train_mean, centered_train = _center(training)
+    train_center, centered_train = _center(training)
+    train_mean = train_center[0] + train_center[1]  # Rounded for reporting only.
     # Normalize first when computing standard deviations: directly squaring
     # large finite latents may overflow even when their population std is finite.
     magnitude = np.max(np.abs(centered_train), axis=0)
@@ -145,23 +150,19 @@ def _assess(train_latents, train_targets, heldout_latents, heldout_targets, edit
     ))
     if not np.isfinite(train_mean).all() or not np.isfinite(scale).all() or np.any(scale <= 0):
         raise RetentionError("training normalization exceeded finite positive bounds")
-    standardized_train = centered_train / scale
-    target_mean, centered_targets = _center(labels)
+    target_center, centered_targets = _training_targets(labels)
     check()
-    decomposition = _svd(standardized_train)
+    decomposition = _svd(train_center, centered_train / scale)
     check()
     reference_singular = float(decomposition[2][0]) if decomposition[2].size else 0.
     cutoff = rank_rtol * max(1., reference_singular)
     coefficients, effective_rank = _ridge_weights(decomposition, centered_targets, ridge_alpha, cutoff)
-    intercept = target_mean - decomposition[0] @ coefficients
-    if not np.isfinite(intercept).all():
-        raise RetentionError("frozen probe intercept exceeded finite bounds")
     check()
 
-    def score(features, weights=coefficients, offset=intercept):
+    def score(features, weights=coefficients, center=train_center):
         check()
-        predictions = ((features - train_mean) / scale) @ weights + offset
-        result = _scores(heldout_labels, predictions)
+        predictions = (_relative_to(features, center) / scale) @ weights
+        result = _scores(heldout_labels, predictions, target_center)
         check()
         return result
 
@@ -179,19 +180,19 @@ def _assess(train_latents, train_targets, heldout_latents, heldout_targets, edit
             check()
             # Keep the original scale and rank cutoff. Re-estimating either on
             # an erased arm can turn machine-precision residue into a full code.
-            edited_train_z = (edited_training[:, index, :] - train_mean) / scale
+            # Center in each arm's raw training coordinates first. A large
+            # shift relative to the natural arm can otherwise erase its spread.
+            arm_center, arm_centered = _center(edited_training[:, index, :])
+            edited_train_z = arm_centered / scale
             if not np.isfinite(edited_train_z).all():
                 raise RetentionError("edited training normalization exceeded finite bounds")
             check()
-            arm_decomposition = _svd(edited_train_z)
+            arm_decomposition = _svd(arm_center, edited_train_z)
             check()
             arm_coefficients, arm_rank = _ridge_weights(
                 arm_decomposition, centered_targets, ridge_alpha, cutoff,
             )
-            arm_intercept = target_mean - arm_decomposition[0] @ arm_coefficients
-            if not np.isfinite(arm_intercept).all():
-                raise RetentionError("refitted probe intercept exceeded finite bounds")
-            scores = score(edited[:, index, :], arm_coefficients, arm_intercept)
+            scores = score(edited[:, index, :], arm_coefficients, arm_center)
             refitted_arms.append({"name": name, "effective_rank": arm_rank, "targets": [
                 _retention(after, before) for after, before in zip(scores, baseline["targets"], strict=True)
             ]})

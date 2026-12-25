@@ -87,14 +87,34 @@ def _permutation(mapping, groups, count):
     return indices
 
 
+def _column_mean(array):
+    magnitude = np.max(np.abs(array), axis=0)
+    return np.mean(array / np.where(magnitude == 0, 1., magnitude), axis=0) * magnitude
+
+
 def _center(array):
-    offsets = array - array[0]
-    mean_offset = np.mean(offsets, axis=0)
-    return array[0] + mean_offset, offsets - mean_offset
+    # Retain the mean as an origin and a correction. Adding them before
+    # scoring can round an exact midpoint to one of its training rows.
+    origin = _column_mean(array)
+    offsets = array - origin
+    correction = _column_mean(offsets)
+    return (origin, correction), offsets - correction
 
 
-def _svd(features):
-    center, centered = _center(features)
+def _relative_to(array, center):
+    origin, correction = center
+    return (array - origin) - correction
+
+
+def _training_targets(labels):
+    # Ridge predictions are linear in each label column. Keep its binary
+    # units through the fit, including for shuffled and erased readouts.
+    _, exponents = np.frexp(np.max(np.abs(labels), axis=0))
+    center, centered = _center(np.ldexp(labels, -exponents))
+    return (*center, exponents), centered
+
+
+def _svd(center, centered):
     u, singular, vt = np.linalg.svd(centered, full_matrices=False)
     if any(not np.isfinite(value).all() for value in (center, u, singular, vt)):
         raise ReprobeError("probe decomposition exceeded finite bounds")
@@ -117,9 +137,43 @@ def _ridge_weights(decomposition, centered_targets, ridge_alpha, cutoff):
     return weights, int(np.sum(keep))
 
 
-def _scores(targets, predictions):
+def _two_sum(left, right):
+    """Return a rounded sum and its lost low part (Knuth's TwoSum)."""
+    total = left + right
+    part = total - left
+    return total, (left - (total - part)) + (right - part)
+
+
+def _residuals(target, prediction, origin, correction, unit):
+    # A rounded raw prediction loses small deviations around a large mean.
+    # Conversely, centering a tiny held-out label on that mean can erase it
+    # if the fitted prediction cancels the intercept. Keep both parts.
+    high, low = _two_sum(prediction, origin)
+    high, low = _two_sum(high, low + correction)
+    with np.errstate(over="ignore"):
+        if not np.isfinite(np.ldexp(high, unit)).all():
+            raise ReprobeError("held-out predictions exceeded finite bounds")
+
+    # Align each pair independently before subtracting. Only the errors
+    # share a scale, so an exact match cannot flush a smaller row's error.
+    _, observed = np.frexp(target)
+    _, fitted = np.frexp(high)
+    fitted += unit
+    common = np.maximum(observed, fitted)
+    common = np.where(high == 0, observed, np.where(target == 0, fitted, common))
+    difference = np.ldexp(high, unit - common) - np.ldexp(target, -common)
+    mantissa, exponent = np.frexp(difference + np.ldexp(low, unit - common))
+    exponent += common
+    nonzero = mantissa != 0
+    shift = int(np.max(exponent[nonzero])) if np.any(nonzero) else 0
+    return np.ldexp(mantissa, exponent - shift), shift
+
+
+def _scores(targets, predictions, training_center):
+    """Score centered predictions without rounding a raw intercept or prediction."""
     if targets.shape != predictions.shape or not np.isfinite(predictions).all():
         raise ReprobeError("held-out predictions have invalid shape or finite values")
+    origins, corrections, units = training_center
     results = []
     for column in range(targets.shape[1]):
         target = targets[:, column]
@@ -130,14 +184,9 @@ def _scores(targets, predictions):
         _, centered = _center(np.ldexp(target, -exponent))
         target_scale = float(np.max(np.abs(centered)))
 
-        # Keep small errors in their own units. If an individual difference
-        # overflows, its RMS across all the rows can still be representable.
-        shift = 0
-        try:
-            residual = prediction - target
-        except FloatingPointError:
-            shift = 1
-            residual = .5 * prediction - .5 * target
+        residual, shift = _residuals(
+            target, prediction, origins[column], corrections[column], int(units[column]),
+        )
         residual_scale = float(np.max(np.abs(residual)))
         residual_power = 0.0 if residual_scale == 0 else float(
             np.mean((residual / residual_scale) ** 2)
@@ -237,9 +286,9 @@ def _assess(
             raise ReprobeError("observed held-out normalization exceeded finite bounds")
     if not np.isfinite(train_z).all() or not np.isfinite(heldout_z).all():
         raise ReprobeError("frozen normalization exceeded finite bounds")
-    target_mean, centered_targets = _center(labels)
+    target_center, centered_targets = _training_targets(labels)
     check()
-    baseline_svd = _svd(train_z)
+    baseline_svd = _svd(*_center(train_z))
     check()
     reference_singular = float(baseline_svd[2][0]) if baseline_svd[2].size else 0.0
     cutoff = rank_rtol * max(1.0, reference_singular)
@@ -248,9 +297,9 @@ def _assess(
         check()
         coefficients, rank = _ridge_weights(decomposition, fit_targets, ridge_alpha, cutoff)
         check()
-        predictions = (heldout_features - decomposition[0]) @ coefficients + target_mean
+        predictions = _relative_to(heldout_features, decomposition[0]) @ coefficients
         # Held-out labels are consumed only after the complete training fit.
-        result = {"effective_rank": rank, "targets": _scores(heldout_labels, predictions)}
+        result = {"effective_rank": rank, "targets": _scores(heldout_labels, predictions, target_center)}
         check()
         return result
 
@@ -271,7 +320,7 @@ def _assess(
         if not np.isfinite(edited_train).all() or not np.isfinite(edited_heldout).all():
             raise ReprobeError("pooled erasure exceeded finite bounds")
         check()
-        decomposition = _svd(edited_train)
+        decomposition = _svd(*_center(edited_train))
         check()
         return fit_score(decomposition, edited_heldout, centered_targets)
 

@@ -120,6 +120,43 @@ class ProbeRetentionTests(unittest.TestCase):
                 self.assertIsNone(arm["targets"][0]["retention_ratio"])
             json.dumps(result, allow_nan=False)
 
+    def test_adjacent_labels_preserve_frozen_and_refitted_scores_and_negative_ratios(self):
+        x = np.array([[-1.], [-1.], [1.], [1.]])
+        y = np.where(x < 0, 1., np.nextafter(1., 2.))
+        edits = np.stack([x, -x], axis=1)
+        result = self.assess(
+            train_latents=x, train_targets=y, heldout_latents=x, heldout_targets=y,
+            heldout_groups=["c", "c", "d", "d"], arm_names=["identity", "reversed"],
+            edited_train_latents=edits, edited_heldout_latents=edits,
+        )
+        self.assertEqual(result["baseline"]["targets"][0]["r2"], 1.)
+        for arm, expected in zip([*result["arms"], *result["refitted"]["arms"]], (1., -3., 1., 1.), strict=True):
+            score = arm["targets"][0]
+            self.assertAlmostEqual(score["r2"], expected, places=13)
+            self.assertAlmostEqual(score["retention_ratio"], expected, places=13)
+            self.assertAlmostEqual(score["rmse"] / np.spacing(1.), float(expected < 0), places=13)
+        json.dumps(result, allow_nan=False)
+
+    def test_frozen_and_refitted_centers_keep_original_scale_across_offsets(self):
+        y = np.array([-1., -1., 1., 1.])
+        centered = y[:, None] + 1.
+        shifted = centered + 2.**53
+        for x, edit in ((shifted, shifted), (centered, shifted), (shifted, centered)):
+            result = self.assess(
+                train_latents=x, train_targets=y, heldout_latents=x, heldout_targets=y,
+                heldout_groups=["c", "c", "d", "d"], arm_names=["primary"], ridge_alpha=1.,
+                edited_train_latents=edit[:, None, :], edited_heldout_latents=edit[:, None, :],
+            )
+            self.assertEqual(result["fit"]["normalization"]["scale"], [1.])
+            for arm in (result["baseline"], result["refitted"]["arms"][0]):
+                self.assertAlmostEqual(arm["targets"][0]["r2"], .75, places=14)
+                self.assertAlmostEqual(arm["targets"][0]["rmse"], .5, places=14)
+            self.assertAlmostEqual(result["refitted"]["arms"][0]["targets"][0]["retention_ratio"], 1.)
+            if x is edit:
+                self.assertEqual(result["arms"][0]["targets"][0]["retention_ratio"], 1.)
+            else:
+                self.assertLess(result["arms"][0]["targets"][0]["r2"], 0.)
+
     def test_constant_heldout_target_has_explicit_unavailable_r2_and_ratio(self):
         result = self.assess(heldout_targets=np.full((3, 1), 3.))
         baseline = result["baseline"]["targets"][0]
@@ -176,6 +213,19 @@ class ProbeRetentionTests(unittest.TestCase):
         result = self.assess(train_latents=train, heldout_latents=heldout, edited_heldout_latents=edited)
         self.assertAlmostEqual(result["baseline"]["targets"][0]["r2"], 1.)
         self.assertAlmostEqual(result["fit"]["normalization"]["scale"][0] / 1e160, np.sqrt(2.5))
+
+    def test_opposing_large_features_have_a_finite_train_center_and_scale(self):
+        x = np.array([[-1e308], [-1e308], [1e308], [1e308]])
+        y = np.sign(x)
+        result = self.assess(
+            train_latents=x, train_targets=y, heldout_latents=x, heldout_targets=y,
+            heldout_groups=["c", "c", "d", "d"], arm_names=["identity"],
+            edited_train_latents=x[:, None, :], edited_heldout_latents=x[:, None, :],
+        )
+        self.assertEqual(result["fit"]["normalization"]["scale"], [1e308])
+        self.assertEqual(result["fit"]["normalization"]["mean"], [0.])
+        for arm in (result["baseline"], result["arms"][0], result["refitted"]["arms"][0]):
+            self.assertAlmostEqual(arm["targets"][0]["r2"], 1.)
 
     def test_train_and_heldout_group_overlap_is_rejected(self):
         with self.assertRaisesRegex(retention.RetentionError, "overlap"):

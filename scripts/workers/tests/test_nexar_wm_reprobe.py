@@ -92,6 +92,51 @@ class PooledReprobeTests(unittest.TestCase):
             self.assertAlmostEqual(shifted[arm]["targets"][0]["r2"], original[arm]["targets"][0]["r2"], places=13)
             self.assertAlmostEqual(shifted[arm]["targets"][0]["rmse"], original[arm]["targets"][0]["rmse"], places=13)
 
+    def test_rounded_label_midpoints_cannot_turn_residual_signal_into_a_pass(self):
+        # Group rotation makes the null orthogonal to both coordinates.
+        # Only erasing the first coordinate removes the signal.
+        x = np.array([[-1., -1.], [-1., 1.], [1., -1.], [1., 1.]])
+        low = np.array([-1., 1., 2.**53, -1e308, -math.ulp(0.)])
+        high = np.array([1., math.nextafter(1., 2.), 2.**53 + 2., 1e308, math.ulp(0.)])
+        labels = np.stack((low, low, high, high))
+        groups = ["a", "b", "c", "d"]
+        for erase in (0, 1):
+            factor = np.eye(2)[:, [erase]]
+            control = np.eye(2)[:, [1 - erase]]
+            result = self.assess(
+                train_latents=x, train_targets=labels, heldout_latents=x, heldout_targets=labels,
+                train_groups=groups, heldout_groups=["w", "x", "y", "z"], scale=[1., 1.],
+                shuffle_group_permutation=dict(zip(groups, groups[1:] + groups[:1], strict=True)),
+                u=factor, v=factor, random_controls=[{"name": "other", "u": control, "v": control}],
+            )
+            for index, radius in enumerate((1., math.ulp(1.) / 2, 1., 1e308, math.ulp(0.))):
+                with self.subTest(erase=erase, index=index):
+                    for arm, expected in [(result["baseline"], 1.), (result["null"], 0.),
+                                          (result["erased"], float(erase)),
+                                          (result["random_controls"][0], float(1 - erase))]:
+                        score = arm["targets"][index]
+                        self.assertAlmostEqual(score["r2"], expected, places=13)
+                        self.assertAlmostEqual(score["rmse"] / radius, 1. - expected, places=13)
+                    check = result["checks"][index]
+                    self.assertIs(check["null_control_passed"], True)
+                    self.assertEqual(check["status"], "pass" if erase == 0 else "fail")
+                    self.assertAlmostEqual(check["threshold"], .02, places=13)
+            json.dumps(result, allow_nan=False)
+
+    def test_pooled_probe_retains_between_float_feature_center_at_fixed_ridge(self):
+        a, b = 2.**53, 2.**53 + 2.
+        for left, right in ((a, b), (b, a)):
+            x = [[left], [left], [right], [right]]
+            y = [-1., -1., 1., 1.]
+            result = self.assess(
+                train_latents=x, train_targets=y, heldout_latents=x, heldout_targets=y,
+                u=[[1.]], v=[[1.]], anchor=[0.], scale=[1.], random_controls=[], ridge_alpha=1.,
+            )
+            self.assertEqual(result["baseline"]["effective_rank"], 1)
+            self.assertAlmostEqual(result["baseline"]["targets"][0]["r2"], .75)
+            self.assertAlmostEqual(result["baseline"]["targets"][0]["rmse"], .5)
+            self.assertEqual(result["erased"]["targets"][0]["r2"], 0.)
+
     def test_heldout_features_and_labels_never_change_refitted_coefficients(self):
         fitted_models = []
         real_fit = reprobe._ridge_weights
@@ -156,6 +201,29 @@ class PooledReprobeTests(unittest.TestCase):
             self.assess(train_targets=train, heldout_targets=-train)
         with self.assertRaises(reprobe.ReprobeError):
             self.assess(train_targets=train, heldout_targets=[0., math.ulp(0.)] * 2)
+
+    def test_cancelled_intercept_preserves_tiny_heldout_errors(self):
+        # The training mean is 1. On the low endpoint the prediction is
+        # exactly zero. Subtracting 1 from each tiny target would hide it.
+        center, centered = reprobe._training_targets(np.array([[0.], [0.], [2.], [2.]]))
+        prediction = np.repeat(centered[:1], 4, axis=0)
+        tiny = math.ulp(0.)
+        for step in (1., 1e-20, tiny):
+            score, = reprobe._scores(np.array([[-step], [step]] * 2), prediction, center)
+            self.assertEqual(score["r2"], 0.)
+            self.assertEqual(score["rmse"], step)
+        # One perfectly predicted large label must not flush the error in
+        # a different row. The RMS rounds up from tiny / sqrt(2).
+        zero, _ = reprobe._training_targets(np.zeros((2, 1)))
+        score, = reprobe._scores(np.array([[1e308], [tiny]]), np.array([[1e308], [0.]]), zero)
+        self.assertEqual(score["rmse"], tiny)
+
+    def test_unrepresentable_prediction_refuses_even_if_its_error_fits(self):
+        # Extrapolation gives +/-2e308. A finite error against +/-1e308
+        # must not make those predictions valid.
+        labels = [-1e308, 1e308, -1e308, 1e308]
+        with self.assertRaises(reprobe.ReprobeError):
+            self.assess(train_targets=labels, heldout_targets=labels)
 
     def test_constant_heldout_targets_have_rmse_but_undefined_r2(self):
         result = self.assess(heldout_targets=np.ones(4))

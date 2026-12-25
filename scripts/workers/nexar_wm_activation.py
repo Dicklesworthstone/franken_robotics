@@ -8,6 +8,7 @@ model precision is not recoverable from the worker's f64 exports, so comparison
 tolerances are explicit inputs rather than inferred from the saved dtype.
 """
 
+from fractions import Fraction
 import hashlib
 import math
 
@@ -50,6 +51,25 @@ def _numeric(value, label):
     return array
 
 
+def _interpolation_target(base, source, alpha, checkpoint):
+    if alpha == 0.:
+        return base
+    if alpha == 1.:
+        return source
+    # The endpoint difference can overflow or round away the smaller
+    # readout. Only the case-by-target table (at most 64 by 64 in a
+    # campaign) needs this reference value. Round each convex sum once.
+    dose = Fraction.from_float(alpha)
+    expected = np.empty_like(base)
+    for i, (left, right) in enumerate(zip(base, source, strict=True)):
+        checkpoint()
+        for j, (a, b) in enumerate(zip(left, right, strict=True)):
+            start = Fraction.from_float(float(a))
+            end = Fraction.from_float(float(b))
+            expected[i, j] = float(start + dose * (end - start))
+    return expected
+
+
 def _interchange_readouts(fitted, latents, targets, base_rows, source_rows, edited,
                          alpha, arm_names, checkpoint):
     """Measure the existing fitted readout without inventing a calibration."""
@@ -81,9 +101,12 @@ def _interchange_readouts(fitted, latents, targets, base_rows, source_rows, edit
 
     base, source = readout(latents[base_rows]), readout(latents[source_rows])
     observed = readout(edited)
-    with np.errstate(over="raise", invalid="raise", under="ignore"):
-        expected = base + alpha * (source - base)
-        residual = observed[:, 0] - expected
+    expected = _interpolation_target(base, source, alpha, checkpoint)
+    try:
+        with np.errstate(over="raise", invalid="raise", under="ignore"):
+            residual = observed[:, 0] - expected
+    except FloatingPointError as error:
+        raise ActivationError("interchange interpolation residual exceeds finite numeric bounds") from error
     if not np.isfinite(expected).all() or not np.isfinite(residual).all():
         raise ActivationError("interchange readout interpolation exceeds finite numeric bounds")
     training_targets = targets[fitted.split["train_rows"]]
@@ -426,13 +449,15 @@ def collect_activation_data(captured, fitted, campaign, rows, cases, selected, o
     anchors, keeps every base/source pair separate and reports uncalibrated
     fitted readouts. It does not return unique-row LEACE erasure aliases.
     """
-    if checkpoint is None:
-        checkpoint = lambda: None
+    def check():
+        if checkpoint is not None:
+            checkpoint()
+
     try:
         return _collect(captured, fitted, campaign, rows, cases, selected, observations,
                         alpha=alpha, atol=atol, rtol=rtol, include_tokens=include_tokens,
                         split_role=split_role,
-                        checkpoint=checkpoint)
+                        checkpoint=check)
     except ActivationError:
         raise
     except (KeyError, TypeError, IndexError, ValueError, OverflowError, FloatingPointError, MemoryError) as error:

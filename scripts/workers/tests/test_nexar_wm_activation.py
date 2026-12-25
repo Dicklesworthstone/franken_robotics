@@ -6,6 +6,7 @@ or replace the file-authentication and checkpoint integration suites.
 
 import copy
 import hashlib
+import math
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -446,6 +447,71 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(dose["primary_interpolation_residuals"], [[0., 0.], [0., 0.]])
         self.assertEqual(dose["training_label_ranges"]["minimum"], [-2., 0.])
         self.assertEqual(dose["training_label_ranges"]["maximum"], [2., 0.])
+
+    def test_interchange_full_dose_keeps_small_source_after_large_base(self):
+        self.make_interchange_fixture(alpha=1., base_rows=(2,), source_rows=(4,))
+        self.fit_arrays["mean.npy"][0] = 5.
+        self.fit_arrays["scale.npy"][0] = 1.
+        self.fit_arrays["filters.npy"][0, 0] = 5e15
+        self.fit_arrays["target_mean.npy"][0] = 1.
+        dose = self.collect()["interchange_readout"]
+        self.assertEqual(dose["base_readouts"], [[-1e16]])
+        self.assertEqual(dose["source_readouts"], [[1.]])
+        self.assertEqual(dose["edited_readouts"], [[[1.], [-1e16]]])
+        self.assertEqual(dose["expected_primary_readouts"], [[1.]])
+        self.assertEqual(dose["primary_interpolation_residuals"], [[0.]])
+        self.assertEqual(dose["primary_interpolation_max_abs_by_target"], [0.])
+
+    def test_interchange_fractional_dose_reports_actual_rounding_residual(self):
+        # The edit rounds onto the source activation, even though a fraction
+        # 2**-53 of the large base readout remains in the reference target.
+        self.make_interchange_fixture(alpha=math.nextafter(1., 0.), base_rows=(2,), source_rows=(4,))
+        self.fit_arrays["mean.npy"][0] = 5.
+        self.fit_arrays["scale.npy"][0] = 1.
+        self.fit_arrays["filters.npy"][0, 0] = 5e15
+        self.fit_arrays["target_mean.npy"][0] = 1.
+        dose = self.collect()["interchange_readout"]
+        expected = (2**53 - 10_000_000_000_000_001) / 2**53
+        self.assertEqual(dose["expected_primary_readouts"], [[expected]])
+        self.assertEqual(dose["edited_readouts"][0][0], [1.])
+        self.assertEqual(dose["primary_interpolation_residuals"], [[1. - expected]])
+        self.assertEqual(dose["primary_interpolation_max_abs_by_target"], [1. - expected])
+
+    def test_interchange_joint_dose_spans_overflowing_difference_and_subnormals(self):
+        huge, tiny = 2.**1023, 2. * math.ulp(0.)
+        for alpha in (0., .25, .5, .75, 1.):
+            with self.subTest(alpha=alpha):
+                self.make_interchange_fixture(alpha, base_rows=(2, 4), source_rows=(4, 2), joint=True)
+                self.fit_arrays["mean.npy"][:] = [4., 3.]
+                self.fit_arrays["scale.npy"][:] = 1.
+                self.fit_arrays["filters.npy"] = np.diag([huge, tiny])
+                self.fit_arrays["target_mean.npy"][:] = 0.
+                with np.errstate(all="raise"):
+                    dose = self.collect()["interchange_readout"]
+                self.assertEqual(dose["base_readouts"], [[-huge, -tiny], [huge, tiny]])
+                self.assertEqual(dose["source_readouts"], [[huge, tiny], [-huge, -tiny]])
+                expected = [[sign * (2 * alpha - 1) * v for v in (huge, tiny)] for sign in (1., -1.)]
+                self.assertEqual(dose["expected_primary_readouts"], expected)
+                self.assertEqual([arms[0] for arms in dose["edited_readouts"]], expected)
+                self.assertEqual(dose["primary_interpolation_max_abs_by_target"], [0., 0.])
+                self.assertFalse(dose["calibration_available"])
+                self.assertIsNone(dose["causal_use_verdict"])
+
+    def test_interchange_refuses_unrepresentable_actual_residual(self):
+        self.make_interchange_fixture(alpha=1., base_rows=(2,), source_rows=(4,))
+        self.fit_arrays["mean.npy"][0] = 4.
+        self.fit_arrays["scale.npy"][0] = 1.
+        self.fit_arrays["filters.npy"][0, 0] = 2.**1023
+        self.fit_arrays["target_mean.npy"][0] = 0.
+        # The raw tap is within the chosen relative tolerance. Its fitted
+        # readout and the target are finite, but their difference is not.
+        response = self.observations[0][0]["response"]
+        name = response["outputs"][0]["name"]
+        changed = self.run.arrays[name].copy()
+        changed[:, 0] = 3.
+        response["outputs"][0] = self.run.put(name, changed)
+        with self.assertRaisesRegex(activation.ActivationError, "interpolation"):
+            self.collect(rtol=.5)
 
     def test_interchange_truthfully_rehashed_source_must_match_captured_raw_tokens(self):
         self.make_interchange_fixture()

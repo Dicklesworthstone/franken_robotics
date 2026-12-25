@@ -95,6 +95,17 @@ export function encodeRawFrame(width, height, frameIndex, route, backend, rgbaBy
 
 const frameDigest = rgba => domainBlake3Hex('frob.wm.renderset.frame/1', rgba);
 
+// Match the Rust render-set wire: int53 numbers, then exact decimal u64 strings.
+export function renderU64(value, field) {
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value)) {
+    const integer = BigInt(value);
+    if (integer <= 0xffff_ffff_ffff_ffffn)
+      return integer <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(integer) : value;
+  }
+  throw new Error(`Expected an exact unsigned 64-bit ${field}`);
+}
+
 function replaySample(plan) {
   // Freeze the first and last frames of each distinct pair base. Plans
   // without pairs use the first clip, just like the rerender-base command.
@@ -239,26 +250,27 @@ export async function runCapture({
     return { digest: frameDigest(result), meta };
   }
 
+  const seed = renderU64(plan.seed, 'seed');
+  const clipsOut = plan.clips.map(clip => ({
+    clip_id: clip.clip_id,
+    timestamps_ms: clip.frames.map(fr => renderU64(fr.timestamp_ms, 'timestamp_ms')),
+    frames: [],
+  }));
   fs.mkdirSync(framesDir, { recursive: true });
-  const clipsOut = [];
   const sampledFrames = new Map(sample.map(item => [item.frame, item]));
   const { meta } = await inBrowser(async sess => {
     const backendTag = `${sess.meta.family}-${sess.meta.rasterizer.toLowerCase().includes('swiftshader') ? 'swiftshader' : 'webgl2'}`;
-    for (const clip of plan.clips) {
-      const relPaths = [];
-      const timestamps = [];
+    for (const [index, clip] of plan.clips.entries()) {
       for (const [k, fr] of clip.frames.entries()) {
         assert.equal(fr.frame_index, k, 'Misaligned capture frame index');
         const rgba = await render(sess, clip, fr);
         const raw = encodeRawFrame(width, height, k, 'plain', backendTag, rgba);
         const rel = `${clip.clip_id}_${String(k).padStart(2, '0')}.rawframe`;
         fs.writeFileSync(path.join(framesDir, rel), raw, { flag: 'wx' });
-        relPaths.push(rel);
-        timestamps.push(Number(fr.timestamp_ms));
+        clipsOut[index].frames.push(rel);
         const item = sampledFrames.get(fr);
         if (item) item.original = rgba;
       }
-      clipsOut.push({ clip_id: clip.clip_id, timestamps_ms: timestamps, frames: relPaths });
     }
     for (const item of sample) item.repeated = await render(sess, item.clip, item.frame);
   });
@@ -284,7 +296,7 @@ export async function runCapture({
     browser: `${meta.browser}-${meta.version}`,
     gpu_vendor: meta.rasterizer,
     shader_hash: shHash,
-    seed: Number(plan.seed),
+    seed,
     same_host: replay.reproducibleSameHost,
   };
   const baseManifest = makeManifest(baseIdentity, assets, clipsOut, replay, poseIdentityOk, meta.platform);

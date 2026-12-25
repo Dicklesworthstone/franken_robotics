@@ -279,37 +279,48 @@ def verify_plan(plan_a_path: Path, plan_b_path: Path) -> None:
     print(f"{r_turn:.6f} {b0['stop_distance_m']:.6f} {b0['stop_time_s']:.6f} {h0['frames'][0]['ttc_s']:.6f}")
 
 
+def render_u64(value):
+    if type(value) is int and 0 <= value < 2**53:
+        return value
+    if isinstance(value, str) and len(value) <= 20 and value.isascii() and value.isdecimal():
+        n = int(value)
+        if str(n) == value and n < 2**64:
+            return n if n < 2**53 else value
+    raise ValueError("expected a nonnegative int53 or a canonical u64 string")
+
+
 def capture_plain(plan_path: Path, assets_toml: Path, frames_dir: Path, work_dir: Path) -> None:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     cam = plan["camera"]
     w, h = int(cam["width"]), int(cam["height"])
     assets = parse_assets_toml(assets_toml)
-    clips_out = []
+    seed = render_u64(plan["seed"])
+    clips_out = [
+        {"clip_id": clip["clip_id"], "frames": [],
+         "timestamps_ms": [render_u64(fr["timestamp_ms"]) for fr in clip["frames"]]}
+        for clip in plan["clips"]
+    ]
     first_frame_digest = None
 
-    for clip in plan["clips"]:
+    for clip, output in zip(plan["clips"], clips_out, strict=True):
         cid = clip["clip_id"]
         factors = clip["factors"]
-        rel_paths = []
-        timestamps = []
         for fr in clip["frames"]:
             k = int(fr["frame_index"])
             rgba = render_pinhole_rgba(w, h, fr, factors)
             raw = encode_rawframe(w, h, k, "plain", "procedural-pinhole-fixture", rgba)
             rel = f"{cid}_{k:02d}.rawframe"
             (frames_dir / rel).write_bytes(raw)
-            rel_paths.append(rel)
-            timestamps.append(int(fr["timestamp_ms"]))
+            output["frames"].append(rel)
             if cid == "cruise_000" and k == 0:
                 first_frame_digest = domain_b3("frob.wm.renderset.frame/1", rgba)
-        clips_out.append({"clip_id": cid, "timestamps_ms": timestamps, "frames": rel_paths})
 
     base_manifest = {
         "identity": {
             "browser": "procedural-pinhole-fixture-1",
             "gpu_vendor": "cpu-software-raster",
             "shader_hash": plain_b3(b"frob.wm.renderset.pinhole/1"),
-            "seed": int(plan["seed"]),
+            "seed": seed,
             "same_host": True,
         },
         "assets": assets,
@@ -362,7 +373,9 @@ def write_plants(w: int, h: int, frames_dir: Path, work_dir: Path, base_manifest
         man["clips"][0]["timestamps_ms"].pop()
 
     def mut_label_shift(_pdir, man):
-        man["clips"][0]["timestamps_ms"][1] += 7
+        stamps = man["clips"][0]["timestamps_ms"]
+        stamp = int(stamps[1])
+        stamps[1] = render_u64(str(stamp + 7 if stamp + 7 < 2**64 else stamp - 7))
 
     def mut_pair_jitter(_pdir, man):
         man["pair_base_digests"][1] = plain_b3(b"1-lsb-jittered-base-frame")

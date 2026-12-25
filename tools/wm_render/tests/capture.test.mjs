@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import {
-  captureSet, expandNuisancePairs, parseAssetsToml, runCapture, verifyFrameReplays, verifyStaticPoseIdentity,
+  captureSet, expandNuisancePairs, parseAssetsToml, renderU64, runCapture, verifyFrameReplays, verifyStaticPoseIdentity,
 } from "../capture.mjs";
 import {
   DEFAULT_LOCK_PATH, DEFAULT_REPO_ROOT, detectPlatform, parseBrowsersLock, resolveLockedBinary, resolveLockedNode,
@@ -52,6 +52,20 @@ test("asset registry keeps boolean refusals and rejects ambiguous approvals", as
   for (const doc of [base, row + row, row.replace('"road#1"', '""'), row.replace('"MIT"', '" "'),
     row.replace('asset_id', 'asset_name'), 'schema = "other"\n' + row])
     assert.throws(() => parseAssetsToml(doc), /asset/);
+});
+
+test("render seeds and timestamps stay exact across the int53 and u64 boundaries", () => {
+  for (const field of ["seed", "timestamp_ms"]) {
+    for (const value of [0, 1, Number.MAX_SAFE_INTEGER]) {
+      assert.equal(renderU64(value, field), value);
+      assert.equal(renderU64(String(value), field), value);
+    }
+    for (const value of ["9007199254740992", "9007199254740993", "18446744073709551615"])
+      assert.equal(renderU64(value, field), value);
+    for (const value of [2 ** 53, -1, 1.25, true, null, undefined, "", "01", " 2", "2 ", "+3", "-1", "1e3",
+      "18446744073709551616", "123456789012345678901"])
+      assert.throws(() => renderU64(value, field), new RegExp(field));
+  }
 });
 
 test("frame replay rejects missing reads and a one-bit difference in either session", () => {
@@ -143,6 +157,13 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
     await writeFile(planPath, JSON.stringify({ ...spec, clips: [...spec.clips, makeClip(clip_id, 5, 35)] }));
     await assert.rejects(runCapture(args), /Invalid capture clip_id/);
   }
+  await writeFile(planPath, JSON.stringify({ ...spec, seed: 2 ** 53 }));
+  await assert.rejects(runCapture(args), /unsigned 64-bit seed/);
+  const badTime = structuredClone(spec);
+  badTime.clips.at(-1).frames.at(-1).timestamp_ms = "18446744073709551616";
+  await writeFile(planPath, JSON.stringify(badTime));
+  await assert.rejects(runCapture(args), /unsigned 64-bit timestamp_ms/);
+  assert.equal(existsSync(framesDir), false);
   await writeFile(planPath, JSON.stringify(spec));
   const registry = await readFile(assetsTomlPath, "utf8");
   const localAssets = join(workDir, "assets.toml");
@@ -177,6 +198,8 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   const expectedAssets = parseAssetsToml(registry);
   expectedAssets[0].licence_admitted = false;
   assert.deepEqual(manifest.assets, expectedAssets);
+  assert.equal(manifest.identity.seed, 1);
+  assert.deepEqual(manifest.clips[0].timestamps_ms, spec.clips[0].frames.map(f => f.timestamp_ms));
   assert.equal(manifest.identity.same_host, true);
   assert.equal(manifest.reproducibility.pose_identity_bytes, true);
   assert.equal(manifest.reproducibility.bytes_reproducible_same_host, true);
@@ -190,7 +213,10 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   // A short cruise needs fresh-session evidence but carries no static pose claim.
   const short = makeClip("cruise_000", 10, 35);
   short.frames.length = 4;
-  await writeFile(planPath, JSON.stringify({ camera: spec.camera, seed: 1, clips: [short] }));
+  const stamps = [0, Number.MAX_SAFE_INTEGER, "9007199254740993", "18446744073709551615"];
+  for (const [i, frame] of short.frames.entries()) frame.timestamp_ms = stamps[i];
+  const highSeed = "18446744073709551574";
+  await writeFile(planPath, JSON.stringify({ camera: spec.camera, seed: highSeed, clips: [short] }));
   const plain = join(workDir, "short");
   const resultShort = await runCapture({ ...args, framesDir: plain });
   const saved = JSON.parse(await readFile(join(plain, "capture_manifest.json")));
@@ -198,6 +224,8 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   assert.equal(saved.reproducibility.pose_identity_bytes, false);
   assert.equal(saved.reproducibility.bytes_reproducible_same_host, true);
   assert.equal(saved.clips[0].frames.length, 4);
+  assert.equal(saved.identity.seed, highSeed);
+  assert.deepEqual(saved.clips[0].timestamps_ms, stamps);
 });
 
 test("CLI records both pairs and replays every base frame in a new browser", {

@@ -327,8 +327,9 @@ impl WassersteinDroBudget {
         nominal_barrier - self.wasserstein_eps * grad_norm.abs()
     }
 
-    /// Empirical `CVaR_alpha` (exact Rockafellar-Uryasev upper tail expectation) plus
-    /// Wasserstein-1 Lipschitz penalty `eps * lipschitz_const`.
+    /// Empirical `CVaR_alpha` (exact Rockafellar-Uryasev upper tail expectation) plus exact
+    /// Wasserstein-1 DRO CVaR duality penalty `(eps * lipschitz_const) / (1 - cvar_alpha)`
+    /// (matching `frob-lemma::bundle::sos`).
     /// Fails closed to `+inf` if `losses` is empty or any sample/parameter is non-finite or out of domain.
     #[must_use]
     pub fn dro_cvar_upper_bound(&self, losses: &[f64], lipschitz_const: f64) -> f64 {
@@ -363,7 +364,13 @@ impl WassersteinDroBudget {
             }
             cvar_acc
         };
-        cvar + self.wasserstein_eps * lipschitz_const
+        let penalty = (self.wasserstein_eps * lipschitz_const) / (1.0 - self.cvar_alpha);
+        let total = cvar + penalty;
+        if total.is_finite() {
+            total
+        } else {
+            f64::INFINITY
+        }
     }
 
     /// True iff worst-case DRO `CVaR` is finite and stays within `loss_budget`.

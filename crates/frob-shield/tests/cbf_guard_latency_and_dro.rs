@@ -46,8 +46,23 @@ fn dsos_exact_psd_cbf_dro_projection_and_negative_controls_pass() {
         loss_budget: 0.50,
         min_update_period_s: 1.0,
     };
-    assert!(dro.within_budget(&[0.05, 0.10, 0.12, 0.20, 0.25], 1.0));
-    assert!(!dro.within_budget(&[0.10, 0.20, 0.60, 0.80], 1.0));
+    // Exact W1-DRO CVaR duality at alpha = 0.95: CVaR_0.95 + (eps * L) / (1 - alpha)
+    // For eps = 0.15, L = 1.0: 0.25 + 0.15 / 0.05 = 3.25 > 0.50 (must NOT certify within budget).
+    let w1_bound = dro.dro_cvar_upper_bound(&[0.05, 0.10, 0.12, 0.20, 0.25], 1.0);
+    assert!(
+        (w1_bound - 3.25).abs() < 1e-12,
+        "exact W1-DRO CVaR_0.95 bound must be 3.25, got {w1_bound}"
+    );
+    assert!(!dro.within_budget(&[0.05, 0.10, 0.12, 0.20, 0.25], 1.0));
+
+    // At eps = 0.01, penalty = 0.01 / 0.05 = 0.20: 0.25 + 0.20 = 0.45 <= 0.50 (passes),
+    // while [0.10, 0.20, 0.60, 0.80] yields 0.80 + 0.20 = 1.00 > 0.50 (fails).
+    let dro_tight = WassersteinDroBudget {
+        wasserstein_eps: 0.01,
+        ..dro
+    };
+    assert!(dro_tight.within_budget(&[0.05, 0.10, 0.12, 0.20, 0.25], 1.0));
+    assert!(!dro_tight.within_budget(&[0.10, 0.20, 0.60, 0.80], 1.0));
 
     // 3. +25% payload perturbation causes early CBF-QP projection BEFORE static torque saturation
     let z_safe = [0.5, 0.2, 0.1];

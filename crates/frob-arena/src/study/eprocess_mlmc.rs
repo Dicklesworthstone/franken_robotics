@@ -65,7 +65,11 @@ impl OnsBettingEProcess {
         if !factor.is_finite() || factor <= 0.0 {
             self.wealth = 0.0;
         } else {
-            self.wealth *= factor;
+            // A long winning streak can exceed binary64 before eval.compare
+            // reaches its horizon. Capping each payout can only reduce the
+            // conditional expectation. Every admitted rejection threshold
+            // fits in f64, so the first crossing is unchanged.
+            self.wealth = (self.wealth * factor).min(f64::MAX);
             if self.wealth > self.max_wealth {
                 self.max_wealth = self.wealth;
             }
@@ -87,11 +91,13 @@ impl OnsBettingEProcess {
         }
     }
 
+    /// Current wealth, a conservative lower bound after a payout exceeds `f64::MAX`.
     #[must_use]
     pub const fn wealth(&self) -> f64 {
         self.wealth
     }
 
+    /// Running maximum, reported as `f64::MAX` when the exact peak exceeds it.
     #[must_use]
     pub const fn max_wealth(&self) -> f64 {
         self.max_wealth

@@ -68,6 +68,49 @@ fn ons_eprocess_passes_1000_trial_aa_null_calibration_and_detects_real_effect() 
 }
 
 #[test]
+fn ons_paired_wealth_stays_serializable_through_the_full_compare_horizon() {
+    use frob_core::canon::to_canonical;
+    use frob_core::json::Json;
+
+    // eval.compare uses half of its two-sided alpha for each arm.
+    let mut winning = OnsBettingEProcess::new(0.025, 0.5).unwrap();
+    let mut losing = winning.clone();
+    for step in 1..=4096 {
+        let expected = if step < 13 {
+            EProcessVerdict::Continue
+        } else {
+            EProcessVerdict::RejectedNull
+        };
+        assert_eq!(winning.update(1.0), Some(expected));
+        assert_eq!(losing.update(0.0), Some(EProcessVerdict::Continue));
+        assert_eq!(losing.max_wealth(), 1.0);
+        assert_eq!(winning.wealth(), winning.max_wealth());
+        if step == 2230 {
+            // The first two factors are 1 and 1.3060788438069004, then
+            // lambda reaches 0.75 and each further win pays a factor 11/8.
+            assert!((winning.wealth() / 1.796_308_434_758_066_8e308 - 1.0).abs() < 1e-13);
+        } else if step >= 2231 {
+            assert_eq!(winning.wealth(), f64::MAX);
+        }
+    }
+    for arm in [&winning, &losing] {
+        assert_eq!(arm.steps(), 4096);
+        // The verdict writes the decimal string via Tree::Num -> Json::Num.
+        let value = arm.max_wealth().to_string();
+        let bytes = to_canonical(&Json::Num(&value)).unwrap();
+        assert_eq!(bytes.as_str().parse::<f64>().unwrap(), arm.max_wealth());
+    }
+    let before = winning.clone();
+    assert_eq!(winning.update(f64::NAN), None);
+    assert_eq!(winning, before);
+    assert_eq!(winning.update(0.5), Some(EProcessVerdict::RejectedNull));
+    assert_eq!(winning.wealth(), f64::MAX);
+    assert_eq!(winning.update(0.0), Some(EProcessVerdict::RejectedNull));
+    assert_eq!(winning.wealth(), 0.625 * f64::MAX);
+    assert_eq!(winning.max_wealth(), f64::MAX);
+}
+
+#[test]
 fn mlmc_control_variate_activates_when_correlated_and_reverts_to_tier_sensitive_when_uncorrelated()
 {
     // Correlated fast tier (`rho^2 ~ 0.99 >= 0.50`) activates MLMC control variate

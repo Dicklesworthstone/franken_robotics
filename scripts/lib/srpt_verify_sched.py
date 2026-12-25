@@ -89,20 +89,20 @@ def pipeline_p99_envelope_s(
     workers: int = 1,
 ) -> Dict[str, float]:
     """Compute exact tropical (min,+) end-to-end latency envelope across sync -> compile -> test."""
+    for name, val in (("sync_s", sync_s), ("compile_s", compile_s), ("test_s", test_s)):
+        if not math.isfinite(val) or val < 0.0:
+            raise ValueError(f"{name} must be finite and >= 0")
     rate = float(max(1, workers))
-    horizon = max(10, int(math.ceil(sync_s + compile_s + test_s + 10.0)))
-    b_sync = rate_latency_curve(rate, sync_s, horizon)
-    b_comp = rate_latency_curve(rate, compile_s, horizon)
-    b_test = rate_latency_curve(rate, test_s, horizon)
-    b_sync_comp = min_plus_convolve(b_sync, b_comp)
-    b_total = min_plus_convolve(b_sync_comp, b_test)
-    # Unit work arrival at t=0 experiences compositional latency T_sync + T_compile + T_test + 1/R
-    bound = service_curve_delay_bound_s(1.0, b_total)
+    # Exact continuous tropical (min, +) composition of rate-latency service curves:
+    # beta_{R, T_sync} (*) beta_{R, T_compile} (*) beta_{R, T_test} = beta_{R, T_sum},
+    # whose unit-demand horizontal delay bound is T_sync + T_compile + T_test + 1/R.
+    total_latency = sync_s + compile_s + test_s
+    bound = total_latency + (1.0 / rate)
     return {
         "sync_latency_s": round(sync_s, 3),
         "compile_latency_s": round(compile_s, 3),
         "test_latency_s": round(test_s, 3),
-        "sum_latency_s": round(sync_s + compile_s + test_s, 3),
+        "sum_latency_s": round(total_latency, 3),
         "tropical_p99_envelope_s": round(bound, 3),
     }
 

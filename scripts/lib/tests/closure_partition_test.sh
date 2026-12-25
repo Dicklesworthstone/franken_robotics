@@ -201,13 +201,20 @@ python3 "${REPO_ROOT}/scripts/lib/srpt_verify_sched.py" --lanes 4 --json > "${SR
 if python3 - "${REPO_ROOT}/scripts/lib" "${SRPT_OUT}" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from srpt_verify_sched import min_plus_convolve, rate_latency_curve, schedule_srpt_with_aging, VerifyJob
+from srpt_verify_sched import min_plus_convolve, pipeline_p99_envelope_s, rate_latency_curve, schedule_srpt_with_aging, VerifyJob
 
 # Verify Tropical (min,+) associativity: (f (*) g) (*) h == f (*) (g (*) h)
 f = rate_latency_curve(1.0, 2.0, 20)
 g = rate_latency_curve(1.0, 3.0, 20)
 h = rate_latency_curve(1.0, 4.0, 20)
 assert min_plus_convolve(min_plus_convolve(f, g), h) == min_plus_convolve(f, min_plus_convolve(g, h))
+
+# Verify continuous (min,+) composition on non-integer latencies never underestimates
+env_frac = pipeline_p99_envelope_s(0.49, 0.49, 0.49, workers=1)
+assert abs(env_frac["tropical_p99_envelope_s"] - 2.47) < 1e-6, env_frac
+env_multi = pipeline_p99_envelope_s(0.89, 0.89, 0.89, workers=10)
+assert abs(env_multi["tropical_p99_envelope_s"] - 2.77) < 1e-6, env_multi
+assert env_multi["tropical_p99_envelope_s"] > env_multi["sum_latency_s"], env_multi
 
 # Verify default 8-Airlock vs 2-Surface-Fast: Surface-Fast finishes <= 30s (no HOL blocking)
 d = json.load(open(sys.argv[2]))

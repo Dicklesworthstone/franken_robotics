@@ -80,7 +80,45 @@ export function encodeRawFrame(width, height, frameIndex, route, backend, rgbaBy
   return Buffer.concat([Buffer.from(`${hdr}\n`, 'utf8'), Buffer.from(rgbaBytes)]);
 }
 
-function makeManifest(plan, identity, assets, clipsOut, firstFrameDigest, opts = {}) {
+const frameDigest = rgba => domainBlake3Hex('frob.wm.renderset.frame/1', rgba);
+
+function replaySample(plan) {
+  // Freeze the first and last frames of each distinct pair base. Plans
+  // without pairs use the first clip, just like the rerender-base command.
+  const clips = new Map(plan.clips.map(clip => [clip.clip_id, clip]));
+  if (!clips.size || clips.size !== plan.clips.length) throw new Error('Expected unique capture clips');
+  const { pairs = [] } = plan;
+  if (!Array.isArray(pairs)) throw new Error('Expected a pair inventory');
+  const bases = pairs.length ? pairs.map(pair => pair?.base_clip_id) : [plan.clips[0].clip_id];
+  const sample = [];
+  for (const id of new Set(bases)) {
+    const clip = clips.get(id);
+    if (!id || !Array.isArray(clip?.frames) || clip.frames[0]?.frame_index !== 0)
+      throw new Error('Missing pair base or initial frame');
+    for (const frame of new Set([clip.frames[0], clip.frames.at(-1)])) {
+      sample.push({ clip, frame });
+    }
+  }
+  return sample;
+}
+
+export function verifyFrameReplays(sample) {
+  if (!sample.length) throw new Error('Missing frame replay sample');
+  for (const { original, repeated, fresh } of sample) {
+    if (![original, repeated, fresh].every(bytes => Buffer.isBuffer(bytes) && bytes.length > 0)
+        || original === repeated || original === fresh || repeated === fresh)
+      throw new Error('Incomplete frame replay evidence');
+    if (!original.equals(repeated)) throw new Error('Pair base changed within the capture session');
+  }
+  const reproducibleSameHost = sample.every(({ original, fresh }) => original.equals(fresh));
+  if (!reproducibleSameHost) throw new Error('Base frames changed across fresh browser sessions');
+  // The wire format has one digest pair. Every sampled frame must pass
+  // before reporting the two independent reads of the first base frame.
+  return { pairBaseDigests: [frameDigest(sample[0].original), frameDigest(sample[0].repeated)],
+    reproducibleSameHost };
+}
+
+function makeManifest(identity, assets, clipsOut, replay, poseIdentity, platform) {
   return {
     identity,
     assets: assets.map((a) => ({
@@ -88,15 +126,15 @@ function makeManifest(plan, identity, assets, clipsOut, firstFrameDigest, opts =
       licence_id: a.licence_id,
       licence_admitted: Boolean(a.licence_admitted),
     })),
-    pair_base_digests: opts.pairBaseDigests || [firstFrameDigest, firstFrameDigest],
+    pair_base_digests: replay.pairBaseDigests,
     reproducibility: {
-      bytes_reproducible_same_host: opts.reproducibleSameHost ?? true,
+      bytes_reproducible_same_host: replay.reproducibleSameHost,
       bytes_reproducible_cross_platform: null,
-      pose_identity_bytes: opts.poseIdentity ?? true,
+      pose_identity_bytes: poseIdentity,
       browser: identity.browser,
-      platform: opts.platform || `${process.platform}-${process.arch}`,
-      route: opts.route || 'plain',
-      f3d_revision: opts.f3dRevision || 'unavailable',
+      platform,
+      route: 'plain',
+      f3d_revision: 'unavailable',
     },
     clips: clipsOut,
   };
@@ -115,71 +153,71 @@ export async function runCapture({
   const width = Number(plan.camera.width);
   const height = Number(plan.camera.height);
   const shHash = shaderHash();
+  const sample = replaySample(plan);
+  const replayOnly = cmd === 'rerender-base';
+  const root = replayOnly ? workDir || path.dirname(planPath) : workDir;
+  if (!replayOnly && fs.existsSync(path.join(framesDir, 'capture_manifest.json')))
+    throw new Error('Refusing to overwrite a published capture');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = replayOnly ? fs.mkdtempSync(path.join(root, 'rerender-')) : root;
+  const htmlPath = path.join(directory, 'scene.html');
+  fs.writeFileSync(htmlPath, buildSceneHtml(plan), 'utf8');
 
-  if (cmd === 'rerender-base') {
-    const tmpDir = path.join(workDir || path.dirname(planPath), `rerender-${Date.now()}`);
-    fs.mkdirSync(tmpDir, { recursive: true });
-    const htmlPath = path.join(tmpDir, 'scene.html');
-    fs.writeFileSync(htmlPath, buildSceneHtml(plan), 'utf8');
+  async function render(sess, clip, frame) {
+    await sess.evaluate(
+      `window.__frobWmScene.renderState(${JSON.stringify(frame)}, ${JSON.stringify(clip.factors)})`
+    );
+    const rgba = await sess.pixels({ x: 0, y: 0, width, height });
+    assert.equal(rgba.length, width * height * 4, 'Incomplete WebGL2 frame');
+    return Buffer.from(rgba);
+  }
+
+  async function inBrowser(draw) {
     const sess = await launch(browserName, { runnerMode: 'off', ndjsonPath });
     try {
       await sess.open(pathToFileURL(htmlPath).href);
-      const clip0 = plan.clips[0];
-      await sess.evaluate(
-        `window.__frobWmScene.renderState(${JSON.stringify(clip0.frames[0])}, ${JSON.stringify(clip0.factors)})`
-      );
-      const rgba = await sess.pixels({ x: 0, y: 0, width, height });
+      assert.equal(await sess.evaluate('window.__frobWmScene.ready'), true, 'WebGL2 scene harness did not become ready');
+      const result = await draw(sess);
       assert.equal(sess.requestLog().length, 0, 'scene render must attempt zero network requests');
       assert.equal(sess.consoleErrors().length, 0, 'scene render must produce zero console errors');
-      const d = domainBlake3Hex('frob.wm.renderset.frame/1', rgba);
-      return { digest: d, meta: sess.meta };
+      return { result, meta: sess.meta };
     } finally {
       await sess.close();
     }
   }
 
+  if (replayOnly) {
+    const { clip, frame } = sample[0];
+    const { result, meta } = await inBrowser(sess => render(sess, clip, frame));
+    return { digest: frameDigest(result), meta };
+  }
+
   fs.mkdirSync(framesDir, { recursive: true });
-  fs.mkdirSync(workDir, { recursive: true });
-  const htmlPath = path.join(workDir, 'scene.html');
-  fs.writeFileSync(htmlPath, buildSceneHtml(plan), 'utf8');
-
-  const sess = await launch(browserName, { runnerMode: 'off', ndjsonPath });
   const clipsOut = [];
-  let firstFrameDigest = '';
+  const sampledFrames = new Map(sample.map(item => [item.frame, item]));
   const rgbaByKey = new Map();
-
-  try {
-    await sess.open(pathToFileURL(htmlPath).href);
-    const ready = await sess.evaluate('window.__frobWmScene');
-    assert.equal(ready.ready, true, 'WebGL2 scene harness did not become ready');
-
+  const { meta } = await inBrowser(async sess => {
     const backendTag = `${sess.meta.family}-${sess.meta.rasterizer.toLowerCase().includes('swiftshader') ? 'swiftshader' : 'webgl2'}`;
     for (const clip of plan.clips) {
       const relPaths = [];
       const timestamps = [];
-      for (const fr of clip.frames) {
-        const k = Number(fr.frame_index);
-        await sess.evaluate(
-          `window.__frobWmScene.renderState(${JSON.stringify(fr)}, ${JSON.stringify(clip.factors)})`
-        );
-        const rgba = await sess.pixels({ x: 0, y: 0, width, height });
+      for (const [k, fr] of clip.frames.entries()) {
+        assert.equal(fr.frame_index, k, 'Misaligned capture frame index');
+        const rgba = await render(sess, clip, fr);
         const raw = encodeRawFrame(width, height, k, 'plain', backendTag, rgba);
         const rel = `${clip.clip_id}_${String(k).padStart(2, '0')}.rawframe`;
-        fs.writeFileSync(path.join(framesDir, rel), raw);
+        fs.writeFileSync(path.join(framesDir, rel), raw, { flag: 'wx' });
         relPaths.push(rel);
         timestamps.push(Number(fr.timestamp_ms));
-        rgbaByKey.set(`${clip.clip_id}:${k}`, Buffer.from(rgba));
-        if (clip.clip_id === 'cruise_000' && k === 0) {
-          firstFrameDigest = domainBlake3Hex('frob.wm.renderset.frame/1', rgba);
-        }
+        const item = sampledFrames.get(fr);
+        if (item) item.original = rgba;
+        if (clip.clip_id === 'static_000' || clip.clip_id === 'static_001')
+          rgbaByKey.set(`${clip.clip_id}:${k}`, rgba);
       }
       clipsOut.push({ clip_id: clip.clip_id, timestamps_ms: timestamps, frames: relPaths });
     }
-    assert.equal(sess.requestLog().length, 0, 'capture must make zero network requests');
-    assert.equal(sess.consoleErrors().length, 0, 'capture must emit zero console errors');
-  } finally {
-    await sess.close();
-  }
+    for (const item of sample) item.repeated = await render(sess, item.clip, item.frame);
+  });
 
   // Verify static pose-identity on real WebGL2 output (`static_001[k]` == `static_000[2*k]`).
   let poseIdentityOk = true;
@@ -193,24 +231,28 @@ export async function runCapture({
   }
   assert.equal(poseIdentityOk, true, 'WebGL2 capture failed static pose-identity RGBA check');
 
+  const fresh = await inBrowser(async sess => {
+    for (const item of sample) item.fresh = await render(sess, item.clip, item.frame);
+  });
+  assert.notEqual(fresh.meta.profile_dir, meta.profile_dir, 'Replay requires a fresh browser profile');
+  for (const key of ['platform', 'binary_sha256', 'lock_digest', 'rasterizer'])
+    assert.equal(fresh.meta[key], meta[key], 'Browser identity changed during replay');
+  const replay = verifyFrameReplays(sample);
   const assets = parseAssetsToml(fs.readFileSync(assetsTomlPath, 'utf8'));
   const baseIdentity = {
-    browser: `${sess.meta.browser}-${sess.meta.version}`,
-    gpu_vendor: sess.meta.rasterizer,
+    browser: `${meta.browser}-${meta.version}`,
+    gpu_vendor: meta.rasterizer,
     shader_hash: shHash,
     seed: Number(plan.seed),
-    same_host: true,
+    same_host: replay.reproducibleSameHost,
   };
-  const baseManifest = makeManifest(plan, baseIdentity, assets, clipsOut, firstFrameDigest, {
-    poseIdentity: poseIdentityOk,
-    platform: sess.meta.platform,
-  });
+  const baseManifest = makeManifest(baseIdentity, assets, clipsOut, replay, poseIdentityOk, meta.platform);
   fs.writeFileSync(
     path.join(framesDir, 'capture_manifest.json'),
-    JSON.stringify(baseManifest)
+    JSON.stringify(baseManifest), { flag: 'wx' }
   );
 
-  return { firstFrameDigest, clipsCount: clipsOut.length, poseIdentityOk, meta: sess.meta };
+  return { firstFrameDigest: replay.pairBaseDigests[0], clipsCount: clipsOut.length, poseIdentityOk, meta };
 }
 
 export function poolRgbaFeatures(rgbaBytes, featDim) {

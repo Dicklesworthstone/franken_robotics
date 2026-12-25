@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { captureSet, expandNuisancePairs } from "../capture.mjs";
+import { captureSet, expandNuisancePairs, runCapture, verifyFrameReplays } from "../capture.mjs";
+import {
+  DEFAULT_LOCK_PATH, DEFAULT_REPO_ROOT, detectPlatform, parseBrowsersLock, resolveLockedBinary, resolveLockedNode,
+} from "../../../viewer/build/browser.mjs";
 
 const plan = fileURLToPath(new URL("../../../fixtures/wm/renderset/crossing.pairs.json", import.meta.url));
 const clip = JSON.parse(await readFile(new URL("../../../fixtures/wm/renderset/crossing.preview.json", import.meta.url)));
@@ -31,6 +34,96 @@ test("nuisance interventions preserve every label and alter exactly one frozen a
 
 test("a mismatched binary pin stops before the clip or browser is loaded", async () => {
   await assert.rejects(captureSet({ binary: plan, sha256: "0".repeat(64) }), /SHA-256/);
+});
+
+test("frame replay rejects missing reads and a one-bit difference in either session", () => {
+  const pixel = () => Buffer.from([94, 30, 107, 255]);
+  const sample = () => ({ original: pixel(), repeated: pixel(), fresh: pixel() });
+  assert.throws(() => verifyFrameReplays([]), /Missing frame replay/);
+  for (const key of ["original", "repeated", "fresh"]) {
+    assert.throws(() => verifyFrameReplays([sample(), { ...sample(), [key]: undefined }]), /Incomplete/);
+  }
+  const copied = sample();
+  copied.repeated = copied.original;
+  assert.throws(() => verifyFrameReplays([copied]), /Incomplete/);
+  for (const key of ["repeated", "fresh"]) {
+    const last = sample();
+    last[key][2] ^= 1;
+    assert.throws(() => verifyFrameReplays([sample(), last]),
+      key === "repeated" ? /within the capture session/ : /across fresh browser sessions/);
+  }
+});
+
+test("plain capture measures pair and fresh-session WebGL2 replay before publication", { timeout: 120000 }, async t => {
+  const platform = detectPlatform();
+  const lock = parseBrowsersLock(await readFile(DEFAULT_LOCK_PATH, "utf8"));
+  const row = lock.browsers.find(entry => entry.name === "chromium" && entry.platform === platform);
+  if (!row || row.status !== "available" || !existsSync(resolveLockedBinary(DEFAULT_REPO_ROOT, row))
+      || !existsSync(resolveLockedNode(DEFAULT_REPO_ROOT, lock, platform))) {
+    return t.skip("requires the project's pinned Chromium and Node binaries");
+  }
+  const workDir = await mkdtemp(join(tmpdir(), "frob-plain-test-"));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+  const planPath = join(workDir, "plan.json"), framesDir = join(workDir, "frames");
+  const ndjsonPath = join(workDir, "browser.ndjson");
+  const assetsTomlPath = fileURLToPath(new URL("../../../fixtures/wm/renderset/assets.toml", import.meta.url));
+  const args = { planPath, framesDir, assetsTomlPath, workDir, ndjsonPath };
+  const makeClip = (clip_id, speed, sun_elevation) => ({
+    clip_id, factors: { sun_elevation },
+    frames: Array.from({ length: 16 }, (_, frame_index) => ({
+      frame_index, timestamp_ms: 125 * frame_index, x_m: speed * frame_index / 8, y_m: 0, yaw_rad: 0, actors: [],
+    })),
+  });
+  // The first pair's base need not be the first clip in the plan.
+  const spec = {
+    camera: { width: 128, height: 72 }, seed: 1,
+    clips: [makeClip("static_000", 5, 35), makeClip("cruise_000", 10, 10), makeClip("static_001", 10, 35),
+      makeClip("cruise_000__nuis_sun_elevation", 10, 35)],
+    pairs: [
+      { base_clip_id: "cruise_000", variant_clip_id: "cruise_000__nuis_sun_elevation" },
+      { base_clip_id: "static_000", variant_clip_id: "static_001" },
+    ],
+  };
+  const manifestPath = join(framesDir, "capture_manifest.json");
+  await writeFile(planPath, JSON.stringify({ ...spec, pairs: false }));
+  await assert.rejects(runCapture(args), /pair inventory/);
+  await writeFile(planPath, JSON.stringify({ ...spec, pairs: [{ base_clip_id: "absent" }] }));
+  await assert.rejects(runCapture(args), /Missing pair base/);
+  assert.equal(existsSync(manifestPath), false);
+  assert.equal(existsSync(ndjsonPath), false);
+  await writeFile(planPath, JSON.stringify(spec));
+  const result = await runCapture(args);
+  const events = (await readFile(ndjsonPath, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e => e.event), ["browser_launch", "browser_close", "browser_launch", "browser_close"]);
+  assert.notEqual(events[0].profile_dir, events[2].profile_dir);
+  for (const event of [events[1], events[3]]) {
+    assert.equal(event.binary_sha256, row.binary_sha256);
+    assert.equal(event.network, "off");
+    assert.equal(event.requests_attempted, 0);
+    assert.equal(event.console_errors, 0);
+  }
+  const manifest = JSON.parse(await readFile(manifestPath));
+  const pixels = async name => {
+    const raw = await readFile(join(framesDir, name));
+    const bytes = raw.subarray(raw.indexOf(10) + 1);
+    assert.equal(bytes.length, 128 * 72 * 4);
+    return bytes;
+  };
+  const base = await pixels("cruise_000_00.rawframe");
+  assert.ok(!base.equals(await pixels("static_000_00.rawframe")));
+  const input = Buffer.concat([Buffer.from("frob.wm.renderset.frame/1\0"), base]);
+  const digest = execFileSync("b3sum", ["--no-names", "-"], { input, encoding: "utf8" }).trim();
+  assert.equal(result.firstFrameDigest, digest);
+  assert.deepEqual(manifest.pair_base_digests, [digest, digest]);
+  assert.equal(manifest.identity.same_host, true);
+  assert.equal(manifest.reproducibility.pose_identity_bytes, true);
+  assert.equal(manifest.reproducibility.bytes_reproducible_same_host, true);
+  assert.equal(manifest.reproducibility.bytes_reproducible_cross_platform, null);
+  const script = fileURLToPath(new URL("../capture.mjs", import.meta.url));
+  const rerun = await promisify(execFile)(process.execPath, [script, "rerender-base", planPath, workDir]);
+  assert.equal(rerun.stdout.trim(), digest);
+  await assert.rejects(runCapture(args), /published capture/);
+  assert.deepEqual(JSON.parse(await readFile(manifestPath)), manifest);
 });
 
 test("CLI records both pairs and replays every base frame in a new browser", {

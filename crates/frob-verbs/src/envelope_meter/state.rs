@@ -269,16 +269,18 @@ impl State {
         Ok(row)
     }
 
-    pub(super) fn sweep(&mut self, txn: &mut Txn<'_>, now: u64) -> Result<bool, Error> {
+    pub(super) fn sweep(&mut self, txn: &mut Txn<'_>, now: u64) -> Result<Vec<String>, Error> {
         let abandoned: Vec<_> = self
             .pending
             .iter()
             .filter_map(|p| p.abandoned(now))
             .collect();
+        let mut ids = Vec::with_capacity(abandoned.len());
         for row in &abandoned {
             self.append(txn, row)?;
+            ids.push(row.permit.id.clone());
         }
-        Ok(!abandoned.is_empty())
+        Ok(ids)
     }
 }
 

@@ -453,3 +453,64 @@ fn admit_run_raises_761_never_704() {
     assert!(!include_str!("run.rs").contains("FrobRef704"));
     assert!(!include_str!("../../../frob-core/src/envelope.rs").contains("FrobRef704"));
 }
+
+#[test]
+fn ownership_distinguishes_live_expired_and_missing() {
+    let m = meter();
+    let other = meter();
+    let p = policy();
+    let t = issued(&m, &p);
+    let saved = t.permit().clone();
+
+    assert_eq!(m.ownership(&saved).unwrap(), Ownership::Live);
+    assert!(m.owns(&saved).unwrap());
+    // Distinct meter without an initialized ledger does not own the permit and
+    // must not spuriously create a ledger file on a read-only ownership probe.
+    assert_eq!(other.ownership(&saved).unwrap(), Ownership::Missing);
+    assert!(!other.owns(&saved).unwrap());
+    assert!(!other.path().exists());
+
+    // Tampered permit fields miss the fast cache and fail full ledger equality.
+    let mut tampered = saved.clone();
+    tampered.started_us = saved.started_us.saturating_sub(1);
+    assert_eq!(m.ownership(&tampered).unwrap(), Ownership::Missing);
+
+    // Settling removes the permit from both the ledger and the local cache.
+    m.append(&settle(t, usage(Outcome::Completed, 10))).unwrap();
+    assert_eq!(m.ownership(&saved).unwrap(), Ownership::Missing);
+    assert!(!m.owns(&saved).unwrap());
+
+    // Sweeping an abandoned permit also invalidates cached ownership.
+    let t2 = issued(&m, &p);
+    let saved2 = t2.permit().clone();
+    assert_eq!(m.ownership(&saved2).unwrap(), Ownership::Live);
+    m.transaction(saved2.started_us + 4200 * US_PER_SECOND, |_, _| {
+        Ok(((), false))
+    })
+    .unwrap();
+    assert_eq!(m.ownership(&saved2).unwrap(), Ownership::Missing);
+    assert!(!m.owns(&saved2).unwrap());
+    drop(t2);
+}
+
+#[test]
+fn ownership_reports_expired_before_abandonment_grace() {
+    let m = meter();
+    let p = policy();
+    let mut one_sec = d(GATE, 1);
+    one_sec.wall_s_upper = 1;
+    let t = m.launch(one_sec, "short-launch", &p, None).unwrap();
+    let saved = t.permit().clone();
+    assert_eq!(m.ownership(&saved).unwrap(), Ownership::Live);
+
+    std::thread::sleep(std::time::Duration::from_millis(1050));
+    assert_eq!(m.ownership(&saved).unwrap(), Ownership::Expired);
+    assert!(!m.owns(&saved).unwrap());
+
+    // Reopening via a fresh Meter handle agrees on Expired, then Missing after settlement.
+    let reopened = Meter::at(m.path());
+    assert_eq!(reopened.ownership(&saved).unwrap(), Ownership::Expired);
+    m.append(&settle(t, usage(Outcome::TimedOut, 1_050_000)))
+        .unwrap();
+    assert_eq!(m.ownership(&saved).unwrap(), Ownership::Missing);
+}

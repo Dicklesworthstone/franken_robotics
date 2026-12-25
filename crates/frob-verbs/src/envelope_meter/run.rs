@@ -120,8 +120,6 @@ fn check_session(session: Option<&Mutex<SessionBudget>>, d: &Demand) -> Result<(
 }
 
 pub fn admit_run(meter: &Meter, inputs: RunInputs<'_>) -> Result<AdmittedRun, Error> {
-    let start = Instant::now();
-    let now = now_us();
     let RunInputs {
         mut demand,
         job,
@@ -146,7 +144,8 @@ pub fn admit_run(meter: &Meter, inputs: RunInputs<'_>) -> Result<AdmittedRun, Er
         ))));
     }
     fit_first(fit, &demand).map_err(Error::Refused)?;
-    meter.transaction(now, |s, _| {
+    let run = meter.transaction_now(|s, _, now| {
+        let start = Instant::now();
         let active = token.and_then(|id| {
             s.pending
                 .iter()
@@ -201,5 +200,9 @@ pub fn admit_run(meter: &Meter, inputs: RunInputs<'_>) -> Result<AdmittedRun, Er
             },
             changed,
         ))
-    })
+    })?;
+    if matches!(run.authority, Authority::Own(_)) {
+        meter.remember_pending(run.permit());
+    }
+    Ok(run)
 }

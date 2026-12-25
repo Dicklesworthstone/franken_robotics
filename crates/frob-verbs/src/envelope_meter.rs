@@ -8,7 +8,11 @@ use frob_core::envelope::{
 };
 use frob_core::refusal::Refusal;
 use frob_core::registries::ComputeRegistries;
+use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "handlers")]
@@ -63,15 +67,77 @@ pub fn now_us() -> u64 {
 
 #[must_use]
 pub fn machine() -> String {
-    std::process::Command::new("uname")
-        .arg("-n")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH))
+    static MACHINE: OnceLock<String> = OnceLock::new();
+    MACHINE
+        .get_or_init(|| {
+            std::process::Command::new("uname")
+                .arg("-n")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH))
+        })
+        .clone()
+}
+
+/// Ownership state of a [`Permit`] relative to a specific meter ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ownership {
+    /// Pending on this ledger with declared wall time remaining.
+    Live,
+    /// Pending on this ledger, not yet past abandonment grace, with declared wall time at zero.
+    Expired,
+    /// Not pending on this ledger (unissued, wrong ledger, already settled, or swept).
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LedgerFileId {
+    canonical_path: PathBuf,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn ledger_file_id(path: &Path) -> Option<LedgerFileId> {
+    let canonical_path = std::fs::canonicalize(path).ok()?;
+    #[cfg(unix)]
+    let meta = std::fs::metadata(&canonical_path).ok()?;
+    Some(LedgerFileId {
+        canonical_path,
+        #[cfg(unix)]
+        dev: meta.dev(),
+        #[cfg(unix)]
+        ino: meta.ino(),
+    })
+}
+
+fn local_pending() -> &'static Mutex<BTreeMap<(LedgerFileId, String), Permit>> {
+    static PENDING: OnceLock<Mutex<BTreeMap<(LedgerFileId, String), Permit>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn remember_pending_at(path: &Path, permit: &Permit) {
+    let Some(fid) = ledger_file_id(path) else {
+        return;
+    };
+    let now = now_us();
+    let mut map = local_pending()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.retain(|_, existing| existing.abandoned(now).is_none());
+    map.insert((fid, permit.id.clone()), permit.clone());
+}
+
+fn forget_pending_id(token_id: &str) {
+    let mut map = local_pending()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.retain(|(_, id), _| id != token_id);
 }
 
 #[must_use]
@@ -118,35 +184,47 @@ impl Meter {
         &self.path
     }
 
+    fn open_db(&self) -> Result<m0::FsqliteLedger, Error> {
+        let mut attempts = 0u32;
+        loop {
+            match m0::open(self.path()) {
+                Ok(db) => return Ok(db),
+                Err(refusal) if refusal.is_busy() && attempts < 8 => {
+                    attempts += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(refusal) => return Err(refusal.into()),
+            }
+        }
+    }
+
+    pub(super) fn remember_pending(&self, permit: &Permit) {
+        remember_pending_at(self.path(), permit);
+    }
+
     /// The snapshot is reread under the lock, even after a sweep, so a
     /// concurrent admission can never reserve an already promised second.
-    fn transaction<T>(
+    fn transaction_with<T>(
         &self,
-        at: u64,
-        op: impl FnOnce(&mut State, &mut Txn<'_>) -> Result<(T, bool), Error>,
+        at: Option<u64>,
+        op: impl FnOnce(&mut State, &mut Txn<'_>, u64) -> Result<(T, bool), Error>,
     ) -> Result<T, Error> {
-        let mut db = {
-            let mut attempts = 0u32;
-            loop {
-                match m0::open(self.path()) {
-                    Ok(db) => break db,
-                    Err(refusal) if refusal.is_busy() && attempts < 8 => {
-                        attempts += 1;
-                        std::thread::sleep(std::time::Duration::from_millis(25));
-                    }
-                    Err(refusal) => return Err(refusal.into()),
-                }
-            }
-        };
+        let mut db = self.open_db()?;
+        let sweep_at = at.unwrap_or_else(now_us);
         let mut txn = db.begin()?;
         let mut state = State::read(&txn)?;
-        if state.sweep(&mut txn, at)? {
+        let swept = state.sweep(&mut txn, sweep_at)?;
+        if !swept.is_empty() {
             state.write(&mut txn)?;
             txn.commit()?;
+            for id in &swept {
+                forget_pending_id(id);
+            }
             txn = db.begin()?;
             state = State::read(&txn)?;
         }
-        let (value, changed) = op(&mut state, &mut txn)?;
+        let op_now = at.unwrap_or_else(now_us);
+        let (value, changed) = op(&mut state, &mut txn, op_now)?;
         if changed {
             state.write(&mut txn)?;
             txn.commit()?;
@@ -154,8 +232,24 @@ impl Meter {
         Ok(value)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn transaction<T>(
+        &self,
+        at: u64,
+        op: impl FnOnce(&mut State, &mut Txn<'_>) -> Result<(T, bool), Error>,
+    ) -> Result<T, Error> {
+        self.transaction_with(Some(at), |s, t, _| op(s, t))
+    }
+
+    fn transaction_now<T>(
+        &self,
+        op: impl FnOnce(&mut State, &mut Txn<'_>, u64) -> Result<(T, bool), Error>,
+    ) -> Result<T, Error> {
+        self.transaction_with(None, op)
+    }
+
     pub fn total(&self, scope: &str) -> Result<Total, Error> {
-        self.transaction(now_us(), |state, _| {
+        self.transaction_now(|state, _, _| {
             Ok((state.spent.get(scope).copied().unwrap_or_default(), false))
         })
     }
@@ -167,7 +261,7 @@ impl Meter {
                 ("totals", state::obj([])),
             ]));
         }
-        self.transaction(now_us(), |s, t| {
+        self.transaction_now(|s, t, _| {
             Ok((
                 state::obj([
                     ("worlds_stepped", state::num(state::worlds(t)?)),
@@ -178,13 +272,50 @@ impl Meter {
         })
     }
 
+    /// Classify whether `p` is live, expired (declared wall budget elapsed
+    /// before abandonment grace), or missing/settled on this ledger. Permits
+    /// committed by this process on the same ledger file avoid a redundant
+    /// ledger reopen before spawning the supervised child.
+    pub fn ownership(&self, p: &Permit) -> Result<Ownership, Error> {
+        let now = now_us();
+        if p.abandoned(now).is_none()
+            && let Some(fid) = ledger_file_id(self.path())
+        {
+            let cached = local_pending()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&(fid, p.id.clone()))
+                .is_some_and(|stored| stored == p);
+            if cached {
+                return Ok(if p.declared_left_us(now) > 0 {
+                    Ownership::Live
+                } else {
+                    Ownership::Expired
+                });
+            }
+        }
+        if !self.path.try_exists().map_err(Error::state)? {
+            return Ok(Ownership::Missing);
+        }
+        self.transaction_now(|s, _, now| {
+            if !s.pending.contains(p) {
+                return Ok((Ownership::Missing, false));
+            }
+            Ok((
+                if p.declared_left_us(now) > 0 {
+                    Ownership::Live
+                } else {
+                    Ownership::Expired
+                },
+                false,
+            ))
+        })
+    }
+
     /// Refuse launch if a caller supplies a regular scope with a pilot-only
     /// request, an unissued token, a replayed token, or a second ledger.
     pub fn owns(&self, p: &Permit) -> Result<bool, Error> {
-        let now = now_us();
-        self.transaction(now, |s, _| {
-            Ok((p.declared_left_us(now) > 0 && s.pending.contains(p), false))
-        })
+        Ok(self.ownership(p)? == Ownership::Live)
     }
 
     fn issue(
@@ -241,20 +372,23 @@ impl Meter {
         regs: &ComputeRegistries,
         request: Option<&str>,
     ) -> Result<Admitted, Error> {
-        let start = now_us();
-        self.transaction(start, |s, _| {
+        let token = self.transaction_now(|s, _, start| {
             let token = self.issue(s, d, job, regs, request, start)?;
             s.pending.push(token.permit().clone());
             Ok((token, true))
-        })
+        })?;
+        self.remember_pending(token.permit());
+        Ok(token)
     }
 
     pub fn append(&self, row: &Settlement) -> Result<Tree, Error> {
-        self.transaction(now_us(), |s, t| Ok((s.append(t, row)?, true)))
+        let receipt = self.transaction_now(|s, t, _| Ok((s.append(t, row)?, true)))?;
+        forget_pending_id(&row.permit.id);
+        Ok(receipt)
     }
 
     pub fn row(&self, id: &str) -> Result<Option<Tree>, Error> {
-        self.transaction(now_us(), |_, t| {
+        self.transaction_now(|_, t, _| {
             let bytes = t.get(TableId::EnvelopeMeter, id.as_bytes())?;
             let receipt = bytes
                 .map(|b| Tree::parse(&b).map_err(|_| Error::state("invalid settlement")))

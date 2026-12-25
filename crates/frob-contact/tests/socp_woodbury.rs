@@ -582,3 +582,62 @@ mod cone_reference {
         }
     }
 }
+
+#[test]
+fn stiff_delassus_does_not_stop_prematurely_and_dissipation_conserves_work_energy() {
+    // 1. Stiff SPD Delassus (1e13, condition number 3): unscaled impulse step previously broke at
+    //    iteration 1 with 50% normal penetration (v_post[0] = -0.5 m/s).
+    let stiff = ContactProblem {
+        v_free: [-1.0, 1.0, 0.0],
+        delassus: [
+            [1.0e13, 5.0e12, 0.0],
+            [5.0e12, 1.0e13, 0.0],
+            [0.0, 0.0, 1.0e13],
+        ],
+        mu: 1.0,
+        restitution: 0.0,
+    };
+    let sol_stiff = solve_lorentz_socp(stiff, 400, 1.0e-12).expect("stiff solve");
+    assert!(sol_stiff.residual <= 1.0e-12);
+    assert!(
+        sol_stiff.v_post[0].abs() < 1.0e-9 && sol_stiff.v_post[1].abs() < 1.0e-9,
+        "stiff contact left penetration/slip: {:?}",
+        sol_stiff.v_post
+    );
+
+    // 2. Coupled-tangent stiff sticking (W_tt ~ 1e14): must converge to v_post = [0, 0, 0].
+    let stiff_tan = ContactProblem {
+        v_free: [-1.0, 1.0, 0.0],
+        delassus: [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0e14, 5.0e13],
+            [0.0, 5.0e13, 1.0e14],
+        ],
+        mu: 1.0,
+        restitution: 0.0,
+    };
+    let sol_tan = solve_lorentz_socp(stiff_tan, 400, 1.0e-12).expect("stiff tangent solve");
+    assert!(sol_tan.residual <= 1.0e-12);
+    assert!(
+        sol_tan.v_post.iter().all(|v| v.abs() < 1.0e-9),
+        "stiff tangent sticking left residual slip: {:?}",
+        sol_tan.v_post
+    );
+
+    // 3. Coupled normal-tangential Delassus (W[0][1] = 0.8): exact kinetic energy lost is 5/8 = 0.625 J.
+    //    Independent .max(0.0) clamping previously inflated total dissipation to 5/6 = 0.8333 J (+33.3%).
+    let coupled = ContactProblem {
+        v_free: [-1.0, -0.5, 0.0],
+        delassus: [[1.0, 0.8, 0.0], [0.8, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        mu: 1.0,
+        restitution: 0.0,
+    };
+    let sol_c = solve_lorentz_socp(coupled, 500, 1.0e-13).expect("coupled solve");
+    assert!(sol_c.residual <= 1.0e-13);
+    assert!(sol_c.impact_dissipation_j >= 0.0 && sol_c.friction_dissipation_j >= 0.0);
+    let total_diss = sol_c.impact_dissipation_j + sol_c.friction_dissipation_j;
+    assert!(
+        (total_diss - 0.625).abs() < 1.0e-11,
+        "work-energy dissipation violated: got {total_diss}, expected 0.625"
+    );
+}

@@ -231,9 +231,13 @@ pub fn solve_lorentz_socp(
         };
         let next = project_lorentz_cone(LorentzImpulse::new(fn_next, ft1_next, ft2_next), prob.mu);
 
-        residual = (next.fn_n - lam.fn_n)
+        let raw_step = (next.fn_n - lam.fn_n)
             .hypot(next.ft1 - lam.ft1)
             .hypot(next.ft2 - lam.ft2);
+        let vel_step = ((next.fn_n - lam.fn_n) / r_n)
+            .hypot((next.ft1 - lam.ft1) / r_t)
+            .hypot((next.ft2 - lam.ft2) / r_t);
+        residual = raw_step.max(vel_step);
         lam = next;
         if residual <= tol {
             break;
@@ -262,8 +266,15 @@ pub fn solve_lorentz_socp(
             field: "solution_overflow",
         });
     }
-    let impact_dissipation_j = raw_impact_diss.max(0.0);
-    let friction_dissipation_j = raw_friction_diss.max(0.0);
+    let total_diss = (raw_impact_diss + raw_friction_diss).max(0.0);
+    let (impact_dissipation_j, friction_dissipation_j) =
+        if raw_impact_diss >= 0.0 && raw_friction_diss >= 0.0 {
+            (raw_impact_diss, raw_friction_diss)
+        } else if raw_friction_diss < 0.0 {
+            (total_diss, 0.0)
+        } else {
+            (0.0, total_diss)
+        };
 
     Ok(ContactSolution {
         impulse: lam,

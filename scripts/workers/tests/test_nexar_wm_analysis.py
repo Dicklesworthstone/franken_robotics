@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +36,25 @@ else:
 import nexar_wm_interventions as experiment  # noqa: E402
 from test_nexar_wm_capture import CaptureClient  # noqa: E402
 from test_nexar_wm_interventions import LocalClient  # noqa: E402
+
+
+@unittest.skipUnless(np is not None, "optional NumPy is required")
+class ManifoldPairingTests(unittest.TestCase):
+    def test_midpoint_ties_keep_whole_cases_in_the_common_subset(self):
+        a, b = 1e6, 1e6 + .1
+        activations = {
+            "train_pooled": np.array([[a], [b]]),
+            "natural_heldout_pooled": np.array([[a]]),
+            "edited_pooled": np.array([[[a], [b]], [[b], [a]], [[a], [np.nextafter(b, np.inf)]]]),
+        }
+        layout = SimpleNamespace(controls=[{"name": "random"}], split={"heldout_rows": [2]}, method="leace")
+        cases = [{"name": str(i), "group_id": f"g{i}"} for i in range(3)]
+        report, retained = analysis._manifold_diagnostics(activations, layout, cases, 1., None)
+        self.assertEqual(retained, [0, 1])
+        self.assertEqual(report["common_subset"]["case_mask"], [True, True, False])
+        self.assertEqual(report["common_subset"]["group_count"], 2)
+        self.assertEqual([arm["outlier_count"] for arm in report["arms"]], [0, 1])
+        self.assertFalse(report["group_independence_attested"])
 
 
 @unittest.skipUnless(np is not None, "optional NumPy is required")

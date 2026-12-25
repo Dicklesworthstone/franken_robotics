@@ -69,6 +69,49 @@ class ManifoldTests(unittest.TestCase):
         self.assertEqual(result["edited_in_domain"], [True, False])
         self.assertFalse(any(result["natural_outliers"]))
 
+    def test_equal_distance_edits_survive_rounded_training_midpoints(self):
+        for a, b in [(0., 2.), (1e6, 1e6 + .1), (1., math.nextafter(1., 2.)), (2.**53, 2.**53 + 2.)]:
+            radius = (b - a) / 2
+            distance = radius / math.sqrt(1. + radius * radius)
+            for x, y in [(a, b), (b, a)]:
+                for train in [[[x], [y]], [[y], [x]]]:
+                    with self.subTest(x=x, y=y, train=train):
+                        result = manifold.assess_manifold(
+                            train, [[x]], [[y], [math.nextafter(b, math.inf)]],
+                            covariance_ridge=1.,
+                        )
+                        variance, = result["fit"]["covariance_eigenvalues"]
+                        self.assertAlmostEqual(variance / (radius * radius), 1., places=14)
+                        self.assertAlmostEqual(result["threshold"] / distance, 1., places=14)
+                        self.assertEqual(result["natural_distances"][0], result["edited_distances"][0])
+                        self.assertEqual(result["edited_in_domain"], [True, False])
+                        self.assertEqual(result["outlier_fraction"], .5)
+
+    def test_population_covariance_keeps_representable_subnormal_variance(self):
+        radius = 2.**-537
+        variance = math.ulp(0.)
+        result = manifold.assess_manifold(
+            [[-radius], [radius]], [[radius]], [[-radius], [2 * radius]], covariance_ridge=variance,
+        )
+        self.assertEqual(result["fit"]["covariance_eigenvalues"], [variance])
+        self.assertEqual(result["fit"]["regularized_covariance_eigenvalues"], [2 * variance])
+        self.assertAlmostEqual(result["threshold"], 1. / math.sqrt(2.), places=14)
+        self.assertEqual(result["edited_in_domain"], [True, False])
+
+    def test_ridge_whitening_can_bring_an_overflowing_difference_back_in_range(self):
+        # The large row must not flush the tiny difference in another row of its block.
+        tiny = math.ulp(0.)
+        result = manifold.assess_manifold(
+            [[1e308, 0.], [1e308, 0.]], [[1e308, 2 * tiny]],
+            [[-1e308, 0.], [1e308, 2 * tiny], [1e308, 0.]], covariance_ridge=4.,
+        )
+        self.assertEqual(result["threshold"], tiny)
+        self.assertEqual(result["edited_distances"], [1e308, tiny, 0.])
+        self.assertEqual(result["edited_in_domain"], [False, True, True])
+        json.dumps(result, allow_nan=False)
+        with self.assertRaises(manifold.ManifoldError):
+            manifold.assess_manifold([[1e308], [1e308]], [[1e308]], [[-1e308]], covariance_ridge=1.)
+
     def test_singular_training_covariance_penalizes_unseen_directions(self):
         result = manifold.assess_manifold(
             [[-1., -2.], [1., 2.]], [[0., 0.], [1., 2.]], [[2., -1.]],
@@ -117,6 +160,21 @@ class ManifoldTests(unittest.TestCase):
                 np.testing.assert_allclose(transformed[key], reference[key], rtol=1e-13, atol=1e-13)
             self.assertAlmostEqual(transformed["threshold"], reference["threshold"], places=13)
             self.assertEqual(transformed["edited_in_domain"], reference["edited_in_domain"])
+
+    def test_identical_state_keeps_exact_threshold_in_full_and_partial_blocks(self):
+        # The natural state and the final edit are both single-row blocks.
+        # A matrix product over the full block can use a different summation
+        # order. Even one ULP changes a strict outlier comparison.
+        rng = np.random.default_rng(2849)
+        for width in (5, 8, 23, 32, 64):
+            with self.subTest(width=width):
+                training = rng.standard_normal((2 * width + 8, width))
+                state = rng.standard_normal((1, width))
+                copies = manifold.DISTANCE_BLOCK_ROWS + 1
+                edits = np.repeat(state, copies, axis=0)
+                result = manifold.assess_manifold(training, state, edits, covariance_ridge=.05)
+                self.assertTrue(all(d == result["threshold"] for d in result["edited_distances"]))
+                self.assertEqual(result["outlier_count"], 0)
 
     def test_distinct_edit_count_allows_stacked_arms_with_one_decomposition(self):
         stacked = np.vstack((self.edited, self.natural))

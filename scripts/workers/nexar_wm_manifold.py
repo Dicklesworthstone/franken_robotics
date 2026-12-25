@@ -66,13 +66,27 @@ def _finite_copy(array, label):
     return result
 
 
-def _distances(array, mean, eigenvectors, denominators, check):
+def _distances(array, origin, mean_offset, eigenvectors, denominators, check):
     """Compute norms without squaring potentially very large finite distances."""
     result = np.empty(len(array), dtype=np.float64)
     for start in range(0, len(array), DISTANCE_BLOCK_ROWS):
         check()
         stop = min(start + DISTANCE_BLOCK_ROWS, len(array))
-        whitened = (array[start:stop] - mean) @ eigenvectors
+        block = array[start:stop]
+        with np.errstate(over="ignore"):
+            centered = (block - origin) - mean_offset
+        # Opposite signs can overflow a difference even when the ridge
+        # makes the final distance finite. Retry only the affected rows.
+        halved = ~np.isfinite(centered).all(axis=1)
+        if halved.any():
+            centered[halved] = (block[halved] * .5 - origin * .5) - mean_offset * .5
+        # Keep each projection in power-of-two units until after whitening.
+        _, exponents = np.frexp(np.max(np.abs(centered), axis=1))
+        np.ldexp(centered, -exponents[:, None], out=centered)
+        # Use the same vector product for every row, including a final
+        # singleton. A matrix product may round an identical state to the
+        # other side of the threshold just because its block is larger.
+        whitened = (centered[:, None, :] @ eigenvectors)[:, 0, :]
         whitened /= denominators
         if not np.isfinite(whitened).all():
             raise ManifoldError("Mahalanobis projection exceeded finite numeric bounds")
@@ -81,7 +95,8 @@ def _distances(array, mean, eigenvectors, denominators, check):
         # Every normalized component has magnitude at most one, so its square
         # is safe even when the unnormalized distance squared would overflow.
         whitened[nonzero] /= magnitude[nonzero, None]
-        result[start:stop] = magnitude * np.sqrt(np.sum(whitened * whitened, axis=1))
+        norms = magnitude * np.sqrt(np.sum(whitened * whitened, axis=1))
+        result[start:stop] = np.ldexp(norms, exponents + halved)
         check()
     if not np.isfinite(result).all():
         raise ManifoldError("Mahalanobis distance exceeded finite numeric bounds")
@@ -139,19 +154,25 @@ def _assess(train_latents, natural_heldout_latents, edited_heldout_latents, *,
     training, natural, edited = copied
     train_rows = len(training)
     check()
-    # A scaled mean avoids overflowing a sum of large, nearly constant values.
-    # Scaling is only a numerical device; the covariance below remains in raw
-    # coordinates and no held-out-dependent normalization is introduced.
+    # Retain the mean as a training-only origin and a residual. Rounding a
+    # midpoint to one of its endpoints can otherwise split an exact tie.
     magnitudes = np.max(np.abs(training), axis=0)
     magnitudes[magnitudes == 0] = 1.0
-    mean = np.mean(training / magnitudes, axis=0) * magnitudes
-    centered = (training - mean) / math.sqrt(train_rows)
+    origin = np.mean(training / magnitudes, axis=0) * magnitudes
+    training -= origin
+    mean_offset = np.mean(training, axis=0)
+    mean = origin + mean_offset
+    training -= mean_offset
     check()
-    covariance = centered.T @ centered
+    # Accumulate before rounding tiny products to zero. Restore the raw
+    # feature units before fitting the eigensystem or applying the ridge.
+    _, exponents = np.frexp(np.max(np.abs(training), axis=0))
+    np.ldexp(training, -exponents, out=training)
+    covariance = (training.T @ training) / train_rows
+    covariance = (covariance + covariance.T) * .5
+    np.ldexp(covariance, exponents[:, None] + exponents, out=covariance)
     if not np.isfinite(mean).all() or not np.isfinite(covariance).all():
         raise ManifoldError("training covariance exceeded finite numeric bounds")
-    # Dividing before addition avoids an unnecessary overflow in symmetrizing.
-    covariance = covariance * 0.5 + covariance.T * 0.5
     check()
     eigenvalues, eigenvectors = np.linalg.eigh(covariance)
     check()
@@ -166,8 +187,8 @@ def _assess(train_latents, natural_heldout_latents, edited_heldout_latents, *,
     if not np.isfinite(regularized).all() or np.any(regularized <= 0):
         raise ManifoldError("regularized covariance exceeded finite numeric bounds")
     denominators = np.sqrt(regularized)
-    natural_distances = _distances(natural, mean, eigenvectors, denominators, check)
-    edited_distances = _distances(edited, mean, eigenvectors, denominators, check)
+    natural_distances = _distances(natural, origin, mean_offset, eigenvectors, denominators, check)
+    edited_distances = _distances(edited, origin, mean_offset, eigenvectors, denominators, check)
     check()
     threshold = _linear_quantile(natural_distances, quantile)
     natural_outliers = natural_distances > threshold

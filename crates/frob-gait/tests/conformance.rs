@@ -89,6 +89,20 @@ fn simultaneous_lcp_scales_cleanly_to_heavy_mass_and_extreme_beta() {
     assert_eq!(high_beta.post_contact_velocities, [0.0, 0.0]);
     assert!((high_beta.normal_impulses[0] - 10.0).abs() < 1.0e-6);
     assert!((high_beta.normal_impulses[1] - 10.0).abs() < 1.0e-6);
+
+    // Small beta previously failed with spurious Err due to g_diag * p0 + g_off * p1 cancellation.
+    let tiny_beta = simultaneous_solve(1.0, 1.0e-7, [-1.0, -1.1]).expect("small-beta impact");
+    assert_eq!(tiny_beta.post_contact_velocities, [0.0, 0.0]);
+    assert!(tiny_beta.energy_ratio.abs() < 1.0e-12);
+    assert!((tiny_beta.normal_impulses[0] - 0.524_999_997_5).abs() < 1.0e-12);
+    assert!((tiny_beta.normal_impulses[1] - 0.525_000_002_5).abs() < 1.0e-12);
+
+    // Small approach speeds must not pass through with zero impulse / penetrating velocity.
+    let slow = simultaneous_solve(1.0, 1.0 / 3.0, [-5.0e-12, -5.0e-12]).expect("slow impact");
+    assert_eq!(slow.post_contact_velocities, [0.0, 0.0]);
+    assert!(slow.energy_ratio.abs() < 1.0e-12);
+    assert!((slow.normal_impulses[0] - 2.5e-12).abs() < 1.0e-22);
+    assert!((slow.normal_impulses[1] - 2.5e-12).abs() < 1.0e-22);
 }
 
 #[test]

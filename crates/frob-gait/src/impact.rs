@@ -35,70 +35,48 @@ pub fn simultaneous_solve(
         return Err("invalid non-finite or non-positive impact parameters");
     }
 
-    let g_diag = (1.0 + 1.0 / beta) / mass;
-    let g_off = (1.0 - 1.0 / beta) / mass;
-    if !g_diag.is_finite() || !g_off.is_finite() || g_diag <= 0.0 {
-        return Err("impact Delassus matrix overflowed finite f64 range");
+    // Exact 4-cone partition of the 2x2 symmetric SPD LCP:
+    //   G = (1/m) * [[1 + 1/beta, 1 - 1/beta], [1 - 1/beta, 1 + 1/beta]]
+    //   r = g_off / g_diag = (beta - 1) / (beta + 1) in (-1, 1)
+    // Evaluating c0 = v0 - r * v1 and c1 = v1 - r * v0 in cancellation-free form for both
+    // beta < 1 and beta >= 1 avoids g_diag * p0 + g_off * p1 cancellation at small beta
+    // and avoids any tolerance floor on small approach speeds.
+    let [v0, v1] = v_pre;
+    let (c0, c1) = if beta >= 1.0 {
+        let two_over = 2.0 / (beta + 1.0);
+        ((v0 - v1) + two_over * v1, (v1 - v0) + two_over * v0)
+    } else {
+        let two_beta_over = (2.0 * beta) / (1.0 + beta);
+        (
+            (v0 + v1) - two_beta_over * v1,
+            (v0 + v1) - two_beta_over * v0,
+        )
+    };
+    if !c0.is_finite() || !c1.is_finite() {
+        return Err("coupled 2-contact LCP overflowed finite f64 range");
     }
 
-    // Candidate active sets for 2-contact LCP: {}, {0}, {1}, {0, 1}.
-    // Exact inverse G^{-1} = (mass / 4) * [[1 + beta, 1 - beta], [1 - beta, 1 + beta]] avoids
-    // catastrophic cancellation in g_diag^2 - g_off^2 when beta >> 1.
-    let p_both = [
-        -0.25 * mass * ((1.0 + beta) * v_pre[0] + (1.0 - beta) * v_pre[1]),
-        -0.25 * mass * ((1.0 - beta) * v_pre[0] + (1.0 + beta) * v_pre[1]),
-    ];
-    let v_scale = v_pre[0].abs().max(v_pre[1].abs()).max(1.0);
-    let p_scale = (mass * v_scale).max(1.0);
-    let mut best: Option<([f64; 2], [f64; 2])> = None;
-
-    let candidates: [[f64; 2]; 4] = [
-        [0.0, 0.0],
-        [(-v_pre[0] / g_diag).max(0.0), 0.0],
-        [0.0, (-v_pre[1] / g_diag).max(0.0)],
-        p_both,
-    ];
-
-    for p in candidates {
-        if !p[0].is_finite()
-            || !p[1].is_finite()
-            || p[0] < -1.0e-12 * p_scale
-            || p[1] < -1.0e-12 * p_scale
-        {
-            continue;
-        }
-        let p_clamped = [p[0].max(0.0), p[1].max(0.0)];
-        let v_post = [
-            v_pre[0] + g_diag * p_clamped[0] + g_off * p_clamped[1],
-            v_pre[1] + g_off * p_clamped[0] + g_diag * p_clamped[1],
-        ];
-        if !v_post[0].is_finite() || !v_post[1].is_finite() {
-            continue;
-        }
-        let feasible = v_post[0] >= -1.0e-11 * v_scale && v_post[1] >= -1.0e-11 * v_scale;
-        let comp = (p_clamped[0] * v_post[0]).abs() <= 1.0e-10 * (1.0 + p_clamped[0] * v_scale)
-            && (p_clamped[1] * v_post[1]).abs() <= 1.0e-10 * (1.0 + p_clamped[1] * v_scale);
-        if feasible && comp {
-            best = Some((p_clamped, v_post));
-            break;
-        }
+    let (normal_impulses, post_contact_velocities) = if v0 >= 0.0 && v1 >= 0.0 {
+        ([0.0, 0.0], [v0, v1])
+    } else if v0 < 0.0 && c1 >= 0.0 {
+        let p0 = -v0 * mass * (beta / (1.0 + beta));
+        ([p0, 0.0], [0.0, c1])
+    } else if v1 < 0.0 && c0 >= 0.0 {
+        let p1 = -v1 * mass * (beta / (1.0 + beta));
+        ([0.0, p1], [c0, 0.0])
+    } else {
+        let scale = -0.25 * mass * (1.0 + beta);
+        ([scale * c0, scale * c1], [0.0, 0.0])
+    };
+    if !normal_impulses[0].is_finite()
+        || !normal_impulses[1].is_finite()
+        || normal_impulses[0] < 0.0
+        || normal_impulses[1] < 0.0
+        || !post_contact_velocities[0].is_finite()
+        || !post_contact_velocities[1].is_finite()
+    {
+        return Err("coupled 2-contact LCP failed to find feasible complementarity solution");
     }
-
-    let (normal_impulses, raw_v_post) =
-        best.ok_or("coupled 2-contact LCP failed to find feasible complementarity solution")?;
-    let snap_eps = 1.0e-12 * v_scale;
-    let post_contact_velocities = [
-        if raw_v_post[0].abs() < snap_eps {
-            0.0
-        } else {
-            raw_v_post[0]
-        },
-        if raw_v_post[1].abs() < snap_eps {
-            0.0
-        } else {
-            raw_v_post[1]
-        },
-    ];
 
     // Kinetic energy in contact-endpoint basis: T = 0.5 * v^T G^{-1} v.
     let ke = |v: [f64; 2]| -> f64 {

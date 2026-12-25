@@ -1850,6 +1850,67 @@ mod inference_admission_tests {
     }
 
     #[test]
+    fn domain_gap_cache_preserves_the_requested_reference_test() {
+        let probe = |split: Option<&str>| {
+            let dir = unique_cli_scratch_dir();
+            fs::create_dir_all(&dir).unwrap();
+            let cache = dir.join("domain_gap.json");
+            let field = split
+                .map(|rows| format!(r#","real_ref_split":{rows}"#))
+                .unwrap_or_default();
+            let body = format!(
+                r#"{{
+                    "real_latents":[[0,0],[0,0],[0,0],[0,0]],
+                    "render_latents":[[0.1,0],[0.1,0],[0.1,0],[0.1,0]],
+                    "bandwidth_h":1{field}
+                }}"#
+            );
+            fs::write(&cache, body).unwrap();
+            probe_latent_request(vec![
+                ("model", Tree::Str("nexar-1b".to_owned())),
+                ("mode", Tree::Str("domain-gap".to_owned())),
+                ("cache", Tree::Str(cache.to_str().unwrap().to_owned())),
+            ])
+        };
+        for short in ["[]", "[[0,0]]"] {
+            let wire = probe(Some(short));
+            assert_eq!(
+                wire.refusal_code(),
+                Some("FROB-REF-512"),
+                "{}",
+                wire.as_str()
+            );
+        }
+        // The shift is 2(1 - exp(-0.005)), over a reference floor of 1e-6
+        // for identical real rows or over the same shift in the last case.
+        for (split, passed, ratio) in [
+            (None, true, None),
+            (Some("null"), true, None),
+            (Some("[[0,0],[0,0]]"), false, Some(9_975.041_614_635_36)),
+            (Some("[[0.1,0],[0.1,0]]"), true, Some(1.0)),
+        ] {
+            let wire = probe(split);
+            assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+            let result = wire.tree().get("result").unwrap();
+            for flag in [
+                "execution_authorized",
+                "hardware_safety_signoff",
+                "sim_to_real_certified",
+            ] {
+                assert_eq!(result.get(flag), Some(&Tree::Bool(false)));
+            }
+            let gap = result.get("domain_gap").unwrap();
+            assert_eq!(gap.get("passed"), Some(&Tree::Bool(passed)));
+            if let Some(expected) = ratio {
+                let observed = gap.get("equivalence_ratio").and_then(Tree::as_f64).unwrap();
+                assert!((observed - expected).abs() < 1e-8, "{}", wire.as_str());
+            } else {
+                assert!(gap.get("equivalence_ratio").is_none());
+            }
+        }
+    }
+
+    #[test]
     fn frames_npy_rejects_traversal_absolute_and_symlink_parent_dirs() {
         let cache = unique_cli_scratch_dir().join("cache");
         let tensor_bytes = video_tensor(vec![1, 16, 3, 2, 2], frob_worldmodel::NpyDtype::F32)

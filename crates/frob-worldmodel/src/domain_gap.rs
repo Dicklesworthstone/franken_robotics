@@ -883,6 +883,8 @@ impl ShadowTrustObserver {
 }
 
 /// Evaluate the full latent domain-gap & predictivity gate and emit a bound receipt.
+/// A supplied real reference split selects the relative test and needs at
+/// least two samples for unbiased MMD². Only an omitted split uses the absolute test.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_domain_gap(
     model_weight_id: &str,
@@ -910,10 +912,8 @@ pub fn evaluate_domain_gap(
     let (c2st_raw_accuracy, c2st_effect_size) = logistic_c2st(real_latents, render_latents, 0.1)?;
 
     let mmd2_ref = match real_ref_split {
-        Some(other_real) if other_real.len() >= 2 => {
-            Some(unbiased_gaussian_mmd2(real_latents, other_real, h)?.max(1e-6))
-        }
-        _ => None,
+        Some(other_real) => Some(unbiased_gaussian_mmd2(real_latents, other_real, h)?.max(1e-6)),
+        None => None,
     };
     let equivalence_ratio = mmd2_ref.map(|d_ref| mmd2_unbiased.max(0.0) / d_ref);
     let spearman_rho = match (ranking_real, ranking_render) {
@@ -1526,6 +1526,50 @@ mod tests {
             mmd_spatial > 0.5,
             "spatial must catch localized shift: {mmd_spatial}"
         );
+    }
+
+    #[test]
+    fn domain_gap_requires_two_samples_for_an_explicit_reference() {
+        let real = vec![vec![0.0, 0.0]; 4];
+        let shifted = vec![vec![0.1, 0.0]; 4];
+        let measure = |render: &[Vec<f64>], reference: Option<&[Vec<f64>]>| {
+            evaluate_domain_gap(
+                "model",
+                &["pool".to_owned()],
+                "renderer",
+                "cruise",
+                &real,
+                render,
+                reference,
+                Some(1.0),
+                0.5,
+                None,
+                None,
+            )
+        };
+        // A small absolute shift is large relative to a flat real baseline.
+        let shift = 2.0 - 2.0 * (-0.005_f64).exp();
+        let absolute = measure(&shifted, None).unwrap();
+        assert!((absolute.mmd2_unbiased - shift).abs() < 1e-14);
+        assert_eq!(absolute.equivalence_ratio, None);
+        assert!(absolute.passed);
+
+        let relative = measure(&shifted, Some(&real[..2])).unwrap();
+        assert_eq!(relative.mmd2_ref_real_vs_real, Some(1e-6));
+        assert!((relative.equivalence_ratio.unwrap() - shift / 1e-6).abs() < 1e-8);
+        assert!(!relative.passed);
+        let matched = measure(&real, Some(&real[..2])).unwrap();
+        assert_eq!(matched.equivalence_ratio, Some(0.0));
+        assert!(matched.passed);
+
+        let wrong_dim = [vec![0.0], vec![0.0]];
+        let nonfinite = [vec![0.0, 0.0], vec![0.0, f64::NAN]];
+        for reference in [&real[..0], &real[..1], &wrong_dim[..], &nonfinite[..]] {
+            assert!(matches!(
+                measure(&shifted, Some(reference)),
+                Err(WorldModelError::ProbeInput { .. })
+            ));
+        }
     }
 
     #[test]

@@ -273,6 +273,76 @@ class WorkerClientTests(ClientTestCase):
                 client.request("infer", "unverified")
         self.assert_stopped(client)
 
+    def test_requested_taps_use_the_wire_snapshot_and_allow_no_taps(self):
+        client = self.client()
+        frames = client.stage_file("frames.npy", self.source)
+        with client:
+            layers = ["outer/hidden", "block.last"]
+            exchange = client._exchange
+
+            def change_after_send(frame, deadline):
+                reply = exchange(frame, deadline)
+                layers.clear()
+                return reply
+
+            with mock.patch.object(client, "_exchange", change_after_send):
+                result = client.request("infer", "layers", inputs=[frames], params={"tap_layers": layers})
+            self.assertEqual(layers, [])
+            self.assertEqual({item["name"] for item in result["outputs"]},
+                             {"layers.outer_hidden.npy", "layers.block.last.npy"})
+            for params in ({}, {"tap_layers": []}):
+                self.assertEqual(client.request("infer", "empty", inputs=[frames], params=params)["outputs"], [])
+            with self.assertRaises(CLIENT.WorkerRefusal):
+                client.request("infer", "collision", inputs=[frames], params={"tap_layers": ["a/b", "a_b"]})
+            self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
+        self.assert_stopped(client)
+
+    def test_only_requested_job_taps_may_accompany_prediction_files(self):
+        data = npy_bytes([3.5], ())
+        digest = CLIENT.hash_bytes(data)
+        layers = ["outer/hidden", "last"]
+        cases = (
+            (layers, ["last", "outer_hidden"], True),
+            (layers, [], False), (layers, ["last"], False),
+            (layers, ["other", "last"], False),
+            (layers, ["outer_hidden", "last", "extra"], False),
+            (layers, ["outer_hidden", "foreign.last"], False),
+            (["outer/hidden", "outer_hidden"], ["outer_hidden"], False),
+            (["head.speed"], [], False), ([], ["extra"], False),
+        )
+        for job in ("infer", "infer-edit"):
+            for index, (requested, returned, valid) in enumerate(cases):
+                with self.subTest(job=job, requested=requested, returned=returned):
+                    client = self.fault_client(f"""
+                        req = receive()
+                        reply = response(req)
+                        reply['model_mode'] = 'nexar-hf'
+                        data = {data!r}
+                        for leaf in ['head.speed', *{returned!r}]:
+                            prefix = req['job_id']
+                            if leaf.startswith('foreign.'):
+                                prefix += '_foreign'
+                                leaf = leaf.split('.')[1]
+                            name = prefix + '.' + leaf + '.npy'
+                            (scratch / name).write_bytes(data)
+                            reply['outputs'].append(dict(name=name, bytes=len(data), blake3={digest!r}))
+                        reply['heads'] = dict(speed=dict(kind='speed', shape=[], output=reply['outputs'][0]))
+                        send(reply)
+                        send(response(receive()) | dict(model_mode='nexar-hf'))
+                    """, mode="nexar-hf")
+                    with client:
+                        job_id = f"tap_{job}_{index}"
+                        params = {"tap_layers": requested}
+                        if valid:
+                            result = client.request(job, job_id, params=params)
+                            self.assertEqual(len(result["outputs"]), 3)
+                            self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
+                        else:
+                            with self.assertRaisesRegex(CLIENT.ClientError, "tap"):
+                                client.request(job, job_id, params=params)
+                            self.assert_stopped(client)
+                    self.assert_stopped(client)
+
     def test_inference_files_belong_to_the_job_and_declared_head(self):
         # Authenticate the actual bytes in every case. The two predictions
         # have identical shapes, so file size and shape cannot detect a swap.
@@ -615,26 +685,28 @@ class WorkerClientTests(ClientTestCase):
     def test_output_hash_size_npy_and_head_consistency_are_verified(self):
         valid = npy_bytes([1.0, 2.0], (2,))
         cases = [
-            (valid, "0" * 64, len(valid), None),
-            (valid, CLIENT.hash_bytes(valid), len(valid) + 1, None),
-            (b"not NPY", CLIENT.hash_bytes(b"not NPY"), 7, None),
-            (valid, CLIENT.hash_bytes(valid), len(valid), [1, 2]),
+            (valid, "0" * 64, len(valid), None, "BLAKE3 digest"),
+            (valid, CLIENT.hash_bytes(valid), len(valid) + 1, None, "byte length"),
+            (b"not NPY", CLIENT.hash_bytes(b"not NPY"), 7, None, "bounded NPY"),
+            (valid, CLIENT.hash_bytes(valid), len(valid), [1, 2], "head shape"),
         ]
-        for index, (payload, digest, size, shape) in enumerate(cases):
-            name = f"result_{index}.npy"
+        for index, (payload, digest, size, shape, diagnostic) in enumerate(cases):
+            layer = f"result_{index}"
+            name = f"infer.{layer}.npy" if shape is None else "infer.head.trajectory.npy"
             descriptor = {"name": name, "bytes": size, "blake3": digest}
             body = f"""
                 request = receive()
                 (scratch / {name!r}).write_bytes({payload!r})
                 value = response(request)
+                value['model_mode'] = 'nexar-hf'
                 value['outputs'] = [{descriptor!r}]
             """
             if shape is not None:
                 body = textwrap.dedent(body) + f"value['heads'] = {{'trajectory': {{'kind': 'trajectories', 'shape': {shape!r}, 'output': {descriptor!r}}}}}\n"
             body = textwrap.dedent(body) + "send(value)\ntime.sleep(20)\n"
-            client = self.fault_client(body)
-            with self.subTest(index=index), client, self.assertRaises(CLIENT.ClientError):
-                client.request("infer", "infer")
+            client = self.fault_client(body, mode="nexar-hf")
+            with self.subTest(index=index), client, self.assertRaisesRegex(CLIENT.ClientError, diagnostic):
+                client.request("infer", "infer", params={"tap_layers": [layer] if shape is None else []})
             self.assert_stopped(client)
 
     def test_head_must_reference_one_identical_inventory_descriptor(self):

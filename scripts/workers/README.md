@@ -178,7 +178,9 @@ finite numeric values and exact payload length before NumPy creates a view.
 
 The client checks response schema and job identity, constant-false
 authorization flags, unique output names, aggregate byte quota, every file's
-length and BLAKE3 digest, and head-to-file shape consistency. A well-formed
+length and BLAKE3 digest, and head-to-file shape consistency. Both inference
+jobs must return one file per requested tap and no extra activation files.
+The client matches tap files by job and escaped layer name in any order. A well-formed
 worker refusal raises `WorkerRefusal` and leaves the session usable; malformed
 responses, authentication failures and timeouts stop the process group. The
 client bounds framed I/O and retained stderr, drains stderr during requests,

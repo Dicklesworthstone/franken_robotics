@@ -527,7 +527,7 @@ class WorkerClient:
         if proc.returncode != 0:
             raise ClientError("worker exited unsuccessfully after shutdown")
 
-    def _response(self, payload, *, job, job_id, quota, deadline, before):
+    def _response(self, payload, *, job, job_id, tap_layers, quota, deadline, before):
         try:
             response = json.loads(
                 payload.decode("utf-8"), object_pairs_hook=_unique_object,
@@ -610,6 +610,15 @@ class WorkerClient:
                 if self._declared_heads is not None and self._declared_heads[name] != (head["kind"], shape):
                     raise ClientError("prediction kind or shape differs from the session description")
             head_outputs[descriptor["name"]] = shape
+        if inference:
+            if (not isinstance(tap_layers, tuple) or len(tap_layers) > 256
+                    or any(not isinstance(tap, str) or not 1 <= len(tap) <= 128 for tap in tap_layers)):
+                raise ClientError("worker accepted an invalid tap list")
+            expected = {f"{job_id}.{tap.replace('/', '_')}.npy" for tap in tap_layers}
+            # Heads cannot stand in for taps. Check the count as well as the
+            # set because distinct layer names can escape to the same file.
+            if len(expected) != len(tap_layers) or inventory.keys() - head_outputs.keys() != expected:
+                raise ClientError("output files do not match the requested taps")
         if job == "describe":
             description = response.get("description")
             if not isinstance(description, dict) or not all(
@@ -670,8 +679,16 @@ class WorkerClient:
         params = {} if params is None else params
         if not isinstance(inputs, list) or not isinstance(params, dict):
             raise ClientError("invalid job inputs or parameters")
+        tap_layers = ()
         if job in ("infer", "infer-edit"):
             params = self.inference_params(params)
+            # Serialize and verify the same snapshot even if the caller reuses
+            # its list during the exchange. Invalid lists still go to the peer
+            # so a normal refusal leaves the session usable.
+            tap_layers = params.get("tap_layers", ())
+            if isinstance(tap_layers, list):
+                tap_layers = tuple(tap_layers)
+                params = {**params, "tap_layers": tap_layers}
         for descriptor in inputs:
             _descriptor(descriptor, require_size=False)
         if type(output_quota_bytes) is not int or not 0 <= output_quota_bytes <= MAX_OUTPUT_QUOTA_BYTES:
@@ -693,7 +710,8 @@ class WorkerClient:
             before = self._inventory()
             raw = self._exchange(struct.pack("<I", len(payload)) + payload, deadline)
             response = self._response(
-                raw, job=job, job_id=job_id, quota=output_quota_bytes, deadline=deadline, before=before,
+                raw, job=job, job_id=job_id, tap_layers=tap_layers,
+                quota=output_quota_bytes, deadline=deadline, before=before,
             )
             _deadline(deadline)
             if job == "shutdown":

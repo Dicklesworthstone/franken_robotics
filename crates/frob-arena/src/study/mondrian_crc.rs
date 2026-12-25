@@ -32,11 +32,26 @@ pub enum MondrianCrcError {
     InvalidAlpha,
     InvalidRiskTolerance,
     EmptyCalibration,
-    NonFiniteScore { episode_id: String },
-    OutOfRangeLoss { episode_id: String },
-    DuplicateCalibrationId { episode_id: String },
-    SplitBoundaryLeakage { overlapping_ids: Vec<String> },
-    UnknownStratum { stratum: String },
+    NonFiniteScore {
+        episode_id: String,
+    },
+    OutOfRangeLoss {
+        episode_id: String,
+    },
+    DuplicateCalibrationId {
+        episode_id: String,
+    },
+    ConflictingParentPhylum {
+        stratum: String,
+        first_parent: String,
+        conflicting_parent: String,
+    },
+    SplitBoundaryLeakage {
+        overlapping_ids: Vec<String>,
+    },
+    UnknownStratum {
+        stratum: String,
+    },
 }
 
 /// Calibrated stratum threshold record, disclosing whether parent-phylum merge occurred.
@@ -169,12 +184,22 @@ impl MondrianCrcCalibrator {
                     episode_id: p.episode_id.clone(),
                 });
             }
+            if let Some(&existing_parent) = parent_of.get(p.stratum.as_str()) {
+                if existing_parent != p.parent_phylum.as_str() {
+                    return Err(MondrianCrcError::ConflictingParentPhylum {
+                        stratum: p.stratum.clone(),
+                        first_parent: existing_parent.to_owned(),
+                        conflicting_parent: p.parent_phylum.clone(),
+                    });
+                }
+            } else {
+                parent_of.insert(p.stratum.as_str(), p.parent_phylum.as_str());
+            }
             by_stratum.entry(p.stratum.as_str()).or_default().push(p);
             by_phylum
                 .entry(p.parent_phylum.as_str())
                 .or_default()
                 .push(p);
-            parent_of.insert(p.stratum.as_str(), p.parent_phylum.as_str());
         }
 
         let mut phylum_fallback = BTreeMap::new();

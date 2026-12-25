@@ -154,3 +154,33 @@ fn mondrian_crc_tightens_threshold_for_risk_tau_and_returns_inf_on_small_sample_
         strict.quantile_threshold
     );
 }
+
+#[test]
+fn mondrian_crc_refuses_conflicting_parent_phylum_within_a_stratum() {
+    let points = vec![
+        CalibrationPoint {
+            episode_id: "ep-01".to_owned(),
+            stratum: "wet-marble".to_owned(),
+            parent_phylum: "indoor-rigid".to_owned(),
+            nonconformity: 0.1,
+            loss: 0.1,
+        },
+        CalibrationPoint {
+            episode_id: "ep-02".to_owned(),
+            stratum: "wet-marble".to_owned(),
+            parent_phylum: "outdoor-wet".to_owned(),
+            nonconformity: 0.2,
+            loss: 0.1,
+        },
+    ];
+    let err = MondrianCrcCalibrator::fit(&points, 0.10, 0.20)
+        .expect_err("conflicting parent_phylum for one stratum must fail closed");
+    assert_eq!(
+        err,
+        MondrianCrcError::ConflictingParentPhylum {
+            stratum: "wet-marble".to_owned(),
+            first_parent: "indoor-rigid".to_owned(),
+            conflicting_parent: "outdoor-wet".to_owned(),
+        }
+    );
+}

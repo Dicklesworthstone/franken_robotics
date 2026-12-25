@@ -2,8 +2,8 @@
 //! `GATE-CORTEX-21`, `N23b-35:cx-511`).
 //!
 //! Measures exact Kendall rank correlation `tau-a`, deterministic paired bootstrap 95% intervals,
-//! true-top-`B` band agreement, top-`m`-in-top-`k` recall, finalist containment rank,
-//! and retained regret via `frob_opt::selecting_rung::{kendall_tau, finalist_check}`.
+//! true-top-`B` band agreement including cutoff ties, top-`m`-in-top-`k` recall, finalist
+//! containment rank, and retained regret via `frob_opt::selecting_rung::{kendall_tau, finalist_check}`.
 //!
 //! Supports:
 //! - Named diagnostic fixtures (`--fixture forty-design-winner-third`, `forty-design-selective`,
@@ -653,17 +653,21 @@ fn evaluate_stratum(
     let (ci_lo, ci_hi) = bootstrap_tau_ci(&s.true_scores, &s.predicted_scores, verdict.kendall_tau);
 
     let band_stats = if let Some(bn) = band_top_n {
-        let mut true_order: Vec<usize> = (0..n).collect();
-        true_order.sort_by(|&a, &b| {
-            s.true_scores[b]
-                .total_cmp(&s.true_scores[a])
-                .then_with(|| a.cmp(&b))
-        });
-        let band_true: Vec<f64> = true_order[..bn].iter().map(|&i| s.true_scores[i]).collect();
-        let band_pred: Vec<f64> = true_order[..bn]
+        // The band contains every design tied at the true cutoff. The bootstrap hashes
+        // the pairs in order, so give equal scores a consistent order and zero sign.
+        let score = |&x: &f64| if x == 0.0 { 0.0 } else { x };
+        let mut pairs: Vec<_> = s
+            .true_scores
             .iter()
-            .map(|&i| s.predicted_scores[i])
+            .map(score)
+            .zip(s.predicted_scores.iter().map(score))
             .collect();
+        pairs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+        let cutoff = pairs[bn - 1].0;
+        let (band_true, band_pred): (Vec<_>, Vec<_>) = pairs
+            .into_iter()
+            .take_while(|&(truth, _)| truth >= cutoff)
+            .unzip();
         let tau_band = kendall_tau(&band_true, &band_pred)
             .ok_or_else(|| unmapped("band kendall_tau failed on validated top-N subset"))?;
         let (b_lo, b_hi) = bootstrap_tau_ci(&band_true, &band_pred, tau_band);
@@ -965,6 +969,64 @@ mod tests {
         assert_eq!(urow.get("admissible"), Some(&Tree::Bool(false)));
     }
 
+    fn run_top_two_band(scores: &str) -> WireEnvelope {
+        run_in(
+            r#"{"designs":"scores.json","pair":"surrogate,referee","k":3,"m":1,"band":"true-top-2"}"#,
+            "ra-band",
+            Some(scores),
+        )
+    }
+
+    #[test]
+    fn true_band_includes_cutoff_ties_in_both_score_file_orders() {
+        for truth in ["9,8,8,7,6,5", "9,0,-0.0,-1,-2,-3"] {
+            // The two designs tied for second disagree on which side of the winner
+            // they belong. Taking either one alone yields +1 or -1 from the same set.
+            let scores = format!(
+                r#"{{"strata":[
+                    {{"true_scores":[{truth}],"predicted_scores":[8,7,9,6,5,4]}},
+                    {{"true_scores":[{truth}],"predicted_scores":[8,9,7,6,5,4]}}
+                ]}}"#
+            );
+            let wire = run_top_two_band(&scores);
+            assert_eq!(wire.exit().code(), 2, "{}", wire.as_str());
+            let result = wire.tree().get("result").unwrap();
+            validate_output_schema(result);
+            let rows = result.get("strata").and_then(Tree::as_array).unwrap();
+            assert_eq!(rows.len(), 2);
+            for row in rows {
+                assert_eq!(row.get("tau").and_then(Tree::as_f64), Some(0.8));
+                assert_eq!(row.get("tau_band").and_then(Tree::as_f64), Some(0.0));
+                assert_eq!(row.get("mode").and_then(Tree::as_str), Some("discard-only"));
+                assert_eq!(row.get("admissible"), Some(&Tree::Bool(false)));
+                assert_eq!(
+                    row.get("containment_rank").and_then(Tree::as_int53),
+                    Some(2)
+                );
+                assert_eq!(row.get("regret").and_then(Tree::as_f64), Some(0.0));
+            }
+            let interval = rows[0].get("band_interval").unwrap();
+            assert_eq!(rows[1].get("band_interval"), Some(interval));
+            let limits = interval.as_array().unwrap();
+            assert!(limits[0].as_f64().unwrap() < 0.0);
+            assert!(limits[1].as_f64().unwrap() > 0.0);
+        }
+    }
+
+    #[test]
+    fn true_band_uses_only_the_requested_ranks_and_the_whole_boundary_group() {
+        for (truth, tau_band) in [("9,8,7,6,4,5", 1.0), ("9,8,8,8,5,4", 0.5)] {
+            let scores = format!(r#"{{"true_scores":[{truth}],"predicted_scores":[9,8,7,6,5,4]}}"#);
+            let wire = run_top_two_band(&scores);
+            assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+            let result = wire.tree().get("result").unwrap();
+            validate_output_schema(result);
+            let row = &result.get("strata").and_then(Tree::as_array).unwrap()[0];
+            assert_eq!(row.get("tau_band").and_then(Tree::as_f64), Some(tau_band));
+            assert_eq!(row.get("admissible"), Some(&Tree::Bool(true)));
+        }
+    }
+
     #[test]
     fn real_scores_preserve_finite_regret_and_refuse_overflow() {
         let wide = "1e308,-9.9e307,-1e308,-1.01e308,-1.1e308,-1.2e308";
@@ -1046,11 +1108,13 @@ mod tests {
             run_eval_rank_agreement(r#"{"fixture":"forty-design-selective","k":41}"#, "ra-bad-k");
         assert_eq!(bad_k.refusal_code(), Some("FROB-REF-802"));
 
-        let bad_band = run_eval_rank_agreement(
-            r#"{"fixture":"forty-design-selective","band":"top-10"}"#,
-            "ra-bad-band",
-        );
-        assert_eq!(bad_band.refusal_code(), Some("FROB-REF-802"));
+        for band in ["top-10", "true-top-1", "true-top-41"] {
+            let body = format!(r#"{{"fixture":"forty-design-selective","band":"{band}"}}"#);
+            let bad_band = run_eval_rank_agreement(&body, "ra-bad-band");
+            assert_eq!(bad_band.refusal_code(), Some("FROB-REF-802"));
+            let refusal = bad_band.tree().get("refusal").unwrap();
+            assert_eq!(refusal.get("pointer").and_then(Tree::as_str), Some("/band"));
+        }
 
         let escape = run_eval_rank_agreement(
             r#"{"designs":"../outside.json","pair":"surrogate,referee"}"#,

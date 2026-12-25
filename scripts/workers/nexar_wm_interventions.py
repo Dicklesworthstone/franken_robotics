@@ -519,7 +519,9 @@ def _compare_control(baseline, observed, np, *, exact, atol, rtol):
             agrees = expected.tobytes(order="C") == actual.tobytes(order="C")
         else:
             with np.errstate(over="ignore", invalid="ignore"):
-                agrees = bool(np.allclose(expected, actual, atol=atol, rtol=rtol))
+                # NumPy scales rtol by the second operand. The same baseline
+                # is the reference when analysis rechecks the retained arrays.
+                agrees = bool(np.allclose(actual, expected, atol=atol, rtol=rtol))
         if not agrees:
             kind = "zero-edit" if exact else "self-anchor"
             raise ExperimentError(kind + " control changed the forward pass")
@@ -635,8 +637,9 @@ def _run_session(
             raise ExperimentError("invalid campaign metadata quota")
     elif metadata_quota_bytes is not None:
         raise ExperimentError("metadata quota is available only for campaigns")
-    atol = _finite(self_anchor_atol, "self-anchor absolute tolerance")
-    rtol = _finite(self_anchor_rtol, "self-anchor relative tolerance")
+    tolerance_limit = 1.0 if campaign else None
+    atol = _finite(self_anchor_atol, "self-anchor absolute tolerance", maximum=tolerance_limit)
+    rtol = _finite(self_anchor_rtol, "self-anchor relative tolerance", maximum=tolerance_limit)
     if device not in ("cpu", "mps", "cuda"):
         raise ExperimentError("unsupported device")
     model_dir, out_dir = Path(model_dir), Path(out_dir)

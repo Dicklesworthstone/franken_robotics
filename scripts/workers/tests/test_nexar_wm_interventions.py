@@ -99,7 +99,7 @@ class LocalClient:
                            "quota": output_quota_bytes, "timeout": self.timeout_s})
         if self.clock is not None:
             self.clock.now += self.request_seconds
-        response = {
+        ipc_reply = {
             "schema": "frob.wm.ipc/1", "job": job, "job_id": job_id,
             "status": "ok", "model_mode": "nexar-hf", "outputs": [],
             "authorization": {
@@ -108,7 +108,7 @@ class LocalClient:
             },
         }
         if job == "describe":
-            response["description"] = {
+            ipc_reply["description"] = {
                 "input": {"dtype": "<f8", "rank": 2, "shape": [1, 2]},
                 "taps": {
                     "read": ["hidden", "downstream"],
@@ -121,8 +121,8 @@ class LocalClient:
             }
             for field, selector in (("outputs", "output_path"), ("invocations", "invocation")):
                 if selector in self.selection:
-                    response["description"]["taps"][field] = {"hidden": copy.deepcopy(self.selection[selector])}
-            return response
+                    ipc_reply["description"]["taps"][field] = {"hidden": copy.deepcopy(self.selection[selector])}
+            return ipc_reply
         if job == "shutdown":
             if self.fail_shutdown:
                 raise experiment.ClientError("planted shutdown failure")
@@ -139,20 +139,20 @@ class LocalClient:
             if self.mutate_case_manifest is not None:
                 with self.mutate_case_manifest.open("a", encoding="utf-8") as handle:
                     handle.write(" ")
-            return response
-        response["initialization"] = self.initialization_override or {"mode": "pretrained"}
+            return ipc_reply
+        ipc_reply["initialization"] = self.initialization_override or {"mode": "pretrained"}
         latent = self.read_array(inputs[0]).astype(np.float64)
         if job == "infer-edit":
             factors = {role: self.read_array(value) for role, value in params["edit"].items()}
             latent = latent - params["alpha"] * (latent - factors["anchor"]) @ factors["v"] @ factors["u"].T
-            response["edit"] = {
+            ipc_reply["edit"] = {
                 "tap": params["tap"], "alpha": params["alpha"],
                 "blake3": experiment._edit_digest(params, self.selection), **copy.deepcopy(self.selection),
             }
             if self.receipt_override:
-                response["edit"].update(self.receipt_override)
+                ipc_reply["edit"].update(self.receipt_override)
             if self.receipt_drop:
-                response["edit"].pop(self.receipt_drop, None)
+                ipc_reply["edit"].pop(self.receipt_drop, None)
         if job_id == self.corrupt_job:
             latent = latent + 0.25
         speed = float(latent[0, 0])
@@ -164,7 +164,7 @@ class LocalClient:
             heads["distance"] = heads["distance"].reshape(4)
         if job_id == self.signed_zero_job:
             heads["speed"] = np.asarray(-0.0)
-        response["heads"] = {}
+        ipc_reply["heads"] = {}
         tap_arrays = [latent if tap == "hidden" else latent * np.array([2.0, 3.0]) for tap in params["tap_layers"]]
         if sum(experiment._npy_size(value, np) for value in [*tap_arrays, *heads.values()]) > output_quota_bytes:
             raise experiment.ClientError("output quota exceeded")
@@ -172,18 +172,18 @@ class LocalClient:
         def output(name, array):
             descriptor = self.stage_array(name, array)
             descriptor["bytes"] = (self.scratch / name).stat().st_size
-            response["outputs"].append(descriptor)
+            ipc_reply["outputs"].append(descriptor)
             return descriptor
 
         for tap, value in zip(params["tap_layers"], tap_arrays, strict=True):
             output(job_id + "." + tap + ".npy", value)
         for name, value in heads.items():
             descriptor = output(job_id + ".head." + name + ".npy", value)
-            response["heads"][name] = {
+            ipc_reply["heads"][name] = {
                 "kind": "speed" if name == "speed" else "ego-path",
                 "shape": list(value.shape), "output": descriptor,
             }
-        return response
+        return ipc_reply
 
 
 class LineageDigestTests(unittest.TestCase):
@@ -628,6 +628,53 @@ class InterventionRunnerTests(unittest.TestCase):
         random_tap = next(row for row in random_last["outputs"] if row["name"] == "c00_d02.hidden.npy")
         np.testing.assert_array_equal(client.read_array(random_tap), [[1.0, 4.0]])
         self.assertEqual(report["usage"]["retained_array_bytes"], sum(row["bytes"] for row in report["artifacts"]))
+
+    def test_self_anchor_tolerance_is_relative_to_baseline_for_all_arms(self):
+        original = self.client.stage_array
+        controls = self.matched_controls()
+        for filename in ("p00_self.head.speed.npy", "p00c00_self.hidden.npy",
+                         "p00c01_self.downstream.npy"):
+            for ratio, accepted in ((.9, True), (1.11, False)):
+                with self.subTest(file=filename, ratio=ratio):
+                    def change_control(client, name, value):
+                        if name == filename:
+                            value = np.array(value, copy=True)
+                            value.flat[0] *= ratio
+                        return original(client, name, value)
+
+                    args = self.campaign_kwargs(control_arms=controls, self_anchor_atol=0.,
+                                                self_anchor_rtol=.1, alphas=[1.])
+                    with patch.object(self.client, "stage_array", change_control):
+                        if accepted:
+                            result = experiment.run_campaign(**args)
+                            self.assertEqual(len(result["measurements"]), 12)
+                        else:
+                            with self.assertRaisesRegex(experiment.ExperimentError, "self-anchor control"):
+                                experiment.run_campaign(**args)
+                            jobs = [call["job_id"] for call in self.client.instances[-1].calls]
+                            self.assertIn(filename.split(".")[0], jobs)
+                            self.assertFalse(any("_d" in job for job in jobs))
+                        self.assertTrue(self.client.instances[-1].closed)
+                        self.assertEqual((args["out_dir"] / "report.json").exists(), accepted)
+
+    def test_campaign_tolerance_bounds_precede_worker_start(self):
+        for key in ("self_anchor_atol", "self_anchor_rtol"):
+            for invalid in (True, -1e-8, np.nextafter(1., 2.).item(), 2., float("nan"), float("inf")):
+                with self.subTest(key=key, invalid=invalid):
+                    args = self.campaign_kwargs(**{key: invalid})
+                    count = len(self.client.instances)
+                    with self.assertRaisesRegex(experiment.ExperimentError, "self-anchor"):
+                        experiment.run_campaign(**args)
+                    self.assertEqual(len(self.client.instances), count)
+                    self.assertFalse((args["out_dir"] / "report.json").exists())
+        for endpoint in (0., 1.):
+            args = self.campaign_kwargs(self_anchor_atol=endpoint, self_anchor_rtol=endpoint)
+            result = experiment.run_campaign(**args)
+            self.assertEqual(result["configuration"]["self_anchor_atol"], endpoint)
+            self.assertEqual(result["configuration"]["self_anchor_rtol"], endpoint)
+        # A standalone experiment need not satisfy the campaign analyzer's upper limit.
+        self.assertEqual(experiment.run_experiment(**self.kwargs(self_anchor_atol=2.))[
+            "configuration"]["self_anchor_atol"], 2.)
 
     def test_failure_in_any_matched_arm_control_prevents_every_dose(self):
         for job_id in ("c00_zero", "c00_self", "c01_zero", "c01_self"):

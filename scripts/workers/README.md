@@ -1242,8 +1242,10 @@ The run performs these steps in order:
    must match the baseline byte for byte, including signed zeros and serialized
    NPY digests.
 4. Run the supplied factors at dose one using the baseline activation as the
-   anchor. Every head and requested read tap must match within the recorded
-   absolute and relative tolerances (defaults `1e-8` and `1e-6`).
+   anchor. For each head and requested read tap, each value must satisfy
+   `abs(observed - baseline) <= atol + rtol * abs(baseline)`. The default
+   tolerances are `1e-8` and `1e-6` respectively. Campaign generation and
+   analysis both require each tolerance to be finite and in `[0, 1]`.
 5. Execute the requested dose sweep on the base input and record each actual
    prediction array, its maximum absolute change and its squared L2 change.
 6. Obtain a shutdown acknowledgement and successful worker exit, recheck

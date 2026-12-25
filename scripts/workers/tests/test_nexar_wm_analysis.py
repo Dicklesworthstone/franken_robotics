@@ -400,6 +400,30 @@ class CampaignAnalysisTests(unittest.TestCase):
         # needed to mix up jobs across cases in the negative tests.
         self.campaign_path = self.run_campaign(rows=self.read_json(self.capture_path)["rows"][4:6])
 
+    def test_fitted_campaign_and_analysis_agree_at_default_anchor_tolerance(self):
+        original = LocalClient.stage_array
+        rows = self.read_json(self.capture_path)["rows"][4:6]
+        changed = []
+
+        def perturb_anchor(client, name, value):
+            if name == "p00c00_self.head.speed.npy":
+                baseline = value.item()
+                self.assertEqual(baseline, 30.)
+                limit = 1e-8 + 1e-6 * abs(baseline)
+                # The difference fits the baseline tolerance, but exceeds
+                # one calculated using the smaller observed speed.
+                value = np.asarray(baseline - limit + 1e-11)
+                changed.append(value.item())
+            return original(client, name, value)
+
+        with patch.object(LocalClient, "stage_array", perturb_anchor):
+            campaign = self.run_campaign(rows=rows)
+        self.assertEqual(len(changed), 1)
+        self.assertTrue(np.isclose(changed[0], 30., rtol=1e-6, atol=1e-8))
+        self.assertFalse(np.isclose(30., changed[0], rtol=1e-6, atol=1e-8))
+        self.assertEqual(self.analyze(campaign=campaign)["heads"],
+                         self.analyze(campaign=self.run_campaign(rows=rows))["heads"])
+
     def test_prediction_heads_cannot_borrow_another_jobs_output(self):
         # Even with an intact artifact inventory and a matching descriptor
         # in the response, a file belongs to just one inference job.

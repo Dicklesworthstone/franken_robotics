@@ -12,6 +12,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,37 +28,74 @@ const DEFAULT_UV_PYTHON = '/Users/jemanuel/projects/badas3/.venv/bin/python';
 const GRAVITY_MPS2 = 9.80665;
 const IPC_SCHEMA = 'frob.wm.ipc/1';
 const MAX_IPC_BYTES = 16 * 1024 * 1024;
+// Match frob-worldmodel's controller and nexar_wm_worker.py's on-disk input cap.
+const MAX_ROLLOUT_TICKS = 1_000_000;
+const MAX_ARRAY_BYTES = 256 * 1024 * 1024;
+const FEATURE_FRAMES = 8;
+const NO_AUTHORITY = Object.freeze({
+  execution_authorized: false,
+  hardware_safety_signoff: false,
+  sim_to_real_certified: false,
+});
+const DEFAULTS = Object.freeze({
+  mode: 'synthetic', modelDir: '', device: 'auto', browser: 'chromium',
+  ticks: 6, dtSec: 0.1, latentDim: 16, initialSpeedMps: 4, targetSpeedMps: 6,
+  wheelbaseM: 2.75, mu: 0.85, outJson: '',
+});
 
 function parseArgs(argv) {
-  const opts = {
-    mode: 'synthetic',
-    modelDir: '',
-    device: 'auto',
-    browser: 'chromium',
-    ticks: 6,
-    dtSec: 0.1,
-    latentDim: 16,
-    initialSpeedMps: 4.0,
-    targetSpeedMps: 6.0,
-    wheelbaseM: 2.75,
-    mu: 0.85,
-    outJson: '',
+  const flags = {
+    '--mode': 'mode', '--model-dir': 'modelDir', '--device': 'device', '--browser': 'browser',
+    '--ticks': 'ticks', '--dt': 'dtSec', '--latent-dim': 'latentDim', '--speed': 'initialSpeedMps',
+    '--target-speed': 'targetSpeedMps', '--out': 'outJson',
   };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--mode') opts.mode = argv[++i];
-    else if (a === '--model-dir') opts.modelDir = argv[++i];
-    else if (a === '--device') opts.device = argv[++i];
-    else if (a === '--browser') opts.browser = argv[++i];
-    else if (a === '--ticks') opts.ticks = Number(argv[++i]);
-    else if (a === '--dt') opts.dtSec = Number(argv[++i]);
-    else if (a === '--latent-dim') opts.latentDim = Number(argv[++i]);
-    else if (a === '--speed') opts.initialSpeedMps = Number(argv[++i]);
-    else if (a === '--target-speed') opts.targetSpeedMps = Number(argv[++i]);
-    else if (a === '--out') opts.outJson = argv[++i];
-    else throw new Error(`unknown option: ${a}`);
+  const opts = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i], value = argv[i + 1];
+    assert.ok(Object.hasOwn(flags, flag), `unknown option: ${flag}`);
+    const key = flags[flag];
+    assert.ok(!Object.hasOwn(opts, key), `duplicate option: ${flag}`);
+    assert.ok(value?.trim() && !value.startsWith('--'), `missing value for ${flag}`);
+    if (key === 'ticks' || key === 'latentDim') {
+      assert.match(value, /^\d+$/, `${flag} must be a positive integer`);
+    }
+    opts[key] = typeof DEFAULTS[key] === 'number' ? Number(value) : value;
   }
   return opts;
+}
+
+function checkedOptions(options) {
+  assert.ok(options && typeof options === 'object' && !Array.isArray(options), 'expected gym options');
+  const opts = { ...DEFAULTS, ...options };
+  for (const key of Object.keys(opts)) assert.ok(Object.hasOwn(DEFAULTS, key), `unknown gym option: ${key}`);
+  assert.ok(['synthetic', 'nexar-hf'].includes(opts.mode), '--mode must be synthetic or nexar-hf');
+  assert.ok(['chromium', 'firefox'].includes(opts.browser), '--browser must be chromium or firefox');
+  assert.equal(typeof opts.modelDir, 'string', 'invalid --model-dir');
+  if (opts.mode === 'nexar-hf') {
+    assert.ok(opts.modelDir.trim() && fs.statSync(opts.modelDir, { throwIfNoEntry: false })?.isDirectory(),
+      '--model-dir must be a local directory for --mode nexar-hf');
+    assert.match(opts.device, /^(?:auto|cpu|mps|cuda(?::\d+)?)$/, 'invalid --device');
+  } else {
+    assert.equal(opts.modelDir, '', '--model-dir requires --mode nexar-hf');
+    assert.ok(['auto', 'cpu'].includes(opts.device), 'synthetic --device must be auto or cpu');
+  }
+  assert.ok(Number.isSafeInteger(opts.ticks) && opts.ticks > 0 && opts.ticks <= MAX_ROLLOUT_TICKS,
+    `--ticks must be an integer in 1..${MAX_ROLLOUT_TICKS}`);
+  assert.ok(Number.isSafeInteger(opts.latentDim) && opts.latentDim > 0, '--latent-dim must be a positive integer');
+  checkWindowBytes([FEATURE_FRAMES, opts.latentDim], '<f8', 8);
+  for (const [name, value] of [['--dt', opts.dtSec], ['wheelbaseM', opts.wheelbaseM], ['mu', opts.mu]]) {
+    assert.ok(Number.isFinite(value) && value > 0, `${name} must be finite and positive`);
+  }
+  for (const [name, value] of [['--speed', opts.initialSpeedMps], ['--target-speed', opts.targetSpeedMps]]) {
+    assert.ok(Number.isFinite(value) && value >= 0, `${name} must be finite and nonnegative`);
+  }
+  return opts;
+}
+
+function checkWindowBytes(shape, dtype, itemSize) {
+  const header = encodeNpy(shape, dtype, Buffer.alloc(0));
+  const bytes = shape.reduce((size, dim) => size * dim, itemSize);
+  assert.ok(header.length + bytes <= MAX_ARRAY_BYTES, 'frame window exceeds worker array limit');
 }
 
 function encodeNpy(shape, descr, typedBufferBytes) {
@@ -140,22 +178,27 @@ class IpcWorkerClient {
 
     proc.stdout.on('data', (chunk) => {
       this.buf = Buffer.concat([this.buf, chunk]);
-      this.#drain();
+      try {
+        this.#drain();
+      } catch (error) {
+        this.#fail(error);
+      }
     });
     proc.stderr.on('data', (chunk) => {
       this.stderrChunks.push(chunk.toString('utf8'));
     });
-    proc.on('exit', (code, sig) => {
-      this.closed = true;
-      while (this.waiters.length > 0) {
-        const w = this.waiters.shift();
-        w.reject(
-          new Error(
-            `nexar_wm_worker exited (${code}/${sig}); stderr:\n${this.stderrChunks.join('').slice(-1500)}`
-          )
-        );
-      }
+    proc.on('error', error => this.#fail(error));
+    proc.stdin.on('error', error => this.#fail(error));
+    proc.on('close', (code, sig) => {
+      this.#fail(new Error(
+        `nexar_wm_worker exited (${code}/${sig}); stderr:\n${this.stderrChunks.join('').slice(-1500)}`
+      ));
     });
+  }
+
+  #fail(error) {
+    this.closed = true;
+    for (const waiter of this.waiters.splice(0)) waiter.reject(error);
   }
 
   #drain() {
@@ -171,11 +214,11 @@ class IpcWorkerClient {
     }
   }
 
-  request(obj) {
+  async request(obj, expectedMode) {
     const payload = Buffer.from(JSON.stringify(obj), 'utf8');
     const hdr = Buffer.allocUnsafe(4);
     hdr.writeUInt32LE(payload.length, 0);
-    return new Promise((resolve, reject) => {
+    const reply = await new Promise((resolve, reject) => {
       if (this.closed) {
         reject(new Error('IPC worker already exited'));
         return;
@@ -183,13 +226,20 @@ class IpcWorkerClient {
       this.waiters.push({ resolve, reject });
       this.proc.stdin.write(Buffer.concat([hdr, payload]));
     });
+    assert.equal(reply.schema, IPC_SCHEMA);
+    assert.equal(reply.job, obj.job);
+    assert.equal(reply.job_id, obj.job_id);
+    assert.equal(reply.status, 'ok', `${obj.job_id} failed: ${reply.error?.message ?? reply.status}`);
+    assert.equal(reply.model_mode, expectedMode, `${obj.job_id} worker mode mismatch`);
+    assert.deepEqual(reply.authorization, NO_AUTHORITY);
+    return reply;
   }
 }
 
 class ServeGymClient {
   constructor({ browser, width, height }) {
     this.proc = spawn(
-      'node',
+      process.execPath,
       [DEFAULT_CAPTURE_SCRIPT, 'serve-gym', browser, String(width), String(height)],
       { stdio: ['pipe', 'pipe', 'pipe'] }
     );
@@ -256,12 +306,12 @@ function spawnWorkerProcess({ mode, modelDir, device, latentDim, scratchDir }) {
   let prog;
   let fullArgs;
   if (mode === 'nexar-hf') {
-    assert.ok(modelDir, '--model-dir is required for --mode nexar-hf');
     scriptArgs.push('--mode', 'nexar-hf', '--model-dir', path.resolve(modelDir), '--device', device, '--serve');
     const py = process.env.FROB_WM_PYTHON || DEFAULT_UV_PYTHON;
     prog = 'uv';
     fullArgs = ['run', '--offline', '--no-project', '--python', py, ...scriptArgs];
   } else {
+    assert.equal(mode, 'synthetic');
     scriptArgs.push('--mode', 'synthetic', '--latent-dim', String(latentDim), '--serve');
     prog = process.env.FROB_WM_PYTHON || 'python3';
     fullArgs = scriptArgs;
@@ -288,8 +338,9 @@ function computeShieldedCommand({ pose, wmResp, targetSpeedMps, wheelbaseM, maxS
     }
   }
   const shieldedSteer = Math.max(-maxSteerRad, Math.min(maxSteerRad, desiredSteer));
-  const risk = Number(wmResp.collision_risk ?? 0.0);
-  const predictedSpeed = Number(wmResp.speed_mps ?? pose.speed_mps);
+  const risk = wmResp.collision_risk;
+  const predictedSpeed = wmResp.speed_mps;
+  assert.ok(Number.isFinite(risk) && Number.isFinite(predictedSpeed), 'invalid worker prediction');
   const blendedErr = targetSpeedMps - (0.7 * pose.speed_mps + 0.3 * predictedSpeed);
 
   let throttle = 0.0;
@@ -324,34 +375,60 @@ function stepBicyclePlant(pose, cmd, { dtSec, wheelbaseM, mu }) {
   };
 }
 
-export async function runClosedLoopGym(opts) {
+export async function runClosedLoopGym(options = {}) {
+  const opts = checkedOptions(options);
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frob-wm-gym-'));
   const scratchDir = path.join(workDir, 'scratch');
   fs.mkdirSync(scratchDir, { recursive: true });
 
   const workerProc = spawnWorkerProcess({ ...opts, scratchDir });
   const ipc = new IpcWorkerClient(workerProc);
+  try {
+    return await runGymSession(opts, scratchDir, ipc);
+  } finally {
+    try {
+      await ipc.request({
+        schema: IPC_SCHEMA,
+        job: 'shutdown',
+        job_id: 'gym_shutdown',
+        inputs: [],
+        params: {},
+      }, opts.mode);
+    } catch {
+      workerProc.kill();
+    }
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
 
+async function runGymSession(opts, scratchDir, ipc) {
   const descResp = await ipc.request({
     schema: IPC_SCHEMA,
     job: 'describe',
     job_id: 'gym_describe',
     inputs: [],
     params: {},
-  });
-  assert.equal(descResp.status, 'ok', `describe failed: ${JSON.stringify(descResp)}`);
+  }, opts.mode);
   const desc = descResp.description;
-  const isBadas3 = opts.mode === 'nexar-hf' && desc.input && Number.isFinite(desc.input.width);
-  const numFrames = isBadas3 ? Number(desc.input.num_frames) : 8;
-  const width = isBadas3 ? Number(desc.input.width) : 256;
-  const height = isBadas3 ? Number(desc.input.height) : 144;
+  assert.match(desc.device, /^(?:cpu|(?:mps|cuda)(?::\d+)?)$/, 'missing or invalid worker device');
+  if (opts.device !== 'auto') {
+    assert.ok(desc.device === opts.device || desc.device.startsWith(`${opts.device}:`), 'worker device mismatch');
+  }
+  if (opts.mode === 'synthetic') assert.equal(desc.latent_dim, opts.latentDim);
+  const isBadas3 = opts.mode === 'nexar-hf' && desc.model_type === 'badas3';
+  const numFrames = isBadas3 ? desc.input.num_frames : FEATURE_FRAMES;
+  const width = isBadas3 ? desc.input.width : 256;
+  const height = isBadas3 ? desc.input.height : 144;
+  if (isBadas3) {
+    assert.ok(Number.isSafeInteger(numFrames) && numFrames > 0 && numFrames <= 65_536, 'invalid frame count');
+    assert.ok([width, height].every(n => Number.isSafeInteger(n) && n >= 16), 'invalid gym render size');
+    checkWindowBytes([numFrames, height, width, 3], '<f4', 4);
+  }
   const tapList =
     Array.isArray(desc.taps?.read) && desc.taps.read.length > 0 ? [desc.taps.read[0]] : [];
 
   const renderer = new ServeGymClient({ browser: opts.browser, width, height });
-  const ready = await renderer.readyPromise;
-  assert.equal(ready.ready, true, `serve-gym handshake failed: ${JSON.stringify(ready)}`);
-
+  let ready;
   const frameRing = [];
   const factors = { sun_elevation: 38.0, fog_density: 0.004, surface_look: 'dry' };
   const actors = [
@@ -369,6 +446,12 @@ export async function runClosedLoopGym(opts) {
 
   const trace = [];
   try {
+    ready = await renderer.readyPromise;
+    assert.equal(ready.ready, true, 'serve-gym handshake failed');
+    assert.equal(ready.schema, 'frob.wm.gym_render/1');
+    assert.ok(ready.browser.startsWith(`${opts.browser}-`), 'serve-gym browser mismatch');
+    assert.equal(ready.width, width);
+    assert.equal(ready.height, height);
     for (let tick = 0; tick < opts.ticks; tick++) {
       const renderResp = await renderer.request({
         cmd: 'render',
@@ -379,6 +462,8 @@ export async function runClosedLoopGym(opts) {
       });
       assert.equal(renderResp.ok, true, `serve-gym tick ${tick} failed: ${JSON.stringify(renderResp)}`);
       const rgba = Buffer.from(renderResp.rgba_b64, 'base64');
+      assert.equal(rgba.length, width * height * 4, 'serve-gym frame size mismatch');
+      assert.equal(renderResp.frame_digest, createHash('sha256').update(rgba).digest('hex'));
       const rgb = rgbaToRgbBytes(rgba);
       if (frameRing.length === 0) {
         for (let k = 0; k < numFrames; k++) frameRing.push(rgb);
@@ -401,8 +486,8 @@ export async function runClosedLoopGym(opts) {
         job_id: `gym_tick_${tick}`,
         inputs: [{ name: npyName, blake3: npyB3 }],
         params: { seed: tick + 1, tap_layers: tapList },
-      });
-      assert.equal(wmResp.status, 'ok', `infer tick ${tick} failed: ${JSON.stringify(wmResp)}`);
+      }, isBadas3 ? 'badas3' : opts.mode);
+      assert.equal(wmResp.device, desc.device, 'inference device changed');
       fs.rmSync(npyPath, { force: true });
 
       const cmd = computeShieldedCommand({
@@ -416,6 +501,9 @@ export async function runClosedLoopGym(opts) {
         wheelbaseM: opts.wheelbaseM,
         mu: opts.mu,
       });
+      assert.ok([cmd.steer_rad, cmd.throttle, cmd.brake, nextPose.x_m, nextPose.y_m,
+        nextPose.yaw_rad, nextPose.speed_mps, nextPose.t_s].every(Number.isFinite),
+      `non-finite gym trajectory at tick ${tick}`);
       trace.push({
         tick,
         frame_digest: renderResp.frame_digest,
@@ -438,18 +526,6 @@ export async function runClosedLoopGym(opts) {
     }
   } finally {
     await renderer.close();
-    try {
-      await ipc.request({
-        schema: IPC_SCHEMA,
-        job: 'shutdown',
-        job_id: 'gym_shutdown',
-        inputs: [],
-        params: {},
-      });
-    } catch {
-      workerProc.kill();
-    }
-    fs.rmSync(workDir, { recursive: true, force: true });
   }
 
   return {
@@ -469,16 +545,12 @@ export async function runClosedLoopGym(opts) {
     },
     network_requests: 0,
     console_errors: 0,
-    authorization: {
-      execution_authorized: false,
-      hardware_safety_signoff: false,
-      sim_to_real_certified: false,
-    },
+    authorization: NO_AUTHORITY,
     trace,
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const opts = parseArgs(process.argv.slice(2));
   const summary = await runClosedLoopGym(opts);
   const outText = JSON.stringify(summary, null, 2);

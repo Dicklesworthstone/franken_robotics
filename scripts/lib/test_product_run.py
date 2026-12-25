@@ -50,8 +50,9 @@ RESULT_RE = re.compile(
 )
 HEADER_RE = re.compile(r"^test (\S+?)(?: - should panic)? \.\.\. ")
 FAILED_RE = re.compile(r"^test (\S+?)(?: - should panic)? \.\.\. FAILED$")
-SECTION_RE = re.compile(r"^---- (\S+) stdout ----$")
+SECTION_RE = re.compile(r"^---- (\S+) std(?:out|err) ----$")
 SUMMARY_FAIL_RE = re.compile(r"^    (\S+)$")
+LIB_KINDS = frozenset({"lib", "proc-macro", "rlib", "cdylib", "dylib", "staticlib"})
 LIST_TIMEOUT_S = 300.0
 
 # Each test runs in a process group of its own, so a signal to the runner does not reach it. On
@@ -95,7 +96,11 @@ class Binary:
 
     @property
     def key(self) -> str:
-        return f"{self.package}/{self.target}" if self.kind != "lib" else f"{self.package}/lib"
+        if self.kind in LIB_KINDS:
+            return f"{self.package}/lib"
+        if self.kind == "test":
+            return f"{self.package}/test:lib" if self.target == "lib" else f"{self.package}/{self.target}"
+        return f"{self.package}/{self.kind}:{self.target}"
 
 
 @dataclass
@@ -139,7 +144,7 @@ def uses_harness(manifest_dir: str, kind: str, target: str) -> bool:
         data = tomllib.loads((Path(manifest_dir) / "Cargo.toml").read_text())
     except (OSError, tomllib.TOMLDecodeError):
         return True
-    if kind in ("lib", "proc-macro", "rlib", "cdylib", "dylib", "staticlib"):
+    if kind in LIB_KINDS:
         return data.get("lib", {}).get("harness", True) is not False
     for section in data.get(kind, []) if isinstance(data.get(kind), list) else []:
         if section.get("name") == target:
@@ -177,7 +182,16 @@ def read_artifacts(stream) -> list[Binary]:
         state = ("has no build-finished message" if not finished else
                  f"has {len(finished)} build-finished messages" if len(finished) > 1 else "reports a failed build")
         raise ValueError(f"the build output {state}; only one complete, successful build is accepted")
-    return sorted(found.values(), key=lambda b: (b.package, b.kind != "lib", b.target))
+    binaries = sorted(found.values(), key=lambda b: (b.package, b.kind not in LIB_KINDS, b.kind, b.target))
+    seen_keys: dict[str, Binary] = {}
+    for b in binaries:
+        prev = seen_keys.get(b.key)
+        if prev is not None:
+            raise ValueError(
+                f"duplicate test binary key {b.key}: {prev.executable} and {b.executable}"
+            )
+        seen_keys[b.key] = b
+    return binaries
 
 
 def read_known(
@@ -258,8 +272,34 @@ class ParsedOutput:
     failures: dict[str, str]
 
 
+def _find_tail_failures_block(lines: list[str]) -> int | None:
+    """Locate libtest's trailing `failures:` summary list before a `test result: FAILED.` line.
+
+    A `failures:` line printed inside `---- <test> stdout ----` must not prematurely end the
+    captured-stdout section and expose indented lines or spoofed `test result:` lines to the
+    parser. Libtest's real trailing summary appears immediately before the final failing
+    `test result:` line and contains only blank lines and `    <test_name>` entries.
+    """
+    for end in range(len(lines) - 1, -1, -1):
+        m = RESULT_RE.match(lines[end])
+        if not m or m.group(1) != "FAILED" or int(m.group(3)) < 1:
+            continue
+        i = end - 1
+        while i >= 0 and not lines[i].strip():
+            i -= 1
+        saw_entry = False
+        while i >= 0 and SUMMARY_FAIL_RE.match(lines[i]):
+            saw_entry = True
+            i -= 1
+        if saw_entry and i >= 0 and lines[i] == "failures:":
+            return i
+    return None
+
+
 def parse_libtest_output(text: str) -> ParsedOutput:
     """Parse libtest output, tracking test header lines and failures outside captured stdout sections."""
+    lines = text.splitlines()
+    tail_failures_idx = _find_tail_failures_block(lines)
     passed = failed = ignored = 0
     result_statuses: list[str] = []
     started_tests: list[str] = []
@@ -268,13 +308,13 @@ def parse_libtest_output(text: str) -> ParsedOutput:
     panic_done: set[str] = set()
     section = None
     in_failures_list = False
-    for line in text.splitlines():
-        if line == "failures:":
+    for idx, line in enumerate(lines):
+        if line == "failures:" and (section is None or idx == tail_failures_idx):
             section = None
             in_failures_list = True
             continue
         m = SECTION_RE.match(line)
-        if m:
+        if m and (section is None or not started_tests or m.group(1) in started_tests):
             section = m.group(1)
             in_failures_list = False
             continue

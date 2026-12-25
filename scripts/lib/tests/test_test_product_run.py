@@ -169,6 +169,83 @@ class Parsing(unittest.TestCase):
         self.assertEqual(list(parsed.failures), ["bad_margin"])
         self.assertEqual(parsed.result_statuses, ["FAILED"])
 
+    def test_captured_stdout_with_failures_header_cannot_spoof_summary_or_ok_result(self):
+        # A test printing a literal `failures:` block (e.g. testing nested libtest output)
+        # must not exit the captured-stdout section early, inject spoofed failure names, or
+        # let a subsequent `test result: ok.` inside captured stdout be counted.
+        nested_failure_stdout = (
+            "running 1 test\n"
+            "test bad_margin ... FAILED\n\n"
+            "failures:\n\n"
+            "---- bad_margin stdout ----\n"
+            "---- fake_section stdout ----\n"
+            "failures:\n"
+            "    spoofed_fail_name\n\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+            "test spoofed_pass ... ok\n"
+            "thread 'bad_margin' panicked at crates/x/tests/t.rs:38:5:\n"
+            "margin 0 is not > 0\n\n"
+            "failures:\n"
+            "    bad_margin\n\n"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        )
+        parsed = tpr.parse_libtest_output(nested_failure_stdout)
+        self.assertEqual(parsed.passed, 0)
+        self.assertEqual(parsed.failed, 1)
+        self.assertEqual(parsed.started_tests, ["bad_margin"])
+        self.assertEqual(list(parsed.failures), ["bad_margin"])
+        self.assertEqual(parsed.result_statuses, ["FAILED"])
+        self.assertIn("margin 0 is not > 0", parsed.failures["bad_margin"])
+
+    def test_captured_stdout_failures_before_aborted_tail_cannot_spoof_ok(self):
+        # Even if a failing test prints `failures:` + `test result: ok.` inside captured stdout
+        # and terminates before libtest emits its real failing tail, it must not read as ok.
+        truncated_spoof = (
+            "running 1 test\n"
+            "test bad_margin ... FAILED\n\n"
+            "failures:\n\n"
+            "---- bad_margin stdout ----\n"
+            "failures:\n"
+            "    spoofed_fail_name\n\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        )
+        parsed = tpr.parse_libtest_output(truncated_spoof)
+        self.assertFalse(parsed.saw_result)
+        self.assertEqual(parsed.passed, 0)
+        self.assertEqual(parsed.result_statuses, [])
+        self.assertEqual(list(parsed.failures), ["bad_margin"])
+
+    def test_same_named_bin_and_test_targets_do_not_collide(self):
+        lines = [
+            artifact("p", "p", "lib", "/w/p-lib", "/w/p"),
+            artifact("p", "lib", "test", "/w/p-test-lib", "/w/p"),
+            artifact("p", "cli", "bin", "/w/p-bin-cli", "/w/p"),
+            artifact("p", "cli", "test", "/w/p-test-cli", "/w/p"),
+            artifact("q", "q", "proc-macro", "/w/q-pm", "/w/q"),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]
+        bins = tpr.read_artifacts(lines)
+        self.assertEqual(
+            [(b.package, b.kind, b.target, b.key) for b in bins],
+            [
+                ("p", "lib", "p", "p/lib"),
+                ("p", "bin", "cli", "p/bin:cli"),
+                ("p", "test", "cli", "p/cli"),
+                ("p", "test", "lib", "p/test:lib"),
+                ("q", "proc-macro", "q", "q/lib"),
+            ],
+        )
+
+    def test_duplicate_binary_key_from_distinct_executables_is_refused(self):
+        lines = [
+            artifact("p", "dup", "test", "/w/p-dup-1", "/w/p"),
+            artifact("p", "dup", "test", "/w/p-dup-2", "/w/p"),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]
+        with self.assertRaises(ValueError) as cm:
+            tpr.read_artifacts(lines)
+        self.assertIn("duplicate test binary key p/dup", str(cm.exception))
+
     def test_list_keeps_tests_not_benchmarks(self):
         self.assertEqual(tpr.parse_list("a: test\nm::b: test\nbig: bench\n\n"), ["a", "m::b"])
 
@@ -686,6 +763,23 @@ EOF
         r = self.run_runner("skip p/missing_bin never built\n")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("KNOWN LIST skip names p/missing_bin, which the build did not produce", r.stdout)
+
+    def test_same_named_bin_and_test_targets_keep_distinct_status_and_logs(self):
+        # Negative control: a failing bin target and a passing integration test sharing the same
+        # target name must never overwrite each other's status or logs.
+        bin_fail = fake_libtest(self.d, "cli_bin", {"smoke": "fail"})
+        test_ok = fake_libtest(self.d, "cli_test", {"smoke": "ok"})
+        self.artifacts.write_text("\n".join([
+            artifact("p", "cli", "bin", bin_fail, str(self.d)),
+            artifact("p", "cli", "test", test_ok, str(self.d)),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]) + "\n")
+        r = self.run_runner("")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAILED p/bin:cli smoke", r.stdout)
+        s = self.summary()
+        self.assertEqual((s["binaries_built"], s["binaries_run"], s["passed"], s["failed"]), (2, 2, 1, 1))
+        self.assertEqual((s["tests_passed"], s["tests_failed"]), (1, 1))
 
     def test_known_non_101_failure_exit_is_not_excused(self):
         # AmberForest #55306 item 2: known failure requires exit 101.

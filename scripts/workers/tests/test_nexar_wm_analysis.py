@@ -507,6 +507,66 @@ class CampaignAnalysisTests(unittest.TestCase):
                     self.refusal()
                     variance.assert_not_called()
 
+    def test_prediction_contract_checks_tap_inventory_conditioning_and_output_budget(self):
+        self.use_two_case_campaign()
+        original = self.read_json(self.campaign_path)
+        for defect in ("sensor", "pool", "unknown", "sidecars", "tap_missing", "tap_duplicate",
+                       "no_read", "changed_input", "wrong_bytes", "extra_output", "missing_output",
+                       "extra_head", "bool_quota", "small_quota", "over_quota", "total", "usage"):
+            with self.subTest(defect=defect):
+                doc = copy.deepcopy(original)
+                response = doc["cases"][0]["control_arms"][1]["observations"][-1]["response"]
+                request = next(r for r in doc["requests"] if r["job_id"] == response["job_id"])
+                config = doc["configuration"]
+                tap = next(item for item in response["outputs"] if item["name"].endswith(".hidden.npy"))
+                if defect == "sensor":
+                    request["params"]["sensor_speed_mps"] = 17.
+                elif defect == "pool":
+                    request["params"]["pool_tokens"] = True
+                elif defect == "unknown":
+                    request["params"]["unrecorded"] = 1
+                elif defect == "sidecars":
+                    request["params"]["head_sidecars"] = True
+                elif defect in ("tap_missing", "tap_duplicate", "no_read"):
+                    taps = {"tap_missing": [], "tap_duplicate": ["hidden", "hidden"],
+                            "no_read": ["hidden", "undeclared"]}[defect]
+                    config["read_taps"] = taps
+                    for r in doc["requests"]:
+                        if "tap_layers" in r["params"]:
+                            r["params"]["tap_layers"] = taps
+                elif defect == "changed_input":
+                    doc["description"]["description"]["input"]["shape"][0] = True
+                elif defect == "wrong_bytes":
+                    tap["bytes"] += 1
+                elif defect == "extra_output":
+                    response["outputs"].append(doc["cases"][1]["baseline"]["outputs"][0])
+                elif defect == "missing_output":
+                    response["outputs"].remove(tap)
+                elif defect == "extra_head":
+                    response["heads"]["other"] = response["heads"]["speed"]
+                elif defect == "bool_quota":
+                    request["output_quota_bytes"] = True
+                elif defect == "small_quota":
+                    request["output_quota_bytes"] = sum(item["bytes"] for item in response["outputs"]) - 1
+                elif defect == "over_quota":
+                    request["output_quota_bytes"] = config["output_quota_bytes"] + 1
+                elif defect == "total":
+                    config["total_output_quota_bytes"] = doc["usage"]["retained_array_bytes"] - 1
+                else:
+                    doc["usage"]["retained_array_bytes"] -= 1
+                self.write_json(self.campaign_path, doc)
+                with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as variance:
+                    self.refusal()
+                    variance.assert_not_called()
+
+        # Each forward is allowed to use every last byte of its quota.
+        for row in original["requests"]:
+            if row["job"] in ("infer", "infer-edit"):
+                row["output_quota_bytes"] = sum(item["bytes"] for item in original["artifacts"]
+                                               if item["name"].startswith(row["job_id"] + "."))
+        self.write_json(self.campaign_path, original)
+        self.assertEqual(set(self.analyze()["heads"]), {"distance", "speed"})
+
     def test_campaign_session_requires_successful_unprivileged_control_jobs(self):
         self.use_two_case_campaign()
         original = self.read_json(self.campaign_path)
@@ -1061,6 +1121,98 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.assertTrue(report["checks"]["edited_checkpoint_taps_verified"])
         self.assertEqual(report["token_reprobe"]["status"], "inconclusive")
         self.assertIsNone(report["token_reprobe"]["sampled_erasure_passed"])
+
+
+@unittest.skipUnless(np is not None, "optional NumPy is required")
+class CheckpointAnalysisTests(unittest.TestCase):
+    """Run the offline worker on a tiny model with generated weights and pixels."""
+
+    def test_badas3_campaign_requires_its_observed_head_conditioning_and_sidecars(self):
+        from test_nexar_wm_badas3 import BADAS3Model, _tiny_badas3_config, torch
+
+        if BADAS3Model is None:
+            self.skipTest("optional BADAS3 and PyTorch packages required")
+        temp = tempfile.TemporaryDirectory(prefix="frob-analysis-cpu-")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        model = root / "tiny"
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(777)
+            BADAS3Model(_tiny_badas3_config()).eval().save_pretrained(model)
+        rng = np.random.default_rng(777)
+        rows = []
+        for i in range(6):
+            path = root / f"clip{i}.npy"
+            np.save(path, rng.integers(0, 256, (4, 8, 8, 3), dtype=np.uint8).astype("<f4"))
+            rows.append({
+                "name": f"clip{i}", "group_id": f"group{i}", "target": float(i),
+                "frames": {"path": path.name, "blake3": capturing.hash_bytes(path.read_bytes())},
+            })
+        manifest = root / "capture-inputs.json"
+        manifest.write_text(json.dumps({
+            "schema": capturing.INPUT_SCHEMA, "tap": "encoder.layer.1", "cases": rows,
+            "split": {"train": [row["group_id"] for row in rows[:5]], "heldout": ["group5"]},
+        }))
+        seed = 2**64 - 1
+        captured = capturing.capture_dataset(
+            manifest=manifest, model_dir=model, out_dir=root / "capture", mark="synthetic", seed=seed,
+        )
+        fitting.prepare_factors(manifest=root / "capture/fit-inputs.json", out_dir=root / "fit",
+                                mark="synthetic", random_controls=1, ridge_alpha=.01)
+        fit = root / "fit/fit.json"
+        experiment.run_fitted_campaign(
+            fit_bundle=fit, model_dir=model, out_dir=root / "campaign", mark="synthetic",
+            cases=[{"name": "heldout", "group_id": "group5",
+                    "frames_npy": root / "capture" / captured["rows"][5]["frames"]["name"]}],
+            alphas=(1.,), seed=seed,
+        )
+        path = root / "campaign/report.json"
+        args = {"capture": root / "capture/capture.json", "fit_bundle": fit, "campaign": path,
+                "mark": "synthetic", "alpha": 1., "effect_floor": 1e-12}
+        clean = analysis.analyze_campaign(**args, out_dir=root / "clean")
+        self.assertEqual(set(clean["heads"]), {"speed_mps", "risk_prob", "pose_xy", "trajectory_xy"})
+        self.assertFalse(any(clean["authorization"].values()))
+        original = json.loads(path.read_bytes())
+        self.assertEqual(original["description"]["description"]["device"], "cpu")
+        for defect in ("source", "sensor", "disable", "support", "missing"):
+            with self.subTest(defect=defect):
+                doc = copy.deepcopy(original)
+                reply = doc["cases"][0]["control_arms"][0]["observations"][0]["response"]
+                params = next(r["params"] for r in doc["requests"] if r["job_id"] == reply["job_id"])
+                self.assertIs(params["head_sidecars"], True)
+                self.assertEqual(reply["speed_source"], "head")
+                if defect == "source":
+                    reply["speed_source"] = "sensor"
+                elif defect == "sensor":
+                    params["sensor_speed_mps"] = 10
+                elif defect == "disable":
+                    params["head_sidecars"] = False
+                elif defect == "support":
+                    doc["description"]["description"]["head_sidecars"] = False
+                else:
+                    params.pop("head_sidecars")
+                path.write_text(json.dumps(doc))
+                with self.assertRaises(analysis.AnalysisError):
+                    analysis.analyze_campaign(**args, out_dir=root / defect)
+                self.assertFalse((root / defect / "analysis.json").exists())
+
+        # The first sidecar-capable recorder logged the parameters before the
+        # transport added its flag. Device and speed-source reporting came later.
+        captured["description"].pop("device")
+        args["capture"].write_text(json.dumps(captured))
+        original["description"]["description"].pop("device")
+        for record in original["requests"]:
+            record["params"].pop("head_sidecars", None)
+        case = original["cases"][0]
+        replies = [case["baseline"]]
+        for arm in [case, *case["control_arms"]]:
+            replies.extend(row["response"] for row in [*arm["observations"], *arm["controls"].values()])
+        for reply in replies:
+            reply.pop("device")
+            reply.pop("speed_source")
+        path.write_text(json.dumps(original))
+        legacy = analysis.analyze_campaign(**args, out_dir=root / "legacy")
+        self.assertEqual(legacy["heads"], clean["heads"])
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ try:
     from .nexar_wm_interventions import (
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
-        _lineage, _mark_set, _validate_description,
+        MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description,
     )
 except ImportError:
     from nexar_wm_activation import ActivationError, collect_activation_data
@@ -56,7 +56,7 @@ except ImportError:
     from nexar_wm_interventions import (
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
-        _lineage, _mark_set, _validate_description,
+        MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description,
     )
 
 
@@ -289,6 +289,13 @@ def _bind_worker_session(capture, run):
     original, loaded = capture["description"], run["description"]["description"]
     if original.get("model_type") != loaded.get("model_type"):
         raise AnalysisError("capture and campaign model types differ")
+    if (not isinstance(original.get("input"), dict)
+            or json.dumps(original["input"], sort_keys=True) != json.dumps(loaded.get("input"), sort_keys=True)):
+        raise AnalysisError("capture and campaign input contracts differ")
+    if loaded.get("model_type") == "badas3" and any(
+        description.get("head_sidecars") is not True for description in (original, loaded)
+    ):
+        raise AnalysisError("BADAS3 predictions require negotiated head files")
     # Older workers omitted the actual device throughout. Once recorded, the
     # loaded device (including its ordinal) must agree across the whole run.
     if "device" in original or "device" in loaded:
@@ -355,7 +362,11 @@ def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
             raise AnalysisError("capture and campaign worker or checkpoint configuration identity mismatch")
     if not isinstance(capture_ids.get("worker_script_blake3"), str) or not _DIGEST.fullmatch(capture_ids["worker_script_blake3"]):
         raise AnalysisError("capture worker identity is missing")
-    _, heads, selection = _validate_description(run.get("description", {}), fitted.tap, [fitted.tap])
+    taps = config.get("read_taps")
+    if (not isinstance(taps, list) or not 1 <= len(taps) <= 256 or taps[0] != fitted.tap
+            or len({_tap_name(tap).replace("/", "_").casefold() for tap in taps}) != len(taps)):
+        raise AnalysisError("invalid campaign read taps")
+    _, heads, selection = _validate_description(run["description"], fitted.tap, taps)
     _, capture_heads, capture_selection = _validate_description({"description": capture.get("description")}, fitted.tap, [fitted.tap], require_write=False)
     if heads != capture_heads or selection != capture_selection or selection != fitted.selection:
         raise AnalysisError("capture and campaign head contracts or tap selection mismatch")
@@ -447,6 +458,13 @@ def _factor_inputs(campaign, inputs, expected, fitted):
 
 def _prediction_checker(run, fitted):
     """Match each consumed inference to one recorded request, including controls."""
+    config = run.document["configuration"]
+    per_job, total = config.get("output_quota_bytes"), config.get("total_output_quota_bytes")
+    retained = run.document["usage"].get("retained_array_bytes")
+    if (any(type(limit) is not int or not 1 <= limit <= MAX_OUTPUT_QUOTA_BYTES for limit in (per_job, total))
+            or type(retained) is not int or retained > total
+            or retained != sum(item["bytes"] for item in run.inventory.values())):
+        raise AnalysisError("campaign output byte accounting mismatch")
     records = run.document.get("requests")
     # The producer also records the shared describe and shutdown requests.
     if not isinstance(records, list) or not 1 <= len(records) <= MAX_CAMPAIGN_FORWARDS + 2:
@@ -456,15 +474,22 @@ def _prediction_checker(run, fitted):
         job_id = record.get("job_id") if isinstance(record, dict) else None
         if not isinstance(job_id, str) or not job_id or job_id in requests:
             raise AnalysisError("missing or duplicate campaign request identity")
+        quota = record.get("output_quota_bytes")
+        if type(quota) is not int or not 0 <= quota <= min(per_job, total):
+            raise AnalysisError("invalid recorded worker output quota")
         requests[job_id] = record
     for job in ("describe", "shutdown"):
         control = requests.pop(job, None)
         if (control is None or control.get("job") != job or control.get("inputs") != []
                 or control.get("params") != {}):
             raise AnalysisError(f"invalid recorded worker {job} request")
-    config = run.document["configuration"]
     description = run.document["description"]["description"]
     mode = "badas3" if description.get("model_type") == "badas3" else "nexar-hf"
+    heads = {head["name"] for head in description["heads"]}
+    leaves = [tap.replace("/", "_") for tap in config["read_taps"]]
+    leaves.extend("head." + name for name in heads)
+    if len({leaf.casefold() for leaf in leaves}) != len(leaves):
+        raise AnalysisError("campaign tap and prediction filenames collide")
 
     def check(response, frames, dose=None, factors=None):
         job = "infer" if factors is None else "infer-edit"
@@ -483,18 +508,41 @@ def _prediction_checker(run, fitted):
         if request is None or request.get("job") != job or request.get("inputs") != [frames]:
             raise AnalysisError("campaign prediction job differs from its recorded input")
         params = request.get("params")
-        if (not isinstance(params, dict) or params.get("seed") != config.get("seed")
+        fields = {"seed", "init", "init_seed", "tap_layers"}
+        if factors is not None:
+            fields.update(("tap", "alpha", "edit"))
+        if not isinstance(params, dict):
+            raise AnalysisError("missing campaign prediction parameters")
+        if mode == "badas3":
+            # Before device reporting, the client could negotiate sidecars
+            # after request logging. An explicit opt-out was never valid.
+            if "head_sidecars" in params or "device" in description:
+                fields.add("head_sidecars")
+                if params.get("head_sidecars") is not True:
+                    raise AnalysisError("BADAS3 prediction request requires head files")
+            if (("speed_source" in response or "device" in description)
+                    and response.get("speed_source") != "head"):
+                raise AnalysisError("campaign prediction requires head-conditioned speed")
+        if (set(params) != fields or params.get("seed") != config.get("seed")
                 or params.get("init") != "pretrained" or params.get("init_seed") != "0"
                 or params.get("tap_layers") != config.get("read_taps")):
             raise AnalysisError("campaign prediction request settings differ from the run")
         outputs = response.get("outputs")
-        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+        if (not isinstance(outputs, list) or len(outputs) != len(leaves)
+                or not isinstance(response.get("heads"), dict) or set(response["heads"]) != heads):
             raise AnalysisError("invalid prediction output inventory")
-        names = {item.get("name") for item in outputs if isinstance(item.get("name"), str)}
-        if len(names) != len(outputs):
-            raise AnalysisError("missing or duplicate prediction output name")
+        names = {f"{job_id}.{leaf}.npy" for leaf in leaves}
+        size = 0
+        for item in outputs:
+            stored = run.reference(item)
+            if item.get("bytes") != stored["bytes"] or stored["name"] not in names:
+                raise AnalysisError("prediction files differ from the requested taps and heads")
+            names.remove(stored["name"])
+            size += stored["bytes"]
+        if size > request["output_quota_bytes"]:
+            raise AnalysisError("campaign prediction exceeds its recorded output quota")
         if factors is None:
-            if "edit" in params or "edit" in response:
+            if "edit" in response:
                 raise AnalysisError("unexpected edit on an unedited prediction")
             return
         receipt = response.get("edit")

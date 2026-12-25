@@ -9470,6 +9470,19 @@ due = "M1"
 state = "runnable"
 
 [[control]]
+id = "NC-2871"
+seed = "KA-776"
+gate = ["INT-FSIM-05"]
+kind = "mutation"
+target = "frob-conformance::oracles::planar_chord::sinc"
+defect = "Replace sinc by one, so that the base moves by the length of the arc instead of its chord"
+expect = "entry ka:KA-776@host [host]: fail diff=KA-776 failed: the base ends at (0.000000000, 1.000000000) m, expected (0.000000000, 0.636619772) m"
+feature = "nc-2871"
+due = "M0"
+state = "runnable"
+removed_check = "Scale the midpoint direction by the exact chord length"
+
+[[control]]
 id = "NC-2888"
 seed = "INV-SUITE-02"
 gate = ["INT-ASUP-01"]

@@ -362,6 +362,7 @@ fn registry_has_ka_001_to_032() {
             row.id
         );
         let expected_nc: &[&str] = match row.id.as_str() {
+            "KA-003" => &["NC-2799"],
             "KA-009" => &["NC-0665"],
             "KA-010" => &["NC-0666"],
             "KA-011" => &["NC-0667"],
@@ -373,7 +374,7 @@ fn registry_has_ka_001_to_032() {
         };
         assert_eq!(
             row.control.nc, expected_nc,
-            "{} control.nc must match N00-33 registered thesis controls (empty elsewhere for N38b-05/N00p1-13)",
+            "{} control.nc must match the controls registered by BD-033 (KA-003) and N00-33 (thesis rows), and is empty elsewhere for N38b-05/N00p1-13",
             row.id
         );
         assert!(

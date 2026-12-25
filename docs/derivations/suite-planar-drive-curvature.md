@@ -2,7 +2,7 @@
 [[row]]
 id = "KA-775"
 tests = [
-  "frob_conformance::planar::planar_drive_near_zero_curvature (BD-033)",
+  "frob-conformance::g1_known_answers ka:KA-775@host, ka:KA-775@referee (BD-033)",
 ]
 carrier = "BD-033"
 +++

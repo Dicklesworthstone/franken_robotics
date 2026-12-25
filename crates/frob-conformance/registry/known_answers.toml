@@ -56,13 +56,13 @@ truth = { kind = "text", value = "Displacement about (0.834, 0.551) m, checked a
 tolerance = { kind = "abs", value = "1e-9" }
 tier = "G1"
 sites = ["host"]
-control = { text = "The reported defect: the routine returns zero translation; the test fails on a commit that has it and passes after the upstream fix", nc = [] }
+control = { text = "The reported defect: the routine returns zero translation; the test fails on a commit that has it and passes after the upstream fix", nc = ["NC-2799"] }
 derivation = "docs/derivations/planar-drive-admission.md"
-label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; pin 08e9195c6fae)"
+label = "FACT (FrankenSim §1.7 defect report, commit 483d09c682f2; fixed upstream in bc855ffcb0, pin a6633996dbf7)"
 due = "M0"
 printed = ""
 slug = ""
-amendment = "2026-12-22 (N00-30, B1-02): wheel speeds, track, step count and step size are stated, so the case can be recomputed"
+amendment = "2026-12-22 (N00-30, B1-02): wheel speeds, track, step count and step size are stated, so the case can be recomputed; 2026-12-23 (BD-033): the label names the upstream fix and the pin that has it, and the control is registered as NC-2799"
 
 [[ka]]
 id = "KA-004"
@@ -12487,12 +12487,13 @@ truth = { kind = "text", value = "ω = (6·10⁻¹³)/0.5 = 1.2·10⁻¹² rad/s
 tolerance = { kind = "abs", value = "1e-12" }
 tier = "G1"
 sites = ["host", "referee"]
-control = { text = "The reported branch (mutation) returns exactly zero translation (θ + ω·Δt rounds to θ, so both trigonometric differences are zero)", nc = [] }
+control = { text = "The reported branch (mutation) returns exactly zero translation (θ + ω·Δt rounds to θ, so both trigonometric differences are zero)", nc = ["NC-2799"] }
 derivation = "docs/derivations/suite-planar-drive-curvature.md"
 label = "DESIGN"
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (BD-033): the stated control is registered as NC-2799, a planted input because the branch is the sibling's code"
 
 [[ka]]
 id = "KA-776"
@@ -12505,12 +12506,13 @@ truth = { kind = "text", value = "With v·Δt = 1 m of path and δ = π (an arc 
 tolerance = { kind = "abs", value = "1e-12" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Set here (mutation): replacing sinc(δ/2) by 1 (the straight-line step) returns (0, 1) m and must fail", nc = [] }
+control = { text = "Set here (mutation): replacing sinc(δ/2) by 1 (the straight-line step) returns (0, 1) m and must fail", nc = ["NC-2871"] }
 derivation = "docs/derivations/suite-planar-chord-sinc.md"
 label = "DESIGN"
 due = "M0"
 printed = ""
 slug = ""
+amendment = "2026-12-23 (BD-033): the stated control is registered as NC-2871"
 
 [[ka]]
 id = "KA-777"

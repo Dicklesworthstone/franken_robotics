@@ -1,85 +1,21 @@
 //! Independent probes for the airlock hand cases. Compiled only for the
-//! tests and the gauntlet. They cannot attest to a sibling's behavior.
-use super::{Budget, Control, ControlEval, Entry, Milestone, Outcome, Site, Tier, open};
-use crate::compendium::d1::constant_twist_chord;
+//! tests and the gauntlet. They cannot attest to a sibling's behavior; the referee row of the planar
+//! drive reads `frob-fsim`'s own admission test.
+use super::{Budget, Control, ControlEval, Entry, Milestone, Site, Tier, open, planar};
+use crate::oracles::planar_chord::{HALF_TURN, NEAR_STRAIGHT, Run, TOLERANCE_M, distance};
+use crate::oracles::planar_chord_planted::{no_sinc_drive, threshold_branch_drive};
+use frob_core::qty::{Angle, Time, Velocity};
 use frob_core::registry::toml::{self, Value};
 use frob_weights::{
     WeightsError,
     stride::{ByteStrides, NegativeStridePolicy},
 };
-use std::f64::consts::{FRAC_2_PI, PI};
 
 pub(in crate::control_runner) const FIXTURE: &str =
     "crates/frob-conformance/fixtures/gauntlet/airlock.toml";
 const DRIVE: &str = "INT-FSIM-05";
 const PPO: &str = "INT-FSIM-06";
 const STRIDE: &str = "INT-FNP-02";
-
-type Chord = fn(f64, f64, f64, f64) -> (f64, f64);
-
-fn drive(chord: Chord, mut heading: f64, v: f64, omega: f64, dt: f64, steps: usize) -> (f64, f64) {
-    let (mut x, mut y) = (0., 0.);
-    for _ in 0..steps {
-        let (dx, dy) = chord(v, omega, dt, heading);
-        x += dx;
-        y += dy;
-        heading += omega * dt;
-    }
-    (x, y)
-}
-
-// BD-033. The threshold is on angular speed. Adding one step of yaw
-// to 32 radians rounds back to 32, erasing both sine differences.
-fn threshold_branch_drive(v: f64, omega: f64, dt: f64, heading: f64) -> (f64, f64) {
-    if omega.abs() <= 1e-12 {
-        return (v * dt * heading.cos(), v * dt * heading.sin());
-    }
-    let next = heading + omega * dt;
-    (
-        v / omega * (next.sin() - heading.sin()),
-        v / omega * (heading.cos() - next.cos()),
-    )
-}
-
-fn near_straight(chord: Chord, heading: f64, gap: f64) -> (f64, f64) {
-    let right = 1.0 + gap;
-    drive(
-        chord,
-        heading,
-        (right + 1.) / 2.,
-        (right - 1.) / 0.5,
-        1. / 400.,
-        400,
-    )
-}
-
-fn compare((x, y): (f64, f64), (a, b): (f64, f64)) -> Result<(), String> {
-    if (x - a).hypot(y - b) <= 1e-12 {
-        Ok(())
-    } else {
-        Err(format!("chord ({x},{y}) differs from ({a},{b})"))
-    }
-}
-
-fn chords() -> Result<(), String> {
-    for theta in [0., PI / 2., 32., 1e6] {
-        compare(
-            constant_twist_chord(1., 0., 1., theta),
-            (theta.cos(), theta.sin()),
-        )?;
-    }
-    let chord = near_straight(constant_twist_chord, 32., 6e-13);
-    compare(chord, (32_f64.cos(), 32_f64.sin()))?;
-    compare(
-        chord,
-        near_straight(constant_twist_chord, 32. - 10. * PI, 6e-13),
-    )?;
-    compare(
-        drive(constant_twist_chord, 0., 1., 0.5, 1. / 400., 800),
-        constant_twist_chord(1., 0.5, 2., 0.),
-    )?;
-    compare(constant_twist_chord(1., PI, 1., 0.), (0., FRAC_2_PI))
-}
 
 // BD-034 A. With z² = 3/2 and the action fixed, dρ/d log σ = ρ/2.
 // Differentiate the *scalar* surrogate independently of the branch test.
@@ -196,19 +132,27 @@ fn challenge(id: &str, text: &str) -> Result<Option<String>, String> {
         "NC-2799" => {
             let heading = n("heading_rad")?;
             let gap = n("speed_gap_femtometres_per_s")? / 1e15;
-            let (x, y) = near_straight(threshold_branch_drive, heading, gap);
-            (x == 0. && y == 0.)
+            let run = Run {
+                heading: Angle::new(heading),
+                right: Velocity::new(1. + gap),
+                ..NEAR_STRAIGHT
+            };
+            (threshold_branch_drive(&run) == [0., 0.])
                 .then(|| format!("airlock threshold branch loses 1 m at heading {heading}"))
         }
         "NC-2800" => {
-            let (_, correct) = constant_twist_chord(1., PI, 1., 0.);
-            let y = if flag("omit_sinc")? {
-                (PI / 2.).sin()
+            let correct = HALF_TURN.one_shot().position();
+            let got = if flag("omit_sinc")? {
+                no_sinc_drive(&Run {
+                    dt: Time::new(1.),
+                    steps: 1,
+                    ..HALF_TURN
+                })
             } else {
                 correct
             };
-            ((y - correct).abs() > 1e-12)
-                .then(|| format!("airlock half-turn y={y} versus {correct:.8}"))
+            (distance(got, correct) > TOLERANCE_M)
+                .then(|| format!("airlock half-turn y={} versus {:.8}", got[1], correct[1]))
         }
         "NC-2801" => {
             let [a, b, c] = gradients(-1., flag("reverse_negative_clip")?);
@@ -259,7 +203,7 @@ fn challenge(id: &str, text: &str) -> Result<Option<String>, String> {
 
 pub(in crate::control_runner) fn evaluate(ctrl: &Control, text: &str) -> ControlEval {
     let (owner, clean) = match ctrl.id.as_str() {
-        "NC-2799" | "NC-2800" => (DRIVE, chords()),
+        "NC-2799" | "NC-2800" => (DRIVE, planar::chords().map(drop)),
         "NC-2801" | "NC-2802" | "NC-2803" => (PPO, ppo()),
         "NC-2804" => (STRIDE, layout().map(|_| ()).map_err(|e| e.to_string())),
         _ => {
@@ -298,22 +242,14 @@ pub(super) fn extend(entries: &mut Vec<Entry>) {
         milestone: Milestone::M0,
         budget: Budget::DEFAULT,
         target_count: None,
-        run: |_| {
-            open(
-                chords(),
-                "BD-033 must compare the four families with pinned fs-mbd",
-            )
-        },
+        run: |_| planar::formula(),
     };
     entries.extend([
         planar,
         Entry {
             id: "airlock:planar-drive@referee",
             site: Site::Referee,
-            run: |_| Outcome::Obligation {
-                reason: "BD-033 must rerun fs-mbd on the referee and record the displacement"
-                    .into(),
-            },
+            run: |_| planar::sibling(),
             ..planar
         },
         Entry {
@@ -347,7 +283,8 @@ pub(super) fn extend(entries: &mut Vec<Entry>) {
 mod tests {
     use super::*;
     use crate::control_runner::{
-        ControlRunnerConfig, ControlStatus, Controls, run_controls_for_gate_default,
+        ControlRunnerConfig, ControlStatus, Controls, evaluate_control_default,
+        run_controls_for_gate,
     };
     use crate::tiers::{RunOptions, builtins, select_entries};
     use std::path::Path;
@@ -372,7 +309,16 @@ mod tests {
                 ..RunOptions::from_env()
             };
             let selected = select_entries(&table, &opts).expect("airlock gate filter");
-            let verdict = run_controls_for_gate_default(gate, false, &controls, &cfg);
+            // The mutation of the drive needs a build of its own and is not one of these rows.
+            let verdict = run_controls_for_gate(gate, false, &controls, &cfg, |ctrl, cfg| {
+                if expected.contains(&ctrl.id.as_str()) {
+                    evaluate_control_default(ctrl, gate, cfg)
+                } else {
+                    ControlEval::DidNotFail {
+                        detail: "not run here".into(),
+                    }
+                }
+            });
             for id in expected {
                 let line = verdict
                     .lines

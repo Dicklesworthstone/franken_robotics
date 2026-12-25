@@ -223,6 +223,8 @@ frob-scene = { path = "../frob-scene", optional = true }
 frob-verbs = { path = "../frob-verbs", default-features = false, optional = true }
 frob-weights = { path = "../frob-weights" }
 frob-worldmodel = { path = "../frob-worldmodel", optional = true }
+# Deterministic sine and cosine of the planar chord oracle (BD-033); a bedrock-direct crate.
+fs-math = { path = "../../../frankensim/crates/fs-math", default-features = false }
 
 [build-dependencies]
 frob-core = { path = "../frob-core" }

@@ -145,7 +145,8 @@ const EXPECTED_ROWS: &[ExpectedSuiteRow] = &[
         sites: &["host", "referee"],
         label: "DESIGN",
         due: "M0",
-        control_kind: ControlKind::Mutation,
+        // The reported branch is the sibling's code, so NC-2799 plants it in our harness.
+        control_kind: ControlKind::PlantedInput,
     },
     ExpectedSuiteRow {
         id: "KA-776",

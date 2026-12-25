@@ -11,6 +11,7 @@
 
 pub mod chapters;
 pub mod join;
+pub mod rerun;
 pub mod rule_gates;
 pub mod seed_files;
 pub mod seeder;

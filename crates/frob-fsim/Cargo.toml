@@ -219,6 +219,11 @@ path = "src/bin/frob-fsim-worker.rs"
 required-features = ["mode-inproc"]
 
 [[test]]
+name = "admission"
+path = "tests/admission/main.rs"
+required-features = ["referee"]
+
+[[test]]
 name = "admission_int_fsim_01"
 path = "tests/admission_int_fsim_01.rs"
 required-features = ["referee", "geometry"]

@@ -2,7 +2,7 @@
 [[row]]
 id = "KA-776"
 tests = [
-  "frob_conformance::planar::independent_chord_half_turn (BD-033)",
+  "frob-conformance::g1_known_answers ka:KA-776@host (BD-033)",
 ]
 carrier = "BD-033"
 +++

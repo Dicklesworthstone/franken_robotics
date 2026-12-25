@@ -2,6 +2,8 @@
 //! or gate recording is permitted from the tier runner.
 #[cfg(any(test, feature = "gauntlet-mutations"))]
 pub(super) mod hand;
+mod planar;
+mod sibling;
 
 use std::{
     env,
@@ -48,6 +50,7 @@ fn artifact_name(key: &str, artifact: &Path) -> bool {
     let stem = match key {
         "FROB_XTASK_TEST_BIN" => "xtask",
         "FROB_FSIM_TEST_BIN" => "admission_int_fsim_01",
+        "FROB_ADMISSION_TEST_BIN" => "admission",
         "FROB_REFEREE_TEST_BIN" => "referee",
         "FROB_LEDGER_TEST_BIN" => "ledger_forced_kill",
         "FROB_DEPS_SUITE_TEST_BIN" => "deps_suite",
@@ -104,6 +107,15 @@ fn prebuilt(key: &str) -> Result<Command, String> {
 
 // A zero exit when libtest selected no case would otherwise mask a rename.
 fn confirm_test(key: &str, name: &str) -> Result<(), String> {
+    run_test(key, name, &[]).map(drop)
+}
+
+/// What the passing test printed.
+fn test_output(key: &str, name: &str) -> Result<String, String> {
+    run_test(key, name, &["--show-output"])
+}
+
+fn run_test(key: &str, name: &str, extra: &[&str]) -> Result<String, String> {
     let out = prebuilt(key)?
         .args([
             "--format=pretty",
@@ -112,6 +124,7 @@ fn confirm_test(key: &str, name: &str) -> Result<(), String> {
             name,
             "--test-threads=1",
         ])
+        .args(extra)
         .output()
         .map_err(|e| format!("{key}: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -122,7 +135,7 @@ fn confirm_test(key: &str, name: &str) -> Result<(), String> {
             String::from_utf8_lossy(&out.stderr)
         ));
     }
-    Ok(())
+    Ok(stdout.into_owned())
 }
 
 fn single_pass(stdout: &str, name: &str) -> bool {
@@ -409,8 +422,9 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         ]),
         _ => return Ok(base),
     }
-    #[cfg(any(test, feature = "gauntlet-mutations"))]
     if base.tier() == Tier::G1KnownAnswers {
+        planar::known_answers(&mut entries);
+        #[cfg(any(test, feature = "gauntlet-mutations"))]
         hand::extend(&mut entries);
     }
     TierTable::new(base.tier(), &entries)?

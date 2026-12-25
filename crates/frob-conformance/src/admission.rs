@@ -15,6 +15,9 @@
 //! before writing `status = "pass"`, uses zero `unsafe`, and never deletes
 //! files or directories (COMMON.md 9b).
 
+pub mod planar_drive;
+pub mod report;
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File};
@@ -1214,14 +1217,17 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         let _ = writeln!(
             stderr,
-            "Usage: admission record --gate <id> --input <path> [--harness-receipt <64-hex>] [--root <dir>]"
+            "Usage: admission record --gate <id> --input <path> [--harness-receipt <64-hex>] [--root <dir>]\n       admission apply-rerun --record receipts/admissions/INT-FSIM-05/<hash>.json [--root <dir>]"
         );
         return if args.is_empty() { Err(3) } else { Ok(()) };
+    }
+    if args[0] == "apply-rerun" {
+        return apply_rerun_cli(&args[1..], stdout, stderr);
     }
     if args[0] != "record" {
         let _ = writeln!(
             stderr,
-            "unknown subcommand `{}` (expected `record`)",
+            "unknown subcommand `{}` (expected `record` or `apply-rerun`)",
             args[0]
         );
         return Err(3);
@@ -1325,6 +1331,35 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         2u8
     })?;
     let _ = writeln!(stdout, "{}", json.as_str());
+    Ok(())
+}
+
+/// `apply-rerun`: tell the counterexample catalogue what a stored `INT-FSIM-05` record measured.
+fn apply_rerun_cli(
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<(), u8> {
+    let (record, root) = match args {
+        [flag, record] if flag == "--record" => (record, "."),
+        [flag, record, root_flag, root] if flag == "--record" && root_flag == "--root" => {
+            (record, root.as_str())
+        }
+        _ => {
+            let _ = writeln!(
+                stderr,
+                "Usage: admission apply-rerun --record <path> [--root <dir>]"
+            );
+            return Err(3);
+        }
+    };
+    let states = planar_drive::apply_stored(Path::new(root), Path::new(record)).map_err(|e| {
+        let _ = writeln!(stderr, "{e}");
+        2u8
+    })?;
+    for (id, state) in states {
+        let _ = writeln!(stdout, "{id} {state}");
+    }
     Ok(())
 }
 

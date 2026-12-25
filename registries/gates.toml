@@ -240,7 +240,7 @@ section = "33.10"
 threshold = "Exact straight travel, the near-zero-curvature case of §33.11 row 2, wrapped against unwrapped headings, and incremental against one-shot integration to 10⁻¹². Until it passes, `planar_drive` is not an oracle"
 milestone = "M0"
 tier = ["G1:host", "G1:referee"]
-controls = ["NC-2799", "NC-2800"]
+controls = ["NC-2799", "NC-2800", "NC-2871"]
 
 [[gate.part]]
 milestone = "M0"

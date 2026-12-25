@@ -21,6 +21,7 @@ use std::fmt;
 
 use frob_core::json::{Json, Limits as JsonLimits, admit};
 
+use crate::counterexamples::rerun::{check_receipt, has_entry, set_rerun};
 use crate::pilots::funding::RerunStatus;
 use crate::pilots::plan_time::{ExactRat, observed_matches_expected, parse_exact_rat};
 use crate::pilots::schema::ExpectedValue;
@@ -425,58 +426,21 @@ pub fn license_sill_entries(
     receipt: &str,
     status: RerunStatus,
 ) -> Result<(String, EntryStates), String> {
-    let hex = receipt
-        .strip_prefix("blake3:")
-        .ok_or_else(|| format!("receipt `{receipt}` is not `blake3:<hex>`"))?;
-    if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err(format!(
-            "receipt `{receipt}` is not `blake3:<64 lower hex>`"
-        ));
-    }
-    let mut lines: Vec<String> = catalogue.lines().map(str::to_owned).collect();
+    check_receipt(receipt)?;
+    let mut text = catalogue.to_owned();
     let mut states = Vec::with_capacity(SILL_LICENSED_ENTRIES.len());
     for (id, writer) in SILL_LICENSED_ENTRIES {
-        let Some((start, end)) = entry_span(&lines, id) else {
-            states.push((id, EntryState::Absent { writer }));
-            continue;
-        };
-        if status != RerunStatus::Reproduced {
-            states.push((id, EntryState::LeftFalse { status }));
-            continue;
-        }
-        let rerun_at = (start..end)
-            .find(|&i| lines[i].starts_with("rerun = "))
-            .ok_or_else(|| format!("{id} has no `rerun` line"))?;
-        let receipt_at = (start..end).find(|&i| lines[i].starts_with("rerun_receipt = "));
-        let wanted = format!("rerun_receipt = \"{receipt}\"");
-        if let Some(i) = receipt_at {
-            let current = lines[i].as_str();
-            if current != "rerun_receipt = \"\"" && current != wanted {
-                return Err(format!("{id} already carries `{current}`"));
-            }
-            lines[i] = wanted;
+        let state = if !has_entry(&text, id) {
+            EntryState::Absent { writer }
+        } else if status != RerunStatus::Reproduced {
+            EntryState::LeftFalse { status }
         } else {
-            lines.insert(rerun_at + 1, wanted);
-        }
-        lines[rerun_at] = "rerun = true".to_owned();
-        states.push((id, EntryState::Set));
+            text = set_rerun(&text, id, receipt)?;
+            EntryState::Set
+        };
+        states.push((id, state));
     }
-    let mut out = lines.join("\n");
-    if catalogue.ends_with('\n') {
-        out.push('\n');
-    }
-    Ok((out, states))
-}
-
-/// Line range `[start, end)` of the `[[cx]]` table whose `id` is `id`.
-fn entry_span(lines: &[String], id: &str) -> Option<(usize, usize)> {
-    let id_line = format!("id = \"{id}\"");
-    let at = lines.iter().position(|l| l.trim() == id_line)?;
-    let start = (0..at).rev().find(|&i| lines[i].trim() == "[[cx]]")?;
-    let end = (at + 1..lines.len())
-        .find(|&i| lines[i].trim_start().starts_with("[["))
-        .unwrap_or(lines.len());
-    Some((start, end))
+    Ok((text, states))
 }
 
 #[cfg(test)]

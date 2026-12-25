@@ -7,6 +7,13 @@
 //! `frob_core::registry::toml` (N34p2-01 / STD-TEST). Pure functions (class D0),
 //! zero `unsafe`, and never deletes files or directories (COMMON.md 9b).
 
+pub mod citations;
+pub mod planar_chord;
+#[cfg(any(test, feature = "gauntlet-mutations"))]
+pub mod planar_chord_planted;
+#[cfg(test)]
+mod planar_chord_tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;

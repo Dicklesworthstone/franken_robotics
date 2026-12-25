@@ -360,6 +360,21 @@ pub fn resolve_mutation_route(
         });
     }
 
+    // KA-776 has the half turn to itself, so its row alone answers for sinc.
+    if crate_name == "frob-conformance"
+        && feature == "nc-2871"
+        && control
+            .target
+            .starts_with("frob-conformance::oracles::planar_chord::")
+    {
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: "g1_known_answers".to_owned(),
+            gate_filter: control.seed.clone(),
+        });
+    }
+
     // Thesis known-answer mutations (`N00-33`, `KA-009`..`KA-016`): target the exact
     // row inside `g1_known_answers` with `-- <KA-nnn>`.
     if crate_name == "frob-conformance"

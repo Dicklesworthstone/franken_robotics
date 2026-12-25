@@ -1,10 +1,11 @@
 //! G1 known-answer carriers for Part 0–2 (`N00-33`):
-//! - Four tolerance-settled rows: `KA-001`, `KA-003`, `KA-004`, `KA-006`.
+//! - Three tolerance-settled rows: `KA-001`, `KA-004`, `KA-006`. The fourth, `KA-003`, is about
+//!   FrankenSim's routine and is bound in `control_runner::admission::planar`.
 //! - Seven thesis ceiling rows with registered mutation controls `NC-0665`..`NC-0671`:
 //!   `KA-009`, `KA-010`, `KA-011`, `KA-012`, `KA-013`, `KA-015`, `KA-016`.
 //!
 //! Each carrier evaluates the real `frob_conformance::thesis::calc` calculator (or
-//! independent closed-form oracle for the four tolerance rows) and reports a concrete
+//! independent closed-form oracle for the tolerance rows) and reports a concrete
 //! `Measured` witness on pass or the observed mutant value first in `first_diff` on fail.
 
 use frob_conformance::thesis::calc::{
@@ -19,25 +20,6 @@ use frob_conformance::tiers::{
 
 fn frac(n: i64, d: i64) -> frob_conformance::thesis::calc::Q {
     q_ratio(n, d).expect("valid constant rational")
-}
-
-/// Independent double-precision SE(2) exponential displacement for planar drive
-/// over duration `dt` at initial heading `theta0`, linear speed `v`, angular rate `omega`.
-/// Uses the well-conditioned Taylor series near straight-line motion (`|dtheta| < 1e-4`).
-fn se2_planar_displacement(theta0: f64, v: f64, omega: f64, dt: f64) -> (f64, f64) {
-    let dtheta = omega * dt;
-    let (a, b) = if dtheta.abs() < 1e-4 {
-        let d2 = dtheta * dtheta;
-        let a = 1.0 - d2 / 6.0 + (d2 * d2) / 120.0;
-        let b = dtheta * (0.5 - d2 / 24.0 + (d2 * d2) / 720.0);
-        (a, b)
-    } else {
-        (dtheta.sin() / dtheta, (1.0 - dtheta.cos()) / dtheta)
-    };
-    let (s, c) = theta0.sin_cos();
-    let dx_body = v * dt * a;
-    let dy_body = v * dt * b;
-    (c * dx_body - s * dy_body, s * dx_body + c * dy_body)
 }
 
 fn ka_001(_ctx: &mut Ctx) -> Outcome {
@@ -90,47 +72,6 @@ fn ka_001(_ctx: &mut Ctx) -> Outcome {
         "8428/5757",
         "ratio",
         "== 8428/5757 (+/-0.005 printed 1.46)",
-    ))
-}
-
-fn ka_003(_ctx: &mut Ctx) -> Outcome {
-    let theta0 = 32.0_f64;
-    let v_left = 1.0_f64;
-    let v_right = 1.0_f64 + 6.0e-13_f64;
-    let track = 0.5_f64;
-    let v = 0.5 * (v_left + v_right);
-    let omega = (v_right - v_left) / track;
-    let (oracle_x, oracle_y) = se2_planar_displacement(theta0, v, omega, 1.0);
-
-    // 400 steps of 1/400 s composed via the exact SE(2) step exponential.
-    let steps = 400usize;
-    let dt = 1.0 / (steps as f64);
-    let (mut x, mut y, mut theta) = (0.0_f64, 0.0_f64, theta0);
-    for _ in 0..steps {
-        let (dx, dy) = se2_planar_displacement(theta, v, omega, dt);
-        x += dx;
-        y += dy;
-        theta += omega * dt;
-    }
-
-    let err_x = (x - oracle_x).abs();
-    let err_y = (y - oracle_y).abs();
-    let max_err = err_x.max(err_y);
-    if max_err > 1.0e-9 {
-        return Outcome::fail(format!(
-            "KA-003 failed: displacement ({x:.9}, {y:.9}) differs from SE(2) oracle ({oracle_x:.9}, {oracle_y:.9}) by {max_err:.3e} m > 1e-9 m"
-        ));
-    }
-    if (x - 0.834).abs() > 5.0e-4 || (y - 0.551).abs() > 5.0e-4 {
-        return Outcome::fail(format!(
-            "KA-003 failed: displacement ({x:.6}, {y:.6}) outside printed sanity bound (0.834, 0.551) +/- 5e-4 m"
-        ));
-    }
-    Outcome::pass(Measured::exact(
-        "ka003_planar_drive_err",
-        format!("{max_err:.3e}"),
-        "m",
-        "<= 1e-9",
     ))
 }
 
@@ -496,7 +437,6 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
         });
     };
     add("ka:KA-001@host", &[], &[], ka_001);
-    add("ka:KA-003@host", &[], &[], ka_003);
     add("ka:KA-004@host", &[], &[], ka_004);
     add("ka:KA-006@host", &[], &[], ka_006);
     const CEILING: &[&str] = &["GATE-TENFOLD-09"];

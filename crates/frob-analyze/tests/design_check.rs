@@ -159,6 +159,47 @@ fn eight_stage_design_check_cegis_and_tda_h0_h1_pass_under_budget() {
 }
 
 #[test]
+fn stage5_power_balance_is_wired_to_motor_envelope_and_rejects_invalid_motor_params() {
+    // Negative torque_constant previously passed Stage 5 with residual = 0.0 J because Stage 5
+    // tautologically set p_in = p_mech + p_loss instead of env_check.required_voltage * required_current.
+    let bad_kt_motor = MotorEnvelope {
+        torque_constant: TorqueConstant::new(-0.15),
+        phase_resistance: Resistance::new(0.4),
+        max_phase_current: Current::new(15.0),
+        max_bus_voltage: Voltage::new(24.0),
+    };
+    let bad_kt = DesignCheckInput {
+        fbot_source: "name = \"cart-75\"\nfamily = \"cart-2wd\"\nwheel_radius = 75 mm\nchassis_mass = 8.5 kg\naxle_torque = 2.4 N*m\n".to_owned(),
+        motor: bad_kt_motor,
+        lip_height_m: 0.012,
+        front_axle_load_n: 41.69,
+        mu: 0.85,
+        max_torque_budget_nm: 3.6,
+        reachable_samples: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        rips_radius: 1.5,
+    };
+    let rep_kt = run_design_check_8_stage(&bad_kt);
+    assert_eq!(rep_kt.stages[4].name, "first_law_power_balance");
+    assert_eq!(rep_kt.stages[4].status, StageStatus::Fail);
+
+    // Sub-2^-40 resistance gets clamped inside MotorEnvelope::check_point, creating a real mismatch
+    // between V_req * I_req and p_mech + I_req^2 * R_raw that Stage 5 must now catch.
+    let tiny_r_motor = MotorEnvelope {
+        torque_constant: TorqueConstant::new(0.15),
+        phase_resistance: Resistance::new(1.0e-15),
+        max_phase_current: Current::new(1000.0),
+        max_bus_voltage: Voltage::new(240.0),
+    };
+    let tiny_r = DesignCheckInput {
+        fbot_source: "name = \"cart-75\"\nfamily = \"cart-2wd\"\nwheel_radius = 75 mm\nchassis_mass = 8.5 kg\naxle_torque = 240.0 N*m\n".to_owned(),
+        motor: tiny_r_motor,
+        ..bad_kt
+    };
+    let rep_r = run_design_check_8_stage(&tiny_r);
+    assert_eq!(rep_r.stages[4].status, StageStatus::Fail);
+}
+
+#[test]
 fn stage_8_cegis_rechecks_all_stages_and_respects_motor_envelope_6473() {
     let motor_8a = MotorEnvelope {
         torque_constant: TorqueConstant::new(0.15),

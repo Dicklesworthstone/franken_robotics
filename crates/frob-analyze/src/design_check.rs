@@ -167,16 +167,23 @@ fn evaluate_stages_1_to_7(
             ),
         });
 
-        // Stage 5: First-Law port power balance
-        let p_mech = Power::new(per_wheel_tau.value() * DESIGN_CHECK_OMEGA_RAD_S);
+        // Stage 5: First-Law port power balance (wired directly to MotorEnvelope voltage * current)
+        let p_in =
+            Power::new(env_check.required_voltage.value() * env_check.required_current.value());
+        let p_mech = env_check.mechanical_power;
         let p_loss = Power::new(
             env_check.required_current.value()
                 * env_check.required_current.value()
                 * input.motor.phase_resistance.value(),
         );
-        let p_in = Power::new(p_mech.value() + p_loss.value());
         let bal = check_port_energy_balance(p_in, p_mech, p_loss, Energy::new(0.0), Time::new(1.0));
-        let balanced = bal.passive_dissipation_valid && bal.residual.value().abs() <= 1e-9;
+        let motor_params_valid = input.motor.torque_constant.value().is_finite()
+            && input.motor.torque_constant.value() > 0.0
+            && input.motor.phase_resistance.value().is_finite()
+            && input.motor.phase_resistance.value() > 0.0;
+        let balanced = motor_params_valid
+            && bal.passive_dissipation_valid
+            && bal.residual.value().abs() <= 1e-9;
         stages.push(StageResult {
             stage_index: 5,
             name: "first_law_power_balance",

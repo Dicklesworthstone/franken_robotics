@@ -1320,6 +1320,11 @@ pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64, WorldModelError> {
 
 /// Evaluate whether improvements measured across candidate checkpoints in simulation actually
 /// translate to better real-robot performance.
+///
+/// The winner is the highest measured score. Only numerically equal simulation scores
+/// (including signed zeros) tie, with the lowest real score winning that tie. Rank
+/// correlations group nearby values, but their relative tolerance is non-transitive
+/// and would make winner selection depend on the order of the candidates.
 pub fn evaluate_sim_to_real_transfer(
     benchmark_name: &str,
     candidates: &[ModelTransferCandidate],
@@ -1359,26 +1364,28 @@ pub fn evaluate_sim_to_real_transfer(
     let spearman_rho = spearman_rank_correlation(&sim_scores, &real_scores)?;
     let kendall_tau = kendall_tau_b(&sim_scores, &real_scores)?;
 
-    // Break sim_score ties conservatively (lowest real_score first) so a tied/flat simulator
-    // cannot hide top-1 real regret behind lexicographic model_id ordering.
+    // A zero sign must not decide the winner or change a zero loss in the
+    // receipt. Preserve the ordering of every distinct finite score.
+    let score = |v: f64| if v == 0.0 { 0.0 } else { v };
+    // Resolve simulated ties by the lowest real score, then by model ID.
     let sim_best = candidates
         .iter()
         .max_by(|a, b| {
-            a.sim_score
-                .total_cmp(&b.sim_score)
-                .then_with(|| b.real_score.total_cmp(&a.real_score))
+            score(a.sim_score)
+                .total_cmp(&score(b.sim_score))
+                .then_with(|| score(b.real_score).total_cmp(&score(a.real_score)))
                 .then_with(|| b.model_id.cmp(&a.model_id))
         })
         .expect("len >= 3");
     let real_best = candidates
         .iter()
         .max_by(|a, b| {
-            a.real_score
-                .total_cmp(&b.real_score)
+            score(a.real_score)
+                .total_cmp(&score(b.real_score))
                 .then_with(|| b.model_id.cmp(&a.model_id))
         })
         .expect("len >= 3");
-    let sim_best_real_regret = (real_best.real_score - sim_best.real_score).max(0.0);
+    let sim_best_real_regret = score(real_best.real_score - sim_best.real_score).max(0.0);
     if !sim_best_real_regret.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "sim_best_real_regret overflowed finite range".to_owned(),
@@ -1394,7 +1401,7 @@ pub fn evaluate_sim_to_real_transfer(
                 .ok_or_else(|| WorldModelError::ProbeInput {
                     detail: format!("baseline model `{base_id}` not found in candidates"),
                 })?;
-            let gain = sim_best.real_score - base.real_score;
+            let gain = score(sim_best.real_score - base.real_score);
             if !gain.is_finite() {
                 return Err(WorldModelError::ProbeInput {
                     detail: "baseline_to_sim_best_real_gain overflowed finite range".to_owned(),
@@ -1697,6 +1704,113 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn candidate(id: &str, sim_score: f64, real_score: f64) -> ModelTransferCandidate {
+        ModelTransferCandidate {
+            model_id: id.to_owned(),
+            sim_score,
+            real_score,
+        }
+    }
+
+    #[test]
+    fn transfer_simulated_zero_ties_always_charge_the_worst_regret() {
+        for left in [0.0, -0.0] {
+            for right in [0.0, -0.0] {
+                let mut models = [
+                    candidate("fourth", -2.0, 0.0),
+                    candidate("third", -1.0, 1.0),
+                    candidate("runner-up", left, 2.0),
+                    candidate("best", right, 3.0),
+                ];
+                let audit = |models: &[ModelTransferCandidate], baseline| {
+                    evaluate_sim_to_real_transfer("tie", models, baseline, 0.05).unwrap()
+                };
+                let report = audit(&models, Some("best"));
+                assert_eq!(report.sim_best_model_id, "runner-up");
+                assert_eq!(report.real_best_model_id, "best");
+                assert_eq!(report.sim_best_real_regret, 1.0);
+                assert_eq!(report.baseline_to_sim_best_real_gain, Some(-1.0));
+                assert!((report.spearman_rho - 0.9_f64.sqrt()).abs() < 1e-14);
+                assert!((report.kendall_tau - 5.0 / 30.0_f64.sqrt()).abs() < 1e-14);
+                assert!(!report.transfer_validated);
+                models.reverse();
+                assert_eq!(audit(&models, Some("best")), report);
+                // Regret alone must also block a pass without the baseline gate.
+                assert!(!audit(&models, None).transfer_validated);
+            }
+        }
+    }
+
+    #[test]
+    fn transfer_selects_a_strict_lead_even_when_correlations_group_it() {
+        let models = [
+            candidate("fourth", -2.0, 0.0),
+            candidate("third", -1.0, 1.0),
+            candidate("runner-up", 1.0, 2.0),
+            candidate("best", 1.0 + 1e-13, 3.0),
+        ];
+        let report = evaluate_sim_to_real_transfer("close", &models, None, 0.0).unwrap();
+        assert!((report.spearman_rho - 0.9_f64.sqrt()).abs() < 1e-14);
+        assert!((report.kendall_tau - 5.0 / 30.0_f64.sqrt()).abs() < 1e-14);
+        assert_eq!(report.sim_best_model_id, "best");
+        assert_eq!(report.sim_best_real_regret, 0.0);
+        assert!(report.transfer_validated);
+    }
+
+    #[test]
+    fn transfer_real_zero_ties_use_ids_and_preserve_strict_sim_order() {
+        for zero in [0.0, -0.0] {
+            let mut models = [
+                candidate("z", 0.0, zero),
+                candidate("a", 0.0, -zero),
+                candidate("low", -1.0, -1.0),
+            ];
+            let tied = evaluate_sim_to_real_transfer("ids", &models, Some("z"), 0.0).unwrap();
+            assert_eq!(tied.sim_best_model_id, "a");
+            assert_eq!(tied.real_best_model_id, "a");
+            assert_eq!(tied.sim_best_real_regret.to_bits(), 0);
+            assert_eq!(tied.baseline_to_sim_best_real_gain.unwrap().to_bits(), 0);
+            assert!(tied.transfer_validated);
+
+            models[0].sim_score = f64::from_bits(1);
+            let strict = evaluate_sim_to_real_transfer("ids", &models, None, 0.0).unwrap();
+            assert_eq!(strict.sim_best_model_id, "z");
+            assert_eq!(strict.real_best_model_id, "a");
+            assert_eq!(strict.sim_best_real_regret.to_bits(), 0);
+            assert!(strict.transfer_validated);
+        }
+    }
+
+    #[test]
+    fn transfer_rejects_nonfinite_scores_and_unrepresentable_differences() {
+        let mut models = [
+            candidate("high", 1.0, f64::MAX),
+            candidate("low", 1.0, -f64::MAX),
+            candidate("middle", 0.0, 0.0),
+        ];
+        let audit = |models: &[ModelTransferCandidate]| {
+            evaluate_sim_to_real_transfer("limits", models, Some("low"), 0.0)
+        };
+        // Worst-case simulated tie loses more than f64::MAX.
+        assert!(matches!(
+            audit(&models),
+            Err(WorldModelError::ProbeInput { detail }) if detail.contains("sim_best_real_regret")
+        ));
+        // A unique winner has zero regret, but the baseline gain now overflows.
+        models[0].sim_score = 2.0;
+        assert!(matches!(
+            audit(&models),
+            Err(WorldModelError::ProbeInput { detail }) if detail.contains("baseline_to_sim_best_real_gain")
+        ));
+        models[1].real_score = 0.0;
+        assert!(audit(&models).is_ok());
+        models[0].sim_score = f64::NAN;
+        assert!(matches!(
+            audit(&models),
+            Err(WorldModelError::ProbeInput { detail }) if detail.contains("finite scores")
+        ));
     }
 
     #[test]

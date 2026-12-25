@@ -125,6 +125,18 @@ class ReadoutAnalysisTests(unittest.TestCase):
         self.refusal(activation_atol=1e-10, activation_rtol=1e-10,
                      readout_captures=[self.readout_path], readout_ridge_alpha=0.)
 
+    def test_readout_frames_must_belong_to_the_reported_input_and_job(self):
+        for fault in ("input", "job"):
+            with self.subTest(fault=fault):
+                document = self.read_json(self.fixture / "readout" / "capture.json")
+                if fault == "input":
+                    document["inputs"]["frames"][0] = document["inputs"]["frames"][1]
+                else:
+                    document["rows"][0]["job_id"] = document["rows"][1]["job_id"]
+                self.write_json(self.readout_path, document)
+                self.refusal(activation_atol=1e-10, activation_rtol=1e-10,
+                             readout_captures=[self.readout_path], readout_ridge_alpha=0.)
+
     def test_readout_configuration_requires_bounded_captures_and_explicit_ridge_and_tolerances(self):
         invalid = [
             {"readout_captures": str(self.readout_path)},

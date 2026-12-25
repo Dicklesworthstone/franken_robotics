@@ -221,6 +221,16 @@ class InterchangeAnalysisTests(unittest.TestCase):
         self.write_json(self.campaign_path, document)
         self.refusal()
 
+    def test_interchange_donor_must_match_its_ordered_capture_input(self):
+        captured = self.read_json(self.capture_path)
+        frames = captured["inputs"]["frames"]
+        frames[14] = frames[0]
+        self.write_json(self.capture_path, captured)
+        with patch.object(fixtures.analysis, "collect_activation_data",
+                          wraps=fixtures.analysis.collect_activation_data) as collect:
+            self.refusal()
+            collect.assert_not_called()
+
     def test_training_source_bytes_cannot_be_relabelled_as_heldout(self):
         campaign, captured = self.read_json(self.campaign_path), self.read_json(self.capture_path)
         descriptor = campaign["cases"][0]["inputs"]["source_frames"]

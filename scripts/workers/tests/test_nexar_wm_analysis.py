@@ -816,6 +816,96 @@ class CampaignAnalysisTests(unittest.TestCase):
                 }])
                 self.refusal(campaign=campaign)
 
+    def test_swapped_frame_references_cannot_hide_a_training_duplicate(self):
+        self.use_two_case_campaign()
+        document = self.read_json(self.capture_path)
+        train, other, heldout = (document["rows"][i]["frames"] for i in (0, 1, 4))
+        # Plant a genuine duplicate in the staged training file. Keep its
+        # own filename and make all three records agree on the new bytes.
+        clip = (self.capture_path.parent / heldout["name"]).read_bytes()
+        (self.capture_path.parent / train["name"]).write_bytes(clip)
+        train.update(bytes=len(clip), blake3=capturing.hash_bytes(clip))
+        document["artifacts"][train["name"]].update(train)
+        document["inputs"]["frames"][0] = document["inputs"]["frames"][4]
+        self.write_json(self.capture_path, document)
+        with self.assertRaisesRegex(analysis.AnalysisError, "opposite captured partition"):
+            analysis.analyze_campaign(**self.arguments())
+        self.assertFalse((self.last_out / "analysis.json").exists())
+
+        for fault in ("pointer", "pointer_and_source", "digest", "digest_and_source"):
+            with self.subTest(fault=fault):
+                bad = copy.deepcopy(document)
+                if fault.startswith("pointer"):
+                    bad["rows"][0]["frames"] = other
+                else:
+                    bad["rows"][0]["frames"]["blake3"] = other["blake3"]
+                    bad["artifacts"][train["name"]]["blake3"] = other["blake3"]
+                if fault.endswith("_and_source"):
+                    bad["inputs"]["frames"][0] = bad["inputs"]["frames"][1]
+                self.write_json(self.capture_path, bad)
+                with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as variance:
+                    self.refusal()
+                    variance.assert_not_called()
+
+    def test_ordered_input_frames_must_match_the_staged_arrays(self):
+        self.use_two_case_campaign()
+        document = self.read_json(self.capture_path)
+        for fault in ("count", "order", "missing", "bytes", "row_bytes", "type", "shape", "bool_axis", "dtype"):
+            with self.subTest(fault=fault):
+                bad = copy.deepcopy(document)
+                sources = bad["inputs"]["frames"]
+                if fault == "count":
+                    sources.pop()
+                elif fault == "order":
+                    sources[4], sources[5] = sources[5], sources[4]
+                elif fault == "missing":
+                    bad["inputs"].pop("frames")
+                elif fault == "bytes":
+                    sources[-1]["bytes"] += 1
+                elif fault == "row_bytes":
+                    bad["rows"][0]["frames"].pop("bytes")
+                elif fault == "type":
+                    sources[0]["bytes"] = float(sources[0]["bytes"])
+                elif fault == "shape":
+                    sources[0]["shape"].reverse()
+                elif fault == "bool_axis":
+                    sources[0]["shape"][0] = True
+                else:
+                    sources[0]["dtype"] = "<f4"
+                self.write_json(self.capture_path, bad)
+                self.refusal()
+
+    def test_unselected_frames_are_authenticated_and_rechecked_before_publication(self):
+        self.use_two_case_campaign()
+        document = self.read_json(self.capture_path)
+        frames = [row["frames"]["name"] for row in document["rows"]]
+        sidecar = self.capture_path.parent / (frames[0] + ".mark.json")
+        mark = self.read_json(sidecar)
+        mark["private_namespaces"].append("training-window-only")
+        self.write_json(sidecar, mark)
+        report = self.analyze()
+        self.assertIn("training-window-only", report["mark"]["private_namespaces"])
+        self.assertTrue(set(frames) <= set(report["authenticated_artifacts"]["capture"]))
+        size = sum(item["bytes"] for item in report["inputs"].values())
+        size += sum(item["bytes"] for group in report["authenticated_artifacts"].values() for item in group.values())
+        self.assertEqual(self.analyze(input_quota_bytes=size)["heads"], report["heads"])
+        self.refusal(input_quota_bytes=size - 1)
+        original = analysis.compare_effects
+        changed = False
+
+        def replace_training_frame(*args, **kwargs):
+            nonlocal changed
+            result = original(*args, **kwargs)
+            if not changed:
+                root = self.capture_path.parent
+                (root / frames[0]).write_bytes((root / frames[4]).read_bytes())
+                changed = True
+            return result
+
+        with patch.object(analysis, "compare_effects", side_effect=replace_training_frame):
+            self.refusal()
+        self.assertTrue(changed)
+
     def test_absent_dose_and_invalid_analysis_settings_refuse(self):
         for settings in ({"alpha": .5}, {"effect_floor": 0.}, {"effect_floor": float("nan")},
                          {"pairing_unit": "independent-clips"}, {"aa_arm": 3}):
@@ -900,10 +990,17 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.assertNotEqual(float(targets[4, 0]), float(targets[-1, 0]))
         # Both rows now claim the same held-out frame and group, while the
         # authenticated target matrix still assigns them different labels.
-        duplicate["frames"] = copy.deepcopy(first["frames"])
+        target = duplicate["frames"]
+        payload = (self.capture_path.parent / first["frames"]["name"]).read_bytes()
+        (self.capture_path.parent / target["name"]).write_bytes(payload)
+        target.update(bytes=len(payload), blake3=capturing.hash_bytes(payload))
+        captured["artifacts"][target["name"]].update(target)
+        captured["inputs"]["frames"][-1] = captured["inputs"]["frames"][4]
         self.write_json(self.capture_path, captured)
         with patch.object(analysis, "train_head_variance", wraps=analysis.train_head_variance) as normalize:
-            self.refusal(reprobe_ridge_alpha=0.)
+            with self.assertRaisesRegex(analysis.AnalysisError, "ambiguous captured rows"):
+                analysis.analyze_campaign(**self.arguments(reprobe_ridge_alpha=0.))
+        self.assertFalse((self.last_out / "analysis.json").exists())
         normalize.assert_not_called()
 
     def test_pooled_reprobe_cli_accepts_fixed_ridge_and_json_group_mapping(self):

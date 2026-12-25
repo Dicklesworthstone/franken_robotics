@@ -37,7 +37,7 @@ try:
     from .nexar_wm_interventions import (
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
-        MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description,
+        MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description, _validate_frames,
     )
 except ImportError:
     from nexar_wm_activation import ActivationError, collect_activation_data
@@ -56,7 +56,7 @@ except ImportError:
     from nexar_wm_interventions import (
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
-        MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description,
+        MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description, _validate_frames,
     )
 
 
@@ -373,20 +373,15 @@ def _bind(captured, fitted, campaign, alpha, *, split_role="heldout"):
     return heads
 
 
-def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, split_role="heldout"):
-    if split_role not in ("heldout", "train"):
-        raise AnalysisError("analysis split role must be heldout or train")
-    if campaign.document.get("configuration", {}).get("split_role", "heldout") != split_role:
-        raise AnalysisError("case selection differs from the campaign split role")
-    interchange = fitted.method == "interchange"
-    if interchange and split_role != "heldout":
-        raise AnalysisError("interchange analysis requires heldout base and source rows")
+def _capture_rows(captured, fitted):
+    """Authenticate both sides of the split before using any frame for exclusion."""
     rows = captured.document.get("rows")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 256 or len(rows) != len(fitted.split["row_groups"]):
         raise AnalysisError("capture rows disagree with the fitted split")
-    eligible, other_digests, digest_groups = {}, set(), {}
-    allowed_rows = set(fitted.split[split_role + "_rows"])
-    for index, row in enumerate(rows):
+    sources = captured.document.get("inputs", {}).get("frames")
+    if not isinstance(sources, list) or len(sources) != len(rows):
+        raise AnalysisError("capture input frames disagree with the row count")
+    for index, (row, source) in enumerate(zip(rows, sources, strict=True)):
         if not isinstance(row, dict) or type(row.get("row")) is not int or row["row"] != index or row.get("group_id") != fitted.split["row_groups"][index]:
             raise AnalysisError("capture row identity differs from the fitted split")
         if row.get("job_id") != f"capture_{index:04d}":
@@ -394,7 +389,34 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
         if row.get("initialization") != {"mode": "pretrained"}:
             raise AnalysisError("capture row initialization is not pretrained")
         frame = captured.reference(row.get("frames"))
-        group, digest = row["group_id"], frame["blake3"]
+        if frame["name"] != f"worker/frames_{index:04d}.npy":
+            raise AnalysisError("staged capture frame does not belong to its row")
+        _same_identity(frame, source, "captured input frame")
+        if type(source.get("bytes")) is not int or "bytes" not in row["frames"]:
+            raise AnalysisError("invalid capture input byte count")
+        # An unselected training row can hide a held-out duplicate. Read its
+        # own pinned file even if another row already claims the same digest.
+        array = captured.array(frame)
+        if (source.get("dtype") != array.dtype.str or source.get("shape") != list(array.shape)
+                or any(type(axis) is not int for axis in source["shape"])):
+            raise AnalysisError("staged capture frame differs from its input type or shape")
+        _validate_frames(array, captured.document["description"], np)
+        del array
+    return rows
+
+
+def _cases(rows, campaign, fitted, *, require_unique_capture_row=False, split_role="heldout"):
+    if split_role not in ("heldout", "train"):
+        raise AnalysisError("analysis split role must be heldout or train")
+    if campaign.document.get("configuration", {}).get("split_role", "heldout") != split_role:
+        raise AnalysisError("case selection differs from the campaign split role")
+    interchange = fitted.method == "interchange"
+    if interchange and split_role != "heldout":
+        raise AnalysisError("interchange analysis requires heldout base and source rows")
+    eligible, other_digests, digest_groups = {}, set(), {}
+    allowed_rows = set(fitted.split[split_role + "_rows"])
+    for index, row in enumerate(rows):
+        group, digest = row["group_id"], row["frames"]["blake3"]
         digest_groups.setdefault(digest, set()).add(group)
         if index not in allowed_rows:
             other_digests.add(digest)
@@ -417,9 +439,7 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
         if len(digest_groups[digest]) != 1:
             raise AnalysisError("identical captured frame bytes have different declared groups")
         campaign.read(frame)
-        index = matches[0]
-        captured.read(rows[index]["frames"])
-        return index
+        return matches[0]
 
     selected, names = [], set()
     for case in cases:
@@ -442,7 +462,7 @@ def _cases(captured, campaign, fitted, *, require_unique_capture_row=False, spli
             picked.update(source_group_id=source_group,
                           source_capture_row=capture_row(inputs.get("source_frames"), source_group))
         selected.append(picked)
-    return rows, cases, selected
+    return cases, selected
 
 
 def _factor_inputs(campaign, inputs, expected, fitted):
@@ -611,14 +631,14 @@ def _campaign_observations(run, fitted, cases, alpha, budget):
     return observations
 
 
-def _training_runs(paths, captured, fitted, alpha, atol, rtol, mark, budget, stack):
+def _training_runs(paths, captured, rows, fitted, alpha, atol, rtol, mark, budget, stack):
     """Authenticate separate training campaigns and require complete coverage."""
     result, seen = [], set()
     for index, path in enumerate(paths):
         budget.checkpoint()
         run = _Bundle(path, CAMPAIGN_SCHEMA, budget, stack, mark)
         _bind(captured, fitted, run, alpha, split_role="train")
-        rows, cases, selected = _cases(captured, run, fitted, require_unique_capture_row=True, split_role="train")
+        cases, selected = _cases(rows, run, fitted, require_unique_capture_row=True, split_role="train")
         for case in selected:
             if case["capture_row"] in seen:
                 raise AnalysisError("edited training campaigns duplicate a captured training row")
@@ -825,8 +845,9 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
             if reprobe_ridge_alpha is not None or token_sample_size is not None or readout_training_campaigns:
                 raise AnalysisError("interchange does not support erasure probes or edited-training refits")
         heads = _bind(captured, fitted, run, alpha)
-        rows, cases, selected = _cases(
-            captured, run, fitted, require_unique_capture_row=reprobe_ridge_alpha is not None or activation_requested,
+        rows = _capture_rows(captured, fitted)
+        cases, selected = _cases(
+            rows, run, fitted, require_unique_capture_row=reprobe_ridge_alpha is not None or activation_requested,
         )
         interchange_pairing = None
         if interchange:
@@ -846,13 +867,14 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
                 include_tokens=token_sample_size is not None, checkpoint=budget.checkpoint,
             )
         training_runs = _training_runs(
-            readout_training_campaigns, captured, fitted, alpha, activation_atol, activation_rtol, mark, budget, stack,
+            readout_training_campaigns, captured, rows, fitted, alpha, activation_atol, activation_rtol, mark, budget, stack,
         )
         readout_bundles, readout_retention, readout_names = [], [], set()
         for path in readout_captures:
             budget.checkpoint()
             readout = _Bundle(path, CAPTURE_SCHEMA, budget, stack, mark)
             _bind_worker_session(readout.document, run.document)
+            _capture_rows(readout, fitted)
             data = collect_readout_data(
                 captured, readout, fitted, run, rows, cases, selected, observations,
                 checkpoint=budget.checkpoint,

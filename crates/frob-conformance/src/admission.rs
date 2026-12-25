@@ -120,7 +120,7 @@ const KNOWN_GATES: &[GateDefault] = &[
     GateDefault {
         id: "INT-FSIM-08",
         foundation: "FD-FSIM",
-        own_crates: &["fs-time"],
+        own_crates: &["fs-query", "fs-scene"],
         own_groups: &[],
         own_tool: None,
         required_thresholds: &[],
@@ -136,7 +136,7 @@ const KNOWN_GATES: &[GateDefault] = &[
     GateDefault {
         id: "INT-FSIM-10",
         foundation: "FD-FSIM",
-        own_crates: &["fs-query"],
+        own_crates: &["fs-ad", "fs-symmetry"],
         own_groups: &[],
         own_tool: None,
         required_thresholds: &[],
@@ -2136,6 +2136,28 @@ fn req_str_vec(obj: &Json<'_>, key: &str) -> Result<Vec<String>, AdmissionError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_file_probes_require_their_own_sources() {
+        for (gate, sources, other) in [
+            ("INT-FSIM-08", &["fs-query", "fs-scene"][..], "fs-time"),
+            (
+                "INT-FSIM-09",
+                &["fs-matdb", "fs-phs", "fs-tribo"][..],
+                "fs-phs",
+            ),
+            ("INT-FSIM-10", &["fs-ad", "fs-symmetry"][..], "fs-query"),
+        ] {
+            let spec = lookup_gate(gate).expect("registered file-level gate");
+            let mut covers = AdmissionCovers {
+                crates: sources.iter().rev().map(|s| (*s).to_owned()).collect(),
+                ..AdmissionCovers::default()
+            };
+            assert!(is_gate_own_scope_spec(spec, "FD-FSIM", &covers), "{gate}");
+            covers.crates = vec![other.to_owned()];
+            assert!(!is_gate_own_scope_spec(spec, "FD-FSIM", &covers), "{gate}");
+        }
+    }
 
     fn fresh_dir(tag: &str) -> PathBuf {
         static CTR: AtomicU64 = AtomicU64::new(0);

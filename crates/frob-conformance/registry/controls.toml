@@ -8908,10 +8908,10 @@ gate = ["INT-FSIM-08"]
 kind = "mutation"
 target = "N33b-10:full-extent-as-half"
 defect = "Feed the full box side as a half-extent to the support adapter"
-expect = "The gap of the aligned unit cube is -0.49 m instead of 0.01 m"
+expect = "fsim08 aligned cube gap -0.49 m, expected 0.01 m"
 feature = "frob-fsim/nc-2820"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Interpret the support dimensions as half-extents"
 
 [[control]]
@@ -8921,10 +8921,10 @@ gate = ["INT-FSIM-08"]
 kind = "mutation"
 target = "N33b-10:unrotated-support"
 defect = "Ignore the orientation when evaluating support along the plane normal"
-expect = "The rotated cube gives 0.5 m instead of 1 - sqrt(2)/2 m"
+expect = "fsim08 tilted cube gap 0.50 m, expected 1 - sqrt(2)/2 m"
 feature = "frob-fsim/nc-2821"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Project the three box axes onto the query direction"
 
 [[control]]
@@ -8934,10 +8934,10 @@ gate = ["INT-FSIM-09"]
 kind = "mutation"
 target = "N33b-10:non-conserving-junction"
 defect = "Apply the transformer modulus in the same direction to effort and flow"
-expect = "The residual (1 - N^2) times the input power exceeds the relative bound"
+expect = "fsim09 gear power residual -192 W, expected zero"
 feature = "frob-fsim/nc-2822"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Map conjugate effort and flow with reciprocal factors"
 
 [[control]]
@@ -8947,10 +8947,10 @@ gate = ["INT-FSIM-09"]
 kind = "mutation"
 target = "N33b-10:default-friction"
 defect = "Substitute a default coefficient for the missing artificial material pair"
-expect = "The unlisted pair silently returns a friction coefficient of 0.5"
+expect = "fsim09 missing interface returned coefficient 0.5, expected MissingPair"
 feature = "frob-fsim/nc-2823"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Require a typed missing-pair refusal"
 
 [[control]]
@@ -8963,7 +8963,7 @@ defect = "Strip the source and class from an admitted material parameter"
 expect = "fsim09 friction parameter without provenance"
 feature = "frob-fsim/nc-2824"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Preserve the source and class of every admitted material parameter"
 
 [[control]]
@@ -8973,10 +8973,10 @@ gate = ["INT-FSIM-10"]
 kind = "mutation"
 target = "N33b-10:naive-partial"
 defect = "Use the explicit parameter partial as the derivative of the fixed point"
-expect = "The hand case returns (30/11,0) instead of (700/121,200/121)"
+expect = "fsim10 fixed-point derivative (2.727273,0.000000) expected (700/121,200/121)"
 feature = "frob-fsim/nc-2825"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Solve the implicit sensitivity equation before comparing with the closed form"
 
 [[control]]
@@ -8986,10 +8986,10 @@ gate = ["INT-FSIM-10"]
 kind = "mutation"
 target = "N33b-10:wrong-sign"
 defect = "Reverse the sign of the implicit sensitivity solve"
-expect = "The two derivatives are -700/121 and -200/121"
+expect = "fsim10 fixed-point derivative (-5.785124,-1.652893) expected (700/121,200/121)"
 feature = "frob-fsim/nc-2826"
 due = "M0"
-state = "obligation"
+state = "runnable"
 removed_check = "Keep the sign of the parameter term in the fixed-point equation"
 
 [[control]]

@@ -17,3 +17,9 @@ mod record;
 mod int_fsim_02;
 mod int_fsim_03;
 mod int_fsim_05;
+#[cfg(all(feature = "geometry", feature = "actuation", feature = "optimize"))]
+mod int_fsim_08;
+#[cfg(all(feature = "actuation", feature = "optimize"))]
+mod int_fsim_09;
+#[cfg(all(feature = "actuation", feature = "optimize"))]
+mod int_fsim_10;

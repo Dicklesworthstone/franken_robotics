@@ -580,6 +580,14 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     if exp.starts_with("admission ") || exp.starts_with("airlock ") {
         return exp == obs;
     }
+    // Both derivative plants print the same reference numbers. The whole
+    // observed hand case must match, including the sign of each component.
+    if ["fsim08 ", "fsim09 ", "fsim10 "]
+        .iter()
+        .any(|p| exp.starts_with(p))
+    {
+        return obs.lines().any(|line| line.trim() == exp);
+    }
     // A refusal from a different rule or field is not the planted defect.
     if exp.starts_with("lemma reject ") || exp.starts_with("workspace ") || exp.starts_with("WSP ")
     {

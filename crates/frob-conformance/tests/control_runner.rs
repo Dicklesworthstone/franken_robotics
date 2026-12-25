@@ -212,6 +212,93 @@ fn flat_floor_control_runs_the_slider_laws_with_the_referee_linked() {
 }
 
 #[test]
+fn first_use_controls_select_one_exact_case_and_their_own_witness() {
+    let root = workspace_root();
+    let (registry, _) = Controls::load(&root).expect("registered controls");
+    let cases = [
+        (
+            "NC-2820",
+            "INT-FSIM-08",
+            "int_fsim_08::fsim08_cube_gap_hand_cases",
+            "fsim08 aligned cube gap -0.49 m, expected 0.01 m",
+        ),
+        (
+            "NC-2821",
+            "INT-FSIM-08",
+            "int_fsim_08::fsim08_cube_gap_hand_cases",
+            "fsim08 tilted cube gap 0.50 m, expected 1 - sqrt(2)/2 m",
+        ),
+        (
+            "NC-2822",
+            "INT-FSIM-09",
+            "int_fsim_09::fsim09_transformer_power_sum_zero",
+            "fsim09 gear power residual -192 W, expected zero",
+        ),
+        (
+            "NC-2823",
+            "INT-FSIM-09",
+            "int_fsim_09::fsim09_missing_pair_refused_typed",
+            "fsim09 missing interface returned coefficient 0.5, expected MissingPair",
+        ),
+        (
+            "NC-2824",
+            "INT-FSIM-09",
+            "int_fsim_09::fsim09_every_parameter_has_provenance",
+            "fsim09 friction parameter without provenance",
+        ),
+        (
+            "NC-2825",
+            "INT-FSIM-10",
+            "int_fsim_10::fsim10_linear_fixed_point_closed_form",
+            "fsim10 fixed-point derivative (2.727273,0.000000) expected (700/121,200/121)",
+        ),
+        (
+            "NC-2826",
+            "INT-FSIM-10",
+            "int_fsim_10::fsim10_linear_fixed_point_closed_form",
+            "fsim10 fixed-point derivative (-5.785124,-1.652893) expected (700/121,200/121)",
+        ),
+    ];
+    for (id, gate, name, failure) in cases {
+        let control = registry.get(id).expect(id);
+        assert_eq!(control.gate, [gate]);
+        let route =
+            resolve_mutation_route(&root, control, gate, "g1_known_answers", false).expect(id);
+        let args = inspect_cargo_args(&root, &route, false);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert!(
+            args.ends_with(&[
+                "-p",
+                "frob-fsim",
+                "--features",
+                "planted,actuation,optimize",
+                "--test",
+                "admission",
+                "--",
+                "--exact",
+                name
+            ]),
+            "{id} {args:?}"
+        );
+        assert!(expect_matches(
+            &control.expect,
+            &format!("thread panicked\n{failure}\n")
+        ));
+        assert!(!expect_matches(
+            &control.expect,
+            "invalid admission artifact"
+        ));
+        for (other, _, _, message) in cases {
+            assert_eq!(
+                expect_matches(&control.expect, message),
+                id == other,
+                "{id} vs {other}"
+            );
+        }
+    }
+}
+
+#[test]
 fn admission_defects_run_the_hand_case_that_names_their_number() {
     let root = workspace_root();
     let (controls, _) = Controls::load(&root).expect("controls.toml");

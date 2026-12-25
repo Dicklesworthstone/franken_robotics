@@ -155,7 +155,7 @@ pub const ADMISSION_GATES: &[AdmissionGateSpec] = &[
     AdmissionGateSpec {
         id: "INT-FSIM-08",
         foundation: "FD-FSIM",
-        own_crates: &["fs-time"],
+        own_crates: &["fs-query", "fs-scene"],
         own_groups: &[],
         own_tool: None,
         required_thresholds: &[],
@@ -171,7 +171,7 @@ pub const ADMISSION_GATES: &[AdmissionGateSpec] = &[
     AdmissionGateSpec {
         id: "INT-FSIM-10",
         foundation: "FD-FSIM",
-        own_crates: &["fs-query"],
+        own_crates: &["fs-ad", "fs-symmetry"],
         own_groups: &[],
         own_tool: None,
         required_thresholds: &[],
@@ -3511,6 +3511,28 @@ confined_to = [\"frob-learn\"]\nadmission_gate = \"INT-FT-01..02\"\nfallback = \
             admitted,
             BTreeSet::from([GateRef::parse("INT-FSIM-01", "t").expect("g")])
         );
+    }
+
+    #[test]
+    fn file_level_fsim_admissions_reject_unrelated_coverage() {
+        let fx = build_fixture("fsim_08_10_scope");
+        let mut rec = valid_fsim01_record(&fx);
+        for (gate, sources, other) in [
+            ("INT-FSIM-08", &["fs-query", "fs-scene"][..], "fs-time"),
+            (
+                "INT-FSIM-09",
+                &["fs-matdb", "fs-phs", "fs-tribo"][..],
+                "fs-tribo",
+            ),
+            ("INT-FSIM-10", &["fs-ad", "fs-symmetry"][..], "fs-query"),
+        ] {
+            rec.gate = gate.to_owned();
+            rec.covers.groups.clear();
+            rec.covers.crates = sources.iter().rev().map(|s| (*s).to_owned()).collect();
+            assert!(rec.is_gate_own_scope(), "{gate}");
+            rec.covers.crates = vec![other.to_owned()];
+            assert!(!rec.is_gate_own_scope(), "{gate}");
+        }
     }
 
     #[test]

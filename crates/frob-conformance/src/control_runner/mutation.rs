@@ -238,6 +238,25 @@ pub fn resolve_mutation_route(
         });
     }
 
+    if crate_name == "frob-fsim" && control.target.starts_with("N33b-10:") {
+        let test = match (gate_id, feature.as_str()) {
+            ("INT-FSIM-08", "nc-2820" | "nc-2821") => "int_fsim_08::fsim08_cube_gap_hand_cases",
+            ("INT-FSIM-09", "nc-2822") => "int_fsim_09::fsim09_transformer_power_sum_zero",
+            ("INT-FSIM-09", "nc-2823") => "int_fsim_09::fsim09_missing_pair_refused_typed",
+            ("INT-FSIM-09", "nc-2824") => "int_fsim_09::fsim09_every_parameter_has_provenance",
+            ("INT-FSIM-10", "nc-2825" | "nc-2826") => {
+                "int_fsim_10::fsim10_linear_fixed_point_closed_form"
+            }
+            _ => return Err(format!("unregistered admission defect {gate_id}/{feature}")),
+        };
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "admission".to_owned(),
+            test_name: Some(test.to_owned()),
+        });
+    }
+
     if gate_id == relations::GATE {
         let (rows, _) = Relations::load(workspace_root).map_err(|e| e.to_string())?;
         let mut parents = rows.all().iter().filter(|r| {
@@ -1006,7 +1025,21 @@ fn route_build_spec(
             test_name,
         } => {
             let slider_law = crate_name == "frob-verbs" && test_target == "cluster_sim";
-            let feats = if runtime_planted && slider_law {
+            let file_probe = crate_name == "frob-fsim"
+                && test_target == "admission"
+                && matches!(
+                    feature.as_str(),
+                    "nc-2820"
+                        | "nc-2821"
+                        | "nc-2822"
+                        | "nc-2823"
+                        | "nc-2824"
+                        | "nc-2825"
+                        | "nc-2826"
+                );
+            let feats = if runtime_planted && file_probe {
+                "planted,actuation,optimize".to_owned()
+            } else if runtime_planted && slider_law {
                 "planted,referee".to_owned()
             } else if runtime_planted {
                 "planted".to_owned()
@@ -1017,7 +1050,7 @@ fn route_build_spec(
             };
             let mut args = Vec::new();
             if let Some(tn) = test_name {
-                if crate_name == "frob-cert" {
+                if crate_name == "frob-cert" || file_probe {
                     args.push("--exact".to_owned());
                 }
                 args.push(tn.clone());

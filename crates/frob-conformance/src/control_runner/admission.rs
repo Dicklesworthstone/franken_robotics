@@ -1,6 +1,7 @@
 //! Real admission predicates and prebuilt admission tests. No recursive build
 //! or gate recording is permitted from the tier runner.
 mod frames_and_arm;
+mod fsim_first_use;
 #[cfg(any(test, feature = "gauntlet-mutations"))]
 pub(super) mod hand;
 mod planar;
@@ -426,6 +427,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
     if base.tier() == Tier::G1KnownAnswers {
         planar::known_answers(&mut entries);
         frames_and_arm::extend(&mut entries);
+        fsim_first_use::extend(&mut entries);
         #[cfg(any(test, feature = "gauntlet-mutations"))]
         hand::extend(&mut entries);
     }

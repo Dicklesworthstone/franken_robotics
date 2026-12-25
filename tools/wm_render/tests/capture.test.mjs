@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { captureSet, expandNuisancePairs, runCapture, verifyFrameReplays } from "../capture.mjs";
+import { captureSet, expandNuisancePairs, parseAssetsToml, runCapture, verifyFrameReplays } from "../capture.mjs";
 import {
   DEFAULT_LOCK_PATH, DEFAULT_REPO_ROOT, detectPlatform, parseBrowsersLock, resolveLockedBinary, resolveLockedNode,
 } from "../../../viewer/build/browser.mjs";
@@ -34,6 +34,22 @@ test("nuisance interventions preserve every label and alter exactly one frozen a
 
 test("a mismatched binary pin stops before the clip or browser is loaded", async () => {
   await assert.rejects(captureSet({ binary: plan, sha256: "0".repeat(64) }), /SHA-256/);
+});
+
+test("asset registry keeps boolean refusals and rejects ambiguous approvals", async () => {
+  const fixture = await readFile(new URL("../../../fixtures/wm/renderset/assets.toml", import.meta.url), "utf8");
+  const assets = parseAssetsToml(fixture);
+  assert.equal(assets.length, 4);
+  assert.deepEqual(assets[0], { asset_id: "kit-road-plane", licence_id: "MIT", licence_admitted: true });
+  assert.equal(assets[1].licence_id, "CC-BY-4.0");
+  const base = '[[asset]] # first\nasset_id = "road#1" # label\nlicence_id = "MIT"\n';
+  const row = base + 'licence_admitted = false # pending\n';
+  assert.deepEqual(parseAssetsToml(row), [{ asset_id: "road#1", licence_id: "MIT", licence_admitted: false }]);
+  for (const flag of ['"false"', '"true"', '0', '1', 'yes', 'true extra', 'false # text\nlicence_admitted = true'])
+    assert.throws(() => parseAssetsToml(base + 'licence_admitted = ' + flag), /asset/);
+  for (const doc of [base, row + row, row.replace('"road#1"', '""'), row.replace('"MIT"', '" "'),
+    row.replace('asset_id', 'asset_name'), 'schema = "other"\n' + row])
+    assert.throws(() => parseAssetsToml(doc), /asset/);
 });
 
 test("frame replay rejects missing reads and a one-bit difference in either session", () => {
@@ -89,10 +105,15 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   await assert.rejects(runCapture(args), /pair inventory/);
   await writeFile(planPath, JSON.stringify({ ...spec, pairs: [{ base_clip_id: "absent" }] }));
   await assert.rejects(runCapture(args), /Missing pair base/);
+  await writeFile(planPath, JSON.stringify(spec));
+  const registry = await readFile(assetsTomlPath, "utf8");
+  const localAssets = join(workDir, "assets.toml");
+  await writeFile(localAssets, registry.replace("licence_admitted = true", 'licence_admitted = "false"'));
+  await assert.rejects(runCapture({ ...args, assetsTomlPath: localAssets }), /asset registry field type/);
   assert.equal(existsSync(manifestPath), false);
   assert.equal(existsSync(ndjsonPath), false);
-  await writeFile(planPath, JSON.stringify(spec));
-  const result = await runCapture(args);
+  await writeFile(localAssets, registry.replace("licence_admitted = true", "licence_admitted = false # pending"));
+  const result = await runCapture({ ...args, assetsTomlPath: localAssets });
   const events = (await readFile(ndjsonPath, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.deepEqual(events.map(e => e.event), ["browser_launch", "browser_close", "browser_launch", "browser_close"]);
   assert.notEqual(events[0].profile_dir, events[2].profile_dir);
@@ -115,6 +136,9 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   const digest = execFileSync("b3sum", ["--no-names", "-"], { input, encoding: "utf8" }).trim();
   assert.equal(result.firstFrameDigest, digest);
   assert.deepEqual(manifest.pair_base_digests, [digest, digest]);
+  const expectedAssets = parseAssetsToml(registry);
+  expectedAssets[0].licence_admitted = false;
+  assert.deepEqual(manifest.assets, expectedAssets);
   assert.equal(manifest.identity.same_host, true);
   assert.equal(manifest.reproducibility.pose_identity_bytes, true);
   assert.equal(manifest.reproducibility.bytes_reproducible_same_host, true);

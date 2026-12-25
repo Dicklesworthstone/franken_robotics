@@ -99,36 +99,27 @@ def domain_b3(domain: str, data: bytes) -> str:
     return h.finalize().hex()
 
 
-def parse_assets_toml_simple(path: Path):
-    assets = []
-    cur = None
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line == "[[asset]]":
-            if cur is not None:
-                assets.append(cur)
-            cur = {}
-            continue
-        if cur is not None and "=" in line:
-            k, v = [p.strip() for p in line.split("=", 1)]
-            if v.startswith('"') and v.endswith('"'):
-                cur[k] = v[1:-1]
-            elif v == "true":
-                cur[k] = True
-            elif v == "false":
-                cur[k] = False
-    if cur is not None:
-        assets.append(cur)
-    return [
-        {
-            "asset_id": a["asset_id"],
-            "licence_id": a["licence_id"],
-            "licence_admitted": bool(a["licence_admitted"]),
-        }
-        for a in assets
-    ]
+def parse_assets_toml(path: Path):
+    import tomllib
+
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    schema = "frob.wm.renderset.assets/1"
+    rows = doc.get("asset", [])
+    if set(doc) - {"schema", "asset"} or doc.get("schema", schema) != schema or not isinstance(rows, list):
+        raise ValueError("invalid asset registry")
+    fields = {"asset_id", "licence_id", "licence_admitted", "kind", "source", "notes"}
+    assets, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) - fields:
+            raise ValueError("invalid asset registry record")
+        if (type(row.get("licence_admitted")) is not bool
+                or any(not isinstance(v, str) for k, v in row.items() if k != "licence_admitted")
+                or not row.get("asset_id", "").strip() or row["asset_id"] in seen
+                or not row.get("licence_id", "").strip()):
+            raise ValueError("invalid or duplicate asset identity or licence record")
+        seen.add(row["asset_id"])
+        assets.append({k: row[k] for k in ("asset_id", "licence_id", "licence_admitted")})
+    return assets
 
 
 def encode_rawframe(width: int, height: int, frame_index: int, route: str, backend: str, rgba: bytes) -> bytes:
@@ -292,7 +283,7 @@ def capture_plain(plan_path: Path, assets_toml: Path, frames_dir: Path, work_dir
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     cam = plan["camera"]
     w, h = int(cam["width"]), int(cam["height"])
-    assets = parse_assets_toml_simple(assets_toml)
+    assets = parse_assets_toml(assets_toml)
     clips_out = []
     first_frame_digest = None
 

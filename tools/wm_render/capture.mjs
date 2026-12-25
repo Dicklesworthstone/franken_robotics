@@ -31,28 +31,41 @@ import { buildSceneHtml, shaderHash } from './scene.mjs';
 import { buildPreview } from './preview.mjs';
 import { verifyTtcPair } from './crossing.mjs';
 
-function parseAssetsToml(raw) {
+// The asset registry uses single-line basic strings and boolean literals.
+// A comment can follow either, but '#' inside a string belongs to its value.
+export function parseAssetsToml(raw) {
   const assets = [];
-  let cur = null;
+  const header = Object.create(null);
+  const fields = new Set(['asset_id', 'licence_id', 'licence_admitted', 'kind', 'source', 'notes']);
+  let cur = header;
   for (const rawLine of raw.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    if (line === '[[asset]]') {
-      if (cur) assets.push(cur);
-      cur = {};
+    if (/^\[\[\s*asset\s*\]\]\s*(?:#.*)?$/.test(line)) {
+      cur = Object.create(null);
+      assets.push(cur);
       continue;
     }
-    const kv = line.match(/^([a-zA-Z0-9_]+)\s*=\s*(.+)$/);
-    if (!kv || !cur) continue;
-    const [, k, vRaw] = kv;
-    let val = vRaw.trim();
-    if (val === 'true') val = true;
-    else if (val === 'false') val = false;
-    else if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
-    cur[k] = val;
+    const kv = line.match(/^([a-zA-Z0-9_]+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false)\s*(?:#.*)?$/);
+    if (!kv) throw new Error('Invalid asset registry entry');
+    const [, key, token] = kv;
+    if (cur === header ? key !== 'schema' : !fields.has(key))
+      throw new Error('Unknown asset registry field');
+    if (Object.hasOwn(cur, key)) throw new Error('Duplicate asset registry field');
+    const value = JSON.parse(token);
+    if (typeof value !== (key === 'licence_admitted' ? 'boolean' : 'string'))
+      throw new Error('Invalid asset registry field type');
+    cur[key] = value;
   }
-  if (cur) assets.push(cur);
-  return assets;
+  if (header.schema !== undefined && header.schema !== 'frob.wm.renderset.assets/1')
+    throw new Error('Invalid asset registry schema');
+  const ids = new Set();
+  return assets.map(({ asset_id, licence_id, licence_admitted }) => {
+    if (!asset_id?.trim() || ids.has(asset_id) || !licence_id?.trim() || typeof licence_admitted !== 'boolean')
+      throw new Error('Missing or duplicate asset identity or licence record');
+    ids.add(asset_id);
+    return { asset_id, licence_id, licence_admitted };
+  });
 }
 
 export function domainBlake3Hex(tag, payloadBytes) {
@@ -121,11 +134,7 @@ export function verifyFrameReplays(sample) {
 function makeManifest(identity, assets, clipsOut, replay, poseIdentity, platform) {
   return {
     identity,
-    assets: assets.map((a) => ({
-      asset_id: a.asset_id,
-      licence_id: a.licence_id,
-      licence_admitted: Boolean(a.licence_admitted),
-    })),
+    assets,
     pair_base_digests: replay.pairBaseDigests,
     reproducibility: {
       bytes_reproducible_same_host: replay.reproducibleSameHost,
@@ -158,6 +167,7 @@ export async function runCapture({
   const root = replayOnly ? workDir || path.dirname(planPath) : workDir;
   if (!replayOnly && fs.existsSync(path.join(framesDir, 'capture_manifest.json')))
     throw new Error('Refusing to overwrite a published capture');
+  const assets = replayOnly ? [] : parseAssetsToml(fs.readFileSync(assetsTomlPath, 'utf8'));
   fs.mkdirSync(root, { recursive: true });
   const directory = replayOnly ? fs.mkdtempSync(path.join(root, 'rerender-')) : root;
   const htmlPath = path.join(directory, 'scene.html');
@@ -238,7 +248,6 @@ export async function runCapture({
   for (const key of ['platform', 'binary_sha256', 'lock_digest', 'rasterizer'])
     assert.equal(fresh.meta[key], meta[key], 'Browser identity changed during replay');
   const replay = verifyFrameReplays(sample);
-  const assets = parseAssetsToml(fs.readFileSync(assetsTomlPath, 'utf8'));
   const baseIdentity = {
     browser: `${meta.browser}-${meta.version}`,
     gpu_vendor: meta.rasterizer,

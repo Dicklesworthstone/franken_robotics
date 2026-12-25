@@ -111,19 +111,26 @@ impl RoughSignature {
     #[must_use]
     pub fn levy_area(&self, i: usize, j: usize) -> f64 {
         let d = self.dim;
-        if i >= d || j >= d || self.s2.len() < d.saturating_mul(d) {
+        if i >= d || j >= d || self.s2.len() != d.saturating_mul(d) {
             return f64::NAN;
         }
-        0.5 * (self.s2[i * d + j] - self.s2[j * d + i])
+        let a = self.s2[i * d + j];
+        let b = self.s2[j * d + i];
+        let diff = a - b;
+        if diff.is_finite() {
+            0.5 * diff
+        } else {
+            0.5 * a - 0.5 * b
+        }
     }
 
     /// Maximum absolute Lévy area across all channel pairs `(i < j)`.
     ///
-    /// Propagates `NaN` if `self.s2` is truncated or contains any non-finite entry.
+    /// Propagates `NaN` if `self.s2` has wrong length or contains any non-finite entry.
     #[must_use]
     pub fn max_abs_levy_area(&self) -> f64 {
         let d = self.dim;
-        if self.s2.len() < d.saturating_mul(d) {
+        if self.s2.len() != d.saturating_mul(d) || self.s2.iter().any(|v| !v.is_finite()) {
             return f64::NAN;
         }
         let mut worst = 0.0_f64;
@@ -281,22 +288,56 @@ pub fn signature_distance(a: &RoughSignature, b: &RoughSignature) -> Result<f64,
             .zip(b.s1.iter())
             .chain(a.s2.iter().zip(b.s2.iter()))
             .chain(a.s3.iter().zip(b.s3.iter()));
-    let mut max_half = 0.0_f64;
+    let mut max_abs = 0.0_f64;
+    let mut use_half_scale = false;
+    let mut has_inf = false;
     for (&x, &y) in diffs.clone() {
-        let h = (0.5 * x - 0.5 * y).abs();
-        if !h.is_finite() {
-            return Ok(h);
+        let d = x - y;
+        if d.is_nan() {
+            return Ok(f64::NAN);
         }
-        max_half = max_half.max(h);
+        if d.is_infinite() {
+            let h = 0.5 * x - 0.5 * y;
+            if h.is_nan() {
+                return Ok(f64::NAN);
+            }
+            if h.is_infinite() {
+                has_inf = true;
+            } else {
+                use_half_scale = true;
+                max_abs = max_abs.max(h.abs());
+            }
+        } else if !use_half_scale {
+            max_abs = max_abs.max(d.abs());
+        }
     }
-    if max_half == 0.0 {
+    if has_inf {
+        return Ok(f64::INFINITY);
+    }
+    if use_half_scale {
+        let mut max_half = 0.0_f64;
+        for (&x, &y) in diffs.clone() {
+            max_half = max_half.max((0.5 * x - 0.5 * y).abs());
+        }
+        if max_half == 0.0 {
+            return Ok(0.0);
+        }
+        let scaled_sq: f64 = diffs
+            .map(|(&x, &y)| {
+                let d = (0.5 * x - 0.5 * y) / max_half;
+                d * d
+            })
+            .sum();
+        return Ok(2.0 * max_half * scaled_sq.sqrt());
+    }
+    if max_abs == 0.0 {
         return Ok(0.0);
     }
     let scaled_sq: f64 = diffs
         .map(|(&x, &y)| {
-            let d = (0.5 * x - 0.5 * y) / max_half;
+            let d = (x - y) / max_abs;
             d * d
         })
         .sum();
-    Ok(2.0 * max_half * scaled_sq.sqrt())
+    Ok(max_abs * scaled_sq.sqrt())
 }

@@ -82,4 +82,47 @@ fn rough_signature_detects_mean_variance_matched_phase_chatter_and_obeys_chen_re
     let mut nan_sig = RoughSignature::identity(2);
     nan_sig.s2[1] = f64::NAN;
     assert!(nan_sig.max_abs_levy_area().is_nan());
+    // Diagonal NaN in s2 must also propagate NaN.
+    let mut diag_nan = RoughSignature::identity(2);
+    diag_nan.s2[0] = f64::NAN;
+    assert!(diag_nan.max_abs_levy_area().is_nan());
+
+    // Large opposite-sign off-diagonal s2 must not overflow levy_area(0, 1) to +inf.
+    let huge_levy = RoughSignature {
+        dim: 2,
+        s1: vec![0.0; 2],
+        s2: vec![0.0, 1.0e308, -1.0e308, 0.0],
+        s3: vec![0.0; 8],
+    };
+    let area = huge_levy.levy_area(0, 1);
+    assert!(area.is_finite() && ((area - 1.0e308) / 1.0e308).abs() < 1e-12);
+
+    // signature_distance must not let an earlier Infinity mask a later NaN, and must not
+    // underflow distinct subnormal signatures to 0.0.
+    let inf_then_nan = RoughSignature {
+        dim: 2,
+        s1: vec![f64::INFINITY, f64::NAN],
+        s2: vec![0.0; 4],
+        s3: vec![0.0; 8],
+    };
+    assert!(
+        signature_distance(&inf_then_nan, &RoughSignature::identity(2))
+            .expect("distance")
+            .is_nan()
+    );
+    let tiny = f64::from_bits(1);
+    let sub_a = RoughSignature {
+        dim: 1,
+        s1: vec![tiny],
+        s2: vec![0.0],
+        s3: vec![0.0],
+    };
+    let sub_b = RoughSignature {
+        dim: 1,
+        s1: vec![-tiny],
+        s2: vec![0.0],
+        s3: vec![0.0],
+    };
+    let sub_d = signature_distance(&sub_a, &sub_b).expect("subnormal distance");
+    assert!(sub_d > 0.0 && (sub_d - 2.0 * tiny).abs() <= tiny);
 }

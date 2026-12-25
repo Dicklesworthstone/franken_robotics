@@ -1018,11 +1018,9 @@ pub struct PairedReplayAuditReport {
 fn cosine_similarity_vec(a: &[f64], b: &[f64]) -> f64 {
     let scale_a = a.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
     let scale_b = b.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-    if scale_a <= 1e-300 && scale_b <= 1e-300 {
-        return 1.0;
-    }
-    if scale_a <= 1e-300 || scale_b <= 1e-300 {
-        return 0.0;
+    // Every nonzero vector has a component of unit magnitude after scaling.
+    if scale_a == 0.0 || scale_b == 0.0 {
+        return if scale_a == scale_b { 1.0 } else { 0.0 };
     }
     let mut dot = 0.0;
     let mut na = 0.0;
@@ -1144,7 +1142,16 @@ pub fn compare_paired_trajectory_replay(
             });
         }
         cos_sum += cosine_similarity_vec(&r.latent, &s.latent);
-        l2_sum += d2.sqrt();
+        // A representable distance can have a subnormal or zero square.
+        // Recover that norm without squaring the small differences directly.
+        l2_sum += if d2 < f64::MIN_POSITIVE && r.latent != s.latent {
+            r.latent
+                .iter()
+                .zip(&s.latent)
+                .fold(0.0_f64, |norm, (x, y)| norm.hypot(x - y))
+        } else {
+            d2.sqrt()
+        };
         real_speed_err += (r.speed_head_mps - r.sensor_speed_mps).abs();
         sim_speed_err += (s.speed_head_mps - s.sensor_speed_mps).abs();
         speed_bias += s.speed_head_mps - r.speed_head_mps;
@@ -1169,12 +1176,15 @@ pub fn compare_paired_trajectory_replay(
     };
     let mmd2_unbiased = unbiased_gaussian_mmd2(&real_latents, &sim_latents, h)?;
     let (c2st_raw_accuracy, c2st_effect_size) = logistic_c2st(&real_latents, &sim_latents, 0.1)?;
-    let risk_logit_spearman = if real_logits
+    // Preserve perfect agreement for a common flat signal. Compare the full
+    // span with the rank tie rule, since adjacent near-ties can chain.
+    let (lo, hi) = real_logits
         .iter()
-        .zip(&sim_logits)
-        .all(|(a, b)| (a - b).abs() <= 1e-12)
-        && real_logits.windows(2).all(|w| (w[0] - w[1]).abs() <= 1e-12)
-    {
+        .chain(&sim_logits)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+            (lo.min(v), hi.max(v))
+        });
+    let risk_logit_spearman = if values_tied(lo, hi) {
         1.0
     } else {
         spearman_rank_correlation(&real_logits, &sim_logits)?
@@ -1607,6 +1617,89 @@ mod tests {
             acc.is_finite() && eff.is_finite() && acc > 0.9,
             "acc={acc} eff={eff}"
         );
+    }
+
+    fn replay_metrics(
+        real_logits: [f64; 4],
+        sim_logits: [f64; 4],
+        real_latent: [f64; 2],
+        sim_latent: [f64; 2],
+    ) -> Result<PairedReplayAuditReport, WorldModelError> {
+        let frames = |logits: [f64; 4], latent: [f64; 2]| {
+            logits
+                .into_iter()
+                .enumerate()
+                .map(|(i, risk_logit)| PairedTrajectoryFrame {
+                    timestamp_s: i as f64 * 0.125,
+                    sensor_speed_mps: 0.5,
+                    speed_head_mps: 0.5,
+                    risk_logit,
+                    collision_risk: 1.0 / (1.0 + (-risk_logit).exp()),
+                    selected_mode: 0,
+                    control_accel_mps2: 0.0,
+                    control_kappa_inv_m: 0.0,
+                    latent: latent.to_vec(),
+                })
+                .collect::<Vec<_>>()
+        };
+        compare_paired_trajectory_replay(
+            "model",
+            "pool",
+            "replay",
+            &frames(real_logits, real_latent),
+            &frames(sim_logits, sim_latent),
+            Some(1.0),
+        )
+    }
+
+    #[test]
+    fn paired_replay_preserves_reversed_risk_ranks_at_small_scales() {
+        let rho = |real, sim| {
+            replay_metrics(real, sim, [1.0, 0.0], [1.0, 0.0])
+                .unwrap()
+                .risk_logit_spearman
+        };
+        for unit in [1.0, 1e-13] {
+            let real = [unit, 2.0 * unit, 3.0 * unit, 4.0 * unit];
+            let mut reversed = real;
+            reversed.reverse();
+            assert_eq!(rho(real, reversed), -1.0);
+            assert_eq!(rho(real, real), 1.0);
+            assert_eq!(rho([unit; 4], [unit; 4]), 1.0);
+            assert_eq!(rho([unit; 4], real), 0.0);
+            assert_eq!(rho(real, [unit; 4]), 0.0);
+        }
+        // Each step is a near-tie and each value is close to the midpoint,
+        // but the endpoints are distinct ranks.
+        let steps = [1.0, 1.0 + 5e-13, 1.0 + 1e-12, 1.0 + 1.5e-12];
+        assert_eq!(rho(steps, [1.0 + 7.5e-13; 4]), 0.0);
+    }
+
+    #[test]
+    fn paired_replay_preserves_latent_direction_and_distance_near_zero() {
+        let audit = |x, y| replay_metrics([0.0; 4], [0.0; 4], x, y).unwrap();
+        let zero = [0.0; 2];
+        let flat = audit(zero, zero);
+        assert_eq!(flat.mean_latent_cosine, 1.0);
+        assert_eq!(flat.mean_latent_l2, 0.0);
+        for u in [1.0, 1e-160, 1e-200, 1e-300, f64::MIN_POSITIVE] {
+            let x = [u, 0.0];
+            let orthogonal = audit(x, [0.0, u]);
+            assert_eq!(orthogonal.mean_latent_cosine, 0.0);
+            assert!((orthogonal.mean_latent_l2 / u - std::f64::consts::SQRT_2).abs() < 1e-14);
+            let opposite = audit(x, [-u, 0.0]);
+            assert_eq!(opposite.mean_latent_cosine, -1.0);
+            assert_eq!(opposite.mean_latent_l2, 2.0 * u);
+            let one_zero = audit(zero, x);
+            assert_eq!(one_zero.mean_latent_cosine, 0.0);
+            assert_eq!(one_zero.mean_latent_l2, u);
+        }
+        for bad in [f64::NAN, f64::MAX] {
+            assert!(matches!(
+                replay_metrics([0.0; 4], [0.0; 4], [bad, 0.0], zero),
+                Err(WorldModelError::ProbeInput { .. })
+            ));
+        }
     }
 
     #[test]

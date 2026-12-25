@@ -114,18 +114,24 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             }
             let mut any_violated = false;
             let mut any_unknown = false;
+            let mut any_all_nonfinite = false;
+            let mut any_violated_nonfinite = false;
             let mut min_all: Option<f64> = None;
             let mut min_violated: Option<f64> = None;
             for child in children {
                 let r = eval_expr(child, trace, t);
-                if let Some(m) = r.margin {
-                    min_all = Some(min_all.map_or(m, |cur| cur.min(m)));
+                match r.margin {
+                    Some(m) => min_all = Some(min_all.map_or(m, |cur| cur.min(m))),
+                    None => any_all_nonfinite = true,
                 }
                 match r.truth {
                     ThreeValued::Violated => {
                         any_violated = true;
-                        if let Some(m) = r.margin {
-                            min_violated = Some(min_violated.map_or(m, |cur| cur.min(m)));
+                        match r.margin {
+                            Some(m) => {
+                                min_violated = Some(min_violated.map_or(m, |cur| cur.min(m)));
+                            }
+                            None => any_violated_nonfinite = true,
                         }
                     }
                     ThreeValued::Unknown => any_unknown = true,
@@ -135,7 +141,11 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             if any_violated {
                 EvalOutcome {
                     truth: ThreeValued::Violated,
-                    margin: min_violated,
+                    margin: if any_violated_nonfinite {
+                        None
+                    } else {
+                        min_violated
+                    },
                 }
             } else if any_unknown {
                 EvalOutcome {
@@ -145,7 +155,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             } else {
                 EvalOutcome {
                     truth: ThreeValued::Satisfied,
-                    margin: min_all,
+                    margin: if any_all_nonfinite { None } else { min_all },
                 }
             }
         }
@@ -158,18 +168,24 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             }
             let mut any_satisfied = false;
             let mut any_unknown = false;
+            let mut any_all_nonfinite = false;
+            let mut any_satisfied_nonfinite = false;
             let mut max_all: Option<f64> = None;
             let mut max_satisfied: Option<f64> = None;
             for child in children {
                 let r = eval_expr(child, trace, t);
-                if let Some(m) = r.margin {
-                    max_all = Some(max_all.map_or(m, |cur| cur.max(m)));
+                match r.margin {
+                    Some(m) => max_all = Some(max_all.map_or(m, |cur| cur.max(m))),
+                    None => any_all_nonfinite = true,
                 }
                 match r.truth {
                     ThreeValued::Satisfied => {
                         any_satisfied = true;
-                        if let Some(m) = r.margin {
-                            max_satisfied = Some(max_satisfied.map_or(m, |cur| cur.max(m)));
+                        match r.margin {
+                            Some(m) => {
+                                max_satisfied = Some(max_satisfied.map_or(m, |cur| cur.max(m)));
+                            }
+                            None => any_satisfied_nonfinite = true,
                         }
                     }
                     ThreeValued::Unknown => any_unknown = true,
@@ -179,7 +195,11 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             if any_satisfied {
                 EvalOutcome {
                     truth: ThreeValued::Satisfied,
-                    margin: max_satisfied,
+                    margin: if any_satisfied_nonfinite {
+                        None
+                    } else {
+                        max_satisfied
+                    },
                 }
             } else if any_unknown {
                 EvalOutcome {
@@ -189,7 +209,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             } else {
                 EvalOutcome {
                     truth: ThreeValued::Violated,
-                    margin: max_all,
+                    margin: if any_all_nonfinite { None } else { max_all },
                 }
             }
         }
@@ -222,18 +242,24 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             let last = hi.map_or(trace.ticks().saturating_sub(1), |h| {
                 h.min(trace.ticks().saturating_sub(1))
             });
+            let mut any_all_nonfinite = false;
+            let mut any_violated_nonfinite = false;
             let mut min_all: Option<f64> = None;
             let mut min_violated: Option<f64> = None;
             for k in lo..=last {
                 let r = eval_expr(inner, trace, k);
-                if let Some(m) = r.margin {
-                    min_all = Some(min_all.map_or(m, |cur| cur.min(m)));
+                match r.margin {
+                    Some(m) => min_all = Some(min_all.map_or(m, |cur| cur.min(m))),
+                    None => any_all_nonfinite = true,
                 }
                 match r.truth {
                     ThreeValued::Violated => {
                         any_violated = true;
-                        if let Some(m) = r.margin {
-                            min_violated = Some(min_violated.map_or(m, |cur| cur.min(m)));
+                        match r.margin {
+                            Some(m) => {
+                                min_violated = Some(min_violated.map_or(m, |cur| cur.min(m)));
+                            }
+                            None => any_violated_nonfinite = true,
                         }
                     }
                     ThreeValued::Unknown => any_unknown = true,
@@ -243,7 +269,11 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             if any_violated {
                 EvalOutcome {
                     truth: ThreeValued::Violated,
-                    margin: min_violated,
+                    margin: if any_violated_nonfinite {
+                        None
+                    } else {
+                        min_violated
+                    },
                 }
             } else if any_unknown {
                 EvalOutcome {
@@ -253,7 +283,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             } else {
                 EvalOutcome {
                     truth: ThreeValued::Satisfied,
-                    margin: min_all,
+                    margin: if any_all_nonfinite { None } else { min_all },
                 }
             }
         }
@@ -286,18 +316,24 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             let last = hi.map_or(trace.ticks().saturating_sub(1), |h| {
                 h.min(trace.ticks().saturating_sub(1))
             });
+            let mut any_all_nonfinite = false;
+            let mut any_satisfied_nonfinite = false;
             let mut max_all: Option<f64> = None;
             let mut max_satisfied: Option<f64> = None;
             for k in lo..=last {
                 let r = eval_expr(inner, trace, k);
-                if let Some(m) = r.margin {
-                    max_all = Some(max_all.map_or(m, |cur| cur.max(m)));
+                match r.margin {
+                    Some(m) => max_all = Some(max_all.map_or(m, |cur| cur.max(m))),
+                    None => any_all_nonfinite = true,
                 }
                 match r.truth {
                     ThreeValued::Satisfied => {
                         any_satisfied = true;
-                        if let Some(m) = r.margin {
-                            max_satisfied = Some(max_satisfied.map_or(m, |cur| cur.max(m)));
+                        match r.margin {
+                            Some(m) => {
+                                max_satisfied = Some(max_satisfied.map_or(m, |cur| cur.max(m)));
+                            }
+                            None => any_satisfied_nonfinite = true,
                         }
                     }
                     ThreeValued::Unknown => any_unknown = true,
@@ -307,7 +343,11 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             if any_satisfied {
                 EvalOutcome {
                     truth: ThreeValued::Satisfied,
-                    margin: max_satisfied,
+                    margin: if any_satisfied_nonfinite {
+                        None
+                    } else {
+                        max_satisfied
+                    },
                 }
             } else if any_unknown {
                 EvalOutcome {
@@ -317,7 +357,7 @@ pub fn eval_expr(expr: &ReqExpr, trace: &SignalTrace, t: usize) -> EvalOutcome {
             } else {
                 EvalOutcome {
                     truth: ThreeValued::Violated,
-                    margin: max_all,
+                    margin: if any_all_nonfinite { None } else { max_all },
                 }
             }
         }

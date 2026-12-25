@@ -265,3 +265,76 @@ fn kleene_unknown_outcomes_never_emit_misleading_margins_and_int53_never_truncat
         "u64::MAX max_wall_ms must fail canonical int53 encoding rather than clamp to 1"
     );
 }
+
+#[test]
+fn overflowing_margins_are_never_masked_by_mild_finite_siblings() {
+    let mut trace = SignalTrace::new(2);
+    assert!(trace.insert_signal("mild", vec![1.1, 1.1]));
+    assert!(trace.insert_signal("catastrophic", vec![1.0e308, -1.0e308]));
+
+    // And(mild -0.1 violation, -inf violation) must report Violated with margin None, not Some(-0.1).
+    let and_expr = ReqExpr::And(vec![
+        ReqExpr::Atom {
+            signal: "mild".to_owned(),
+            op: CompareOp::Le,
+            bound: 1.0,
+        },
+        ReqExpr::Atom {
+            signal: "catastrophic".to_owned(),
+            op: CompareOp::Le,
+            bound: -1.0e308,
+        },
+    ]);
+    let and_res = eval_expr(&and_expr, &trace, 0);
+    assert_eq!(and_res.truth, ThreeValued::Violated);
+    assert!(
+        and_res.margin.is_none(),
+        "overflowing -inf violation must not be masked as Some(-0.1): {and_res:?}"
+    );
+
+    // Always with one mild violation tick (-0.1) and one -inf violation tick must report margin None.
+    let mut always_trace = SignalTrace::new(2);
+    assert!(always_trace.insert_signal("s", vec![-0.9e308, 1.0e308]));
+    let always_expr = ReqExpr::Always {
+        start_tick: 0,
+        end_tick: 1,
+        inner: Box::new(ReqExpr::Atom {
+            signal: "s".to_owned(),
+            op: CompareOp::Le,
+            bound: -1.0e308,
+        }),
+    };
+    let aw_res = eval_expr(&always_expr, &always_trace, 0);
+    assert_eq!(aw_res.truth, ThreeValued::Violated);
+    assert!(aw_res.margin.is_none());
+
+    // Symmetric Or / Eventually: a +inf satisfied branch must not be masked by a mild finite +0.1 branch.
+    let or_expr = ReqExpr::Or(vec![
+        ReqExpr::Atom {
+            signal: "mild".to_owned(),
+            op: CompareOp::Ge,
+            bound: 1.0,
+        },
+        ReqExpr::Atom {
+            signal: "catastrophic".to_owned(),
+            op: CompareOp::Ge,
+            bound: -1.0e308,
+        },
+    ]);
+    let or_res = eval_expr(&or_expr, &trace, 0);
+    assert_eq!(or_res.truth, ThreeValued::Satisfied);
+    assert!(or_res.margin.is_none());
+
+    let ev_expr = ReqExpr::Eventually {
+        start_tick: 0,
+        end_tick: 1,
+        inner: Box::new(ReqExpr::Atom {
+            signal: "catastrophic".to_owned(),
+            op: CompareOp::Ge,
+            bound: -1.0e308,
+        }),
+    };
+    let ev_res = eval_expr(&ev_expr, &trace, 0);
+    assert_eq!(ev_res.truth, ThreeValued::Satisfied);
+    assert!(ev_res.margin.is_none());
+}

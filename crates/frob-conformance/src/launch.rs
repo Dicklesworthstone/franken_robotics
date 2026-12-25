@@ -12,7 +12,7 @@
 use frob_core::envelope::{Admitted, Demand, GIB, Outcome, Permit, US_PER_SECOND, Usage, settle};
 use frob_core::registries::ComputeRegistries;
 use frob_verbs::envelope::Tree;
-use frob_verbs::envelope_meter::{Error, Meter, now_us};
+use frob_verbs::envelope_meter::{Error, Meter, Ownership, now_us};
 use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
@@ -106,42 +106,60 @@ pub fn admit_command(
     Ok((token, RunLimits { meter }))
 }
 
+enum LaunchFault {
+    TimedOut,
+    State(Error),
+}
+
 /// A returned row has already committed. In particular a failed process
 /// still spends occupancy and cannot be retried at zero cost.
 #[must_use]
 pub fn run_admitted(token: Admitted, cmd: Command, limits: RunLimits) -> Settlement {
     let p = token.permit();
-    let result = limits.meter.owns(p).and_then(|live| {
-        if !live {
-            return Err(Error::State(
-                "token missing, expired or already settled".into(),
-            ));
+    let result = (|| -> Result<(i32, Usage), LaunchFault> {
+        let state = limits.meter.ownership(p).map_err(LaunchFault::State)?;
+        if state == Ownership::Missing {
+            return Err(LaunchFault::State(Error::State(
+                "token missing or already settled".into(),
+            )));
         }
         if (p.job.starts_with("command:")
             || p.job.starts_with("uv run --offline ")
             || p.metered_pilot.is_some())
             && p.job != command_id(&cmd)
         {
-            return Err(Error::State(
+            return Err(LaunchFault::State(Error::State(
                 "command differs from the admitted invocation".into(),
-            ));
+            )));
         }
         if let Some(name) = &p.metered_pilot {
-            pilot::check(name, &p.demand, &cmd).map_err(Error::State)?;
+            pilot::check(name, &p.demand, &cmd).map_err(|e| LaunchFault::State(Error::State(e)))?;
         } else if pilot::targets_pilot(&cmd) {
-            return Err(Error::State(
+            return Err(LaunchFault::State(Error::State(
                 "pilot passed without an R15 reservation".into(),
-            ));
+            )));
         }
-        guarded(p, &cmd, &limits.meter).map_err(|e| Error::State(e.to_string()))
-    });
+        if state == Ownership::Expired {
+            return Err(LaunchFault::TimedOut);
+        }
+        guarded(p, &cmd, &limits.meter)
+    })();
     let elapsed = now_us().saturating_sub(p.started_us);
     let (exit_code, usage) = match result {
         Ok((code, mut usage)) => {
             usage.wall_us = usage.wall_us.max(elapsed);
             (code, usage)
         }
-        Err(e) => {
+        Err(LaunchFault::TimedOut) => (
+            124,
+            Usage {
+                outcome: Outcome::TimedOut,
+                wall_us: elapsed.max(1),
+                core_us: 0,
+                peak_memory_bytes: 0,
+            },
+        ),
+        Err(LaunchFault::State(e)) => {
             let failure = settle(
                 token,
                 Usage {
@@ -179,7 +197,13 @@ fn scratch_output(id: &str) -> io::Result<PathBuf> {
     Ok(dir.join("usage"))
 }
 
-fn guard_command(p: &Permit, cmd: &Command, meter: &Meter, output: &OsStr) -> io::Result<Command> {
+fn guard_command(
+    p: &Permit,
+    cmd: &Command,
+    meter: &Meter,
+    output: &OsStr,
+) -> Result<Command, LaunchFault> {
+    let state_err = |e: io::Error| LaunchFault::State(Error::State(e.to_string()));
     let mut child = Command::new("python3");
     let d = &p.demand;
     let declared = d
@@ -220,13 +244,13 @@ fn guard_command(p: &Permit, cmd: &Command, meter: &Meter, output: &OsStr) -> io
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|v| *v > 1)
         .unwrap_or_else(std::process::id);
-    let store = std::path::absolute(meter.path())?;
+    let store = std::path::absolute(meter.path()).map_err(state_err)?;
     let left = p.declared_left_us(now_us());
     if left == 0 {
-        return Err(io::Error::new(io::ErrorKind::TimedOut, "admission expired"));
+        return Err(LaunchFault::TimedOut);
     }
     child
-        .args(["-I", "-B", "-c", supervisor()?])
+        .args(["-I", "-B", "-c", supervisor().map_err(state_err)?])
         .arg(format!("{:.6}", left as f64 / US_PER_SECOND as f64))
         .arg((d.memory_bytes as f64 / GIB as f64).to_string())
         .arg(output)
@@ -250,15 +274,16 @@ fn guard_command(p: &Permit, cmd: &Command, meter: &Meter, output: &OsStr) -> io
     Ok(child)
 }
 
-fn guarded(p: &Permit, cmd: &Command, meter: &Meter) -> io::Result<(i32, Usage)> {
-    let output = scratch_output(&p.id)?;
+fn guarded(p: &Permit, cmd: &Command, meter: &Meter) -> Result<(i32, Usage), LaunchFault> {
+    let state_err = |e: io::Error| LaunchFault::State(Error::State(e.to_string()));
+    let output = scratch_output(&p.id).map_err(state_err)?;
     let mut guard = guard_command(p, cmd, meter, output.as_os_str())?;
     #[cfg(test)]
     tests::SPAWNS.with(|n| n.set(n.get() + 1));
     let start = Instant::now();
-    let status = guard.status()?;
+    let status = guard.status().map_err(state_err)?;
     let wall_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let receipt = std::fs::read_to_string(output)?;
+    let receipt = std::fs::read_to_string(output).map_err(state_err)?;
     let read = |key: &str| {
         receipt
             .lines()
@@ -266,24 +291,25 @@ fn guarded(p: &Permit, cmd: &Command, meter: &Meter) -> io::Result<(i32, Usage)>
             .ok_or_else(|| io::Error::other(format!("supervisor omitted {key}")))
     };
     let amount = |key: &str| read(key)?.parse::<u64>().map_err(io::Error::other);
-    let exit_code = i32::try_from(amount("EXIT=")?).map_err(io::Error::other)?;
+    let exit_code = i32::try_from(amount("EXIT=").map_err(state_err)?)
+        .map_err(|e| state_err(io::Error::other(e)))?;
     if status.code() != Some(exit_code) {
-        return Err(io::Error::other("supervisor exit mismatch"));
+        return Err(state_err(io::Error::other("supervisor exit mismatch")));
     }
-    let outcome = match read("BREACH_KIND=")? {
+    let outcome = match read("BREACH_KIND=").map_err(state_err)? {
         "wall_time" => Outcome::TimedOut,
         "memory" => Outcome::LimitBreach,
-        "" if amount("CANCELLED=")? != 0 => Outcome::Cancelled,
+        "" if amount("CANCELLED=").map_err(state_err)? != 0 => Outcome::Cancelled,
         "" if exit_code == 0 => Outcome::Completed,
         "" => Outcome::Failed,
-        _ => return Err(io::Error::other("unknown supervisor stop")),
+        _ => return Err(state_err(io::Error::other("unknown supervisor stop"))),
     };
     Ok((
         exit_code,
         Usage {
             wall_us,
-            core_us: amount("CORE_US=")?,
-            peak_memory_bytes: amount("PEAK_RSS_BYTES=")?,
+            core_us: amount("CORE_US=").map_err(state_err)?,
+            peak_memory_bytes: amount("PEAK_RSS_BYTES=").map_err(state_err)?,
             outcome,
         },
     ))

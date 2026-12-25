@@ -377,3 +377,64 @@ frob_envelope_run --registry "$1" --class "$2" --approval "$3" --cores 1 --mem-g
         assert_eq!(active.class != EnvelopeClass::E0, status.success(), "{id}");
     }
 }
+
+#[test]
+fn launch_expired_admission_settles_as_timed_out_without_spawning() {
+    let m = meter();
+    let sentinel = m.path().with_file_name("never-created");
+    let mut cmd = Command::new("touch");
+    cmd.arg(&sentinel);
+    let token = request(&m, demand(1), &cmd).unwrap();
+    std::thread::sleep(Duration::from_millis(1050));
+
+    let before = SPAWNS.with(Cell::get);
+    let result = run_admitted(token, cmd, RunLimits { meter: m.clone() });
+    assert_eq!(SPAWNS.with(Cell::get), before);
+    assert!(!sentinel.exists());
+    assert_eq!(result.exit_code, 124);
+    assert!(result.diagnostic.is_none(), "{:?}", result.diagnostic);
+    let row = result.row.unwrap();
+    assert_eq!(row.get("outcome").and_then(Tree::as_str), Some("timed-out"));
+    assert_eq!(amount(&row, "core_us"), 0);
+    assert_eq!(amount(&row, "peak_memory_bytes"), 0);
+    let wall_us = amount(&row, "wall_us");
+    assert!(wall_us >= 1_000_000, "wall_us={wall_us} < 1_000_000");
+    assert_eq!(amount(&row, "device_us"), wall_us);
+    assert_eq!(m.total(GATE).unwrap().rows, 1);
+    assert_eq!(m.total(GATE).unwrap().device_us, wall_us);
+}
+
+#[test]
+fn launch_expired_wrong_command_still_fails_with_125() {
+    let m = meter();
+    let mut admitted = Command::new("true");
+    admitted.arg("admitted");
+    let mut substituted = Command::new("true");
+    substituted.arg("substituted");
+    let token = request(&m, demand(1), &admitted).unwrap();
+    std::thread::sleep(Duration::from_millis(1050));
+
+    let before = SPAWNS.with(Cell::get);
+    let result = run_admitted(token, substituted, RunLimits { meter: m.clone() });
+    assert_eq!(SPAWNS.with(Cell::get), before);
+    assert_eq!(result.exit_code, 125);
+    assert!(result.diagnostic.is_some());
+    let row = result.row.unwrap();
+    assert_eq!(row.get("outcome").and_then(Tree::as_str), Some("failed"));
+    assert_eq!(m.total(GATE).unwrap().rows, 1);
+}
+
+#[test]
+fn launch_wrong_meter_refuses_with_125_without_spawning() {
+    let a = meter();
+    let b = meter();
+    let cmd = Command::new("true");
+    let token = request(&a, demand(60), &cmd).unwrap();
+    let before = SPAWNS.with(Cell::get);
+    let result = run_admitted(token, cmd, RunLimits { meter: b.clone() });
+    assert_eq!(SPAWNS.with(Cell::get), before);
+    assert_eq!(result.exit_code, 125);
+    assert!(result.diagnostic.is_some());
+    assert!(result.row.is_err());
+    assert_eq!(b.total(GATE).unwrap().rows, 0);
+}

@@ -241,7 +241,10 @@ class _Bundle:
                 raise AnalysisError("analysis input lineage changed after consumption")
 
     def observed_mark(self):
-        return _join_marks(*(snapshot[0] for _path, snapshot in self.lineage_snapshots.values()))
+        # The whole report is an input, including restrictions on inventory
+        # entries whose arrays were not selected for numerical analysis.
+        return _join_marks(self.internal_mark, *self.artifact_marks,
+                           *(snapshot[0] for _path, snapshot in self.lineage_snapshots.values()))
 
     def recheck(self):
         for item in list(self.consumed.values()):
@@ -928,13 +931,13 @@ def _analyze(*, capture, fit_bundle, campaign, out_dir, mark, alpha, effect_floo
         for role, readout in auxiliary_bundles:
             paths.update(readout.lineage_paths(role))
             readout.recheck_lineage()
-            readout_marks.extend([readout.observed_mark(), readout.internal_mark, *readout.artifact_marks])
+            readout_marks.append(readout.observed_mark())
         captured.recheck_lineage()
         run.recheck_lineage()
         sidecar_mark, sources = _lineage(mark, paths)
-        derived_mark = fitted.join_mark(_join_marks(sidecar_mark, captured.observed_mark(), run.observed_mark(),
-                                                    captured.internal_mark, run.internal_mark, *run.artifact_marks,
-                                                    *readout_marks))
+        derived_mark = fitted.join_mark(_join_marks(
+            sidecar_mark, captured.observed_mark(), run.observed_mark(), *readout_marks,
+        ))
         report = {
             "schema": ANALYSIS_SCHEMA, "method": fitted.method, "tap": fitted.tap, "tap_selection": fitted.selection,
             "inputs": {"capture": captured.identity, "fit_bundle": fitted.report_identity, "campaign": run.identity,

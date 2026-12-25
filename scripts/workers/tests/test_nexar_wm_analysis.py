@@ -275,6 +275,59 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.assertIn("no causal-use verdict", report["scope"])
         self.assertTrue(report["limitations"])
 
+    def test_embedded_capture_marks_survive_public_analysis_and_sidecar(self):
+        self.use_two_case_campaign()
+        original = self.analyze(mark="public")
+        captured, campaign = self.read_json(self.capture_path), self.read_json(self.campaign_path)
+        used, unused = (captured["rows"][i]["heads"]["speed"]["output"]["name"] for i in (0, -1))
+        self.assertIn(used, original["authenticated_artifacts"]["capture"])
+        self.assertNotIn(unused, original["authenticated_artifacts"]["capture"])
+        expected = copy.deepcopy(original["mark"])
+        for item, label in ((captured["artifacts"][used], "training"),
+                            (captured["artifacts"][unused], "unselected"),
+                            (campaign["artifacts"][0], "campaign")):
+            item["mark"] = {"schema": expected["schema"]}
+            for field in ("private_namespaces", "licences"):
+                # Shared restrictions must occur just once in either output.
+                item["mark"][field] = [label + "-artifact", "shared-restriction"]
+                expected[field] = sorted(set(expected[field]) | set(item["mark"][field]))
+        self.write_json(self.capture_path, captured)
+        self.write_json(self.campaign_path, campaign)
+        report = self.analyze(mark="public")
+        self.assertEqual(report["mark"], expected)
+        sidecar = self.read_json(self.last_out / "analysis.json.mark.json")
+        for field, values in expected.items():
+            self.assertEqual(sidecar[field], values)
+        self.assertIn(capturing.hash_bytes(self.capture_path.read_bytes()), sidecar["parents"])
+        self.assertEqual(report["heads"], original["heads"])
+        self.assertFalse(any(report["authorization"].values()))
+        self.assertIsNone(report["causal_use_verdict"])
+
+    def test_capture_inventory_counts_toward_the_joined_lineage_limits(self):
+        self.use_two_case_campaign()
+        inherited = self.analyze(mark="public")["mark"]
+        captured = self.read_json(self.capture_path)
+        name = captured["rows"][0]["heads"]["speed"]["output"]["name"]
+        artifact = captured["artifacts"][name]
+        for field in ("private_namespaces", "licences"):
+            with self.subTest(field=field):
+                mark = {"schema": inherited["schema"], "private_namespaces": [], "licences": []}
+                mark[field] = [f"extra-{i:03d}" for i in range(256 - len(inherited[field]))]
+                artifact["mark"] = mark
+                self.write_json(self.capture_path, captured)
+                exact = self.analyze(mark="public")["mark"][field]
+                self.assertEqual(len(exact), 256)
+                self.assertEqual(exact, sorted(inherited[field] + mark[field]))
+
+                mark[field].append("extra-overflow")
+                self.assertLessEqual(len(mark[field]), 256)
+                self.write_json(self.capture_path, captured)
+                args = self.arguments(mark="public")
+                with self.assertRaisesRegex(analysis.AnalysisError, "lineage exceeds"):
+                    analysis.analyze_campaign(**args)
+                self.assertFalse((self.last_out / "analysis.json").exists())
+                self.assertFalse((self.last_out / "analysis.json.mark.json").exists())
+
     def test_capture_and_fit_manifest_mismatch_refuses(self):
         fitted = self.read_json(self.fit_path)
         fitted["inputs"]["manifest"]["blake3"] = "0" * 64

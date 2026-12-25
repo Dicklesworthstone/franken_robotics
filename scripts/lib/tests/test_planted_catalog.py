@@ -242,6 +242,36 @@ class TestPlantedCatalog(unittest.TestCase):
             }
             self.assertTrue(idx_local.check_control_state(ctrl)[0])
 
+    def test_manifest_without_features_table_still_requires_planted_feature(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            scratch = pathlib.Path(td)
+            planted_dir = scratch / "crates" / "frob-nofeat" / "src"
+            planted_dir.mkdir(parents=True)
+            # Cargo.toml exists with no [features] section at all.
+            (scratch / "crates" / "frob-nofeat" / "Cargo.toml").write_text(
+                '[package]\nname = "frob-nofeat"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            (planted_dir / "planted.rs").write_text(
+                'pub const CATALOG: PlantedCatalog = PlantedCatalog {\n'
+                '    crate_name: "frob-nofeat",\n'
+                '    ids: &["live-bug"],\n'
+                '    aliases: &[],\n'
+                '};\n',
+                encoding="utf-8",
+            )
+            idx = pc.PlantedCatalogIndex.load(scratch)
+            ctrl_obl = {
+                "kind": "mutation",
+                "target": "frob-nofeat::foo",
+                "feature": "live-bug",
+                "state": "obligation",
+            }
+            self.assertFalse(idx.is_mutation_plantable(ctrl_obl))
+            self.assertEqual(idx.check_control_state(ctrl_obl), (True, "obligation", "obligation"))
+            ctrl_run = dict(ctrl_obl, state="runnable")
+            self.assertEqual(idx.check_control_state(ctrl_run), (False, "runnable", "obligation"))
+
 
 if __name__ == "__main__":
     unittest.main()

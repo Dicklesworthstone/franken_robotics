@@ -316,7 +316,7 @@ class PlantedCatalogIndex:
             return False
         # Require `planted` in Cargo.toml when a manifest is present; allow
         # synthetic test trees that only stage `crates/<crate>/src/planted.rs`.
-        if declared and "planted" not in declared:
+        if crate_name in self.manifest_features and "planted" not in declared:
             return False
         return cat.contains(defect_id)
 

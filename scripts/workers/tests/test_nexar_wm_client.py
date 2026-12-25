@@ -273,6 +273,123 @@ class WorkerClientTests(ClientTestCase):
                 client.request("infer", "unverified")
         self.assert_stopped(client)
 
+    def test_inference_files_belong_to_the_job_and_declared_head(self):
+        # Authenticate the actual bytes in every case. The two predictions
+        # have identical shapes, so file size and shape cannot detect a swap.
+        speed = npy_bytes([17.], (1,))
+        risk = npy_bytes([.25], (1,))
+        files = [(speed, CLIENT.hash_bytes(speed)), (risk, CLIENT.hash_bytes(risk))]
+        for index, fault in enumerate(("clean", "swap", "omit", "none", "extra", "kind", "shape", "foreign")):
+            for backend in ("badas3", "nexar-hf"):
+                with self.subTest(fault=fault, backend=backend):
+                    client = self.fault_client(f"""
+                        backend, fault = {backend!r}, {fault!r}
+                        info = response(receive())
+                        info['model_mode'] = 'nexar-hf'
+                        declared = [
+                            dict(name='speed_mps', kind='speed', output_shape=[1]),
+                            dict(name='risk_prob', kind='collision-risk', output_shape=[1]),
+                        ]
+                        if fault == 'shape':
+                            declared[0]['output_shape'] = [1, 1]
+                        if backend == 'badas3':
+                            info['description'].update(model_type='badas3', head_sidecars=True)
+                        info['description']['heads'] = declared
+                        send(info)
+                        req = receive()
+                        reply = response(req)
+                        reply['model_mode'] = backend
+                        heads = reply['heads'] = {{}}
+                        files = {files!r}
+                        if fault == 'extra':
+                            declared.append(dict(name='extra', kind='other', output_shape=[1]))
+                            files.append(files[0])
+                        for head, (data, digest) in zip(declared, files):
+                            name = head['name']
+                            prefix = req['job_id'] + ('_other' if fault == 'foreign' else '')
+                            path = prefix + '.head.' + name + '.npy'
+                            (scratch / path).write_bytes(data)
+                            item = dict(name=path, bytes=len(data), blake3=digest)
+                            reply['outputs'].append(item)
+                            heads[name] = dict(kind=head['kind'], shape=[1], output=item)
+                        if fault == 'swap':
+                            a, b = heads.values()
+                            a['output'], b['output'] = b['output'], a['output']
+                        elif fault == 'omit':
+                            heads.pop('speed_mps')
+                        elif fault == 'none':
+                            reply.pop('heads')
+                        elif fault == 'kind':
+                            heads['risk_prob']['kind'] = 'speed'
+                        send(reply)
+                        send(response(receive()) | dict(model_mode='nexar-hf'))
+                    """, mode="nexar-hf")
+                    with client:
+                        info = client.request("describe", "describe")
+                        # A caller owns its reply, not the session's contract.
+                        info["description"]["heads"][0]["output_shape"][0] = 77
+                        job = "infer" if backend == "badas3" else "infer-edit"
+                        job_id = f"test_{backend}_{index}"
+                        if fault == "clean":
+                            result = client.request(job, job_id)
+                            self.assertEqual(result["heads"]["speed_mps"]["output"]["blake3"], files[0][1])
+                            self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
+                        else:
+                            with self.assertRaises(CLIENT.ClientError):
+                                client.request(job, job_id)
+                            self.assert_stopped(client)
+                    self.assert_stopped(client)
+
+    def test_description_cannot_change_or_misdeclare_head_contracts(self):
+        head = {"name": "speed", "kind": "speed", "output_shape": [1]}
+        for heads in ([], [head, head], [head, {**head, "name": "SPEED"}],
+                      [{**head, "output_shape": [True]}], [{**head, "output_shape": [2]}],
+                      [{**head, "kind": "collision-risk"}], [{**head, "name": "other"}]):
+            with self.subTest(heads=heads):
+                client = self.fault_client(f"""
+                    for heads in ([{head!r}], {heads!r}):
+                        info = response(receive())
+                        info['model_mode'] = 'nexar-hf'
+                        info['description']['heads'] = heads
+                        send(info)
+                """, mode="nexar-hf")
+                with client:
+                    client.request("describe", "initial")
+                    with self.assertRaises(CLIENT.ClientError):
+                        client.request("describe", "repeat")
+                self.assert_stopped(client)
+
+    def test_first_description_validates_files_and_allows_legacy_scalar_replies(self):
+        speed = {"name": "speed", "kind": "speed", "output_shape": [1]}
+        for heads in ([speed, speed], [speed, {**speed, "name": "SPEED"}], [None],
+                      [{**speed, "output_shape": [True]}], [{**speed, "kind": "unknown"}],
+                      [{**speed, "output_shape": [CLIENT.MAX_ARRAY_BYTES // 8 + 1]}]):
+            with self.subTest(heads=heads):
+                client = self.fault_client(f"""
+                    info = response(receive())
+                    info['model_mode'] = 'nexar-hf'
+                    info['description']['heads'] = {heads!r}
+                    send(info)
+                """, mode="nexar-hf")
+                with client, self.assertRaises(CLIENT.ClientError):
+                    client.request("describe", "initial")
+                self.assert_stopped(client)
+
+        client = self.fault_client("""
+            for _ in range(3):
+                req = receive()
+                reply = response(req)
+                reply['model_mode'] = 'nexar-hf'
+                if req['job'] == 'infer':
+                    reply.update(speed_mps=3.5, collision_risk=0.25)
+                send(reply)
+        """, mode="nexar-hf")
+        with client:
+            self.assertEqual(client.request("describe", "initial")["description"]["heads"], [])
+            self.assertEqual(client.request("infer", "scalar")["speed_mps"], 3.5)
+            self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
+        self.assert_stopped(client)
+
     def test_normal_refusals_leave_the_same_worker_usable(self):
         client = self.client()
         frames = client.stage_file("frames.npy", self.source)

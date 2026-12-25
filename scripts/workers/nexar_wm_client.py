@@ -216,6 +216,27 @@ def _descriptor(value, *, require_size):
     return value
 
 
+def _head_contract(declarations):
+    """Keep a session-owned copy independent of the returned description."""
+    if len(declarations) > 256:
+        raise ClientError("too many declared prediction heads")
+    contract, names = {}, set()
+    for head in declarations:
+        if not isinstance(head, dict):
+            raise ClientError("invalid prediction head declaration")
+        name = _name(head.get("name"))
+        kind, shape = head.get("kind"), head.get("output_shape")
+        if (name.casefold() in names or not isinstance(kind, str) or kind not in HEAD_KINDS
+                or not isinstance(shape, list)):
+            raise ClientError("invalid or duplicate prediction head declaration")
+        names.add(name.casefold())
+        dimensions, count = _shape(shape)
+        if count > MAX_ARRAY_BYTES // 8:
+            raise ClientError("declared prediction exceeds file bounds")
+        contract[name] = kind, dimensions
+    return contract
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -263,6 +284,7 @@ class WorkerClient:
         self._closed = False
         self._shutdown = False
         self._inference_mode = None
+        self._declared_heads = None
         self._head_sidecars = False
         self._lock = threading.Lock()
         self._stderr = bytearray()
@@ -562,6 +584,11 @@ class WorkerClient:
         heads = response.get("heads", {})
         if not isinstance(heads, dict) or len(heads) > 256:
             raise ClientError("invalid head inventory")
+        # Only live jobs publish prediction files. Synthetic mode returns
+        # its scalar predictions inline, even after a successful describe.
+        live = inference and self.mode == "nexar-hf"
+        if live and self._declared_heads is not None and heads.keys() != self._declared_heads.keys():
+            raise ClientError("prediction heads differ from the session description")
         head_outputs, head_names = {}, set()
         for name, head in heads.items():
             _name(name)
@@ -577,6 +604,11 @@ class WorkerClient:
             descriptor = _descriptor(head.get("output"), require_size=True)
             if descriptor != inventory.get(descriptor["name"]) or descriptor["name"] in head_outputs:
                 raise ClientError("head output does not match a unique inventory entry")
+            if live:
+                if descriptor["name"] != f"{job_id}.head.{name}.npy":
+                    raise ClientError("prediction file does not belong to its job and head")
+                if self._declared_heads is not None and self._declared_heads[name] != (head["kind"], shape):
+                    raise ClientError("prediction kind or shape differs from the session description")
             head_outputs[descriptor["name"]] = shape
         if job == "describe":
             description = response.get("description")
@@ -598,6 +630,9 @@ class WorkerClient:
                 self._inference_mode != inference_mode or self._head_sidecars != head_sidecars
             ):
                 raise ClientError("worker changed its inference backend")
+            contract = _head_contract(description["heads"])
+            if self._declared_heads is not None and contract != self._declared_heads:
+                raise ClientError("worker changed its declared prediction heads")
         self._check_inventory(before, inventory)
         for name, descriptor in inventory.items():
             _, metadata = self._verified(descriptor, deadline=deadline)
@@ -607,6 +642,7 @@ class WorkerClient:
         self._published.update(folded)
         if job == "describe":
             self._inference_mode = inference_mode
+            self._declared_heads = contract
             self._head_sidecars = head_sidecars
         elif inference:
             self._inference_mode = expected_mode

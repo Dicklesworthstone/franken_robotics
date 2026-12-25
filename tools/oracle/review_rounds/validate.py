@@ -191,6 +191,7 @@ def validate_external_review(
     seen_codes: set[str] = set()
     seen_log_rounds: set[int] = set()
     last_log_round_by_code: dict[str, int] = {}
+    last_materials_by_code: dict[str, set[tuple[str, str, str, str, str]]] = {}
     seen_finding_ids: set[str] = set()
     round_summaries: list[dict[str, Any]] = []
     total_materials = 0
@@ -230,6 +231,26 @@ def validate_external_review(
         materials = rnd.get("material", [])
         if not isinstance(materials, list) or not materials:
             errors.append(f"round[{code}]: material digest list must not be empty")
+        else:
+            # A round is repeated because its text was corrected (step 7 of N00-30);
+            # mirrors RULE_ROUND_LINK_INVALID in crates/frob-conformance/src/external_review.rs.
+            mat_entries = [
+                (
+                    str(mat.get("key", "")).strip(),
+                    str(mat.get("path", "")).strip(),
+                    str(mat.get("sha256", "")).strip(),
+                    str(mat.get("milestone", "")).strip(),
+                    str(mat.get("unit", "")).strip(),
+                )
+                for mat in materials
+                if isinstance(mat, dict)
+            ]
+            prev_materials = last_materials_by_code.get(code)
+            if prev_materials is not None and all(entry in prev_materials for entry in mat_entries):
+                errors.append(
+                    f"round[{code}]: repeated round read no material that changed since its previous run"
+                )
+            last_materials_by_code[code] = set(mat_entries)
 
         for m_idx, mat in enumerate(materials):
             total_materials += 1

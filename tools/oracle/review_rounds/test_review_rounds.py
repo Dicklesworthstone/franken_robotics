@@ -272,9 +272,23 @@ status = "open"
         self.assertFalse(rep_forged["ok"])
         self.assertFalse(rep_forged["review_complete"])
 
-        # Appending a clean repeat Round A (higher review_log_round) stands in for an initial failing Round A,
-        # while an open critical in the initial run still blocks review_complete.
-        repeat_round_a = f'''
+        # Closing every finding afterwards does not change stop_rule_met on a round that exceeded the bar.
+        all_closed_path = work / "all_closed.toml"
+        all_closed_toml = (
+            forged_toml.replace("stop_rule_met = true", "stop_rule_met = false", 1)
+            .replace('status = "open"', 'status = "closed"')
+        )
+        all_closed_path.write_text(all_closed_toml, encoding="utf-8")
+        rep_all_closed = validate_external_review(
+            REPO_ROOT, external_review_toml=all_closed_path, check_digests=False, check_review_log=False
+        )
+        self.assertTrue(rep_all_closed["ok"], rep_all_closed["errors"])
+        self.assertFalse(rep_all_closed["review_complete"])
+
+        # Appending a clean repeat Round A (higher review_log_round) must read changed text
+        # (step 7 of N00-30), then stands in for an initial failing Round A while an open
+        # critical in the initial run still blocks review_complete.
+        repeat_round_a_same = f'''
 [[round]]
 code = "A"
 review_log_round = 29
@@ -293,12 +307,27 @@ sha256 = "{mat_sha}"
 milestone = "M0"
 unit = "U00"
 '''
+        changed_sha = "b" * 64
+        repeat_round_a = repeat_round_a_same.replace(mat_sha, changed_sha)
         failing_initial = (
             clean_toml
             .replace("counts = { critical = 0, major = 1, minor = 0 }", "counts = { critical = 1, major = 0, minor = 0 }", 1)
             .replace("stop_rule_met = true", "stop_rule_met = false", 1)
             .replace('severity = "major"', 'severity = "critical"', 1)
         )
+        # Re-reading the exact same unchanged material digests is refused.
+        repeat_same_path = work / "repeat_same_material.toml"
+        repeat_same_path.write_text(failing_initial + repeat_round_a_same, encoding="utf-8")
+        rep_repeat_same = validate_external_review(
+            REPO_ROOT, external_review_toml=repeat_same_path, check_digests=False, check_review_log=False
+        )
+        self.assertFalse(rep_repeat_same["ok"])
+        self.assertFalse(rep_repeat_same["review_complete"])
+        self.assertTrue(
+            any("read no material that changed since its previous run" in e for e in rep_repeat_same["errors"]),
+            rep_repeat_same["errors"],
+        )
+
         repeat_ok_path = work / "repeat_ok.toml"
         repeat_ok_path.write_text(failing_initial + repeat_round_a, encoding="utf-8")
         rep_repeat = validate_external_review(

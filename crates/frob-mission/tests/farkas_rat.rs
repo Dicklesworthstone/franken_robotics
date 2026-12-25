@@ -161,3 +161,56 @@ fn answer_id_commits_to_status_and_bounds_and_stern_brocot_considers_unit_endpoi
     assert!(huge.midpoint().is_finite());
     assert!(huge.radius().is_finite());
 }
+
+#[test]
+fn krawczyk_soundness_affine_enclosure_and_chance_count_bounds() {
+    // 1. Krawczyk soundness on exact linear root x = 0 in [0.0, 2e6]:
+    //    - f(x) = 75*x previously returned false NoRootCertified because 1/75 rounds up and
+    //      `k_rad` ignored cancellation error in `mid - y * f_mid`.
+    //    - f(x) = 49*x previously returned UniqueRootCertified excluding the true root 0.0.
+    let box_pos = Interval::new(0.0, 2.0e6).expect("box");
+    let mid = box_pos.midpoint();
+    for d in [49.0_f64, 75.0_f64, 77.0_f64, 91.0_f64, 98.0_f64] {
+        let verdict = krawczyk_step_1d(box_pos, d * mid, Interval::new(d, d).expect("df"));
+        match verdict {
+            KrawczykVerdict::NoRootCertified => {
+                panic!("false NoRootCertified for f(x) = {d}*x on [0, 2e6] with root at 0.0");
+            }
+            KrawczykVerdict::UniqueRootCertified { refined }
+            | KrawczykVerdict::RefinedNotCertified { refined } => {
+                assert!(
+                    refined.lo <= 0.0 && 0.0 <= refined.hi,
+                    "Krawczyk enclosure [{}, {}] excluded true root 0.0 for d={d}",
+                    refined.lo,
+                    refined.hi
+                );
+            }
+        }
+    }
+
+    // 2. AffineForm::from_interval must remain outward-conservative on adjacent-ULP intervals,
+    //    including normal [1.0, 1.0 + eps] and subnormal [0.0, 5e-324].
+    for orig in [
+        Interval::new(1.0, 1.0 + f64::EPSILON).expect("1+eps"),
+        Interval::new(1.0e100, 1.0e100_f64.next_up()).expect("1e100+ulp"),
+        Interval::new(0.0, f64::from_bits(1)).expect("subnormal"),
+    ] {
+        let enc = AffineForm::from_interval(orig, 7).to_interval();
+        assert!(
+            enc.contains_interval(orig),
+            "affine enclosure [{}, {}] failed to enclose [{}, {}]",
+            enc.lo,
+            enc.hi,
+            orig.lo,
+            orig.hi
+        );
+    }
+
+    // 3. ChanceLevel::satisfied_by_counts must reject impossible counts (passed > total).
+    let level = frob_mission::chance::ChanceLevel(Ratio::new(9, 10).expect("0.9"));
+    assert!(level.satisfied_by_counts(9, 10));
+    assert!(!level.satisfied_by_counts(11, 10));
+    assert!(!level.satisfied_by_counts(u64::MAX, u64::MAX - 1));
+    assert!(frob_mission::chance::ChanceLevel(Ratio::from_int(1)).satisfied_by_counts(10, 10));
+    assert!(!frob_mission::chance::ChanceLevel(Ratio::from_int(1)).satisfied_by_counts(11, 10));
+}

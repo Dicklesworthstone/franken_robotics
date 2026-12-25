@@ -60,10 +60,30 @@ impl AffineForm {
         } else {
             Vec::new()
         };
+        let lo_gap = ((mid - rad) - interval.lo).max(0.0);
+        let hi_gap = (interval.hi - (mid + rad)).max(0.0);
+        let mut rounding_radius = lo_gap.max(hi_gap);
+        if mid - (rad + rounding_radius) > interval.lo
+            || mid + (rad + rounding_radius) < interval.hi
+        {
+            let bump = (rad + rounding_radius).max(f64::EPSILON * mid.abs().max(1.0));
+            rounding_radius = (rounding_radius + f64::EPSILON * (mid.abs() + bump)).next_up();
+            while (mid - (rad + rounding_radius) > interval.lo
+                || mid + (rad + rounding_radius) < interval.hi)
+                && rounding_radius.is_finite()
+                && (rad + rounding_radius).is_finite()
+            {
+                rounding_radius = if rounding_radius == 0.0 {
+                    f64::MIN_POSITIVE
+                } else {
+                    rounding_radius * 2.0
+                };
+            }
+        }
         Self {
             center: mid,
             noise_terms: terms,
-            rounding_radius: 0.0,
+            rounding_radius,
         }
     }
 
@@ -173,15 +193,23 @@ pub fn krawczyk_step_1d(x: Interval, f_mid: f64, df_box: Interval) -> KrawczykVe
         return KrawczykVerdict::RefinedNotCertified { refined: x };
     }
     let y = 1.0 / df_mid;
-    // 1 - y * df_box
-    let p1 = 1.0 - y * df_box.lo;
-    let p2 = 1.0 - y * df_box.hi;
-    let m_lo = p1.min(p2);
-    let m_hi = p1.max(p2);
+    // Outward-conservative enclosure of 1 - y * df_box and mid - y * f_mid,
+    // accounting for cancellation error in `mid - y * f_mid` and ULP error in `1 - y * df`.
+    let y_df_lo = y * df_box.lo;
+    let y_df_hi = y * df_box.hi;
+    let p1 = 1.0 - y_df_lo;
+    let p2 = 1.0 - y_df_hi;
+    let m_err = 2.0 * f64::EPSILON * (1.0 + y_df_lo.abs().max(y_df_hi.abs()));
+    let max_abs_m = p1.abs().max(p2.abs()) + m_err;
     let rad = x.radius();
-    let max_abs_m = m_lo.abs().max(m_hi.abs());
-    let k_center = mid - y * f_mid;
-    let k_rad = max_abs_m * rad + 4.0 * f64::EPSILON * (k_center.abs() + 1.0);
+    let x_rad = rad
+        + ((mid - rad) - x.lo)
+            .max(0.0)
+            .max((x.hi - (mid + rad)).max(0.0));
+    let yf = y * f_mid;
+    let k_center = mid - yf;
+    let center_err = 4.0 * f64::EPSILON * (mid.abs() + yf.abs() + k_center.abs() + 1.0);
+    let k_rad = max_abs_m * x_rad * (1.0 + 4.0 * f64::EPSILON) + center_err;
     let k_box = Interval {
         lo: k_center - k_rad,
         hi: k_center + k_rad,

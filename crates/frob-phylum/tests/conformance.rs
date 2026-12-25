@@ -87,3 +87,87 @@ fn phylum_classification_is_case_insensitive_for_family_and_wheel_links() {
         RobotPhylum::WheeledCart
     );
 }
+
+#[test]
+fn explicit_family_tokens_precede_heuristics_and_floating_base_is_unactuated() {
+    use frob_model::{JointKind, JointSpec};
+
+    let mk_link = |name: &str| LinkSpec {
+        name: name.to_owned(),
+        mass: Mass::new(2.0),
+        inertia: PrincipalInertia {
+            ixx: 0.1,
+            iyy: 0.1,
+            izz: 0.1,
+        },
+        com_xyz_m: [0.0, 0.0, 0.0],
+    };
+
+    // 1. Explicit quadruped-12dof with wheel links and a floating base must classify as Quadruped
+    //    and exclude the 6-DoF floating base from actuated_joints.
+    let wheeled_quad = RobotModel::build(
+        "B2W",
+        "quadruped-12dof",
+        vec![
+            mk_link("world"),
+            mk_link("trunk"),
+            mk_link("fl_wheel"),
+            mk_link("fr_wheel"),
+            mk_link("rl_wheel"),
+            mk_link("rr_wheel"),
+        ],
+        vec![
+            JointSpec {
+                name: "root_free".to_owned(),
+                parent: "world".to_owned(),
+                child: "trunk".to_owned(),
+                kind: JointKind::Floating,
+            },
+            JointSpec {
+                name: "fl_hip".to_owned(),
+                parent: "trunk".to_owned(),
+                child: "fl_wheel".to_owned(),
+                kind: JointKind::Revolute,
+            },
+        ],
+    )
+    .expect("wheeled quadruped");
+    let rec_q = classify_robot_phylum(&wheeled_quad);
+    assert_eq!(rec_q.phylum, RobotPhylum::Quadruped);
+    assert_eq!(rec_q.actuated_joints, 1);
+
+    // 2. "cartesian-manipulator" must not match "cart" substring -> FixedManipulator (0 contacts).
+    let gantry = RobotModel::build(
+        "Gantry",
+        "cartesian-manipulator",
+        vec![mk_link("base")],
+        vec![],
+    )
+    .expect("gantry");
+    let rec_g = classify_robot_phylum(&gantry);
+    assert_eq!(rec_g.phylum, RobotPhylum::FixedManipulator);
+    assert_eq!(rec_g.nominal_contact_points, 0);
+
+    // 3. Explicit g1-29dof with D2-symmetric links must stay BipedHumanoid (not Quadruped).
+    let g1_d2 = RobotModel::build(
+        "G1",
+        "g1-29dof",
+        vec![
+            mk_link("fl_pad"),
+            mk_link("fr_pad"),
+            mk_link("rl_pad"),
+            mk_link("rr_pad"),
+        ],
+        vec![],
+    )
+    .expect("g1 d2");
+    assert_eq!(
+        classify_robot_phylum(&g1_d2).phylum,
+        RobotPhylum::BipedHumanoid
+    );
+
+    // 4. "swarm-bot" must not match "arm" substring -> Custom.
+    let swarm =
+        RobotModel::build("Swarm", "swarm-bot", vec![mk_link("hull")], vec![]).expect("swarm");
+    assert_eq!(classify_robot_phylum(&swarm).phylum, RobotPhylum::Custom);
+}

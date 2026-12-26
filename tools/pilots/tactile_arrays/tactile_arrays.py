@@ -282,12 +282,17 @@ def decide_tactile_arrays(
     if registering_task is None or not registering_task.strip():
         return ("withdrawn", NOT_DUE_REASON)
     if (
-        not math.isfinite(taxel_accuracy)
+        isinstance(taxel_accuracy, bool)
+        or isinstance(resultant_accuracy, bool)
+        or isinstance(added_cost_fraction, bool)
+        or not math.isfinite(taxel_accuracy)
         or not math.isfinite(resultant_accuracy)
         or not math.isfinite(added_cost_fraction)
+        or not (0.0 <= taxel_accuracy <= 1.0)
+        or not (0.0 <= resultant_accuracy <= 1.0)
         or added_cost_fraction < 0.0
     ):
-        return ("fallback", "non-finite or negative tactile-array decision metric")
+        return ("fallback", "out-of-range or non-finite tactile-array decision metric")
     if added_cost_fraction > COST_FRACTION_LIMIT:
         return ("fallback", "added cost exceeds 25% of contact-and-sensing stage")
     if taxel_accuracy <= resultant_accuracy:

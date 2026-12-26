@@ -46,20 +46,29 @@ class TactileArraysHostTests(unittest.TestCase):
 
     def test_not_due_and_falsifier_rules(self) -> None:
         self.assertEqual(decide_tactile_arrays(None, 0.99, 0.50, 0.05), ("withdrawn", NOT_DUE_REASON))
+        self.assertEqual(decide_tactile_arrays("", 0.99, 0.50, 0.05), ("withdrawn", NOT_DUE_REASON))
+        self.assertEqual(decide_tactile_arrays("   ", 0.99, 0.50, 0.05), ("withdrawn", NOT_DUE_REASON))
         self.assertEqual(decide_tactile_arrays("TASK-1", 0.70, 0.70, 0.10)[0], "fallback")
         self.assertEqual(decide_tactile_arrays("TASK-1", 0.95, 0.70, 0.30)[0], "fallback")
         self.assertEqual(decide_tactile_arrays("TASK-1", 0.95, 0.70, 0.20)[0], "fund")
+        self.assertEqual(decide_tactile_arrays("TASK-1", 1.0, 0.0, 0.25)[0], "fund")
 
-    def test_nonfinite_and_negative_metrics_fail_closed(self) -> None:
+    def test_nonfinite_and_out_of_range_metrics_fail_closed(self) -> None:
         for taxel, resultant, cost in (
             (float("nan"), 0.90, 0.10),
             (0.95, float("nan"), 0.10),
             (0.95, 0.70, float("nan")),
             (float("inf"), 0.70, 0.10),
+            (float("-inf"), 0.70, 0.10),
             (0.95, 0.70, -0.05),
+            (-0.1, -0.2, 0.15),
+            (0.7, -1.0, 0.15),
+            (1.00001, 0.9, 0.15),
+            (0.9, 1.00001, 0.15),
+            (True, 0.5, 0.10),
         ):
             decision, _ = decide_tactile_arrays("TASK-1", taxel, resultant, cost)
-            self.assertEqual(decision, "fallback")
+            self.assertEqual(decision, "fallback", (taxel, resultant, cost))
 
 
 if __name__ == "__main__":

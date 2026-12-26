@@ -626,12 +626,14 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     }
     // Only a completed measurement can produce these messages. A panic during
     // setup, a refusal, a test name or a quoted input number cannot kill a mutant.
-    if matches!(
-        exp,
-        "The 75m wheel escapes its range check"
-            | "The first moment of the unloaded cart reads 0.0693 kg m2 where the hand calculation gives 0.0193"
-            | "The contact edge check refuses the chassis"
-    ) {
+    if exp.starts_with("RC2-03 ")
+        || matches!(
+            exp,
+            "The 75m wheel escapes its range check"
+                | "The first moment of the unloaded cart reads 0.0693 kg m2 where the hand calculation gives 0.0193"
+                | "The contact edge check refuses the chassis"
+        )
+    {
         return obs.lines().any(|line| line.trim() == exp);
     }
     // NC-2692 runs two sliding laws. The first decimal in the expectation is an

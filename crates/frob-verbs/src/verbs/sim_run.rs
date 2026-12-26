@@ -1,4 +1,4 @@
-//! `frob sim run` on the referee: the M0 catalog run (BD-024) and runs with contact (RC2-01).
+//! `frob sim run` on the referee (BD-024, RC2-01) and the CPU batch tier (RC2-03).
 
 // The handler returns frob-core's public `Refusal` envelope (248 bytes) unboxed, as frob-core does.
 #![allow(clippy::result_large_err)]
@@ -47,7 +47,7 @@ pub(super) fn is_robot_file(design: &str) -> bool {
         .any(|suffix| design.ends_with(suffix))
 }
 
-/// `--contact-profile` sets the contact of a robot scene, so only a scene takes it: a robot file,
+/// On the referee, `--contact-profile` sets the contact of a robot scene: a robot file,
 /// quadruped-12, or g1 with `--scene` or `--hold` (RC2-12). g1 alone solves no contact, and a
 /// controller fixture brings its own world, which the profiles do not apply to. Either would ignore
 /// the profile, so it is refused instead.
@@ -73,8 +73,23 @@ fn contact_profile_applies(req: &ResolvedRequest) -> Result<(), HandlerFault> {
 }
 
 fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
-    contact_profile_applies(req)?;
     let string = |name| req.args.get(name).and_then(crate::envelope::Tree::as_str);
+    // Every batch member uses the contact solver, including g1 without a pose.
+    // Its optional task specifies draws, not a controller fixture.
+    if string("tier") == Some("batch-cpu") {
+        #[cfg(feature = "referee")]
+        {
+            frob_fsim::require(&[frob_fsim::Group::Referee])
+                .map_err(|r| refused("FROB-REF-790", RefusalFields::of(&r)))?;
+            return batch::prepare(req, ctx);
+        }
+        #[cfg(not(feature = "referee"))]
+        return Err(refused(
+            "FROB-REF-790",
+            RefusalFields::of(&referee_group_absent()),
+        ));
+    }
+    contact_profile_applies(req)?;
     if string("controller").is_some() || string("task").is_some() {
         #[cfg(feature = "referee")]
         return super::control::prepare(req, ctx);
@@ -89,7 +104,7 @@ fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight,
     }
     let tier = string("tier").unwrap_or_default();
     if tier != "referee" {
-        return Err(unavailable("tier", tier, "referee"));
+        return Err(unavailable("tier", tier, "referee or batch-cpu"));
     }
     let design = string("design").unwrap_or_default();
     if !matches!(design, "g1" | "quadruped-12") && !is_robot_file(design) {
@@ -165,7 +180,8 @@ mod without_referee_tests {
 #[cfg(any(feature = "referee", test))]
 pub(super) mod stack_guard {
     use frob_core::evidence::{
-        ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
+        ClaimKind, ClaimProduct, DetClass, FastTier, FlagSet, InputRef, RealityScope, Scope,
+        TierMeet,
     };
     use frob_core::id::{Blake3, CanonicalBytes};
     use frob_core::refusal::{Refusal, RefusalCode, Repair, RetryPolicy};
@@ -412,7 +428,11 @@ pub(super) mod stack_guard {
             ClaimKind::KnownAnswer,
             InputRef::new(run_digest, "/result"),
             Scope::default(),
-            TierMeet::Referee,
+            if result.get("batch").is_some() {
+                TierMeet::fast(FastTier::BatchCpu)
+            } else {
+                TierMeet::Referee
+            },
             DetClass::D2PerBackend,
             RealityScope::NoClaim,
             FlagSet::new(),
@@ -528,6 +548,8 @@ pub(super) mod stack_guard {
         let result = receipt
             .get("result")
             .ok_or_else(|| unmapped("stored result is missing"))?;
+        #[cfg(feature = "referee")]
+        super::batch::verify_replay(&req.args, result)?;
         let original_run = result
             .get("run")
             .and_then(Tree::as_str)
@@ -633,6 +655,9 @@ pub(super) mod stack_guard {
     }
 }
 
+#[cfg(feature = "referee")]
+#[path = "sim_run/batch.rs"]
+mod batch;
 #[cfg(feature = "referee")]
 #[path = "sim_run/scene.rs"]
 pub(super) mod scene;
@@ -1301,10 +1326,24 @@ pub(super) mod referee {
     impl Record {
         /// Compare with an earlier run of the same identity and write everything in one transaction.
         pub(super) fn commit(
+            self,
+            req: &ResolvedRequest,
+            run: &RunIdentity<'_>,
+            produced: Produced<'_>,
+            run_row: impl FnOnce(&str) -> Result<CanonicalBytes, CanonError>,
+            result: impl FnOnce(Recorded) -> Tree,
+        ) -> Result<Envelope, HandlerFault> {
+            self.commit_with_rows(req, run, produced, &[], run_row, result)
+        }
+
+        /// Publish per-world episodes in the same transaction as the aggregate,
+        /// execution, meter and key. A repeated run keeps the first observation.
+        pub(super) fn commit_with_rows(
             mut self,
             req: &ResolvedRequest,
             run: &RunIdentity<'_>,
             produced: Produced<'_>,
+            world_rows: &[(String, CanonicalBytes)],
             run_row: impl FnOnce(&str) -> Result<CanonicalBytes, CanonError>,
             result: impl FnOnce(Recorded) -> Tree,
         ) -> Result<Envelope, HandlerFault> {
@@ -1371,6 +1410,10 @@ pub(super) mod referee {
                     .map_err(unmapped)?;
                 if let Some(source) = source {
                     source.store(&mut txn, &run_id).map_err(unmapped)?;
+                }
+                for (address, world) in world_rows {
+                    txn.put(TableId::Episode, address.as_bytes(), world.as_bytes())
+                        .map_err(unmapped)?;
                 }
             }
             let result = result(Recorded {

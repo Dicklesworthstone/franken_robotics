@@ -734,7 +734,18 @@ def examples(binary, features, expected_linked_verbs=None):
         for field in ("run", "chunks"):
             verify.assertEqual(runs[0][field], runs[1][field])
         print("observed referee=enabled evidence=Estimated reality=no-claim traces=2 oracle matches=2/2 per trace")
-    refusal = run(G1.replace("referee", "batch-cpu").replace("first-g1", "batch-g1"), 5)["refusal"]
+    batch = G1.replace("referee", "batch-cpu").replace("first-g1", "batch-g1").replace("--seconds 2", "--seconds 0.02")
+    if features == "default":
+        refusal = run(batch, 5)["refusal"]
+        verify.assertEqual((refusal["code"], refusal["pointer"]), ("FROB-REF-790", "foundation/referee/compiled"))
+        verify.assertFalse(store.exists())
+    else:
+        doc = run(batch, 0)
+        verify.assertEqual(doc["evidence"]["tier"], "batch-cpu")
+        answer = doc["result"]["batch"]
+        verify.assertEqual((answer["population"], answer["completed"], len(answer["rows"])), (1, 1, 1))
+        verify.assertEqual(answer["rows"][0]["status"], "completed")
+    refusal = run(G1.replace("referee", "gpu-cuda").replace("first-g1", "gpu-g1"), 5)["refusal"]
     verify.assertEqual((refusal["code"], refusal["pointer"]), ("FROB-REF-724", "/tier"))
 
 

@@ -62,7 +62,7 @@ fn sim_refusal(args: &[&str], exit: u8, code: &str, pointer: &str) {
 
 #[test]
 fn tier_not_implemented_724() {
-    for tier in ["batch-cpu", "gpu-metal", "gpu-cuda"] {
+    for tier in ["gpu-metal", "gpu-cuda"] {
         sim_refusal(&["--tier", tier], 5, "FROB-REF-724", "/tier");
     }
     sim_refusal(
@@ -70,6 +70,24 @@ fn tier_not_implemented_724() {
         5,
         "FROB-REF-724",
         "/worlds",
+    );
+}
+
+#[test]
+fn batch_workers_are_a_bounded_cpu_only_operator_input() {
+    #[cfg(not(feature = "referee"))]
+    sim_refusal(
+        &["--tier", "batch-cpu"],
+        5,
+        "FROB-REF-790",
+        "foundation/referee/compiled",
+    );
+    #[cfg(feature = "referee")]
+    sim_refusal(
+        &["--tier", "batch-cpu", "--workers", "9"],
+        4,
+        "FROB-REF-761",
+        "/workers",
     );
 }
 

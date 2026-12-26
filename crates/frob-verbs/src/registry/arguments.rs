@@ -63,6 +63,9 @@ pub fn parse_arguments(
                     .iter()
                     .find(|(name, _)| name.replace('_', "-") == flag)
                     .ok_or_else(|| (flag.to_owned(), "unknown flag"))?;
+                if shape.get("x-frob-positional-only").and_then(Tree::as_bool) == Some(true) {
+                    return Err((name.clone(), "use the positional argument without a flag"));
+                }
                 (name.clone(), shape.clone(), inline)
             }
         } else {

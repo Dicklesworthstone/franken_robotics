@@ -26,8 +26,56 @@
       "additionalProperties": false
     },
     "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "match": {"enum": ["equal", "different", "no-fixture"]}
+    "match": {"enum": ["equal", "different", "no-fixture"]},
+    "design_id": {"type":"string","pattern":"^m:[0-9a-f]{64}$"},
+    "range": {"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},
+    "count": {"type":"integer","minimum":0},
+    "batch_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["design_id","seed","world","episode","status","first_bad_tick","reason","refusal","steps","contacts","first_floor_friction","friction_scale","mass_scale","initial_digest","terminal_digest","final_state_digest"],
+      "properties": {
+        "design_id":{"$ref":"#/$defs/design_id"},
+        "seed":{"type":"string","pattern":"^(0|[1-9][0-9]{0,19})$"},
+        "world":{"type":"integer","minimum":0,"maximum":4294967295},
+        "episode":{"const":0},
+        "status":{"enum":["completed","cancelled","quarantined","refused"]},
+        "first_bad_tick":{"type":["integer","null"],"minimum":1},
+        "reason":{"type":["string","null"],"minLength":1},
+        "refusal":{
+          "type":["object","null"],"additionalProperties":false,
+          "required":["code","pointer","observed","required","unit","repair"],
+          "properties":{
+            "code":{"const":"FROB-REF-802"},"pointer":{"const":"/design"},
+            "observed":{"type":"string"},"required":{"type":"string"},
+            "unit":{"type":"string"},"repair":{"type":"string","minLength":1}
+          }
+        },
+        "steps":{"$ref":"#/$defs/count"},
+        "contacts":{"$ref":"#/$defs/count"},
+        "first_floor_friction":{"type":["number","null"],"minimum":0},
+        "friction_scale":{"type":"number","minimum":0,"not":{"const":0}},
+        "mass_scale":{"type":"number","minimum":0,"not":{"const":0}},
+        "initial_digest":{"$ref":"#/$defs/digest"},
+        "terminal_digest":{"$ref":"#/$defs/digest"},
+        "final_state_digest":{"anyOf":[{"$ref":"#/$defs/digest"},{"type":"null"}]}
+      },
+      "allOf":[
+        {"if":{"properties":{"status":{"const":"completed"}}},
+         "then":{"properties":{"final_state_digest":{"$ref":"#/$defs/digest"},"steps":{"minimum":1}}},
+         "else":{"properties":{"final_state_digest":{"type":"null"}}}},
+        {"if":{"properties":{"status":{"enum":["quarantined","refused"]}}},
+         "then":{"properties":{"first_bad_tick":{"type":"integer"},"reason":{"type":"string"}}},
+         "else":{"properties":{"first_bad_tick":{"type":"null"},"reason":{"type":"null"}}}},
+        {"if":{"properties":{"status":{"const":"refused"}}},
+         "then":{"properties":{"refusal":{"type":"object"}}},
+         "else":{"properties":{"refusal":{"type":"null"}}}}
+      ]
+    }
   },
+  "if": {"required":["batch"]},
+  "then":{"not":{"anyOf":[{"required":["scene"]},{"required":["t0"]}]}},
+  "else":{"properties":{"steps":{"minimum":1},"sim_seconds":{"items":{"minimum":1}}}},
   "required": ["run", "final_state_digest", "chunks", "steps", "sim_seconds", "oracle_match", "rollout_match", "reproduced", "recorded_command", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
   "properties": {
     "run": {"type": "string", "pattern": "^r:[0-9a-f]{64}$"},
@@ -49,8 +97,41 @@
         "additionalProperties": false
       }
     },
-    "steps": {"type": "integer", "minimum": 1},
-    "sim_seconds": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
+    "steps": {"type": "integer", "minimum": 0, "description": "Completed steps, summed over all addressed worlds on batch-cpu."},
+    "sim_seconds": {"anyOf":[{"const":[0,1]},{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1}}]},
+    "batch": {
+      "type":"object","additionalProperties":false,
+      "description":"One row and one comparison chunk per design and address. Loading and stepping each measure wall time with at least one worker in that phase. They may overlap. Rate and one-minute load average are observations, null when unavailable.",
+      "required":["designs","population","completed","quarantined","refused","cancelled","worlds_per_design","step_s","ticks_per_world","workers","contacts","wall_s","loading_wall_s","stepping_wall_s","world_steps_per_second","load_average_1m","randomization","contact_profile","rows"],
+      "properties":{
+        "designs":{"type":"array","minItems":1,"items":{
+          "type":"object","additionalProperties":false,"required":["design","design_id"],
+          "properties":{"design":{"type":"string","minLength":1},"design_id":{"$ref":"#/$defs/design_id"}}
+        }},
+        "population":{"type":"integer","minimum":1},
+        "completed":{"$ref":"#/$defs/count"},"quarantined":{"$ref":"#/$defs/count"},
+        "refused":{"$ref":"#/$defs/count"},"cancelled":{"$ref":"#/$defs/count"},
+        "worlds_per_design":{"type":"integer","minimum":1},
+        "step_s":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1}},
+        "ticks_per_world":{"type":"integer","minimum":1},
+        "workers":{"type":"integer","minimum":1,"maximum":8},
+        "contacts":{"$ref":"#/$defs/count"},
+        "wall_s":{"type":"number","minimum":0},
+        "loading_wall_s":{"type":"number","minimum":0},
+        "stepping_wall_s":{"type":"number","minimum":0},
+        "world_steps_per_second":{"type":["number","null"],"minimum":0,"description":"Completed steps divided by stepping_wall_s."},
+        "load_average_1m":{"type":["number","null"],"minimum":0},
+        "randomization":{
+          "type":"object","additionalProperties":false,"required":["friction_scale","mass_scale","velocity_delta"],
+          "properties":{"friction_scale":{"$ref":"#/$defs/range"},"mass_scale":{"$ref":"#/$defs/range"},"velocity_delta":{"$ref":"#/$defs/range"}}
+        },
+        "contact_profile":{
+          "type":"object","additionalProperties":false,"required":["name","digest","failing_laws","defects"],
+          "properties":{"name":{"type":"string","minLength":1},"digest":{"$ref":"#/$defs/digest"},"failing_laws":{"type":"array","items":{"type":"string"}},"defects":{"type":"array","items":{"type":"string"}}}
+        },
+        "rows":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/batch_row"}}
+      }
+    },
     "oracle_match": {"$ref": "#/$defs/match"},
     "rollout_match": {"$ref": "#/$defs/match"},
     "reproduced": {"type": "boolean"},
@@ -187,7 +268,8 @@
         "type": "object",
         "required": ["code"],
         "properties": {
-          "code": {"enum": ["oracle-match", "rollout-match", "digest-mismatch", "cancelled"]},
+          "code": {"enum": ["oracle-match", "rollout-match", "digest-mismatch", "cancelled", "world-quarantined", "world-refused"]},
+          "count": {"type":"integer","minimum":1},
           "match": {"$ref": "#/$defs/match"},
           "chunk": {"type": "integer", "minimum": 0},
           "last_completed_chunk": {"type": "integer", "minimum": 0},

@@ -1562,7 +1562,7 @@ section = "16.17"
 threshold = "INV-KIN-04: 1,000 episodes with identical digests solo and in 100 random co-tenancies, capacities and slot assignments, per back end; the path-table Jacobian gives the same digests as the dense one."
 milestone = "M2"
 tier = ["G5:host", "G5:cuda", "G5:metal"]
-controls = ["NC-1854", "NC-1859", "NC-2550"]
+controls = ["NC-1854", "NC-1859", "NC-2550", "NC-2872", "NC-2873", "NC-2874"]
 
 [[gate.part]]
 milestone = "M2"

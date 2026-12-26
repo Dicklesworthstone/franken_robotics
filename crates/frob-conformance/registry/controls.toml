@@ -9483,6 +9483,42 @@ state = "runnable"
 removed_check = "Scale the midpoint direction by the exact chord length"
 
 [[control]]
+id = "NC-2872"
+seed = "GATE-KIN-05"
+gate = ["GATE-KIN-05"]
+kind = "mutation"
+target = "frob-verbs::handlers::sim_run::batch"
+defect = "Draw perturbations by slot in place of the recorded world address"
+expect = "RC2-03 reversed designs changed an addressed terminal digest"
+feature = "frob-verbs/nc-2872"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-2873"
+seed = "GATE-KIN-05"
+gate = ["GATE-KIN-05"]
+kind = "mutation"
+target = "frob-verbs::handlers::sim_run::batch"
+defect = "Drop quarantined worlds from the population count"
+expect = "RC2-03 counted 63 of 64 rows after one quarantine"
+feature = "frob-verbs/nc-2873"
+due = "M2"
+state = "runnable"
+
+[[control]]
+id = "NC-2874"
+seed = "GATE-KIN-05"
+gate = ["GATE-KIN-05"]
+kind = "mutation"
+target = "frob-fsim::referee::batch"
+defect = "Count a ContactPair refusal as a completed step"
+expect = "RC2-03 height fields completed despite a solo contact pair refusal"
+feature = "frob-fsim/nc-2874"
+due = "M2"
+state = "runnable"
+
+[[control]]
 id = "NC-2875"
 seed = "GATE-SKEL-02"
 gate = ["GATE-SKEL-02"]

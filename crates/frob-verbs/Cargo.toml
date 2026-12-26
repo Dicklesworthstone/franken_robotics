@@ -52,7 +52,7 @@ conformance = []
 # Planted defects for GATE-TETHER-03, GATE-TETHER-02, and N13-20 negative controls (N32a-03, NJL-01, RC2-43);
 # selected at runtime via `FROB_PLANTED=frob-verbs/<id>` and forbidden in release builds.
 gauntlet-mutations = []
-planted = ["conformance", "gauntlet-mutations", "frob-algebra?/testkit-projectors", "frob-design?/planted"]
+planted = ["conformance", "gauntlet-mutations", "frob-algebra?/testkit-projectors", "frob-design?/planted", "frob-fsim?/planted"]
 
 [lints]
 workspace = true

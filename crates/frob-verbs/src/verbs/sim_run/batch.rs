@@ -1,0 +1,1021 @@
+//! RC2-03. One sim.run handler serves both transports. The run manifest
+//! identifies the experiment. Worker count, elapsed time and host load identify
+//! an execution and are deliberately absent from the experiment.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use frob_chronicle::m0;
+use frob_core::addr::WorldAddr;
+use frob_core::id::{Blake3, hash_blob};
+use frob_core::json::INT53_MAX;
+use frob_core::stack::BUILT_UNDER;
+use frob_fsim::referee::batch::{
+    BatchError, BatchInput, BatchRow, BatchStatus, Draw, Randomization, RefereeBatch,
+};
+use frob_fsim::referee::profile::ProfileRow;
+use frob_fsim::referee::scene::{
+    FLOOR_PRIORITY, SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneOptions, SceneRobot,
+};
+use frob_fsim::referee::{Rational, RefereeRefusalKind};
+
+use super::referee::{
+    Begun, Produced, RunIdentity, bad_input, begin, foundation_pin, peek_existing, reduced,
+    steps_of,
+};
+use super::scene;
+use super::stack_guard::{num, object, stack_identity_tree, text, unmapped};
+use super::{DESIGNS, HandlerFault, is_robot_file, unavailable};
+use crate::dispatch::{DispatchCx, HandlerContext, Preflight, ResolvedRequest};
+use crate::envelope::{Envelope, RefusalFields, Tree};
+use crate::envelope_meter::local::checked_batch_workers;
+use crate::handlers::documents;
+
+struct Model {
+    name: String,
+    id: String,
+    body: scene::RobotInput,
+    g1: bool,
+}
+
+impl Model {
+    fn read(root: &Path, design: &str, world_supplied: bool) -> Result<Self, HandlerFault> {
+        let robot = SceneRobot::ALL.into_iter().find(|r| r.as_str() == design);
+        let body = if let Some(robot) = robot {
+            scene::RobotInput::catalog(robot)?
+        } else if is_robot_file(design) {
+            let opened = crate::handlers::design::open(root, design, "design")?;
+            scene::RobotInput::document(opened, world_supplied)?
+        } else {
+            return Err(bad_input("design", design, DESIGNS));
+        };
+        Ok(Self {
+            name: design.to_owned(),
+            id: body.model_id.clone(),
+            body,
+            g1: robot == Some(SceneRobot::G1),
+        })
+    }
+
+    fn load(
+        &self,
+        floor: Option<f64>,
+        hold: Option<&str>,
+        draw: Draw,
+        profile: &ProfileRow,
+    ) -> Result<scene::Prepared, HandlerFault> {
+        let options = SceneOptions {
+            profile: profile.profile.clone(),
+            ..SceneOptions::default()
+        };
+        self.body.prepare_draw(floor, hold, &options, Some(draw))
+    }
+}
+
+fn digest(tree: &Tree) -> Result<Blake3, HandlerFault> {
+    Ok(hash_blob(tree.to_canonical().map_err(unmapped)?.as_bytes()))
+}
+
+fn interval(v: [f64; 2]) -> Tree {
+    Tree::Arr(v.into_iter().map(num).collect())
+}
+
+fn settings(r: Randomization) -> Tree {
+    object([
+        ("friction_scale", interval(r.friction_scale)),
+        ("mass_scale", interval(r.mass_scale)),
+        ("velocity_delta", interval(r.velocity_delta)),
+    ])
+}
+
+/// The batch accepts only the randomization subset of frob.task/1. In particular
+/// it must never accept and silently discard another task's success conditions.
+fn read_task(root: &Path, task: Option<&str>) -> Result<(Randomization, Tree), HandlerFault> {
+    let Some(path) = task else {
+        return Ok((Randomization::default(), Tree::Null));
+    };
+    if !path.ends_with(".ftask") {
+        return Err(bad_input("task", path, "a relative .ftask file"));
+    }
+    let file = documents::read_from(&documents::project(root, "task")?, path, "task")?;
+    parse_task(path, file.as_bytes())
+}
+
+fn parse_task(path: &str, file: &[u8]) -> Result<(Randomization, Tree), HandlerFault> {
+    let expected = "frob.task/1, the three false authorization flags and a randomization block";
+    let invalid = |why: &str| bad_input("task", why, expected);
+    let doc = Tree::parse(file).map_err(|e| invalid(&e.message))?;
+    if doc.get("schema").and_then(Tree::as_str) != Some("frob.task/1")
+        || doc.as_object().is_none_or(|obj| obj.len() != 5)
+        || [
+            "execution_authorized",
+            "hardware_safety_signoff",
+            "sim_to_real_certified",
+        ]
+        .iter()
+        .any(|k| doc.get(k).and_then(Tree::as_bool) != Some(false))
+    {
+        return Err(invalid(path));
+    }
+    let block = doc
+        .get("randomization")
+        .and_then(Tree::as_object)
+        .ok_or_else(|| invalid("missing randomization block"))?;
+    let mut ranges = Randomization::default();
+    for (field, value) in block {
+        let target = match field.as_str() {
+            "friction_scale" => &mut ranges.friction_scale,
+            "mass_scale" => &mut ranges.mass_scale,
+            "velocity_delta" => &mut ranges.velocity_delta,
+            _ => {
+                return Err(bad_input(
+                    "task",
+                    field,
+                    "friction_scale, mass_scale or velocity_delta",
+                ));
+            }
+        };
+        let bad_range = || bad_input("task", field, "a pair [low, high] of finite numbers");
+        let Some([lo, hi]) = value.as_array() else {
+            return Err(bad_range());
+        };
+        *target = [
+            lo.as_f64().ok_or_else(bad_range)?,
+            hi.as_f64().ok_or_else(bad_range)?,
+        ];
+    }
+    ranges.validate().map_err(|e| {
+        bad_input(
+            "task",
+            &e.reason,
+            "finite ordered ranges and positive multipliers",
+        )
+    })?;
+    Ok((ranges, text(format!("task:{}", digest(&doc)?))))
+}
+
+struct Plan {
+    models: Vec<Model>,
+    model_id: String,
+    manifest: Tree,
+    run_digest: Blake3,
+    seed: u64,
+    first: u32,
+    per: u32,
+    workers: usize,
+    floor: Option<f64>,
+    hold: Option<String>,
+    ranges: Randomization,
+    profile: &'static ProfileRow,
+    h: Rational,
+    ticks: u64,
+    ledger: PathBuf,
+    argv: Tree,
+    bad_control: Option<usize>,
+}
+
+impl Plan {
+    fn run_identity(&self) -> RunIdentity<'_> {
+        RunIdentity {
+            digest: self.run_digest,
+            model_id: &self.model_id,
+            seed: self.seed,
+            stack: BUILT_UNDER,
+        }
+    }
+}
+
+fn command(
+    args: &Tree,
+    models: &[Model],
+    per: u32,
+    seed: u64,
+    seconds: &str,
+    profile: &str,
+) -> Tree {
+    let mut argv = vec![text("frob"), text("sim"), text("run")];
+    if args.get("designs").is_some() {
+        for m in models {
+            argv.extend([text("--designs"), text(&m.name)]);
+        }
+        argv.extend([text("--worlds-per-design"), text(per)]);
+    } else {
+        argv.extend([text(&models[0].name), text("--worlds"), text(per)]);
+    }
+    argv.extend([
+        text("--tier"),
+        text("batch-cpu"),
+        text("--seed"),
+        text(seed),
+        text("--seconds"),
+        text(seconds),
+        text("--contact-profile"),
+        text(profile),
+    ]);
+    if let Some(world) = args.get("world_addr").and_then(Tree::as_int53) {
+        argv.extend([text("--world-addr"), text(world)]);
+    }
+    for key in ["task", "scene", "hold"] {
+        if let Some(value) = args.get(key).and_then(Tree::as_str) {
+            argv.extend([text(format!("--{key}")), text(value)]);
+        }
+    }
+    argv.push(text("--json"));
+    Tree::Arr(argv)
+}
+
+fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
+    let string = |k| args.get(k).and_then(Tree::as_str);
+    let names = match (
+        string("design"),
+        args.get("designs").and_then(Tree::as_array),
+    ) {
+        (Some(single), None) => vec![single],
+        (None, Some(list)) if !list.is_empty() => list
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .ok_or_else(|| bad_input("designs", "non-string", DESIGNS))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => {
+            return Err(bad_input(
+                "designs",
+                "missing or conflicting",
+                "one positional design or --designs",
+            ));
+        }
+    };
+    let field = if args.get("designs").is_some() {
+        "worlds_per_design"
+    } else {
+        "worlds"
+    };
+    let count = args.get(field).and_then(Tree::as_int53).unwrap_or(1);
+    let per = u32::try_from(count)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| bad_input(field, &count.to_string(), "a positive u32 world count"))?;
+    let addr = args.get("world_addr").and_then(Tree::as_int53).unwrap_or(0);
+    let first =
+        u32::try_from(addr).map_err(|_| bad_input("world_addr", &addr.to_string(), "a u32"))?;
+    if args.get("world_addr").is_some() && (per != 1 || names.len() != 1) {
+        return Err(bad_input(
+            "world_addr",
+            &addr.to_string(),
+            "one world of one positional design",
+        ));
+    }
+    let seed = string("seed").unwrap_or("0");
+    let seed: u64 = seed
+        .parse()
+        .map_err(|_| bad_input("seed", seed, "a decimal u64 string"))?;
+    let selected = scene::contact_profile(string("contact_profile"))?;
+    let profile = &selected.profile;
+    let seconds = string("seconds").unwrap_or("2");
+    let h = profile.step;
+    let ticks = steps_of(seconds, (u128::from(h.num()), u128::from(h.den())))
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            bad_input(
+                "seconds",
+                seconds,
+                &format!("whole {}/{} s steps", h.num(), h.den()),
+            )
+        })? as u64;
+    let total = u64::from(per).saturating_mul(names.len() as u64);
+    if total.saturating_mul(ticks) > INT53_MAX as u64 {
+        return Err(bad_input(
+            field,
+            &total.to_string(),
+            "a batch with at most int53 world steps",
+        ));
+    }
+    let workers = checked_batch_workers(args, !ledger.exists())
+        .map_err(|r| super::refused("FROB-REF-761", RefusalFields::of(&r)))?;
+    let floor = string("scene").map(scene::floor_friction).transpose()?;
+    let hold = string("hold").map(str::to_owned);
+    let (ranges, task_id) = read_task(root, string("task"))?;
+    let mut ids = BTreeSet::new();
+    let mut models = Vec::new();
+    let mut descriptors = Vec::new();
+    let initial = ranges
+        .draw(WorldAddr::recorded(seed, first, 0))
+        .map_err(unmapped)?;
+    for name in names {
+        let model = Model::read(root, name, floor.is_some())?;
+        if !ids.insert(model.id.clone()) {
+            return Err(bad_input(
+                "designs",
+                name,
+                "distinct robot contents and import formats",
+            ));
+        }
+        let prepared = model.load(floor, hold.as_deref(), initial, selected)?;
+        if prepared.scene.facts().links == 0 {
+            return Err(bad_input("design", name, "a robot with a moving link"));
+        }
+        if prepared.scene.profile().digest() != profile.digest() {
+            return Err(unmapped(
+                "batch scene disagrees with the selected contact profile",
+            ));
+        }
+        descriptors.push(object([
+            ("design_id", text(&model.id)),
+            ("catalog_g1", Tree::Bool(model.g1)),
+        ]));
+        models.push(model);
+    }
+    let argv = command(args, &models, per, seed, seconds, &profile.name);
+    let model_id = format!(
+        "m:{}",
+        digest(&Tree::Arr(ids.into_iter().map(text).collect()))?
+    );
+    // The debug-only invalid control is an input to the experiment, independent
+    // of the three product defects. No non-finite JSON is ever parsed or emitted.
+    #[cfg(feature = "planted")]
+    let bad_control = std::env::var("FROB_BATCH_NONFINITE_AT")
+        .ok()
+        .map(|v| {
+            v.parse::<usize>()
+                .ok()
+                .filter(|i| (*i as u64) < total)
+                .ok_or_else(|| bad_input("FROB_BATCH_NONFINITE_AT", &v, "a slot in this batch"))
+        })
+        .transpose()?;
+    #[cfg(not(feature = "planted"))]
+    let bad_control: Option<usize> = None;
+    // A planted failure must never replay a clean result (or vice versa).
+    #[cfg(feature = "planted")]
+    let mutation = frob_core::planted::active_spec().map_or(Tree::Null, text);
+    #[cfg(not(feature = "planted"))]
+    let mutation = Tree::Null;
+    let manifest = object([
+        ("schema", text("frob.cpu-batch/1")),
+        ("tier", text("batch-cpu")),
+        ("designs", Tree::Arr(descriptors)),
+        ("model_id", text(&model_id)),
+        ("task_id", task_id),
+        ("foundation_pin", text(foundation_pin()?)),
+        ("profile_name", text(&profile.name)),
+        ("profile", text(profile.digest())),
+        ("step", Tree::Arr(vec![num(h.num()), num(h.den())])),
+        ("ticks", num(ticks)),
+        ("hold", hold.as_ref().map_or(Tree::Null, text)),
+        ("servo_full_effort_at", num(SERVO_FULL_EFFORT_AT)),
+        ("servo_damping_time_s", num(SERVO_DAMPING_TIME_S)),
+        ("floor", floor.map_or(Tree::Null, num)),
+        ("floor_priority", num(FLOOR_PRIORITY)),
+        ("seed", text(seed)),
+        ("first_world", num(first)),
+        ("worlds_per_design", num(per)),
+        ("episode", num(0)),
+        ("randomization", settings(ranges)),
+        ("nonfinite_test_slot", bad_control.map_or(Tree::Null, num)),
+        ("mutation", mutation),
+        ("stack", stack_identity_tree(&BUILT_UNDER)),
+        ("execution_authorized", Tree::Bool(false)),
+        ("hardware_safety_signoff", Tree::Bool(false)),
+        ("sim_to_real_certified", Tree::Bool(false)),
+    ]);
+    let run_digest = digest(&manifest)?;
+    Ok(Plan {
+        models,
+        model_id,
+        manifest,
+        run_digest,
+        seed,
+        first,
+        per,
+        workers,
+        floor,
+        hold,
+        ranges,
+        profile: selected,
+        h,
+        ticks,
+        ledger: ledger.to_path_buf(),
+        argv,
+        bad_control,
+    })
+}
+
+pub(super) fn prepare(
+    req: &ResolvedRequest,
+    ctx: &HandlerContext<'_>,
+) -> Result<Preflight, HandlerFault> {
+    if req.common.estimate_only {
+        return Err(unavailable("estimate_only", "true", "false"));
+    }
+    let meter = ctx.meter();
+    let plan = plan(&req.args, Path::new("."), meter.path())?;
+    if let Some(replay) = peek_existing(req, &plan.ledger, &plan.run_identity())? {
+        return Ok(Preflight::Replay(replay));
+    }
+    checked_batch_workers(&req.args, true)
+        .map_err(|r| super::refused("FROB-REF-761", RefusalFields::of(&r)))?;
+    Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
+        finish(cx, req, &plan)
+    })))
+}
+
+fn host_load_one_minute() -> Option<f64> {
+    #[cfg(target_os = "macos")]
+    let raw = {
+        let out = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "vm.loadavg"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8(out.stdout).ok()?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let raw = std::fs::read_to_string("/proc/loadavg").ok()?;
+    raw.trim_start()
+        .trim_start_matches('{')
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+fn draws(plan: &Plan) -> Result<Vec<(WorldAddr, Draw)>, HandlerFault> {
+    let count = plan.models.len() * plan.per as usize;
+    (0..count)
+        .map(|index| {
+            let offset = (index % plan.per as usize) as u32;
+            let address = WorldAddr::recorded(plan.seed, plan.first + offset, 0);
+            let key = if frob_core::planted!(crate::planted::CATALOG, "nc-2872") {
+                WorldAddr::recorded(plan.seed, u32::try_from(index).map_err(unmapped)?, 0)
+            } else {
+                address
+            };
+            Ok((address, plan.ranges.draw(key).map_err(unmapped)?))
+        })
+        .collect()
+}
+
+fn load_input(
+    plan: &Plan,
+    index: usize,
+    (address, draw): (WorldAddr, Draw),
+) -> Result<BatchInput, HandlerFault> {
+    let model = &plan.models[index / plan.per as usize];
+    let prepared = model.load(plan.floor, plan.hold.as_deref(), draw, plan.profile)?;
+    let mut control = prepared.control;
+    if plan.bad_control == Some(index) {
+        let first = control.first_mut().ok_or_else(|| {
+            bad_input(
+                "FROB_BATCH_NONFINITE_AT",
+                "empty control",
+                "a scene with an actuator",
+            )
+        })?;
+        *first = f64::NAN;
+    }
+    Ok(BatchInput {
+        design_id: model.id.clone(),
+        address,
+        scene: prepared.scene,
+        control,
+    })
+}
+
+fn world_answer(row: &BatchRow, draw: Draw) -> Tree {
+    let (status, bad_tick, reason, refusal) = match &row.status {
+        BatchStatus::Completed => ("completed", Tree::Null, Tree::Null, Tree::Null),
+        BatchStatus::Cancelled => ("cancelled", Tree::Null, Tree::Null, Tree::Null),
+        BatchStatus::Quarantined { tick, error } => {
+            ("quarantined", num(tick), text(&error.reason), Tree::Null)
+        }
+        BatchStatus::Refused { tick, error } => {
+            let (observed, required, unit) = match error.kind {
+                RefereeRefusalKind::ContactPair { refused } => (
+                    refused.to_string(),
+                    "0".to_owned(),
+                    "pairs of shapes the engine cannot collide",
+                ),
+                _ => (
+                    error.reason.clone(),
+                    "a scene the referee can step".to_owned(),
+                    "scene",
+                ),
+            };
+            (
+                "refused",
+                num(tick),
+                text(&error.reason),
+                object([
+                    ("code", text("FROB-REF-802")),
+                    ("pointer", text("/design")),
+                    ("observed", text(observed)),
+                    ("required", text(required)),
+                    ("unit", text(unit)),
+                    (
+                        "repair",
+                        text("Use collision shapes the referee can step. Run frob sim run --help."),
+                    ),
+                ]),
+            )
+        }
+    };
+    object([
+        ("design_id", text(&row.design_id)),
+        ("seed", text(row.address.run_seed)),
+        ("world", num(row.address.world)),
+        ("episode", num(row.address.episode)),
+        ("status", text(status)),
+        ("first_bad_tick", bad_tick),
+        ("reason", reason),
+        ("refusal", refusal),
+        ("steps", num(row.steps)),
+        ("contacts", num(row.contacts)),
+        (
+            "first_floor_friction",
+            row.first_floor_friction.map_or(Tree::Null, num),
+        ),
+        ("friction_scale", num(draw.friction_scale())),
+        ("mass_scale", num(draw.mass_scale())),
+        ("initial_digest", text(&row.initial_digest)),
+        ("terminal_digest", text(&row.terminal_digest)),
+        (
+            "final_state_digest",
+            if row.status == BatchStatus::Completed {
+                text(&row.terminal_digest)
+            } else {
+                Tree::Null
+            },
+        ),
+    ])
+}
+
+fn chunk(index: usize, steps: u64, answer: &Tree) -> Result<Tree, HandlerFault> {
+    Ok(object([
+        ("index", num(index)),
+        ("tick_range", Tree::Arr(vec![num(0), num(steps)])),
+        ("state_digest", text(digest(answer)?)),
+    ]))
+}
+
+/// A stored response cannot turn an incomplete population into a successful
+/// replay or switch evidence tier by dropping the batch member.
+pub(super) fn verify_replay(args: &Tree, result: &Tree) -> Result<(), HandlerFault> {
+    let requested = args.get("tier").and_then(Tree::as_str) == Some("batch-cpu");
+    let invalid =
+        || unmapped("stored batch disagrees with the requested tier, population or world digests");
+    if result.get("batch").is_some() != requested {
+        return Err(invalid());
+    }
+    let Some(batch) = result.get("batch") else {
+        return Ok(());
+    };
+    let profile = scene::contact_profile(args.get("contact_profile").and_then(Tree::as_str))?;
+    let recorded = batch.get("contact_profile").ok_or_else(invalid)?;
+    if recorded.get("name") != Some(&text(&profile.profile.name))
+        || recorded.get("digest") != Some(&text(profile.profile.digest()))
+    {
+        return Err(invalid());
+    }
+    let rows = batch
+        .get("rows")
+        .and_then(Tree::as_array)
+        .ok_or_else(invalid)?;
+    let chunks = result.get("chunks").ok_or_else(invalid)?;
+    let parts = chunks.as_array().ok_or_else(invalid)?;
+    let models = args.get("designs").and_then(Tree::as_array);
+    let key = if models.is_some() {
+        "worlds_per_design"
+    } else {
+        "worlds"
+    };
+    let per = usize::try_from(args.get(key).and_then(Tree::as_int53).unwrap_or(1))
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(invalid)?;
+    let first = usize::try_from(args.get("world_addr").and_then(Tree::as_int53).unwrap_or(0))
+        .map_err(|_| invalid())?;
+    let seed = args.get("seed").and_then(Tree::as_str).unwrap_or("0");
+    let designs = batch
+        .get("designs")
+        .and_then(Tree::as_array)
+        .ok_or_else(invalid)?;
+    if designs.len() != models.map_or(1, <[Tree]>::len)
+        || rows.is_empty()
+        || Some(rows.len()) != per.checked_mul(designs.len())
+        || rows.len() != parts.len()
+        || batch.get("worlds_per_design") != Some(&num(per))
+        || batch.get("population") != Some(&num(rows.len()))
+        || result.get("final_state_digest") != Some(&text(digest(chunks)?))
+    {
+        return Err(invalid());
+    }
+    let states = ["completed", "quarantined", "refused", "cancelled"];
+    let mut totals = [0_usize; 4];
+    let mut steps = 0_u64;
+    for (i, (row, part)) in rows.iter().zip(parts).enumerate() {
+        let model = &designs[i / per];
+        let name = models.map_or_else(|| args.get("design"), |names| names.get(i / per));
+        if model.get("design") != name
+            || model.get("design_id").is_none()
+            || model.get("design_id") != row.get("design_id")
+            || row.get("world") != Some(&num(first.checked_add(i % per).ok_or_else(invalid)?))
+            || row.get("seed").and_then(Tree::as_str) != Some(seed)
+            || row.get("episode") != Some(&num(0))
+        {
+            return Err(invalid());
+        }
+        let n = row
+            .get("steps")
+            .and_then(Tree::as_int53)
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or_else(invalid)?;
+        let status = row
+            .get("status")
+            .and_then(Tree::as_str)
+            .ok_or_else(invalid)?;
+        let bucket = states
+            .iter()
+            .position(|s| *s == status)
+            .ok_or_else(invalid)?;
+        totals[bucket] += 1;
+        steps = steps.checked_add(n).ok_or_else(invalid)?;
+        // Members come back from the store in canonical order.
+        if !part.same_value(&chunk(i, n, row)?) {
+            return Err(invalid());
+        }
+    }
+    if result.get("steps") != Some(&num(steps))
+        || states
+            .iter()
+            .zip(totals)
+            .any(|(k, v)| batch.get(k) != Some(&num(v)))
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn finish(cx: &DispatchCx, req: &ResolvedRequest, plan: &Plan) -> Result<Envelope, HandlerFault> {
+    let run = plan.run_identity();
+    let record = match begin(req, &plan.ledger, &run)? {
+        Begun::Replayed(answer) => return Ok(*answer),
+        Begun::New(record) => record,
+    };
+    let trace = m0::new_trace(m0::unix_ms()).map_err(unmapped)?;
+    let load = host_load_one_minute();
+    let wall = Instant::now();
+    let draws = draws(plan)?;
+    let engine =
+        RefereeBatch::new(draws.len(), plan.workers).map_err(|e| scene::fault("designs", &e))?;
+    let measured = engine
+        .run(
+            plan.h,
+            plan.ticks,
+            |i| load_input(plan, i, draws[i]),
+            || cx.is_cancelled(),
+        )
+        .map_err(|error| match error {
+            BatchError::Load(fault) => fault,
+            BatchError::Referee(error) => scene::fault("design", &error),
+        })?;
+    let elapsed = wall.elapsed().as_secs_f64();
+    let stepping = measured.stepping.as_secs_f64();
+    let rows = measured.rows;
+    if rows.len() != draws.len() || rows.is_empty() {
+        return Err(unmapped(
+            "batch returned a different population than it admitted",
+        ));
+    }
+    let run_id = format!("r:{}", run.digest);
+    let mut steps = 0_u64;
+    let mut contacts = 0_u64;
+    let mut completed = 0_usize;
+    let mut quarantined = 0_usize;
+    let mut refused = 0_usize;
+    let mut cancelled = 0_usize;
+    let mut answers = Vec::new();
+    let mut episodes = Vec::new();
+    let mut chunks = Vec::new();
+    for (i, (row, (address, draw))) in rows.iter().zip(draws).enumerate() {
+        if row.address != address || row.design_id != plan.models[i / plan.per as usize].id {
+            return Err(unmapped("batch reordered the requested design or address"));
+        }
+        steps += row.steps;
+        contacts += row.contacts;
+        match &row.status {
+            BatchStatus::Completed => completed += 1,
+            BatchStatus::Refused { .. } => refused += 1,
+            BatchStatus::Quarantined { .. } => quarantined += 1,
+            BatchStatus::Cancelled => cancelled += 1,
+        }
+        let answer = world_answer(row, draw);
+        let key = format!(
+            "{run_id}/{}/{}/{}",
+            row.design_id, row.address.world, row.address.episode
+        );
+        let episode = object([
+            ("run_id", text(&run_id)),
+            ("model_id", text(&row.design_id)),
+            ("world", num(row.address.world)),
+            ("episode", num(row.address.episode)),
+            ("seed", text(row.address.run_seed)),
+            ("stack", stack_identity_tree(&run.stack)),
+            ("result", answer.clone()),
+        ])
+        .to_canonical()
+        .map_err(unmapped)?;
+        episodes.push((key, episode));
+        // One chunk per addressed world. Include the terminal status in the
+        // comparison digest so a missing solve cannot reproduce a success.
+        chunks.push(chunk(i, row.steps, &answer)?);
+        answers.push(answer);
+    }
+    let population = if frob_core::planted!(crate::planted::CATALOG, "nc-2873") {
+        rows.len() - quarantined
+    } else {
+        rows.len()
+    };
+    let mut findings = Vec::new();
+    for (code, n) in [
+        ("world-quarantined", quarantined),
+        ("world-refused", refused),
+        ("cancelled", cancelled),
+    ] {
+        if n > 0 {
+            findings.push(object([("code", text(code)), ("count", num(n))]));
+        }
+    }
+    let (n, d) = reduced(
+        u128::from(steps) * u128::from(plan.h.num()),
+        u128::from(plan.h.den()),
+    )
+    .unwrap_or((0, 1));
+    let final_digest = digest(&Tree::Arr(chunks.clone()))?.to_hex();
+    let profile = plan.profile;
+    let designs = plan
+        .models
+        .iter()
+        .map(|m| object([("design", text(&m.name)), ("design_id", text(&m.id))]))
+        .collect();
+    let rate = (stepping > 0.0).then(|| num(steps as f64 / stepping));
+    let batch = object([
+        ("designs", Tree::Arr(designs)),
+        ("population", num(population)),
+        ("completed", num(completed)),
+        ("quarantined", num(quarantined)),
+        ("refused", num(refused)),
+        ("cancelled", num(cancelled)),
+        ("worlds_per_design", num(plan.per)),
+        (
+            "step_s",
+            Tree::Arr(vec![num(plan.h.num()), num(plan.h.den())]),
+        ),
+        ("ticks_per_world", num(plan.ticks)),
+        ("workers", num(plan.workers)),
+        ("contacts", num(contacts)),
+        ("wall_s", num(elapsed)),
+        ("loading_wall_s", num(measured.loading.as_secs_f64())),
+        ("stepping_wall_s", num(stepping)),
+        ("world_steps_per_second", rate.unwrap_or(Tree::Null)),
+        ("load_average_1m", load.map_or(Tree::Null, num)),
+        ("randomization", settings(plan.ranges)),
+        (
+            "contact_profile",
+            object([
+                ("name", text(&profile.profile.name)),
+                ("digest", text(profile.profile.digest())),
+                ("failing_laws", scene::strings(&profile.failing_laws)),
+                ("defects", scene::strings(&profile.defects)),
+            ]),
+        ),
+        ("rows", Tree::Arr(answers)),
+    ]);
+    let produced = Produced {
+        source: None,
+        trace,
+        end_ms: m0::unix_ms(),
+        steps: steps as i64,
+        cancelled: cancelled > 0,
+        sim_seconds: Tree::Arr(vec![num(n), num(d)]),
+        chunks,
+        final_digest: &final_digest,
+        observables: object([("population", num(population)), ("contacts", num(contacts))]),
+        findings,
+    };
+    let run_row = |state: &str| {
+        object([
+            ("run_id", text(&run_id)),
+            ("manifest_hash", text(run.digest)),
+            ("manifest", plan.manifest.clone()),
+            ("stack", stack_identity_tree(&run.stack)),
+            ("state", text(state)),
+        ])
+        .to_canonical()
+    };
+    record.commit_with_rows(req, &run, produced, &episodes, run_row, |recorded| {
+        object([
+            ("run", text(&run_id)),
+            ("trace", text(trace)),
+            ("final_state_digest", text(&final_digest)),
+            ("chunks", recorded.chunks),
+            ("steps", num(steps)),
+            ("sim_seconds", recorded.sim_seconds),
+            ("oracle_match", text("no-fixture")),
+            ("rollout_match", text("no-fixture")),
+            (
+                "outcome",
+                text(if cancelled > 0 {
+                    "cancelled"
+                } else {
+                    "completed"
+                }),
+            ),
+            ("reproduced", Tree::Bool(recorded.reproduced)),
+            ("recorded_command", plan.argv.clone()),
+            ("execution_authorized", Tree::Bool(false)),
+            ("hardware_safety_signoff", Tree::Bool(false)),
+            ("sim_to_real_certified", Tree::Bool(false)),
+            ("batch", batch),
+            ("findings", recorded.findings),
+        ])
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TASK: &str = r#"{
+      "schema":"frob.task/1","execution_authorized":false,
+      "hardware_safety_signoff":false,"sim_to_real_certified":false,
+      "randomization":{"mass_scale":[1,1],"friction_scale":[0.25,0.75]}
+    }"#;
+
+    #[test]
+    fn batch_binds_the_opened_design_and_preserves_its_draw_across_a_file_edit() {
+        use std::fs;
+        let trace = m0::new_trace(m0::unix_ms()).unwrap();
+        let root = std::env::temp_dir().join(format!("frob-batch-document-{trace}"));
+        fs::create_dir(&root).unwrap();
+        let save = |name: &str, bytes: &[u8]| fs::write(root.join(name), bytes).unwrap();
+        let (xml, _) = SceneRobot::Quadruped12.file();
+        save("quad.mjcf", xml.as_bytes());
+        let doc = crate::handlers::design::open(&root, "quad.mjcf", "design")
+            .unwrap()
+            .design;
+        let edited = doc.edited(&[("control_period", "15ms")]).unwrap().0;
+        assert_ne!(doc.id().unwrap(), edited.id().unwrap());
+        assert_eq!(doc.source(), edited.source());
+        save("quad.fbot", doc.canonical_bytes().unwrap().as_bytes());
+        let args = Tree::parse(br#"{"tier":"batch-cpu","design":"quad.fbot","worlds":2,"seed":"1","seconds":"0.02","scene":"flat:0.5","workers":1}"#).unwrap();
+        let ledger = root.join("test.db");
+        let first = plan(&args, &root, &ledger).unwrap();
+        let original = Model::read(&root, "quad.mjcf", true).unwrap();
+        assert_eq!(first.models[0].id, original.id);
+        save("quad.fbot", edited.canonical_bytes().unwrap().as_bytes());
+        let next = plan(&args, &root, &ledger).unwrap();
+        assert_ne!(first.model_id, next.model_id);
+        assert_ne!(first.run_digest, next.run_digest);
+        let draws = draws(&first).unwrap();
+        let rows = RefereeBatch::new(draws.len(), first.workers)
+            .unwrap()
+            .run(
+                first.h,
+                first.ticks,
+                |i| load_input(&first, i, draws[i]),
+                || false,
+            )
+            .unwrap()
+            .rows;
+        assert_eq!(rows.len(), 2);
+        for (row, (_, draw)) in rows.iter().zip(draws) {
+            assert_eq!(row.design_id, original.id);
+            let mut solo = original
+                .load(first.floor, None, draw, first.profile)
+                .unwrap();
+            assert_eq!(row.initial_digest, solo.scene.state_digest());
+            for _ in 0..first.ticks {
+                solo.scene.step(&solo.control, first.h).unwrap();
+            }
+            assert_eq!(row.status, BatchStatus::Completed);
+            assert_eq!(row.terminal_digest, solo.scene.state_digest());
+        }
+    }
+
+    #[test]
+    fn batch_replay_refuses_changed_tier_denominator_status_or_digest() {
+        let args = object([
+            ("tier", text("batch-cpu")),
+            ("workers", num(4)),
+            ("design", text("g1")),
+            ("world_addr", num(9)),
+        ]);
+        let model = object([("design", text("g1")), ("design_id", text("m:example"))]);
+        let answer = object([
+            ("steps", num(3)),
+            ("status", text("completed")),
+            ("world", num(9)),
+            ("seed", text("0")),
+            ("episode", num(0)),
+            ("design_id", text("m:example")),
+        ]);
+        let chunks = Tree::Arr(vec![chunk(0, 3, &answer).unwrap()]);
+        let profile = &scene::contact_profile(None).unwrap().profile;
+        let result = object([
+            ("steps", num(3)),
+            ("final_state_digest", text(digest(&chunks).unwrap())),
+            ("chunks", chunks),
+            (
+                "batch",
+                object([
+                    (
+                        "contact_profile",
+                        object([
+                            ("name", text(&profile.name)),
+                            ("digest", text(profile.digest())),
+                        ]),
+                    ),
+                    ("designs", Tree::Arr(vec![model])),
+                    ("worlds_per_design", num(1)),
+                    ("rows", Tree::Arr(vec![answer])),
+                    ("population", num(1)),
+                    ("completed", num(1)),
+                    ("quarantined", num(0)),
+                    ("refused", num(0)),
+                    ("cancelled", num(0)),
+                ]),
+            ),
+        ]);
+        let stored = result.to_canonical().unwrap();
+        let roundtrip = Tree::parse(stored.as_bytes()).unwrap();
+        verify_replay(&args, &roundtrip).unwrap();
+        let solo = object([("tier", text("referee"))]);
+        assert!(verify_replay(&solo, &roundtrip).is_err());
+        assert!(verify_replay(&args, &Tree::Null).is_err());
+        let altered = stored.as_str().replace(&profile.digest(), "wrong-profile");
+        assert_ne!(altered, stored.as_str());
+        assert!(verify_replay(&args, &Tree::parse(altered.as_bytes()).unwrap()).is_err());
+        for (old, new) in [
+            (r#""population":1"#, r#""population":0"#),
+            (r#""completed":1"#, r#""completed":0"#),
+            (r#""world":9"#, r#""world":8"#),
+            (r#""status":"completed""#, r#""status":"refused""#),
+            (r#""tick_range":[0,3]"#, r#""tick_range":[1,3]"#),
+        ] {
+            let bad = stored.as_str().replace(old, new);
+            assert_ne!(bad, stored.as_str());
+            assert!(verify_replay(&args, &Tree::parse(bad.as_bytes()).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn batch_task_binds_the_canonical_document_and_defaults_only_missing_ranges() {
+        let (ranges, id) = parse_task("a.ftask", TASK.as_bytes()).unwrap();
+        assert_eq!(
+            ranges,
+            Randomization {
+                mass_scale: [1.0; 2],
+                friction_scale: [0.25, 0.75],
+                velocity_delta: Randomization::default().velocity_delta,
+            }
+        );
+        let same = TASK.replace([' ', '\n'], "");
+        assert_eq!(
+            parse_task("b.ftask", same.as_bytes()).unwrap(),
+            (ranges, id.clone())
+        );
+        let other = TASK.replace("0.25", "0.5");
+        assert_ne!(parse_task("a.ftask", other.as_bytes()).unwrap().1, id);
+        assert_eq!(
+            read_task(Path::new("."), None).unwrap(),
+            (Randomization::default(), Tree::Null)
+        );
+    }
+
+    #[test]
+    fn batch_task_refuses_bad_ranges_authority_and_unimplemented_task_fields() {
+        for bad in [
+            TASK.replace("[1,1]", "[2,1]"),
+            TASK.replace("[1,1]", "[0,1]"),
+            TASK.replace("[1,1]", "[1]"),
+            TASK.replace("[1,1]", r#"["one",1]"#),
+            TASK.replace("friction_scale", "friction_sacle"),
+            TASK.replace("frob.task/1", "frob.task/2"),
+            TASK.replace(r#""execution_authorized":false,"#, ""),
+            TASK.replace("false", "true"),
+            TASK.replace(r#""randomization":"#, r#""score":0,"randomization":"#),
+        ] {
+            assert!(
+                matches!(
+                    parse_task("bad.ftask", bad.as_bytes()),
+                    Err(HandlerFault::Refused { code, .. }) if code == "FROB-REF-802"
+                ),
+                "{bad}"
+            );
+        }
+    }
+}

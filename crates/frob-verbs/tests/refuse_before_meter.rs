@@ -96,7 +96,7 @@ fn bad_request_for(entry: &VerbEntry) -> Request {
     match entry.name {
         "sim.run" => {
             set_field(&mut args, "design", Tree::Str("g1".to_owned()));
-            set_field(&mut args, "tier", Tree::Str("batch-cpu".to_owned()));
+            set_field(&mut args, "tier", Tree::Str("gpu-cuda".to_owned()));
         }
         "sim.replay" => {
             args = Tree::Obj(vec![
@@ -256,6 +256,11 @@ fn every_linked_run_verb_refusal_leaves_store_directory_empty() {
         r#"{"design":"g1","tier":"referee","worlds":2}"#,
         r#"{"design":"../outside.xml","tier":"referee"}"#,
         r#"{"design":"quadruped-12","tier":"referee","scene":"flat"}"#,
+        r#"{"design":"g1","tier":"batch-cpu","workers":9}"#,
+        r#"{"designs":["g1","quadruped-12"],"tier":"batch-cpu","scene":"flat"}"#,
+        r#"{"design":"g1","tier":"batch-cpu","task":"../outside.ftask"}"#,
+        r#"{"design":"g1","tier":"batch-cpu","seconds":"0.0001"}"#,
+        r#"{"design":"g1","tier":"batch-cpu","worlds":9007199254740991}"#,
     ];
     for (idx, body) in sim_cases.iter().enumerate() {
         let (dir, store) = empty_store_dir(&format!("sim-case-{idx}"));

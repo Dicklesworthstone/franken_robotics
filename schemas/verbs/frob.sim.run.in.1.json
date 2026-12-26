@@ -3,11 +3,24 @@
   "$id": "frob.sim.run.in/1",
   "type": "object",
   "x-frob-cli": {"positional": ["design"]},
-  "required": ["design", "tier"],
+  "required": ["tier"],
+  "oneOf": [{"required": ["design"]}, {"required": ["designs"]}],
+  "allOf": [
+    {"if": {"required": ["designs"]}, "then": {"not": {"required": ["worlds"]}}},
+    {"if": {"required": ["worlds_per_design"]}, "then": {"required": ["designs"]}},
+    {"if": {"required": ["world_addr"]}, "then": {"required": ["design"], "properties": {"worlds": {"const": 1}}}},
+    {"if": {"properties": {"tier": {"const": "batch-cpu"}}},
+     "then": {"not": {"anyOf": [{"required": ["controller"]}, {"required": ["perturb_ulp"]}]}},
+     "else": {"not": {"anyOf": [{"required": ["designs"]}, {"required": ["workers"]}, {"required": ["world_addr"]}, {"required": ["worlds_per_design"]}]}}}
+  ],
   "properties": {
-    "design": {"type": "string", "minLength": 1, "description": "g1, quadruped-12, or a relative path to a .fbot, MJCF (.xml or .mjcf), or .urdf file. With controller and task, use the two-latch and quad-sym fixtures."},
+    "design": {"type": "string", "minLength": 1, "x-frob-positional-only": true, "description": "g1, quadruped-12, or a relative path to a .fbot, MJCF (.xml or .mjcf), or .urdf file. With controller and task, use the two-latch and quad-sym fixtures."},
+    "designs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "Batch CPU catalog names or robot files. Repeat --designs or separate entries with commas. Exclusive with the positional design and --worlds."},
+    "worlds_per_design": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 1, "x-frob-default-if-present": "designs", "description": "Draw these same world addresses for each item of --designs. Defaults to one."},
+    "world_addr": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0, "maximum": 4294967295, "description": "Re-run one positional design at this index of the seed, with one world."},
+    "workers": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "maximum": 512, "x-frob-operator-only": true, "x-frob-delivery-only": true, "description": "Batch CPU workers, outside run identity. E0 admits 1 to 8. Defaults to available cores up to 8."},
     "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Supply the matching design and task. Omit scene and hold because the fixture sets both the world and the initial pose."},
-    "task": {"type": "string", "minLength": 1},
+    "task": {"type": "string", "minLength": 1, "description": "Registered fixture task on the referee. On batch-cpu, a relative .ftask with a randomization block. Each of friction_scale and mass_scale defaults to [0.95,1.05], velocity_delta to [-0.01,0.01] in m/s or rad/s."},
     "tier": {"enum": ["referee", "batch-cpu", "gpu-cuda", "gpu-metal"]},
     "scene": {"type": "string", "pattern": "^flat(:(0|[1-9][0-9]*)([.][0-9]+)?)?$", "description": "flat adds a level floor under the robot's lowest point. Its sliding friction defaults to 0.8. Use flat:0.4 to request 0.4. Robot materials of priority 1 share the decision and higher priorities override it. Templates default to flat. A named world replaces a robot file's fixed surroundings. Omit scene to keep them."},
     "hold": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "For a robot scene, start in and hold home or a comma-separated list of joint=value pairs in rad or m. Unnamed joints start at 0. Without hold the joints are loose and the file's controls stay at 0. Omit hold for controller fixtures."},
@@ -18,10 +31,10 @@
       "description": "Exact positive decimal or fraction in seconds. Use whole 1/480 s steps for g1 with neither scene nor hold. Robot scenes use the contact profile's step, reported in scene.step_s. Any change to the file's timestep appears in import_loss. Controller fixtures run for one second and require a cap of at least one second in whole 1/480 s steps."
     },
     "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
-    "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 1},
-    "perturb_ulp": {"const": "q0"},
-    "contact_profile": {"enum": ["mjcf-silent", "round-newton", "round-newton-impratio100", "round-pgs-noslip", "round-newton-impratio100-stiff", "round-pgs-noslip-stiff"], "description": "Contact settings to solve with, a profile of registries/contact_profiles.toml. Without it, the registry's default. Only a robot scene takes it: a robot file, quadruped-12, or g1 with scene or hold."}
+    "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "default": 1, "x-frob-default-if-present": "design"},
+    "contact_profile": {"enum": ["mjcf-silent", "round-newton", "round-newton-impratio100", "round-pgs-noslip", "round-newton-impratio100-stiff", "round-pgs-noslip-stiff"], "description": "Contact settings to solve with, a profile of registries/contact_profiles.toml. Without it, the registry's default. Applies to every world of a batch or to a single robot scene."},
+    "perturb_ulp": {"const": "q0"}
   },
   "additionalProperties": false,
-  "examples": [{"design": "g1", "tier": "referee"}, {"design": "g1", "tier": "referee", "scene": "flat", "hold": "home"}]
+  "examples": [{"design": "g1", "tier": "referee"}, {"design": "g1", "tier": "referee", "scene": "flat", "hold": "home"}, {"designs":["g1","quadruped-12"],"tier":"batch-cpu","worlds_per_design":2,"workers":2,"seed":"33","seconds":"0.24","hold":"home"}]
 }

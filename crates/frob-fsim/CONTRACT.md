@@ -37,10 +37,11 @@ defects for negative controls, refused in release builds).
 - RC2-10 defines the engine-independent rigid body and component data in `model`. Its MJCF export carries explicit link inertias, a named payload mount, and collision geometry with no priority override. With `referee`, `scene::document::Source` resolves relative XML includes through a caller-supplied reader. It loads external meshes by supplied bytes, reports fixed surroundings, and excludes them when a world is supplied.
 
 - Slice of required runtime groups `&[Group]` passed to `require(...)`.
-- Compile-time Cargo feature flags (`default`, per-group features, `optimize-race`, `mode-inproc`, `mode-remote`, `conformance`).
+- Compile-time Cargo feature flags (`default`, per-group features, `optimize-race`, `mode-inproc`, `mode-remote`, `conformance`, `planted`).
 - Compile-time build-identity environment (`FRANKENSIM_DEPGRAPH_RECEIPT` or `FRANKENSIM_DEPGRAPH_SALT`).
 - Trivial analytic inputs supplied internally by the `INT-FSIM-01` smoke entry points.
 - `referee::scene`: the text of an MJCF or URDF file, the friction cone, one control value per control input and an exact rational step.
+- `referee::batch` accepts distinct design and world addresses and a loader. Each of 1 to 8 CPU workers loads, steps and drops one scene at a time. D2 applies to the stepped states. A failed world retains its address, status, first bad tick and last good state digest.
 
 ## Outputs
 

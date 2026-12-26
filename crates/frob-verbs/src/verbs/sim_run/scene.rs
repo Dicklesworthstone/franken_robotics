@@ -22,6 +22,7 @@ use frob_core::canon::CanonicalBytes;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::stack::BUILT_UNDER;
+use frob_fsim::referee::batch::Draw;
 #[cfg(test)]
 use frob_fsim::referee::profile::ContactProfile;
 use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
@@ -578,7 +579,7 @@ struct Totals {
 
 /// The profile `--contact-profile` names, else the registry's default. `sim run` names no laws
 /// (RC2-12, step 4), so every profile of the registry may run; its answer lists the laws it fails.
-fn contact_profile(named: Option<&str>) -> Result<&'static ProfileRow, HandlerFault> {
+pub(super) fn contact_profile(named: Option<&str>) -> Result<&'static ProfileRow, HandlerFault> {
     ContactProfiles::builtin()
         .resolve(named, &[])
         .map_err(|e| match named {
@@ -604,7 +605,7 @@ fn registry_row(name: &str, digest: &str) -> Result<&'static ProfileRow, Handler
         })
 }
 
-fn strings(items: &[String]) -> Tree {
+pub(super) fn strings(items: &[String]) -> Tree {
     Tree::Arr(items.iter().map(text).collect())
 }
 
@@ -650,7 +651,7 @@ pub(in crate::handlers) fn step_length(step_s: f64) -> Result<(i64, i64, Rationa
 }
 
 /// Reject overflow and a positive decimal that underflows to zero.
-fn floor_friction(scene: &str) -> Result<f64, HandlerFault> {
+pub(super) fn floor_friction(scene: &str) -> Result<f64, HandlerFault> {
     if scene == "flat" {
         return Ok(FLOOR_FRICTION);
     }
@@ -680,9 +681,9 @@ enum Body {
 /// Run and replay derive both the model identity and scene from the same
 /// in-memory input. A file could change between two opens. A design may
 /// change without changing its compiled XML (for example a contact edit).
-struct RobotInput {
+pub(super) struct RobotInput {
     name: String,
-    model_id: String,
+    pub(super) model_id: String,
     is_mjcf: bool,
     body: Body,
     canonical: Option<CanonicalBytes>,
@@ -701,7 +702,7 @@ fn model_identity(hash: Blake3, mjcf: bool, id: Option<String>) -> Result<String
 }
 
 impl RobotInput {
-    fn catalog(robot: SceneRobot) -> Result<Self, HandlerFault> {
+    pub(super) fn catalog(robot: SceneRobot) -> Result<Self, HandlerFault> {
         let (xml, is_mjcf) = robot.file();
         Ok(Self {
             name: robot.as_str().to_owned(),
@@ -730,7 +731,10 @@ impl RobotInput {
         })
     }
 
-    fn document(opened: design::Opened, world_supplied: bool) -> Result<Self, HandlerFault> {
+    pub(super) fn document(
+        opened: design::Opened,
+        world_supplied: bool,
+    ) -> Result<Self, HandlerFault> {
         let id = opened.design.id().map_err(design::refuse)?;
         let canonical = opened.design.canonical_bytes().map_err(design::refuse)?;
         let (hash, is_mjcf, body) = if let Some(file) = opened.external {
@@ -772,28 +776,48 @@ impl RobotInput {
         hold: Option<&str>,
         options: &SceneOptions,
     ) -> Result<Prepared, HandlerFault> {
+        self.prepare_draw(floor, hold, options, None)
+    }
+
+    pub(super) fn prepare_draw(
+        &self,
+        floor: Option<f64>,
+        hold: Option<&str>,
+        options: &SceneOptions,
+        draw: Option<Draw>,
+    ) -> Result<Prepared, HandlerFault> {
         match &self.body {
             Body::Xml { text, stands } => {
                 // A compiled family includes the rated payload and, absent a
                 // selected world, stands on a flat surface with default friction.
                 let floor = floor.or_else(|| self.canonical.is_some().then_some(FLOOR_FRICTION));
+                if let Some(draw) = draw {
+                    let scene = draw
+                        .load(text, self.is_mjcf, options)
+                        .map_err(|r| fault("design", &r))?;
+                    return prepare_loaded(scene, *stands, floor, hold, Some(draw));
+                }
                 prepare_with_options(text, self.is_mjcf, *stands, floor, hold, options)
             }
             Body::External(file) => {
-                let scene = file
-                    .source
-                    .load(floor.is_some(), &file.assets, options)
-                    .map_err(|e| bad_input("design", &e, "a robot the referee can load"))?;
-                prepare_loaded(scene, false, floor, hold)
+                let scene = match draw {
+                    Some(draw) => {
+                        file.source
+                            .load_draw(floor.is_some(), &file.assets, options, draw)
+                    }
+                    None => file.source.load(floor.is_some(), &file.assets, options),
+                }
+                .map_err(|e| bad_input("design", &e, "a robot the referee can load"))?;
+                prepare_loaded(scene, false, floor, hold, draw)
             }
         }
     }
 }
 
 /// A scene in its starting pose, and the constant control that goes with it.
-struct Prepared {
-    scene: RefereeScene,
-    control: Vec<f64>,
+pub(super) struct Prepared {
+    pub(super) scene: RefereeScene,
+    pub(super) control: Vec<f64>,
     /// Height, friction and priority of the added floor.
     ground: Option<(f64, f64, i32)>,
     /// Whether servos were added, because the file has no controls of its own.
@@ -830,7 +854,7 @@ fn prepare_with_options(
         RefereeScene::from_urdf(file, options)
     }
     .map_err(|r| fault("design", &r))?;
-    prepare_loaded(scene, stands_as_loaded, floor, hold)
+    prepare_loaded(scene, stands_as_loaded, floor, hold, None)
 }
 
 fn prepare_loaded(
@@ -838,6 +862,7 @@ fn prepare_loaded(
     stands_as_loaded: bool,
     floor: Option<f64>,
     hold: Option<&str>,
+    draw: Option<Draw>,
 ) -> Result<Prepared, HandlerFault> {
     let own_controls = scene.facts().controls.len();
     let mut control = vec![0.0; own_controls];
@@ -880,8 +905,13 @@ fn prepare_loaded(
         }
     }
 
+    if let Some(draw) = draw {
+        draw.apply_velocity(&mut scene)
+            .map_err(|r| fault("task", &r))?;
+    }
     let mut ground = None;
     if let Some(friction) = floor {
+        let friction = friction * draw.map_or(1.0, Draw::friction_scale);
         if scene.has_fixed_shapes() {
             return Err(bad_input(
                 "scene",
@@ -935,7 +965,7 @@ fn joint_values(hold: &str) -> Result<Vec<(&str, f64)>, HandlerFault> {
 }
 
 /// A refusal of the referee as a refusal of the argument that caused it.
-fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
+pub(super) fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
     let mut fields = argument_fields(argument, &refusal.reason);
     match &refusal.kind {
         RefereeRefusalKind::Capacity {

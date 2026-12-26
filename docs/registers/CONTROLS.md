@@ -766,6 +766,9 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2862 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::QuaternionEkf::measure |
 | NC-2863 | GATE-REFLEX-03 | GATE-REFLEX-03 | mutation | M1 | runnable | — | frob-control::estimate::qekf::invariant::dynamics |
 | NC-2871 | KA-776 | INT-FSIM-05 | mutation | M0 | runnable | — | frob-conformance::oracles::planar_chord::sinc |
+| NC-2872 | GATE-KIN-05 | GATE-KIN-05 | mutation | M2 | runnable | — | frob-verbs::handlers::sim_run::batch |
+| NC-2873 | GATE-KIN-05 | GATE-KIN-05 | mutation | M2 | runnable | — | frob-verbs::handlers::sim_run::batch |
+| NC-2874 | GATE-KIN-05 | GATE-KIN-05 | mutation | M2 | runnable | — | frob-fsim::referee::batch |
 | NC-2875 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-design::document::parameter::Parameter::admit |
 | NC-2876 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-design::document::compile::inertia |
 | NC-2877 | GATE-TRAC-01 | GATE-TRAC-01 | mutation | M1 | runnable | — | frob-design::document::compile::block |
@@ -775,4 +778,4 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2891 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2892 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 
-Summary: 769 controls (obligation: 422, runnable: 347; history records: 0).
+Summary: 772 controls (obligation: 422, runnable: 350; history records: 0).

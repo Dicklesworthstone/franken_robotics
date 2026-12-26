@@ -255,6 +255,11 @@ path = "tests/worker.rs"
 required-features = ["referee"]
 
 [[test]]
+name = "batch_equals_solo"
+path = "tests/batch_equals_solo.rs"
+required-features = ["referee"]
+
+[[test]]
 name = "threshold_cart"
 path = "tests/threshold_cart.rs"
 required-features = ["referee"]

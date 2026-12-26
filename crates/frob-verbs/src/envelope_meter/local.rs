@@ -126,11 +126,95 @@ fn duration_wall_s_upper(duration: &str) -> u64 {
     }
 }
 
+#[cfg(feature = "referee")]
+const BATCH_WORKER_BYTES: u64 = GIB / 8;
+
+/// Read the same requested pool width for admission and for the batch runner.
+/// Explicit values are never reduced. The handler refuses values above E0.
+#[cfg(feature = "referee")]
+fn batch_workers(args: &Tree) -> usize {
+    args.get("workers").and_then(Tree::as_int53).map_or_else(
+        || {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(frob_fsim::referee::batch::MAX_WORKERS)
+        },
+        |n| usize::try_from(n).unwrap_or(usize::MAX),
+    )
+}
+
+/// One scene per worker. Charge one load per wave in addition to stepping.
+/// Even a sub-second episode has a nonzero cost, so the wall limit bounds
+/// the number of rows before we allocate the output.
+#[cfg(feature = "referee")]
+fn batch_demand(args: &Tree) -> Demand {
+    let designs = args.get("designs").and_then(Tree::as_array);
+    let field = if designs.is_some() {
+        "worlds_per_design"
+    } else {
+        "worlds"
+    };
+    let per = args.get(field).and_then(Tree::as_int53).unwrap_or(1);
+    let total = (designs.map_or(1, <[Tree]>::len) as u64)
+        .saturating_mul(u64::try_from(per).unwrap_or(u64::MAX));
+    let cores = u32::try_from(batch_workers(args)).unwrap_or(u32::MAX);
+    let waves = total.div_ceil(u64::from(cores.max(1)));
+    let seconds = args.get("seconds").and_then(Tree::as_str).unwrap_or("2");
+    let wave_s = duration_wall_s_upper(seconds)
+        .saturating_sub(60)
+        .saturating_add(1);
+    Demand {
+        scope: "adhoc".into(),
+        machine: machine(),
+        cores,
+        devices: vec![0],
+        memory_bytes: GIB.saturating_add(u64::from(cores).saturating_mul(BATCH_WORKER_BYTES)),
+        wall_s_upper: 60_u64.saturating_add(wave_s.saturating_mul(waves)),
+    }
+}
+
+/// Refuse an excessive width even on retries. A replay needs no new time
+/// reservation, so the wall estimate applies only when a solve is needed.
+#[cfg(feature = "referee")]
+pub(crate) fn checked_batch_workers(args: &Tree, solving: bool) -> Result<usize, Box<Refusal>> {
+    use frob_core::envelope::{needed_class, refused};
+    use frob_core::envelope_escrow::EnvelopeLimits;
+
+    let limits = EnvelopeLimits::e0_default();
+    let demand = batch_demand(args);
+    let pointer = if demand.cores == 0 || demand.cores > limits.cores {
+        "/workers"
+    } else if solving && demand.wall_s_upper > limits.wall_s_per_run {
+        if args.get("designs").is_some() {
+            "/worlds_per_design"
+        } else {
+            "/worlds"
+        }
+    } else {
+        return Ok(demand.cores as usize);
+    };
+    Err(refused(
+        &demand,
+        pointer,
+        format!(
+            "E0 memory={} GiB cores={} devices={} wall={} s, reduce workers or world steps",
+            limits.mem_gib, limits.cores, limits.devices, limits.wall_s_per_run
+        ),
+        needed_class(&demand, 0, registries(None).decision()),
+        None,
+        limits.wall_s_per_run,
+    ))
+}
+
 // Until the device estimator arrives the one-world M0 referee reserves
 // two cores, one device and 1 GiB. Allow one minute of setup and one minute
 // per simulated second. Never round the upper end down to a point estimate.
 fn referee_demand(r: &ResolvedRequest) -> Demand {
     let duration = r.args.get("seconds").and_then(Tree::as_str).unwrap_or("2");
+    #[cfg(feature = "referee")]
+    if r.verb == "sim.run" && r.args.get("tier").and_then(Tree::as_str) == Some("batch-cpu") {
+        return batch_demand(&r.args);
+    }
     let wall_s_upper = if r.verb == "control.symmetry" {
         // The four-contact Jacobian checks use at most 256 implicit
         // steps. Allow a full second per step after ledger setup.
@@ -292,5 +376,27 @@ mod tests {
         assert_eq!(duration_wall_s_upper("-10"), 180);
         assert_eq!(duration_wall_s_upper("1e308"), u64::MAX);
         assert_eq!(duration_wall_s_upper("1e308/1e-10"), u64::MAX);
+    }
+
+    #[cfg(feature = "referee")]
+    #[test]
+    fn batch_capacity_counts_resident_workers_and_charges_each_wave() {
+        use super::{BATCH_WORKER_BYTES, GIB, Tree, batch_demand, checked_batch_workers};
+
+        let args = |worlds, workers| {
+            let json = format!(r#"{{"worlds":{worlds},"workers":{workers},"seconds":"0.24"}}"#);
+            Tree::parse(json.as_bytes()).unwrap()
+        };
+        let many = args(256, 4);
+        let demand = batch_demand(&many);
+        assert_eq!(demand.cores, 4);
+        assert_eq!(demand.memory_bytes, GIB + 4 * BATCH_WORKER_BYTES);
+        assert_eq!(demand.memory_bytes, batch_demand(&args(4, 4)).memory_bytes);
+        assert_eq!(demand.wall_s_upper, 60 + 64 * (15 + 1));
+        assert_eq!(batch_demand(&args(257, 4)).wall_s_upper, 60 + 65 * (15 + 1));
+        assert_eq!(checked_batch_workers(&many, true).unwrap(), 4);
+        assert!(checked_batch_workers(&args(256, 1), true).is_err());
+        assert_eq!(checked_batch_workers(&args(256, 1), false).unwrap(), 1);
+        assert!(checked_batch_workers(&args(256, 9), false).is_err());
     }
 }

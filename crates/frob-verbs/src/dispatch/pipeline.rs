@@ -67,7 +67,16 @@ pub struct InputSchema {
     /// Declared top-level property names (for nearest-parameter edit-distance repairs).
     property_names: Vec<String>,
     /// Declared top-level default values (`properties.<name>.default`).
-    defaults: Vec<(String, Tree)>,
+    defaults: Vec<ArgumentDefault>,
+    /// Top-level controls retained for the handler, excluded from replay identity.
+    delivery_only: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+struct ArgumentDefault {
+    name: String,
+    value: Tree,
+    when_present: Option<String>,
 }
 
 impl InputSchema {
@@ -182,11 +191,41 @@ impl InputSchema {
 
         let mut property_names = Vec::new();
         let mut defaults = Vec::new();
+        let mut delivery_only = BTreeSet::new();
         if let Some(props) = doc.get("properties").and_then(Tree::as_object) {
             for (name, prop_schema) in props {
                 property_names.push(name.clone());
+                let invalid = |marker: &str| PipelineError::InvalidSchema {
+                    verb: entry.name.to_owned(),
+                    reason: format!("invalid {marker} for property {name}"),
+                };
+                if let Some(flag) = prop_schema.get("x-frob-delivery-only")
+                    && flag
+                        .as_bool()
+                        .ok_or_else(|| invalid("x-frob-delivery-only"))?
+                {
+                    delivery_only.insert(name.clone());
+                }
+                let condition = "x-frob-default-if-present";
+                let when_present = prop_schema
+                    .get(condition)
+                    .map(|key| {
+                        key.as_str()
+                            .filter(|&other| {
+                                other != name
+                                    && props.iter().any(|(key, _)| key == other)
+                                    && prop_schema.get("default").is_some()
+                            })
+                            .map(str::to_owned)
+                            .ok_or_else(|| invalid(condition))
+                    })
+                    .transpose()?;
                 if let Some(def) = prop_schema.get("default") {
-                    defaults.push((name.clone(), def.clone()));
+                    defaults.push(ArgumentDefault {
+                        name: name.clone(),
+                        value: def.clone(),
+                        when_present,
+                    });
                 }
             }
         }
@@ -202,6 +241,7 @@ impl InputSchema {
             forbidden_keys,
             property_names,
             defaults,
+            delivery_only,
         })
     }
 
@@ -716,7 +756,15 @@ impl Pipeline {
 
         // Fill defaults only for properties admitted on the selected action.
         let common = entry.common_properties();
-        for (def_name, def_val) in &input_schema.defaults {
+        for default in &input_schema.defaults {
+            let def_name = &default.name;
+            // Evaluate against the submitted object. Defaults cannot enable
+            // other defaults or depend on the schema's property order.
+            if let Some(key) = &default.when_present
+                && arguments.get(key).is_none()
+            {
+                continue;
+            }
             // Controls have one representation. A missing CLI wait remains
             // unbounded instead of acquiring the MCP-only schema wait default.
             if common_controls.contains(def_name.as_str()) {
@@ -730,7 +778,7 @@ impl Pipeline {
                 continue;
             }
             if !resolved_members.iter().any(|(k, _)| k == def_name) {
-                resolved_members.push((def_name.clone(), def_val.clone()));
+                resolved_members.push((def_name.clone(), default.value.clone()));
             }
         }
 
@@ -794,7 +842,17 @@ impl Pipeline {
 
         // Step 5: Digest (canonical serialization covering verb, resolved args, `bound`
         // including every resolved fixture file digest, and semantic common options).
-        let digest = compute_request_digest(entry.name, &resolved_args, &bound, &common_args)?;
+        let mut filtered;
+        let identity_args = if input_schema.delivery_only.is_empty() {
+            &resolved_args
+        } else {
+            filtered = resolved_args.clone();
+            if let Tree::Obj(members) = &mut filtered {
+                members.retain(|(name, _)| !input_schema.delivery_only.contains(name));
+            }
+            &filtered
+        };
+        let digest = compute_request_digest(entry.name, identity_args, &bound, &common_args)?;
 
         let run_tier = determine_run_tier(entry, action.kind, &resolved_args, &self.run_tiers);
 
@@ -940,7 +998,8 @@ fn common_from_arguments(arguments: &Tree, controls: &BTreeSet<&str>) -> CommonA
 /// excludes the lookup key and delivery controls (`sync_wait_ms`, `on_cancel`,
 /// `estimate_only`): changing a wait or cancellation policy must find the same
 /// admitted job, and an estimate submits and binds nothing. The pipeline extracts
-/// the verb's common controls from `args` before calling this function.
+/// common controls and filters top-level `x-frob-delivery-only` properties from
+/// `args` before calling this function. The handler still receives those properties.
 pub fn compute_request_digest(
     verb: &str,
     resolved_args: &Tree,
@@ -980,7 +1039,7 @@ fn determine_run_tier(
         if matches!(tier_s, "cuda" | "metal" | "gpu" | "device" | "fast") {
             return RunTier::Device;
         }
-        if matches!(tier_s, "cpu" | "referee" | "static") {
+        if matches!(tier_s, "cpu" | "referee" | "batch-cpu" | "static") {
             return RunTier::Cpu;
         }
     }
@@ -1217,6 +1276,66 @@ mod tests {
             .and_then(|r| r.get("action"))
             .and_then(Tree::as_str);
         assert_eq!(first_repair, Some("--worlds"));
+    }
+
+    #[test]
+    fn schema_controls_delivery_identity_and_conditional_defaults() {
+        let mut pipe = fixture::synthetic_pipeline();
+        let entry = lookup_in(&pipe.verbs, "design.check").unwrap();
+        let schema = InputSchema::compile_for(
+            entry,
+            r#"{"type":"object","properties":{
+                "parallelism":{"type":"integer","x-frob-delivery-only":true},
+                "workers":{"type":"integer","x-frob-operator-only":true},
+                "body":{"type":"object"},
+                "count":{"type":"integer","default":1,"x-frob-default-if-present":"body"}
+            }}"#,
+            &pipe.refusals,
+        )
+        .unwrap();
+        pipe.schemas.insert(entry.name.to_owned(), schema);
+        let prepare = |text: &str| {
+            pipe.prepare(&Request::new(
+                "design.check",
+                Tree::parse(text.as_bytes()).unwrap(),
+            ))
+            .unwrap()
+            .unwrap()
+        };
+        let plain = prepare("{}");
+        let delivered = prepare(r#"{"parallelism":4}"#);
+        assert_eq!(plain.digest, delivered.digest);
+        assert_eq!(
+            delivered.args.get("parallelism").and_then(Tree::as_int53),
+            Some(4)
+        );
+        assert!(delivered.args.get("count").is_none());
+        assert_ne!(plain.digest, prepare(r#"{"workers":4}"#).digest);
+        let nested = prepare(r#"{"body":{"parallelism":1}}"#);
+        assert_eq!(nested.args.get("count").and_then(Tree::as_int53), Some(1));
+        assert_eq!(
+            nested.digest,
+            prepare(r#"{"body":{"parallelism":1},"count":1}"#).digest
+        );
+        assert_ne!(
+            nested.digest,
+            prepare(r#"{"body":{"parallelism":2}}"#).digest
+        );
+        assert_ne!(
+            nested.digest,
+            prepare(r#"{"body":{"parallelism":1},"count":2}"#).digest
+        );
+        for bad in [
+            r#"{"properties":{"a":{"x-frob-delivery-only":"true"}}}"#,
+            r#"{"properties":{"a":{"default":1,"x-frob-default-if-present":"missing"}}}"#,
+            r#"{"properties":{"a":{"default":1,"x-frob-default-if-present":"a"}}}"#,
+            r#"{"properties":{"a":{"x-frob-default-if-present":"b"},"b":{}}}"#,
+        ] {
+            assert!(matches!(
+                InputSchema::compile_for(entry, bad, &pipe.refusals),
+                Err(PipelineError::InvalidSchema { .. })
+            ));
+        }
     }
 
     #[test]

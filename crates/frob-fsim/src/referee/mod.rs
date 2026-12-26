@@ -18,6 +18,8 @@ mod dynamics;
 #[cfg(feature = "referee")]
 pub mod scene;
 #[cfg(feature = "referee")]
+pub use scene::batch;
+#[cfg(feature = "referee")]
 pub mod sill;
 
 #[cfg(feature = "referee")]

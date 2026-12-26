@@ -808,7 +808,7 @@ e2e_step refusals "Check typed admission, conflict, and default-build refusals l
 snap_before_refusals="${E2E_SCRATCH_DIR}/snap_before_refusals.json"
 snapshot_ledger before_refusals "${store}" "${snap_before_refusals}"
 e2e_expect_refusal FROB-REF-724 5 -- env -i "FROB_STORE=${store}" \
-  "${bin}" sim run g1 --tier batch-cpu --key run-m0-tier --json
+  "${bin}" sim run g1 --tier gpu-cuda --key run-m0-tier --json
 log_call_record refuse_tier clean refusal "${E2E_LAST_STDOUT}" "${E2E_LAST_EXIT}" "${store}" run-m0-tier
 e2e_expect_refusal FROB-REF-802 3 -- env -i "FROB_STORE=${store}" \
   "${bin}" sim run g1 --tier refere --key run-m0-typo --json

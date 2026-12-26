@@ -13,6 +13,8 @@ pub const CATALOG: Catalog = Catalog::new(
         "nc-append-990",
         "nc-algebra-irreps",
         "nc-2692",
+        "nc-2872",
+        "nc-2873",
     ],
     &[],
 );

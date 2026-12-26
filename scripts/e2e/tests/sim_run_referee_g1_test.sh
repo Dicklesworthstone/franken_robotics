@@ -614,7 +614,7 @@ def refusal(code_str, exit_code, pointer, observed="", required="", repairs=None
 if mode == "default":
     refusal("FROB-REF-790", 5, "foundation/referee/compiled")
 
-if tier == "batch-cpu":
+if tier == "gpu-cuda":
     refusal("FROB-REF-724", 5, "/tier")
 if tier != "referee":
     refusal("FROB-REF-802", 3, "/tier")

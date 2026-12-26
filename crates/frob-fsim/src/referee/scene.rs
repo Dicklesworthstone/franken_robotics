@@ -3,7 +3,7 @@
 //! A robot in contact with its surroundings, on FrankenSim's robotics engine (RC2-01, ADR-WS-12).
 //!
 //! [`RefereeScene`] loads an MJCF or URDF text, steps it in `f64`, and reports contacts, energy and
-//! a state digest. FrankenSim types stay inside this file.
+//! a state digest. FrankenSim types stay inside the scene and batch adapters.
 //!
 //! Three rules hold here and are tested in `tests/scene_contact.rs`:
 //!
@@ -44,6 +44,9 @@ use super::{Rational, RefereeRefusal, RefereeRefusalKind, RefereeState, digest};
 
 pub mod document;
 pub mod replay;
+// Each batch worker loads and steps its own scene through the solo API.
+#[path = "batch.rs"]
+pub mod batch;
 
 /// Error, in rad or m, at which a servo from [`RefereeScene::add_effort_servos`] gives full effort.
 pub const SERVO_FULL_EFFORT_AT: f64 = 0.3;
@@ -262,10 +265,19 @@ pub struct RefereeScene {
 impl RefereeScene {
     /// Load an MJCF text.
     pub fn from_mjcf(xml: &str, options: &SceneOptions) -> Result<Self, RefereeRefusal> {
+        Self::from_scaled_mjcf(xml, options, 1.0)
+    }
+
+    fn from_scaled_mjcf(
+        xml: &str,
+        options: &SceneOptions,
+        friction_scale: f64,
+    ) -> Result<Self, RefereeRefusal> {
         let mut doc = parse_mjcf_str(xml).map_err(|e| import_refusal("mjcf", &e))?;
         let file_step_s = doc.option.timestep_s;
         let mut notes = Vec::new();
         apply_profile(&mut doc.option, &options.profile, &mut notes)?;
+        let overridden = scale_pair_friction(&mut doc, friction_scale);
         let mut scene = LoadedRoboticsScene::from_mjcf_doc(
             &doc,
             &RobotImportOptions::default(),
@@ -273,6 +285,9 @@ impl RefereeScene {
         )
         .map_err(|e| import_refusal("mjcf", &e))?;
         convert_keyframes(&mut scene, &doc.keyframes)?;
+        if !overridden {
+            scale_friction(&mut scene, friction_scale)?;
+        }
         Self::finish(scene, &options.profile, file_step_s, notes)
     }
 
@@ -722,20 +737,7 @@ impl RefereeScene {
         })?;
         let before = self.scene.world.narrowphase_error_count();
         let report = self.advance(control, h)?;
-        let refused = self.scene.world.narrowphase_error_count() - before;
-        if refused > 0 {
-            let reason = self
-                .scene
-                .world
-                .last_narrowphase_error()
-                .unwrap_or("no reason given");
-            let fault = RefereeRefusal::new(
-                RefereeRefusalKind::ContactPair { refused },
-                format!(
-                    "the engine could not collide {refused} pair(s) of shapes, so this step \
-                     misses their contacts: {reason}"
-                ),
-            );
+        if let Some(fault) = missed_pairs(&self.scene, before) {
             self.fault = Some(fault.clone());
             return Err(fault);
         }
@@ -933,21 +935,84 @@ impl RefereeScene {
     /// BLAKE3 of time, positions, velocities and actuator activations, as 64 hex digits.
     #[must_use]
     pub fn state_digest(&self) -> String {
-        let checkpoint = self.scene.checkpoint_full();
-        let mut bytes = b"frob.scene-state/1\0".to_vec();
-        bytes.extend_from_slice(&checkpoint.time_s().to_bits().to_le_bytes());
-        for part in [
-            self.scene.world.qpos(),
-            self.scene.world.qvel(),
-            &checkpoint.activations(),
-        ] {
-            bytes.extend_from_slice(&(part.len() as u64).to_le_bytes());
-            for x in part {
-                bytes.extend_from_slice(&x.to_bits().to_le_bytes());
-            }
-        }
-        digest::blake3_hex(&bytes)
+        scene_state_digest(&self.scene)
     }
+}
+
+// Explicit pairs and a global contact override are lowered separately from
+// the individual geoms in both the direct and virtual-asset import paths.
+fn scale_pair_friction(doc: &mut fs_io::mjcf::MjcfDocument, factor: f64) -> bool {
+    if factor == 1.0 {
+        return false;
+    }
+    for pair in &mut doc.contact_pairs {
+        for mu in &mut pair.friction {
+            *mu *= factor;
+        }
+    }
+    if doc
+        .option
+        .flags
+        .get("override")
+        .is_some_and(|v| v.eq_ignore_ascii_case("enable"))
+        && let Some(frictions) = &mut doc.option.o_friction
+    {
+        for mu in frictions {
+            *mu *= factor;
+        }
+        return true;
+    }
+    false
+}
+
+fn scale_friction(scene: &mut LoadedRoboticsScene, scale: f64) -> Result<(), RefereeRefusal> {
+    if scale != 1.0 {
+        let world = &mut scene.world;
+        // Include unnamed shapes and any floor that came with the file.
+        for id in 0..world.geom_count() {
+            let friction = world
+                .geom_friction(id)
+                .ok_or_else(|| upstream("missing geom material"))?;
+            world
+                .set_geom_friction_tuple(id, friction.map(|mu| mu * scale))
+                .map_err(upstream)?;
+        }
+    }
+    Ok(())
+}
+
+fn missed_pairs(scene: &LoadedRoboticsScene, before: u64) -> Option<RefereeRefusal> {
+    let refused = scene.world.narrowphase_error_count().saturating_sub(before);
+    (refused > 0).then(|| {
+        let reason = scene
+            .world
+            .last_narrowphase_error()
+            .unwrap_or("no reason given");
+        RefereeRefusal::new(
+            RefereeRefusalKind::ContactPair { refused },
+            format!(
+                "the engine could not collide {refused} pair(s) of shapes, so this step \
+                     misses their contacts: {reason}"
+            ),
+        )
+    })
+}
+
+fn scene_state_digest(scene: &LoadedRoboticsScene) -> String {
+    let checkpoint = scene.checkpoint_full();
+    let mut bytes = b"frob.scene-state/1\0".to_vec();
+    bytes.extend_from_slice(&checkpoint.time_s().to_bits().to_le_bytes());
+    for part in [
+        scene.world.qpos(),
+        scene.world.qvel(),
+        &checkpoint.activations(),
+    ] {
+        bytes.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        for x in part {
+            bytes.extend_from_slice(&x.to_bits().to_le_bytes());
+        }
+    }
+    digest::blake3_hex(&bytes)
 }
 
 /// A keyframe states a floating body's world pose and its linear velocity in world axes. The engine

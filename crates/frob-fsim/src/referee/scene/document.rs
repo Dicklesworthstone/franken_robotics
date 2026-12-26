@@ -4,7 +4,11 @@
 mod contacts;
 pub use contacts::Inspection;
 
-use super::{ImportNote, RefereeScene, SceneOptions, apply_profile, convert_keyframes};
+use super::batch::Draw;
+use super::{
+    ImportNote, RefereeScene, SceneOptions, apply_profile, convert_keyframes, scale_friction,
+    scale_pair_friction,
+};
 use fs_io::mjcf::parse_mjcf_str;
 use fs_io::mjcf_writer::write_mjcf_str;
 use fs_io::quarantine::import_mesh;
@@ -260,6 +264,27 @@ impl Source {
         assets: &BTreeMap<String, Vec<u8>>,
         options: &SceneOptions,
     ) -> Result<RefereeScene, String> {
+        self.load_inner(world_supplied, assets, options, None)
+    }
+
+    /// Apply a world draw to the same resolved document and retained meshes as a solo load.
+    pub fn load_draw(
+        &self,
+        world_supplied: bool,
+        assets: &BTreeMap<String, Vec<u8>>,
+        options: &SceneOptions,
+        draw: Draw,
+    ) -> Result<RefereeScene, String> {
+        self.load_inner(world_supplied, assets, options, Some(draw))
+    }
+
+    fn load_inner(
+        &self,
+        world_supplied: bool,
+        assets: &BTreeMap<String, Vec<u8>>,
+        options: &SceneOptions,
+        draw: Option<Draw>,
+    ) -> Result<RefereeScene, String> {
         let xml = self.xml(world_supplied);
         for mesh in &self.meshes {
             if !assets.contains_key(mesh) {
@@ -267,10 +292,18 @@ impl Source {
             }
         }
         if let Some(doc) = &self.urdf {
-            return load_urdf(doc, options, assets);
+            let scene = load_urdf(doc, options, assets)?;
+            return match draw {
+                Some(draw) => draw.scale_urdf(scene).map_err(|e| e.to_string()),
+                None => Ok(scene),
+            };
         }
         if self.meshes.is_empty() {
-            return RefereeScene::from_mjcf(xml, options).map_err(|e| e.to_string());
+            return match draw {
+                Some(draw) => draw.load(xml, true, options),
+                None => RefereeScene::from_mjcf(xml, options),
+            }
+            .map_err(|e| e.to_string());
         }
         // Match from_mjcf's profile override and floating-base keyframe
         // conversion even when the mesh-aware loader takes a source string.
@@ -278,6 +311,8 @@ impl Source {
         let file_step = doc.option.timestep_s;
         let mut notes = Vec::new();
         apply_profile(&mut doc.option, &options.profile, &mut notes).map_err(|e| e.to_string())?;
+        let friction = draw.map_or(1.0, Draw::friction_scale);
+        let overridden = scale_pair_friction(&mut doc, friction);
         let source = write_mjcf_str(&doc).map_err(|e| e.to_string())?;
         let mut scene = LoadedRoboticsScene::from_mjcf_with_virtual_assets(
             &source,
@@ -287,7 +322,15 @@ impl Source {
         )
         .map_err(|e| e.to_string())?;
         convert_keyframes(&mut scene, &doc.keyframes).map_err(|e| e.to_string())?;
-        RefereeScene::finish(scene, &options.profile, file_step, notes).map_err(|e| e.to_string())
+        if !overridden {
+            scale_friction(&mut scene, friction).map_err(|e| e.to_string())?;
+        }
+        let scene = RefereeScene::finish(scene, &options.profile, file_step, notes)
+            .map_err(|e| e.to_string())?;
+        match draw {
+            Some(draw) => draw.scale_mass(scene).map_err(|e| e.to_string()),
+            None => Ok(scene),
+        }
     }
 }
 

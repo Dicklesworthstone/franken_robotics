@@ -1,0 +1,10 @@
+<!-- fixture: synthetic. A 1 kg box on a 1e12 N/m spring, unstable at a step of 0.002 s. -->
+<mujoco>
+  <option timestep="0.002" cone="elliptic"/>
+  <worldbody>
+    <body name="oscillator">
+      <joint name="z" type="slide" axis="0 0 1" stiffness="1000000000000" springref="0.01"/>
+      <geom type="box" size="0.05 0.05 0.05" mass="1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+</mujoco>

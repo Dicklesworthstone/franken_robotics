@@ -427,6 +427,70 @@ fn design_mutations_are_wired_to_their_own_measurements() {
     }
 }
 
+#[test]
+fn batch_controls_run_the_correct_laws_and_ignore_unrelated_panics() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let controls = parse_controls(&fs::read_to_string(root.join(CONTROLS_PATH)).unwrap());
+    let gates = parse_gates(&fs::read_to_string(root.join(GATES_PATH)).unwrap());
+    let gate = gates.all().iter().find(|g| g.id == "GATE-KIN-05").unwrap();
+    for (id, owner, target, law) in [
+        (
+            "NC-2872",
+            "frob-verbs",
+            "cluster_sim",
+            "batch_cpu_permutation",
+        ),
+        (
+            "NC-2873",
+            "frob-verbs",
+            "cluster_sim",
+            "batch_cpu_quarantine_population",
+        ),
+        (
+            "NC-2874",
+            "frob-fsim",
+            "batch_equals_solo",
+            "missed_pair_is_the_same",
+        ),
+    ] {
+        let control = controls.all().iter().find(|c| c.id == id).unwrap();
+        assert!(gate.controls.contains(&control.id));
+        assert!(control.gate.contains(&gate.id));
+        let route =
+            resolve_mutation_route(root, control, &gate.id, "g5_convergence", false).unwrap();
+        let args = inspect_cargo_args(root, &route, false);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert!(
+            args.ends_with(&[
+                "-p",
+                owner,
+                "--features",
+                "planted,referee",
+                "--test",
+                target,
+                "--",
+                law
+            ]),
+            "{args:?}"
+        );
+        assert!(expect_matches(
+            &control.expect,
+            &format!("test failed\n{}\n", control.expect)
+        ));
+        for other in [
+            "could not start a worker",
+            "unexpected refusal 63 of 64",
+            law,
+        ] {
+            assert!(!expect_matches(&control.expect, other));
+        }
+    }
+}
+
 fn parse_gates(raw: &str) -> GateRegistry {
     GateRegistry::parse_str(raw, GATES_PATH).expect("parse scratch gates.toml")
 }

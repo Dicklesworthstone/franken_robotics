@@ -209,6 +209,26 @@ pub fn resolve_mutation_route(
 
     let (crate_name, feature) = resolve_crate_and_feature(control)?;
 
+    // These controls must execute real CPU scenes with a linked referee.
+    let batch_law = match (control.id.as_str(), crate_name.as_str(), feature.as_str()) {
+        ("NC-2872", "frob-verbs", "nc-2872") => Some(("cluster_sim", "batch_cpu_permutation")),
+        ("NC-2873", "frob-verbs", "nc-2873") => {
+            Some(("cluster_sim", "batch_cpu_quarantine_population"))
+        }
+        ("NC-2874", "frob-fsim", "nc-2874") => {
+            Some(("batch_equals_solo", "missed_pair_is_the_same"))
+        }
+        _ => None,
+    };
+    if let Some((target, name)) = batch_law {
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: target.to_owned(),
+            test_name: Some(name.to_owned()),
+        });
+    }
+
     // The added-floor law needs both the verb and a linked referee. The generic
     // conformance tier links the registry alone and cannot exercise this mutation.
     if control.id == "NC-2692" && crate_name == "frob-verbs" && feature == "nc-2692" {
@@ -1038,7 +1058,8 @@ fn route_build_spec(
             test_target,
             test_name,
         } => {
-            let slider_law = crate_name == "frob-verbs" && test_target == "cluster_sim";
+            let scene_law = (crate_name == "frob-verbs" && test_target == "cluster_sim")
+                || (crate_name == "frob-fsim" && test_target == "batch_equals_solo");
             let file_probe = crate_name == "frob-fsim"
                 && test_target == "admission"
                 && matches!(
@@ -1053,7 +1074,7 @@ fn route_build_spec(
                 );
             let feats = if runtime_planted && file_probe {
                 "planted,actuation,optimize".to_owned()
-            } else if runtime_planted && slider_law {
+            } else if runtime_planted && scene_law {
                 "planted,referee".to_owned()
             } else if runtime_planted {
                 "planted".to_owned()

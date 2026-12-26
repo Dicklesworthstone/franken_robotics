@@ -78,7 +78,8 @@ An unlinked handler reports `not-in-build`. Even a linked handler can refuse a t
 |---|---|
 | Default `frob-cli` build | The second command exits 5 with `FROB-REF-790` at `foundation/referee/compiled`. The referee is disabled. |
 | `frob-cli` built with `--features referee` | On success, exit 0 with `result.steps` equal to 960 and both `oracle_match` and `rollout_match` equal to `equal`. Exit 2 means the run completed with findings. Inspect the differences before relying on it. |
-| Changing the tier to `batch-cpu` | Exit 5 with `FROB-REF-724` at `/tier`. This tier is unsupported here. |
+| Changing the tier to `batch-cpu` with a fresh key | The referee build runs one addressed scene and returns `result.batch.rows`. The default build exits 5 with `FROB-REF-790`. |
+| Changing the tier to `gpu-cuda` or `gpu-metal` | Exit 5 with `FROB-REF-724` at `/tier`. |
 
 If the binary is missing, the G1 test skips with exit 77. The example remains untested.
 The key identifies a request. Use a fresh key to repeat the run. To exercise these examples with both
@@ -89,6 +90,46 @@ run, chunks and final state digest. Agreement checks 960 free steps against the 
 The evidence class is `Estimated` with no real-world claim or authorization.
 This run floats free of the ground, so it says nothing about contact, balance or walking. The
 [full design loop](#the-design-loop) is planned.
+
+### Run a CPU batch
+
+With the referee feature, the first command runs each robot at the same four addresses.
+The second re-runs the quadruped at address 2. Compare the two rows for that design and
+address using `final_state_digest`. Each digest covers the terminal scene state.
+
+```sh
+frob sim run --designs g1,quadruped-12 --tier batch-cpu --hold home --worlds-per-design 4 --seconds 0.24 --seed 33 --workers 4 --key batch-home --json
+frob sim run quadruped-12 --tier batch-cpu --hold home --world-addr 2 --seconds 0.24 --seed 33 --key solo-home --json
+```
+
+Use a positional design with `--worlds N` or repeat `--designs` with `--worlds-per-design N`.
+The G1 needs `--scene flat` for ground contact. The quadruped already has a floor, so run
+G1 separately to add one. Choose `--contact-profile` for the whole batch or use the default
+in `registries/contact_profiles.toml`. The receipt lists the selected profile and its known
+failing laws. Results are `Estimated`, D2 per backend, with no real-world authorization.
+
+Each draw uses the seed, world index and episode (currently 0). One factor scales the friction
+of all shapes, including an added floor. A second scales mass and inertia together. Each initial
+generalized velocity gets its own offset in m/s or rad/s. To change the uniform ranges, pass
+`--task ranges.ftask`. This example gives the defaults. Only the randomization block of
+`frob.task/1` is supported here. Equal endpoints fix a value.
+
+```json
+{"execution_authorized":false,"hardware_safety_signoff":false,"randomization":{"friction_scale":[0.95,1.05],"mass_scale":[0.95,1.05],"velocity_delta":[-0.01,0.01]},"schema":"frob.task/1","sim_to_real_certified":false}
+```
+
+The worker count defaults to the available cores up to 8. E0 admits 1 to 8 workers and
+reserves 1 GiB plus 128 MiB per worker. Each worker loads, steps and releases one world
+at a time. A new solve with 9 to 512 workers or an estimated duration above the E0 hour
+returns `FROB-REF-761` before admission. A retry with the same key and a different
+admitted worker count returns the original measurement. Use a fresh key for a new timing.
+
+`result.steps` counts completed world steps. `result.batch` reports the population, contacts,
+workers, wall time, loading time, stepping time and one-minute host load. The rate divides
+completed steps by time with at least one worker stepping. Loading can overlap stepping.
+A quarantined or refused world remains in the population with its first bad tick, reason
+and terminal digest.
+Exit 2 indicates findings. The remaining worlds can still complete.
 
 To put a robot on the ground, name a scene and a pose to hold, or give a robot file. These need the
 `referee` build too:
@@ -402,7 +443,7 @@ say what a gate has recorded.
 | GATE-KIN-02               | parity            | M1                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-KIN-03               | parity            | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-KIN-04               | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 3 caught       | —            |
-| GATE-KIN-05               | known-answer      | M2                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-KIN-05               | known-answer      | M2                                  | open                   |              | 0 of 6 caught       | —            |
 | GATE-KIN-06               | parity            | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-KIN-07               | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-KIN-08               | performance       | M2                                  | open                   |              | 0 of 3 caught       | —            |

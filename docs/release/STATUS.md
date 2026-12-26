@@ -209,7 +209,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-HAB-16 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-KIN-03 | parity | open |  | 0 of 1 caught | — |
 | GATE-KIN-04 | known-answer | open |  | 0 of 3 caught | — |
-| GATE-KIN-05 | known-answer | open |  | 0 of 3 caught | — |
+| GATE-KIN-05 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-KIN-06 | parity | open |  | 0 of 1 caught | — |
 | GATE-KIN-07 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-KIN-08 | performance | open |  | 0 of 3 caught | — |

@@ -1174,7 +1174,9 @@ export async function prepareWgslPredictor(
   {maxBatch = 4} = {},
 ) {
   const {bits} = checkWgslManifest(manifest);
-  let device, useSgmF32, maxBatchSupported, encoder;
+  // Pre-seed useSgmF32 before requestOptimalWebGpuDevice so a subgroup_matrix
+  // requestDevice() rejection still falls back to portable core WebGPU 1.0.
+  let device, useSgmF32 = adapterSupportsSgmF32(adapter), maxBatchSupported, encoder;
   try {
     ({device, useSgmF32, maxBatchSupported} = await requestOptimalWebGpuDevice(adapter, false, maxBatch));
     encoder = await createWgslEncoder(device, {

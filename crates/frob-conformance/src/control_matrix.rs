@@ -46,7 +46,7 @@ use frob_core::testkit::registry::{Control, ControlState, Controls};
 use crate::control_runner::{
     ControlEval, ControlRunnerConfig, ControlStatus, run_controls_for_gate,
 };
-use crate::gates_v0::{GatePartStatus, GateRegistry, parse_milestone_num};
+use crate::gates_v0::{GATES_PATH, GatePartStatus, GateRegistry, parse_milestone_num};
 use crate::reasons::HarnessReason;
 use crate::tiers::builtins::run_control_nc_0001;
 use crate::tiers::receipt::{GauntletReceipt, ReceiptError, read_and_verify_receipt};
@@ -1166,12 +1166,15 @@ where
     let total_groups = u64::try_from(groups.len()).unwrap_or(u64::MAX);
     let mut checkpoint = if checkpoint_path.exists() {
         let existing = GroupCheckpoint::read_verified(checkpoint_path)?;
-        if existing.milestone != milestone || existing.total_groups != total_groups {
+        if existing.milestone != milestone
+            || existing.seed != seed
+            || existing.total_groups != total_groups
+        {
             return Err(MatrixError::InvalidField {
                 field: "checkpoint".to_owned(),
                 detail: format!(
-                    "checkpoint mismatch: file has milestone={} total_groups={}, expected milestone={} total_groups={}",
-                    existing.milestone, existing.total_groups, milestone, total_groups
+                    "checkpoint mismatch: file has milestone={} seed={} total_groups={}, expected milestone={milestone} seed={seed} total_groups={total_groups}",
+                    existing.milestone, existing.seed, existing.total_groups
                 ),
             });
         }
@@ -1429,6 +1432,50 @@ pub fn evaluate_matrix(matrix: &ControlMatrix) -> MatrixVerdict {
     }
 }
 
+// The receipt cross-check cannot see a whole missing invocation. Recompute
+// which pairs were due from the same registries used to plan that invocation.
+fn check_coverage(
+    root: &Path,
+    matrix: &ControlMatrix,
+    issues: &mut Vec<MatrixIssue>,
+) -> Result<(), String> {
+    let (controls, present) = Controls::load(root).map_err(|e| e.to_string())?;
+    if !present {
+        // Standalone tier tables have callbacks instead of workspace registries.
+        let path = root.join(GATES_PATH);
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err("missing negative-control registry".to_owned());
+        }
+        return Ok(());
+    }
+    let gates = GateRegistry::load(root).map_err(|e| e.to_string())?;
+    let selection = select_gates_for_milestone(&gates, matrix.milestone);
+    if matrix.selected_gates != selection.gate_ids()
+        || matrix.pass_gates != selection.pass_gate_ids()
+    {
+        return Err("selected or passing gates differ from the milestone registry".to_owned());
+    }
+    let observed: BTreeSet<_> = matrix
+        .pairs
+        .iter()
+        .map(|p| (p.control_id.as_str(), p.gate_id.as_str()))
+        .collect();
+    // Availability restricts tier targets, never the pairs a gate owes.
+    for group in plan_crate_groups(&selection, &controls, DeviceAvailability::CPU_ONLY) {
+        for (control, gate) in group.pairs {
+            if !observed.contains(&(control.as_str(), gate.as_str())) {
+                issues.push(MatrixIssue {
+                    reason: "missing-due-pair".to_owned(),
+                    gate_id: Some(gate),
+                    control_id: Some(control),
+                    detail: format!("no result for a runnable control in {}", group.name),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Full verification performed by `ka:GATE-GAUNT-01@host`:
 /// runs [`evaluate_matrix`], re-reads and BLAKE3-verifies every step-3 receipt in
 /// `matrix.receipts` via [`read_and_verify_receipt`], and cross-checks pair outcomes
@@ -1436,6 +1483,22 @@ pub fn evaluate_matrix(matrix: &ControlMatrix) -> MatrixVerdict {
 #[must_use]
 pub fn verify_matrix_and_receipts(workspace_root: &Path, matrix: &ControlMatrix) -> MatrixVerdict {
     let mut verdict = evaluate_matrix(matrix);
+    if let Err(detail) = check_coverage(workspace_root, matrix, &mut verdict.issues) {
+        verdict.issues.push(MatrixIssue {
+            reason: "registry-mismatch".to_owned(),
+            gate_id: Some(GATE_GAUNT_01.to_owned()),
+            control_id: None,
+            detail,
+        });
+    }
+    if matrix.pairs.is_empty() {
+        verdict.issues.push(MatrixIssue {
+            reason: "receipt-missing".to_owned(),
+            gate_id: Some(GATE_GAUNT_01.to_owned()),
+            control_id: None,
+            detail: "no runnable pair was measured".to_owned(),
+        });
+    }
     let mut verified_by_path: BTreeMap<String, GauntletReceipt> = BTreeMap::new();
 
     for rref in &matrix.receipts {
@@ -1455,6 +1518,21 @@ pub fn verify_matrix_and_receipts(workspace_root: &Path, matrix: &ControlMatrix)
                         detail: format!(
                             "receipt `{}` verified hash `{actual_hash}` does not match matrix blake3 `{}`",
                             rref.path, rref.blake3
+                        ),
+                    });
+                } else if receipt.seed != matrix.seed
+                    || receipt.tier.target_name() != rref.tier
+                    || receipt.filter != rref.filter
+                    || receipt.planted.is_some()
+                {
+                    verdict.issues.push(MatrixIssue {
+                        reason: "receipt-identity-mismatch".to_owned(),
+                        gate_id: Some(rref.filter.clone()),
+                        control_id: None,
+                        detail: format!(
+                            "receipt `{}` has seed={} tier={} filter={} planted={:?}, expected parent seed={} tier={} filter={}",
+                            rref.path, receipt.seed, receipt.tier.target_name(), receipt.filter,
+                            receipt.planted, matrix.seed, rref.tier, rref.filter
                         ),
                     });
                 } else {
@@ -1483,9 +1561,16 @@ pub fn verify_matrix_and_receipts(workspace_root: &Path, matrix: &ControlMatrix)
         }
     }
 
-    // Cross-check every pair claiming a receipt against the verified receipt contents.
+    // Pure outcome aggregation accepts raw pairs. A measured gate needs
+    // actual step-3 evidence for every pair in its denominator.
     for pair in &matrix.pairs {
         let Some(ref rpath) = pair.receipt else {
+            verdict.issues.push(MatrixIssue {
+                reason: "receipt-missing".to_owned(),
+                gate_id: Some(pair.gate_id.clone()),
+                control_id: Some(pair.control_id.clone()),
+                detail: "runnable pair has no step-3 receipt".to_owned(),
+            });
             continue;
         };
         let Some(receipt) = verified_by_path.get(rpath) else {
@@ -1750,6 +1835,13 @@ pub fn run_gate_gaunt_01_host(ctx: &mut Ctx) -> Outcome {
             matrix_path.display(),
             matrix.milestone,
             ctx.milestone
+        ));
+    }
+
+    if matrix.seed != ctx.seed {
+        return Outcome::fail(format!(
+            "reason=seed-mismatch: matrix records seed {} but run requested {}",
+            matrix.seed, ctx.seed
         ));
     }
 

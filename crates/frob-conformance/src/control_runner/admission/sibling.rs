@@ -4,7 +4,7 @@ use std::env;
 
 use frob_core::testkit::CmpOp;
 
-use super::{prebuilt, test_output};
+use super::{prebuilt, pretty_cases, test_output};
 use crate::admission::MeasuredEntry;
 use crate::admission::report::{first_missed, read};
 use crate::tiers::{Measured, Outcome};
@@ -80,19 +80,8 @@ fn module_output(prefix: &str) -> Result<String, String> {
 
 /// One result line that reports no failure and no ignored test, and as many passes as tests under `prefix`.
 fn all_passed(stdout: &str, prefix: &str) -> bool {
-    let passed = stdout
-        .lines()
-        .filter_map(|line| line.strip_prefix("test ")?.strip_suffix(" ... ok"))
-        .filter(|name| name.starts_with(prefix))
-        .count();
-    let mut results = stdout
-        .lines()
-        .filter_map(|line| line.strip_prefix("test result: "));
-    passed > 0
-        && results.next().is_some_and(|line| {
-            line.starts_with(&format!("ok. {passed} passed; 0 failed; 0 ignored;"))
-        })
-        && results.next().is_none()
+    pretty_cases(stdout, false)
+        .is_some_and(|cases| cases.iter().all(|name| name.starts_with(prefix)))
 }
 
 #[cfg(test)]
@@ -108,6 +97,20 @@ mod tests {
         let clean =
             "ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.1s";
         assert!(all_passed(&output(both, clean), "int_fsim_02::"));
+        let captured = format!(
+            "{both}\nsuccesses:\n\n---- int_fsim_02::a stdout ----\n\
+             test int_fsim_02::other ... ok\ntest result: FAILED. 0 passed; 1 failed;\n\
+             \nsuccesses:\n    int_fsim_02::a\n    int_fsim_02::b\n"
+        );
+        assert!(all_passed(&output(&captured, clean), "int_fsim_02::"));
+        for invalid in [
+            both.replace("::b", "::a"),
+            both.replace("int_fsim_02::b", "int_fsim_03::b"),
+            captured.replacen("::a ... ok", "::a ... ignored", 1),
+            captured.replace("    int_fsim_02::b", "    int_fsim_02::other"),
+        ] {
+            assert!(!all_passed(&output(&invalid, clean), "int_fsim_02::"));
+        }
         for (tests, result) in [
             (
                 both,

@@ -8,9 +8,10 @@ mod planar;
 mod sibling;
 
 use std::{
+    collections::BTreeSet,
     env,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 use super::{Control, ControlEval, ControlLine, ControlStatus};
@@ -69,6 +70,19 @@ fn artifact_name(key: &str, artifact: &Path) -> bool {
             let Some(parent) = artifact.parent() else {
                 return false;
             };
+            // Cargo's split build directory emits the executable at
+            // build/fs-la/<hash>/out/build_script_build. Keep the package
+            // and hash checks on both the supplied and resolved paths.
+            if parent.ends_with("out") {
+                return name == "build_script_build"
+                    && parent.parent().is_some_and(|hashed| {
+                        hashed
+                            .file_name()
+                            .and_then(|v| v.to_str())
+                            .is_some_and(cargo_hash)
+                            && hashed.parent().is_some_and(|d| d.ends_with("fs-la"))
+                    });
+            }
             let dir = parent
                 .file_name()
                 .and_then(|v| v.to_str())
@@ -104,7 +118,11 @@ fn prebuilt(key: &str) -> Result<Command, String> {
     if !executable.is_file() || !artifact_name(key, &executable) {
         return Err(format!("{key} resolves to an unexpected artifact"));
     }
-    Ok(Command::new(executable))
+    // A parent running with nocapture would interleave test output with
+    // libtest's verdict lines. The report reader uses --show-output instead.
+    let mut cmd = Command::new(executable);
+    cmd.env_remove("RUST_TEST_NOCAPTURE");
+    Ok(cmd)
 }
 
 // A zero exit when libtest selected no case would otherwise mask a rename.
@@ -118,7 +136,16 @@ fn test_output(key: &str, name: &str) -> Result<String, String> {
 }
 
 fn run_test(key: &str, name: &str, extra: &[&str]) -> Result<String, String> {
-    let out = prebuilt(key)?
+    let out = run_named_case(key, name, extra)?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || !single_pass(&stdout, name) {
+        return Err(diagnostic(name, &out));
+    }
+    Ok(stdout.into_owned())
+}
+
+fn run_named_case(key: &str, name: &str, extra: &[&str]) -> Result<Output, String> {
+    prebuilt(key)?
         .args([
             "--format=pretty",
             "--color=never",
@@ -128,29 +155,121 @@ fn run_test(key: &str, name: &str, extra: &[&str]) -> Result<String, String> {
         ])
         .args(extra)
         .output()
-        .map_err(|e| format!("{key}: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() || !single_pass(&stdout, name) {
-        return Err(format!(
-            "{name}: {}, {stdout} {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    Ok(stdout.into_owned())
+        .map_err(|e| format!("{key}: {e}"))
+}
+
+fn diagnostic(name: &str, out: &Output) -> String {
+    format!(
+        "{name}: {}, {} {}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
 }
 
 fn single_pass(stdout: &str, name: &str) -> bool {
-    let expected = format!("test {name} ... ok");
-    let mut results = stdout.lines().filter(|s| s.starts_with("test result:"));
-    stdout
-        .lines()
-        .filter(|s| s.starts_with("test ") && !s.starts_with("test result:"))
-        .eq([expected.as_str()])
-        && results
-            .next()
-            .is_some_and(|s| s.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"))
-        && results.next().is_none()
+    single_case(stdout, name, false)
+}
+
+fn single_case(stdout: &str, name: &str, failed: bool) -> bool {
+    pretty_cases(stdout, failed).is_some_and(|cases| cases.len() == 1 && cases.contains(name))
+}
+
+// Read only the harness's initial verdicts and terminal summary. In between,
+// --show-output and panic reports can contain complete, nested test runs.
+fn pretty_cases(stdout: &str, failed: bool) -> Option<BTreeSet<&str>> {
+    let mut lines = stdout.lines().filter(|line| !line.is_empty());
+    let running = lines.next()?;
+    let result = lines.next_back()?;
+    let (suffix, section) = if failed {
+        (" ... FAILED", "failures:")
+    } else {
+        (" ... ok", "successes:")
+    };
+    let mut cases = BTreeSet::new();
+    let mut reported = false;
+    while let Some(line) = lines.next() {
+        if line == section {
+            // libtest ends the section with a sorted list of its tests.
+            for name in cases.iter().rev() {
+                if lines.next_back()?.strip_prefix("    ")? != *name {
+                    return None;
+                }
+            }
+            if lines.next_back()? != section {
+                return None;
+            }
+            // Each case has at most one captured stream. In particular, a
+            // second copy of a whole failed run isn't one giant panic log.
+            let mut captures = BTreeSet::new();
+            for (index, text) in lines.enumerate() {
+                if let Some(name) = text
+                    .strip_prefix("---- ")
+                    .and_then(|s| s.strip_suffix(" stdout ----"))
+                    && cases.contains(name)
+                    && !captures.insert(name)
+                {
+                    return None;
+                }
+                if index == 0 && captures.is_empty() {
+                    return None;
+                }
+            }
+            reported = true;
+            break;
+        }
+        let test = line.strip_prefix("test ")?;
+        if test.contains(" has been running for over ") && test.ends_with(" seconds") {
+            continue;
+        }
+        let name = test.strip_suffix(suffix)?;
+        if name.is_empty() || !cases.insert(name) {
+            return None;
+        }
+    }
+    let count = cases.len();
+    let noun = if count == 1 { "test" } else { "tests" };
+    if count == 0 || (failed && !reported) || running != format!("running {count} {noun}") {
+        return None;
+    }
+    let totals = if failed {
+        format!("test result: FAILED. 0 passed; {count} failed;")
+    } else {
+        format!("test result: ok. {count} passed; 0 failed;")
+    };
+    let (filtered, tail) = result
+        .strip_prefix(&totals)?
+        .strip_prefix(" 0 ignored; 0 measured; ")?
+        .split_once(" filtered out")?;
+    filtered.parse::<usize>().ok()?;
+    if !tail.is_empty() {
+        let seconds = tail.strip_prefix("; finished in ")?.strip_suffix('s')?;
+        let elapsed = seconds.parse::<f64>().ok()?;
+        if !elapsed.is_finite() || elapsed < 0.0 {
+            return None;
+        }
+    }
+    Some(cases)
+}
+
+// A passing probe asserts that it caught the plant. A named failure means
+// it ran but could not demonstrate the catch. Missing or inconsistent
+// results are still stale, including a successful zero-test invocation.
+fn plant_result(name: &str, out: &Output) -> ControlEval {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if out.status.success() && single_pass(&stdout, name) {
+        ControlEval::Failed {
+            observed: format!("admission {name} caught its planted defect"),
+        }
+    } else if out.status.code() == Some(101) && single_case(&stdout, name, true) {
+        ControlEval::DidNotFail {
+            detail: diagnostic(name, out),
+        }
+    } else {
+        ControlEval::Stale {
+            detail: diagnostic(name, out),
+        }
+    }
 }
 
 fn check_identity() -> Result<ControlEval, String> {
@@ -218,10 +337,7 @@ fn run(ctrl: &Control, text: &str) -> Result<ControlEval, String> {
         if std::env::var_os(env).is_none() {
             return Ok(awaiting(ctrl, gate, env));
         }
-        confirm_test(env, test)?;
-        Ok(ControlEval::Failed {
-            observed: format!("admission {test} caught its planted defect"),
-        })
+        Ok(plant_result(test, &run_named_case(env, test, &[])?))
     };
     match (ctrl.seed.as_str(), ctrl.id.as_str()) {
         ("INV-SUITE-03", "NC-2790") | ("INV-SUITE-02", "NC-2791") => {
@@ -469,6 +585,16 @@ mod tests {
             script,
             Path::new("fs-la/38cb95f6d47a25ea/build-script-build")
         ));
+        let split = "debug/build/fs-la/d8a631f94c19da94/out/build_script_build";
+        assert!(artifact_name(script, Path::new(split)));
+        for wrong in [
+            split.replace("fs-la", "fs-law"),
+            split.replace("d8a631f94c19da94", "bogus"),
+            split.replace("/out/", "/other/"),
+            split.replace("build_script_build", "other"),
+        ] {
+            assert!(!artifact_name(script, Path::new(&wrong)), "{wrong}");
+        }
         assert!(!artifact_name(
             script,
             Path::new("other-38cb95f6d47a25ea/build-script-build")
@@ -490,6 +616,81 @@ mod tests {
             assert!(!single_pass(text, "target"), "{text}");
         }
         assert!(!single_pass(&format!("{success}{success}"), "target"));
+        let nested = format!(
+            "running 1 test\ntest target ... ok\n\nsuccesses:\n\n---- target stdout ----\n\
+             {success}\nsuccesses:\n    target\n\n{summary}; finished in 0.03s\n"
+        );
+        assert!(single_pass(&nested, "target"));
+        for invalid in [
+            success.replace("running 1 test", "running 2 tests"),
+            success.replace("0 measured", "1 measured"),
+            success.replace("3 filtered out", "bad"),
+            format!("{summary}\nrunning 1 test\ntest target ... ok\n"),
+            nested.replace("    target", "    wrong"),
+            nested.replace("test target ... ok", "test other ... ok"),
+        ] {
+            assert!(!single_pass(&invalid, "target"), "{invalid}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_executed_admission_failure_is_missed_instead_of_stale() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+
+        let name = "ledger::control_split_writer_caught";
+        let failed = format!(
+            "running 1 test\ntest {name} ... FAILED\n\nfailures:\n\n---- {name} stdout ----\n\
+             test seed 0 did not catch split-writer\n\
+             test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+             \nfailures:\n    {name}\n\n\
+             test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out\n"
+        );
+        let result = |exit, transcript: &str| {
+            let out = Output {
+                status: ExitStatus::from_raw(exit << 8),
+                stdout: transcript.as_bytes().to_vec(),
+                stderr: b"split persisted without detection".to_vec(),
+            };
+            plant_result(name, &out)
+        };
+        assert!(matches!(
+            result(101, &failed),
+            ControlEval::DidNotFail { detail }
+                if detail.contains(name) && detail.contains("split persisted without detection")
+        ));
+        let passed = format!(
+            "running 1 test\ntest {name} ... ok\n\n\
+             test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n"
+        );
+        let silent = format!(
+            "running 1 test\ntest {name} ... FAILED\n\nfailures:\n\nfailures:\n    {name}\n\n\
+             test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out\n"
+        );
+        assert!(matches!(
+            result(101, &silent),
+            ControlEval::DidNotFail { .. }
+        ));
+        assert!(matches!(result(0, &passed), ControlEval::Failed { .. }));
+        for (exit, text) in [
+            (0, failed.clone()),
+            (101, passed),
+            (101, failed.replace(name, "ledger::control_row_swap_caught")),
+            (101, failed.replace("1 failed", "2 failed")),
+            (101, format!("{failed}{failed}")),
+            (101, silent.repeat(2)),
+            (101, format!("test {name} ... FAILED\n")),
+            (
+                0,
+                "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored;".into(),
+            ),
+        ] {
+            assert!(
+                matches!(result(exit, &text), ControlEval::Stale { .. }),
+                "{text}"
+            );
+        }
     }
 
     #[test]

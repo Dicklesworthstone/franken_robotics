@@ -25,9 +25,8 @@ use frob_conformance::control_matrix::{
     ControlMatrix, CrateGroup, GroupCoverage, GroupOutput, MatrixBuildInput, NotYetDuePair,
     ObligationPair, PLANT_DETACH_CONTROL, PLANT_NOOP_CONTROL, PairOutcome, PlantCheckRecord,
     ReceiptRef, both_plants_caught, build_matrix, default_matrix_path, evaluate_matrix,
-    extend_g1_table, matrices_deterministic_equal, pairs_from_receipt, parse_tier_spec,
-    plan_crate_groups, run_crate_groups_with_checkpoint, select_gates_for_milestone,
-    verify_matrix_and_receipts,
+    extend_g1_table, matrices_deterministic_equal, pairs_from_receipt, plan_crate_groups,
+    run_crate_groups_with_checkpoint, select_gates_for_milestone, verify_matrix_and_receipts,
 };
 use frob_conformance::control_runner::{
     ControlEval, ControlRunnerConfig, ControlStatus, run_controls_for_gate,
@@ -45,6 +44,9 @@ use frob_conformance::tiers::{
 use frob_core::evidence::DetClass;
 use frob_core::testkit::GateOutcome;
 use frob_core::testkit::registry::{ControlState, Controls};
+
+#[path = "support/g1_table.rs"]
+pub mod g1_table;
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -523,6 +525,18 @@ fn interrupted_run_resumes() {
         })
         .expect("first partial run");
 
+    let wrong_seed =
+        run_crate_groups_with_checkpoint(&cp_path, Milestone::M1, 1, &groups, None, |_| {
+            panic!("a different seed must be rejected before running another group")
+        });
+    assert!(
+        wrong_seed
+            .expect_err("mixed seeds")
+            .to_string()
+            .contains("seed"),
+        "the checkpoint refusal should identify the seed"
+    );
+
     assert_eq!(part1.executed_this_run, vec!["frob-core", "frob-kernel"]);
     assert_eq!(part1.coverage.format_ratio(), "2/3");
     assert!(!part1.coverage.is_complete());
@@ -770,6 +784,54 @@ fn write_fixture_workspace_matrix(
 }
 
 #[test]
+fn matrix_catches_require_their_own_parent_receipts() {
+    let ws = scratch_dir("matrix-receipts");
+    let path = write_fixture_workspace_matrix(&ws, false, false);
+    let good = ControlMatrix::read_verified(&path).expect("read valid matrix");
+    let check = |matrix: &ControlMatrix, reason: &str| {
+        let verdict = verify_matrix_and_receipts(&ws, matrix);
+        assert!(!verdict.ok, "accepted {reason}");
+        assert!(
+            verdict.issues.iter().any(|issue| issue.reason == reason),
+            "missing {reason}: {}",
+            verdict.format_issues()
+        );
+    };
+    assert!(verify_matrix_and_receipts(&ws, &good).ok);
+    let mut missing = good.clone();
+    missing.pairs[0].receipt = None;
+    check(&missing, "receipt-missing");
+
+    let mut wrong_seed = good.clone();
+    wrong_seed.seed = 1;
+    check(&wrong_seed, "receipt-identity-mismatch");
+    let mut wrong_filter = good.clone();
+    wrong_filter.receipts[0].filter = "GATE-OTHER".to_owned();
+    check(&wrong_filter, "receipt-identity-mismatch");
+    let mut wrong_tier = good.clone();
+    wrong_tier.receipts[0].tier = Tier::G3Metamorphic.target_name().to_owned();
+    check(&wrong_tier, "receipt-identity-mismatch");
+
+    // A mutant can have a valid content hash, but its own run is not the
+    // parent observation that the mutation was caught.
+    let mut mutant = good;
+    let reference = &mut mutant.receipts[0];
+    let (mut child, _) =
+        read_and_verify_receipt(&ws.join(&reference.path)).expect("original receipt");
+    child.planted = Some("frob-conformance/nc-0101".to_owned());
+    let (child_path, hash) = write_receipt(&ws.join("receipts"), &child).expect("write child");
+    let old_path = reference.path.clone();
+    reference.path = child_path.to_string_lossy().into_owned();
+    reference.blake3 = hash;
+    for pair in &mut mutant.pairs {
+        if pair.receipt.as_ref() == Some(&old_path) {
+            pair.receipt = Some(reference.path.clone());
+        }
+    }
+    check(&mutant, "receipt-identity-mismatch");
+}
+
+#[test]
 fn gate_entry_reads_matrix() {
     let table = extend_g1_table(builtins::g1_table().expect("builtins g1"))
         .expect("extend g1 table with GATE-GAUNT-01");
@@ -804,6 +866,19 @@ fn gate_entry_reads_matrix() {
         .find(|g| g.id == "GATE-GAUNT-01")
         .expect("GATE-GAUNT-01 gate line");
     assert_eq!(gate_line.line, "pass");
+    let mut different_seed = RunOptions::for_scratch(ws_pass.clone(), ws_pass.join("other-seed"));
+    different_seed.milestone = Milestone::M0;
+    different_seed.filter = Some("GATE-GAUNT-01".to_owned());
+    different_seed.seed = 1;
+    let mismatch = run_tier(&table, &different_seed).expect("run with mismatched seed");
+    assert!(mismatch.has_failure);
+    assert!(mismatch.receipt.entries.iter().any(|entry| {
+        entry.id == "ka:GATE-GAUNT-01@host"
+            && entry
+                .first_diff
+                .as_deref()
+                .is_some_and(|s| s.contains("seed-mismatch"))
+    }));
     for nc in ["NC-0001", "NC-0543"] {
         let ctrl = rec_pass
             .controls
@@ -956,52 +1031,76 @@ fn live_workspace_selection_and_grouping() {
         groups_m0.iter().any(|g| g.name == "frob-conformance"),
         "M0 crate groups must include frob-conformance"
     );
+
+    // Dropping an entire step-3 invocation leaves no receipt from which a
+    // reverse lookup could reconstruct the missing pair.
+    let partial = build_matrix(MatrixBuildInput {
+        milestone: Milestone::M0,
+        selected_gates: sel_m0.gate_ids(),
+        pass_gates: sel_m0.pass_gate_ids(),
+        coverage: GroupCoverage::full(u64::try_from(groups_m0.len()).expect("group count")),
+        ..fixture_input(Vec::new())
+    });
+    let verdict = verify_matrix_and_receipts(&root, &partial);
+    assert!(!verdict.ok);
+    assert!(verdict.issues.iter().any(|issue| {
+        issue.reason == "missing-due-pair"
+            && issue.gate_id.as_deref() == Some("GATE-GAUNT-01")
+            && issue.control_id.as_deref() == Some("NC-0543")
+    }));
 }
 
 // ============================================================================
 // E2E CLI helpers (invoked by scripts/e2e/gauntlet_controls.sh via `--ignored`)
 // ============================================================================
 
-/// Discover whether `tier_target` has a bound carrier for `gate_id` in the workspace
-/// (used only for `not-run` gates; `pass` gates are never skipped).
-fn tier_target_binds_gate(root: &Path, tier_target: &str, gate_id: &str) -> bool {
-    // 1. Check built-in tables (G0..G5) directly.
-    if let Ok(tables) = builtins::all_builtin_tables()
-        && let Some(tier) = Tier::parse(tier_target)
-        && let Some(table) = tables.get(&tier)
-        && table.entries().iter().any(|e| e.gates.contains(&gate_id))
-    {
-        return true;
-    }
-    // 2. G1 registry filter binds GATE-GAUNT-02 directly.
-    if tier_target == "g1_known_answers" && gate_id == g1::GATE {
-        return true;
-    }
-    // 3. Inspect `crates/frob-conformance/tests/<tier_target>.rs` and its `#[path = "..."]`
-    //    support modules for a literal binding to `gate_id`.
-    let tests_dir = root.join("crates/frob-conformance/tests");
-    let main_file = tests_dir.join(format!("{tier_target}.rs"));
-    let Ok(src) = fs::read_to_string(&main_file) else {
-        return false;
-    };
-    let needle = format!("\"{gate_id}\"");
-    if src.contains(&needle) {
-        return true;
-    }
-    for line in src.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("#[path = \"")
-            && let Some(rel) = rest.strip_suffix("\"]")
-        {
-            let mod_path = tests_dir.join(rel);
-            if let Ok(mod_src) = fs::read_to_string(&mod_path)
-                && mod_src.contains(&needle)
-            {
-                return true;
+/// Use the same entries as a bare gate filter in each tier program. Source text
+/// misses library registrations and can match a gate mentioned only in a comment.
+fn tier_gate_bindings() -> BTreeSet<(&'static str, &'static str)> {
+    let (answers, peers) = g1_table::tables().expect("build all tier tables for gate selection");
+    // The G1 registry filter also handles its own gate without an individual entry.
+    let mut bound = BTreeSet::from([(Tier::G1KnownAnswers.target_name(), g1::GATE)]);
+    for table in std::iter::once(answers).chain(peers) {
+        let target = table.tier().target_name();
+        for entry in table.entries() {
+            for &gate in entry.gates {
+                bound.insert((target, gate));
             }
         }
     }
-    false
+    bound
+}
+
+#[test]
+fn matrix_selects_compiled_admission_and_workspace_gates_in_their_own_tier() {
+    let bound = tier_gate_bindings();
+    let answers = Tier::G1KnownAnswers.target_name();
+    for gate in [
+        "INT-FSIM-01",
+        "INT-FSIM-02",
+        "INT-FSIM-03",
+        "INT-FSIM-05",
+        "INT-FSIM-08",
+        "INT-FSIM-09",
+        "INT-FSIM-10",
+        g1::GATE,
+    ] {
+        assert!(
+            bound.contains(&(answers, gate)),
+            "missing G1 carrier for {gate}"
+        );
+    }
+    assert_eq!(
+        bound.contains(&(answers, "INT-FSIM-06")),
+        cfg!(feature = "gauntlet-mutations"),
+        "the PPO probe is compiled only with the hand controls"
+    );
+    let laws = Tier::G0Laws.target_name();
+    assert!(bound.contains(&(laws, "INT-TOOLCHAIN-01")));
+    assert!(!bound.contains(&(laws, "INT-FSIM-01")));
+    assert!(bound.contains(&(Tier::G3Metamorphic.target_name(), "GATE-WS-02")));
+    assert!(bound.contains(&(Tier::G5Determinism.target_name(), "GATE-AUGUR-05")));
+    assert!(!bound.contains(&(answers, "GATE-NOT-REGISTERED")));
 }
 
 #[test]
@@ -1056,13 +1155,12 @@ fn e2e_select_gates() {
         .map(|g| g.id.as_str())
         .collect();
 
+    let bindings = tier_gate_bindings();
     for grp in &groups {
         println!("GROUP\t{}", grp.name);
         for (tier_target, gate_id) in &grp.tier_gates {
             let is_pass = pass_set.contains(gate_id.as_str());
-            let bound = is_pass || tier_target_binds_gate(&root, tier_target, gate_id);
-            // Also verify `parse_tier_spec` agrees the target is valid.
-            let _ = parse_tier_spec(tier_target);
+            let bound = is_pass || bindings.contains(&(tier_target.as_str(), gate_id.as_str()));
             println!(
                 "PLAN\t{}\t{}\t{}\t{}\t{}",
                 grp.name,
@@ -1149,25 +1247,19 @@ fn e2e_build_matrix() {
         }
     }
 
-    let completed: u64 = env::var("FROB_MATRIX_GROUPS_COMPLETED")
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(1);
-    let total: u64 = env::var("FROB_MATRIX_GROUPS_TOTAL")
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(1);
-    let suspects: u64 = env::var("FROB_MATRIX_SUSPECTS_UNDISPOSED")
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
+    let count = |key: &str| {
+        env::var(key)
+            .unwrap_or_else(|_| panic!("missing {key}"))
+            .trim()
+            .parse::<u64>()
+            .unwrap_or_else(|_| panic!("invalid {key}"))
+    };
+    let completed = count("FROB_MATRIX_GROUPS_COMPLETED");
+    let total = count("FROB_MATRIX_GROUPS_TOTAL");
+    let suspects = count("FROB_MATRIX_SUSPECTS_UNDISPOSED");
 
-    let plant_detach = env::var("FROB_MATRIX_PLANT_DETACH")
-        .map(|v| v.trim() == "caught")
-        .unwrap_or(true);
-    let plant_noop = env::var("FROB_MATRIX_PLANT_NOOP")
-        .map(|v| v.trim() == "caught")
-        .unwrap_or(true);
+    let plant_detach = env::var("FROB_MATRIX_PLANT_DETACH").is_ok_and(|v| v.trim() == "caught");
+    let plant_noop = env::var("FROB_MATRIX_PLANT_NOOP").is_ok_and(|v| v.trim() == "caught");
 
     let plants = vec![
         if plant_detach {

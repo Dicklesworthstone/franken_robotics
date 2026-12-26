@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.view.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "design"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "design"
+  ],
+  "properties": {
+    "design": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .fbot, MJCF or URDF path."
+    },
+    "as": {
+      "type": "string",
+      "enum": [
+        "svg",
+        "json",
+        "sexpr"
+      ],
+      "default": "svg"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "design": "cart.fbot",
+      "as": "svg"
+    }
+  ]
+}

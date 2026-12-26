@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.import.out/1",
+  "x-frob-identity": "request-digest",
+  "type": "object",
+  "required": [
+    "design_id",
+    "document",
+    "measures",
+    "contacts",
+    "contacts_guessed",
+    "loss",
+    "assumptions",
+    "out_path"
+  ],
+  "properties": {
+    "design_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "document": {
+      "type": "object"
+    },
+    "measures": {
+      "type": "object"
+    },
+    "contacts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "contacts_guessed": {
+      "type": "boolean"
+    },
+    "loss": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "current_loss": {
+      "description": "Current loader findings when they differ from the recorded loss.",
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "out_path": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "design_id": "d:8888888888888888888888888888888888888888888888888888888888888888",
+      "document": {
+        "schema": "frob.design/1"
+      },
+      "measures": {
+        "mass_kg": 5.8
+      },
+      "contacts": [],
+      "contacts_guessed": true,
+      "loss": [],
+      "assumptions": [],
+      "out_path": "base.fbot"
+    }
+  ]
+}

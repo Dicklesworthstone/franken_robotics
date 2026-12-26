@@ -35,6 +35,44 @@ conflict = ["FROB-REF-803", "FROB-REF-804", "FROB-REF-809"]
 integrity = ["FROB-REF-810"]
 capability = ["FROB-REF-840"]
 
+# N14-REF. The document reader and the six RC2-10 handlers share the
+# chapter's codes. A schema refusal precedes any engine or meter work.
+[[refusal]]
+code = "FROB-REF-102"
+meaning = "A quantity in a design has the wrong unit or physical dimension"
+defined_in = "§14.4"
+exit = 3
+retry = "after-change"
+repairs = ["Supply a decimal with a unit of the required dimension", "List accepted units with frob design templates"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+
+[[refusal]]
+code = "FROB-REF-103"
+meaning = "Unknown, misspelt or duplicate field in a design or module"
+defined_in = "§14.4"
+exit = 3
+retry = "after-change"
+repairs = ["Use the nearest known field", "Keep only one value for each field"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+
+[[refusal]]
+code = "FROB-REF-111"
+meaning = "A lever is outside its bounds or an edit targets a locked field"
+defined_in = "§14.7"
+exit = 3
+retry = "after-change"
+repairs = ["Set the lever within the named range", "Unlock the field explicitly before editing it"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+
+[[refusal]]
+code = "FROB-REF-125"
+meaning = "Unsupported design schema version"
+defined_in = "§14.4"
+exit = 3
+retry = "after-change"
+repairs = ["Migrate the design to frob.design/1", "Use a compiler that reads the stated schema"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+
 [[refusal]]
 code = "FROB-REF-161"
 meaning = "A quotient or a policy weight tie requests a group that moves a sensor pose or field of view, a payload or a task goal. The response names the generator and the field it moves, the requested group and its order, and Γ_obs and its order"

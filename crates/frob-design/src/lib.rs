@@ -11,12 +11,14 @@ compile_error!(
     "frob-design: conformance / planted features are forbidden in release builds (N38b-04, RC2-43)"
 );
 
+pub mod document;
 pub mod kinematics;
 pub mod lens;
 pub mod parser;
 #[cfg(feature = "planted")]
-#[cfg(feature = "planted")]
 pub mod planted;
+
+pub use document::{Design, DesignError, Family};
 
 pub use lens::{FieldValue, LensError, get_field, put_field};
 pub use parser::{

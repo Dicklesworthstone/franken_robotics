@@ -9,6 +9,14 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 pub enum RefusalCode {
+    /// FROB-REF-102 (§14.4): A quantity in a design has the wrong unit or physical dimension
+    FrobRef102 = 102,
+    /// FROB-REF-103 (§14.4): Unknown, misspelt or duplicate field in a design or module
+    FrobRef103 = 103,
+    /// FROB-REF-111 (§14.7): A lever is outside its bounds or an edit targets a locked field
+    FrobRef111 = 111,
+    /// FROB-REF-125 (§14.4): Unsupported design schema version
+    FrobRef125 = 125,
     /// FROB-REF-161 (§17.16): A quotient or a policy weight tie requests a group that moves a sensor pose or field of view, a payload or a task goal. The response names the generator and the field it moves, the requested group and its order, and Γ_obs and its order
     FrobRef161 = 161,
     /// FROB-REF-212 (§13.2): Cayley body-frame update exceeds the angular displacement bound: the exact value of (omega dot omega) * h^2 is greater than the stored binary64 constant nearest 0.04; returns a substep count and a substep duration that passes the same admission predicate
@@ -250,6 +258,10 @@ pub enum RefusalCode {
 impl RefusalCode {
     /// All registered refusal codes ordered by family, then numerically.
     pub const ALL: &'static [Self] = &[
+        Self::FrobRef102,
+        Self::FrobRef103,
+        Self::FrobRef111,
+        Self::FrobRef125,
         Self::FrobRef161,
         Self::FrobRef212,
         Self::FrobRef213,
@@ -391,6 +403,10 @@ impl RefusalCode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::FrobRef102 => "FROB-REF-102",
+            Self::FrobRef103 => "FROB-REF-103",
+            Self::FrobRef111 => "FROB-REF-111",
+            Self::FrobRef125 => "FROB-REF-125",
             Self::FrobRef161 => "FROB-REF-161",
             Self::FrobRef212 => "FROB-REF-212",
             Self::FrobRef213 => "FROB-REF-213",
@@ -516,6 +532,10 @@ impl RefusalCode {
     #[must_use]
     pub fn parse(code: &str) -> Option<Self> {
         match code {
+            "FROB-REF-102" => Some(Self::FrobRef102),
+            "FROB-REF-103" => Some(Self::FrobRef103),
+            "FROB-REF-111" => Some(Self::FrobRef111),
+            "FROB-REF-125" => Some(Self::FrobRef125),
             "FROB-REF-161" => Some(Self::FrobRef161),
             "FROB-REF-212" => Some(Self::FrobRef212),
             "FROB-REF-213" => Some(Self::FrobRef213),

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.templates.out/1",
+  "type": "object",
+  "required": [
+    "templates"
+  ],
+  "properties": {
+    "templates": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "templates": [
+        {
+          "name": "cart",
+          "parameters": []
+        }
+      ]
+    }
+  ]
+}

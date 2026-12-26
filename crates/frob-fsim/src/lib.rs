@@ -24,6 +24,7 @@ pub mod geometry;
 pub mod groups;
 pub mod job;
 pub mod ledger;
+pub mod model;
 pub mod multiphysics;
 pub mod optimize;
 #[cfg(feature = "planted")]

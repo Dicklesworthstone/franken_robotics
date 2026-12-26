@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.new.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "template"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "template",
+    "out"
+  ],
+  "properties": {
+    "template": {
+      "type": "string",
+      "enum": [
+        "cart",
+        "balancer",
+        "legged"
+      ]
+    },
+    "set": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "One exact parameter assignment per item, for example wheel_radius=75mm."
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative destination for the canonical .fbot file. New files are private to the owner."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "template": "cart",
+      "set": [
+        "wheel_radius=75mm"
+      ],
+      "out": "cart.fbot"
+    }
+  ]
+}

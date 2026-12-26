@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.edit.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "design"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "design",
+    "set",
+    "out"
+  ],
+  "properties": {
+    "design": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .fbot, MJCF or URDF path."
+    },
+    "set": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "One exact parameter assignment per item, for example wheel_radius=75mm.",
+      "minItems": 1
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative destination for the canonical .fbot file. New documents and mesh blobs are private to the owner."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "design": "cart.fbot",
+      "set": [
+        "rated_payload=4kg"
+      ],
+      "out": "loaded.fbot"
+    }
+  ]
+}

@@ -311,6 +311,41 @@ fn a_named_contact_profile_is_solved_with_and_named_in_the_answer() {
 }
 
 #[test]
+fn a_template_keeps_its_design_id_when_the_run_changes_contact_profile() {
+    use frob_design::{Design, Family};
+
+    let dir = scratch();
+    let cart = Design::new(Family::Cart).unwrap();
+    let id = cart.id().unwrap().to_string();
+    fs::write(
+        dir.join("cart.fbot"),
+        cart.canonical_bytes().unwrap().as_bytes(),
+    )
+    .unwrap();
+    let run = |name: &str| {
+        let env = try_run(
+            &dir,
+            &[
+                ("design", "cart.fbot"),
+                ("seconds", "0.02"),
+                ("contact_profile", name),
+            ],
+        )
+        .unwrap();
+        let answer = result(&env);
+        assert_eq!(string(answer, "scene/design_document/design_id"), id);
+        assert_eq!(string(answer, "scene/contact_profile/name"), name);
+        let profile = &ContactProfiles::builtin().get(name).unwrap().profile;
+        assert_eq!(
+            string(answer, "scene/contact_profile/digest"),
+            profile.digest()
+        );
+        string(answer, "run").to_owned()
+    };
+    assert_ne!(run("round-newton"), run("round-pgs-noslip-stiff"));
+}
+
+#[test]
 fn control_a_g1_that_holds_nothing_falls() {
     let args = [("design", "g1"), ("scene", "flat")];
     let envelope = try_run(&scratch(), &args).unwrap();

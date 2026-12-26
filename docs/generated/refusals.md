@@ -9,7 +9,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 
 | Family | Scope | Default Exit | Printed (Plan) | Live Rows | Open Requests | Status |
 |---|---|---:|---:|---:|---:|---|
-| `1xx` | Design and model | 3 | 42 | 1 | 0 | ok (55 free 3-digit) |
+| `1xx` | Design and model | 3 | 42 | 5 | 0 | ok (55 free 3-digit) |
 | `2xx` | Numerics and integrator admission | 3 | 26 | 10 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
 | `4xx` | Control and estimation | 3 | 17 | 3 | 0 | ok (82 free 3-digit) |
@@ -23,6 +23,10 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 
 | Code | Meaning | Defined in | Exit |
 |---|---|---|---:|
+| `FROB-REF-102` | A quantity in a design has the wrong unit or physical dimension | §14.4 | 3 |
+| `FROB-REF-103` | Unknown, misspelt or duplicate field in a design or module | §14.4 | 3 |
+| `FROB-REF-111` | A lever is outside its bounds or an edit targets a locked field | §14.7 | 3 |
+| `FROB-REF-125` | Unsupported design schema version | §14.4 | 3 |
 | `FROB-REF-161` | A quotient or a policy weight tie requests a group that moves a sensor pose or field of view, a payload or a task goal. The response names the generator and the field it moves, the requested group and its order, and Γ_obs and its order | §17.16 | 3 |
 
 ## Family `2xx` — Numerics and integrator admission

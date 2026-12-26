@@ -187,8 +187,16 @@ fn registry_row_from_verbs_sim() {
             .contains(&"frob sim run g1 --tier referee --seconds 2 --key run-m0 --json")
     );
     assert!(crate::handlers::handler_table().contains(row.name));
-    use frob_core::refusal::RefusalCode::{FrobRef734, FrobRef790};
-    assert_eq!(row.refusals, &[FrobRef734, FrobRef790]);
+    use frob_core::refusal::RefusalCode::{
+        FrobRef102, FrobRef103, FrobRef111, FrobRef125, FrobRef734, FrobRef790, FrobRef816,
+    };
+    // 102, 103, 111, 125 and 816 come with robot files.
+    assert_eq!(
+        row.refusals,
+        &[
+            FrobRef102, FrobRef103, FrobRef111, FrobRef125, FrobRef734, FrobRef790, FrobRef816
+        ]
+    );
 }
 
 #[test]

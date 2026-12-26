@@ -123,7 +123,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-SINEW-08 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SINEW-10 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SKEL-01 | parity | open |  | 0 of 1 caught | — |
-| GATE-SKEL-02 | known-answer | open |  | 0 of 10 caught | — |
+| GATE-SKEL-02 | known-answer | open |  | 0 of 12 caught | — |
 | GATE-SKEL-03 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SKEL-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-SKEL-05 | known-answer | open |  | 0 of 2 caught | — |
@@ -136,7 +136,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TENFOLD-09 | performance | open |  | 0 of 8 caught | — |
 | GATE-TETHER-02 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TETHER-07 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-TRAC-01 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-TRAC-01 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-TRAC-02 | parity | open |  | 0 of 4 caught | — |
 | GATE-TRAC-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TRAC-12 | known-answer | open |  | 0 of 1 caught | — |
@@ -261,7 +261,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-TETHER-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-TETHER-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-TETHER-08 | known-answer | open |  | 0 of 2 caught | — |
-| GATE-TRAC-01 | known-answer | open |  | 0 of 4 caught | — |
+| GATE-TRAC-01 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-TRAC-03 | fidelity | open |  | **none registered** | — |
 | GATE-TRAC-04 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-TRAC-06 | known-answer | open |  | 0 of 2 caught | — |

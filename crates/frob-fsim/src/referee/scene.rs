@@ -25,9 +25,9 @@ use fs_contact::impedance::combine_contact_materials_with_policy;
 use fs_contact::primal_proximal::ContactDim;
 use fs_ga::{Quat, Se3, So3, Vec3};
 use fs_io::mjcf::{MjcfKeyframe, MjcfOption, MjcfSolRef, parse_mjcf_str};
-use fs_io::urdf::UrdfParseOptions;
+use fs_io::urdf::{UrdfDocument, UrdfJointType, parse_urdf_str};
 use fs_mbd::articulated::JointKind;
-use fs_mbd_material::robot_import::{RobotImportOptions, import_urdf_str};
+use fs_mbd_material::robot_import::{RobotImportOptions, lower_urdf};
 use fs_query::primitives::ColliderShape;
 use fs_runtime::robotics_import::{
     LoadedRoboticsScene, RoboticsImportOptions, RoboticsSceneCheckpoint,
@@ -36,10 +36,13 @@ use fs_runtime::robotics_world::{
     ContactMaterial, ContactOutcome, ContactPairOverride, ContactRegime, SolverImp, SolverRef,
     WorldCommand, WorldGeom, WorldShape, WorldStepReport,
 };
+use std::collections::BTreeMap;
 
 use super::profile::ContactProfile;
 pub use super::profile::FrictionCone;
 use super::{Rational, RefereeRefusal, RefereeRefusalKind, RefereeState, digest};
+
+pub mod document;
 
 /// Error, in rad or m, at which a servo from [`RefereeScene::add_effort_servos`] gives full effort.
 pub const SERVO_FULL_EFFORT_AT: f64 = 0.3;
@@ -244,6 +247,9 @@ pub struct SceneCheckpoint(RoboticsSceneCheckpoint);
 /// A loaded, steppable scene.
 pub struct RefereeScene {
     scene: LoadedRoboticsScene,
+    // URDF effort and position limits are independent. The engine has no
+    // position-limit record for a continuous wheel, even when it has a drive.
+    urdf_effort: Option<BTreeMap<usize, f64>>,
     ground_geoms: Vec<usize>,
     facts: SceneFacts,
     notes: Vec<ImportNote>,
@@ -272,20 +278,42 @@ impl RefereeScene {
     /// Load a URDF text. A URDF has no ground and no actuators: see [`Self::add_ground`] and
     /// [`Self::add_servo`].
     pub fn from_urdf(xml: &str, options: &SceneOptions) -> Result<Self, RefereeRefusal> {
-        let import = RobotImportOptions {
-            floating_root: options.floating_base,
-            ..RobotImportOptions::default()
-        };
-        let mut imported = import_urdf_str(xml, &UrdfParseOptions::default(), &import)
-            .map_err(|e| import_refusal("urdf", &e))?;
+        let doc = parse_urdf_str(xml).map_err(|e| import_refusal("urdf", &e))?;
+        Self::from_urdf_doc(
+            &doc,
+            options,
+            RobotImportOptions::default(),
+            &RoboticsImportOptions::default(),
+        )
+    }
+
+    fn from_urdf_doc(
+        doc: &UrdfDocument,
+        options: &SceneOptions,
+        mut import: RobotImportOptions,
+        colliders: &RoboticsImportOptions,
+    ) -> Result<Self, RefereeRefusal> {
+        import.floating_root = options.floating_base;
+        let mut imported = lower_urdf(doc, &import).map_err(|e| import_refusal("urdf", &e))?;
         // A URDF states no contact settings; the engine would fall back to MJCF's defaults, the
         // pyramidal cone among them. Nothing of the file is overridden, so nothing is noted.
         let file_step_s = imported.option.timestep_s;
         apply_profile(&mut imported.option, &options.profile, &mut Vec::new())?;
-        let scene =
-            LoadedRoboticsScene::from_imported(&imported, &RoboticsImportOptions::default())
-                .map_err(|e| import_refusal("urdf", &e))?;
-        Self::finish(scene, &options.profile, file_step_s, Vec::new())
+        let scene = LoadedRoboticsScene::from_imported(&imported, colliders)
+            .map_err(|e| import_refusal("urdf", &e))?;
+        let efforts = doc
+            .joints
+            .iter()
+            .filter(|j| j.joint_type != UrdfJointType::Fixed)
+            .filter_map(|j| {
+                let effort = j.limit?.effort.filter(|e| *e > 0.)?;
+                let link = *scene.joint_link_by_name.get(&j.name)?;
+                Some((link, effort))
+            })
+            .collect();
+        let mut loaded = Self::finish(scene, &options.profile, file_step_s, Vec::new())?;
+        loaded.urdf_effort = Some(efforts);
+        Ok(loaded)
     }
 
     fn finish(
@@ -319,6 +347,7 @@ impl RefereeScene {
         };
         Ok(Self {
             scene,
+            urdf_effort: None,
             ground_geoms: Vec::new(),
             facts,
             notes,
@@ -582,10 +611,13 @@ impl RefereeScene {
             if !joint.is_scalar() {
                 continue;
             }
-            let effort = joint
-                .limits()
-                .map(|l| l.effort())
-                .filter(|e| *e < UNSTATED_EFFORT);
+            let effort = match &self.urdf_effort {
+                Some(stated) => stated.get(&link).copied(),
+                None => joint
+                    .limits()
+                    .map(|l| l.effort())
+                    .filter(|e| *e < UNSTATED_EFFORT),
+            };
             let (Some(effort), Some(adr)) = (effort, model.qpos_adr(link)) else {
                 return Err(RefereeRefusal::new(
                     RefereeRefusalKind::InvalidParameter { field: "servo" },

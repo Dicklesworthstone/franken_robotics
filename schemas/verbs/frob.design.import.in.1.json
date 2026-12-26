@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.import.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "source"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "source",
+    "out"
+  ],
+  "properties": {
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "MJCF or URDF robot file with relative include and mesh paths."
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative destination for the canonical .fbot file. New documents and mesh blobs are private to the owner."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "source": "fixtures/flagship/cart-60.xml",
+      "out": "base.fbot"
+    }
+  ]
+}

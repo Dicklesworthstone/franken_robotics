@@ -6,16 +6,13 @@
 //! per stratum (`GATE-TETHER-11`).
 //!
 //! Determinism class `D0`; zero `unsafe`; zero stdout/stderr printing (rule L-7); works in
-//! default builds without `frob-fsim` (`UBR-03`).
+//! default builds without the referee group (`UBR-03`).
 
 #![allow(clippy::result_large_err)]
 
 use std::env;
-use std::fs::{self, File, Metadata};
-use std::io::Read as _;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Component, Path};
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,7 +30,6 @@ use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, Tre
 use crate::operator::argument_fields;
 
 const MAX_PATH_BYTES: usize = 512;
-const MAX_ROBOT_BYTES: u64 = 4 * 1024 * 1024;
 const PAGE_ALIGN_BYTES: u64 = 4096;
 const MIN_PER_WORLD_BYTES: u64 = 32_768;
 const MAX_INT53_U64: u64 = INT53_MAX as u64;
@@ -143,94 +139,52 @@ fn parse_positive_seconds(raw: &str) -> Result<f64, HandlerFault> {
     Ok(val)
 }
 
-fn read_jailed_robot_bytes(root: &Path, rel: &str) -> Result<Vec<u8>, HandlerFault> {
-    if rel.len() > MAX_PATH_BYTES {
-        return Err(bad_input(
-            "design",
-            "too-long",
-            "a workspace-relative robot file",
-        ));
-    }
-    if rel.chars().any(char::is_control) || rel.contains('\\') {
-        return Err(bad_input(
-            "design",
-            rel,
-            "a workspace-relative robot path without control characters or backslashes",
-        ));
-    }
-    let mut path = root.to_path_buf();
-    let mut checked: Option<Metadata> = None;
-    for component in Path::new(rel).components() {
-        match component {
-            Component::Normal(part) => path.push(part),
-            Component::CurDir => continue,
-            Component::ParentDir => {
-                return Err(bad_input(
-                    "design",
-                    rel,
-                    "a workspace-relative robot path (`..` traversal is forbidden)",
-                ));
-            }
-            Component::RootDir | Component::Prefix(_) => {
-                return Err(bad_input(
-                    "design",
-                    rel,
-                    "a workspace-relative robot path (absolute paths are forbidden)",
-                ));
+/// The estimate contract attributes malformed files and paths to /design
+/// (802), and a missing importer to an unlinked mechanism (724). Preserve
+/// the original observed values and repair instructions.
+fn estimate_input(error: HandlerFault) -> HandlerFault {
+    match error {
+        HandlerFault::Refused { code, mut fields } => {
+            fields.pointer = "/design".into();
+            HandlerFault::Refused {
+                code: if code == "FROB-REF-790" {
+                    "FROB-REF-724"
+                } else {
+                    "FROB-REF-802"
+                }
+                .into(),
+                fields,
             }
         }
-        let meta = fs::symlink_metadata(&path).map_err(|e| {
-            bad_input(
-                "design",
-                &format!("{rel}: {}", e.kind()),
-                "a readable workspace-relative robot file",
-            )
-        })?;
-        if meta.is_symlink() {
-            return Err(bad_input("design", rel, "a non-symlink robot file"));
-        }
-        checked = Some(meta);
+        other => other,
     }
-    let checked = checked
-        .filter(Metadata::is_file)
-        .ok_or_else(|| bad_input("design", rel, "a regular robot file"))?;
-    let file = File::open(&path).map_err(|e| {
-        bad_input(
-            "design",
-            &format!("{rel}: {}", e.kind()),
-            "a readable robot file",
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        let opened = file.metadata().map_err(|e| {
-            bad_input(
-                "design",
-                &format!("{rel}: {}", e.kind()),
-                "a readable robot file",
-            )
-        })?;
-        if (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
-            return Err(bad_input("design", rel, "a non-symlink regular robot file"));
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = checked;
-    let mut bytes = Vec::new();
-    file.take(MAX_ROBOT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| bad_input("design", &e.to_string(), "readable robot file"))?;
-    if bytes.len() as u64 > MAX_ROBOT_BYTES {
-        return Err(bad_input(
-            "design",
-            "file-too-large",
-            &format!("a robot file of at most {MAX_ROBOT_BYTES} bytes"),
-        ));
-    }
-    Ok(bytes)
 }
 
-fn resolve_design(root: &Path, design: &str) -> Result<(DesignProfile, String), HandlerFault> {
+fn file_profile(text: &str) -> DesignProfile {
+    let bodies = (text.matches("<body").count() + text.matches("<link").count()).max(1) as u64;
+    let joints = text.matches("<joint").count() as u64;
+    let geoms = (text.matches("<geom").count() + text.matches("<collision").count())
+        .max(bodies as usize) as u64;
+    let dof = joints + 6;
+    let class = if dof >= 24 {
+        "humanoid-file"
+    } else if dof >= 12 {
+        "legged-file"
+    } else {
+        "mechanism-file"
+    };
+    DesignProfile {
+        class,
+        dof,
+        bodies,
+        geoms,
+    }
+}
+
+fn resolve_design(
+    root: &Path,
+    design: &str,
+) -> Result<(DesignProfile, String, Option<String>), HandlerFault> {
     if design.trim().is_empty() || design.chars().any(char::is_control) || design.contains('\\') {
         return Err(bad_input(
             "design",
@@ -246,31 +200,37 @@ fn resolve_design(root: &Path, design: &str) -> Result<(DesignProfile, String), 
         ));
     }
 
-    if design.ends_with(".xml") || design.ends_with(".urdf") {
-        let bytes = read_jailed_robot_bytes(root, design)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let bodies = (text.matches("<body").count() + text.matches("<link").count()).max(1) as u64;
-        let joints = text.matches("<joint").count().max(1) as u64;
-        let geoms = (text.matches("<geom").count() + text.matches("<collision").count())
-            .max(bodies as usize) as u64;
-        let dof = (joints + 6).max(6);
-        let class = if dof >= 24 {
-            "humanoid-file"
-        } else if dof >= 12 {
-            "legged-file"
-        } else {
-            "mechanism-file"
+    if super::sim_run::is_robot_file(design) {
+        if design.len() > MAX_PATH_BYTES {
+            return Err(bad_input(
+                "design",
+                "path too long",
+                "a robot path of at most 512 bytes",
+            ));
+        }
+        // Retain zero-step raw XML sizing on a host with no importer.
+        // It cannot issue a validated DesignId for an unbound source.
+        #[cfg(not(feature = "referee"))]
+        if !design.ends_with(".fbot") {
+            let xml = super::documents::read(root, design, "design").map_err(estimate_input)?;
+            return Ok((file_profile(&xml), hash_blob(xml.as_bytes()).to_hex(), None));
+        }
+        let doc = super::design::open(root, design, "design").map_err(estimate_input)?;
+        let convert = |e| estimate_input(super::design::refuse(e));
+        let id = doc.design.id().map_err(convert)?;
+        let profile = match doc.design.source() {
+            Some(source) => file_profile(&source.source),
+            None => {
+                let xml = doc
+                    .design
+                    .compile(true)
+                    .map_err(convert)?
+                    .mjcf()
+                    .map_err(|e| bad_input("design", &e, "a physical robot model"))?;
+                file_profile(&xml)
+            }
         };
-        let digest = hash_blob(&bytes).to_hex();
-        return Ok((
-            DesignProfile {
-                class,
-                dof,
-                bodies,
-                geoms,
-            },
-            digest,
-        ));
+        return Ok((profile, id.digest().to_hex(), Some(id.to_string())));
     }
 
     let profile = match design {
@@ -306,7 +266,7 @@ fn resolve_design(root: &Path, design: &str) -> Result<(DesignProfile, String), 
         },
     };
     let digest = hash_blob(format!("catalog:{design}").as_bytes()).to_hex();
-    Ok((profile, digest))
+    Ok((profile, digest, None))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -461,7 +421,7 @@ fn estimate_in_root(
         .and_then(Tree::as_str)
         .unwrap_or("referee");
 
-    let (design, design_digest) = resolve_design(root, design_arg)?;
+    let (design, design_digest, design_id) = resolve_design(root, design_arg)?;
     let scene = resolve_scene(scene_arg)?;
     let seconds = parse_positive_seconds(seconds_str)?;
     let tier = resolve_tier(tier_str)?;
@@ -585,7 +545,7 @@ fn estimate_in_root(
     );
     let fingerprint = format!("est:{}", &hash_blob(fp_material.as_bytes()).to_hex()[..16]);
 
-    let body = Tree::Obj(vec![
+    let mut fields = vec![
         (
             "memory".to_owned(),
             Tree::Obj(vec![
@@ -620,7 +580,11 @@ fn estimate_in_root(
             ]),
         ),
         ("fingerprint".to_owned(), text(&fingerprint)),
-    ]);
+    ];
+    if let Some(id) = design_id {
+        fields.push(("design_id".into(), text(id)));
+    }
+    let body = Tree::Obj(fields);
 
     Ok((body, fits, design_digest))
 }
@@ -698,6 +662,39 @@ mod tests {
             .expect("compile")
             .validate(result)
             .expect("sim.estimate result must validate against frob.sim.estimate.out/1");
+    }
+
+    #[test]
+    fn estimate_sizes_the_bound_document_and_refuses_missing_designs() {
+        use frob_design::{Design, Family};
+        let root = std::env::temp_dir().join(format!(
+            "frob-estimate-design-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let design = Design::new(Family::Cart).unwrap();
+        let count = design.compile(true).unwrap().bodies.len();
+        let bytes = design.canonical_bytes().unwrap();
+        for name in ["first.fbot", "second.fbot"] {
+            std::fs::write(root.join(name), bytes.as_bytes()).unwrap();
+            let (profile, hash, id) = super::resolve_design(&root, name).unwrap();
+            assert_eq!(hash, design.id().unwrap().digest().to_hex());
+            assert_eq!(id, Some(design.id().unwrap().to_string()));
+            assert_eq!(profile.bodies, count as u64);
+            assert_eq!(profile.dof, 10);
+            assert_eq!(profile.geoms, 19);
+        }
+        std::fs::write(root.join("bad.fbot"), b"{}").unwrap();
+        for name in ["bad.fbot", "absent.fbot", "../first.fbot"] {
+            let refusal = super::resolve_design(&root, name).unwrap_err();
+            assert!(
+                matches!(refusal,crate::envelope::HandlerFault::Refused{code,fields} if code=="FROB-REF-802" && fields.pointer=="/design")
+            );
+        }
     }
 
     #[test]

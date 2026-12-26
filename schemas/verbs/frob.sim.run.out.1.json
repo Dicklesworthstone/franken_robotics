@@ -4,6 +4,27 @@
   "$comment": "The example is synthetic and makes no oracle or rollout claim.",
   "type": "object",
   "$defs": {
+    "document": {
+      "type": "object",
+      "required": ["design_id", "contacts", "contacts_guessed", "loss", "assumptions"],
+      "properties": {
+        "design_id": {"type": "string", "pattern": "^d:[0-9a-f]{64}$"},
+        "contacts": {"type": "array", "items": {
+          "type": "object",
+          "required": ["link", "kind"],
+          "properties": {
+            "link": {"type": "string"},
+            "kind": {"enum": ["wheel", "foot", "belt", "not covered"]}
+          },
+          "additionalProperties": false
+        }},
+        "contacts_guessed": {"type": "boolean"},
+        "loss": {"type": "array", "items": {"type": "string"}},
+        "current_loss": {"type": "array", "items": {"type": "string"}, "description": "Current loader findings when they differ from the recorded loss."},
+        "assumptions": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "match": {"enum": ["equal", "different", "no-fixture"]}
   },
@@ -59,7 +80,8 @@
       "description": "Present on runs with contact.",
       "required": ["design", "links", "nq", "nv", "mass_kg", "gravity_m_s2", "step_s", "cone", "contact_profile", "ground", "servos", "control", "support", "base", "contacts", "energy_j"],
       "properties": {
-        "design": {"type": "string", "description": "Catalog name, or file: and the BLAKE3 digest of the robot file."},
+        "design": {"type": "string", "description": "Catalog name, or file: and the BLAKE3 digest of the loaded robot source."},
+        "design_document": {"anyOf": [{"$ref": "#/$defs/document"}, {"type": "null"}]},
         "links": {"type": "integer", "minimum": 1},
         "nq": {"type": "integer", "minimum": 0},
         "nv": {"type": "integer", "minimum": 0},

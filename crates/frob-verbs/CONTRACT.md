@@ -40,8 +40,10 @@ Later-bead entry fields remain refused as `unknown-field` until their owning bea
 
 ## Inputs
 
+- RC2-10 adds `design.templates`, `design.new`, `design.import`, `design.edit`, `design.diff` and `design.view`. CLI and MCP share these handlers. Use a workspace-relative destination ending in `.fbot`. Imports may contain private source text and meshes. New documents and mesh blobs use mode `0600`, subject to the process umask. Repeating a write preserves permissions on identical files and refuses to overwrite different bytes. With the referee feature, a robot file may be supplied directly wherever the corresponding imported document is accepted.
+
 - With `referee`, `control.show`, `sim.run` and `eval.run` resolve the four N22b-39 synthetic controllers from an embedded `fixture:<name>` or a complete controller identity. The only accepted pairs are `two-latch` on its own task and `quad-sym` on `slippery-strip`. An unknown controller, mismatched task or partial fixture horizon is refused before the first physical step.
-- With `referee`, `sim.run` steps `g1`, `quadruped-12` or a robot file (`.xml` for MJCF, `.urdf`) in contact with a floor (`RC2-01`). Plain `g1` without `scene` and `hold` stays the contact-free BD-024 run. A robot file is named by a relative path without `..` or symbolic links and is recorded by its BLAKE3 digest; `FROB-REF-734` refuses other paths until the path jail of `N37-11` replaces this check.
+- With `referee`, `sim.run` steps `g1`, `quadruped-12`, a `.fbot` document or a robot file (`.xml`, `.mjcf`, `.urdf`). A template defaults to a flat floor. An imported robot keeps its own surroundings until a scene replaces them. Plain `g1` without `scene` and `hold` stays the contact-free BD-024 run. Paths must be relative without `..` or symbolic links. Other paths receive `FROB-REF-734`.
 
 - `registries/verbs.toml` (or the negative-control override `FROB_VERBS_REGISTRY`, rejected in release verification by `N34p4-03`'s `xtask check-generated`).
 - Referenced JSON Schema files under `schemas/` (`<schema id with / replaced by .>.json`, or `FROB_VERBS_SCHEMAS_DIR`).
@@ -121,6 +123,10 @@ Omitting both paired fields keeps the legacy evaluation with no paired claim.
 Run `scripts/e2e/weights_paired_head.sh` for the seeded 1,000-pair test.
 
 ## Outputs
+
+- `sim.estimate` sizes a template from its compiled bodies, joints and collision shapes without stepping physics. A resolved file gets a canonical `design_id` and a cost fingerprint independent of its path. Without the referee importer, raw XML sizing remains available using static element counts and a source digest only.
+
+- `design.view` returns side and top SVG by default, canonical text with `--as json` and a not-linked refusal for `--as sexpr` pending BD-057. The file verbs report design identity, mass, centre of mass, reach, stance, assumptions, import losses and the contact table. Simulation and sill comparison report the same design identity and disclose guessed contacts. These observations grant no execution or safety approval.
 
 - `$OUT_DIR/verbs_table.rs` included by `frob_verbs::registry`:
   - `VERBS: [VerbEntry; N]` sorted strictly by `name` (UTF-8 / code-point order) for `O(log N)` binary search (`lookup`, `lookup_tool`).

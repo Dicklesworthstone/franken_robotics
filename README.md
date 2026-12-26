@@ -141,16 +141,16 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-contact` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-control` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `control.show` (referee), `control.symmetry` (referee) |
 | `frob-core` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-design` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-design` | runs from frob | `frob`, `frob-mcp` | `design.edit`, `design.import`, `design.new`, `design.templates`, `design.view` |
 | `frob-dyn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `sim.estimate`, `sim.run` |
-| `frob-fsim` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
+| `frob-fsim` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-learn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `train.start` (referee) |
 | `frob-lemma` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-lie` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-mcp` | runs from frob | `frob-mcp` | — |
 | `frob-mission` | runs from frob | `frob`, `frob-mcp` | `mission.check`, `mission.new`, `mission.refute`, `mission.separate`, `mission.show`, `mission.synthesize` |
 | `frob-model` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-opt` | runs from frob | `frob`, `frob-mcp` | `eval.rank-agreement` |
+| `frob-opt` | runs from frob | `frob`, `frob-mcp` | `design.diff`, `eval.rank-agreement` |
 | `frob-scene` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-sense` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-spec` | runs from frob | `frob`, `frob-mcp` | — |
@@ -173,7 +173,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
 | `xtask` | registry and tooling | `xtask` | — |
 
-Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 35 default, 42 with `--features referee`)
+Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 41 default, 48 with `--features referee`)
 <!-- crates:end -->
 
 The generated tables below give the current gate results and bet verdicts. Every artifact carries
@@ -502,7 +502,7 @@ say what a gate has recorded.
 | GATE-SINEW-09             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-SINEW-10             | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-SKEL-01              | parity            | M1                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-SKEL-02              | known-answer      | M1                                  | open                   |              | 0 of 10 caught      | —            |
+| GATE-SKEL-02              | known-answer      | M1                                  | open                   |              | 0 of 12 caught      | —            |
 | GATE-SKEL-03              | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 1 caught       | —            |
 | GATE-SKEL-04              | known-answer      | M1 (M1, M3)                         | open                   |              | 0 of 3 caught       | —            |
 | GATE-SKEL-05              | known-answer      | M1                                  | open                   |              | 0 of 2 caught       | —            |
@@ -565,7 +565,7 @@ say what a gate has recorded.
 | GATE-TETHER-14            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TETHER-15            | design-comparison | M3                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-TETHER-16            | known-answer      | M3                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
+| GATE-TRAC-01              | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 5 caught       | —            |
 | GATE-TRAC-02              | parity            | M1                                  | open                   |              | 0 of 4 caught       | —            |
 | GATE-TRAC-03              | fidelity          | M2                                  | open                   |              | **none registered** | —            |
 | GATE-TRAC-04              | known-answer      | M2                                  | open                   |              | 0 of 4 caught       | —            |

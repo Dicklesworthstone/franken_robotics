@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.diff.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "baseline",
+      "candidate"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "baseline",
+    "candidate"
+  ],
+  "properties": {
+    "baseline": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .fbot, MJCF or URDF path."
+    },
+    "candidate": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .fbot, MJCF or URDF path."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "baseline": "cart.fbot",
+      "candidate": "loaded.fbot"
+    }
+  ]
+}

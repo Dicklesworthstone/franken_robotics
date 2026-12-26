@@ -2,6 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.eval.compare.out/1",
   "$comment": "The example is synthetic and makes no physical or release claim.",
+  "$defs": {
+    "document": {
+      "type": "object",
+      "required": ["design_id", "contacts", "contacts_guessed", "loss", "assumptions"],
+      "properties": {
+        "design_id": {"type": "string", "pattern": "^d:[0-9a-f]{64}$"},
+        "contacts": {"type": "array", "items": {
+          "type": "object",
+          "required": ["link", "kind"],
+          "properties": {
+            "link": {"type": "string"},
+            "kind": {"enum": ["wheel", "foot", "belt", "not covered"]}
+          },
+          "additionalProperties": false
+        }},
+        "contacts_guessed": {"type": "boolean"},
+        "loss": {"type": "array", "items": {"type": "string"}},
+        "current_loss": {"type": "array", "items": {"type": "string"}, "description": "Current loader findings when they differ from the recorded loss."},
+        "assumptions": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    }
+  },
   "type": "object",
   "required": [
     "task",
@@ -127,6 +150,7 @@
         "counts"
       ],
       "properties": {
+        "design_document": {"$ref": "#/$defs/document"},
         "design": {
           "type": "string"
         },
@@ -167,6 +191,7 @@
         "counts"
       ],
       "properties": {
+        "design_document": {"$ref": "#/$defs/document"},
         "design": {
           "type": "string"
         },

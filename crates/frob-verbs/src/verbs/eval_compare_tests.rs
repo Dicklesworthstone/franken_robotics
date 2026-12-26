@@ -59,9 +59,10 @@ fn args(worlds: i64) -> Vec<(&'static str, Tree)> {
 
 fn code(fault: HandlerFault) -> String {
     match fault {
-        HandlerFault::Refused { code, .. } => code,
-        other => panic!("not a refusal: {other:?}"),
+        HandlerFault::Refused { code, .. } => Ok(code),
+        other => Err(other),
     }
+    .expect("comparison must return a typed refusal")
 }
 
 #[test]
@@ -117,10 +118,7 @@ fn row(index: u64, baseline: Status, candidate: Status) -> Row {
 fn answer(rows: &[Row]) -> (String, f64, f64, u64) {
     let v = verdict(rows).unwrap();
     let s = |k: &str| v.get(k).and_then(Tree::as_str).unwrap().to_owned();
-    let n = |k: &str| match v.get(k) {
-        Some(Tree::Num(n)) => n.parse::<f64>().unwrap(),
-        _ => panic!("{k}"),
-    };
+    let n = |k: &str| v.get(k).and_then(Tree::as_f64).expect(k);
     (
         s("answer"),
         n("e_candidate"),
@@ -209,8 +207,23 @@ fn bad_arguments_are_refused_before_any_run() {
     };
     assert_eq!(refuse(&[]), Ok(()));
     assert_eq!(
-        refuse(&[("candidate", text("b.urdf"))]),
+        refuse(&[("candidate", text("b.obj"))]),
         Err("FROB-REF-724".into())
+    );
+    assert_eq!(
+        refuse(&[("candidate", text("b.urdf"))]),
+        Err("FROB-REF-802".into()),
+        "a missing URDF is an unreadable input"
+    );
+    fs::write(
+        dir.join("b.urdf"),
+        include_str!("../../../frob-fsim/assets/quadruped12.urdf"),
+    )
+    .unwrap();
+    assert_eq!(
+        refuse(&[("candidate", text("b.urdf"))]),
+        Err("FROB-REF-802".into()),
+        "the quadruped has no sill payload mount"
     );
     assert_eq!(
         refuse(&[("candidate", text("missing.xml"))]),

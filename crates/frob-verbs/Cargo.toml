@@ -23,6 +23,7 @@ frob-cert = { path = "../frob-cert", optional = true }
 frob-control = { path = "../frob-control", optional = true }
 frob-core = { path = "../frob-core" }
 frob-chronicle = { path = "../frob-chronicle", optional = true }
+frob-design = { path = "../frob-design", optional = true }
 frob-fsim = { path = "../frob-fsim", default-features = false, optional = true }
 frob-learn = { path = "../frob-learn", optional = true }
 frob-lemma = { path = "../frob-lemma", optional = true }
@@ -43,7 +44,7 @@ frob-core = { path = "../frob-core" }
 # verb/operator/xtask/weights/worldmodel builds compile no volatile `../frankensim` crate.
 default = ["handlers"]
 registry-only = []
-handlers = ["dep:cap-std", "dep:frob-algebra", "dep:frob-analyze", "dep:frob-cert", "dep:frob-lemma", "dep:frob-mission", "dep:frob-opt", "dep:frob-weights", "dep:frob-worldmodel"]
+handlers = ["dep:cap-std", "dep:frob-algebra", "dep:frob-analyze", "dep:frob-cert", "dep:frob-design", "dep:frob-lemma", "dep:frob-mission", "dep:frob-opt", "dep:frob-weights", "dep:frob-worldmodel"]
 meter = ["dep:frob-chronicle"]
 referee = ["handlers", "meter", "dep:frob-fsim", "frob-fsim/referee", "dep:frob-arena", "dep:frob-control", "dep:frob-learn"]
 frontier-equivariant = ["referee", "frob-learn/frontier-equivariant"]
@@ -51,7 +52,7 @@ conformance = []
 # Planted defects for GATE-TETHER-03, GATE-TETHER-02, and N13-20 negative controls (N32a-03, NJL-01, RC2-43);
 # selected at runtime via `FROB_PLANTED=frob-verbs/<id>` and forbidden in release builds.
 gauntlet-mutations = []
-planted = ["conformance", "gauntlet-mutations", "frob-algebra?/testkit-projectors"]
+planted = ["conformance", "gauntlet-mutations", "frob-algebra?/testkit-projectors", "frob-design?/planted"]
 
 [lints]
 workspace = true

@@ -34,6 +34,8 @@ defects for negative controls, refused in release builds).
 
 ## Inputs
 
+- RC2-10 defines the engine-independent rigid body and component data in `model`. Its MJCF export carries explicit link inertias, a named payload mount, and collision geometry with no priority override. With `referee`, `scene::document::Source` resolves relative XML includes through a caller-supplied reader. It loads external meshes by supplied bytes, reports fixed surroundings, and excludes them when a world is supplied.
+
 - Slice of required runtime groups `&[Group]` passed to `require(...)`.
 - Compile-time Cargo feature flags (`default`, per-group features, `optimize-race`, `mode-inproc`, `mode-remote`, `conformance`).
 - Compile-time build-identity environment (`FRANKENSIM_DEPGRAPH_RECEIPT` or `FRANKENSIM_DEPGRAPH_SALT`).
@@ -41,6 +43,8 @@ defects for negative controls, refused in release builds).
 - `referee::scene`: the text of an MJCF or URDF file, the friction cone, one control value per control input and an exact rational step.
 
 ## Outputs
+
+- `Source::inspect` reports moving geometry, import losses and a guessed table of driven contacts within 5 mm of the lowest moving shape in the inspected pose. A passive roller under an actuated joint is marked `not covered`. A chain of contacting foot links contributes one foot.
 
 - `BUILT_WITH: &[Group]`: compile-time compiled-in runtime group slice (identical in debug and release for the same feature set).
 - `GROUP_REGISTRY: &[GroupDescriptor]`: static metadata mirroring `crates/frob-fsim/contract.toml`.

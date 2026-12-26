@@ -5,6 +5,7 @@
   "type": "object",
   "required": ["memory", "time", "device_seconds", "envelope", "fingerprint"],
   "properties": {
+    "design_id": {"type": "string", "pattern": "^d:[0-9a-f]{64}$", "description": "Canonical identity when the document or source is bound."},
     "memory": {
       "type": "object",
       "required": ["total_bytes", "per_world_bytes", "fits", "largest_worlds_that_fit"],

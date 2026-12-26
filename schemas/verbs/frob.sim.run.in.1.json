@@ -5,11 +5,11 @@
   "x-frob-cli": {"positional": ["design"]},
   "required": ["design", "tier"],
   "properties": {
-    "design": {"type": "string", "minLength": 1, "description": "g1, quadruped-12, or a relative path to a robot file (.xml for MJCF, .urdf). With controller and task: the two-latch and quad-sym fixtures."},
+    "design": {"type": "string", "minLength": 1, "description": "g1, quadruped-12, or a relative path to a .fbot, MJCF (.xml or .mjcf), or .urdf file. With controller and task, use the two-latch and quad-sym fixtures."},
     "controller": {"type": "string", "minLength": 1, "description": "Registered fixture:<name> or its complete controller ID. Supply the matching design and task. Omit scene and hold because the fixture sets both the world and the initial pose."},
     "task": {"type": "string", "minLength": 1},
     "tier": {"enum": ["referee", "batch-cpu", "gpu-cuda", "gpu-metal"]},
-    "scene": {"type": "string", "pattern": "^flat(:(0|[1-9][0-9]*)([.][0-9]+)?)?$", "description": "flat adds a level floor under the robot's lowest point. Its sliding friction defaults to 0.8. Use flat:0.4 to request 0.4. Robot materials of priority 1 share the decision and higher priorities override it. Omit scene for a file with its own floor."},
+    "scene": {"type": "string", "pattern": "^flat(:(0|[1-9][0-9]*)([.][0-9]+)?)?$", "description": "flat adds a level floor under the robot's lowest point. Its sliding friction defaults to 0.8. Use flat:0.4 to request 0.4. Robot materials of priority 1 share the decision and higher priorities override it. Templates default to flat. A named world replaces a robot file's fixed surroundings. Omit scene to keep them."},
     "hold": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "For a robot scene, start in and hold home or a comma-separated list of joint=value pairs in rad or m. Unnamed joints start at 0. Without hold the joints are loose and the file's controls stay at 0. Omit hold for controller fixtures."},
     "seconds": {
       "type": "string",

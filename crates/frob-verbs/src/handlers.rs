@@ -15,6 +15,10 @@ mod algebra;
 #[cfg(feature = "referee")]
 #[path = "verbs/control.rs"]
 mod control;
+#[path = "verbs/design.rs"]
+mod design;
+#[path = "jail/documents.rs"]
+mod documents;
 #[cfg(feature = "referee")]
 #[path = "verbs/eval_compare.rs"]
 mod eval_compare;
@@ -58,6 +62,7 @@ pub fn handler_table() -> HandlerTable {
     algebra::register(&mut table);
     #[cfg(feature = "referee")]
     control::register(&mut table);
+    design::register(&mut table);
     #[cfg(feature = "referee")]
     eval_compare::register(&mut table);
     eval_rank_agreement::register(&mut table);

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.diff.out/1",
+  "type": "object",
+  "required": [
+    "baseline",
+    "candidate",
+    "changes",
+    "derived"
+  ],
+  "properties": {
+    "baseline": {
+      "type": "object"
+    },
+    "candidate": {
+      "type": "object"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "derived": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "baseline": {
+        "design_id": "d:7777777777777777777777777777777777777777777777777777777777777777"
+      },
+      "candidate": {
+        "design_id": "d:8888888888888888888888888888888888888888888888888888888888888888"
+      },
+      "changes": [
+        {
+          "field": "rated_payload",
+          "before": "0 kg",
+          "after": "4 kg"
+        }
+      ],
+      "derived": [
+        {
+          "field": "mass_kg",
+          "before": 5.8,
+          "after": 9.8
+        }
+      ]
+    }
+  ]
+}

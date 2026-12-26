@@ -9483,6 +9483,42 @@ state = "runnable"
 removed_check = "Scale the midpoint direction by the exact chord length"
 
 [[control]]
+id = "NC-2875"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-design::document::parameter::Parameter::admit"
+defect = "Read every wheel radius in millimetres regardless of the unit"
+expect = "The 75m wheel escapes its range check"
+feature = "frob-design/nc-2875"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2876"
+seed = "GATE-SKEL-02"
+gate = ["GATE-SKEL-02"]
+kind = "mutation"
+target = "frob-design::document::compile::inertia"
+defect = "Exchange the x and y diagonal moments"
+expect = "The first moment of the unloaded cart reads 0.0693 kg m2 where the hand calculation gives 0.0193"
+feature = "frob-design/nc-2876"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2877"
+seed = "GATE-TRAC-01"
+gate = ["GATE-TRAC-01"]
+kind = "mutation"
+target = "frob-design::document::compile::block"
+defect = "Leave the chassis edges unrounded"
+expect = "The contact edge check refuses the chassis"
+feature = "frob-design/nc-2877"
+due = "M1"
+state = "runnable"
+
+[[control]]
 id = "NC-2888"
 seed = "INV-SUITE-02"
 gate = ["INT-ASUP-01"]

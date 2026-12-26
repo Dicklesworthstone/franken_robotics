@@ -1149,7 +1149,7 @@ section = "14.15"
 threshold = "Functor laws and INV-SKEL-02 hold on 10⁴ random designs and edits."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0525", "NC-0526", "NC-0527", "NC-0528", "NC-0529", "NC-0532", "NC-0533", "NC-0538", "NC-1903", "NC-1904"]
+controls = ["NC-0525", "NC-0526", "NC-0527", "NC-0528", "NC-0529", "NC-0532", "NC-0533", "NC-0538", "NC-1903", "NC-1904", "NC-2875", "NC-2876"]
 
 [[gate.part]]
 milestone = "M1"
@@ -1904,7 +1904,7 @@ section = "18.17"
 threshold = "Every row of §18.16 that tests a Solid mechanism passes on `strict` and on `batch-cpu`, and on `referee` for the rows FrankenSim's solve can express (the list is recorded with the gate); rows for the fast law pass on GPU tiers within the stated creep."
 milestone = "M1"
 tier = ["G1:referee", "G1:lockstep"]
-controls = ["NC-1443", "NC-1444", "NC-1445", "NC-2692"]
+controls = ["NC-1443", "NC-1444", "NC-1445", "NC-2692", "NC-2877"]
 
 [[gate.part]]
 milestone = "M1"

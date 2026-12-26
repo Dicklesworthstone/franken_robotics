@@ -803,6 +803,7 @@ name = "frob-design"
 version = "0.0.1"
 dependencies = [
  "frob-core",
+ "frob-fsim",
 ]
 
 [[package]]
@@ -1094,6 +1095,7 @@ dependencies = [
  "frob-chronicle",
  "frob-control",
  "frob-core",
+ "frob-design",
  "frob-fsim",
  "frob-learn",
  "frob-lemma",

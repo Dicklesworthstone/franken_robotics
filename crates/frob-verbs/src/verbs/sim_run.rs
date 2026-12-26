@@ -38,10 +38,13 @@ fn unavailable(parameter: &str, observed: &str, required: &str) -> HandlerFault 
     refused("FROB-REF-724", fields)
 }
 
-const DESIGNS: &str = "g1, quadruped-12, or a relative path to an .xml (MJCF) or .urdf file";
+const DESIGNS: &str =
+    "g1, quadruped-12, or a relative path to a .fbot, MJCF (.xml or .mjcf), or .urdf file";
 
-fn is_robot_file(design: &str) -> bool {
-    design.ends_with(".xml") || design.ends_with(".urdf")
+pub(super) fn is_robot_file(design: &str) -> bool {
+    [".xml", ".mjcf", ".urdf", ".fbot"]
+        .iter()
+        .any(|suffix| design.ends_with(suffix))
 }
 
 /// `--contact-profile` sets the contact of a robot scene, so only a scene takes it: a robot file,
@@ -633,8 +636,6 @@ pub(super) mod stack_guard {
 #[cfg(feature = "referee")]
 #[path = "sim_run/scene.rs"]
 pub(super) mod scene;
-#[cfg(feature = "referee")]
-pub(super) use scene::read_robot_file;
 
 #[cfg(feature = "referee")]
 pub(super) mod referee {

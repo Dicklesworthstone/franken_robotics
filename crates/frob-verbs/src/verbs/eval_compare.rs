@@ -33,7 +33,7 @@ use frob_fsim::referee::Rational;
 use frob_fsim::referee::profile::{ContactProfiles, NoProfile, ProfileRow};
 use frob_fsim::referee::sill::{self, Cart, SillOutcome, SillWorld};
 
-use super::sim_run::read_robot_file;
+use super::design;
 use super::sim_run::stack_guard::{num, object, text, unmapped};
 use crate::dispatch::in_process::CheckedHandler;
 use crate::dispatch::{DispatchCx, HandlerContext, HandlerTable, Preflight, ResolvedRequest};
@@ -121,6 +121,7 @@ fn unavailable(field: &str, observed: &str, required: &str) -> HandlerFault {
 struct Arm {
     path: String,
     model_id: String,
+    document: Tree,
     cart: Cart,
 }
 
@@ -143,17 +144,41 @@ fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFa
         .get(field)
         .and_then(Tree::as_str)
         .unwrap_or_default();
-    if !path.ends_with(".xml") {
+    if !super::sim_run::is_robot_file(path) {
         return Err(unavailable(
             field,
             path,
-            "a relative path to an MJCF (.xml) cart",
+            "a relative path to a .fbot, MJCF or URDF cart",
         ));
     }
-    let file = read_robot_file(root, path, field)?;
+    let opened = design::open(root, path, field)?;
+    let document = design::metadata(&opened)?;
+    let file = if let Some(external) = opened.external {
+        // SillWorld inserts the same payload into each arm at the named
+        // site. Never guess a mount or silently invent rate actuators.
+        if external.source.format != "mjcf" {
+            return Err(bad_input(
+                field,
+                "URDF without an MJCF payload site and wheel-rate actuators",
+                "a four-wheel sill cart with a payload site and one rate control per wheel",
+            ));
+        }
+        external.source.xml(true).to_owned()
+    } else {
+        opened
+            .design
+            .compile(false)
+            .map_err(design::refuse)?
+            .mjcf()
+            .map_err(|e| bad_input(field, &e, "a physical cart"))?
+    };
     let model = object([
         ("file", text(hash_blob(file.as_bytes()))),
         ("format", text("mjcf")),
+        (
+            "design_id",
+            text(opened.design.id().map_err(design::refuse)?),
+        ),
     ]);
     let model_id = format!(
         "m:{}",
@@ -169,6 +194,7 @@ fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFa
     Ok(Arm {
         path: path.to_owned(),
         model_id,
+        document,
         cart,
     })
 }
@@ -529,6 +555,7 @@ fn arm_tree(arm: &Arm, rows: &[Row], pick: impl Fn(&Row) -> &ArmResult) -> Tree 
     object([
         ("design", text(&arm.path)),
         ("model_id", text(&arm.model_id)),
+        ("design_document", arm.document.clone()),
         ("front_radius_m", num(arm.cart.front_radius_m)),
         ("mass_kg", num(arm.cart.mass_kg)),
         ("counts", Tree::Obj(counts)),

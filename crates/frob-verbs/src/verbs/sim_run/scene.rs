@@ -4,17 +4,14 @@
 #[path = "scene_tests.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::fs::{self, File, Metadata};
-use std::io::Read;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+#[cfg(test)]
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use frob_chronicle::m0::{self, SceneManifest};
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
-use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::BUILT_UNDER;
 use frob_fsim::referee::profile::{ContactProfile, ContactProfiles, ProfileRow};
 use frob_fsim::referee::scene::{
@@ -31,9 +28,10 @@ use super::stack_guard::{num, object, text, unmapped};
 use super::{HandlerFault, argument_fields, refused};
 use crate::dispatch::{DispatchCx, HandlerContext, Preflight, ResolvedRequest};
 use crate::envelope::{Envelope, Tree};
+use crate::handlers::design;
+#[cfg(test)]
+use crate::handlers::documents::{MAX_FILE_BYTES, MAX_PATH_BYTES};
 
-const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_PATH_BYTES: usize = 4096;
 /// Friction of the floor that `--scene flat` adds.
 const FLOOR_FRICTION: f64 = 0.8;
 /// The support force is averaged over this much time at the end of the run.
@@ -41,6 +39,7 @@ const SUPPORT_WINDOW_S: f64 = 0.5;
 
 struct CheckedScene {
     design: String,
+    document: Tree,
     name: String,
     model_id: String,
     pin: String,
@@ -113,41 +112,73 @@ fn prepare_at(
     }
     let design = string("design").unwrap_or_default();
     let robot = SceneRobot::ALL.into_iter().find(|r| r.as_str() == design);
-    let (name, file, is_mjcf) = match robot {
+    let floor = string("scene").map(floor_friction).transpose()?;
+    let hold = string("hold");
+    let profile = &contact_profile(string("contact_profile"))?.profile;
+    let (name, model, document, prepared) = match robot {
         Some(robot) => {
             let (file, is_mjcf) = robot.file();
-            (design.to_owned(), Cow::Borrowed(file), is_mjcf)
+            let model = object([
+                ("file", text(hash_blob(file.as_bytes()))),
+                ("format", text(if is_mjcf { "mjcf" } else { "urdf" })),
+            ]);
+            let prepared = prepare(file, is_mjcf, robot == SceneRobot::G1, floor, hold, profile)?;
+            (design.to_owned(), model, Tree::Null, prepared)
         }
         None => {
-            let file = read_robot_file(root, design, "design")?;
-            let name = format!("file:{}", hash_blob(file.as_bytes()));
-            (name, Cow::Owned(file), design.ends_with(".xml"))
+            let opened = design::open(root, design, "design")?;
+            let document = design::metadata(&opened)?;
+            let id = opened.design.id().map_err(design::refuse)?;
+            let (file_hash, format, prepared) = if let Some(file) = opened.external {
+                // The document keeps the surroundings. A named world replaces
+                // them only in the scene used for this particular run.
+                let supplied = floor.is_some();
+                let options = SceneOptions {
+                    profile: profile.clone(),
+                    ..SceneOptions::default()
+                };
+                let scene = file
+                    .source
+                    .load(supplied, &file.assets, &options)
+                    .map_err(|e| bad_input("design", &e, "a robot the referee can load"))?;
+                (
+                    hash_blob(file.source.xml(supplied).as_bytes()),
+                    file.source.format,
+                    prepare_loaded(scene, false, floor, hold)?,
+                )
+            } else {
+                let robot = opened.design.compile(true).map_err(design::refuse)?;
+                let xml = robot
+                    .mjcf()
+                    .map_err(|e| bad_input("design", &e, "a physical model"))?;
+                let prepared = prepare(
+                    &xml,
+                    true,
+                    true,
+                    Some(floor.unwrap_or(FLOOR_FRICTION)),
+                    hold,
+                    profile,
+                )?;
+                (hash_blob(xml.as_bytes()), "mjcf", prepared)
+            };
+            let model = object([
+                ("file", text(file_hash)),
+                ("format", text(format)),
+                ("design_id", text(id)),
+            ]);
+            (format!("file:{file_hash}"), model, document, prepared)
         }
     };
-    let model = object([
-        ("file", text(hash_blob(file.as_bytes()))),
-        ("format", text(if is_mjcf { "mjcf" } else { "urdf" })),
-    ]);
     let model_id = format!(
         "m:{}",
         hash_blob(model.to_canonical().map_err(unmapped)?.as_bytes())
     );
-    let floor = string("scene").map(floor_friction).transpose()?;
-    let hold = string("hold");
-    let profile = &contact_profile(string("contact_profile"))?.profile;
     let Prepared {
         mut scene,
         control,
         ground,
         servos,
-    } = prepare(
-        &file,
-        is_mjcf,
-        robot == Some(SceneRobot::G1),
-        floor,
-        hold,
-        profile,
-    )?;
+    } = prepared;
 
     let facts = scene.facts().clone();
     // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
@@ -208,6 +239,7 @@ fn prepare_at(
     }
     Ok(SceneOrReplay::Checked(Box::new(CheckedScene {
         design: design.to_owned(),
+        document,
         name,
         model_id,
         pin,
@@ -239,6 +271,7 @@ fn finish_scene(
 ) -> Result<Envelope, HandlerFault> {
     let CheckedScene {
         design,
+        document,
         name,
         model_id,
         pin,
@@ -348,6 +381,7 @@ fn finish_scene(
     let cos_tilt = dot(into_body(start.quat_wxyz, up), into_body(end.quat_wxyz, up));
     let observed = object([
         ("design", text(&name)),
+        ("design_document", document),
         ("links", num(facts.links)),
         ("nq", num(facts.nq)),
         ("nv", num(facts.nv)),
@@ -667,13 +701,21 @@ fn prepare(
         profile: profile.clone(),
         ..SceneOptions::default()
     };
-    let mut scene = if is_mjcf {
+    let scene = if is_mjcf {
         RefereeScene::from_mjcf(file, &options)
     } else {
         RefereeScene::from_urdf(file, &options)
     }
     .map_err(|r| fault("design", &r))?;
+    prepare_loaded(scene, stands_as_loaded, floor, hold)
+}
 
+fn prepare_loaded(
+    mut scene: RefereeScene,
+    stands_as_loaded: bool,
+    floor: Option<f64>,
+    hold: Option<&str>,
+) -> Result<Prepared, HandlerFault> {
     let own_controls = scene.facts().controls.len();
     let mut control = vec![0.0; own_controls];
     let mut servos = false;
@@ -797,74 +839,4 @@ fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
         _ => fields.required = "a scene the referee can step".into(),
     }
     refused("FROB-REF-802", fields)
-}
-
-fn outside(argument: &str, observed: &str) -> HandlerFault {
-    let mut fields = argument_fields(argument, "path-outside-roots");
-    fields.observed = observed.into();
-    fields.required =
-        "a relative path to a regular file, without `..`, backslashes or symbolic links".into();
-    fields.retry = RetryPolicy::Never;
-    fields.repairs = vec![Repair::new(
-        "Copy the file below the working directory and name it by its relative path.",
-    )];
-    refused("FROB-REF-734", fields)
-}
-
-/// Read a robot file below `root`, named by the argument `argument` (for its refusals).
-///
-/// Stands in until the path jail of N37-11 is built. Every component is checked before the file is
-/// opened, and the opened file must be the one that was checked.
-pub(in crate::handlers) fn read_robot_file(
-    root: &Path,
-    name: &str,
-    argument: &str,
-) -> Result<String, HandlerFault> {
-    if name.len() > MAX_PATH_BYTES {
-        return Err(outside(argument, "too-long"));
-    }
-    if name.chars().any(char::is_control) {
-        return Err(outside(argument, "control-character"));
-    }
-    if name.contains('\\') {
-        return Err(outside(argument, "backslash"));
-    }
-    let unreadable =
-        |e: std::io::Error| bad_input(argument, &e.kind().to_string(), "a readable robot file");
-    let mut path = root.to_path_buf();
-    let mut checked: Option<Metadata> = None;
-    for component in Path::new(name).components() {
-        match component {
-            Component::Normal(part) => path.push(part),
-            Component::CurDir => continue,
-            Component::ParentDir => return Err(outside(argument, "parent-component")),
-            Component::RootDir | Component::Prefix(_) => return Err(outside(argument, "absolute")),
-        }
-        let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
-        if meta.is_symlink() {
-            return Err(outside(argument, "symlink-escape"));
-        }
-        checked = Some(meta);
-    }
-    let checked = checked
-        .filter(Metadata::is_file)
-        .ok_or_else(|| outside(argument, "not-regular"))?;
-    let file = File::open(&path).map_err(unreadable)?;
-    let opened = file.metadata().map_err(unreadable)?;
-    if (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
-        return Err(outside(argument, "symlink-escape"));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(bad_input(
-            argument,
-            "a larger file",
-            &format!("a robot file of at most {MAX_FILE_BYTES} bytes"),
-        ));
-    }
-    String::from_utf8(bytes)
-        .map_err(|_| bad_input(argument, "a file that is not UTF-8", "an XML text file"))
 }

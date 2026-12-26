@@ -359,6 +359,20 @@ pub fn resolve_mutation_route(
     }
 
     if crate_name == "frob-design" {
+        let document_law = match (control.id.as_str(), feature.as_str()) {
+            ("NC-2875", "nc-2875") => Some("radius_metres_cannot_be_millimetres"),
+            ("NC-2876", "nc-2876") => Some("unloaded_cart_chassis_principal_moments"),
+            ("NC-2877", "nc-2877") => Some("chassis_edge_survives_compilation"),
+            _ => None,
+        };
+        if let Some(test) = document_law {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "design_document".to_owned(),
+                test_name: Some(test.to_owned()),
+            });
+        }
         let test = match (control.target.as_str(), feature.as_str()) {
             ("N10a-11:ka-077", "ka-077") => Some("b3_divergent_loop"),
             ("N10a-11:ka-079", "ka-079") => Some("b6_controls"),

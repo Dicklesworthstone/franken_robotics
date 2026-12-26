@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { verifyTtcPair } from "../crossing.mjs";
-import { captureSet } from "../capture.mjs";
+import { captureSet, expandPairs } from "../capture.mjs";
 
 const fixture = name => fileURLToPath(new URL("../../../fixtures/wm/renderset/" + name, import.meta.url));
 const [base, early] = await Promise.all([2, 1].map(async s => JSON.parse(await readFile(fixture("hazard-" + s + "s.preview.json")))));
@@ -28,6 +28,54 @@ test("independent crossing geometry distinguishes TTC, an offset miss, changed v
   run(c => { c.camera.height_m = 2; }, /frozen factor/);
   run(c => { c.frames[0].pose.yaw_rad = Math.PI; }, /heading/);
   run(c => { c.frames[0].a_y_mps2 = 99; }, /unrelated frame/);
+});
+
+test("TTC misses and nonlinear motion cannot hide behind a translated origin", async () => {
+  const plan = JSON.parse(await readFile(fixture("hazard.pairs.json")));
+  for (const offset of [0, 1e12, -1e12]) {
+    const [late, soon] = structuredClone([base, early]);
+    for (const clip of [late, soon]) for (const frame of clip.frames) {
+      for (const pose of [frame.pose, frame.actors[0].pose]) {
+        pose.x_m += offset;
+        pose.y_m -= offset;
+      }
+    }
+    const expand = clip => expandPairs(plan, late, new Map([[plan.variants[0].clip, clip]]));
+    assert.equal(expand(soon).length, 2);
+    for (const coord of ["x_m", "y_m"]) {
+      const miss = structuredClone(soon);
+      for (const frame of miss.frames) frame.actors[0].pose[coord] += 0.5;
+      assert.throws(() => expand(miss), /do not meet/);
+      const jump = structuredClone(soon);
+      jump.frames[1].actors[0].pose[coord] += 0.25;
+      assert.throws(() => expand(jump), /nonlinear/);
+    }
+  }
+});
+
+test("TTC labels retain positive, zero and null states across the crossing", () => {
+  for (const [index, value] of [[1, 0], [2, -1e-9], [2, 1e-9], [2, null], [3, 0]]) {
+    const clip = structuredClone(early);
+    clip.frames[index].ttc_s = value;
+    assert.throws(() => verifyTtcPair(base, clip), /speed or TTC/);
+  }
+});
+
+test("oblique crossings work in both axes and coordinates must be numbers", () => {
+  const [late, soon] = structuredClone([base, early]);
+  for (const clip of [late, soon]) for (const frame of clip.frames) {
+    // Rotate both tracks and their headings together. Both axes now move.
+    for (const pose of [frame.pose, frame.actors[0].pose]) {
+      const { x_m: x, y_m: y } = pose;
+      pose.x_m = 0.6 * x - 0.8 * y;
+      pose.y_m = 0.8 * x + 0.6 * y;
+      pose.yaw_rad += Math.atan2(0.8, 0.6);
+    }
+  }
+  verifyTtcPair(late, soon);
+  const wrongType = structuredClone(early);
+  wrongType.frames[1].actors[0].pose.x_m = "15";
+  assert.throws(() => verifyTtcPair(base, wrongType), /nonlinear/);
 });
 
 test("capture records a two-second to one-second TTC intervention with known crossing poses", {

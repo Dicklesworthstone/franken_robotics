@@ -153,6 +153,55 @@ class DagMathTests(unittest.TestCase):
         self.assertEqual([c for c, _, _ in selected], ["B", "C"])
         self.assertAlmostEqual(total_u, 91.0)
 
+    def test_celf_tie_breaking_matches_naive_greedy_oracle(self) -> None:
+        # Stale-to-tied trap: after B covers {v, w}, C's stale gain 20 drops to 10,
+        # tying fresh A (gain 10). Deterministic tie-breaking must select A before C.
+        weights = {"u": 10.0, "v": 10.0, "w": 10.0}
+        cov = {
+            "A": {"u"},
+            "B": {"v", "w"},
+            "C": {"u", "v"},
+        }
+        selected, total_u, _ = celf_submodular_select(["A", "B", "C"], cov, weights, 3)
+        self.assertEqual([c for c, _, _ in selected], ["B", "A", "C"])
+        self.assertAlmostEqual(total_u, 30.0)
+
+        # Cross-check against brute-force naive greedy across 40 seeded tie-heavy graphs.
+        import random
+
+        rng = random.Random(20261225)
+        universe = [f"e{i}" for i in range(10)]
+        for _ in range(40):
+            w = {u: float(rng.choice([1, 2, 2, 5])) for u in universe}
+            cands = [f"c{i}" for i in range(8)]
+            c_sets = {
+                c: {u for u in universe if rng.random() < 0.35}
+                for c in cands
+            }
+            celf_sel, celf_util, _ = celf_submodular_select(cands, c_sets, w, 6)
+
+            # Naive greedy with (-marginal_gain, candidate_id) tie-breaking.
+            remaining = sorted(cands)
+            covered = set()
+            naive_sel = []
+            naive_util = 0.0
+            for _step in range(6):
+                best = min(
+                    remaining,
+                    key=lambda cid: (
+                        -sum(w[u] for u in c_sets[cid] if u not in covered),
+                        cid,
+                    ),
+                )
+                gain = sum(w[u] for u in c_sets[best] if u not in covered)
+                naive_util += gain
+                naive_sel.append((best, gain, naive_util))
+                covered.update(c_sets[best])
+                remaining.remove(best)
+
+            self.assertEqual([x[0] for x in celf_sel], [x[0] for x in naive_sel])
+            self.assertAlmostEqual(celf_util, naive_util)
+
     def test_lock_disjoint_assignment(self) -> None:
         ranked = ["b1", "b2", "b3", "b4"]
         locks = {
@@ -328,6 +377,30 @@ class SwarmFrontierAdversarialTests(unittest.TestCase):
         self.assertEqual(out["scheduler_mode"], "bv-fallback")
         self.assertEqual(len(out["agent_assignments"]), 1)
         self.assertEqual(out["agent_assignments"][0]["id"], "frob-bd-006")
+
+    def test_bv_fallback_clamps_nonpositive_n_agents(self) -> None:
+        """Negative or zero n_agents must yield zero assignments, never recs[:-1]."""
+        from unittest.mock import patch
+        from swarm_frontier import bv_fallback_frontier
+
+        fake_bv = json.dumps(
+            {
+                "triage": {
+                    "recommendations": [
+                        {"id": "frob-a", "title": "A", "priority": 0, "score": 0.9, "unblocks_count": 3},
+                        {"id": "frob-b", "title": "B", "priority": 1, "score": 0.8, "unblocks_count": 2},
+                        {"id": "frob-c", "title": "C", "priority": 2, "score": 0.7, "unblocks_count": 1},
+                    ]
+                }
+            }
+        )
+        fake_proc = subprocess.CompletedProcess(args=["bv", "--robot-triage"], returncode=0, stdout=fake_bv, stderr="")
+        with patch("swarm_frontier.subprocess.run", return_value=fake_proc):
+            for n_agents in (0, -1, -5):
+                out = bv_fallback_frontier(Path.cwd(), n_agents)
+                self.assertEqual(out["total_ready"], 3)
+                self.assertEqual(out["positive_weight_ready"], 0)
+                self.assertEqual(out["agent_assignments"], [])
 
 
 if __name__ == "__main__":

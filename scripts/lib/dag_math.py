@@ -295,11 +295,12 @@ def celf_submodular_select(
         return [], 0.0, 0
 
     unique_cands = sorted(set(candidates))
-    # Max-heap via (-gain, iteration_evaluated, candidate_id)
-    heap: List[Tuple[float, int, str]] = []
+    # Max-heap via (-gain, candidate_id, iteration_evaluated) so equal-gain ties
+    # always break deterministically by candidate_id regardless of staleness.
+    heap: List[Tuple[float, str, int]] = []
     for c in unique_cands:
         gain = sum(weights.get(u, 0.0) for u in coverage_sets.get(c, ()))
-        heapq.heappush(heap, (-gain, 0, c))
+        heapq.heappush(heap, (-gain, c, 0))
 
     covered: Set[str] = set()
     selected: List[Tuple[str, float, float]] = []
@@ -309,7 +310,7 @@ def celf_submodular_select(
 
     for step in range(1, target + 1):
         while heap:
-            neg_gain, last_iter, cand = heapq.heappop(heap)
+            neg_gain, cand, last_iter = heapq.heappop(heap)
             if last_iter == step or step == 1:
                 gain = -neg_gain
                 selected.append((cand, gain, total_util + gain))
@@ -323,12 +324,12 @@ def celf_submodular_select(
                 if u not in covered
             )
             evals_done += 1
-            if not heap or new_gain >= -heap[0][0]:
+            if not heap or (-new_gain, cand) < (heap[0][0], heap[0][1]):
                 selected.append((cand, new_gain, total_util + new_gain))
                 total_util += new_gain
                 covered.update(coverage_sets.get(cand, ()))
                 break
-            heapq.heappush(heap, (-new_gain, step, cand))
+            heapq.heappush(heap, (-new_gain, cand, step))
 
     naive_evals = sum(len(unique_cands) - i for i in range(len(selected)))
     evals_saved = max(0, naive_evals - evals_done)

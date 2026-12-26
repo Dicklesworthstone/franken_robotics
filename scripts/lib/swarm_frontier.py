@@ -480,8 +480,9 @@ def bv_fallback_frontier(repo_root: Path, n_agents: int) -> Dict[str, Any]:
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"bv --robot-triage returned invalid JSON: {exc}") from exc
     recs = raw.get("triage", {}).get("recommendations", []) or raw.get("recommendations", [])
+    limit = max(0, n_agents)
     assignments = []
-    for idx, rec in enumerate(recs[:n_agents], 1):
+    for idx, rec in enumerate(recs[:limit], 1):
         assignments.append(
             {
                 "agent_slot": idx,

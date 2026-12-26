@@ -73,8 +73,14 @@ class LabelTests(unittest.TestCase):
         xy, yaw = twist_track(.2, 0., 0.)
         waist = np.linspace(0., .6, len(yaw))
         labels = g.window_labels(xy, yaw, waist, 2.)
+        waist_rate = .6 / (len(yaw) - 1) * 30
         np.testing.assert_allclose(labels["turn"], 0., atol=1e-12)
-        np.testing.assert_allclose(labels["torso_turn"], .6 / (len(yaw) - 1) * 30 * np.arange(1, 65) * .1, atol=1e-12)
+        np.testing.assert_allclose(labels["torso_turn"], waist_rate * np.arange(1, 65) * .1, atol=1e-12)
+        self.assertAlmostEqual(labels["twist"][2], 0., places=12)
+        self.assertAlmostEqual(labels["torso_wz"], waist_rate, places=12)
+        torso_scores = g.heading_scores(np.zeros(64), labels["torso_wz"], labels["torso_turn"])
+        self.assertLess(torso_scores["constant_body_twist_mean_displacement_error_m"], 1e-12)
+        self.assertLess(torso_scores["constant_body_twist_final_displacement_error_m"], 1e-12)
 
     def test_path_headings_and_heading_scores(self):
         t = np.arange(1, 65) * .1

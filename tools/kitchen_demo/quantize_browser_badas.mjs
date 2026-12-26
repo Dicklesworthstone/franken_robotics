@@ -182,10 +182,11 @@ export function f32ToF16(val) {
   if (newExp >= 31) return sign | 0x7bff;
   if (newExp <= 0) {
     if (newExp < -10) return sign;
-    const m = (frac | 0x800000) >>> (14 - newExp);
+    const m = (frac | 0x800000) >>> (13 - newExp);
     return sign | ((m + 1) >>> 1);
   }
-  return sign | (newExp << 10) | ((frac + 0x1000) >>> 13);
+  const bits = (newExp << 10) + ((frac + 0x1000) >>> 13);
+  return sign | Math.min(bits, 0x7bff);
 }
 
 export function f16ToF32(h) {

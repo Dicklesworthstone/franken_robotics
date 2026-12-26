@@ -110,6 +110,7 @@ def window_labels(xy, yaw, waist_yaw, anchor_s, fps=FPS):
     turn, torso_turn = h[2:] - h[1], torso[2:] - torso[1]
     return dict(path=path, turn=turn, torso_turn=torso_turn, v0=float(np.hypot(*(p[1] - p[0])) / DT),
                 twist=(float(last[0]), float(last[1]), float((h[1] - h[0]) / DT)),
+                torso_wz=float((torso[1] - torso[0]) / DT),
                 future=np.column_stack((path, turn)))
 
 
@@ -374,7 +375,7 @@ def run(plan, digest, root, model_dir, device, out, scratch):
                            episode_index=w["episode_index"], anchor_s=w["anchor_s"], video_frames=w["video_frames"],
                            translation_label="command, not measurement", **motion,
                            translation=translation, heading=heading_scores(headings, labels["twist"][2], labels["turn"]),
-                           torso_heading=heading_scores(headings, labels["twist"][2], labels["torso_turn"]),
+                           torso_heading=heading_scores(headings, labels["torso_wz"], labels["torso_turn"]),
                            measured_final_turn_rad=float(labels["turn"][-1]),
                            predicted_final_heading_rad=float(headings[-1]),
                            collision_risk=translation["collision_risk"])

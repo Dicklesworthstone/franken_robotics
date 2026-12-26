@@ -54,17 +54,22 @@ function projection(curve?: Lane['curve']) {
   }
   return ({x,y,yaw}: Pose) => {
     // f(u) = a(1-cos(wu)). At the foot the displacement is normal to
-    // the tangent. Require a strictly convex squared distance before Newton.
-    if ((Math.abs(y-a)+Math.abs(a))*peak >= 1) throw new Error('ambiguous lane projection');
-    let u = x;
-    for (let i=0;i<12;i++) {
+    // the tangent. Require a strictly convex squared distance so residual(u)
+    // is strictly increasing on (-inf, +inf) with unique root inside [x-span, x+span].
+    const dMax = Math.abs(y-a)+Math.abs(a);
+    if (dMax*peak >= 1) throw new Error('ambiguous lane projection');
+    const span = dMax*Math.abs(a*w);
+    let lo = x-span, hi = x+span, u = x;
+    for (let i=0;i<56;i++) {
       const c = Math.cos(w*u), slope = a*w*Math.sin(w*u), d = y-a*(1-c);
       const bend = a*w*w*c, norm2 = 1+slope*slope;
       const residual = u-x-d*slope;
       if (Math.abs(residual) < 1e-12) {
         return {offset:d*Math.sqrt(norm2),heading:wrap(yaw-Math.atan(slope)),curvature:bend/norm2**1.5};
       }
-      u -= residual/(norm2-d*bend);
+      if (residual > 0) hi = u; else lo = u;
+      const next = u-residual/(norm2-d*bend);
+      u = next > lo && next < hi ? next : (lo+hi)/2;
     }
     throw new Error('lane projection did not converge');
   };

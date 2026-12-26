@@ -146,6 +146,27 @@ test('frob.badas.webgpu/3 manifest validation and 3D RoPE table invariants', () 
   }
   assert.equal(f16ToF32(f32ToF16(0)), 0);
   assert.ok(Math.abs(f16ToF32(f32ToF16(-0.125)) + 0.125) < 1e-6);
+  // Every representable finite FP16 bit pattern (all normals and subnormals, both signs)
+  // must round-trip losslessly, and mantissa-carry rounding on odd exponent binades and
+  // overflow saturation must carry rather than drop the exponent bit.
+  for (let h = 0; h <= 0xffff; h++) {
+    const exp = (h >>> 10) & 0x1f;
+    const frac = h & 0x3ff;
+    if (exp === 31) {
+      if (frac === 0) assert.equal(f32ToF16(f16ToF32(h)), h);
+      else assert.equal((f32ToF16(f16ToF32(h)) & 0x7c00), 0x7c00);
+      continue;
+    }
+    assert.equal(f32ToF16(f16ToF32(h)), h, `fp16 roundtrip 0x${h.toString(16)}`);
+  }
+  assert.equal(f16ToF32(f32ToF16(1.9999)), 2);
+  assert.equal(f16ToF32(f32ToF16(-0.4999)), -0.5);
+  assert.equal(f16ToF32(f32ToF16(0.007812)), 0.0078125);
+  assert.equal(f16ToF32(f32ToF16(65520)), 65504);
+  assert.equal(f16ToF32(f32ToF16(2 ** -15)), 2 ** -15);
+  assert.equal(f16ToF32(f32ToF16(2 ** -14 - 2 ** -25)), 2 ** -14);
+  assert.equal(f16ToF32(f32ToF16(2 ** -25)), 2 ** -24);
+  assert.equal(f16ToF32(f32ToF16(2 ** -26)), 0);
   const {cos, sin} = buildRopeTables();
   assert.equal(cos.length, 2048 * 64);
   for (let i = 0; i < 64; i++) {

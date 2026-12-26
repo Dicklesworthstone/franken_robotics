@@ -57,6 +57,15 @@ test('the S bend projects a displaced reading onto the normal and reverses turn 
       expect(curvature).toBeCloseTo(.5*Math.cos(phase)*Math.cos(tangent)**3,10);
     }
   }
+  // Near-guard points inside the strict-convexity domain must converge instead of overshooting Newton.
+  const steep = {kind:'sine' as const,amplitudeM:.5,wavelengthM:2*Math.PI/Math.sqrt(.49/.5)};
+  const steepPath = lane({x:0,y:0,yaw:0,revision:1,units:'m,rad',curve:steep});
+  for (const [x,y] of [[.16,2.02041],[-.16,2.02041],[.35,-1.02],[1.4,2.02]]) {
+    const m = steepPath.measure(0,{x,y,yaw:0,vxBody:.5,revision:1,tick:0});
+    expect(Number.isFinite(m.input[0])).toBe(true);
+    expect(Number.isFinite(m.curvature)).toBe(true);
+    expect(Math.abs(m.curvature)).toBeLessThanOrEqual(.5);
+  }
 });
 
 test('decline singular or stale geometry and stop the untrained controller on the triggering tick',()=>{

@@ -2553,11 +2553,14 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
     let d = dispatch();
     let dir = temp_dir("show-sep-mixed-joint");
 
-    // 1. Real positive multi-cell and partial-budget joint stance answers pass show,
-    //    separate, and replay without false rejections:
+    // 1. Real positive multi-cell and partial-budget joint stance answers pass offline
+    //    frob-cert audit, mission.show, mission.separate, mission.refute, and replay
+    //    without false rejections, with exact partitions and certificate sets:
     //    - NS-13: [1/6, 3/14) excluded + [3/14, 3/10] included (3 certs, boundary 3/14)
-    //    - Dual-cut 3-cell: [1/20, 3/40) excluded + [3/40, 1/10] included + (1/10, 1/4] excluded
-    //    - Partial-budget NS-13 (budget_steps=10): [1/6, 3/14) excluded + [3/14, 3/10] undecided
+    //    - Dual-cut 4-cell: [1/20, 3/40) excluded + [3/40, 1/10] included +
+    //      (1/10, 3/20] excluded + (3/20, 1/4] excluded (5 certs, boundary 3/40)
+    //    - Partial-budget NS-13 (budget_steps=10): [1/6, 3/14) excluded +
+    //      [3/14, 3/10] undecided (1 cert, boundary 3/14, boundary_included null)
     let (ns13_mission, ns13_env) = new_and_synth(
         &d,
         &dir,
@@ -2592,49 +2595,418 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         Some(10),
     );
 
-    let dual_res = dual_env.get("result").unwrap();
-    assert_eq!(
-        dual_res.get("included").unwrap().as_array().unwrap().len(),
-        1
-    );
-    assert_eq!(
-        dual_res.get("excluded").unwrap().as_array().unwrap().len(),
-        2
-    );
-    assert_eq!(
-        dual_res.get("exact_boundary_m").and_then(Tree::as_str),
-        Some("3/40")
-    );
-    assert_eq!(dual_res.get("boundary_included"), Some(&Tree::Bool(true)));
+    struct MixedPositiveCase<'a> {
+        tag: &'a str,
+        mission: &'a Path,
+        env: &'a Tree,
+        budget: Option<i64>,
+        budget_exhausted: bool,
+        included: &'a [&'a str],
+        excluded: &'a [&'a str],
+        undecided: &'a [&'a str],
+        exact_boundary_m: Option<&'a str>,
+        boundary_included: Tree,
+        cert_kinds: &'a [&'a str],
+    }
 
-    for (tag, mission, env, budget) in [
-        ("mixed-ns13", &ns13_mission, &ns13_env, None),
-        ("mixed-dual-cut", &dual_mission, &dual_env, None),
-        ("mixed-partial", &part_mission, &part_env, Some(10i64)),
+    fn cell_brackets(cells: &[Tree]) -> Vec<&str> {
+        cells
+            .iter()
+            .map(|c| {
+                c.get("interval")
+                    .and_then(|iv| iv.get("bracket"))
+                    .and_then(Tree::as_str)
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    for case in [
+        MixedPositiveCase {
+            tag: "mixed-ns13",
+            mission: &ns13_mission,
+            env: &ns13_env,
+            budget: None,
+            budget_exhausted: false,
+            included: &["[3/14, 3/10]"],
+            excluded: &["[1/6, 3/14)"],
+            undecided: &[],
+            exact_boundary_m: Some("3/14"),
+            boundary_included: Tree::Bool(true),
+            cert_kinds: &["lp-primal", "lp-primal", "lp-farkas"],
+        },
+        MixedPositiveCase {
+            tag: "mixed-dual-cut",
+            mission: &dual_mission,
+            env: &dual_env,
+            budget: None,
+            budget_exhausted: false,
+            included: &["[3/40, 1/10]"],
+            excluded: &["[1/20, 3/40)", "(1/10, 3/20]", "(3/20, 1/4]"],
+            undecided: &[],
+            exact_boundary_m: Some("3/40"),
+            boundary_included: Tree::Bool(true),
+            cert_kinds: &[
+                "lp-primal",
+                "lp-primal",
+                "lp-farkas",
+                "lp-farkas",
+                "lp-farkas",
+            ],
+        },
+        MixedPositiveCase {
+            tag: "mixed-partial",
+            mission: &part_mission,
+            env: &part_env,
+            budget: Some(10),
+            budget_exhausted: true,
+            included: &[],
+            excluded: &["[1/6, 3/14)"],
+            undecided: &["[3/14, 3/10]"],
+            exact_boundary_m: Some("3/14"),
+            boundary_included: Tree::Null,
+            cert_kinds: &["lp-farkas"],
+        },
     ] {
-        let store = dir.join(format!("store-{tag}"));
-        let ans = env
-            .get("result")
-            .unwrap()
-            .get("answer_path")
-            .unwrap()
-            .as_str()
-            .unwrap();
-        for verb in ["mission.show", "mission.separate"] {
-            let resp = call(&d, verb, obj([("answer", s(ans))]), None);
+        let tag = case.tag;
+        let res = case.env.get("result").unwrap();
+        let included = res.get("included").unwrap().as_array().unwrap();
+        let excluded = res.get("excluded").unwrap().as_array().unwrap();
+        let undecided = res.get("undecided").unwrap().as_array().unwrap();
+        let certs = res.get("certificates").unwrap().as_array().unwrap();
+
+        assert_eq!(cell_brackets(included).as_slice(), case.included, "{tag}");
+        assert_eq!(cell_brackets(excluded).as_slice(), case.excluded, "{tag}");
+        assert_eq!(cell_brackets(undecided).as_slice(), case.undecided, "{tag}");
+        assert_eq!(
+            res.get("exact_boundary_m").and_then(Tree::as_str),
+            case.exact_boundary_m,
+            "{tag}"
+        );
+        assert_eq!(
+            res.get("boundary_included"),
+            Some(&case.boundary_included),
+            "{tag}"
+        );
+        assert_eq!(
+            res.get("budget_exhausted"),
+            Some(&Tree::Bool(case.budget_exhausted)),
+            "{tag}"
+        );
+
+        let mut expected_cids: Vec<&str> = Vec::new();
+        for cell in included {
+            let cids = cell.get("certificate_ids").unwrap().as_array().unwrap();
+            assert_eq!(cids.len(), 2, "{tag} non-point included cell cert count");
+            expected_cids.extend(cids.iter().map(|id| id.as_str().unwrap()));
+        }
+        for cell in excluded {
+            expected_cids.push(cell.get("certificate_id").unwrap().as_str().unwrap());
+        }
+        assert_eq!(certs.len(), case.cert_kinds.len(), "{tag}");
+        let actual_cids: Vec<&str> = certs
+            .iter()
+            .map(|c| c.get("cell_id").unwrap().as_str().unwrap())
+            .collect();
+        assert_eq!(actual_cids, expected_cids, "{tag}");
+        for (cert, &expected_kind) in certs.iter().zip(case.cert_kinds) {
             assert_eq!(
-                resp.get("ok"),
-                Some(&Tree::Bool(true)),
-                "{tag} {verb}: {resp:?}"
+                cert.get("kind").and_then(Tree::as_str),
+                Some(expected_kind),
+                "{tag}"
+            );
+            let expected_claim = if expected_kind == "lp-primal" {
+                "family-inclusion"
+            } else {
+                "family-exclusion"
+            };
+            assert_eq!(
+                cert.get("claim_kind").and_then(Tree::as_str),
+                Some(expected_claim),
+                "{tag}"
+            );
+            assert_eq!(
+                cert.get("verdict").and_then(Tree::as_str),
+                Some("accept"),
+                "{tag}"
+            );
+            assert_eq!(
+                cert.get("claim_class").and_then(Tree::as_str),
+                Some("Certified"),
+                "{tag}"
             );
         }
+
+        let verified = verify_all_certificates(case.env);
+        let verified_kinds: Vec<&str> = verified.iter().map(|(k, _, _)| k.as_str()).collect();
+        assert_eq!(verified_kinds.as_slice(), case.cert_kinds, "{tag}");
+        let unique_paths: std::collections::BTreeSet<(&Path, &Path)> = verified
+            .iter()
+            .map(|(_, bp, qp)| (bp.as_path(), qp.as_path()))
+            .collect();
+        assert_eq!(unique_paths.len(), case.cert_kinds.len(), "{tag}");
+
+        let store = dir.join(format!("store-{tag}"));
+        let ans = res.get("answer_path").unwrap().as_str().unwrap();
+
+        let show = call(&d, "mission.show", obj([("answer", s(ans))]), None);
+        assert_eq!(
+            show.get("ok"),
+            Some(&Tree::Bool(true)),
+            "{tag} show: {show:?}"
+        );
+        assert_eq!(
+            show.get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated"),
+            "{tag} show class"
+        );
+        let show_res = show.get("result").unwrap();
+        assert!(show_res.get("authorization").is_none(), "{tag} show auth");
+        for field in [
+            "included",
+            "excluded",
+            "undecided",
+            "certificates",
+            "all_certificates_verified",
+            "exact_boundary_m",
+            "boundary_included",
+            "budget_exhausted",
+            "quantifiers",
+            "quantifier_echo",
+        ] {
+            assert_eq!(
+                canonical_json(show_res.get(field).unwrap()),
+                canonical_json(res.get(field).unwrap()),
+                "{tag} show field {field}"
+            );
+        }
+
+        let sep = call(&d, "mission.separate", obj([("answer", s(ans))]), None);
+        assert_eq!(
+            sep.get("ok"),
+            Some(&Tree::Bool(true)),
+            "{tag} separate: {sep:?}"
+        );
+        assert_eq!(
+            sep.get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated"),
+            "{tag} separate class"
+        );
+        let sep_res = sep.get("result").unwrap();
+        for field in ["exact_boundary_m", "quantifiers", "quantifier_echo"] {
+            assert_eq!(
+                sep_res.get(field),
+                res.get(field),
+                "{tag} separate field {field}"
+            );
+        }
+        let sep_cells = sep_res.get("separable_cells").unwrap().as_array().unwrap();
+        assert_eq!(sep_cells.len(), included.len(), "{tag} separable_cells len");
+        for (sc, inc) in sep_cells.iter().zip(included) {
+            assert_eq!(sc.get("id"), inc.get("id"), "{tag} separable id");
+            assert_eq!(
+                canonical_json(sc.get("interval").unwrap()),
+                canonical_json(inc.get("interval").unwrap()),
+                "{tag} separable interval"
+            );
+            assert_eq!(
+                sc.get("observed_before_decision"),
+                Some(&str_arr(&["P_x", "P_y"])),
+                "{tag} separable observed"
+            );
+            assert_eq!(
+                sc.get("witness_half_width_m"),
+                inc.get("witness_half_width_m"),
+                "{tag} separable witness"
+            );
+        }
+        let blk_cells = sep_res.get("blocked_cells").unwrap().as_array().unwrap();
+        assert_eq!(blk_cells.len(), excluded.len(), "{tag} blocked_cells len");
+        for (bc, exc) in blk_cells.iter().zip(excluded) {
+            for field in [
+                "id",
+                "interval",
+                "failing_load_corner",
+                "multipliers",
+                "gap",
+                "explanation",
+            ] {
+                assert_eq!(
+                    canonical_json(bc.get(field).unwrap()),
+                    canonical_json(exc.get(field).unwrap()),
+                    "{tag} blocked field {field}"
+                );
+            }
+        }
+
+        let refute = call(&d, "mission.refute", obj([("answer", s(ans))]), None);
+        assert_eq!(
+            refute.get("ok"),
+            Some(&Tree::Bool(true)),
+            "{tag} refute: {refute:?}"
+        );
+        assert_eq!(
+            refute
+                .get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated"),
+            "{tag} refute class"
+        );
+        let ref_res = refute.get("result").unwrap();
+        assert_eq!(
+            ref_res.get("has_refutations"),
+            Some(&Tree::Bool(true)),
+            "{tag} has_refutations"
+        );
+        assert_eq!(
+            ref_res.get("excluded_count").and_then(Tree::as_int53),
+            Some(i64::try_from(excluded.len()).unwrap()),
+            "{tag} excluded_count"
+        );
+        for field in ["exact_boundary_m", "quantifiers", "quantifier_echo"] {
+            assert_eq!(
+                ref_res.get(field),
+                res.get(field),
+                "{tag} refute field {field}"
+            );
+        }
+        let refutations = ref_res.get("refutations").unwrap().as_array().unwrap();
+        assert_eq!(refutations.len(), excluded.len(), "{tag} refutations len");
+        for (refut, exc) in refutations.iter().zip(excluded) {
+            assert_eq!(
+                canonical_json(refut.get("cell").unwrap()),
+                canonical_json(exc),
+                "{tag} refutation cell"
+            );
+            let exc_cid = exc.get("certificate_id").unwrap().as_str().unwrap();
+            let expected_cert = certs
+                .iter()
+                .find(|c| c.get("cell_id").and_then(Tree::as_str) == Some(exc_cid))
+                .unwrap();
+            assert_eq!(
+                canonical_json(refut.get("certificate").unwrap()),
+                canonical_json(expected_cert),
+                "{tag} refutation certificate"
+            );
+        }
+
         let replayed = call(
             &d,
             "mission.synthesize",
-            synth_args_with_budget(mission, &store, budget),
+            synth_args_with_budget(case.mission, &store, case.budget),
             Some(tag),
         );
-        assert_replay(env, &replayed, "Certified");
+        assert_replay(case.env, &replayed, "Certified");
+        assert_eq!(
+            verify_all_certificates(&replayed),
+            verified,
+            "{tag} replay certs"
+        );
+    }
+
+    // Check the exact dual-cut included witness and three lo-sorted excluded cells
+    // (lower narrow-width cut + two upper-width cuts on distinct load corners).
+    struct ExpectedDualExc<'a> {
+        id: &'a str,
+        bracket: &'a str,
+        corner: [&'a str; 2],
+        v_bracket: &'a str,
+        multipliers: [&'a str; 3],
+        gap_lo: &'a str,
+        gap_hi: &'a str,
+        cert_id: &'a str,
+    }
+    let dual_res = dual_env.get("result").unwrap();
+    let dual_inc = dual_res.get("included").unwrap().as_array().unwrap();
+    assert_eq!(
+        dual_inc[0].get("id").and_then(Tree::as_str),
+        Some("stance-included-4")
+    );
+    assert_eq!(
+        dual_inc[0]
+            .get("witness_half_width_m")
+            .and_then(Tree::as_str),
+        Some("3/40")
+    );
+    assert_eq!(
+        dual_inc[0]
+            .get("witness_center_shift_x_m")
+            .and_then(Tree::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        dual_inc[0].get("certificate_ids"),
+        Some(&str_arr(&[
+            "stance-included-4-lp-primal-lo",
+            "stance-included-4-lp-primal-hi",
+        ]))
+    );
+    let dual_exc = dual_res.get("excluded").unwrap().as_array().unwrap();
+    for (cell, exp) in dual_exc.iter().zip([
+        ExpectedDualExc {
+            id: "stance-excluded-1",
+            bracket: "[1/20, 3/40)",
+            corner: ["10", "30"],
+            v_bracket: "(40/3, 20]",
+            multipliers: ["-1/2", "0", "1/2"],
+            gap_lo: "0",
+            gap_hi: "100",
+            cert_id: "stance-excluded-1-lp-farkas-affine",
+        },
+        ExpectedDualExc {
+            id: "stance-excluded-3",
+            bracket: "(1/10, 3/20]",
+            corner: ["10", "20"],
+            v_bracket: "[20/3, 10)",
+            multipliers: ["1/2", "0", "-1/2"],
+            gap_lo: "100/3",
+            gap_hi: "0",
+            cert_id: "stance-excluded-3-lp-farkas-affine",
+        },
+        ExpectedDualExc {
+            id: "stance-excluded-2",
+            bracket: "(3/20, 1/4]",
+            corner: ["10", "30"],
+            v_bracket: "[4, 20/3)",
+            multipliers: ["1/2", "0", "-1/2"],
+            gap_lo: "40",
+            gap_hi: "0",
+            cert_id: "stance-excluded-2-lp-farkas-affine",
+        },
+    ]) {
+        assert_eq!(cell.get("id").and_then(Tree::as_str), Some(exp.id));
+        assert_eq!(
+            cell.get("interval")
+                .and_then(|iv| iv.get("bracket"))
+                .and_then(Tree::as_str),
+            Some(exp.bracket)
+        );
+        assert_eq!(cell.get("failing_load_corner"), Some(&str_arr(&exp.corner)));
+        assert_eq!(
+            cell.get("v_interval")
+                .and_then(|iv| iv.get("bracket"))
+                .and_then(Tree::as_str),
+            Some(exp.v_bracket)
+        );
+        assert_eq!(cell.get("multipliers"), Some(&str_arr(&exp.multipliers)));
+        let gap = cell.get("gap").unwrap();
+        assert_eq!(
+            gap.get("at_lower_v").and_then(Tree::as_str),
+            Some(exp.gap_lo)
+        );
+        assert_eq!(
+            gap.get("at_upper_v").and_then(Tree::as_str),
+            Some(exp.gap_hi)
+        );
+        assert_eq!(
+            cell.get("certificate_id").and_then(Tree::as_str),
+            Some(exp.cert_id)
+        );
     }
 
     // 2. Resealed NS-13 mixed-proof tampers must be rejected by both mission.show and
@@ -2680,7 +3052,7 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         Tree::Arr(wrong_cid_certs),
     ));
     let mut bad_hi_certs = certs.to_vec();
-    let hi_recomp = bad_hi_certs[1].get("recomputed").unwrap();
+    let hi_recomp = certs[1].get("recomputed").unwrap();
     let mut hi_verts = hi_recomp
         .get("vertices")
         .unwrap()
@@ -2689,7 +3061,7 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         .to_vec();
     hi_verts[0] = set_field(&hi_verts[0], "first_moment_x_newton_meter", s("999"));
     bad_hi_certs[1] = set_field(
-        &bad_hi_certs[1],
+        &certs[1],
         "recomputed",
         set_field(hi_recomp, "vertices", Tree::Arr(hi_verts)),
     );
@@ -2699,7 +3071,7 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         Tree::Arr(bad_hi_certs),
     ));
     let mut bad_fk_certs = certs.to_vec();
-    let fk_recomp = bad_fk_certs[2].get("recomputed").unwrap();
+    let fk_recomp = certs[2].get("recomputed").unwrap();
     let mut fk_ends = fk_recomp
         .get("endpoints")
         .unwrap()
@@ -2708,7 +3080,7 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         .to_vec();
     fk_ends[1] = set_field(&fk_ends[1], "gap", s("99"));
     bad_fk_certs[2] = set_field(
-        &bad_fk_certs[2],
+        &certs[2],
         "recomputed",
         set_field(fk_recomp, "endpoints", Tree::Arr(fk_ends)),
     );
@@ -2876,6 +3248,85 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
             "FROB-REF-802",
             READER_INCONSISTENT,
         );
+    }
+
+    // 3. Resealed mixed-dual-cut tampers (foreign corner on middle excluded cell, tampered
+    //    Farkas recomputed gap, and dropping the middle excluded cell + its certificate to
+    //    forge a 2-excluded partition) must refuse across show, separate, and replay.
+    let dual_store = dir.join("store-mixed-dual-cut");
+    let dual_path = dual_res.get("answer_path").unwrap().as_str().unwrap();
+    let dual_orig = fs::read_to_string(dual_path).unwrap();
+    let dual_saved = Tree::parse(dual_orig.as_bytes()).unwrap();
+    let dual_certs = dual_res.get("certificates").unwrap().as_array().unwrap();
+    assert_eq!(dual_certs.len(), 5);
+
+    let dual_foreign_corner = replace_once(
+        &dual_orig,
+        &dual_exc[1],
+        &set_field(&dual_exc[1], "failing_load_corner", str_arr(&["999", "20"])),
+    );
+    let mut dual_bad_fk_certs = dual_certs.to_vec();
+    let dual_fk_recomp = dual_certs[3].get("recomputed").unwrap();
+    let mut dual_fk_ends = dual_fk_recomp
+        .get("endpoints")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec();
+    dual_fk_ends[0] = set_field(&dual_fk_ends[0], "gap", s("99"));
+    dual_bad_fk_certs[3] = set_field(
+        &dual_certs[3],
+        "recomputed",
+        set_field(dual_fk_recomp, "endpoints", Tree::Arr(dual_fk_ends)),
+    );
+    let dual_bad_fk = canonical_json(&set_field(
+        &dual_saved,
+        "certificates",
+        Tree::Arr(dual_bad_fk_certs),
+    ));
+    let dual_missing_mid = canonical_json(&set_field(
+        &set_field(
+            &dual_saved,
+            "excluded",
+            Tree::Arr(vec![dual_exc[0].clone(), dual_exc[2].clone()]),
+        ),
+        "certificates",
+        Tree::Arr(vec![
+            dual_certs[0].clone(),
+            dual_certs[1].clone(),
+            dual_certs[2].clone(),
+            dual_certs[4].clone(),
+        ]),
+    ));
+
+    let dual_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&dual_mission, &dual_store),
+            Some("mixed-dual-cut"),
+        )
+    };
+    for (bad, replay_observed) in [
+        (
+            dual_foreign_corner,
+            "audited proof does not cover the recorded mission cell",
+        ),
+        (
+            dual_bad_fk,
+            "recorded certificate differs from audited bytes",
+        ),
+        (dual_missing_mid, PER_LOAD_INCONSISTENT),
+    ] {
+        assert_show_and_separate_refuse(
+            &d,
+            &dual_store,
+            dual_path,
+            &bad,
+            "FROB-REF-802",
+            READER_INCONSISTENT,
+        );
+        assert_inconsistent_answer(&dual_store, dual_path, &bad, dual_retry, replay_observed);
     }
 }
 

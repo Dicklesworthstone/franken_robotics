@@ -175,12 +175,40 @@ class DecisionPacketUnitTests(unittest.TestCase):
                 self.fail(f"expected JSON cycle error on stderr: {exc}")
             self.assertEqual(err["error"], "cycle-detected")
 
-        fake_bv = json.dumps({"triage": {"recommendations": [{"id": "frob-n37-31-mrz1", "title": "[N37-31] decision", "priority": 0, "score": 0.9, "unblocks_count": 2387}]}})
+        fake_bv = json.dumps(
+            {
+                "triage": {
+                    "recommendations": [
+                        {"id": "frob-n37-31-mrz1", "title": "[N37-31] decision", "priority": 0, "score": 0.9, "unblocks_count": 2387},
+                        {"id": "frob-n13-09-abc2", "title": "[N13-09] decision", "priority": 0, "score": 0.8, "unblocks_count": 2100},
+                    ]
+                }
+            }
+        )
         fake_proc = subprocess.CompletedProcess(args=["bv", "--robot-triage"], returncode=0, stdout=fake_bv, stderr="")
         with patch("decision_packet.subprocess.run", return_value=fake_proc):
             fb = bv_fallback_packet(REPO_ROOT, 5)
+            fb_zero = bv_fallback_packet(REPO_ROOT, 0)
+            fb_neg = bv_fallback_packet(REPO_ROOT, -1)
         self.assertEqual(fb["schema"], SCHEMA_ID)
         self.assertEqual(fb["compiler_mode"], "bv-fallback")
+        self.assertEqual(len(fb["celf_batch"]), 2)
+        self.assertEqual(fb_zero["celf_batch"], [])
+        self.assertEqual(fb_neg["celf_batch"], [])
+
+    def test_celf_tie_breaking_skips_stale_lex_later_reeval(self) -> None:
+        # After B covers {v, w}, C's stale gain 20 decays to 10 (tying A) while Z stays stale at 10.
+        # Heap key (-gain, cid, evaluated_at) selects A cleanly without re-evaluating stale Z.
+        weights = {"u": 10.0, "v": 10.0, "w": 10.0, "x": 10.0}
+        cov = {
+            "A": {"u"},
+            "B": {"v", "w"},
+            "C": {"u", "v"},
+            "Z": {"x"},
+        }
+        selected, total_u, _ = celf_submodular_select(["A", "B", "C", "Z"], cov, weights, 3)
+        self.assertEqual([c for c, _, _ in selected], ["B", "A", "Z"])
+        self.assertAlmostEqual(total_u, 40.0)
 
 
 if __name__ == "__main__":

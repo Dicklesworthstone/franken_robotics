@@ -306,10 +306,10 @@ def celf_submodular_select(
     """Minoux (1978) CELF lazy greedy monotone submodular maximization."""
     if k <= 0 or not candidates:
         return [], 0.0, 0
-    heap: List[Tuple[float, int, str]] = []
+    heap: List[Tuple[float, str, int]] = []
     for cid in sorted(set(candidates)):
         gain = sum(weights.get(u, 0.0) for u in coverage.get(cid, ()))
-        heapq.heappush(heap, (-gain, 0, cid))
+        heapq.heappush(heap, (-gain, cid, 0))
 
     selected: List[Tuple[str, float, float]] = []
     covered: Set[str] = set()
@@ -317,7 +317,7 @@ def celf_submodular_select(
     re_evals = 0
     step = 0
     while heap and len(selected) < k:
-        neg_gain, evaluated_at, cid = heapq.heappop(heap)
+        neg_gain, cid, evaluated_at = heapq.heappop(heap)
         if evaluated_at == step:
             gain = -neg_gain
             if gain <= 0.0:
@@ -329,7 +329,7 @@ def celf_submodular_select(
         else:
             re_evals += 1
             fresh = sum(weights.get(u, 0.0) for u in coverage.get(cid, ()) if u not in covered)
-            heapq.heappush(heap, (-fresh, step, cid))
+            heapq.heappush(heap, (-fresh, cid, step))
 
     naive_evals = max(0, len(candidates) * max(0, len(selected) - 1))
     saved = max(0, naive_evals - re_evals)
@@ -783,8 +783,9 @@ def bv_fallback_packet(repo_root: Path, top_k: int) -> Dict[str, object]:
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"bv --robot-triage returned invalid JSON: {exc}") from exc
     recs = raw.get("triage", {}).get("recommendations", []) or raw.get("recommendations", [])
+    limit = max(0, top_k)
     batch = []
-    for idx, rec in enumerate(recs[:top_k], 1):
+    for idx, rec in enumerate(recs[:limit], 1):
         batch.append(
             {
                 "rank": idx,

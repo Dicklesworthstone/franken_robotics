@@ -57,12 +57,13 @@ e2e_step build "Build the fixture once and run it: the failing test is named and
 start=$(date +%s)
 run first 1 --known /dev/null
 e2e_metric binaries_built "$(summary first binaries_built)" count '==' 3
-e2e_metric binaries_run "$(summary first binaries_run)" count '==' 3
-e2e_metric binaries_passed "$(summary first passed)" count '==' 2
+e2e_metric binaries_run "$(summary first binaries_run)" count '==' 2
+e2e_metric binaries_passed "$(summary first passed)" count '==' 1
 e2e_metric binaries_failed "$(summary first failed)" count '==' 1
-e2e_metric binaries_not_run "$(summary first not_run)" count '==' 0
+e2e_metric binaries_not_run "$(summary first not_run)" count '==' 1
 e2e_metric tests_passed "$(summary first tests_passed)" count '==' 2
 e2e_metric tests_failed "$(summary first tests_failed)" count '==' 1
+e2e_assert_eq empty_beta_lib_not_run "$(has "$E2E_LAST_STDOUT" 'not run beta/lib: no tests')" 1
 e2e_assert_eq names_failing_test "$(has "$E2E_LAST_STDOUT" 'FAILED beta/margin margin_is_positive')" 1
 e2e_assert_eq shows_panic_line "$(has "$E2E_LAST_STDOUT" 'margin 0 is not > 0')" 1
 artifacts="$scratch/first/artifacts.json"
@@ -70,6 +71,7 @@ artifacts="$scratch/first/artifacts.json"
 e2e_step known "The same failure on the known list passes the run; a fixed known failure fails it"
 run known 0 --artifacts "$artifacts" --known "$lists/known"
 e2e_assert_eq lists_known "$(has "$E2E_LAST_STDOUT" 'known failure beta/margin margin_is_positive')" 1
+e2e_assert_eq known_empty_beta_lib_not_run "$(has "$E2E_LAST_STDOUT" 'not run beta/lib: no tests')" 1
 printf 'known alpha/lib tests::adds frob-wp-84-rc-bridge-se9as.48 stale entry\nknown beta/margin margin_is_positive frob-wp-84-rc-bridge-se9as.48 fixture failure\n' > "$lists/stale"
 run stale 1 --artifacts "$artifacts" --known "$lists/stale"
 e2e_assert_eq reports_now_passing "$(has "$E2E_LAST_STDOUT" 'KNOWN FAILURE NOW PASSES alpha/lib tests::adds')" 1
@@ -79,7 +81,8 @@ export PRODUCT_SUITE_ABORT=1
 run aborted 1 --artifacts "$artifacts" --known "$lists/known"
 unset PRODUCT_SUITE_ABORT
 e2e_assert_eq abort_not_run "$(has "$E2E_LAST_STDOUT" 'NOT RUN alpha/lib tests::adds: killed by signal')" 1
-e2e_metric aborted_passed "$(summary aborted passed)" count '==' 1
+e2e_assert_eq abort_empty_beta_lib_not_run "$(has "$E2E_LAST_STDOUT" 'not run beta/lib: no tests')" 1
+e2e_metric aborted_passed "$(summary aborted passed)" count '==' 0
 export PRODUCT_SUITE_SLEEP_S=60
 run slow 1 --artifacts "$artifacts" --known "$lists/known" --timeout 3
 unset PRODUCT_SUITE_SLEEP_S

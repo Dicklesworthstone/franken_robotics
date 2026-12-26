@@ -37,7 +37,7 @@ fi
 # 2. Required `# e2e:` header fields
 HDR="$(sed -n '2p' "${TARGET}")"
 for tok in "bead=N38b-09" "milestone=M0" "labels=gauntlet,gate,exit" "gates=GATE-GAUNT-01" "seed=0" "needs=cpu" "plants=detach-control,noop-control"; do
-  if printf '%s\n' "${HDR}" | grep -Fq "${tok}"; then
+  if [[ "${HDR}" == *"${tok}"* ]]; then
     pass "header contains ${tok}"
   else
     fail "header missing ${tok}: ${HDR}"
@@ -105,7 +105,8 @@ for arg in "" "M0" "M1" "M5"; do
   else
     out="$("${TARGET}" "${arg}" --dry-run 2>&1)" || rc=$?
   fi
-  if [ "${rc}" -eq 77 ] && printf '%s\n' "${out}" | grep -Fq "step 7 (gate-entry)"; then
+  # grep -q can close a pipe before Bash 3 finishes printing the preview.
+  if [ "${rc}" -eq 77 ] && [[ "${out}" == *"step 7 (gate-entry): FROB_TEST_SEED="*" FROB_MILESTONE=${arg:-M0} FROB_CONTROL_MATRIX_REQUIRE=1 e2e_tier g1_known_answers GATE-GAUNT-01 --mutations"* ]]; then
     pass "dry-run exits 77 (arg='${arg:-default}')"
   else
     fail "dry-run failed for arg='${arg:-default}' (rc=${rc}): ${out}"
@@ -135,7 +136,30 @@ if ! _checkpoint_has_group "${CP}" "frob-core"; then
 else
   fail "empty checkpoint unexpectedly matched frob-core"
 fi
+GROUP_FILE="${WORK_DIR}/groups"
+PLAN="${WORK_DIR}/plan"
+printf '%s\n' frob-core frob-lie > "${GROUP_FILE}"
+printf 'frob-core\tg0_laws\tGATE-CORE-01\t0\t1\n' > "${PLAN}"
+_checkpoint_open "${CP}" M0 13 2 "${GROUP_FILE}" "${PLAN}"
 _checkpoint_record_group "${CP}" "frob-core"
+_checkpoint_open "${CP}" M0 13 2 "${GROUP_FILE}" "${PLAN}"
+if _checkpoint_has_group "${CP}" frob-core && ! _checkpoint_has_group "${CP}" frob-lie; then
+  pass "same plan and seed resume only finished groups"
+else
+  fail "partial coverage lost on resume"
+fi
+if _checkpoint_open "${CP}" M1 13 2 "${GROUP_FILE}" "${PLAN}" ||
+    _checkpoint_open "${CP}" M0 14 2 "${GROUP_FILE}" "${PLAN}" ||
+    _checkpoint_open "${CP}" M0 13 0 /dev/null /dev/null; then
+  fail "wrong milestone, wrong seed, or absent group selection was accepted"
+else
+  pass "cannot resume at another milestone, another seed, or with no groups"
+fi
+if _checkpoint_open "${CP}" M0 13 2 "${GROUP_FILE}" /dev/null; then
+  fail "changed plan reused finished groups"
+else
+  pass "changed plan is rejected even with the same group count"
+fi
 _checkpoint_record_group "${CP}" "frob-lie"
 _checkpoint_record_group "${CP}" "frob-core"
 _checkpoint_record_receipt "${CP}" "target/gauntlet/receipts/aaaa.json"
@@ -158,6 +182,24 @@ else
 fi
 
 # Test parsers
+MEASURED="${WORK_DIR}/measured.out"
+printf 'TRIPLE\t3\t4\t1\nCOVERAGE\t2/3\n' > "${MEASURED}"
+if [ "$(_matrix_measurement "${MEASURED}" "2/3")" = "3 4 1 2/3" ]; then
+  pass "interrupted run keeps measured count and partial coverage"
+else
+  fail "interrupted matrix count or coverage was changed"
+fi
+if _matrix_measurement /dev/null "2/3" || _matrix_measurement "${MEASURED}" "3/3"; then
+  fail "missing matrix or invented full coverage was accepted"
+else
+  pass "missing and inconsistent builder output cannot satisfy coverage"
+fi
+printf 'TRIPLE\t4\t4\t0\n' >> "${MEASURED}"
+if _matrix_measurement "${MEASURED}" "2/3"; then
+  fail "conflicting measurements were accepted"
+else
+  pass "multiple triples cannot replace a measured failure"
+fi
 SAMPLE_OUT="${WORK_DIR}/sample.out"
 cat > "${SAMPLE_OUT}" <<'EOF'
 GATES_SELECTED=47
@@ -165,11 +207,22 @@ PASS_GATES_ZERO_CONTROLS=0
 control_review milestone=M0 due_gates=12 due_controls=24 suspects=3 undisposed=2
 EOF
 if [ "$(_parse_kv_stdout "${SAMPLE_OUT}" "GATES_SELECTED")" = "47" ] \
-  && [ "$(_parse_suspects_undisposed "${SAMPLE_OUT}")" = "2" ] \
+  && [ "$(_parse_suspects_undisposed "${SAMPLE_OUT}" M0)" = "2" ] \
   && [ "$(_extract_receipt_hash "target/gauntlet/receipts/abcdef0123.json")" = "abcdef0123" ]; then
   pass "stdout and receipt-hash parsers extract expected fields"
 else
   fail "stdout/receipt-hash parser mismatch"
+fi
+if _parse_suspects_undisposed /dev/null M0 || _parse_suspects_undisposed "${SAMPLE_OUT}" M1; then
+  fail "absent or wrong-milestone report counted as evidence"
+else
+  pass "empty output and another milestone cannot clear suspects"
+fi
+printf 'test control_review_workspace ... control_review milestone=M0 due_gates=12 due_controls=24 suspects=3 undisposed=0\n' >> "${SAMPLE_OUT}"
+if _parse_suspects_undisposed "${SAMPLE_OUT}" M0; then
+  fail "contradictory reports must not clear suspects"
+else
+  pass "contradictory libtest reports are rejected"
 fi
 
 # Test scratch detach-control plant mutator on a copy of live registries/gates.toml

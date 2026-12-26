@@ -53,6 +53,8 @@ frob mission new --template docking --set packet_arrival=3 --out <work>/dock_ka0
 frob mission synthesize <work>/dock_ka025.fmission --out-dir <work>/store --key rc24-dock-ka025 --json --no-daemon
 frob mission new --template docking --set packet_arrival=3 --set quantifiers=forall-worlds-exists-policy --out <work>/dock_ka098_rev.fmission --json --no-daemon
 frob mission synthesize <work>/dock_ka098_rev.fmission --out-dir <work>/store --key rc24-dock-ka098-rev --json --no-daemon
+frob mission new --template docking --set command_bound=3/4 --set reading_error=0 --set merge_observations=true --out <work>/dock_merged.fmission --json --no-daemon
+frob mission synthesize <work>/dock_merged.fmission --out-dir <work>/store --key rc24-dock-merged --json --no-daemon
 frob mission new --template stance --set half_width=1/6..3/10 --out <work>/stance_ns13.fmission --json --no-daemon
 frob mission check <work>/stance_ns13.fmission --json --no-daemon
 frob mission synthesize <work>/stance_ns13.fmission --out-dir <work>/store --key rc24-stance-ns13 --json --no-daemon
@@ -67,6 +69,7 @@ frob mission show <answer_path> --json --no-daemon
 frob mission refute <answer_path> --json --no-daemon
 frob mission separate <answer_path> --json --no-daemon
 frob-mcp --stdio-once <mission_new/mission_synthesize/mission_show/mission_refute JSON-RPC>
+Synthesize KA-099 fresh via MCP, verify audited lower bound 0, reseal stored answer to 1/3, and confirm MCP replay refusal (FROB-REF-819).
 frob-verify --json --query <query.json> <bundle.frobcert> (all emitted certificates + 20 altered mutations)
 --verify-plants: (1) losing cell claimed winning rejected, (2) merged observations flips docking to impossible, (3) float-rounded dual rejected
 EOF
@@ -532,7 +535,10 @@ if isinstance(doc, dict):
         out["ok"] = doc["ok"]
     res = doc.get("result") if isinstance(doc.get("result"), dict) else {}
     if "structuredContent" in res and isinstance(res["structuredContent"], dict):
-        res = res["structuredContent"].get("result", {})
+        sc = res["structuredContent"]
+        if "ok" in sc:
+            out["ok"] = sc["ok"]
+        res = sc.get("result", {})
     if isinstance(res, dict):
         if "included" in res and "excluded" in res and "undecided" in res:
             out["cells"] = {
@@ -576,14 +582,16 @@ PY
 }
 
 verify_certs_from_envelope() {
-  local env_file="$1" tag="$2"
+  local env_file="$1" tag="$2" expected_lb="${3:-}" expected_reason="${4:-}"
   local rows
   rows="$(python3 - "$env_file" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
+if doc.get("jsonrpc") == "2.0":
+    if "error" in doc or doc.get("result", {}).get("isError"):
+        raise SystemExit("MCP call returned an error")
+    doc = doc["result"]["structuredContent"]
 res = doc.get("result", {})
-if "structuredContent" in res:
-    res = res["structuredContent"].get("result", {})
 certs = res.get("certificates", [])
 if not certs:
     raise SystemExit("no certificates found in envelope")
@@ -607,31 +615,47 @@ PY
     printf '%s\t%s\t%s\t%s\n' "$cid" "$kind" "$bpath" "$qpath" >> "${WORK_DIR}/emitted_certs.tsv"
   done <<< "$rows"
   # Each fixed docking exclusion has one independently audited alias-pair proof.
-  if [ -n "${3:-}" ]; then
+  if [ -n "$expected_lb" ]; then
     local measured
-    measured="$(python3 - "$env_file" "$LAST_OUT" <<'PY'
+    measured="$(python3 - "$env_file" "$LAST_OUT" "$expected_reason" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
-    answer = json.load(f)["result"]
+    doc = json.load(f)
+if doc.get("jsonrpc") == "2.0":
+    if "error" in doc or doc.get("result", {}).get("isError"):
+        raise SystemExit("MCP call returned an error")
+    doc = doc["result"]["structuredContent"]
+if doc.get("ok") is not True:
+    raise SystemExit(f"expected ok=true envelope, got {doc.get('ok')!r}")
+answer = doc["result"]
 with open(sys.argv[2], encoding="utf-8") as f:
     report, = json.load(f)["reports"]
+expected_reason = sys.argv[3]
 cell, = answer["excluded"]
 cert, = answer["certificates"]
 if cert["kind"] != "alias-pair" or report["verdict"] != "accept":
     raise SystemExit("expected an accepted alias-pair certificate")
 claimed = cell["refutation"]["worst_case_position_error_lb_m"]
 audited = report["recomputed_values"]["worst_case_position_error_lb"]
-if claimed != audited or not isinstance(claimed, str):
-    raise SystemExit(f"docking answer {claimed!r} disagrees with auditor {audited!r}")
+embedded = cert.get("recomputed", {}).get("worst_case_position_error_lb")
+if claimed != audited or embedded != audited or not isinstance(claimed, str):
+    raise SystemExit(f"docking answer {claimed!r} / embedded {embedded!r} disagrees with auditor {audited!r}")
+if expected_reason:
+    claimed_reason = cell["refutation"].get("reason")
+    audited_reason = report["recomputed_values"].get("reason")
+    if claimed_reason != expected_reason or audited_reason != expected_reason:
+        raise SystemExit(
+            f"docking reason {claimed_reason!r} / auditor {audited_reason!r} != {expected_reason!r}"
+        )
 print(claimed)
 PY
 )" || exit 1
-    if [ "$measured" != "$3" ]; then
-      _log_assert "$tag" error_lower_bound_m eq fail "$measured" "$3"
+    if [ "$measured" != "$expected_lb" ]; then
+      _log_assert "$tag" error_lower_bound_m eq fail "$measured" "$expected_lb"
       FAILURES=$((FAILURES + 1))
       return 1
     fi
-    _log_assert "$tag" error_lower_bound_m eq pass "$measured" "$3"
+    _log_assert "$tag" error_lower_bound_m eq pass "$measured" "$expected_lb"
   fi
 }
 
@@ -691,14 +715,44 @@ PY
 }
 
 check_replay_refusal() {
-  local tag="$1" expected="$2" observed
-  observed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["code"])' "$LAST_OUT")" || exit 1
+  local tag="$1" expected="$2" reason_name="${3:-}" expected_reason="${4:-}" parsed observed reason
+  parsed="$(python3 - "$LAST_OUT" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+if doc.get("jsonrpc") == "2.0":
+    if "error" in doc:
+        print("jsonrpc-error\t")
+        raise SystemExit(0)
+    res = doc.get("result", {})
+    if res.get("isError") is not True:
+        print(f"mcp-isError={res.get('isError')!r}\t")
+        raise SystemExit(0)
+    doc = res.get("structuredContent", {})
+if doc.get("ok") is not False or not isinstance(doc.get("refusal"), dict):
+    print(f"ok={doc.get('ok')!r}\t")
+    raise SystemExit(0)
+ref = doc["refusal"]
+code = str(ref.get("code", "")).replace("\n", " ").replace("\t", " ")
+obs = str(ref.get("observed", "")).replace("\n", " ").replace("\t", " ")
+print(f"{code}\t{obs}")
+PY
+)" || exit 1
+  observed="${parsed%%$'\t'*}"
+  reason="${parsed#*$'\t'}"
   if [ "$observed" != "$expected" ]; then
     _log_assert replay "$tag" negative-control fail "$observed" "$expected" false
     FAILURES=$((FAILURES + 1))
     return 1
   fi
   _log_assert replay "$tag" negative-control pass "$observed" "$expected" true
+  if [ -n "$reason_name" ]; then
+    if [ "$reason" != "$expected_reason" ]; then
+      _log_assert replay "$reason_name" eq fail "$reason" "$expected_reason"
+      FAILURES=$((FAILURES + 1))
+      return 1
+    fi
+    _log_assert replay "$reason_name" eq pass "$reason" "$expected_reason"
+  fi
 }
 
 rewrite_stored_answer_and_receipt() {
@@ -714,7 +768,12 @@ def encode(doc):
 
 root = Path(sys.argv[2]).resolve()
 mode = sys.argv[4]
-answer = Path(json.loads(Path(sys.argv[1]).read_bytes())["result"]["answer_path"]).resolve()
+doc = json.loads(Path(sys.argv[1]).read_bytes())
+if doc.get("jsonrpc") == "2.0":
+    if "error" in doc or doc.get("result", {}).get("isError"):
+        raise SystemExit("MCP synthesis failed")
+    doc = doc["result"]["structuredContent"]
+answer = Path(doc["result"]["answer_path"]).resolve()
 receipt, = (root / "keys").glob("*.json")
 if answer.parent.parent != root or receipt.resolve().parent != root / "keys":
     raise SystemExit(f"unexpected store under {root}")
@@ -895,7 +954,7 @@ run_logged "cli_dock_ka099_new" "none" "/dev/null" 0 \
 run_logged "cli_dock_ka099_synth" "rc24-dock-ka099" "${WORK_DIR}/dock_ka099.fmission" 0 \
   "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_ka099.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-ka099 --json --no-daemon
 DOCK_99_ENV="$LAST_OUT"
-verify_certs_from_envelope "$DOCK_99_ENV" "dock_ka099" "0"
+verify_certs_from_envelope "$DOCK_99_ENV" "dock_ka099" "0" "observation-overlap"
 DOCK_99_ANS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["answer_path"])' "$DOCK_99_ENV")"
 run_logged "cli_dock_ka099_refute" "none" "$DOCK_99_ANS" 0 \
   "$FROB_BIN" mission refute "$DOCK_99_ANS" --json --no-daemon
@@ -906,7 +965,7 @@ run_logged "cli_dock_ka026_new" "none" "/dev/null" 0 \
 run_logged "cli_dock_ka026_synth" "rc24-dock-ka026" "${WORK_DIR}/dock_ka026.fmission" 0 \
   "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_ka026.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-ka026 --json --no-daemon
 DOCK_26_ENV="$LAST_OUT"
-verify_certs_from_envelope "$DOCK_26_ENV" "dock_ka026" "1/65"
+verify_certs_from_envelope "$DOCK_26_ENV" "dock_ka026" "1/65" "observation-overlap"
 
 # KA-025 late packet vs KA-098 reversed quantifiers
 run_logged "cli_dock_ka025_new" "none" "/dev/null" 0 \
@@ -914,7 +973,7 @@ run_logged "cli_dock_ka025_new" "none" "/dev/null" 0 \
 run_logged "cli_dock_ka025_synth" "rc24-dock-ka025" "${WORK_DIR}/dock_ka025.fmission" 0 \
   "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_ka025.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-ka025 --json --no-daemon
 DOCK_25_ENV="$LAST_OUT"
-verify_certs_from_envelope "$DOCK_25_ENV" "dock_ka025" "1/3"
+verify_certs_from_envelope "$DOCK_25_ENV" "dock_ka025" "1/3" "late-packet"
 
 run_logged "cli_dock_ka098_rev_new" "none" "/dev/null" 0 \
   "$FROB_BIN" mission new --template docking --set packet_arrival=3 --set quantifiers=forall-worlds-exists-policy --out "${WORK_DIR}/dock_ka098_rev.fmission" --json --no-daemon
@@ -930,6 +989,13 @@ assert len(r["included"]) == 1 and len(r["excluded"]) == 0, f"expected late-pack
 assert j["quantifier_echo"] != r["quantifier_echo"], "quantifier echo must differ when reversed"
 PY
 _log_assert "cli_docking" "quantifier_reversal_flips_docking" "check" "pass" "flipped" "flipped"
+
+# Merged observations -> excluded with 1/3 m lower bound
+run_logged "cli_dock_merged_new" "none" "/dev/null" 0 \
+  "$FROB_BIN" mission new --template docking --set command_bound=3/4 --set reading_error=0 --set merge_observations=true --out "${WORK_DIR}/dock_merged.fmission" --json --no-daemon
+run_logged "cli_dock_merged_synth" "rc24-dock-merged" "${WORK_DIR}/dock_merged.fmission" 0 \
+  "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_merged.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-merged --json --no-daemon
+verify_certs_from_envelope "$LAST_OUT" "dock_merged" "1/3" "merged-observations"
 
 # ============================================================================
 # 2. CLI: Stance template (NS-13 exact boundary 3/14 m)
@@ -1113,8 +1179,8 @@ _log_assert replay tampered_per_load_reason eq pass "$per_load_reason" "$expecte
 # ============================================================================
 _log_step "mcp_missions" "MCP mission_synthesize for docking and stance"
 mcp_synthesize() {
-  local step="$1" mission="$2" key="$3" request
-  request="$(python3 - "$step" "$mission" "$WORK_DIR/store" "$key" <<'PY'
+  local step="$1" mission="$2" key="$3" store="${4:-$WORK_DIR/store}" request
+  request="$(python3 - "$step" "$mission" "$store" "$key" <<'PY'
 import json, sys
 step, mission, store, key = sys.argv[1:]
 args = {"mission": mission, "out_dir": store, "idempotency_key": key}
@@ -1127,6 +1193,17 @@ PY
 
 mcp_synthesize mcp_dock_synth "$WORK_DIR/dock_inc.fmission" rc24-mcp-dock
 verify_certs_from_envelope "$LAST_OUT" "mcp_dock"
+
+mcp_bound_dir="$WORK_DIR/mutants/mcp_strict_bound"
+mcp_synthesize mcp_strict_bound_first "$WORK_DIR/dock_ka099.fmission" rc24-mcp-strict-bound "$mcp_bound_dir"
+mcp_bound_first="$LAST_OUT"
+verify_certs_from_envelope "$mcp_bound_first" "mcp_strict_bound" "0" "observation-overlap"
+mcp_synthesize mcp_strict_bound_retry "$WORK_DIR/dock_ka099.fmission" rc24-mcp-strict-bound "$mcp_bound_dir"
+check_retry_result mcp_strict_bound "$mcp_bound_first" Certified
+rewrite_stored_answer_and_receipt "$mcp_bound_first" "$mcp_bound_dir" strict_bound || exit 1
+mcp_synthesize mcp_strict_bound_changed "$WORK_DIR/dock_ka099.fmission" rc24-mcp-strict-bound "$mcp_bound_dir"
+check_replay_refusal mcp_strict_bound_changed FROB-REF-819 \
+  mcp_strict_bound_reason "audited proof does not cover the recorded mission cell"
 
 mcp_synthesize mcp_stance_synth "$WORK_DIR/stance_ns13.fmission" rc24-mcp-stance
 MCP_STANCE_ENV="$LAST_OUT"
@@ -1321,7 +1398,7 @@ PY
     _log_assert "verify_plants" "plant2_merged_observations_impossible" "negative-control" "fail" "not-excluded" "excluded" "false"
     FAILURES=$((FAILURES + 1))
   fi
-  verify_certs_from_envelope "$LAST_OUT" "plant2_merged"
+  verify_certs_from_envelope "$LAST_OUT" "plant2_merged" "1/3" "merged-observations"
 
   # Plant 3: Round one Farkas dual multiplier to a float -> frob-verify rejects!
   PLANT3_QP="$(python3 - "${WORK_DIR}/emitted_certs.tsv" "${WORK_DIR}/mutants" <<'PY'

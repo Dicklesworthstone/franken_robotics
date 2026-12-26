@@ -71,7 +71,9 @@ def pid_alive(pid):
 
 
 def parent_gone():
-    return os.getppid() != orig_ppid or not pid_alive(caller_pid)
+    if os.getppid() != orig_ppid or not pid_alive(caller_pid):
+        return True
+    return orig_ppid != caller_pid and not pid_alive(orig_ppid)
 
 
 def pgrp_present(pgid):
@@ -171,7 +173,7 @@ def _load_darwin_libproc():
 _DARWIN_LIBPROC = _load_darwin_libproc()
 
 
-def _darwin_group_members(pgids, expected_sid):
+def _darwin_group_members(pgids, expected_sid, need_rss=True):
     """Take an in-process snapshot on macOS, or return None to use ps."""
     # libproc.h, sys/proc_info.h. Only the first two uint64_t fields of
     # proc_taskinfo are needed (virtual size and resident bytes).
@@ -182,7 +184,7 @@ def _darwin_group_members(pgids, expected_sid):
     total_bytes = 0
     groups = {}
     seen_pids = set()
-    task = (ct.c_uint64 * 64)()
+    task = (ct.c_uint64 * 64)() if need_rss else None
     for pg in pgids:
         count = 32
         while True:
@@ -202,22 +204,23 @@ def _darwin_group_members(pgids, expected_sid):
         for pid in buf[:nbytes // ct.sizeof(ct.c_int)]:
             if pid in seen_pids or not pid_is_live_in_group(pid, pg, expected_sid):
                 continue
-            n = pidinfo(pid, PROC_PIDTASKINFO, 0, task, ct.sizeof(task))
-            if n < 16:
-                if pid_is_live_in_group(pid, pg, expected_sid):
-                    return None
-                continue
+            if need_rss:
+                n = pidinfo(pid, PROC_PIDTASKINFO, 0, task, ct.sizeof(task))
+                if n < 16:
+                    if pid_is_live_in_group(pid, pg, expected_sid):
+                        return None
+                    continue
+                total_bytes += task[1]
             seen_pids.add(pid)
             groups.setdefault(pg, []).append(pid)
-            total_bytes += task[1]
     return total_bytes, groups
 
 
-def scan_owned_pgids(pgids, expected_sid, timeout_s=1.0):
-    """Return `(total_rss_bytes, members_by_pgid)` for live non-zombie members in `expected_sid`."""
+def _scan_owned_pgids_checked(pgids, expected_sid, timeout_s=1.0, need_rss=True):
+    """Return `(total_rss_bytes, members_by_pgid, complete)` for live members in `expected_sid`."""
     target = {pg for pg in pgids if pg > 1 and pg != my_pgid}
     if not target:
-        return 0, {}
+        return 0, {}, True
     # Linux: walk /proc directly (zero subprocess forks, exact pgid+sid match).
     if sys.platform.startswith("linux") and os.path.isdir("/proc"):
         total_bytes = 0
@@ -225,7 +228,7 @@ def scan_owned_pgids(pgids, expected_sid, timeout_s=1.0):
         try:
             entries = os.listdir("/proc")
         except OSError:
-            entries = []
+            return 0, {}, False
         for name in entries:
             if not name.isdigit():
                 continue
@@ -246,24 +249,26 @@ def scan_owned_pgids(pgids, expected_sid, timeout_s=1.0):
                 if pg not in target or sid != expected_sid:
                     continue
                 members.setdefault(pg, []).append(pid)
-                with open(f"/proc/{name}/statm", "r", encoding="ascii", errors="ignore") as fh:
-                    sm = fh.read().split()
-                if len(sm) >= 2:
-                    total_bytes += int(sm[1]) * _PAGE_SIZE
+                if need_rss:
+                    with open(f"/proc/{name}/statm", "r", encoding="ascii", errors="ignore") as fh:
+                        sm = fh.read().split()
+                    if len(sm) >= 2:
+                        total_bytes += int(sm[1]) * _PAGE_SIZE
             except (OSError, ValueError):
                 continue
-        return total_bytes, members
+        return total_bytes, members, True
 
     present = [pg for pg in sorted(target) if pgrp_present(pg)]
     if not present:
-        return 0, {}
+        return 0, {}, True
     deadline = time.monotonic() + max(0.05, float(timeout_s))
+    complete = True
     if sys.platform == "darwin":
         # Spawning ps for every poll can itself outlast the TERM grace period.
         # Only fall back when libproc could not describe a live group.
-        sample = _darwin_group_members(present, expected_sid)
+        sample = _darwin_group_members(present, expected_sid, need_rss=need_rss)
         if sample is not None:
-            return sample
+            return sample[0], sample[1], True
         status, out = _ps_query_pgids(present, deadline - time.monotonic())
         if status == "rc_error" and len(present) > 1:
             # macOS `ps -g a,b` exits 1 if even one pgid died after pgrp_present; query individually
@@ -272,15 +277,23 @@ def scan_owned_pgids(pgids, expected_sid, timeout_s=1.0):
             for pg in present:
                 rem = deadline - time.monotonic()
                 if rem <= 0.02:
+                    complete = False
                     break
                 st_one, one = _ps_query_pgids([pg], rem)
                 if st_one == "ok" and one:
                     chunks.append(one)
+                elif st_one == "timeout" or (st_one == "rc_error" and pgrp_present(pg)):
+                    complete = False
             out = "\n".join(chunks)
         elif status != "ok":
+            if status == "timeout" or any(pgrp_present(pg) for pg in present):
+                complete = False
             out = ""
     else:
-        _status, out = _ps_query_pgids(present, deadline - time.monotonic())
+        status, out = _ps_query_pgids(present, deadline - time.monotonic())
+        if status != "ok":
+            complete = False
+            out = ""
 
     total_kib = 0
     members = {}
@@ -304,7 +317,15 @@ def scan_owned_pgids(pgids, expected_sid, timeout_s=1.0):
             continue
         members.setdefault(pg, []).append(pid)
         total_kib += rss
-    return total_kib * 1024, members
+    return total_kib * 1024, members, complete
+
+
+def scan_owned_pgids(pgids, expected_sid, timeout_s=1.0, need_rss=True):
+    """Return `(total_rss_bytes, members_by_pgid)` for live non-zombie members in `expected_sid`."""
+    total_bytes, members, _ = _scan_owned_pgids_checked(
+        pgids, expected_sid, timeout_s=timeout_s, need_rss=need_rss
+    )
+    return total_bytes, members
 
 
 def child_wait_status(proc_ref):
@@ -378,11 +399,19 @@ def read_tree_pgids(path, own_guard_id, own_child_pgid, known=None):
     return pgids
 
 
-def verify_nested_pgids(candidates, expected_sid, anchors):
-    """Kernel-verify candidate nested PGIDs belong to `expected_sid` and still have live members."""
+def verify_nested_pgids(candidates, expected_sid, anchors, timeout_s=0.35):
+    """Return `(verified, uncertain)` candidate nested PGIDs for `expected_sid`.
+
+    `verified` contains PGIDs proven to have live member(s) in `expected_sid`.
+    `uncertain` contains leaderless/zombie-leader PGIDs that are still `pgrp_present`
+    after an incomplete scan (`complete=False`) and were not ruled out as foreign;
+    callers keep retrying verification within their deadline without passing unverified
+    PGIDs to `os.killpg`.
+    """
     if not candidates or expected_sid <= 1:
-        return []
+        return [], []
     verified = set()
+    uncertain = set()
     need_slow = []
     for pg in candidates:
         if not pgrp_present(pg):
@@ -410,30 +439,64 @@ def verify_nested_pgids(candidates, expected_sid, anchors):
         anchors.pop(pg, None)
         need_slow.append(pg)
     if need_slow:
-        _, members_by_pg = scan_owned_pgids(need_slow, expected_sid)
+        _, members_by_pg, complete = _scan_owned_pgids_checked(
+            need_slow, expected_sid, timeout_s=timeout_s, need_rss=False
+        )
         for pg in need_slow:
             pids = members_by_pg.get(pg)
             if pids:
                 anchors[pg] = pids[0]
                 verified.add(pg)
-    return [pg for pg in candidates if pg in verified]
+            elif not complete and pgrp_present(pg):
+                uncertain.add(pg)
+    return (
+        [pg for pg in candidates if pg in verified],
+        [pg for pg in candidates if pg in uncertain],
+    )
 
 
-def signal_verified_pgrp(pgid, sig, expected_sid, proc_ref=None):
-    """Signal one verified process group; on macOS zombie-induced EPERM signal verified live members."""
+def signal_verified_pgrp(pgid, sig, expected_sid, proc_ref=None, timeout_s=0.35):
+    """Signal one verified process group; re-verify nested PGIDs and handle Darwin EPERM."""
     if pgid <= 1 or pgid == my_pgid:
         return False
+    is_direct = proc_ref is not None and proc_ref.returncode is None and pgid == proc_ref.pid
+    if not is_direct and not pid_is_live_in_group(pgid, pgid, expected_sid):
+        # Nested leader is dead, zombie, or recycled: reject other sessions immediately,
+        # and for leaderless/zombie-leader groups signal only verified live members.
+        try:
+            if os.getsid(pgid) != expected_sid:
+                return False
+        except PermissionError:
+            return False
+        except ProcessLookupError:
+            pass
+        _, members_by_pg, _ = _scan_owned_pgids_checked(
+            [pgid], expected_sid, timeout_s=timeout_s, need_rss=False
+        )
+        members = members_by_pg.get(pgid, [])
+        if not members:
+            return False
+        sent = False
+        for pid in members:
+            if pid_is_live_in_group(pid, pgid, expected_sid):
+                try:
+                    os.kill(pid, sig)
+                    sent = True
+                except OSError:
+                    pass
+        return sent
     try:
         os.killpg(pgid, sig)
         return True
     except ProcessLookupError:
         return False
     except PermissionError:
-        _, members_by_pg = scan_owned_pgids([pgid], expected_sid)
+        _, members_by_pg, _ = _scan_owned_pgids_checked(
+            [pgid], expected_sid, timeout_s=timeout_s, need_rss=False
+        )
         members = members_by_pg.get(pgid, [])
         if (
-            proc_ref is not None
-            and pgid == proc_ref.pid
+            is_direct
             and child_wait_status(proc_ref) is None
             and proc_ref.pid not in members
         ):
@@ -450,7 +513,7 @@ def signal_verified_pgrp(pgid, sig, expected_sid, proc_ref=None):
 
 
 def any_group_alive(pgids, expected_sid, proc_ref=None, anchors=None, scan_timeout_s=0.35):
-    """True if `proc_ref` is still running or any verified non-zombie member survives in `pgids`."""
+    """True if `proc_ref` is still running, any verified member survives, or a live-pgrp scan was incomplete."""
     if proc_ref is not None and child_wait_status(proc_ref) is None:
         return True
     need_scan = []
@@ -466,17 +529,28 @@ def any_group_alive(pgids, expected_sid, proc_ref=None, anchors=None, scan_timeo
         need_scan.append(pg)
     if not need_scan:
         return False
-    _, members_by_pg = scan_owned_pgids(need_scan, expected_sid, timeout_s=scan_timeout_s)
+    _, members_by_pg, complete = _scan_owned_pgids_checked(
+        need_scan, expected_sid, timeout_s=scan_timeout_s, need_rss=False
+    )
     for pg, pids in members_by_pg.items():
         if pids:
             if anchors is not None:
                 anchors[pg] = pids[0]
             return True
-    return False
+    return not complete and any(pgrp_present(pg) for pg in need_scan)
 
 
 def terminate_owned_tree(
-    pgid, expected_sid, tree_path, own_guard_id, proc_ref=None, grace_s=0.35, known=None
+    pgid,
+    expected_sid,
+    tree_path,
+    own_guard_id,
+    proc_ref=None,
+    grace_s=0.35,
+    known=None,
+    *,
+    is_nested_guard=None,
+    nest_depth=None,
 ):
     """Two-phase shared-deadline teardown for `child_pgid` and all verified nested PGIDs.
 
@@ -486,73 +560,110 @@ def terminate_owned_tree(
     Phase 2 kills `child_pgid` first and drains `tree_path` to a fixed point before reaping `proc_ref`.
     """
     anchors = {}
-    nested = verify_nested_pgids(
-        read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+    nested, uncertain = verify_nested_pgids(
+        read_tree_pgids(tree_path, own_guard_id, pgid, known),
+        expected_sid,
+        anchors,
+        timeout_s=min(0.25, max(0.05, grace_s)),
     )
+    nested_flag = is_nested if is_nested_guard is None else bool(is_nested_guard)
+    if nest_depth is None:
+        depth = len(parent_ancestors.split(",")) if (nested_flag and parent_ancestors) else (1 if nested_flag else 0)
+    else:
+        depth = int(nest_depth)
+    has_nested = bool(nested or uncertain)
+    # Give ONLY the root guard 0.75s when it owns nested groups; nested guards get strictly
+    # shorter grace so inner guards kill TERM-resistant leaves and let frob-launch settle
+    # before the outer guard enters Phase-2 SIGKILL within the existing wall budget.
+    if not nested_flag:
+        effective_grace_s = max(grace_s, 0.75) if has_nested else grace_s
+    elif has_nested:
+        effective_grace_s = min(grace_s, max(0.15, grace_s / max(1, depth)))
+    else:
+        effective_grace_s = min(grace_s, 0.15)
+    deadline = time.monotonic() + effective_grace_s
     termed = set()
 
     # Phase 1: SIGTERM direct child group first, then verified nested groups (shallowest first).
-    signal_verified_pgrp(pgid, signal.SIGTERM, expected_sid, proc_ref)
+    p1_to = min(0.25, max(0.05, deadline - time.monotonic()))
+    signal_verified_pgrp(pgid, signal.SIGTERM, expected_sid, proc_ref, timeout_s=p1_to)
     for npg in nested:
-        signal_verified_pgrp(npg, signal.SIGTERM, expected_sid)
-        termed.add(npg)
+        p1_to = min(0.25, max(0.05, deadline - time.monotonic()))
+        if signal_verified_pgrp(npg, signal.SIGTERM, expected_sid, timeout_s=p1_to):
+            termed.add(npg)
 
-    deadline = time.monotonic() + grace_s
     while time.monotonic() < deadline:
-        fresh = verify_nested_pgids(
-            read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+        rem = min(0.25, max(0.05, deadline - time.monotonic()))
+        fresh, fresh_uncertain = verify_nested_pgids(
+            read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors, timeout_s=rem
         )
         for npg in fresh:
             if npg not in termed:
-                signal_verified_pgrp(npg, signal.SIGTERM, expected_sid)
-                termed.add(npg)
-        nested = fresh
-        rem = deadline - time.monotonic()
-        if not any_group_alive(
-            [pgid, *nested], expected_sid, proc_ref=proc_ref, anchors=anchors, scan_timeout_s=min(0.25, max(0.05, rem))
+                p1_to = min(0.25, max(0.05, deadline - time.monotonic()))
+                if signal_verified_pgrp(npg, signal.SIGTERM, expected_sid, timeout_s=p1_to):
+                    termed.add(npg)
+        nested, uncertain = fresh, fresh_uncertain
+        rem = min(0.25, max(0.05, deadline - time.monotonic()))
+        if not uncertain and not any_group_alive(
+            [pgid, *nested], expected_sid, proc_ref=proc_ref, anchors=anchors, scan_timeout_s=rem
         ):
             # Barrier order: after direct child group is empty, re-read tree_path to catch any
             # nested child that registered and left child_pgid during the check.
-            recheck = verify_nested_pgids(
-                read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+            recheck, recheck_uncertain = verify_nested_pgids(
+                read_tree_pgids(tree_path, own_guard_id, pgid, known),
+                expected_sid,
+                anchors,
+                timeout_s=min(0.25, max(0.05, deadline - time.monotonic())),
             )
-            if not recheck:
+            if not recheck and not recheck_uncertain:
                 break
             for npg in recheck:
                 if npg not in termed:
-                    signal_verified_pgrp(npg, signal.SIGTERM, expected_sid)
-                    termed.add(npg)
-            nested = recheck
+                    p1_to = min(0.25, max(0.05, deadline - time.monotonic()))
+                    if signal_verified_pgrp(npg, signal.SIGTERM, expected_sid, timeout_s=p1_to):
+                        termed.add(npg)
+            nested, uncertain = recheck, recheck_uncertain
         time.sleep(min(0.02, max(0.005, deadline - time.monotonic())))
 
     # Phase 2: Refresh nested PGIDs before AND after checking child_pgid so a child that registered
     # and detached during Phase 1's final sleep cannot skip Phase 2.
-    nested = verify_nested_pgids(
-        read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+    nested, uncertain = verify_nested_pgids(
+        read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors, timeout_s=0.25
     )
-    need_kill = any_group_alive([pgid, *nested], expected_sid, proc_ref=proc_ref, anchors=anchors)
+    need_kill = bool(uncertain) or any_group_alive(
+        [pgid, *nested], expected_sid, proc_ref=proc_ref, anchors=anchors, scan_timeout_s=0.25
+    )
     if not need_kill:
-        nested = verify_nested_pgids(
-            read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+        nested, uncertain = verify_nested_pgids(
+            read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors, timeout_s=0.25
         )
-        need_kill = bool(nested)
+        need_kill = bool(nested or uncertain)
     if need_kill:
         kill_deadline = time.monotonic() + 1.0
         while True:
-            signal_verified_pgrp(pgid, signal.SIGKILL, expected_sid, proc_ref)
-            nested = verify_nested_pgids(
-                read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+            rem = min(0.35, max(0.05, kill_deadline - time.monotonic()))
+            signal_verified_pgrp(pgid, signal.SIGKILL, expected_sid, proc_ref, timeout_s=rem)
+            nested, uncertain = verify_nested_pgids(
+                read_tree_pgids(tree_path, own_guard_id, pgid, known),
+                expected_sid,
+                anchors,
+                timeout_s=min(0.35, max(0.05, kill_deadline - time.monotonic())),
             )
             for npg in nested:
-                signal_verified_pgrp(npg, signal.SIGKILL, expected_sid)
+                signal_verified_pgrp(
+                    npg,
+                    signal.SIGKILL,
+                    expected_sid,
+                    timeout_s=min(0.35, max(0.05, kill_deadline - time.monotonic())),
+                )
             # Let the kernel process SIGKILL before scanning groups (avoids a wasted ps fork).
             settle_until = min(kill_deadline, time.monotonic() + 0.08)
             while time.monotonic() < settle_until:
                 child_live = proc_ref is not None and child_wait_status(proc_ref) is None
-                if not child_live and not any(pgrp_present(npg) for npg in nested):
+                if not child_live and not any(pgrp_present(npg) for npg in (*nested, *uncertain)):
                     break
                 time.sleep(0.01)
-            still_up = any_group_alive(
+            still_up = bool(uncertain) or any_group_alive(
                 [pgid, *nested],
                 expected_sid,
                 proc_ref=proc_ref,
@@ -560,13 +671,21 @@ def terminate_owned_tree(
                 scan_timeout_s=min(0.35, max(0.05, kill_deadline - time.monotonic())),
             )
             if not still_up:
-                late = verify_nested_pgids(
-                    read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+                late, late_uncertain = verify_nested_pgids(
+                    read_tree_pgids(tree_path, own_guard_id, pgid, known),
+                    expected_sid,
+                    anchors,
+                    timeout_s=min(0.35, max(0.05, kill_deadline - time.monotonic())),
                 )
-                if not late:
+                if not late and not late_uncertain:
                     break
                 for npg in late:
-                    signal_verified_pgrp(npg, signal.SIGKILL, expected_sid)
+                    signal_verified_pgrp(
+                        npg,
+                        signal.SIGKILL,
+                        expected_sid,
+                        timeout_s=min(0.35, max(0.05, kill_deadline - time.monotonic())),
+                    )
             if time.monotonic() >= kill_deadline:
                 break
             time.sleep(0.02)
@@ -629,6 +748,10 @@ try:
             tree_file = parent_tree
             is_nested = True
 
+        # Test binaries run from their package directory. Anchor relative metadata
+        # here before any descendant changes cwd, preserving symlink/.. semantics.
+        if not os.path.isabs(tree_file):
+            tree_file = os.path.join(os.getcwd(), tree_file)
         child_ancestors = f"{parent_ancestors},{guard_id}" if is_nested else guard_id
         child_outer_sid = parent_outer_sid if is_nested else str(my_sid)
         child_env = dict(os.environ)
@@ -762,13 +885,15 @@ if proc is not None:
         remaining_s = wall_limit_s - elapsed
         if exited_code is None and remaining_s >= 0.15 and (now - last_rss_sample) >= 0.10:
             last_rss_sample = now
-            nested_pgids = verify_nested_pgids(
+            nested_pgids, uncertain_pgids = verify_nested_pgids(
                 read_tree_pgids(tree_file, guard_id, child_pgid, known_tree_pgids),
                 expected_sid,
                 rss_anchors,
             )
             rss_b, _members = scan_owned_pgids(
-                [child_pgid, *nested_pgids], expected_sid, timeout_s=min(0.5, remaining_s - 0.05)
+                [child_pgid, *nested_pgids, *uncertain_pgids],
+                expected_sid,
+                timeout_s=min(0.5, remaining_s - 0.05),
             )
             peak_rss_bytes = max(peak_rss_bytes, rss_b)
             if rss_b > mem_limit_bytes:
@@ -786,22 +911,32 @@ if proc is not None:
             exit_code = exited_code
             # Terminate any lingering background children in child_pgid or verified nested groups
             # BEFORE reaping proc (keeping root_sid anchored for root guards).
-            nested_pgids = verify_nested_pgids(
+            nested_pgids, uncertain_pgids = verify_nested_pgids(
                 read_tree_pgids(tree_file, guard_id, child_pgid, known_tree_pgids),
                 expected_sid,
                 rss_anchors,
+                timeout_s=0.35,
             )
-            rss_b, members_by_pg = scan_owned_pgids([child_pgid, *nested_pgids], expected_sid)
+            scan_targets = [child_pgid, *nested_pgids, *uncertain_pgids]
+            rss_b, members_by_pg, scan_ok = _scan_owned_pgids_checked(
+                scan_targets, expected_sid, timeout_s=0.35, need_rss=True
+            )
             peak_rss_bytes = max(peak_rss_bytes, rss_b)
-            if not members_by_pg and not nested_pgids:
+            if not members_by_pg and not nested_pgids and not uncertain_pgids:
                 # Barrier order: re-read tree_file AFTER observing child_pgid empty so a nested
                 # child that registered and detached right before child_pgid emptied cannot escape.
-                nested_pgids = verify_nested_pgids(
+                nested_pgids, uncertain_pgids = verify_nested_pgids(
                     read_tree_pgids(tree_file, guard_id, child_pgid, known_tree_pgids),
                     expected_sid,
                     rss_anchors,
+                    timeout_s=0.35,
                 )
-            if members_by_pg or nested_pgids:
+            if (
+                members_by_pg
+                or nested_pgids
+                or uncertain_pgids
+                or (not scan_ok and any(pgrp_present(pg) for pg in scan_targets))
+            ):
                 terminate_owned_tree(
                     child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35, known=known_tree_pgids
                 )

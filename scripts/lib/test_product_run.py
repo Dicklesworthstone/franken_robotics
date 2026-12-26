@@ -14,8 +14,10 @@ per test, and a hung or killed test is reported by name.
 
 Every test ends in one class: `passed`, `failed` (FAILED, or a nonzero exit), or `not-run` (timed
 out, killed by a signal, exited without a result line, ran nothing). A binary is `failed` when any
-of its tests failed, else `not-run` when it was skipped, could not list its tests, or any test was
-not run, else `passed`. Nothing that did not run is counted as passed.
+of its tests failed, else `not-run` when it was skipped, could not list its tests, listed no
+runnable tests (empty or all ignored), or any planned test was not run or lacked an outcome, else
+`passed`. Nothing that did not run is counted as passed or executed; a selection that executes zero
+tests fails the run.
 
 The known list (`scripts/test_product.known`) has four kinds of line:
   known <package>/<target> <test name> <bead id> <reason…>   a failure that is tracked elsewhere
@@ -55,13 +57,16 @@ HEADER_RE = re.compile(r"^test (\S+?)(?: - should panic)? \.\.\. ")
 FAILED_RE = re.compile(r"^test (\S+?)(?: - should panic)? \.\.\. FAILED$")
 SECTION_RE = re.compile(r"^---- (\S+) std(?:out|err) ----$")
 SUMMARY_FAIL_RE = re.compile(r"^    (\S+)$")
+# Pinned Rust libtest `--list --format terse` grammar (`console.rs` + `formatters/terse.rs`):
+# every line is `<non-whitespace-name>: test` or `<non-whitespace-name>: benchmark`, with no blank lines.
+LIST_LINE_RE = re.compile(r"\A(\S+): (test|benchmark)\Z")
 LIB_KINDS = frozenset({"lib", "proc-macro", "rlib", "cdylib", "dylib", "staticlib"})
 LIST_TIMEOUT_S = 300.0
 _STOP_POLL_S = 0.05
 _REAP_TIMEOUT_S = 60.0
 _REAP_RETRY_S = 1.0
 
-# Each child runs in its own session/process group (pgid == proc.pid), so a signal to the runner
+# Each child runs in its own process group (pgid == proc.pid), so a signal to the runner
 # does not reach it directly. The signal handler only latches the first signal via a single
 # dict.setdefault without locking, waiting, or signaling another process; the thread owning each
 # Popen observes cancellation, kills its group only while still unreaped, and reaps before return.
@@ -102,7 +107,7 @@ def _terminate_and_reap(proc: subprocess.Popen) -> int | None:
     """SIGKILL proc's process group only while proc is still unreaped, then reap it."""
     if proc.returncode is not None:
         return proc.returncode
-    # SAFETY: proc was started with start_new_session=True (pgid == proc.pid) and has not been
+    # SAFETY: setsid or setpgid made proc a group leader (pgid == proc.pid) and it has not been
     # reaped yet (proc.returncode is None), so POSIX guarantees proc.pid cannot have been recycled
     # for an unrelated process or process group.
     _kill_group(proc.pid)
@@ -119,6 +124,74 @@ def _terminate_and_reap(proc: subprocess.Popen) -> int | None:
             _kill_group(proc.pid)
 
 
+# A preexec_fn can deadlock after fork in the worker pool. Start a fresh interpreter
+# in an isolated group in the guard's session. Only exec the test after publishing
+# that group to the same append-only tree read by envelope_guard.py. The error fd
+# closes on exec, so a failed exec is still a start_error, never a test exit 126.
+_REGISTER_AND_EXEC = r"""
+import errno, os, signal, stat, sys
+report, parent, session = map(int, sys.argv[1:4])
+try:
+    os.set_inheritable(report, False)
+    pid = os.getpid()
+    if os.getppid() != parent or os.getpgrp() != pid or os.getsid(0) != session:
+        raise OSError(errno.ESRCH, "lost envelope owner before registration")
+    fd = os.open(os.environ["FROB_ENVELOPE_TREE"],
+                 os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError(errno.EINVAL, "expected a single regular envelope tree")
+        line = f"{pid} {os.environ['FROB_ENVELOPE_ANCESTORS']}\n".encode("ascii")
+        if os.write(fd, line) != len(line):
+            raise OSError(errno.EIO, "short envelope group registration")
+    finally:
+        os.close(fd)
+    if os.getppid() != parent:
+        raise OSError(errno.ESRCH, "lost envelope owner before exec")
+    for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    os.execvp(sys.argv[4], sys.argv[4:])
+except OSError as exc:
+    os.write(report, f"{exc.errno or errno.EIO}:{exc.strerror}".encode()[:512])
+    sys.exit(126)
+"""
+
+
+def _spawn_group(cmd: list[str], env: dict[str, str], **kwargs) -> tuple[subprocess.Popen, int | None]:
+    keys = ("FROB_ENVELOPE_TREE", "FROB_ENVELOPE_ANCESTORS", "FROB_ENVELOPE_OUTER_SID")
+    if not any(k in env or k in os.environ for k in keys):
+        return subprocess.Popen(cmd, env=env, start_new_session=True, **kwargs), None
+
+    tree, chain, outer = (env.get(k, "") for k in keys)
+    # OUTER_SID belongs to the first guard, before setsid() in its primary child.
+    # The session to preserve for accounting is the runner's, *not* the guard's.
+    session = os.getsid(0)
+    if (not os.path.isabs(tree) or not re.fullmatch(r"[0-9]+:[0-9]+(?:,[0-9]+:[0-9]+)*", chain)
+            or not re.fullmatch(r"[1-9][0-9]{0,9}", outer) or outer == str(session)
+            or any(k in os.environ and env.get(k) != os.environ[k] for k in keys)):
+        raise OSError("invalid envelope registration context")
+    root = chain.split(":", 1)[0]
+    if len(root) > 10 or not 1 < int(root) < 2**31 or os.getsid(int(root)) != int(outer):
+        raise OSError("invalid envelope owner")
+
+    errors, report = os.pipe()
+    try:
+        os.set_blocking(errors, False)
+        proc = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-B", "-c", _REGISTER_AND_EXEC,
+             str(report), str(os.getpid()), str(session), *cmd],
+            env=env, process_group=0, pass_fds=(report,), **kwargs,
+        )
+    except BaseException:
+        os.close(errors)
+        raise
+    finally:
+        os.close(report)
+    return proc, errors
+
+
 def _run_process(
     cmd: list[str],
     *,
@@ -128,19 +201,18 @@ def _run_process(
     stderr,
     timeout: float,
 ) -> _ProcResult:
-    """Run one child in a new session, observing _STOP before spawn and throughout wait."""
+    """Run one isolated group, observing _STOP before spawn and throughout wait."""
     sig = _stop_signal()
     if sig is not None:
         return _ProcResult(returncode=None, stopped_by=sig)
     try:
-        proc = subprocess.Popen(
+        proc, errors = _spawn_group(
             cmd,
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=stdout,
             stderr=stderr,
-            start_new_session=True,
         )
     except OSError as e:
         return _ProcResult(returncode=None, start_error=e)
@@ -158,6 +230,16 @@ def _run_process(
                 return _ProcResult(returncode=None, timed_out=True)
             try:
                 rc = proc.wait(timeout=min(remaining, _STOP_POLL_S))
+                if errors is not None:
+                    # Never wait for EOF from an unrelated concurrent fork.
+                    try:
+                        detail = os.read(errors, 512)
+                    except BlockingIOError:
+                        detail = b""
+                    if detail:
+                        number, _, reason = detail.partition(b":")
+                        error = OSError(int(number), reason.decode(errors="replace"), cmd[0])
+                        return _ProcResult(returncode=None, start_error=error)
                 return _ProcResult(returncode=rc)
             except subprocess.TimeoutExpired:
                 continue
@@ -165,6 +247,9 @@ def _run_process(
         if proc.returncode is None:
             _terminate_and_reap(proc)
         raise
+    finally:
+        if errors is not None:
+            os.close(errors)
 
 
 @dataclass
@@ -195,6 +280,7 @@ class Plan:
     tests: list[str] = field(default_factory=list)
     ignored: list[str] = field(default_factory=list)
     reason: str = ""  # set when the binary runs nothing: skipped, or its tests could not be listed
+    benchmarks: int = 0
 
 
 @dataclass
@@ -689,9 +775,41 @@ def parse_output(text: str) -> tuple[int, int, int, bool, dict[str, str]]:
     return p.passed, p.failed, p.ignored, p.saw_result, p.failures
 
 
+def _parse_list_entries(text: str) -> tuple[list[str], list[str]]:
+    """Parse strict libtest `--list --format terse` output into `(tests, benchmarks)`.
+
+    Pinned `libtest` (`TerseFormatter::write_test_discovered` + `list_tests_console`) emits only
+    `<name>: test\\n` and `<name>: benchmark\\n` lines (or empty stdout when nothing is listed).
+    Rejects malformed lines, blank lines, empty/whitespace names, CR noise, and duplicate entries.
+    """
+    if not text:
+        return [], []
+    if "\r" in text:
+        raise ValueError("unexpected carriage return in --list --format terse output")
+    body = text[:-1] if text.endswith("\n") else text
+    tests: list[str] = []
+    benchmarks: list[str] = []
+    seen: set[str] = set()
+    for n, line in enumerate(body.split("\n"), 1):
+        m = LIST_LINE_RE.match(line)
+        if not m:
+            raise ValueError(f"malformed --list --format terse line {n}: {line!r}")
+        name, kind = m.group(1), m.group(2)
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in name):
+            raise ValueError(f"control character in --list --format terse line {n}: {line!r}")
+        if name in seen:
+            raise ValueError(f"duplicate {kind} name in --list --format terse output: {name}")
+        seen.add(name)
+        if kind == "test":
+            tests.append(name)
+        else:
+            benchmarks.append(name)
+    return tests, benchmarks
+
+
 def parse_list(text: str) -> list[str]:
-    """Test names from `--list --format terse` (benchmarks are not tests)."""
-    return [line[: -len(": test")] for line in text.splitlines() if line.endswith(": test")]
+    """Test names from strict `--list --format terse` output (benchmarks are validated, not counted)."""
+    return _parse_list_entries(text)[0]
 
 
 def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
@@ -701,8 +819,9 @@ def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
     if not b.harness:
         return Plan(b, [""])
     env = binary_env(b, base_env)
-    lists = []
+    entries: list[tuple[list[str], list[str]]] = []
     for extra in ([], ["--ignored"]):
+        label = "--list --ignored" if extra else "--list"
         with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
             res = _run_process(
                 [b.executable, "--list", "--format", "terse", *extra],
@@ -725,10 +844,30 @@ def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
                 return Plan(b, reason=f"listing its tests exited {res.returncode}: {last}")
             out_f.seek(0)
             stdout = out_f.read().decode("utf-8", errors="replace")
-            lists.append(parse_list(stdout))
-    listed, ignored = lists
+            try:
+                entries.append(_parse_list_entries(stdout))
+            except ValueError as e:
+                return Plan(b, reason=f"invalid {label} output: {e}")
+    (listed, listed_benchmarks), (ignored, ignored_benchmarks) = entries
+    listed_set = set(listed)
+    unknown_ignored = [t for t in ignored if t not in listed_set]
+    if unknown_ignored:
+        return Plan(
+            b,
+            reason=f"listing ignored tests named entries outside --list: {', '.join(unknown_ignored)}",
+        )
+    bench_set = set(listed_benchmarks)
+    unknown_ignored_benches = [t for t in ignored_benchmarks if t not in bench_set]
+    if unknown_ignored_benches:
+        return Plan(
+            b,
+            reason=(
+                "listing ignored benchmarks named entries outside --list: "
+                + ", ".join(unknown_ignored_benches)
+            ),
+        )
     skip = set(ignored)
-    return Plan(b, [t for t in listed if t not in skip], ignored)
+    return Plan(b, [t for t in listed if t not in skip], ignored, benchmarks=len(listed_benchmarks))
 
 
 def run_test_guarded(b: Binary, test: str, base_env: dict[str, str], timeout: float,
@@ -835,6 +974,165 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
                 f"started={parsed.started_tests})"
             )
     return o
+
+
+def _empty_plan_reason(p: Plan) -> str:
+    """Honest reason why a validly listed binary had zero runnable tests."""
+    if p.ignored:
+        n = len(p.ignored)
+        return f"all {n} test{'s' if n != 1 else ''} ignored"
+    if p.benchmarks:
+        n = p.benchmarks
+        return f"no tests ({n} benchmark{'s' if n != 1 else ''})"
+    return "no tests"
+
+
+def _failure_detail(o: TestOutcome) -> str:
+    detail = o.panic or "(no panic line)"
+    return f"{o.reason}: {detail}" if o.reason else detail
+
+
+def _report_unplanned_outcome(o: TestOutcome, label: str, unexpected: list[str]) -> None:
+    name = f"{o.binary.key} {o.test}" if o.test else o.binary.key
+    unexpected.append(f"NOT RUN {name}: outcome reported for {label}")
+    if o.status == "failed":
+        unexpected.append(f"FAILED {name} ({label}): {_failure_detail(o)}")
+    elif o.status == "not-run" and o.reason:
+        unexpected.append(f"NOT RUN {name} ({label}): {o.reason}")
+
+
+def _evaluate_run(
+    plans: list[Plan],
+    outcomes: list[TestOutcome],
+    known: dict[str, dict[str, str]],
+    skips: dict[str, str],
+    alone: dict[str, dict[str, str]],
+    rows: dict[str, str],
+    unexpected: list[str],
+    recorded_sig: int | None,
+) -> tuple[dict[str, str], list[str], list[str], list[str], list[TestOutcome], int]:
+    """Normalize to one outcome per planned test; never count empty, missing, duplicate, or unplanned as passed."""
+    by_key: dict[str, list[TestOutcome]] = {}
+    for o in outcomes:
+        by_key.setdefault(o.binary.key, []).append(o)
+    planned_keys = {p.binary.key for p in plans}
+    for extra_key in sorted(by_key.keys() - planned_keys):
+        for o in by_key[extra_key]:
+            _report_unplanned_outcome(o, "unplanned binary", unexpected)
+
+    status: dict[str, str] = {}
+    not_run_empty: list[str] = []
+    still_known: list[str] = []
+    now_passing: list[str] = []
+    normalized_outcomes: list[TestOutcome] = []
+    not_executed_binaries = 0
+    executed_planned_tests = 0
+
+    for p in sorted(plans, key=lambda p: p.binary.key):
+        k = p.binary.key
+        raw_results = by_key.get(k, [])
+        if p.reason:
+            status[k] = "not-run"
+            if not p.reason.startswith("skipped"):
+                unexpected.append(f"NOT RUN {k}: {p.reason}")
+            else:
+                not_executed_binaries += 1
+                if k in known:
+                    unexpected.append(f"KNOWN LIST known names {k}, which is also skipped")
+                if k in alone:
+                    unexpected.append(f"KNOWN LIST alone names {k}, which is also skipped")
+                if k in rows:
+                    unexpected.append(f"KNOWN LIST rows names {k}, which is also skipped")
+            for o in raw_results:
+                _report_unplanned_outcome(o, "unrun binary", unexpected)
+            continue
+
+        expected = known.get(k, {})
+        if not p.tests:
+            status[k] = "not-run"
+            not_executed_binaries += 1
+            not_run_empty.append(f"{k}: {_empty_plan_reason(p)}")
+            for o in raw_results:
+                _report_unplanned_outcome(o, "empty binary", unexpected)
+        else:
+            by_test: dict[str, list[TestOutcome]] = {}
+            for o in raw_results:
+                by_test.setdefault(o.test, []).append(o)
+            planned_set = set(p.tests)
+            has_unplanned_test = False
+            for extra_test in sorted(by_test.keys() - planned_set):
+                has_unplanned_test = True
+                for o in by_test[extra_test]:
+                    _report_unplanned_outcome(o, "unplanned test", unexpected)
+
+            executed_here = 0
+            plan_outcomes: list[TestOutcome] = []
+            for test in p.tests:
+                obs = by_test.get(test, [])
+                if not obs:
+                    plan_outcomes.append(TestOutcome(p.binary, test, "not-run", "missing test outcome"))
+                elif len(obs) == 1:
+                    executed_here += 1
+                    plan_outcomes.append(obs[0])
+                else:
+                    executed_here += 1
+                    name = f"{k} {test}" if test else k
+                    plan_outcomes.append(
+                        TestOutcome(p.binary, test, "not-run", f"duplicate outcomes ({len(obs)})")
+                    )
+                    for o in obs:
+                        if o.status == "failed":
+                            unexpected.append(f"FAILED {name} (duplicate outcome): {_failure_detail(o)}")
+                        elif o.status == "not-run" and o.reason:
+                            unexpected.append(f"NOT RUN {name} (duplicate outcome): {o.reason}")
+
+            executed_planned_tests += executed_here
+            if executed_here == 0:
+                not_executed_binaries += 1
+            normalized_outcomes.extend(plan_outcomes)
+            status[k] = (
+                "failed" if any(o.status == "failed" for o in plan_outcomes)
+                else "not-run" if (has_unplanned_test or any(o.status == "not-run" for o in plan_outcomes))
+                else "passed"
+            )
+            for o in plan_outcomes:
+                name = f"{k} {o.test}" if o.test else k
+                if o.status == "failed" and o.known_matchable and o.test in expected:
+                    still_known.append(f"{name} ({expected[o.test]})")
+                elif o.status == "failed":
+                    unexpected.append(f"FAILED {name}: {_failure_detail(o)}")
+                elif o.status == "not-run":
+                    unexpected.append(f"NOT RUN {name}: {o.reason}")
+                elif o.test in expected:
+                    now_passing.append(f"{name} ({expected[o.test]})")
+
+        for test in expected:
+            if test not in p.tests:
+                where = "marks it ignored" if test in p.ignored else "does not list it"
+                unexpected.append(f"KNOWN LIST names {k} {test}, but the binary {where}")
+        for test in alone.get(k, {}):
+            if test not in p.tests:
+                where = "marks it ignored" if test in p.ignored else "does not list it"
+                unexpected.append(f"KNOWN LIST alone names {k} {test}, but the binary {where}")
+
+    for key in known:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST names {key}, which the build did not produce")
+    for key in skips:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST skip names {key}, which the build did not produce")
+    for key in rows:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST rows names {key}, which the build did not produce")
+    for key in alone:
+        if key not in status:
+            unexpected.append(f"KNOWN LIST alone names {key}, which the build did not produce")
+
+    if executed_planned_tests == 0 and recorded_sig is None:
+        unexpected.append("NO TESTS RAN: selection executed zero tests")
+
+    binaries_run = len(plans) - not_executed_binaries
+    return status, not_run_empty, still_known, now_passing, normalized_outcomes, binaries_run
 
 
 def _parse_nonempty_path(raw: str | None, label: str) -> Path | None:
@@ -979,61 +1277,10 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         outcomes.append(run(binary, test))
     wall = time.monotonic() - started
 
-    by_key: dict[str, list[TestOutcome]] = {}
-    for o in outcomes:
-        by_key.setdefault(o.binary.key, []).append(o)
-    status: dict[str, str] = {}
-    still_known: list[str] = []
-    now_passing: list[str] = []
-    for p in sorted(plans, key=lambda p: p.binary.key):
-        k = p.binary.key
-        results = by_key.get(k, [])
-        if p.reason:
-            status[k] = "not-run"
-            if not p.reason.startswith("skipped"):
-                unexpected.append(f"NOT RUN {k}: {p.reason}")
-            else:
-                if k in known:
-                    unexpected.append(f"KNOWN LIST known names {k}, which is also skipped")
-                if k in alone:
-                    unexpected.append(f"KNOWN LIST alone names {k}, which is also skipped")
-                if k in rows:
-                    unexpected.append(f"KNOWN LIST rows names {k}, which is also skipped")
-            continue
-        status[k] = ("failed" if any(o.status == "failed" for o in results)
-                     else "not-run" if any(o.status == "not-run" for o in results) else "passed")
-        expected = known.get(k, {})
-        for o in results:
-            name = f"{k} {o.test}" if o.test else k
-            if o.status == "failed" and o.known_matchable and o.test in expected:
-                still_known.append(f"{name} ({expected[o.test]})")
-            elif o.status == "failed":
-                detail = o.panic or "(no panic line)"
-                unexpected.append(f"FAILED {name}: {o.reason + ': ' if o.reason else ''}{detail}")
-            elif o.status == "not-run":
-                unexpected.append(f"NOT RUN {name}: {o.reason}")
-            elif o.test in expected:
-                now_passing.append(f"{name} ({expected[o.test]})")
-        for test in expected:
-            if test not in p.tests:
-                where = "marks it ignored" if test in p.ignored else "does not list it"
-                unexpected.append(f"KNOWN LIST names {k} {test}, but the binary {where}")
-        for test in alone.get(k, {}):
-            if test not in p.tests:
-                where = "marks it ignored" if test in p.ignored else "does not list it"
-                unexpected.append(f"KNOWN LIST alone names {k} {test}, but the binary {where}")
-    for key in known:
-        if key not in status:
-            unexpected.append(f"KNOWN LIST names {key}, which the build did not produce")
-    for key in skips:
-        if key not in status:
-            unexpected.append(f"KNOWN LIST skip names {key}, which the build did not produce")
-    for key in rows:
-        if key not in status:
-            unexpected.append(f"KNOWN LIST rows names {key}, which the build did not produce")
-    for key in alone:
-        if key not in status:
-            unexpected.append(f"KNOWN LIST alone names {key}, which the build did not produce")
+    recorded_sig = _stop_signal()
+    status, not_run_empty, still_known, now_passing, outcomes, binaries_run = _evaluate_run(
+        plans, outcomes, known, skips, alone, rows, unexpected, recorded_sig
+    )
 
     count = lambda s: sum(1 for v in status.values() if v == s)
     tests = lambda s: sum(1 for o in outcomes if o.status == s)
@@ -1041,13 +1288,14 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         f"{b.key} {t}: {alone[b.key][t]}"
         for b, t in alone_units
     )
-    recorded_sig = _stop_signal()
+    if recorded_sig is None:
+        recorded_sig = _stop_signal()
     if recorded_sig is not None:
         unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
     summary = {
         "schema": "frob.test-product/1",
         "binaries_built": len(binaries),
-        "binaries_run": len(binaries) - len(skips.keys() & status.keys()),
+        "binaries_run": binaries_run,
         "passed": count("passed"),
         "failed": count("failed"),
         "not_run": count("not-run"),
@@ -1070,6 +1318,8 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
               f"{summary['tests_not_run']} not run, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
         for line in summary["skipped"]:
             print(f"  skipped {line}")
+        for line in not_run_empty:
+            print(f"  not run {line}")
         for line in summary["rows_only"]:
             print(f"  rows only, no control ran: {line}")
         for line in summary["alone"]:

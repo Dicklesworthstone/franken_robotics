@@ -102,6 +102,12 @@ _make_registry_scratch_tree() {
 _apply_detach_control_plant() {
   local tree="$1"
   local milestone="${2:-M0}"
+  # Bash 5.1+ writes small here-documents into a pipe before exec. Darwin
+  # can reduce pipe capacity below this program's size under load. Use Bash's
+  # file-backed here-document handling for this function only.
+  if [[ "$OSTYPE" == darwin* ]] && (( BASH_VERSINFO[0] >= 5 )); then
+    local BASH_COMPAT=5.0
+  fi
   python3 -B - "${tree}/registries/gates.toml" "${milestone}" <<'PY'
 import pathlib, re, sys
 
@@ -171,13 +177,19 @@ PY
 }
 
 _parse_suspects_undisposed() {
-  local file="$1"
-  python3 -B - "${file}" <<'PY'
+  local file="$1" milestone="$2"
+  python3 -B -c '
 import pathlib, re, sys
 txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-m = re.search(r"\bundisposed=(\d+)\b", txt)
-print(m.group(1) if m else "0")
-PY
+# With a single libtest thread the first line follows "test <name> ... ".
+reports = re.findall(
+    r"\bcontrol_review milestone=(M[0-8]) due_gates=\d+ due_controls=\d+ "
+    r"suspects=\d+ undisposed=([0-9]+)$", txt, re.MULTILINE
+)
+if len(reports) != 1 or reports[0][0] != sys.argv[2]:
+    sys.exit(f"expected one control_review report for {sys.argv[2]} in {sys.argv[1]}")
+print(reports[0][1])
+' "${file}" "${milestone}"
 }
 
 _extract_receipt_hash() {
@@ -185,6 +197,54 @@ _extract_receipt_hash() {
   local base
   base="$(basename "${receipt_path}")"
   printf '%s\n' "${base%.json}"
+}
+
+_matrix_measurement() {
+  # An empty libtest selection can exit zero. Only the builder can supply the
+  # triple and its actual (possibly interrupted) coverage.
+  awk -F '\t' -v ratio="$2" '
+    $1 == "TRIPLE" {
+      if (++triples != 1 || NF != 4 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) exit 1
+      measured = $2 " " $3 " " $4
+    }
+    $1 == "COVERAGE" {
+      if (++reports != 1 || NF != 2 || $2 != ratio) exit 1
+      coverage = $2
+    }
+    END {
+      if (triples != 1 || reports != 1 || !length(measured) || !length(coverage)) exit 1
+      print measured, coverage
+    }' "$1"
+}
+
+# A DONE row is only meaningful for the same selection and execution plan.
+_checkpoint_open() {
+  # Pass the program as an argument. On a busy Mac, Bash 5 can block writing
+  # a here-document into a small pipe before it starts the Python reader.
+  python3 -B -c '
+import hashlib, pathlib, sys
+path, milestone, seed, total, group_path, plan_path = sys.argv[1:]
+groups = pathlib.Path(group_path).read_bytes()
+names = set(groups.decode().splitlines())
+if not names or "" in names or len(names) != int(total):
+    sys.exit(f"invalid group selection: expected {total} groups, got {len(names)}")
+digest = hashlib.sha256(groups + b"\0" + pathlib.Path(plan_path).read_bytes()).hexdigest()
+header = f"RUN\t{milestone}\t{seed}\t{digest}\n"
+with open(path, "a+", encoding="utf-8") as checkpoint:
+    checkpoint.seek(0)
+    first = checkpoint.readline()
+    if not first:
+        checkpoint.write(header)
+    elif first != header:
+        sys.exit(f"{path}: checkpoint milestone, seed or group plan mismatch; use a new checkpoint")
+    else:
+        for row in checkpoint:
+            kind, _, value = row.rstrip("\n").partition("\t")
+            if not row.endswith("\n") or not (
+                (kind == "DONE" and value in names) or (kind == "RECEIPT" and value)
+            ):
+                sys.exit(f"{path}: incomplete or unknown checkpoint record {row!r}")
+' "$@"
 }
 
 _checkpoint_has_group() {
@@ -226,7 +286,7 @@ _checkpoint_extract_receipts() {
 
 _host_identities() {
   local repo="$1"
-  python3 -B - "${repo}" <<'PY'
+  python3 -B -c '
 import hashlib, os, pathlib, platform, subprocess, sys
 
 repo = pathlib.Path(sys.argv[1])
@@ -244,13 +304,13 @@ tc = repo / "rust-toolchain.toml"
 if tc.is_file():
     for line in tc.read_text(encoding="utf-8", errors="replace").splitlines():
         if "channel" in line and "=" in line:
-            toolchain = line.split("=", 1)[1].strip().strip('"').strip("'")
+            toolchain = line.split("=", 1)[1].strip().strip("\"").strip("\x27")
             break
 
 fp_raw = f"frob.host.fp/1|os={platform.system().lower()}|arch={platform.machine().lower()}|cpus={os.cpu_count() or 1}"
 fp = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
 print(f"{commit}\t{toolchain}\t{fp}")
-PY
+' "${repo}"
 }
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -323,10 +383,12 @@ e2e_gate "GATE-GAUNT-01"
 export FROB_TEST_SEED="${E2E_SEED}"
 
 CARGO_CONF=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 --config profile.dev.debug=0 --config profile.test.debug=0 -p frob-conformance)
+# Match the entries that e2e_tier --mutations actually links in step 3.
+SELECT_GATES=("${CARGO_CONF[@]}" --features gauntlet-mutations --test control_matrix -- --ignored --exact --nocapture e2e_select_gates)
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] milestone=%s seed=%s gate=GATE-GAUNT-01\n' "${MILESTONE}" "${E2E_SEED}"
-  printf '[dry-run] step 1 (list): FROB_MILESTONE=%s %s --test control_matrix -- --ignored --exact --nocapture e2e_select_gates\n' "${MILESTONE}" "${CARGO_CONF[*]}"
+  printf '[dry-run] step 1 (list): FROB_MILESTONE=%s %s\n' "${MILESTONE}" "${SELECT_GATES[*]}"
   printf '[dry-run] step 2 (structural): %s --test registry_check\n' "${CARGO_CONF[*]}"
   printf '[dry-run] step 3 (run-all-controls): FROB_TEST_SEED=%s FROB_MILESTONE=%s e2e_tier <tier> <gate> --mutations (grouped by crate with checkpoint/resume)\n' "${E2E_SEED}" "${MILESTONE}"
   printf '[dry-run] step 4 (matrix): write target/gauntlet/controls/%s.json and emit pair/triple metrics\n' "${MILESTONE}"
@@ -351,8 +413,7 @@ MATRIX_PATH="${E2E_REPO_ROOT}/target/gauntlet/controls/${MILESTONE}.json"
 # ---------------------------------------------------------------------------
 e2e_step "list" "Select pass gates and gates with a part due <= ${MILESTONE}"
 _in_workspace e2e_cmd --name "select_gates" -- \
-  env FROB_TEST_SEED="${E2E_SEED}" FROB_MILESTONE="${MILESTONE}" \
-  "${CARGO_CONF[@]}" --test control_matrix -- --ignored --exact --nocapture e2e_select_gates
+  env FROB_TEST_SEED="${E2E_SEED}" FROB_MILESTONE="${MILESTONE}" "${SELECT_GATES[@]}"
 e2e_assert_eq "select_gates_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 _select_out="${E2E_WORK_DIR}/select_gates.out"
@@ -389,6 +450,8 @@ _groups_list="${E2E_WORK_DIR}/groups.txt"
 _plan_tsv="${E2E_WORK_DIR}/plan.tsv"
 awk -F '\t' '$1 == "GROUP" { print $2 }' "${_select_out}" > "${_groups_list}"
 awk -F '\t' '$1 == "PLAN" { print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }' "${_select_out}" > "${_plan_tsv}"
+_checkpoint_open "${CHECKPOINT_FILE}" "${MILESTONE}" "${E2E_SEED}" "${_groups_total}" "${_groups_list}" "${_plan_tsv}" ||
+  _e2e_harness_error "cannot resume ${CHECKPOINT_FILE} for ${MILESTONE} seed=${E2E_SEED}"
 
 _groups_run_this_inv=0
 _interrupted=0
@@ -401,11 +464,13 @@ while IFS= read -r _grp; do
     _interrupted=1
     break
   fi
+  _group_receipts=()
   while IFS=$'\t' read -r _p_grp _p_tier _p_gate _p_pass _p_bound; do
     [ "${_p_grp}" = "${_grp}" ] || continue
     if [ "${_p_bound}" != "1" ] && [ "${_p_pass}" != "1" ]; then
       continue
     fi
+    E2E_LAST_RECEIPT=""
     if [ "${_p_pass}" = "1" ]; then
       # Passing gates must exit 0 cleanly and emit a valid canonical receipt.
       FROB_MILESTONE="${MILESTONE}" _in_workspace e2e_tier "${_p_tier}" "${_p_gate}" --mutations
@@ -416,19 +481,19 @@ while IFS= read -r _grp; do
       # matrix threshold across every step-3 receipt.
       FROB_MILESTONE="${MILESTONE}" _in_workspace e2e_tier "${_p_tier}" "${_p_gate}" --mutations --expect-exit "0,101"
     fi
-    if [ -n "${E2E_LAST_RECEIPT:-}" ]; then
-      _checkpoint_record_receipt "${CHECKPOINT_FILE}" "${E2E_LAST_RECEIPT}"
+    if [ -z "${E2E_LAST_RECEIPT:-}" ]; then
+      _e2e_harness_error "missing receipt for ${_p_tier} ${_p_gate}; group ${_grp} not complete"
     fi
+    _group_receipts+=("${E2E_LAST_RECEIPT}")
   done < "${_plan_tsv}"
+  for _receipt in ${_group_receipts[@]+"${_group_receipts[@]}"}; do
+    _checkpoint_record_receipt "${CHECKPOINT_FILE}" "${_receipt}"
+  done
   _checkpoint_record_group "${CHECKPOINT_FILE}" "${_grp}"
   _groups_run_this_inv=$((_groups_run_this_inv + 1))
 done < "${_groups_list}"
 
 _groups_completed="$(_checkpoint_count_done "${CHECKPOINT_FILE}")"
-if [ "${_groups_total}" -eq 0 ]; then
-  _groups_total=1
-  _groups_completed=1
-fi
 _receipts_list="${E2E_WORK_DIR}/step3_receipts.txt"
 _checkpoint_extract_receipts "${CHECKPOINT_FILE}" "${_receipts_list}"
 
@@ -451,19 +516,12 @@ _in_workspace e2e_cmd --name "build_matrix_step4" -- \
 e2e_assert_eq "build_matrix_step4_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 _matrix_step4_out="${E2E_WORK_DIR}/matrix_step4.out"
-cp "${E2E_LAST_STDOUT}" "${_matrix_step4_out}"
-
-_pairs_caught=0
-_pairs_total=0
-_pass_without=0
-_triple_line="$(awk -F '\t' '$1 == "TRIPLE" { print $2 " " $3 " " $4; exit }' "${_matrix_step4_out}")"
-if [ -n "${_triple_line}" ]; then
-  read -r _pairs_caught _pairs_total _pass_without <<EOF
-${_triple_line}
+sed 's/^test e2e_build_matrix \.\.\. //' "${E2E_LAST_STDOUT}" > "${_matrix_step4_out}"
+_measurement="$(_matrix_measurement "${_matrix_step4_out}" "${_groups_completed}/${_groups_total}")" ||
+  _e2e_harness_error "missing or inconsistent matrix measurements in ${_matrix_step4_out}"
+read -r _pairs_caught _pairs_total _pass_without _coverage_ratio <<EOF
+${_measurement}
 EOF
-fi
-_coverage_ratio="$(awk -F '\t' '$1 == "COVERAGE" { print $2; exit }' "${_matrix_step4_out}")"
-_coverage_ratio="${_coverage_ratio:-${_groups_completed}/${_groups_total}}"
 _obligations_count="$(awk -F '\t' '$1 == "OBLIGATION" { n++ } END { print n + 0 }' "${_matrix_step4_out}")"
 _nyd_count="$(awk -F '\t' '$1 == "NOT_YET_DUE" { n++ } END { print n + 0 }' "${_matrix_step4_out}")"
 _first_missed="$(awk -F '\t' '$1 == "PAIR" && ($4 == "missed" || $4 == "stale") { print $2 ":" $3 ":" $4; exit }' "${_matrix_step4_out}")"
@@ -506,7 +564,8 @@ _in_workspace e2e_cmd --name "control_review" -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_MILESTONE="${MILESTONE}" \
   "${CARGO_CONF[@]}" --test control_review -- --nocapture
 _suspects_exit="${E2E_LAST_EXIT}"
-_suspects_undisposed="$(_parse_suspects_undisposed "${E2E_LAST_STDOUT}")"
+_suspects_undisposed="$(_parse_suspects_undisposed "${E2E_LAST_STDOUT}" "${MILESTONE}")" ||
+  _e2e_harness_error "missing or ambiguous control_review evidence for ${MILESTONE}"
 e2e_metric "suspects_undisposed" "${_suspects_undisposed}" "controls" "==" "0" --gate "GATE-GAUNT-01"
 e2e_assert_eq "suspects_control_review_exit" "${_suspects_exit}" "0" --gate "GATE-GAUNT-01"
 
@@ -525,7 +584,7 @@ _in_workspace e2e_expect_caught "detach-control" --gate "GATE-GAUNT-01" --nc "NC
   "${CARGO_CONF[@]}" --test registry_check -- --exact --nocapture registry_check_clean_tree
 
 _detach_caught=0
-if [ "${E2E_LAST_EXIT}" -ne 0 ] && grep -qi "no-control" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" 2>/dev/null; then
+if [ "${E2E_LAST_EXIT}" -eq 101 ] && grep -qi "no-control" "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}"; then
   _detach_caught=1
 fi
 if e2e_plant "detach-control"; then
@@ -541,7 +600,7 @@ _in_workspace e2e_expect_caught "noop-control" --gate "GATE-GAUNT-01" --nc "NC-0
   "${CARGO_CONF[@]}" --test control_matrix -- --ignored --exact --nocapture e2e_plant_noop_control
 
 _noop_caught=0
-if [ "${E2E_LAST_EXIT}" -ne 0 ] && grep -Fq "PLANT_NOOP_MISSED=1" "${E2E_LAST_STDOUT}" 2>/dev/null; then
+if [ "${E2E_LAST_EXIT}" -eq 101 ] && grep -Fq "PLANT_NOOP_MISSED=1" "${E2E_LAST_STDOUT}"; then
   _noop_caught=1
 fi
 if e2e_plant "noop-control"; then
@@ -574,6 +633,9 @@ _in_workspace e2e_cmd --name "finalize_matrix" -- \
 e2e_assert_eq "finalize_matrix_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
 _matrix_blake3="$(awk -F '\t' '$1 == "MATRIX_BLAKE3" { print $2; exit }' "${E2E_LAST_STDOUT}")"
+if [ -z "${_matrix_blake3}" ] || ! grep -Fxq $'VERDICT_OK\t1' "${E2E_LAST_STDOUT}"; then
+  _e2e_harness_error "finalized matrix lacks a verified passing verdict: ${E2E_LAST_STDOUT}"
+fi
 
 export FROB_MILESTONE="${MILESTONE}"
 export FROB_CONTROL_MATRIX_REQUIRE="1"

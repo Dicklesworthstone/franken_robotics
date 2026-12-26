@@ -372,17 +372,18 @@ elif sub == "synthesize":
         else:
             bp = cdir / "ap.frobcert"
             qp = cdir / "ap.query.json"
-            # Different wire values for the three independently checked exclusion cases.
-            lb = "1/3" if "packet_arrival" in st else ("1/65" if "gains" in st else "0")
+            # Different wire values for the independently checked exclusion cases.
+            lb = "1/3" if "packet_arrival" in st or st.get("merge_observations") == "true" else ("1/65" if "gains" in st else "0")
+            reason = "merged-observations" if st.get("merge_observations") == "true" else ("late-packet" if "packet_arrival" in st else "observation-overlap")
             bp.write_text(json.dumps({
                 "schema": "frob.cert/1", "kind": "alias-pair", "class": "Certified",
                 "test_bound": lb,
                 "claim": {"kind": "family-exclusion"}, "gain_a": "1", "probe": "5/8",
-                "shared_reading": "15/16", "reason": "observation-overlap",
+                "shared_reading": "15/16", "reason": reason,
             }, separators=(",", ":")), encoding="utf-8")
             qp.write_text(json.dumps({"reading_error": st.get("reading_error", "5/16")}, separators=(",", ":")), encoding="utf-8")
             certs.append({"cell_id": "c_ex", "kind": "alias-pair", "bundle_path": str(bp), "query_path": str(qp), "bundle_digest": "c"*64, "verdict": "exclude"})
-            exclusion = {"id": "c_ex", "refutation": {"worst_case_position_error_lb_m": lb}}
+            exclusion = {"id": "c_ex", "refutation": {"reason": reason, "worst_case_position_error_lb_m": lb}}
             res = {"included": [], "excluded": [exclusion], "undecided": [], "quantifier_echo": "exists-policy-forall-worlds", "certificates": certs}
     elif st.get("quantifiers") == "forall-loads-exists-stance":
         witnesses = [
@@ -428,7 +429,11 @@ elif sub == "synthesize":
     for cert in res["certificates"]:
         for part in ("bundle", "query"):
             cert[part + "_digest"] = hash_hex(Path(cert[part + "_path"]).read_bytes())
-        cert.update(merkle_root=cert["bundle_digest"], recomputed={})
+        rec = {}
+        if cert["kind"] == "alias-pair":
+            bdoc = json.loads(Path(cert["bundle_path"]).read_bytes())
+            rec = {"reason": bdoc["reason"], "worst_case_position_error_lb": bdoc["test_bound"]}
+        cert.update(merkle_root=cert["bundle_digest"], recomputed=rec)
     res.update(answer_path=str(ans), model=tmpl, all_certificates_verified=bool(res["certificates"]))
     ans.write_bytes(encode(res))
     receipt.parent.mkdir(exist_ok=True)
@@ -459,12 +464,13 @@ import json, subprocess, sys
 req = json.loads(sys.argv[-1])
 a = req["params"]["arguments"]
 frob_bin = sys.argv[0].rsplit("/", 1)[0] + "/frob"
-out = subprocess.check_output([
+proc = subprocess.run([
     frob_bin, "mission", "synthesize", a["mission"],
     "--out-dir", a["out_dir"], "--key", a["idempotency_key"], "--json", "--no-daemon"
-], text=True)
-doc = json.loads(out)
-print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"structuredContent": doc}}))
+], capture_output=True, text=True)
+doc = json.loads(proc.stdout)
+is_err = proc.returncode not in (0, 2, 8)
+print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"isError": is_err, "structuredContent": doc}}))
 PY
 
   # Real frob-verify --json schema: top-level `overall` + `reports[0].{verdict,rule}` (NO top-level `verdict`/`rule`).
@@ -516,7 +522,11 @@ doc = {
     "trusted_base": "frob-verify stub",
 }
 if not is_mut and bpath.name == "ap.frobcert":
-    doc["reports"][0]["recomputed_values"] = {"worst_case_position_error_lb": json.loads(raw)["test_bound"]}
+    bdoc = json.loads(raw)
+    doc["reports"][0]["recomputed_values"] = {
+        "reason": bdoc["reason"],
+        "worst_case_position_error_lb": bdoc["test_bound"],
+    }
 print(json.dumps(doc, sort_keys=True, separators=(",", ":")))
 sys.exit(0)
 PY
@@ -554,13 +564,15 @@ passed = {o["name"] for o in objs if o.get("event") == "assert" and o["status"] 
 assert {"retry_dock", "retry_stance", "retry_empty", "retry_cli_to_mcp", "retry_mcp_to_cli",
         "retry_ka099", "retry_ka026", "retry_ka025", "retry_strict_bound",
         "strict_bound_changed", "strict_bound_reason",
+        "retry_mcp_strict_bound", "mcp_strict_bound_changed", "mcp_strict_bound_reason",
         "retry_per_load", "retry_per_load_cli_to_mcp", "per_load_four_witnesses",
         "per_load_show_separate_parity", "tampered_per_load", "tampered_per_load_reason",
         "changed_request", "changed_proof", "wrong_endpoint", "wrong_endpoint_reason"} <= passed
 assert {o["step"]: o["observed"] for o in objs if o.get("name") == "error_lower_bound_m"} == {
-    "dock_ka099": "0", "dock_ka026": "1/65", "dock_ka025": "1/3"
+    "dock_ka099": "0", "dock_ka026": "1/65", "dock_ka025": "1/3",
+    "dock_merged": "1/3", "mcp_strict_bound": "0", "plant2_merged": "1/3"
 }
-assert summ["controls_caught"] == 28, summ  # 20 mutations + 3 plants + 5 replay refusals
+assert summ["controls_caught"] == 29, summ  # 20 mutations + 3 plants + 6 replay refusals
 assert objs[0]["scale"] == "small"
 assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"])
 PY
@@ -588,9 +600,9 @@ assert summ["event"] == "summary"
 assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
 assert type(summ.get("exit")) is int and summ["exit"] == 0, summ
 assert summ["asserts_passed"] > 0 and summ["asserts_failed"] == 0, summ
-assert summ["controls_caught"] == 28 and summ["controls_missed"] == 0, summ
+assert summ["controls_caught"] == 29 and summ["controls_missed"] == 0, summ
 assert summ["refusals_unexpected"] == 0, summ
-assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": True, "controls_caught": 28}], summ
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": True, "controls_caught": 29}], summ
 assert summ["gates_claimable"] is True, summ
 PY
   lint_e2e_log_if_available "$full_log" || exit 1
@@ -638,8 +650,8 @@ assert log[0]["scale"] == "full"
 assert summ["event"] == "summary"
 assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
 assert type(summ.get("exit")) is int and summ["exit"] == 1, summ
-assert summ["controls_caught"] == 27 and summ["controls_missed"] == 1 and summ["asserts_failed"] == 1, summ
-assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 27}], summ
+assert summ["controls_caught"] == 28 and summ["controls_missed"] == 1 and summ["asserts_failed"] == 1, summ
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 28}], summ
 assert summ["gates_claimable"] is False, summ
 PY
   lint_e2e_log_if_available "${tmpdir}/late_fail.ndjson" || exit 1

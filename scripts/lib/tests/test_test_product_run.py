@@ -384,7 +384,41 @@ class Parsing(unittest.TestCase):
                 self.assertIn(exe, str(cm.exception))
 
     def test_list_keeps_tests_not_benchmarks(self):
-        self.assertEqual(tpr.parse_list("a: test\nm::b: test\nbig: bench\n\n"), ["a", "m::b"])
+        # Pinned libtest (`console.rs` + `formatters/terse.rs`) emits `<name>: test` or `<name>: benchmark`.
+        self.assertEqual(tpr.parse_list(""), [])
+        self.assertEqual(tpr.parse_list("big: benchmark\n"), [])
+        self.assertEqual(tpr.parse_list("a: test\nm::b: test\nbig: benchmark\n"), ["a", "m::b"])
+
+    def test_list_rejects_malformed_empty_duplicate_and_non_terse_lines(self):
+        bad_cases = [
+            ("wrong bench suffix", "big: bench\n"),
+            ("wrong tests suffix", "a: tests\n"),
+            ("pretty summary line", "0 tests, 0 benchmarks\n"),
+            ("running header", "running 0 tests\n"),
+            ("usage help text", "Usage: mybin [OPTIONS]\n"),
+            ("trailing blank line", "a: test\n\n"),
+            ("leading blank line", "\na: test\n"),
+            ("only newline", "\n"),
+            ("whitespace-only line", "   \n"),
+            ("empty test name", ": test\n"),
+            ("empty benchmark name", ": benchmark\n"),
+            ("spaces-only test name", "   : test\n"),
+            ("leading space in name", " a: test\n"),
+            ("trailing space in name", "a : test\n"),
+            ("internal space in name", "a b: test\n"),
+            ("tab in name", "a\tb: test\n"),
+            ("trailing space after kind", "a: test \n"),
+            ("carriage return", "a: test\r\n"),
+            ("ansi control char", "\x1b[32ma: test\n"),
+            ("nul control char", "a\x00b: test\n"),
+            ("duplicate test", "a: test\na: test\n"),
+            ("duplicate benchmark", "big: benchmark\nbig: benchmark\n"),
+            ("test and benchmark share name", "a: test\na: benchmark\n"),
+        ]
+        for label, sample in bad_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError, msg=label):
+                    tpr.parse_list(sample)
 
     def test_only_test_profile_executables(self):
         lines = [
@@ -573,6 +607,49 @@ class Classification(unittest.TestCase):
         plan = tpr.plan_binary(tpr.Binary("p", "0.1.0", "t", "test", exe, str(self.d)), {})
         self.assertEqual(plan.tests, [])
         self.assertIn("exited 3", plan.reason)
+
+    def test_plan_binary_validates_terse_grammar_benchmarks_and_ignored_subset(self):
+        # Valid tests + ignored test + benchmarks + ignored benchmark.
+        good = program(
+            self.d,
+            "list_good",
+            'if [ "$4" = --ignored ]; then\n'
+            "  printf 'slow: test\\nslow_b: benchmark\\n'\n"
+            "else\n"
+            "  printf 'a: test\\nslow: test\\nfast_b: benchmark\\nslow_b: benchmark\\n'\n"
+            "fi\n",
+        )
+        plan = tpr.plan_binary(tpr.Binary("p", "0.1.0", "good", "test", good, str(self.d)), {})
+        self.assertEqual((plan.tests, plan.ignored, plan.benchmarks, plan.reason), (["a"], ["slow"], 2, ""))
+
+        # Malformed --list, malformed --list --ignored, duplicate names, empty names, ignored outside listed.
+        bad_bins = [
+            ("help_on_list", "printf 'Usage: tool [OPTIONS]\\n'\n", "invalid --list output"),
+            ("bench_typo", "printf 'big: bench\\n'\n", "invalid --list output"),
+            ("empty_name", "printf ': test\\n'\n", "invalid --list output"),
+            ("dup_name", "printf 'a: test\\na: test\\n'\n", "duplicate test name"),
+            (
+                "bad_ignored_line",
+                'if [ "$4" = --ignored ]; then printf \'bad line\\n\'; else printf \'a: test\\n\'; fi\n',
+                "invalid --list --ignored output",
+            ),
+            (
+                "ignored_outside_listed",
+                'if [ "$4" = --ignored ]; then printf \'ghost: test\\n\'; else printf \'a: test\\n\'; fi\n',
+                "outside --list",
+            ),
+            (
+                "ignored_bench_outside_listed",
+                'if [ "$4" = --ignored ]; then printf \'ghost_b: benchmark\\n\'; else printf \'a: test\\n\'; fi\n',
+                "outside --list",
+            ),
+        ]
+        for name, body, needle in bad_bins:
+            with self.subTest(case=name):
+                exe = program(self.d, name, body)
+                p = tpr.plan_binary(tpr.Binary("p", "0.1.0", name, "test", exe, str(self.d)), {})
+                self.assertEqual(p.tests, [])
+                self.assertIn(needle, p.reason)
 
 
 class EndToEnd(unittest.TestCase):
@@ -931,6 +1008,299 @@ EOF
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("FAILED p/bad_rc wanted", r.stdout)
         self.assertEqual(self.summary()["known_still_failing"], [])
+
+    def test_empty_and_all_ignored_binaries_are_not_run_and_coexist_with_tests(self):
+        good = fake_libtest(self.d, "good_mix", {"ok1": "ok"}, ignored=("ign0",))
+        empty_lib = fake_libtest(self.d, "empty_lib", {})
+        empty_bin = fake_libtest(self.d, "empty_bin", {})
+        gated_test = fake_libtest(self.d, "gated_test", {})
+        all_ignored = fake_libtest(self.d, "all_ign", {}, ignored=("ign1", "ign2"))
+        bench_only = program(
+            self.d,
+            "bench_only",
+            'if [ "$4" = --ignored ]; then exit 0; fi\nprintf \'big: benchmark\\n\'\n',
+        )
+        self.artifacts.write_text("\n".join([
+            artifact("p", "good_mix", "test", good, str(self.d)),
+            artifact("p", "p", "lib", empty_lib, str(self.d)),
+            artifact("p", "tool", "bin", empty_bin, str(self.d)),
+            artifact("p", "gated", "test", gated_test, str(self.d)),
+            artifact("p", "all_ign", "test", all_ignored, str(self.d)),
+            artifact("p", "bench_only", "test", bench_only, str(self.d)),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]) + "\n")
+
+        # Coexisting empty lib/bin/feature-gated/benchmark-only/all-ignored binaries exit 0,
+        # never count as passed or executed, preserve tests_ignored, and surface honest reasons.
+        r = self.run_runner("")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        s = self.summary()
+        self.assertEqual(
+            (s["binaries_built"], s["binaries_run"], s["passed"], s["failed"], s["not_run"]),
+            (6, 1, 1, 0, 5),
+        )
+        self.assertEqual(
+            (s["tests_passed"], s["tests_failed"], s["tests_not_run"], s["tests_ignored"]),
+            (1, 0, 0, 3),
+        )
+        self.assertEqual(s["skipped"], [])
+        self.assertEqual(s["unexpected"], [])
+        for line in (
+            "not run p/lib: no tests",
+            "not run p/bin:tool: no tests",
+            "not run p/gated: no tests",
+            "not run p/all_ign: all 2 tests ignored",
+            "not run p/bench_only: no tests (1 benchmark)",
+        ):
+            self.assertIn(line, r.stdout)
+
+        # Known, alone, and rows staleness checks still enforce on empty and all-ignored binaries.
+        r_stale = self.run_runner(
+            "known p/gated vanished frob-x-1 cfg gated\n"
+            "known p/all_ign ign1 frob-x-2 now ignored\n"
+            "alone p/lib gone timing\n"
+            "alone p/all_ign ign2 timing\n"
+            "rows p/gated not a tier\n"
+        )
+        self.assertEqual(r_stale.returncode, 1, r_stale.stdout + r_stale.stderr)
+        for needle in (
+            "KNOWN LIST names p/gated vanished, but the binary does not list it",
+            "KNOWN LIST names p/all_ign ign1, but the binary marks it ignored",
+            "KNOWN LIST alone names p/lib gone, but the binary does not list it",
+            "KNOWN LIST alone names p/all_ign ign2, but the binary marks it ignored",
+            "KNOWN LIST rows names p/gated, which is not a tier program",
+        ):
+            self.assertIn(needle, r_stale.stdout)
+
+    def test_zero_executed_tests_selection_fails_closed(self):
+        empty_lib = fake_libtest(self.d, "only_empty_lib", {})
+        empty_bin = fake_libtest(self.d, "only_empty_bin", {})
+        all_ign = fake_libtest(self.d, "only_all_ign", {}, ignored=("i1", "i2"))
+        bench_only = program(
+            self.d,
+            "only_bench",
+            'if [ "$4" = --ignored ]; then exit 0; fi\nprintf \'b: benchmark\\n\'\n',
+        )
+        good = fake_libtest(self.d, "only_good", {"a": "ok"})
+        done = json.dumps({"reason": "build-finished", "success": True})
+        cases = [
+            (
+                "only_empty_lib_and_bin",
+                [artifact("p", "p", "lib", empty_lib, str(self.d)),
+                 artifact("p", "tool", "bin", empty_bin, str(self.d)), done],
+                "",
+                (2, 0, 0, 0, 2, 0),
+            ),
+            (
+                "only_all_ignored",
+                [artifact("p", "ign", "test", all_ign, str(self.d)), done],
+                "",
+                (1, 0, 0, 0, 1, 2),
+            ),
+            (
+                "only_benchmark_binary",
+                [artifact("p", "b", "test", bench_only, str(self.d)), done],
+                "",
+                (1, 0, 0, 0, 1, 0),
+            ),
+            (
+                "all_binaries_skipped",
+                [artifact("p", "good", "test", good, str(self.d)), done],
+                "skip p/good skipped everything\n",
+                (1, 0, 0, 0, 1, 0),
+            ),
+        ]
+        for label, lines, known_txt, want in cases:
+            with self.subTest(case=label):
+                self.artifacts.write_text("\n".join(lines) + "\n")
+                r = self.run_runner(known_txt)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("NO TESTS RAN: selection executed zero tests", r.stdout)
+                s = self.summary()
+                self.assertEqual(
+                    (s["binaries_built"], s["binaries_run"], s["passed"], s["failed"], s["not_run"],
+                     s["tests_ignored"]),
+                    want,
+                )
+                self.assertIn("NO TESTS RAN: selection executed zero tests", s["unexpected"])
+
+    def test_malformed_list_duplicates_and_unknown_ignored_fail_closed_end_to_end(self):
+        good = fake_libtest(self.d, "good_e2e", {"ok1": "ok"})
+        done = json.dumps({"reason": "build-finished", "success": True})
+        bad_cases = [
+            ("garbage_help", "printf 'Usage: broken [OPTIONS]\\n'\n", "invalid --list output"),
+            ("bench_suffix", "printf 'b: bench\\n'\n", "invalid --list output"),
+            ("empty_name", "printf ': test\\n'\n", "invalid --list output"),
+            ("duplicate_test", "printf 'dup: test\\ndup: test\\n'\n", "duplicate test name"),
+            (
+                "ignored_outside_listed",
+                'if [ "$4" = --ignored ]; then printf \'ghost: test\\n\'; else printf \'a: test\\n\'; fi\n',
+                "outside --list",
+            ),
+        ]
+        for label, body, needle in bad_cases:
+            with self.subTest(case=label):
+                bad_exe = program(self.d, f"bad_{label}", body)
+                self.artifacts.write_text("\n".join([
+                    artifact("p", "good", "test", good, str(self.d)),
+                    artifact("p", label, "test", bad_exe, str(self.d)),
+                    done,
+                ]) + "\n")
+                r = self.run_runner("")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f"NOT RUN p/{label}:", r.stdout)
+                self.assertIn(needle, r.stdout)
+                s = self.summary()
+                self.assertEqual((s["binaries_built"], s["passed"], s["not_run"]), (2, 1, 1))
+                self.assertTrue(any(f"NOT RUN p/{label}:" in u and needle in u for u in s["unexpected"]))
+
+    def test_missing_duplicate_and_unplanned_outcomes_fail_closed(self):
+        b = tpr.Binary("p", "0.1.0", "suite", "test", "/bin/true", str(self.d))
+        ok_b = tpr.Binary("p", "0.1.0", "ok", "test", "/bin/true", str(self.d))
+        empty_b = tpr.Binary("p", "0.1.0", "empty", "test", "/bin/true", str(self.d))
+        other = tpr.Binary("p", "0.1.0", "unplanned", "test", "/bin/true", str(self.d))
+        plan = tpr.Plan(b, tests=["a", "b"])
+
+        def counts(outs: list[tpr.TestOutcome]) -> tuple[int, int, int]:
+            return (
+                sum(1 for o in outs if o.status == "passed"),
+                sum(1 for o in outs if o.status == "failed"),
+                sum(1 for o in outs if o.status == "not-run"),
+            )
+
+        # 1. Partially missing binary: exact 1 passed + 1 not-run, binary counted as run.
+        unexpected: list[str] = []
+        status, empty, _still, _now, norm, ran = tpr._evaluate_run(
+            [plan], [tpr.TestOutcome(b, "a", "passed")], {}, {}, {}, {}, unexpected, None
+        )
+        self.assertEqual((status["p/suite"], empty, ran, counts(norm)), ("not-run", [], 1, (1, 0, 1)))
+        self.assertIn("NOT RUN p/suite b: missing test outcome", unexpected)
+
+        # 2. Wholly missing binary is never counted in binaries_run (alone and alongside a passing binary).
+        unexpected_w: list[str] = []
+        status_w, _e_w, _s_w, _n_w, norm_w, ran_w = tpr._evaluate_run(
+            [plan], [], {}, {}, {}, {}, unexpected_w, None
+        )
+        self.assertEqual((status_w["p/suite"], ran_w, counts(norm_w)), ("not-run", 0, (0, 0, 2)))
+        self.assertIn("NOT RUN p/suite a: missing test outcome", unexpected_w)
+        self.assertIn("NOT RUN p/suite b: missing test outcome", unexpected_w)
+        self.assertIn("NO TESTS RAN: selection executed zero tests", unexpected_w)
+
+        unexpected_mix: list[str] = []
+        status_mix, _e_m, _s_m, _n_m, norm_mix, ran_mix = tpr._evaluate_run(
+            [tpr.Plan(ok_b, tests=["ok1"]), plan],
+            [tpr.TestOutcome(ok_b, "ok1", "passed")],
+            {}, {}, {}, {}, unexpected_mix, None,
+        )
+        self.assertEqual(status_mix, {"p/ok": "passed", "p/suite": "not-run"})
+        self.assertEqual((ran_mix, counts(norm_mix)), (1, (1, 0, 2)))
+        self.assertFalse(any("NO TESTS RAN" in u for u in unexpected_mix), unexpected_mix)
+
+        # 3. Duplicate passed and unplanned passed outcomes never inflate tests_passed.
+        unexpected2: list[str] = []
+        status2, _empty2, _still2, _now2, norm2, ran2 = tpr._evaluate_run(
+            [plan],
+            [
+                tpr.TestOutcome(b, "a", "passed"),
+                tpr.TestOutcome(b, "a", "passed"),
+                tpr.TestOutcome(b, "b", "passed"),
+                tpr.TestOutcome(b, "ghost", "passed"),
+                tpr.TestOutcome(other, "x", "passed"),
+            ],
+            {}, {}, {}, {}, unexpected2, None,
+        )
+        self.assertEqual((status2["p/suite"], ran2, len(norm2), counts(norm2)), ("not-run", 1, 2, (1, 0, 1)))
+        self.assertIn("NOT RUN p/suite a: duplicate outcomes (2)", unexpected2)
+        self.assertIn("NOT RUN p/suite ghost: outcome reported for unplanned test", unexpected2)
+        self.assertIn("NOT RUN p/unplanned x: outcome reported for unplanned binary", unexpected2)
+
+        # 4. Duplicate and unplanned observed failures preserve actual failure details without inflating counts.
+        unexpected3: list[str] = []
+        status3, _e3, _s3, _n3, norm3, ran3 = tpr._evaluate_run(
+            [plan],
+            [
+                tpr.TestOutcome(b, "a", "passed"),
+                tpr.TestOutcome(b, "a", "failed", panic="dup_boom"),
+                tpr.TestOutcome(b, "b", "passed"),
+                tpr.TestOutcome(b, "ghost", "failed", reason="exited 1", panic="ghost_boom"),
+                tpr.TestOutcome(other, "x", "failed", panic="unplanned_bin_boom"),
+            ],
+            {}, {}, {}, {}, unexpected3, None,
+        )
+        self.assertEqual((status3["p/suite"], ran3, len(norm3), counts(norm3)), ("not-run", 1, 2, (1, 0, 1)))
+        self.assertIn("NOT RUN p/suite a: duplicate outcomes (2)", unexpected3)
+        self.assertIn("FAILED p/suite a (duplicate outcome): dup_boom", unexpected3)
+        self.assertIn("FAILED p/suite ghost (unplanned test): exited 1: ghost_boom", unexpected3)
+        self.assertIn("FAILED p/unplanned x (unplanned binary): unplanned_bin_boom", unexpected3)
+
+        # 5. Real failure alongside missing planned test preserves failed status and both diagnostics.
+        unexpected4: list[str] = []
+        status4, _e4, _s4, _n4, norm4, ran4 = tpr._evaluate_run(
+            [plan],
+            [tpr.TestOutcome(b, "a", "failed", panic="real_boom")],
+            {}, {}, {}, {}, unexpected4, None,
+        )
+        self.assertEqual((status4["p/suite"], ran4, counts(norm4)), ("failed", 1, (0, 1, 1)))
+        self.assertIn("FAILED p/suite a: real_boom", unexpected4)
+        self.assertIn("NOT RUN p/suite b: missing test outcome", unexpected4)
+
+        # 6. Outcomes arriving for an empty binary are omitted from counts and reported with failure detail.
+        unexpected5: list[str] = []
+        status5, empty5, _s5, _n5, norm5, ran5 = tpr._evaluate_run(
+            [tpr.Plan(empty_b, tests=[])],
+            [
+                tpr.TestOutcome(empty_b, "stray_ok", "passed"),
+                tpr.TestOutcome(empty_b, "stray_fail", "failed", panic="empty_boom"),
+            ],
+            {}, {}, {}, {}, unexpected5, None,
+        )
+        self.assertEqual((status5["p/empty"], empty5, ran5, counts(norm5)), ("not-run", ["p/empty: no tests"], 0, (0, 0, 0)))
+        self.assertIn("FAILED p/empty stray_fail (empty binary): empty_boom", unexpected5)
+        self.assertIn("NO TESTS RAN: selection executed zero tests", unexpected5)
+
+    def test_wrapper_path_handles_empty_coexistence_and_rejects_zero_executed_selection(self):
+        # Exercises real scripts/test_product.sh -> test_product_run.py path without builds.
+        good = fake_libtest(self.d, "wrap_good", {"ok1": "ok"})
+        empty_lib = fake_libtest(self.d, "wrap_empty_lib", {})
+        done = json.dumps({"reason": "build-finished", "success": True})
+        env = dict(
+            os.environ,
+            CARGO_TARGET_DIR=str(self.d / "wrap_target"),
+            FROB_PLANTED_TARGET_DIR=str(self.d / "wrap_planted"),
+        )
+        wrap_logs = self.d / "wrap_logs"
+
+        # 1. Mixed empty lib + passing test binary exits 0 and never counts empty lib as passed/run.
+        mixed_art = self.d / "mixed.json"
+        mixed_art.write_text("\n".join([
+            artifact("p", "p", "lib", empty_lib, str(self.d)),
+            artifact("p", "good", "test", good, str(self.d)),
+            done,
+        ]) + "\n")
+        p_ok = subprocess.run(
+            ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+             "--artifacts", str(mixed_art), "--known", os.devnull, "--jobs", "1",
+             "--log-dir", str(wrap_logs)],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+        self.assertIn("not run p/lib: no tests", p_ok.stdout)
+        s_ok = json.loads((wrap_logs / "summary.json").read_bytes())
+        self.assertEqual((s_ok["binaries_built"], s_ok["binaries_run"], s_ok["passed"], s_ok["not_run"]), (2, 1, 1, 1))
+
+        # 2. Empty-only selection on the same reused log-dir fails closed and replaces prior green summary.
+        empty_art = self.d / "empty_only.json"
+        empty_art.write_text("\n".join([artifact("p", "p", "lib", empty_lib, str(self.d)), done]) + "\n")
+        p_fail = subprocess.run(
+            ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+             "--artifacts", str(empty_art), "--known", os.devnull, "--jobs", "1",
+             "--log-dir", str(wrap_logs)],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_fail.returncode, 1, p_fail.stdout + p_fail.stderr)
+        s_fail = json.loads((wrap_logs / "summary.json").read_bytes())
+        self.assertEqual((s_fail["binaries_built"], s_fail["binaries_run"], s_fail["passed"], s_fail["not_run"]), (1, 0, 0, 1))
+        self.assertIn("NO TESTS RAN: selection executed zero tests", s_fail["unexpected"])
 
 
 class ReusedProductLogs(unittest.TestCase):
@@ -1606,6 +1976,197 @@ def _drive_case(case: str, cfg_json: str) -> int:
     else:
         raise ValueError(f"unknown driver case: {case}")
     return 0
+
+
+class EnvelopeChildren(unittest.TestCase):
+    """Exercise the actual guard, CLI runner, workers and grandchildren through a FIFO barrier."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.d = Path(directory.name)
+        self.ready = self.d / "ready"
+        self.backstop = self.d / "backstop"
+        self.result = self.d / "meter"
+        self.tree = self.d / "meter.pgids"
+        self.summary = self.d / "summary.json"
+        self.command = [
+            sys.executable, "-B", str(RUNNER), "--artifacts", str(self.d / "artifacts"),
+            "--root", str(self.d), "--jobs", "2", "--timeout", "90",
+            "--log-dir", str(self.d / "logs"), "--summary", str(self.summary),
+        ]
+
+    def _artifacts(self, exe: str) -> None:
+        (self.d / "artifacts").write_text(
+            artifact("p", "probe", "test", exe, str(self.d)) + "\n"
+            + json.dumps({"reason": "build-finished", "success": True}) + "\n"
+        )
+
+    @contextmanager
+    def _guard(self, *, abrupt=False, memory=False, relative_meter=False):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FROB_ENVELOPE_")}
+        command = self.command
+        if abrupt:
+            # Only the actual parent kills the runner, by its unreaped Popen handle.
+            command = [
+                sys.executable, "-B", "-c",
+                "import sys, subprocess\n"
+                "p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL)\n"
+                "sys.stdin.buffer.read(1)\n"
+                "p.kill()\n"
+                "sys.exit(128 - p.wait())\n",
+                *command,
+            ]
+        # A relative E2E_META_DIR belongs to the guard's cwd, not the package cwd.
+        meter = self.result.relative_to(self.d.parent) if relative_meter else self.result
+        guard = subprocess.Popen(
+            [sys.executable, "-B", str(LIB_DIR / "envelope_guard.py"), "45",
+             "0.125" if memory else "1", str(meter), str(os.getpid()), *command],
+            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=self.d.parent, start_new_session=True,
+        )
+        try:
+            yield guard
+        finally:
+            if guard.poll() is None:
+                guard.terminate()
+            try:
+                guard.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                _stop_owned(guard)
+                raise
+
+    def _resistant_tree(self, phase: str, stop: str) -> None:
+        executable = self.d / "tree"
+        executable.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, signal, sys\n"
+            f"if sys.argv[1] != {phase!r}:\n"
+            "    assert sys.argv[1] == '--list'\n"
+            "    if '--ignored' not in sys.argv: print('hold: test')\n"
+            "    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            f"fd = os.open({str(self.backstop)!r}, os.O_RDONLY)\n"
+            "child = os.fork()\n"
+            "if child:\n"
+            "    own = [os.getpid(), child, os.getpgrp(), os.getsid(0), os.getsid(os.getppid())]\n"
+            f"    with open({str(self.ready)!r}, 'w') as stream: print(json.dumps(own), file=stream)\n"
+            # Touch distinct private pages in both processes. Neither alone exceeds 128 MiB.
+            f"if {stop == 'memory'}: pages = b'x' * (72 * 1024 * 1024)\n"
+            "os.read(fd, 1)\n"
+        )
+        executable.chmod(0o700)
+        self._artifacts(str(executable))
+        with (
+            _fifo_reader(self.ready) as ready,
+            _liveness_guard(self.backstop),
+            self._guard(abrupt=stop == "abrupt", memory=stop == "memory") as guard,
+            subprocess.Popen([sys.executable, "-I", "-c", "input()"], stdin=subprocess.PIPE,
+                             start_new_session=True) as other,
+        ):
+            pid, child, group, sid, owner = json.loads(_read_fifo_line(ready, 25))
+            self.assertEqual((group, sid), (pid, owner))
+            entries = [row.split() for row in self.tree.read_text().splitlines()]
+            self.assertEqual(len(entries), 1 if phase == "--list" else 3)
+            self.assertEqual(entries[-1][0], str(pid))
+            self.assertTrue(entries[-1][1].startswith(f"{guard.pid}:"))
+            # Even a matching ancestor token must not confer ownership across sessions.
+            with self.tree.open("a") as stream:
+                print(other.pid, entries[-1][1], file=stream)
+            if stop == "term":
+                guard.terminate()
+            out, err = guard.communicate(input=b"x" if stop == "abrupt" else None, timeout=25)
+            self.assertEqual(guard.returncode, 143 if stop == "term" else 137, (out, err))
+            values = dict(line.split("=", 1) for line in self.result.read_text().splitlines())
+            self.assertEqual(values["BREACH_KIND"], "memory" if stop == "memory" else "")
+            if stop == "memory":
+                self.assertGreater(int(values["PEAK_RSS_BYTES"]), 128 * 1024 * 1024)
+            self.assertIsNone(other.poll())
+            other.communicate(input=b"finish\n", timeout=10)
+            self.assertEqual(other.returncode, 0)
+            for member in (pid, child):
+                self.assertTrue(_wait_gone(member), f"escaped {phase} after {stop}: {member}")
+
+    def test_list_group_dies_with_runner(self):
+        self._resistant_tree("--list", "abrupt")
+
+    def test_exact_group_dies_with_runner(self):
+        self._resistant_tree("--exact", "abrupt")
+
+    def test_outer_term_cleans_resistant_exact_group(self):
+        self._resistant_tree("--exact", "term")
+
+    def test_outer_term_cleans_resistant_listing_group(self):
+        self._resistant_tree("--list", "term")
+
+    def test_aggregate_rss_includes_listing_tree(self):
+        self._resistant_tree("--list", "memory")
+
+    def test_registration_failure_prevents_execution(self):
+        marker = self.d / "started"
+        self._artifacts(program(self.d, "probe", f': > "{marker}"\nexit 0\n'))
+        self.tree.mkdir()
+        with self._guard() as guard:
+            out, err = guard.communicate(timeout=20)
+            self.assertFalse(marker.exists(), (out, err))
+            self.assertNotEqual(guard.returncode, 0)
+            self.assertIn(b"could not start", out + err)
+            self.assertEqual(json.loads(self.summary.read_text())["tests_passed"], 0)
+
+    def test_exec_failure_and_real_list_exit_126_stay_distinct(self):
+        bad = self.d / "bad"
+        bad.write_text(f"#!{self.d}/absent\n")
+        bad.chmod(0o700)
+        self._artifacts(str(bad))
+        with self._guard() as guard:
+            out, err = guard.communicate(timeout=20)
+            self.assertNotEqual(guard.returncode, 0)
+            self.assertIn(b"could not start", out + err)
+            self.assertIn(b"Errno 2", out + err)
+        self._artifacts(program(self.d, "exit126", "exit 126\n"))
+        with self._guard() as guard:
+            out, err = guard.communicate(timeout=20)
+            self.assertNotEqual(guard.returncode, 0)
+            self.assertIn(b"listing its tests exited 126", out + err)
+            self.assertNotIn(b"could not start", out + err)
+
+    def test_standalone_sessions_complete_and_time_out(self):
+        executable = self.d / "sessions"
+        marker = self.d / "leaders"
+        executable.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys, time\n"
+            f"with open({str(marker)!r}, 'a') as stream:\n"
+            "    print(os.getpid(), os.getpgrp(), os.getsid(0), file=stream)\n"
+            "if sys.argv[1] == '--list':\n"
+            "    if '--ignored' not in sys.argv: print('good: test\\nhold: test')\n"
+            "elif sys.argv[2] == 'hold': time.sleep(15)\n"
+            f"else: print({ok_output('good')!r})\n"
+        )
+        executable.chmod(0o700)
+        self._artifacts(str(executable))
+        self.command[self.command.index("--timeout") + 1] = "3"
+        result = subprocess.run(self.command, capture_output=True, timeout=30,
+                                env={k: v for k, v in os.environ.items() if not k.startswith("FROB_ENVELOPE_")})
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn(b"NOT RUN p/probe hold: timed out", result.stdout)
+        self.assertEqual(json.loads(self.summary.read_text())["tests_passed"], 1)
+        rows = marker.read_text().splitlines()
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            pid, group, session = map(int, row.split())
+            self.assertEqual((group, session), (pid, pid))
+            self.assertTrue(_wait_gone(pid))
+
+    def test_two_lists_and_parallel_jobs_register_before_exec(self):
+        self._artifacts(fake_libtest(self.d, "probe", {"first": "ok", "second": "ok"}))
+        with self._guard(relative_meter=True) as guard:
+            out, err = guard.communicate(timeout=25)
+            self.assertEqual(guard.returncode, 0, (out, err))
+            self.assertEqual(json.loads(self.summary.read_text())["tests_passed"], 2)
+            rows = [row.split() for row in self.tree.read_text().splitlines()]
+            self.assertEqual(len(rows), 4)
+            self.assertTrue(all(token.startswith(f"{guard.pid}:") for _, token in rows))
 
 
 class SignalCancellation(unittest.TestCase):

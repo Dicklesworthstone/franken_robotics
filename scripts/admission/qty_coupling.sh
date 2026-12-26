@@ -10,7 +10,7 @@
 #   0  Measurement succeeded; canonical frob.qty-coupling/1 record written.
 #   1  Cargo metadata resolution failed (fail-closed); failure record written
 #      with exact cargo stderr and no invented counts.
-#   2  Repository/revision error or sibling-immutability invariant violated.
+#   2  Invalid airlock contract, repository/revision error or sibling-immutability violation.
 #   3  Usage error or missing/invalid revision with no usable FD-FSIM lock row
 #      (writes nothing).
 #
@@ -59,99 +59,6 @@ REPORTED = {
     "direct": 12,
     "freed": 8,
     "indirect": 10,
-}
-
-BEDROCK_DIRECT = (
-    "fs-ga",
-    "fs-math",
-    "fs-qty",
-    "fs-rand",
-    "fs-blake3",
-    "fs-ivl",
-    "fs-simd",
-    "fs-exec",
-    "fs-evidence",
-    "fs-ad",
-)
-
-AIRLOCK_GROUPS = {
-    "referee": (
-        "fs-mbd",
-        "fs-mbd-material",
-        "fs-contact",
-        "fs-tribo",
-        "fs-time",
-        "fs-motion",
-        "fs-ports",
-        "fs-system",
-    ),
-    "geometry": (
-        "fs-query",
-        "fs-geom",
-        "fs-rep-sdf",
-        "fs-rep-mesh",
-        "fs-rep-frep",
-        "fs-scene",
-        "fs-topo",
-        "fs-io",
-    ),
-    "ledger": (
-        "fs-ledger",
-        "fs-session",
-        "fs-package",
-        "fs-recompute",
-    ),
-    "optimize": (
-        "fs-dfo",
-        "fs-bo",
-        "fs-ascent",
-        "fs-archive",
-        "fs-opt",
-        "fs-sos",
-        "fs-race",
-        "fs-eproc",
-        "fs-tropical",
-        "fs-symmetry",
-    ),
-    "stats": (
-        "fs-uq",
-        "fs-voi",
-        "fs-surrogate",
-        "fs-assimilate",
-        "fs-robust",
-        "fs-regime",
-    ),
-    "spectral": (
-        "fs-spectral",
-    ),
-    "actuation": (
-        "fs-em",
-        "fs-thermal",
-        "fs-control",
-        "fs-phs",
-        "fs-matdb",
-    ),
-    "structure": (
-        "fs-solid",
-        "fs-topopt",
-        "fs-topols",
-        "fs-toleralloc",
-        "fs-asbuilt",
-        "fs-geocon",
-        "fs-fab",
-        "fs-adjoint",
-    ),
-    "multiphysics": (
-        "fs-lbm",
-        "fs-couple",
-    ),
-    "harness": (
-        "fs-roofline",
-        "fs-detaudit",
-        "fs-propcheck",
-        "fs-render",
-        "fs-la",
-    ),
 }
 
 M1_GROUP_NAMES = ("referee", "geometry", "ledger")
@@ -746,7 +653,35 @@ def analyze_population(
     }
 
 
-def analyze_mode(feature_mode: str, meta: dict) -> dict:
+def population_seeds(path: Path) -> tuple[set[str], set[str]]:
+    """Read the consumer's contract once so both graph modes use the same roots."""
+    with path.open("rb") as stream:
+        contract = tomllib.load(stream)
+
+    def crates(table: object, section: str) -> set[str]:
+        names = table.get("crates") if isinstance(table, dict) else None
+        if not isinstance(names, list) or not names or not all(
+            isinstance(name, str) and name and name.strip() == name for name in names
+        ):
+            raise ValueError(f"{section}.crates must be a nonempty list of crate names")
+        return set(names)
+
+    consumed = crates(contract.get("bedrock_direct"), "bedrock_direct")
+    groups = contract.get("features")
+    if not isinstance(groups, dict) or not all(name in groups for name in M1_GROUP_NAMES):
+        raise ValueError(f"features must include {', '.join(M1_GROUP_NAMES)}")
+    m1_seeds: set[str] = set()
+    for name, table in groups.items():
+        members = crates(table, f"features.{name}")
+        consumed.update(members)
+        if name in M1_GROUP_NAMES:
+            m1_seeds.update(members)
+    return consumed, m1_seeds
+
+
+def analyze_mode(
+    feature_mode: str, meta: dict, consumed: set[str], m1_seeds: set[str]
+) -> dict:
     ws_names, adj = build_normal_workspace_graph(meta)
 
     reachable_map = {u: compute_reachable(adj, u) for u in ws_names}
@@ -756,14 +691,7 @@ def analyze_mode(feature_mode: str, meta: dict) -> dict:
         adj_cut[CUT_SOURCE_CRATE].discard(TARGET_CRATE)
     reachable_cut_map = {u: compute_reachable(adj_cut, u) for u in ws_names}
 
-    p1_universe = set(BEDROCK_DIRECT)
-    for grp_crates in AIRLOCK_GROUPS.values():
-        p1_universe.update(grp_crates)
-    pop_p1 = p1_universe & ws_names
-
-    m1_seeds: set[str] = set()
-    for gname in M1_GROUP_NAMES:
-        m1_seeds.update(AIRLOCK_GROUPS[gname])
+    pop_p1 = consumed & ws_names
     pop_p2 = compute_reflexive_closure(adj, m1_seeds & ws_names)
 
     pop_p3 = set(ws_names)
@@ -835,6 +763,13 @@ def main() -> int:
         print(f"qty_coupling.sh: repository directory does not exist: {repo_arg}", file=sys.stderr)
         return 2
     repo_real = repo_arg.resolve()
+
+    contract = Path(__file__).resolve().parents[2] / "crates/frob-fsim/contract.toml"
+    try:
+        consumed, m1_seeds = population_seeds(contract)
+    except (OSError, ValueError) as exc:
+        print(f"qty_coupling.sh: cannot read populations from {contract}: {exc}", file=sys.stderr)
+        return 2
 
     # Check BEFORE state of sibling checkout (INV-SUITE-04).
     before_head, before_status = snapshot_repo_state(repo_real)
@@ -922,7 +857,7 @@ def main() -> int:
             )
             continue
         meta = json.loads(proc.stdout)
-        modes_out.append(analyze_mode(feature_mode, meta))
+        modes_out.append(analyze_mode(feature_mode, meta, consumed, m1_seeds))
 
     # Check AFTER state of sibling checkout (INV-SUITE-04).
     after_head, after_status = snapshot_repo_state(repo_real)

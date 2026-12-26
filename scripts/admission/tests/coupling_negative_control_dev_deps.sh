@@ -40,8 +40,11 @@ mkdir -p "$WORK_REAL"
 OUT_REAL="$(cd "$WORK_REAL" && "$QTY_COUPLING_SCRIPT" --repo "$REPO" --rev "$SHA")"
 REC_REAL="$WORK_REAL/$(coupling_extract_kv "$OUT_REAL" "record_path")"
 
-# Build a planted-defect mutant copy of qty_coupling.sh that counts dev-dependencies.
-MUTANT="$SCRATCH/qty_coupling_mutant_dev.sh"
+# Give the mutant the same contract as the real script. Only its edge filter differs.
+CONSUMER="$SCRATCH/franken_robotics"
+mkdir -p "$CONSUMER/scripts/admission" "$CONSUMER/crates/frob-fsim"
+cp "$REPO_ROOT/crates/frob-fsim/contract.toml" "$CONSUMER/crates/frob-fsim/"
+MUTANT="$CONSUMER/scripts/admission/qty_coupling.sh"
 python3 - "$QTY_COUPLING_SCRIPT" "$MUTANT" <<'PY'
 import sys
 from pathlib import Path

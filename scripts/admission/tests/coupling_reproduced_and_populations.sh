@@ -13,7 +13,7 @@ mkdir -p "$REPO/crates"
 # - Target: fs-qty (not counted in C)
 # - Direct (12):
 #   * fs-evidence -> fs-qty (freed by removing fs-evidence -> fs-qty: 1)
-#   * d01..d11 -> fs-qty (11 direct deps that stay coupled after cut)
+#   * fs-runtime, fs-ir and d01..d09 -> fs-qty (11 stay coupled after the cut)
 # - Indirect (10):
 #   * fs-ivl -> fs-evidence (freed: +1 -> 2)
 #   * fs-mbd -> helper-m1 -> fs-evidence (both in P2 M1 closure; freed: +2 -> 4)
@@ -38,6 +38,8 @@ crates = {
     "fs-evidence": ["fs-qty"],
     "fs-ivl": ["fs-evidence"],
     "fs-mbd": ["helper-m1"],
+    "fs-runtime": ["fs-qty"],
+    "fs-ir": ["fs-qty"],
     "helper-m1": ["fs-evidence"],
     "fs-ga": [],
     "fs-math": [],
@@ -47,7 +49,7 @@ crates = {
     "fs-exec": [],
     "fs-ad": [],
 }
-for k in range(1, 12):
+for k in range(1, 10):
     crates[f"d{k:02d}"] = ["fs-qty"]
 for k in range(1, 5):
     crates[f"i{k:02d}"] = ["fs-evidence"]
@@ -66,12 +68,12 @@ for name, deps in crates.items():
 PY
 
 CARGO_TARGET_DIR="$SCRATCH/cargo-target" \
-  cargo generate-lockfile --offline --manifest-path "$REPO/Cargo.toml" >/dev/null 2>&1
+  cargo generate-lockfile --offline --manifest-path "$REPO/Cargo.toml"
 
 git -C "$REPO" init -q
 git -C "$REPO" config user.name "CopperDove Test"
 git -C "$REPO" config user.email "copperdove@test.local"
-git -C "$REPO" add -A
+git -C "$REPO" add Cargo.toml Cargo.lock crates
 git -C "$REPO" commit -q -m "reproduced 22/12/10/8 fixture"
 SHA="$(git -C "$REPO" rev-parse HEAD)"
 
@@ -99,22 +101,72 @@ for m in data["modes"]:
     assert p3["freed_count"] == 8, p3
     assert len(p3["still_coupled_after_31"]) == 14, p3
 
-    # P2 (M1 closure from fs-mbd): {fs-mbd, helper-m1, fs-evidence, fs-qty} -> size 4.
+    # Referee contributes both fs-mbd (and its closure) and fs-runtime.
+    # The harness-only fs-ir belongs in P1, not in the M1 closure.
     p2 = pops["P2"]
-    assert p2["size"] == 4, p2
-    assert p2["direct"] == ["fs-evidence"], p2
+    assert p2["size"] == 5, p2
+    assert p2["direct"] == ["fs-evidence", "fs-runtime"], p2
     assert [x["crate"] for x in p2["indirect"]] == ["fs-mbd", "helper-m1"], p2
     assert p2["freed_by_fd_fsim_31"] == ["fs-evidence", "fs-mbd", "helper-m1"], p2
 
-    # P1 (consumed crates): 10 bedrock-direct + fs-mbd = 11.
+    # P1 includes the ten bedrock crates and all three airlock crates.
     p1 = pops["P1"]
-    assert p1["size"] == 11, p1
+    assert p1["size"] == 13, p1
+    assert p1["direct"] == ["fs-evidence", "fs-ir", "fs-runtime"], p1
     p1_coupled = set(p1["direct"]) | {x["crate"] for x in p1["indirect"]}
     assert "fs-evidence" in p1_coupled
     assert "fs-ivl" in p1_coupled
     for uncoupled in ("fs-ga", "fs-math", "fs-rand", "fs-blake3", "fs-simd", "fs-exec", "fs-ad"):
         assert uncoupled not in p1_coupled, f"unexpected coupling for {uncoupled}"
 PY
+
+# Keep the same workspace and change only the consuming contract. The script
+# must follow its own repository's contract even when run from another cwd.
+CONSUMER="$SCRATCH/franken_robotics"
+mkdir -p "$CONSUMER/scripts/admission" "$CONSUMER/crates/frob-fsim"
+cp "$QTY_COUPLING_SCRIPT" "$CONSUMER/scripts/admission/qty_coupling.sh"
+CONTRACT="$CONSUMER/crates/frob-fsim/contract.toml"
+cat > "$CONTRACT" <<'EOF'
+[bedrock_direct]
+crates = ["fs-qty", "fs-evidence", "d02"]
+[features.referee]
+crates = ["d01"]
+[features.geometry]
+crates = ["fs-ivl"]
+[features.ledger]
+crates = ["fs-ir"]
+[features.harness]
+crates = ["d03"]
+EOF
+OUT_ALT="$(cd "$WORK" && "$CONSUMER/scripts/admission/qty_coupling.sh" --repo "$REPO" --rev "$SHA")"
+REC_ALT="$WORK/$(coupling_extract_kv "$OUT_ALT" "record_path")"
+python3 - "$REC" "$REC_ALT" <<'PY'
+import json, sys
+from pathlib import Path
+
+original, alternate = [json.loads(Path(p).read_text())["modes"] for p in sys.argv[1:]]
+assert len(original) == len(alternate) == 2
+for old, new in zip(original, alternate):
+    assert old["feature_mode"] == new["feature_mode"]
+    p1, p2, p3 = new["populations"]
+    assert p1["size"] == 7 and p1["direct"] == ["d01", "d02", "d03", "fs-evidence", "fs-ir"], p1
+    assert p2["size"] == 5 and p2["direct"] == ["d01", "fs-evidence", "fs-ir"], p2
+    assert p2["indirect"] == [{"crate": "fs-ivl", "carriers": ["fs-evidence"]}], p2
+    assert p3 == old["populations"][2], p3
+PY
+
+# A single string must not be treated as a list of one-character crate names.
+cat >> "$CONTRACT" <<'EOF'
+[features.invalid]
+crates = "d04"
+EOF
+rc=0
+"$CONSUMER/scripts/admission/qty_coupling.sh" --repo "$REPO" --rev "$SHA" \
+  --out-dir "$WORK/invalid" || rc=$?
+if [[ "$rc" != 2 || -e "$WORK/invalid" ]]; then
+  echo "Malformed feature list should exit 2 without writing a record (exit $rc)" >&2
+  exit 1
+fi
 
 # Test --working-tree on a dirty modification (modifies tracked file without committing).
 printf '\n// dirty edit\n' >> "$REPO/crates/fs-ga/src/lib.rs"

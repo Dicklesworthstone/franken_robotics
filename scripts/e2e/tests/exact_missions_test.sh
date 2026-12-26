@@ -21,22 +21,46 @@ check() {
   fi
 }
 
+# Bash ignores errexit throughout a function used as an if condition. Run
+# the multi-command suites as standalone subshells so an earlier failure
+# cannot be hidden by a successful final lint.
+check_suite() {
+  local name="$1" rc
+  set +e
+  "$2"
+  rc=$?
+  set -e
+  check "$name" test "$rc" -eq 0
+}
+
+# Only a clean "no match" passes. A syntax or read error is a test failure.
+absent() {
+  local rc=0
+  grep "$@" "$TARGET" || rc=$?
+  [[ "$rc" -eq 1 ]]
+}
+
+logs_plant_verifiers() {
+  grep -q 'plant1_verify_losing_as_winning' "$TARGET" &&
+    grep -q 'plant3_verify_float_dual' "$TARGET"
+}
+
 check "script_exists_and_executable" test -x "$TARGET"
 check "bash_syntax" bash -n "$TARGET"
 check "header_metadata" grep -q '^# e2e: bead=RC2-24 .*plants=losing-as-winning,merged-observations,float-rounded-dual' "$TARGET"
-check "builds_nothing" bash -c "! grep -E '(^|[[:space:]])cargo[[:space:]]' '$TARGET'"
-check "no_rm_outside_scratch" bash -c "! grep -E '(^|[[:space:]])(rm|rmdir|unlink)[[:space:]]' '$TARGET'"
+check "builds_nothing" absent -E '(^|[[:space:]])cargo[[:space:]]'
+check "no_rm_outside_scratch" absent -E '(^|[[:space:]])(rm|rmdir|unlink)[[:space:]]'
 check "logs_e2elog_schema" grep -q 'frob\.e2elog/1' "$TARGET"
 check "supports_verify_plants" grep -q -- '--verify-plants' "$TARGET"
 check "mentions_20_mutations" grep -q 'assert len(mutations) == 20' "$TARGET"
-check "plants_log_verifier_cmds" bash -c 'grep -q "plant1_verify_losing_as_winning" "$1" && grep -q "plant3_verify_float_dual" "$1"' _ "$TARGET"
+check "plants_log_verifier_cmds" logs_plant_verifiers
 
 DRY_OUT="$(bash "$TARGET" --dry-run)"
-check "dry_run_docking_cli" bash -c 'printf "%s\n" "$1" | grep -q "frob mission new --template docking"' _ "$DRY_OUT"
-check "dry_run_stance_cli" bash -c 'printf "%s\n" "$1" | grep -q "frob mission new --template stance"' _ "$DRY_OUT"
-check "dry_run_mcp" bash -c 'printf "%s\n" "$1" | grep -q "frob-mcp --stdio-once"' _ "$DRY_OUT"
-check "dry_run_verify" bash -c 'printf "%s\n" "$1" | grep -q "frob-verify --json"' _ "$DRY_OUT"
-check "no_braced_default_bug" bash -c "! grep -F '\${9:-{}}' '$TARGET'"
+check "dry_run_docking_cli" grep -Fq 'frob mission new --template docking' <<<"$DRY_OUT"
+check "dry_run_stance_cli" grep -Fq 'frob mission new --template stance' <<<"$DRY_OUT"
+check "dry_run_mcp" grep -Fq 'frob-mcp --stdio-once' <<<"$DRY_OUT"
+check "dry_run_verify" grep -Fq 'frob-verify --json' <<<"$DRY_OUT"
+check "no_braced_default_bug" absent -F "\${9:-{}}"
 if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck_warning_clean" shellcheck -S warning "$TARGET"
 fi
@@ -50,12 +74,9 @@ test_e2elog_lifecycle_and_real_lint() (
   logfile="${tmpdir}/events.ndjson"
   helper_file="${tmpdir}/helpers.sh"
   : > "$logfile"
-  LOG_FILE="$logfile"
-  RUN_ID="selftest-1"
-  E2E_SEED="0"
-  VERIFY_PLANTS="1"
-  SCRIPT_T0_MS="1000"
-  SUMMARY_WRITTEN="0"
+  # The extracted log helpers consume these values in this subshell.
+  export LOG_FILE="$logfile" RUN_ID="selftest-1" E2E_SEED="0"
+  export VERIFY_PLANTS="1" SCRIPT_T0_MS="1000" SUMMARY_WRITTEN="0"
   awk '/^_load_avg_1m\(\)/,/^trap _log_finish EXIT$/' "$TARGET" | sed '$d' > "$helper_file"
   # shellcheck disable=SC1090
   source "$helper_file"
@@ -100,6 +121,8 @@ assert objs[-1]["event"] == "summary"
 assert objs[-1]["body_sha256"] == expected_sha
 assert objs[-1]["asserts_passed"] == 2
 assert objs[-1]["controls_caught"] == 1
+# An incomplete run cannot claim a gate just because one control already passed.
+assert objs[-1]["gates_claimable"] is False
 PY
 
   local linter="${FROB_E2E_BIN:-}"
@@ -119,9 +142,10 @@ PY
     "$linter" lint --json "$logfile" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"'
   fi
 )
-check "e2elog_lifecycle_and_real_lint" test_e2elog_lifecycle_and_real_lint
+check_suite "e2elog_lifecycle_and_real_lint" test_e2elog_lifecycle_and_real_lint
 
-# Regression test (#55745): feed exact_missions.sh real frob-verify --json answers
+# Format fixtures only. No synthesis or proof audit is tested here.
+# Regression test (#55745): exercise the frob-verify --json response shape
 # (top-level `overall` + per-report `reports[0].rule`, NO top-level `verdict`/`rule`)
 # across both accepting and rejecting verdicts, plus E2E_PLANT_FAILURE for all 3 plants.
 test_real_auditor_format_and_plants() (
@@ -132,11 +156,35 @@ test_real_auditor_format_and_plants() (
   logsdir="${tmpdir}/logs"
   workdir="${tmpdir}/work"
   mkdir -p "$bindir" "$logsdir" "$workdir"
+  export E2E_SMALL=1 FROB_TEST_HASH_DIR="$REPO_ROOT/tools/oracle/design_canon"
 
   cat > "${bindir}/frob" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ["FROB_TEST_HASH_DIR"])
+from blake3_ref import hash_hex
+
+def encode(doc):
+    return json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+def st_width(spec):
+    return spec["sets"]["half_width"].split("..")[-1]
+
+def refuse(code, status, reason):
+    print(json.dumps({"ok": False, "refusal": {"code": code, "observed": reason}}))
+    sys.exit(status)
+
+def emit(result, replay):
+    # Wire-format fixture only. The real solver and verifier run in the live lane.
+    print(json.dumps({
+        "ok": True, "idempotent_replay": replay,
+        "result": dict(result, replayed_idempotent=replay),
+        "cost": {"cpu_core_s": 0, "gpu_s": 0, "wall_ms": 0},
+        "evidence": {"class": "Certified" if result["certificates"] else "Estimated",
+                     "model_id": result["model"]},
+    }))
 
 args = sys.argv[1:]
 sub = args[1] if len(args) > 1 else ""
@@ -170,10 +218,33 @@ elif sub == "synthesize":
     key = opt("--key", "k")
     cdir = store / key
     cdir.mkdir(parents=True, exist_ok=True)
+    ans = cdir / "answer.json"
+    receipt = store / "keys" / (key + ".json")
+    request = [str(mpath), spec, opt("--budget-steps")]
+    if receipt.exists():
+        record = json.loads(receipt.read_bytes())
+        if record["request"] != request:
+            refuse("FROB-REF-803", 7, "different request")
+        if record["answer_digest"] != hash_hex(ans.read_bytes()):
+            refuse("FROB-REF-819", 3, "changed answer")
+        saved = json.loads(ans.read_bytes())
+        for cert in saved["certificates"]:
+            for part in ("bundle", "query"):
+                if hash_hex(Path(cert[part + "_path"]).read_bytes()) != cert[part + "_digest"]:
+                    refuse("FROB-REF-819", 3, "changed " + part)
+            if cert["cell_id"].endswith("-lp-primal-hi"):
+                query = json.loads(Path(cert["query_path"]).read_bytes())
+                if query["half_width"] != st_width(spec):
+                    refuse("FROB-REF-819", 3, "audited proof does not cover the recorded mission cell")
+        emit(saved, True)
+        sys.exit(0)
     tmpl = spec["template"]
     st = spec["sets"]
     certs = []
-    if tmpl == "docking":
+    if opt("--budget-steps") == "0":
+        res = {"included": [], "excluded": [], "undecided": ["remaining"], "certificates": [],
+               "steps_used": 0, "budget_exhausted": True}
+    elif tmpl == "docking":
         if st.get("reading_error") == "1/4":
             bp = cdir / "fg.frobcert"
             qp = cdir / "fg.query.json"
@@ -212,6 +283,10 @@ elif sub == "synthesize":
             "capacities_newton": ["160", "160", "160", "160"],
         }, separators=(",", ":")), encoding="utf-8")
         qp1.write_text(json.dumps({"half_width": "3/14"}, separators=(",", ":")), encoding="utf-8")
+        upper = cdir / "upper.frobcert"
+        upper_query = cdir / "upper.query.json"
+        upper.write_bytes(encode(dict(json.loads(bp1.read_bytes()), half_width=st_width(spec))))
+        upper_query.write_bytes(encode({"half_width": st_width(spec)}))
         bp2 = cdir / "fk.frobcert"
         qp2 = cdir / "fk.query.json"
         bp2.write_text(json.dumps({
@@ -221,14 +296,20 @@ elif sub == "synthesize":
         }, separators=(",", ":")), encoding="utf-8")
         qp2.write_text(json.dumps({"half_width": "1/6"}, separators=(",", ":")), encoding="utf-8")
         certs = [
-            {"cell_id": "st_in", "kind": "lp-primal", "bundle_path": str(bp1), "query_path": str(qp1), "bundle_digest": "d"*64, "verdict": "include"},
+            {"cell_id": "st_in-lp-primal-lo", "kind": "lp-primal", "bundle_path": str(bp1), "query_path": str(qp1), "verdict": "include"},
+            {"cell_id": "st_in-lp-primal-hi", "kind": "lp-primal", "bundle_path": str(upper), "query_path": str(upper_query), "verdict": "include"},
             {"cell_id": "st_ex", "kind": "lp-farkas", "bundle_path": str(bp2), "query_path": str(qp2), "bundle_digest": "e"*64, "verdict": "exclude"},
         ]
         res = {"included": ["st_in"], "excluded": ["st_ex"], "undecided": [], "exact_boundary_m": "3/14", "boundary_included": True, "certificates": certs}
-    ans = cdir / "answer.json"
-    ans.write_text(json.dumps(res), encoding="utf-8")
-    res["answer_path"] = str(ans)
-    print(json.dumps({"ok": True, "result": res}))
+    for cert in res["certificates"]:
+        for part in ("bundle", "query"):
+            cert[part + "_digest"] = hash_hex(Path(cert[part + "_path"]).read_bytes())
+        cert.update(merkle_root=cert["bundle_digest"], recomputed={})
+    res.update(answer_path=str(ans), model=tmpl, all_certificates_verified=bool(res["certificates"]))
+    ans.write_bytes(encode(res))
+    receipt.parent.mkdir(exist_ok=True)
+    receipt.write_bytes(encode({"request": request, "answer_digest": hash_hex(ans.read_bytes())}))
+    emit(res, False)
 else:
     print(json.dumps({"ok": True, "result": {"sub": sub}}))
 PY
@@ -256,7 +337,9 @@ from pathlib import Path
 bpath = Path(sys.argv[-1])
 raw = bpath.read_text(encoding="utf-8")
 force = os.environ.get("STUB_VERIFY_FORCE", "")
-is_mut = "/mutants/" in str(bpath)
+# Altered certificates go directly under mutants/. Replay controls also
+# keep isolated stores there whose original certificate pairs are valid.
+is_mut = bpath.parent.name == "mutants"
 
 if force == "reject" or (force != "accept" and is_mut):
     rule = "lp-farkas.separation" if "lp-farkas" in raw or "float_dual" in str(bpath) else "finite-game.check-failed"
@@ -291,12 +374,12 @@ sys.exit(0)
 PY
   chmod +x "${bindir}/frob" "${bindir}/frob-mcp" "${bindir}/frob-verify"
 
-  # 1. Full positive + --verify-plants run against real frob-verify schema -> exit 0
+  # 1. Exercise the report format, including replay controls and --verify-plants.
   FROB_BIN="${bindir}/frob" \
   FROB_VERIFY_BIN="${bindir}/frob-verify" \
   FROB_MCP_BIN="${bindir}/frob-mcp" \
   E2E_LOGS_ROOT="${logsdir}" \
-    bash "$TARGET" --verify-plants --work-dir "${workdir}/full" >"${tmpdir}/full.out" 2>"${tmpdir}/full.err"
+    bash "$TARGET" --verify-plants --work-dir "${workdir}/full" >"${tmpdir}/full.out"
 
   local latest_stem full_log
   latest_stem="$(cat "${logsdir}/exact_missions/LATEST")"
@@ -315,7 +398,12 @@ assert acc_cmds and all(o["evidence"].get("auditor_verdict") == "accept" for o i
 summ = objs[-1]
 assert summ["event"] == "summary"
 assert summ["asserts_failed"] == 0, summ
-assert summ["controls_caught"] == 23, summ
+passed = {o["name"] for o in objs if o.get("event") == "assert" and o["status"] == "pass"}
+assert {"retry_dock", "retry_stance", "retry_empty", "retry_cli_to_mcp", "retry_mcp_to_cli",
+        "changed_request", "changed_proof", "wrong_endpoint", "wrong_endpoint_reason"} <= passed
+assert summ["controls_caught"] == 26, summ  # 20 mutations + 3 plants + 3 replay refusals
+assert objs[0]["scale"] == "small"
+assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"])
 PY
 
   # 2. Negative check: rejecting real-format answer on positive certificate -> must fail (exit != 0)
@@ -324,8 +412,14 @@ PY
   FROB_BIN="${bindir}/frob" \
   FROB_VERIFY_BIN="${bindir}/frob-verify" \
   FROB_MCP_BIN="${bindir}/frob-mcp" \
-    bash "$TARGET" --work-dir "${workdir}/neg_reject" --log "${tmpdir}/neg_reject.ndjson" >/dev/null 2>&1 || rej_rc=$?
+    bash "$TARGET" --work-dir "${workdir}/neg_reject" --log "${tmpdir}/neg_reject.ndjson" >"${tmpdir}/neg_reject.out" 2>"${tmpdir}/neg_reject.err" || rej_rc=$?
   test "$rej_rc" -ne 0
+  python3 - "${tmpdir}/neg_reject.ndjson" <<'PY'
+import json, sys
+log = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+assert any(r.get("step", "").startswith("verify_dock_inc_") and r.get("status") == "fail" for r in log)
+assert log[-1]["event"] == "summary" and not log[-1]["gates_claimable"]
+PY
 
   # 3. E2E_PLANT_FAILURE for all 3 declared plants -> exit 1 with plant-named failed assert & 0 unrelated fails
   local p
@@ -337,7 +431,7 @@ PY
     FROB_BIN="${bindir}/frob" \
     FROB_VERIFY_BIN="${bindir}/frob-verify" \
     FROB_MCP_BIN="${bindir}/frob-mcp" \
-      bash "$TARGET" --work-dir "${workdir}/plant_${p}" >/dev/null 2>&1 || prc=$?
+      bash "$TARGET" --work-dir "${workdir}/plant_${p}" >"${tmpdir}/plant_${p}.out" 2>"${tmpdir}/plant_${p}.err" || prc=$?
     test "$prc" -eq 1
     pstem="$(cat "${plogs}/exact_missions/LATEST")"
     plog="${plogs}/exact_missions/${pstem}.ndjson"
@@ -369,7 +463,7 @@ PY
     "$linter" lint --json "$full_log" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"'
   fi
 )
-check "real_auditor_format_and_plants" test_real_auditor_format_and_plants
+check_suite "real_auditor_format_and_plants" test_real_auditor_format_and_plants
 
 printf 'exact_missions_test.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

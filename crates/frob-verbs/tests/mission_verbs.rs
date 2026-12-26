@@ -38,7 +38,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn dispatch() -> InProcess {
+fn pipeline() -> Pipeline {
     let registry = embedded_registry().expect("embedded refusal registry");
     let mut schemas = BTreeMap::new();
     for entry in &VERBS {
@@ -49,11 +49,11 @@ fn dispatch() -> InProcess {
             );
         }
     }
-    InProcess::new(
-        Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
-        handler_table(),
-    )
-    .with_store_path(temp_dir("meter").join("ledger.db"))
+    Pipeline::new(VERBS.to_vec(), schemas, registry.clone())
+}
+
+fn dispatch() -> InProcess {
+    InProcess::new(pipeline(), handler_table()).with_store_path(temp_dir("meter").join("ledger.db"))
 }
 
 fn call(d: &InProcess, verb: &str, args: Tree, key: Option<&str>) -> Tree {
@@ -290,6 +290,176 @@ fn exact_retries_preserve_audited_evidence_without_writes_or_admission() {
         {
             assert!(admitted.0 > 0);
             assert_eq!(meter_state(), admitted);
+        }
+    }
+}
+
+#[test]
+fn synthesis_preflight_reserves_the_store_without_creating_files() {
+    use frob_verbs::dispatch::{HandlerContext, Preflight};
+
+    let dir = temp_dir("preflight");
+    let mission = dir.join("input.fmission");
+    let created = call(
+        &dispatch(),
+        "mission.new",
+        obj([
+            ("template", s("stance")),
+            ("out", s(mission.to_str().unwrap())),
+        ]),
+        None,
+    );
+    assert_eq!(created.get("ok"), Some(&Tree::Bool(true)));
+    let pipeline = pipeline();
+    let table = handler_table();
+    let handler = table.get("mission.synthesize").unwrap();
+    let ctx = HandlerContext {
+        refusals: pipeline.refusals(),
+        store_path: None,
+    };
+    let store = dir.join("nested").join("proofs");
+    for existing in [&dir, &store] {
+        fs::create_dir_all(existing).unwrap();
+        let request = Request::new("mission.synthesize", synth_args(&mission, &store)).with_common(
+            CommonArgs {
+                idempotency_key: Some("pending".to_owned()),
+                ..CommonArgs::default()
+            },
+        );
+        let resolved = pipeline.prepare(&request).unwrap().unwrap();
+        let pending = handler.preflight(&resolved, &ctx).unwrap();
+        assert!(matches!(pending, Preflight::Prepared(_)));
+        let other = fs::File::open(existing).unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        // Admission can fail or be cancelled without ever invoking the solver.
+        drop(pending);
+        other.try_lock().unwrap();
+        if existing == &dir {
+            assert!(!dir.join("nested").exists());
+        } else {
+            assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::print_stderr)] // Show the root-only skip in libtest's captured output.
+fn synthesis_traverses_unlistable_ancestors_but_must_lock_the_store() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = temp_dir("traverse");
+    let passage = dir.join("passage");
+    fs::create_dir(&passage).unwrap();
+    let metadata = fs::metadata(&passage).unwrap();
+    if metadata.uid() == 0 {
+        // Root can still open mode 0311 directories for reading.
+        eprintln!("SKIP mode 0311 traversal check requires a non-root user");
+        return;
+    }
+    let d = dispatch();
+    let mission = dir.join("input.fmission");
+    let created = call(
+        &d,
+        "mission.new",
+        obj([
+            ("template", s("stance")),
+            ("out", s(mission.to_str().unwrap())),
+        ]),
+        None,
+    );
+    assert_eq!(created.get("ok"), Some(&Tree::Bool(true)));
+    fs::set_permissions(&passage, fs::Permissions::from_mode(0o311)).unwrap();
+    assert_eq!(
+        fs::File::open(&passage).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let store = passage.join("proofs");
+    let synth = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&mission, &store),
+            Some("traverse"),
+        )
+    };
+    let first = synth();
+    let replay = synth();
+    let blocked = call(
+        &d,
+        "mission.synthesize",
+        synth_args(&mission, &passage),
+        Some("unreadable-store"),
+    );
+    fs::set_permissions(&passage, metadata.permissions()).unwrap();
+    assert_replay(&first, &replay, "Certified");
+    verify_all_certificates(&replay);
+    assert_mission_refusal(&blocked, "FROB-REF-990");
+    assert!(!passage.join("keys").exists());
+}
+
+#[test]
+fn concurrent_synthesis_has_one_admission_per_key_even_across_ledgers() {
+    let dir = temp_dir("overlap");
+    let mission = dir.join("input.fmission");
+    let created = call(
+        &dispatch(),
+        "mission.new",
+        obj([
+            ("template", s("stance")),
+            ("set", str_arr(&["half_width=1/6..3/10"])),
+            ("out", s(mission.to_str().unwrap())),
+        ]),
+        None,
+    );
+    assert_eq!(created.get("ok"), Some(&Tree::Bool(true)));
+    for changed in [false, true] {
+        let store = dir.join(format!("case-{changed}")).join("proofs");
+        if changed {
+            fs::create_dir_all(&store).unwrap();
+        }
+        let ledgers = [0, 1].map(|i| dir.join(format!("client-{changed}-{i}.db")));
+        let clients = [0, 1].map(|i| dispatch().with_store_path(&ledgers[i]));
+        let start = std::sync::Barrier::new(2);
+        let run = |i: usize| {
+            let mut args = synth_args(&mission, &store);
+            if changed && i == 1 {
+                args = obj([
+                    ("mission", s(mission.to_str().unwrap())),
+                    ("out_dir", s(store.to_str().unwrap())),
+                    ("budget_steps", Tree::Num("0".to_owned())),
+                ]);
+            }
+            start.wait();
+            call(&clients[i], "mission.synthesize", args, Some("shared"))
+        };
+        let answers = std::thread::scope(|scope| {
+            let first = scope.spawn(|| run(0));
+            let second = run(1);
+            [first.join().unwrap(), second]
+        });
+        let winner = answers
+            .iter()
+            .position(|e| {
+                e.get("result").and_then(|r| r.get("replayed_idempotent"))
+                    == Some(&Tree::Bool(false))
+            })
+            .expect("one client must have run");
+        let other = 1 - winner;
+        assert_eq!(answers[winner].get("ok"), Some(&Tree::Bool(true)));
+        if changed {
+            assert_mission_refusal(&answers[other], "FROB-REF-803");
+        } else {
+            assert_replay(&answers[winner], &answers[other], "Certified");
+            verify_all_certificates(&answers[other]);
+        }
+        #[cfg(feature = "meter")]
+        {
+            assert!(ledgers[winner].is_file());
+            assert!(!ledgers[other].exists(), "second admission opened a ledger");
         }
     }
 }
@@ -539,6 +709,464 @@ fn replay_requires_distinct_stance_endpoints_even_with_a_matching_receipt() {
         Some("st"),
     );
     assert_mission_refusal(&replay, "FROB-REF-819");
+}
+
+// Make the receipt agree with the edited answer, so rejection must come
+// from inspecting the evidence. Refusal must leave the files untouched.
+fn assert_inconsistent_answer(
+    store: &Path,
+    path: &str,
+    edited: &str,
+    retry: impl FnOnce() -> Tree,
+    expected: &str,
+) {
+    use frob_core::id::hash_blob;
+
+    let before = fs::read_to_string(path).unwrap();
+    assert_ne!(before, edited);
+    let mut receipts = fs::read_dir(store.join("keys")).unwrap();
+    let receipt = receipts.next().unwrap().unwrap().path();
+    assert!(receipts.next().is_none());
+    let raw = fs::read_to_string(&receipt).unwrap();
+    let updated = raw.replacen(
+        &hash_blob(before.as_bytes()).to_hex(),
+        &hash_blob(edited.as_bytes()).to_hex(),
+        1,
+    );
+    assert_ne!(updated, raw);
+    fs::write(path, edited).unwrap();
+    fs::write(&receipt, &updated).unwrap();
+    let refused = retry();
+    assert_mission_refusal(&refused, "FROB-REF-819");
+    assert_eq!(
+        refused.get("refusal").unwrap().get("observed"),
+        Some(&s(expected))
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+    assert_eq!(fs::read_to_string(receipt).unwrap(), updated);
+}
+
+#[test]
+fn replay_checks_the_offered_query_even_when_all_metadata_matches() {
+    // In each case both bundles independently audit as Certified. The receiver
+    // keeps its correct role, ID, paths and claim kind. Replace just the proof
+    // and query along with their metadata, including the receipt's digest.
+    let d = dispatch();
+    let dir = temp_dir("replay-offered-query");
+    for (tag, template, target, donor, dst, src) in [
+        (
+            "upper",
+            "stance",
+            "half_width=1/6..3/10",
+            "half_width=1/6..3/10",
+            1,
+            0,
+        ),
+        (
+            "lower",
+            "stance",
+            "half_width=1/6..3/10",
+            "half_width=1/6..3/10",
+            0,
+            1,
+        ),
+        (
+            "affine",
+            "stance",
+            "half_width=1/6..3/10",
+            "half_width=1/5..3/10",
+            2,
+            2,
+        ),
+        ("fixed", "stance", "half_width=1/6", "half_width=1/5", 0, 0),
+        (
+            "policy",
+            "docking",
+            "reading_error=1/4",
+            "reading_error=0",
+            0,
+            0,
+        ),
+        (
+            "alias",
+            "docking",
+            "reading_error=5/16",
+            "reading_error=3/8",
+            0,
+            0,
+        ),
+    ] {
+        let (path, original) = new_and_synth(&d, &dir, tag, template, &[target], tag);
+        let other = format!("{tag}-other");
+        let (_, offered) = new_and_synth(&d, &dir, &other, template, &[donor], &other);
+        let store = dir.join(format!("store-{tag}"));
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args(&path, &store),
+                Some(tag),
+            )
+        };
+        assert_replay(&original, &retry(), "Certified");
+        let proofs = verify_all_certificates(&original);
+        let donors = verify_all_certificates(&offered);
+        let (kind, bundle, query) = &proofs[dst];
+        let (other_kind, other_bundle, other_query) = &donors[src];
+        assert_eq!(kind, other_kind);
+        let foreign = fs::read(other_bundle).unwrap();
+        let foreign_query = fs::read(other_query).unwrap();
+        let requested_query = fs::read(query).unwrap();
+        assert_ne!(requested_query, foreign_query, "{tag}");
+        assert!(
+            !audit_bytes_with_query(&foreign, Some(&requested_query), COMPILED_LIMITS, false)
+                .verdict
+                .is_accept()
+        );
+        fs::write(bundle, &foreign).unwrap();
+        fs::write(query, &foreign_query).unwrap();
+
+        let result = original.get("result").unwrap();
+        let path = result.get("answer_path").unwrap().as_str().unwrap();
+        let before = fs::read_to_string(path).unwrap();
+        let record = &result.get("certificates").unwrap().as_array().unwrap()[dst];
+        let replacement = &offered
+            .get("result")
+            .unwrap()
+            .get("certificates")
+            .unwrap()
+            .as_array()
+            .unwrap()[src];
+        let Tree::Obj(mut changed) = record.clone() else {
+            panic!("certificate record")
+        };
+        for (key, value) in &mut changed {
+            if matches!(
+                key.as_str(),
+                "bundle_digest" | "query_digest" | "merkle_root" | "recomputed"
+            ) {
+                *value = replacement.get(key).unwrap().clone();
+            }
+        }
+        let old = record.to_canonical().unwrap();
+        let new = Tree::Obj(changed).to_canonical().unwrap();
+        assert_eq!(before.matches(old.as_str()).count(), 1);
+        let after = before.replacen(old.as_str(), new.as_str(), 1);
+        assert_inconsistent_answer(
+            &store,
+            path,
+            &after,
+            retry,
+            "audited proof does not cover the recorded mission cell",
+        );
+        assert_eq!(fs::read(bundle).unwrap(), foreign);
+        assert_eq!(fs::read(query).unwrap(), foreign_query);
+    }
+}
+
+#[test]
+fn replay_accepts_varying_shift_command_and_observation_cells() {
+    let d = dispatch();
+    let dir = temp_dir("replay-varying-axis");
+    for (tag, template, params) in [
+        (
+            "shift",
+            "stance",
+            &["half_width=3/10", "center_shift_x=-1/10..1/10"][..],
+        ),
+        (
+            "all-excluded",
+            "stance",
+            &["half_width=3/10", "center_shift_x=1/20..1/10"],
+        ),
+        (
+            "asymmetric",
+            "stance",
+            &[
+                "half_width=1/6..3/10",
+                "px=-50..45",
+                "py=-27..32",
+                "center_shift_x=1/50",
+                "capacity=159,160,162,163",
+            ],
+        ),
+        (
+            "authority",
+            "docking",
+            &["command_bound=1/2..1", "reading_error=3/10"],
+        ),
+        ("range", "docking", &["reading_error=0..1/2"]),
+        (
+            "open-authority",
+            "docking",
+            &["gains=3/4,1", "command_bound=1/2..3/4", "reading_error=0"],
+        ),
+        ("end-cut", "stance", &["half_width=1/6..3/14"]),
+        ("late", "docking", &["packet_arrival=2"]),
+        ("merged", "docking", &["merge_observations=true"]),
+        (
+            "single-merged",
+            "docking",
+            &["gains=1", "merge_observations=true", "reading_error=0..1/2"],
+        ),
+        ("point-stance", "stance", &["half_width=3/10"]),
+    ] {
+        let (path, answer) = new_and_synth(&d, &dir, tag, template, params, tag);
+        assert!(!verify_all_certificates(&answer).is_empty(), "{tag}");
+        let replay = call(
+            &d,
+            "mission.synthesize",
+            synth_args(&path, &dir.join(format!("store-{tag}"))),
+            Some(tag),
+        );
+        assert_replay(&answer, &replay, "Certified");
+    }
+}
+
+#[test]
+fn replay_requires_exact_coverage_including_undecided_cells() {
+    let d = dispatch();
+    let dir = temp_dir("replay-partition");
+    let (path, first) = new_and_synth(
+        &d,
+        &dir,
+        "cells",
+        "docking",
+        &["command_bound=1/2..1", "reading_error=3/10"],
+        "cells",
+    );
+    let store = dir.join("store-cells");
+    let retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&path, &store),
+            Some("cells"),
+        )
+    };
+    assert_replay(&first, &retry(), "Certified");
+    let result = first.get("result").unwrap();
+    let path = result.get("answer_path").unwrap().as_str().unwrap();
+    let original = fs::read_to_string(path).unwrap();
+    let remainder = result.get("undecided").unwrap().as_array().unwrap()[0]
+        .to_canonical()
+        .unwrap();
+    let remainder = remainder.as_str();
+    assert_eq!(original.matches(remainder).count(), 1);
+    for altered in [
+        String::new(),
+        remainder
+            .replace("(7/10, 17/20)", "[7/10, 17/20)")
+            .replace(r#""lo_closed":false"#, r#""lo_closed":true"#),
+        remainder
+            .replace("(7/10, 17/20)", "(7/10, 4/5)")
+            .replace(r#""hi":"17/20""#, r#""hi":"4/5""#),
+        remainder.replace("dock-u-open-boundary", "dock-u-excluded"),
+        remainder.replace(r#""status":"undecided""#, r#""status":"included""#),
+    ] {
+        let edited = original.replacen(remainder, &altered, 1);
+        assert_ne!(edited, original);
+        assert_inconsistent_answer(
+            &store,
+            path,
+            &edited,
+            retry,
+            "inconsistent cells or certificate references",
+        );
+    }
+}
+
+#[test]
+fn replay_binds_the_width_boundary_to_the_proved_cells() {
+    let d = dispatch();
+    let dir = temp_dir("replay-boundary");
+    let (mission, first) = new_and_synth(
+        &d,
+        &dir,
+        "width",
+        "stance",
+        &["half_width=1/6..3/10"],
+        "width",
+    );
+    let store = dir.join("store-width");
+    let retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&mission, &store),
+            Some("width"),
+        )
+    };
+    assert_replay(&first, &retry(), "Certified");
+    let result = first.get("result").unwrap();
+    let path = result.get("answer_path").unwrap().as_str().unwrap();
+    let original = fs::read_to_string(path).unwrap();
+    for edited in [
+        original.replace(
+            r#""exact_boundary_m":"3/14""#,
+            r#""exact_boundary_m":"1/5""#,
+        ),
+        original.replace(
+            r#""boundary_included":true"#,
+            r#""boundary_included":false"#,
+        ),
+    ] {
+        assert_ne!(edited, original);
+        assert_inconsistent_answer(
+            &store,
+            path,
+            &edited,
+            retry,
+            "inconsistent cells or certificate references",
+        );
+    }
+}
+
+#[test]
+fn replay_checks_the_whole_winning_probe_set() {
+    let d = dispatch();
+    let dir = temp_dir("replay-probe-set");
+    for (tag, params, count) in [
+        ("single", &["gains=1", "reading_error=1/4"][..], 1),
+        ("touching", &["gains=1,2", "reading_error=1/4"], 1),
+        (
+            "split",
+            &["gains=2,3", "command_bound=1", "reading_error=1/16"],
+            2,
+        ),
+    ] {
+        let (mission, first) = new_and_synth(&d, &dir, tag, "docking", params, tag);
+        let store = dir.join(format!("store-{tag}"));
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args(&mission, &store),
+                Some(tag),
+            )
+        };
+        assert_replay(&first, &retry(), "Certified");
+        let result = first.get("result").unwrap();
+        let path = result.get("answer_path").unwrap().as_str().unwrap();
+        let original = fs::read_to_string(path).unwrap();
+        let policy = result.get("included").unwrap().as_array().unwrap()[0]
+            .get("policy")
+            .unwrap();
+        let intervals = policy.get("winning_probe_intervals").unwrap();
+        let pieces = intervals.as_array().unwrap();
+        assert_eq!(pieces.len(), count);
+        let forged = if tag == "touching" {
+            // At p = 1/2 the two readings can both be 3/4. Keep the
+            // certified probe (5/8) in the set while adding a losing one.
+            assert_eq!(policy.get("probe"), Some(&s("5/8")));
+            assert_eq!(pieces[0].get("lo_closed"), Some(&Tree::Bool(false)));
+            vec![obj([
+                ("bracket", s("[1/2, 5/8]")),
+                ("lo", s("1/2")),
+                ("hi", s("5/8")),
+                ("lo_closed", Tree::Bool(true)),
+                ("hi_closed", Tree::Bool(true)),
+            ])]
+        } else {
+            // Drop a whole piece. In the split case the proved positive
+            // probe remains in the other piece.
+            pieces[1..].to_vec()
+        };
+        let edited = original.replacen(
+            intervals.to_canonical().unwrap().as_str(),
+            Tree::Arr(forged).to_canonical().unwrap().as_str(),
+            1,
+        );
+        assert_inconsistent_answer(
+            &store,
+            path,
+            &edited,
+            retry,
+            "audited proof does not cover the recorded mission cell",
+        );
+        assert_eq!(verify_all_certificates(&first).len(), 1);
+    }
+}
+
+#[test]
+fn replay_rejects_docking_outputs_that_disagree_with_the_auditor() {
+    let d = dispatch();
+    let dir = temp_dir("replay-recorded-output");
+    for (tag, parameter, group, changes) in [
+        (
+            "win",
+            "reading_error=1/4",
+            "included",
+            [
+                (
+                    r#""commands":["-1/4","-3/8"]"#,
+                    r#""commands":["0","-3/8"]"#,
+                ),
+                (r#""terminal_position":"1""#, r#""terminal_position":"0""#),
+                (r#""separation_margin":"1/8""#, r#""separation_margin":"1""#),
+                (r#""max_reading":"15/16""#, r#""max_reading":"1""#),
+                (
+                    r#""reading_interval":["3/8","7/8"]"#,
+                    r#""reading_interval":["0","7/8"]"#,
+                ),
+            ],
+        ),
+        (
+            "lose",
+            "reading_error=5/16",
+            "excluded",
+            [
+                (
+                    r#""separation_residual":"0""#,
+                    r#""separation_residual":"1""#,
+                ),
+                (
+                    r#""worst_case_position_error_lb_m":"1/3""#,
+                    r#""worst_case_position_error_lb_m":"0""#,
+                ),
+                (r#""witness_probe":"5/8""#, r#""witness_probe":"0""#),
+                (
+                    r#""reading_interval_a":["5/16","15/16"]"#,
+                    r#""reading_interval_a":["0","15/16"]"#,
+                ),
+                (
+                    r#""reading_interval_b":["15/16","25/16"]"#,
+                    r#""reading_interval_b":["15/16","2"]"#,
+                ),
+            ],
+        ),
+    ] {
+        let (mission, first) = new_and_synth(&d, &dir, tag, "docking", &[parameter], tag);
+        let store = dir.join(format!("store-{tag}"));
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args(&mission, &store),
+                Some(tag),
+            )
+        };
+        assert_replay(&first, &retry(), "Certified");
+        let result = first.get("result").unwrap();
+        let path = result.get("answer_path").unwrap().as_str().unwrap();
+        let original = fs::read_to_string(path).unwrap();
+        let cell = result.get(group).unwrap().as_array().unwrap()[0]
+            .to_canonical()
+            .unwrap();
+        for (old, new) in changes {
+            let altered = cell.as_str().replacen(old, new, 1);
+            let edited = original.replacen(cell.as_str(), &altered, 1);
+            assert_ne!(edited, original);
+            assert_inconsistent_answer(
+                &store,
+                path,
+                &edited,
+                retry,
+                "audited proof does not cover the recorded mission cell",
+            );
+            verify_all_certificates(&first);
+        }
+    }
 }
 
 #[test]

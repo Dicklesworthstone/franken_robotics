@@ -57,8 +57,10 @@ frob mission new --template stance --set half_width=1/6..3/10 --out <work>/stanc
 frob mission check <work>/stance_ns13.fmission --json --no-daemon
 frob mission synthesize <work>/stance_ns13.fmission --out-dir <work>/store --key rc24-stance-ns13 --json --no-daemon
 Replay docking and stance with their original keys and verify both replay flags and the audited evidence.
+Retry a CLI docking request through MCP and an MCP stance request through the CLI.
 frob mission synthesize <work>/stance_ns13.fmission --budget-steps 0 --out-dir <work>/store --key rc24-empty --json --no-daemon (twice)
 Retry after changing the mission or a proof in an isolated store (FROB-REF-803 and FROB-REF-819).
+Retry with the independently accepted lower proof and query in the upper endpoint slot (FROB-REF-819).
 frob mission show <answer_path> --json --no-daemon
 frob mission refute <answer_path> --json --no-daemon
 frob mission separate <answer_path> --json --no-daemon
@@ -116,6 +118,7 @@ mkdir -p "$(dirname "$LOG_FILE")"
 : > "$LOG_FILE"
 
 export FROB_MISSION_STORE="${WORK_DIR}/store"
+export FROB_STORE="${FROB_STORE:-${WORK_DIR}/ledger.db}"
 CMD_SEQ=0
 FAILURES=0
 SCRIPT_T0_MS="$(python3 -c 'import time; print(int(time.time()*1000))')"
@@ -162,7 +165,7 @@ _log_start() {
     plant_tag="verify-plants"
   fi
   python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$commit" "$dirty" "$toolchain" "$plant_tag" "$@" <<'PY'
-import datetime, hashlib, json, platform, sys
+import datetime, hashlib, json, os, platform, sys
 log_path, run_id, seed, commit, dirty, toolchain, plant_tag = sys.argv[1:8]
 argv = sys.argv[8:]
 ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
@@ -184,7 +187,7 @@ rec = {
     "toolchain": toolchain,
     "frob_version": "0.1.0",
     "host": {"os": os_name, "arch": arch, "fingerprint": fp},
-    "scale": "full",
+    "scale": "small" if os.getenv("E2E_SMALL") == "1" or os.getenv("E2E_QUICK") == "1" else "full",
     "devices": ["cpu"],
     "plant": plant_tag,
     "argv": argv,
@@ -331,9 +334,9 @@ _log_finish() {
   t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
   wall_ms=$((t1 - ${SCRIPT_T0_MS:-0}))
   [ "$wall_ms" -ge 0 ] || wall_ms=0
-  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$wall_ms" <<'PY'
+  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$wall_ms" "${1:-incomplete}" <<'PY'
 import datetime, hashlib, json, sys
-log_path, run_id, seed, wall_ms = sys.argv[1:5]
+log_path, run_id, seed, wall_ms, completion = sys.argv[1:6]
 raw = open(log_path, "rb").read()
 lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
 ap = af = ask = cc = cm = re = ru = 0
@@ -380,7 +383,9 @@ with open(log_path, "ab") as fh:
 body_bytes = open(log_path, "rb").read()
 body_sha = hashlib.sha256(body_bytes).hexdigest()
 ts_sum = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-measured_ok = (af == 0 and cc > 0 and cm == 0)
+# EXIT can fire on malformed output after several controls have passed.
+full_run = bool(lines) and json.loads(lines[0]).get("scale") == "full"
+measured_ok = (full_run and completion == "complete" and af == 0 and cc > 0 and cm == 0)
 gates = (
     [{"id": "GATE-AUGUR-07", "measured_ok": measured_ok, "controls_caught": cc}]
     if cc > 0
@@ -521,21 +526,31 @@ PY
 }
 
 check_synthesis_replay() {
-  local tag="$1" first="$2" mission="$3" key="$4" class="$5" outcome
+  local tag="$1" first="$2" mission="$3" key="$4" class="$5"
   shift 5
   run_logged "retry_$tag" "$key" "$mission" 0 \
     "$FROB_BIN" mission synthesize "$mission" --out-dir "${WORK_DIR}/store" --key "$key" "$@" --json --no-daemon
+  check_retry_result "$tag" "$first" "$class"
+}
+
+check_retry_result() {
+  local tag="$1" first="$2" class="$3" outcome
   outcome="$(python3 - "$first" "$LAST_OUT" "$class" <<'PY'
 import json, sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    first = json.load(f)
-with open(sys.argv[2], encoding="utf-8") as f:
-    retry = json.load(f)
+def envelope(path):
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    if doc.get("jsonrpc") == "2.0":
+        if "error" in doc or doc["result"].get("isError"):
+            raise SystemExit(f"MCP synthesis failed in {path}")
+        return doc["result"]["structuredContent"]
+    return doc
+first, retry = map(envelope, sys.argv[1:3])
 expected = sys.argv[3]
 a, b = first["result"], retry["result"]
 checks = {
-    "first request": first["ok"] and a.pop("replayed_idempotent") is False,
-    "retry": retry["ok"] and retry.get("idempotent_replay") is True and b.pop("replayed_idempotent") is True,
+    "first request": first["ok"] and not first.get("idempotent_replay") and a.pop("replayed_idempotent", None) is False,
+    "retry": retry["ok"] and retry.get("idempotent_replay") is True and b.pop("replayed_idempotent", None) is True,
     "original answer": a == b,
     "evidence": first["evidence"]["class"] == expected and first["evidence"] == retry["evidence"],
     "verification": a["all_certificates_verified"] is (expected == "Certified") and bool(a["certificates"]) == (expected == "Certified"),
@@ -791,19 +806,94 @@ PY
 run_logged retry_changed_proof rc24-replay-control "$WORK_DIR/dock_inc.fmission" 3 "${replay_control[@]}"
 check_replay_refusal changed_proof FROB-REF-819
 
+# This time the substituted pair audits successfully and all digests match.
+# Only comparison with the requested upper endpoint can catch the substitution.
+endpoint_dir="$WORK_DIR/mutants/endpoint"
+endpoint_cmd=("$FROB_BIN" mission synthesize "$WORK_DIR/stance_ns13.fmission" \
+  --out-dir "$endpoint_dir" --key rc24-endpoints --json --no-daemon)
+run_logged endpoint_control rc24-endpoints "$WORK_DIR/stance_ns13.fmission" 0 "${endpoint_cmd[@]}"
+endpoint_paths="$(python3 -IB - "$LAST_OUT" "$endpoint_dir" "$REPO_ROOT" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[3]) / "tools/oracle/design_canon"))
+from blake3_ref import hash_hex
+
+def encode(doc):
+    return json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+root = Path(sys.argv[2]).resolve()
+answer = Path(json.loads(Path(sys.argv[1]).read_bytes())["result"]["answer_path"]).resolve()
+receipt, = (root / "keys").glob("*.json")
+if answer.parent.parent != root or receipt.resolve().parent != root / "keys":
+    raise SystemExit("unexpected endpoint store")
+before = answer.read_bytes()
+record = json.loads(receipt.read_bytes())
+stored = json.loads(before)
+if encode(stored) != before or record["answer_digest"] != hash_hex(before):
+    raise SystemExit("original answer or receipt digest changed")
+lo, hi = stored["certificates"][:2]
+if not (lo["cell_id"].endswith("-lp-primal-lo") and hi["cell_id"].endswith("-lp-primal-hi")
+        and lo["query_digest"] != hi["query_digest"]):
+    raise SystemExit("expected two distinct primal endpoints")
+for field in ("bundle", "query"):
+    src, dst = (Path(item[field + "_path"]).resolve() for item in (lo, hi))
+    if src == dst or src.parent != answer.parent or dst.parent != answer.parent:
+        raise SystemExit("unexpected endpoint proof paths")
+    data = src.read_bytes()
+    if hash_hex(data) != lo[field + "_digest"]:
+        raise SystemExit("lower endpoint digest changed")
+    dst.write_bytes(data)
+    print(dst)
+for field in ("bundle_digest", "query_digest", "merkle_root", "recomputed"):
+    hi[field] = lo[field]
+after = encode(stored)
+record["answer_digest"] = hash_hex(after)
+answer.write_bytes(after)
+receipt.write_bytes(encode(record))
+PY
+)"
+endpoint_bundle="${endpoint_paths%%$'\n'*}"
+endpoint_query="${endpoint_paths#*$'\n'}"
+run_logged verify_substitution verify-endpoint "$endpoint_bundle" 0 \
+  "$FROB_VERIFY_BIN" --json --query "$endpoint_query" "$endpoint_bundle"
+run_logged retry_wrong_endpoint rc24-endpoints "$WORK_DIR/stance_ns13.fmission" 3 "${endpoint_cmd[@]}"
+check_replay_refusal wrong_endpoint FROB-REF-819
+reason="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["observed"])' "$LAST_OUT")"
+expected_reason="audited proof does not cover the recorded mission cell"
+if [ "$reason" != "$expected_reason" ]; then
+  _log_assert replay wrong_endpoint_reason eq fail "$reason" "$expected_reason"
+  FAILURES=$((FAILURES + 1))
+  exit 1
+fi
+_log_assert replay wrong_endpoint_reason eq pass "$reason" "$expected_reason"
+
 # ============================================================================
 # 3. MCP: Both templates through frob-mcp --stdio-once
 # ============================================================================
 _log_step "mcp_missions" "MCP mission_synthesize for docking and stance"
-MCP_DOCK_REQ="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mission_synthesize","arguments":{"mission":"%s","out_dir":"%s","idempotency_key":"rc24-mcp-dock"}}}' "${WORK_DIR}/dock_inc.fmission" "${WORK_DIR}/store")"
-run_logged "mcp_dock_synth" "rc24-mcp-dock" "${WORK_DIR}/dock_inc.fmission" 0 \
-  "$FROB_MCP_BIN" --clusters all --stdio-once "$MCP_DOCK_REQ"
+mcp_synthesize() {
+  local step="$1" mission="$2" key="$3" request
+  request="$(python3 - "$step" "$mission" "$WORK_DIR/store" "$key" <<'PY'
+import json, sys
+step, mission, store, key = sys.argv[1:]
+args = {"mission": mission, "out_dir": store, "idempotency_key": key}
+print(json.dumps({"jsonrpc": "2.0", "id": step, "method": "tools/call",
+                  "params": {"name": "mission_synthesize", "arguments": args}}))
+PY
+)"
+  run_logged "$step" "$key" "$mission" 0 "$FROB_MCP_BIN" --clusters all --stdio-once "$request"
+}
+
+mcp_synthesize mcp_dock_synth "$WORK_DIR/dock_inc.fmission" rc24-mcp-dock
 verify_certs_from_envelope "$LAST_OUT" "mcp_dock"
 
-MCP_STANCE_REQ="$(printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mission_synthesize","arguments":{"mission":"%s","out_dir":"%s","idempotency_key":"rc24-mcp-stance"}}}' "${WORK_DIR}/stance_ns13.fmission" "${WORK_DIR}/store")"
-run_logged "mcp_stance_synth" "rc24-mcp-stance" "${WORK_DIR}/stance_ns13.fmission" 0 \
-  "$FROB_MCP_BIN" --clusters all --stdio-once "$MCP_STANCE_REQ"
-verify_certs_from_envelope "$LAST_OUT" "mcp_stance"
+mcp_synthesize mcp_stance_synth "$WORK_DIR/stance_ns13.fmission" rc24-mcp-stance
+MCP_STANCE_ENV="$LAST_OUT"
+verify_certs_from_envelope "$MCP_STANCE_ENV" "mcp_stance"
+
+mcp_synthesize retry_cli_to_mcp "$WORK_DIR/dock_inc.fmission" rc24-dock-inc
+check_retry_result cli_to_mcp "$DOCK_INC_ENV" Certified
+check_synthesis_replay mcp_to_cli "$MCP_STANCE_ENV" "$WORK_DIR/stance_ns13.fmission" rc24-mcp-stance Certified
 
 # ============================================================================
 # 4. 20 single-field altered certificates -> frob-verify MUST reject all 20
@@ -1013,7 +1103,7 @@ PY
   fi
 fi
 
-_log_finish
+_log_finish complete
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'exact_missions.sh: %d failure(s); log: %s\n' "$FAILURES" "$LOG_FILE" >&2

@@ -519,7 +519,8 @@ fn load_state_from_file(path: &Path) -> Result<SessionState, HandlerFault> {
 
 /// The held writer lock. A child process that another thread starts shares the
 /// open file until it runs its program, so closing it can release the lock late.
-struct WriterLock(fs::File);
+#[derive(Debug)]
+pub(super) struct WriterLock(pub(super) fs::File);
 
 impl Drop for WriterLock {
     fn drop(&mut self) {

@@ -9,10 +9,13 @@
 
 #![allow(clippy::result_large_err)]
 
+#[path = "mission/replay.rs"]
+mod replay;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use frob_cert::limits::COMPILED_LIMITS;
 use frob_core::evidence::{
@@ -41,6 +44,7 @@ use frob_mission::docking::{AliasReason, DockingCell, DockingPointVerdict, solve
 use frob_mission::rat::{RatInterval, format_ratio};
 use frob_mission::stance::{StanceCornerWitness, StanceFarkasCertificateSpec, solve_stance_family};
 
+use super::session::WriterLock;
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
     in_process::{CheckedHandler, FnHandler},
@@ -609,7 +613,7 @@ fn replay_bytes(path: &Path) -> Result<Vec<u8>, HandlerFault> {
 
 fn replay_claim(
     answer_dir: &Path,
-    model: &str,
+    subject: replay::Subject<'_>,
     record: &Tree,
     cell_id: &str,
     kind: &'static str,
@@ -619,7 +623,7 @@ fn replay_claim(
     let bundle_bytes = replay_bytes(&bundle_path)?;
     let query_bytes = replay_bytes(&query_path)?;
     let query = Tree::parse(&query_bytes).map_err(|e| refuse_replay(&query_path, e.message))?;
-    if query.get("model").and_then(Tree::as_str) != Some(model) {
+    if query.get("model").and_then(Tree::as_str) != Some(subject.doc.model()) {
         return Err(refuse_replay(&query_path, "wrong mission model"));
     }
     let written = WrittenBundle {
@@ -634,6 +638,12 @@ fn replay_claim(
         query_bytes,
     };
     let art = audit_and_issue(cell_id, kind, claim_kind, written)?;
+    // The auditor checks the offered query, not the reason we selected it.
+    // Bind that query and its witness to the requested cell even when two
+    // complete, internally valid (bundle, query) pairs changed places.
+    subject
+        .check(&query, &art)
+        .map_err(|why| refuse_replay(&query_path, why))?;
     // Reconstruct *all* fields, including the auditor's recomputed values.
     // A different valid bundle must not stand in for the one we published.
     let audited = certificate_record(&art, &bundle_path, &query_path);
@@ -662,6 +672,9 @@ fn replay_claims(
         .iter();
     let mut claims = Vec::new();
     let joint = doc.quantifiers == QuantifierOrder::JointForAllWorlds;
+    if joint {
+        replay::check_partition(doc, stored).ok_or_else(invalid)?;
+    }
     for (group, claim_kind) in [
         ("included", "family-inclusion"),
         ("excluded", "family-exclusion"),
@@ -728,7 +741,7 @@ fn replay_claims(
                 let record = records.next().ok_or_else(invalid)?;
                 claims.push(replay_claim(
                     answer_dir,
-                    doc.model(),
+                    replay::Subject { doc, cell, index },
                     record,
                     cell_id,
                     kind,
@@ -813,13 +826,17 @@ fn replay_synthesis(
             "missing or inconsistent answer digest",
         ));
     }
+    let observation = doc.observation_summary();
     for (name, expected) in [
         ("answer_id", answer_id.as_str()),
         ("answer_path", path_text.as_str()),
         ("mission_digest", mission_digest),
         ("model", doc.model()),
         ("template", doc.template().as_str()),
+        ("family", doc.family.as_str()),
         ("quantifiers", doc.quantifiers.code(doc.template())),
+        ("quantifier_echo", doc.quantifier_echo()),
+        ("observation_summary", observation.as_str()),
     ] {
         if stored.get(name).and_then(Tree::as_str) != Some(expected) {
             return Err(refuse_replay(
@@ -864,6 +881,128 @@ fn save_idempotency_receipt(
 // ============================================================================
 // mission.synthesize
 // ============================================================================
+
+const WRITER_WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Debug)]
+enum SynthesisLock {
+    Store(WriterLock),
+    Ancestor(WriterLock),
+}
+
+/// CLI and MCP may have different meter ledgers. Serialize receipt lookup
+/// through publication on the physical store. Preflight must not create
+/// anything, so temporarily reserve an existing ancestor for a new store.
+/// This needs advisory locks on read-only directory handles. Fail closed
+/// on file systems (including some network mounts) without that support.
+fn try_synthesis_lock(store: &Path) -> std::io::Result<SynthesisLock> {
+    use std::io::ErrorKind;
+
+    let absolute = std::path::absolute(store)?;
+    let mut dir = absolute.as_path();
+    let mut missing = None;
+    while !dir.try_exists()? {
+        // Creating a missing prefix before ".." could expose an existing
+        // receipt that the read-only preflight could not have inspected.
+        if dir.file_name().is_none() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "cannot resolve the parent of a missing mission store component",
+            ));
+        }
+        missing = Some(dir);
+        dir = dir.parent().ok_or(ErrorKind::NotFound)?;
+    }
+    let root = fs::canonicalize(dir)?;
+    if !root.is_dir() {
+        return Err(ErrorKind::NotADirectory.into());
+    }
+    // Search permission is enough to traverse a directory. A peer with
+    // the same access cannot lock an unreadable ancestor either. Never
+    // ignore an error opening the store itself or taking an actual lock.
+    let mut dirs = root.ancestors().filter_map(|path| {
+        let ancestor = missing.is_some() || path != root;
+        match fs::File::open(path) {
+            Err(e) if ancestor && e.kind() == ErrorKind::PermissionDenied => None,
+            result => Some(result),
+        }
+    });
+    let writer = dirs.next().ok_or(ErrorKind::PermissionDenied)??;
+    let writer = WriterLock(writer);
+    writer.0.try_lock()?;
+    if let Some(child) = missing
+        && child.try_exists()?
+    {
+        return Err(ErrorKind::WouldBlock.into());
+    }
+    // Another writer might be transferring its ancestor lock to the
+    // newly created store. On contention drop our handle before retrying.
+    for parent in dirs {
+        WriterLock(parent?).0.try_lock_shared()?;
+    }
+    Ok(if missing.is_some() {
+        SynthesisLock::Ancestor(writer)
+    } else {
+        SynthesisLock::Store(writer)
+    })
+}
+
+fn wait_for_writer<T>(
+    store: &Path,
+    cx: Option<&DispatchCx>,
+    limit: Duration,
+    attempt: impl Fn() -> std::io::Result<T>,
+) -> Result<T, HandlerFault> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(cx) = cx {
+            cx.checkpoint().map_err(unmapped)?;
+        }
+        match attempt() {
+            Ok(writer) => return Ok(writer),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(unmapped(format!(
+                        "mission store {} still busy after {} seconds. Retry the same request with the same key.",
+                        store.display(),
+                        limit.as_secs()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(5).min(remaining));
+            }
+            Err(e) => {
+                return Err(unmapped(format!(
+                    "lock mission store {}: {e}",
+                    store.display()
+                )));
+            }
+        }
+    }
+}
+
+impl SynthesisLock {
+    /// Admission succeeded. Take the new store's lock before releasing its
+    /// ancestor, so sibling stores need not wait for the solver or auditor.
+    fn enter(self, store: &Path, cx: &DispatchCx) -> Result<WriterLock, HandlerFault> {
+        match self {
+            Self::Store(writer) => Ok(writer),
+            Self::Ancestor(parent) => {
+                cx.checkpoint().map_err(unmapped)?;
+                fs::create_dir_all(store).map_err(|e| {
+                    unmapped(format!("create mission store {}: {e}", store.display()))
+                })?;
+                let writer = wait_for_writer(store, Some(cx), WRITER_WAIT, || {
+                    let file = WriterLock(fs::File::open(store)?);
+                    file.0.try_lock()?;
+                    Ok(file)
+                })?;
+                drop(parent);
+                Ok(writer)
+            }
+        }
+    }
+}
 
 fn prepare_mission_synthesize(
     req: &ResolvedRequest,
@@ -944,12 +1083,17 @@ fn prepare_mission_synthesize(
     )
     .to_hex();
 
-    // Idempotent replay check before admitting or running solver or writing artifacts.
+    // Hold through admission. A rejected admission drops the prepared
+    // closure and its lock without leaving a receipt or a lock file.
+    let writer = wait_for_writer(&store_dir, None, WRITER_WAIT, || {
+        try_synthesis_lock(&store_dir)
+    })?;
     if let Some(env) = replay_synthesis(&store_dir, &key, &req_digest_hex, &doc, &mission_digest)? {
         return Ok(Preflight::Replay(Box::new(env)));
     }
 
     Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
+        let _writer = writer.enter(&store_dir, cx)?;
         run_mission_synthesize(cx, &key, doc, store_dir, mission_digest, req_digest_hex)
     })))
 }
@@ -2048,4 +2192,101 @@ fn mission_separate(
         &body,
         started.elapsed().as_millis() as u64,
     )
+}
+
+#[cfg(test)]
+mod synthesis_lock_tests {
+    use super::*;
+    use std::io::ErrorKind;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn fresh_parent() -> PathBuf {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "frob-mission-lock-{}-{}",
+            std::process::id(),
+            stamp.as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    fn assert_busy(path: &Path) {
+        assert_eq!(
+            try_synthesis_lock(path).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn handover_excludes_aliases_but_releases_sibling_stores_before_solving() {
+        let parent = fresh_parent();
+        let store = parent.join("nested/proofs");
+        let sibling = parent.join("independent");
+        let reservation = try_synthesis_lock(&store).unwrap();
+        assert_busy(&sibling);
+        // A contender can observe any prefix while create_dir_all runs.
+        fs::create_dir(store.parent().unwrap()).unwrap();
+        assert_busy(&store);
+        fs::create_dir(&store).unwrap();
+        assert_busy(&store);
+        #[cfg(unix)]
+        let alias = {
+            let link = parent.join("alias");
+            std::os::unix::fs::symlink(&store, &link).unwrap();
+            assert_busy(&link);
+            link
+        };
+        let writer = reservation.enter(&store, &DispatchCx::new()).unwrap();
+        assert_busy(&store);
+        #[cfg(unix)]
+        assert_busy(&alias);
+        let second = try_synthesis_lock(&sibling)
+            .unwrap()
+            .enter(&sibling, &DispatchCx::new())
+            .unwrap();
+        assert_busy(&store);
+        assert_busy(&sibling);
+        drop(writer);
+        assert!(matches!(
+            try_synthesis_lock(&store).unwrap(),
+            SynthesisLock::Store(_)
+        ));
+        assert_busy(&sibling);
+        drop(second);
+        assert!(try_synthesis_lock(&sibling).is_ok());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn missing_prefix_cannot_hide_a_store_during_preflight() {
+        let parent = fresh_parent();
+        let store = parent.join("proofs");
+        fs::create_dir(&store).unwrap();
+        let _writer = try_synthesis_lock(&store).unwrap();
+        assert_busy(&parent.join("proofs/../proofs"));
+        let alias = parent.join("missing/../proofs");
+        assert_eq!(
+            try_synthesis_lock(&alias).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+        assert!(!parent.join("missing").try_exists().unwrap());
+    }
+
+    #[test]
+    fn cancelled_or_busy_synthesis_does_not_create_the_store() {
+        let store = fresh_parent().join("pending");
+        let reservation = try_synthesis_lock(&store).unwrap();
+        let busy = wait_for_writer(&store, None, Duration::ZERO, || try_synthesis_lock(&store));
+        let HandlerFault::Unmapped(reason) = busy.unwrap_err() else {
+            panic!("wrong writer failure");
+        };
+        assert!(reason.contains(store.to_str().unwrap()));
+        assert!(reason.contains("still busy") && reason.contains("same key"));
+        let cx = DispatchCx::new();
+        cx.cancel();
+        assert!(reservation.enter(&store, &cx).is_err());
+        assert!(!store.try_exists().unwrap());
+        assert!(try_synthesis_lock(&store).is_ok());
+    }
 }

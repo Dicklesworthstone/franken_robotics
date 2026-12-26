@@ -9,6 +9,7 @@
 //! uncompressed evaluation whenever asymmetric perturbation induces `delta_sym > 1e-11`.
 //! Determinism class D0; zero `unsafe`; zero `serde`; zero stdout/stderr (L-7).
 
+use frob_core::canon::Int;
 use std::collections::BTreeMap;
 
 /// Equivariance defect threshold above which orbit compression automatically bypasses (`RCB-19` AC1).
@@ -62,26 +63,51 @@ pub fn partition_orbits(canonical_keys: &[String]) -> Vec<OrbitRepresentative> {
         .collect()
 }
 
-/// Power-of-two rescaling threshold (`2^512 ≈ 1.34e154`): values below this cannot overflow
-/// `weighted_sum` for any slice in memory; larger finite values rescale by an exact exponent
-/// shift (`2^-512` / `2^512`) so large-scale scores never overflow to `f64::INFINITY`.
-const RESCALE_THRESHOLD: f64 = f64::from_bits((1023_u64 + 512) << 52);
-const SCALE_DOWN: f64 = f64::from_bits((1023_u64 - 512) << 52);
-const SCALE_UP: f64 = RESCALE_THRESHOLD;
-
-fn scale_safe_weighted_mean(samples: &[(f64, usize)], total_weight: usize) -> f64 {
-    let max_abs = samples.iter().map(|(v, _)| v.abs()).fold(0.0_f64, f64::max);
-    let denom = total_weight as f64;
-    if max_abs > RESCALE_THRESHOLD {
-        let scaled_sum: f64 = samples
-            .iter()
-            .map(|&(v, w)| (v * SCALE_DOWN) * (w as f64))
-            .sum();
-        ((scaled_sum / denom) * SCALE_UP).clamp(-f64::MAX, f64::MAX)
-    } else {
-        let weighted_sum: f64 = samples.iter().map(|&(v, w)| v * (w as f64)).sum();
-        weighted_sum / denom
+/// Accumulate exact multiples of 2^-1074 so that grouping and reordering
+/// identical scores cannot affect the mean, even across cancellation.
+fn weighted_mean(samples: impl Iterator<Item = (f64, usize)>, count: usize) -> Option<f64> {
+    const HIDDEN_BIT: u64 = 1 << 52;
+    let mut bins = BTreeMap::<usize, i128>::new();
+    for (score, weight) in samples {
+        if !score.is_finite() {
+            return None;
+        }
+        let bits = score.to_bits();
+        let exponent = ((bits >> 52) & 0x7ff) as usize;
+        let fraction = bits & (HIDDEN_BIT - 1);
+        let significand = if exponent == 0 {
+            fraction
+        } else {
+            fraction | HIDDEN_BIT
+        };
+        // Each bin sums at most count (< 2^64) terms of at most 53 bits.
+        // Subnormals share the smallest normal exponent without its hidden bit.
+        let term = i128::from(significand) * weight as i128;
+        let bin = bins.entry(exponent.saturating_sub(1)).or_default();
+        *bin += if score.is_sign_negative() {
+            -term
+        } else {
+            term
+        };
     }
+    let sum = bins.into_iter().fold(Int::zero(), |sum, (shift, bin)| {
+        &sum + &Int::from(bin).times_pow2(shift)
+    });
+
+    // Find the spacing of adjacent floats here, in units of 2^-1074.
+    // Compare the original sum to their midpoint to avoid double rounding.
+    let magnitude = sum.abs();
+    let (units, _) = magnitude.div_rem(&Int::from(count as u64))?;
+    let shift = units.bit_len().saturating_sub(53);
+    let lower = units.trunc_pow2(shift).magnitude_u64()?;
+    let midpoint = Int::from((2 * u128::from(lower) + 1) * count as u128).times_pow2(shift);
+    let twice = magnitude.times_pow2(1);
+    let round_up = twice > midpoint || (twice == midpoint && lower & 1 != 0);
+    // Adding the hidden bit supplies the exponent bias offset for normals.
+    // A carry from rounding advances the exponent by one.
+    let bits = ((shift as u64) << 52) + lower + u64::from(round_up);
+    let sign = u64::from(sum.is_negative()) << 63;
+    Some(f64::from_bits(sign | bits))
 }
 
 /// Evaluate a workload using Burnside orbit compression when `equivariance_defect <= 1e-11`,
@@ -100,42 +126,28 @@ where
     }
 
     if equivariance_defect > MAX_EQUIVARIANCE_DEFECT {
-        let mut samples = Vec::with_capacity(n);
-        for idx in 0..n {
-            let v = eval_item(idx);
-            if !v.is_finite() {
-                return None;
-            }
-            samples.push((v, 1usize));
-        }
+        let samples = (0..n).map(|idx| (eval_item(idx), 1));
         return Some(OrbitEvalSummary {
             mode: OrbitCompressionMode::OrbitCompressionBypass,
             full_rollouts: n,
             executed_rollouts: n,
             compression_ratio: 1.0,
             max_equivariance_defect: equivariance_defect,
-            weighted_mean: scale_safe_weighted_mean(&samples, n),
+            weighted_mean: weighted_mean(samples, n)?,
         });
     }
 
     let reps = partition_orbits(canonical_keys);
-    let mut samples = Vec::with_capacity(reps.len());
-    let mut total_weight = 0usize;
-    for rep in &reps {
-        let v = eval_item(rep.representative_index);
-        if !v.is_finite() {
-            return None;
-        }
-        samples.push((v, rep.orbit_weight));
-        total_weight += rep.orbit_weight;
-    }
     let executed = reps.len();
+    let samples = reps
+        .into_iter()
+        .map(|rep| (eval_item(rep.representative_index), rep.orbit_weight));
     Some(OrbitEvalSummary {
         mode: OrbitCompressionMode::OrbitCompressed,
         full_rollouts: n,
         executed_rollouts: executed,
         compression_ratio: (n as f64) / (executed.max(1) as f64),
         max_equivariance_defect: equivariance_defect,
-        weighted_mean: scale_safe_weighted_mean(&samples, total_weight),
+        weighted_mean: weighted_mean(samples, n)?,
     })
 }

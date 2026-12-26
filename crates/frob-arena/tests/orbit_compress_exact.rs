@@ -5,7 +5,9 @@
 //! compression on `C_2`/`D_2` symmetric worlds) and automatic `OrbitCompressionBypass`
 //! on planted `0.5 deg` asymmetric terrain slope (`delta_sym > 1e-11`).
 
-use frob_arena::study::orbit_compress::{OrbitCompressionMode, evaluate_with_orbit_compression};
+use frob_arena::study::orbit_compress::{
+    MAX_EQUIVARIANCE_DEFECT, OrbitCompressionMode, evaluate_with_orbit_compression,
+};
 
 #[test]
 fn orbit_compression_achieves_exact_4x_d2_equivalence_and_bypasses_on_asymmetry() {
@@ -81,4 +83,111 @@ fn orbit_compression_avoids_overflow_on_large_finite_scores_and_preserves_subnor
     let tiny = 1.0e-315_f64;
     let subnormal = evaluate_with_orbit_compression(&keys, 0.0, |_| tiny).expect("subnormal");
     assert!((subnormal.weighted_mean - tiny).abs() <= 1e-320);
+}
+
+fn check_both_modes(keys: &[&str], scores: &[f64], representatives: &[usize], expected: f64) {
+    use OrbitCompressionMode::{OrbitCompressed, OrbitCompressionBypass};
+
+    let keys: Vec<_> = keys.iter().map(|key| (*key).to_owned()).collect();
+    let dense: Vec<_> = (0..keys.len()).collect();
+    let limit = 1e-11_f64;
+    for (defect, mode, indices) in [
+        (limit, OrbitCompressed, representatives),
+        (limit.next_up(), OrbitCompressionBypass, dense.as_slice()),
+    ] {
+        let mut calls = Vec::new();
+        let summary = evaluate_with_orbit_compression(&keys, defect, |i| {
+            calls.push(i);
+            scores[i]
+        })
+        .expect("finite scores");
+        assert_eq!(summary.mode, mode);
+        assert_eq!(calls, indices);
+        assert_eq!(summary.full_rollouts, keys.len());
+        assert_eq!(summary.executed_rollouts, indices.len());
+        let ratio = keys.len() as f64 / indices.len() as f64;
+        assert_eq!(summary.compression_ratio, ratio);
+        assert_eq!(summary.max_equivariance_defect, defect);
+        let actual = summary.weighted_mean.to_bits();
+        assert_eq!(actual, expected.to_bits(), "{mode:?} {scores:?}");
+    }
+}
+
+#[test]
+fn symmetric_orbit_mean_survives_input_and_key_permutations() {
+    let large = 18_014_398_509_481_984.0; // 2^54
+    let scores = [large, 1.0, -large, large, 1.0, -large];
+    let mean = 1.0 / 3.0;
+    check_both_modes(&["a", "c", "b", "a", "c", "b"], &scores, &[0, 2, 1], mean);
+    check_both_modes(&["a", "b", "c", "a", "b", "c"], &scores, &[0, 1, 2], mean);
+    check_both_modes(
+        &["c", "b", "b", "a", "a", "c"],
+        &[1.0, -large, -large, large, large, 1.0],
+        &[3, 1, 0],
+        mean,
+    );
+}
+
+#[test]
+fn orbit_multiplicity_is_exact_before_cancellation() {
+    // Rounding each product before summation changes the exact sum from 0 to 2.
+    let x = 9_007_199_254_740_992.0; // 2^53
+    check_both_modes(
+        &["a", "a", "a", "b", "b", "b", "c"],
+        &[x + 2.0, x + 2.0, x + 2.0, -x, -x, -x, -6.0],
+        &[0, 3, 6],
+        0.0,
+    );
+    check_both_modes(
+        &["a", "b", "a", "c", "c"],
+        &[f64::MAX, 5.0, f64::MAX, -f64::MAX, -f64::MAX],
+        &[0, 1, 3],
+        1.0,
+    );
+    check_both_modes(&["a", "a", "a"], &[f64::MAX; 3], &[0], f64::MAX);
+}
+
+#[test]
+fn orbit_mean_rounds_once_even_at_binary64_boundaries() {
+    let tiny = f64::from_bits(1);
+    let odd = 1.0_f64.next_up();
+    let normal = f64::MIN_POSITIVE;
+    for (left, right, expected) in [
+        (0.0, tiny, 0.0),
+        (0.0, -tiny, -0.0),
+        (tiny, 2.0 * tiny, 2.0 * tiny),
+        (-tiny, -2.0 * tiny, -2.0 * tiny),
+        (normal.next_down(), normal, normal),
+        (1.0, odd, 1.0),
+        (odd, odd.next_up(), odd.next_up()),
+        (2.0_f64.next_down(), 2.0, 2.0),
+    ] {
+        check_both_modes(&["a", "b"], &[left, right], &[0, 1], expected);
+    }
+    check_both_modes(
+        &["a", "b", "c"],
+        &[f64::MAX, 3.0 * tiny, -f64::MAX],
+        &[0, 1, 2],
+        tiny,
+    );
+}
+
+#[test]
+fn invalid_inputs_stop_orbit_evaluation_immediately() {
+    let keys = ["b", "b", "a", "c"].map(String::from);
+    assert!(evaluate_with_orbit_compression(&[], 0.0, |_| unreachable!()).is_none());
+    for defect in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(evaluate_with_orbit_compression(&keys, defect, |_| unreachable!()).is_none());
+    }
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for (defect, expected) in [(MAX_EQUIVARIANCE_DEFECT, [2, 0]), (1.0, [0, 1])] {
+            let mut calls = Vec::new();
+            let summary = evaluate_with_orbit_compression(&keys, defect, |i| {
+                calls.push(i);
+                if i == expected[1] { bad } else { 1.0 }
+            });
+            assert!(summary.is_none());
+            assert_eq!(calls, expected);
+        }
+    }
 }

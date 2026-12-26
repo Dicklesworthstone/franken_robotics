@@ -424,9 +424,6 @@ async function runGymSession(opts, scratchDir, ipc) {
     assert.ok([width, height].every(n => Number.isSafeInteger(n) && n >= 16), 'invalid gym render size');
     checkWindowBytes([numFrames, height, width, 3], '<f4', 4);
   }
-  const tapList =
-    Array.isArray(desc.taps?.read) && desc.taps.read.length > 0 ? [desc.taps.read[0]] : [];
-
   const renderer = new ServeGymClient({ browser: opts.browser, width, height });
   let ready;
   const frameRing = [];
@@ -485,7 +482,9 @@ async function runGymSession(opts, scratchDir, ipc) {
         job: 'infer',
         job_id: `gym_tick_${tick}`,
         inputs: [{ name: npyName, blake3: npyB3 }],
-        params: { seed: tick + 1, tap_layers: tapList },
+        // Control uses the inline predictions. Each requested encoder tap
+        // would persist another full activation array until the rollout ends.
+        params: { seed: tick + 1, tap_layers: [] },
       }, isBadas3 ? 'badas3' : opts.mode);
       assert.equal(wmResp.device, desc.device, 'inference device changed');
       fs.rmSync(npyPath, { force: true });

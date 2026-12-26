@@ -11,6 +11,7 @@ import {
 import { runClosedLoopGym } from '../gym_loop.mjs';
 
 const cli = fileURLToPath(new URL('../gym_loop.mjs', import.meta.url));
+const workerProbe = fileURLToPath(new URL('./gym_worker_probe.py', import.meta.url));
 const run = promisify(execFile);
 
 test('gym CLI refuses ambiguous, missing and non-finite inputs before creating scratch', async () => {
@@ -59,7 +60,7 @@ test('gym API validates the complete request with the worker and rollout limits'
   }
 });
 
-test('offline gym replays three synthetic ticks and refuses an overflowing plant', { timeout: 120000 }, async t => {
+async function pinnedNode(t) {
   const platform = detectPlatform();
   const lock = parseBrowsersLock(await readFile(DEFAULT_LOCK_PATH, 'utf8'));
   const row = lock.browsers.find(entry => entry.name === 'chromium' && entry.platform === platform);
@@ -67,7 +68,27 @@ test('offline gym replays three synthetic ticks and refuses an overflowing plant
       || !existsSync(resolveLockedNode(DEFAULT_REPO_ROOT, lock, platform))) {
     return t.skip("requires the project's pinned Chromium and Node binaries");
   }
-  const node = resolveLockedNode(DEFAULT_REPO_ROOT, lock, platform);
+  return resolveLockedNode(DEFAULT_REPO_ROOT, lock, platform);
+}
+
+test('gym consumes predictions without retaining advertised activation files', { timeout: 60000 }, async t => {
+  const node = await pinnedNode(t);
+  if (!node) return;
+  const { stdout } = await run(node, [cli, '--mode', 'synthetic', '--ticks', '3'], {
+    env: { ...process.env, FROB_WM_PYTHON: workerProbe }, timeout: 40000,
+  });
+  const report = JSON.parse(stdout);
+  assert.equal(report.ticks_completed, 3);
+  assert.equal(report.trace.length, 3);
+  for (const step of report.trace) {
+    assert.ok(Number.isFinite(step.wm.speed_mps) && Number.isFinite(step.wm.collision_risk));
+    assert.ok(step.next_pose.x_m > step.pose.x_m);
+  }
+});
+
+test('offline gym replays three synthetic ticks and refuses an overflowing plant', { timeout: 120000 }, async t => {
+  const node = await pinnedNode(t);
+  if (!node) return;
   const { stdout } = await run(node, [cli, '--mode', 'synthetic', '--ticks', '3'], { timeout: 40000 });
   const report = JSON.parse(stdout);
   assert.equal(report.schema, 'frob.wm.gym_loop/1');

@@ -7,7 +7,7 @@ import {initKitchenWasm} from "./kitchen/badas_edge";
 import {MealProps} from "./kitchen/meal_props";
 import {vegetableGripReading} from "./kitchen/meal_panel";
 import {VEGETABLE_POUR_COOK_STANCE,vegetablePourStance,type PourWrenchContext} from "./kitchen/meal_pour";
-import {DEFAULT_P50_GRASP_CAPACITY,rotateInertiaWorld,solveGraspWrench,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
+import {DEFAULT_P50_GRASP_CAPACITY,rotateInertiaWorld,solveGraspWrench,solveLinearProgram,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
 import {stockpotOpening} from "./kitchen/meal_pot_filler";
 import {KitchenMealService,mealStations,type MealRole} from "./kitchen/meal_service";
 import {measureKitchenLab,withColdChain,withRangeBurners} from "./kitchen/meal_thermal";
@@ -941,6 +941,59 @@ test("unconstrained free-carry 6-DOF wrench solver enforces bilateral support, f
   const pastGive=solveGraspWrench({dynamics:baseDynamics,rollerSupports:[],padContacts:bothPads.map(p=>({...p,gapM:-0.003})),wrists,freeCarry:true});
   expect(pastGive.feasible).toBe(false);
   expect(pastGive.reason).toBe("past-give");
+});
+
+test("solveLinearProgram and solveGraspWrench fail closed on NaN, Infinity, or degenerate geometry",()=>{
+  // Valid 2-variable LP baseline: min x0 + 2*x1 s.t. x0 + x1 = 3, x0 <= 2, x >= 0 => x = (2, 1), obj = 4.
+  const valid=solveLinearProgram([1,2],[[1,1]],[3],[[1,0]],[2]);
+  expect(valid).not.toBeNull();
+  expect(valid!.x[0]).toBeCloseTo(2,9);
+  expect(valid!.x[1]).toBeCloseTo(1,9);
+  expect(valid!.objective).toBeCloseTo(4,9);
+
+  // Non-finite inputs or mismatched dimensions must never certify feasibility.
+  expect(solveLinearProgram([1,NaN],[[1,1]],[3],[],[])).toBeNull();
+  expect(solveLinearProgram([1,2],[[1,NaN]],[3],[],[])).toBeNull();
+  expect(solveLinearProgram([1,2],[[1,1]],[NaN],[],[])).toBeNull();
+  expect(solveLinearProgram([1,2],[[1,1]],[3],[[NaN,0]],[2])).toBeNull();
+  expect(solveLinearProgram([1,2],[[1,1]],[3],[[1,0]],[Infinity])).toBeNull();
+  expect(solveLinearProgram([1,2],[[1]],[3],[],[])).toBeNull();
+
+  const dyn={massKg:2.5,comKitchen:[0,0,1.0] as [number,number,number]};
+  const pads:WrenchPadContact[]=[
+    {hand:"R",link:"thumb_03_R",point:[0.15,0,1.01],normalIntoTray:[0,0,-1],gapM:-0.0005},
+    {hand:"R",link:"index_03_R",point:[0.15,0,0.99],normalIntoTray:[0,0,1],gapM:-0.0005},
+    {hand:"L",link:"thumb_03_L",point:[-0.15,0,1.01],normalIntoTray:[0,0,-1],gapM:-0.0005},
+    {hand:"L",link:"index_03_L",point:[-0.15,0,0.99],normalIntoTray:[0,0,1],gapM:-0.0005},
+  ];
+  const wrists={R:[0.15,-0.08,1.0] as [number,number,number],L:[-0.15,-0.08,1.0] as [number,number,number]};
+  expect(solveGraspWrench({dynamics:dyn,rollerSupports:[],padContacts:pads,wrists,freeCarry:true}).feasible).toBe(true);
+
+  const nanGap=solveGraspWrench({dynamics:dyn,rollerSupports:[],padContacts:[{...pads[0]!,gapM:NaN},...pads.slice(1)],wrists,freeCarry:true});
+  expect(nanGap.feasible).toBe(false);
+  expect(nanGap.reason).toBe("unbalanced");
+  expect(nanGap.hands.R.activeContacts).toBe(1);
+
+  const nanPoint=solveGraspWrench({dynamics:dyn,rollerSupports:[],padContacts:[{...pads[0]!,point:[NaN,0,1]},...pads.slice(1)],wrists,freeCarry:true});
+  expect(nanPoint.feasible).toBe(false);
+  expect(nanPoint.reason).toBe("unbalanced");
+
+  const zeroNormal=solveGraspWrench({dynamics:dyn,rollerSupports:[],padContacts:[{...pads[0]!,normalIntoTray:[0,0,0]},...pads.slice(1)],wrists,freeCarry:true});
+  expect(zeroNormal.feasible).toBe(false);
+  expect(zeroNormal.reason).toBe("unbalanced");
+
+  const nanMass=solveGraspWrench({dynamics:{...dyn,massKg:NaN},rollerSupports:[],padContacts:pads,wrists,freeCarry:true});
+  expect(nanMass.feasible).toBe(false);
+  expect(nanMass.reason).toBe("unbalanced");
+
+  const negMass=solveGraspWrench({dynamics:{...dyn,massKg:-1},rollerSupports:[],padContacts:pads,wrists,freeCarry:true});
+  expect(negMass.feasible).toBe(false);
+  expect(negMass.reason).toBe("unbalanced");
+
+  // NaN capacity must fail closed rather than behaving as unbounded Infinity.
+  const nanPinch=solveGraspWrench({dynamics:dyn,rollerSupports:[],padContacts:pads,wrists,freeCarry:true,capacity:{maxPinchN:NaN}});
+  expect(nanPinch.feasible).toBe(false);
+  expect(nanPinch.reason).toBe("unbalanced");
 });
 
 test("reproduces the recorded t589.03 torso approach (+0.623 mm) and 7.64 deg turn refusal, and proves bilateral carry keeps clear separation (frob-3kmgq)",async()=>{

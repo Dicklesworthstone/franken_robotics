@@ -84,6 +84,14 @@ test("winding demand follows the analytic stall lag and signed back-EMF over une
   expect(intermittent.worstWindowNm).toBeCloseTo(Math.sqrt(31), 9);
   for (let i = 0; i < 10000; i++) intermittent.step(.125, 0, 0);
   expect(intermittent.worstWindowNm).toBeCloseTo(Math.sqrt(31), 9);
+
+  // Non-positive dt or non-finite inputs must throw without poisoning accumulated thermal state.
+  const tempBefore = intermittent.temperatureC, copperBefore = intermittent.copperJ;
+  for (const [badDt, badTau, badVel] of [[0, 1, 0], [-0.1, 1, 0], [NaN, 1, 0], [Infinity, 1, 0], [0.1, NaN, 0], [0.1, 1, Infinity]] as const) {
+    expect(() => intermittent.step(badDt, badTau, badVel)).toThrow(RangeError);
+  }
+  expect(intermittent.temperatureC).toBe(tempBefore);
+  expect(intermittent.copperJ).toBe(copperBefore);
 });
 
 test("joint duty uses physical spans across rebuilds and refuses partial, reordered or foreign traces", async () => {

@@ -108,3 +108,13 @@ test("a robot and a cook who stay apart are watched and give no encounter", () =
   // Ungraded on its first tick, which has no velocity yet; graded and under the limit from then on.
   expect(r.over.map((o) => o.over)).toEqual([undefined, ...Array(89).fill(false)]);
 }, 60_000);
+
+test("SeverityCollector.observe rejects non-positive or non-finite dt and non-finite t", () => {
+  const scene = new SpatialContactWorld({ skin_m: .0015 });
+  const collector = new SeverityCollector(scene, () => mass);
+  for (const badDt of [0, -1 / 30, NaN, Infinity, -Infinity]) {
+    expect(() => collector.observe(0, badDt, [], [])).toThrow(RangeError);
+  }
+  expect(() => collector.observe(NaN, 1 / 30, [], [])).toThrow(RangeError);
+  expect(() => collector.observe(Infinity, 1 / 30, [], [])).toThrow(RangeError);
+});

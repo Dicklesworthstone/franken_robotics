@@ -48,6 +48,8 @@ export class SeverityCollector {
    * has no velocity yet and is left out. */
   observe(t: number, dt: number, robots: readonly { id: string; archetype: string }[],
     cooks: readonly StaffFrame[]): ReadonlyMap<string, boolean> {
+    if (!Number.isFinite(t)) throw new RangeError("SeverityCollector.observe requires finite t");
+    if (!Number.isFinite(dt) || !(dt > 0)) throw new RangeError("SeverityCollector.observe requires finite positive dt");
     const over = new Map<string, boolean>();
     const samples: CookSample[] = cooks.map((frame) => {
       const was = this.cookWas.get(frame.staff_id);

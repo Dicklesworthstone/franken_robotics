@@ -190,6 +190,12 @@ function unit3(a: Vec3): Vec3 {
   return n > 1e-12 ? [a[0] / n, a[1] / n, a[2] / n] : [0, 0, 1];
 }
 
+const isFiniteVec3 = (a: Vec3): boolean =>
+  Number.isFinite(a[0]) && Number.isFinite(a[1]) && Number.isFinite(a[2]);
+
+const hasValidNormal = (a: Vec3): boolean =>
+  isFiniteVec3(a) && norm3(a) > 1e-12;
+
 function mulSym3(I: readonly [number, number, number, number, number, number], v: Vec3): Vec3 {
   const [ixx, iyy, izz, ixy, ixz, iyz] = I;
   return [
@@ -394,6 +400,18 @@ export function solveLinearProgram(
   const n = c.length;
   const mEq = aEq.length;
   const mLe = aLe.length;
+  if (bEq.length !== mEq || bLe.length !== mLe) return null;
+  for (let j = 0; j < n; j++) if (!Number.isFinite(c[j])) return null;
+  for (let i = 0; i < mEq; i++) {
+    const row = aEq[i]!;
+    if (row.length !== n || !Number.isFinite(bEq[i])) return null;
+    for (let j = 0; j < n; j++) if (!Number.isFinite(row[j])) return null;
+  }
+  for (let i = 0; i < mLe; i++) {
+    const row = aLe[i]!;
+    if (row.length !== n || !Number.isFinite(bLe[i])) return null;
+    for (let j = 0; j < n; j++) if (!Number.isFinite(row[j])) return null;
+  }
   const m = mEq + mLe;
   if (m === 0) {
     for (let j = 0; j < n; j++) if (c[j]! < -1e-12) return null;
@@ -526,7 +544,7 @@ export function solveLinearProgram(
     if (!runSimplex(totalCols, 4000)) return null;
     // In this convention, objOff + rhsCol stores -Z, so Z = -T[objOff + rhsCol].
     const phase1Val = -T[objOff + rhsCol]!;
-    if (phase1Val > 1e-6) return null;
+    if (!Number.isFinite(phase1Val) || phase1Val > 1e-6) return null;
 
     // Drive any degenerate zero-valued artificial variables out of the basis.
     for (let i = 0; i < m; i++) {
@@ -559,23 +577,28 @@ export function solveLinearProgram(
   const x = new Float64Array(n);
   for (let i = 0; i < m; i++) {
     const bCol = basis[i]!;
-    if (bCol < n) x[bCol] = Math.max(0, T[i * width + rhsCol]!);
+    if (bCol < n) {
+      const val = T[i * width + rhsCol]!;
+      if (!Number.isFinite(val)) return null;
+      x[bCol] = Math.max(0, val);
+    }
   }
-  // Independent residual verification
+  // Independent residual verification (fail-closed on NaN / Infinity)
   for (let i = 0; i < mEq; i++) {
     let s = 0;
     const row = aEq[i]!;
     for (let j = 0; j < n; j++) s += row[j]! * x[j]!;
-    if (Math.abs(s - bEq[i]!) > 1e-5 * Math.max(1, Math.abs(bEq[i]!))) return null;
+    if (!Number.isFinite(s) || !(Math.abs(s - bEq[i]!) <= 1e-5 * Math.max(1, Math.abs(bEq[i]!)))) return null;
   }
   for (let i = 0; i < mLe; i++) {
     let s = 0;
     const row = aLe[i]!;
     for (let j = 0; j < n; j++) s += row[j]! * x[j]!;
-    if (s > bLe[i]! + 1e-5 * Math.max(1, Math.abs(bLe[i]!))) return null;
+    if (!Number.isFinite(s) || !(s <= bLe[i]! + 1e-5 * Math.max(1, Math.abs(bLe[i]!)))) return null;
   }
   let objective = 0;
   for (let j = 0; j < n; j++) objective += c[j]! * x[j]!;
+  if (!Number.isFinite(objective)) return null;
   return { x, objective };
 }
 
@@ -827,11 +850,15 @@ function solveWrenchCore(
   }
   if (!sol) return null;
 
-  // Verify final Euclidean bounds strictly
+  // Verify final Euclidean bounds strictly (fail-closed on non-finite values)
   for (const side of ["R", "L"] as const) {
     const h = hands[side];
-    if (Number.isFinite(cap.maxHandForceN) && h.resultantForceMagN > cap.maxHandForceN * (1 + 1e-3)) return null;
-    if (problem.wrists[side] && Number.isFinite(cap.maxWristTorqueNm) && h.wristTorqueMagNm > cap.maxWristTorqueNm * (1 + 1e-3)) return null;
+    if (!Number.isFinite(h.summedPinchN) || !Number.isFinite(h.resultantForceMagN) || !Number.isFinite(h.wristTorqueMagNm)) {
+      return null;
+    }
+    if (Number.isFinite(cap.maxPinchN) && !(h.summedPinchN <= cap.maxPinchN * (1 + 1e-3))) return null;
+    if (Number.isFinite(cap.maxHandForceN) && !(h.resultantForceMagN <= cap.maxHandForceN * (1 + 1e-3))) return null;
+    if (problem.wrists[side] && Number.isFinite(cap.maxWristTorqueNm) && !(h.wristTorqueMagNm <= cap.maxWristTorqueNm * (1 + 1e-3))) return null;
   }
 
   // Independently compute exact force and moment residuals from the solution vectors.
@@ -844,6 +871,9 @@ function solveWrenchCore(
     const m = col.spinMoment ?? cross3(sub3(col.point, refPoint), col.force);
     sumM = add3(sumM, scale3(m, xj));
   }
+  const forceResidualN = norm3(sub3(sumF, requiredForceN));
+  const momentResidualNm = norm3(sub3(sumM, requiredMomentAtRefNm));
+  if (!Number.isFinite(forceResidualN) || !Number.isFinite(momentResidualNm)) return null;
   const rollerNormalN = rollerRayRange.map(r => {
     let s = 0;
     for (let j = r.start; j < r.end; j++) s += sol!.x[j]!;
@@ -856,8 +886,8 @@ function solveWrenchCore(
   });
   return {
     feasible: true,
-    forceResidualN: norm3(sub3(sumF, requiredForceN)),
-    momentResidualNm: norm3(sub3(sumM, requiredMomentAtRefNm)),
+    forceResidualN,
+    momentResidualNm,
     rollerNormalN,
     rearPadNormalN,
     hands,
@@ -871,12 +901,51 @@ function solveWrenchCore(
  */
 export function solveGraspWrench(problem: GraspWrenchProblem): WrenchFeasibility {
   const cap: GraspCapacityLimits = { ...DEFAULT_P50_GRASP_CAPACITY, ...problem.capacity };
-  const activeRollers = problem.rollerSupports.filter(s => s.gapM <= cap.maxRollerGapM && s.gapM >= -cap.maxPadPenetrationM);
-  const activeRearPads = (problem.rearPadSupports ?? []).filter(s => s.gapM <= cap.maxRollerGapM && s.gapM >= -cap.maxPadPenetrationM);
+  const validCap =
+    Number.isFinite(cap.padMu) && cap.padMu >= 0 &&
+    Number.isFinite(cap.rollerMu) && cap.rollerMu >= 0 &&
+    cap.maxPinchN >= 0 && cap.maxHandForceN >= 0 && cap.maxWristTorqueNm >= 0 &&
+    Number.isFinite(cap.torsionalCoeff) && cap.torsionalCoeff >= 0 &&
+    Number.isFinite(cap.patchRadiusM) && cap.patchRadiusM >= 0 &&
+    Number.isFinite(cap.maxPadGapM) && cap.maxPadGapM >= 0 &&
+    Number.isFinite(cap.maxRollerGapM) && cap.maxRollerGapM >= 0 &&
+    Number.isFinite(cap.maxPadPenetrationM) && cap.maxPadPenetrationM >= 0 &&
+    Number.isFinite(cap.coneRays) && cap.coneRays > 0;
+  const dyn = problem.dynamics;
+  const validDyn =
+    Number.isFinite(dyn.massKg) && dyn.massKg >= 0 &&
+    isFiniteVec3(dyn.comKitchen) &&
+    (dyn.inertiaWorld === undefined || dyn.inertiaWorld.every(Number.isFinite)) &&
+    (dyn.linearAccelKitchen === undefined || isFiniteVec3(dyn.linearAccelKitchen)) &&
+    (dyn.angularVelKitchen === undefined || isFiniteVec3(dyn.angularVelKitchen)) &&
+    (dyn.angularAccelKitchen === undefined || isFiniteVec3(dyn.angularAccelKitchen)) &&
+    (dyn.gravityMps2 === undefined || Number.isFinite(dyn.gravityMps2));
+  const validWrists =
+    (problem.wrists.R === undefined || isFiniteVec3(problem.wrists.R)) &&
+    (problem.wrists.L === undefined || isFiniteVec3(problem.wrists.L));
+  const validSupport = (s: WrenchSupportContact) =>
+    Number.isFinite(s.gapM) &&
+    isFiniteVec3(s.point) &&
+    hasValidNormal(s.normalIntoTray) &&
+    (s.mu === undefined || (Number.isFinite(s.mu) && s.mu >= 0));
+  const rearSupports = problem.rearPadSupports ?? [];
+  let invalidInput = !validCap || !validDyn || !validWrists ||
+    problem.rollerSupports.some(s => !validSupport(s)) ||
+    rearSupports.some(s => !validSupport(s));
+  const activeRollers = problem.rollerSupports.filter(
+    s => validSupport(s) && s.gapM <= cap.maxRollerGapM && s.gapM >= -cap.maxPadPenetrationM,
+  );
+  const activeRearPads = rearSupports.filter(
+    s => validSupport(s) && s.gapM <= cap.maxRollerGapM && s.gapM >= -cap.maxPadPenetrationM,
+  );
 
   const handsBase = { R: emptyHandSummary(), L: emptyHandSummary() };
   const activePads: WrenchPadContact[] = [];
   for (const p of problem.padContacts) {
+    if (!Number.isFinite(p.gapM) || !isFiniteVec3(p.point) || !hasValidNormal(p.normalIntoTray)) {
+      invalidInput = true;
+      continue;
+    }
     const h = handsBase[p.hand];
     h.minGapM = h.minGapM === null ? p.gapM : Math.min(h.minGapM, p.gapM);
     h.maxGapM = h.maxGapM === null ? p.gapM : Math.max(h.maxGapM, p.gapM);
@@ -907,7 +976,7 @@ export function solveGraspWrench(problem: GraspWrenchProblem): WrenchFeasibility
   const { requiredForceN, requiredMomentAtRefNm, requiredMomentAtComNm } = computeDynamicWrench(problem.dynamics, refPoint);
 
   const minimumFreeCoupleNm =
-    rightMid && activeRollers.length === 2
+    !invalidInput && rightMid && activeRollers.length === 2
       ? solveMinimumFreeCouple(
           problem.dynamics,
           rightMid,
@@ -935,6 +1004,10 @@ export function solveGraspWrench(problem: GraspWrenchProblem): WrenchFeasibility
     requiredMomentAtComNm,
     capacity: cap,
   });
+
+  if (invalidInput) {
+    return baseFailure("unbalanced");
+  }
 
   if (handsBase.R.pastGiveContacts > 0 || handsBase.L.pastGiveContacts > 0) {
     return baseFailure("past-give");

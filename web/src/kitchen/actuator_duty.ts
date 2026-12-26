@@ -128,6 +128,9 @@ export class WindingDemand {
   constructor(readonly motor: Motor) {}
 
   step(dt: number, torque: number, velocity: number) {
+    if (!Number.isFinite(dt) || !(dt > 0) || !Number.isFinite(torque) || !Number.isFinite(velocity)) {
+      throw new RangeError("WindingDemand.step requires finite positive dt and finite torque and velocity");
+    }
     const m = this.motor;
     const current = torque / (m.kt * m.ratio);
     const watts = current * current * m.ohm;

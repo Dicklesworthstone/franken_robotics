@@ -10,6 +10,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -1190,4 +1191,669 @@ fn concurrent_writer_and_reader_opens_have_no_false_corruption_or_hang() {
         "open.wal_integrity",
     );
     drop(holder);
+}
+
+fn acquire_external_writer_flock(db_path: &Path) -> std::fs::File {
+    let lock_path = sidecar_file(db_path, ".frob-writer.lock");
+    let file = FsOpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .expect("open external writer lock");
+    file.try_lock()
+        .expect("acquire external writer OS flock on lock sidecar");
+    file
+}
+
+fn zero_user_version_in_store_and_wal(db_path: &Path) {
+    let mut main_bytes = fs::read(db_path).expect("read main db");
+    if main_bytes.len() >= 100 {
+        main_bytes[60..64].copy_from_slice(&0u32.to_be_bytes());
+        fs::write(db_path, &main_bytes).expect("write zeroed user_version main db");
+    }
+    for suffix in ["-wal", ".fsqlite-wal"] {
+        let wal_path = sidecar_file(db_path, suffix);
+        let Ok(mut wal) = fs::read(&wal_path) else {
+            continue;
+        };
+        if wal.len() < 32 {
+            continue;
+        }
+        let magic = u32::from_be_bytes([wal[0], wal[1], wal[2], wal[3]]);
+        let big_endian = magic == 0x377F_0683;
+        let page_size = u32::from_be_bytes([wal[8], wal[9], wal[10], wal[11]]) as usize;
+        let hdr_salt1 = u32::from_be_bytes([wal[16], wal[17], wal[18], wal[19]]);
+        let hdr_salt2 = u32::from_be_bytes([wal[20], wal[21], wal[22], wal[23]]);
+        let mut running = (
+            u32::from_be_bytes([wal[24], wal[25], wal[26], wal[27]]),
+            u32::from_be_bytes([wal[28], wal[29], wal[30], wal[31]]),
+        );
+        let frame_size = 24 + page_size;
+        let mut off = 32usize;
+        while wal.len().saturating_sub(off) >= frame_size {
+            let f = &mut wal[off..off + frame_size];
+            let pno = u32::from_be_bytes([f[0], f[1], f[2], f[3]]);
+            let s1 = u32::from_be_bytes([f[8], f[9], f[10], f[11]]);
+            let s2 = u32::from_be_bytes([f[12], f[13], f[14], f[15]]);
+            if pno == 0 || s1 != hdr_salt1 || s2 != hdr_salt2 {
+                break;
+            }
+            if pno == 1 {
+                f[24 + 60..24 + 64].copy_from_slice(&0u32.to_be_bytes());
+            }
+            let step1 = super::store::wal_checksum_step(&f[0..8], running, big_endian);
+            let computed = super::store::wal_checksum_step(&f[24..], step1, big_endian);
+            f[16..20].copy_from_slice(&computed.0.to_be_bytes());
+            f[20..24].copy_from_slice(&computed.1.to_be_bytes());
+            running = computed;
+            off += frame_size;
+        }
+        fs::write(&wal_path, &wal).expect("write re-checksummed v0 wal");
+    }
+}
+
+#[test]
+fn cold_open_barrier_serializes_fresh_target_and_dangling_symlinks() {
+    let db = scratch_db("cold-open-barrier");
+    #[cfg(unix)]
+    let (alias, alias_chain) = {
+        use std::os::unix::fs::symlink;
+        let dir = db.parent().expect("scratch dir");
+        let alias = dir.join("alias.db");
+        let alias_chain = dir.join("alias_chain.db");
+        symlink("ledger.db", &alias).expect("create dangling symlink");
+        symlink("alias.db", &alias_chain).expect("create chained dangling symlink");
+        (alias, alias_chain)
+    };
+
+    const OPENERS: usize = 8;
+    let barrier = Arc::new(Barrier::new(OPENERS));
+    let mut handles = Vec::with_capacity(OPENERS);
+    let expected_receipts: Vec<String> = (0..OPENERS)
+        .map(|i| format!("cold-open-receipt-{i:02}"))
+        .collect();
+
+    for idx in 0..OPENERS {
+        let barrier = Arc::clone(&barrier);
+        #[cfg(unix)]
+        let open_path = match idx % 4 {
+            0 | 1 => db.clone(),
+            2 => alias.clone(),
+            _ => alias_chain.clone(),
+        };
+        #[cfg(not(unix))]
+        let open_path = db.clone();
+        let receipt = expected_receipts[idx].clone();
+
+        handles.push(thread::spawn(move || {
+            barrier.wait();
+            let opts = OpenOptions::default()
+                .with_busy_timeout(Duration::from_secs(10))
+                .with_creation_receipt(receipt);
+            let ledger = FsqliteLedger::open(&open_path, SchemaVersion::M0, opts)
+                .map_err(|e| format!("opener {idx} ({}) failed: {e:?}", open_path.display()))?;
+            let header = ledger
+                .read_control_header()
+                .map_err(|e| format!("opener {idx} read header failed: {e:?}"))?;
+            let seq = ledger
+                .latest_commit_seq()
+                .map_err(|e| format!("opener {idx} latest_commit_seq failed: {e:?}"))?;
+            let report = ledger
+                .integrity_check()
+                .map_err(|e| format!("opener {idx} integrity_check failed: {e:?}"))?;
+            if !report.is_clean() {
+                return Err(format!("opener {idx} integrity not clean: {report:?}"));
+            }
+            Ok::<((u32, String), CommitSeq), String>((header, seq))
+        }));
+    }
+
+    let mut observed_headers = Vec::with_capacity(OPENERS);
+    for (idx, handle) in handles.into_iter().enumerate() {
+        let (header, seq) = handle
+            .join()
+            .unwrap_or_else(|_| panic!("opener thread {idx} panicked"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(header.0, SchemaVersion::M0.as_u32());
+        assert_eq!(
+            seq,
+            CommitSeq::new(0),
+            "concurrent cold opens must leave commit_seq at 0"
+        );
+        observed_headers.push(header);
+    }
+
+    let winning = &observed_headers[0];
+    assert!(
+        expected_receipts.contains(&winning.1),
+        "winning receipt `{}` must match one real opener",
+        winning.1
+    );
+    for header in &observed_headers {
+        assert_eq!(
+            header, winning,
+            "every concurrent opener must observe one consistent M0 header"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        for link in [&alias, &alias_chain] {
+            assert!(
+                fs::symlink_metadata(link)
+                    .expect("symlink remains")
+                    .file_type()
+                    .is_symlink()
+            );
+            for suffix in [
+                ".frob-writer.lock",
+                "-wal",
+                ".fsqlite-wal",
+                "-shm",
+                ".fsqlite-shm",
+            ] {
+                assert!(
+                    !sidecar_file(link, suffix).exists(),
+                    "dangling symlink must never create alias sidecar `{}`",
+                    sidecar_file(link, suffix).display()
+                );
+            }
+        }
+    }
+
+    // Reopen cleanly (both direct and via alias), confirm header + seq + subsequent commit.
+    let mut reopened = FsqliteLedger::open(
+        &db,
+        SchemaVersion::M0,
+        OpenOptions::default().with_create_if_missing(false),
+    )
+    .expect("reopen after concurrent cold open");
+    assert_eq!(reopened.read_control_header().expect("header"), *winning);
+    assert_eq!(
+        reopened.latest_commit_seq().expect("seq"),
+        CommitSeq::new(0)
+    );
+    assert!(reopened.integrity_check().expect("integrity").is_clean());
+    let mut txn = reopened.begin().expect("begin post-cold-open txn");
+    txn.put(TableId::Run, b"r:post-cold", b"ok")
+        .expect("put post-cold");
+    assert_eq!(txn.commit().expect("commit post-cold"), CommitSeq::new(1));
+
+    #[cfg(unix)]
+    {
+        let via_alias = FsqliteLedger::open(
+            &alias,
+            SchemaVersion::M0,
+            OpenOptions::default().with_create_if_missing(false),
+        )
+        .expect("reopen through alias after cold open");
+        assert_eq!(
+            via_alias.read_control_header().expect("alias header"),
+            *winning
+        );
+        assert_eq!(
+            via_alias
+                .get_committed(TableId::Run, b"r:post-cold")
+                .expect("read post-cold via alias"),
+            Some(b"ok".to_vec())
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cold_open_independent_flock_contends_bounded_across_target_and_dangling_alias() {
+    use std::os::unix::fs::symlink;
+
+    let db = scratch_db("cold-open-external-flock");
+    let dir = db.parent().expect("scratch dir");
+    let alias = dir.join("alias.db");
+    symlink("ledger.db", &alias).expect("create dangling symlink");
+
+    // Hold the target OS flock directly (simulating an independent client process).
+    let external_lock = acquire_external_writer_flock(&db);
+    let before = durable_snapshot(&db);
+    let timeout = Duration::from_millis(150);
+
+    for open_path in [&db, &alias] {
+        let started = Instant::now();
+        let err = FsqliteLedger::open(
+            open_path,
+            SchemaVersion::M0,
+            OpenOptions::default().with_busy_timeout(timeout),
+        )
+        .expect_err("cold open under held external flock must return Busy");
+        let elapsed = started.elapsed();
+        assert!(err.is_busy(), "expected Busy, got: {err:?}");
+        assert!(err.is_retryable());
+        assert_eq!(err.context, "open.init");
+        assert!(
+            elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3),
+            "expected bounded wait around 150 ms, elapsed = {elapsed:?}"
+        );
+        assert_eq!(
+            before,
+            durable_snapshot(&db),
+            "contended cold open must not create durable files"
+        );
+        assert!(!dir.join("alias.db.frob-writer.lock").exists());
+    }
+
+    drop(external_lock);
+
+    let opened = FsqliteLedger::open(
+        &alias,
+        SchemaVersion::M0,
+        OpenOptions::default()
+            .with_busy_timeout(timeout)
+            .with_creation_receipt("after-external-release"),
+    )
+    .expect("dangling alias cold open succeeds once external flock releases");
+    assert_eq!(
+        opened.read_control_header().expect("header"),
+        (
+            SchemaVersion::M0.as_u32(),
+            "after-external-release".to_owned()
+        )
+    );
+    assert_eq!(opened.latest_commit_seq().expect("seq"), CommitSeq::new(0));
+    assert!(opened.integrity_check().expect("integrity").is_clean());
+    assert!(!dir.join("alias.db.frob-writer.lock").exists());
+    assert!(!dir.join("alias.db-wal").exists());
+}
+
+#[test]
+fn partial_and_v0_headers_return_busy_under_held_lock_then_settle_after_release() {
+    let timeout = Duration::from_millis(150);
+
+    // Part A: Partially written (<100-byte) header returns bounded Busy under a held lock,
+    // then non-retryable Integrity preserving bytes once released.
+    let db_partial = scratch_db("partial-header-lock-lifecycle");
+    let mut partial = [0u8; 50];
+    partial[0..16].copy_from_slice(b"SQLite format 3\0");
+    fs::write(&db_partial, partial).expect("write partial SQLite header");
+    let snap_partial = durable_snapshot(&db_partial);
+
+    let lock_partial = acquire_external_writer_flock(&db_partial);
+    let started = Instant::now();
+    let busy_err = FsqliteLedger::open(
+        &db_partial,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("partial header under held lock must return Busy");
+    let elapsed = started.elapsed();
+    assert!(busy_err.is_busy(), "expected Busy, got {busy_err:?}");
+    assert!(busy_err.is_retryable());
+    assert_eq!(busy_err.context, "open.init");
+    assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+    assert_eq!(snap_partial, durable_snapshot(&db_partial));
+
+    drop(lock_partial);
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db_partial,
+        &db_partial,
+        OpenOptions::default().with_busy_timeout(timeout),
+        "sqlite.header",
+    );
+
+    // Part B: Clean empty v0 header returns bounded Busy under a held lock; after release,
+    // create_if_missing=false refuses without mutating, and create_if_missing=true initializes.
+    let db_v0 = scratch_db("v0-header-lock-lifecycle");
+    let empty_v0_page1 = super::store::test_sqlite_header_page(4096, 0, true);
+    fs::write(&db_v0, &empty_v0_page1).expect("write clean empty v0 db");
+    let snap_v0 = durable_snapshot(&db_v0);
+
+    let lock_v0 = acquire_external_writer_flock(&db_v0);
+    let started = Instant::now();
+    let v0_busy = FsqliteLedger::open(
+        &db_v0,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("v0 header under held lock must return Busy");
+    let elapsed = started.elapsed();
+    assert!(v0_busy.is_busy(), "expected Busy, got {v0_busy:?}");
+    assert!(v0_busy.is_retryable());
+    assert_eq!(v0_busy.context, "open.init");
+    assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+    assert_eq!(snap_v0, durable_snapshot(&db_v0));
+
+    drop(lock_v0);
+    let existing_err = FsqliteLedger::open(
+        &db_v0,
+        SchemaVersion::M0,
+        OpenOptions::default()
+            .with_create_if_missing(false)
+            .with_busy_timeout(timeout),
+    )
+    .expect_err("create_if_missing=false must refuse uninitialized v0 store");
+    assert_eq!(existing_err.kind, LedgerRefusalKind::OpenFailed);
+    assert!(!existing_err.is_retryable());
+    assert_eq!(snap_v0, durable_snapshot(&db_v0));
+
+    let mut initialized = FsqliteLedger::open(
+        &db_v0,
+        SchemaVersion::M0,
+        OpenOptions::default().with_creation_receipt("v0-clean-init"),
+    )
+    .expect("clean empty v0 store initializes once lock is released");
+    assert_eq!(
+        initialized.latest_commit_seq().expect("seq"),
+        CommitSeq::new(0)
+    );
+    assert!(initialized.integrity_check().expect("integrity").is_clean());
+    let mut txn = initialized.begin().expect("begin on initialized v0");
+    txn.put(TableId::Run, b"r:v0", b"ok").expect("put");
+    assert_eq!(txn.commit().expect("commit"), CommitSeq::new(1));
+
+    // Part C: A committed WAL frame whose page 1 still carries user_version == 0 (or touches
+    // only page 2) must NOT bypass cold-init serialization, and a valid orphaned WAL next to
+    // a symlink alias must NOT grant lock-free readiness when the physical target is v0.
+    let db_v0_wal = scratch_db("v0-wal-commit-lock-lifecycle");
+    fs::write(&db_v0_wal, &empty_v0_page1).expect("write v0 main db");
+    let v0_wal = super::store::test_wal_with_pages(
+        4096,
+        0x2468_ACE0,
+        0x1357_9BDF,
+        &[(1, 1, &empty_v0_page1)],
+    );
+    fs::write(sidecar_file(&db_v0_wal, "-wal"), &v0_wal).expect("write v0 committed wal");
+    let snap_v0_wal = durable_snapshot(&db_v0_wal);
+
+    let lock_v0_wal = acquire_external_writer_flock(&db_v0_wal);
+    let started = Instant::now();
+    let v0_wal_busy = FsqliteLedger::open(
+        &db_v0_wal,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("v0 db with v0 WAL commit under held lock must still return Busy");
+    let elapsed = started.elapsed();
+    assert!(v0_wal_busy.is_busy(), "expected Busy, got {v0_wal_busy:?}");
+    assert!(v0_wal_busy.is_retryable());
+    assert_eq!(v0_wal_busy.context, "open.init");
+    assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+    assert_eq!(snap_v0_wal, durable_snapshot(&db_v0_wal));
+
+    drop(lock_v0_wal);
+    let v0_wal_existing_err = FsqliteLedger::open(
+        &db_v0_wal,
+        SchemaVersion::M0,
+        OpenOptions::default()
+            .with_create_if_missing(false)
+            .with_busy_timeout(timeout),
+    )
+    .expect_err("create_if_missing=false must refuse v0 db even with a v0 WAL commit");
+    assert_eq!(v0_wal_existing_err.kind, LedgerRefusalKind::OpenFailed);
+    assert!(!v0_wal_existing_err.is_retryable());
+    assert_eq!(snap_v0_wal, durable_snapshot(&db_v0_wal));
+
+    let db_v0_p2_wal = scratch_db("v0-page2-wal-commit-lock-lifecycle");
+    fs::write(&db_v0_p2_wal, &empty_v0_page1).expect("write v0 main db for page2 wal");
+    let page2_wal = super::store::test_wal_with_pages(
+        4096,
+        0x2468_ACE0,
+        0x1357_9BDF,
+        &[(2, 2, &[0x33u8; 4096])],
+    );
+    fs::write(sidecar_file(&db_v0_p2_wal, "-wal"), &page2_wal).expect("write page2 committed wal");
+    let snap_v0_p2_wal = durable_snapshot(&db_v0_p2_wal);
+
+    let lock_v0_p2 = acquire_external_writer_flock(&db_v0_p2_wal);
+    let started = Instant::now();
+    let v0_p2_busy = FsqliteLedger::open(
+        &db_v0_p2_wal,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("v0 db with non-page-1 WAL commit under held lock must still return Busy");
+    let elapsed = started.elapsed();
+    assert!(v0_p2_busy.is_busy(), "expected Busy, got {v0_p2_busy:?}");
+    assert!(v0_p2_busy.is_retryable());
+    assert_eq!(v0_p2_busy.context, "open.init");
+    assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+    assert_eq!(snap_v0_p2_wal, durable_snapshot(&db_v0_p2_wal));
+    drop(lock_v0_p2);
+
+    let cur_uv =
+        i32::try_from(super::store::TEST_ENGINE_SCHEMA_VERSION).expect("schema version fits i32");
+    let cur_page1 = super::store::test_sqlite_header_page(4096, cur_uv, true);
+    let cur_wal =
+        super::store::test_wal_with_pages(4096, 0x2468_ACE0, 0x1357_9BDF, &[(1, 1, &cur_page1)]);
+
+    // Unused legacy `.fsqlite-wal` (never opened by FrankenSQLite) with genuine valid WAL bytes
+    // must NOT promote a v0 target to lock-free or existing-only, yet corruption in it is still
+    // refused before open.
+    let db_legacy_wal = scratch_db("v0-unused-legacy-fsqlite-wal");
+    fs::write(&db_legacy_wal, &empty_v0_page1).expect("write v0 target for legacy wal");
+    let legacy_wal_path = sidecar_file(&db_legacy_wal, ".fsqlite-wal");
+    fs::write(&legacy_wal_path, &cur_wal).expect("write valid legacy .fsqlite-wal");
+    let snap_legacy = durable_snapshot(&db_legacy_wal);
+
+    let lock_legacy = acquire_external_writer_flock(&db_legacy_wal);
+    let started = Instant::now();
+    let legacy_busy = FsqliteLedger::open(
+        &db_legacy_wal,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("unused .fsqlite-wal must not bypass cold-init lock when target is v0");
+    let elapsed = started.elapsed();
+    assert!(legacy_busy.is_busy(), "expected Busy, got {legacy_busy:?}");
+    assert!(legacy_busy.is_retryable());
+    assert_eq!(legacy_busy.context, "open.init");
+    assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+    assert_eq!(snap_legacy, durable_snapshot(&db_legacy_wal));
+
+    drop(lock_legacy);
+    let legacy_existing_err = FsqliteLedger::open(
+        &db_legacy_wal,
+        SchemaVersion::M0,
+        OpenOptions::default()
+            .with_create_if_missing(false)
+            .with_busy_timeout(timeout),
+    )
+    .expect_err("create_if_missing=false must refuse v0 target despite unused .fsqlite-wal");
+    assert_eq!(legacy_existing_err.kind, LedgerRefusalKind::OpenFailed);
+    assert!(!legacy_existing_err.is_retryable());
+    assert_eq!(snap_legacy, durable_snapshot(&db_legacy_wal));
+
+    flip_one_byte_at(&legacy_wal_path, 32 + 24 + 8);
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db_legacy_wal,
+        &db_legacy_wal,
+        OpenOptions::default().with_busy_timeout(timeout),
+        "open.wal_integrity",
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let db_orphan = scratch_db("v0-orphan-alias-wal");
+        let dir_orphan = db_orphan.parent().expect("orphan dir");
+        let alias_orphan = dir_orphan.join("alias.db");
+        fs::write(&db_orphan, &empty_v0_page1).expect("write v0 target");
+        symlink("ledger.db", &alias_orphan).expect("create symlink to v0 target");
+        fs::write(sidecar_file(&alias_orphan, "-wal"), &cur_wal)
+            .expect("write orphaned alias WAL claiming current schema");
+        let snap_orphan = durable_snapshot(&db_orphan);
+
+        let lock_orphan = acquire_external_writer_flock(&db_orphan);
+        let started = Instant::now();
+        let orphan_busy = FsqliteLedger::open(
+            &alias_orphan,
+            SchemaVersion::M0,
+            OpenOptions::default().with_busy_timeout(timeout),
+        )
+        .expect_err("orphaned alias WAL must not bypass cold-init lock when target is v0");
+        let elapsed = started.elapsed();
+        assert!(orphan_busy.is_busy(), "expected Busy, got {orphan_busy:?}");
+        assert!(orphan_busy.is_retryable());
+        assert_eq!(orphan_busy.context, "open.init");
+        assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+        assert_eq!(snap_orphan, durable_snapshot(&db_orphan));
+
+        drop(lock_orphan);
+        let orphan_existing_err = FsqliteLedger::open(
+            &alias_orphan,
+            SchemaVersion::M0,
+            OpenOptions::default()
+                .with_create_if_missing(false)
+                .with_busy_timeout(timeout),
+        )
+        .expect_err("create_if_missing=false must refuse v0 target despite orphaned alias WAL");
+        assert_eq!(orphan_existing_err.kind, LedgerRefusalKind::OpenFailed);
+        assert!(!orphan_existing_err.is_retryable());
+        assert_eq!(snap_orphan, durable_snapshot(&db_orphan));
+    }
+
+    // Part D: Downgraded/alien v0 store (pre-existing tables with user_version zeroed to 0)
+    // returns Busy under held lock, then refuses with non-retryable Integrity (no silent repair).
+    let db_alien = commit_single_run_store(
+        "alien-v0-schema-mismatch",
+        SchemaVersion::M0,
+        b"r:alien",
+        b"payload",
+    );
+    zero_user_version_in_store_and_wal(&db_alien);
+    let snap_alien = durable_snapshot(&db_alien);
+
+    let lock_alien = acquire_external_writer_flock(&db_alien);
+    let started = Instant::now();
+    let alien_busy = FsqliteLedger::open(
+        &db_alien,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("alien v0 under held lock must return Busy");
+    let elapsed = started.elapsed();
+    assert!(alien_busy.is_busy(), "expected Busy, got {alien_busy:?}");
+    assert!(alien_busy.is_retryable());
+    assert_eq!(alien_busy.context, "open.init");
+    assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3));
+    assert_eq!(snap_alien, durable_snapshot(&db_alien));
+
+    drop(lock_alien);
+    let alien_err = FsqliteLedger::open(
+        &db_alien,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("alien v0 with pre-existing objects must refuse without silent schema repair");
+    assert!(
+        alien_err.is_integrity(),
+        "expected Integrity for alien v0 SchemaMismatch, got {alien_err:?}"
+    );
+    assert!(!alien_err.is_retryable());
+}
+
+#[test]
+fn existing_only_open_refuses_missing_dangling_empty_and_preserves_initialized_readers() {
+    // 1. Missing target leaves zero files (not even `.frob-writer.lock`).
+    let missing = scratch_db("existing-only-missing");
+    let missing_dir = missing.parent().expect("missing parent");
+    let err = FsqliteLedger::open(
+        &missing,
+        SchemaVersion::M0,
+        OpenOptions::default().with_create_if_missing(false),
+    )
+    .expect_err("missing target must fail with create_if_missing=false");
+    assert_eq!(err.kind, LedgerRefusalKind::OpenFailed);
+    assert!(!err.is_retryable());
+    assert!(!missing.exists());
+    assert!(!sidecar_file(&missing, ".frob-writer.lock").exists());
+    assert_eq!(
+        fs::read_dir(missing_dir).expect("read dir").count(),
+        0,
+        "missing existing-only open must leave scratch dir empty"
+    );
+
+    // 2. Dangling symlink leaves zero files and keeps symlink untouched.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let db = scratch_db("existing-only-dangling");
+        let dir = db.parent().expect("dir");
+        let alias = dir.join("alias.db");
+        symlink("ledger.db", &alias).expect("create dangling symlink");
+
+        let err = FsqliteLedger::open(
+            &alias,
+            SchemaVersion::M0,
+            OpenOptions::default().with_create_if_missing(false),
+        )
+        .expect_err("dangling symlink must fail with create_if_missing=false");
+        assert_eq!(err.kind, LedgerRefusalKind::OpenFailed);
+        assert!(!err.is_retryable());
+        assert!(!db.exists());
+        assert!(!sidecar_file(&db, ".frob-writer.lock").exists());
+        assert!(!sidecar_file(&alias, ".frob-writer.lock").exists());
+        assert!(
+            fs::symlink_metadata(&alias)
+                .expect("symlink remains")
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    // 3. Empty 0-byte regular file is refused without mutating bytes.
+    let empty = scratch_db("existing-only-empty");
+    fs::write(&empty, []).expect("create empty 0-byte file");
+    let snap_empty = durable_snapshot(&empty);
+    let err = FsqliteLedger::open(
+        &empty,
+        SchemaVersion::M0,
+        OpenOptions::default().with_create_if_missing(false),
+    )
+    .expect_err("empty 0-byte file must fail with create_if_missing=false");
+    assert_eq!(err.kind, LedgerRefusalKind::OpenFailed);
+    assert!(!err.is_retryable());
+    assert_eq!(snap_empty, durable_snapshot(&empty));
+
+    // 4. Freshly initialized DB with live writer holding `.frob-writer.lock` still allows
+    //    existing-only readers to open promptly without waiting on `busy_timeout`.
+    let live = commit_single_run_store(
+        "existing-only-live-reader",
+        SchemaVersion::M0,
+        b"r:live-seed",
+        b"live-seed-val",
+    );
+    let mut writer =
+        FsqliteLedger::open(&live, SchemaVersion::M0, OpenOptions::default()).expect("open writer");
+    let mut txn = writer.begin().expect("hold writer lock");
+    txn.put(TableId::Run, b"r:uncommitted", b"hidden")
+        .expect("stage uncommitted row");
+
+    let reader_timeout = Duration::from_secs(2);
+    let started = Instant::now();
+    let reader = FsqliteLedger::open(
+        &live,
+        SchemaVersion::M0,
+        OpenOptions::default()
+            .with_create_if_missing(false)
+            .with_busy_timeout(reader_timeout),
+    )
+    .expect("existing-only reader must open promptly while live writer holds lock");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "initialized reader must not block on writer lock, elapsed={:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        reader
+            .get_committed(TableId::Run, b"r:live-seed")
+            .expect("read seed"),
+        Some(b"live-seed-val".to_vec())
+    );
+    assert_eq!(
+        reader
+            .get_committed(TableId::Run, b"r:uncommitted")
+            .expect("read uncommitted"),
+        None
+    );
+    drop(reader);
+    assert_eq!(txn.commit().expect("commit writer"), CommitSeq::new(2));
 }

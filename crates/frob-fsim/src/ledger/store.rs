@@ -21,7 +21,10 @@ use std::time::{Duration, Instant};
 use frob_core::canon::{self, CanonError, Canonical, Value as CanonValue};
 use frob_core::json::{self, Limits};
 use frob_core::stack::BUILT_UNDER;
-use fs_ledger::{ContentHash, ExtensionTable, Ledger as FsLedger, LedgerError};
+use fs_ledger::{
+    ContentHash, ExtensionTable, Ledger as FsLedger, LedgerError,
+    SCHEMA_VERSION as ENGINE_SCHEMA_VERSION,
+};
 
 use super::{
     CommitSeq, DurabilityConfig, IntegrityReport, LEDGER_SCHEMA_ID, Ledger, LedgerRefusal,
@@ -75,21 +78,127 @@ fn writer_lock_path(db_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn canonical_lock_key(db_path: &Path) -> PathBuf {
-    if let Ok(canon) = fs::canonicalize(db_path) {
-        return canon;
-    }
-    if let (Some(parent), Some(name)) = (db_path.parent(), db_path.file_name()) {
-        let parent_dir = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
+const MAX_SYMLINK_DEPTH: usize = 40;
+
+/// Resolve `db_path` to its canonical physical target path.
+///
+/// Uses `fs::canonicalize` directly on the fast path so every existing DB
+/// resolves in one OS lookup (preserving OS case normalization on
+/// case-insensitive filesystems). When the target does not yet exist,
+/// canonicalizes the existing parent directory and follows any trailing
+/// dangling symlink chain up to [`MAX_SYMLINK_DEPTH`] hops so direct and
+/// aliased cold openers contend on one `.frob-writer.lock` and share one
+/// SQLite WAL/SHM stem without creating alias-named sidecars.
+fn resolve_canonical_target(db_path: &Path) -> Result<PathBuf, LedgerRefusal> {
+    let mut current = db_path.to_path_buf();
+    for _ in 0..=MAX_SYMLINK_DEPTH {
+        match fs::canonicalize(&current) {
+            Ok(canonical) => return Ok(canonical),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(LedgerRefusal::io(
+                    "open.resolve_path",
+                    format!("canonicalize `{}`: {e}", current.display()),
+                ));
+            }
+        }
+
+        let Some(file_name) = current.file_name() else {
+            return Err(LedgerRefusal::open_failed(
+                "open.resolve_path",
+                format!("ledger path `{}` has no final file name", db_path.display()),
+                None,
+            ));
         };
-        if let Ok(canon_parent) = fs::canonicalize(parent_dir) {
-            return canon_parent.join(name);
+        let parent_dir = match current.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let canonical_parent = fs::canonicalize(parent_dir).map_err(|e| {
+            if e.kind() == ErrorKind::NotFound {
+                LedgerRefusal::open_failed(
+                    "open.resolve_path",
+                    format!(
+                        "parent directory `{}` of `{}` does not exist",
+                        parent_dir.display(),
+                        db_path.display()
+                    ),
+                    None,
+                )
+            } else {
+                LedgerRefusal::io(
+                    "open.resolve_path",
+                    format!("canonicalize parent `{}`: {e}", parent_dir.display()),
+                )
+            }
+        })?;
+        let candidate = canonical_parent.join(file_name);
+
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let target = fs::read_link(&candidate).map_err(|e| {
+                    LedgerRefusal::io(
+                        "open.resolve_path",
+                        format!("read symlink `{}`: {e}", candidate.display()),
+                    )
+                })?;
+                current = if target.is_absolute() {
+                    target
+                } else {
+                    canonical_parent.join(target)
+                };
+            }
+            Ok(_) => {
+                // Target appeared concurrently between canonicalize and metadata;
+                // loop once more so fs::canonicalize returns the OS-canonical path.
+                current = candidate;
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(candidate),
+            Err(e) => {
+                return Err(LedgerRefusal::io(
+                    "open.resolve_path",
+                    format!("inspect `{}`: {e}", candidate.display()),
+                ));
+            }
         }
     }
-    db_path.to_path_buf()
+
+    Err(LedgerRefusal::io(
+        "open.resolve_path",
+        format!(
+            "too many symbolic link hops (> {MAX_SYMLINK_DEPTH}) resolving `{}`",
+            db_path.display()
+        ),
+    ))
+}
+
+/// Shared overflow-safe wait deadline for a single `open` or `begin` call.
+///
+/// `until == None` represents an unbounded wait when `Instant::now().checked_add`
+/// overflows (for example `Duration::MAX`).
+#[derive(Clone, Copy)]
+struct LockDeadline {
+    until: Option<Instant>,
+    configured: Duration,
+}
+
+impl LockDeadline {
+    fn from_timeout(timeout: Duration) -> Self {
+        Self {
+            until: Instant::now().checked_add(timeout),
+            configured: timeout,
+        }
+    }
+
+    fn is_expired(self, now: Instant) -> bool {
+        self.until.is_some_and(|end| now >= end)
+    }
+
+    fn next_sleep(self, now: Instant) -> Duration {
+        const POLL: Duration = Duration::from_millis(5);
+        self.until
+            .map_or(POLL, |end| end.saturating_duration_since(now).min(POLL))
+    }
 }
 
 fn acquire_writer_lock(
@@ -98,7 +207,15 @@ fn acquire_writer_lock(
     timeout: Duration,
     context: &str,
 ) -> Result<WriterLockGuard, LedgerRefusal> {
-    let deadline = Instant::now() + timeout;
+    acquire_writer_lock_until(lock_path, key, LockDeadline::from_timeout(timeout), context)
+}
+
+fn acquire_writer_lock_until(
+    lock_path: &Path,
+    key: &Path,
+    deadline: LockDeadline,
+    context: &str,
+) -> Result<WriterLockGuard, LedgerRefusal> {
     loop {
         let inserted = {
             let mut guard = active_writers()
@@ -154,18 +271,19 @@ fn acquire_writer_lock(
             }
         }
 
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if deadline.is_expired(now) {
             return Err(LedgerRefusal::busy(
                 context,
                 format!(
                     "single-writer lock on `{}` remained held past busy_timeout ({} ms)",
                     key.display(),
-                    timeout.as_millis()
+                    deadline.configured.as_millis()
                 ),
                 None,
             ));
         }
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(deadline.next_sleep(now));
     }
 }
 
@@ -339,9 +457,24 @@ fn map_fs_ledger_err(context: &str, err: LedgerError) -> LedgerRefusal {
             u32::try_from(supported).unwrap_or(u32::MAX),
             Some(upstream),
         ),
-        LedgerError::Corrupt { detail, .. } => {
+        LedgerError::Corrupt { detail, .. }
+        | LedgerError::OpCorrupt { detail, .. }
+        | LedgerError::TuneCorrupt { detail, .. }
+        | LedgerError::InstanceIdentityCorrupt { detail } => {
             LedgerRefusal::integrity(context, detail, Some(upstream))
         }
+        LedgerError::SchemaMismatch {
+            claimed_version,
+            violations,
+        } => LedgerRefusal::integrity(
+            context,
+            format!(
+                "schema v{claimed_version} mismatch ({} violation(s)): {}",
+                violations.len(),
+                violations.join("; ")
+            ),
+            Some(upstream),
+        ),
         LedgerError::Open { detail, .. } => {
             if looks_like_corruption(&detail) {
                 LedgerRefusal::integrity(context, detail, Some(upstream))
@@ -424,7 +557,7 @@ fn read_be_u32(slice: &[u8]) -> u32 {
     u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]])
 }
 
-fn wal_checksum_step(data: &[u8], init: (u32, u32), big_endian: bool) -> (u32, u32) {
+pub(super) fn wal_checksum_step(data: &[u8], init: (u32, u32), big_endian: bool) -> (u32, u32) {
     let (mut s0, mut s1) = init;
     for chunk in data.as_chunks::<8>().0 {
         let w0 = if big_endian {
@@ -456,7 +589,27 @@ struct WalInspection {
     frames_checked: u64,
     saw_commit_frame: bool,
     uncommitted_after_commit: bool,
+    committed_page1_user_version: Option<i64>,
+    committed_page1_wal_format: Option<bool>,
     finding: Option<WalFinding>,
+}
+
+fn parse_sqlite_page1_header(page: &[u8]) -> Option<(i64, bool)> {
+    if page.len() < 100 || &page[0..16] != SQLITE_HEADER_MAGIC {
+        return None;
+    }
+    let raw_ps = u16::from_be_bytes([page[16], page[17]]);
+    let page_size = if raw_ps == 1 {
+        65536u32
+    } else {
+        u32::from(raw_ps)
+    };
+    if !is_valid_sqlite_page_size(page_size) {
+        return None;
+    }
+    let user_version = i64::from(i32::from_be_bytes([page[60], page[61], page[62], page[63]]));
+    let wal_format = page[18] == 2 && page[19] == 2;
+    Some((user_version, wal_format))
 }
 
 fn has_later_current_salt_commit_frame(
@@ -486,6 +639,8 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
         frames_checked: 0,
         saw_commit_frame: false,
         uncommitted_after_commit: false,
+        committed_page1_user_version: None,
+        committed_page1_wal_format: None,
         finding: None,
     };
     if wal_bytes.is_empty() {
@@ -546,6 +701,7 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
     let mut offset = WAL_HEADER_SIZE;
     let mut running = hdr_calc;
     let mut frame_index: u64 = 0;
+    let mut pending_page1: Option<(i64, bool)> = None;
 
     while wal_bytes.len().saturating_sub(offset) >= frame_size {
         let frame = &wal_bytes[offset..offset + frame_size];
@@ -616,9 +772,21 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
         }
 
         running = computed;
+        if page_no == 1 {
+            // Track committed page-1 header metadata only when a frame carries
+            // a valid SQLite header; a corrupt/unrecognized page-1 frame falls
+            // back to conservative uninitialized state so cold-init
+            // serialization is never bypassed.
+            pending_page1 =
+                parse_sqlite_page1_header(&frame[WAL_FRAME_HEADER_SIZE..]).or(Some((0, false)));
+        }
         if db_size_after_commit > 0 {
             out.saw_commit_frame = true;
             out.uncommitted_after_commit = false;
+            if let Some((uv, wf)) = pending_page1.take() {
+                out.committed_page1_user_version = Some(uv);
+                out.committed_page1_wal_format = Some(wf);
+            }
         } else {
             out.uncommitted_after_commit = true;
         }
@@ -634,10 +802,18 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
     out
 }
 
-fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
+enum MainHeaderState {
+    Missing,
+    Empty,
+    Partial { len: usize },
+    Invalid { detail: String },
+    Valid { user_version: i64, wal_format: bool },
+}
+
+fn inspect_sqlite_main_header(db_path: &Path) -> Result<MainHeaderState, LedgerRefusal> {
     let file = match File::open(db_path) {
         Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(MainHeaderState::Missing),
         Err(e) => {
             return Err(LedgerRefusal::io(
                 "sqlite.header",
@@ -653,28 +829,18 @@ fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
         )
     })?;
     if bytes.is_empty() {
-        return Ok(());
+        return Ok(MainHeaderState::Empty);
     }
     if bytes.len() < 100 {
-        return Err(LedgerRefusal::integrity(
-            "sqlite.header",
-            format!(
-                "database file `{}` is truncated ({} bytes < 100-byte SQLite header)",
-                db_path.display(),
-                bytes.len()
-            ),
-            None,
-        ));
+        return Ok(MainHeaderState::Partial { len: bytes.len() });
     }
     if &bytes[0..16] != SQLITE_HEADER_MAGIC {
-        return Err(LedgerRefusal::integrity(
-            "sqlite.header",
-            format!(
+        return Ok(MainHeaderState::Invalid {
+            detail: format!(
                 "database file `{}` failed SQLite magic header check",
                 db_path.display()
             ),
-            None,
-        ));
+        });
     }
     let raw_ps = u16::from_be_bytes([bytes[16], bytes[17]]);
     let page_size = if raw_ps == 1 {
@@ -683,10 +849,149 @@ fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
         u32::from(raw_ps)
     };
     if !is_valid_sqlite_page_size(page_size) {
-        return Err(LedgerRefusal::integrity(
+        return Ok(MainHeaderState::Invalid {
+            detail: format!(
+                "database file `{}` declares invalid page size {page_size}",
+                db_path.display()
+            ),
+        });
+    }
+    let user_version = i64::from(i32::from_be_bytes([
+        bytes[60], bytes[61], bytes[62], bytes[63],
+    ]));
+    let wal_format = bytes[18] == 2 && bytes[19] == 2;
+    Ok(MainHeaderState::Valid {
+        user_version,
+        wal_format,
+    })
+}
+
+fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
+    match inspect_sqlite_main_header(db_path)? {
+        MainHeaderState::Missing | MainHeaderState::Empty | MainHeaderState::Valid { .. } => Ok(()),
+        MainHeaderState::Partial { len } => Err(LedgerRefusal::integrity(
             "sqlite.header",
             format!(
-                "database file `{}` declares invalid page size {page_size}",
+                "database file `{}` is truncated ({len} bytes < 100-byte SQLite header)",
+                db_path.display()
+            ),
+            None,
+        )),
+        MainHeaderState::Invalid { detail } => {
+            Err(LedgerRefusal::integrity("sqlite.header", detail, None))
+        }
+    }
+}
+
+struct PreOpenInspection {
+    main: MainHeaderState,
+    report: RecoveryReport,
+    wal_findings: Vec<WalFinding>,
+    committed_wal_page1_user_version: Option<i64>,
+    committed_wal_page1_wal_format: Option<bool>,
+}
+
+impl PreOpenInspection {
+    fn effective_schema_state(&self) -> Option<(i64, bool)> {
+        match self.main {
+            MainHeaderState::Valid {
+                user_version,
+                wal_format,
+            } => {
+                let effective_uv = self
+                    .committed_wal_page1_user_version
+                    .unwrap_or(user_version);
+                // The pager chooses its initial journal mode from the main
+                // header. Even a committed WAL page 1 cannot make a pending
+                // journal-mode change safe to perform outside the writer lock.
+                let effective_wal =
+                    wal_format && self.committed_wal_page1_wal_format.unwrap_or(true);
+                Some((effective_uv, effective_wal))
+            }
+            MainHeaderState::Missing
+            | MainHeaderState::Empty
+            | MainHeaderState::Partial { .. }
+            | MainHeaderState::Invalid { .. } => None,
+        }
+    }
+
+    /// True iff on-disk headers prove the database already carries the current
+    /// (WAL-mode) or newer `fs-ledger` schema with clean WAL metadata, so
+    /// `FsLedger::open` can run read-only without blocking on a live writer.
+    ///
+    /// A committed WAL frame alone is NOT sufficient: `effective_user_version`
+    /// must actually be stamped (`>= ENGINE_SCHEMA_VERSION`) in the main header
+    /// or a committed WAL page-1 frame.
+    fn is_ready_for_lock_free_open(&self) -> bool {
+        self.wal_findings.is_empty()
+            && self.effective_schema_state().is_some_and(|(uv, wal)| {
+                (uv == ENGINE_SCHEMA_VERSION && wal) || uv > ENGINE_SCHEMA_VERSION
+            })
+    }
+
+    /// True iff no `fs-ledger` schema version has been stamped on disk yet.
+    fn is_uninitialized(&self) -> bool {
+        match self.main {
+            MainHeaderState::Missing | MainHeaderState::Empty => true,
+            MainHeaderState::Valid { .. } => {
+                self.effective_schema_state().is_some_and(|(uv, _)| uv == 0)
+            }
+            MainHeaderState::Partial { .. } | MainHeaderState::Invalid { .. } => false,
+        }
+    }
+}
+
+fn confirm_no_pre_open_corruption(
+    inspection: &PreOpenInspection,
+    db_path: &Path,
+) -> Result<(), LedgerRefusal> {
+    match &inspection.main {
+        MainHeaderState::Partial { len } => {
+            return Err(LedgerRefusal::integrity(
+                "sqlite.header",
+                format!(
+                    "database file `{}` is truncated ({len} bytes < 100-byte SQLite header)",
+                    db_path.display()
+                ),
+                None,
+            ));
+        }
+        MainHeaderState::Invalid { detail } => {
+            return Err(LedgerRefusal::integrity(
+                "sqlite.header",
+                detail.clone(),
+                None,
+            ));
+        }
+        MainHeaderState::Missing | MainHeaderState::Empty | MainHeaderState::Valid { .. } => {}
+    }
+    let fatal: Vec<&str> = inspection
+        .wal_findings
+        .iter()
+        .filter(|f| f.fatal_on_open)
+        .map(|f| f.detail.as_str())
+        .collect();
+    if !fatal.is_empty() {
+        return Err(LedgerRefusal::integrity(
+            "open.wal_integrity",
+            format!("confirmed WAL corruption before open: {}", fatal.join("; ")),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_pre_open_under_lock(
+    inspection: &PreOpenInspection,
+    db_path: &Path,
+    create_if_missing: bool,
+) -> Result<(), LedgerRefusal> {
+    confirm_no_pre_open_corruption(inspection, db_path)?;
+    if !create_if_missing && inspection.is_uninitialized() {
+        return Err(LedgerRefusal::open_failed(
+            "open",
+            format!(
+                "ledger `{}` is not initialized and create_if_missing is false",
                 db_path.display()
             ),
             None,
@@ -695,22 +1000,22 @@ fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
     Ok(())
 }
 
-struct PreOpenInspection {
-    report: RecoveryReport,
-    wal_findings: Vec<WalFinding>,
-}
-
-fn inspect_recovery_before_open(db_path: &Path) -> Result<PreOpenInspection, LedgerRefusal> {
-    if !db_path.exists() {
+fn inspect_on_disk_before_open(
+    raw_path: &Path,
+    target_path: &Path,
+) -> Result<PreOpenInspection, LedgerRefusal> {
+    let main = inspect_sqlite_main_header(target_path)?;
+    if matches!(main, MainHeaderState::Missing) {
         return Ok(PreOpenInspection {
+            main,
             report: RecoveryReport::Clean,
             wal_findings: Vec::new(),
+            committed_wal_page1_user_version: None,
+            committed_wal_page1_wal_format: None,
         });
     }
-    validate_sqlite_main_header(db_path)?;
 
-    let canonical = canonical_lock_key(db_path);
-    let (primary_base, alias_base) = sidecar_bases(db_path, &canonical);
+    let (primary_base, alias_base) = sidecar_bases(raw_path, target_path);
 
     // Record rollback-journal recovery state, but never skip WAL inspection:
     // a rollback journal must not hide committed WAL corruption.
@@ -723,6 +1028,9 @@ fn inspect_recovery_before_open(db_path: &Path) -> Result<PreOpenInspection, Led
     });
 
     let mut wal_findings = Vec::new();
+    let mut committed_wal_page1_user_version = None;
+    let mut committed_wal_page1_wal_format = None;
+    let engine_wal = sidecar_path(primary_base, "-wal");
     for suffix in ["-wal", ".fsqlite-wal"] {
         for_each_sidecar(primary_base, alias_base, suffix, |wal| {
             let bytes = match fs::read(wal) {
@@ -740,6 +1048,14 @@ fn inspect_recovery_before_open(db_path: &Path) -> Result<PreOpenInspection, Led
                 if let Some(finding) = insp.finding {
                     wal_findings.push(finding);
                 }
+                // Only `<target>-wal` is opened by FrankenSQLite
+                // (`fsqlite-core/src/connection.rs::wal_path_for_db_path`);
+                // never trust page-1 schema metadata from `.fsqlite-wal` or an
+                // alias-named sidecar for lock-free / initialized decisions.
+                if wal == engine_wal.as_path() && insp.committed_page1_user_version.is_some() {
+                    committed_wal_page1_user_version = insp.committed_page1_user_version;
+                    committed_wal_page1_wal_format = insp.committed_page1_wal_format;
+                }
                 if insp.uncommitted_after_commit {
                     report = RecoveryReport::RolledBackIncompleteTxn;
                 } else if insp.saw_commit_frame && report == RecoveryReport::Clean {
@@ -751,9 +1067,34 @@ fn inspect_recovery_before_open(db_path: &Path) -> Result<PreOpenInspection, Led
     }
 
     Ok(PreOpenInspection {
+        main,
         report,
         wal_findings,
+        committed_wal_page1_user_version,
+        committed_wal_page1_wal_format,
     })
+}
+
+fn validate_existing_header(
+    inner: &FsLedger,
+    raw_header: &str,
+    schema: SchemaVersion,
+) -> Result<u64, LedgerRefusal> {
+    let (stored_schema, _receipt) = parse_header_doc(raw_header)?;
+    if stored_schema > schema.as_u32() {
+        return Err(LedgerRefusal::newer_schema(
+            stored_schema,
+            schema.as_u32(),
+            None,
+        ));
+    }
+    match inner
+        .get_extension(ExtensionTable::Requirements, CONTROL_COMMIT_SEQ_KEY)
+        .map_err(|e| map_fs_ledger_err("open.read_commit_seq", e))?
+    {
+        Some(raw_seq) => parse_commit_seq_doc(&raw_seq),
+        None => Ok(0),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -813,72 +1154,79 @@ impl FsqliteLedger {
             ));
         }
 
-        let existed = path.exists();
-        if !existed && !opts.create_if_missing {
-            return Err(LedgerRefusal::open_failed(
-                "open",
-                format!(
-                    "ledger `{}` does not exist and create_if_missing is false",
-                    path.display()
-                ),
-                None,
-            ));
-        }
+        let deadline = LockDeadline::from_timeout(opts.busy_timeout);
 
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-            && !parent.exists()
-        {
-            if opts.create_if_missing {
-                fs::create_dir_all(parent).map_err(|e| {
-                    LedgerRefusal::io(
+        // Fast path: one `fs::canonicalize` resolves every existing DB (and live
+        // symlink, preserving OS case) without redundant `metadata`/`parent`
+        // lookups. Only on ENOENT do we create missing parents (if permitted)
+        // and resolve trailing dangling symlinks.
+        let lock_key = match fs::canonicalize(path) {
+            Ok(canonical) => canonical,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if !opts.create_if_missing {
+                    return Err(LedgerRefusal::open_failed(
                         "open",
-                        format!("create parent directory `{}`: {e}", parent.display()),
-                    )
-                })?;
-            } else {
-                return Err(LedgerRefusal::open_failed(
+                        format!(
+                            "ledger `{}` does not exist and create_if_missing is false",
+                            path.display()
+                        ),
+                        None,
+                    ));
+                }
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                    && !parent.exists()
+                {
+                    fs::create_dir_all(parent).map_err(|e| {
+                        LedgerRefusal::io(
+                            "open",
+                            format!("create parent directory `{}`: {e}", parent.display()),
+                        )
+                    })?;
+                }
+                resolve_canonical_target(path)?
+            }
+            Err(e) => {
+                return Err(LedgerRefusal::io(
                     "open",
-                    format!("parent directory `{}` does not exist", parent.display()),
-                    None,
+                    format!("inspect ledger path `{}`: {e}", path.display()),
                 ));
             }
-        }
+        };
+        let target_path_str = lock_key.to_str().ok_or_else(|| {
+            LedgerRefusal::invalid_input("open", "resolved ledger path must be valid UTF-8")
+        })?;
+        let lock_path = writer_lock_path(&lock_key);
 
         // 1. Inspect existing on-disk header & WAL before opening (zero writes).
-        //    When lock-free inspection sees WAL corruption findings, re-verify
-        //    under the single-writer lock before handing the ledger to the
-        //    engine so an active writer mid-commit is never misclassified as
-        //    corruption, while confirmed invalid full WAL headers and corrupted
-        //    committed WAL frames are refused as non-retryable Integrity before
-        //    opening can truncate or initialize durable data.
-        let mut inspection = inspect_recovery_before_open(path)?;
-        if !inspection.wal_findings.is_empty() {
-            let verify_key = canonical_lock_key(path);
-            let verify_lock_path = writer_lock_path(&verify_key);
-            let _verify_guard = acquire_writer_lock(
-                &verify_lock_path,
-                &verify_key,
-                opts.busy_timeout,
-                "open.wal_verify",
-            )?;
-            inspection = inspect_recovery_before_open(path)?;
-            let fatal: Vec<&str> = inspection
-                .wal_findings
-                .iter()
-                .filter(|f| f.fatal_on_open)
-                .map(|f| f.detail.as_str())
-                .collect();
-            if !fatal.is_empty() {
-                return Err(LedgerRefusal::integrity(
-                    "open.wal_integrity",
-                    format!("confirmed WAL corruption before open: {}", fatal.join("; ")),
-                    None,
-                ));
-            }
+        //    An already-initialized WAL database at the current (or newer)
+        //    `fs-ledger` schema with clean WAL opens lock-free so readers never
+        //    block behind a live writer. Any missing, empty, partially written,
+        //    v0, older-schema, non-WAL, or WAL-suspect state serializes under
+        //    the single-writer lock first so concurrent cold openers never race
+        //    inside `FsLedger::open` or misclassify in-flight creation bytes as
+        //    corruption, while confirmed corruption is refused as non-retryable
+        //    Integrity before opening can truncate or initialize durable data.
+        let mut inspection = inspect_on_disk_before_open(path, &lock_key)?;
+        let mut needs_cold_lock = !inspection.is_ready_for_lock_free_open();
+        if needs_cold_lock {
+            let lock_context = if !inspection.wal_findings.is_empty() {
+                "open.wal_verify"
+            } else {
+                "open.init"
+            };
+            let verify_guard =
+                acquire_writer_lock_until(&lock_path, &lock_key, deadline, lock_context)?;
+            inspection = inspect_on_disk_before_open(path, &lock_key)?;
+            validate_pre_open_under_lock(&inspection, path, opts.create_if_missing)?;
+            needs_cold_lock = !inspection.is_ready_for_lock_free_open();
+            // Always release the writer lock before invoking the recovery
+            // checkpoint callback (`recover-kill` pauses indefinitely there).
+            drop(verify_guard);
         }
-        let recovered = inspection.report;
-        let pre_open_wal_findings: Vec<String> = inspection
+
+        let mut recovered = inspection.report;
+        let mut pre_open_wal_findings: Vec<String> = inspection
             .wal_findings
             .into_iter()
             .map(|f| f.detail)
@@ -886,17 +1234,34 @@ impl FsqliteLedger {
         checkpoint(recovered)
             .map_err(|e| LedgerRefusal::io("open.recovery_checkpoint", e.to_string()))?;
 
+        // Re-acquire the single-writer lock when this open still needs to
+        // create or migrate the underlying database, holding it across both
+        // `FsLedger::open` and M0 header publication.
+        let mut init_guard = if needs_cold_lock {
+            let guard = acquire_writer_lock_until(&lock_path, &lock_key, deadline, "open.init")?;
+            let refreshed = inspect_on_disk_before_open(path, &lock_key)?;
+            validate_pre_open_under_lock(&refreshed, path, opts.create_if_missing)?;
+            let ready = refreshed.is_ready_for_lock_free_open();
+            recovered = refreshed.report;
+            pre_open_wal_findings = refreshed
+                .wal_findings
+                .into_iter()
+                .map(|f| f.detail)
+                .collect();
+            if ready {
+                // Another initializer completed while `checkpoint` ran.
+                drop(guard);
+                None
+            } else {
+                Some(guard)
+            }
+        } else {
+            None
+        };
+
         // 2. Open underlying FrankenSQLite-backed ledger (refuses newer engine
         //    `PRAGMA user_version` BEFORE applying pragmas or migrating).
-        let inner = FsLedger::open(path_str).map_err(|e| map_fs_ledger_err("open", e))?;
-
-        let lock_key = canonical_lock_key(path);
-        // A file symlink gives the same database a different caller-visible name.
-        // Use the resolved identity for the OS lock too: the process-local writer
-        // set alone cannot exclude another process opening the symlink spelling.
-        // Resolve after open so a newly created database has the same identity as
-        // later opens (including paths through a symlinked parent directory).
-        let lock_path = writer_lock_path(&lock_key);
+        let inner = FsLedger::open(target_path_str).map_err(|e| map_fs_ledger_err("open", e))?;
 
         // 3. Read our M0 header READ-ONLY before writing anything.
         //    If the file holds a newer SchemaVersion, refuse immediately with
@@ -906,46 +1271,41 @@ impl FsqliteLedger {
             .map_err(|e| map_fs_ledger_err("open.read_header", e))?;
 
         let cached_commit_seq = if let Some(raw_header) = existing_header {
-            let (stored_schema, _receipt) = parse_header_doc(&raw_header)?;
-            if stored_schema > schema.as_u32() {
-                return Err(LedgerRefusal::newer_schema(
-                    stored_schema,
-                    schema.as_u32(),
+            validate_existing_header(&inner, &raw_header, schema)?
+        } else {
+            // Brand-new ledger initialization (or completing M0 header after a
+            // peer finished engine schema init): hold the single-writer lock
+            // while stamping M0 header and commit_seq = 0 atomically. Reuse
+            // `init_guard` when already held from cold open to avoid
+            // self-deadlock.
+            let acquired_here = init_guard.is_none();
+            if acquired_here {
+                init_guard = Some(acquire_writer_lock_until(
+                    &lock_path,
+                    &lock_key,
+                    deadline,
+                    "open.init",
+                )?);
+            }
+            // Re-check after acquiring lock in case a concurrent initializer raced.
+            let rechecked_header = if acquired_here {
+                inner
+                    .get_extension(ExtensionTable::Requirements, CONTROL_HEADER_KEY)
+                    .map_err(|e| map_fs_ledger_err("open.recheck_header", e))?
+            } else {
+                None
+            };
+            if let Some(raw_header) = rechecked_header {
+                validate_existing_header(&inner, &raw_header, schema)?
+            } else if !opts.create_if_missing {
+                return Err(LedgerRefusal::open_failed(
+                    "open.init",
+                    format!(
+                        "ledger `{}` is missing its M0 header and create_if_missing is false",
+                        path.display()
+                    ),
                     None,
                 ));
-            }
-            match inner
-                .get_extension(ExtensionTable::Requirements, CONTROL_COMMIT_SEQ_KEY)
-                .map_err(|e| map_fs_ledger_err("open.read_commit_seq", e))?
-            {
-                Some(raw_seq) => parse_commit_seq_doc(&raw_seq)?,
-                None => 0,
-            }
-        } else {
-            // Brand-new ledger initialization: briefly hold the single-writer lock
-            // while stamping M0 header and commit_seq = 0 atomically.
-            let _init_guard =
-                acquire_writer_lock(&lock_path, &lock_key, opts.busy_timeout, "open.init")?;
-            // Re-check after acquiring lock in case a concurrent initializer raced.
-            if let Some(raw_header) = inner
-                .get_extension(ExtensionTable::Requirements, CONTROL_HEADER_KEY)
-                .map_err(|e| map_fs_ledger_err("open.recheck_header", e))?
-            {
-                let (stored_schema, _receipt) = parse_header_doc(&raw_header)?;
-                if stored_schema > schema.as_u32() {
-                    return Err(LedgerRefusal::newer_schema(
-                        stored_schema,
-                        schema.as_u32(),
-                        None,
-                    ));
-                }
-                match inner
-                    .get_extension(ExtensionTable::Requirements, CONTROL_COMMIT_SEQ_KEY)
-                    .map_err(|e| map_fs_ledger_err("open.read_commit_seq", e))?
-                {
-                    Some(raw_seq) => parse_commit_seq_doc(&raw_seq)?,
-                    None => 0,
-                }
             } else {
                 let receipt = opts
                     .creation_receipt
@@ -993,6 +1353,7 @@ impl FsqliteLedger {
                 0
             }
         };
+        drop(init_guard);
 
         Ok(Self {
             inner,
@@ -1177,6 +1538,18 @@ impl FsqliteLedger {
     pub const fn ledger_schema(&self) -> &'static str {
         LEDGER_SCHEMA_ID
     }
+
+    #[cfg(test)]
+    pub(super) fn read_control_header(&self) -> Result<(u32, String), LedgerRefusal> {
+        let raw = self
+            .inner
+            .get_extension(ExtensionTable::Requirements, CONTROL_HEADER_KEY)
+            .map_err(|e| map_fs_ledger_err("test.read_header", e))?
+            .ok_or_else(|| {
+                LedgerRefusal::integrity("test.read_header", "missing M0 control header", None)
+            })?;
+        parse_header_doc(&raw)
+    }
 }
 
 impl Ledger for FsqliteLedger {
@@ -1337,6 +1710,86 @@ impl Drop for Txn<'_> {
             let _ = self.ledger.inner.rollback();
         }
     }
+}
+
+#[cfg(test)]
+pub(super) const TEST_ENGINE_SCHEMA_VERSION: i64 = ENGINE_SCHEMA_VERSION;
+
+#[cfg(test)]
+pub(super) fn test_sqlite_header_page(
+    page_size: usize,
+    user_version: i32,
+    wal_format: bool,
+) -> Vec<u8> {
+    let mut page = vec![0u8; page_size];
+    page[0..16].copy_from_slice(SQLITE_HEADER_MAGIC);
+    let raw_ps = if page_size == 65536 {
+        1u16
+    } else {
+        u16::try_from(page_size).expect("valid SQLite page size fits u16")
+    };
+    page[16..18].copy_from_slice(&raw_ps.to_be_bytes());
+    let mode_byte = if wal_format { 2u8 } else { 1u8 };
+    page[18] = mode_byte;
+    page[19] = mode_byte;
+    page[21..24].copy_from_slice(&[64, 32, 32]);
+    page[24..28].copy_from_slice(&1u32.to_be_bytes());
+    page[28..32].copy_from_slice(&1u32.to_be_bytes());
+    page[44..48].copy_from_slice(&4u32.to_be_bytes());
+    page[56..60].copy_from_slice(&1u32.to_be_bytes());
+    page[60..64].copy_from_slice(&user_version.to_be_bytes());
+    page[92..96].copy_from_slice(&1u32.to_be_bytes());
+    page[96..100].copy_from_slice(&3_052_000u32.to_be_bytes());
+    page[100] = 0x0D;
+    let cell_off = if page_size >= 65536 {
+        0u16
+    } else {
+        u16::try_from(page_size).expect("valid SQLite page size fits u16")
+    };
+    page[105..107].copy_from_slice(&cell_off.to_be_bytes());
+    page
+}
+
+#[cfg(test)]
+pub(super) fn test_wal_with_pages(
+    page_size: usize,
+    salt1: u32,
+    salt2: u32,
+    frames: &[(u32, u32, &[u8])],
+) -> Vec<u8> {
+    let page_size_u32 = u32::try_from(page_size).expect("valid SQLite page size fits u32");
+    let mut hdr = [0u8; WAL_HEADER_SIZE];
+    hdr[0..4].copy_from_slice(&WAL_MAGIC_LE.to_be_bytes());
+    hdr[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
+    hdr[8..12].copy_from_slice(&page_size_u32.to_be_bytes());
+    hdr[12..16].copy_from_slice(&1u32.to_be_bytes());
+    hdr[16..20].copy_from_slice(&salt1.to_be_bytes());
+    hdr[20..24].copy_from_slice(&salt2.to_be_bytes());
+    let hdr_cksum = wal_checksum_step(&hdr[0..24], (0, 0), false);
+    hdr[24..28].copy_from_slice(&hdr_cksum.0.to_be_bytes());
+    hdr[28..32].copy_from_slice(&hdr_cksum.1.to_be_bytes());
+
+    let frame_size = WAL_FRAME_HEADER_SIZE + page_size;
+    let mut wal = Vec::with_capacity(WAL_HEADER_SIZE + frames.len() * frame_size);
+    wal.extend_from_slice(&hdr);
+
+    let mut running = hdr_cksum;
+    for &(page_no, db_size_after_commit, page_bytes) in frames {
+        assert_eq!(page_bytes.len(), page_size);
+        let mut frame = vec![0u8; frame_size];
+        frame[0..4].copy_from_slice(&page_no.to_be_bytes());
+        frame[4..8].copy_from_slice(&db_size_after_commit.to_be_bytes());
+        frame[8..12].copy_from_slice(&salt1.to_be_bytes());
+        frame[12..16].copy_from_slice(&salt2.to_be_bytes());
+        frame[WAL_FRAME_HEADER_SIZE..].copy_from_slice(page_bytes);
+        let step1 = wal_checksum_step(&frame[0..8], running, false);
+        let computed = wal_checksum_step(&frame[WAL_FRAME_HEADER_SIZE..], step1, false);
+        frame[16..20].copy_from_slice(&computed.0.to_be_bytes());
+        frame[20..24].copy_from_slice(&computed.1.to_be_bytes());
+        running = computed;
+        wal.extend_from_slice(&frame);
+    }
+    wal
 }
 
 #[cfg(test)]
@@ -1629,5 +2082,322 @@ mod tests {
             !checkpoint_called,
             "recovery checkpoint must not fire when open refuses fatal WAL corruption"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_canonical_target_handles_dangling_symlinks_chains_and_loops() {
+        use std::os::unix::fs::symlink;
+
+        let db = scratch_file("resolve-target");
+        let dir = db.parent().expect("scratch dir");
+        let direct = dir.join("ledger.db");
+        let alias = dir.join("alias.db");
+        let alias_chain = dir.join("alias2.db");
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).expect("create sub");
+        let link_dir = dir.join("link_sub");
+        let sub_up_alias = sub.join("up_alias.db");
+
+        symlink("ledger.db", &alias).expect("dangling relative symlink");
+        symlink("alias.db", &alias_chain).expect("chained dangling symlink");
+        symlink("sub", &link_dir).expect("parent dir symlink");
+        symlink("../ledger.db", &sub_up_alias).expect("parent-traversal dangling symlink");
+
+        let expected = resolve_canonical_target(&direct).expect("resolve direct");
+        assert_eq!(
+            resolve_canonical_target(&alias).expect("resolve dangling alias"),
+            expected
+        );
+        assert_eq!(
+            resolve_canonical_target(&alias_chain).expect("resolve chained dangling alias"),
+            expected
+        );
+        assert_eq!(
+            resolve_canonical_target(&sub_up_alias).expect("resolve up-alias"),
+            expected
+        );
+        assert_eq!(
+            resolve_canonical_target(&link_dir.join("up_alias.db"))
+                .expect("resolve through symlinked parent dir"),
+            expected
+        );
+
+        // Existing target takes the direct fs::canonicalize fast path and matches.
+        fs::write(&direct, []).expect("create direct file");
+        assert_eq!(
+            resolve_canonical_target(&alias).expect("resolve live alias"),
+            expected
+        );
+
+        let loop_a = dir.join("loop_a.db");
+        let loop_b = dir.join("loop_b.db");
+        symlink("loop_b.db", &loop_a).expect("loop a");
+        symlink("loop_a.db", &loop_b).expect("loop b");
+        let loop_err = resolve_canonical_target(&loop_a).expect_err("symlink loop must fail");
+        assert_eq!(loop_err.context, "open.resolve_path");
+        assert!(!loop_err.is_retryable());
+
+        let missing_parent_up = dir.join("no_such_dir").join("..").join("ledger.db");
+        let up_err = resolve_canonical_target(&missing_parent_up)
+            .expect_err("traversing parent of missing component must fail");
+        assert_eq!(up_err.context, "open.resolve_path");
+        assert!(!up_err.is_retryable());
+    }
+
+    #[test]
+    fn wal_commit_alone_does_not_prove_initialized_user_schema() {
+        const PAGE_SIZE: usize = 512;
+        let salt1 = 0x1020_3040u32;
+        let salt2 = 0x5060_7080u32;
+        let cur_uv = i32::try_from(ENGINE_SCHEMA_VERSION).expect("schema version fits i32");
+        let page1_v0 = test_sqlite_header_page(PAGE_SIZE, 0, true);
+        let page1_cur = test_sqlite_header_page(PAGE_SIZE, cur_uv, true);
+        let page2_data = [0x42u8; PAGE_SIZE];
+
+        let inspect_with_wal = |main: MainHeaderState, wal_bytes: &[u8]| {
+            let insp = inspect_wal_bytes(wal_bytes, "-wal");
+            PreOpenInspection {
+                main,
+                report: if insp.uncommitted_after_commit {
+                    RecoveryReport::RolledBackIncompleteTxn
+                } else if insp.saw_commit_frame {
+                    RecoveryReport::ReplayedLog
+                } else {
+                    RecoveryReport::Clean
+                },
+                wal_findings: insp.finding.into_iter().collect(),
+                committed_wal_page1_user_version: insp.committed_page1_user_version,
+                committed_wal_page1_wal_format: insp.committed_page1_wal_format,
+            }
+        };
+
+        // 1. Committed WAL frame touching only page 2 leaves user_version == 0.
+        let wal_page2_only = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(2, 2, &page2_data)]);
+        let state_p2 = inspect_with_wal(
+            MainHeaderState::Valid {
+                user_version: 0,
+                wal_format: true,
+            },
+            &wal_page2_only,
+        );
+        assert_eq!(state_p2.report, RecoveryReport::ReplayedLog);
+        assert_eq!(state_p2.committed_wal_page1_user_version, None);
+        assert!(!state_p2.is_ready_for_lock_free_open());
+        assert!(state_p2.is_uninitialized());
+
+        // 2. Committed WAL frame on page 1 still stamped user_version == 0.
+        let wal_p1_v0 = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(1, 1, &page1_v0)]);
+        let state_p1_v0 = inspect_with_wal(
+            MainHeaderState::Valid {
+                user_version: 0,
+                wal_format: true,
+            },
+            &wal_p1_v0,
+        );
+        assert_eq!(state_p1_v0.committed_wal_page1_user_version, Some(0));
+        assert!(!state_p1_v0.is_ready_for_lock_free_open());
+        assert!(state_p1_v0.is_uninitialized());
+
+        // 3. Uncommitted WAL frame (db_size == 0) stamping ENGINE_SCHEMA_VERSION must NOT count.
+        let wal_uncommitted = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(1, 0, &page1_cur)]);
+        let state_uncommitted = inspect_with_wal(
+            MainHeaderState::Valid {
+                user_version: 0,
+                wal_format: true,
+            },
+            &wal_uncommitted,
+        );
+        assert_eq!(state_uncommitted.committed_wal_page1_user_version, None);
+        assert!(!state_uncommitted.is_ready_for_lock_free_open());
+
+        // 4. Committed WAL frame stamping ENGINE_SCHEMA_VERSION + WAL format proves initialized,
+        //    even if followed by an uncommitted v0 page-1 frame.
+        let wal_committed_then_uncommitted = test_wal_with_pages(
+            PAGE_SIZE,
+            salt1,
+            salt2,
+            &[(1, 1, &page1_cur), (1, 0, &page1_v0)],
+        );
+        let state_ready = inspect_with_wal(
+            MainHeaderState::Valid {
+                user_version: 0,
+                wal_format: true,
+            },
+            &wal_committed_then_uncommitted,
+        );
+        assert_eq!(
+            state_ready.committed_wal_page1_user_version,
+            Some(ENGINE_SCHEMA_VERSION)
+        );
+        assert!(state_ready.is_ready_for_lock_free_open());
+        assert!(!state_ready.is_uninitialized());
+
+        let needs_mode_change = inspect_with_wal(
+            MainHeaderState::Valid {
+                user_version: 0,
+                wal_format: false,
+            },
+            &wal_committed_then_uncommitted,
+        );
+        assert_eq!(
+            needs_mode_change.effective_schema_state(),
+            Some((ENGINE_SCHEMA_VERSION, false))
+        );
+        assert!(!needs_mode_change.is_ready_for_lock_free_open());
+        assert!(!needs_mode_change.is_uninitialized());
+
+        // 5. Rollback-journal format at current version still serializes WAL upgrade;
+        //    negative user_version is never treated as initialized.
+        let non_wal = PreOpenInspection {
+            main: MainHeaderState::Valid {
+                user_version: ENGINE_SCHEMA_VERSION,
+                wal_format: false,
+            },
+            report: RecoveryReport::Clean,
+            wal_findings: Vec::new(),
+            committed_wal_page1_user_version: None,
+            committed_wal_page1_wal_format: None,
+        };
+        assert!(!non_wal.is_ready_for_lock_free_open());
+        assert!(!non_wal.is_uninitialized());
+
+        let neg_uv = PreOpenInspection {
+            main: MainHeaderState::Valid {
+                user_version: -1,
+                wal_format: true,
+            },
+            report: RecoveryReport::Clean,
+            wal_findings: Vec::new(),
+            committed_wal_page1_user_version: None,
+            committed_wal_page1_wal_format: None,
+        };
+        assert!(!neg_uv.is_ready_for_lock_free_open());
+        assert!(!neg_uv.is_uninitialized());
+    }
+
+    #[test]
+    fn engine_schema_without_m0_respects_an_independent_initializer() {
+        use crate::ledger::LedgerRefusalKind;
+
+        let db = scratch_file("engine-before-m0");
+        let key = resolve_canonical_target(&db).expect("canonical target");
+        // Hold only the OS lock, outside this process's active_writers set.
+        let lock = File::create_new(writer_lock_path(&key)).expect("new writer lock");
+        lock.try_lock().expect("independent initializer");
+        let engine = FsLedger::open(key.to_str().expect("UTF-8 path")).expect("engine schema");
+        let state = inspect_on_disk_before_open(&db, &key).expect("inspect engine");
+        assert!(state.is_ready_for_lock_free_open());
+
+        let options = OpenOptions::default().with_busy_timeout(Duration::ZERO);
+        for create in [false, true] {
+            let err = FsqliteLedger::open(
+                &db,
+                SchemaVersion::M0,
+                options.clone().with_create_if_missing(create),
+            )
+            .expect_err("an engine schema alone does not authorize M0 publication");
+            assert_eq!(err.kind, LedgerRefusalKind::Busy);
+            assert_eq!(err.context, "open.init");
+            assert!(err.is_retryable());
+        }
+        for key in [CONTROL_HEADER_KEY, CONTROL_COMMIT_SEQ_KEY] {
+            assert!(
+                engine
+                    .get_extension(ExtensionTable::Requirements, key)
+                    .expect("read M0 metadata")
+                    .is_none()
+            );
+        }
+        drop(engine);
+        drop(lock);
+
+        let existing = options.clone().with_create_if_missing(false);
+        let err = FsqliteLedger::open(&db, SchemaVersion::M0, existing.clone())
+            .expect_err("existing-only open must not fill in a missing M0 header");
+        assert_eq!(err.kind, LedgerRefusalKind::OpenFailed);
+        assert_eq!(err.context, "open.init");
+        let mut initialized =
+            FsqliteLedger::open(&db, SchemaVersion::M0, options).expect("publish M0");
+        let held = initialized.begin().expect("hold live writer");
+        let reader = FsqliteLedger::open(&db, SchemaVersion::M0, existing)
+            .expect("readers need no writer lock after publication");
+        assert_eq!(reader.latest_commit_seq().expect("seq"), CommitSeq::new(0));
+        drop(held);
+    }
+
+    #[test]
+    fn open_recovery_checkpoint_never_holds_writer_lock_and_skips_partial_header() {
+        // Part A: Cold open invokes checkpoint without holding `.frob-writer.lock`,
+        //         and Duration::MAX busy_timeout never overflows Instant arithmetic.
+        let max_deadline = LockDeadline::from_timeout(Duration::MAX);
+        assert!(!max_deadline.is_expired(Instant::now()));
+        assert_eq!(
+            max_deadline.next_sleep(Instant::now()),
+            Duration::from_millis(5)
+        );
+
+        let db = scratch_file("recovery-checkpoint-unlocked");
+        let lock_key = resolve_canonical_target(&db).expect("resolve target");
+        let lock_path = writer_lock_path(&lock_key);
+        let mut cold_probe_acquired = false;
+        let fresh = FsqliteLedger::open_with_recovery_checkpoint(
+            &db,
+            SchemaVersion::M0,
+            OpenOptions::default().with_busy_timeout(Duration::MAX),
+            |report| {
+                assert_eq!(report, RecoveryReport::Clean);
+                let probe =
+                    acquire_writer_lock(&lock_path, &lock_key, Duration::ZERO, "test.cold_probe")
+                        .expect("writer lock must NOT be held during cold recovery checkpoint");
+                drop(probe);
+                cold_probe_acquired = true;
+                Ok(())
+            },
+        )
+        .expect("cold checkpoint open with Duration::MAX");
+        assert!(cold_probe_acquired);
+        drop(fresh);
+
+        // Part B: Initialized reopen invokes checkpoint without holding `.frob-writer.lock`.
+        let mut warm_probe_acquired = false;
+        let warm = FsqliteLedger::open_with_recovery_checkpoint(
+            &db,
+            SchemaVersion::M0,
+            OpenOptions::default(),
+            |_| {
+                let probe =
+                    acquire_writer_lock(&lock_path, &lock_key, Duration::ZERO, "test.warm_probe")
+                        .expect("writer lock must NOT be held during warm recovery checkpoint");
+                drop(probe);
+                warm_probe_acquired = true;
+                Ok(())
+            },
+        )
+        .expect("warm checkpoint open");
+        assert!(warm_probe_acquired);
+        drop(warm);
+
+        // Part C: Confirmed partial (<100-byte) header refuses as Integrity BEFORE checkpoint.
+        let db_partial = scratch_file("recovery-checkpoint-partial");
+        let mut partial = [0u8; 50];
+        partial[0..16].copy_from_slice(SQLITE_HEADER_MAGIC);
+        fs::write(&db_partial, partial).expect("write partial header");
+
+        let mut checkpoint_called = false;
+        let err = FsqliteLedger::open_with_recovery_checkpoint(
+            &db_partial,
+            SchemaVersion::M0,
+            OpenOptions::default(),
+            |_| {
+                checkpoint_called = true;
+                Ok(())
+            },
+        )
+        .expect_err("partial header must refuse before checkpoint");
+        assert!(err.is_integrity(), "expected Integrity, got {err:?}");
+        assert!(!err.is_retryable());
+        assert_eq!(err.context, "sqlite.header");
+        assert!(!checkpoint_called);
     }
 }

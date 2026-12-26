@@ -145,6 +145,7 @@ fn run_test_child_behavior(behavior: &str) -> ! {
         let mut stdin = std::io::stdin().lock();
         let mut buf = [0u8; 32];
         while matches!(stdin.read(&mut buf), Ok(n) if n > 0) {}
+        emit_stderr("stdin-eof-wakeup-sentinel\n");
         std::process::exit(0);
     }
     match behavior {
@@ -284,6 +285,7 @@ fn format_exit_status(status: ExitStatus) -> String {
     }
 }
 
+#[derive(Debug)]
 enum ReapStatus {
     AlreadyExited(ExitStatus),
     Killed(ExitStatus),
@@ -569,14 +571,43 @@ fn recv_raw_line(
     rx.recv_timeout(remaining)
 }
 
+enum StdinLatch {
+    Unlatched,
+    Open(ChildStdin),
+    Released,
+}
+
+impl StdinLatch {
+    fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+
+    fn is_released(&self) -> bool {
+        matches!(self, Self::Released)
+    }
+
+    fn release(&mut self) {
+        match std::mem::replace(self, Self::Unlatched) {
+            Self::Unlatched => {}
+            Self::Open(pipe) => {
+                drop(pipe);
+                *self = Self::Released;
+            }
+            Self::Released => {
+                *self = Self::Released;
+            }
+        }
+    }
+}
+
 struct ProbeChild {
     stage: &'static str,
     child: Option<Child>,
     exited_status: Option<(ExitStatus, Instant)>,
     reap_failed: bool,
-    // Held open until after intentional SIGKILL so wait_for_kill_signal() blocks
-    // on stdin EOF rather than exiting cleanly before signal 9 lands.
-    stdin: Option<ChildStdin>,
+    // Held open until after kill and bounded reap so wait_for_kill_signal()
+    // stays latched on stdin EOF rather than waking for normal cleanup first.
+    stdin: StdinLatch,
     stdout_rx: Option<Receiver<StdoutLine>>,
     stdout_thread: Option<JoinHandle<()>>,
     stdout_cancel: Option<ReaderCancel>,
@@ -631,7 +662,7 @@ impl ProbeChild {
             child: Some(child),
             exited_status: None,
             reap_failed: false,
-            stdin: None,
+            stdin: StdinLatch::Unlatched,
             stdout_rx: None,
             stdout_thread: None,
             stdout_cancel: None,
@@ -649,11 +680,11 @@ impl ProbeChild {
                 TrialFailure::HarnessError(format!("stage={stage} child missing"))
             })?;
             if pipe_stdin {
-                Some(child_ref.stdin.take().ok_or_else(|| {
+                StdinLatch::Open(child_ref.stdin.take().ok_or_else(|| {
                     TrialFailure::HarnessError(format!("stage={stage} stdin pipe missing"))
                 })?)
             } else {
-                None
+                StdinLatch::Unlatched
             }
         };
         probe.stdin = stdin;
@@ -774,12 +805,47 @@ impl ProbeChild {
         }
     }
 
+    fn cleanup_wait_budget(&self) -> Duration {
+        if self.reap_failed {
+            POST_EOF_REAP_GRACE.min(self.cleanup_timeout)
+        } else {
+            self.cleanup_timeout
+        }
+    }
+
+    fn thread_join_budget(&self) -> Duration {
+        if self.reap_failed {
+            POST_EOF_REAP_GRACE.min(self.cleanup_timeout)
+        } else {
+            self.cleanup_timeout.max(POST_EOF_REAP_GRACE)
+        }
+    }
+
     fn kill_and_reap(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
-        let res = self.kill_and_reap_inner(timeout);
-        if res.is_err() {
+        let latch_released_early =
+            self.stdin.is_released() && (self.child.is_some() || self.exited_status.is_some());
+        let result = self.kill_and_reap_inner(timeout);
+        if result.is_err() {
             self.reap_failed = true;
         }
-        res
+        if latch_released_early {
+            let latch_err = format!(
+                "stage={} stdin shutdown latch released before kill_and_reap",
+                self.stage
+            );
+            return match result {
+                Ok(ReapStatus::Killed(status)) => Err(format!(
+                    "{latch_err} (killed: {})",
+                    format_exit_status(status)
+                )),
+                Ok(ReapStatus::AlreadyExited(status)) => Err(format!(
+                    "{latch_err} (child exited: {})",
+                    format_exit_status(status)
+                )),
+                Err(kill_err) => Err(format!("{kill_err}; {latch_err}")),
+            };
+        }
+        result
     }
 
     fn kill_and_reap_inner(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
@@ -819,11 +885,7 @@ impl ProbeChild {
             cancel.trigger();
         }
         self.stdout_rx = None;
-        let wait_budget = if self.reap_failed {
-            Duration::from_millis(250).min(self.cleanup_timeout)
-        } else {
-            self.cleanup_timeout.max(Duration::from_millis(250))
-        };
+        let wait_budget = self.thread_join_budget();
         join_bounded(&mut self.stdout_thread, wait_budget)
     }
 
@@ -832,7 +894,7 @@ impl ProbeChild {
             || "already reaped".to_owned(),
             |(s, _)| format_exit_status(s),
         );
-        drop(self.stdin.take());
+        self.stdin.release();
         let stdout_joined = self.close_stdout();
         let reason = if stdout_joined {
             format!(
@@ -913,11 +975,12 @@ impl ProbeChild {
     }
 
     fn collect_stderr(&mut self) -> &StderrCapture {
+        let timeout = self.cleanup_wait_budget();
+        let join_budget = self.thread_join_budget();
         let state = &self.stderr_state;
         let eof_rx = self.stderr_eof_rx.as_ref();
         let thread_slot = &mut self.stderr_thread;
         let cancel_slot = &mut self.stderr_cancel;
-        let timeout = self.cleanup_timeout;
         self.stderr_snapshot.get_or_insert_with(|| {
             let Some(eof_rx) = eof_rx else {
                 return state
@@ -946,7 +1009,7 @@ impl ProbeChild {
                     if let Some(cancel) = cancel_slot.take() {
                         cancel.trigger();
                     }
-                    let joined = join_bounded(thread_slot, timeout.max(Duration::from_millis(250)));
+                    let joined = join_bounded(thread_slot, join_budget);
                     Some(if joined {
                         format!(
                             "stderr drainer did not reach EOF within {} ms",
@@ -1000,18 +1063,20 @@ impl ProbeChild {
     }
 
     fn fail_and_abort(&mut self, reason: &str, allow_exit_grace: bool) -> TrialFailure {
-        // Cancel stdout reader and drop receiver first so a child blocked on a
-        // full stream / bounded sync_channel gets EPIPE instead of stalling across
-        // the exit-grace window, and an inherited writer cannot leak the reader.
-        if let Some(cancel) = self.stdout_cancel.take() {
-            cancel.trigger();
+        if allow_exit_grace {
+            // Cancel stdout reader and drop receiver first so an exiting child
+            // blocked on a full stream / bounded sync_channel gets EPIPE instead
+            // of stalling across the exit-grace window. Keep stdin open until
+            // after reap or kill so a latched child does not wake for normal exit.
+            if let Some(cancel) = self.stdout_cancel.take() {
+                cancel.trigger();
+            }
+            self.stdout_rx = None;
         }
-        self.stdout_rx = None;
         let exit_info = if let Some((status, _)) = self.exited_status.take() {
             format_exit_status(status)
         } else if self.is_alive() {
             if allow_exit_grace {
-                drop(self.stdin.take());
                 match self.try_reap_until(Instant::now() + POST_EOF_REAP_GRACE) {
                     Ok(Some(status)) => format_exit_status(status),
                     Ok(None) => self.kill_for_diag(),
@@ -1026,32 +1091,34 @@ impl ProbeChild {
         } else {
             "already reaped".to_owned()
         };
-        drop(self.stdin.take());
+        self.stdin.release();
         let _ = self.close_stdout();
         self.format_failure(reason, &exit_info)
     }
 
     fn reap_after_eof(&mut self, deadline: Instant) -> Result<EofExit, String> {
-        drop(self.stdin.take());
         let now = Instant::now();
         let wait_cap = deadline
             .saturating_duration_since(now)
             .max(POST_EOF_REAP_GRACE)
             .min(self.cleanup_timeout);
-        match self.try_reap_until(now + wait_cap) {
+        let res = match self.try_reap_until(now + wait_cap) {
             Ok(Some(status)) => Ok(EofExit::Exited(status)),
-            Ok(None) => match self.kill_and_reap(self.cleanup_timeout)? {
-                ReapStatus::AlreadyExited(status) => Ok(EofExit::Exited(status)),
-                ReapStatus::Killed(status) => Ok(EofExit::TimedOutKilled {
+            Ok(None) => match self.kill_and_reap(self.cleanup_timeout) {
+                Ok(ReapStatus::AlreadyExited(status)) => Ok(EofExit::Exited(status)),
+                Ok(ReapStatus::Killed(status)) => Ok(EofExit::TimedOutKilled {
                     status,
                     waited_ms: wait_cap.as_millis(),
                 }),
+                Err(err) => Err(err),
             },
             Err(err) => {
                 let _ = self.kill_and_reap(self.cleanup_timeout);
                 Err(err)
             }
-        }
+        };
+        self.stdin.release();
+        res
     }
 
     fn diagnose_unexpected_eof(&mut self, waiting_for: &str, deadline: Instant) -> TrialFailure {
@@ -1075,7 +1142,7 @@ impl ProbeChild {
 
     fn kill_for_protocol(&mut self, marker: &str) -> Result<u64, TrialFailure> {
         let kill_res = self.kill_and_reap(self.cleanup_timeout);
-        drop(self.stdin.take());
+        self.stdin.release();
         let status = match kill_res {
             Ok(ReapStatus::Killed(status)) => status,
             Ok(ReapStatus::AlreadyExited(status)) => {
@@ -1142,22 +1209,24 @@ impl ProbeChild {
         }
         self.finish_stderr(&exit_desc)
     }
-}
-
-impl Drop for ProbeChild {
-    fn drop(&mut self) {
-        if let Some(cancel) = self.stdout_cancel.take() {
-            cancel.trigger();
-        }
-        self.stdout_rx = None;
-        drop(self.stdin.take());
-        if self.is_alive() {
-            let _ = self.kill_and_reap(self.cleanup_timeout);
-        }
+    fn teardown_on_drop(&mut self) -> Option<Result<ReapStatus, String>> {
+        let kill_res = if self.is_alive() {
+            Some(self.kill_and_reap(self.cleanup_timeout))
+        } else {
+            None
+        };
+        self.stdin.release();
         let _ = self.close_stdout();
         if self.stderr_snapshot.is_none() {
             let _ = self.collect_stderr();
         }
+        kill_res
+    }
+}
+
+impl Drop for ProbeChild {
+    fn drop(&mut self) {
+        let _ = self.teardown_on_drop();
     }
 }
 
@@ -1427,15 +1496,16 @@ fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64,
     Err(child.diagnose_unexpected_eof("AT_RECOVER", deadline))
 }
 
-fn run_kill_child_with_options(
+fn spawn_run_kill_until_latched(
+    stage: &'static str,
     cmd: &mut Command,
     seed: u64,
     expected_kp: KillPoint,
     timeout: Duration,
     cleanup_timeout: Duration,
     streams: CustomStreams,
-) -> Result<(u64, u64), TrialFailure> {
-    let mut child = ProbeChild::spawn("run-kill", cmd, true, cleanup_timeout, streams)?;
+) -> Result<(ProbeChild, u64), TrialFailure> {
+    let mut child = ProbeChild::spawn(stage, cmd, true, cleanup_timeout, streams)?;
     let deadline = Instant::now() + timeout;
     let expected_ann = format!("{} {}", expected_kp.txn_idx, expected_kp.phase.label());
     let expected_acks = expected_kp.txn_idx.saturating_sub(1);
@@ -1535,8 +1605,7 @@ fn run_kill_child_with_options(
                     false,
                 ));
             }
-            let stderr_bytes = child.kill_for_protocol("AT_KILL")?;
-            return Ok((last_acked_a, stderr_bytes));
+            return Ok((child, last_acked_a));
         }
         return Err(child.fail_and_abort(
             &format!("seed {seed} unexpected run-kill stdout line `{raw}`"),
@@ -1544,6 +1613,27 @@ fn run_kill_child_with_options(
         ));
     }
     Err(child.diagnose_unexpected_eof("AT_KILL", deadline))
+}
+
+fn run_kill_child_with_options(
+    cmd: &mut Command,
+    seed: u64,
+    expected_kp: KillPoint,
+    timeout: Duration,
+    cleanup_timeout: Duration,
+    streams: CustomStreams,
+) -> Result<(u64, u64), TrialFailure> {
+    let (mut child, last_acked_a) = spawn_run_kill_until_latched(
+        "run-kill",
+        cmd,
+        seed,
+        expected_kp,
+        timeout,
+        cleanup_timeout,
+        streams,
+    )?;
+    let stderr_bytes = child.kill_for_protocol("AT_KILL")?;
+    Ok((last_acked_a, stderr_bytes))
 }
 
 fn run_kill_child(
@@ -1931,65 +2021,19 @@ mod ledger {
 
         // Reuse the crash probe's real writer and pause protocol. With one row
         // and one transaction, this phase holds an uncommitted writer lock.
-        let seed = (0..100)
-            .find(|&s| {
-                matches!(
-                    kill_point_for_seed(s, 1, 1).phase,
-                    KillPhase::InsideAfterPut { .. }
-                )
-            })
-            .expect("seed corpus contains an inside-transaction pause");
+        let (seed, kp) = first_inside_txn_seed();
         let mut cmd = probe_mode_command(&db, seed, 1, 1, "run-kill", &[], &[]);
-        let mut child = ProbeChild::spawn(
+        let (mut child, last_acked_a) = spawn_run_kill_until_latched(
             "symlink-pause",
             &mut cmd,
-            true,
+            seed,
+            kp,
+            Duration::from_secs(15),
             PROBE_CLEANUP_TIMEOUT,
             CustomStreams::default(),
         )
-        .expect("spawn writer process");
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let mut paused = false;
-        let mut saw_begin = false;
-        while let Some(line) = child
-            .next_line(deadline, "AT_KILL")
-            .expect("writer must reach its pause within the timeout")
-        {
-            let raw = strip_line_ending(&line);
-            if !saw_begin && is_libtest_preamble(raw) {
-                continue;
-            }
-            if raw == "B 1" && !saw_begin {
-                saw_begin = true;
-                continue;
-            }
-            if let Some(got) = raw.strip_prefix("AT_KILL ") {
-                if !saw_begin {
-                    let diag = child.fail_and_abort("missing B 1 marker before AT_KILL", false);
-                    panic!("missing B 1 marker before AT_KILL: {diag:?}");
-                }
-                if got != "1 inside-after-put:1" {
-                    let diag = child.fail_and_abort(
-                        &format!(
-                            "unexpected AT_KILL announcement: expected `1 inside-after-put:1`, got `{got}`"
-                        ),
-                        false,
-                    );
-                    assert_eq!(got, "1 inside-after-put:1", "{diag:?}");
-                }
-                paused = true;
-                break;
-            }
-            let diag = child.fail_and_abort(
-                &format!("unexpected symlink-pause stdout line `{raw}`"),
-                !raw.starts_with("AT_KILL"),
-            );
-            panic!("unexpected symlink-pause stdout line `{raw}`: {diag:?}");
-        }
-        if !paused {
-            let diag = child.diagnose_unexpected_eof("AT_KILL", deadline);
-            assert!(paused, "writer exited before announcing AT_KILL: {diag:?}");
-        }
+        .expect("writer must reach its pause within the timeout");
+        assert_eq!(last_acked_a, 0);
 
         let started = Instant::now();
         let refusal = match ledger.begin() {
@@ -2280,6 +2324,87 @@ mod ledger {
         for needle in needles {
             assert!(detail.contains(needle), "missing `{needle}` in: {detail}");
         }
+    }
+
+    fn first_inside_txn_seed() -> (u64, KillPoint) {
+        let seed = (0..100)
+            .find(|&s| {
+                matches!(
+                    kill_point_for_seed(s, 1, 1).phase,
+                    KillPhase::InsideAfterPut { .. }
+                )
+            })
+            .expect("seed corpus contains an inside-transaction pause");
+        (seed, kill_point_for_seed(seed, 1, 1))
+    }
+
+    fn spawn_latched_emit_wait(
+        stage: &'static str,
+        db: &Path,
+        cleanup_timeout: Duration,
+        streams: CustomStreams,
+    ) -> ProbeChild {
+        let kp = KillPoint {
+            txn_idx: 1,
+            phase: KillPhase::BeforeBegin,
+        };
+        let mut cmd = probe_mode_command(
+            db,
+            0,
+            4,
+            2,
+            "run-kill",
+            &[],
+            &[(
+                CHILD_TEST_BEHAVIOR_ENV,
+                "emit-wait:B 1\nAT_KILL 1 before-begin\n",
+            )],
+        );
+        let (child, last_acked_a) = spawn_run_kill_until_latched(
+            stage,
+            &mut cmd,
+            0,
+            kp,
+            Duration::from_secs(15),
+            cleanup_timeout,
+            streams,
+        )
+        .expect("latched test child must reach AT_KILL");
+        assert_eq!(last_acked_a, 0);
+        child
+    }
+
+    fn assert_killed_reap(reap: Option<Result<ReapStatus, String>>, label: &str) {
+        let is_killed = matches!(reap, Some(Ok(ReapStatus::Killed(_))));
+        assert!(
+            is_killed,
+            "{label}: expected Some(Ok(ReapStatus::Killed(_))), got {reap:?}"
+        );
+        if let Some(Ok(ReapStatus::Killed(status))) = reap {
+            #[cfg(unix)]
+            assert_eq!(
+                status.signal(),
+                Some(9),
+                "{label}: expected SIGKILL, got {status}"
+            );
+            #[cfg(not(unix))]
+            assert!(
+                !status.success(),
+                "{label}: expected non-zero kill status, got {status}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    fn assert_stream_reader_closed(holder: &mut UnixStream, label: &str) {
+        let err = holder.write_all(b"after-cleanup-probe\n").expect_err(label);
+        assert!(
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ),
+            "{label}: expected BrokenPipe/ConnectionReset while holder stays alive, got {err:?}"
+        );
     }
 
     #[test]
@@ -2769,17 +2894,6 @@ mod ledger {
 
         #[cfg(unix)]
         {
-            fn assert_stream_reader_closed(holder: &mut UnixStream, label: &str) {
-                let err = holder.write_all(b"after-cleanup-probe\n").expect_err(label);
-                assert!(
-                    matches!(
-                        err.kind(),
-                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-                    ),
-                    "{label}: expected BrokenPipe/ConnectionReset while holder stays alive, got {err:?}"
-                );
-            }
-
             // 2. Live children closing stdout (before AT_KILL and after valid DONE) reap boundedly.
             let mut closed_before = Command::new("/bin/sh"); // ubs:ignore — fixed test shell snippet closing fd 1
             closed_before.args([
@@ -3048,5 +3162,340 @@ mod ledger {
             .unwrap_or_else(Instant::now);
         assert_eq!(recv_raw_line(&rx, expired), Err(RecvTimeoutError::Timeout));
         drop(tx);
+    }
+
+    #[test]
+    fn probe_drop_kills_latched_child_before_releasing_stdin() {
+        let dir = scratch_dir("probe-drop-latch");
+        let db = dir.join("ledger.db");
+
+        // 1. Drop teardown kills a latched child via SIGKILL before releasing stdin.
+        let mut child = spawn_latched_emit_wait(
+            "drop-latch",
+            &db,
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        );
+        assert!(child.stdin.is_open());
+        assert_killed_reap(child.teardown_on_drop(), "normal ProbeChild::drop");
+        assert!(child.stdin.is_released());
+        assert!(child.child.is_none());
+        assert!(!child.reap_failed);
+        let cap = child.collect_stderr();
+        assert!(
+            cap.read_error.is_none(),
+            "unexpected stderr error on normal drop: {:?}",
+            cap.read_error
+        );
+        assert!(
+            !cap.format_for_diag().contains("stdin-eof-wakeup-sentinel"),
+            "child woke on stdin EOF instead of dying under SIGKILL: {}",
+            cap.format_for_diag()
+        );
+        drop(child);
+
+        // 2. Panic-unwind Drop cleans up a latched child without double-panicking or waking it.
+        let unwind_child = spawn_latched_emit_wait(
+            "drop-unwind-latch",
+            &db,
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        );
+        let unwind_stderr = Arc::clone(&unwind_child.stderr_state);
+        let unwind_err = std::panic::catch_unwind::<_, ()>(std::panic::AssertUnwindSafe(|| {
+            let armed = unwind_child;
+            panic!("simulated-caller-abort stage={}", armed.stage);
+        }))
+        .expect_err("simulated caller panic must unwind");
+        let panic_msg = unwind_err
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| unwind_err.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            panic_msg.contains("simulated-caller-abort stage=drop-unwind-latch"),
+            "unexpected unwind payload: {panic_msg}"
+        );
+        let unwind_cap = unwind_stderr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            unwind_cap.read_error.is_none(),
+            "unexpected stderr error on unwind drop: {:?}",
+            unwind_cap.read_error
+        );
+        assert!(
+            !unwind_cap
+                .format_for_diag()
+                .contains("stdin-eof-wakeup-sentinel"),
+            "unwind Drop woke latched child on stdin EOF: {}",
+            unwind_cap.format_for_diag()
+        );
+        drop(unwind_cap);
+
+        // 3. Negative control / sentinel calibration: releasing stdin early wakes the real
+        //    child to emit the EOF sentinel and exit 0, and kill_and_reap flags the latch
+        //    violation with the observed exit status without masking reap or polluting stderr.
+        let mut neg_child = spawn_latched_emit_wait(
+            "drop-latch-negative",
+            &db,
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        );
+        neg_child.stdin.release();
+        assert_eq!(
+            neg_child
+                .next_line(Instant::now() + Duration::from_secs(5), "EOF")
+                .expect("woken child must close stdout cleanly"),
+            None
+        );
+        let neg_err = neg_child
+            .kill_and_reap(PROBE_CLEANUP_TIMEOUT)
+            .expect_err("releasing stdin before kill_and_reap must be flagged");
+        assert_contains_all(
+            &neg_err,
+            &[
+                "stdin shutdown latch released before kill_and_reap",
+                "child exited: exit code 0",
+            ],
+        );
+        assert!(
+            neg_child.child.is_none(),
+            "latch-violation path must still reap the child without leaking an orphan"
+        );
+        assert!(
+            !neg_child.reap_failed,
+            "clean reap after premature latch release must not mark reap_failed"
+        );
+        let neg_cap = neg_child.collect_stderr();
+        assert!(
+            neg_cap.read_error.is_none(),
+            "kill/latch failure must not be misreported as stderr read_error: {:?}",
+            neg_cap.read_error
+        );
+        assert!(
+            neg_cap
+                .format_for_diag()
+                .contains("stdin-eof-wakeup-sentinel"),
+            "real emit-wait child must emit wakeup sentinel on stdin EOF: {}",
+            neg_cap.format_for_diag()
+        );
+        drop(neg_child);
+    }
+
+    #[test]
+    fn probe_drop_kills_real_inside_txn_writer() {
+        let dir = scratch_dir("probe-drop-real-writer");
+        let real_db = dir.join("ledger.db");
+        let (seed, kp) = first_inside_txn_seed();
+        let mut cmd = probe_mode_command(&real_db, seed, 1, 1, "run-kill", &[], &[]);
+        let (mut child, last_acked_a) = spawn_run_kill_until_latched(
+            "drop-real-writer",
+            &mut cmd,
+            seed,
+            kp,
+            Duration::from_secs(15),
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        )
+        .expect("real run-kill writer must reach inside-after-put pause");
+        assert_eq!(last_acked_a, 0);
+        assert!(child.stdin.is_open());
+        assert_eq!(
+            child.last_stdout_line.as_deref(),
+            Some("AT_KILL 1 inside-after-put:1")
+        );
+
+        assert_killed_reap(child.teardown_on_drop(), "real inside-txn writer Drop");
+        assert!(child.stdin.is_released());
+        assert!(child.child.is_none());
+        assert_eq!(
+            child.last_stdout_line.as_deref(),
+            Some("AT_KILL 1 inside-after-put:1")
+        );
+        let real_cap = child.collect_stderr();
+        assert!(
+            real_cap.read_error.is_none(),
+            "unexpected stderr error on real writer drop: {:?}",
+            real_cap.read_error
+        );
+        drop(child);
+
+        let reopened = FsqliteLedger::open(&real_db, SchemaVersion::M0, OpenOptions::default())
+            .expect("reopen ledger after Drop killed paused writer");
+        assert!(
+            reopened
+                .integrity_check()
+                .expect("integrity_check after Drop")
+                .is_clean(),
+            "ledger integrity must remain clean after Drop kills paused writer"
+        );
+        assert_eq!(
+            reopened
+                .get_committed(table_for_row(0), &row_key(seed, 1, 0))
+                .expect("query uncommitted row after Drop"),
+            None,
+            "uncommitted row must not commit when Drop kills paused writer"
+        );
+        drop(reopened);
+    }
+
+    #[test]
+    fn probe_fail_and_abort_keeps_stdin_latch_open() {
+        let dir = scratch_dir("probe-abort-latch");
+        let db = dir.join("ledger.db");
+        let kp1 = KillPoint {
+            txn_idx: 1,
+            phase: KillPhase::BeforeBegin,
+        };
+        let test_cmd = |mode: &str, behavior: &str| {
+            probe_mode_command(
+                &db,
+                0,
+                4,
+                2,
+                mode,
+                &[],
+                &[(CHILD_TEST_BEHAVIOR_ENV, behavior)],
+            )
+        };
+
+        for (behavior, needle) in [
+            ("emit-wait:B 1\nC bogus\n", "malformed C acknowledgement"),
+            (
+                "emit-wait:unexpected-protocol-line\n",
+                "unexpected run-kill stdout line",
+            ),
+        ] {
+            let mut cmd = test_cmd("run-kill", behavior);
+            let detail = expect_harness_error(
+                run_kill_child(&mut cmd, 0, kp1, Duration::from_secs(5)),
+                behavior,
+            );
+            assert_contains_all(&detail, &["stage=run-kill", needle, "killed ("]);
+            #[cfg(unix)]
+            assert!(detail.contains("signal 9"), "{detail}");
+            assert!(
+                !detail.contains("stdin-eof-wakeup-sentinel"),
+                "fail_and_abort woke latched run-kill child before kill: {detail}"
+            );
+        }
+
+        let mut recover_cmd = test_cmd("recover-kill", "emit-wait:unexpected-recover-line\n");
+        let recover_detail = expect_harness_error(
+            kill_recovery_child_with(&mut recover_cmd, Duration::from_secs(5)),
+            "latched recover-kill unexpected line",
+        );
+        assert_contains_all(
+            &recover_detail,
+            &[
+                "stage=recover-kill",
+                "unexpected recover-kill stdout line",
+                "killed (",
+            ],
+        );
+        #[cfg(unix)]
+        assert!(recover_detail.contains("signal 9"), "{recover_detail}");
+        assert!(
+            !recover_detail.contains("stdin-eof-wakeup-sentinel"),
+            "fail_and_abort woke latched recover-kill child before kill: {recover_detail}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_reap_after_eof_keeps_stdin_latch_open() {
+        let kp1 = KillPoint {
+            txn_idx: 1,
+            phase: KillPhase::BeforeBegin,
+        };
+        let mut closed_latched = Command::new("/bin/sh"); // ubs:ignore — fixed test shell snippet closing fd 1 while blocked on stdin builtin
+        closed_latched.args([
+            "-c",
+            "printf 'B 1\\n'; exec 1>&-; IFS= read -r _ || true; printf 'stdin-eof-wakeup-sentinel\\n' >&2; exit 0",
+        ]);
+        let started = Instant::now();
+        let eof_detail = expect_harness_error(
+            run_kill_child_with_options(
+                &mut closed_latched,
+                0,
+                kp1,
+                Duration::from_secs(5),
+                Duration::from_millis(300),
+                CustomStreams::default(),
+            ),
+            "closed stdout while latched on stdin",
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "reap_after_eof on latched child took {:?}: {eof_detail}",
+            started.elapsed()
+        );
+        assert_contains_all(
+            &eof_detail,
+            &[
+                "stage=run-kill",
+                "closed stdout before announcing AT_KILL while still running",
+                "last_stdout=B 1",
+                "killed (",
+                "signal 9",
+            ],
+        );
+        assert!(
+            !eof_detail.contains("stdin-eof-wakeup-sentinel"),
+            "reap_after_eof woke latched child via stdin EOF before kill: {eof_detail}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_drop_after_reap_failure_bounds_stream_cleanup() {
+        let dir = scratch_dir("probe-drop-reap-failed");
+        let db = dir.join("ledger.db");
+        let (stdout_reader, mut stdout_holder) =
+            UnixStream::pair().expect("create reap-failed stdout socket pair");
+        let child_stdout = stdout_holder
+            .try_clone()
+            .expect("clone reap-failed stdout writer");
+        let (stderr_reader, mut stderr_holder) =
+            UnixStream::pair().expect("create reap-failed stderr socket pair");
+        let child_stderr = stderr_holder
+            .try_clone()
+            .expect("clone reap-failed stderr writer");
+        let mut rf_child = spawn_latched_emit_wait(
+            "drop-reap-failed",
+            &db,
+            Duration::from_secs(15),
+            CustomStreams {
+                stdout: Some((stdout_reader, child_stdout)),
+                stderr: Some((stderr_reader, child_stderr)),
+            },
+        );
+        assert_killed_reap(
+            Some(rf_child.kill_and_reap(Duration::from_secs(5))),
+            "reap before simulating reap_failed",
+        );
+        assert!(
+            rf_child.stdin.is_open(),
+            "kill_and_reap must keep stdin latch open until caller/Drop releases it"
+        );
+        rf_child.reap_failed = true;
+        let started = Instant::now();
+        drop(rf_child);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "reap_failed Drop cleanup must cap at 250 ms rather than 15 s cleanup_timeout, elapsed={:?}",
+            started.elapsed()
+        );
+        assert_stream_reader_closed(
+            &mut stdout_holder,
+            "reap_failed Drop must cancel and join stdout reader thread while holder stays alive",
+        );
+        assert_stream_reader_closed(
+            &mut stderr_holder,
+            "reap_failed Drop must cancel and join stderr drainer thread while holder stays alive",
+        );
+        drop(stdout_holder);
+        drop(stderr_holder);
     }
 }

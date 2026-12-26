@@ -149,6 +149,7 @@ class WorkerClientTests(ClientTestCase):
             pid = client.pid
             description = client.request("describe", "describe")
             self.assertTrue(description["description"]["taps"]["arbitrary_read_names"])
+            self.assertEqual(description["description"]["device"], "cpu")
             results = []
             for job_id in ("first", "second"):
                 result = client.request(
@@ -156,6 +157,7 @@ class WorkerClientTests(ClientTestCase):
                 )
                 self.assertEqual(client.pid, pid)
                 self.assertEqual(result["authorization"], CLIENT.AUTHORIZATION)
+                self.assertEqual(result["device"], "cpu")
                 output = result["outputs"][0]
                 self.assertEqual(output["blake3"], CLIENT.hash_file(self.scratch / output["name"]))
                 self.assertEqual(output["bytes"], (self.scratch / output["name"]).stat().st_size)
@@ -166,6 +168,76 @@ class WorkerClientTests(ClientTestCase):
             self.assertEqual(client._proc.returncode, 0)
         self.assert_stopped(client)
         client.close()
+
+    def device_peer(self, requested, reports, *, mode="nexar-hf", badas3=False):
+        # Protocol fault peer only. No CUDA or MPS hardware is needed.
+        return self.fault_client(f"""
+            reports = iter({reports!r})
+            while True:
+                request = receive()
+                value = response(request)
+                value['model_mode'] = {mode!r}
+                if request['job'] == 'shutdown':
+                    send(value)
+                    break
+                if request['job'] == 'describe':
+                    target = value['description']
+                    if {badas3!r}:
+                        target.update(model_type='badas3', head_sidecars=True)
+                else:
+                    target = value
+                    if {badas3!r}:
+                        value['model_mode'] = 'badas3'
+                report = next(reports)
+                if report != 'omitted':
+                    target['device'] = report
+                send(value)
+        """, mode=mode, device=requested)
+
+    def test_device_must_match_requested_family_and_explicit_ordinal(self):
+        for job, request, actual, mode in (
+            ("describe", "cpu", "cuda:0", "nexar-hf"),
+            ("infer", "cuda:2", "cuda:3", "nexar-hf"),
+            ("infer-edit", "cuda:2", "cuda", "nexar-hf"),
+            ("describe", "cuda", "cuda:0:1", "nexar-hf"),
+            ("infer", "mps", "mps:-1", "nexar-hf"),
+            ("infer", "cpu", None, "nexar-hf"),
+            ("describe", "cpu", False, "nexar-hf"),
+            ("infer", "cuda", "cuda:0", "synthetic"),
+        ):
+            with self.subTest(job=job, request=request, actual=actual, mode=mode):
+                client = self.device_peer(request, [actual], mode=mode)
+                with client:
+                    with self.assertRaisesRegex(CLIENT.ClientError, "device"):
+                        client.request(job, "invalid")
+                    self.assert_stopped(client)
+
+    def test_device_cannot_change_appear_or_disappear_within_a_session(self):
+        for first, second, previous, changed, badas3 in (
+            ("describe", "infer", "cuda:1", "cuda:2", False),
+            ("describe", "infer-edit", "cuda:1", "omitted", True),
+            ("describe", "describe", "cuda", "cuda:0", True),
+            ("infer", "describe", "omitted", "cuda:3", False),
+            ("infer-edit", "infer", "cuda:0", "cuda:1", False),
+            ("infer", "infer-edit", "omitted", None, False),
+        ):
+            with self.subTest(first=first, second=second, changed=changed):
+                client = self.device_peer("cuda", [previous, changed], badas3=badas3)
+                with client:
+                    client.request(first, "first")
+                    with self.assertRaisesRegex(CLIENT.ClientError, "device"):
+                        client.request(second, "changed")
+                    self.assert_stopped(client)
+
+    def test_matching_and_fully_legacy_device_reports_with_inference_first(self):
+        for request, actual in (("cpu", "cpu"), ("cuda", "cuda:3"), ("cuda:2", "cuda:2"),
+                                ("mps", "mps:0"), ("cpu", "omitted")):
+            with self.subTest(request=request, actual=actual):
+                client = self.device_peer(request, [actual] * 4)
+                with client:
+                    for i, job in enumerate(("infer", "describe", "infer-edit", "describe", "shutdown")):
+                        self.assertEqual(client.request(job, f"job{i}")["status"], "ok")
+                self.assert_stopped(client)
 
     def test_badas3_description_binds_only_inference_jobs_to_the_concrete_backend(self):
         # Protocol fixture matching the shipped BADAS3 worker. This exercises

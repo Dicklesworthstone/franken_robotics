@@ -284,6 +284,7 @@ class WorkerClient:
         self._closed = False
         self._shutdown = False
         self._inference_mode = None
+        self._reported_device = None
         self._declared_heads = None
         self._head_sidecars = False
         self._lock = threading.Lock()
@@ -642,6 +643,20 @@ class WorkerClient:
             contract = _head_contract(description["heads"])
             if self._declared_heads is not None and contract != self._declared_heads:
                 raise ClientError("worker changed its declared prediction heads")
+        if job == "describe" or inference:
+            # Older peers omit the field throughout. Once a session starts,
+            # even a change from an unspecified ordinal to a specific one
+            # would make the capture and its later replay disagree.
+            report = description if job == "describe" else response
+            device = report.get("device")
+            if "device" in report and (
+                not isinstance(device, str) or not re.fullmatch(r"(?:cpu|mps|cuda)(?::[0-9]+)?", device)
+                or self.device not in (device, device.partition(":")[0])
+                or (self.mode == "synthetic" and device != "cpu")
+            ):
+                raise ClientError("invalid or mismatched worker device")
+            if self._inference_mode is not None and device != self._reported_device:
+                raise ClientError("worker changed its reported device")
         self._check_inventory(before, inventory)
         for name, descriptor in inventory.items():
             _, metadata = self._verified(descriptor, deadline=deadline)
@@ -649,6 +664,8 @@ class WorkerClient:
                 raise ClientError("head shape does not match its array")
         self._check_inventory(before, inventory)
         self._published.update(folded)
+        if job == "describe" or inference:
+            self._reported_device = device
         if job == "describe":
             self._inference_mode = inference_mode
             self._declared_heads = contract

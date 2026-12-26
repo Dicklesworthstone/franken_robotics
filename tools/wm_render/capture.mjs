@@ -53,7 +53,7 @@ export function parseAssetsToml(raw) {
       throw new Error('Unknown asset registry field');
     if (Object.hasOwn(cur, key)) throw new Error('Duplicate asset registry field');
     const value = JSON.parse(token);
-    if (typeof value !== (key === 'licence_admitted' ? 'boolean' : 'string'))
+    if (key === 'licence_admitted' ? typeof value !== 'boolean' : typeof value !== 'string')
       throw new Error('Invalid asset registry field type');
     cur[key] = value;
   }
@@ -197,6 +197,20 @@ function makeManifest(identity, assets, clipsOut, replay, poseIdentity, platform
   };
 }
 
+async function openScene(sess, htmlPath, width, height) {
+  await sess.open(pathToFileURL(htmlPath).href);
+  // A canvas retains its requested size when WebGL clips the backing
+  // store. readPixels then returns a full-length, partly zero-filled frame.
+  const actual = await sess.evaluate(`(() => {
+    if (!window.__frobWmScene?.ready) return null;
+    const gl = document.querySelector("canvas").getContext("webgl2");
+    return [gl.drawingBufferWidth, gl.drawingBufferHeight];
+  })()`);
+  assert.ok(actual, 'WebGL2 scene harness did not become ready');
+  if (actual[0] !== width || actual[1] !== height)
+    throw new Error(`WebGL2 drawing buffer is ${actual[0]}x${actual[1]}, expected ${width}x${height}`);
+}
+
 export async function runCapture({
   cmd = 'capture-plain',
   planPath,
@@ -233,8 +247,7 @@ export async function runCapture({
   async function inBrowser(draw) {
     const sess = await launch(browserName, { runnerMode: 'off', ndjsonPath });
     try {
-      await sess.open(pathToFileURL(htmlPath).href);
-      assert.equal(await sess.evaluate('window.__frobWmScene.ready'), true, 'WebGL2 scene harness did not become ready');
+      await openScene(sess, htmlPath, width, height);
       const result = await draw(sess);
       assert.equal(sess.requestLog().length, 0, 'scene render must attempt zero network requests');
       assert.equal(sess.consoleErrors().length, 0, 'scene render must produce zero console errors');
@@ -308,8 +321,16 @@ export async function runCapture({
   return { firstFrameDigest: replay.pairBaseDigests[0], clipsCount: clipsOut.length, poseIdentityOk, meta };
 }
 
-export function poolRgbaFeatures(rgbaBytes, featDim) {
-  const dim = Math.max(1, Number(featDim) | 0);
+// gym_loop.mjs uses eight f64 frames and a 128-byte NumPy header at the limit.
+const maxGymFeatures = (256 * 1024 * 1024 - 128) / (8 * Float64Array.BYTES_PER_ELEMENT);
+
+function checkFeatureCount(dim) {
+  if (!Number.isSafeInteger(dim) || dim < 1 || dim > maxGymFeatures)
+    throw new RangeError(`feat_dim must be an integer in 1..${maxGymFeatures}`);
+}
+
+export function poolRgbaFeatures(rgbaBytes, dim) {
+  checkFeatureCount(dim);
   const sums = new Float64Array(dim);
   const counts = new Uint32Array(dim);
   const pixelCount = Math.floor(rgbaBytes.length / 4);
@@ -321,11 +342,32 @@ export function poolRgbaFeatures(rgbaBytes, featDim) {
       counts[slot] += 1;
     }
   }
-  const out = new Array(dim);
-  for (let i = 0; i < dim; i++) {
-    out[i] = counts[i] > 0 ? sums[i] / counts[i] : 0.0;
+  return Array.from(sums, (sum, i) => counts[i] > 0 ? sum / counts[i] : 0.0);
+}
+
+function checkSceneFields(obj, label, numbers, strings = []) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj))
+    throw new TypeError(`${label} must be an object`);
+  for (const key of numbers) {
+    if (Object.hasOwn(obj, key) && (!Number.isFinite(obj[key]) || !Number.isFinite(Math.fround(obj[key]))))
+      throw new TypeError(`${label}.${key} must be a finite WebGL number`);
   }
-  return out;
+  for (const key of strings) {
+    if (Object.hasOwn(obj, key) && typeof obj[key] !== 'string')
+      throw new TypeError(`${label}.${key} must be a string`);
+  }
+}
+
+function checkGymTick(pose, factors, featDim, includeRgba) {
+  checkFeatureCount(featDim);
+  if (typeof includeRgba !== 'boolean') throw new TypeError('include_rgba must be a boolean');
+  checkSceneFields(pose, 'pose', ['x_m', 'y_m', 'yaw_rad']);
+  if (Object.hasOwn(pose, 'actors')) {
+    if (!Array.isArray(pose.actors)) throw new TypeError('pose.actors must be an array');
+    for (const actor of pose.actors)
+      checkSceneFields(actor, 'pose.actors[]', ['x_m', 'y_m', 'radius_m'], ['kind']);
+  }
+  checkSceneFields(factors, 'factors', ['sun_elevation', 'fog_density'], ['surface_look', 'actor_skin']);
 }
 
 export async function runServeGym({
@@ -333,21 +375,22 @@ export async function runServeGym({
   width = 160,
   height = 120,
 }) {
-  const w = Math.max(16, Number(width) | 0);
-  const h = Math.max(16, Number(height) | 0);
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0))
+    throw new RangeError('gym dimensions must be positive integers');
+  const w = Math.max(16, width);
+  const h = Math.max(16, height);
+  // Match the controller's MAX_RGB_FRAME_BYTES before allocating a canvas.
+  if (w * h * 3 > 64 * 1024 * 1024) throw new RangeError('gym dimensions exceed the RGB frame limit');
   const shHash = shaderHash();
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frob-serve-gym-'));
-  const htmlPath = path.join(workDir, 'scene.html');
-  fs.writeFileSync(
-    htmlPath,
-    buildSceneHtml({
-      camera: { width: w, height: h, fov_deg: 70.0, mount_pose_m: [1.2, 0.0, 1.35] },
-    })
-  );
-
-  const sess = await launch(browserName, { runnerMode: 'off' });
+  let sess;
   try {
-    await sess.open(pathToFileURL(htmlPath).href);
+    const htmlPath = path.join(workDir, 'scene.html');
+    fs.writeFileSync(htmlPath, buildSceneHtml({
+      camera: { width: w, height: h, fov_deg: 70.0, mount_pose_m: [1.2, 0.0, 1.35] },
+    }));
+    sess = await launch(browserName, { runnerMode: 'off' });
+    await openScene(sess, htmlPath, w, h);
     assert.equal(sess.requestLog().length, 0, 'serve-gym scene load must make zero network requests');
     assert.equal(sess.consoleErrors().length, 0, 'serve-gym scene load must emit zero console errors');
     process.stdout.write(
@@ -380,21 +423,25 @@ export async function runServeGym({
         process.exitCode = 1;
         break;
       }
-      if (msg.cmd === 'quit') {
+      if (msg?.cmd === 'quit') {
         process.stdout.write(`${JSON.stringify({ ok: true, quit: true })}\n`);
         rl.close();
         process.stdin.pause();
         break;
       }
-      if (msg.cmd !== 'render') {
+      if (msg?.cmd !== 'render') {
         process.stdout.write(
-          `${JSON.stringify({ ok: false, error: `unsupported cmd: ${msg.cmd}` })}\n`
+          `${JSON.stringify({ ok: false, error: `unsupported cmd: ${msg?.cmd}` })}\n`
         );
         continue;
       }
-      const pose = msg.pose || {};
-      const factors = msg.factors || {};
-      const featDim = Number(msg.feat_dim || 16);
+      const { pose = {}, factors = {}, feat_dim: featDim = 16, include_rgba: includeRgba = false } = msg;
+      try {
+        checkGymTick(pose, factors, featDim, includeRgba);
+      } catch (err) {
+        process.stdout.write(`${JSON.stringify({ ok: false, error: err.message })}\n`);
+        continue;
+      }
       const renderInfo = await sess.evaluate(
         `window.__frobWmScene.renderState(${JSON.stringify(pose)}, ${JSON.stringify(factors)})`
       );
@@ -419,15 +466,18 @@ export async function runServeGym({
         frame_digest: frameDigest,
         features,
       };
-      if (msg.include_rgba === true) {
+      if (includeRgba) {
         resp.rgba_b64 = Buffer.from(rgba).toString('base64');
       }
       process.stdout.write(`${JSON.stringify(resp)}\n`);
     }
   } finally {
     process.stdin.pause();
-    await sess.close();
-    fs.rmSync(workDir, { recursive: true, force: true });
+    try {
+      await sess?.close();
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -496,9 +546,9 @@ async function recordSession({ chromium, binary, sha256, pages, output, repeat }
       const page = await context.newPage();
       try {
         await page.goto(pathToFileURL(html).href);
-        await page.evaluate(() => window.__frobRenderSetReady.then(() => true));
+        await page.evaluate(() => globalThis.__frobRenderSetReady.then(() => true));
         const [download, manifest] = await Promise.all([
-          page.waitForEvent("download"), page.evaluate(() => window.__frobRenderSet.download()),
+          page.waitForEvent("download"), page.evaluate(() => globalThis.__frobRenderSet.download()),
         ]);
         if (!/swiftshader/i.test(manifest.renderer.gpu_renderer))
           throw new Error("Expected the SwiftShader software renderer");
@@ -626,10 +676,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
       });
       console.log(out.digest);
     } else if (cmd === 'serve-gym') {
+      if (args.length > 4 || args.slice(2).some(value => !/^\d+$/.test(value)))
+        throw new RangeError('gym dimensions must be positive integers');
       await runServeGym({
         browserName: args[1] || 'chromium',
-        width: Number(args[2] || 160),
-        height: Number(args[3] || 120),
+        width: args[2] === undefined ? undefined : Number(args[2]),
+        height: args[3] === undefined ? undefined : Number(args[3]),
       });
     } else {
       console.error(renderSetUsage);

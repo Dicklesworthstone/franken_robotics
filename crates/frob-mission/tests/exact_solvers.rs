@@ -765,7 +765,7 @@ fn docking_independent_fm_oracle_and_reversed_open_upper_regressions() {
     //   - strict `< lb` is INFEASIBLE (soundness),
     //   - `<= lb + 1/1_000_000` is FEASIBLE (exact infimum tightness).
     let eps_nudge = q(1, 1_000_000);
-    let fm_cases: [(Ratio, Ratio, Ratio, Ratio, Ratio, bool, Ratio, bool); 14] = [
+    let fm_cases = [
         // KA-099: infimum 0, NOT attained
         (
             q(1, 1),
@@ -918,6 +918,7 @@ fn docking_independent_fm_oracle_and_reversed_open_upper_regressions() {
             true,
         ),
     ];
+    assert_eq!(fm_cases.len(), 14);
     for (ga, gb, u, eps, arr, merged, expected_lb, expect_attained) in fm_cases {
         let lb = rest_terminal_error_lb_pair(ga, gb, u, eps, arr, merged).unwrap();
         assert_eq!(lb, expected_lb);

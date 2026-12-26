@@ -24,9 +24,9 @@ use frob_lemma::bundle::docking::{
 use frob_verbs::dispatch::{
     CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
 };
-use frob_verbs::envelope::{Tree, embedded_registry};
+use frob_verbs::envelope::{Tree, embedded_registry, envelope_schema};
 use frob_verbs::handlers::handler_table;
-use frob_verbs::registry::{VERBS, lookup_input_schema};
+use frob_verbs::registry::{VERBS, lookup, lookup_input_schema};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -1145,8 +1145,8 @@ fn replay_rejects_docking_outputs_that_disagree_with_the_auditor() {
                     r#""separation_residual":"1""#,
                 ),
                 (
-                    r#""worst_case_position_error_lb_m":"1/3""#,
                     r#""worst_case_position_error_lb_m":"0""#,
+                    r#""worst_case_position_error_lb_m":"1/3""#,
                 ),
                 (r#""witness_probe":"5/8""#, r#""witness_probe":"0""#),
                 (
@@ -1265,7 +1265,7 @@ fn assert_show_and_separate_refuse(
     observed: &str,
 ) {
     let (receipt, updated) = rewrite_answer_and_receipt(store, path, edited);
-    for verb in ["mission.show", "mission.separate"] {
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
         let refused = call(d, verb, obj([("answer", s(path))]), None);
         assert_mission_refusal(&refused, code);
         assert_eq!(
@@ -1274,6 +1274,36 @@ fn assert_show_and_separate_refuse(
             "{verb} unexpected observed: {refused:?}"
         );
     }
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+    assert_eq!(fs::read_to_string(receipt).unwrap(), updated);
+}
+
+fn assert_show_separate_and_replay_refuse(
+    d: &InProcess,
+    store: &Path,
+    path: &str,
+    edited: &str,
+    reader: (&str, &str),
+    retry: impl FnOnce() -> Tree,
+    replay: (&str, &str),
+) {
+    let (receipt, updated) = rewrite_answer_and_receipt(store, path, edited);
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let refused = call(d, verb, obj([("answer", s(path))]), None);
+        assert_mission_refusal(&refused, reader.0);
+        assert_eq!(
+            refused.get("refusal").unwrap().get("observed"),
+            Some(&s(reader.1)),
+            "{verb} unexpected observed: {refused:?}"
+        );
+    }
+    let refused_replay = retry();
+    assert_mission_refusal(&refused_replay, replay.0);
+    assert_eq!(
+        refused_replay.get("refusal").unwrap().get("observed"),
+        Some(&s(replay.1)),
+        "replay unexpected observed: {refused_replay:?}"
+    );
     assert_eq!(fs::read_to_string(path).unwrap(), edited);
     assert_eq!(fs::read_to_string(receipt).unwrap(), updated);
 }
@@ -1639,19 +1669,14 @@ fn replay_per_world_stance_inclusion_retains_witnesses_and_rejects_tampering() {
                     Tree::Bool(true),
                 ),
             ));
-            assert_show_and_separate_refuse(
+            assert_show_separate_and_replay_refuse(
                 &d,
                 &store,
                 answer_path,
                 &extra_auth,
-                "FROB-REF-816",
-                "extra:override",
-            );
-            let replay_auth = retry();
-            assert_mission_refusal(&replay_auth, "FROB-REF-816");
-            assert_eq!(
-                replay_auth.get("refusal").unwrap().get("observed"),
-                Some(&s("extra:override"))
+                ("FROB-REF-816", "extra:override"),
+                retry,
+                ("FROB-REF-816", "extra:override"),
             );
         }
         #[cfg(feature = "meter")]
@@ -2165,7 +2190,7 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
             .unwrap()
             .as_str()
             .unwrap();
-        for verb in ["mission.show", "mission.separate"] {
+        for verb in ["mission.show", "mission.separate", "mission.refute"] {
             let resp = call(&d, verb, obj([("answer", s(ans))]), None);
             assert_eq!(resp.get("ok"), Some(&Tree::Bool(true)), "{verb}: {resp:?}");
         }
@@ -2214,6 +2239,18 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
     let width_cell = &width_res.get("included").unwrap().as_array().unwrap()[0];
     let width_witnesses_tree = width_cell.get("per_load_witnesses").unwrap();
     let width_witnesses = width_witnesses_tree.as_array().unwrap();
+    let width_refute = call(&d, "mission.refute", obj([("answer", s(width_path))]), None);
+    assert_eq!(width_refute.get("ok"), Some(&Tree::Bool(true)));
+    let width_ref_res = width_refute.get("result").unwrap();
+    assert_per_load_stance_quantifiers(width_ref_res);
+    assert_eq!(
+        width_ref_res.get("has_refutations"),
+        Some(&Tree::Bool(false))
+    );
+    assert_eq!(
+        width_ref_res.get("excluded_count").and_then(Tree::as_int53),
+        Some(0)
+    );
 
     // Real donor missions for genuine cross-mission physical splices.
     let (_, donor_weight_env) = new_and_synth(
@@ -2360,6 +2397,27 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
     );
     let mut shifted_fixed_dx = width_witnesses.to_vec();
     shifted_fixed_dx[0] = set_field(&shifted_fixed_dx[0], "chosen_center_shift_x_m", s("1/100"));
+    let mut neg_force = width_witnesses.to_vec();
+    let mut neg_forces = neg_force[0]
+        .get("forces_newton")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec();
+    neg_forces[0] = s("-10");
+    neg_force[0] = set_field(&neg_force[0], "forces_newton", Tree::Arr(neg_forces));
+    let mut impossible_inc_corner = width_witnesses.to_vec();
+    impossible_inc_corner[0] = set_field(
+        &set_field(
+            &impossible_inc_corner[0],
+            "first_moment",
+            str_arr(&["999", "45"]),
+        ),
+        "support_torque",
+        str_arr(&["45", "-999", "0"]),
+    );
+    let mut dup_corner = width_witnesses.to_vec();
+    dup_corner[1] = width_witnesses[0].clone();
     let splice_corner0 = |donor: &Tree| -> String {
         let mut spliced = width_witnesses.to_vec();
         spliced[0] = first_witness(donor);
@@ -2399,6 +2457,13 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
             width_witnesses_tree,
             &Tree::Arr(shifted_fixed_dx),
         ),
+        replace_once(&width_orig, width_witnesses_tree, &Tree::Arr(neg_force)),
+        replace_once(
+            &width_orig,
+            width_witnesses_tree,
+            &Tree::Arr(impossible_inc_corner),
+        ),
+        replace_once(&width_orig, width_witnesses_tree, &Tree::Arr(dup_corner)),
         splice_corner0(&donor_weight_env),
         splice_corner0(&donor_box_env),
         splice_corner0(&donor_len_env),
@@ -2449,8 +2514,9 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
         READER_INCONSISTENT,
     );
 
-    // 4. Per-world affine exclusion: altering a positive gap endpoint breaks the exact
-    //    affine identity gap(v_hi) - gap(v_lo) == y2 * P_y * (v_hi - v_lo).
+    // 4. Per-world affine exclusion: altering a positive gap endpoint, forging an
+    //    impossible failing load corner, zeroing Farkas multipliers, or attaching a
+    //    forged certificate must be rejected by show, separate, and refute.
     let (_, exc_env) = new_and_synth(
         &d,
         &dir,
@@ -2462,7 +2528,17 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
     let exc_store = dir.join("store-reader-exc");
     let exc_res = exc_env.get("result").unwrap();
     let exc_path = exc_res.get("answer_path").unwrap().as_str().unwrap();
+    let exc_refute = call(&d, "mission.refute", obj([("answer", s(exc_path))]), None);
+    assert_eq!(exc_refute.get("ok"), Some(&Tree::Bool(true)));
+    let exc_ref_res = exc_refute.get("result").unwrap();
+    assert_per_load_stance_quantifiers(exc_ref_res);
+    assert_eq!(exc_ref_res.get("has_refutations"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        exc_ref_res.get("excluded_count").and_then(Tree::as_int53),
+        Some(1)
+    );
     let exc_orig = fs::read_to_string(exc_path).unwrap();
+    let exc_saved = Tree::parse(exc_orig.as_bytes()).unwrap();
     let exc_cell = &exc_res.get("excluded").unwrap().as_array().unwrap()[0];
     let exc_gap = exc_cell.get("gap").unwrap();
     let bumped_lo = if exc_gap.get("at_lower_v") == Some(&s("1")) {
@@ -2475,17 +2551,47 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
         exc_cell,
         &set_field(exc_cell, "gap", set_field(exc_gap, "at_lower_v", bumped_lo)),
     );
-    assert_show_and_separate_refuse(
-        &d,
-        &exc_store,
-        exc_path,
-        &bad_exc_gap,
-        "FROB-REF-802",
-        READER_INCONSISTENT,
+    let bad_exc_corner = replace_once(
+        &exc_orig,
+        exc_cell,
+        &set_field(exc_cell, "failing_load_corner", str_arr(&["999", "999"])),
     );
+    let zero_exc_multipliers = replace_once(
+        &exc_orig,
+        exc_cell,
+        &set_field(exc_cell, "multipliers", str_arr(&["0", "0", "0"])),
+    );
+    let forged_exc_cert = canonical_json(&set_field(
+        &set_field(
+            &exc_saved,
+            "excluded",
+            Tree::Arr(vec![set_field(
+                exc_cell,
+                "certificate_id",
+                s("forged-cert"),
+            )]),
+        ),
+        "certificates",
+        Tree::Arr(vec![obj([("cell_id", s("forged-cert"))])]),
+    ));
+    for bad in [
+        bad_exc_gap,
+        bad_exc_corner,
+        zero_exc_multipliers,
+        forged_exc_cert,
+    ] {
+        assert_show_and_separate_refuse(
+            &d,
+            &exc_store,
+            exc_path,
+            &bad,
+            "FROB-REF-802",
+            READER_INCONSISTENT,
+        );
+    }
 
     // 5. Per-world undecided: honest budget=0 passes, invalid stop reason or impossible
-    //    step totals are rejected by both show and separate.
+    //    step totals are rejected by show, separate, and refute.
     let (_, und_env) = new_and_synth_with_budget(
         &d,
         &dir,
@@ -2498,7 +2604,7 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
     let und_store = dir.join("store-reader-und");
     let und_res = und_env.get("result").unwrap();
     let und_path = und_res.get("answer_path").unwrap().as_str().unwrap();
-    for verb in ["mission.show", "mission.separate"] {
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
         let ok = call(&d, verb, obj([("answer", s(und_path))]), None);
         assert_eq!(ok.get("ok"), Some(&Tree::Bool(true)));
     }
@@ -2550,8 +2656,9 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
 
 #[test]
 fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
-    let d = dispatch();
     let dir = temp_dir("show-sep-mixed-joint");
+    let ledger = dir.join("ledger.db");
+    let d = dispatch().with_store_path(&ledger);
 
     // 1. Real positive multi-cell and partial-budget joint stance answers pass offline
     //    frob-cert audit, mission.show, mission.separate, mission.refute, and replay
@@ -2895,6 +3002,15 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
             );
         }
 
+        assert!(
+            res.get("steps_used")
+                .and_then(Tree::as_int53)
+                .is_some_and(|n| n > 0),
+            "{tag} steps_used"
+        );
+        let (files, before) = backdate_store(&store, ans);
+        #[cfg(feature = "meter")]
+        let admitted = ledger_state(&ledger);
         let replayed = call(
             &d,
             "mission.synthesize",
@@ -2902,6 +3018,13 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
             Some(tag),
         );
         assert_replay(case.env, &replayed, "Certified");
+        assert_eq!(
+            read_store_snapshot(&files),
+            before,
+            "{tag} rewrote stored evidence on replay"
+        );
+        #[cfg(feature = "meter")]
+        assert_eq!(ledger_state(&ledger), admitted);
         assert_eq!(
             verify_all_certificates(&replayed),
             verified,
@@ -3214,13 +3337,20 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
                 ("hi_closed", Tree::Bool(true)),
             ]),
         ),
-        ("reason", s("budget stop")),
+        (
+            "reason",
+            s("step budget exhausted during exact rational LP simplex"),
+        ),
     ]);
     let zero_sep_open_open = canonical_json(&set_field(
         &set_field(
-            &set_field(&ns13_saved, "excluded", Tree::Arr(vec![zero_sep_exc])),
-            "undecided",
-            Tree::Arr(vec![left_und]),
+            &set_field(
+                &set_field(&ns13_saved, "excluded", Tree::Arr(vec![zero_sep_exc])),
+                "undecided",
+                Tree::Arr(vec![left_und]),
+            ),
+            "budget_exhausted",
+            Tree::Bool(true),
         ),
         "certificates",
         Tree::Arr(vec![certs[0].clone(), certs[1].clone(), zero_sep_cert]),
@@ -3250,9 +3380,160 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         );
     }
 
+    // 2g. Resealed impossible joint-stance budget / step / stop-reason states:
+    //     spec-independent contradictions must refuse across show, separate, refute, and
+    //     replay; an exact fake budget-0 stop on an unlimited-budget mission remains
+    //     indistinguishable from honest-joint-b0 to spec-free readers but MUST refuse
+    //     exact replay with FROB-REF-819.
+    let ns13_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&ns13_mission, &ns13_store),
+            Some("mixed-ns13"),
+        )
+    };
+    let make_joint_undecided =
+        |base: &Tree, iv: Tree, reason: &str, steps: i64, exhausted: bool| -> String {
+            let und = obj([
+                ("id", s("stance-undecided-1")),
+                ("parameter", s("half_width_m")),
+                ("interval", iv),
+                ("reason", s(reason)),
+            ]);
+            let doc = set_field(base, "included", Tree::Arr(vec![]));
+            let doc = set_field(&doc, "excluded", Tree::Arr(vec![]));
+            let doc = set_field(&doc, "undecided", Tree::Arr(vec![und]));
+            let doc = set_field(&doc, "certificates", Tree::Arr(vec![]));
+            let doc = set_field(&doc, "all_certificates_verified", Tree::Bool(false));
+            let doc = set_field(&doc, "exact_boundary_m", Tree::Null);
+            let doc = set_field(&doc, "boundary_included", Tree::Null);
+            let doc = set_field(&doc, "budget_exhausted", Tree::Bool(exhausted));
+            canonical_json(&set_field(&doc, "steps_used", Tree::Num(steps.to_string())))
+        };
+    let ns13_full_iv = obj([
+        ("bracket", s("[1/6, 3/10]")),
+        ("lo", s("1/6")),
+        ("hi", s("3/10")),
+        ("lo_closed", Tree::Bool(true)),
+        ("hi_closed", Tree::Bool(true)),
+    ]);
+    let ns13_budget_reason = "step budget exhausted during exact rational LP simplex";
+    for bad in [
+        canonical_json(&set_field(
+            &ns13_saved,
+            "steps_used",
+            Tree::Num("0".to_owned()),
+        )),
+        canonical_json(&set_field(
+            &ns13_saved,
+            "budget_exhausted",
+            Tree::Bool(true),
+        )),
+        make_joint_undecided(
+            &ns13_saved,
+            ns13_full_iv.clone(),
+            ns13_budget_reason,
+            0,
+            false,
+        ),
+        make_joint_undecided(
+            &ns13_saved,
+            ns13_full_iv.clone(),
+            "arbitrary stop reason",
+            0,
+            true,
+        ),
+        make_joint_undecided(
+            &ns13_saved,
+            ns13_full_iv.clone(),
+            "exact rational LP simplex iteration limit reached",
+            511,
+            true,
+        ),
+        make_joint_undecided(
+            &ns13_saved,
+            ns13_full_iv.clone(),
+            "parametric region limit reached",
+            64,
+            true,
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &ns13_store,
+            ns13_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            ns13_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    let ns13_fake_budget_zero =
+        make_joint_undecided(&ns13_saved, ns13_full_iv, ns13_budget_reason, 0, true);
+    assert_inconsistent_answer(
+        &ns13_store,
+        ns13_path,
+        &ns13_fake_budget_zero,
+        ns13_retry,
+        PER_LOAD_INCONSISTENT,
+    );
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let resp = call(&d, verb, obj([("answer", s(ns13_path))]), None);
+        assert_eq!(
+            resp.get("ok"),
+            Some(&Tree::Bool(true)),
+            "spec-free {verb} must accept budget-0-shaped document without original request: {resp:?}"
+        );
+    }
+
+    // 2h. Partial-budget NS-13 (budget_steps=10): resealed steps_used=0 fails both reader
+    //     (< min_steps) and replay; steps_used=9 or 11 fails replay against budget_steps=10.
+    let part_store = dir.join("store-mixed-partial");
+    let part_res = part_env.get("result").unwrap();
+    let part_path = part_res.get("answer_path").unwrap().as_str().unwrap();
+    let part_saved = Tree::parse(fs::read(part_path).unwrap().as_slice()).unwrap();
+    let part_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args_with_budget(&part_mission, &part_store, Some(10)),
+            Some("mixed-partial"),
+        )
+    };
+    let part_zero_steps = canonical_json(&set_field(
+        &part_saved,
+        "steps_used",
+        Tree::Num("0".to_owned()),
+    ));
+    assert_show_separate_and_replay_refuse(
+        &d,
+        &part_store,
+        part_path,
+        &part_zero_steps,
+        ("FROB-REF-802", READER_INCONSISTENT),
+        part_retry,
+        ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+    );
+    for bad_steps in ["9", "11"] {
+        let edited = canonical_json(&set_field(
+            &part_saved,
+            "steps_used",
+            Tree::Num(bad_steps.to_owned()),
+        ));
+        assert_inconsistent_answer(
+            &part_store,
+            part_path,
+            &edited,
+            part_retry,
+            PER_LOAD_INCONSISTENT,
+        );
+    }
+
     // 3. Resealed mixed-dual-cut tampers (foreign corner on middle excluded cell, tampered
-    //    Farkas recomputed gap, and dropping the middle excluded cell + its certificate to
-    //    forge a 2-excluded partition) must refuse across show, separate, and replay.
+    //    Farkas recomputed gap, dropping the middle excluded cell + its certificate to forge
+    //    a 2-excluded partition, and advertising the upper cut 1/10 as exact_boundary_m) must
+    //    refuse across show, separate, and replay without mutating stored files.
     let dual_store = dir.join("store-mixed-dual-cut");
     let dual_path = dual_res.get("answer_path").unwrap().as_str().unwrap();
     let dual_orig = fs::read_to_string(dual_path).unwrap();
@@ -3298,6 +3579,7 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
             dual_certs[4].clone(),
         ]),
     ));
+    let dual_bad_boundary = canonical_json(&set_field(&dual_saved, "exact_boundary_m", s("1/10")));
 
     let dual_retry = || {
         call(
@@ -3317,16 +3599,742 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
             "recorded certificate differs from audited bytes",
         ),
         (dual_missing_mid, PER_LOAD_INCONSISTENT),
+        (dual_bad_boundary, PER_LOAD_INCONSISTENT),
     ] {
-        assert_show_and_separate_refuse(
+        assert_show_separate_and_replay_refuse(
             &d,
             &dual_store,
             dual_path,
             &bad,
-            "FROB-REF-802",
-            READER_INCONSISTENT,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            dual_retry,
+            ("FROB-REF-819", replay_observed),
         );
-        assert_inconsistent_answer(&dual_store, dual_path, &bad, dual_retry, replay_observed);
+    }
+    let dual_fake_budget_zero = make_joint_undecided(
+        &dual_saved,
+        obj([
+            ("bracket", s("[1/20, 1/4]")),
+            ("lo", s("1/20")),
+            ("hi", s("1/4")),
+            ("lo_closed", Tree::Bool(true)),
+            ("hi_closed", Tree::Bool(true)),
+        ]),
+        ns13_budget_reason,
+        0,
+        true,
+    );
+    assert_inconsistent_answer(
+        &dual_store,
+        dual_path,
+        &dual_fake_budget_zero,
+        dual_retry,
+        PER_LOAD_INCONSISTENT,
+    );
+
+    // Restoring the genuine 4-cell / 5-certificate dual-cut answer reseals cleanly and
+    // passes show, separate, refute, and certified replay again, while modified requests
+    // under the same idempotency key refuse with FROB-REF-803 without touching stored
+    // evidence or charging the meter.
+    rewrite_answer_and_receipt(&dual_store, dual_path, &dual_orig);
+    let restored_show = call(&d, "mission.show", obj([("answer", s(dual_path))]), None);
+    assert_eq!(
+        restored_show.get("ok"),
+        Some(&Tree::Bool(true)),
+        "restored dual-cut mission.show: {restored_show:?}"
+    );
+    let restored_show_res = restored_show.get("result").unwrap();
+    assert_eq!(
+        restored_show_res
+            .get("included")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        restored_show_res
+            .get("excluded")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        restored_show_res
+            .get("certificates")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .len(),
+        5
+    );
+    let restored_sep = call(
+        &d,
+        "mission.separate",
+        obj([("answer", s(dual_path))]),
+        None,
+    );
+    assert_eq!(
+        restored_sep.get("ok"),
+        Some(&Tree::Bool(true)),
+        "restored dual-cut mission.separate: {restored_sep:?}"
+    );
+    let restored_sep_res = restored_sep.get("result").unwrap();
+    assert_eq!(
+        restored_sep_res
+            .get("separable_cells")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        restored_sep_res
+            .get("blocked_cells")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .len(),
+        3
+    );
+    let restored_ref = call(&d, "mission.refute", obj([("answer", s(dual_path))]), None);
+    assert_eq!(
+        restored_ref.get("ok"),
+        Some(&Tree::Bool(true)),
+        "restored dual-cut mission.refute: {restored_ref:?}"
+    );
+    let restored_ref_res = restored_ref.get("result").unwrap();
+    assert_eq!(
+        restored_ref_res.get("has_refutations"),
+        Some(&Tree::Bool(true))
+    );
+    assert_eq!(
+        restored_ref_res
+            .get("excluded_count")
+            .and_then(Tree::as_int53),
+        Some(3)
+    );
+
+    let (restored_files, restored_before) = backdate_store(&dual_store, dual_path);
+    #[cfg(feature = "meter")]
+    let restored_admitted = ledger_state(&ledger);
+    let restored_replay = dual_retry();
+    assert_replay(&dual_env, &restored_replay, "Certified");
+    assert_eq!(verify_all_certificates(&restored_replay).len(), 5);
+    assert_eq!(
+        read_store_snapshot(&restored_files),
+        restored_before,
+        "restored mixed-dual-cut replay rewrote stored evidence"
+    );
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), restored_admitted);
+
+    for (label, conflict_args) in [
+        (
+            "budget-0",
+            synth_args_with_budget(&dual_mission, &dual_store, Some(0)),
+        ),
+        ("other-mission", synth_args(&ns13_mission, &dual_store)),
+    ] {
+        let conflict = call(
+            &d,
+            "mission.synthesize",
+            conflict_args,
+            Some("mixed-dual-cut"),
+        );
+        assert_mission_refusal(&conflict, "FROB-REF-803");
+        let refusal = conflict.get("refusal").unwrap();
+        assert_eq!(
+            refusal.get("pointer").and_then(Tree::as_str),
+            Some("/idempotency_key"),
+            "mixed-dual-cut {label} conflict pointer"
+        );
+        assert_ne!(
+            refusal.get("observed").and_then(Tree::as_str),
+            refusal.get("required").and_then(Tree::as_str),
+            "mixed-dual-cut {label} conflict digests must differ"
+        );
+    }
+    assert_eq!(
+        read_store_snapshot(&restored_files),
+        restored_before,
+        "mixed-dual-cut FROB-REF-803 conflict mutated stored evidence"
+    );
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), restored_admitted);
+
+    let after_conflict = dual_retry();
+    assert_replay(&dual_env, &after_conflict, "Certified");
+    assert_eq!(read_store_snapshot(&restored_files), restored_before);
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), restored_admitted);
+}
+
+#[test]
+fn replay_rejects_erased_docking_error_bounds_even_with_a_matching_receipt() {
+    let d = dispatch();
+    let dir = temp_dir("docking-lower-bounds");
+    for (tag, sets, expected) in [
+        ("late", &["packet_arrival=3"][..], "1/3"),
+        ("close", &["gains=1,33/32,2", "reading_error=1/64"], "1/65"),
+    ] {
+        let (mission, first) = new_and_synth(&d, &dir, tag, "docking", sets, tag);
+        let store = dir.join(format!("store-{tag}"));
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args(&mission, &store),
+                Some(tag),
+            )
+        };
+        assert_replay(&first, &retry(), "Certified");
+        let result = first.get("result").unwrap();
+        let path = result.get("answer_path").unwrap().as_str().unwrap();
+        let original = fs::read_to_string(path).unwrap();
+        let key = "worst_case_position_error_lb_m";
+        let cells = result.get("excluded").unwrap().as_array().unwrap();
+        assert_eq!(cells.len(), 1);
+        assert_eq!(
+            cells[0].get("refutation").unwrap().get(key),
+            Some(&s(expected))
+        );
+        let field = format!(r#""{key}":"{expected}""#);
+        assert_eq!(original.matches(&field).count(), 1);
+        let edited = original.replacen(&field, &format!(r#""{key}":"0""#), 1);
+        assert_inconsistent_answer(
+            &store,
+            path,
+            &edited,
+            retry,
+            "audited proof does not cover the recorded mission cell",
+        );
+        let certs = verify_all_certificates(&first);
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].0, "alias-pair");
+    }
+}
+
+#[test]
+fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
+    struct CellCtx<'a> {
+        parameter: &'a str,
+        bracket: &'a str,
+        hi_closed: Option<bool>,
+        rep_u: &'a str,
+        rep_eps: &'a str,
+        arrival: &'a str,
+        gains: &'a [&'a str],
+        status: &'a str,
+        rep_scope: &'a str,
+    }
+    struct SepExpect<'a> {
+        ctx: CellCtx<'a>,
+        probe: Option<&'a str>,
+        threshold: Option<&'a str>,
+        margin: Option<&'a str>,
+        null_policy: bool,
+        trajectories_len: Option<usize>,
+    }
+    struct BlkExpect<'a> {
+        ctx: CellCtx<'a>,
+        bound_scope: &'a str,
+        reason: Option<&'a str>,
+        alias_pair: &'a [&'a str],
+        lb_m: &'a str,
+        explanation_parts: &'a [&'a str],
+    }
+    struct DockCase<'a> {
+        tag: &'a str,
+        sets: &'a [&'a str],
+        sep: Option<SepExpect<'a>>,
+        blk: Option<BlkExpect<'a>>,
+    }
+
+    fn assert_ctx(cell: &Tree, exp: &CellCtx<'_>, tag: &str) {
+        assert_eq!(cell.get("parameter"), Some(&s(exp.parameter)), "{tag}");
+        let iv = cell.get("interval").unwrap();
+        assert_eq!(iv.get("bracket"), Some(&s(exp.bracket)), "{tag}");
+        if let Some(hi_closed) = exp.hi_closed {
+            assert_eq!(iv.get("hi_closed"), Some(&Tree::Bool(hi_closed)), "{tag}");
+        }
+        assert_eq!(cell.get("representative_u"), Some(&s(exp.rep_u)), "{tag}");
+        assert_eq!(
+            cell.get("representative_eps"),
+            Some(&s(exp.rep_eps)),
+            "{tag}"
+        );
+        assert_eq!(
+            cell.get("packet_arrival_time"),
+            Some(&s(exp.arrival)),
+            "{tag}"
+        );
+        assert_eq!(cell.get("gains"), Some(&str_arr(exp.gains)), "{tag}");
+        assert_eq!(cell.get("status"), Some(&s(exp.status)), "{tag}");
+        assert_eq!(
+            cell.get("representative_scope"),
+            Some(&s(exp.rep_scope)),
+            "{tag}"
+        );
+    }
+
+    let d = dispatch();
+    let dir = temp_dir("docking-separate-scope");
+    let sep_schema = envelope_schema(lookup("mission.separate").expect("mission.separate"))
+        .expect("mission.separate output schema");
+    let ref_schema = envelope_schema(lookup("mission.refute").expect("mission.refute"))
+        .expect("mission.refute output schema");
+
+    let cases = [
+        // 1. Joint open-upper command_bound exclusion [1/2, 2/3) (rep U=7/12, LB=1/8)
+        //    plus closed command_bound inclusion [2/3, 3/4] (rep U=2/3).
+        DockCase {
+            tag: "u-open-upper",
+            sets: &["gains=3/4,1", "command_bound=1/2..3/4", "reading_error=0"],
+            sep: Some(SepExpect {
+                ctx: CellCtx {
+                    parameter: "command_bound",
+                    bracket: "[2/3, 3/4]",
+                    hi_closed: None,
+                    rep_u: "2/3",
+                    rep_eps: "0",
+                    arrival: "1",
+                    gains: &["3/4", "1"],
+                    status: "included",
+                    rep_scope: "representative-point-only",
+                },
+                probe: Some("2/3"),
+                threshold: Some("7/12"),
+                margin: Some("1/6"),
+                null_policy: false,
+                trajectories_len: None,
+            }),
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "command_bound",
+                    bracket: "[1/2, 2/3)",
+                    hi_closed: Some(false),
+                    rep_u: "7/12",
+                    rep_eps: "0",
+                    arrival: "1",
+                    gains: &["3/4", "1"],
+                    status: "excluded",
+                    rep_scope: "representative-point-only",
+                },
+                bound_scope: "selected-point-pair-rest-terminal-infimum",
+                reason: Some("empty-probe-intersection"),
+                alias_pair: &["3/4", "1"],
+                lb_m: "1/8",
+                explanation_parts: &["U=7/12", "representative point only"],
+            }),
+        },
+        // 2. Joint open-upper reading_error inclusion [0, 5/16) (rep eps=5/32)
+        //    plus closed reading_error exclusion [5/16, 1/2] (rep eps=5/16, LB=0).
+        DockCase {
+            tag: "eps-range",
+            sets: &["gains=1,2", "command_bound=3/4", "reading_error=0..1/2"],
+            sep: Some(SepExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[0, 5/16)",
+                    hi_closed: Some(false),
+                    rep_u: "3/4",
+                    rep_eps: "5/32",
+                    arrival: "1",
+                    gains: &["1", "2"],
+                    status: "included",
+                    rep_scope: "representative-point-only",
+                },
+                probe: Some("5/8"),
+                threshold: Some("15/16"),
+                margin: Some("5/16"),
+                null_policy: false,
+                trajectories_len: None,
+            }),
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[5/16, 1/2]",
+                    hi_closed: None,
+                    rep_u: "3/4",
+                    rep_eps: "5/16",
+                    arrival: "1",
+                    gains: &["1", "2"],
+                    status: "excluded",
+                    rep_scope: "representative-point-only",
+                },
+                bound_scope: "selected-point-pair-rest-terminal-infimum",
+                reason: Some("observation-overlap"),
+                alias_pair: &["1", "2"],
+                lb_m: "0",
+                explanation_parts: &["representative point only"],
+            }),
+        },
+        // 3. Closed command_bound threshold [1/2, 7/10] (rep U=7/10, LB=0)
+        //    plus split closed inclusion [17/20, 1] (rep U=17/20).
+        DockCase {
+            tag: "u-closed-sep",
+            sets: &["gains=1,2", "command_bound=1/2..1", "reading_error=3/10"],
+            sep: Some(SepExpect {
+                ctx: CellCtx {
+                    parameter: "command_bound",
+                    bracket: "[17/20, 1]",
+                    hi_closed: None,
+                    rep_u: "17/20",
+                    rep_eps: "3/10",
+                    arrival: "1",
+                    gains: &["1", "2"],
+                    status: "included",
+                    rep_scope: "representative-point-only",
+                },
+                probe: Some("27/40"),
+                threshold: Some("81/80"),
+                margin: Some("3/40"),
+                null_policy: false,
+                trajectories_len: None,
+            }),
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "command_bound",
+                    bracket: "[1/2, 7/10]",
+                    hi_closed: None,
+                    rep_u: "7/10",
+                    rep_eps: "3/10",
+                    arrival: "1",
+                    gains: &["1", "2"],
+                    status: "excluded",
+                    rep_scope: "representative-point-only",
+                },
+                bound_scope: "selected-point-pair-rest-terminal-infimum",
+                reason: None,
+                alias_pair: &["1", "2"],
+                lb_m: "0",
+                explanation_parts: &["representative point only"],
+            }),
+        },
+        // 4. Point separable cell (KA-023).
+        DockCase {
+            tag: "ka023-point",
+            sets: &["gains=1,2", "command_bound=3/4", "reading_error=0"],
+            sep: Some(SepExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[0, 0]",
+                    hi_closed: None,
+                    rep_u: "3/4",
+                    rep_eps: "0",
+                    arrival: "1",
+                    gains: &["1", "2"],
+                    status: "included",
+                    rep_scope: "point",
+                },
+                probe: Some("1/4"),
+                threshold: Some("3/8"),
+                margin: Some("1/4"),
+                null_policy: false,
+                trajectories_len: None,
+            }),
+            blk: None,
+        },
+        // 5. 3-gain point blocked cell (KA-026): preserves full gains distinct from alias_pair.
+        DockCase {
+            tag: "ka026-3gain",
+            sets: &["gains=1,33/32,2", "command_bound=3/4", "reading_error=1/64"],
+            sep: None,
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[1/64, 1/64]",
+                    hi_closed: None,
+                    rep_u: "3/4",
+                    rep_eps: "1/64",
+                    arrival: "1",
+                    gains: &["1", "33/32", "2"],
+                    status: "excluded",
+                    rep_scope: "point",
+                },
+                bound_scope: "selected-point-pair-rest-terminal-infimum",
+                reason: None,
+                alias_pair: &["1", "33/32"],
+                lb_m: "1/65",
+                explanation_parts: &[],
+            }),
+        },
+        // 6. Reversed excluded point: single failing world 3/4 out of {3/4, 2}.
+        DockCase {
+            tag: "rev-point-exc",
+            sets: &[
+                "gains=3/4,2",
+                "command_bound=1/2",
+                "quantifiers=forall-worlds-exists-policy",
+            ],
+            sep: None,
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[0, 0]",
+                    hi_closed: None,
+                    rep_u: "1/2",
+                    rep_eps: "0",
+                    arrival: "1",
+                    gains: &["3/4", "2"],
+                    status: "excluded",
+                    rep_scope: "point",
+                },
+                bound_scope: "selected-point-single-world-rest-terminal",
+                reason: None,
+                alias_pair: &["3/4", "3/4"],
+                lb_m: "1/4",
+                explanation_parts: &[],
+            }),
+        },
+        // 7. Late packet (arrival=3), joint KA-025 blocked.
+        DockCase {
+            tag: "joint-ka025",
+            sets: &["gains=1,2", "packet_arrival=3"],
+            sep: None,
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[0, 0]",
+                    hi_closed: None,
+                    rep_u: "3/4",
+                    rep_eps: "0",
+                    arrival: "3",
+                    gains: &["1", "2"],
+                    status: "excluded",
+                    rep_scope: "point",
+                },
+                bound_scope: "selected-point-pair-rest-terminal-infimum",
+                reason: Some("late-packet"),
+                alias_pair: &["1", "2"],
+                lb_m: "1/3",
+                explanation_parts: &[],
+            }),
+        },
+        // 8. Late packet (arrival=3), reversed KA-098 included-per-world.
+        DockCase {
+            tag: "rev-ka098",
+            sets: &[
+                "gains=1,2",
+                "packet_arrival=3",
+                "quantifiers=forall-worlds-exists-policy",
+            ],
+            sep: Some(SepExpect {
+                ctx: CellCtx {
+                    parameter: "reading_error",
+                    bracket: "[0, 0]",
+                    hi_closed: None,
+                    rep_u: "3/4",
+                    rep_eps: "0",
+                    arrival: "3",
+                    gains: &["1", "2"],
+                    status: "included-per-world",
+                    rep_scope: "point",
+                },
+                probe: None,
+                threshold: None,
+                margin: None,
+                null_policy: true,
+                trajectories_len: Some(2),
+            }),
+            blk: None,
+        },
+        // 9. Reversed command_bound range [1/2, 3/4]: excluded [1/2, 2/3) at U=7/12
+        //    (single-world LB 1/8) plus included-per-world [2/3, 3/4] at U=2/3.
+        DockCase {
+            tag: "rev-u-range",
+            sets: &[
+                "gains=3/4,2",
+                "command_bound=1/2..3/4",
+                "quantifiers=forall-worlds-exists-policy",
+            ],
+            sep: Some(SepExpect {
+                ctx: CellCtx {
+                    parameter: "command_bound",
+                    bracket: "[2/3, 3/4]",
+                    hi_closed: None,
+                    rep_u: "2/3",
+                    rep_eps: "0",
+                    arrival: "1",
+                    gains: &["3/4", "2"],
+                    status: "included-per-world",
+                    rep_scope: "representative-point-only",
+                },
+                probe: None,
+                threshold: None,
+                margin: None,
+                null_policy: true,
+                trajectories_len: Some(2),
+            }),
+            blk: Some(BlkExpect {
+                ctx: CellCtx {
+                    parameter: "command_bound",
+                    bracket: "[1/2, 2/3)",
+                    hi_closed: Some(false),
+                    rep_u: "7/12",
+                    rep_eps: "0",
+                    arrival: "1",
+                    gains: &["3/4", "2"],
+                    status: "excluded",
+                    rep_scope: "representative-point-only",
+                },
+                bound_scope: "selected-point-single-world-rest-terminal",
+                reason: None,
+                alias_pair: &["3/4", "3/4"],
+                lb_m: "1/8",
+                explanation_parts: &["U=7/12", "representative point only"],
+            }),
+        },
+    ];
+
+    for case in &cases {
+        let (_, synth) = new_and_synth(&d, &dir, case.tag, "docking", case.sets, case.tag);
+        assert_eq!(
+            synth.get("ok"),
+            Some(&Tree::Bool(true)),
+            "mission.synthesize failed for {}: {synth:?}",
+            case.tag
+        );
+        let ans = synth
+            .get("result")
+            .and_then(|r| r.get("answer_path"))
+            .and_then(Tree::as_str)
+            .unwrap();
+
+        let ref_env = call(&d, "mission.refute", obj([("answer", s(ans))]), None);
+        assert_eq!(
+            ref_env.get("ok"),
+            Some(&Tree::Bool(true)),
+            "mission.refute failed for {}: {ref_env:?}",
+            case.tag
+        );
+        assert_eq!(
+            ref_env
+                .get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated"),
+            "{} mission.refute class",
+            case.tag
+        );
+        ref_schema
+            .validate(&ref_env)
+            .expect("mission.refute envelope must conform to frob.mission.refute.out/1");
+        let ref_res = ref_env.get("result").unwrap();
+        assert_eq!(
+            ref_res.get("has_refutations"),
+            Some(&Tree::Bool(case.blk.is_some())),
+            "{} has_refutations",
+            case.tag
+        );
+        assert_eq!(
+            ref_res.get("excluded_count").and_then(Tree::as_int53),
+            Some(i64::from(case.blk.is_some())),
+            "{} excluded_count",
+            case.tag
+        );
+
+        let sep_env = call(&d, "mission.separate", obj([("answer", s(ans))]), None);
+        assert_eq!(
+            sep_env.get("ok"),
+            Some(&Tree::Bool(true)),
+            "mission.separate failed for {}: {sep_env:?}",
+            case.tag
+        );
+        assert_eq!(
+            sep_env
+                .get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated"),
+            "{} mission.separate class",
+            case.tag
+        );
+        sep_schema
+            .validate(&sep_env)
+            .expect("mission.separate envelope must conform to frob.mission.separate.out/1");
+
+        let res = sep_env.get("result").unwrap();
+        let sep_cells = res.get("separable_cells").and_then(Tree::as_array).unwrap();
+        let blk_cells = res.get("blocked_cells").and_then(Tree::as_array).unwrap();
+        assert_eq!(
+            sep_cells.len(),
+            usize::from(case.sep.is_some()),
+            "{} separable_cells len",
+            case.tag
+        );
+        assert_eq!(
+            blk_cells.len(),
+            usize::from(case.blk.is_some()),
+            "{} blocked_cells len",
+            case.tag
+        );
+
+        if let Some(exp) = &case.sep {
+            let cell = &sep_cells[0];
+            assert_ctx(cell, &exp.ctx, case.tag);
+            if exp.null_policy {
+                for field in ["probe", "threshold", "separation_margin"] {
+                    assert_eq!(cell.get(field), Some(&Tree::Null), "{} {field}", case.tag);
+                }
+            }
+            for (field, val) in [
+                ("probe", exp.probe),
+                ("threshold", exp.threshold),
+                ("separation_margin", exp.margin),
+            ] {
+                if let Some(expected) = val {
+                    assert_eq!(cell.get(field), Some(&s(expected)), "{} {field}", case.tag);
+                }
+            }
+            if let Some(n) = exp.trajectories_len {
+                assert_eq!(
+                    cell.get("trajectories")
+                        .and_then(Tree::as_array)
+                        .unwrap()
+                        .len(),
+                    n,
+                    "{} trajectories len",
+                    case.tag
+                );
+            }
+        }
+
+        if let Some(exp) = &case.blk {
+            let cell = &blk_cells[0];
+            assert_ctx(cell, &exp.ctx, case.tag);
+            assert_eq!(
+                cell.get("bound_scope"),
+                Some(&s(exp.bound_scope)),
+                "{} bound_scope",
+                case.tag
+            );
+            if let Some(reason) = exp.reason {
+                assert_eq!(cell.get("reason"), Some(&s(reason)), "{} reason", case.tag);
+            }
+            assert_eq!(
+                cell.get("alias_pair"),
+                Some(&str_arr(exp.alias_pair)),
+                "{} alias_pair",
+                case.tag
+            );
+            assert_eq!(
+                cell.get("worst_case_position_error_lb_m"),
+                Some(&s(exp.lb_m)),
+                "{} worst_case_position_error_lb_m",
+                case.tag
+            );
+            if !exp.explanation_parts.is_empty() {
+                let explanation = cell.get("explanation").and_then(Tree::as_str).unwrap();
+                for part in exp.explanation_parts {
+                    assert!(
+                        explanation.contains(part),
+                        "{} explanation missing `{part}`: {explanation}",
+                        case.tag
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -3468,6 +4476,16 @@ fn acceptance_1_all_ten_known_answers_and_stance_boundary_through_verbs() {
         .and_then(|r| r.get("excluded"))
         .and_then(Tree::as_array)
         .unwrap();
+    // Exact docking is excluded at the strict threshold even though the
+    // infimum rest-terminal position error for approximate policies is zero.
+    assert_eq!(exc99.len(), 1);
+    assert_eq!(
+        exc99[0]
+            .get("refutation")
+            .and_then(|x| x.get("worst_case_position_error_lb_m"))
+            .and_then(Tree::as_str),
+        Some("0")
+    );
     assert_eq!(
         exc99[0]
             .get("refutation")

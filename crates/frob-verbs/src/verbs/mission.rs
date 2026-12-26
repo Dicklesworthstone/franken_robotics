@@ -41,7 +41,7 @@ use frob_mission::doc::{
     ExactMissionDoc, MissionBody, MissionDocError, MissionTemplate, QuantifierOrder,
 };
 use frob_mission::docking::{AliasReason, DockingCell, DockingPointVerdict, solve_docking_family};
-use frob_mission::rat::{RatInterval, format_ratio, rat_neg};
+use frob_mission::rat::{RatInterval, format_ratio, parse_ratio, rat_neg};
 use frob_mission::stance::{
     StanceCornerWitness, StanceFarkasCertificateSpec, StancePerLoadWitness, solve_stance_family,
 };
@@ -2027,7 +2027,7 @@ fn mission_refute(
     let started = Instant::now();
     cx.checkpoint().map_err(unmapped)?;
     let path = resolve_answer_path(req)?;
-    let stored = load_stored_answer_tree(&path)?;
+    let stored = load_checked_stored_answer(&path)?;
     let model = stored
         .get("model")
         .and_then(Tree::as_str)
@@ -2092,6 +2092,47 @@ fn mission_refute(
     )
 }
 
+fn field_or_null(tree: Option<&Tree>, key: &str) -> Tree {
+    tree.and_then(|t| t.get(key)).cloned().unwrap_or(Tree::Null)
+}
+
+fn docking_interval_is_point(interval: Option<&Tree>) -> Option<bool> {
+    let iv = interval?;
+    let lo = parse_ratio(iv.get("lo")?.as_str()?).ok()?;
+    let hi = parse_ratio(iv.get("hi")?.as_str()?).ok()?;
+    let lo_closed = iv.get("lo_closed")?.as_bool()?;
+    let hi_closed = iv.get("hi_closed")?.as_bool()?;
+    RatInterval::new(lo, hi, lo_closed, hi_closed).map(RatInterval::is_point)
+}
+
+fn docking_representative_scope(cell: &Tree) -> Tree {
+    match docking_interval_is_point(cell.get("interval")) {
+        Some(true) => text("point"),
+        Some(false) => text("representative-point-only"),
+        None => Tree::Null,
+    }
+}
+
+fn docking_bound_scope(refutation: Option<&Tree>) -> Tree {
+    let Some(r) = refutation else {
+        return Tree::Null;
+    };
+    let (Some(ga_raw), Some(gb_raw)) = (
+        r.get("gain_a").and_then(Tree::as_str),
+        r.get("gain_b").and_then(Tree::as_str),
+    ) else {
+        return Tree::Null;
+    };
+    let (Ok(ga), Ok(gb)) = (parse_ratio(ga_raw), parse_ratio(gb_raw)) else {
+        return Tree::Null;
+    };
+    if ga == gb {
+        text("selected-point-single-world-rest-terminal")
+    } else {
+        text("selected-point-pair-rest-terminal-infimum")
+    }
+}
+
 fn mission_separate(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -2124,36 +2165,35 @@ fn mission_separate(
     let mut separable_cells = Vec::new();
     for cell in included {
         if template == "docking" {
+            let policy = cell.get("policy");
             separable_cells.push(obj([
-                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+                ("id", field_or_null(Some(cell), "id")),
+                ("parameter", field_or_null(Some(cell), "parameter")),
+                ("interval", field_or_null(Some(cell), "interval")),
                 (
-                    "interval",
-                    cell.get("interval").cloned().unwrap_or(Tree::Null),
+                    "representative_u",
+                    field_or_null(Some(cell), "representative_u"),
                 ),
                 (
-                    "probe",
-                    cell.get("policy")
-                        .and_then(|p| p.get("probe"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
+                    "representative_eps",
+                    field_or_null(Some(cell), "representative_eps"),
                 ),
                 (
-                    "threshold",
-                    cell.get("policy")
-                        .and_then(|p| p.get("threshold"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
+                    "packet_arrival_time",
+                    field_or_null(Some(cell), "packet_arrival_time"),
                 ),
+                ("gains", field_or_null(Some(cell), "gains")),
+                ("status", field_or_null(Some(cell), "status")),
+                ("representative_scope", docking_representative_scope(cell)),
+                ("probe", field_or_null(policy, "probe")),
+                ("threshold", field_or_null(policy, "threshold")),
                 (
                     "separation_margin",
-                    cell.get("policy")
-                        .and_then(|p| p.get("separation_margin"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
+                    field_or_null(policy, "separation_margin"),
                 ),
                 (
                     "trajectories",
-                    cell.get("policy")
+                    policy
                         .and_then(|p| p.get("trajectories"))
                         .or_else(|| cell.get("per_world_trajectories"))
                         .cloned()
@@ -2199,58 +2239,41 @@ fn mission_separate(
         if template == "docking" {
             let r = cell.get("refutation");
             blocked_cells.push(obj([
-                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+                ("id", field_or_null(Some(cell), "id")),
+                ("parameter", field_or_null(Some(cell), "parameter")),
+                ("interval", field_or_null(Some(cell), "interval")),
                 (
-                    "interval",
-                    cell.get("interval").cloned().unwrap_or(Tree::Null),
+                    "representative_u",
+                    field_or_null(Some(cell), "representative_u"),
                 ),
                 (
-                    "reason",
-                    r.and_then(|x| x.get("reason"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
+                    "representative_eps",
+                    field_or_null(Some(cell), "representative_eps"),
                 ),
+                (
+                    "packet_arrival_time",
+                    field_or_null(Some(cell), "packet_arrival_time"),
+                ),
+                ("gains", field_or_null(Some(cell), "gains")),
+                ("status", field_or_null(Some(cell), "status")),
+                ("representative_scope", docking_representative_scope(cell)),
+                ("bound_scope", docking_bound_scope(r)),
+                ("reason", field_or_null(r, "reason")),
                 (
                     "alias_pair",
-                    arr([
-                        r.and_then(|x| x.get("gain_a"))
-                            .cloned()
-                            .unwrap_or(Tree::Null),
-                        r.and_then(|x| x.get("gain_b"))
-                            .cloned()
-                            .unwrap_or(Tree::Null),
-                    ]),
+                    arr([field_or_null(r, "gain_a"), field_or_null(r, "gain_b")]),
                 ),
-                (
-                    "witness_probe",
-                    r.and_then(|x| x.get("witness_probe"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
-                ),
-                (
-                    "shared_reading",
-                    r.and_then(|x| x.get("shared_reading"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
-                ),
+                ("witness_probe", field_or_null(r, "witness_probe")),
+                ("shared_reading", field_or_null(r, "shared_reading")),
                 (
                     "separation_residual",
-                    r.and_then(|x| x.get("separation_residual"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
+                    field_or_null(r, "separation_residual"),
                 ),
                 (
                     "worst_case_position_error_lb_m",
-                    r.and_then(|x| x.get("worst_case_position_error_lb_m"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
+                    field_or_null(r, "worst_case_position_error_lb_m"),
                 ),
-                (
-                    "explanation",
-                    r.and_then(|x| x.get("explanation"))
-                        .cloned()
-                        .unwrap_or(Tree::Null),
-                ),
+                ("explanation", field_or_null(r, "explanation")),
             ]));
         } else {
             blocked_cells.push(obj([
@@ -2411,5 +2434,80 @@ mod synthesis_lock_tests {
         assert!(reservation.enter(&store, &cx).is_err());
         assert!(!store.try_exists().unwrap());
         assert!(try_synthesis_lock(&store).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod docking_separate_tests {
+    use super::{docking_bound_scope, docking_representative_scope, obj, text};
+    use crate::envelope::Tree;
+
+    #[test]
+    fn docking_scope_helpers_fail_closed_on_malformed_intervals_and_gains() {
+        let equiv_point = obj([(
+            "interval",
+            obj([
+                ("lo", text("2/4")),
+                ("hi", text("1/2")),
+                ("lo_closed", Tree::Bool(true)),
+                ("hi_closed", Tree::Bool(true)),
+            ]),
+        )]);
+        assert_eq!(docking_representative_scope(&equiv_point), text("point"));
+
+        for malformed in [
+            Tree::Obj(Vec::new()),
+            obj([(
+                "interval",
+                obj([
+                    ("lo", text("1/2")),
+                    ("hi", text("1/2")),
+                    ("lo_closed", Tree::Bool(true)),
+                    ("hi_closed", Tree::Bool(false)),
+                ]),
+            )]),
+            obj([(
+                "interval",
+                obj([
+                    ("lo", text("2/3")),
+                    ("hi", text("1/2")),
+                    ("lo_closed", Tree::Bool(true)),
+                    ("hi_closed", Tree::Bool(true)),
+                ]),
+            )]),
+            obj([(
+                "interval",
+                obj([
+                    ("lo", text("nan")),
+                    ("hi", text("1/2")),
+                    ("lo_closed", Tree::Bool(true)),
+                    ("hi_closed", Tree::Bool(true)),
+                ]),
+            )]),
+        ] {
+            assert_eq!(docking_representative_scope(&malformed), Tree::Null);
+        }
+
+        assert_eq!(
+            docking_bound_scope(Some(&obj([
+                ("gain_a", text("2/4")),
+                ("gain_b", text("1/2")),
+            ]))),
+            text("selected-point-single-world-rest-terminal")
+        );
+        assert_eq!(
+            docking_bound_scope(Some(&obj(
+                [("gain_a", text("3/4")), ("gain_b", text("1")),]
+            ))),
+            text("selected-point-pair-rest-terminal-infimum")
+        );
+        assert_eq!(docking_bound_scope(None), Tree::Null);
+        assert_eq!(
+            docking_bound_scope(Some(&obj([
+                ("gain_a", text("not-a-ratio")),
+                ("gain_b", text("1")),
+            ]))),
+            Tree::Null
+        );
     }
 }

@@ -20,9 +20,11 @@ const PER_LOAD_EXCLUDED_ID: &str = "stance-per-load-excluded";
 const PER_LOAD_UNDECIDED_ID: &str = "stance-per-load-undecided";
 const PER_LOAD_BUDGET_REASON: &str = "step budget exhausted during exact rational LP simplex";
 const PER_LOAD_SIMPLEX_LIMIT_REASON: &str = "exact rational LP simplex iteration limit reached";
+const JOINT_STANCE_REGION_LIMIT_REASON: &str = "parametric region limit reached";
 const PER_LOAD_CORNER_COUNT: usize = 4;
 const PER_LOAD_SIMPLEX_ITER_CAP: usize = 512;
 const PER_LOAD_MAX_STEPS: usize = PER_LOAD_CORNER_COUNT * PER_LOAD_SIMPLEX_ITER_CAP;
+const JOINT_STANCE_REGION_LIMIT: usize = 64;
 
 const STORED_ANSWER_KEYS: [&str; 20] = [
     "schema",
@@ -250,7 +252,67 @@ pub(super) fn check_partition(doc: &ExactMissionDoc, stored: &Tree) -> Option<()
             pieces.push((interval(cell.get("interval")?)?, group));
         }
     }
+    if matches!(doc.body, MissionBody::Stance(_)) {
+        check_joint_stance_budget_and_steps(
+            axis,
+            stored,
+            stored.get("included")?.as_array()?,
+            stored.get("excluded")?.as_array()?,
+            stored.get("undecided")?.as_array()?,
+            Some(doc.budget_steps),
+        )?;
+    }
     check_partition_pieces(axis, Some(range), stored, pieces)
+}
+
+fn check_joint_stance_budget_and_steps(
+    axis: &str,
+    stored: &Tree,
+    included: &[Tree],
+    excluded: &[Tree],
+    undecided: &[Tree],
+    known_budget: Option<Option<usize>>,
+) -> Option<()> {
+    let steps = usize::try_from(stored.get("steps_used")?.as_int53()?).ok()?;
+    if *stored.get("steps_used")? != Tree::Num(steps.to_string()) {
+        return None;
+    }
+    let exhausted = stored.get("budget_exhausted")?.as_bool()?;
+    if exhausted != !undecided.is_empty() || undecided.len() > 1 {
+        return None;
+    }
+    if let Some(Some(limit)) = known_budget
+        && steps > limit
+    {
+        return None;
+    }
+    let mut min_steps = excluded.len();
+    for cell in included {
+        let iv = interval(cell.get("interval")?)?;
+        min_steps = min_steps.checked_add(if iv.is_point() { 4 } else { 8 })?;
+    }
+    if steps < min_steps {
+        return None;
+    }
+    if let [cell] = undecided {
+        match cell.get("reason")?.as_str()? {
+            PER_LOAD_BUDGET_REASON => match known_budget {
+                Some(budget_steps) => (budget_steps == Some(steps)).then_some(()),
+                None => Some(()),
+            },
+            PER_LOAD_SIMPLEX_LIMIT_REASON => {
+                (steps >= min_steps.checked_add(PER_LOAD_SIMPLEX_ITER_CAP)?).then_some(())
+            }
+            JOINT_STANCE_REGION_LIMIT_REASON => (axis == "half_width_m"
+                && included.is_empty()
+                && excluded.len() == JOINT_STANCE_REGION_LIMIT
+                && steps >= JOINT_STANCE_REGION_LIMIT)
+                .then_some(()),
+            _ => None,
+        }
+    } else {
+        Some(())
+    }
 }
 
 /// Enforce the exact outer object shape of a persisted `frob.mission.answer/1`
@@ -812,7 +874,9 @@ fn check_joint_stance_for_reader(stored: &Tree) -> Option<()> {
     if records.next().is_some() || all_certs != !certs.is_empty() {
         return None;
     }
-    check_partition_pieces(expected_axis?, None, stored, pieces)
+    let axis = expected_axis?;
+    check_joint_stance_budget_and_steps(axis, stored, included, excluded, undecided, None)?;
+    check_partition_pieces(axis, None, stored, pieces)
 }
 
 fn check_per_world_stance_for_reader(stored: &Tree) -> Option<()> {
@@ -872,7 +936,7 @@ fn check_per_world_stance_for_reader(stored: &Tree) -> Option<()> {
 }
 
 /// Spec-free self-consistency check for stored-answer readers (`mission.show`,
-/// `mission.separate`) that do not receive the original `.fmission` file.
+/// `mission.separate`, `mission.refute`) that do not receive the original `.fmission` file.
 ///
 /// Validates exact outer answer shape, quantifier/echo consistency, and
 /// spec-independent stance invariants (blocking common-design impersonation,

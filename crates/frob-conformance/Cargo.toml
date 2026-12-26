@@ -88,6 +88,10 @@ name = "pilot_utility_bracket"
 path = "pilots/utility_bracket/main.rs"
 
 [[example]]
+name = "pilot_shared_nuisance"
+path = "pilots/shared_nuisance/main.rs"
+
+[[example]]
 name = "record_gate"
 path = "examples/record_gate.rs"
 
@@ -157,6 +161,10 @@ path = "pilots/utility_bracket/tests.rs"
 [[test]]
 name = "pilot_coupling_budget"
 path = "pilots/coupling_budget/tests.rs"
+
+[[test]]
+name = "pilot_shared_nuisance"
+path = "pilots/shared_nuisance/tests.rs"
 
 [[test]]
 name = "export_contact_hessians"

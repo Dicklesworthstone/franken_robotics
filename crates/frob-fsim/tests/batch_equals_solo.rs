@@ -8,6 +8,7 @@ use frob_core::addr::WorldAddr;
 use frob_fsim::referee::batch::{
     BatchError, BatchInput, BatchRow, BatchStatus, Randomization, RefereeBatch,
 };
+use frob_fsim::referee::profile::ContactProfile;
 use frob_fsim::referee::scene::document::Source;
 use frob_fsim::referee::scene::{FLOOR_PRIORITY, RefereeScene, SceneOptions, SceneRobot};
 use frob_fsim::referee::{Rational, RefereeRefusal, RefereeRefusalKind};
@@ -470,4 +471,205 @@ fn address_owns_each_draw_and_bad_ranges_duplicate_rows_and_excess_workers_refus
     for workers in [0, 9] {
         assert!(RefereeBatch::new(1, workers).is_err());
     }
+}
+
+#[test]
+fn drawn_worlds_ignore_dormant_contact_overrides_and_scale_active_o_friction_once() {
+    let xml = |attrs: &str, flag: Option<&str>, pair: &str| {
+        let attrs = if attrs.is_empty() {
+            String::new()
+        } else {
+            format!(" {attrs}")
+        };
+        let option = match flag {
+            Some(value) => format!(
+                r#"<option timestep="0.002" gravity="0 0 -9.81"{attrs}><flag override="{value}"/></option>"#
+            ),
+            None => format!(r#"<option timestep="0.002" gravity="0 0 -9.81"{attrs}/>"#),
+        };
+        format!(
+            r#"<mujoco>{option}
+              <worldbody>
+                <geom name="floor" type="plane" size="0 0 1" friction="0.6 0.005 0.0001" solref="0.1 1"/>
+                <body name="box" pos="0 0 0.05"><freejoint/>
+                  <geom name="box_geom" type="box" size="0.1 0.1 0.05" mass="2" friction="0.6 0.005 0.0001" solref="0.1 1"/>
+                </body>
+              </worldbody>{pair}
+            </mujoco>"#
+        )
+    };
+
+    let soft = SceneOptions {
+        profile: ContactProfile::named("round-newton-impratio100").expect("a registry profile"),
+        ..SceneOptions::default()
+    };
+    let stiff = SceneOptions {
+        profile: ContactProfile::named("round-newton-impratio100-stiff")
+            .expect("a registry profile"),
+        ..SceneOptions::default()
+    };
+    let address = WorldAddr::recorded(99, 0, 0);
+    let draw_half = Randomization {
+        friction_scale: [0.5; 2],
+        ..Randomization::NOMINAL
+    }
+    .draw(address)
+    .unwrap();
+    let draw_one = Randomization::NOMINAL.draw(address).unwrap();
+
+    let dormant = r#"o_friction="0.4 0.4 0.005 0.0001 0.0001" o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2""#;
+    let pair = r#"<contact><pair geom1="floor" geom2="box_geom" friction="0.5 0.5 0.005 0.0001 0.0001"/></contact>"#;
+
+    let cases: [(&str, String); 9] = [
+        ("plain", xml("", None, "")),
+        ("absent-dormant", xml(dormant, None, "")),
+        ("disabled-dormant", xml(dormant, Some("disable"), "")),
+        (
+            "enabled-friction",
+            xml(
+                r#"o_friction="0.4 0.4 0.005 0.0001 0.0001" o_solref="0.1 1""#,
+                Some("enable"),
+                "",
+            ),
+        ),
+        (
+            "enabled-margin-solimp",
+            xml(
+                r#"o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2""#,
+                Some("enable"),
+                "",
+            ),
+        ),
+        ("pair-plain", xml("", None, pair)),
+        ("pair-absent-dormant", xml(dormant, None, pair)),
+        ("pair-disabled-dormant", xml(dormant, Some("disable"), pair)),
+        (
+            "pair-enabled-friction",
+            xml(
+                r#"o_friction="0.4 0.4 0.005 0.0001 0.0001""#,
+                Some("enable"),
+                pair,
+            ),
+        ),
+    ];
+
+    let rows = run(cases.len(), 4, |i| {
+        let (label, text) = &cases[i];
+        BatchInput {
+            design_id: (*label).into(),
+            address,
+            scene: draw_half.load(text, true, &soft).unwrap(),
+            control: vec![],
+        }
+    });
+    for row in &rows {
+        assert_eq!(row.status, BatchStatus::Completed, "{}", row.design_id);
+        assert!(row.contacts > 0, "{}", row.design_id);
+    }
+
+    // Plain geom 0.6 scaled by 0.5 -> 0.3; absent and disabled dormant overrides match bit-for-bit.
+    let plain_mu = rows[0].first_floor_friction.unwrap();
+    assert!((plain_mu - 0.3).abs() <= 1e-12, "plain mu={plain_mu}");
+    for idx in [1, 2] {
+        assert_eq!(
+            rows[idx].initial_digest, rows[0].initial_digest,
+            "{}",
+            rows[idx].design_id
+        );
+        assert_eq!(
+            rows[idx].terminal_digest, rows[0].terminal_digest,
+            "{}",
+            rows[idx].design_id
+        );
+        assert_eq!(
+            rows[idx].contacts, rows[0].contacts,
+            "{}",
+            rows[idx].design_id
+        );
+        assert_eq!(
+            rows[idx].first_floor_friction, rows[0].first_floor_friction,
+            "{}",
+            rows[idx].design_id
+        );
+    }
+
+    // Active o_friction=0.4 scaled by 0.5 -> 0.2 (exactly once), matching solo o_friction=0.2
+    // without file o_solref (proving profile solref still replaced file o_solref).
+    let active_mu = rows[3].first_floor_friction.unwrap();
+    assert!((active_mu - 0.2).abs() <= 1e-12, "active mu={active_mu}");
+    let halved_solo_xml = xml(
+        r#"o_friction="0.2 0.2 0.0025 0.00005 0.00005""#,
+        Some("enable"),
+        "",
+    );
+    let (start, end, contacts) = solo(BatchInput {
+        design_id: "halved-solo".into(),
+        address,
+        scene: RefereeScene::from_mjcf(&halved_solo_xml, &soft).unwrap(),
+        control: vec![],
+    });
+    assert_eq!(rows[3].initial_digest, start);
+    assert_eq!(rows[3].terminal_digest, end);
+    assert_eq!(rows[3].contacts, contacts);
+
+    // Nominal draw (1.0x) preserves active o_friction=0.4 and plain geom=0.6.
+    let nominal = run(2, 2, |i| {
+        let idx = if i == 0 { 0 } else { 3 };
+        let (label, text) = &cases[idx];
+        BatchInput {
+            design_id: (*label).into(),
+            address,
+            scene: draw_one.load(text, true, &soft).unwrap(),
+            control: vec![],
+        }
+    });
+    assert!((nominal[0].first_floor_friction.unwrap() - 0.6).abs() <= 1e-12);
+    assert!((nominal[1].first_floor_friction.unwrap() - 0.4).abs() <= 1e-12);
+
+    // Active override without o_friction still scales geom friction once (0.6 * 0.5 = 0.3)
+    // while keeping active o_margin and o_solimp.
+    assert!((rows[4].first_floor_friction.unwrap() - 0.3).abs() <= 1e-12);
+    assert_ne!(rows[4].terminal_digest, rows[0].terminal_digest);
+
+    // Explicit <contact><pair> friction=0.5 scaled by 0.5 -> 0.25; absent and disabled dormant
+    // overrides match plain pair bit-for-bit, while enabled o_friction=0.4 overrides pair to 0.2.
+    assert!((rows[5].first_floor_friction.unwrap() - 0.25).abs() <= 1e-12);
+    for idx in [6, 7] {
+        assert_eq!(
+            rows[idx].initial_digest, rows[5].initial_digest,
+            "{}",
+            rows[idx].design_id
+        );
+        assert_eq!(
+            rows[idx].terminal_digest, rows[5].terminal_digest,
+            "{}",
+            rows[idx].design_id
+        );
+        assert_eq!(
+            rows[idx].contacts, rows[5].contacts,
+            "{}",
+            rows[idx].design_id
+        );
+        assert_eq!(
+            rows[idx].first_floor_friction, rows[5].first_floor_friction,
+            "{}",
+            rows[idx].design_id
+        );
+    }
+    assert!((rows[8].first_floor_friction.unwrap() - 0.2).abs() <= 1e-12);
+
+    // Drawn worlds still apply the contact profile's solref even with active o_solref="0.1 1".
+    let mut drawn_soft = draw_half.load(&cases[3].1, true, &soft).unwrap();
+    let mut drawn_stiff = draw_half.load(&cases[3].1, true, &stiff).unwrap();
+    for _ in 0..N {
+        drawn_soft.step(&[], H).unwrap();
+        drawn_stiff.step(&[], H).unwrap();
+    }
+    let soft_sink = 0.05 - drawn_soft.link_motion("box").unwrap().position_m[2];
+    let stiff_sink = 0.05 - drawn_stiff.link_motion("box").unwrap().position_m[2];
+    assert_ne!(drawn_stiff.state_digest(), drawn_soft.state_digest());
+    assert!(
+        soft_sink > 0.0 && stiff_sink > 0.0 && stiff_sink < soft_sink * 0.5,
+        "drawn soft sink {soft_sink} m vs stiff sink {stiff_sink} m"
+    );
 }

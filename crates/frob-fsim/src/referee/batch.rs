@@ -359,6 +359,19 @@ impl RefereeBatch {
         load: impl Fn(usize) -> Result<BatchInput, E> + Sync,
         cancelled: impl Fn() -> bool + Sync,
     ) -> Result<BatchRun, BatchError<E>> {
+        self.run_with_progress(h, ticks, load, cancelled, |_| {})
+    }
+
+    /// Like [`Self::run`], additionally reporting each loaded world's exact [`BatchRow::steps`]
+    /// once after stepping finishes, before any sibling load error discards partial rows.
+    pub fn run_with_progress<E: Send>(
+        self,
+        h: Rational,
+        ticks: u64,
+        load: impl Fn(usize) -> Result<BatchInput, E> + Sync,
+        cancelled: impl Fn() -> bool + Sync,
+        on_world_steps: impl Fn(u64) + Sync,
+    ) -> Result<BatchRun, BatchError<E>> {
         if h.to_f64().is_none() {
             return Err(BatchError::Referee(RefereeRefusal::new(
                 RefereeRefusalKind::InvalidStep,
@@ -395,6 +408,7 @@ impl RefereeBatch {
                 let stepping = Instant::now();
                 step_world(&mut input, &mut row, h, ticks, &cancelled);
                 let stopped = Instant::now();
+                on_world_steps(row.steps);
                 row.terminal_digest = input.scene.state_digest();
                 mine.push(TimedRow {
                     index,
@@ -525,5 +539,234 @@ mod tests {
         ];
         assert_eq!(busy_time(times), Duration::from_secs(8));
         assert_eq!(busy_time(Vec::new()), Duration::ZERO);
+    }
+
+    fn box_input(world: u32, control: f64) -> BatchInput {
+        let xml = r#"<mujoco><option timestep="0.002" cone="elliptic"/>
+          <worldbody>
+            <geom name="floor" type="plane" size="0 0 1" friction="0.4 0.005 0.0001"/>
+            <body name="box" pos="0 0 0.15">
+              <joint name="z" type="slide" axis="0 0 1" damping="0.1"/>
+              <geom type="box" size="0.1 0.1 0.05" mass="1" friction="0.4 0.005 0.0001"/>
+            </body>
+          </worldbody>
+          <actuator><motor joint="z" gear="1"/></actuator>
+        </mujoco>"#;
+        let address = WorldAddr::recorded(543, world, 0);
+        let draw = Randomization::NOMINAL.draw(address).unwrap();
+        let scene = draw.load(xml, true, &SceneOptions::default()).unwrap();
+        BatchInput {
+            design_id: "box".to_owned(),
+            address,
+            scene,
+            control: vec![control],
+        }
+    }
+
+    #[test]
+    fn run_with_progress_stops_loading_on_abort_and_counts_exact_steps() {
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        use std::sync::{Condvar, Mutex};
+
+        let h = Rational::from_raw(1, 500);
+
+        // 1. Completed world (5 steps) + partially stopped world (2 steps) + aborted load:
+        //    later worlds 2 and 3 are never loaded and observed_steps is exact (7).
+        {
+            let loaded = Mutex::new(Vec::new());
+            let observed = AtomicU64::new(0);
+            let polls = AtomicUsize::new(0);
+            let expired = AtomicBool::new(false);
+            let res = RefereeBatch::new(4, 1).unwrap().run_with_progress(
+                h,
+                5,
+                |index| {
+                    if expired.load(Ordering::Acquire) {
+                        return Err("budget");
+                    }
+                    loaded.lock().unwrap().push(index);
+                    Ok(box_input(u32::try_from(index).unwrap(), 0.25))
+                },
+                || {
+                    // World 0 polls 1..=5 (completes); world 1 polls 6..=7 (2 steps), poll 8 stops.
+                    let n = polls.fetch_add(1, Ordering::AcqRel) + 1;
+                    if n >= 8 {
+                        expired.store(true, Ordering::Release);
+                        true
+                    } else {
+                        false
+                    }
+                },
+                |steps| {
+                    observed.fetch_add(steps, Ordering::Relaxed);
+                },
+            );
+            assert!(matches!(res, Err(BatchError::Load("budget"))));
+            assert_eq!(*loaded.lock().unwrap(), vec![0, 1]);
+            assert_eq!(observed.load(Ordering::Relaxed), 7);
+        }
+
+        // 2. Completed world (5 steps) + quarantined world (NaN control rejected pre-advance,
+        //    0 valid steps) + failed load at world 2: observed_steps is exact 5, never 6.
+        {
+            let observed = AtomicU64::new(0);
+            let res = RefereeBatch::new(3, 1).unwrap().run_with_progress(
+                h,
+                5,
+                |index| match index {
+                    0 => Ok(box_input(0, 0.25)),
+                    1 => Ok(box_input(1, f64::NAN)),
+                    _ => Err("real-load-fault"),
+                },
+                || false,
+                |steps| {
+                    observed.fetch_add(steps, Ordering::Relaxed);
+                },
+            );
+            assert!(matches!(res, Err(BatchError::Load("real-load-fault"))));
+            assert_eq!(observed.load(Ordering::Relaxed), 5);
+        }
+
+        // 3. Multi-worker: completed world 0 (5 steps) + earlier real fault at world 1 beats
+        //    a later budget abort at world 2, preserves exact 5 steps, and never loads world 3.
+        //    Uses one Mutex of phase flags with bounded Condvar::wait_timeout_while so any
+        //    spawn or load failure exits promptly with a specific diagnostic.
+        {
+            #[derive(Default)]
+            struct Phase {
+                entered: [bool; 2],
+                world0_done: bool,
+                world1_expired: bool,
+                aborted: bool,
+            }
+            const WAIT_LIMIT: Duration = Duration::from_secs(5);
+            let phase = (Mutex::new(Phase::default()), Condvar::new());
+            let abort_phase = || {
+                let (lock, cvar) = &phase;
+                lock.lock().unwrap().aborted = true;
+                cvar.notify_all();
+            };
+            let wait_for = |label: &'static str, pred: fn(&Phase) -> bool| -> Result<(), String> {
+                let (lock, cvar) = &phase;
+                let guard = lock.lock().unwrap();
+                let (guard, timeout) = cvar
+                    .wait_timeout_while(guard, WAIT_LIMIT, |p| !pred(p) && !p.aborted)
+                    .unwrap();
+                if pred(&guard) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "bounded handshake `{label}` failed (timed_out={}, aborted={}, entered={:?}, world0_done={}, world1_expired={})",
+                        timeout.timed_out(),
+                        guard.aborted,
+                        guard.entered,
+                        guard.world0_done,
+                        guard.world1_expired,
+                    ))
+                }
+            };
+
+            let loaded = Mutex::new(Vec::new());
+            let observed = AtomicU64::new(0);
+            let expired = AtomicBool::new(false);
+            let handshake_err = Mutex::new(None::<String>);
+            let res = RefereeBatch::new(4, 2).unwrap().run_with_progress(
+                h,
+                5,
+                |index| match index {
+                    0 => {
+                        loaded.lock().unwrap().push(0);
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().entered[0] = true;
+                            cvar.notify_all();
+                        }
+                        if let Err(msg) = wait_for("world-0-peer-entered", |p| p.entered[1]) {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                            return Err("handshake-timeout-0");
+                        }
+                        Ok(box_input(0, 0.25))
+                    }
+                    1 => {
+                        loaded.lock().unwrap().push(1);
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().entered[1] = true;
+                            cvar.notify_all();
+                        }
+                        if let Err(msg) = wait_for("world-1-after-world-0-steps", |p| p.world0_done)
+                        {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                            return Err("handshake-timeout-1");
+                        }
+                        expired.store(true, Ordering::Release);
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().world1_expired = true;
+                            cvar.notify_all();
+                        }
+                        Err("real-fault-1")
+                    }
+                    _ => {
+                        if expired.load(Ordering::Acquire) {
+                            return Err("budget-2");
+                        }
+                        loaded.lock().unwrap().push(index);
+                        Ok(box_input(u32::try_from(index).unwrap(), 0.25))
+                    }
+                },
+                || false,
+                |steps| {
+                    observed.fetch_add(steps, Ordering::Relaxed);
+                    {
+                        let (lock, cvar) = &phase;
+                        lock.lock().unwrap().world0_done = true;
+                        cvar.notify_all();
+                    }
+                    if let Err(msg) =
+                        wait_for("world-0-after-world-1-expired", |p| p.world1_expired)
+                    {
+                        abort_phase();
+                        *handshake_err.lock().unwrap() = Some(msg);
+                    }
+                },
+            );
+            if let Some(msg) = handshake_err.lock().unwrap().take() {
+                panic!("concurrent handshake failed: {msg}");
+            }
+            assert!(matches!(res, Err(BatchError::Load("real-fault-1"))));
+            assert_eq!(observed.load(Ordering::Relaxed), 5);
+            let seen = loaded.lock().unwrap();
+            assert!(!seen.contains(&2));
+            assert!(!seen.contains(&3));
+        }
+
+        // 4. Ordinary caller cancellation without load abort loads every world and preserves
+        //    canonical address ordering and initial_digest == terminal_digest.
+        {
+            let observed = AtomicU64::new(0);
+            let run = RefereeBatch::new(3, 2)
+                .unwrap()
+                .run_with_progress(
+                    h,
+                    5,
+                    |index| Ok::<_, &str>(box_input(u32::try_from(index).unwrap(), 0.25)),
+                    || true,
+                    |steps| {
+                        observed.fetch_add(steps, Ordering::Relaxed);
+                    },
+                )
+                .unwrap();
+            assert_eq!(observed.load(Ordering::Relaxed), 0);
+            assert_eq!(run.rows.len(), 3);
+            for (world, row) in run.rows.iter().enumerate() {
+                assert_eq!(row.address.world as usize, world);
+                assert_eq!(row.status, BatchStatus::Cancelled);
+                assert_eq!(row.steps, 0);
+                assert_eq!(row.initial_digest, row.terminal_digest);
+            }
+        }
     }
 }

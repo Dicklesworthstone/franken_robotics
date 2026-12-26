@@ -487,3 +487,288 @@ fn a_pair_the_engine_cannot_collide_is_refused_not_skipped() {
         |_| (),
     );
 }
+
+fn override_box_xml(
+    gravity: [f64; 3],
+    mu: f64,
+    z: f64,
+    option_attrs: &str,
+    override_flag: Option<&str>,
+    geom_extra: &str,
+) -> String {
+    let attrs = if option_attrs.is_empty() {
+        String::new()
+    } else {
+        format!(" {option_attrs}")
+    };
+    let option = match override_flag {
+        Some(flag) => format!(
+            r#"<option timestep="0.002" gravity="{} {} {}"{attrs}><flag override="{flag}"/></option>"#,
+            gravity[0], gravity[1], gravity[2]
+        ),
+        None => format!(
+            r#"<option timestep="0.002" gravity="{} {} {}"{attrs}/>"#,
+            gravity[0], gravity[1], gravity[2]
+        ),
+    };
+    format!(
+        r#"<mujoco>{option}
+        <worldbody>
+          <geom name="floor" type="plane" size="0 0 1" friction="{mu} 0.005 0.0001"{geom_extra}/>
+          <body name="box" pos="0 0 {z}"><freejoint/>
+            <geom type="box" size="0.1 0.1 0.05" mass="2" friction="{mu} 0.005 0.0001"{geom_extra}/>
+          </body>
+        </worldbody></mujoco>"#
+    )
+}
+
+#[test]
+fn dormant_mjcf_contact_overrides_stay_inactive_while_enabled_ones_apply() {
+    let options = SceneOptions {
+        profile: ContactProfile::named("round-newton-impratio100").expect("a registry profile"),
+        ..SceneOptions::default()
+    };
+    let load_profile = |xml: &str| {
+        RefereeScene::from_mjcf(xml, &options).unwrap_or_else(|e| panic!("load: {e}\n{xml}"))
+    };
+    let run_case = |xml: &str, seconds: f64| {
+        let mut s = load_profile(xml);
+        run(&mut s, &[], seconds);
+        s
+    };
+
+    // Friction: on a 20 deg slope at geom mu = 0.5, the box holds. Dormant o_friction = 0
+    // (flag absent or disabled) must match plain bit-for-bit; explicit enable must slide freely.
+    let mut plain_slope = run_case(&override_box_xml(slope(20.0), 0.5, 0.05, "", None, ""), 0.5);
+    let plain_slope_x = plain_slope.link_motion("box").unwrap().position_m[0];
+    assert!(plain_slope_x.abs() < 2e-3, "plain crept {plain_slope_x} m");
+    for (label, attrs, flag) in [
+        ("absent o_friction", r#"o_friction="0 0 0 0 0""#, None),
+        (
+            "disabled o_friction",
+            r#"o_friction="0 0 0 0 0""#,
+            Some("disable"),
+        ),
+        (
+            "absent all dormant",
+            r#"o_friction="0 0 0 0 0" o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2""#,
+            None,
+        ),
+        (
+            "disabled all dormant",
+            r#"o_friction="0 0 0 0 0" o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2""#,
+            Some("disable"),
+        ),
+    ] {
+        let scene = run_case(
+            &override_box_xml(slope(20.0), 0.5, 0.05, attrs, flag, ""),
+            0.5,
+        );
+        assert_eq!(scene.state_digest(), plain_slope.state_digest(), "{label}");
+        assert_eq!(scene.contacts(), plain_slope.contacts(), "{label}");
+    }
+    let mut enabled_friction = run_case(
+        &override_box_xml(
+            slope(20.0),
+            0.5,
+            0.05,
+            r#"o_friction="0 0 0 0 0""#,
+            Some("enable"),
+            "",
+        ),
+        0.5,
+    );
+    let slid_x = enabled_friction.link_motion("box").unwrap().position_m[0];
+    assert_ne!(enabled_friction.state_digest(), plain_slope.state_digest());
+    assert!(
+        slid_x > 0.35,
+        "enabled o_friction=0 slid only {slid_x} m on a 20 deg slope"
+    );
+
+    // Margin: starting 10 mm above the floor (z = 0.06), no contact occurs on step 1 without
+    // active o_margin; enabled o_margin = 0.03 contacts immediately and settles ~30 mm higher.
+    let mut plain_margin = load_profile(&override_box_xml(LEVEL, 0.6, 0.06, "", None, ""));
+    let plain_step1 = plain_margin.step(&[], H).unwrap();
+    assert_eq!(plain_step1.contacts, 0);
+    assert!(plain_margin.contacts().is_empty());
+    assert!(plain_margin.support_force_n()[2].abs() < 1e-12);
+    let plain_step1_digest = plain_margin.state_digest();
+    for _ in 0..249 {
+        plain_margin.step(&[], H).unwrap();
+    }
+    let plain_margin_z = plain_margin.link_motion("box").unwrap().position_m[2];
+
+    for (label, flag) in [
+        ("absent o_margin", None),
+        ("disabled o_margin", Some("disable")),
+    ] {
+        let mut s = load_profile(&override_box_xml(
+            LEVEL,
+            0.6,
+            0.06,
+            r#"o_margin="0.03""#,
+            flag,
+            "",
+        ));
+        let step1 = s.step(&[], H).unwrap();
+        assert_eq!(step1.contacts, 0, "{label} step 1");
+        assert!(s.contacts().is_empty(), "{label} step 1");
+        assert_eq!(s.state_digest(), plain_step1_digest, "{label} step 1");
+        for _ in 0..249 {
+            s.step(&[], H).unwrap();
+        }
+        assert_eq!(s.state_digest(), plain_margin.state_digest(), "{label}");
+        assert_eq!(s.contacts(), plain_margin.contacts(), "{label}");
+    }
+    let mut enabled_margin = load_profile(&override_box_xml(
+        LEVEL,
+        0.6,
+        0.06,
+        r#"o_margin="0.03""#,
+        Some("enable"),
+        "",
+    ));
+    let enabled_step1 = enabled_margin.step(&[], H).unwrap();
+    assert!(
+        enabled_step1.contacts > 0,
+        "enabled o_margin must contact on step 1"
+    );
+    assert!(!enabled_margin.contacts().is_empty());
+    assert!(enabled_margin.support_force_n()[2] > 0.0);
+    assert_ne!(enabled_margin.state_digest(), plain_step1_digest);
+    for _ in 0..249 {
+        enabled_margin.step(&[], H).unwrap();
+    }
+    let enabled_margin_z = enabled_margin.link_motion("box").unwrap().position_m[2];
+    assert!(
+        enabled_margin_z - plain_margin_z > 0.025,
+        "enabled o_margin settled at {enabled_margin_z} m vs plain {plain_margin_z} m"
+    );
+
+    // Impedance: softer o_solimp sinks ~4.3 mm vs ~0.47 mm for default solimp.
+    let mut plain_imp = run_case(&override_box_xml(LEVEL, 0.6, 0.05, "", None, ""), 0.5);
+    let plain_imp_z = plain_imp.link_motion("box").unwrap().position_m[2];
+    for (label, flag) in [
+        ("absent o_solimp", None),
+        ("disabled o_solimp", Some("disable")),
+    ] {
+        let s = run_case(
+            &override_box_xml(
+                LEVEL,
+                0.6,
+                0.05,
+                r#"o_solimp="0.2 0.25 0.001 0.5 2""#,
+                flag,
+                "",
+            ),
+            0.5,
+        );
+        assert_eq!(s.state_digest(), plain_imp.state_digest(), "{label}");
+        assert_eq!(s.contacts(), plain_imp.contacts(), "{label}");
+    }
+    let mut enabled_imp = run_case(
+        &override_box_xml(
+            LEVEL,
+            0.6,
+            0.05,
+            r#"o_solimp="0.2 0.25 0.001 0.5 2""#,
+            Some("enable"),
+            "",
+        ),
+        0.5,
+    );
+    let enabled_imp_z = enabled_imp.link_motion("box").unwrap().position_m[2];
+    assert_ne!(enabled_imp.state_digest(), plain_imp.state_digest());
+    assert!(
+        plain_imp_z - enabled_imp_z > 0.002,
+        "enabled o_solimp rested at {enabled_imp_z} m vs plain {plain_imp_z} m"
+    );
+}
+
+#[test]
+fn contact_profile_solref_overrides_file_in_every_override_branch() {
+    let soft = SceneOptions {
+        profile: ContactProfile::named("round-newton-impratio100").expect("a registry profile"),
+        ..SceneOptions::default()
+    };
+    let stiff = SceneOptions {
+        profile: ContactProfile::named("round-newton-impratio100-stiff")
+            .expect("a registry profile"),
+        ..SceneOptions::default()
+    };
+    let run_with = |xml: &str, options: &SceneOptions| {
+        let mut s =
+            RefereeScene::from_mjcf(xml, options).unwrap_or_else(|e| panic!("load: {e}\n{xml}"));
+        run(&mut s, &[], 0.5);
+        s
+    };
+
+    let dormant = r#"o_friction="0 0 0 0 0" o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2""#;
+    let active = r#"o_friction="0.4 0.4 0.005 0.0001 0.0001" o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2""#;
+
+    let mut plain_soft_digest = String::new();
+    let mut plain_stiff_digest = String::new();
+    for (label, attrs, flag, surface_z) in [
+        ("plain", "", None, 0.05),
+        ("absent", dormant, None, 0.05),
+        ("disabled", dormant, Some("disable"), 0.05),
+        ("enabled", active, Some("enable"), 0.08),
+    ] {
+        let base_xml = override_box_xml(LEVEL, 0.6, surface_z, attrs, flag, "");
+        let file_solref_attrs = if attrs.is_empty() {
+            r#"o_solref="0.1 1""#.to_owned()
+        } else {
+            format!(r#"{attrs} o_solref="0.1 1""#)
+        };
+        let solref_xml = override_box_xml(
+            LEVEL,
+            0.6,
+            surface_z,
+            &file_solref_attrs,
+            flag,
+            r#" solref="0.1 1""#,
+        );
+
+        let mut base_soft = run_with(&base_xml, &soft);
+        let with_file_solref = run_with(&solref_xml, &soft);
+        assert_eq!(
+            with_file_solref.state_digest(),
+            base_soft.state_digest(),
+            "{label}: profile solref must replace file geom solref and o_solref"
+        );
+        if flag == Some("enable") {
+            assert!(
+                with_file_solref
+                    .import_notes()
+                    .iter()
+                    .any(|n| n.kind == "profile-override" && n.item == "option.o_solref"),
+                "enabled file o_solref override must be reported in import_notes"
+            );
+        }
+
+        let mut base_stiff = run_with(&base_xml, &stiff);
+        assert_ne!(
+            base_stiff.state_digest(),
+            base_soft.state_digest(),
+            "{label}: stiffer profile solref must change the trajectory"
+        );
+        let soft_sink = surface_z - base_soft.link_motion("box").unwrap().position_m[2];
+        let stiff_sink = surface_z - base_stiff.link_motion("box").unwrap().position_m[2];
+        assert!(
+            soft_sink > 0.0 && stiff_sink > 0.0 && stiff_sink < soft_sink * 0.5,
+            "{label}: soft sink {soft_sink} m vs stiff sink {stiff_sink} m"
+        );
+
+        if label == "plain" {
+            plain_soft_digest = base_soft.state_digest();
+            plain_stiff_digest = base_stiff.state_digest();
+        } else if flag != Some("enable") {
+            assert_eq!(base_soft.state_digest(), plain_soft_digest, "{label} soft");
+            assert_eq!(
+                base_stiff.state_digest(),
+                plain_stiff_digest,
+                "{label} stiff"
+            );
+        }
+    }
+}

@@ -944,6 +944,14 @@ impl RefereeScene {
     }
 }
 
+/// Matches pinned `fs_runtime::robotics_import`'s `override_contacts` gate.
+fn contact_override_enabled(option: &MjcfOption) -> bool {
+    option
+        .flags
+        .get("override")
+        .is_some_and(|v| v.eq_ignore_ascii_case("enable"))
+}
+
 // Explicit pairs and a global contact override are lowered separately from
 // the individual geoms in both the direct and virtual-asset import paths.
 fn scale_pair_friction(doc: &mut fs_io::mjcf::MjcfDocument, factor: f64) -> bool {
@@ -955,11 +963,7 @@ fn scale_pair_friction(doc: &mut fs_io::mjcf::MjcfDocument, factor: f64) -> bool
             *mu *= factor;
         }
     }
-    if doc
-        .option
-        .flags
-        .get("override")
-        .is_some_and(|v| v.eq_ignore_ascii_case("enable"))
+    if contact_override_enabled(&doc.option)
         && let Some(frictions) = &mut doc.option.o_friction
     {
         for mu in frictions {
@@ -1127,6 +1131,15 @@ fn apply_profile(
         timeconst_s: profile.contact_timeconst_s,
         dampratio: 1.0,
     };
+    if !contact_override_enabled(option) {
+        // The parser retains optional `o_*` values even when `<flag override="enable"/>` is
+        // absent or disabled. Drop dormant overrides before enabling `override` for the profile's
+        // `o_solref` so non-profile fields preserve the file's original activation semantics.
+        option.o_margin = None;
+        option.o_solimp = None;
+        option.o_friction = None;
+        option.o_solref = None;
+    }
     if let Some(file) = option.o_solref.filter(|s| *s != solref) {
         note(
             "profile-override",
@@ -1142,8 +1155,9 @@ fn apply_profile(
     option.impratio = profile.impratio;
     option.noslip_iterations = profile.noslip_iterations as usize;
     option.timestep_s = profile.step_s();
-    // With the override flag the engine replaces the `solref` of every contact, and nothing else:
-    // margin, `solimp` and friction stay the file's while their override fields are empty.
+    // With the override flag the engine replaces the `solref` of every contact. Non-profile
+    // `o_margin`, `o_solimp` and `o_friction` fields remain only when the file already enabled
+    // `override`; absent fields stay `None` and preserve per-geom and per-pair values.
     option
         .flags
         .insert("override".to_owned(), "enable".to_owned());
@@ -1520,5 +1534,261 @@ mod tests {
                 required: MAX_SWEEP_ITEMS + 1,
             }
         );
+    }
+
+    fn override_test_mjcf(option_block: &str) -> String {
+        format!(
+            r#"<mujoco>{option_block}
+              <worldbody>
+                <geom name="floor" type="plane" size="0 0 1"
+                      margin="0.02" friction="0.7 0.005 0.0001"
+                      solref="0.1 1" solimp="0.3 0.6 0.002 0.4 3"/>
+                <body name="box" pos="0 0 0.05"><freejoint/>
+                  <geom name="box_geom" type="box" size="0.1 0.1 0.05" mass="2"
+                        margin="0.02" friction="0.7 0.005 0.0001"
+                        solref="0.1 1" solimp="0.3 0.6 0.002 0.4 3"/>
+                </body>
+              </worldbody>
+            </mujoco>"#
+        )
+    }
+
+    #[test]
+    fn apply_profile_matches_upstream_override_activation_across_present_dormant_and_absent_fields()
+    {
+        let options = SceneOptions {
+            profile: ContactProfile::named("round-pgs-noslip-stiff").unwrap(),
+            ..SceneOptions::default()
+        };
+        let profile_solref = SolverRef::Standard {
+            timeconst_s: options.profile.contact_timeconst_s,
+            dampratio: 1.0,
+        };
+        let geom_solimp = SolverImp::from_mj_array([0.3, 0.6, 0.002, 0.4, 3.0]).unwrap();
+        let override_solimp = SolverImp::from_mj_array([0.2, 0.25, 0.001, 0.5, 2.0]).unwrap();
+        let geom_friction = [0.7, 0.7, 0.005, 0.0001, 0.0001];
+        let override_friction = [0.4, 0.4, 0.005, 0.0001, 0.0001];
+
+        let cases = [
+            (
+                "plain",
+                r#"<option timestep="0.002"/>"#,
+                None,
+                geom_solimp,
+                geom_friction,
+                false,
+            ),
+            (
+                "absent-dormant",
+                r#"<option timestep="0.002" o_margin="0" o_solimp="0.2 0.25 0.001 0.5 2" o_friction="0 0 0 0 0" o_solref="0.1 1"/>"#,
+                None,
+                geom_solimp,
+                geom_friction,
+                false,
+            ),
+            (
+                "disabled-dormant",
+                r#"<option timestep="0.002" o_margin="0" o_solimp="0.2 0.25 0.001 0.5 2" o_friction="0 0 0 0 0" o_solref="0.1 1"><flag override="disable"/></option>"#,
+                None,
+                geom_solimp,
+                geom_friction,
+                false,
+            ),
+            (
+                "multi-option-disabled",
+                r#"<option timestep="0.002" o_margin="0.03" o_friction="0 0 0 0 0"><flag override="enable"/></option><option><flag override="disable"/></option>"#,
+                None,
+                geom_solimp,
+                geom_friction,
+                false,
+            ),
+            (
+                "enabled-all-absent",
+                r#"<option timestep="0.002"><flag override="enable"/></option>"#,
+                None,
+                geom_solimp,
+                geom_friction,
+                false,
+            ),
+            (
+                "enabled-zero-margin-only",
+                r#"<option timestep="0.002" o_margin="0"><flag override="enable"/></option>"#,
+                Some(0.0),
+                geom_solimp,
+                geom_friction,
+                false,
+            ),
+            (
+                "enabled-friction-and-solref-only",
+                r#"<option timestep="0.002" o_friction="0.4 0.4 0.005 0.0001 0.0001" o_solref="0.1 1"><flag override="enable"/></option>"#,
+                None,
+                geom_solimp,
+                override_friction,
+                true,
+            ),
+            (
+                "enabled-all-present",
+                r#"<option timestep="0.002" o_margin="0.03" o_solimp="0.2 0.25 0.001 0.5 2" o_friction="0.4 0.4 0.005 0.0001 0.0001" o_solref="0.1 1"><flag override="enable"/></option>"#,
+                Some(0.03),
+                override_solimp,
+                override_friction,
+                true,
+            ),
+        ];
+
+        for (
+            label,
+            option_block,
+            expected_margin,
+            expected_solimp,
+            expected_friction,
+            solref_note,
+        ) in cases
+        {
+            let xml = override_test_mjcf(option_block);
+            let parsed = parse_mjcf_str(&xml).unwrap();
+            let raw_upstream = LoadedRoboticsScene::from_mjcf_doc(
+                &parsed,
+                &RobotImportOptions::default(),
+                &RoboticsImportOptions::default(),
+            )
+            .unwrap();
+            let scene = RefereeScene::from_mjcf(&xml, &options).unwrap();
+
+            assert_eq!(
+                scene.scene.world.config().contact_margin_override_m,
+                raw_upstream.world.config().contact_margin_override_m,
+                "{label}: contact_margin_override_m must match upstream parser/loader"
+            );
+            assert_eq!(
+                scene.scene.world.config().contact_margin_override_m,
+                expected_margin,
+                "{label}: unexpected contact_margin_override_m"
+            );
+            assert_eq!(
+                scene.scene.world.geom_count(),
+                raw_upstream.world.geom_count(),
+                "{label}: geom_count"
+            );
+            for id in 0..scene.scene.world.geom_count() {
+                let mat = scene.scene.world.geom(id).unwrap().material.unwrap();
+                let up_mat = raw_upstream.world.geom(id).unwrap().material.unwrap();
+                assert_eq!(mat.margin_m, up_mat.margin_m, "{label} geom[{id}] margin");
+                assert_eq!(mat.solimp, up_mat.solimp, "{label} geom[{id}] solimp");
+                assert_eq!(mat.solimp, expected_solimp, "{label} geom[{id}] solimp");
+                assert_eq!(mat.friction, up_mat.friction, "{label} geom[{id}] friction");
+                assert_eq!(
+                    mat.friction, expected_friction,
+                    "{label} geom[{id}] friction"
+                );
+                assert_eq!(
+                    mat.solref, profile_solref,
+                    "{label} geom[{id}] profile solref"
+                );
+            }
+            let has_solref_note = scene
+                .import_notes()
+                .iter()
+                .any(|n| n.kind == "profile-override" && n.item == "option.o_solref");
+            assert_eq!(
+                has_solref_note, solref_note,
+                "{label}: option.o_solref import note"
+            );
+        }
+
+        // Dormant invalid o_margin stays inert (matching pinned upstream); active refuses.
+        for dormant in [
+            r#"<option timestep="0.002" o_margin="-0.05"/>"#,
+            r#"<option timestep="0.002" o_margin="-0.05"><flag override="disable"/></option>"#,
+        ] {
+            let xml = override_test_mjcf(dormant);
+            let parsed = parse_mjcf_str(&xml).unwrap();
+            assert!(
+                LoadedRoboticsScene::from_mjcf_doc(
+                    &parsed,
+                    &RobotImportOptions::default(),
+                    &RoboticsImportOptions::default(),
+                )
+                .is_ok()
+            );
+            let scene = RefereeScene::from_mjcf(&xml, &options).unwrap();
+            assert_eq!(scene.scene.world.config().contact_margin_override_m, None);
+        }
+        let active_invalid = override_test_mjcf(
+            r#"<option timestep="0.002" o_margin="-0.05"><flag override="enable"/></option>"#,
+        );
+        assert!(RefereeScene::from_mjcf(&active_invalid, &options).is_err());
+    }
+
+    #[test]
+    fn draw_load_scales_effective_friction_once_for_dormant_absent_and_active_overrides() {
+        let options = SceneOptions {
+            profile: ContactProfile::named("round-pgs-noslip-stiff").unwrap(),
+            ..SceneOptions::default()
+        };
+        let profile_solref = SolverRef::Standard {
+            timeconst_s: options.profile.contact_timeconst_s,
+            dampratio: 1.0,
+        };
+        let draw = batch::Randomization {
+            friction_scale: [0.5; 2],
+            ..batch::Randomization::NOMINAL
+        }
+        .draw(frob_core::addr::WorldAddr::recorded(77, 0, 0))
+        .unwrap();
+        let scaled_geom_friction = [0.7, 0.7, 0.005, 0.0001, 0.0001].map(|mu| mu * 0.5);
+        let scaled_override_friction = [0.4, 0.4, 0.005, 0.0001, 0.0001].map(|mu| mu * 0.5);
+
+        for (label, option_block, expected_margin, expected_friction) in [
+            (
+                "plain",
+                r#"<option timestep="0.002"/>"#,
+                None,
+                scaled_geom_friction,
+            ),
+            (
+                "absent-dormant",
+                r#"<option timestep="0.002" o_margin="0.03" o_friction="0.4 0.4 0.005 0.0001 0.0001"/>"#,
+                None,
+                scaled_geom_friction,
+            ),
+            (
+                "disabled-dormant",
+                r#"<option timestep="0.002" o_margin="0.03" o_friction="0.4 0.4 0.005 0.0001 0.0001"><flag override="disable"/></option>"#,
+                None,
+                scaled_geom_friction,
+            ),
+            (
+                "enabled-all-absent",
+                r#"<option timestep="0.002"><flag override="enable"/></option>"#,
+                None,
+                scaled_geom_friction,
+            ),
+            (
+                "enabled-margin-only",
+                r#"<option timestep="0.002" o_margin="0.03"><flag override="enable"/></option>"#,
+                Some(0.03),
+                scaled_geom_friction,
+            ),
+            (
+                "enabled-friction",
+                r#"<option timestep="0.002" o_friction="0.4 0.4 0.005 0.0001 0.0001" o_solref="0.1 1"><flag override="enable"/></option>"#,
+                None,
+                scaled_override_friction,
+            ),
+        ] {
+            let xml = override_test_mjcf(option_block);
+            let scene = draw.load(&xml, true, &options).unwrap();
+            assert_eq!(
+                scene.scene.world.config().contact_margin_override_m,
+                expected_margin,
+                "{label}: contact_margin_override_m"
+            );
+            for id in 0..scene.scene.world.geom_count() {
+                let mat = scene.scene.world.geom(id).unwrap().material.unwrap();
+                assert_eq!(mat.friction, expected_friction, "{label} geom[{id}]");
+                assert_eq!(mat.solref, profile_solref, "{label} geom[{id}]");
+            }
+        }
     }
 }

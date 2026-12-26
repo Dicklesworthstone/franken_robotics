@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![cfg(feature = "handlers")]
 
 //! Owned integration & negative-control test suite for `RCB-13` (Agent-Ergonomic
 //! `next_actions[]` & refusal-repair mechanical round-trip contract + 5-axis `frob doctor`).

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::result_large_err)]
+#![cfg(feature = "handlers")]
 
 //! Regression, negative-control, and admission-ordering tests for `[RC2-47]`:
 //! a refused run leaves nothing behind because arguments (and idempotent replays)

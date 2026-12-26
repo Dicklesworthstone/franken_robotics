@@ -7,6 +7,7 @@ use frob_verbs::registry::{
     Kind, MAX_TOOLS_PER_TASK_CLUSTER, Milestone, Tier, VERBS, VerbEntry, lookup_schema, lookup_tool,
 };
 
+#[cfg(feature = "handlers")]
 fn scratch_meter_store() -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

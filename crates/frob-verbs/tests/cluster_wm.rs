@@ -8,6 +8,7 @@ use frob_verbs::registry::{
     lookup_tool, parse_arguments,
 };
 
+#[cfg(feature = "handlers")]
 fn scratch_meter_store() -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3667,6 +3668,7 @@ fn with_stack_receipt_of(golden: &str, answer: &str) -> String {
     stamped
 }
 
+#[cfg(feature = "handlers")]
 #[test]
 fn wm_golden_help_snapshots_match_operator_help() {
     let registry = embedded_registry().expect("embedded refusal registry");

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(feature = "handlers")]
 
 //! End-to-end verb-level tests for all six `mission.*` verbs (`RC2-24`, `BD-129`, `BD-130`,
 //! `BD-133`, `BD-135`, `BD-140`):

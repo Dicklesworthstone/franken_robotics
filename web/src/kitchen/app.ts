@@ -1323,10 +1323,11 @@ async function captureCrew(captureS: number) {
   for (const [id, stream] of due) {
     if (state !== posed || !checkpointWorker || !workerMode) break;
     await captureOnboard(id, stream);
-    // Each eye has its own destination. The facade orders the texture
-    // copy before the next draw, so its CPU mapping can overlap that draw.
-    // Preserve recorder callbacks and evaluation ordering on the shared camera.
-    if (view.route === 'webgl' && (evaluateLockstep || exposureRecorder())) await fpvReadPending;
+    // Each eye has its own destination, so uninstrumented live streaming can overlap
+    // CPU mapping with the next draw. Lockstep evaluation and exposure recorders
+    // share the module-level `onboard` camera and `fpvReadPending` across all routes
+    // (`webgl2`, `webgpu`, and `webgl`), so serialize readbacks whenever active.
+    if (evaluateLockstep || exposureRecorder()) await fpvReadPending;
     else if (fpvReadPending) reads.push(fpvReadPending);
   }
   await Promise.all(reads);

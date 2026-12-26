@@ -1109,11 +1109,27 @@ export function solveFleetMulticontactPgs(
 
   // 4. Hard mass-weighted nonlinear position separation pass guaranteeing ZERO interpenetration
   for (let pass = 0; pass < 4; pass++) {
-    const curHulls = bodies.map(hullCircles);
     for (let i = 0; i < bodies.length; i++) {
       for (let j = i + 1; j < bodies.length; j++) {
-        for (const [ax, ay, ar] of curHulls[i]!) {
-          for (const [bx, by, br] of curHulls[j]!) {
+        const bodyA = bodies[i]!;
+        const bodyB = bodies[j]!;
+        const aX0 = bodyA.x;
+        const aY0 = bodyA.y;
+        const bX0 = bodyB.x;
+        const bY0 = bodyB.y;
+        const hullA = hullCircles(bodyA);
+        const hullB = hullCircles(bodyB);
+        const invA = 1 / bodyA.mass;
+        const invB = 1 / bodyB.mass;
+        const tot = invA + invB;
+        for (const [ax0, ay0, ar] of hullA) {
+          for (const [bx0, by0, br] of hullB) {
+            // Re-evaluate live shifted circle centers so multi-circle parallel hulls never
+            // accumulate N*pen overshoot in a single separation pass.
+            const ax = ax0 + (bodyA.x - aX0);
+            const ay = ay0 + (bodyA.y - aY0);
+            const bx = bx0 + (bodyB.x - bX0);
+            const by = by0 + (bodyB.y - bY0);
             const dx = ax - bx;
             const dy = ay - by;
             const dist = Math.hypot(dx, dy);
@@ -1122,25 +1138,41 @@ export function solveFleetMulticontactPgs(
               const nx = dist > 1e-6 ? dx / dist : 1;
               const ny = dist > 1e-6 ? dy / dist : 0;
               const pen = sumR - dist;
-              const invA = 1 / bodies[i]!.mass;
-              const invB = 1 / bodies[j]!.mass;
-              const tot = invA + invB;
-              bodies[i]!.x += nx * pen * (invA / tot);
-              bodies[i]!.y += ny * pen * (invA / tot);
-              bodies[j]!.x -= nx * pen * (invB / tot);
-              bodies[j]!.y -= ny * pen * (invB / tot);
+              bodyA.x += nx * pen * (invA / tot);
+              bodyA.y += ny * pen * (invA / tot);
+              bodyB.x -= nx * pen * (invB / tot);
+              bodyB.y -= ny * pen * (invB / tot);
             }
           }
         }
       }
-      const bodyHeight = bodies[i]!.heightM ?? 1.85;
-      for (const [ax, ay, ar] of hullCircles(bodies[i]!)) {
-        if (ax - ar < 0.05) bodies[i]!.x += ar + 0.05 - ax;
-        if (ax + ar > roomW - 0.05) bodies[i]!.x -= ax + ar - (roomW - 0.05);
-        if (ay - ar < 0.05) bodies[i]!.y += ar + 0.05 - ay;
-        if (ay + ar > roomD - 0.05) bodies[i]!.y -= ay + ar - (roomD - 0.05);
+      const body = bodies[i]!;
+      const bodyHeight = body.heightM ?? 1.85;
+      const x0 = body.x;
+      const y0 = body.y;
+      for (const [ax0, ay0, ar] of hullCircles(body)) {
+        let ax = ax0 + (body.x - x0);
+        let ay = ay0 + (body.y - y0);
+        if (ax - ar < 0.05) {
+          body.x += ar + 0.05 - ax;
+          ax = ax0 + (body.x - x0);
+        }
+        if (ax + ar > roomW - 0.05) {
+          body.x -= ax + ar - (roomW - 0.05);
+          ax = ax0 + (body.x - x0);
+        }
+        if (ay - ar < 0.05) {
+          body.y += ar + 0.05 - ay;
+          ay = ay0 + (body.y - y0);
+        }
+        if (ay + ar > roomD - 0.05) {
+          body.y -= ay + ar - (roomD - 0.05);
+          ay = ay0 + (body.y - y0);
+        }
         for (const obs of obstacles) {
           if (obs.min_m[2] > bodyHeight + 0.04) continue;
+          ax = ax0 + (body.x - x0);
+          ay = ay0 + (body.y - y0);
           const cx = clamp(ax, obs.min_m[0], obs.max_m[0]);
           const cy = clamp(ay, obs.min_m[1], obs.max_m[1]);
           const dx = ax - cx;
@@ -1149,10 +1181,22 @@ export function solveFleetMulticontactPgs(
           if (dist < ar - 0.0004) {
             if (dist > 1e-6) {
               const pen = ar - dist;
-              bodies[i]!.x += (dx / dist) * pen;
-              bodies[i]!.y += (dy / dist) * pen;
+              body.x += (dx / dist) * pen;
+              body.y += (dy / dist) * pen;
             } else {
-              bodies[i]!.x += ar * 0.25;
+              // Circle center is inside the obstacle AABB: escape toward the nearest face
+              // that stays within room walls rather than pushing blindly in +x.
+              const candidates: Array<[number, number, number, boolean]> = [
+                [obs.min_m[0] - ar - ax, 0, ax - obs.min_m[0] + ar, obs.min_m[0] - ar >= 0.05],
+                [obs.max_m[0] + ar - ax, 0, obs.max_m[0] - ax + ar, obs.max_m[0] + ar <= roomW - 0.05],
+                [0, obs.min_m[1] - ar - ay, ay - obs.min_m[1] + ar, obs.min_m[1] - ar >= 0.05],
+                [0, obs.max_m[1] + ar - ay, obs.max_m[1] - ay + ar, obs.max_m[1] + ar <= roomD - 0.05],
+              ];
+              const inRoom = candidates.filter((c) => c[3]);
+              const pool = inRoom.length > 0 ? inRoom : candidates;
+              pool.sort((a, b) => a[2] - b[2]);
+              body.x += pool[0]![0];
+              body.y += pool[0]![1];
             }
           }
         }

@@ -439,6 +439,51 @@ describe("The landing-page fleet in kitchen physics", () => {
     expect(res.maxContactForce[1]!).toBeGreaterThan(1);
   });
 
+  test("nonlinear multi-circle separation does not overshoot N*pen on parallel hulls or push interior overlaps deeper", () => {
+    // 1. Parallel wall grazing on multi-circle archetypes (optimus 3, quad-arm 6, snake-crawler 9 circles):
+    for (const id of ["optimus", "quad-arm", "snake-crawler"] as const) {
+      const spec = ARCHETYPE_CATALOG[id]!;
+      const r = spec.hull_half_wid_m;
+      const body = {
+        id,
+        x: 0.05 + r - 0.02, // 2 cm penetration into west wall x = 0.05
+        y: 8.0,
+        yaw: Math.PI / 2,
+        vxWorld: 0,
+        vyWorld: 0,
+        omegaZ: 0,
+        mass: spec.mass_kg,
+        inertiaZ: spec.inertia_zz_kgm2,
+        halfLen: spec.hull_half_len_m,
+        radius: r,
+        heightM: spec.height_m,
+      };
+      solveFleetMulticontactPgs([body], [], 15, 19, 1 / 60);
+      expect(body.x).toBeCloseTo(0.05 + r, 3);
+    }
+
+    // 2. Parallel peer-to-peer contact (two elongated bodies, 2 cm overlap): exact 0.50 m separation, no 5x overshoot.
+    const peerA = {
+      id: "peerA", x: 5.0, y: 8.0, yaw: Math.PI / 2,
+      vxWorld: 0, vyWorld: 0, omegaZ: 0, mass: 50, inertiaZ: 3.0, halfLen: 0.7, radius: 0.25,
+    };
+    const peerB = {
+      id: "peerB", x: 5.48, y: 8.0, yaw: Math.PI / 2,
+      vxWorld: 0, vyWorld: 0, omegaZ: 0, mass: 50, inertiaZ: 3.0, halfLen: 0.7, radius: 0.25,
+    };
+    solveFleetMulticontactPgs([peerA, peerB], [], 15, 19, 1 / 60);
+    expect(peerB.x - peerA.x).toBeCloseTo(0.5, 3);
+
+    // 3. Interior obstacle overlap near east wall: must escape west toward x = 13.20, never push east into wall/obstacle.
+    const trapped = {
+      id: "trapped", x: 13.6, y: 8.0, yaw: 0,
+      vxWorld: 0, vyWorld: 0, omegaZ: 0, mass: 50, inertiaZ: 3.0, halfLen: 0.0, radius: 0.3, heightM: 1.5,
+    };
+    const eastObs = { id: "east-counter", min_m: [13.5, 6.0, 0] as [number, number, number], max_m: [14.9, 10.0, 1.2] as [number, number, number] };
+    solveFleetMulticontactPgs([trapped], [eastObs], 15, 19, 1 / 60);
+    expect(trapped.x).toBeLessThanOrEqual(13.201);
+  });
+
   test("legged gait clock stays locked 1:1 with true ground velocity (no dry foot skating)", () => {
     const fleet = new CommissaryFleetController();
     fleet.setRobotArchetype("ackermann-tug-01", "humanoid");

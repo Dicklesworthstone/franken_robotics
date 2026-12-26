@@ -3357,8 +3357,37 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         Tree::Arr(vec![certs[0].clone(), certs[1].clone(), zero_sep_cert]),
     ));
 
-    // 2f. Boundary / partition tamper: wrong exact_boundary_m on an otherwise valid partition.
+    // 2f. Boundary / partition tamper and unknown keys on stance cell & recomputed vertex.
     let bad_boundary = canonical_json(&set_field(&ns13_saved, "exact_boundary_m", s("1/4")));
+    let extra_inc_key = replace_once(
+        &ns13_orig,
+        inc_cell,
+        &insert_field(inc_cell, "extra", s("1")),
+    );
+    let mut extra_vert_certs = certs.to_vec();
+    let mut extra_hi_verts = certs[1]
+        .get("recomputed")
+        .unwrap()
+        .get("vertices")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec();
+    extra_hi_verts[0] = insert_field(&extra_hi_verts[0], "extra", s("1"));
+    extra_vert_certs[1] = set_field(
+        &certs[1],
+        "recomputed",
+        set_field(
+            certs[1].get("recomputed").unwrap(),
+            "vertices",
+            Tree::Arr(extra_hi_verts),
+        ),
+    );
+    let extra_recomp_vert_key = canonical_json(&set_field(
+        &ns13_saved,
+        "certificates",
+        Tree::Arr(extra_vert_certs),
+    ));
 
     for bad in [
         foreign_px,
@@ -3381,11 +3410,11 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
         );
     }
 
-    // 2g. Resealed impossible joint-stance budget / step / stop-reason states:
-    //     spec-independent contradictions must refuse across show, separate, refute, and
-    //     replay; an exact fake budget-0 stop on an unlimited-budget mission remains
-    //     indistinguishable from honest-joint-b0 to spec-free readers but MUST refuse
-    //     exact replay with FROB-REF-819.
+    // 2g. Resealed unknown keys on stance cell & recomputed vertex, plus impossible
+    //     joint-stance budget / step / stop-reason states: spec-independent contradictions
+    //     must refuse across show, separate, refute, and replay; an exact fake budget-0 stop
+    //     on an unlimited-budget mission remains indistinguishable from honest-joint-b0 to
+    //     spec-free readers but MUST refuse exact replay with FROB-REF-819.
     let ns13_retry = || {
         call(
             &d,
@@ -3394,6 +3423,26 @@ fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
             Some("mixed-ns13"),
         )
     };
+    for (bad, expected_replay) in [
+        (
+            extra_inc_key,
+            "audited proof does not cover the recorded mission cell",
+        ),
+        (
+            extra_recomp_vert_key,
+            "recorded certificate differs from audited bytes",
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &ns13_store,
+            ns13_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            ns13_retry,
+            ("FROB-REF-819", expected_replay),
+        );
+    }
     let make_joint_undecided =
         |base: &Tree, iv: Tree, reason: &str, steps: i64, exhausted: bool| -> String {
             let und = obj([
@@ -3833,6 +3882,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
         probe: Option<&'a str>,
         threshold: Option<&'a str>,
         margin: Option<&'a str>,
+        uniform_margin: Option<&'a str>,
+        uniform_probes: Option<&'a [&'a str]>,
         null_policy: bool,
         trajectories_len: Option<usize>,
     }
@@ -3842,6 +3893,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
         reason: Option<&'a str>,
         alias_pair: &'a [&'a str],
         lb_m: &'a str,
+        cell_lb_m: Option<&'a str>,
         explanation_parts: &'a [&'a str],
     }
     struct DockCase<'a> {
@@ -3906,6 +3958,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 probe: Some("2/3"),
                 threshold: Some("7/12"),
                 margin: Some("1/6"),
+                uniform_margin: Some("1/6"),
+                uniform_probes: Some(&["[2/3, 2/3]"]),
                 null_policy: false,
                 trajectories_len: None,
             }),
@@ -3925,6 +3979,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: Some("empty-probe-intersection"),
                 alias_pair: &["3/4", "1"],
                 lb_m: "1/8",
+                cell_lb_m: Some("0"),
                 explanation_parts: &["U=7/12", "representative point only"],
             }),
         },
@@ -3948,6 +4003,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 probe: Some("5/8"),
                 threshold: Some("15/16"),
                 margin: Some("5/16"),
+                uniform_margin: Some("0"),
+                uniform_probes: Some(&["[5/8, 5/8]"]),
                 null_policy: false,
                 trajectories_len: None,
             }),
@@ -3967,6 +4024,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: Some("observation-overlap"),
                 alias_pair: &["1", "2"],
                 lb_m: "0",
+                cell_lb_m: Some("0"),
                 explanation_parts: &["representative point only"],
             }),
         },
@@ -3990,6 +4048,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 probe: Some("27/40"),
                 threshold: Some("81/80"),
                 margin: Some("3/40"),
+                uniform_margin: Some("3/40"),
+                uniform_probes: Some(&["(3/5, 27/40]"]),
                 null_policy: false,
                 trajectories_len: None,
             }),
@@ -4009,6 +4069,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: None,
                 alias_pair: &["1", "2"],
                 lb_m: "0",
+                cell_lb_m: Some("0"),
                 explanation_parts: &["representative point only"],
             }),
         },
@@ -4031,6 +4092,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 probe: Some("1/4"),
                 threshold: Some("3/8"),
                 margin: Some("1/4"),
+                uniform_margin: None,
+                uniform_probes: None,
                 null_policy: false,
                 trajectories_len: None,
             }),
@@ -4057,6 +4120,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: None,
                 alias_pair: &["1", "33/32"],
                 lb_m: "1/65",
+                cell_lb_m: None,
                 explanation_parts: &[],
             }),
         },
@@ -4085,6 +4149,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: None,
                 alias_pair: &["3/4", "3/4"],
                 lb_m: "1/4",
+                cell_lb_m: None,
                 explanation_parts: &[],
             }),
         },
@@ -4109,6 +4174,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: Some("late-packet"),
                 alias_pair: &["1", "2"],
                 lb_m: "1/3",
+                cell_lb_m: None,
                 explanation_parts: &[],
             }),
         },
@@ -4135,6 +4201,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 probe: None,
                 threshold: None,
                 margin: None,
+                uniform_margin: None,
+                uniform_probes: None,
                 null_policy: true,
                 trajectories_len: Some(2),
             }),
@@ -4164,6 +4232,8 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 probe: None,
                 threshold: None,
                 margin: None,
+                uniform_margin: None,
+                uniform_probes: None,
                 null_policy: true,
                 trajectories_len: Some(2),
             }),
@@ -4183,6 +4253,7 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 reason: None,
                 alias_pair: &["3/4", "3/4"],
                 lb_m: "1/8",
+                cell_lb_m: None,
                 explanation_parts: &["U=7/12", "representative point only"],
             }),
         },
@@ -4288,6 +4359,40 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                     assert_eq!(cell.get(field), Some(&s(expected)), "{} {field}", case.tag);
                 }
             }
+            match exp.uniform_margin {
+                Some(expected) => assert_eq!(
+                    cell.get("uniform_separation_margin_inf"),
+                    Some(&s(expected)),
+                    "{} uniform_separation_margin_inf",
+                    case.tag
+                ),
+                None => assert!(
+                    cell.get("uniform_separation_margin_inf").is_none(),
+                    "{} point/per-world cell must omit uniform_separation_margin_inf",
+                    case.tag
+                ),
+            }
+            match exp.uniform_probes {
+                Some(brackets) => {
+                    let got: Vec<&str> = cell
+                        .get("uniform_winning_probe_intervals")
+                        .and_then(Tree::as_array)
+                        .expect("uniform_winning_probe_intervals")
+                        .iter()
+                        .map(|iv| iv.get("bracket").unwrap().as_str().unwrap())
+                        .collect();
+                    assert_eq!(
+                        got, brackets,
+                        "{} uniform_winning_probe_intervals",
+                        case.tag
+                    );
+                }
+                None => assert!(
+                    cell.get("uniform_winning_probe_intervals").is_none(),
+                    "{} point/per-world cell must omit uniform_winning_probe_intervals",
+                    case.tag
+                ),
+            }
             if let Some(n) = exp.trajectories_len {
                 assert_eq!(
                     cell.get("trajectories")
@@ -4325,6 +4430,19 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
                 "{} worst_case_position_error_lb_m",
                 case.tag
             );
+            match exp.cell_lb_m {
+                Some(expected) => assert_eq!(
+                    cell.get("cell_worst_case_position_error_lb_m"),
+                    Some(&s(expected)),
+                    "{} cell_worst_case_position_error_lb_m",
+                    case.tag
+                ),
+                None => assert!(
+                    cell.get("cell_worst_case_position_error_lb_m").is_none(),
+                    "{} point/per-world cell must omit cell_worst_case_position_error_lb_m",
+                    case.tag
+                ),
+            }
             if !exp.explanation_parts.is_empty() {
                 let explanation = cell.get("explanation").and_then(Tree::as_str).unwrap();
                 for part in exp.explanation_parts {
@@ -4337,6 +4455,1712 @@ fn docking_separate_scopes_representative_bounds_across_ranges_and_points() {
             }
         }
     }
+}
+
+fn assert_per_world_docking_quantifiers(body: &Tree) {
+    assert_eq!(
+        body.get("quantifiers").and_then(Tree::as_str),
+        Some("forall-worlds-exists-policy")
+    );
+    assert!(
+        body.get("quantifier_echo")
+            .and_then(Tree::as_str)
+            .is_some_and(|echo| echo.starts_with("REVERSED quantifiers (per-world policy):")),
+        "missing reversed docking quantifier_echo in {body:?}"
+    );
+}
+
+fn interval_obj(bracket: &str, lo: &str, hi: &str, lo_closed: bool, hi_closed: bool) -> Tree {
+    obj([
+        ("bracket", s(bracket)),
+        ("lo", s(lo)),
+        ("hi", s(hi)),
+        ("lo_closed", Tree::Bool(lo_closed)),
+        ("hi_closed", Tree::Bool(hi_closed)),
+    ])
+}
+
+fn set_refut_field(cell: &Tree, field: &str, value: Tree) -> Tree {
+    set_field(
+        cell,
+        "refutation",
+        set_field(cell.get("refutation").unwrap(), field, value),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assert_per_world_docking_case(
+    d: &InProcess,
+    dir: &Path,
+    ledger: &Path,
+    tag: &str,
+    mission: &Path,
+    first: &Tree,
+    budget: Option<i64>,
+    counts: (usize, usize, usize),
+    steps: i64,
+    exhausted: bool,
+) {
+    #[cfg(not(feature = "meter"))]
+    let _ = ledger;
+    let res = first.get("result").unwrap();
+    assert_per_world_docking_quantifiers(res);
+    assert_eq!(res.get("exact_boundary_m"), Some(&Tree::Null), "{tag}");
+    assert_eq!(res.get("boundary_included"), Some(&Tree::Null), "{tag}");
+    assert_eq!(
+        res.get("budget_exhausted"),
+        Some(&Tree::Bool(exhausted)),
+        "{tag}"
+    );
+    assert_eq!(
+        res.get("all_certificates_verified"),
+        Some(&Tree::Bool(false)),
+        "{tag}"
+    );
+    assert!(
+        res.get("certificates")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{tag}"
+    );
+    assert_eq!(
+        res.get("included").unwrap().as_array().unwrap().len(),
+        counts.0,
+        "{tag}"
+    );
+    assert_eq!(
+        res.get("excluded").unwrap().as_array().unwrap().len(),
+        counts.1,
+        "{tag}"
+    );
+    assert_eq!(
+        res.get("undecided").unwrap().as_array().unwrap().len(),
+        counts.2,
+        "{tag}"
+    );
+    assert_eq!(
+        res.get("steps_used").and_then(Tree::as_int53),
+        Some(steps),
+        "{tag}"
+    );
+
+    let ans = res.get("answer_path").unwrap().as_str().unwrap();
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let resp = call(d, verb, obj([("answer", s(ans))]), None);
+        assert_eq!(
+            resp.get("ok"),
+            Some(&Tree::Bool(true)),
+            "{tag} {verb}: {resp:?}"
+        );
+        assert_eq!(
+            resp.get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated"),
+            "{tag} {verb} class"
+        );
+        assert_per_world_docking_quantifiers(resp.get("result").unwrap());
+    }
+
+    let store = dir.join(format!("store-{tag}"));
+    let (files, before) = backdate_store(&store, ans);
+    #[cfg(feature = "meter")]
+    let admitted = ledger_state(ledger);
+    let replayed = call(
+        d,
+        "mission.synthesize",
+        synth_args_with_budget(mission, &store, budget),
+        Some(tag),
+    );
+    assert_replay(first, &replayed, "Estimated");
+    assert_per_world_docking_quantifiers(replayed.get("result").unwrap());
+    assert_eq!(
+        read_store_snapshot(&files),
+        before,
+        "{tag} replay wrote files"
+    );
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(ledger), admitted);
+}
+
+#[test]
+fn replay_and_readers_verify_per_world_docking_points_range_and_ka098() {
+    let dir = temp_dir("replay-per-world-dock");
+    let ledger = dir.join("ledger.db");
+    let d = dispatch().with_store_path(&ledger);
+
+    // 1. Genuine per-world docking positives: both sides of U*=2/3 for {3/4, 2}
+    //    (below U=1/2, at threshold U=2/3, above U=3/4, range 1/2..3/4 with
+    //    packet_arrival=2 per #57569), KA-098 late packet (arrival=3), and
+    //    reading_error range 0..1/4.
+    let rev = "quantifiers=forall-worlds-exists-policy";
+    let (below_m, below_e) = new_and_synth(
+        &d,
+        &dir,
+        "pw-dock-below",
+        "docking",
+        &["gains=3/4,2", "command_bound=1/2", rev],
+        "pw-dock-below",
+    );
+    let (thresh_m, thresh_e) = new_and_synth(
+        &d,
+        &dir,
+        "pw-dock-thresh",
+        "docking",
+        &["gains=3/4,2", "command_bound=2/3", rev],
+        "pw-dock-thresh",
+    );
+    let (above_m, above_e) = new_and_synth(
+        &d,
+        &dir,
+        "pw-dock-above",
+        "docking",
+        &["gains=3/4,2", "command_bound=3/4", rev],
+        "pw-dock-above",
+    );
+    let (range_m, range_e) = new_and_synth(
+        &d,
+        &dir,
+        "pw-dock-range",
+        "docking",
+        &[
+            "gains=3/4,2",
+            "command_bound=1/2..3/4",
+            "reading_error=0",
+            "packet_arrival=2",
+            rev,
+        ],
+        "pw-dock-range",
+    );
+    let (ka098_m, ka098_e) = new_and_synth(
+        &d,
+        &dir,
+        "pw-dock-ka098",
+        "docking",
+        &["gains=1,2", "command_bound=3/4", "packet_arrival=3", rev],
+        "pw-dock-ka098",
+    );
+    let (eps_m, eps_e) = new_and_synth(
+        &d,
+        &dir,
+        "pw-dock-eps",
+        "docking",
+        &[
+            "gains=3/4,2",
+            "command_bound=3/4",
+            "reading_error=0..1/4",
+            rev,
+        ],
+        "pw-dock-eps",
+    );
+
+    for (tag, mission, first, counts, steps) in [
+        ("pw-dock-below", &below_m, &below_e, (0, 1, 0), 2),
+        ("pw-dock-thresh", &thresh_m, &thresh_e, (1, 0, 0), 2),
+        ("pw-dock-above", &above_m, &above_e, (1, 0, 0), 2),
+        ("pw-dock-range", &range_m, &range_e, (1, 1, 0), 4),
+        ("pw-dock-ka098", &ka098_m, &ka098_e, (1, 0, 0), 2),
+        ("pw-dock-eps", &eps_m, &eps_e, (1, 0, 0), 2),
+    ] {
+        assert_per_world_docking_case(
+            &d, &dir, &ledger, tag, mission, first, None, counts, steps, false,
+        );
+    }
+
+    // 2. Resealed tampers on excluded point (U=1/2, lb=1/4 -> 1/0, wrong gain_a/b,
+    //    swapped verdict, mutated support, dropped all cells, fake cert, wrong steps, auth).
+    let below_store = dir.join("store-pw-dock-below");
+    let below_res = below_e.get("result").unwrap();
+    let below_path = below_res.get("answer_path").unwrap().as_str().unwrap();
+    let below_orig = fs::read_to_string(below_path).unwrap();
+    let below_saved = Tree::parse(below_orig.as_bytes()).unwrap();
+    let below_exc = &below_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let below_refut = below_exc.get("refutation").unwrap();
+    assert_eq!(
+        below_refut.get("worst_case_position_error_lb_m"),
+        Some(&s("1/4"))
+    );
+    let above_trajs = above_e
+        .get("result")
+        .unwrap()
+        .get("included")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]
+        .get("per_world_trajectories")
+        .unwrap();
+    let below_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&below_m, &below_store),
+            Some("pw-dock-below"),
+        )
+    };
+    let swapped_to_inc = set_field(
+        &set_field(&below_saved, "excluded", Tree::Arr(vec![])),
+        "included",
+        Tree::Arr(vec![obj([
+            ("id", s("dock-0")),
+            ("parameter", s("reading_error")),
+            ("interval", below_exc.get("interval").unwrap().clone()),
+            ("representative_u", s("1/2")),
+            ("representative_eps", s("0")),
+            ("packet_arrival_time", s("1")),
+            ("gains", str_arr(&["3/4", "2"])),
+            ("certificate_id", Tree::Null),
+            ("status", s("included-per-world")),
+            ("per_world_trajectories", above_trajs.clone()),
+        ])]),
+    );
+    #[cfg(feature = "meter")]
+    let below_admitted = ledger_state(&ledger);
+    for bad in [
+        replace_once(
+            &below_orig,
+            below_exc,
+            &set_refut_field(below_exc, "worst_case_position_error_lb_m", s("1")),
+        ),
+        replace_once(
+            &below_orig,
+            below_exc,
+            &set_refut_field(below_exc, "worst_case_position_error_lb_m", s("0")),
+        ),
+        replace_once(
+            &below_orig,
+            below_exc,
+            &set_field(
+                below_exc,
+                "refutation",
+                set_field(&set_field(below_refut, "gain_a", s("2")), "gain_b", s("2")),
+            ),
+        ),
+        replace_once(
+            &below_orig,
+            below_exc,
+            &set_field(below_exc, "gains", str_arr(&["1", "2"])),
+        ),
+        canonical_json(&swapped_to_inc),
+        canonical_json(&set_field(&below_saved, "excluded", Tree::Arr(vec![]))),
+        canonical_json(&set_field(
+            &below_saved,
+            "all_certificates_verified",
+            Tree::Bool(true),
+        )),
+        replace_once(
+            &below_orig,
+            below_exc,
+            &set_field(below_exc, "certificate_id", s("dock-0-alias-pair")),
+        ),
+        canonical_json(&set_field(
+            &below_saved,
+            "steps_used",
+            Tree::Num("1".to_owned()),
+        )),
+        canonical_json(&set_field(
+            &below_saved,
+            "steps_used",
+            Tree::Num("3".to_owned()),
+        )),
+        replace_once(
+            &below_orig,
+            below_exc,
+            &set_field(
+                below_exc,
+                "refutation",
+                insert_field(below_refut, "extra", s("1")),
+            ),
+        ),
+        canonical_json(&insert_field(
+            &below_saved,
+            "evidence",
+            obj([("class", s("Certified"))]),
+        )),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &below_store,
+            below_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            below_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    let below_auth = canonical_json(&set_field(
+        &below_saved,
+        "authorization",
+        set_field(
+            below_saved.get("authorization").unwrap(),
+            "execution_authorized",
+            Tree::Bool(true),
+        ),
+    ));
+    assert_show_separate_and_replay_refuse(
+        &d,
+        &below_store,
+        below_path,
+        &below_auth,
+        ("FROB-REF-816", "true:execution_authorized"),
+        below_retry,
+        ("FROB-REF-816", "true:execution_authorized"),
+    );
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), below_admitted);
+
+    rewrite_answer_and_receipt(&below_store, below_path, &below_orig);
+    let (below_files, below_before) = backdate_store(&below_store, below_path);
+    assert_replay(&below_e, &below_retry(), "Estimated");
+    assert_eq!(read_store_snapshot(&below_files), below_before);
+    assert_mission_refusal(
+        &call(
+            &d,
+            "mission.synthesize",
+            synth_args(&above_m, &below_store),
+            Some("pw-dock-below"),
+        ),
+        "FROB-REF-803",
+    );
+    assert_eq!(read_store_snapshot(&below_files), below_before);
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), below_admitted);
+    let fresh_below = call(
+        &d,
+        "mission.synthesize",
+        synth_args(&below_m, &dir.join("store-pw-dock-below-fresh")),
+        Some("pw-dock-below-fresh"),
+    );
+    assert_eq!(fresh_below.get("ok"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        fresh_below
+            .get("result")
+            .unwrap()
+            .get("replayed_idempotent"),
+        Some(&Tree::Bool(false))
+    );
+
+    // 3. Resealed tampers on command_bound range 1/2..3/4 (#57569):
+    //    lb 1/8->1/4 and 1/8->1, forged rep_u 7/12->1/2 with lb=1/4, stripped midpoint scope,
+    //    mutated endpoints, swapped cells, mutated packet/gains, dropped cells, wrong steps.
+    let range_store = dir.join("store-pw-dock-range");
+    let range_res = range_e.get("result").unwrap();
+    let range_path = range_res.get("answer_path").unwrap().as_str().unwrap();
+    let range_orig = fs::read_to_string(range_path).unwrap();
+    let range_saved = Tree::parse(range_orig.as_bytes()).unwrap();
+    let range_exc = &range_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let range_inc = &range_res.get("included").unwrap().as_array().unwrap()[0];
+    assert_eq!(range_exc.get("representative_u"), Some(&s("7/12")));
+    assert_eq!(
+        range_exc
+            .get("refutation")
+            .unwrap()
+            .get("worst_case_position_error_lb_m"),
+        Some(&s("1/8"))
+    );
+    let range_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&range_m, &range_store),
+            Some("pw-dock-range"),
+        )
+    };
+    for bad in [
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_refut_field(range_exc, "worst_case_position_error_lb_m", s("1/4")),
+        ),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_refut_field(range_exc, "worst_case_position_error_lb_m", s("1")),
+        ),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_refut_field(
+                &set_field(range_exc, "representative_u", s("1/2")),
+                "worst_case_position_error_lb_m",
+                s("1/4"),
+            ),
+        ),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_refut_field(
+                range_exc,
+                "explanation",
+                s("uniform bound across [1/2, 2/3): rest-terminal error at least 1/8 m"),
+            ),
+        ),
+        canonical_json(&set_field(
+            &set_field(
+                &range_saved,
+                "excluded",
+                Tree::Arr(vec![set_field(
+                    range_exc,
+                    "interval",
+                    interval_obj("[1/2, 2/3]", "1/2", "2/3", true, true),
+                )]),
+            ),
+            "included",
+            Tree::Arr(vec![set_field(
+                range_inc,
+                "interval",
+                interval_obj("(2/3, 3/4]", "2/3", "3/4", false, true),
+            )]),
+        )),
+        canonical_json(&set_field(
+            &set_field(
+                &set_field(&range_saved, "excluded", Tree::Arr(vec![])),
+                "included",
+                Tree::Arr(vec![set_field(
+                    range_inc,
+                    "interval",
+                    interval_obj("[1/2, 3/4]", "1/2", "3/4", true, true),
+                )]),
+            ),
+            "steps_used",
+            Tree::Num("2".to_owned()),
+        )),
+        canonical_json(&set_field(
+            &set_field(&range_saved, "excluded", Tree::Arr(vec![range_inc.clone()])),
+            "included",
+            Tree::Arr(vec![range_exc.clone()]),
+        )),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_field(range_exc, "packet_arrival_time", s("1")),
+        ),
+        canonical_json(&set_field(
+            &set_field(
+                &range_saved,
+                "excluded",
+                Tree::Arr(vec![set_field(range_exc, "packet_arrival_time", s("1"))]),
+            ),
+            "included",
+            Tree::Arr(vec![set_field(range_inc, "packet_arrival_time", s("1"))]),
+        )),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_field(range_exc, "gains", str_arr(&["1", "2"])),
+        ),
+        canonical_json(&set_field(
+            &set_field(&range_saved, "excluded", Tree::Arr(vec![])),
+            "included",
+            Tree::Arr(vec![]),
+        )),
+        canonical_json(&set_field(
+            &range_saved,
+            "steps_used",
+            Tree::Num("2".to_owned()),
+        )),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &insert_field(range_exc, "extra", s("1")),
+        ),
+        canonical_json(&set_field(
+            &set_field(
+                &range_saved,
+                "excluded",
+                Tree::Arr(vec![insert_field(range_exc, "extra", s("1"))]),
+            ),
+            "included",
+            Tree::Arr(vec![insert_field(range_inc, "extra", s("1"))]),
+        )),
+        replace_once(
+            &range_orig,
+            range_exc,
+            &set_field(
+                range_exc,
+                "interval",
+                insert_field(range_exc.get("interval").unwrap(), "extra", s("1")),
+            ),
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &range_store,
+            range_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            range_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    // Identical extra (duplicate) JSON key refuses FROB-REF-802 at JSON admission
+    // across all three readers and replay without modifying files.
+    let range_dup_key = range_orig.replacen(
+        r#""worst_case_position_error_lb_m":"1/8""#,
+        r#""worst_case_position_error_lb_m":"1/8","worst_case_position_error_lb_m":"1/8""#,
+        1,
+    );
+    assert_ne!(range_dup_key, range_orig);
+    assert_show_separate_and_replay_refuse(
+        &d,
+        &range_store,
+        range_path,
+        &range_dup_key,
+        ("FROB-REF-802", range_path),
+        range_retry,
+        ("FROB-REF-802", range_path),
+    );
+    // Dropping excluded[0] leaves a spec-valid [2/3, 3/4] answer (readers accept without
+    // original .fmission), while replay binds to command_bound=1/2..3/4 and refuses FROB-REF-819.
+    let dropped_exc_only = canonical_json(&set_field(
+        &set_field(&range_saved, "excluded", Tree::Arr(vec![])),
+        "steps_used",
+        Tree::Num("2".to_owned()),
+    ));
+    assert_inconsistent_answer(
+        &range_store,
+        range_path,
+        &dropped_exc_only,
+        range_retry,
+        PER_LOAD_INCONSISTENT,
+    );
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let resp = call(&d, verb, obj([("answer", s(range_path))]), None);
+        assert_eq!(resp.get("ok"), Some(&Tree::Bool(true)), "{verb}: {resp:?}");
+    }
+    rewrite_answer_and_receipt(&range_store, range_path, &range_orig);
+    assert_replay(&range_e, &range_retry(), "Estimated");
+
+    // 4. Resealed tampers on KA-098 late packet (arrival=3, gains=1,2, U=3/4):
+    //    over-authority [1,-1,0] hitting (1, 0), broken dynamics, terminal pos/vel,
+    //    reading_interval, coverage drop, duplicate/spliced witness, policy impersonation,
+    //    mutated packet_arrival_time, mutated gains, and empty cells.
+    let ka_store = dir.join("store-pw-dock-ka098");
+    let ka_res = ka098_e.get("result").unwrap();
+    let ka_path = ka_res.get("answer_path").unwrap().as_str().unwrap();
+    let ka_orig = fs::read_to_string(ka_path).unwrap();
+    let ka_saved = Tree::parse(ka_orig.as_bytes()).unwrap();
+    let ka_inc = &ka_res.get("included").unwrap().as_array().unwrap()[0];
+    let ka_trajs_tree = ka_inc.get("per_world_trajectories").unwrap();
+    let ka_trajs = ka_trajs_tree.as_array().unwrap();
+    let donor_g34 = &above_trajs.as_array().unwrap()[0];
+    let ka_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&ka098_m, &ka_store),
+            Some("pw-dock-ka098"),
+        )
+    };
+    let with_traj0 = |t0: Tree| {
+        replace_once(
+            &ka_orig,
+            ka_trajs_tree,
+            &Tree::Arr(vec![t0, ka_trajs[1].clone()]),
+        )
+    };
+    let policy_impersonation = obj([
+        ("id", s("dock-0")),
+        ("parameter", s("reading_error")),
+        ("interval", ka_inc.get("interval").unwrap().clone()),
+        ("representative_u", s("3/4")),
+        ("representative_eps", s("0")),
+        ("packet_arrival_time", s("3")),
+        ("gains", str_arr(&["1", "2"])),
+        ("certificate_id", Tree::Null),
+        ("status", s("included")),
+        ("policy", obj([("probe", s("1/4"))])),
+    ]);
+    for bad in [
+        with_traj0(set_field(
+            &set_field(&ka_trajs[0], "commands", str_arr(&["1", "-1", "0"])),
+            "reading_interval",
+            str_arr(&["1", "1"]),
+        )),
+        with_traj0(set_field(
+            &ka_trajs[0],
+            "commands",
+            str_arr(&["1/4", "1/4", "-3/4"]),
+        )),
+        with_traj0(set_field(&ka_trajs[0], "terminal_position", s("0"))),
+        with_traj0(set_field(&ka_trajs[0], "terminal_velocity", s("1"))),
+        with_traj0(set_field(
+            &ka_trajs[0],
+            "reading_interval",
+            str_arr(&["0", "1/4"]),
+        )),
+        replace_once(
+            &ka_orig,
+            ka_trajs_tree,
+            &Tree::Arr(vec![ka_trajs[0].clone()]),
+        ),
+        replace_once(
+            &ka_orig,
+            ka_trajs_tree,
+            &Tree::Arr(vec![ka_trajs[0].clone(), ka_trajs[0].clone()]),
+        ),
+        with_traj0(donor_g34.clone()),
+        with_traj0(set_field(donor_g34, "gain", s("1"))),
+        with_traj0(insert_field(&ka_trajs[0], "extra", s("1"))),
+        replace_once(&ka_orig, ka_inc, &policy_impersonation),
+        replace_once(
+            &ka_orig,
+            ka_inc,
+            &set_field(ka_inc, "packet_arrival_time", s("1")),
+        ),
+        replace_once(
+            &ka_orig,
+            ka_inc,
+            &set_field(ka_inc, "gains", str_arr(&["1", "3"])),
+        ),
+        canonical_json(&set_field(&ka_saved, "included", Tree::Arr(vec![]))),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &ka_store,
+            ka_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            ka_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    rewrite_answer_and_receipt(&ka_store, ka_path, &ka_orig);
+    assert_replay(&ka098_e, &ka_retry(), "Estimated");
+
+    // 5. reading_error range 0..1/4: tampered representative_eps or shrunk interval.
+    let eps_store = dir.join("store-pw-dock-eps");
+    let eps_res = eps_e.get("result").unwrap();
+    let eps_path = eps_res.get("answer_path").unwrap().as_str().unwrap();
+    let eps_orig = fs::read_to_string(eps_path).unwrap();
+    let eps_inc = &eps_res.get("included").unwrap().as_array().unwrap()[0];
+    let eps_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&eps_m, &eps_store),
+            Some("pw-dock-eps"),
+        )
+    };
+    for bad in [
+        replace_once(
+            &eps_orig,
+            eps_inc,
+            &set_field(eps_inc, "representative_eps", s("0")),
+        ),
+        replace_once(
+            &eps_orig,
+            eps_inc,
+            &set_field(
+                eps_inc,
+                "interval",
+                interval_obj("[0, 1/8]", "0", "1/8", true, true),
+            ),
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &eps_store,
+            eps_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            eps_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    rewrite_answer_and_receipt(&eps_store, eps_path, &eps_orig);
+    assert_replay(&eps_e, &eps_retry(), "Estimated");
+}
+
+#[test]
+fn replay_and_readers_verify_per_world_docking_zero_and_partial_budget() {
+    let dir = temp_dir("replay-per-world-dock-budget");
+    let ledger = dir.join("ledger.db");
+    let d = dispatch().with_store_path(&ledger);
+
+    let range_sets = [
+        "gains=3/4,2",
+        "command_bound=1/2..3/4",
+        "reading_error=0",
+        "quantifiers=forall-worlds-exists-policy",
+    ];
+    let (m_b0, e_b0) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "dock-b0",
+        "docking",
+        &range_sets,
+        "dock-b0",
+        Some(0),
+    );
+    let (m_b1, e_b1) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "dock-b1",
+        "docking",
+        &range_sets,
+        "dock-b1",
+        Some(1),
+    );
+    let (m_b2, e_b2) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "dock-b2",
+        "docking",
+        &range_sets,
+        "dock-b2",
+        Some(2),
+    );
+    let (m_b3, e_b3) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "dock-b3",
+        "docking",
+        &range_sets,
+        "dock-b3",
+        Some(3),
+    );
+    let (m_b4, e_b4) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "dock-b4",
+        "docking",
+        &range_sets,
+        "dock-b4",
+        Some(4),
+    );
+    let (m_unlim, e_unlim) =
+        new_and_synth(&d, &dir, "dock-unlim", "docking", &range_sets, "dock-unlim");
+    let (m_ka0, e_ka0) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "dock-ka-b0",
+        "docking",
+        &[
+            "gains=1,2",
+            "command_bound=3/4",
+            "packet_arrival=3",
+            "quantifiers=forall-worlds-exists-policy",
+        ],
+        "dock-ka-b0",
+        Some(0),
+    );
+
+    for (tag, mission, env, budget, counts, steps, exhausted) in [
+        ("dock-b0", &m_b0, &e_b0, Some(0), (0, 0, 2), 0, true),
+        ("dock-b1", &m_b1, &e_b1, Some(1), (0, 0, 2), 1, true),
+        ("dock-b2", &m_b2, &e_b2, Some(2), (0, 1, 1), 2, true),
+        ("dock-b3", &m_b3, &e_b3, Some(3), (0, 1, 1), 3, true),
+        ("dock-b4", &m_b4, &e_b4, Some(4), (1, 1, 0), 4, false),
+        ("dock-unlim", &m_unlim, &e_unlim, None, (1, 1, 0), 4, false),
+        ("dock-ka-b0", &m_ka0, &e_ka0, Some(0), (0, 0, 1), 0, true),
+    ] {
+        assert_per_world_docking_case(
+            &d, &dir, &ledger, tag, mission, env, budget, counts, steps, exhausted,
+        );
+    }
+
+    // Partial-budget tampers on budget=2 (excluded [1/2, 2/3) + undecided [2/3, 3/4]):
+    // forbid undecided-then-decided, impossible steps, wrong reason, budget_exhausted=false,
+    // and forged error bound; steps_used=3 is reader-valid for budget=3 but refused on replay.
+    let b2_store = dir.join("store-dock-b2");
+    let b2_res = e_b2.get("result").unwrap();
+    let b2_path = b2_res.get("answer_path").unwrap().as_str().unwrap();
+    let b2_orig = fs::read_to_string(b2_path).unwrap();
+    let b2_saved = Tree::parse(b2_orig.as_bytes()).unwrap();
+    let b2_exc = &b2_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let b2_und = &b2_res.get("undecided").unwrap().as_array().unwrap()[0];
+    let b0_unds = e_b0
+        .get("result")
+        .unwrap()
+        .get("undecided")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    let b4_inc = e_b4
+        .get("result")
+        .unwrap()
+        .get("included")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]
+        .clone();
+    let b2_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args_with_budget(&m_b2, &b2_store, Some(2)),
+            Some("dock-b2"),
+        )
+    };
+    for bad in [
+        canonical_json(&set_field(
+            &set_field(
+                &set_field(&b2_saved, "excluded", Tree::Arr(vec![])),
+                "undecided",
+                Tree::Arr(vec![b0_unds[0].clone()]),
+            ),
+            "included",
+            Tree::Arr(vec![b4_inc]),
+        )),
+        canonical_json(&set_field(
+            &b2_saved,
+            "steps_used",
+            Tree::Num("1".to_owned()),
+        )),
+        canonical_json(&set_field(
+            &b2_saved,
+            "steps_used",
+            Tree::Num("4".to_owned()),
+        )),
+        canonical_json(&set_field(&b2_saved, "budget_exhausted", Tree::Bool(false))),
+        replace_once(
+            &b2_orig,
+            b2_und,
+            &set_field(b2_und, "reason", s("arbitrary stop reason")),
+        ),
+        replace_once(
+            &b2_orig,
+            b2_exc,
+            &set_refut_field(b2_exc, "worst_case_position_error_lb_m", s("1")),
+        ),
+        replace_once(&b2_orig, b2_und, &insert_field(b2_und, "extra", s("1"))),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &b2_store,
+            b2_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            b2_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    let b2_steps_3 = canonical_json(&set_field(
+        &b2_saved,
+        "steps_used",
+        Tree::Num("3".to_owned()),
+    ));
+    assert_inconsistent_answer(
+        &b2_store,
+        b2_path,
+        &b2_steps_3,
+        b2_retry,
+        PER_LOAD_INCONSISTENT,
+    );
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let resp = call(&d, verb, obj([("answer", s(b2_path))]), None);
+        assert_eq!(resp.get("ok"), Some(&Tree::Bool(true)), "{verb}: {resp:?}");
+    }
+    rewrite_answer_and_receipt(&b2_store, b2_path, &b2_orig);
+    assert_replay(&e_b2, &b2_retry(), "Estimated");
+
+    // Zero-budget tampers on budget=0: reversed order, collapsed cell, impossible steps=2.
+    let b0_store = dir.join("store-dock-b0");
+    let b0_path = e_b0
+        .get("result")
+        .unwrap()
+        .get("answer_path")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let b0_orig = fs::read_to_string(b0_path).unwrap();
+    let b0_saved = Tree::parse(b0_orig.as_bytes()).unwrap();
+    let b0_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args_with_budget(&m_b0, &b0_store, Some(0)),
+            Some("dock-b0"),
+        )
+    };
+    for bad in [
+        canonical_json(&set_field(
+            &b0_saved,
+            "undecided",
+            Tree::Arr(vec![b0_unds[1].clone(), b0_unds[0].clone()]),
+        )),
+        canonical_json(&set_field(
+            &b0_saved,
+            "undecided",
+            Tree::Arr(vec![set_field(
+                &b0_unds[0],
+                "interval",
+                interval_obj("[1/2, 3/4]", "1/2", "3/4", true, true),
+            )]),
+        )),
+        canonical_json(&set_field(
+            &b0_saved,
+            "steps_used",
+            Tree::Num("2".to_owned()),
+        )),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &b0_store,
+            b0_path,
+            &bad,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            b0_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    rewrite_answer_and_receipt(&b0_store, b0_path, &b0_orig);
+    assert_replay(&e_b0, &b0_retry(), "Estimated");
+
+    // Fake budget=0 answer spliced onto unlimited-budget mission: spec-free readers accept
+    // genuine budget-0 shape, while replay MUST refuse FROB-REF-819.
+    let unlim_store = dir.join("store-dock-unlim");
+    let unlim_path = e_unlim
+        .get("result")
+        .unwrap()
+        .get("answer_path")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let unlim_orig = fs::read_to_string(unlim_path).unwrap();
+    let unlim_saved = Tree::parse(unlim_orig.as_bytes()).unwrap();
+    let unlim_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&m_unlim, &unlim_store),
+            Some("dock-unlim"),
+        )
+    };
+    let mut fake_b0 = b0_saved;
+    for field in ["answer_id", "answer_path", "mission_digest"] {
+        fake_b0 = set_field(&fake_b0, field, unlim_saved.get(field).unwrap().clone());
+    }
+    assert_inconsistent_answer(
+        &unlim_store,
+        unlim_path,
+        &canonical_json(&fake_b0),
+        unlim_retry,
+        PER_LOAD_INCONSISTENT,
+    );
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let resp = call(&d, verb, obj([("answer", s(unlim_path))]), None);
+        assert_eq!(resp.get("ok"), Some(&Tree::Bool(true)), "{verb}: {resp:?}");
+    }
+    rewrite_answer_and_receipt(&unlim_store, unlim_path, &unlim_orig);
+    assert_replay(&e_unlim, &unlim_retry(), "Estimated");
+    assert_mission_refusal(
+        &call(
+            &d,
+            "mission.synthesize",
+            synth_args_with_budget(&m_unlim, &unlim_store, Some(0)),
+            Some("dock-unlim"),
+        ),
+        "FROB-REF-803",
+    );
+}
+
+fn splice_cert_record(target: &Tree, donor: &Tree) -> Tree {
+    let mut changed = target.clone();
+    for key in ["bundle_digest", "query_digest", "merkle_root", "recomputed"] {
+        changed = set_field(&changed, key, donor.get(key).unwrap().clone());
+    }
+    changed
+}
+
+struct CertSplice<'a> {
+    store: &'a Path,
+    answer_path: &'a str,
+    original_answer: &'a str,
+    target_cert: &'a Tree,
+    donor_bundle: &'a [u8],
+    donor_query: &'a [u8],
+    donor_record: &'a Tree,
+}
+
+fn assert_spliced_cert_refused(
+    d: &InProcess,
+    splice: &CertSplice<'_>,
+    edited_answer: &str,
+    retry: impl Fn() -> Tree,
+) {
+    let bp = PathBuf::from(
+        splice
+            .target_cert
+            .get("bundle_path")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+    );
+    let qp = PathBuf::from(
+        splice
+            .target_cert
+            .get("query_path")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+    );
+    let orig_b = fs::read(&bp).unwrap();
+    let orig_q = fs::read(&qp).unwrap();
+    let rep = audit_bytes_with_query(
+        splice.donor_bundle,
+        Some(splice.donor_query),
+        COMPILED_LIMITS,
+        false,
+    );
+    assert!(
+        rep.verdict.is_accept(),
+        "donor proof must independently audit as Certified: {:?}",
+        rep.verdict
+    );
+    fs::write(&bp, splice.donor_bundle).unwrap();
+    fs::write(&qp, splice.donor_query).unwrap();
+    let edited = replace_once(edited_answer, splice.target_cert, splice.donor_record);
+    assert_show_separate_and_replay_refuse(
+        d,
+        splice.store,
+        splice.answer_path,
+        &edited,
+        ("FROB-REF-802", READER_INCONSISTENT),
+        &retry,
+        (
+            "FROB-REF-819",
+            "audited proof does not cover the recorded mission cell",
+        ),
+    );
+    fs::write(&bp, &orig_b).unwrap();
+    fs::write(&qp, &orig_q).unwrap();
+    rewrite_answer_and_receipt(splice.store, splice.answer_path, splice.original_answer);
+}
+
+#[test]
+fn joint_docking_full_cell_intervals_reject_midpoint_extrapolation_and_preserve_points() {
+    let dir = temp_dir("joint-dock-open-cell");
+    let ledger = dir.join("ledger.db");
+    let d = dispatch().with_store_path(&ledger);
+
+    // 1. {3/4, 1}, eps=0, U=[1/2, 3/4]: open-upper excluded [1/2, 2/3) has rep U=7/12 LB=1/8
+    //    vs exact cell infimum 0; closed included [2/3, 3/4] has uniform margin 1/6.
+    let (u34_m, u34_e) = new_and_synth(
+        &d,
+        &dir,
+        "u34-range",
+        "docking",
+        &["gains=3/4,1", "command_bound=1/2..3/4", "reading_error=0"],
+        "u34-range",
+    );
+    let u34_certs = verify_all_certificates(&u34_e);
+    assert_eq!(u34_certs.len(), 2);
+    let u34_res = u34_e.get("result").unwrap();
+    let u34_store = dir.join("store-u34-range");
+    let u34_path = u34_res.get("answer_path").unwrap().as_str().unwrap();
+    let u34_orig = fs::read_to_string(u34_path).unwrap();
+    let u34_exc = &u34_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let u34_refut = u34_exc.get("refutation").unwrap();
+    assert_eq!(
+        u34_refut.get("worst_case_position_error_lb_m"),
+        Some(&s("1/8"))
+    );
+    assert_eq!(
+        u34_refut.get("cell_worst_case_position_error_lb_m"),
+        Some(&s("0"))
+    );
+    let u34_cert_arr = u34_res.get("certificates").unwrap().as_array().unwrap();
+    let u34_exc_cert = u34_cert_arr
+        .iter()
+        .find(|c| c.get("kind") == Some(&s("alias-pair")))
+        .unwrap();
+    let u34_exc_rec = u34_exc_cert.get("recomputed").unwrap();
+    assert_eq!(
+        u34_exc_rec.get("domain_parameter"),
+        Some(&s("command_bound"))
+    );
+    assert_eq!(u34_exc_rec.get("domain_lo"), Some(&s("1/2")));
+    assert_eq!(u34_exc_rec.get("domain_hi"), Some(&s("2/3")));
+    assert_eq!(
+        u34_exc_rec.get("domain_closed"),
+        Some(&Tree::Arr(vec![Tree::Bool(true), Tree::Bool(false)]))
+    );
+    assert_eq!(
+        u34_exc_rec.get("cell_worst_case_position_error_lb"),
+        Some(&s("0"))
+    );
+    let u34_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&u34_m, &u34_store),
+            Some("u34-range"),
+        )
+    };
+    assert_replay(&u34_e, &u34_retry(), "Certified");
+    for verb in ["mission.show", "mission.separate", "mission.refute"] {
+        let ok = call(&d, verb, obj([("answer", s(u34_path))]), None);
+        assert_eq!(ok.get("ok"), Some(&Tree::Bool(true)), "u34 {verb}: {ok:?}");
+    }
+
+    // Substitute a genuine Fixed [0,0] midpoint-only alias-pair certificate at U=7/12 onto
+    // [1/2, 2/3): must refuse across show/separate/refute and replay even with resealed receipt!
+    let (_, u712_pt_e) = new_and_synth(
+        &d,
+        &dir,
+        "u712-pt",
+        "docking",
+        &["gains=3/4,1", "command_bound=7/12", "reading_error=0"],
+        "u712-pt",
+    );
+    let u712_certs = verify_all_certificates(&u712_pt_e);
+    let u712_rec = &u712_pt_e
+        .get("result")
+        .unwrap()
+        .get("certificates")
+        .unwrap()
+        .as_array()
+        .unwrap()[0];
+    assert!(
+        u712_rec
+            .get("recomputed")
+            .unwrap()
+            .get("domain_parameter")
+            .is_none()
+    );
+    assert!(
+        u712_pt_e
+            .get("result")
+            .unwrap()
+            .get("excluded")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get("refutation")
+            .unwrap()
+            .get("cell_worst_case_position_error_lb_m")
+            .is_none()
+    );
+    let u712_spliced = splice_cert_record(u34_exc_cert, u712_rec);
+    let u712_bundle = fs::read(&u712_certs[0].1).unwrap();
+    let u712_query = fs::read(&u712_certs[0].2).unwrap();
+    #[cfg(feature = "meter")]
+    let u34_admitted = ledger_state(&ledger);
+    assert_spliced_cert_refused(
+        &d,
+        &CertSplice {
+            store: &u34_store,
+            answer_path: u34_path,
+            original_answer: &u34_orig,
+            target_cert: u34_exc_cert,
+            donor_bundle: &u712_bundle,
+            donor_query: &u712_query,
+            donor_record: &u712_spliced,
+        },
+        &u34_orig,
+        u34_retry,
+    );
+
+    // Promote midpoint LB 1/8 to cell_worst_case_position_error_lb_m, close [1/2, 2/3),
+    // or inject an unknown key into recomputed.error_vertices[0] -> refuse everywhere.
+    let u34_inc_cert = u34_cert_arr
+        .iter()
+        .find(|c| c.get("kind") == Some(&s("finite-game")))
+        .unwrap();
+    let u34_inc_rec = u34_inc_cert.get("recomputed").unwrap();
+    let mut u34_bad_verts = u34_inc_rec
+        .get("error_vertices")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec();
+    u34_bad_verts[0] = insert_field(&u34_bad_verts[0], "extra", s("1"));
+    let u34_extra_vert_key = replace_once(
+        &u34_orig,
+        u34_inc_cert,
+        &set_field(
+            u34_inc_cert,
+            "recomputed",
+            set_field(u34_inc_rec, "error_vertices", Tree::Arr(u34_bad_verts)),
+        ),
+    );
+    for (edited, expected_replay) in [
+        (
+            replace_once(
+                &u34_orig,
+                u34_exc,
+                &set_field(
+                    u34_exc,
+                    "refutation",
+                    set_field(u34_refut, "cell_worst_case_position_error_lb_m", s("1/8")),
+                ),
+            ),
+            "audited proof does not cover the recorded mission cell",
+        ),
+        (
+            replace_once(
+                &u34_orig,
+                u34_exc_cert,
+                &set_field(
+                    u34_exc_cert,
+                    "recomputed",
+                    set_field(
+                        u34_exc_rec,
+                        "domain_closed",
+                        Tree::Arr(vec![Tree::Bool(true), Tree::Bool(true)]),
+                    ),
+                ),
+            ),
+            "recorded certificate differs from audited bytes",
+        ),
+        (
+            u34_extra_vert_key,
+            "recorded certificate differs from audited bytes",
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &u34_store,
+            u34_path,
+            &edited,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            u34_retry,
+            ("FROB-REF-819", expected_replay),
+        );
+    }
+    // Unknown request parameter and conflicting key must refuse before meter admission.
+    assert_mission_refusal(
+        &call(
+            &d,
+            "mission.synthesize",
+            insert_field(&synth_args(&u34_m, &u34_store), "extra_arg", s("1")),
+            Some("u34-unknown-arg"),
+        ),
+        "FROB-REF-802",
+    );
+    rewrite_answer_and_receipt(&u34_store, u34_path, &u34_orig);
+    assert_mission_refusal(
+        &call(
+            &d,
+            "mission.synthesize",
+            synth_args_with_budget(&u34_m, &u34_store, Some(0)),
+            Some("u34-range"),
+        ),
+        "FROB-REF-803",
+    );
+    assert_replay(&u34_e, &u34_retry(), "Certified");
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), u34_admitted);
+
+    // 2. {1, 2}, eps=3/10, U=[1/2, 1]: closed [1/2, 7/10] excluded, (7/10, 17/20) undecided,
+    //    closed [17/20, 1] included; splicing genuine U=3/5 alias bundles (Fixed or [1/2, 3/5])
+    //    onto [1/2, 7/10] must refuse across readers and replay!
+    let (u310_m, u310_e) = new_and_synth(
+        &d,
+        &dir,
+        "u310-range",
+        "docking",
+        &["gains=1,2", "command_bound=1/2..1", "reading_error=3/10"],
+        "u310-range",
+    );
+    verify_all_certificates(&u310_e);
+    let u310_res = u310_e.get("result").unwrap();
+    let u310_store = dir.join("store-u310-range");
+    let u310_path = u310_res.get("answer_path").unwrap().as_str().unwrap();
+    let u310_orig = fs::read_to_string(u310_path).unwrap();
+    let u310_exc_cert = u310_res
+        .get("certificates")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c.get("kind") == Some(&s("alias-pair")))
+        .unwrap();
+    let u310_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&u310_m, &u310_store),
+            Some("u310-range"),
+        )
+    };
+    assert_replay(&u310_e, &u310_retry(), "Certified");
+
+    // Also build a contiguous open-upper excluded [1/2, 7/10) + [7/10, 17/20) undecided
+    // variant to verify splicing a genuine U=3/5 bundle onto an open interval refuses too.
+    let u310_exc_cell = &u310_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let u310_und_cell = &u310_res.get("undecided").unwrap().as_array().unwrap()[0];
+    let u310_open_exc = set_field(
+        &set_field(
+            u310_exc_cell,
+            "interval",
+            obj([
+                ("bracket", s("[1/2, 7/10)")),
+                ("lo", s("1/2")),
+                ("hi", s("7/10")),
+                ("lo_closed", Tree::Bool(true)),
+                ("hi_closed", Tree::Bool(false)),
+            ]),
+        ),
+        "representative_u",
+        s("3/5"),
+    );
+    let u310_closed_und = set_field(
+        u310_und_cell,
+        "interval",
+        obj([
+            ("bracket", s("[7/10, 17/20)")),
+            ("lo", s("7/10")),
+            ("hi", s("17/20")),
+            ("lo_closed", Tree::Bool(true)),
+            ("hi_closed", Tree::Bool(false)),
+        ]),
+    );
+    let u310_open_base = replace_once(
+        &replace_once(&u310_orig, u310_exc_cell, &u310_open_exc),
+        u310_und_cell,
+        &u310_closed_und,
+    );
+
+    for (donor_tag, donor_sets) in [
+        (
+            "u35-fixed",
+            &["gains=1,2", "command_bound=3/5", "reading_error=3/10"][..],
+        ),
+        (
+            "u35-interval",
+            &["gains=1,2", "command_bound=1/2..3/5", "reading_error=3/10"],
+        ),
+    ] {
+        let (_, donor_e) = new_and_synth(&d, &dir, donor_tag, "docking", donor_sets, donor_tag);
+        let donor_certs = verify_all_certificates(&donor_e);
+        let donor_rec = &donor_e
+            .get("result")
+            .unwrap()
+            .get("certificates")
+            .unwrap()
+            .as_array()
+            .unwrap()[0];
+        let spliced = splice_cert_record(u310_exc_cert, donor_rec);
+        let donor_b = fs::read(&donor_certs[0].1).unwrap();
+        let donor_q = fs::read(&donor_certs[0].2).unwrap();
+        let splice = CertSplice {
+            store: &u310_store,
+            answer_path: u310_path,
+            original_answer: &u310_orig,
+            target_cert: u310_exc_cert,
+            donor_bundle: &donor_b,
+            donor_query: &donor_q,
+            donor_record: &spliced,
+        };
+        #[cfg(feature = "meter")]
+        let u310_admitted = ledger_state(&ledger);
+        assert_spliced_cert_refused(&d, &splice, &u310_orig, u310_retry);
+        assert_spliced_cert_refused(&d, &splice, &u310_open_base, u310_retry);
+        #[cfg(feature = "meter")]
+        assert_eq!(ledger_state(&ledger), u310_admitted);
+    }
+    // Unknown key or mutated gains on undecided dock-u-open-boundary must refuse on readers
+    // AND replay without charging the meter.
+    #[cfg(feature = "meter")]
+    let u310_und_admitted = ledger_state(&ledger);
+    for edited in [
+        replace_once(
+            &u310_orig,
+            u310_und_cell,
+            &insert_field(u310_und_cell, "extra", s("1")),
+        ),
+        replace_once(
+            &u310_orig,
+            u310_und_cell,
+            &set_field(u310_und_cell, "gains", str_arr(&["1", "3"])),
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &u310_store,
+            u310_path,
+            &edited,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            u310_retry,
+            ("FROB-REF-819", PER_LOAD_INCONSISTENT),
+        );
+    }
+    rewrite_answer_and_receipt(&u310_store, u310_path, &u310_orig);
+    assert_replay(&u310_e, &u310_retry(), "Certified");
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), u310_und_admitted);
+
+    // 3. {1, 2}, U=3/4, eps=[0, 1/2]: open-upper [0, 5/16) separates midpoint winning probes
+    //    (5/16, 5/8] & margin 5/16 from uniform winning set [5/8, 5/8] & margin infimum 0.
+    let (eps_m, eps_e) = new_and_synth(
+        &d,
+        &dir,
+        "eps-open-range",
+        "docking",
+        &["gains=1,2", "command_bound=3/4", "reading_error=0..1/2"],
+        "eps-open-range",
+    );
+    verify_all_certificates(&eps_e);
+    let eps_res = eps_e.get("result").unwrap();
+    let eps_store = dir.join("store-eps-open-range");
+    let eps_path = eps_res.get("answer_path").unwrap().as_str().unwrap();
+    let eps_orig = fs::read_to_string(eps_path).unwrap();
+    let eps_inc = &eps_res.get("included").unwrap().as_array().unwrap()[0];
+    let eps_pol = eps_inc.get("policy").unwrap();
+    assert_eq!(eps_pol.get("probe"), Some(&s("5/8")));
+    assert_eq!(eps_pol.get("separation_margin"), Some(&s("5/16")));
+    assert_eq!(eps_pol.get("uniform_separation_margin_inf"), Some(&s("0")));
+    assert_eq!(
+        eps_pol
+            .get("winning_probe_intervals")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get("bracket"),
+        Some(&s("(5/16, 5/8]"))
+    );
+    assert_eq!(
+        eps_pol
+            .get("uniform_winning_probe_intervals")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get("bracket"),
+        Some(&s("[5/8, 5/8]"))
+    );
+    let eps_inc_cert = eps_res
+        .get("certificates")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c.get("kind") == Some(&s("finite-game")))
+        .unwrap();
+    let eps_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&eps_m, &eps_store),
+            Some("eps-open-range"),
+        )
+    };
+    assert_replay(&eps_e, &eps_retry(), "Certified");
+
+    // 3a. Splice a genuine Fixed [0,0] midpoint cert (eps=5/32, probe=5/8) onto [0, 5/16).
+    let (_, mid_532_e) = new_and_synth(
+        &d,
+        &dir,
+        "eps-532-pt",
+        "docking",
+        &["gains=1,2", "command_bound=3/4", "reading_error=5/32"],
+        "eps-532-pt",
+    );
+    let mid_532_certs = verify_all_certificates(&mid_532_e);
+    let mid_532_rec = &mid_532_e
+        .get("result")
+        .unwrap()
+        .get("certificates")
+        .unwrap()
+        .as_array()
+        .unwrap()[0];
+    let mid_532_spliced = splice_cert_record(eps_inc_cert, mid_532_rec);
+    let mid_532_bundle = fs::read(&mid_532_certs[0].1).unwrap();
+    let mid_532_query = fs::read(&mid_532_certs[0].2).unwrap();
+    #[cfg(feature = "meter")]
+    let eps_admitted = ledger_state(&ledger);
+    assert_spliced_cert_refused(
+        &d,
+        &CertSplice {
+            store: &eps_store,
+            answer_path: eps_path,
+            original_answer: &eps_orig,
+            target_cert: eps_inc_cert,
+            donor_bundle: &mid_532_bundle,
+            donor_query: &mid_532_query,
+            donor_record: &mid_532_spliced,
+        },
+        &eps_orig,
+        eps_retry,
+    );
+
+    // 3b. Splice a genuine Fixed [0,0] midpoint-only probe=1/2 bundle at eps=5/32 onto [0, 5/16).
+    let mid_half_written = write_docking_bundle(&DockingBundleInput {
+        context: DockingContext {
+            model: "docking:three-tick-rail-1d".into(),
+            class: EvidenceClass::Certified,
+        },
+        game: DockingGame {
+            gains: vec![Ratio::one(), Ratio::from_int(2)],
+            command_bound: Ratio::new(3, 4).unwrap(),
+            reading_error: Ratio::new(5, 32).unwrap(),
+            packet_arrival_time: Ratio::one(),
+        },
+        policy: ThresholdPolicy {
+            probe: Ratio::new(1, 2).unwrap(),
+            threshold: Ratio::new(3, 4).unwrap(),
+            without_packet: [Ratio::zero(), Ratio::zero()],
+            reading_le: [Ratio::zero(), Ratio::new(-1, 2).unwrap()],
+            reading_gt: [Ratio::new(-1, 2).unwrap(), Ratio::zero()],
+        },
+    })
+    .unwrap();
+    let mid_half_rep = audit_bytes_with_query(
+        &mid_half_written.bundle_bytes,
+        Some(&mid_half_written.query_bytes),
+        COMPILED_LIMITS,
+        false,
+    );
+    assert!(mid_half_rep.verdict.is_accept());
+    let mid_half_recomputed = Tree::parse(
+        frob_cert::json::serialize_canonical(mid_half_rep.recomputed_values.as_ref().unwrap())
+            .as_bytes(),
+    )
+    .unwrap();
+    let mid_half_cert = set_field(
+        &set_field(
+            &set_field(
+                &set_field(
+                    eps_inc_cert,
+                    "bundle_digest",
+                    s(&mid_half_written.bundle_digest.to_hex()),
+                ),
+                "query_digest",
+                s(&mid_half_written.query_digest.to_hex()),
+            ),
+            "merkle_root",
+            s(&mid_half_written.merkle_root.to_hex()),
+        ),
+        "recomputed",
+        mid_half_recomputed,
+    );
+    assert_spliced_cert_refused(
+        &d,
+        &CertSplice {
+            store: &eps_store,
+            answer_path: eps_path,
+            original_answer: &eps_orig,
+            target_cert: eps_inc_cert,
+            donor_bundle: &mid_half_written.bundle_bytes,
+            donor_query: &mid_half_written.query_bytes,
+            donor_record: &mid_half_cert,
+        },
+        &eps_orig,
+        eps_retry,
+    );
+
+    // 3c. Forge uniform_separation_margin_inf (0 -> 5/16), uniform_winning_probe_intervals
+    //     ([5/8, 5/8] -> (5/16, 5/8]), or an unknown policy key -> refuse without meter charge.
+    for edited in [
+        replace_once(
+            &eps_orig,
+            eps_inc,
+            &set_field(
+                eps_inc,
+                "policy",
+                set_field(eps_pol, "uniform_separation_margin_inf", s("5/16")),
+            ),
+        ),
+        replace_once(
+            &eps_orig,
+            eps_inc,
+            &set_field(
+                eps_inc,
+                "policy",
+                set_field(
+                    eps_pol,
+                    "uniform_winning_probe_intervals",
+                    eps_pol.get("winning_probe_intervals").unwrap().clone(),
+                ),
+            ),
+        ),
+        replace_once(
+            &eps_orig,
+            eps_inc,
+            &set_field(eps_inc, "policy", insert_field(eps_pol, "extra", s("1"))),
+        ),
+    ] {
+        assert_show_separate_and_replay_refuse(
+            &d,
+            &eps_store,
+            eps_path,
+            &edited,
+            ("FROB-REF-802", READER_INCONSISTENT),
+            eps_retry,
+            (
+                "FROB-REF-819",
+                "audited proof does not cover the recorded mission cell",
+            ),
+        );
+    }
+    rewrite_answer_and_receipt(&eps_store, eps_path, &eps_orig);
+    assert_replay(&eps_e, &eps_retry(), "Certified");
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), eps_admitted);
+
+    // 4. Genuine point mission preservation: {1, 2}, U=3/4, eps=1/4 keeps Fixed [0,0] schema
+    //    (omitting domain_* and uniform_*), excludes probe=1/2, and refuses forged probe=1/2
+    //    across all readers and replay.
+    let (pt14_m, pt14_e) = new_and_synth(
+        &d,
+        &dir,
+        "eps-1-4-pt",
+        "docking",
+        &["gains=1,2", "command_bound=3/4", "reading_error=1/4"],
+        "eps-1-4-pt",
+    );
+    verify_all_certificates(&pt14_e);
+    let pt14_res = pt14_e.get("result").unwrap();
+    let pt14_store = dir.join("store-eps-1-4-pt");
+    let pt14_path = pt14_res.get("answer_path").unwrap().as_str().unwrap();
+    let pt14_orig = fs::read_to_string(pt14_path).unwrap();
+    let pt14_inc = &pt14_res.get("included").unwrap().as_array().unwrap()[0];
+    let pt14_pol = pt14_inc.get("policy").unwrap();
+    assert_eq!(pt14_pol.get("probe"), Some(&s("5/8")));
+    assert_eq!(pt14_pol.as_object().unwrap().len(), 9);
+    assert!(pt14_pol.get("uniform_separation_margin_inf").is_none());
+    assert!(pt14_pol.get("uniform_winning_probe_intervals").is_none());
+    let pt14_cert_rec = pt14_res.get("certificates").unwrap().as_array().unwrap()[0]
+        .get("recomputed")
+        .unwrap();
+    assert_eq!(pt14_cert_rec.as_object().unwrap().len(), 3);
+    assert!(pt14_cert_rec.get("domain_parameter").is_none());
+    let pt14_retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&pt14_m, &pt14_store),
+            Some("eps-1-4-pt"),
+        )
+    };
+    let (pt14_files, pt14_before) = backdate_store(&pt14_store, pt14_path);
+    #[cfg(feature = "meter")]
+    let pt14_admitted = ledger_state(&ledger);
+    assert_replay(&pt14_e, &pt14_retry(), "Certified");
+    assert_eq!(read_store_snapshot(&pt14_files), pt14_before);
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), pt14_admitted);
+
+    let forged_14_probes = replace_once(
+        &pt14_orig,
+        pt14_pol.get("winning_probe_intervals").unwrap(),
+        &Tree::Arr(vec![obj([
+            ("bracket", s("[1/2, 5/8]")),
+            ("lo", s("1/2")),
+            ("hi", s("5/8")),
+            ("lo_closed", Tree::Bool(true)),
+            ("hi_closed", Tree::Bool(true)),
+        ])]),
+    );
+    assert_show_separate_and_replay_refuse(
+        &d,
+        &pt14_store,
+        pt14_path,
+        &forged_14_probes,
+        ("FROB-REF-802", READER_INCONSISTENT),
+        pt14_retry,
+        (
+            "FROB-REF-819",
+            "audited proof does not cover the recorded mission cell",
+        ),
+    );
+    rewrite_answer_and_receipt(&pt14_store, pt14_path, &pt14_orig);
+    assert_replay(&pt14_e, &pt14_retry(), "Certified");
+    #[cfg(feature = "meter")]
+    assert_eq!(ledger_state(&ledger), pt14_admitted);
 }
 
 #[test]

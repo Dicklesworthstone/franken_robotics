@@ -13,6 +13,7 @@ use frob_core::evidence::EvidenceClass;
 use frob_core::id::{Blake3, CanonicalBytes, hash_blob};
 use frob_core::proof::Ratio;
 
+pub use super::mission::RationalInterval;
 use super::mission::WrittenBundle;
 
 const PAYLOAD_SCHEMA: &str = "frob.cert.payload.finite-game/1";
@@ -20,6 +21,8 @@ const ALIAS_PAYLOAD_SCHEMA: &str = "frob.cert.payload.alias-pair/1";
 const PROFILE: &str = "three-tick-docking";
 const FRAME: &str = "docking rail 1D, +x toward dock";
 const DOMAIN_CHART: &str = "fixed three-tick docking design";
+const COMMAND_BOUND_INTERVAL_CHART: &str = "three-tick docking command_bound interval";
+const READING_ERROR_INTERVAL_CHART: &str = "three-tick docking reading_error interval";
 const HORIZON: &str = "three-unit-ticks";
 const MAX_GAINS: usize = 64;
 const MAX_MODEL_BYTES: usize = 4096;
@@ -73,6 +76,17 @@ pub struct ThresholdPolicy {
     pub without_packet: [Ratio; 2],
     pub reading_le: [Ratio; 2],
     pub reading_gt: [Ratio; 2],
+}
+
+/// Parameter domain claimed by a three-tick docking certificate bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DockingDomain {
+    /// Fixed single docking design encoded by the closed singleton `[0, 0]`.
+    Fixed,
+    /// Exact 1D `command_bound` interval `<lower, upper>` at fixed `reading_error`.
+    CommandBound(RationalInterval),
+    /// Exact 1D `reading_error` interval `<lower, upper>` at fixed `command_bound`.
+    ReadingError(RationalInterval),
 }
 
 /// Complete input to the serialization-only docking writer.
@@ -162,6 +176,22 @@ fn validate(input: &DockingBundleInput) -> Result<(), DockingError> {
     Ok(())
 }
 
+fn validate_domain(domain: &DockingDomain) -> Result<(), DockingError> {
+    let interval = match domain {
+        DockingDomain::Fixed => return Ok(()),
+        DockingDomain::CommandBound(iv) | DockingDomain::ReadingError(iv) => iv,
+    };
+    if interval.lower > interval.upper
+        || (interval.lower == interval.upper && !(interval.lower_closed && interval.upper_closed))
+    {
+        return Err(invalid(
+            "domain",
+            "the rational interval is reversed or empty",
+        ));
+    }
+    Ok(())
+}
+
 fn canonical(
     write: impl FnOnce(Value<'_>) -> Result<(), CanonError>,
 ) -> Result<CanonicalBytes, DockingError> {
@@ -195,19 +225,39 @@ fn write_strings(strings: &[&str], out: Value<'_>) -> Result<(), CanonError> {
     })
 }
 
-fn write_domain(out: Value<'_>) -> Result<(), CanonError> {
+fn write_pair(number: Ratio, out: Value<'_>) -> Result<(), CanonError> {
+    out.rational_pair(
+        &CanonInt::from_i128(number.numer()),
+        &CanonInt::from_u128(number.denom()),
+    )
+}
+
+fn write_domain(domain: &DockingDomain, out: Value<'_>) -> Result<(), CanonError> {
+    let (chart, lower, upper, lower_closed, upper_closed) = match domain {
+        DockingDomain::Fixed => (DOMAIN_CHART, Ratio::zero(), Ratio::zero(), true, true),
+        DockingDomain::CommandBound(iv) => (
+            COMMAND_BOUND_INTERVAL_CHART,
+            iv.lower,
+            iv.upper,
+            iv.lower_closed,
+            iv.upper_closed,
+        ),
+        DockingDomain::ReadingError(iv) => (
+            READING_ERROR_INTERVAL_CHART,
+            iv.lower,
+            iv.upper,
+            iv.lower_closed,
+            iv.upper_closed,
+        ),
+    };
     out.object(|object| {
-        object.str("chart", DOMAIN_CHART)?;
+        object.str("chart", chart)?;
         object.object("cell", |cell| {
-            cell.member("lo", |value| {
-                value.rational_pair(&CanonInt::zero(), &CanonInt::one())
-            })?;
-            cell.member("hi", |value| {
-                value.rational_pair(&CanonInt::zero(), &CanonInt::one())
-            })?;
+            cell.member("lo", |value| write_pair(lower, value))?;
+            cell.member("hi", |value| write_pair(upper, value))?;
             cell.array("closed", |array| {
-                array.push_bool(true);
-                array.push_bool(true);
+                array.push_bool(lower_closed);
+                array.push_bool(upper_closed);
                 Ok(())
             })
         })
@@ -267,12 +317,16 @@ fn write_policy(policy: &ThresholdPolicy, out: Value<'_>) -> Result<(), CanonErr
     })
 }
 
-fn write_query(input: &DockingBundleInput, out: Value<'_>) -> Result<(), CanonError> {
+fn write_query(
+    input: &DockingBundleInput,
+    domain: &DockingDomain,
+    out: Value<'_>,
+) -> Result<(), CanonError> {
     out.object(|query| {
         query.str("schema", "frob.mission.query/1")?;
         query.str("model", &input.context.model)?;
         query.array("assumptions", |_| Ok(()))?;
-        query.member("domain", write_domain)?;
+        query.member("domain", |value| write_domain(domain, value))?;
         query.member("policy_class", write_policy_class)?;
         query.member("quantifiers", |value| write_strings(QUANTIFIERS, value))?;
         query.object("statement", |object| write_statement(&input.game, object))
@@ -281,6 +335,7 @@ fn write_query(input: &DockingBundleInput, out: Value<'_>) -> Result<(), CanonEr
 
 fn write_bundle(
     input: &DockingBundleInput,
+    domain: &DockingDomain,
     query: &str,
     query_digest: Blake3,
     policy_digest: Blake3,
@@ -310,7 +365,7 @@ fn write_bundle(
             plant.str("model", &input.context.model)?;
             plant.str("policy_class", &policy_digest.to_hex())
         })?;
-        bundle.member("domain", write_domain)?;
+        bundle.member("domain", |value| write_domain(domain, value))?;
         bundle.object("proof", |proof| {
             proof.str("kind", "finite-game")?;
             proof.int53("version", 1)?;
@@ -347,19 +402,34 @@ fn write_bundle(
     })
 }
 
-/// Serialize a threshold-policy candidate and its exact matching game query.
+/// Serialize a threshold-policy candidate and its exact matching game query for the
+/// fixed single-design docking chart.
 ///
 /// This does not test command bounds, terminal success, information separation,
 /// or packet timing. Structurally valid losing policies remain serializable.
 pub fn write_docking_bundle(input: &DockingBundleInput) -> Result<WrittenBundle, DockingError> {
+    write_docking_interval_bundle(input, &DockingDomain::Fixed)
+}
+
+/// Serialize a threshold-policy candidate and its exact matching game query over an
+/// explicit fixed or 1D interval docking domain (`command_bound` or `reading_error`).
+///
+/// Serialization never checks policy validity across the interval; mathematically false
+/// interval claims remain serializable so `frob-verify` independently rejects them.
+pub fn write_docking_interval_bundle(
+    input: &DockingBundleInput,
+    domain: &DockingDomain,
+) -> Result<WrittenBundle, DockingError> {
     validate(input)?;
+    validate_domain(domain)?;
     let policy = canonical(write_policy_class)?;
     let policy_digest = hash_blob(policy.as_bytes());
-    let query = canonical(|value| write_query(input, value))?;
+    let query = canonical(|value| write_query(input, domain, value))?;
     let query_digest = hash_blob(query.as_bytes());
     let preimage = canonical(|value| {
         write_bundle(
             input,
+            domain,
             query.as_str(),
             query_digest,
             policy_digest,
@@ -371,6 +441,7 @@ pub fn write_docking_bundle(input: &DockingBundleInput) -> Result<WrittenBundle,
     let bundle = canonical(|value| {
         write_bundle(
             input,
+            domain,
             query.as_str(),
             query_digest,
             policy_digest,
@@ -519,12 +590,16 @@ fn write_alias_witness(witness: &AliasPairWitness, out: Value<'_>) -> Result<(),
     })
 }
 
-fn write_alias_query(input: &DockingExclusionInput, out: Value<'_>) -> Result<(), CanonError> {
+fn write_alias_query(
+    input: &DockingExclusionInput,
+    domain: &DockingDomain,
+    out: Value<'_>,
+) -> Result<(), CanonError> {
     out.object(|query| {
         query.str("schema", "frob.mission.query/1")?;
         query.str("model", &input.context.model)?;
         query.array("assumptions", |_| Ok(()))?;
-        query.member("domain", write_domain)?;
+        query.member("domain", |value| write_domain(domain, value))?;
         query.member("policy_class", write_policy_class)?;
         query.member("quantifiers", |value| write_strings(QUANTIFIERS, value))?;
         query.object("statement", |object| {
@@ -535,6 +610,7 @@ fn write_alias_query(input: &DockingExclusionInput, out: Value<'_>) -> Result<()
 
 fn write_alias_bundle_doc(
     input: &DockingExclusionInput,
+    domain: &DockingDomain,
     query: &str,
     query_digest: Blake3,
     policy_digest: Blake3,
@@ -564,7 +640,7 @@ fn write_alias_bundle_doc(
             plant.str("model", &input.context.model)?;
             plant.str("policy_class", &policy_digest.to_hex())
         })?;
-        bundle.member("domain", write_domain)?;
+        bundle.member("domain", |value| write_domain(domain, value))?;
         bundle.object("proof", |proof| {
             proof.str("kind", "alias-pair")?;
             proof.int53("version", 1)?;
@@ -603,21 +679,36 @@ fn write_alias_bundle_doc(
     })
 }
 
-/// Serialize a docking `alias-pair` exclusion candidate and its exact matching game query.
+/// Serialize a docking `alias-pair` exclusion candidate and its exact matching game query
+/// for the fixed single-design docking chart.
 ///
 /// Serialization never checks whether the worlds actually alias; invalid or false
 /// witnesses remain serializable so `frob-verify` independently rejects them.
 pub fn write_alias_pair_bundle(
     input: &DockingExclusionInput,
 ) -> Result<WrittenBundle, DockingError> {
+    write_alias_pair_interval_bundle(input, &DockingDomain::Fixed)
+}
+
+/// Serialize a docking `alias-pair` exclusion candidate and its exact matching game query
+/// over an explicit fixed or 1D interval docking domain (`command_bound` or `reading_error`).
+///
+/// Serialization never checks exclusion across the interval; mathematically false
+/// interval claims remain serializable so `frob-verify` independently rejects them.
+pub fn write_alias_pair_interval_bundle(
+    input: &DockingExclusionInput,
+    domain: &DockingDomain,
+) -> Result<WrittenBundle, DockingError> {
     validate_exclusion(input)?;
+    validate_domain(domain)?;
     let policy = canonical(write_policy_class)?;
     let policy_digest = hash_blob(policy.as_bytes());
-    let query = canonical(|value| write_alias_query(input, value))?;
+    let query = canonical(|value| write_alias_query(input, domain, value))?;
     let query_digest = hash_blob(query.as_bytes());
     let preimage = canonical(|value| {
         write_alias_bundle_doc(
             input,
+            domain,
             query.as_str(),
             query_digest,
             policy_digest,
@@ -629,6 +720,7 @@ pub fn write_alias_pair_bundle(
     let bundle = canonical(|value| {
         write_alias_bundle_doc(
             input,
+            domain,
             query.as_str(),
             query_digest,
             policy_digest,

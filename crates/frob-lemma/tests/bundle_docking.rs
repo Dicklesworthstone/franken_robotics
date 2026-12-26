@@ -673,3 +673,175 @@ fn alias_pair_writer_is_deterministic_canonical_and_binds_query() {
         at(bundle.value(), &["query", "blake3"]).as_str().unwrap()
     );
 }
+
+#[test]
+fn interval_docking_and_alias_writers_bind_domain_and_preserve_false_candidates() {
+    use frob_lemma::bundle::docking::{
+        AliasPairReason, AliasPairWitness, DockingDomain, DockingExclusionInput, RationalInterval,
+        write_alias_pair_bundle, write_alias_pair_interval_bundle, write_docking_interval_bundle,
+    };
+
+    // Fixed domain matches legacy single-point writer byte-for-byte.
+    let base_in = input();
+    assert_eq!(
+        write_docking_interval_bundle(&base_in, &DockingDomain::Fixed).unwrap(),
+        write_docking_bundle(&base_in).unwrap()
+    );
+
+    // Open-upper reading_error [0, 5/16) writes identical canonical domain in bundle and query,
+    // and preserves a midpoint-only (probe = 1/2) policy for the separate auditor to reject.
+    let eps_domain = DockingDomain::ReadingError(RationalInterval {
+        lower: Ratio::zero(),
+        upper: q(5, 16),
+        lower_closed: true,
+        upper_closed: false,
+    });
+    let mut mid_pol = base_in.clone();
+    mid_pol.game.reading_error = q(5, 32);
+    mid_pol.policy = ThresholdPolicy {
+        probe: q(1, 2),
+        threshold: q(3, 4),
+        without_packet: [Ratio::zero(); 2],
+        reading_le: [Ratio::zero(), q(-1, 2)],
+        reading_gt: [q(-1, 2), Ratio::zero()],
+    };
+    let written_eps = write_docking_interval_bundle(&mid_pol, &eps_domain).unwrap();
+    assert_eq!(
+        write_docking_interval_bundle(&mid_pol, &eps_domain).unwrap(),
+        written_eps
+    );
+    let b_eps = admit(&written_eps.bundle_bytes, &Limits::default()).unwrap();
+    let q_eps = admit(&written_eps.query_bytes, &Limits::default()).unwrap();
+    assert_eq!(
+        hash_blob(&written_eps.query_bytes).to_hex(),
+        at(b_eps.value(), &["query", "blake3"]).as_str().unwrap()
+    );
+    for doc in [b_eps.value(), q_eps.value()] {
+        assert_eq!(
+            at(doc, &["domain", "chart"]).as_str(),
+            Some("three-tick docking reading_error interval")
+        );
+        assert_eq!(strings(at(doc, &["domain", "cell", "lo"])), vec!["0", "1"]);
+        assert_eq!(strings(at(doc, &["domain", "cell", "hi"])), vec!["5", "16"]);
+        assert_eq!(
+            at(doc, &["domain", "cell", "closed"])
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_bool().unwrap())
+                .collect::<Vec<_>>(),
+            vec![true, false]
+        );
+    }
+
+    // Open-upper command_bound [1/2, 2/3) for alias-pair writer + Fixed byte identity.
+    let exc = DockingExclusionInput {
+        context: DockingContext {
+            model: "docking:three-tick-rail-1d".into(),
+            class: EvidenceClass::Certified,
+        },
+        game: DockingGame {
+            gains: vec![q(3, 4), Ratio::one()],
+            command_bound: q(7, 12),
+            reading_error: Ratio::zero(),
+            packet_arrival_time: Ratio::one(),
+        },
+        merged_observations: false,
+        witness: AliasPairWitness {
+            gain_a: q(3, 4),
+            gain_b: Ratio::one(),
+            reason: AliasPairReason::EmptyProbeIntersection,
+            probe: Ratio::zero(),
+            shared_reading: Ratio::zero(),
+        },
+    };
+    assert_eq!(
+        write_alias_pair_interval_bundle(&exc, &DockingDomain::Fixed).unwrap(),
+        write_alias_pair_bundle(&exc).unwrap()
+    );
+    let u_domain = DockingDomain::CommandBound(RationalInterval {
+        lower: q(1, 2),
+        upper: q(2, 3),
+        lower_closed: true,
+        upper_closed: false,
+    });
+    let written_u = write_alias_pair_interval_bundle(&exc, &u_domain).unwrap();
+    let b_u = admit(&written_u.bundle_bytes, &Limits::default()).unwrap();
+    let q_u = admit(&written_u.query_bytes, &Limits::default()).unwrap();
+    assert_eq!(
+        hash_blob(&written_u.query_bytes).to_hex(),
+        at(b_u.value(), &["query", "blake3"]).as_str().unwrap()
+    );
+    for doc in [b_u.value(), q_u.value()] {
+        assert_eq!(
+            at(doc, &["domain", "chart"]).as_str(),
+            Some("three-tick docking command_bound interval")
+        );
+        assert_eq!(strings(at(doc, &["domain", "cell", "lo"])), vec!["1", "2"]);
+        assert_eq!(strings(at(doc, &["domain", "cell", "hi"])), vec!["2", "3"]);
+        assert_eq!(
+            at(doc, &["domain", "cell", "closed"])
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_bool().unwrap())
+                .collect::<Vec<_>>(),
+            vec![true, false]
+        );
+    }
+
+    // Reversed and empty intervals fail representation validation in both writers.
+    for bad in [
+        DockingDomain::CommandBound(RationalInterval {
+            lower: q(3, 4),
+            upper: q(1, 2),
+            lower_closed: true,
+            upper_closed: true,
+        }),
+        DockingDomain::ReadingError(RationalInterval {
+            lower: q(1, 4),
+            upper: q(1, 4),
+            lower_closed: true,
+            upper_closed: false,
+        }),
+    ] {
+        assert!(matches!(
+            write_docking_interval_bundle(&base_in, &bad),
+            Err(DockingError::InvalidInput {
+                field: "domain",
+                ..
+            })
+        ));
+        assert!(matches!(
+            write_alias_pair_interval_bundle(&exc, &bad),
+            Err(DockingError::InvalidInput {
+                field: "domain",
+                ..
+            })
+        ));
+    }
+
+    // All four open/closed endpoint combinations serialize deterministically with distinct
+    // canonical digests (so changing endpoint closure cannot alias another interval's bundle).
+    let mut seen_digests = std::collections::BTreeSet::new();
+    for (lo_closed, hi_closed) in [(true, true), (true, false), (false, true), (false, false)] {
+        let dom = DockingDomain::CommandBound(RationalInterval {
+            lower: q(1, 2),
+            upper: q(2, 3),
+            lower_closed: lo_closed,
+            upper_closed: hi_closed,
+        });
+        let w = write_alias_pair_interval_bundle(&exc, &dom).unwrap();
+        assert!(seen_digests.insert(w.bundle_digest.to_hex()));
+        let b = admit(&w.bundle_bytes, &Limits::default()).unwrap();
+        assert_eq!(
+            at(b.value(), &["domain", "cell", "closed"])
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_bool().unwrap())
+                .collect::<Vec<_>>(),
+            vec![lo_closed, hi_closed]
+        );
+    }
+}

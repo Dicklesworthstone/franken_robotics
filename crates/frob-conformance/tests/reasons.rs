@@ -132,9 +132,9 @@ fn enumeration_matches_registry() {
         );
     }
     assert_eq!(reg.records().len(), HarnessReason::ALL.len());
-    assert_eq!(HarnessReason::GAUNTLET.len(), 109);
+    assert_eq!(HarnessReason::GAUNTLET.len(), 110);
     assert_eq!(HarnessReason::DELIVERY.len(), 71);
-    assert_eq!(HarnessReason::ALL.len(), 180);
+    assert_eq!(HarnessReason::ALL.len(), 181);
 }
 
 // ============================================================================
@@ -490,6 +490,16 @@ fn emitting_beads_reasons_registered() {
             "reason `{id}` tool {:?} must name emitting bead `{bead}`",
             rec.tool
         );
+    }
+
+    for reason in [
+        HarnessReason::MilestoneMismatch,
+        HarnessReason::SeedMismatch,
+    ] {
+        assert!(HarnessReason::GAUNTLET.contains(&reason));
+        let rec = reg.get(reason.as_str()).expect("control matrix mismatch");
+        assert!(rec.has_tool("control-matrix") && rec.has_tool("N38b-09"));
+        assert_eq!(rec.exit, 101);
     }
 
     // `due-unbound` names both G3 binding (N38a-15..N38a-19) and tier-matrix (N38a-03).

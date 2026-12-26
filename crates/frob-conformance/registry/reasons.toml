@@ -844,7 +844,7 @@ repairs = ["Name an existing ledger record (`PILOT-PT-<nn>` or `PILOT-PT-S<n>`)"
 exit = 101
 
 # ---------------------------------------------------------------------------
-# 12b. Control matrix of GATE-GAUNT-01 (4 reasons, N38b-09)
+# 12b. Control matrix of GATE-GAUNT-01 (5 reasons, N38b-09)
 # ---------------------------------------------------------------------------
 
 [[reason]]
@@ -873,6 +873,13 @@ id = "milestone-mismatch"
 tool = ["control-matrix", "N38b-09"]
 meaning = "The control matrix records a different milestone from the one the run requested"
 repairs = ["Regenerate the matrix for the requested milestone"]
+exit = 101
+
+[[reason]]
+id = "seed-mismatch"
+tool = ["control-matrix", "N38b-09"]
+meaning = "The control matrix records a different seed from the one the run requested"
+repairs = ["Run `FROB_E2E_SEED=<seed> scripts/e2e/gauntlet_controls.sh <milestone>` with the requested seed and a fresh checkpoint"]
 exit = 101
 
 # ===========================================================================

@@ -6,7 +6,7 @@
 //! By decision (`ADR-GAUNT-01`, `N41-REF` DESIGN), `frob-conformance` exposes no agent verb and
 //! defines **no new public `FROB-REF-nnn` refusal codes**. Instead, this module defines:
 //!
-//! 1. [`HarnessReason`]: the closed enumeration of Gauntlet (109) and Delivery (71) harness
+//! 1. [`HarnessReason`]: the closed enumeration of Gauntlet (110) and Delivery (71) harness
 //!    reasons, bound 1-to-1 to `crates/frob-conformance/registry/reasons.toml`
 //!    (schema `frob.gauntlet.reasons/1`), plus [`RETIRED_HARNESS_REASONS`] (`upstream-without-mirror`).
 //! 2. [`GAUNTLET_PUBLIC_CODES`] and [`DELIVERY_PUBLIC_CODES`]: the existing public `FROB-REF-nnn`
@@ -228,11 +228,12 @@ pub enum HarnessReason {
     FallbackAlsoUnknown,
     TierSWithoutRequiredBy,
     PlanTimeRecordUnknown,
-    // 12b. Control matrix of GATE-GAUNT-01 (4, N38b-09)
+    // 12b. Control matrix of GATE-GAUNT-01 (5, N38b-09)
     RitualRunRejected,
     ControlMatrixMissing,
     ControlMatrixInvalid,
     MilestoneMismatch,
+    SeedMismatch,
     // 13. Risk loader & risk review (8, N41-01)
     RiskSeriesBroken,
     RiskHopeMitigation,
@@ -319,7 +320,7 @@ pub enum HarnessReason {
 }
 
 impl HarnessReason {
-    /// The 109 Gauntlet harness reasons: 105 registered by `N38-REF` and 4 by `N38b-09`.
+    /// The 110 Gauntlet harness reasons: 105 registered by `N38-REF` and 5 by `N38b-09`.
     pub const GAUNTLET: &'static [Self] = &[
         Self::NoControl,
         Self::DanglingControl,
@@ -430,6 +431,7 @@ impl HarnessReason {
         Self::ControlMatrixMissing,
         Self::ControlMatrixInvalid,
         Self::MilestoneMismatch,
+        Self::SeedMismatch,
     ];
 
     /// The 71 Delivery harness reasons registered by `N41-REF` (70 table rows + Round-4 Note 2).
@@ -522,7 +524,7 @@ impl HarnessReason {
         Self::SuspectUndisposed,
     ];
 
-    /// All 180 registered Gauntlet (109) + Delivery (71) harness reasons in canonical registry order.
+    /// All 181 registered Gauntlet (110) + Delivery (71) harness reasons in canonical registry order.
     pub const ALL: &'static [Self] = &[
         Self::NoControl,
         Self::DanglingControl,
@@ -633,6 +635,7 @@ impl HarnessReason {
         Self::ControlMatrixMissing,
         Self::ControlMatrixInvalid,
         Self::MilestoneMismatch,
+        Self::SeedMismatch,
         Self::RiskSeriesBroken,
         Self::RiskHopeMitigation,
         Self::RiskBareUpstream,
@@ -819,6 +822,7 @@ impl HarnessReason {
             Self::ControlMatrixMissing => "control-matrix-missing",
             Self::ControlMatrixInvalid => "control-matrix-invalid",
             Self::MilestoneMismatch => "milestone-mismatch",
+            Self::SeedMismatch => "seed-mismatch",
             Self::RiskSeriesBroken => "risk-series-broken",
             Self::RiskHopeMitigation => "risk-hope-mitigation",
             Self::RiskBareUpstream => "risk-bare-upstream",

@@ -1359,4 +1359,34 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
       expect(afterZero.p0[2]).toBeCloseTo(liftFore.p0[2], 9);
     }
   });
+
+  test('max_walk_speed_m_s rejects non-positive and non-finite bounds', () => {
+    const at = {x: 14.1, y: 6.9, yaw: 0};
+    for (const bad of [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const crew = new KitchenStaffCrew(manifest);
+      expect(() =>
+        crew.dispatch({
+          staff_id: 'cook',
+          seq: 1,
+          preset: 'p50',
+          at,
+          goal: {x: 14.8, y: 6.9, yaw: 0},
+          activity: 'walk',
+          max_walk_speed_m_s: bad,
+        }),
+      ).toThrow(/max_walk_speed_m_s/);
+    }
+    const ok = new KitchenStaffCrew(manifest);
+    expect(
+      ok.dispatch({
+        staff_id: 'cook',
+        seq: 1,
+        preset: 'p50',
+        at,
+        goal: {x: 14.8, y: 6.9, yaw: 0},
+        activity: 'walk',
+        max_walk_speed_m_s: 0.65,
+      }),
+    ).toBe(true);
+  });
 });

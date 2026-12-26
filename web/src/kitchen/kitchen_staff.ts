@@ -2603,6 +2603,10 @@ export class KitchenStaffCrew {
         if (norm(h.span) < 1e-4) throw new Error('staff dispatch: grip_frame.held.span must be non-zero');
       }
     }
+    if (cmd.max_walk_speed_m_s !== undefined) {
+      checkFinite('max_walk_speed_m_s', cmd.max_walk_speed_m_s);
+      if (!(cmd.max_walk_speed_m_s > 0)) throw new Error('staff dispatch: max_walk_speed_m_s must be > 0');
+    }
     if (cmd.max_walk_accel_m_s2 !== undefined) {
       checkFinite('max_walk_accel_m_s2', cmd.max_walk_accel_m_s2);
       if (!(cmd.max_walk_accel_m_s2 > 0)) throw new Error('staff dispatch: max_walk_accel_m_s2 must be > 0');

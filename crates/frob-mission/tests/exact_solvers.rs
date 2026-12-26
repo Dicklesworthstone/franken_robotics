@@ -591,6 +591,443 @@ fn docking_excluded_rest_terminal_error_bounds_and_constructive_counterexamples(
     );
 }
 
+fn fm_1d_feasible(constraints: &[(Ratio, Ratio, bool)]) -> bool {
+    let mut lo: Option<(Ratio, bool)> = None;
+    let mut hi: Option<(Ratio, bool)> = None;
+    for &(a, b, strict) in constraints {
+        if a.is_zero() {
+            let ok = if strict {
+                Ratio::zero() < b
+            } else {
+                Ratio::zero() <= b
+            };
+            if !ok {
+                return false;
+            }
+        } else if a > Ratio::zero() {
+            let v = rat_div(b, a).unwrap();
+            let tighter = match hi {
+                None => true,
+                Some((cur, cur_s)) => v < cur || (v == cur && strict && !cur_s),
+            };
+            if tighter {
+                hi = Some((v, strict));
+            }
+        } else {
+            let v = rat_div(b, a).unwrap();
+            let tighter = match lo {
+                None => true,
+                Some((cur, cur_s)) => v > cur || (v == cur && strict && !cur_s),
+            };
+            if tighter {
+                lo = Some((v, strict));
+            }
+        }
+    }
+    if let (Some((l, ls)), Some((h, hs))) = (lo, hi)
+        && (l > h || (l == h && (ls || hs)))
+    {
+        return false;
+    }
+    true
+}
+
+fn fm_project_last(constraints: &[(Vec<Ratio>, Ratio, bool)]) -> Vec<(Vec<Ratio>, Ratio, bool)> {
+    let mut zero_c = Vec::new();
+    let mut pos_c = Vec::new();
+    let mut neg_c = Vec::new();
+    for (coeffs, rhs, strict) in constraints {
+        let (&a, rest) = coeffs.split_last().expect("non-empty row");
+        if a.is_zero() {
+            zero_c.push((rest.to_vec(), *rhs, *strict));
+        } else if a > Ratio::zero() {
+            let norm: Vec<Ratio> = rest.iter().map(|&c| rat_div(c, a).unwrap()).collect();
+            pos_c.push((norm, rat_div(*rhs, a).unwrap(), *strict));
+        } else {
+            let na = rat_neg(a).unwrap();
+            let norm: Vec<Ratio> = rest.iter().map(|&c| rat_div(c, na).unwrap()).collect();
+            neg_c.push((norm, rat_div(*rhs, na).unwrap(), *strict));
+        }
+    }
+    let mut out = zero_c;
+    for (pc, pr, ps) in &pos_c {
+        for (nc, nr, ns) in &neg_c {
+            let sum_c: Vec<Ratio> = pc
+                .iter()
+                .zip(nc.iter())
+                .map(|(&p, &n)| rat_add(p, n).unwrap())
+                .collect();
+            out.push((sum_c, rat_add(*pr, *nr).unwrap(), *ps || *ns));
+        }
+    }
+    out
+}
+
+fn fm_feasible(constraints: Vec<(Vec<Ratio>, Ratio, bool)>, nvars: usize) -> bool {
+    let mut cur = constraints;
+    for _ in 0..(nvars - 1) {
+        cur = fm_project_last(&cur);
+        // Deduplicate exact identical rows, preferring strict when tied.
+        let mut dedup: Vec<(Vec<Ratio>, Ratio, bool)> = Vec::with_capacity(cur.len());
+        for row in cur {
+            if let Some(existing) = dedup.iter_mut().find(|e| e.0 == row.0 && e.1 == row.1) {
+                existing.2 |= row.2;
+            } else {
+                dedup.push(row);
+            }
+        }
+        cur = dedup;
+    }
+    let c1: Vec<(Ratio, Ratio, bool)> = cur.into_iter().map(|(c, rhs, s)| (c[0], rhs, s)).collect();
+    fm_1d_feasible(&c1)
+}
+
+/// Independent exact-rational linear-inequality oracle (Fourier-Motzkin projection over
+/// primitive commands `(u_0, u_{1a}, u_{1b})` with `u_2 = -(u_0 + u_1)` and `x_3 = g*(2*u_0 + u_1)`).
+/// Checks shared, positive-separating, AND negative-separating probe regimes without using
+/// any closed-form bound formula.
+fn fm_rest_terminal_pair_feasible(
+    gains: [Ratio; 2],
+    u: Ratio,
+    eps: Ratio,
+    t_arr: Ratio,
+    merged: bool,
+    t: Ratio,
+    strict_t: bool,
+) -> bool {
+    let [ga, gb] = gains;
+    let z = Ratio::zero();
+    let one = Ratio::one();
+    let neg_one = q(-1, 1);
+    let two_ga = rat_add(ga, ga).unwrap();
+    let two_gb = rat_add(gb, gb).unwrap();
+    let neg_ga = rat_neg(ga).unwrap();
+    let neg_gb = rat_neg(gb).unwrap();
+    let neg_two_ga = rat_neg(two_ga).unwrap();
+    let neg_two_gb = rat_neg(two_gb).unwrap();
+    let one_plus_t = rat_add(one, t).unwrap();
+    let t_minus_one = rat_sub(t, one).unwrap();
+
+    // Regime A: shared (u0, u1)
+    let shared = vec![
+        (vec![one, z], u, false),
+        (vec![neg_one, z], u, false),
+        (vec![z, one], u, false),
+        (vec![z, neg_one], u, false),
+        (vec![one, one], u, false),
+        (vec![neg_one, neg_one], u, false),
+        (vec![two_ga, ga], one_plus_t, strict_t),
+        (vec![neg_two_ga, neg_ga], t_minus_one, strict_t),
+        (vec![two_gb, gb], one_plus_t, strict_t),
+        (vec![neg_two_gb, neg_gb], t_minus_one, strict_t),
+    ];
+    if fm_feasible(shared, 2) {
+        return true;
+    }
+    if merged || t_arr > one {
+        return false;
+    }
+
+    let dg = rat_sub(gb, ga).unwrap();
+    let neg_dg = rat_neg(dg).unwrap();
+    let neg_two_eps = rat_neg(rat_add(eps, eps).unwrap()).unwrap();
+    for sep_coeff in [neg_dg, dg] {
+        // sep_coeff == -dg => dg*u0 > 2*eps (positive probe)
+        // sep_coeff == +dg => -dg*u0 > 2*eps (negative probe)
+        let sep = vec![
+            (vec![one, z, z], u, false),
+            (vec![neg_one, z, z], u, false),
+            (vec![sep_coeff, z, z], neg_two_eps, true),
+            (vec![z, one, z], u, false),
+            (vec![z, neg_one, z], u, false),
+            (vec![one, one, z], u, false),
+            (vec![neg_one, neg_one, z], u, false),
+            (vec![two_ga, ga, z], one_plus_t, strict_t),
+            (vec![neg_two_ga, neg_ga, z], t_minus_one, strict_t),
+            (vec![z, z, one], u, false),
+            (vec![z, z, neg_one], u, false),
+            (vec![one, z, one], u, false),
+            (vec![neg_one, z, neg_one], u, false),
+            (vec![two_gb, z, gb], one_plus_t, strict_t),
+            (vec![neg_two_gb, z, neg_gb], t_minus_one, strict_t),
+        ];
+        if fm_feasible(sep, 3) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn docking_independent_fm_oracle_and_reversed_open_upper_regressions() {
+    // 1. Independent Fourier-Motzkin oracle verifies exact infimum property across shared,
+    // positive-separating, AND negative-separating probe regimes (including p_sep < U/2):
+    //   - strict `< lb` is INFEASIBLE (soundness),
+    //   - `<= lb + 1/1_000_000` is FEASIBLE (exact infimum tightness).
+    let eps_nudge = q(1, 1_000_000);
+    let fm_cases: [(Ratio, Ratio, Ratio, Ratio, Ratio, bool, Ratio, bool); 14] = [
+        // KA-099: infimum 0, NOT attained
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(5, 16),
+            q(1, 1),
+            false,
+            q(0, 1),
+            false,
+        ),
+        // {1/2, 4}, U=1/2, eps=0: attained at p=15/34 -> 9/17
+        (
+            q(1, 2),
+            q(4, 1),
+            q(1, 2),
+            q(0, 1),
+            q(1, 1),
+            false,
+            q(9, 17),
+            true,
+        ),
+        // {1, 4}, U=1/2, eps=0: attained at p=7/18 -> 1/9
+        (
+            q(1, 1),
+            q(4, 1),
+            q(1, 2),
+            q(0, 1),
+            q(1, 1),
+            false,
+            q(1, 9),
+            true,
+        ),
+        // KA-026: all-alias -> attained 1/65
+        (
+            q(1, 1),
+            q(33, 32),
+            q(3, 4),
+            q(1, 64),
+            q(1, 1),
+            false,
+            q(1, 65),
+            true,
+        ),
+        // Separating beats alias (infimum 1/4, open at p_sep=11/16)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(11, 32),
+            q(1, 1),
+            false,
+            q(1, 4),
+            false,
+        ),
+        // Crossover tie (alias attains 1/3)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(17, 48),
+            q(1, 1),
+            false,
+            q(1, 3),
+            true,
+        ),
+        // Alias beats separating (1/3 < 3/8, alias attains 1/3)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(23, 64),
+            q(1, 1),
+            false,
+            q(1, 3),
+            true,
+        ),
+        // Open-upper vs closed U*=7/10 boundary at eps=3/10: U=7/10 -> 0 (unattained), U=3/5 -> 1/3 (attained)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(7, 10),
+            q(3, 10),
+            q(1, 1),
+            false,
+            q(0, 1),
+            false,
+        ),
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 5),
+            q(3, 10),
+            q(1, 1),
+            false,
+            q(1, 3),
+            true,
+        ),
+        // Cap-binding late & merged
+        (
+            q(1, 4),
+            q(1, 2),
+            q(1, 2),
+            q(0, 1),
+            q(3, 1),
+            false,
+            q(3, 4),
+            true,
+        ),
+        (
+            q(1, 4),
+            q(1, 2),
+            q(1, 2),
+            q(0, 1),
+            q(1, 1),
+            true,
+            q(3, 4),
+            true,
+        ),
+        // Negative-probe regime p_sep < U/2 (verify negative separating probes never beat LB)
+        (
+            q(10, 1),
+            q(20, 1),
+            q(1, 1),
+            q(1, 1),
+            q(1, 1),
+            false,
+            q(0, 1),
+            true,
+        ),
+        (
+            q(1, 2),
+            q(10, 1),
+            q(1, 1),
+            q(1, 1),
+            q(1, 1),
+            false,
+            q(9, 41),
+            true,
+        ),
+        // U=0 boundary
+        (
+            q(1, 1),
+            q(2, 1),
+            q(0, 1),
+            q(0, 1),
+            q(1, 1),
+            false,
+            q(1, 1),
+            true,
+        ),
+    ];
+    for (ga, gb, u, eps, arr, merged, expected_lb, expect_attained) in fm_cases {
+        let lb = rest_terminal_error_lb_pair(ga, gb, u, eps, arr, merged).unwrap();
+        assert_eq!(lb, expected_lb);
+        assert!(
+            !fm_rest_terminal_pair_feasible([ga, gb], u, eps, arr, merged, lb, true),
+            "FM soundness violation: strict < {lb} feasible for ({ga}, {gb}), U={u}, eps={eps}"
+        );
+        let lb_plus = rat_add(lb, eps_nudge).unwrap();
+        assert!(
+            fm_rest_terminal_pair_feasible([ga, gb], u, eps, arr, merged, lb_plus, false),
+            "FM tightness violation: <= {lb} + 1e-6 infeasible for ({ga}, {gb}), U={u}, eps={eps}"
+        );
+        assert_eq!(
+            fm_rest_terminal_pair_feasible([ga, gb], u, eps, arr, merged, lb, false),
+            expect_attained,
+            "FM attainment mismatch for ({ga}, {gb}), U={u}, eps={eps}, lb={lb}"
+        );
+    }
+
+    // 2. Reversed-quantifier (`PerWorldExists`) docking over `command_bound` and `reading_error` ranges.
+    let mut rev_u = DockingSpec::default_fixture();
+    rev_u.gains = vec![q(3, 4), q(2, 1)];
+    rev_u.command_bound = ParamRange::new(q(1, 2), q(3, 4), "/u").unwrap();
+    rev_u.reading_error = ParamRange::point(q(0, 1));
+    let rev_u_res = solve_docking_family(&rev_u, QuantifierOrder::PerWorldExists, None).unwrap();
+    assert_eq!(rev_u_res.excluded.len(), 1);
+    assert_eq!(rev_u_res.included.len(), 1);
+    assert!(rev_u_res.undecided.is_empty());
+    assert_eq!(rev_u_res.excluded[0].interval.lo, q(1, 2));
+    assert_eq!(rev_u_res.excluded[0].interval.hi, q(2, 3));
+    assert!(!rev_u_res.excluded[0].interval.hi_closed);
+    assert_eq!(rev_u_res.excluded[0].representative_u, q(7, 12));
+    let DockingPointVerdict::Excluded(r_rev_u) = &rev_u_res.excluded[0].verdict else {
+        panic!("expected excluded per-world cell on [1/2, 2/3)");
+    };
+    assert_eq!((r_rev_u.gain_a, r_rev_u.gain_b), (q(3, 4), q(3, 4)));
+    assert_eq!(r_rev_u.worst_case_position_error_lb_m, q(1, 8));
+    assert!(r_rev_u.explanation.contains("representative point only"));
+    // Interior U=11/18 in [1/2, 2/3) attains strictly smaller error 1/12 < 1/8.
+    assert_eq!(
+        rest_terminal_error_lb_single(q(3, 4), q(11, 18)).unwrap(),
+        q(1, 12)
+    );
+    // Included [2/3, 3/4] trajectories at rep_u=2/3 dominate every U in [2/3, 3/4].
+    assert_eq!(rev_u_res.included[0].interval.lo, q(2, 3));
+    assert!(rev_u_res.included[0].interval.lo_closed);
+    let DockingPointVerdict::IncludedPerWorld(pw_inc) = &rev_u_res.included[0].verdict else {
+        panic!("expected IncludedPerWorld on [2/3, 3/4]");
+    };
+    assert_eq!(pw_inc.trajectories.len(), 2);
+    for t in &pw_inc.trajectories {
+        assert!(t.commands.iter().all(|&c| rat_abs(c).unwrap() <= q(2, 3)));
+        assert_eq!(
+            replay_three_ticks(t.gain, &t.commands).unwrap(),
+            (q(1, 1), q(0, 1))
+        );
+    }
+
+    // Reversed-quantifier `reading_error` ranges: excluded when 2*g_min*U < 1 (lb=1/4), included
+    // even beyond joint eps*=5/16 when 2*g_min*U >= 1.
+    let mut rev_eps_exc = DockingSpec::default_fixture();
+    rev_eps_exc.gains = vec![q(3, 4), q(2, 1)];
+    rev_eps_exc.command_bound = ParamRange::point(q(1, 2));
+    rev_eps_exc.reading_error = ParamRange::new(q(0, 1), q(1, 4), "/eps").unwrap();
+    let rev_ee = solve_docking_family(&rev_eps_exc, QuantifierOrder::PerWorldExists, None).unwrap();
+    assert_eq!(rev_ee.excluded.len(), 1);
+    let DockingPointVerdict::Excluded(r_ee) = &rev_ee.excluded[0].verdict else {
+        panic!("expected excluded per-world eps range");
+    };
+    assert_eq!(r_ee.worst_case_position_error_lb_m, q(1, 4));
+
+    let mut rev_eps_inc = DockingSpec::default_fixture();
+    rev_eps_inc.reading_error = ParamRange::new(q(0, 1), q(1, 2), "/eps").unwrap();
+    let rev_ei = solve_docking_family(&rev_eps_inc, QuantifierOrder::PerWorldExists, None).unwrap();
+    assert_eq!(rev_ei.included.len(), 1);
+    assert!(rev_ei.excluded.is_empty());
+
+    // 3. Open-upper boundary regression (#57045):
+    // (a) On {1, 2}, U in [1/2, 1], eps = 3/10, exact threshold U*=7/10 is CLOSED on excluded
+    // side so `solve_docking_family` emits closed [1/2, 7/10] at rep_u=7/10 with sound LB=0
+    // (never open [1/2, 7/10) at midpoint 3/5 where LB jumps to 1/3 despite U=27/40 achieving 3/20).
+    let mut u_closed = DockingSpec::default_fixture();
+    u_closed.command_bound = ParamRange::new(q(1, 2), q(1, 1), "/u").unwrap();
+    u_closed.reading_error = ParamRange::point(q(3, 10));
+    let uc_res = solve_docking_family(&u_closed, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(uc_res.excluded.len(), 1);
+    assert_eq!(uc_res.excluded[0].interval.hi, q(7, 10));
+    assert!(uc_res.excluded[0].interval.hi_closed);
+    assert_eq!(uc_res.excluded[0].representative_u, q(7, 10));
+    let DockingPointVerdict::Excluded(r_uc) = &uc_res.excluded[0].verdict else {
+        panic!("expected closed excluded cell [1/2, 7/10]");
+    };
+    assert_eq!(r_uc.worst_case_position_error_lb_m, Ratio::zero());
+    // Constructive replay at interior U=27/40 in (3/5, 7/10): p=5/8 separates (5/8 > 3/5) and
+    // achieves rest-terminal error 3/20 << 1/3 (proving midpoint 3/5 bound 1/3 is false on (3/5, 7/10)).
+    let p_int = q(5, 8);
+    let c_int_1 = [p_int, q(-1, 4), q(-3, 8)];
+    let c_int_2 = [p_int, q(-27, 40), q(1, 20)];
+    assert!(c_int_1.iter().all(|&c| rat_abs(c).unwrap() <= q(27, 40)));
+    assert!(c_int_2.iter().all(|&c| rat_abs(c).unwrap() <= q(27, 40)));
+    assert_eq!(
+        replay_three_ticks(q(1, 1), &c_int_1).unwrap(),
+        (q(1, 1), q(0, 1))
+    );
+    assert_eq!(
+        replay_three_ticks(q(2, 1), &c_int_2).unwrap(),
+        (q(23, 20), q(0, 1))
+    );
+}
+
 #[test]
 fn stance_parametric_solver_finds_exact_3_14_boundary_and_matches_grid() {
     let spec = StanceSpec::default_fixture();

@@ -229,6 +229,20 @@ fn mcp_mission_cluster_runs_docking_and_stance_end_to_end() {
     assert!(!err);
     assert_eq!(st_show.get("ok"), Some(&Tree::Bool(true)));
 
+    let (err, st_sep) = mcp.call_tool("mission_separate", &format!(r#"{{"answer":"{st_ans}"}}"#));
+    assert!(!err);
+    assert_eq!(st_sep.get("ok"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        st_sep
+            .get("result")
+            .and_then(|r| r.get("separable_cells"))
+            .and_then(Tree::as_array)
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("witness_half_width_m"))
+            .and_then(Tree::as_str),
+        Some("3/14")
+    );
+
     // 4. Out-of-range refusal via MCP returns FROB-REF-802.
     let (err, bad) = mcp.call_tool(
         "mission_new",
@@ -278,6 +292,18 @@ fn mcp_per_world_stance_retains_witnesses_and_refuses_tampered_replay() {
     );
     let first_res = first_env.get("result").unwrap();
     assert_per_load_quantifiers(first_res);
+    assert_eq!(first_res.get("budget_exhausted"), Some(&Tree::Bool(false)));
+    assert_eq!(
+        first_res.get("all_certificates_verified"),
+        Some(&Tree::Bool(false))
+    );
+    assert_eq!(first_res.get("certificates"), Some(&Tree::Arr(Vec::new())));
+    assert!(
+        first_res
+            .get("steps_used")
+            .and_then(Tree::as_int53)
+            .is_some_and(|n| (4..=2048).contains(&n))
+    );
     let inc_cell = &first_res.get("included").and_then(Tree::as_array).unwrap()[0];
     assert_eq!(
         inc_cell.get("id").and_then(Tree::as_str),
@@ -334,13 +360,14 @@ fn mcp_per_world_stance_retains_witnesses_and_refuses_tampered_replay() {
         Some(&Tree::Bool(true))
     );
     assert_eq!(
-        replay_res
-            .get("included")
-            .and_then(Tree::as_array)
-            .and_then(|a| a.first())
-            .and_then(|c| c.get("per_load_witnesses")),
-        Some(witnesses_tree)
+        replay_res.as_object().unwrap().len(),
+        first_res.as_object().unwrap().len()
     );
+    for (key, value) in first_res.as_object().unwrap() {
+        if key != "replayed_idempotent" {
+            assert_eq!(replay_res.get(key), Some(value), "changed field {key}");
+        }
+    }
     for field in ["wall_ms", "cpu_core_s", "gpu_s"] {
         assert_eq!(
             replay_env
@@ -351,41 +378,260 @@ fn mcp_per_world_stance_retains_witnesses_and_refuses_tampered_replay() {
         );
     }
 
-    // Mutate per_load_witnesses[1].chosen_half_width_m to match corner 0 and update receipt digest.
+    // Resealed-receipt tampers must refuse across mission_show, mission_separate,
+    // and mission_synthesize replay with exact refusal-code parity.
     let before = fs::read_to_string(ans_path).unwrap();
-    let mut forged = witnesses.to_vec();
-    let Tree::Obj(mut w1_fields) = forged[1].clone() else {
-        panic!("witness object");
+    let saved = Tree::parse(before.as_bytes()).unwrap();
+    let answer_arg = format!(r#"{{"answer":"{ans_path}"}}"#);
+    let set_obj_field = |entry: &Tree, field: &str, value: Tree| -> Tree {
+        let Tree::Obj(mut pairs) = entry.clone() else {
+            panic!("expected JSON object");
+        };
+        pairs.iter_mut().find(|(k, _)| k == field).unwrap().1 = value;
+        Tree::Obj(pairs)
     };
-    w1_fields
-        .iter_mut()
-        .find(|(k, _)| k == "chosen_half_width_m")
-        .unwrap()
-        .1 = witnesses[0].get("chosen_half_width_m").unwrap().clone();
-    forged[1] = Tree::Obj(w1_fields);
+    let push_obj_field = |entry: &Tree, field: &str, value: Tree| -> Tree {
+        let Tree::Obj(mut pairs) = entry.clone() else {
+            panic!("expected JSON object");
+        };
+        pairs.push((field.to_owned(), value));
+        Tree::Obj(pairs)
+    };
+
+    let extra_auth_edited = set_obj_field(
+        &saved,
+        "authorization",
+        push_obj_field(
+            saved.get("authorization").unwrap(),
+            "override",
+            Tree::Bool(true),
+        ),
+    )
+    .to_canonical()
+    .unwrap();
+    let stray_edited = push_obj_field(
+        &saved,
+        "evidence",
+        Tree::Obj(vec![(
+            "class".to_owned(),
+            Tree::Str("Certified".to_owned()),
+        )]),
+    )
+    .to_canonical()
+    .unwrap();
+    let spoofed_echo_edited = set_obj_field(
+        &saved,
+        "quantifier_echo",
+        Tree::Str(
+            "One stance for every allowed payload: for each stance geometry, there exists an adjustable force allocation keeping all foot forces in [floor, capacity] for all payloads in the load box."
+                .to_owned(),
+        ),
+    )
+    .to_canonical()
+    .unwrap();
+
+    let fake_vertices: Vec<Tree> = witnesses
+        .iter()
+        .map(|w| {
+            Tree::Obj(vec![
+                (
+                    "first_moment".to_owned(),
+                    w.get("first_moment").unwrap().clone(),
+                ),
+                (
+                    "support_torque".to_owned(),
+                    w.get("support_torque").unwrap().clone(),
+                ),
+                (
+                    "forces_newton".to_owned(),
+                    w.get("forces_newton").unwrap().clone(),
+                ),
+            ])
+        })
+        .collect();
+    let impersonated_cell = Tree::Obj(vec![
+        (
+            "id".to_owned(),
+            Tree::Str("stance-per-load-included".to_owned()),
+        ),
+        ("parameter".to_owned(), Tree::Str("half_width_m".to_owned())),
+        (
+            "interval".to_owned(),
+            inc_cell.get("interval").unwrap().clone(),
+        ),
+        (
+            "witness_half_width_m".to_owned(),
+            witnesses[0].get("chosen_half_width_m").unwrap().clone(),
+        ),
+        (
+            "witness_center_shift_x_m".to_owned(),
+            witnesses[0].get("chosen_center_shift_x_m").unwrap().clone(),
+        ),
+        ("vertices".to_owned(), Tree::Arr(fake_vertices)),
+        ("certificate_ids".to_owned(), Tree::Arr(Vec::new())),
+    ]);
+    let old_cell = inc_cell.to_canonical().unwrap();
+    let new_cell = impersonated_cell.to_canonical().unwrap();
+    assert_eq!(before.matches(old_cell.as_str()).count(), 1);
+    let impersonated_edited = before.replacen(old_cell.as_str(), new_cell.as_str(), 1);
+
+    let mut forged = witnesses.to_vec();
+    forged[1] = set_obj_field(
+        &forged[1],
+        "chosen_half_width_m",
+        witnesses[0].get("chosen_half_width_m").unwrap().clone(),
+    );
     let old_ws = witnesses_tree.to_canonical().unwrap();
     let new_ws = Tree::Arr(forged).to_canonical().unwrap();
     assert_eq!(before.matches(old_ws.as_str()).count(), 1);
-    let edited = before.replacen(old_ws.as_str(), new_ws.as_str(), 1);
-    rewrite_answer_and_receipt(&store, ans_path, &edited);
+    let width_edited = before.replacen(old_ws.as_str(), new_ws.as_str(), 1);
 
-    let (err, tampered_env) = mcp.call_tool("mission_synthesize", &synth_args);
-    assert!(err);
-    assert_eq!(tampered_env.get("ok"), Some(&Tree::Bool(false)));
-    assert_eq!(
-        tampered_env
-            .get("refusal")
-            .and_then(|r| r.get("code"))
-            .and_then(Tree::as_str),
-        Some("FROB-REF-819")
+    for (edited, reader_code, reader_obs, replay_code, replay_obs) in [
+        (
+            extra_auth_edited.as_str(),
+            "FROB-REF-816",
+            "extra:override",
+            "FROB-REF-816",
+            "extra:override",
+        ),
+        (
+            stray_edited.as_str(),
+            "FROB-REF-802",
+            "inconsistent stored mission answer",
+            "FROB-REF-819",
+            "inconsistent cells or certificate references",
+        ),
+        (
+            impersonated_edited.as_str(),
+            "FROB-REF-802",
+            "inconsistent stored mission answer",
+            "FROB-REF-819",
+            "inconsistent cells or certificate references",
+        ),
+        (
+            width_edited.as_str(),
+            "FROB-REF-802",
+            "inconsistent stored mission answer",
+            "FROB-REF-819",
+            "inconsistent cells or certificate references",
+        ),
+        (
+            spoofed_echo_edited.as_str(),
+            "FROB-REF-802",
+            "inconsistent stored mission answer",
+            "FROB-REF-819",
+            "wrong quantifier_echo for this mission",
+        ),
+    ] {
+        rewrite_answer_and_receipt(&store, ans_path, edited);
+        for tool in ["mission_show", "mission_separate"] {
+            let (err, refused) = mcp.call_tool(tool, &answer_arg);
+            assert!(err, "{tool} must refuse tampered answer");
+            assert_eq!(refused.get("ok"), Some(&Tree::Bool(false)));
+            assert_eq!(
+                refused
+                    .get("refusal")
+                    .and_then(|r| r.get("code"))
+                    .and_then(Tree::as_str),
+                Some(reader_code),
+                "{tool}: {refused:?}"
+            );
+            assert_eq!(
+                refused
+                    .get("refusal")
+                    .and_then(|r| r.get("observed"))
+                    .and_then(Tree::as_str),
+                Some(reader_obs),
+                "{tool}: {refused:?}"
+            );
+        }
+        let (err, tampered_env) = mcp.call_tool("mission_synthesize", &synth_args);
+        assert!(err);
+        assert_eq!(tampered_env.get("ok"), Some(&Tree::Bool(false)));
+        assert_eq!(
+            tampered_env
+                .get("refusal")
+                .and_then(|r| r.get("code"))
+                .and_then(Tree::as_str),
+            Some(replay_code)
+        );
+        assert_eq!(
+            tampered_env
+                .get("refusal")
+                .and_then(|r| r.get("observed"))
+                .and_then(Tree::as_str),
+            Some(replay_obs)
+        );
+    }
+
+    // Resealed mixed-proof NS-13 load splice must also refuse across MCP mission_show and
+    // mission_separate with FROB-REF-802.
+    let ns13_file = dir.join("ns13.fmission");
+    let ns13_store = dir.join("store-ns13");
+    let (err, _) = mcp.call_tool(
+        "mission_new",
+        &format!(
+            r#"{{"template":"stance","set":["half_width=1/6..3/10"],"out":"{}"}}"#,
+            ns13_file.display()
+        ),
     );
-    assert_eq!(
-        tampered_env
-            .get("refusal")
-            .and_then(|r| r.get("observed"))
-            .and_then(Tree::as_str),
-        Some("inconsistent cells or certificate references")
+    assert!(!err);
+    let (err, ns13_env) = mcp.call_tool(
+        "mission_synthesize",
+        &format!(
+            r#"{{"mission":"{}","out_dir":"{}","idempotency_key":"mcp-ns13-mixed"}}"#,
+            ns13_file.display(),
+            ns13_store.display()
+        ),
     );
+    assert!(!err);
+    let ns13_res = ns13_env.get("result").unwrap();
+    let ns13_ans = ns13_res.get("answer_path").and_then(Tree::as_str).unwrap();
+    let ns13_arg = format!(r#"{{"answer":"{ns13_ans}"}}"#);
+    let ns13_before = fs::read_to_string(ns13_ans).unwrap();
+    let ns13_exc = &ns13_res.get("excluded").and_then(Tree::as_array).unwrap()[0];
+    let spliced_exc = set_obj_field(
+        &set_obj_field(
+            ns13_exc,
+            "failing_load_corner",
+            Tree::Arr(vec![
+                Tree::Str("100".to_owned()),
+                Tree::Str("15".to_owned()),
+            ]),
+        ),
+        "multipliers",
+        Tree::Arr(vec![
+            Tree::Str("0".to_owned()),
+            Tree::Str("1/2".to_owned()),
+            Tree::Str("1".to_owned()),
+        ]),
+    );
+    let old_exc = ns13_exc.to_canonical().unwrap();
+    let new_exc = spliced_exc.to_canonical().unwrap();
+    assert_eq!(ns13_before.matches(old_exc.as_str()).count(), 1);
+    let ns13_spliced = ns13_before.replacen(old_exc.as_str(), new_exc.as_str(), 1);
+    rewrite_answer_and_receipt(&ns13_store, ns13_ans, &ns13_spliced);
+    for tool in ["mission_show", "mission_separate"] {
+        let (err, refused) = mcp.call_tool(tool, &ns13_arg);
+        assert!(err, "{tool} must refuse NS-13 mixed-proof load splice");
+        assert_eq!(refused.get("ok"), Some(&Tree::Bool(false)));
+        assert_eq!(
+            refused
+                .get("refusal")
+                .and_then(|r| r.get("code"))
+                .and_then(Tree::as_str),
+            Some("FROB-REF-802"),
+            "{tool}: {refused:?}"
+        );
+        assert_eq!(
+            refused
+                .get("refusal")
+                .and_then(|r| r.get("observed"))
+                .and_then(Tree::as_str),
+            Some("inconsistent stored mission answer"),
+            "{tool}: {refused:?}"
+        );
+    }
 
     mcp.finish();
 }

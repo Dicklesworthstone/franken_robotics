@@ -1860,45 +1860,37 @@ impl LabelTimingSpec {
     }
 }
 
-fn eval_interpolated_series(
-    times_s: &[f64],
-    values: &[f64],
-    t: f64,
-    interp: LabelInterpolation,
-) -> f64 {
-    if t <= times_s[0] {
-        return values[0];
+// Compute both time shares directly: subtracting the longer share from
+// one would lose a short pulse next to a much longer interval.
+fn time_shares(start: f64, split: f64, end: f64) -> (f64, f64) {
+    let (a, t, b) = if (end - start).is_finite() {
+        (start, split, end)
+    } else {
+        (0.5 * start, 0.5 * split, 0.5 * end)
+    };
+    ((t - a) / (b - a), (b - t) / (b - a))
+}
+
+fn blend_labels(left: f64, right: f64, (w0, w1): (f64, f64)) -> f64 {
+    if w0 == w1 {
+        return left.midpoint(right);
     }
-    let last = times_s.len() - 1;
-    if t >= times_s[last] {
-        return values[last];
-    }
-    let mut hi = 1usize;
-    while hi < last && times_s[hi] < t {
-        hi += 1;
-    }
-    let lo = hi - 1;
-    match interp {
-        LabelInterpolation::Nearest => {
-            if (t - times_s[lo]).abs() <= (times_s[hi] - t).abs() {
-                values[lo]
-            } else {
-                values[hi]
-            }
-        }
-        LabelInterpolation::Linear => {
-            let dt = times_s[hi] - times_s[lo];
-            if dt <= 1e-15 {
-                values[lo]
-            } else {
-                let frac = (t - times_s[lo]) / dt;
-                values[lo] * (1.0 - frac) + values[hi] * frac
-            }
-        }
+    let (base, other, weight) = if w0 < w1 {
+        (right, left, w0)
+    } else {
+        (left, right, w1)
+    };
+    let delta = other - base;
+    if delta.is_finite() {
+        delta.mul_add(weight, base)
+    } else {
+        // Opposite signs. The convex sum fits even though the difference does not.
+        base * (1.0 - weight) + other * weight
     }
 }
 
-/// Compute exact window label (`window-mean` via composite trapezoidal integral or `last-frame`) (`UWM-02` §2f).
+/// Last-frame value or time mean of the piecewise interpolant (`UWM-02` §2f).
+/// Outside the sampled range, extend the first and last values constantly.
 pub fn compute_window_label(
     times_s: &[f64],
     values: &[f64],
@@ -1920,51 +1912,75 @@ pub fn compute_window_label(
                 .to_owned(),
         });
     }
-    match spec.timing {
-        LabelTiming::LastFrame => Ok(eval_interpolated_series(
-            times_s,
-            values,
-            window_end_s,
-            spec.interpolation,
-        )),
-        LabelTiming::WindowMean => {
-            let span = window_end_s - window_start_s;
-            if span <= 1e-15 {
-                return Ok(eval_interpolated_series(
-                    times_s,
-                    values,
-                    window_end_s,
-                    spec.interpolation,
-                ));
-            }
-            // Exact piecewise integration over knots inside [window_start_s, window_end_s] for linear interpolation,
-            // or fine uniform sampling for nearest-neighbor.
-            if spec.interpolation == LabelInterpolation::Linear {
-                let mut knots = vec![window_start_s];
-                for &tk in times_s {
-                    if tk > window_start_s && tk < window_end_s {
-                        knots.push(tk);
-                    }
-                }
-                knots.push(window_end_s);
-                let mut area = 0.0;
-                for win in knots.windows(2) {
-                    let v0 = eval_interpolated_series(times_s, values, win[0], spec.interpolation);
-                    let v1 = eval_interpolated_series(times_s, values, win[1], spec.interpolation);
-                    area += 0.5 * (v0 + v1) * (win[1] - win[0]);
-                }
-                Ok(area / span)
-            } else {
-                const STEPS: usize = 256;
-                let mut sum = 0.0;
-                for k in 0..STEPS {
-                    let t = window_start_s + span * ((k as f64) + 0.5) / (STEPS as f64);
-                    sum += eval_interpolated_series(times_s, values, t, spec.interpolation);
-                }
-                Ok(sum / (STEPS as f64))
-            }
-        }
+    let start = window_start_s;
+    let end = window_end_s;
+    let last = times_s.len() - 1;
+    if end <= times_s[0] {
+        return Ok(values[0]);
     }
+    if spec.timing == LabelTiming::LastFrame || start == end {
+        if end >= times_s[last] {
+            return Ok(values[last]);
+        }
+        let hi = times_s.partition_point(|&t| t < end);
+        let lo = hi - 1;
+        let (left, right) = (times_s[lo], times_s[hi]);
+        return Ok(match spec.interpolation {
+            LabelInterpolation::Linear => {
+                blend_labels(values[hi], values[lo], time_shares(left, end, right))
+            }
+            LabelInterpolation::Nearest => {
+                let mid = left.midpoint(right);
+                if end < mid || (end == mid && end - left <= right - end) {
+                    values[lo]
+                } else {
+                    values[hi]
+                }
+            }
+        });
+    }
+
+    // Keep the running time mean, not an area that can overflow. Initially
+    // this accounts for any window prefix before the first timestamp.
+    let mut mean = values[0];
+    for (times, pair) in times_s.windows(2).zip(values.windows(2)) {
+        let (left, right) = (times[0], times[1]);
+        let (a, b) = (left.max(start), right.min(end));
+        if a >= b {
+            continue;
+        }
+        let (y0, y1) = (pair[0], pair[1]);
+        let segment = match spec.interpolation {
+            LabelInterpolation::Linear => {
+                // The fraction elapsed is the weight on the right label.
+                let at = |t| blend_labels(y1, y0, time_shares(left, t, right));
+                at(a).midpoint(at(b))
+            }
+            LabelInterpolation::Nearest => {
+                let mid = left.midpoint(right);
+                if mid < a {
+                    y1
+                } else if mid > b {
+                    y0
+                } else {
+                    // Recover a half-tick lost when the midpoint rounds to
+                    // a representable timestamp, e.g. for adjacent samples.
+                    let residual = (right - mid) - (mid - left);
+                    let correction = 0.5 * (residual / (b - a));
+                    let (w0, w1) = time_shares(a, mid, b);
+                    // The true switch may be just outside the clipped window.
+                    let weights = ((w0 + correction).max(0.0), (w1 - correction).max(0.0));
+                    blend_labels(y0, y1, weights)
+                }
+            }
+        };
+        mean = blend_labels(mean, segment, time_shares(start, a, b));
+    }
+    if end > times_s[last] {
+        let a = times_s[last].max(start);
+        mean = blend_labels(mean, values[last], time_shares(start, a, end));
+    }
+    Ok(mean)
 }
 
 /// Refuse synthetic-only targets (`mu`, `mass`, `hidden_mass`, `ttc`) on real (`public`/`private:*`) clip sets (`UWM-02` §2h).
@@ -2094,6 +2110,32 @@ pub struct HeldOutYawEquivarianceReport {
     pub verdict: TailHypothesisVerdict,
 }
 
+fn t1_held_out_residual(error: &Matrix, reference: &Matrix) -> Result<f64, WorldModelError> {
+    let overflow = || WorldModelError::ProbeInput {
+        detail: "T1 held-out equivariance norm or residual overflowed".to_owned(),
+    };
+    let error_norm = error.frobenius_norm();
+    let reference_norm = reference.frobenius_norm();
+    // A finite error divided by an overflowing reference would falsely score zero.
+    if !error_norm.is_finite() || !reference_norm.is_finite() {
+        return Err(overflow());
+    }
+    if reference_norm == 0.0 {
+        // Same zero-reference convention as fit_procrustes_intertwiner.
+        return Ok(if error_norm == 0.0 { 0.0 } else { 1.0 });
+    }
+    let ratio = if (error_norm.is_subnormal() || reference_norm.is_subnormal())
+        && error_norm.max(reference_norm) <= 1.0
+    {
+        // Lift even the smallest subnormal by 2^52 before rounding either norm.
+        let scale = f64::EPSILON.recip();
+        error.scale(scale).frobenius_norm() / reference.scale(scale).frobenius_norm()
+    } else {
+        error_norm / reference_norm
+    };
+    ratio.is_finite().then_some(ratio).ok_or_else(overflow)
+}
+
 /// Held-out Tail Hypothesis T1 yaw Procrustes evaluation (`UWM-02` §1).
 ///
 /// Projects onto the top `k <= max(1, N_train / 10)` principal directions computed strictly on
@@ -2163,8 +2205,7 @@ pub fn evaluate_yaw_equivariance_t1_heldout(
             .map_err(|e| WorldModelError::ProbeInput {
                 detail: format!("unprojected T1 test diff failed: {e}"),
             })?;
-    let denom_full = z_yaw_test.frobenius_norm().max(1e-12);
-    let unproj_test_res = unproj_diff_te.frobenius_norm() / denom_full;
+    let unproj_test_res = t1_held_out_residual(&unproj_diff_te, z_yaw_test)?;
 
     // 2. Train-only PCA projection onto top k <= max(1, N_train / 10) directions.
     let svd = thin_svd(z_nom_train).map_err(|e| WorldModelError::ProbeInput {
@@ -2220,9 +2261,8 @@ pub fn evaluate_yaw_equivariance_t1_heldout(
         .map_err(|e| WorldModelError::ProbeInput {
             detail: e.to_string(),
         })?;
-    let denom_te = p_yaw_te.frobenius_norm().max(1e-12);
-    let held_out_res = diff_te.frobenius_norm() / denom_te;
-    if !unproj_train_res.is_finite() || !unproj_test_res.is_finite() || !held_out_res.is_finite() {
+    let held_out_res = t1_held_out_residual(&diff_te, &p_yaw_te)?;
+    if !unproj_train_res.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "T1 held-out equivariance residual overflowed to non-finite value".to_owned(),
         });
@@ -3042,6 +3082,72 @@ mod tests {
     }
 
     #[test]
+    fn probe_label_nearest_integrates_irregular_and_clipped_intervals() {
+        let spec = LabelTimingSpec::parse(Some("window-mean"), Some("nearest"), 1.0).unwrap();
+        let mean = |a, b| compute_window_label(&[0., 1., 3.], &[1., 2., 5.], a, b, spec).unwrap();
+        // Changes are at 0.5 and 2. Values extend constantly beyond the samples.
+        assert!((mean(0., 3.) - 17. / 6.).abs() < 1e-14);
+        assert!((mean(0.25, 2.25) - 2.25).abs() < 1e-14);
+        assert!((mean(-1., 4.) - 2.9).abs() < 1e-14);
+        assert_eq!(mean(-3., -1.), 1.);
+        assert_eq!(mean(4., 5.), 5.);
+        assert_eq!(mean(0.5, 0.5), 1.);
+        let last = LabelTimingSpec::parse(Some("last-frame"), Some("nearest"), 1.0).unwrap();
+        let tie = compute_window_label(&[0., 2.], &[3., 9.], 0., 1., last).unwrap();
+        assert_eq!(tie, 3.);
+
+        // The entire nonzero interval lies between two of the old 256 midpoints.
+        let width = 1. / 1024.;
+        let times = [0., 0.5 - width, 0.5, 0.5 + width, 1.];
+        let pulse = compute_window_label(&times, &[0., 0., 1., 0., 0.], 0., 1., spec).unwrap();
+        assert!((pulse - width).abs() < 1e-16, "{pulse}");
+        let base = 4_503_599_627_370_496.;
+        let adjacent = [base, base + 3.];
+        let tail = compute_window_label(&adjacent, &[0., 4.], base + 2., base + 3., spec).unwrap();
+        assert_eq!(tail, 4.);
+    }
+
+    #[test]
+    fn probe_label_linear_clips_ramps_and_preserves_short_windows() {
+        let spec = LabelTimingSpec::parse(Some("window-mean"), Some("linear"), 1.0).unwrap();
+        let times = [0., 1., 3.];
+        let values = [0., 4., 0.];
+        // On [0.5, 2], the ramp passes through 2, 4, 2.
+        let mean = |a, b| compute_window_label(&times, &values, a, b, spec).unwrap();
+        assert_eq!(mean(0.5, 2.), 3.);
+        assert_eq!(mean(-1., 5.), 1.);
+        let dt = f64::EPSILON;
+        let ramp = |a, b| compute_window_label(&[0., dt], &[0., 4.], a, b, spec).unwrap();
+        assert_eq!(ramp(0., dt), 2.);
+        assert_eq!(ramp(0., dt / 2.), 1.);
+        assert_eq!(ramp(dt / 2., dt / 2.), 2.);
+        let last = LabelTimingSpec::parse(Some("last-frame"), Some("linear"), 1.0).unwrap();
+        let middle = compute_window_label(&[0., dt], &[0., 4.], 0., dt / 2., last).unwrap();
+        assert_eq!(middle, 2.);
+    }
+
+    #[test]
+    fn probe_label_means_stay_finite_and_preserve_time_offsets() {
+        for interpolation in ["nearest", "linear"] {
+            let spec =
+                LabelTimingSpec::parse(Some("window-mean"), Some(interpolation), 1.0).unwrap();
+            let mean = |times: &[f64], values: &[f64], a, b| {
+                compute_window_label(times, values, a, b, spec).unwrap()
+            };
+            let huge = f64::MAX;
+            assert_eq!(mean(&[1.], &[huge], -2., 8.), huge);
+            assert_eq!(mean(&[0., 1., 2.], &[huge; 3], 0., 2.), huge);
+            assert_eq!(mean(&[-huge, huge], &[-huge, huge], -huge, huge), 0.);
+            // Adjacent representable timestamps have no representable midpoint.
+            let offset = 4_503_599_627_370_496.;
+            let times = [offset, offset + 1.];
+            assert_eq!(mean(&times, &[2., 6.], offset, offset + 1.), 4.);
+            let tiny = f64::EPSILON / 4.;
+            assert_eq!(mean(&[0., tiny, 1.], &[2., 0., 0.], 0., 1.), tiny);
+        }
+    }
+
+    #[test]
     fn probe_layer_chosen_on_validation_not_test() {
         let layers = vec![
             "layer.0".to_owned(),
@@ -3219,13 +3325,50 @@ mod tests {
             )
             .is_err()
         );
-        let huge_te = Matrix::from_vec(2, 2, vec![1e200, 0.0, 0.0, 1e200]).unwrap();
+        // Squaring these entries would overflow, but the full norm is finite.
+        let large_te = Matrix::from_vec(2, 2, vec![1e200, 0.0, 0.0, 1e200]).unwrap();
+        let large = evaluate_yaw_equivariance_t1_heldout(
+            "pool", 5.0, &p_nom_tr, &p_yaw_tr, &ok_te, &large_te,
+        )
+        .unwrap();
+        assert!((large.normalized_residual - 1.0).abs() < 1e-12);
+        assert!((large.unprojected_held_out_residual - 1.0).abs() < 1e-12);
+        assert_eq!(large.verdict, TailHypothesisVerdict::Retire);
+        let huge_te = Matrix::from_vec(2, 2, vec![f64::MAX, 0.0, 0.0, f64::MAX]).unwrap();
         assert!(
             evaluate_yaw_equivariance_t1_heldout(
                 "pool", 5.0, &p_nom_tr, &p_yaw_tr, &ok_te, &huge_te
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn probe_t1_heldout_relative_error_is_scale_independent() {
+        // Identity fit, one latent direction. Nominal values half the yawed
+        // values must retire at every scale, including two subnormal entries.
+        let train = Matrix::from_vec(1, 10, vec![1.0; 10]).unwrap();
+        let evaluate = |nominal: f64, yawed: f64| {
+            let nominal = Matrix::from_vec(1, 2, vec![nominal; 2]).unwrap();
+            let yawed = Matrix::from_vec(1, 2, vec![yawed; 2]).unwrap();
+            evaluate_yaw_equivariance_t1_heldout("pool", 5.0, &train, &train, &nominal, &yawed)
+        };
+        for scale in [f64::from_bits(2), 1e-200, 1e-20, 1.0, 1e200] {
+            let report = evaluate(0.5 * scale, scale).unwrap();
+            assert_eq!(report.projected_rank_k, 1);
+            assert!((report.normalized_residual - 0.5).abs() < 1e-12);
+            assert!((report.unprojected_held_out_residual - 0.5).abs() < 1e-12);
+            assert_eq!(report.verdict, TailHypothesisVerdict::Retire);
+            assert_eq!(
+                evaluate(scale, scale).unwrap().verdict,
+                TailHypothesisVerdict::Promote
+            );
+        }
+        assert_eq!(evaluate(0.0, 0.0).unwrap().normalized_residual, 0.0);
+        assert_eq!(evaluate(1e-200, 0.0).unwrap().normalized_residual, 1.0);
+        assert!(evaluate(f64::MAX * 0.5, f64::MAX).is_err());
+        assert!(evaluate(f64::MAX, 1.0).is_err());
+        assert!(evaluate(1e200, 1e-200).is_err());
     }
 
     #[test]

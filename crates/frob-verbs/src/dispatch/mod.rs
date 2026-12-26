@@ -61,6 +61,136 @@ impl fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
+/// Single once-set terminal decision shared between a local run's publication boundary
+/// and [`crate::envelope_meter::local::LocalRun::finish`].
+#[cfg(all(feature = "meter", feature = "handlers"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalDecision {
+    /// No publication boundary has settled the run yet.
+    Pending,
+    /// A completed answer was durably committed (or replayed from an already-committed receipt).
+    PublishedCompleted,
+    /// A caller-cancelled answer was durably committed.
+    PublishedCancelled,
+    /// A non-budget refusal, unmapped fault, or panic settled the call.
+    Failed,
+    /// The admission wall limit expired before publication; unpublished state was discarded.
+    #[cfg(feature = "referee")]
+    BudgetStopped,
+}
+
+/// Admitted compute-envelope wall-limit state carried separately from caller cancellation/deadline.
+#[cfg(all(feature = "meter", feature = "handlers"))]
+#[derive(Debug)]
+pub(crate) struct AdmissionControl {
+    deadline: Instant,
+    // First settled terminal decision wins (`None` means `TerminalDecision::Pending`).
+    decision: std::sync::OnceLock<TerminalDecision>,
+    // Single atomic test expiry state: 0 = unarmed, 1 = expired, k >= 2 = (k - 1) polls left.
+    #[cfg(all(test, feature = "referee"))]
+    test_expiry_state: std::sync::atomic::AtomicUsize,
+    #[cfg(all(test, feature = "referee"))]
+    expire_before_commit: AtomicBool,
+}
+
+#[cfg(all(feature = "meter", feature = "handlers"))]
+impl AdmissionControl {
+    pub(crate) fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            decision: std::sync::OnceLock::new(),
+            #[cfg(all(test, feature = "referee"))]
+            test_expiry_state: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(all(test, feature = "referee"))]
+            expire_before_commit: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn is_expired(&self) -> bool {
+        #[cfg(all(test, feature = "referee"))]
+        if self.test_expiry_state.load(Ordering::Acquire) == 1 {
+            return true;
+        }
+        Instant::now() >= self.deadline
+    }
+
+    /// Observe one cancellation poll and report whether the admission wall limit has expired.
+    /// In test builds, the countdown and transition to expired occur in a single atomic state
+    /// so concurrent workers never observe a split decrement/expiry window.
+    pub(crate) fn observe_and_check_expired(&self) -> bool {
+        #[cfg(all(test, feature = "referee"))]
+        {
+            let mut state = self.test_expiry_state.load(Ordering::Acquire);
+            loop {
+                match state {
+                    0 => break,
+                    1 => return true,
+                    2 => match self.test_expiry_state.compare_exchange_weak(
+                        2,
+                        1,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    ) {
+                        Ok(_) => return true,
+                        Err(observed) => state = observed,
+                    },
+                    k => match self.test_expiry_state.compare_exchange_weak(
+                        k,
+                        k - 1,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    ) {
+                        Ok(_) => return Instant::now() >= self.deadline,
+                        Err(observed) => state = observed,
+                    },
+                }
+            }
+        }
+        Instant::now() >= self.deadline
+    }
+
+    pub(crate) fn decision(&self) -> TerminalDecision {
+        self.decision
+            .get()
+            .copied()
+            .unwrap_or(TerminalDecision::Pending)
+    }
+
+    pub(crate) fn record_decision(&self, next: TerminalDecision) {
+        let _ = self.decision.set(next);
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    pub(crate) fn expire_now(&self) {
+        self.test_expiry_state.store(1, Ordering::Release);
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    pub(crate) fn set_expire_after_cancel_polls(&self, polls: usize) {
+        let state = if polls == 0 {
+            1
+        } else {
+            polls.saturating_add(1)
+        };
+        self.test_expiry_state.store(state, Ordering::Release);
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    pub(crate) fn set_expire_before_commit(&self) {
+        self.expire_before_commit.store(true, Ordering::Release);
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    pub(crate) fn run_before_commit_hook(&self) -> bool {
+        if self.expire_before_commit.swap(false, Ordering::AcqRel) {
+            self.expire_now();
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Caller cancellation and deadline context passed through [`Dispatch`] and handlers.
 ///
 /// Zero external async dependencies so `frob-verbs --no-default-features --features
@@ -70,6 +200,8 @@ impl std::error::Error for Cancelled {}
 pub struct DispatchCx {
     cancelled: Arc<AtomicBool>,
     deadline: Option<Instant>,
+    #[cfg(all(feature = "meter", feature = "handlers"))]
+    admission: Option<Arc<AdmissionControl>>,
 }
 
 impl DispatchCx {
@@ -79,6 +211,8 @@ impl DispatchCx {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: None,
+            #[cfg(all(feature = "meter", feature = "handlers"))]
+            admission: None,
         }
     }
 
@@ -88,6 +222,8 @@ impl DispatchCx {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Some(deadline),
+            #[cfg(all(feature = "meter", feature = "handlers"))]
+            admission: None,
         }
     }
 
@@ -96,27 +232,98 @@ impl DispatchCx {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// Return `true` if cancellation was signalled or the deadline has passed.
+    /// Return `true` if cancellation was signalled, the caller's deadline passed,
+    /// or the admitted run's wall limit has elapsed.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return true;
+        }
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            return true;
+        }
+        #[cfg(all(feature = "meter", feature = "handlers"))]
+        if let Some(admission) = &self.admission
+            && admission.observe_and_check_expired()
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Optional caller deadline carried by this context.
+    #[must_use]
+    pub const fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    /// Return `true` only when the caller explicitly cancelled or the caller's own deadline passed.
+    #[cfg(all(feature = "meter", feature = "handlers"))]
+    #[must_use]
+    pub(crate) fn caller_cancelled(&self) -> bool {
         if self.cancelled.load(Ordering::SeqCst) {
             return true;
         }
         self.deadline.is_some_and(|d| Instant::now() >= d)
     }
 
-    /// Optional deadline carried by this context.
-    #[must_use]
-    pub const fn deadline(&self) -> Option<Instant> {
-        self.deadline
+    /// Override the caller deadline in tests without sleeping on wall-clock timers.
+    #[cfg(all(test, feature = "referee"))]
+    pub(crate) fn with_caller_deadline(mut self, deadline: Instant) -> Self {
+        self.deadline = Some(deadline);
+        self
     }
 
-    /// Narrow the run's deadline without losing the caller's cancellation signal.
+    /// Return `true` when the admitted compute-envelope wall limit has elapsed.
+    #[cfg(feature = "referee")]
+    #[must_use]
+    pub(crate) fn admission_expired(&self) -> bool {
+        self.admission.as_ref().is_some_and(|a| a.is_expired())
+    }
+
+    /// Record that the handler durably published (or replayed) a completed or cancelled result.
     #[cfg(all(feature = "meter", feature = "handlers"))]
-    pub(crate) fn bounded_by(&self, upper: Instant) -> Self {
+    pub(crate) fn record_published(&self, cancelled: bool) {
+        if let Some(admission) = &self.admission {
+            admission.record_decision(if cancelled {
+                TerminalDecision::PublishedCancelled
+            } else {
+                TerminalDecision::PublishedCompleted
+            });
+        }
+    }
+
+    /// Record that a non-budget refusal, unmapped fault, or panic settled the call.
+    #[cfg(all(feature = "meter", feature = "handlers"))]
+    pub(crate) fn record_failed(&self) {
+        if let Some(admission) = &self.admission {
+            admission.record_decision(TerminalDecision::Failed);
+        }
+    }
+
+    /// Record that the admission wall limit stopped the run before publication.
+    #[cfg(feature = "referee")]
+    pub(crate) fn record_budget_stopped(&self) {
+        if let Some(admission) = &self.admission {
+            admission.record_decision(TerminalDecision::BudgetStopped);
+        }
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    pub(crate) fn run_before_commit_hook(&self) -> bool {
+        self.admission
+            .as_ref()
+            .is_some_and(|a| a.run_before_commit_hook())
+    }
+
+    /// Attach the admitted run's wall-limit control without losing the caller's own deadline
+    /// or cancellation signal.
+    #[cfg(all(feature = "meter", feature = "handlers"))]
+    pub(crate) fn with_admission(&self, admission: Arc<AdmissionControl>) -> Self {
         Self {
             cancelled: Arc::clone(&self.cancelled),
-            deadline: Some(self.deadline.map_or(upper, |d| d.min(upper))),
+            deadline: self.deadline,
+            admission: Some(admission),
         }
     }
 

@@ -147,12 +147,25 @@ where
         ctx: &HandlerContext<'_>,
         sink: &mut dyn ProgressEmit,
     ) -> Result<Envelope, HandlerFault> {
-        match (self.0)(req, ctx)? {
-            Preflight::Proceed => Err(HandlerFault::Unmapped(
-                "CheckedHandler preflight returned Proceed without an executor".to_owned(),
-            )),
-            Preflight::Prepared(work) => work(cx, req, ctx, sink),
-            Preflight::Replay(env) => Ok(*env),
+        match (self.0)(req, ctx) {
+            Ok(Preflight::Proceed) => {
+                #[cfg(feature = "meter")]
+                cx.record_failed();
+                Err(HandlerFault::Unmapped(
+                    "CheckedHandler preflight returned Proceed without an executor".to_owned(),
+                ))
+            }
+            Ok(Preflight::Prepared(work)) => work(cx, req, ctx, sink),
+            Ok(Preflight::Replay(env)) => {
+                #[cfg(feature = "meter")]
+                cx.record_published(false);
+                Ok(*env)
+            }
+            Err(fault) => {
+                #[cfg(feature = "meter")]
+                cx.record_failed();
+                Err(fault)
+            }
         }
     }
 }
@@ -252,6 +265,31 @@ impl HandlerTable {
     }
 }
 
+/// Deterministic test control of the real local admission wall boundary (`frob-sim-budget-replay-fg2dg`).
+#[cfg(all(test, feature = "referee"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TestWallBoundary {
+    /// Expire the admitted wall limit immediately after real admission (`local::start`).
+    ImmediateExpiry,
+    /// Expire the admitted wall limit on the Nth `cx.is_cancelled()` poll inside stepping.
+    ExpireAfterCancelPolls(usize),
+    /// Expire the admitted wall limit after all ledger rows are staged, immediately before `txn.commit()`.
+    ExpireAfterStagingBeforeCommit,
+    /// Expire the admitted wall limit after the handler commits and returns, immediately before
+    /// `LocalRun::finish` executes.
+    ExpireBeforeFinish,
+}
+
+/// Deterministic test trigger for caller cancellation / earlier caller deadline after admission.
+#[cfg(all(test, feature = "referee"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TestCallerStop {
+    /// Invoke `cx.cancel()` right after admission and before handler stepping starts.
+    CancelAfterAdmit,
+    /// Attach an already-elapsed caller deadline right after admission without sleeping.
+    ExpireCallerDeadlineAfterAdmit,
+}
+
 /// In-process dispatch back end (`ADR-TETHER-03` back end 1).
 #[derive(Debug)]
 pub struct InProcess {
@@ -266,6 +304,10 @@ pub struct InProcess {
     synthetic_fixture: bool,
     #[cfg(feature = "meter")]
     reserve_before_check: bool,
+    #[cfg(all(test, feature = "referee"))]
+    test_wall_boundary: Option<TestWallBoundary>,
+    #[cfg(all(test, feature = "referee"))]
+    test_caller_stop: Option<TestCallerStop>,
 }
 
 impl InProcess {
@@ -286,6 +328,10 @@ impl InProcess {
             synthetic_fixture: false,
             #[cfg(feature = "meter")]
             reserve_before_check: false,
+            #[cfg(all(test, feature = "referee"))]
+            test_wall_boundary: None,
+            #[cfg(all(test, feature = "referee"))]
+            test_caller_stop: None,
         }
     }
 
@@ -366,6 +412,20 @@ impl InProcess {
     #[must_use]
     pub const fn with_reserve_before_check(mut self, reserve_before_check: bool) -> Self {
         self.reserve_before_check = reserve_before_check;
+        self
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    #[must_use]
+    pub(crate) const fn with_test_wall_boundary(mut self, boundary: TestWallBoundary) -> Self {
+        self.test_wall_boundary = Some(boundary);
+        self
+    }
+
+    #[cfg(all(test, feature = "referee"))]
+    #[must_use]
+    pub(crate) const fn with_test_caller_stop(mut self, stop: TestCallerStop) -> Self {
+        self.test_caller_stop = Some(stop);
         self
     }
 
@@ -464,6 +524,7 @@ impl InProcess {
         } else {
             None
         };
+        cx.checkpoint()?;
 
         #[cfg(feature = "meter")]
         let event_read =
@@ -491,7 +552,37 @@ impl InProcess {
             None
         };
         #[cfg(feature = "meter")]
-        let limited = run.as_ref().map(|r| cx.bounded_by(r.admission.deadline));
+        let limited = run
+            .as_ref()
+            .map(|r| cx.with_admission(Arc::clone(&r.control)));
+        #[cfg(all(test, feature = "referee"))]
+        let limited = if let Some(r) = &run {
+            match self.test_wall_boundary {
+                Some(TestWallBoundary::ImmediateExpiry) => r.control.expire_now(),
+                Some(TestWallBoundary::ExpireAfterCancelPolls(polls)) => {
+                    r.control.set_expire_after_cancel_polls(polls);
+                }
+                Some(TestWallBoundary::ExpireAfterStagingBeforeCommit) => {
+                    r.control.set_expire_before_commit();
+                }
+                Some(TestWallBoundary::ExpireBeforeFinish) | None => {}
+            }
+            match self.test_caller_stop {
+                Some(TestCallerStop::CancelAfterAdmit) => {
+                    cx.cancel();
+                    limited
+                }
+                Some(TestCallerStop::ExpireCallerDeadlineAfterAdmit) => {
+                    let past = std::time::Instant::now()
+                        .checked_sub(std::time::Duration::from_millis(1))
+                        .unwrap_or_else(std::time::Instant::now);
+                    limited.map(|l| l.with_caller_deadline(past))
+                }
+                None => limited,
+            }
+        } else {
+            limited
+        };
         #[cfg(feature = "meter")]
         let cx = limited.as_ref().unwrap_or(cx);
 
@@ -503,10 +594,28 @@ impl InProcess {
 
         let env = match outcome {
             Ok(Ok(e)) if e.verb() == resolved.verb => e,
-            Ok(Ok(e)) => other_verb(e.verb()),
-            Err(payload) => fault(&panic_cause("run", &*payload)),
-            Ok(Err(err)) => map_handler_fault(err),
+            Ok(Ok(e)) => {
+                #[cfg(feature = "meter")]
+                cx.record_failed();
+                other_verb(e.verb())
+            }
+            Err(payload) => {
+                #[cfg(feature = "meter")]
+                cx.record_failed();
+                fault(&panic_cause("run", &*payload))
+            }
+            Ok(Err(err)) => {
+                #[cfg(feature = "meter")]
+                cx.record_failed();
+                map_handler_fault(err)
+            }
         };
+        #[cfg(all(test, feature = "referee"))]
+        if let Some(r) = &run
+            && self.test_wall_boundary == Some(TestWallBoundary::ExpireBeforeFinish)
+        {
+            r.control.expire_now();
+        }
         #[cfg(feature = "meter")]
         let env = match run {
             Some(run) => run.finish(cx, env)?,

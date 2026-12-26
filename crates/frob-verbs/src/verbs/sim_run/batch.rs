@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use frob_chronicle::m0;
@@ -21,8 +23,8 @@ use frob_fsim::referee::scene::{
 use frob_fsim::referee::{Rational, RefereeRefusalKind};
 
 use super::referee::{
-    Begun, Produced, RunIdentity, bad_input, begin, foundation_pin, peek_existing, reduced,
-    steps_of,
+    Begun, Produced, RunIdentity, bad_input, begin, finish_outcome, foundation_pin, peek_existing,
+    reduced, steps_of,
 };
 use super::scene;
 use super::stack_guard::{num, object, stack_identity_tree, text, unmapped};
@@ -659,29 +661,99 @@ pub(super) fn verify_replay(args: &Tree, result: &Tree) -> Result<(), HandlerFau
     Ok(())
 }
 
+enum LoadStop {
+    BudgetExpired,
+    Fault,
+}
+
 fn finish(cx: &DispatchCx, req: &ResolvedRequest, plan: &Plan) -> Result<Envelope, HandlerFault> {
+    finish_outcome(cx, finish_inner(cx, req, plan))
+}
+
+fn finish_inner(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    plan: &Plan,
+) -> Result<Envelope, HandlerFault> {
+    finish_with_guard(cx, req, plan, |_| {}, |i, draw| load_input(plan, i, draw))
+}
+
+fn finish_with_guard(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    plan: &Plan,
+    before_load: impl Fn(usize) + Sync,
+    load: impl Fn(usize, (WorldAddr, Draw)) -> Result<BatchInput, HandlerFault> + Sync,
+) -> Result<Envelope, HandlerFault> {
     let run = plan.run_identity();
-    let record = match begin(req, &plan.ledger, &run)? {
+    let mut record = match begin(cx, req, &plan.ledger, &run)? {
         Begun::Replayed(answer) => return Ok(*answer),
         Begun::New(record) => record,
     };
     let trace = m0::new_trace(m0::unix_ms()).map_err(unmapped)?;
-    let load = host_load_one_minute();
+    if cx.admission_expired() {
+        return record.budget_stop(cx, req, &run, trace, m0::unix_ms(), 0);
+    }
+    let load_avg = host_load_one_minute();
     let wall = Instant::now();
     let draws = draws(plan)?;
     let engine =
         RefereeBatch::new(draws.len(), plan.workers).map_err(|e| scene::fault("designs", &e))?;
-    let measured = engine
-        .run(
-            plan.h,
-            plan.ticks,
-            |i| load_input(plan, i, draws[i]),
-            || cx.is_cancelled(),
-        )
-        .map_err(|error| match error {
-            BatchError::Load(fault) => fault,
-            BatchError::Referee(error) => scene::fault("design", &error),
-        })?;
+    let stepped = AtomicU64::new(0);
+    let first_fault: Mutex<Option<(usize, HandlerFault)>> = Mutex::new(None);
+    let measured = match engine.run_with_progress(
+        plan.h,
+        plan.ticks,
+        |i| {
+            before_load(i);
+            if cx.admission_expired() {
+                return Err(LoadStop::BudgetExpired);
+            }
+            load(i, draws[i]).map_err(|fault| {
+                let mut slot = first_fault
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if slot.as_ref().is_none_or(|(earlier, _)| i < *earlier) {
+                    *slot = Some((i, fault));
+                }
+                LoadStop::Fault
+            })
+        },
+        || cx.is_cancelled(),
+        |world_steps| {
+            if world_steps > 0 {
+                stepped.fetch_add(world_steps, Ordering::Relaxed);
+            }
+        },
+    ) {
+        Ok(measured) => measured,
+        Err(BatchError::Load(LoadStop::BudgetExpired | LoadStop::Fault)) => {
+            let total_steps = stepped.load(Ordering::Relaxed);
+            if let Some((_, fault)) = first_fault
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                record.record_failed_steps(total_steps)?;
+                return Err(fault);
+            }
+            return record.budget_stop(cx, req, &run, trace, m0::unix_ms(), total_steps);
+        }
+        Err(BatchError::Referee(error)) => {
+            record.record_failed_steps(stepped.load(Ordering::Relaxed))?;
+            return Err(scene::fault("design", &error));
+        }
+    };
+    if cx.admission_expired() {
+        return record.budget_stop(
+            cx,
+            req,
+            &run,
+            trace,
+            m0::unix_ms(),
+            stepped.load(Ordering::Relaxed),
+        );
+    }
+    let load = load_avg;
     let elapsed = wall.elapsed().as_secs_f64();
     let stepping = measured.stepping.as_secs_f64();
     let rows = measured.rows;
@@ -816,7 +888,7 @@ fn finish(cx: &DispatchCx, req: &ResolvedRequest, plan: &Plan) -> Result<Envelop
         ])
         .to_canonical()
     };
-    record.commit_with_rows(req, &run, produced, &episodes, run_row, |recorded| {
+    record.commit_with_rows(cx, req, &run, produced, &episodes, run_row, |recorded| {
         object([
             ("run", text(&run_id)),
             ("trace", text(trace)),
@@ -1015,6 +1087,609 @@ mod tests {
                     Err(HandlerFault::Refused { code, .. }) if code == "FROB-REF-802"
                 ),
                 "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn batch_admission_expiry_stops_loading_and_preserves_earlier_load_fault_and_steps() {
+        use std::sync::{Arc, Condvar};
+        use std::time::Duration;
+
+        use frob_chronicle::m0::TableId;
+
+        use crate::dispatch::{AdmissionControl, CommonArgs, InputSchema, Pipeline, Request};
+        use crate::envelope::{Cost, FaultContext, Outcome, embedded_registry};
+        use crate::envelope_meter::{Meter, local};
+        use crate::registry::{lookup, lookup_schema};
+
+        fn resolve(body: &str, key: &str) -> ResolvedRequest {
+            let entry = lookup("sim.run").unwrap();
+            let refusals = embedded_registry().unwrap();
+            let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+            let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+            let schema = InputSchema::compile_for(entry, &merged, refusals).unwrap();
+            let pipeline = Pipeline::new(
+                vec![*entry],
+                [("sim.run".to_owned(), schema)].into(),
+                refusals.clone(),
+            );
+            let mut req = Request::new("sim.run", Tree::parse(body.as_bytes()).unwrap())
+                .with_common(CommonArgs {
+                    idempotency_key: Some(key.to_owned()),
+                    ..Default::default()
+                });
+            req.envelope_token = None;
+            pipeline.prepare(&req).unwrap().unwrap()
+        }
+
+        fn store() -> PathBuf {
+            let trace = m0::new_trace(m0::unix_ms()).unwrap();
+            std::env::temp_dir()
+                .join(format!("frob-batch-expiry-{trace}"))
+                .join("ledger.db")
+        }
+
+        type BatchLoader<'a> = dyn Fn(
+                &Plan,
+                &AdmissionControl,
+                usize,
+                (WorldAddr, Draw),
+            ) -> Result<BatchInput, HandlerFault>
+            + Sync
+            + 'a;
+
+        fn run_metered_guarded(
+            path: &Path,
+            body: &str,
+            key: &str,
+            setup: &dyn Fn(&DispatchCx, &AdmissionControl),
+            before_load: &(dyn Fn(&AdmissionControl, usize) + Sync),
+            loader: &BatchLoader<'_>,
+        ) -> (Blake3, Envelope) {
+            let resolved = resolve(body, key);
+            let plan = plan(&resolved.args, Path::new("."), path).unwrap();
+            let run = local::start(&resolved, None, None, None, Some(path)).unwrap();
+            let control = Arc::clone(&run.control);
+            let cx = DispatchCx::new().with_admission(Arc::clone(&control));
+            setup(&cx, &control);
+            let refusals = embedded_registry().unwrap();
+            let env = match finish_outcome(
+                &cx,
+                finish_with_guard(
+                    &cx,
+                    &resolved,
+                    &plan,
+                    |i| before_load(&control, i),
+                    |i, d| loader(&plan, &control, i, d),
+                ),
+            ) {
+                Ok(env) => env,
+                Err(HandlerFault::Refused { code, fields }) => {
+                    Envelope::from_code_in(refusals, "sim.run", &code, fields, Cost::ZERO).unwrap()
+                }
+                Err(HandlerFault::Unmapped(_)) => Envelope::internal_fault(
+                    &FaultContext {
+                        verb: "sim.run".to_owned(),
+                        idempotency_key: Some(key.to_owned()),
+                        diagnostic_path: String::new(),
+                    },
+                    Cost::ZERO,
+                ),
+            };
+            let env = run.finish(&cx, env).unwrap();
+            (plan.run_identity().digest, env)
+        }
+
+        fn run_metered(
+            path: &Path,
+            body: &str,
+            key: &str,
+            setup: &dyn Fn(&DispatchCx, &AdmissionControl),
+            loader: &BatchLoader<'_>,
+        ) -> (Blake3, Envelope) {
+            run_metered_guarded(path, body, key, setup, &|_, _| {}, loader)
+        }
+
+        let stepped_of = |path: &Path| {
+            Meter::at(path)
+                .snapshot()
+                .unwrap()
+                .get("worlds_stepped")
+                .and_then(Tree::as_int53)
+                .unwrap()
+        };
+
+        let meter_outcome = |path: &Path, env: &Envelope| {
+            let wire = Tree::parse(env.to_canonical().unwrap().as_bytes()).unwrap();
+            let token = wire
+                .get("delta")
+                .and_then(|d| d.get("envelope_meter"))
+                .and_then(|m| m.get("token"))
+                .and_then(Tree::as_str)
+                .unwrap()
+                .to_owned();
+            Meter::at(path)
+                .row(&token)
+                .unwrap()
+                .unwrap()
+                .get("outcome")
+                .and_then(Tree::as_str)
+                .unwrap()
+                .to_owned()
+        };
+
+        // 1. Mid-batch admission expiry (workers=1, worlds=4, ticks=10): world 0 completes (10),
+        //    world 1 stops on tick 4 (3), worlds 2 & 3 are never loaded, worlds_stepped == 13.
+        {
+            let path = store();
+            let body = r#"{"design":"quadruped-12","hold":"home","tier":"batch-cpu","worlds":4,"seconds":"0.02","seed":"101","workers":1}"#;
+            let loaded = Mutex::new(Vec::new());
+            let (digest, env) = run_metered(
+                &path,
+                body,
+                "exp-stop-load",
+                &|_, control| control.set_expire_after_cancel_polls(14),
+                &|plan, _, i, d| {
+                    loaded.lock().unwrap().push(i);
+                    load_input(plan, i, d)
+                },
+            );
+            assert_eq!(env.exit().code(), 4);
+            assert_eq!(env.refusal().map(|r| r.code.as_str()), Some("FROB-REF-702"));
+            assert_eq!(meter_outcome(&path, &env), "timed-out");
+            assert_eq!(*loaded.lock().unwrap(), vec![0, 1]);
+            assert_eq!(stepped_of(&path), 13);
+            let ledger = m0::open(&path).unwrap();
+            let run_id = format!("r:{digest}");
+            assert!(
+                ledger
+                    .get_committed(
+                        TableId::Meta,
+                        m0::request_key("local", "exp-stop-load")
+                            .unwrap()
+                            .as_bytes()
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                ledger
+                    .get_committed(TableId::Run, run_id.as_bytes())
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                ledger
+                    .get_committed(TableId::Episode, m0::episode_key(&run_id).as_bytes())
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        // 2. Real load fault at world 1 after world 0 completed 10 steps, followed immediately
+        //    by admission deadline expiry: preserves FROB-REF-802 (never 702), accounts exact
+        //    10 steps, never loads world 2, leaves no Meta/Run/Episode rows.
+        {
+            let path = store();
+            let body = r#"{"design":"quadruped-12","hold":"home","tier":"batch-cpu","worlds":3,"seconds":"0.02","seed":"101","workers":1}"#;
+            let loaded = Mutex::new(Vec::new());
+            let (digest, env) = run_metered(
+                &path,
+                body,
+                "fault-then-deadline",
+                &|_, _| {},
+                &|plan, control, i, d| {
+                    loaded.lock().unwrap().push(i);
+                    if i == 1 {
+                        control.expire_now();
+                        return Err(bad_input("design", "world-1-fault", "a valid scene"));
+                    }
+                    load_input(plan, i, d)
+                },
+            );
+            assert_eq!(env.exit().code(), 3);
+            assert_eq!(env.refusal().map(|r| r.code.as_str()), Some("FROB-REF-802"));
+            assert_eq!(meter_outcome(&path, &env), "failed");
+            assert_eq!(*loaded.lock().unwrap(), vec![0, 1]);
+            assert_eq!(stepped_of(&path), 10);
+            let ledger = m0::open(&path).unwrap();
+            let run_id = format!("r:{digest}");
+            assert!(
+                ledger
+                    .get_committed(TableId::Run, run_id.as_bytes())
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                ledger
+                    .get_committed(
+                        TableId::Meta,
+                        m0::request_key("local", "fault-then-deadline")
+                            .unwrap()
+                            .as_bytes()
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        // 3. Multi-worker (workers=2, worlds=4): real load fault at world 1 beats later
+        //    admission expiry on worlds 2..3, preserves FROB-REF-802, never loads worlds 2..3.
+        //    Uses one Mutex of phase flags with bounded Condvar::wait_timeout_while so a
+        //    load_input error or spawn failure wakes the peer immediately instead of deadlocking.
+        {
+            #[derive(Default)]
+            struct Phase {
+                world0_loaded: bool,
+                world1_entered: bool,
+                world1_expired: bool,
+                aborted: bool,
+            }
+            const WAIT_LIMIT: Duration = Duration::from_secs(5);
+            let phase = (Mutex::new(Phase::default()), Condvar::new());
+            let abort_phase = || {
+                let (lock, cvar) = &phase;
+                lock.lock().unwrap().aborted = true;
+                cvar.notify_all();
+            };
+            let wait_for = |label: &'static str, pred: fn(&Phase) -> bool| -> Result<(), String> {
+                let (lock, cvar) = &phase;
+                let guard = lock.lock().unwrap();
+                let (guard, timeout) = cvar
+                    .wait_timeout_while(guard, WAIT_LIMIT, |p| !pred(p) && !p.aborted)
+                    .unwrap();
+                if pred(&guard) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "bounded handshake `{label}` failed (timed_out={}, aborted={}, world0_loaded={}, world1_entered={}, world1_expired={})",
+                        timeout.timed_out(),
+                        guard.aborted,
+                        guard.world0_loaded,
+                        guard.world1_entered,
+                        guard.world1_expired,
+                    ))
+                }
+            };
+
+            let path = store();
+            let body = r#"{"design":"quadruped-12","hold":"home","tier":"batch-cpu","worlds":4,"seconds":"0.02","seed":"101","workers":2}"#;
+            let loaded = Mutex::new(Vec::new());
+            let handshake_err = Mutex::new(None::<String>);
+            let (_, env) = run_metered(
+                &path,
+                body,
+                "mw-fault-over-deadline",
+                &|_, _| {},
+                &|plan, control, i, d| {
+                    loaded.lock().unwrap().push(i);
+                    if i == 0 {
+                        let input = match load_input(plan, i, d) {
+                            Ok(input) => input,
+                            Err(err) => {
+                                abort_phase();
+                                return Err(err);
+                            }
+                        };
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().world0_loaded = true;
+                            cvar.notify_all();
+                        }
+                        if let Err(msg) = wait_for("world-0-wait-world-1-expired", |p| {
+                            p.world1_entered && p.world1_expired
+                        }) {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                            return Err(unmapped("world-0 handshake timeout"));
+                        }
+                        return Ok(input);
+                    }
+                    if i == 1 {
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().world1_entered = true;
+                            cvar.notify_all();
+                        }
+                        if let Err(msg) =
+                            wait_for("world-1-wait-world-0-loaded", |p| p.world0_loaded)
+                        {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                            return Err(unmapped("world-1 handshake timeout"));
+                        }
+                        control.expire_now();
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().world1_expired = true;
+                            cvar.notify_all();
+                        }
+                        return Err(bad_input(
+                            "design",
+                            "earlier-world-1-fault",
+                            "a valid scene",
+                        ));
+                    }
+                    load_input(plan, i, d)
+                },
+            );
+            if let Some(msg) = handshake_err.lock().unwrap().take() {
+                panic!("concurrent handshake failed: {msg}");
+            }
+            assert_eq!(env.exit().code(), 3);
+            assert_eq!(env.refusal().map(|r| r.code.as_str()), Some("FROB-REF-802"));
+            assert_eq!(meter_outcome(&path, &env), "failed");
+            let seen = loaded.lock().unwrap();
+            assert!(!seen.contains(&2));
+            assert!(!seen.contains(&3));
+            assert_eq!(stepped_of(&path), 0);
+        }
+
+        // 4. Ordinary caller cancellation (!admission_expired): loads all 3 worlds and
+        //    preserves canonical address order, initial_digest == terminal_digest, and replay.
+        {
+            let path = store();
+            let body = r#"{"design":"quadruped-12","hold":"home","tier":"batch-cpu","worlds":3,"seconds":"0.02","seed":"101","workers":2}"#;
+            let loaded = Mutex::new(Vec::new());
+            let (_, env) = run_metered(
+                &path,
+                body,
+                "caller-cancel-digests",
+                &|cx, _| cx.cancel(),
+                &|plan, _, i, d| {
+                    loaded.lock().unwrap().push(i);
+                    load_input(plan, i, d)
+                },
+            );
+            assert_eq!(env.exit().code(), 2);
+            assert_eq!(meter_outcome(&path, &env), "cancelled");
+            assert_eq!(stepped_of(&path), 0);
+            let mut seen = loaded.lock().unwrap().clone();
+            seen.sort_unstable();
+            assert_eq!(seen, vec![0, 1, 2]);
+            let Outcome::Completed { result, .. } = env.outcome() else {
+                panic!("expected cancelled completed-with-findings envelope");
+            };
+            verify_replay(&Tree::parse(body.as_bytes()).unwrap(), result.tree()).unwrap();
+            let rows = result
+                .tree()
+                .get("batch")
+                .and_then(|b| b.get("rows"))
+                .and_then(Tree::as_array)
+                .unwrap();
+            assert_eq!(rows.len(), 3);
+            for (world, row) in rows.iter().enumerate() {
+                assert_eq!(
+                    row.get("world").and_then(Tree::as_int53),
+                    Some(world as i64)
+                );
+                assert_eq!(row.get("status").and_then(Tree::as_str), Some("cancelled"));
+                assert_eq!(row.get("steps").and_then(Tree::as_int53), Some(0));
+                assert_eq!(row.get("initial_digest"), row.get("terminal_digest"));
+            }
+        }
+
+        // 5. Two-worker concurrent mid-batch expiry against BOTH active workers: both workers
+        //    load worlds 0 and 1 before entering step_world; atomic ExpireAfterCancelPolls(6)
+        //    guarantees exact delta of 5 completed steps across both workers, never loads 2..3.
+        {
+            #[derive(Default)]
+            struct Phase {
+                loaded: [bool; 2],
+                aborted: bool,
+            }
+            const WAIT_LIMIT: Duration = Duration::from_secs(5);
+            let phase = (Mutex::new(Phase::default()), Condvar::new());
+            let abort_phase = || {
+                let (lock, cvar) = &phase;
+                lock.lock().unwrap().aborted = true;
+                cvar.notify_all();
+            };
+            let wait_both_loaded = |who: usize| -> Result<(), String> {
+                let (lock, cvar) = &phase;
+                let guard = lock.lock().unwrap();
+                let (guard, timeout) = cvar
+                    .wait_timeout_while(guard, WAIT_LIMIT, |p| {
+                        !(p.loaded[0] && p.loaded[1]) && !p.aborted
+                    })
+                    .unwrap();
+                if guard.loaded[0] && guard.loaded[1] {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "2-worker concurrent load handshake (worker {who}) failed (timed_out={}, aborted={}, loaded={:?})",
+                        timeout.timed_out(),
+                        guard.aborted,
+                        guard.loaded,
+                    ))
+                }
+            };
+
+            let path = store();
+            let body = r#"{"design":"quadruped-12","hold":"home","tier":"batch-cpu","worlds":4,"seconds":"0.02","seed":"101","workers":2}"#;
+            let loaded = Mutex::new(Vec::new());
+            let handshake_err = Mutex::new(None::<String>);
+            let (digest, env) = run_metered(
+                &path,
+                body,
+                "mw-two-workers-exact-5",
+                &|_, control| control.set_expire_after_cancel_polls(6),
+                &|plan, _, i, d| {
+                    loaded.lock().unwrap().push(i);
+                    let input = match load_input(plan, i, d) {
+                        Ok(input) => input,
+                        Err(err) => {
+                            abort_phase();
+                            return Err(err);
+                        }
+                    };
+                    if i < 2 {
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().loaded[i] = true;
+                            cvar.notify_all();
+                        }
+                        if let Err(msg) = wait_both_loaded(i) {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                            return Err(unmapped("2-worker concurrent load handshake timeout"));
+                        }
+                    }
+                    Ok(input)
+                },
+            );
+            if let Some(msg) = handshake_err.lock().unwrap().take() {
+                panic!("concurrent handshake failed: {msg}");
+            }
+            assert_eq!(env.exit().code(), 4);
+            assert_eq!(env.refusal().map(|r| r.code.as_str()), Some("FROB-REF-702"));
+            assert_eq!(meter_outcome(&path, &env), "timed-out");
+            assert_eq!(stepped_of(&path), 5);
+            let mut seen = loaded.lock().unwrap().clone();
+            seen.sort_unstable();
+            assert_eq!(seen, vec![0, 1]);
+            let ledger = m0::open(&path).unwrap();
+            let run_id = format!("r:{digest}");
+            assert!(
+                ledger
+                    .get_committed(TableId::Run, run_id.as_bytes())
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                ledger
+                    .get_committed(
+                        TableId::Meta,
+                        m0::request_key("local", "mw-two-workers-exact-5")
+                            .unwrap()
+                            .as_bytes(),
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        // 6. Reversed-index 2-worker regression (SilverBadger #57062): world 0 completes 10 steps,
+        //    lower index 1 returns BudgetExpired before load_input(1), while higher index 2
+        //    materializes a real FROB-REF-802 load fault. Even though 1 < 2 makes RefereeBatch
+        //    return BudgetExpired, sim_run/batch.rs preserves the real FROB-REF-802 fault and
+        //    world 0's exact 10 completed steps, and never loads worlds 1 or 3.
+        {
+            #[derive(Default)]
+            struct Phase {
+                world1_before_check: bool,
+                world2_expired: bool,
+                aborted: bool,
+            }
+            const WAIT_LIMIT: Duration = Duration::from_secs(5);
+            let phase = (Mutex::new(Phase::default()), Condvar::new());
+            let abort_phase = || {
+                let (lock, cvar) = &phase;
+                lock.lock().unwrap().aborted = true;
+                cvar.notify_all();
+            };
+            let wait_for = |label: &'static str, pred: fn(&Phase) -> bool| -> Result<(), String> {
+                let (lock, cvar) = &phase;
+                let guard = lock.lock().unwrap();
+                let (guard, timeout) = cvar
+                    .wait_timeout_while(guard, WAIT_LIMIT, |p| !pred(p) && !p.aborted)
+                    .unwrap();
+                if pred(&guard) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "reversed-index handshake `{label}` failed (timed_out={}, aborted={}, world1_before_check={}, world2_expired={})",
+                        timeout.timed_out(),
+                        guard.aborted,
+                        guard.world1_before_check,
+                        guard.world2_expired,
+                    ))
+                }
+            };
+
+            let path = store();
+            let body = r#"{"design":"quadruped-12","hold":"home","tier":"batch-cpu","worlds":4,"seconds":"0.02","seed":"101","workers":2}"#;
+            let loaded = Mutex::new(Vec::new());
+            let handshake_err = Mutex::new(None::<String>);
+            let (digest, env) = run_metered_guarded(
+                &path,
+                body,
+                "mw-lower-budget-higher-fault",
+                &|_, _| {},
+                &|_, i| {
+                    if i == 1 {
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().world1_before_check = true;
+                            cvar.notify_all();
+                        }
+                        if let Err(msg) =
+                            wait_for("world-1-wait-world-2-expired", |p| p.world2_expired)
+                        {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                        }
+                    }
+                },
+                &|plan, control, i, d| {
+                    loaded.lock().unwrap().push(i);
+                    if i == 0 {
+                        return match load_input(plan, i, d) {
+                            Ok(input) => Ok(input),
+                            Err(err) => {
+                                abort_phase();
+                                Err(err)
+                            }
+                        };
+                    }
+                    if i == 2 {
+                        if let Err(msg) = wait_for("world-2-wait-world-1-before-check", |p| {
+                            p.world1_before_check
+                        }) {
+                            abort_phase();
+                            *handshake_err.lock().unwrap() = Some(msg);
+                            return Err(unmapped("world-2 handshake timeout"));
+                        }
+                        control.expire_now();
+                        {
+                            let (lock, cvar) = &phase;
+                            lock.lock().unwrap().world2_expired = true;
+                            cvar.notify_all();
+                        }
+                        return Err(bad_input("design", "higher-index-2-fault", "a valid scene"));
+                    }
+                    load_input(plan, i, d)
+                },
+            );
+            if let Some(msg) = handshake_err.lock().unwrap().take() {
+                panic!("concurrent handshake failed: {msg}");
+            }
+            assert_eq!(env.exit().code(), 3);
+            assert_eq!(env.refusal().map(|r| r.code.as_str()), Some("FROB-REF-802"));
+            assert_eq!(meter_outcome(&path, &env), "failed");
+            assert_eq!(stepped_of(&path), 10);
+            let mut seen = loaded.lock().unwrap().clone();
+            seen.sort_unstable();
+            assert_eq!(seen, vec![0, 2]);
+            let ledger = m0::open(&path).unwrap();
+            let run_id = format!("r:{digest}");
+            assert!(
+                ledger
+                    .get_committed(TableId::Run, run_id.as_bytes())
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                ledger
+                    .get_committed(
+                        TableId::Meta,
+                        m0::request_key("local", "mw-lower-budget-higher-fault")
+                            .unwrap()
+                            .as_bytes(),
+                    )
+                    .unwrap()
+                    .is_none()
             );
         }
     }

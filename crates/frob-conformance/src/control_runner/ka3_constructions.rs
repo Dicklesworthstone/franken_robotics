@@ -25,7 +25,7 @@ use crate::compendium::{
     },
     d7::{self, Robustness},
     rat::{
-        Mat3, Vec3, dot3, hat3, mat3_diag, mat3_eye, mat3_inv, mat3_mul, mat3_scale, mat3_sub,
+        Mat3, Rat, Vec3, dot3, hat3, mat3_diag, mat3_eye, mat3_inv, mat3_mul, mat3_scale, mat3_sub,
         mat3_vec, mat3_zero, mat6_eye, mat6_from_blocks, mat6_mul, outer3, r, ri, vec3_neg,
     },
 };
@@ -574,45 +574,135 @@ fn eval_ka_174(text: &str) -> ControlEval {
     }
 }
 
-/// KA-175 (C-36): Chaplygin sleigh preserves energy while linear momentum direction turns;
-/// applying the holonomic C-04 linear-momentum test rejects a valid step.
-fn eval_ka_175(text: &str) -> ControlEval {
-    let planted = parse_planted!(text, "KA-175");
-    let (m, inertia, a) = (2.0_f64, 0.5_f64, 0.3_f64);
-    let i_eff = inertia + m * a * a;
-    let mut v = 1.0_f64;
-    let mut w = 1.5_f64;
-    let mut theta = 0.0_f64;
-    let dt = 0.001_f64;
-    let e0 = 0.5 * m * v * v + 0.5 * i_eff * w * w;
-    let px0 = m * v * theta.cos();
-    let py0 = m * v * theta.sin();
-    let rhs = |vv: f64, ww: f64| (a * ww * ww, -(m * a * vv * ww) / i_eff, ww);
-    for _ in 0..500 {
-        let (k1v, k1w, k1t) = rhs(v, w);
-        let (k2v, k2w, k2t) = rhs(v + 0.5 * dt * k1v, w + 0.5 * dt * k1w);
-        let (k3v, k3w, k3t) = rhs(v + 0.5 * dt * k2v, w + 0.5 * dt * k2w);
-        let (k4v, k4w, k4t) = rhs(v + dt * k3v, w + dt * k3w);
-        v += (dt / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
-        w += (dt / 6.0) * (k1w + 2.0 * k2w + 2.0 * k3w + k4w);
-        theta += (dt / 6.0) * (k1t + 2.0 * k2t + 2.0 * k3t + k4t);
+#[derive(Clone, Copy)]
+struct Sleigh {
+    mass: f64,
+    inertia: f64,
+    offset: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SleighState {
+    v: f64,
+    w: f64,
+    theta: f64,
+}
+
+impl Sleigh {
+    fn blade_inertia(self) -> f64 {
+        self.inertia + self.mass * self.offset.powi(2)
     }
-    let e1 = 0.5 * m * v * v + 0.5 * i_eff * w * w;
-    let rel_de = ((e1 - e0) / e0).abs();
-    let dp_spatial = ((m * v * theta.cos() - px0).hypot(m * v * theta.sin() - py0)) / (m * 1.0);
-    if planted && rel_de < 1e-9 && dp_spatial > 1e-2 {
+
+    fn energy(self, s: SleighState) -> f64 {
+        0.5 * (self.mass * s.v.powi(2) + self.blade_inertia() * s.w.powi(2))
+    }
+
+    // The blade point has zero lateral velocity. The centre of mass,
+    // displaced along the blade by a, has body velocity (v, a omega).
+    fn momentum(self, s: SleighState) -> [f64; 2] {
+        let (sin, cos) = s.theta.sin_cos();
+        let lateral = self.offset * s.w;
+        [
+            self.mass * (s.v * cos - lateral * sin),
+            self.mass * (s.v * sin + lateral * cos),
+        ]
+    }
+
+    // Independent reference for C-36. In the phase variable z,
+    // v/V = tanh(z), w/W = +/-sech(z), and integral sech(z) dz = atan(sinh(z)).
+    fn closed_form(self, initial: SleighState, t: f64) -> SleighState {
+        if self.offset == 0.0 || initial.w == 0.0 {
+            return SleighState {
+                theta: initial.theta + initial.w * t,
+                ..initial
+            };
+        }
+        let j = self.blade_inertia();
+        let speed = (2.0 * self.energy(initial) / self.mass).sqrt();
+        let radius = (j / self.mass).sqrt();
+        let z0 = (initial.v / (radius * initial.w.abs())).asinh();
+        let z = z0 + self.mass * self.offset * speed / j * t;
+        let sign = initial.w.signum();
+        SleighState {
+            v: speed * z.tanh(),
+            w: sign * (speed / radius) / z.cosh(),
+            theta: initial.theta
+                + sign * (radius / self.offset) * (z.sinh().atan() - z0.sinh().atan()),
+        }
+    }
+
+    fn integrate_ms(self, initial: SleighState, steps: usize) -> SleighState {
+        let SleighState {
+            mut v,
+            mut w,
+            mut theta,
+        } = initial;
+        let (m, a, i_eff) = (self.mass, self.offset, self.blade_inertia());
+        let dt = 0.001_f64;
+        let rhs = |vv: f64, ww: f64| (a * ww * ww, -(m * a * vv * ww) / i_eff, ww);
+        for _ in 0..steps {
+            let (k1v, k1w, k1t) = rhs(v, w);
+            let (k2v, k2w, k2t) = rhs(v + 0.5 * dt * k1v, w + 0.5 * dt * k1w);
+            let (k3v, k3w, k3t) = rhs(v + 0.5 * dt * k2v, w + 0.5 * dt * k2w);
+            let (k4v, k4w, k4t) = rhs(v + dt * k3v, w + dt * k3w);
+            v += (dt / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+            w += (dt / 6.0) * (k1w + 2.0 * k2w + 2.0 * k3w + k4w);
+            theta += (dt / 6.0) * (k1t + 2.0 * k2t + 2.0 * k3t + k4t);
+        }
+        SleighState { v, w, theta }
+    }
+}
+
+/// KA-175 (C-36). N10c-08 starts at rest along the blade, with nonzero
+/// momentum transverse to it. Only the C-04 plant demands constant momentum.
+fn eval_ka_175(text: &str) -> ControlEval {
+    let require_free_momentum = parse_planted!(text, "KA-175");
+    let sleigh = Sleigh {
+        mass: 1.0,
+        inertia: 0.5,
+        offset: 0.5,
+    };
+    let initial = SleighState {
+        v: 0.0,
+        w: 2.0,
+        theta: 0.0,
+    };
+    let state = sleigh.integrate_ms(initial, 1000);
+    let reference = sleigh.closed_form(initial, 1.0);
+    let e0 = sleigh.energy(initial);
+    let rel_de = ((sleigh.energy(state) - e0) / e0).abs();
+    let [x0, y0] = sleigh.momentum(initial);
+    let [x, y] = sleigh.momentum(state);
+    let [rx, ry] = sleigh.momentum(reference);
+    let dp = (x - x0).hypot(y - y0) / x0.hypot(y0);
+    let turn = (x0 * y - y0 * x).atan2(x0 * x + y0 * y);
+    let agrees = |value: f64, exact: f64| (value - exact).abs() <= 1e-3 * exact.abs();
+    let measurements = format!(
+        "v={:.6}, omega={:.6}, theta={:.6}, rel_dE={rel_de:.3e}, p0=({x0:.6},{y0:.6}), p1=({x:.6},{y:.6}), turn={turn:.6}, rel_dp={dp:.6}",
+        state.v, state.w, state.theta
+    );
+    if !(agrees(state.v, reference.v)
+        && agrees(state.w, reference.w)
+        && agrees(state.theta, reference.theta)
+        && agrees(x, rx)
+        && agrees(y, ry)
+        && rel_de < 1e-9
+        && turn.abs() > 1e-2
+        && dp.is_finite())
+    {
+        return ControlEval::BaselineFailed {
+            detail: format!("KA-175 sleigh failed the C-36 reference ({measurements})"),
+        };
+    }
+    if require_free_momentum && dp > 1e-2 {
         ControlEval::Failed {
             observed: format!(
-                "KA-175 fails: holonomic C-04 momentum test rejects energy-conserving Chaplygin sleigh step (rel_dE={rel_de:.3e}, |Delta p|={dp_spatial:.3e})"
+                "KA-175 fails: holonomic C-04 momentum test rejects energy-conserving Chaplygin sleigh step ({measurements})"
             ),
         }
-    } else if rel_de < 1e-9 {
-        ControlEval::DidNotFail {
-            detail: format!("Chaplygin sleigh conserved energy (rel_dE={rel_de:.3e})"),
-        }
     } else {
-        ControlEval::Stale {
-            detail: format!("Chaplygin integrator energy error too large: {rel_de:.3e}"),
+        ControlEval::DidNotFail {
+            detail: format!("Chaplygin sleigh conserved energy ({measurements})"),
         }
     }
 }
@@ -654,34 +744,84 @@ fn eval_ka_176(text: &str) -> ControlEval {
     }
 }
 
-/// KA-177 (C-36): Four fixed wheels — ideal lateral rows collapse yaw rate to omega = 0 vs cone-bounded rows.
+#[derive(Debug, PartialEq, Eq)]
+struct AxleStep {
+    lateral: Rat,
+    yaw: Rat,
+    front: Rat,
+    rear: Rat,
+}
+
+// N10c-08: the two wheels on each axle share one lateral row. For
+// v_y* = 0 the slips are opposite, and so are the required impulses.
+// The equal cone bounds therefore either both bind or both stay slack.
+fn solve_axles(yaw: &Rat, cap: Option<&Rat>) -> AxleStep {
+    let mass = ri(10);
+    let inertia = ri(1);
+    let a = r(3, 10);
+    // Solve A M^-1 A^T lambda = -A v* for A = [(1, a), (1, -a)].
+    let linear = ri(1) / mass.clone();
+    let angular = &(&a * &a) / &inertia;
+    let diagonal = &linear + &angular;
+    let off = &linear - &angular;
+    let det = &diagonal * &diagonal - &off * &off;
+    let solve_row = |slip: &Rat, other: &Rat| {
+        let required = &(&off * other - &diagonal * slip) / &det;
+        match cap {
+            Some(limit) => required.clamp(-limit, limit.clone()),
+            None => required,
+        }
+    };
+    let slip = &a * yaw;
+    let front = solve_row(&slip, &(-&slip));
+    let rear = solve_row(&(-&slip), &slip);
+    let lateral = (&front + &rear) / mass;
+    let delta_yaw = (a * (&front - &rear)) / inertia;
+    AxleStep {
+        lateral,
+        yaw: yaw + &delta_yaw,
+        front,
+        rear,
+    }
+}
+
+/// KA-177 (C-36). Removing the cone bounds changes the impulses, not the
+/// command, geometry or momentum update. The ideal yaw must vanish exactly.
 fn eval_ka_177(text: &str) -> ControlEval {
     let planted = parse_planted!(text, "KA-177");
-    // Four fixed wheels at longitudinal offsets x = +/-L (L = 0.25 m), half-track b = 0.20 m,
-    // differential drive command tau_cmd = 12 N*m, friction cap F_lat_max = mu * m * g / 4 = 10 N.
-    let half_len = 0.25_f64;
-    let yaw_inertia = 1.2_f64;
-    let tau_cmd = 12.0_f64;
-    let f_lat_max_per_wheel = 10.0_f64;
-    let dt = 0.1_f64;
-    let omega = if planted {
-        // Ideal nonholonomic rows enforce v_y + L*omega = 0 AND v_y - L*omega = 0 -> omega = 0.
-        0.0_f64
+    let command = ri(2);
+    let cap = r(1, 2) * r(4905, 100) * r(1, 100); // mu * N_axle * dt
+    let cone = solve_axles(&command, Some(&cap));
+    let reference = r(185_285, 100_000);
+    if !cone.lateral.is_zero()
+        || cone.front != -&cap
+        || cone.rear != cap
+        || (&cone.yaw - &reference).abs() > reference * r(1, 1_000_000_000)
+    {
+        return ControlEval::BaselineFailed {
+            detail: format!("KA-177 bounded axle solution disagrees with C-36 {cone:?}"),
+        };
+    }
+    let step = if planted {
+        solve_axles(&command, None)
     } else {
-        // Cone-bounded lateral multipliers saturate at +/- F_lat_max per wheel (4 * L * F_lat_max = 10 N*m < 12 N*m).
-        let tau_resist = 4.0 * half_len * f_lat_max_per_wheel;
-        let net_tau = (tau_cmd - tau_resist).max(0.0);
-        (net_tau / yaw_inertia) * dt
+        cone
     };
-    if omega.abs() < 1e-9 {
+    let impulses = format!("front={}, rear={} N s", step.front, step.rear);
+    if step.yaw.is_zero() && step.lateral.is_zero() && step.front == -&step.rear && step.rear > cap
+    {
         ControlEval::Failed {
             observed: format!(
-                "KA-177 fails: all_wheels_ideal collapses four-wheel skid-steer yaw rate to omega = {omega:.0}"
+                "KA-177 fails: all_wheels_ideal collapses four-wheel skid-steer yaw rate to omega = {} ({impulses})",
+                step.yaw
             ),
         }
     } else {
         ControlEval::DidNotFail {
-            detail: format!("cone-bounded skid-steer base turns with omega = {omega:.4} rad/s"),
+            detail: format!(
+                "skid-steer omega = {:.5} rad/s ({impulses})",
+                step.yaw.to_f64()
+            ),
         }
     }
 }
@@ -906,6 +1046,153 @@ fn eval_ka_186(text: &str) -> ControlEval {
     } else {
         ControlEval::DidNotFail {
             detail: format!("thermal entropy production non-negative (sigma={sigma:.5} W/K)"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod rolling_controls {
+    use super::*;
+    use crate::control_runner::{ControlRunnerConfig, evaluate_control_default, expect_matches};
+    use crate::tiers::Milestone;
+    use frob_core::testkit::registry::Controls;
+
+    fn close(value: f64, target: f64) {
+        assert!((value - target).abs() < 1e-11, "{value} vs {target}");
+    }
+
+    #[test]
+    fn sleigh_momentum_turns_from_a_transverse_start() {
+        let body = Sleigh {
+            mass: 1.0,
+            inertia: 0.5,
+            offset: 0.5,
+        };
+        let start = SleighState {
+            v: 0.0,
+            w: 2.0,
+            theta: 0.0,
+        };
+        assert_eq!(body.momentum(start), [0.0, 1.0]);
+        close(body.energy(start), 1.5);
+        // Independent Taylor integration of the two ODEs, 1 ms for one second.
+        for end in [body.integrate_ms(start, 1000), body.closed_form(start, 1.0)] {
+            close(end.v, 1.419_078_389_325_574);
+            close(end.w, 1.146_715_032_865_116_8);
+            close(end.theta, 1.663_112_267_740_495_7);
+            close(body.energy(end), 1.5);
+            let [x, y] = body.momentum(end);
+            close(x, -0.701_733_670_119_424_9);
+            close(y, 1.360_180_933_891_259_4);
+            close((-x).atan2(y), 0.476_296_027_926_495_6);
+        }
+    }
+
+    #[test]
+    fn sleigh_rotates_both_velocity_components_at_nonzero_heading() {
+        let body = Sleigh {
+            mass: 2.0,
+            inertia: 0.5,
+            offset: 0.3,
+        };
+        let start = SleighState {
+            v: 1.0,
+            w: 1.5,
+            theta: std::f64::consts::FRAC_PI_2,
+        };
+        let [x, y] = body.momentum(start);
+        close(x, -0.9);
+        close(y, 2.0);
+        for end in [body.integrate_ms(start, 500), body.closed_form(start, 0.5)] {
+            close(end.v, 1.217_300_590_113_030_3);
+            close(end.w, 0.912_622_712_635_963_1);
+            close(end.theta - start.theta, 0.595_746_356_378_916_4);
+            close(body.energy(end), body.energy(start));
+            let [x, y] = body.momentum(end);
+            close(x, -1.819_362_787_031_185);
+            close(y, 1.707_934_083_490_078_7);
+        }
+    }
+
+    #[test]
+    fn skid_steer_solves_both_rows_and_saturates_only_above_the_cone() {
+        let cap = r(981, 4000);
+        for command in [ri(2), ri(-2), ri(0), r(1, 10), r(13, 4)] {
+            let ideal = solve_axles(&command, None);
+            assert!(ideal.lateral.is_zero() && ideal.yaw.is_zero());
+            assert_eq!(ideal.front, -&ideal.rear);
+            assert_eq!(&ideal.rear * &r(3, 5), command);
+            let cone = solve_axles(&command, Some(&cap));
+            assert!(cone.lateral.is_zero());
+            assert_eq!(cone.front, -&cone.rear);
+            if ideal.rear.abs() <= cap {
+                assert_eq!(cone, ideal);
+            } else {
+                assert_eq!(cone.rear.abs(), cap);
+                assert_eq!(cone.rear.is_neg(), command.is_neg());
+                assert_eq!(&command - &cone.yaw, &cone.rear * &r(3, 5));
+            }
+        }
+        assert_eq!(solve_axles(&ri(2), Some(&cap)).yaw, r(37_057, 20_000));
+        assert_eq!(solve_axles(&ri(2), Some(&ri(4))), solve_axles(&ri(2), None));
+    }
+
+    #[test]
+    fn registered_rolling_controls_report_the_solved_values_and_reject_wrong_fixtures() {
+        let root = crate::reasons::workspace_root();
+        let (controls, _) = Controls::load(&root).unwrap();
+        let config = ControlRunnerConfig::new(root.clone(), Milestone::M1);
+        for (id, seed, leaf, planted_detail, clean_detail) in [
+            (
+                "NC-1443",
+                "KA-175",
+                "ka_175",
+                "p0=(0.000000,1.000000), p1=(-0.701734,1.360181), turn=0.476296",
+                "v=1.419078, omega=1.146715, theta=1.663112",
+            ),
+            (
+                "NC-1445",
+                "KA-177",
+                "ka_177",
+                "omega = 0 (front=-10/3, rear=10/3 N s)",
+                "omega = 1.85285 rad/s (front=-981/4000, rear=981/4000 N s)",
+            ),
+        ] {
+            let ctrl = controls.get(id).unwrap();
+            assert_eq!(ctrl.seed, seed);
+            assert!(ctrl.gate.iter().any(|g| g == "GATE-TRAC-01"));
+            assert_eq!(
+                ctrl.target,
+                format!("frob-conformance::control_runner::ka3_constructions::{leaf}")
+            );
+            let eval = evaluate_control_default(ctrl, "GATE-TRAC-01", &config);
+            let ControlEval::Failed { observed } = eval else {
+                panic!("{id} expected the registered failure, got {eval:?}");
+            };
+            assert!(expect_matches(&ctrl.expect, &observed));
+            assert!(
+                observed.starts_with(&ctrl.expect) && observed.contains(planted_detail),
+                "{id} {observed}"
+            );
+
+            let text =
+                std::fs::read_to_string(root.join(ctrl.fixture.as_deref().unwrap())).unwrap();
+            let clean = text.replace("mode = \"planted\"", "mode = \"clean\"");
+            let twin = evaluate(&root, leaf, &clean);
+            let ControlEval::DidNotFail { detail } = twin else {
+                panic!("{id} clean twin failed {twin:?}");
+            };
+            assert!(detail.contains(clean_detail), "{id} {detail}");
+            for wrong in [
+                text.replace(seed, "KA-176"),
+                text.replace("planted", "unknown"),
+                "mode = [".to_owned(),
+            ] {
+                assert!(matches!(
+                    evaluate(&root, leaf, &wrong),
+                    ControlEval::Stale { .. }
+                ));
+            }
         }
     }
 }

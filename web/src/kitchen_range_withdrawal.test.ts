@@ -18,7 +18,9 @@ interface StoppedPan {
   to: RigidPose;
   part: number;
   wall: number;
+  potZ: number;
   gap: number;
+  seatedWithinMm?: number;
 }
 
 const scenes: StoppedPan[] = [
@@ -28,21 +30,31 @@ const scenes: StoppedPan[] = [
       q: [-.0031698335867156174, -.0076093092729528355, .018468830235296524, .9997954555193582]},
     to: {p: [14.44223033736895, 8.922784342135023, 1.0178709892102422],
       q: [-.023999736954769604, -.03997414275301999, .018237610257627684, .9987459487323861]},
-    part: 6, wall: 281, gap: .0007429161606086709,
+    part: 6, wall: 280, potZ: .918, gap: .00074703158897637, seatedWithinMm: .001,
   },
   {
+    // Tick 41187 predates both the grate fix and the open-loop handle (whose 10 mm crossbar sits 15 mm
+    // below the former solid tab top at 0.233 m); replay at that recorded handle height (d6636bcb).
     name: "30 Hz ordinary browser hotel", stance: [13.736143220525758, 8.675769808203198],
     from: {p: [14.416443927464693, 8.904032840927623, .9682867771239085],
       q: [-.00146432896631421, -.004579644885676859, .017062381294278117, .9998428665235194]},
     to: {p: [14.408970268934926, 8.90808857205711, 1.020659316001698],
       q: [-.016669564177674193, -.04680818446517927, .01715151424533809, .998617516898383]},
-    part: 2, wall: 288, gap: .0007483391122527193,
+    part: 2, wall: 280, potZ: .918 + .015, gap: .0007304109613045274,
   },
 ];
 const yaw = -2.0510342851533115e-10, tolerance = .025, pan = "pasta-pan";
 let world: SpatialContactWorld, props: MealProps, parts: SolidShape[], floor: KitchenWalkMap, parked: FittedCookware[];
+let potSeat: RigidPose;
 let seatedPot: ReturnType<SpatialContactWorld["fixtureSolids"]>;
 let heightAboveGrate: number;
+
+function placePastaPot(z: number) {
+  world.detachVessel("stockpot-pasta", {p: [potSeat.p[0], potSeat.p[1], z], q: potSeat.q});
+  parked = world.fixtureIds().flatMap(id => world.fixtureSolids(id).map(({solid, aabb: b}) => ({
+    id, solid, min_m: [b[0]!, b[1]!, b[2]!], max_m: [b[3]!, b[4]!, b[5]!],
+  })));
+}
 
 beforeAll(async () => {
   const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
@@ -63,20 +75,18 @@ beforeAll(async () => {
     const seat = kitchenLocalPoseFromThreeMatrix(pot.matrixWorld);
     world.detachVessel(id, seat);
     if (id === "stockpot-pasta") {
-      // The captured stops predate the grate fix. Keep today's fitted steel
-      // for comparison, then replay against the original 4 mm hover.
+      // The captured stops predate the grate fix and open-loop handle lowering. Keep today's
+      // fitted steel for comparison, then replay each stop against its recorded obstacle height.
+      potSeat = seat;
       heightAboveGrate = seat.p[2] - stations.pasta.work[2];
       seatedPot = world.fixtureSolids("vessel:" + id);
-      world.detachVessel(id, {p: [seat.p[0], seat.p[1], .918], q: seat.q});
     }
   }
   const beans = props.cargo.get("beans")!;
   world.registerAgent(vesselAgentDef("beans", [0, 0, 0], visibleSolids(beans)));
   // The independent range motor trace measured the parked bean carrier at this supported pose.
   world.detachVessel("beans", {p: [14.560816212, 8.563001745, .914716185], q: [0, 0, 0, 1]});
-  parked = world.fixtureIds().flatMap(id => world.fixtureSolids(id).map(({solid, aabb: b}) => ({
-    id, solid, min_m: [b[0]!, b[1]!, b[2]!], max_m: [b[3]!, b[4]!, b[5]!],
-  })));
+  placePastaPot(.918);
   parts = visibleSolids(props.cargo.get(pan)!);
   world.registerAgent(vesselAgentDef(pan, [0, 0, 0], parts));
 });
@@ -101,15 +111,17 @@ function sweep(from: RigidPose, to: RigidPose) {
 
 test("seating the pasta stockpot opens both recorded clearances while keeping the rim within 1 mm", () => {
   expect(heightAboveGrate).toBeCloseTo(0, 10);
-  for (const {part, from, wall, gap} of scenes) {
+  for (const {part, from, wall, gap, seatedWithinMm} of scenes) {
     const steel = seatedPot.find(s => s.shape === wall)!.solid;
     const seated = solidGap(parts[part]!, from, steel, null).gap;
     expect(seated).toBeGreaterThan(gap);
-    expect(seated).toBeLessThan(.001);
+    if (seatedWithinMm !== undefined) expect(seated).toBeLessThan(seatedWithinMm);
+    else expect(seated).toBeGreaterThan(.010);
   }
 });
 
 for (const scene of scenes) test(scene.name + " opens the fitted stockpot contact while retaining docking clearance", () => {
+  placePastaPot(scene.potZ);
   const {stance, from: pose, to, part, wall, gap} = scene, load = loadBounds(pose);
   const piece = world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === wall)!.solid;
   expect(solidGap(parts[part]!, pose, piece, null).gap).toBeCloseTo(gap, 10);
@@ -138,6 +150,7 @@ for (const scene of scenes) test(scene.name + " opens the fitted stockpot contac
 });
 
 test("another parked object across the separating waypoint still closes the departure", () => {
+  placePastaPot(scenes[0]!.potZ);
   const {stance, from: pose} = scenes[0]!, load = loadBounds(pose), rim = load.min_m[1] - .012;
   const blocker: FittedCookware = {
     id: "parked-carrier", min_m: [load.min_m[0] - .10, rim - .01, load.min_m[2]],
@@ -152,6 +165,7 @@ test("another parked object across the separating waypoint still closes the depa
 });
 
 test("a stopped loaded wrist can take a straight backstep after the settled hotel clears the cookware", () => {
+  placePastaPot(.918);
   // One cold 30 Hz shift, 2.133 s apart. The robot held its root while its wrist
   // settled relative to both the stockpot and the seated drain basket.
   const stance: FloorPoint = [13.748731734080204,8.672024687803315];
@@ -161,10 +175,10 @@ test("a stopped loaded wrist can take a straight backstep after the settled hote
   const settled: RigidPose = {p:[14.436565700452366,8.860843073643899,.9625449612130496],
     q:[-.00030222941949753496,-.0015195541456656239,-.001749950554693124,.999997268639086]};
   const stockpot = world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 280)!.solid;
-  expect(solidGap(parts[6]!, stopped, stockpot, null).gap).toBeCloseTo(.000668392483, 8);
+  expect(solidGap(parts[6]!, stopped, stockpot, null).gap).toBeCloseTo(.000684683476, 8);
   const seated = seatedPot.find(s => s.shape === 280)!.solid;
   const seatedGap = solidGap(parts[6]!, stopped, seated, null).gap;
-  expect(seatedGap).toBeGreaterThan(.000668392483);
+  expect(seatedGap).toBeGreaterThan(.000684683476);
   expect(seatedGap).toBeLessThan(.001);
   expect(loadedRangeExit(stance,heading,distances,loadBounds(stopped),parked,tolerance,floor,world.skin)).toBeUndefined();
   const load = loadBounds(settled);

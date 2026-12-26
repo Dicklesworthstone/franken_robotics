@@ -50,6 +50,17 @@ class TactileArraysHostTests(unittest.TestCase):
         self.assertEqual(decide_tactile_arrays("TASK-1", 0.95, 0.70, 0.30)[0], "fallback")
         self.assertEqual(decide_tactile_arrays("TASK-1", 0.95, 0.70, 0.20)[0], "fund")
 
+    def test_nonfinite_and_negative_metrics_fail_closed(self) -> None:
+        for taxel, resultant, cost in (
+            (float("nan"), 0.90, 0.10),
+            (0.95, float("nan"), 0.10),
+            (0.95, 0.70, float("nan")),
+            (float("inf"), 0.70, 0.10),
+            (0.95, 0.70, -0.05),
+        ):
+            decision, _ = decide_tactile_arrays("TASK-1", taxel, resultant, cost)
+            self.assertEqual(decision, "fallback")
+
 
 if __name__ == "__main__":
     unittest.main()

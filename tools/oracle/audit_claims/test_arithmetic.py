@@ -299,6 +299,31 @@ class ClaimAuditArithmeticTests(unittest.TestCase):
                 f"expected C035 affected_beads failure, got {report['errors']}",
             )
 
+    def test_review_log_zero_partially_supported_preserved(self) -> None:
+        """Zero count for partially-supported must not fall through `or` to None."""
+        from tools.oracle.audit_claims.validate import validate_review_log_round
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rl = Path(tmp) / "review_log.toml"
+            rl.write_text(
+                '[[round]]\n'
+                'n = 42\n'
+                'by = "N00-31"\n'
+                'examined = "N00-31 claims"\n'
+                'findings = "12 confirmed, 0 partially-supported, 4 hypothesis-grade, 1 rejected, 1 non-material"\n',
+                encoding="utf-8",
+            )
+            expected = {
+                "confirmed": 12,
+                "partially-supported": 0,
+                "hypothesis-grade": 4,
+                "rejected": 1,
+                "non-material": 1,
+            }
+            round_n, errs = validate_review_log_round(rl, expected)
+            self.assertEqual(round_n, 42)
+            self.assertEqual(errs, [])
+
 
 # Direct aliases matching the exact unit test names cited in N00-31's test plan.
 c053_scene_bytes = ClaimAuditArithmeticTests.test_c053_scene_bytes

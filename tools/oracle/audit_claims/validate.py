@@ -304,11 +304,13 @@ def validate_review_log_round(
         return None, ["review_log.toml has no round attributed to N00-31"]
     rec = n0031_rounds[-1]
     findings = str(rec.get("findings", ""))
+    ps_hyphen = _extract_count_before(findings, "partially-supported")
     parsed = {
         "confirmed": _extract_count_before(findings, "confirmed"),
         "partially-supported": (
-            _extract_count_before(findings, "partially-supported")
-            or _extract_count_before(findings, "partially supported")
+            ps_hyphen
+            if ps_hyphen is not None
+            else _extract_count_before(findings, "partially supported")
         ),
         "hypothesis-grade": _extract_count_before(findings, "hypothesis-grade"),
         "rejected": _extract_count_before(findings, "rejected"),

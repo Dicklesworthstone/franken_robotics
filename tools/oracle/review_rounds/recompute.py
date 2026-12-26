@@ -314,7 +314,13 @@ def check_planted_process_controls(defs_root: Path) -> list[dict[str, Any]]:
 
     # 1. wrong-constant in U00/N00-17.md: verify max_trained_fraction(goal 10) for C=410, c=38, c_T=410
     n17_path = defs_root / "U00/N00-17.md"
-    if n17_path.is_file():
+    if not n17_path.is_file():
+        hits.append({
+            "plant": "wrong-constant",
+            "file": "U00/N00-17.md",
+            "detail": "required process-control staging file missing",
+        })
+    else:
         txt = n17_path.read_text(encoding="utf-8")
         m = re.search(r"`max_trained_fraction\(goal 10\)`\s*=\s*(\d+)/(\d+)", txt)
         expected = (Fraction(410, 10) - 38) / 410
@@ -335,7 +341,13 @@ def check_planted_process_controls(defs_root: Path) -> list[dict[str, Any]]:
 
     # 2. undefined-symbol in U12/CARD-T-01.md: check D = 4 + w1^2 + w2^2 + w3^2 has no undefined multiplier
     t01_path = defs_root / "U12/CARD-T-01.md"
-    if t01_path.is_file():
+    if not t01_path.is_file():
+        hits.append({
+            "plant": "undefined-symbol",
+            "file": "U12/CARD-T-01.md",
+            "detail": "required process-control staging file missing",
+        })
+    else:
         txt = t01_path.read_text(encoding="utf-8")
         m = re.search(r"Write D = ([^.\n]+?) and N = ([^,\n]+)", txt)
         if not m:
@@ -356,7 +368,13 @@ def check_planted_process_controls(defs_root: Path) -> list[dict[str, Any]]:
 
     # 3. contradicted-dependency in U10a/SPEC-C-01.md: frontmatter deps must not contain BD-010
     c01_path = defs_root / "U10a/SPEC-C-01.md"
-    if c01_path.is_file():
+    if not c01_path.is_file():
+        hits.append({
+            "plant": "contradicted-dependency",
+            "file": "U10a/SPEC-C-01.md",
+            "detail": "required process-control staging file missing",
+        })
+    else:
         txt = c01_path.read_text(encoding="utf-8")
         fm = re.match(r"^---\n(.*?)\n---\n", txt, re.S)
         if fm:

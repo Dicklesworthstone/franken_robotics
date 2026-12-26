@@ -91,13 +91,8 @@ def _batch_read_files_at_commit(
                 out[p] = buf[pos : pos + size]
                 pos += size + 1  # trailing LF after blob payload
             if ok_parse and len(out) == len(unique_paths):
-                for p in unique_paths:
-                    if out[p] is None:
-                        disk_path = repo_root / p
-                        if disk_path.is_file():
-                            out[p] = disk_path.read_bytes()
                 return out
-            out.clear()
+        return {p: None for p in unique_paths}
     for p in unique_paths:
         disk_path = repo_root / p
         out[p] = disk_path.read_bytes() if disk_path.is_file() else None
@@ -149,7 +144,7 @@ def validate_external_review(
 
     stop_max_crit = doc.get("stop_rule_max_critical")
     stop_max_maj = doc.get("stop_rule_max_major")
-    if not isinstance(stop_max_crit, int) or not isinstance(stop_max_maj, int):
+    if type(stop_max_crit) is not int or type(stop_max_maj) is not int:
         errors.append("stop_rule_max_critical and stop_rule_max_major must be integers")
         stop_max_crit, stop_max_maj = 0, 3
 
@@ -167,15 +162,25 @@ def validate_external_review(
             errors.append("negative_control.executed_before_round must be 'B'")
         if not _independence_ok(str(nc.get("independence_statement", ""))):
             errors.append("negative_control.independence_statement missing author or non-authorship clause")
-        if len(plants) != planted_count or planted_count < 3:
-            errors.append(f"negative_control must declare >=3 plants matching planted_count (got {len(plants)} vs {planted_count})")
-        actual_caught = sum(1 for p in plants if p.get("caught") is True)
-        if actual_caught != caught_count:
-            errors.append(f"negative_control.caught_count ({caught_count}) != caught plants ({actual_caught})")
-        if caught_count < req_min or not nc.get("passed", False):
-            errors.append(f"pre-Round-B negative control failed: caught {caught_count} < required {req_min}")
+        if (
+            type(planted_count) is not int
+            or type(caught_count) is not int
+            or type(req_min) is not int
+        ):
+            errors.append("negative_control counts must be integers (not booleans)")
         else:
-            nc_passed = True
+            if req_min < 2:
+                errors.append(f"negative_control.required_min_caught must be >= 2 (got {req_min})")
+            if len(plants) != planted_count or planted_count < 3:
+                errors.append(f"negative_control must declare >=3 plants matching planted_count (got {len(plants)} vs {planted_count})")
+            actual_caught = sum(1 for p in plants if p.get("caught") is True)
+            if actual_caught != caught_count:
+                errors.append(f"negative_control.caught_count ({caught_count}) != caught plants ({actual_caught})")
+            effective_min = max(2, req_min)
+            if caught_count < effective_min or req_min < 2 or not (nc.get("passed") is True):
+                errors.append(f"pre-Round-B negative control failed: caught {caught_count} < required {effective_min}")
+            else:
+                nc_passed = True
 
     rounds = doc.get("round", [])
     prefetched_blobs: dict[str, bytes | None] = {}
@@ -346,27 +351,30 @@ def validate_external_review(
             errors.append(f"missing required external review round {req_code!r}")
 
     # Cross-check docs/provenance/review_log.toml rounds + LIM-04/LIM-05 standing
-    if check_review_log and rl_path.is_file():
-        rl_doc = tomllib.loads(rl_path.read_text(encoding="utf-8"))
-        rl_rounds_by_n = {r.get("n"): r for r in rl_doc.get("round", [])}
-        for rs in round_summaries:
-            rn = rs["review_log_round"]
-            if rn not in rl_rounds_by_n:
-                errors.append(f"review_log.toml missing linked round n={rn} for external Round {rs['code']}")
-            else:
-                rtxt = str(rl_rounds_by_n[rn].get("findings", ""))
-                want = (
-                    f"{rs['by_severity']['critical']} critical, "
-                    f"{rs['by_severity']['major']} major, "
-                    f"{rs['by_severity']['minor']} minor"
-                )
-                if want not in rtxt:
-                    errors.append(f"review_log.toml round {rn} findings text missing exact tally `{want}`")
-        limits_by_id = {l.get("id"): l for l in rl_doc.get("limits", [])}
-        for lid in ("LIM-04", "LIM-05"):
-            lim = limits_by_id.get(lid)
-            if not lim or lim.get("discharging_bead") != "standing" or lim.get("discharged_by") is not None:
-                errors.append(f"review_log.toml {lid} must remain standing")
+    if check_review_log:
+        if not rl_path.is_file():
+            errors.append(f"review_log.toml missing: {rl_path}")
+        else:
+            rl_doc = tomllib.loads(rl_path.read_text(encoding="utf-8"))
+            rl_rounds_by_n = {r.get("n"): r for r in rl_doc.get("round", [])}
+            for rs in round_summaries:
+                rn = rs["review_log_round"]
+                if rn not in rl_rounds_by_n:
+                    errors.append(f"review_log.toml missing linked round n={rn} for external Round {rs['code']}")
+                else:
+                    rtxt = str(rl_rounds_by_n[rn].get("findings", ""))
+                    want = (
+                        f"{rs['by_severity']['critical']} critical, "
+                        f"{rs['by_severity']['major']} major, "
+                        f"{rs['by_severity']['minor']} minor"
+                    )
+                    if want not in rtxt:
+                        errors.append(f"review_log.toml round {rn} findings text missing exact tally `{want}`")
+            limits_by_id = {l.get("id"): l for l in rl_doc.get("limits", [])}
+            for lid in ("LIM-04", "LIM-05"):
+                lim = limits_by_id.get(lid)
+                if not lim or lim.get("discharging_bead") != "standing" or lim.get("discharged_by") is not None:
+                    errors.append(f"review_log.toml {lid} must remain standing")
 
     recomp = run_recompute(defs_dir)
     if not recomp["ok"]:

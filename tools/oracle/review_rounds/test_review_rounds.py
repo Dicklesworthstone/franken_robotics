@@ -365,6 +365,58 @@ unit = "U00"
             hits = check_planted_process_controls(pdefs)
             self.assertTrue(any(h["plant"] == plant for h in hits), f"plant {plant} not caught: {hits}")
 
+    def test_fail_closed_forged_commit_missing_log_weak_nc_and_missing_defs(self) -> None:
+        from tools.oracle.review_rounds.validate import _batch_read_files_at_commit
+
+        # Forged commit in a git checkout must never fall back to reading working-tree files.
+        forged_blobs = _batch_read_files_at_commit(REPO_ROOT, "0" * 40, ["AGENTS.md"])
+        self.assertEqual(forged_blobs, {"AGENTS.md": None})
+
+        # Missing defs_root must fail closed rather than silently returning 0 hits.
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_defs = Path(tmp) / "no_defs"
+            empty_defs.mkdir()
+            rep_defs = run_all(empty_defs)
+            self.assertFalse(rep_defs["ok"])
+            self.assertEqual(len(rep_defs["planted_process_hits"]), 3)
+
+            # Missing review_log.toml when check_review_log=True must fail closed.
+            rep_missing_rl = validate_external_review(
+                REPO_ROOT,
+                review_log_toml=Path(tmp) / "nonexistent_review_log.toml",
+                check_digests=False,
+                check_review_log=True,
+            )
+            self.assertFalse(rep_missing_rl["ok"])
+            self.assertTrue(
+                any("review_log.toml missing" in e for e in rep_missing_rl["errors"]),
+                rep_missing_rl["errors"],
+            )
+
+            # Lowering required_min_caught below 2 or passing bool-as-int must fail closed.
+            ext_src = (REPO_ROOT / "docs/provenance/external_review.toml").read_text(encoding="utf-8")
+            weak_nc = (
+                ext_src
+                .replace("caught_count = 3", "caught_count = 0", 1)
+                .replace("required_min_caught = 2", "required_min_caught = 0", 1)
+                .replace("caught = true", "caught = false")
+            )
+            weak_path = Path(tmp) / "weak_nc.toml"
+            weak_path.write_text(weak_nc, encoding="utf-8")
+            rep_weak = validate_external_review(
+                REPO_ROOT, external_review_toml=weak_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_weak["ok"])
+            self.assertFalse(rep_weak["negative_control_passed"])
+
+            bool_int = ext_src.replace("stop_rule_max_critical = 0", "stop_rule_max_critical = true", 1)
+            bool_path = Path(tmp) / "bool_int.toml"
+            bool_path.write_text(bool_int, encoding="utf-8")
+            rep_bool = validate_external_review(
+                REPO_ROOT, external_review_toml=bool_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_bool["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

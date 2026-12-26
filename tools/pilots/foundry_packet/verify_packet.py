@@ -438,7 +438,60 @@ def polyhedral_mass_props(
     }
 
 
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _props_finite(props: Any) -> bool:
+    if not isinstance(props, dict):
+        return False
+    if not _is_finite_number(props.get("mass_kg")):
+        return False
+    if "volume_m3" in props and not _is_finite_number(props.get("volume_m3")):
+        return False
+    com = props.get("com_m")
+    inertia = props.get("inertia_kgm2")
+    if not isinstance(com, (list, tuple)) or len(com) != 3 or not all(_is_finite_number(v) for v in com):
+        return False
+    if not isinstance(inertia, (list, tuple)) or len(inertia) != 6 or not all(_is_finite_number(v) for v in inertia):
+        return False
+    return True
+
+
+def _max_rel(a: float, b: float) -> float:
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return math.inf
+    return a if a >= b else b
+
+
+def _json_safe(obj: Any) -> Any:
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_json_safe(v) for v in obj]
+    return obj
+
+
 def compare_props(ref: dict[str, Any], cand: dict[str, Any], length_ref: float) -> dict[str, float]:
+    if (
+        not _props_finite(ref)
+        or not _props_finite(cand)
+        or not _is_finite_number(length_ref)
+        or length_ref <= 0.0
+        or abs(ref["mass_kg"]) == 0.0
+        or any(abs(ref["inertia_kgm2"][i]) == 0.0 for i in range(3))
+    ):
+        return {
+            "mass_rel_diff": math.inf,
+            "com_abs_diff_m": math.inf,
+            "com_rel_diff": math.inf,
+            "inertia_rel_diff": math.inf,
+            "max_rel_diff": math.inf,
+        }
     mass_rel = abs(cand["mass_kg"] - ref["mass_kg"]) / abs(ref["mass_kg"])
     com_abs = math.sqrt(sum((a - b) ** 2 for a, b in zip(cand["com_m"], ref["com_m"])))
     ref_com_norm = math.sqrt(sum(v * v for v in ref["com_m"]))
@@ -446,22 +499,19 @@ def compare_props(ref: dict[str, Any], cand: dict[str, Any], length_ref: float) 
 
     inertia_rel = 0.0
     for i in range(3):
-        inertia_rel = max(
-            inertia_rel,
-            abs(cand["inertia_kgm2"][i] - ref["inertia_kgm2"][i]) / abs(ref["inertia_kgm2"][i]),
-        )
+        term = abs(cand["inertia_kgm2"][i] - ref["inertia_kgm2"][i]) / abs(ref["inertia_kgm2"][i])
+        inertia_rel = _max_rel(inertia_rel, term)
     off_scale = abs(ref["inertia_kgm2"][2])
     for i in range(3, 6):
-        inertia_rel = max(
-            inertia_rel,
-            abs(cand["inertia_kgm2"][i] - ref["inertia_kgm2"][i]) / off_scale,
-        )
+        term = abs(cand["inertia_kgm2"][i] - ref["inertia_kgm2"][i]) / off_scale
+        inertia_rel = _max_rel(inertia_rel, term)
+    max_rel = _max_rel(_max_rel(mass_rel, com_rel), inertia_rel)
     return {
         "mass_rel_diff": mass_rel,
         "com_abs_diff_m": com_abs,
         "com_rel_diff": com_rel,
         "inertia_rel_diff": inertia_rel,
-        "max_rel_diff": max(mass_rel, com_rel, inertia_rel),
+        "max_rel_diff": max_rel,
     }
 
 
@@ -690,13 +740,15 @@ def verify_packet(packet_dir: pathlib.Path, cards_dir: pathlib.Path, threshold: 
         "inertia_kgm2": [ixx_fac, ixx_fac, izz_fac, 0.0, 0.0, 0.0],
     }
 
+    if not _is_finite_number(threshold) or threshold < 0.0:
+        errors.append(f"invalid non-finite or negative threshold: {threshold!r}")
     mass_sec = sections.get("mass.json", {})
     recorded_model_mass = mass_sec.get("model_mass")
     mass_rel_diff_max = 0.0
     if recorded_model_mass is not None:
         m_diff = compare_props(analytic_ref, recorded_model_mass, length_m)
-        mass_rel_diff_max = max(mass_rel_diff_max, m_diff["max_rel_diff"])
-        if m_diff["max_rel_diff"] > threshold:
+        mass_rel_diff_max = _max_rel(mass_rel_diff_max, m_diff["max_rel_diff"])
+        if (not math.isfinite(m_diff["max_rel_diff"])) or m_diff["max_rel_diff"] > threshold:
             errors.append(
                 f"mass.json: model_mass differs from analytic model by {m_diff['max_rel_diff']:.3e} > {threshold:.1e}"
             )
@@ -743,13 +795,13 @@ def verify_packet(packet_dir: pathlib.Path, cards_dir: pathlib.Path, threshold: 
             if recorded_model_mass is not None
             else diff_vs_analytic
         )
-        fmt_max_rel = max(diff_vs_analytic["max_rel_diff"], diff_vs_recorded["max_rel_diff"])
-        mass_rel_diff_max = max(mass_rel_diff_max, fmt_max_rel)
+        fmt_max_rel = _max_rel(diff_vs_analytic["max_rel_diff"], diff_vs_recorded["max_rel_diff"])
+        mass_rel_diff_max = _max_rel(mass_rel_diff_max, fmt_max_rel)
 
         if len(tris) != expected_tris:
             errors.append(f"{rel}: triangle count {len(tris)} != expected {expected_tris}")
             record_mismatch(rel, "triangles", len(tris), expected_tris, [str(fpath)])
-        if fmt_max_rel > threshold:
+        if (not _props_finite(props)) or (not math.isfinite(fmt_max_rel)) or fmt_max_rel > threshold:
             errors.append(
                 f"{rel}: mass-property relative diff {fmt_max_rel:.6e} > {threshold:.1e} (volume_ratio={vol_ratio:.6e})"
             )
@@ -768,10 +820,21 @@ def verify_packet(packet_dir: pathlib.Path, cards_dir: pathlib.Path, threshold: 
                 )
 
         # Compare against per-format entry stored in mass.json.
-        rec_fmt = mass_sec.get("formats", {}).get(fmt)
-        if rec_fmt is not None:
+        formats_map = mass_sec.get("formats")
+        rec_fmt = formats_map.get(fmt) if isinstance(formats_map, dict) else None
+        if rec_fmt is None:
+            errors.append(f"mass.json: missing formats[{fmt}] entry")
+            record_mismatch(
+                rel,
+                f"mass.json[{fmt}]_missing",
+                None,
+                fmt,
+                [str(packet_dir / "mass.json")],
+            )
+        else:
             rec_diff = compare_props(rec_fmt, props, length_m)
-            if rec_diff["max_rel_diff"] > threshold:
+            mass_rel_diff_max = _max_rel(mass_rel_diff_max, rec_diff["max_rel_diff"])
+            if (not math.isfinite(rec_diff["max_rel_diff"])) or rec_diff["max_rel_diff"] > threshold:
                 errors.append(
                     f"{rel}: independent recomputation differs from mass.json[{fmt}] by {rec_diff['max_rel_diff']:.6e}"
                 )
@@ -824,7 +887,7 @@ def main() -> int:
     args = parser.parse_args()
 
     result = verify_packet(args.packet_dir, args.cards_dir, args.threshold)
-    print(json.dumps(result, sort_keys=True))
+    print(json.dumps(_json_safe(result), sort_keys=True, allow_nan=False))
     return 0 if result["ok"] else 1
 
 

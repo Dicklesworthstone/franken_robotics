@@ -72,6 +72,28 @@ class VerifyPacketTests(unittest.TestCase):
         self.assertEqual(card["kind"], "actuator")
         self.assertIsNone(verify_packet.has_price_key(card))
 
+    def test_nan_and_inf_props_fail_closed_and_json_safe(self) -> None:
+        import json
+        import math
+
+        ref = {
+            "volume_m3": 1.0e-3,
+            "mass_kg": 2.7,
+            "com_m": [0.0, 0.0, 0.0],
+            "inertia_kgm2": [1.0e-3, 1.0e-3, 2.0e-3, 0.0, 0.0, 0.0],
+        }
+        cand_nan_mass = dict(ref, mass_kg=float("nan"))
+        diff_mass = verify_packet.compare_props(ref, cand_nan_mass, 0.1)
+        self.assertFalse(math.isfinite(diff_mass["max_rel_diff"]))
+
+        cand_nan_inertia = dict(ref, inertia_kgm2=[float("nan"), 1.0e-3, 2.0e-3, 0.0, 0.0, 0.0])
+        diff_inertia = verify_packet.compare_props(ref, cand_nan_inertia, 0.1)
+        self.assertFalse(math.isfinite(diff_inertia["max_rel_diff"]))
+
+        self.assertFalse(math.isfinite(verify_packet._max_rel(0.0, float("nan"))))
+        encoded = json.dumps(verify_packet._json_safe(diff_mass), sort_keys=True, allow_nan=False)
+        self.assertIn('"max_rel_diff": null', encoded)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -281,6 +281,13 @@ def decide_tactile_arrays(
     """Frozen §20.5 / N20a-18 funding rule: withdrawn if no task, else fallback or fund."""
     if registering_task is None or not registering_task.strip():
         return ("withdrawn", NOT_DUE_REASON)
+    if (
+        not math.isfinite(taxel_accuracy)
+        or not math.isfinite(resultant_accuracy)
+        or not math.isfinite(added_cost_fraction)
+        or added_cost_fraction < 0.0
+    ):
+        return ("fallback", "non-finite or negative tactile-array decision metric")
     if added_cost_fraction > COST_FRACTION_LIMIT:
         return ("fallback", "added cost exceeds 25% of contact-and-sensing stage")
     if taxel_accuracy <= resultant_accuracy:

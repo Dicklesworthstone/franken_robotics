@@ -22,6 +22,8 @@ export interface KitchenMeasurements {
   carrotPieces: number;
   cutReceipt: string;
   range?: Readonly<Record<KettleSize, RangeHead>>;
+  /** Release the native range-burner `KitchenTwin` handle created by `withRangeBurners`. */
+  disposeRange?(): void;
   /** A shift scenario's multiple of the off-range vessels' lumped heat-loss coefficient (`withRangeBurners`). */
   potLossScale?: number;
   createApplianceTwin?(): KitchenTwinHandle;
@@ -160,6 +162,7 @@ export function withRangeBurners(measured: KitchenMeasurements, bindings: Kitche
   const power = scenario.burnerPowerScale ?? 1, loss = scenario.heatLossScale ?? 1;
   if (!(power > 0 && power <= 4 && loss > 0 && loss <= 3)) throw new RangeError("Pot heat scenario outside (0, 4] power, (0, 3] loss");
   const twin = new bindings.KitchenTwin();
+  let disposed = false;
   function head(fixtureId: string, diameterM: number, heightM: number): RangeHead {
     const fixture = assembly.fixtures.find(f => f.fixture_id === fixtureId)!;
     const fullInputW = rangeBurnerInputW(fixture) * power;
@@ -167,11 +170,19 @@ export function withRangeBurners(measured: KitchenMeasurements, bindings: Kitche
     // The assembly names no standing pilot input. Stainless emissivity is the source grade's 0.3.
     const index = twin.add_burner(fullInputW, 0, diameterM, roomK, pressurePa);
     const shape = { diameterM, heightM, emissivity: 0.3 * loss };
-    return { fullInputW, step: (pot, knob, dt) =>
-      stepPot(twin, knob === undefined ? undefined : index, knob ?? 0, dt, pot, shape, roomK - 273.15, pressurePa) };
+    return { fullInputW, step: (pot, knob, dt) => {
+      if (disposed) throw new Error("The range burners belong to a finished kitchen shift");
+      return stepPot(twin, knob === undefined ? undefined : index, knob ?? 0, dt, pot, shape, roomK - 273.15, pressurePa);
+    } };
   }
   try {
     return { ...measured, ...(loss === 1 ? {} : { potLossScale: loss }), createApplianceTwin: () => new bindings.KitchenTwin(),
+      disposeRange: () => {
+        if (!disposed) {
+          twin.free();
+          disposed = true;
+        }
+      },
       range: { "20qt": head("range-6b-1", 0.31, 0.259), "8qt": head("range-6b-2", 0.24, 0.179) } };
   } catch (error) {
     twin.free();

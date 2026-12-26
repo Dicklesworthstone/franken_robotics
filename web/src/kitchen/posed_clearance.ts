@@ -11,7 +11,7 @@ import {composePose, quatFromYaw, solidGap, transformPoint,
   type GapResult, type RigidPose, type SolidShape, type Vec3} from './spatial_contacts';
 import {BADAS_STEP_S, BADAS_STEPS, clearanceAndTtc, type FloorBox, type FloorDisc} from './safety_labels';
 import {ARCHETYPE_CATALOG} from './frankensim_physics';
-import {physicalFixtures, type FixtureMotion} from './moving_fixtures';
+import {includeMovingFixtures, physicalFixtures, type FixtureMotion} from './moving_fixtures';
 import type {KitchenAabb, RobotPacket} from './lie_fleet';
 
 /** Half the height of the vertical prism a floor footprint becomes [m]: far beyond anything in the kitchen. */
@@ -185,7 +185,7 @@ export function posedClearanceAndTtc(body: readonly PosedSolid[], vx: number, vy
       if (t > until) break;
       hit = bodyGap(body, circles, o, t);
     }
-    if (t > until || (out.ttc_s !== null && t >= out.ttc_s)) continue;
+    if (t > until || hit.gap > TOUCH_M || (out.ttc_s !== null && t >= out.ttc_s)) continue;
     out.ttc_s = t;
     out.ttc_with = o.id;
     out.ttc_speed_mps = o.after;
@@ -244,8 +244,9 @@ function floorVelocity(r: PacketBody): [number, number] {
 /** Both body models of one robot against the same floor geometry: its catalog disc and its posed solids. People are
  * discs in both (they already enclose their limbs); other robots are their discs. */
 export function bodyModels(robot: PacketBody, robots: readonly PacketBody[], boxes: readonly FloorBox[],
-  people: readonly FloorDisc[], solids: readonly PosedSolid[]) {
-  const [vx, vy] = floorVelocity(robot), {x, y} = robot.pose_blender_m;
+  people: readonly FloorDisc[], solids: readonly PosedSolid[], moving?: MovingSteel) {
+  const [vx, vy] = floorVelocity(robot), {x, y, yaw} = robot.pose_blender_m;
+  const radius = ARCHETYPE_CATALOG[robot.archetype_id]!.collision_radius_m;
   const discs: FloorDisc[] = [...people];
   for (const other of robots) {
     if (other.id === robot.id) continue;
@@ -253,8 +254,17 @@ export function bodyModels(robot: PacketBody, robots: readonly PacketBody[], box
     discs.push({id: other.id, x: other.pose_blender_m.x, y: other.pose_blender_m.y,
       r: ARCHETYPE_CATALOG[other.archetype_id]!.collision_radius_m, vx: ovx, vy: ovy});
   }
-  const disc = clearanceAndTtc(x, y, ARCHETYPE_CATALOG[robot.archetype_id]!.collision_radius_m, vx, vy, boxes, discs);
-  const posed = solids.length ? posedClearanceAndTtc(solids, vx, vy, boxes, discs) : null;
+  let disc = clearanceAndTtc(x, y, radius, vx, vy, boxes, discs);
+  if (moving?.fixtures?.length && moving.dt > 0) {
+    const [bvx = 0, bvy = 0] = robot.velocity.linear_mps;
+    const sample = {
+      t: 0, x, y, yaw, vx: bvx, vy: bvy, wz: 0,
+      ...disc,
+      contact_n: 0, contact_peak_n: 0, contact_with: null, contact_link: null, contact_impulse_ns: 0, substep_s: moving.dt,
+    };
+    disc = includeMovingFixtures(sample, radius, moving.heightM, moving.fixtures, moving.dt);
+  }
+  const posed = solids.length ? posedClearanceAndTtc(solids, vx, vy, boxes, discs, undefined, moving) : null;
   return {speed_mps: Math.hypot(vx, vy), solids: solids.length,
     disc: {clearance_m: disc.clearance_m, nearest: disc.nearest, ttc_s: disc.ttc_s, ttc_with: disc.ttc_with,
       ttc_speed_mps: disc.ttc_speed_mps},

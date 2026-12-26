@@ -192,6 +192,7 @@ class ColdMachines {
 /** Air and a 1 mm stainless liner share a temperature. Steam generation and pan heating draw on the same element. */
 class HotCabinet {
   private readonly oven?: { twin: KitchenTwinHandle; index: number; released: boolean };
+  private released = false;
   private saturated = false;
   private steamOutJ = 0;
   private condensateSensibleJ = 0;
@@ -237,12 +238,13 @@ class HotCabinet {
     }
   }
   dispose() {
+    this.released = true;
     if (this.oven && !this.oven.released) {
       this.oven.twin.free();
       this.oven.released = true;
     }
   }
-  get disposed() { return this.oven?.released === true; }
+  get disposed() { return this.released || this.oven?.released === true; }
   get steamReady() {
     return this.oven ? this.saturated : this.airC >= this.setpointC - 0.1;
   }
@@ -359,6 +361,7 @@ export class KitchenAppliances {
   }
   dispose() {
     this.combi.dispose();
+    this.holding.dispose();
     if (!this.coldReleased) {
       this.cooler.freeze();
       this.freezer.freeze();
@@ -384,7 +387,9 @@ export class KitchenAppliances {
     this.conditionProduce(kg, dt - sprayS, roomC, prepFilm);
   }
   advance(dt: number, side: LemonBroccoliSide | undefined, passHeatW: number, produce?: ProduceLoad) {
-    if (this.combi.disposed) throw new Error("The oven belongs to a finished kitchen shift");
+    if (this.coldReleased || this.combi.disposed || this.holding.disposed) {
+      throw new Error("The oven belongs to a finished kitchen shift");
+    }
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) throw new RangeError("Invalid appliance time step");
     if (
       produce && (!Number.isFinite(produce.kg) || produce.kg < 0 || (produce.inCooler && produce.washing))

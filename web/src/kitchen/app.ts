@@ -1170,7 +1170,8 @@ function exposureBodyModels(body: RobotPacket) {
   const solids = committedSolids(body.id);
   const boxes = floorBoxes(packet.obstacles_active ?? [], controller!.map, spec.height_m, packet.moving_fixtures !== undefined);
   const people = (meal?.acceptedStaff ?? []).map(f => ({id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0}));
-  return bodyModels(body, state.robots, boxes, people, solids);
+  const moving = packet.moving_fixtures ? {fixtures: packet.moving_fixtures, heightM: spec.height_m, dt: OPTICAL_STEP_S} : undefined;
+  return bodyModels(body, state.robots, boxes, people, solids, moving);
 }
 
 function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: BodyExposure, stream: CrewCamera) {

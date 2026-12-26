@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {boxPrism, clearanceBin, committedBody, discPrism, posedClearanceAndTtc, type PosedSolid} from './kitchen/posed_clearance';
+import {bodyModels, boxPrism, clearanceBin, committedBody, discPrism, posedClearanceAndTtc, type PosedSolid} from './kitchen/posed_clearance';
 import {clearanceAndTtc, type FloorBox, type FloorDisc} from './kitchen/safety_labels';
 import {includeMovingFixtures, type FixtureMotion} from './kitchen/moving_fixtures';
 import {solidGap, type RigidPose, type SolidShape} from './kitchen/spatial_contacts';
@@ -186,4 +186,51 @@ test('the committed body is carried to the station and heading of the reading, w
   // The arm now points along +y: its tip is 0.55 m from the station.
   expect(posedClearanceAndTtc([moved[0]!], 0, 0, [{id: 'shelf', min: [2, 5], max: [4, 6]}], []).clearance_m).toBeCloseTo(.45, 9);
   expect(committedBody(world, 'nobody', [], {x: 0, y: 0, yaw: 0})).toEqual([]);
+});
+
+test('strictly parallel grazing motion does not invent a finite ttc_s after exhausting iterations, and does not mask a real wall ahead', () => {
+  // Capsule centered at y=0, radius 0.05 -> edge at y=0.05. Parallel wall at y=0.0505 (gap = 0.0005 m > TOUCH_M=1e-4).
+  // Moving purely along +x at 1 m/s: 400 steps of dt=0.0005 s only reach t=0.2 s (< 6.4 s) with gap still 0.0005 m.
+  const arm: PosedSolid = {link: 'arm', solid: {kind: 'capsule', a: [0, 0, 1.2], b: [.5, 0, 1.2], r: .05}, pose: null};
+  const parallelWall: FloorBox = {id: 'parallel-wall', min: [-1, .0505], max: [10, .5]};
+  const parallelOnly = posedClearanceAndTtc([arm], 1, 0, [parallelWall], []);
+  expect(parallelOnly.clearance_m).toBeCloseTo(.0005, 9);
+  expect(parallelOnly.ttc_s).toBeNull();
+  expect(parallelOnly.ttc_with).toBeNull();
+
+  // Adding a perpendicular end wall 1.0 m ahead must be reported as the real collision, not masked by the parallel wall.
+  const endWall: FloorBox = {id: 'end-wall', min: [1.55, -1], max: [2, 1]};
+  const withEnd = posedClearanceAndTtc([arm], 1, 0, [parallelWall, endWall], []);
+  expect(withEnd.ttc_with).toBe('end-wall');
+  expect(withEnd.ttc_s!).toBeCloseTo(1.0, 3);
+});
+
+test('bodyModels includes active moving fixtures in both disc and posed clearance/TTC', () => {
+  const robot = {
+    id: 'optimus-01',
+    archetype_id: 'optimus',
+    pose_blender_m: {
+      x: 0, y: 0, z: 0, roll: 0, pitch: 0, yaw: 0,
+      quat_xyzw: [0, 0, 0, 1] as [number, number, number, number],
+    },
+    velocity: {
+      linear_mps: [0, 0, 0] as [number, number, number],
+      angular_rps: [0, 0, 0] as [number, number, number],
+      speed_mps: 0,
+    },
+  };
+  const rack: FixtureMotion = {
+    id: 'hazard-speedrack-aisle',
+    from: [1.5, 0, 0, 0],
+    to: [1.4, 0, 0, 0],
+    parts: [[0, 0, .5, .2, .3, .5]],
+    remaining: 20,
+  };
+  const models = bodyModels(robot, [robot], [], [], [reach], {fixtures: [rack], heightM: 1.7, dt: .1});
+  expect(models.disc.nearest).toBe('hazard-speedrack-aisle');
+  expect(models.disc.ttc_with).toBe('hazard-speedrack-aisle');
+  expect(models.disc.ttc_s).not.toBeNull();
+  expect(models.posed?.nearest).toBe('hazard-speedrack-aisle');
+  expect(models.posed?.ttc_with).toBe('hazard-speedrack-aisle');
+  expect(models.posed?.ttc_s!).toBeCloseTo(.6, 3);
 });

@@ -361,3 +361,32 @@ test("the gas meter follows the measured valve curve and unloading a pan stops m
   expect(() => lab.gasInputFor(NaN)).toThrow();
   expect(() => pot.drainPasta(-1)).toThrow();
 });
+
+test("disposing appliances without an oven twin blocks post-dispose advance, and disposeRange frees the range twin once", () => {
+  const withoutOven = { ...lab, createApplianceTwin: undefined };
+  const plant = new KitchenAppliances(withoutOven, () => closed);
+  plant.dispose();
+  expect(() => plant.advance(1, undefined, 0)).toThrow("finished kitchen shift");
+
+  let freeCalls = 0;
+  const fakeTwin = {
+    add_burner() { return 0; },
+    step_burner() { return new Float64Array(9); },
+    free() { freeCalls++; },
+  };
+  const fakeBindings = {
+    KitchenTwin: class {
+      add_burner = fakeTwin.add_burner;
+      step_burner = fakeTwin.step_burner;
+      free = fakeTwin.free;
+    },
+  } as unknown as Parameters<typeof withRangeBurners>[1];
+  const ranged = withRangeBurners(lab, fakeBindings);
+  expect(typeof ranged.disposeRange).toBe("function");
+  ranged.disposeRange!();
+  ranged.disposeRange!();
+  expect(freeCalls).toBe(1);
+  expect(() => ranged.range!["20qt"].step({
+    temperatureC: 22, waterKg: 1, solidsJK: 500,
+  }, 1, 1)).toThrow("finished kitchen shift");
+});

@@ -2698,9 +2698,10 @@ export class CommissaryFleetController {
           effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt) / Math.max(0.15, spec.nominal_speed_mps) : 0;
 
         if (spec.motionClass === "ackermann") {
+          const steerSign = vx < 0 ? -1 : 1;
           const targetSteer = Math.max(
             -0.58,
-            Math.min(0.58, Math.atan2(wz * spec.wheelbase_m, Math.max(0.25, Math.abs(vx)))),
+            Math.min(0.58, Math.atan2(steerSign * wz * spec.wheelbase_m, Math.max(0.25, Math.abs(vx)))),
           );
           robot.joints.steer_rad += Math.max(-2.2 * dt, Math.min(2.2 * dt, targetSteer - robot.joints.steer_rad));
         } else if (spec.motionClass === "holonomic") {

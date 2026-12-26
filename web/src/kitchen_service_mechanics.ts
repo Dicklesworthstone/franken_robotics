@@ -511,9 +511,10 @@ function logBodyModels(tick: number) {
   for (const r of packet.robots) {
     const spec = ARCHETYPE_CATALOG[r.archetype_id]!, carried = Object.keys(resolution?.agents.get(r.id)?.carried ?? {});
     const boxes = floorBoxes(packet.obstacles_active, room, spec.height_m, packet.moving_fixtures !== undefined);
+    const moving = packet.moving_fixtures ? { fixtures: packet.moving_fixtures, heightM: spec.height_m, dt } : undefined;
     lines.push(JSON.stringify({ scenario: "service", physics: values.physics, menu: values.menu, mode: values.mode, tick,
       t: batch.elapsedS, frame, id: r.id, archetype: r.archetype_id, job: batch.assignments.get(r.id)?.id ?? null,
-      carried, ...bodyModels(r, packet.robots, boxes, people, committedBody(contacts.world, r.id, carried)) }));
+      carried, ...bodyModels(r, packet.robots, boxes, people, committedBody(contacts.world, r.id, carried), moving) }));
   }
   appendFileSync(values["body-models"]!, lines.join("\n") + "\n");
 }

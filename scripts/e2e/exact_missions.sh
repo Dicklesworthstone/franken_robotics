@@ -606,6 +606,33 @@ PY
     fi
     printf '%s\t%s\t%s\t%s\n' "$cid" "$kind" "$bpath" "$qpath" >> "${WORK_DIR}/emitted_certs.tsv"
   done <<< "$rows"
+  # Each fixed docking exclusion has one independently audited alias-pair proof.
+  if [ -n "${3:-}" ]; then
+    local measured
+    measured="$(python3 - "$env_file" "$LAST_OUT" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    answer = json.load(f)["result"]
+with open(sys.argv[2], encoding="utf-8") as f:
+    report, = json.load(f)["reports"]
+cell, = answer["excluded"]
+cert, = answer["certificates"]
+if cert["kind"] != "alias-pair" or report["verdict"] != "accept":
+    raise SystemExit("expected an accepted alias-pair certificate")
+claimed = cell["refutation"]["worst_case_position_error_lb_m"]
+audited = report["recomputed_values"]["worst_case_position_error_lb"]
+if claimed != audited or not isinstance(claimed, str):
+    raise SystemExit(f"docking answer {claimed!r} disagrees with auditor {audited!r}")
+print(claimed)
+PY
+)" || exit 1
+    if [ "$measured" != "$3" ]; then
+      _log_assert "$tag" error_lower_bound_m eq fail "$measured" "$3"
+      FAILURES=$((FAILURES + 1))
+      return 1
+    fi
+    _log_assert "$tag" error_lower_bound_m eq pass "$measured" "$3"
+  fi
 }
 
 check_synthesis_replay() {
@@ -713,6 +740,12 @@ if mode == "endpoint":
         print(dst)
     for field in ("bundle_digest", "query_digest", "merkle_root", "recomputed"):
         hi[field] = lo[field]
+elif mode == "strict_bound":
+    cell, = stored["excluded"]
+    refutation = cell["refutation"]
+    if refutation["worst_case_position_error_lb_m"] != "0":
+        raise SystemExit("expected the strict-boundary infimum before mutation")
+    refutation["worst_case_position_error_lb_m"] = "1/3"
 elif mode == "per_load_width":
     ws = stored["included"][0]["per_load_witnesses"]
     if len(ws) != 4 or ws[0]["chosen_half_width_m"] == ws[1]["chosen_half_width_m"]:
@@ -862,7 +895,7 @@ run_logged "cli_dock_ka099_new" "none" "/dev/null" 0 \
 run_logged "cli_dock_ka099_synth" "rc24-dock-ka099" "${WORK_DIR}/dock_ka099.fmission" 0 \
   "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_ka099.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-ka099 --json --no-daemon
 DOCK_99_ENV="$LAST_OUT"
-verify_certs_from_envelope "$DOCK_99_ENV" "dock_ka099"
+verify_certs_from_envelope "$DOCK_99_ENV" "dock_ka099" "0"
 DOCK_99_ANS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["answer_path"])' "$DOCK_99_ENV")"
 run_logged "cli_dock_ka099_refute" "none" "$DOCK_99_ANS" 0 \
   "$FROB_BIN" mission refute "$DOCK_99_ANS" --json --no-daemon
@@ -872,7 +905,8 @@ run_logged "cli_dock_ka026_new" "none" "/dev/null" 0 \
   "$FROB_BIN" mission new --template docking --set gains=1,33/32,2 --set reading_error=1/64 --out "${WORK_DIR}/dock_ka026.fmission" --json --no-daemon
 run_logged "cli_dock_ka026_synth" "rc24-dock-ka026" "${WORK_DIR}/dock_ka026.fmission" 0 \
   "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_ka026.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-ka026 --json --no-daemon
-verify_certs_from_envelope "$LAST_OUT" "dock_ka026"
+DOCK_26_ENV="$LAST_OUT"
+verify_certs_from_envelope "$DOCK_26_ENV" "dock_ka026" "1/65"
 
 # KA-025 late packet vs KA-098 reversed quantifiers
 run_logged "cli_dock_ka025_new" "none" "/dev/null" 0 \
@@ -880,7 +914,7 @@ run_logged "cli_dock_ka025_new" "none" "/dev/null" 0 \
 run_logged "cli_dock_ka025_synth" "rc24-dock-ka025" "${WORK_DIR}/dock_ka025.fmission" 0 \
   "$FROB_BIN" mission synthesize "${WORK_DIR}/dock_ka025.fmission" --out-dir "${WORK_DIR}/store" --key rc24-dock-ka025 --json --no-daemon
 DOCK_25_ENV="$LAST_OUT"
-verify_certs_from_envelope "$DOCK_25_ENV" "dock_ka025"
+verify_certs_from_envelope "$DOCK_25_ENV" "dock_ka025" "1/3"
 
 run_logged "cli_dock_ka098_rev_new" "none" "/dev/null" 0 \
   "$FROB_BIN" mission new --template docking --set packet_arrival=3 --set quantifiers=forall-worlds-exists-policy --out "${WORK_DIR}/dock_ka098_rev.fmission" --json --no-daemon
@@ -926,6 +960,24 @@ run_logged "cli_stance_separate" "none" "$STANCE_ANS" 0 \
 
 _log_step replay "Exact mission retries preserve the recorded answer and audited evidence"
 check_synthesis_replay dock "$DOCK_INC_ENV" "$WORK_DIR/dock_inc.fmission" rc24-dock-inc Certified
+bound_dir="$WORK_DIR/mutants/strict_bound"
+bound_cmd=("$FROB_BIN" mission synthesize "$WORK_DIR/dock_ka099.fmission" \
+  --out-dir "$bound_dir" --key rc24-strict-bound --json --no-daemon)
+run_logged strict_bound_first rc24-strict-bound "$WORK_DIR/dock_ka099.fmission" 0 "${bound_cmd[@]}"
+bound_first="$LAST_OUT"
+run_logged strict_bound_retry rc24-strict-bound "$WORK_DIR/dock_ka099.fmission" 0 "${bound_cmd[@]}"
+check_retry_result strict_bound "$bound_first" Certified
+rewrite_stored_answer_and_receipt "$bound_first" "$bound_dir" strict_bound || exit 1
+run_logged strict_bound_changed rc24-strict-bound "$WORK_DIR/dock_ka099.fmission" 3 "${bound_cmd[@]}"
+check_replay_refusal strict_bound_changed FROB-REF-819
+bound_reason="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["observed"])' "$LAST_OUT")" || exit 1
+expected_bound_reason="audited proof does not cover the recorded mission cell"
+if [ "$bound_reason" != "$expected_bound_reason" ]; then
+  _log_assert replay strict_bound_reason eq fail "$bound_reason" "$expected_bound_reason"
+  FAILURES=$((FAILURES + 1))
+  exit 1
+fi
+_log_assert replay strict_bound_reason eq pass "$bound_reason" "$expected_bound_reason"
 check_synthesis_replay stance "$STANCE_ENV" "$WORK_DIR/stance_ns13.fmission" rc24-stance-ns13 Certified
 run_logged cli_empty rc24-empty "$WORK_DIR/stance_ns13.fmission" 0 \
   "$FROB_BIN" mission synthesize "$WORK_DIR/stance_ns13.fmission" --out-dir "$WORK_DIR/store" \
@@ -1082,6 +1134,12 @@ verify_certs_from_envelope "$MCP_STANCE_ENV" "mcp_stance"
 
 mcp_synthesize retry_cli_to_mcp "$WORK_DIR/dock_inc.fmission" rc24-dock-inc
 check_retry_result cli_to_mcp "$DOCK_INC_ENV" Certified
+mcp_synthesize retry_ka099 "$WORK_DIR/dock_ka099.fmission" rc24-dock-ka099
+check_retry_result ka099 "$DOCK_99_ENV" Certified
+mcp_synthesize retry_ka026 "$WORK_DIR/dock_ka026.fmission" rc24-dock-ka026
+check_retry_result ka026 "$DOCK_26_ENV" Certified
+mcp_synthesize retry_ka025 "$WORK_DIR/dock_ka025.fmission" rc24-dock-ka025
+check_retry_result ka025 "$DOCK_25_ENV" Certified
 check_synthesis_replay mcp_to_cli "$MCP_STANCE_ENV" "$WORK_DIR/stance_ns13.fmission" rc24-mcp-stance Certified
 mcp_synthesize retry_per_load_cli_to_mcp "$WORK_DIR/stance_per_load.fmission" rc24-stance-per-load
 check_retry_result per_load_cli_to_mcp "$STANCE_PER_LOAD_ENV" Estimated

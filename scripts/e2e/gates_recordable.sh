@@ -54,14 +54,13 @@ check_registration_probes() {
 # Verify the new receipt named by the harness, including its binding to this
 # exact run. Select by (gate, NC) because a receipt can carry several gates.
 receipt_controls() {
-    local receipt=$1 table=$2 tier=$3 gate=$4 seed=$5 digest
-    digest="$(b3sum --num-threads 1 --no-names "$receipt")" || return 1
-    [[ ${receipt##*/} == "$digest.json" ]] || { printf 'receipt hash mismatch for %s\n' "$gate" >&2; return 1; }
+    local receipt=$1 table=$2 tier=$3 gate=$4 seed=$5
     # Bash may block writing a here-document before the reader starts on a
     # busy host. Pass the fixed program as an argument and keep all data in argv.
     python3 -B -c '
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 receipt, table, tier, gate, seed = sys.argv[1:]
@@ -76,6 +75,12 @@ def distinct_fields(pairs):
         obj[name] = value
     return obj
 
+# Hash and parse one snapshot even if another writer replaces the file.
+payload = Path(receipt).read_bytes()
+digest = subprocess.check_output(
+    ["b3sum", "--num-threads", "1", "--no-names"], input=payload
+).decode("ascii").strip()
+require(Path(receipt).name == digest + ".json", "receipt hash mismatch")
 rows = [line.split("\t") for line in Path(table).read_text().splitlines()
         if line.startswith("gate\t")]
 matches = [r for r in rows if len(r) == 5 and r[2] == gate]
@@ -91,7 +96,7 @@ for pair in controls.split(","):
     registered[nc] = "caught" if state == "runnable" else "not-yet-due"
 expected = [nc for nc, result in registered.items() if result == "caught"]
 require(expected, "no runnable controls")
-doc = json.loads(Path(receipt).read_bytes(), object_pairs_hook=distinct_fields)
+doc = json.loads(payload, object_pairs_hook=distinct_fields)
 require(doc["schema"] == "frob.gauntlet.receipt/1" and doc["filter"] == gate
         and doc["tier"] == tier and type(doc["seed"]) is int and doc["seed"] == int(seed),
         "wrong receipt identity")

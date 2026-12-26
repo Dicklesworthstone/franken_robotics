@@ -145,6 +145,33 @@ for variant in wrong-gate duplicate missing missed reduced wrong-tier mutant wro
     fi
     [[ -z $partial ]] || { printf 'emitted partial results for %s\n' "$variant" >&2; exit 1; }
 done
+# Hand off the table through a pipe so the replacement happens between
+# hashing and parsing in a reader that opens the receipt twice. Only the
+# first bytes match the filename, and those contain a missed control.
+swap_table="$scratch/handoff.fifo"
+mkfifo "$swap_table"
+missed="$(sample missed)"
+python3 -B -c '
+from pathlib import Path
+import signal
+import sys
+
+signal.alarm(60)
+pipe, table, missed, valid = map(Path, sys.argv[1:])
+with pipe.open("wb") as output:
+    missed.write_bytes(valid.read_bytes())
+    output.write(table.read_bytes())
+' "$swap_table" "$table" "$missed" "$valid" &
+writer=$!
+status=0
+partial="$(receipt_controls "$missed" "$swap_table" G1 GATE-TEST-01 42 2>"$scratch/handoff.err")" || status=$?
+wait "$writer"
+cat "$scratch/handoff.err" >&2
+if [[ $status != 1 || -n $partial ]] ||
+    ! grep -Fxq 'GATE-TEST-01 (G1): NC-2003 observed missed, expected caught at M1' "$scratch/handoff.err"; then
+    printf 'credited a receipt whose bytes changed after hashing\n' >&2
+    exit 1
+fi
 printf ' ' >> "$valid"
 if read_sample "$valid"; then
     printf 'accepted a tampered hash-named receipt\n' >&2

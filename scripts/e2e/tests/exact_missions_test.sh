@@ -322,6 +322,9 @@ elif sub == "synthesize":
         if record["answer_digest"] != hash_hex(ans.read_bytes()):
             refuse("FROB-REF-819", 3, "changed answer")
         saved = json.loads(ans.read_bytes())
+        if spec["template"] == "docking" and spec["sets"].get("reading_error") == "5/16":
+            if saved["excluded"][0]["refutation"]["worst_case_position_error_lb_m"] != "0":
+                refuse("FROB-REF-819", 3, "audited proof does not cover the recorded mission cell")
         for cert in saved["certificates"]:
             for part in ("bundle", "query"):
                 if hash_hex(Path(cert[part + "_path"]).read_bytes()) != cert[part + "_digest"]:
@@ -369,14 +372,18 @@ elif sub == "synthesize":
         else:
             bp = cdir / "ap.frobcert"
             qp = cdir / "ap.query.json"
+            # Different wire values for the three independently checked exclusion cases.
+            lb = "1/3" if "packet_arrival" in st else ("1/65" if "gains" in st else "0")
             bp.write_text(json.dumps({
                 "schema": "frob.cert/1", "kind": "alias-pair", "class": "Certified",
+                "test_bound": lb,
                 "claim": {"kind": "family-exclusion"}, "gain_a": "1", "probe": "5/8",
                 "shared_reading": "15/16", "reason": "observation-overlap",
             }, separators=(",", ":")), encoding="utf-8")
             qp.write_text(json.dumps({"reading_error": st.get("reading_error", "5/16")}, separators=(",", ":")), encoding="utf-8")
             certs.append({"cell_id": "c_ex", "kind": "alias-pair", "bundle_path": str(bp), "query_path": str(qp), "bundle_digest": "c"*64, "verdict": "exclude"})
-            res = {"included": [], "excluded": ["c_ex"], "undecided": [], "quantifier_echo": "exists-policy-forall-worlds", "certificates": certs}
+            exclusion = {"id": "c_ex", "refutation": {"worst_case_position_error_lb_m": lb}}
+            res = {"included": [], "excluded": [exclusion], "undecided": [], "quantifier_echo": "exists-policy-forall-worlds", "certificates": certs}
     elif st.get("quantifiers") == "forall-loads-exists-stance":
         witnesses = [
             {"first_moment": ["10", "45"], "support_torque": ["45", "-10", "0"], "chosen_half_width_m": "3/20", "chosen_center_shift_x_m": "0", "forces_newton": ["190", "25", "160", "25"]},
@@ -508,6 +515,8 @@ doc = {
     }],
     "trusted_base": "frob-verify stub",
 }
+if not is_mut and bpath.name == "ap.frobcert":
+    doc["reports"][0]["recomputed_values"] = {"worst_case_position_error_lb": json.loads(raw)["test_bound"]}
 print(json.dumps(doc, sort_keys=True, separators=(",", ":")))
 sys.exit(0)
 PY
@@ -543,10 +552,15 @@ assert type(summ.get("exit")) is int and summ["exit"] == 0, summ
 assert summ["asserts_failed"] == 0, summ
 passed = {o["name"] for o in objs if o.get("event") == "assert" and o["status"] == "pass"}
 assert {"retry_dock", "retry_stance", "retry_empty", "retry_cli_to_mcp", "retry_mcp_to_cli",
+        "retry_ka099", "retry_ka026", "retry_ka025", "retry_strict_bound",
+        "strict_bound_changed", "strict_bound_reason",
         "retry_per_load", "retry_per_load_cli_to_mcp", "per_load_four_witnesses",
         "per_load_show_separate_parity", "tampered_per_load", "tampered_per_load_reason",
         "changed_request", "changed_proof", "wrong_endpoint", "wrong_endpoint_reason"} <= passed
-assert summ["controls_caught"] == 27, summ  # 20 mutations + 3 plants + 4 replay refusals
+assert {o["step"]: o["observed"] for o in objs if o.get("name") == "error_lower_bound_m"} == {
+    "dock_ka099": "0", "dock_ka026": "1/65", "dock_ka025": "1/3"
+}
+assert summ["controls_caught"] == 28, summ  # 20 mutations + 3 plants + 5 replay refusals
 assert objs[0]["scale"] == "small"
 assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"])
 PY
@@ -574,9 +588,9 @@ assert summ["event"] == "summary"
 assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
 assert type(summ.get("exit")) is int and summ["exit"] == 0, summ
 assert summ["asserts_passed"] > 0 and summ["asserts_failed"] == 0, summ
-assert summ["controls_caught"] == 27 and summ["controls_missed"] == 0, summ
+assert summ["controls_caught"] == 28 and summ["controls_missed"] == 0, summ
 assert summ["refusals_unexpected"] == 0, summ
-assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": True, "controls_caught": 27}], summ
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": True, "controls_caught": 28}], summ
 assert summ["gates_claimable"] is True, summ
 PY
   lint_e2e_log_if_available "$full_log" || exit 1
@@ -624,8 +638,8 @@ assert log[0]["scale"] == "full"
 assert summ["event"] == "summary"
 assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
 assert type(summ.get("exit")) is int and summ["exit"] == 1, summ
-assert summ["controls_caught"] == 26 and summ["controls_missed"] == 1 and summ["asserts_failed"] == 1, summ
-assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 26}], summ
+assert summ["controls_caught"] == 27 and summ["controls_missed"] == 1 and summ["asserts_failed"] == 1, summ
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 27}], summ
 assert summ["gates_claimable"] is False, summ
 PY
   lint_e2e_log_if_available "${tmpdir}/late_fail.ndjson" || exit 1
@@ -688,7 +702,7 @@ PY
   lint_e2e_log_if_available "${tmpdir}/plant_unknown.ndjson" || exit 1
 
   # 4. Signal interrupts (TERM, INT, HUP) mid-run on full scale AFTER replay negative controls
-  #    already passed (controls_caught == 3) -> process exit 2, summary exit 2, measured_ok=false,
+  #    already passed (controls_caught == 4) -> process exit 2, summary exit 2, measured_ok=false,
   #    gates_claimable=false, even when the interrupted foreground command itself exited 0.
   local sig
   for sig in TERM INT HUP; do
@@ -718,8 +732,8 @@ assert objs[0]["scale"] == "full", f"{sig}: {objs[0]}"
 assert summ["event"] == "summary", f"{sig}: {summ}"
 assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
 assert type(summ.get("exit")) is int and summ["exit"] == 2, f"{sig}: {summ}"
-assert summ["controls_caught"] == 3, f"{sig}: {summ}"
-assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 3}], f"{sig}: {summ}"
+assert summ["controls_caught"] == 4, f"{sig}: {summ}"
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 4}], f"{sig}: {summ}"
 assert summ["gates_claimable"] is False, f"{sig}: {summ}"
 PY
     lint_e2e_log_if_available "$slog" || exit 1

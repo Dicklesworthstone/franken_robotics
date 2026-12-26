@@ -255,12 +255,22 @@ def read_artifacts(stream) -> list[Binary]:
             continue
         if not msg.get("profile", {}).get("test"):
             continue
-        name, version = parse_package_id(msg["package_id"])
-        tgt = msg["target"]
-        kind = tgt["kind"][0] if tgt.get("kind") else "test"
-        manifest_dir = str(Path(msg["manifest_path"]).parent)
-        b = Binary(name, version, tgt["name"], kind, msg["executable"], manifest_dir,
-                   uses_harness(manifest_dir, kind, tgt["name"]))
+        try:
+            name, version = parse_package_id(msg["package_id"])
+            tgt = msg["target"]
+            kind = tgt["kind"][0] if tgt.get("kind") else "test"
+            manifest_dir = str(Path(msg["manifest_path"]).parent)
+            b = Binary(name, version, tgt["name"], kind, msg["executable"], manifest_dir,
+                       uses_harness(manifest_dir, kind, tgt["name"]))
+        except (KeyError, TypeError, IndexError) as e:
+            raise ValueError(f"build output line {n} has malformed compiler-artifact fields") from e
+        prev = found.get(b.executable)
+        if prev is not None and prev != b:
+            raise ValueError(
+                f"duplicate test executable {b.executable} for distinct targets {prev.key} and {b.key}"
+                if prev.key != b.key
+                else f"duplicate test executable {b.executable} for distinct identities of {b.key}"
+            )
         found[b.executable] = b
     if finished != [True]:
         state = ("has no build-finished message" if not finished else
@@ -301,6 +311,20 @@ def _paths_conflict(out_path: Path, in_path: Path) -> bool:
     return out_parent_real in (in_real, in_parent_real) or in_parent_real == out_real
 
 
+def _check_output_dir(path: Path, label: str) -> None:
+    """Refuse symlinks and non-directory paths for an output directory."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        raise ValueError(f"cannot inspect {label} ({path}): {e}") from e
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"{label} ({path}) must not be a symlink")
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError(f"{label} ({path}) exists and is not a directory")
+
+
 def _check_output_target(
     path: Path,
     label: str,
@@ -310,6 +334,9 @@ def _check_output_target(
     for in_label, in_path in inputs:
         if in_path is not None and _paths_conflict(path, in_path):
             raise ValueError(f"{label} ({path}) conflicts with {in_label} ({in_path})")
+    parent = path.parent
+    if parent != Path(".") and not (sys.platform == "darwin" and parent in (Path("/tmp"), Path("/var"))):
+        _check_output_dir(parent, f"{label} directory")
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -368,15 +395,129 @@ def _output_fd(path: str, flags: int, *, protected: frozenset[tuple[int, int]] =
             raise OSError(f"output ({path}) would overwrite an input or the summary")
         os.ftruncate(fd, 0)
         return fd
-    except OSError:
+    except BaseException:
         os.close(fd)
         raise
 
 
-def _write_summary(path: Path, payload: dict[str, object]) -> None:
+def _write_summary(
+    path: Path,
+    payload: dict[str, object],
+    *,
+    protected: frozenset[tuple[int, int]] = frozenset(),
+) -> None:
     data = json.dumps(payload, indent=1) + "\n"
-    with open(path, "w", encoding="utf-8", opener=_output_fd) as out:
+    with open(path, "w", encoding="utf-8", opener=partial(_output_fd, protected=protected)) as out:
         out.write(data)
+
+
+def _capture_stream(out_path_str: str, protected_strs: list[str]) -> int:
+    """Stream stdin into out_path via _output_fd so late link/type swaps fail closed."""
+    out_path = Path(out_path_str)
+    protected_paths = [Path(p) for p in protected_strs if p]
+    protected_inodes: set[tuple[int, int]] = set()
+    for p in protected_paths:
+        if _paths_conflict(out_path, p):
+            print(f"test_product: build artifacts ({out_path}) conflicts with {p}", file=sys.stderr)
+            return 2
+        try:
+            st = os.stat(p)
+        except OSError as e:
+            print(f"test_product: cannot inspect protected path ({p}): {e}", file=sys.stderr)
+            return 2
+        protected_inodes.add((st.st_dev, st.st_ino))
+    protected = frozenset(protected_inodes)
+    in_fd = sys.stdin.fileno()
+    try:
+        first = os.read(in_fd, 65536)
+        parent = out_path.parent
+        if parent != Path(".") and not (sys.platform == "darwin" and parent in (Path("/tmp"), Path("/var"))):
+            _check_output_dir(parent, "build artifacts directory")
+        with open(out_path, "wb", opener=partial(_output_fd, protected=protected)) as out:
+            if first:
+                out.write(first)
+                while True:
+                    chunk = os.read(in_fd, 65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+    except (OSError, ValueError) as e:
+        print(f"test_product: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _invalidate_existing_summary(
+    summary_path: Path,
+    protected_paths: list[tuple[str, Path | None]],
+    reason: str,
+) -> None:
+    """Overwrite an already-existing regular summary only when it cannot alias any other path."""
+    try:
+        os.lstat(summary_path)
+    except OSError:
+        return
+    try:
+        _check_output_target(summary_path, "--summary", protected_paths)
+        _write_summary(summary_path, incomplete_summary(reason))
+    except (OSError, ValueError):
+        return
+
+
+def _invalidate_on_parse_error(raw_argv: list[str]) -> None:
+    """Invalidate a pre-existing summary on CLI parse errors without creating or clobbering files."""
+    if "-h" in raw_argv or "--help" in raw_argv:
+        return
+    known_flags = frozenset({
+        "--artifacts", "--root", "--known", "--jobs", "--timeout", "--log-dir", "--summary", "-h", "--help",
+    })
+    summary_raw: str | None = None
+    summary_indices: set[int] = set()
+    log_dir_raw: str | None = None
+    i = 0
+    while i < len(raw_argv):
+        tok = raw_argv[i]
+        if tok == "--summary" and i + 1 < len(raw_argv):
+            summary_raw = raw_argv[i + 1]
+            summary_indices = {i, i + 1}
+            i += 2
+            continue
+        if tok.startswith("--summary="):
+            summary_raw = tok.split("=", 1)[1]
+            summary_indices = {i}
+            i += 1
+            continue
+        if tok == "--log-dir" and i + 1 < len(raw_argv):
+            log_dir_raw = raw_argv[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--log-dir="):
+            log_dir_raw = tok.split("=", 1)[1]
+            i += 1
+            continue
+        i += 1
+    if not summary_raw:
+        return
+    summary_path = Path(summary_raw)
+    if log_dir_raw:
+        log_dir_path = Path(log_dir_raw)
+        if log_dir_path.is_symlink() and (summary_path == log_dir_path or log_dir_path in summary_path.parents):
+            return
+    protected_paths: list[tuple[str, Path | None]] = []
+    for idx, tok in enumerate(raw_argv):
+        if idx in summary_indices or tok in known_flags:
+            continue
+        if tok.startswith("--") and "=" in tok:
+            flag, val = tok.split("=", 1)
+            if flag == "--summary" and val == summary_raw:
+                continue
+            if val:
+                protected_paths.append((flag, Path(val)))
+        elif tok:
+            if idx > 0 and raw_argv[idx - 1] == "--summary" and tok == summary_raw:
+                continue
+            protected_paths.append(("argument", Path(tok)))
+    _invalidate_existing_summary(summary_path, protected_paths, "RUN INCOMPLETE: invalid runner arguments")
 
 
 def read_known(
@@ -609,13 +750,15 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
     sig = _stop_signal()
     if sig is not None:
         return TestOutcome(b, test, "not-run", f"run stopped by signal {sig}", log=str(log))
+    if log.parent.is_symlink():
+        raise OSError(f"test log directory ({log.parent}) must not be a symlink")
     log.parent.mkdir(parents=True, exist_ok=True)
     if log.parent.is_symlink():
         raise OSError(f"test log directory ({log.parent}) must not be a symlink")
     cmd = [b.executable, *b.args] if test == "" else [b.executable, "--exact", test]
     env = binary_env(b, base_env)
     start = time.monotonic()
-    with open(log, "w", opener=partial(_output_fd, protected=protected)) as out:
+    with open(log, "wb", opener=partial(_output_fd, protected=protected)) as out:
         res = _run_process(
             cmd,
             cwd=b.manifest_dir,
@@ -713,7 +856,14 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
     ap.add_argument("--timeout", default="1800", help="seconds per test")
     ap.add_argument("--log-dir", required=True)
     ap.add_argument("--summary", default=None, help="write a JSON summary here")
-    args = ap.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        args = ap.parse_args(raw_argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 2
+        if code != 0:
+            _invalidate_on_parse_error(raw_argv)
+        return code
 
     _STOP.clear()
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -721,18 +871,25 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
 
     try:
         summary_path = _parse_nonempty_path(args.summary, "--summary")
+        raw_log_dir = Path(args.log_dir) if args.log_dir else None
         if summary_path is not None:
+            if raw_log_dir is not None and raw_log_dir.is_symlink() and (
+                summary_path == raw_log_dir or raw_log_dir in summary_path.parents
+            ):
+                raise ValueError(f"--log-dir ({raw_log_dir}) must not be a symlink")
             _check_output_target(summary_path, "--summary", [
                 ("--artifacts", Path(args.artifacts) if args.artifacts else None),
                 ("--known", Path(args.known) if args.known else None),
+                ("--log-dir", raw_log_dir),
+                ("--root", Path(args.root) if args.root else None),
             ])
             summary_path.parent.mkdir(parents=True, exist_ok=True)
             _write_summary(summary_path, incomplete_summary("RUN INCOMPLETE: build or test execution did not finish"))
 
-        try:
-            args.jobs = int(args.jobs)
-        except ValueError as exc:
-            raise ValueError("--jobs must be a number") from exc
+        jobs_raw = str(args.jobs)
+        if not re.fullmatch(r"[1-9][0-9]*", jobs_raw):
+            raise ValueError("--jobs must be a positive integer between 1 and 8 (machine envelope)")
+        args.jobs = int(jobs_raw)
         if not 1 <= args.jobs <= 8:
             raise ValueError("--jobs must be between 1 and 8 (machine envelope)")
         try:
@@ -745,15 +902,21 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         root_path = _parse_nonempty_path(args.root, "--root")
         log_dir_path = _parse_nonempty_path(args.log_dir, "--log-dir")
         known_path = _parse_nonempty_path(args.known, "--known")
-        assert artifacts_path is not None and root_path is not None and log_dir_path is not None
+        if artifacts_path is None or root_path is None or log_dir_path is None:
+            raise ValueError("--artifacts, --root, and --log-dir are required")
+        _check_output_dir(log_dir_path, "--log-dir")
         if not root_path.is_dir():
             raise ValueError(f"--root ({root_path}) must be an existing directory")
         known, skips, alone, rows = read_known(known_path)
         if prepare == "build":
-            _check_output_target(artifacts_path, "build artifacts",
-                                 [("--known", known_path), ("--summary", summary_path)])
+            _check_output_target(artifacts_path, "build artifacts", [
+                ("--known", known_path),
+                ("--summary", summary_path),
+                ("--log-dir", log_dir_path),
+                ("--root", root_path),
+            ])
         else:
-            _validate_readable_file(artifacts_path, "--artifacts")
+            _validate_readable_file(artifacts_path, "--artifacts", allow_devnull=False)
         if _stop_signal() is not None:
             raise ValueError(f"stopped by signal {_stop_signal()}")
         if prepare is not None:
@@ -781,8 +944,13 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         log_dir_path.mkdir(parents=True, exist_ok=True)
         base_env = cargo_env(root_path)
         # A per-test log can coincide with an existing input even without links.
-        paths = [artifacts_path, known_path, summary_path, *(Path(b.executable) for b in binaries)]
-        protected = frozenset((s.st_dev, s.st_ino) for s in (p.stat() for p in paths if p is not None))
+        input_paths = [artifacts_path, known_path, *(Path(b.executable) for b in binaries)]
+        protected_inputs = frozenset((s.st_dev, s.st_ino) for s in (p.stat() for p in input_paths if p is not None))
+        protected = (
+            protected_inputs | frozenset({(summary_path.stat().st_dev, summary_path.stat().st_ino)})
+            if summary_path is not None
+            else protected_inputs
+        )
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
         print(f"test_product: {e}", file=sys.stderr)
         return 2
@@ -873,9 +1041,9 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         f"{b.key} {t}: {alone[b.key][t]}"
         for b, t in alone_units
     )
-    written_sig = _stop_signal()
-    if written_sig is not None:
-        unexpected.append(f"RUN STOPPED BY SIGNAL {written_sig}")
+    recorded_sig = _stop_signal()
+    if recorded_sig is not None:
+        unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
     summary = {
         "schema": "frob.test-product/1",
         "binaries_built": len(binaries),
@@ -895,35 +1063,55 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         "known_now_passing": now_passing,
         "wall_seconds": round(wall, 1),
     }
+    try:
+        print(f"test_product: {summary['binaries_built']} binaries built, {summary['binaries_run']} run, "
+              f"{summary['passed']} passed, {summary['failed']} failed, {summary['not_run']} not run; "
+              f"tests {summary['tests_passed']} passed, {summary['tests_failed']} failed, "
+              f"{summary['tests_not_run']} not run, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
+        for line in summary["skipped"]:
+            print(f"  skipped {line}")
+        for line in summary["rows_only"]:
+            print(f"  rows only, no control ran: {line}")
+        for line in summary["alone"]:
+            print(f"  ran alone {line}")
+        for line in still_known:
+            print(f"  known failure {line}")
+        for line in now_passing:
+            print(f"  KNOWN FAILURE NOW PASSES {line}: remove it from the known list")
+        for line in unexpected:
+            print(f"  {line}")
+        sys.stdout.flush()
+    except OSError as e:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull, sys.stdout.fileno())
+            finally:
+                os.close(devnull)
+        except OSError:
+            pass
+        try:
+            print(f"test_product: failed to write report: {e}", file=sys.stderr)
+        except OSError:
+            pass
+        return 2
+    post_print_sig = _stop_signal()
+    if post_print_sig is not None and recorded_sig is None:
+        recorded_sig = post_print_sig
+        unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
     if summary_path is not None:
         try:
-            _write_summary(summary_path, summary)
+            _write_summary(summary_path, summary, protected=protected_inputs)
         except (OSError, ValueError) as e:
             print(f"test_product: {e}", file=sys.stderr)
             return 2
-    print(f"test_product: {summary['binaries_built']} binaries built, {summary['binaries_run']} run, "
-          f"{summary['passed']} passed, {summary['failed']} failed, {summary['not_run']} not run; "
-          f"tests {summary['tests_passed']} passed, {summary['tests_failed']} failed, "
-          f"{summary['tests_not_run']} not run, {summary['tests_ignored']} ignored; {wall:.0f} s wall")
-    for line in summary["skipped"]:
-        print(f"  skipped {line}")
-    for line in summary["rows_only"]:
-        print(f"  rows only, no control ran: {line}")
-    for line in summary["alone"]:
-        print(f"  ran alone {line}")
-    for line in still_known:
-        print(f"  known failure {line}")
-    for line in now_passing:
-        print(f"  KNOWN FAILURE NOW PASSES {line}: remove it from the known list")
-    for line in unexpected:
-        print(f"  {line}")
     final_sig = _stop_signal()
     if final_sig is not None:
-        if written_sig is None:
+        if recorded_sig is None:
             unexpected.append(f"RUN STOPPED BY SIGNAL {final_sig}")
             if summary_path is not None:
                 try:
-                    _write_summary(summary_path, summary)
+                    _write_summary(summary_path, summary, protected=protected_inputs)
                 except (OSError, ValueError) as e:
                     print(f"test_product: {e}", file=sys.stderr)
         print(f"test_product: stopped by signal {final_sig}; the tests above that did not run were never started "

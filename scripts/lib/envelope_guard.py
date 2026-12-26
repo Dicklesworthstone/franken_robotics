@@ -37,8 +37,30 @@ _HAS_WAITID_NOWAIT = hasattr(os, "waitid") and hasattr(os, "WNOWAIT")
 
 
 def pid_alive(pid):
+    """True only when `pid` exists and is not a zombie (Linux /proc, Darwin getsid)."""
     if pid <= 1:
         return True
+    if sys.platform.startswith("linux") and os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/stat", "r", encoding="ascii", errors="ignore") as fh:
+                st = fh.read()
+            rp = st.rfind(")")
+            if rp >= 0:
+                fields = st[rp + 2:].split()
+                if fields:
+                    return fields[0] not in ("Z", "X", "x")
+        except FileNotFoundError:
+            return False
+        except OSError:
+            pass
+    if sys.platform == "darwin":
+        try:
+            os.getsid(pid)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
     try:
         os.kill(pid, 0)
         return True
@@ -46,6 +68,10 @@ def pid_alive(pid):
         return False
     except PermissionError:
         return True
+
+
+def parent_gone():
+    return os.getppid() != orig_ppid or not pid_alive(caller_pid)
 
 
 def pgrp_present(pgid):
@@ -125,20 +151,37 @@ def _ps_query_pgids(pgids, timeout_s):
         sampling_cpu += children_cpu_seconds() - begin_cpu
 
 
-def _darwin_group_members(pgids, expected_sid):
-    """Take an in-process snapshot on macOS, or return None to use ps."""
-    # libproc.h, sys/proc_info.h. Only the first two uint64_t fields of
-    # proc_taskinfo are needed (virtual size and resident bytes).
+def _load_darwin_libproc():
+    if sys.platform != "darwin":
+        return None
     try:
         import ctypes as ct
         libc = ct.CDLL(None)
         listpids = libc.proc_listpids
+        listpids.argtypes = [ct.c_uint32, ct.c_uint32, ct.c_void_p, ct.c_int]
+        listpids.restype = ct.c_int
         pidinfo = libc.proc_pidinfo
+        pidinfo.argtypes = [ct.c_int, ct.c_int, ct.c_uint64, ct.c_void_p, ct.c_int]
+        pidinfo.restype = ct.c_int
+        return ct, listpids, pidinfo
     except (AttributeError, ImportError, OSError):
         return None
+
+
+_DARWIN_LIBPROC = _load_darwin_libproc()
+
+
+def _darwin_group_members(pgids, expected_sid):
+    """Take an in-process snapshot on macOS, or return None to use ps."""
+    # libproc.h, sys/proc_info.h. Only the first two uint64_t fields of
+    # proc_taskinfo are needed (virtual size and resident bytes).
+    if _DARWIN_LIBPROC is None:
+        return None
+    ct, listpids, pidinfo = _DARWIN_LIBPROC
     PROC_PGRP_ONLY, PROC_PIDTASKINFO = 2, 4
     total_bytes = 0
     groups = {}
+    seen_pids = set()
     task = (ct.c_uint64 * 64)()
     for pg in pgids:
         count = 32
@@ -157,13 +200,14 @@ def _darwin_group_members(pgids, expected_sid):
         if nbytes <= 0:
             continue
         for pid in buf[:nbytes // ct.sizeof(ct.c_int)]:
-            if not pid_is_live_in_group(pid, pg, expected_sid):
+            if pid in seen_pids or not pid_is_live_in_group(pid, pg, expected_sid):
                 continue
-            n = pidinfo(pid, PROC_PIDTASKINFO, ct.c_uint64(0), task, ct.sizeof(task))
+            n = pidinfo(pid, PROC_PIDTASKINFO, 0, task, ct.sizeof(task))
             if n < 16:
                 if pid_is_live_in_group(pid, pg, expected_sid):
                     return None
                 continue
+            seen_pids.add(pid)
             groups.setdefault(pg, []).append(pid)
             total_bytes += task[1]
     return total_bytes, groups
@@ -287,12 +331,12 @@ def child_wait_status(proc_ref):
     return rc if rc >= 0 else (128 - rc)
 
 
-def open_tree(path, flags):
+def open_tree(path, flags, *, require_single_link=True):
     """Open the guard's append-only registry without blocking on a pipe or following a link."""
     fd = os.open(path, flags | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        if not stat.S_ISREG(info.st_mode) or (require_single_link and info.st_nlink != 1):
             raise OSError("expected a single regular file")
         return fd
     except OSError:
@@ -300,14 +344,23 @@ def open_tree(path, flags):
         raise
 
 
-def read_tree_pgids(path, own_guard_id, own_child_pgid):
+def read_tree_pgids(path, own_guard_id, own_child_pgid, known=None):
     """Return ordered candidate nested PGIDs registered under `own_guard_id`."""
-    if not path or not os.path.exists(path):
-        return []
     pgids = []
     seen = set()
+    if known:
+        for pg in known:
+            if 1 < pg < (1 << 31) and pg not in (my_pgid, my_pid, own_child_pgid) and pg not in seen:
+                seen.add(pg)
+                pgids.append(pg)
+    if not path or not os.path.exists(path):
+        return pgids
     try:
-        with os.fdopen(open_tree(path, os.O_RDONLY), "r", encoding="ascii", errors="ignore") as fh:
+        # Reading never mutates the file; still enforce O_NONBLOCK|O_NOFOLLOW and S_ISREG,
+        # while allowing post-registration hardlinks so already-registered descendants cannot hide.
+        with os.fdopen(
+            open_tree(path, os.O_RDONLY, require_single_link=False), "r", encoding="ascii", errors="ignore"
+        ) as fh:
             for raw in fh:
                 parts = raw.split()
                 if len(parts) != 2 or len(parts[0]) > 10 or not parts[0].isdigit():
@@ -318,8 +371,10 @@ def read_tree_pgids(path, own_guard_id, own_child_pgid):
                 if own_guard_id in parts[1].split(","):
                     seen.add(pg)
                     pgids.append(pg)
+                    if known is not None:
+                        known.append(pg)
     except OSError:
-        return []
+        return pgids
     return pgids
 
 
@@ -420,7 +475,9 @@ def any_group_alive(pgids, expected_sid, proc_ref=None, anchors=None, scan_timeo
     return False
 
 
-def terminate_owned_tree(pgid, expected_sid, tree_path, own_guard_id, proc_ref=None, grace_s=0.35):
+def terminate_owned_tree(
+    pgid, expected_sid, tree_path, own_guard_id, proc_ref=None, grace_s=0.35, known=None
+):
     """Two-phase shared-deadline teardown for `child_pgid` and all verified nested PGIDs.
 
     SAFETY: `proc_ref` stays unreaped throughout Phases 1-2 so `expected_sid` (equal to `proc_ref.pid`
@@ -429,7 +486,9 @@ def terminate_owned_tree(pgid, expected_sid, tree_path, own_guard_id, proc_ref=N
     Phase 2 kills `child_pgid` first and drains `tree_path` to a fixed point before reaping `proc_ref`.
     """
     anchors = {}
-    nested = verify_nested_pgids(read_tree_pgids(tree_path, own_guard_id, pgid), expected_sid, anchors)
+    nested = verify_nested_pgids(
+        read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+    )
     termed = set()
 
     # Phase 1: SIGTERM direct child group first, then verified nested groups (shallowest first).
@@ -440,7 +499,9 @@ def terminate_owned_tree(pgid, expected_sid, tree_path, own_guard_id, proc_ref=N
 
     deadline = time.monotonic() + grace_s
     while time.monotonic() < deadline:
-        fresh = verify_nested_pgids(read_tree_pgids(tree_path, own_guard_id, pgid), expected_sid, anchors)
+        fresh = verify_nested_pgids(
+            read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+        )
         for npg in fresh:
             if npg not in termed:
                 signal_verified_pgrp(npg, signal.SIGTERM, expected_sid)
@@ -450,21 +511,38 @@ def terminate_owned_tree(pgid, expected_sid, tree_path, own_guard_id, proc_ref=N
         if not any_group_alive(
             [pgid, *nested], expected_sid, proc_ref=proc_ref, anchors=anchors, scan_timeout_s=min(0.25, max(0.05, rem))
         ):
-            # One final tree check in case a nested guard registered right as the last group exited.
-            recheck = verify_nested_pgids(read_tree_pgids(tree_path, own_guard_id, pgid), expected_sid, anchors)
+            # Barrier order: after direct child group is empty, re-read tree_path to catch any
+            # nested child that registered and left child_pgid during the check.
+            recheck = verify_nested_pgids(
+                read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+            )
             if not recheck:
                 break
+            for npg in recheck:
+                if npg not in termed:
+                    signal_verified_pgrp(npg, signal.SIGTERM, expected_sid)
+                    termed.add(npg)
             nested = recheck
         time.sleep(min(0.02, max(0.005, deadline - time.monotonic())))
 
-    # Phase 2: SIGKILL child group first (halts new spawns while keeping root_sid anchored), then
-    # re-read and re-verify nested groups to a fixed point so N-level late spawns cannot escape.
+    # Phase 2: Refresh nested PGIDs before AND after checking child_pgid so a child that registered
+    # and detached during Phase 1's final sleep cannot skip Phase 2.
+    nested = verify_nested_pgids(
+        read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+    )
     need_kill = any_group_alive([pgid, *nested], expected_sid, proc_ref=proc_ref, anchors=anchors)
+    if not need_kill:
+        nested = verify_nested_pgids(
+            read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+        )
+        need_kill = bool(nested)
     if need_kill:
         kill_deadline = time.monotonic() + 1.0
         while True:
             signal_verified_pgrp(pgid, signal.SIGKILL, expected_sid, proc_ref)
-            nested = verify_nested_pgids(read_tree_pgids(tree_path, own_guard_id, pgid), expected_sid, anchors)
+            nested = verify_nested_pgids(
+                read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+            )
             for npg in nested:
                 signal_verified_pgrp(npg, signal.SIGKILL, expected_sid)
             # Let the kernel process SIGKILL before scanning groups (avoids a wasted ps fork).
@@ -482,9 +560,13 @@ def terminate_owned_tree(pgid, expected_sid, tree_path, own_guard_id, proc_ref=N
                 scan_timeout_s=min(0.35, max(0.05, kill_deadline - time.monotonic())),
             )
             if not still_up:
-                late = verify_nested_pgids(read_tree_pgids(tree_path, own_guard_id, pgid), expected_sid, anchors)
+                late = verify_nested_pgids(
+                    read_tree_pgids(tree_path, own_guard_id, pgid, known), expected_sid, anchors
+                )
                 if not late:
                     break
+                for npg in late:
+                    signal_verified_pgrp(npg, signal.SIGKILL, expected_sid)
             if time.monotonic() >= kill_deadline:
                 break
             time.sleep(0.02)
@@ -529,11 +611,16 @@ signal.signal(signal.SIGINT, on_signal)
 signal.signal(signal.SIGHUP, on_signal)
 
 try:
-    cmd_argv = command_argv(sys.argv[5:])
     if stop_signal():
         exit_code = 128 + stop_signal()
+    elif parent_gone():
+        cancelled_by_parent = True
+        exit_code = 143
     else:
+        cmd_argv = command_argv(sys.argv[5:])
         if parent_tree and parent_ancestors and parent_outer_sid and str(my_sid) != parent_outer_sid:
+            if any(ch.isspace() for ch in parent_ancestors):
+                raise ValueError("cannot register nested command: malformed ancestor chain")
             try:
                 tree_fd = open_tree(parent_tree, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
             except OSError as exc:
@@ -550,6 +637,18 @@ try:
         child_env["FROB_ENVELOPE_OUTER_SID"] = child_outer_sid
 
         def child_preexec():
+            # Restore default termination handlers before registration/exec so a signal arriving
+            # between fork() and execve() aborts the child rather than being swallowed by on_signal.
+            for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                signal.signal(_sig, signal.SIG_DFL)
+            if stop_signal():
+                if is_nested and tree_fd is not None:
+                    os.close(tree_fd)
+                raise OSError(f"stopped by signal {stop_signal()}")
+            if os.getppid() != my_pid or not pid_alive(orig_ppid) or not pid_alive(caller_pid):
+                if is_nested and tree_fd is not None:
+                    os.close(tree_fd)
+                raise OSError("parent or caller gone before exec")
             if is_nested:
                 # Register our PID in the shared ancestor tree BEFORE leaving the parent PGID:
                 # before write we are still in the parent PGID; after setpgid we remain in root_sid.
@@ -584,15 +683,21 @@ try:
 
         pass_fds = (tree_fd,) if (is_nested and tree_fd is not None) else ()
         try:
-            proc = subprocess.Popen(  # ubs:ignore — supervisor execs resolved argv with shell=False
-                cmd_argv,
-                shell=False,
-                preexec_fn=child_preexec,
-                env=child_env,
-                pass_fds=pass_fds,
-            )
-            child_pgid = proc.pid
-            expected_sid = my_sid if is_nested else proc.pid
+            if stop_signal():
+                exit_code = 128 + stop_signal()
+            elif parent_gone():
+                cancelled_by_parent = True
+                exit_code = 143
+            else:
+                proc = subprocess.Popen(  # ubs:ignore — supervisor execs resolved argv with shell=False
+                    cmd_argv,
+                    shell=False,
+                    preexec_fn=child_preexec,
+                    env=child_env,
+                    pass_fds=pass_fds,
+                )
+                child_pgid = proc.pid
+                expected_sid = my_sid if is_nested else proc.pid
         finally:
             if tree_fd is not None:
                 try:
@@ -607,23 +712,35 @@ except PermissionError:
     exit_code = 126
     breach_kind = ""
 except (OSError, ValueError, subprocess.SubprocessError) as exc:
-    print(f"envelope: cannot launch command: {exc}", file=sys.stderr)
-    exit_code = 126
+    sig = stop_signal()
+    if sig:
+        exit_code = 128 + sig
+    elif parent_gone():
+        cancelled_by_parent = True
+        exit_code = 143
+    else:
+        print(f"envelope: cannot launch command: {exc}", file=sys.stderr)
+        exit_code = 126
 
 if proc is not None:
     last_rss_sample = 0.0
     rss_anchors = {}
+    known_tree_pgids = []
     while True:
         sig = stop_signal()
         if sig:
-            terminate_owned_tree(child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35)
+            terminate_owned_tree(
+                child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35, known=known_tree_pgids
+            )
             exit_code = 128 + sig
             break
 
-        # Parent-death detection (covers SIGTERM/SIGKILL of calling shell).
-        if os.getppid() != orig_ppid or not pid_alive(caller_pid):
+        # Parent-death detection (covers SIGTERM/SIGKILL/zombie of calling shell or launcher watcher).
+        if parent_gone():
             cancelled_by_parent = True
-            terminate_owned_tree(child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35)
+            terminate_owned_tree(
+                child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35, known=known_tree_pgids
+            )
             exit_code = 143
             break
 
@@ -636,7 +753,9 @@ if proc is not None:
             breach_obs = f"{elapsed:.3f}"
             breach_thr = f"{wall_limit_s:g}"
             breach_unit = "s"
-            terminate_owned_tree(child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35)
+            terminate_owned_tree(
+                child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35, known=known_tree_pgids
+            )
             exit_code = 124
             break
 
@@ -644,7 +763,9 @@ if proc is not None:
         if exited_code is None and remaining_s >= 0.15 and (now - last_rss_sample) >= 0.10:
             last_rss_sample = now
             nested_pgids = verify_nested_pgids(
-                read_tree_pgids(tree_file, guard_id, child_pgid), expected_sid, rss_anchors
+                read_tree_pgids(tree_file, guard_id, child_pgid, known_tree_pgids),
+                expected_sid,
+                rss_anchors,
             )
             rss_b, _members = scan_owned_pgids(
                 [child_pgid, *nested_pgids], expected_sid, timeout_s=min(0.5, remaining_s - 0.05)
@@ -655,7 +776,9 @@ if proc is not None:
                 breach_obs = f"{rss_b / (1024.0 ** 3):.3f}"
                 breach_thr = f"{mem_limit_gib:g}"
                 breach_unit = "GiB"
-                terminate_owned_tree(child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35)
+                terminate_owned_tree(
+                    child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35, known=known_tree_pgids
+                )
                 exit_code = 137
                 break
 
@@ -664,12 +787,24 @@ if proc is not None:
             # Terminate any lingering background children in child_pgid or verified nested groups
             # BEFORE reaping proc (keeping root_sid anchored for root guards).
             nested_pgids = verify_nested_pgids(
-                read_tree_pgids(tree_file, guard_id, child_pgid), expected_sid, rss_anchors
+                read_tree_pgids(tree_file, guard_id, child_pgid, known_tree_pgids),
+                expected_sid,
+                rss_anchors,
             )
             rss_b, members_by_pg = scan_owned_pgids([child_pgid, *nested_pgids], expected_sid)
             peak_rss_bytes = max(peak_rss_bytes, rss_b)
+            if not members_by_pg and not nested_pgids:
+                # Barrier order: re-read tree_file AFTER observing child_pgid empty so a nested
+                # child that registered and detached right before child_pgid emptied cannot escape.
+                nested_pgids = verify_nested_pgids(
+                    read_tree_pgids(tree_file, guard_id, child_pgid, known_tree_pgids),
+                    expected_sid,
+                    rss_anchors,
+                )
             if members_by_pg or nested_pgids:
-                terminate_owned_tree(child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35)
+                terminate_owned_tree(
+                    child_pgid, expected_sid, tree_file, guard_id, proc, grace_s=0.35, known=known_tree_pgids
+                )
             else:
                 try:
                     proc.wait(timeout=0.5)
@@ -706,11 +841,15 @@ with open(res_file, "w", encoding="utf-8") as fh:
     fh.write(f"PEAK_RSS_BYTES={peak_rss_bytes}\n")
     core_seconds = max(0.0, children_cpu_seconds() - sampling_cpu)
     fh.write(f"CORE_US={round(core_seconds * 1000000)}\n")
-    fh.write(f"CANCELLED={int(bool(stop_signal()) or cancelled_by_parent or os.getppid() != orig_ppid or not pid_alive(caller_pid))}\n")
+    fh.write(f"CANCELLED={int(bool(stop_signal()) or cancelled_by_parent or parent_gone())}\n")
     fh.write(f"BREACH_KIND={breach_kind}\n")
     fh.write(f"BREACH_OBS={breach_obs}\n")
     fh.write(f"BREACH_THR={breach_thr}\n")
     fh.write(f"BREACH_UNIT={breach_unit}\n")
 
+# Protect interpreter teardown (Py_FinalizeEx resets Python signal handlers to
+# SIG_DFL) from repeated SIGTERM/SIGINT/SIGHUP forwarded by frob-launch WATCH.
+for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(_sig, signal.SIG_IGN)
 sys.exit(exit_code)
 # END FROB PROCESS SUPERVISOR

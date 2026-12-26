@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -333,6 +334,54 @@ class Parsing(unittest.TestCase):
         with self.assertRaises(ValueError) as cm:
             tpr.read_artifacts(lines)
         self.assertIn("duplicate test binary key p/dup", str(cm.exception))
+
+    def test_shared_executable_for_distinct_identities_is_refused(self):
+        done = json.dumps({"reason": "build-finished", "success": True})
+        # Identical repeated Cargo lines remain deduplicated to one binary.
+        repeated = artifact("p", "repeat", "test", "/w/p-repeat", "/w/p")
+        bins = tpr.read_artifacts([repeated, repeated, done])
+        self.assertEqual([(b.key, b.executable) for b in bins], [("p/repeat", "/w/p-repeat")])
+
+        # Two distinct binary identities sharing one executable path must refuse instead of dropping one.
+        diff_version = json.dumps({
+            "reason": "compiler-artifact",
+            "package_id": "path+file:///w/p#p@0.2.0",
+            "manifest_path": "/w/p/Cargo.toml",
+            "target": {"name": "same", "kind": ["test"]},
+            "profile": {"test": True},
+            "executable": "/w/p-same-shared",
+        })
+        cases = [
+            (
+                "distinct targets",
+                [artifact("p", "first", "test", "/w/p-shared", "/w/p"),
+                 artifact("p", "second", "test", "/w/p-shared", "/w/p"), done],
+                "/w/p-shared",
+            ),
+            (
+                "distinct kinds",
+                [artifact("p", "cli", "bin", "/w/p-cli-shared", "/w/p"),
+                 artifact("p", "cli", "test", "/w/p-cli-shared", "/w/p"), done],
+                "/w/p-cli-shared",
+            ),
+            (
+                "distinct manifest_dir",
+                [artifact("p", "same", "test", "/w/p-dir-shared", "/w/p1"),
+                 artifact("p", "same", "test", "/w/p-dir-shared", "/w/p2"), done],
+                "/w/p-dir-shared",
+            ),
+            (
+                "distinct version",
+                [artifact("p", "same", "test", "/w/p-same-shared", "/w/p"),
+                 diff_version, done],
+                "/w/p-same-shared",
+            ),
+        ]
+        for label, lines, exe in cases:
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError) as cm:
+                    tpr.read_artifacts(lines)
+                self.assertIn(exe, str(cm.exception))
 
     def test_list_keeps_tests_not_benchmarks(self):
         self.assertEqual(tpr.parse_list("a: test\nm::b: test\nbig: bench\n\n"), ["a", "m::b"])
@@ -905,7 +954,8 @@ class ReusedProductLogs(unittest.TestCase):
                 "--artifacts", str(artifacts or self.artifacts), "--known", str(known)]
         env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
                    FROB_PLANTED_TARGET_DIR=str(self.d / ("target" if setup_error else "planted")))
-        return subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env)
+        return subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env,
+                              check=False)
 
     def green(self, wrapper):
         result = self.invoke(wrapper)
@@ -922,8 +972,10 @@ class ReusedProductLogs(unittest.TestCase):
         malformed.write_text("not a known entry\n")
         for wrapper in (False, True):
             cases = [{"known": self.d / "missing"}, {"known": malformed}, {"known": ""},
-                     {"artifacts": self.d / "missing"}, {"artifacts": bad},
-                     {"jobs": "bad"}, {"timeout": "bad"}, {"timeout": "nan"}]
+                     {"known": "-missing"},
+                     {"artifacts": self.d / "missing"}, {"artifacts": bad}, {"artifacts": os.devnull},
+                     {"jobs": "bad"}, {"jobs": "-x"}, {"jobs": "01"}, {"jobs": "+1"},
+                     {"timeout": "bad"}, {"timeout": "nan"}, {"timeout": "-inf"}]
             if wrapper:
                 cases.append({"setup_error": True})
             for case in cases:
@@ -984,6 +1036,7 @@ class ReusedProductLogs(unittest.TestCase):
                     ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
                      "--log-dir", str(self.logs), "--jobs", "1", *args],
                     cwd=self.d, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                    check=False,
                 )
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertIn(error, p.stderr)
@@ -1003,6 +1056,295 @@ class ReusedProductLogs(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), data)
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertTrue(json.loads(self.summary.read_bytes())["unexpected"])
+
+    def test_cli_parse_errors_invalidate_stale_summary_without_clobbering_inputs(self):
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
+                   FROB_PLANTED_TARGET_DIR=str(self.d / "planted"))
+        for wrapper in (False, True):
+            base = (["bash", str(LIB_DIR.parent / "test_product.sh")] if wrapper else
+                    [sys.executable, "-B", str(RUNNER), "--summary", str(self.summary)])
+            base += ["--root", str(self.d), "--artifacts", str(self.artifacts), "--jobs", "1",
+                     "--log-dir", str(self.logs)]
+            for extra in (["--known", os.devnull, "--bogus"], ["--known"]):
+                with self.subTest(wrapper=wrapper, extra=extra):
+                    self.green(wrapper)
+                    p = subprocess.run([*base, *extra], capture_output=True, stdin=subprocess.DEVNULL,
+                                       text=True, timeout=45, env=env, check=False)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    summary = json.loads(self.summary.read_bytes())
+                    self.assertEqual(summary["tests_passed"], 0)
+                    self.assertTrue(summary["unexpected"])
+            # --help must never modify an existing summary.
+            with self.subTest(wrapper=wrapper, extra=["--help"]):
+                self.green(wrapper)
+                p = subprocess.run([*base, "--help"], capture_output=True, stdin=subprocess.DEVNULL,
+                                   text=True, timeout=45, env=env, check=False)
+                self.assertEqual(p.returncode, 2 if wrapper else 0, p.stdout + p.stderr)
+                summary = json.loads(self.summary.read_bytes())
+                self.assertEqual(summary["tests_passed"], 1)
+                self.assertFalse(summary["unexpected"])
+            # A parse error must still preserve a caller input that aliases summary.json.
+            with self.subTest(wrapper=wrapper, extra="alias_with_parse_error"):
+                alias_logs = self.d / f"alias_logs_{int(wrapper)}"
+                alias_logs.mkdir()
+                alias_sum = alias_logs / "summary.json"
+                alias_sum.write_text("# caller input\n")
+                cmd = (["bash", str(LIB_DIR.parent / "test_product.sh")] if wrapper else
+                       [sys.executable, "-B", str(RUNNER), "--summary", str(alias_sum)])
+                cmd += ["--root", str(self.d), "--artifacts", str(self.artifacts), "--log-dir", str(alias_logs),
+                        "--known", str(alias_sum), "--bogus"]
+                p = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL,
+                                   text=True, timeout=45, env=env, check=False)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(alias_sum.read_text(), "# caller input\n")
+
+    def test_symlink_log_dir_and_summary_parent_refused_without_clobbering_victim(self):
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
+                   FROB_PLANTED_TARGET_DIR=str(self.d / "planted"))
+        victim = self.d / "victim"
+        victim.mkdir()
+        victim_summary = victim / "summary.json"
+        victim_artifacts = victim / "artifacts.json"
+        victim_summary.write_text("KEEP_SUMMARY")
+        victim_artifacts.write_text("KEEP_ARTIFACTS")
+        link_logs = self.d / "link_logs"
+        link_logs.symlink_to(victim)
+
+        # Wrapper must reject symlink --log-dir with or without trailing slash, in reuse and build modes.
+        for extra in (["--artifacts", str(self.artifacts), "--log-dir", str(link_logs)],
+                      ["--artifacts", str(self.artifacts), "--log-dir", f"{link_logs}/"],
+                      ["--log-dir", str(link_logs)]):
+            with self.subTest(wrapper=True, extra=extra):
+                p = subprocess.run(
+                    ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+                     "--known", os.devnull, "--jobs", "1", *extra],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(victim_summary.read_text(), "KEEP_SUMMARY")
+                self.assertEqual(victim_artifacts.read_text(), "KEEP_ARTIFACTS")
+                self.assertFalse((victim / "p__good" / "one.log").exists())
+
+        # Direct runner must reject symlink --log-dir and symlink --summary parent without touching victim.
+        for log_arg, sum_arg in ((link_logs, link_logs / "summary.json"),
+                                 (self.d / "real_logs_1", link_logs / "summary.json")):
+            with self.subTest(wrapper=False, log_arg=log_arg, sum_arg=sum_arg):
+                p = subprocess.run(
+                    [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts),
+                     "--known", os.devnull, "--jobs", "1", "--log-dir", str(log_arg), "--summary", str(sum_arg)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(victim_summary.read_text(), "KEEP_SUMMARY")
+                self.assertFalse((victim / "p__good" / "one.log").exists())
+
+        # Direct runner with a symlink --log-dir but a separate real --summary still invalidates stale green.
+        self.green(False)
+        p = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts),
+             "--known", os.devnull, "--jobs", "1", "--log-dir", str(link_logs), "--summary", str(self.summary)],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(victim_summary.read_text(), "KEEP_SUMMARY")
+        summary = json.loads(self.summary.read_bytes())
+        self.assertEqual(summary["tests_passed"], 0)
+        self.assertTrue(summary["unexpected"])
+
+    def test_build_mode_failure_and_artifact_link_safety_on_reused_logs(self):
+        # 1. Symlink, hardlink, and --known alias on build-mode logs/artifacts.json are rejected before build.
+        for kind in ("symlink", "hardlink", "known_alias"):
+            with self.subTest(kind=kind):
+                case_dir = self.d / f"build_link_{kind}"
+                case_logs = case_dir / "logs"
+                case_sum = case_logs / "summary.json"
+                env = dict(os.environ, CARGO_TARGET_DIR=str(case_dir / "target"),
+                           FROB_PLANTED_TARGET_DIR=str(case_dir / "planted"))
+                p_ok = subprocess.run(
+                    ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+                     "--artifacts", str(self.artifacts), "--known", os.devnull, "--jobs", "1",
+                     "--log-dir", str(case_logs)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+                build_art = case_logs / "artifacts.json"
+                preserve = case_dir / "preserve"
+                known_arg = os.devnull
+                if kind == "symlink":
+                    preserve.write_bytes(b"untouched_sym")
+                    build_art.symlink_to(preserve)
+                elif kind == "hardlink":
+                    preserve.write_bytes(b"untouched_hard")
+                    build_art.hardlink_to(preserve)
+                else:
+                    build_art.write_text("# user known list\n")
+                    known_arg = str(build_art)
+                p = subprocess.run(
+                    ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+                     "--known", known_arg, "--jobs", "1", "--log-dir", str(case_logs)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertNotIn("building test binaries", p.stderr)
+                if kind == "known_alias":
+                    self.assertEqual(build_art.read_text(), "# user known list\n")
+                else:
+                    self.assertEqual(preserve.read_bytes(), f"untouched_{'sym' if kind == 'symlink' else 'hard'}".encode())
+                summary = json.loads(case_sum.read_bytes())
+                self.assertEqual(summary["tests_passed"], 0)
+                self.assertTrue(summary["unexpected"])
+
+        # 2. A failing build stand-in invalidates a prior green summary (zero real cargo builds).
+        if shutil.disk_usage(self.d).free >= 42 * 1024**3:
+            self.green(True)
+            fake_bin = self.d / "fake_bin"
+            fake_bin.mkdir()
+            program(fake_bin, "cargo", 'echo "fake cargo build failed" >&2\nexit 101\n')
+            env = dict(
+                os.environ,
+                PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                CARGO_TARGET_DIR=str(self.d / "target"),
+                FROB_PLANTED_TARGET_DIR=str(self.d / "planted"),
+            )
+            p = subprocess.run(
+                ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+                 "--known", os.devnull, "--jobs", "1", "--log-dir", str(self.logs)],
+                capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+            )
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("the build failed", p.stderr)
+            summary = json.loads(self.summary.read_bytes())
+            self.assertEqual(summary["tests_passed"], 0)
+            self.assertTrue(summary["unexpected"])
+
+    def test_build_mode_late_artifact_swap_and_normal_success(self):
+        # 1. Direct _capture_stream checks via _output_fd (unconditional, no disk threshold):
+        #    rejects symlink, hardlink, and protected-input inode with sentinels untouched; writes regular output.
+        for kind in ("symlink", "hardlink", "normal"):
+            with self.subTest(direct_capture=kind):
+                cap_dir = self.d / f"cap_{kind}"
+                cap_dir.mkdir()
+                out_path = cap_dir / "artifacts.json"
+                sentinel = cap_dir / "sentinel"
+                sentinel.write_bytes(b"KEEP_DIRECT_SENTINEL")
+                known_f = cap_dir / "known"
+                known_f.write_text("# empty\n")
+                if kind == "symlink":
+                    out_path.symlink_to(sentinel)
+                elif kind == "hardlink":
+                    out_path.hardlink_to(sentinel)
+                payload = self.artifacts.read_text()
+                p = subprocess.run(
+                    [
+                        sys.executable, "-B", "-c",
+                        ("import sys; sys.path.insert(0, sys.argv[1]); import test_product_run as tpr; "
+                         "sys.exit(tpr._capture_stream(sys.argv[2], sys.argv[3:]))"),
+                        str(LIB_DIR), str(out_path), str(known_f),
+                    ],
+                    input=payload, capture_output=True, text=True, timeout=30, check=False,
+                )
+                if kind == "normal":
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertEqual(out_path.read_text(), payload)
+                    st = os.lstat(out_path)
+                    self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
+                else:
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertEqual(sentinel.read_bytes(), b"KEEP_DIRECT_SENTINEL")
+
+        # 2. Full test_product.sh build-mode end-to-end with fake cargo stand-in (zero real cargo builds):
+        #    a) late symlink replacement after prepare/preflight/pre-check fails closed without touching sentinel
+        #    b) late hardlink replacement after prepare/preflight/pre-check fails closed without touching sentinel
+        #    c) normal build-mode success writes artifacts.json and passes tests (including relative --known)
+        if shutil.disk_usage(self.d).free < 42 * 1024**3:
+            self.skipTest("less than 42 GiB free in temp dir for test_product.sh disk preflight")
+
+        ws_root = self.d / "ws_root"
+        ws_root.mkdir()
+        rel_known = self.d / "rel.known"
+        rel_known.write_text("# relative known list\n")
+        payload_file = self.d / "emit_artifacts.json"
+        payload_file.write_bytes(self.artifacts.read_bytes())
+
+        for mode in ("late_symlink", "late_hardlink", "normal_success"):
+            with self.subTest(wrapper_build=mode):
+                case_dir = self.d / f"wrap_{mode}"
+                case_logs = case_dir / "logs"
+                case_sum = case_logs / "summary.json"
+                build_art = case_logs / "artifacts.json"
+                fake_bin = case_dir / "bin"
+                fake_bin.mkdir(parents=True)
+                sentinel = case_dir / "sentinel"
+                sentinel.write_bytes(f"SENTINEL_{mode}".encode())
+                env = dict(
+                    os.environ,
+                    PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                    CARGO_TARGET_DIR=str(case_dir / "target"),
+                    FROB_PLANTED_TARGET_DIR=str(case_dir / "planted"),
+                )
+                # Prime reused log dir with a passing reuse-mode run (leaves green summary.json, no artifacts.json).
+                p_green = subprocess.run(
+                    ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(ws_root),
+                     "--artifacts", str(self.artifacts), "--known", "rel.known", "--jobs", "1",
+                     "--log-dir", str(case_logs)],
+                    cwd=self.d, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45,
+                    check=False,
+                )
+                self.assertEqual(p_green.returncode, 0, p_green.stdout + p_green.stderr)
+                self.assertFalse(build_art.exists())
+
+                swap_cmd = ""
+                if mode == "late_symlink":
+                    swap_cmd = f'ln -s "{sentinel}" "{build_art}"\n'
+                elif mode == "late_hardlink":
+                    swap_cmd = f'ln "{sentinel}" "{build_art}"\n'
+                # Swap occurs inside cargo AFTER prepare=build, frob_disk_preflight, and pre-build shell checks,
+                # while _capture_stream waits on pipe stdin before opening via _output_fd.
+                program(
+                    fake_bin,
+                    "cargo",
+                    '[ "$1" = test ] || exit 64\n'
+                    + swap_cmd
+                    + f'cat "{payload_file}"\n',
+                )
+                p = subprocess.run(
+                    ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(ws_root),
+                     "--known", "rel.known", "--jobs", "1", "--log-dir", str(case_logs)],
+                    cwd=self.d, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45,
+                    check=False,
+                )
+                summary = json.loads(case_sum.read_bytes())
+                if mode == "normal_success":
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertEqual(summary["schema"], "frob.test-product/1")
+                    self.assertEqual(summary["binaries_built"], 1)
+                    self.assertEqual(summary["tests_passed"], 1)
+                    self.assertFalse(summary["unexpected"])
+                    st = os.lstat(build_art)
+                    self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
+                    self.assertEqual(build_art.read_bytes(), payload_file.read_bytes())
+                else:
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertEqual(sentinel.read_bytes(), f"SENTINEL_{mode}".encode())
+                    self.assertEqual(summary["tests_passed"], 0)
+                    self.assertTrue(summary["unexpected"])
+
+    def test_broken_pipe_during_report_leaves_summary_incomplete(self):
+        self.green(False)
+        r_fd, w_fd = os.pipe()
+        os.close(r_fd)
+        try:
+            p = subprocess.run(
+                [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts),
+                 "--known", os.devnull, "--jobs", "1", "--log-dir", str(self.logs), "--summary", str(self.summary)],
+                stdin=subprocess.DEVNULL, stdout=w_fd, stderr=subprocess.PIPE, text=True, timeout=45, check=False,
+            )
+        finally:
+            os.close(w_fd)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        summary = json.loads(self.summary.read_bytes())
+        self.assertEqual(summary["tests_passed"], 0)
+        self.assertTrue(summary["unexpected"])
 
 
 def _check(cond: bool, detail: object) -> None:
@@ -1189,10 +1531,14 @@ def _drive_final_signal(directory: Path) -> None:
 
     def after_write(frame, event, _arg):
         nonlocal fired
-        if event == "return" and frame.f_code is tpr._write_summary.__code__:
-            if not fired and json.loads(summary.read_bytes())["tests_passed"] == 1:
-                fired = True
-                os.kill(os.getpid(), signal.SIGTERM)
+        if (
+            event == "return"
+            and frame.f_code is tpr._write_summary.__code__
+            and not fired
+            and json.loads(summary.read_bytes())["tests_passed"] == 1
+        ):
+            fired = True
+            os.kill(os.getpid(), signal.SIGTERM)
 
     sys.setprofile(after_write)
     try:
@@ -1201,6 +1547,41 @@ def _drive_final_signal(directory: Path) -> None:
     finally:
         sys.setprofile(None)
     _check(fired and exit_code == 2, (fired, exit_code))
+    result = json.loads(summary.read_bytes())
+    _check(result["tests_passed"] == 1, result)
+    _check(f"RUN STOPPED BY SIGNAL {int(signal.SIGTERM)}" in result["unexpected"], result)
+    print(json.dumps({"ok": True}))
+
+
+def _drive_report_signal(directory: Path) -> None:
+    """Deliver TERM during stdout reporting before final summary write: summary is never transiently green."""
+    exe = fake_libtest(directory, "report_sig", {"one": "ok"})
+    artifacts = directory / "test.json"
+    artifacts.write_text(artifact("p", "report_sig", "test", exe, str(directory)) + "\n" +
+                         json.dumps({"reason": "build-finished", "success": True}) + "\n")
+    summary = directory / "summary.json"
+    sys.argv = [str(RUNNER), "--root", str(directory), "--artifacts", str(artifacts), "--jobs", "1",
+                "--log-dir", str(directory / "logs"), "--summary", str(summary)]
+    fired = False
+    summary_during_print: dict[str, object] = {}
+
+    class SignalingStream:
+        def write(self, data: str) -> int:
+            nonlocal fired
+            if not fired and "test_product:" in data:
+                fired = True
+                summary_during_print.update(json.loads(summary.read_bytes()))
+                os.kill(os.getpid(), signal.SIGTERM)
+            return len(data)
+
+        def flush(self) -> None:
+            return None
+
+    with redirect_stdout(SignalingStream()):
+        exit_code = tpr.main()
+    _check(fired and exit_code == 2, (fired, exit_code))
+    _check(summary_during_print.get("tests_passed") == 0 and bool(summary_during_print.get("unexpected")),
+           summary_during_print)
     result = json.loads(summary.read_bytes())
     _check(result["tests_passed"] == 1, result)
     _check(f"RUN STOPPED BY SIGNAL {int(signal.SIGTERM)}" in result["unexpected"], result)
@@ -1216,6 +1597,8 @@ def _drive_case(case: str, cfg_json: str) -> int:
         _drive_mixed_signal()
     elif case == "final_signal":
         _drive_final_signal(Path(cfg["dir"]))
+    elif case == "report_signal":
+        _drive_report_signal(Path(cfg["dir"]))
     elif case == "spawn_and_reap":
         _drive_spawn_and_reap(cfg)
     elif case == "list_timeout":
@@ -1263,6 +1646,9 @@ class SignalCancellation(unittest.TestCase):
 
     def test_signal_after_final_summary_prevents_green_result(self):
         self._run_driver("final_signal", {"dir": str(self.d)}, timeout=30.0)
+
+    def test_signal_during_stdout_report_never_exposes_transient_green(self):
+        self._run_driver("report_signal", {"dir": str(self.d)}, timeout=30.0)
 
     def test_signal_around_spawn_and_after_reap(self):
         marker_pre = self.d / "pre_started"

@@ -796,29 +796,82 @@ pub struct PairedLowerBound {
 
 /// Row 5 oracle: admitted lower bound `exp(l_bar - t_{0.95, n-1} * s / sqrt(n))` over `n >= 10` pairs.
 pub fn paired_lower_bound(pairs: &[(f64, f64)]) -> Result<PairedLowerBound, D8Error> {
+    paired_log_bound(pairs.iter().copied(), 10)
+}
+
+// Neumaier summation keeps small terms when large positive and negative
+// log ratios cancel, including after grouping all of one sign together.
+fn compensated_sum(values: impl Iterator<Item = f64>) -> f64 {
+    let mut sum = 0.0_f64;
+    let mut correction = 0.0;
+    for x in values {
+        let next = sum + x;
+        correction += if sum.abs() >= x.abs() {
+            (sum - next) + x
+        } else {
+            (x - next) + sum
+        };
+        sum = next;
+    }
+    sum + correction
+}
+
+/// The A/A control uses the same arithmetic, with B as the numerator
+/// and a two-pair minimum. The public D.8 oracle still requires ten.
+pub(crate) fn paired_log_bound(
+    pairs: impl ExactSizeIterator<Item = (f64, f64)>,
+    min_required: usize,
+) -> Result<PairedLowerBound, D8Error> {
     let n = pairs.len();
-    if n < 10 {
-        return Err(D8Error::InsufficientPairs {
-            n,
-            min_required: 10,
-        });
+    let min_required = min_required.max(2);
+    if n < min_required {
+        return Err(D8Error::InsufficientPairs { n, min_required });
     }
     let mut logs = Vec::with_capacity(n);
-    for &(a, b) in pairs {
+    let mut constant = None;
+    for (a, b) in pairs {
         if !a.is_finite() || !b.is_finite() || a <= 0.0 || b <= 0.0 {
             return Err(D8Error::InvalidParameter(
                 "pair values must be finite and strictly positive".into(),
             ));
         }
-        logs.push((a / b).ln());
+        let ratio = a / b;
+        // Two distinct ratios can round to the same subnormal. Compare
+        // those quotients at normal precision before declaring a tie.
+        let key = if ratio.is_subnormal() {
+            (a * 2.0_f64.powi(53)) / b
+        } else {
+            ratio
+        };
+        if logs.is_empty() {
+            constant = Some((ratio, key));
+        } else if constant != Some((ratio, key)) {
+            constant = None;
+        }
+        // Division preserves cancellation near one. Use a difference of
+        // logs when the intermediate quotient overflows or loses precision.
+        logs.push(if ratio.is_normal() {
+            ratio.ln()
+        } else {
+            a.ln() - b.ln()
+        });
     }
-    let nf = n as f64;
-    let mean = logs.iter().sum::<f64>() / nf;
-    let var = logs.iter().map(|&l| (l - mean) * (l - mean)).sum::<f64>() / ((n - 1) as f64);
-    let s = var.sqrt();
     let t_95 = student_t_95(n - 1)?;
-    let geom = mean.exp();
-    let admitted = (mean - t_95 * s / nf.sqrt()).exp();
+    let (mean, s, geom, admitted) = if let Some((r, _)) = constant {
+        // exp(ln(r)) need not round back to r, even for ordinary ratios.
+        (logs[0], 0.0, r, r)
+    } else {
+        let nf = n as f64;
+        let mean = compensated_sum(logs.iter().copied()) / nf;
+        let ss = compensated_sum(logs.iter().map(|&l| (l - mean).powi(2)));
+        let s = (ss / (n - 1) as f64).sqrt();
+        (mean, s, mean.exp(), (mean - t_95 * s / nf.sqrt()).exp())
+    };
+    if !geom.is_finite() || geom <= 0.0 || !admitted.is_finite() || admitted <= 0.0 {
+        return Err(D8Error::InvalidParameter(
+            "paired ratio result outside finite positive range".into(),
+        ));
+    }
     Ok(PairedLowerBound {
         n,
         mean_log_ratio: mean,

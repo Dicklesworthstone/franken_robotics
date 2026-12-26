@@ -578,29 +578,6 @@ fn parse_rat_toml(tbl: &toml::Table, key: &str) -> Option<Rat> {
 // 5. A/A example: One-sided 95% paired lower bound (GATE-GAUNT-09 / PO-GAUNT-01)
 // ============================================================================
 
-/// Exact one-sided 95% Student-t critical value `t_{0.95, df}` for `df >= 1`.
-fn t_crit_95(df: usize) -> f64 {
-    match df {
-        1 => 6.313_751_514_800_932,
-        2 => 2.919_985_580_355_516,
-        3 => 2.353_363_434_801_826_4,
-        4 => 2.131_846_786_326_649,
-        5 => 2.015_048_373_333_023_3,
-        6 => 1.943_180_280_515_302_2,
-        7 => 1.894_578_605_090_005,
-        8 => 1.859_548_037_522_842_4,
-        9 => 1.833_112_932_653_633_5,
-        10 => 1.812_461_122_811_675_6,
-        _ => {
-            // Cornish-Fisher expansion accurate to <1e-5 for df > 10.
-            let z: f64 = 1.644_853_626_951_472_2;
-            let d = df as f64;
-            z + (z.powi(3) + z) / (4.0 * d)
-                + (5.0 * z.powi(5) + 16.0 * z.powi(3) + 3.0 * z) / (96.0 * d * d)
-        }
-    }
-}
-
 /// Compute the one-sided 95% paired lower bound of the geometric ratio `arm_b / arm_a`.
 ///
 /// On `n >= 2` pairs of constant ratio `r` (zero variance), returns `r` **exactly**
@@ -613,25 +590,10 @@ pub fn paired_lower_bound_95(arm_a: &[f64], arm_b: &[f64]) -> Result<f64, String
             arm_b.len()
         ));
     }
-    let mut ratios = Vec::with_capacity(arm_a.len());
-    for (&a, &b) in arm_a.iter().zip(arm_b.iter()) {
-        if !(a.is_finite() && b.is_finite() && a > 0.0 && b > 0.0) {
-            return Err(format!("non-positive or non-finite pair ({a}, {b})"));
-        }
-        ratios.push(b / a);
-    }
-    // Exact zero-variance fast path: ten pairs of constant ratio r return r exactly.
-    let first = ratios[0];
-    if ratios.iter().all(|&x| x == first) {
-        return Ok(first);
-    }
-    let n = ratios.len() as f64;
-    let logs: Vec<f64> = ratios.iter().map(|x| x.ln()).collect();
-    let mean = logs.iter().sum::<f64>() / n;
-    let var = logs.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-    let se = (var / n).sqrt();
-    let t = t_crit_95(ratios.len() - 1);
-    Ok((mean - t * se).exp())
+    let pairs = arm_b.iter().copied().zip(arm_a.iter().copied());
+    crate::compendium::d8::paired_log_bound(pairs, 2)
+        .map(|bound| bound.admitted_ratio)
+        .map_err(|err| err.to_string())
 }
 
 /// Evaluate an A/A campaign against `threshold` (e.g. `1.02`): succeeds (returns
@@ -642,14 +604,24 @@ pub fn evaluate_aa_campaign(
     arm_b: &[f64],
     threshold: f64,
 ) -> Result<String, String> {
+    if !threshold.is_finite() || threshold <= 0.0 {
+        return Err("a-a threshold must be finite and positive".to_owned());
+    }
     let lb = paired_lower_bound_95(arm_a, arm_b)?;
+    // Keep the four-place known answer, but never round a near miss
+    // up to the threshold in the observed evidence.
+    let shown = if (lb - threshold).abs() < 0.000_05 || lb < 0.000_05 {
+        lb.to_string()
+    } else {
+        format!("{lb:.4}")
+    };
     if lb < threshold {
         Ok(format!(
-            "a-a paired lower bound {lb:.4} does not clear {threshold:.2}"
+            "a-a paired lower bound {shown} does not clear {threshold}"
         ))
     } else {
         Err(format!(
-            "a-a campaign falsely cleared {threshold:.2} with paired lower bound {lb:.4}"
+            "a-a campaign falsely cleared {threshold} with paired lower bound {shown}"
         ))
     }
 }
@@ -678,9 +650,29 @@ pub(crate) fn evaluate_aa_fixture(fixture_text: &str) -> Result<String, String> 
     let arm_a = parse_vec("arm_a")?;
     let arm_b = parse_vec("arm_b")?;
     let threshold = match tbl.get("threshold") {
-        Some(TomlValue::Str(s)) => s.parse::<f64>().unwrap_or(1.02),
+        Some(TomlValue::Str(s)) => s
+            .parse::<f64>()
+            .map_err(|e| format!("bad a-a threshold: {e}"))?,
         Some(TomlValue::Int(i)) => *i as f64,
-        _ => 1.02,
+        Some(_) => return Err("expected a numeric a-a threshold".to_owned()),
+        None => 1.02,
     };
     evaluate_aa_campaign(&arm_a, &arm_b, threshold)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evaluate_aa_fixture;
+
+    #[test]
+    fn a_a_fixture_defaults_only_an_omitted_threshold() {
+        let arms = "arm_a = [1, 2]\narm_b = [1, 2]\n";
+        let absent = evaluate_aa_fixture(arms).expect("default 1.02");
+        assert!(absent.contains("1.0000 does not clear 1.02"));
+        assert!(evaluate_aa_fixture(&format!("{arms}threshold = 2\n")).is_ok());
+        for value in [r#""bad""#, r#""inf""#, r#""NaN""#, "true", "[2]", "0"] {
+            let err = evaluate_aa_fixture(&format!("{arms}threshold = {value}\n")).unwrap_err();
+            assert!(err.contains("threshold"), "{value}: {err}");
+        }
+    }
 }

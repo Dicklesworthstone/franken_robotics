@@ -306,6 +306,52 @@ fn d8_paired_lower_bound_t_1833() {
 }
 
 #[test]
+fn d8_paired_lower_bound_retains_reciprocal_extremes_and_constant_ratios() {
+    let tiny = f64::from_bits(1);
+    let pairs = [(tiny, 1.5), (1.5, tiny)].repeat(5);
+    let bound = paired_lower_bound(&pairs).expect("finite endpoints despite extreme quotients");
+    let log_size = 1.5_f64.ln() - tiny.ln();
+    let expected_sd = log_size * (10.0_f64 / 9.0).sqrt();
+    assert!(bound.mean_log_ratio.abs() < 1e-12);
+    assert!((bound.sample_std - expected_sd).abs() < 1e-11);
+    assert!((bound.geometric_mean_ratio - 1.0).abs() < 1e-12);
+    assert!((bound.admitted_ratio.ln() + bound.t_95 * log_size / 3.0).abs() < 1e-11);
+    let mut grouped = pairs;
+    grouped.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let reordered = paired_lower_bound(&grouped).expect("same pairs grouped by sign");
+    assert_eq!(reordered.geometric_mean_ratio, 1.0);
+    assert_eq!(reordered.admitted_ratio, bound.admitted_ratio);
+
+    // Both divisions round to the same smallest positive binary64 value.
+    let distinct = [(tiny, 1.0), (tiny, 1.5)].repeat(5);
+    let varying = paired_lower_bound(&distinct).expect("representable subnormal results");
+    let sd = 0.5 * 1.5_f64.ln() * (10.0_f64 / 9.0).sqrt();
+    assert!((varying.sample_std - sd).abs() < 1e-12);
+    for (a, b) in [(1.0, 10.0), (5.0, 4.0), (tiny, 1.0), (f64::MAX, 1.0)] {
+        let same = paired_lower_bound(&[(a, b); 10]).expect("constant A/B");
+        assert_eq!(same.sample_std, 0.0);
+        assert_eq!(same.geometric_mean_ratio, a / b);
+        assert_eq!(same.admitted_ratio, a / b);
+    }
+}
+
+#[test]
+fn d8_paired_lower_bound_refuses_unrepresentable_results() {
+    for pair in [(f64::MAX, 0.5), (f64::MIN_POSITIVE, f64::MAX), (0.0, 1.0)] {
+        assert!(matches!(
+            paired_lower_bound(&[pair; 10]),
+            Err(D8Error::InvalidParameter(_))
+        ));
+    }
+    // A finite geometric mean cannot redeem a lower endpoint below binary64.
+    let pairs = [(f64::MAX, f64::from_bits(1)), (f64::from_bits(1), f64::MAX)].repeat(5);
+    assert!(matches!(
+        paired_lower_bound(&pairs),
+        Err(D8Error::InvalidParameter(_))
+    ));
+}
+
+#[test]
 fn d8_nc_paired_lower_bound_refuses_under_10() {
     // Negative control: fewer than ten pairs is refused.
     let nine_pairs = vec![(2.0, 1.0); 9];

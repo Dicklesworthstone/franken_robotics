@@ -794,6 +794,48 @@ due = "M0"
 }
 
 #[test]
+fn a_a_paired_lower_bound_uses_student_t_for_twelve_pairs() {
+    let arm_a = [1.0; 12];
+    let arm_b = [0.965_379_745_808_236_4, 1.227_238_181_596_214_1].repeat(6);
+    // Two equally frequent log values have standard error (high-low)/(2 sqrt(11)).
+    // Independent t(11) 95th percentile 1.795884818704044 (SciPy).
+    let lb = paired_lower_bound_95(&arm_a, &arm_b).expect("paired B/A");
+    assert!((lb - 1.019_985_800_737_322).abs() < 1e-12, "{lb}");
+    let report = evaluate_aa_campaign(&arm_a, &arm_b, 1.02).expect("below the cutoff");
+    assert!(report.contains("1.01998"), "{report}");
+    assert!(evaluate_aa_campaign(&arm_a, &arm_b, 1.0199).is_err());
+    let faster: Vec<_> = arm_b.iter().map(|x| x * 1.001).collect();
+    assert!(evaluate_aa_campaign(&arm_a, &faster, 1.02).is_err());
+    assert!(evaluate_aa_campaign(&arm_a, &[1.02; 12], 1.02).is_err());
+}
+
+#[test]
+fn a_a_paired_lower_bound_preserves_orientation_and_rejects_invalid_inputs() {
+    assert_eq!(paired_lower_bound_95(&[10.0, 20.0], &[1.0, 2.0]), Ok(0.1));
+    // With just two pairs, Student's t has the standard Cauchy law.
+    let t1 = (0.45 * std::f64::consts::PI).tan();
+    let two = paired_lower_bound_95(&[1.0; 2], &[1.0, 2.0]).expect("two pairs");
+    assert!((two - 2.0_f64.powf((1.0 - t1) / 2.0)).abs() < 1e-12);
+    let tiny = f64::from_bits(1);
+    let a = [tiny, 1.5].repeat(5);
+    let b = [1.5, tiny].repeat(5);
+    let lb = paired_lower_bound_95(&a, &b).expect("finite bound");
+    let expected_log = -1.833_112_932_656_237 * (1.5_f64.ln() - tiny.ln()) / 3.0;
+    assert!((lb.ln() - expected_log).abs() < 1e-8);
+    assert!(paired_lower_bound_95(&[1.0], &[1.0]).is_err());
+    assert!(paired_lower_bound_95(&[1.0; 2], &[1.0; 3]).is_err());
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(paired_lower_bound_95(&[bad; 2], &[1.0; 2]).is_err());
+        assert!(paired_lower_bound_95(&[1.0; 2], &[1.0, bad]).is_err());
+        let err = evaluate_aa_campaign(&a, &b, bad).unwrap_err();
+        assert!(err.contains("threshold"), "{err}");
+    }
+    for (num, den) in [(f64::MAX, tiny), (tiny, f64::MAX)] {
+        assert!(paired_lower_bound_95(&[den; 10], &[num; 10]).is_err());
+    }
+}
+
+#[test]
 fn a_a_does_not_clear() {
     let arm_a = [10.0, 12.0, 11.5, 9.8, 10.4, 13.1, 11.0, 10.2, 12.5, 10.7];
     let arm_b = arm_a;
@@ -807,7 +849,7 @@ fn a_a_does_not_clear() {
     // Constant ratio r = 1.25 returns 1.25 exact (PO-GAUNT-01).
     let scaled_b: Vec<f64> = arm_a.iter().map(|x| x * 1.25).collect();
     let lb_scaled = paired_lower_bound_95(&arm_a, &scaled_b).expect("constant ratio bound");
-    assert!((lb_scaled - 1.25).abs() < 1e-12);
+    assert_eq!(lb_scaled, 1.25);
 
     assert!(evaluate_aa_campaign(&arm_a, &arm_b, 1.02).is_ok());
 

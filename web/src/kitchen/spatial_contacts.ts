@@ -339,47 +339,60 @@ function compileShape(s: SolidShape): Convex {
     if (!Number.isFinite(v)) throw new Error(`spatial_contacts: non-finite ${s.kind} dimension`);
     return v;
   };
+  const nonNeg = (v: number) => {
+    if (!Number.isFinite(v) || v < 0) throw new Error(`spatial_contacts: invalid ${s.kind} radius ${v}`);
+    return v;
+  };
+  const finiteVec = (v: Vec3): Vec3 => [finite(v[0]), finite(v[1]), finite(v[2])];
+  const finiteQuat = (q: Quat | undefined): Quat | null => {
+    if (!q) return null;
+    const qq: Quat = [finite(q[0]), finite(q[1]), finite(q[2]), finite(q[3])];
+    if (!(Math.hypot(qq[0], qq[1], qq[2], qq[3]) > 1e-12)) {
+      throw new Error(`spatial_contacts: degenerate ${s.kind} quaternion`);
+    }
+    return qNorm(qq);
+  };
   switch (s.kind) {
     case 'sphere':
-      base.c = [...s.c];
-      base.radius = finite(s.r);
-      base.bc = [...s.c];
-      base.br = s.r;
+      base.c = finiteVec(s.c);
+      base.radius = nonNeg(s.r);
+      base.bc = [...base.c];
+      base.br = base.radius;
       break;
     case 'capsule': {
       base.kind = K_SEGMENT;
-      base.a = [...s.a];
-      base.b = [...s.b];
-      base.radius = finite(s.r);
-      base.bc = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2];
-      base.br = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]) / 2 + s.r;
+      base.a = finiteVec(s.a);
+      base.b = finiteVec(s.b);
+      base.radius = nonNeg(s.r);
+      base.bc = [(base.a[0] + base.b[0]) / 2, (base.a[1] + base.b[1]) / 2, (base.a[2] + base.b[2]) / 2];
+      base.br = Math.hypot(base.b[0] - base.a[0], base.b[1] - base.a[1], base.b[2] - base.a[2]) / 2 + base.radius;
       break;
     }
     case 'box':
       base.kind = K_BOX;
-      base.c = [...s.c];
-      base.q = s.q ? qNorm([...s.q]) : null;
+      base.c = finiteVec(s.c);
+      base.q = finiteQuat(s.q);
       base.a = [Math.abs(finite(s.half[0])), Math.abs(finite(s.half[1])), Math.abs(finite(s.half[2]))];
-      base.radius = s.r ?? 0;
-      base.bc = [...s.c];
+      base.radius = nonNeg(s.r ?? 0);
+      base.bc = [...base.c];
       base.br = Math.hypot(...base.a) + base.radius;
       break;
     case 'cylinder':
       base.kind = K_CYL;
-      base.c = [...s.c];
-      base.q = s.q ? qNorm([...s.q]) : null;
+      base.c = finiteVec(s.c);
+      base.q = finiteQuat(s.q);
       base.hh = Math.abs(finite(s.halfHeight));
       base.rTop = Math.abs(finite(s.rTop));
       base.rBot = Math.abs(finite(s.rBottom));
-      base.bc = [...s.c];
+      base.bc = [...base.c];
       base.br = Math.hypot(base.hh, Math.max(base.rTop, base.rBot));
       break;
     case 'ellipsoid':
       base.kind = K_ELLIPSOID;
-      base.c = [...s.c];
-      base.q = s.q ? qNorm([...s.q]) : null;
+      base.c = finiteVec(s.c);
+      base.q = finiteQuat(s.q);
       base.a = [Math.abs(finite(s.half[0])), Math.abs(finite(s.half[1])), Math.abs(finite(s.half[2]))];
-      base.bc = [...s.c];
+      base.bc = [...base.c];
       base.br = Math.max(...base.a);
       break;
     case 'hull': {
@@ -404,7 +417,7 @@ function compileShape(s: SolidShape): Convex {
         const center = min.map((v,j) => (v + max[j]!) / 2) as Vec3;
         base.hullBounds = {center, half: max.map((v,j) => v - center[j]!) as Vec3};
       }
-      base.radius = s.r ?? 0;
+      base.radius = nonNeg(s.r ?? 0);
       base.bc = [cx / n, cy / n, cz / n];
       let br = 0;
       for (let i = 0; i < n; i++) {
@@ -1091,6 +1104,9 @@ const _bsA: number[] = [0, 0, 0], _bsB: number[] = [0, 0, 0];
 
 /** Surface gap between two solids at two poses (null: the shape is already in the world frame). */
 export function solidGap(a: SolidShape, poseA: RigidPose | null, b: SolidShape, poseB: RigidPose | null): GapResult {
+  if ((poseA && !finitePose(poseA)) || (poseB && !finitePose(poseB))) {
+    throw new RangeError('spatial_contacts: non-finite rigid pose');
+  }
   const out: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
   return gapBetween(sharedGjk, compileShape(a), poseA, compileShape(b), poseB, out);
 }
@@ -1103,10 +1119,11 @@ export function rigidLinkClearance(a: readonly SolidShape[], b: readonly SolidSh
   const first = prepare(a), second = prepare(b);
   const result: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
   return (poseA: RigidPose, poseB: RigidPose): boolean => {
+    if (!finitePose(poseA) || !finitePose(poseB)) return false;
     for (const part of first) solidAabb(part.cv, poseA, part.box, clearanceM);
     for (const part of second) solidAabb(part.cv, poseB, part.box);
     for (const x of first) for (const y of second) {
-      if (overlaps(x.box, y.box) && gapBetween(sharedGjk, x.cv, poseA, y.cv, poseB, result).gap < clearanceM) return false;
+      if (overlaps(x.box, y.box) && !(gapBetween(sharedGjk, x.cv, poseA, y.cv, poseB, result).gap >= clearanceM)) return false;
     }
     return true;
   };
@@ -1306,6 +1323,13 @@ export class SpatialContactWorld {
    * `max` then only bound it. */
   placementClear(min: Vec3, max: Vec3, retainedRobots?: ReadonlySet<string>,
     oriented?: {center_m: Vec3; half_m: Vec3; yaw_rad: number}): boolean {
+    if (oriented) {
+      if (!oriented.center_m.every(Number.isFinite) || !oriented.half_m.every(Number.isFinite) || !Number.isFinite(oriented.yaw_rad)) {
+        return false;
+      }
+    } else if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) {
+      return false;
+    }
     const half: Vec3 = [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2, (max[2] - min[2]) / 2];
     const probe = compileShape(oriented
       ? {kind: 'box', c: oriented.center_m, half: oriented.half_m,
@@ -1316,7 +1340,7 @@ export class SpatialContactWorld {
     const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
     // Query with a fresh support seed so testing a placement cannot alter the next solver step.
     const blocked = (cv: Convex, pose: RigidPose | null) =>
-      gapBetween(sharedGjk, probe, null, {...cv, supportVertex: 0}, pose, g).gap <= this.skin;
+      !(gapBetween(sharedGjk, probe, null, {...cv, supportVertex: 0}, pose, g).gap > this.skin);
     const seen = new Set<number>();
     for (const key of this.cellsOf(box)) {
       const column = this.grid.get(key);
@@ -1495,6 +1519,10 @@ export class SpatialContactWorld {
   }
 
   private cellsOf(aabb: Float64Array): number[] {
+    if (aabb[0] === Infinity && aabb[3] === -Infinity) return [];
+    if (!Number.isFinite(aabb[0]!) || !Number.isFinite(aabb[1]!) || !Number.isFinite(aabb[3]!) || !Number.isFinite(aabb[4]!)) {
+      throw new RangeError('spatial_contacts: non-finite AABB bounds');
+    }
     const c = this.cell;
     const x0 = Math.floor(aabb[0]! / c), x1 = Math.floor(aabb[3]! / c);
     const y0 = Math.floor(aabb[1]! / c), y1 = Math.floor(aabb[4]! / c);
@@ -2469,7 +2497,7 @@ export class SpatialContactWorld {
     for (let bi = 0; bi < bodies.length; bi++) {
       const body = bodies[bi]!;
       const g = groups[body.group]!;
-      if (!g.moving || g.kinematic) continue;
+      if (!g.moving || g.kinematic || !body.shapes.length) continue;
       candidates.length = 0;
       const box = body.aabb;
       for (const key of this.cellsOf(box)) {
@@ -3237,7 +3265,14 @@ function selects(sel: PairSelector, rec: ShapeRec): boolean {
     (sel.shape === undefined || (typeof sel.shape === 'number' ? sel.shape === rec.index : sel.shape.includes(rec.index))) &&
     (sel.mount === undefined || sel.mount === rec.mount);
 }
+function finitePose(p: RigidPose): boolean {
+  const q0 = p.q[0], q1 = p.q[1], q2 = p.q[2], q3 = p.q[3];
+  return Number.isFinite(p.p[0]) && Number.isFinite(p.p[1]) && Number.isFinite(p.p[2]) &&
+    Number.isFinite(q0) && Number.isFinite(q1) && Number.isFinite(q2) && Number.isFinite(q3) &&
+    q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3 > 1e-24;
+}
 function clonePose(p: RigidPose): RigidPose {
+  if (!finitePose(p)) throw new RangeError('spatial_contacts: non-finite rigid pose');
   return {p: [p.p[0], p.p[1], p.p[2]], q: [p.q[0], p.q[1], p.q[2], p.q[3]]};
 }
 

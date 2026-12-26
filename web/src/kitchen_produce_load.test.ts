@@ -2,6 +2,7 @@ import {expect, test} from "bun:test";
 import {Box3, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {produceMassProperties} from "./kitchen/produce_load";
+import {ProduceBilateralCarry} from "./kitchen/produce_carry";
 import {rotateInertiaWorld,solveGraspWrench} from "./kitchen/pour_wrench";
 import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations, minestroneIngredients} from "./kitchen/meal_service";
@@ -366,4 +367,56 @@ test("all three cooks close simultaneous opposed R+L board pinches clear of all 
       expect(res.saturation.maxRatio).toBeLessThan(0.8);
     }
   }
+});
+
+test("ProduceBilateralCarry records refusal in leg audit even when held pose is statically feasible and guards NaN sockets", () => {
+  const tray = new Group();
+  const rGrip = new Group(); rGrip.name = "meal_grip_cook"; rGrip.position.set(0.15, 0, 0);
+  const lGrip = new Group(); lGrip.name = "meal_grip_cook_carry_left"; lGrip.position.set(-0.15, 0, 0);
+  tray.add(rGrip, lGrip);
+  tray.position.set(0, 1.0, 0);
+  tray.updateMatrixWorld(true);
+  const carry = new ProduceBilateralCarry(tray);
+  const from = planarPose(0, 0, 0, 1.0);
+  const input = {
+    leg: "loaded" as const,
+    dynamics: {
+      kg: 2.5,
+      comLocalKitchen: [0, 0, 0] as [number, number, number],
+      inertiaLocal: [0.02, 0.02, 0.02, 0, 0, 0] as [number, number, number, number, number, number],
+    },
+    padContacts: [
+      { hand: "R" as const, link: "thumb_03_R", point: [0.15, 0, 1.01] as [number, number, number], normalIntoTray: [0, 0, -1] as [number, number, number], gapM: -0.0005 },
+      { hand: "R" as const, link: "index_03_R", point: [0.15, 0, 0.99] as [number, number, number], normalIntoTray: [0, 0, 1] as [number, number, number], gapM: -0.0005 },
+      { hand: "L" as const, link: "thumb_03_L", point: [-0.15, 0, 1.01] as [number, number, number], normalIntoTray: [0, 0, -1] as [number, number, number], gapM: -0.0005 },
+      { hand: "L" as const, link: "index_03_L", point: [-0.15, 0, 0.99] as [number, number, number], normalIntoTray: [0, 0, 1] as [number, number, number], gapM: -0.0005 },
+    ],
+    wrists: { R: [0.15, -0.08, 1.0] as [number, number, number], L: [-0.15, -0.08, 1.0] as [number, number, number] },
+    opposedRight: true,
+    opposedLeft: true,
+  };
+
+  // Step 1: stationary hold is feasible.
+  expect(carry.observeAccepted(from, 1 / 30, input, false).feasible).toBe(true);
+  // Step 2: violent jump exceeds capacity so gateMotion refuses and holds stationary pose.
+  const gated = carry.gateMotion({ from, to: planarPose(0, 0, 0, 2.0) }, 1 / 30, input);
+  expect(gated.refused).toBe(true);
+  expect(gated.feasibility.feasible).toBe(false);
+  expect(gated.motion.to).toEqual(from);
+  // Observing the held stationary pose with refused=true must NOT report feasible=true, reason="ok".
+  carry.observeAccepted(gated.motion.to, 1 / 30, input, true);
+  const audit = carry.snapshot().loaded;
+  expect(audit.evaluatedSteps).toBe(2);
+  expect(audit.feasibleSteps).toBe(1);
+  expect(audit.refusedSteps).toBe(1);
+  expect(audit.feasible).toBe(false);
+  expect(audit.reason).toBe(gated.feasibility.reason);
+
+  // NaN pinch sockets in motion() must fail closed to holding `from`.
+  const validHands = { pinch_grip_R: [0.15, 0, 1.0] as [number, number, number], pinch_grip_L: [-0.15, 0, 1.0] as [number, number, number] };
+  const nanHands = { pinch_grip_R: [Number.NaN, 0, 1.0] as [number, number, number], pinch_grip_L: [-0.15, 0, 1.0] as [number, number, number] };
+  const heldFrom = carry.motion({ sockets_from: nanHands, sockets_to: validHands });
+  expect(heldFrom.to).toBe(heldFrom.from);
+  const heldTo = carry.motion({ sockets_from: validHands, sockets_to: nanHands });
+  expect(heldTo.to).toBe(heldTo.from);
 });

@@ -95,6 +95,40 @@ test('reused link clearance follows both moving solids and retains the requested
   for (const margin of [-.01, NaN, Infinity]) expect(() => rigidLinkClearance(parts, probes, margin)).toThrow(RangeError);
 });
 
+test('spatial_contacts rejects negative radii and fails closed on NaN or Infinity poses and bounds', () => {
+  const unitSphere: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: 0.5};
+  // Negative radius and non-finite shape coordinates or quaternions are rejected at compile time.
+  expect(() => solidGap({kind: 'sphere', c: [0, 0, 0], r: -10}, null, unitSphere, null)).toThrow();
+  expect(() => solidGap({kind: 'sphere', c: [Number.NaN, 0, 0], r: 0.5}, null, unitSphere, null)).toThrow();
+  expect(() => solidGap({kind: 'capsule', a: [Number.POSITIVE_INFINITY, 0, 0], b: [0, 0, 0], r: 0.1}, null, unitSphere, null)).toThrow();
+  expect(() => solidGap({kind: 'box', c: [0, 0, 0], half: [1, 1, 1], r: -0.1}, null, unitSphere, null)).toThrow();
+  expect(() => solidGap({kind: 'box', c: [0, 0, 0], half: [1, 1, 1], q: [0, 0, 0, 0]}, null, unitSphere, null)).toThrow();
+  expect(() => solidGap(unitSphere, {p: [Number.NaN, 0, 0], q: [0, 0, 0, 1]}, unitSphere, planarPose(0, 0, 0))).toThrow(RangeError);
+
+  // rigidLinkClearance fails closed (false) on NaN/Infinity/degenerate poses even for overlapping spheres.
+  const clear = rigidLinkClearance([unitSphere], [unitSphere], 0.01);
+  expect(clear({p: [Number.NaN, 0, 0], q: [0, 0, 0, 1]}, planarPose(0, 0, 0))).toBe(false);
+  expect(clear(planarPose(0, 0, 0), {p: [0, Number.POSITIVE_INFINITY, 0], q: [0, 0, 0, 1]})).toBe(false);
+  expect(clear({p: [0, 0, 0], q: [0, 0, 0, 0]}, planarPose(10, 0, 0))).toBe(false);
+
+  // placementClear fails closed on NaN/Infinity bounds or oriented pose without hanging on Infinity.
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.addFixture('wall', [{shape: {kind: 'box', c: [0, 0, 0.5], half: [5, 5, 1]}}]);
+  expect(world.placementClear([-0.2, -0.2, 0.3], [0.2, 0.2, 0.7])).toBe(false);
+  expect(world.placementClear([Number.NaN, -0.2, 0.3], [0.2, 0.2, 0.7])).toBe(false);
+  expect(world.placementClear([Number.POSITIVE_INFINITY, -0.2, 0.3], [Number.POSITIVE_INFINITY, 0.2, 0.7])).toBe(false);
+  expect(world.placementClear([-0.2, -0.2, 0.3], [0.2, 0.2, 0.7], undefined, {center_m: [Number.NaN, 0, 0.5], half_m: [0.2, 0.2, 0.2], yaw_rad: 0})).toBe(false);
+  expect(world.placementClear([-0.2, -0.2, 0.3], [0.2, 0.2, 0.7], undefined, {center_m: [0, 0, 0.5], half_m: [0.2, 0.2, 0.2], yaw_rad: Number.NaN})).toBe(false);
+
+  // resolve and setAgentPose refuse non-finite poses rather than committing fraction: 1 with 0 contacts.
+  world.registerAgent({id: 'bot', kind: 'robot', links: [{id: 'body', shapes: [unitSphere]}]});
+  const nanPose: RigidPose = {p: [Number.NaN, 0, 0.5], q: [0, 0, 0, 1]};
+  const infPose: RigidPose = {p: [Number.POSITIVE_INFINITY, 0, 0.5], q: [0, 0, 0, 1]};
+  expect(() => world.setAgentPose('bot', nanPose)).toThrow(RangeError);
+  expect(() => world.resolve([{id: 'bot', root: {from: nanPose, to: nanPose}, links: {body: {from: nanPose, to: nanPose}}}])).toThrow(RangeError);
+  expect(() => world.resolve([{id: 'bot', root: {from: infPose, to: infPose}, links: {body: {from: infPose, to: infPose}}}])).toThrow(RangeError);
+});
+
 test.each([0, .002])('a finger turning past stationary steel cannot spend more than its %f m of give', give => {
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
   const tip: SolidShape = {kind: 'sphere', c: [.100, 0, 0], r: .010};

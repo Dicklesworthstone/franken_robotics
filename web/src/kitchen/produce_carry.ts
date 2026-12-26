@@ -108,6 +108,7 @@ export class ProduceBilateralCarry {
   private readonly nominalSpanM: number;
   private readonly basis: Quaternion;
   private lastKinematics?: { pose: RigidPose; linearVel: Vec3; angularVel: Vec3; dt: number };
+  private readonly lastRefusalReason = new Map<ProduceCarryLeg, WrenchFailureReason>();
   private audit: ProduceCarryWrenchAudit = {
     loaded: emptyLegAudit(),
     empty: emptyLegAudit(),
@@ -137,6 +138,7 @@ export class ProduceBilateralCarry {
 
   reset() {
     this.lastKinematics = undefined;
+    this.lastRefusalReason.clear();
     this.audit = {
       loaded: emptyLegAudit(),
       empty: emptyLegAudit(),
@@ -187,13 +189,18 @@ export class ProduceBilateralCarry {
   motion(p: { sockets_from: BilateralHands; sockets_to: BilateralHands }): LinkMotion {
     this.tray.updateWorldMatrix(true, false);
     const from = kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
-    if (this.gripErrorM(p.sockets_from) > gripToleranceM) return { from, to: from };
+    const gripErr = this.gripErrorM(p.sockets_from);
+    if (!Number.isFinite(gripErr) || gripErr > gripToleranceM) return { from, to: from };
     const left = worldPoint(p.sockets_to.pinch_grip_L);
     const right = worldPoint(p.sockets_to.pinch_grip_R);
     const axis = right.clone().sub(left);
+    const span = axis.length();
+    const horiz = Math.hypot(axis.x, axis.z);
     if (
-      Math.abs(axis.length() - this.nominalSpanM) > 2 * gripToleranceM ||
-      Math.hypot(axis.x, axis.z) < 0.05
+      !Number.isFinite(span) ||
+      !Number.isFinite(horiz) ||
+      Math.abs(span - this.nominalSpanM) > 2 * gripToleranceM ||
+      horiz < 0.05
     ) {
       return { from, to: from };
     }
@@ -255,8 +262,10 @@ export class ProduceBilateralCarry {
   ): { motion: LinkMotion; feasibility: WrenchFeasibility; refused: boolean } {
     const { feasibility } = this.evaluateStep(proposed.from, proposed.to, dt, input);
     if (!feasibility.feasible) {
+      this.lastRefusalReason.set(input.leg, feasibility.reason);
       return { motion: { from: proposed.from, to: proposed.from }, feasibility, refused: true };
     }
+    this.lastRefusalReason.delete(input.leg);
     return { motion: proposed, feasibility, refused: false };
   }
 
@@ -286,7 +295,18 @@ export class ProduceBilateralCarry {
         dt,
       };
     }
-    this.record(input.leg, feasibility, input.opposedRight, input.opposedLeft, linearAccelMps2, angularAccelRps2, refused || !feasibility.feasible);
+    const gatedReason = refused ? this.lastRefusalReason.get(input.leg) : undefined;
+    this.lastRefusalReason.delete(input.leg);
+    this.record(
+      input.leg,
+      feasibility,
+      input.opposedRight,
+      input.opposedLeft,
+      linearAccelMps2,
+      angularAccelRps2,
+      refused || !feasibility.feasible,
+      gatedReason,
+    );
     return feasibility;
   }
 
@@ -298,6 +318,7 @@ export class ProduceBilateralCarry {
     linearAccelMps2: number,
     angularAccelRps2: number,
     refused: boolean,
+    gatedReason?: WrenchFailureReason,
   ) {
     const a = this.audit[leg];
     a.evaluatedSteps++;
@@ -305,9 +326,17 @@ export class ProduceBilateralCarry {
     a.lastStep = res;
     if (opposedRight) a.opposedRightSteps++;
     if (opposedLeft) a.opposedLeftSteps++;
-    if (refused) a.refusedSteps++;
+    if (refused) {
+      a.refusedSteps++;
+      a.feasible = false;
+      if (!res.feasible) {
+        a.reason = res.reason;
+      } else if (a.reason === "ok") {
+        a.reason = gatedReason ?? "unbalanced";
+      }
+    }
     if (res.feasible) {
-      a.feasibleSteps++;
+      if (!refused) a.feasibleSteps++;
       if (res.mode === "two-hand") a.twoHandSteps++;
       a.peakPinchRN = Math.max(a.peakPinchRN, res.hands.R.summedPinchN);
       a.peakPinchLN = Math.max(a.peakPinchLN, res.hands.L.summedPinchN);

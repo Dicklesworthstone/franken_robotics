@@ -657,6 +657,129 @@ fn alias_pair_recomputes_sound_rest_terminal_bounds_across_regimes() {
 }
 
 #[test]
+fn alias_pair_open_upper_boundary_shift_and_multi_gain_pair_selection() {
+    // 1. Open-upper boundary shift (#57045): at {1, 2}, eps=3/10, closed U*=7/10 has exact
+    // rest-terminal infimum 0 (strictly separating probes exist in (3/5, 7/10]), whereas the
+    // open-upper midpoint U=3/5 of [1/2, 7/10) is all-alias and recomputes 1/3.
+    let (b_hi, q_hi) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "7/10",
+        error: "3/10",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "3/5",
+        shared_reading: "9/10",
+    });
+    let rep_hi = audit_bytes_with_query(&b_hi, Some(&q_hi), COMPILED_LIMITS, false);
+    assert!(
+        rep_hi.verdict.is_accept(),
+        "U=7/10 rejected: {:?}",
+        rep_hi.verdict
+    );
+    let rec_hi = rep_hi.recomputed_values.unwrap();
+    assert_eq!(
+        rec_hi
+            .get("separation_residual")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        rec_hi
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    let (b_mid, q_mid) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/5",
+        error: "3/10",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "11/20",
+        shared_reading: "33/40",
+    });
+    let rep_mid = audit_bytes_with_query(&b_mid, Some(&q_mid), COMPILED_LIMITS, false);
+    assert!(
+        rep_mid.verdict.is_accept(),
+        "U=3/5 rejected: {:?}",
+        rep_mid.verdict
+    );
+    let rec_mid = rep_mid.recomputed_values.unwrap();
+    assert_eq!(
+        rec_mid
+            .get("separation_residual")
+            .and_then(JsonValue::as_str),
+        Some("-1/20")
+    );
+    assert_eq!(
+        rec_mid
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
+
+    // 2. Multi-gain (|G| = 3) same-game pair selection:
+    // At {1, 33/32, 2}, U=3/4, eps=3/8, BOTH (1, 33/32) -> 1/65 and (1, 2) -> 1/3 are valid
+    // aliasing pairs and exact for their selected pair; at eps=1/64 (KA-026), (1, 2) MUST reject.
+    for (ga, gb, reading, expected_lb) in [
+        ("1", "33/32", "325/512", "1/65"),
+        ("1", "2", "15/16", "1/3"),
+    ] {
+        let (b, q) = build_alias_bundle(&AliasBundleSpec {
+            gains: &["1", "33/32", "2"],
+            bound: "3/4",
+            error: "3/8",
+            arrival: "1",
+            merged: false,
+            gain_a: ga,
+            gain_b: gb,
+            reason: "observation-overlap",
+            probe: "5/8",
+            shared_reading: reading,
+        });
+        let rep = audit_bytes_with_query(&b, Some(&q), COMPILED_LIMITS, false);
+        assert!(
+            rep.verdict.is_accept(),
+            "pair ({ga},{gb}) rejected: {:?}",
+            rep.verdict
+        );
+        assert_eq!(
+            rep.recomputed_values
+                .unwrap()
+                .get("worst_case_position_error_lb")
+                .and_then(JsonValue::as_str),
+            Some(expected_lb)
+        );
+    }
+
+    let (b_bad, q_bad) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "33/32", "2"],
+        bound: "3/4",
+        error: "1/64",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "15/16",
+    });
+    let rep_bad = audit_bytes_with_query(&b_bad, Some(&q_bad), COMPILED_LIMITS, false);
+    assert!(
+        rep_bad.verdict.is_reject(),
+        "separable pair (1, 2) at eps=1/64 must reject: {:?}",
+        rep_bad.verdict
+    );
+}
+
+#[test]
 fn alias_pair_rejects_feasible_games_and_twenty_single_field_mutations() {
     // False exclusion attempts on feasible KA-023 / KA-103 games MUST ALL BE REJECTED!
     for (reason, probe, reading) in [

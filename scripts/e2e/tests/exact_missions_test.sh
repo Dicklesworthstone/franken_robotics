@@ -65,82 +65,170 @@ if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck_warning_clean" shellcheck -S warning "$TARGET"
 fi
 
-# Regression test: emitted frob.e2elog/1 lifecycle passes both structured-evidence checks AND
-# real `frob-e2e lint` with 0 findings (when a pre-built frob-e2e binary is present).
+# Helper: find pre-built frob-e2e linter (never builds anything) and run it if present.
+find_frob_e2e() {
+  local linter="${FROB_E2E_BIN:-}"
+  if [ -n "$linter" ] && [ -x "$linter" ]; then
+    printf '%s' "$linter"
+    return 0
+  fi
+  local cand
+  for cand in \
+    "${REPO_ROOT}/target/debug/frob-e2e" \
+    "${REPO_ROOT}/target/release/frob-e2e" \
+    "${RCH_TARGET_BASE:-/tmp}/frob-e2e/debug/frob-e2e" \
+    "/Users/jemanuel/.local/share/frob-rescue/scratch/vlab-rt/n25a08/debug/frob-e2e"; do
+    if [ -x "$cand" ]; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 0
+}
+
+lint_e2e_log_if_available() {
+  local log_path="$1" linter
+  linter="$(find_frob_e2e)"
+  if [ -n "$linter" ] && [ -x "$linter" ]; then
+    "$linter" lint --json "$log_path" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"' || return 1
+  fi
+}
+
+# Regression test: emitted frob.e2elog/1 lifecycle passes structured-evidence checks (including
+# summary exit, gate claimability, failure/signal exits, and lint.rs:607 / report.rs:321 rules)
+# AND real `frob-e2e lint` with 0 findings across complete, incomplete, failed, and signal paths.
 test_e2elog_lifecycle_and_real_lint() (
   set -euo pipefail
-  local tmpdir logfile helper_file
+  local tmpdir helper_file
   tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/frob-exact-missions-test-XXXXXX")"
-  logfile="${tmpdir}/events.ndjson"
   helper_file="${tmpdir}/helpers.sh"
-  : > "$logfile"
-  # The extracted log helpers consume these values in this subshell.
-  export LOG_FILE="$logfile" RUN_ID="selftest-1" E2E_SEED="0"
-  export VERIFY_PLANTS="1" SCRIPT_T0_MS="1000" SUMMARY_WRITTEN="0"
-  awk '/^_load_avg_1m\(\)/,/^trap _log_finish EXIT$/' "$TARGET" | sed '$d' > "$helper_file"
-  # shellcheck disable=SC1090
-  source "$helper_file"
+  awk '/^_load_avg_1m\(\)/,/^trap _log_on_exit EXIT$/' "$TARGET" > "$helper_file"
+  grep -q '^trap .*HUP INT TERM$' "$helper_file" || exit 1
+  grep -q '^trap _log_on_exit EXIT$' "$helper_file" || exit 1
 
-  _log_start --verify-plants
-  _log_step "cli_docking" "CLI docking selftest"
   local fake_out="${tmpdir}/cmd1.stdout"
   local fake_err="${tmpdir}/cmd1.stderr"
   printf '{"ok":true}\n' > "$fake_out"
   : > "$fake_err"
   local out_sha
   out_sha="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$fake_out")"
-  _log_cmd_event "cli_docking" "k1" 0 0 "in1" "$out_sha" 12 "$fake_out" "$fake_err" '{"ok":true,"cells":{"included":1}}' frob mission check demo.fmission
-  _log_cmd_event "cli_docking" "k2" 0 0 "in2" "$out_sha" 5 "$fake_out" "$fake_err" "" frob mission show answer.json
-  _log_assert "cli_docking" "check_nonempty_detail" "check" "pass" "ok" "ok"
-  _log_assert "cli_docking" "plant1_losing_cell" "negative-control" "pass" "reject" "reject" "true"
-  _log_finish
 
-  python3 - "$logfile" <<'PY' || exit 1
+  local action expected_rc expected_claimable expected_lines logfile rc
+  for spec in \
+    "complete:0:true:8" \
+    "complete_fail:1:false:9" \
+    "incomplete_exit0:2:false:8" \
+    "failed:1:false:8" \
+    "timeout:2:false:8" \
+    "guard_term:2:false:8" \
+    "TERM:2:false:8" \
+    "INT:2:false:8" \
+    "HUP:2:false:8"; do
+    IFS=':' read -r action expected_rc expected_claimable expected_lines <<< "$spec"
+    logfile="${tmpdir}/${action}.ndjson"
+    : > "$logfile"
+    rc=0
+    bash -c '
+      set -euo pipefail
+      helper_file="$1"
+      logfile="$2"
+      action="$3"
+      fake_out="$4"
+      fake_err="$5"
+      out_sha="$6"
+      unset E2E_SMALL E2E_QUICK E2E_PLANT_FAILURE
+      export LOG_FILE="$logfile" RUN_ID="selftest-${action}" E2E_SEED="0"
+      export VERIFY_PLANTS="1" SCRIPT_T0_MS="1000" SUMMARY_WRITTEN="0" SUMMARY_EXIT="0" FAILURES="0"
+      # shellcheck disable=SC1090
+      source "$helper_file"
+
+      _log_start --verify-plants
+      _log_step "cli_docking" "CLI docking selftest"
+      _log_cmd_event "cli_docking" "k1" 0 0 "in1" "$out_sha" 12 "$fake_out" "$fake_err" "{\"ok\":true,\"cells\":{\"included\":1}}" frob mission check demo.fmission
+      _log_cmd_event "cli_docking" "k2" 0 0 "in2" "$out_sha" 5 "$fake_out" "$fake_err" "" frob mission show answer.json
+      _log_assert "cli_docking" "check_nonempty_detail" "check" "pass" "ok" "ok"
+      _log_assert "cli_docking" "plant1_losing_cell" "negative-control" "pass" "reject" "reject" "true"
+      case "$action" in
+        complete)
+          _log_finish complete 0
+          exit "${SUMMARY_EXIT}"
+          ;;
+        complete_fail)
+          _log_assert "cli_docking" "late_failure" "eq" "fail" "bad" "good"
+          FAILURES=1
+          _log_finish complete
+          exit "${SUMMARY_EXIT}"
+          ;;
+        incomplete_exit0)
+          exit 0
+          ;;
+        failed)
+          exit 1
+          ;;
+        timeout)
+          exit 124
+          ;;
+        guard_term)
+          exit 143
+          ;;
+        TERM|INT|HUP)
+          kill -s "$action" "$$"
+          ;;
+      esac
+    ' _ "$helper_file" "$logfile" "$action" "$fake_out" "$fake_err" "$out_sha" || rc=$?
+    test "$rc" -eq "$expected_rc" || {
+      printf 'FAIL lifecycle[%s]: expected rc=%s got rc=%s\n' "$action" "$expected_rc" "$rc" >&2
+      exit 1
+    }
+
+    python3 - "$logfile" "$action" "$expected_rc" "$expected_claimable" "$expected_lines" <<'PY' || exit 1
 import hashlib, json, re, sys
-raw = open(sys.argv[1], "rb").read()
+log_path, action, exp_rc, exp_claimable, exp_lines = sys.argv[1:6]
+exp_rc = int(exp_rc)
+exp_claim = exp_claimable == "true"
+exp_lines = int(exp_lines)
+raw = open(log_path, "rb").read()
 lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
-assert len(lines) == 8, f"expected 8 lines (start, step, 2 cmd, 2 assert, end, summary), got {len(lines)}"
+assert len(lines) == exp_lines, f"{action}: expected {exp_lines} lines, got {len(lines)}"
 ts_re = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 objs = [json.loads(ln) for ln in lines]
 for i, o in enumerate(objs):
     assert o["schema"] == "frob.e2elog/1"
-    assert o["seq"] == i, f"seq gap at {i}: {o}"
-    assert ts_re.match(o["ts"]), f"bad ts: {o['ts']}"
+    assert o["seq"] == i, f"{action}: seq gap at {i}: {o}"
+    assert ts_re.match(o["ts"]), f"{action}: bad ts: {o['ts']}"
     assert o["script"] == "exact_missions"
     assert o["bead"] == "RC2-24"
     assert o["seed"] == "0"
+assert objs[0]["scale"] == "full", objs[0]
 assert objs[2]["evidence"]["ok"] is True
 assert objs[2]["evidence"]["cells"] == {"included": 1}
 assert "raw" not in objs[2]["evidence"], f"corrupted detail JSON: {objs[2]}"
 assert objs[3]["evidence"]["key"] == "k2"
-# Verify body_sha256 matches all bytes before summary line.
 last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
 assert last_nl > 0
 expected_sha = hashlib.sha256(raw[: last_nl + 1]).hexdigest()
-assert objs[-1]["event"] == "summary"
-assert objs[-1]["body_sha256"] == expected_sha
-assert objs[-1]["asserts_passed"] == 2
-assert objs[-1]["controls_caught"] == 1
-# An incomplete run cannot claim a gate just because one control already passed.
-assert objs[-1]["gates_claimable"] is False
+summ = objs[-1]
+assert summ["event"] == "summary"
+assert summ["body_sha256"] == expected_sha
+assert type(summ.get("exit")) is int and summ["exit"] == exp_rc, f"{action}: bad summary exit: {summ}"
+assert summ["asserts_passed"] == 2, summ
+assert summ["asserts_failed"] == (1 if action == "complete_fail" else 0), summ
+assert summ["controls_caught"] == 1, summ
+assert summ["gates_claimable"] is exp_claim, f"{action}: {summ}"
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": exp_claim, "controls_caught": 1}], f"{action}: {summ}"
+# Enforce lint.rs:607 rule directly even if a pre-built frob-e2e binary predates it.
+successful = (
+    summ["exit"] == 0
+    and summ["asserts_passed"] > 0
+    and summ["asserts_failed"] == 0
+    and summ["controls_missed"] == 0
+    and summ["refusals_unexpected"] == 0
+)
+if not successful:
+    assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"]), summ
 PY
-
-  local linter="${FROB_E2E_BIN:-}"
-  if [ -z "$linter" ]; then
-    for cand in \
-      "${REPO_ROOT}/target/debug/frob-e2e" \
-      "${REPO_ROOT}/target/release/frob-e2e" \
-      "${RCH_TARGET_BASE:-/tmp}/frob-e2e/debug/frob-e2e" \
-      "/Users/jemanuel/.local/share/frob-rescue/scratch/vlab-rt/n25a08/debug/frob-e2e"; do
-      if [ -x "$cand" ]; then
-        linter="$cand"
-        break
-      fi
-    done
-  fi
-  if [ -n "$linter" ] && [ -x "$linter" ]; then
-    "$linter" lint --json "$logfile" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"' || exit 1
-  fi
+    lint_e2e_log_if_available "$logfile" || exit 1
+  done
 )
 check_suite "e2elog_lifecycle_and_real_lint" test_e2elog_lifecycle_and_real_lint
 
@@ -160,7 +248,7 @@ test_real_auditor_format_and_plants() (
 
   cat > "${bindir}/frob" <<'PY'
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, signal, sys
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.environ["FROB_TEST_HASH_DIR"])
@@ -204,6 +292,12 @@ def sets():
     return out
 
 if sub == "new":
+    sig_name = os.environ.get("STUB_SIGNAL_ON_PER_LOAD", "")
+    if sig_name and opt("--out").endswith("stance_per_load.fmission"):
+        # Deliver signal to the parent exact_missions.sh process and exit 0 so the
+        # test exercises Bash's signal trap overriding a zero foreground command exit.
+        os.kill(os.getppid(), getattr(signal, f"SIG{sig_name}"))
+        sys.exit(0)
     out_p = Path(opt("--out"))
     out_p.parent.mkdir(parents=True, exist_ok=True)
     spec = {"template": opt("--template"), "sets": sets()}
@@ -379,7 +473,14 @@ force = os.environ.get("STUB_VERIFY_FORCE", "")
 # keep isolated stores there whose original certificate pairs are valid.
 is_mut = bpath.parent.name == "mutants"
 
-if force == "reject" or (force != "accept" and is_mut):
+if force == "reject" or (
+    force != "accept"
+    and is_mut
+    and not (
+        os.environ.get("STUB_VERIFY_PLANT3_ACCEPT") == "1"
+        and bpath.name == "plant3_float_dual.frobcert"
+    )
+):
     rule = "lp-farkas.separation" if "lp-farkas" in raw or "float_dual" in str(bpath) else "finite-game.check-failed"
     doc = {
         "limits": {"max_bytes": 1048576},
@@ -412,19 +513,20 @@ sys.exit(0)
 PY
   chmod +x "${bindir}/frob" "${bindir}/frob-mcp" "${bindir}/frob-verify"
 
-  # 1. Exercise the report format, including replay controls and --verify-plants.
+  # 1a. Normal passing small-scale run, including replay controls and --verify-plants.
   FROB_BIN="${bindir}/frob" \
   FROB_VERIFY_BIN="${bindir}/frob-verify" \
   FROB_MCP_BIN="${bindir}/frob-mcp" \
   E2E_LOGS_ROOT="${logsdir}" \
-    bash "$TARGET" --verify-plants --work-dir "${workdir}/full" >"${tmpdir}/full.out" || exit 1
+    bash "$TARGET" --verify-plants --work-dir "${workdir}/small" >"${tmpdir}/small.out" || exit 1
 
-  local latest_stem full_log
+  local latest_stem small_log
   latest_stem="$(cat "${logsdir}/exact_missions/LATEST")" || exit 1
-  full_log="${logsdir}/exact_missions/${latest_stem}.ndjson"
-  python3 - "$full_log" <<'PY' || exit 1
-import json, sys
-objs = [json.loads(ln) for ln in open(sys.argv[1], encoding="utf-8") if ln.strip()]
+  small_log="${logsdir}/exact_missions/${latest_stem}.ndjson"
+  python3 - "$small_log" <<'PY' || exit 1
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+objs = [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
 mut_cmds = [o for o in objs if o.get("event") == "cmd" and o.get("step", "").startswith("mutant_")]
 assert len(mut_cmds) == 20, len(mut_cmds)
 for o in mut_cmds:
@@ -434,7 +536,10 @@ for o in mut_cmds:
 acc_cmds = [o for o in objs if o.get("event") == "cmd" and o.get("step", "").startswith("verify_")]
 assert acc_cmds and all(o["evidence"].get("auditor_verdict") == "accept" for o in acc_cmds)
 summ = objs[-1]
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
 assert summ["event"] == "summary"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 0, summ
 assert summ["asserts_failed"] == 0, summ
 passed = {o["name"] for o in objs if o.get("event") == "assert" and o["status"] == "pass"}
 assert {"retry_dock", "retry_stance", "retry_empty", "retry_cli_to_mcp", "retry_mcp_to_cli",
@@ -445,27 +550,93 @@ assert summ["controls_caught"] == 27, summ  # 20 mutations + 3 plants + 4 replay
 assert objs[0]["scale"] == "small"
 assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"])
 PY
+  lint_e2e_log_if_available "$small_log" || exit 1
 
-  # 2. Negative check: rejecting real-format answer on positive certificate -> must fail (exit != 0)
+  # 1b. Normal passing full-scale run: summary exit=0 and GATE-AUGUR-07 measured & claimable.
+  local full_logs="${tmpdir}/logs_full" full_stem full_log
+  mkdir -p "$full_logs"
+  E2E_SMALL=0 E2E_QUICK=0 \
+  FROB_BIN="${bindir}/frob" \
+  FROB_VERIFY_BIN="${bindir}/frob-verify" \
+  FROB_MCP_BIN="${bindir}/frob-mcp" \
+  E2E_LOGS_ROOT="$full_logs" \
+    bash "$TARGET" --verify-plants --work-dir "${workdir}/full" >"${tmpdir}/full.out" || exit 1
+  full_stem="$(cat "${full_logs}/exact_missions/LATEST")" || exit 1
+  full_log="${full_logs}/exact_missions/${full_stem}.ndjson"
+  python3 - "$full_log" <<'PY' || exit 1
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+objs = [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
+summ = objs[-1]
+assert objs[0]["scale"] == "full", objs[0]
+assert summ["event"] == "summary"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 0, summ
+assert summ["asserts_passed"] > 0 and summ["asserts_failed"] == 0, summ
+assert summ["controls_caught"] == 27 and summ["controls_missed"] == 0, summ
+assert summ["refusals_unexpected"] == 0, summ
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": True, "controls_caught": 27}], summ
+assert summ["gates_claimable"] is True, summ
+PY
+  lint_e2e_log_if_available "$full_log" || exit 1
+
+  # 2a. Early failing run on full scale: rejecting a positive cert -> process exit 1, summary exit 1, no gate claim.
   local rej_rc=0
+  E2E_SMALL=0 E2E_QUICK=0 \
   STUB_VERIFY_FORCE="reject" \
   FROB_BIN="${bindir}/frob" \
   FROB_VERIFY_BIN="${bindir}/frob-verify" \
   FROB_MCP_BIN="${bindir}/frob-mcp" \
     bash "$TARGET" --work-dir "${workdir}/neg_reject" --log "${tmpdir}/neg_reject.ndjson" >"${tmpdir}/neg_reject.out" 2>"${tmpdir}/neg_reject.err" || rej_rc=$?
-  test "$rej_rc" -ne 0 || exit 1
+  test "$rej_rc" -eq 1 || exit 1
   python3 - "${tmpdir}/neg_reject.ndjson" <<'PY' || exit 1
-import json, sys
-log = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+log = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
 assert any(r.get("step", "").startswith("verify_dock_inc_") and r.get("status") == "fail" for r in log)
-assert log[-1]["event"] == "summary" and not log[-1]["gates_claimable"]
+summ = log[-1]
+assert summ["event"] == "summary"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 1, summ
+assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"]), summ
 PY
+  lint_e2e_log_if_available "${tmpdir}/neg_reject.ndjson" || exit 1
 
-  # 3. E2E_PLANT_FAILURE for all 3 declared plants -> exit 1 with plant-named failed assert & 0 unrelated fails
+  # 2b. Late failing run on full scale AFTER 26 earlier negative controls passed:
+  #     missing Plant 3 at the end must emit summary exit=1 and measured_ok=false / gates_claimable=false.
+  local late_rc=0
+  E2E_SMALL=0 E2E_QUICK=0 \
+  STUB_VERIFY_PLANT3_ACCEPT=1 \
+  FROB_BIN="${bindir}/frob" \
+  FROB_VERIFY_BIN="${bindir}/frob-verify" \
+  FROB_MCP_BIN="${bindir}/frob-mcp" \
+    bash "$TARGET" --verify-plants --work-dir "${workdir}/late_fail" --log "${tmpdir}/late_fail.ndjson" >"${tmpdir}/late_fail.out" 2>"${tmpdir}/late_fail.err" || late_rc=$?
+  test "$late_rc" -eq 1 || exit 1
+  python3 - "${tmpdir}/late_fail.ndjson" <<'PY' || exit 1
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+log = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
+summ = log[-1]
+assert log[0]["scale"] == "full"
+assert summ["event"] == "summary"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 1, summ
+assert summ["controls_caught"] == 26 and summ["controls_missed"] == 1 and summ["asserts_failed"] == 1, summ
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 26}], summ
+assert summ["gates_claimable"] is False, summ
+PY
+  lint_e2e_log_if_available "${tmpdir}/late_fail.ndjson" || exit 1
+
+  # 3a. E2E_PLANT_FAILURE for all 3 declared plants on full scale -> exit 1, summary exit 1,
+  #     plant-named failed assert, 0 unrelated fails, and no gate claim.
   local p
   for p in losing-as-winning merged-observations float-rounded-dual; do
     local plogs="${tmpdir}/plogs_${p}" prc=0 pstem plog
     mkdir -p "$plogs"
+    E2E_SMALL=0 E2E_QUICK=0 \
     E2E_PLANT_FAILURE="$p" \
     E2E_LOGS_ROOT="$plogs" \
     FROB_BIN="${bindir}/frob" \
@@ -476,32 +647,83 @@ PY
     pstem="$(cat "${plogs}/exact_missions/LATEST")" || exit 1
     plog="${plogs}/exact_missions/${pstem}.ndjson"
     python3 - "$plog" "$p" <<'PY' || exit 1
-import json, sys
-objs = [json.loads(ln) for ln in open(sys.argv[1], encoding="utf-8") if ln.strip()]
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+objs = [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
 plant = sys.argv[2]
 failed = [o for o in objs if o.get("event") == "assert" and o.get("status") == "fail"]
 unrelated = [o for o in failed if plant not in (o.get("name") or "")]
 assert len(failed) >= 1, f"{plant}: expected >=1 failed assert"
 assert len(unrelated) == 0, f"{plant}: unrelated failed asserts: {unrelated}"
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
+summ = objs[-1]
+assert summ["event"] == "summary"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 1, f"{plant}: {summ}"
+assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"]), f"{plant}: {summ}"
 PY
+    lint_e2e_log_if_available "$plog" || exit 1
   done
 
-  # 4. Run real frob-e2e lint on the full log if binary exists
-  local linter="${FROB_E2E_BIN:-}"
-  if [ -z "$linter" ]; then
-    for cand in \
-      "${REPO_ROOT}/target/debug/frob-e2e" \
-      "${REPO_ROOT}/target/release/frob-e2e" \
-      "${RCH_TARGET_BASE:-/tmp}/frob-e2e/debug/frob-e2e"; do
-      if [ -x "$cand" ]; then
-        linter="$cand"
-        break
-      fi
-    done
-  fi
-  if [ -n "$linter" ] && [ -x "$linter" ]; then
-    "$linter" lint --json "$full_log" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"' || exit 1
-  fi
+  # 3b. Unknown E2E_PLANT_FAILURE -> harness exit 2, summary exit 2, no gate claim.
+  local unk_rc=0
+  E2E_SMALL=0 E2E_QUICK=0 \
+  E2E_PLANT_FAILURE="unknown-plant" \
+  FROB_BIN="${bindir}/frob" \
+  FROB_VERIFY_BIN="${bindir}/frob-verify" \
+  FROB_MCP_BIN="${bindir}/frob-mcp" \
+    bash "$TARGET" --work-dir "${workdir}/plant_unknown" --log "${tmpdir}/plant_unknown.ndjson" >"${tmpdir}/plant_unknown.out" 2>"${tmpdir}/plant_unknown.err" || unk_rc=$?
+  test "$unk_rc" -eq 2 || exit 1
+  python3 - "${tmpdir}/plant_unknown.ndjson" <<'PY' || exit 1
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+objs = [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
+summ = objs[-1]
+assert summ["event"] == "summary"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 2, summ
+assert summ["gates"] == [] and summ["gates_claimable"] is False, summ
+PY
+  lint_e2e_log_if_available "${tmpdir}/plant_unknown.ndjson" || exit 1
+
+  # 4. Signal interrupts (TERM, INT, HUP) mid-run on full scale AFTER replay negative controls
+  #    already passed (controls_caught == 3) -> process exit 2, summary exit 2, measured_ok=false,
+  #    gates_claimable=false, even when the interrupted foreground command itself exited 0.
+  local sig
+  for sig in TERM INT HUP; do
+    local slogs="${tmpdir}/slogs_${sig}" src=0 sstem slog
+    mkdir -p "$slogs"
+    E2E_SMALL=0 E2E_QUICK=0 \
+    STUB_SIGNAL_ON_PER_LOAD="$sig" \
+    E2E_LOGS_ROOT="$slogs" \
+    FROB_BIN="${bindir}/frob" \
+    FROB_VERIFY_BIN="${bindir}/frob-verify" \
+    FROB_MCP_BIN="${bindir}/frob-mcp" \
+      bash "$TARGET" --work-dir "${workdir}/sig_${sig}" >"${tmpdir}/sig_${sig}.out" 2>"${tmpdir}/sig_${sig}.err" || src=$?
+    test "$src" -eq 2 || {
+      printf 'FAIL signal[%s]: expected rc=2 got rc=%s\n' "$sig" "$src" >&2
+      exit 1
+    }
+    sstem="$(cat "${slogs}/exact_missions/LATEST")" || exit 1
+    slog="${slogs}/exact_missions/${sstem}.ndjson"
+    python3 - "$slog" "$sig" <<'PY' || exit 1
+import hashlib, json, sys
+raw = open(sys.argv[1], "rb").read()
+sig = sys.argv[2]
+objs = [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+last_nl = raw.rfind(b"\n", 0, len(raw) - 1)
+summ = objs[-1]
+assert objs[0]["scale"] == "full", f"{sig}: {objs[0]}"
+assert summ["event"] == "summary", f"{sig}: {summ}"
+assert summ["body_sha256"] == hashlib.sha256(raw[: last_nl + 1]).hexdigest()
+assert type(summ.get("exit")) is int and summ["exit"] == 2, f"{sig}: {summ}"
+assert summ["controls_caught"] == 3, f"{sig}: {summ}"
+assert summ["gates"] == [{"id": "GATE-AUGUR-07", "measured_ok": False, "controls_caught": 3}], f"{sig}: {summ}"
+assert summ["gates_claimable"] is False, f"{sig}: {summ}"
+PY
+    lint_e2e_log_if_available "$slog" || exit 1
+  done
 )
 check_suite "real_auditor_format_and_plants" test_real_auditor_format_and_plants
 

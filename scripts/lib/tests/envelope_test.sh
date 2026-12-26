@@ -910,6 +910,17 @@ EOF
   fi
 }
 
+test_nested_envelope_guard_regressions() {
+  _neg_out="${TMP_ROOT}/nested_guard.out"
+  _neg_rc=0
+  python3 -B "${SCRIPT_DIR}/test_envelope_guard.py" >"$_neg_out" 2>&1 || _neg_rc=$?
+  if [ "$_neg_rc" -eq 0 ]; then
+    pass "nested_envelope_guard_regressions"
+  else
+    fail "nested_envelope_guard_regressions" "rc=${_neg_rc} out=$(tail -n 20 "$_neg_out")"
+  fi
+}
+
 # Run all unit tests
 test_argv_boundaries
 test_timeout_kills
@@ -917,6 +928,7 @@ test_live_proof_raising_wall_s_passes
 test_memory_limit_kills
 test_process_group_is_reaped
 test_signal_to_parent_reaps_children
+test_nested_envelope_guard_regressions
 
 test_class_above_default_needs_approval
 test_approval_class_mismatch_refuses

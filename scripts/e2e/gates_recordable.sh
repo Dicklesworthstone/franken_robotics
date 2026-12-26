@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=RC2-52 milestone=M0 labels=gate,gauntlet,registry gates=GATE-GAUNT-01,GATE-TRAC-01,GATE-GAUNT-05 seed=0 timeout_s=3500 needs=cpu plants=missing-tier,empty-controls,wrong-seed
+# e2e: bead=RC2-52 milestone=M0 labels=gate,gauntlet,registry gates=GATE-GAUNT-01,GATE-KIN-01,GATE-GAUNT-05 seed=0 timeout_s=3500 needs=cpu plants=missing-tier,empty-controls,wrong-seed
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
@@ -20,7 +20,7 @@ registration_rejection() {
             if ($3 == selected) result = $5
         }
         /^test result:/ {
-            if ($0 !~ /^test result: ok\. [1-9][0-9]* passed; 0 failed;/) bad = 1
+            if ($0 !~ /^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out(; finished in [0-9]+(\.[0-9]+)?s)?$/) bad = 1
             runs++
         }
         END {
@@ -96,11 +96,16 @@ require(doc["schema"] == "frob.gauntlet.receipt/1" and doc["filter"] == gate
         and doc["tier"] == tier and type(doc["seed"]) is int and doc["seed"] == int(seed),
         "wrong receipt identity")
 require(doc["entries"] and "planted" not in doc, "empty or mutant child receipt")
-require(any(e.get("site") in sites for e in doc["entries"]), "no entry at a registered site")
+observed_sites = {e.get("site") for e in doc["entries"]}
+require(sites <= observed_sites, f"missing registered sites {sorted(sites - observed_sites)}")
 # The gate filter selects only contributing entries. A passing line cannot
 # override a skipped, failed or reduced contributor.
 require(all(e.get("outcome") == "pass" and "reduced" not in e for e in doc["entries"]),
         "partial or failed entry in a passing gate")
+for field in ("pass", "fail", "refused", "skipped", "obligations"):
+    count = doc.get("counts", {}).get(field)
+    wanted = len(doc["entries"]) if field == "pass" else 0
+    require(type(count) is int and count == wanted, f"inconsistent {field} count")
 lines = [g for g in doc["gates"] if g["id"] == gate]
 require(len(lines) == 1 and lines[0]["line"] == "pass" and not lines[0].get("reduced"),
         "missing, duplicate, reduced or failed gate line")
@@ -139,7 +144,7 @@ main() {
     if [[ ${E2E_DRY_RUN:-0} == 1 || ${1:-} == --dry-run ]]; then
         printf '%s\n' 'gates_recordable: missing-tier empty-controls wrong-seed' \
             'e2e_tier g0_laws GATE-GAUNT-01 --mutations' \
-            'e2e_tier g1_known_answers GATE-TRAC-01 --mutations' \
+            'e2e_tier g1_known_answers GATE-KIN-01 --mutations' \
             'e2e_tier g2_parity GATE-GAUNT-05 --mutations'
         return 77
     fi
@@ -165,7 +170,8 @@ main() {
     check_registration_probes "$table" || return $?
     [[ -z ${E2E_PLANT_FAILURE:-} ]] || return 0
     check_tier M0 g0_laws G0 GATE-GAUNT-01 "$table"
-    check_tier M1 g1_known_answers G1 GATE-TRAC-01 "$table"
+    # KIN has both host and referee entries. A single-site pass would be partial.
+    check_tier M1 g1_known_answers G1 GATE-KIN-01 "$table"
     check_tier M0 g2_parity G2 GATE-GAUNT-05 "$table"
 }
 

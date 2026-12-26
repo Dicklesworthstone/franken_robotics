@@ -33,9 +33,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,7 @@ import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 RESULT_RE = re.compile(
@@ -275,6 +278,107 @@ def read_artifacts(stream) -> list[Binary]:
     return binaries
 
 
+def _is_devnull(path: Path) -> bool:
+    try:
+        return os.path.samefile(path, os.devnull)
+    except OSError:
+        return False
+
+
+def _paths_conflict(out_path: Path, in_path: Path) -> bool:
+    """True when out_path and in_path name or resolve to the same filesystem entry."""
+    try:
+        if os.path.samefile(out_path, in_path):
+            return True
+    except OSError:
+        pass
+    out_real = os.path.normcase(os.path.realpath(out_path))
+    in_real = os.path.normcase(os.path.realpath(in_path))
+    if out_real == in_real:
+        return True
+    out_parent_real = os.path.normcase(str(Path(os.path.realpath(out_path.parent)) / out_path.name))
+    in_parent_real = os.path.normcase(str(Path(os.path.realpath(in_path.parent)) / in_path.name))
+    return out_parent_real in (in_real, in_parent_real) or in_parent_real == out_real
+
+
+def _check_output_target(
+    path: Path,
+    label: str,
+    inputs: list[tuple[str, Path | None]],
+) -> None:
+    """Refuse conflicting paths, symlinks, and non-regular output targets before any write."""
+    for in_label, in_path in inputs:
+        if in_path is not None and _paths_conflict(path, in_path):
+            raise ValueError(f"{label} ({path}) conflicts with {in_label} ({in_path})")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        raise ValueError(f"cannot inspect {label} ({path}): {e}") from e
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"{label} ({path}) must not be a symlink")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"{label} ({path}) must be a regular file")
+    if st.st_nlink != 1:
+        raise ValueError(f"{label} ({path}) must not have other hard links")
+
+
+def _validate_readable_file(path: Path, label: str, *, allow_devnull: bool = True) -> None:
+    """Require an existing readable regular file (or /dev/null when allowed)."""
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) and not (allow_devnull and _is_devnull(path)):
+        allowed = f"a regular file or {os.devnull}" if allow_devnull else "a regular file"
+        raise ValueError(f"{label} ({path}) must be {allowed}")
+    with open(path, encoding="utf-8"):
+        pass
+
+
+def incomplete_summary(reason: str) -> dict[str, object]:
+    """Valid frob.test-product/1 summary for a run that did not finish cleanly."""
+    return {
+        "schema": "frob.test-product/1",
+        "binaries_built": 0,
+        "binaries_run": 0,
+        "passed": 0,
+        "failed": 0,
+        "not_run": 0,
+        "skipped": [],
+        "alone": [],
+        "rows_only": [],
+        "tests_passed": 0,
+        "tests_failed": 0,
+        "tests_not_run": 0,
+        "tests_ignored": 0,
+        "unexpected": [reason],
+        "known_still_failing": [],
+        "known_now_passing": [],
+        "wall_seconds": 0.0,
+    }
+
+
+def _output_fd(path: str, flags: int, *, protected: frozenset[tuple[int, int]] = frozenset()) -> int:
+    """Check the opened object before truncating it, including on a final rewrite."""
+    fd = os.open(path, (flags & ~os.O_TRUNC) | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError(f"output ({path}) must be a regular file with no other links")
+        if (info.st_dev, info.st_ino) in protected:
+            raise OSError(f"output ({path}) would overwrite an input or the summary")
+        os.ftruncate(fd, 0)
+        return fd
+    except OSError:
+        os.close(fd)
+        raise
+
+
+def _write_summary(path: Path, payload: dict[str, object]) -> None:
+    data = json.dumps(payload, indent=1) + "\n"
+    with open(path, "w", encoding="utf-8", opener=_output_fd) as out:
+        out.write(data)
+
+
 def read_known(
     path: Path | None,
 ) -> tuple[dict[str, dict[str, str]], dict[str, str], dict[str, dict[str, str]], dict[str, str]]:
@@ -286,7 +390,8 @@ def read_known(
     rows: dict[str, str] = {}
     if path is None:
         return known, skips, alone, rows
-    for n, raw in enumerate(path.read_text().splitlines(), 1):
+    _validate_readable_file(path, "--known", allow_devnull=True)
+    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -486,10 +591,10 @@ def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
 
 
 def run_test_guarded(b: Binary, test: str, base_env: dict[str, str], timeout: float,
-                     log_dir: Path) -> TestOutcome:
+                     log_dir: Path, *, protected: frozenset[tuple[int, int]] = frozenset()) -> TestOutcome:
     """run_test, with any runner error recorded as that test not run instead of ending the run."""
     try:
-        return run_test(b, test, base_env, timeout, log_dir)
+        return run_test(b, test, base_env, timeout, log_dir, protected)
     except Exception as e:  # noqa: BLE001 - one test's runner error must not lose every other result
         return TestOutcome(b, test, "not-run", f"runner error: {type(e).__name__}: {e}")
 
@@ -498,16 +603,19 @@ def safe_name(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:-]", "_", s) or "main"
 
 
-def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log_dir: Path) -> TestOutcome:
+def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log_dir: Path,
+             protected: frozenset[tuple[int, int]] = frozenset()) -> TestOutcome:
     log = log_dir / safe_name(b.key.replace("/", "__")) / (safe_name(test) + ".log")
     sig = _stop_signal()
     if sig is not None:
         return TestOutcome(b, test, "not-run", f"run stopped by signal {sig}", log=str(log))
     log.parent.mkdir(parents=True, exist_ok=True)
+    if log.parent.is_symlink():
+        raise OSError(f"test log directory ({log.parent}) must not be a symlink")
     cmd = [b.executable, *b.args] if test == "" else [b.executable, "--exact", test]
     env = binary_env(b, base_env)
     start = time.monotonic()
-    with open(log, "w") as out:
+    with open(log, "w", opener=partial(_output_fd, protected=protected)) as out:
         res = _run_process(
             cmd,
             cwd=b.manifest_dir,
@@ -586,23 +694,72 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
     return o
 
 
-def main() -> int:
+def _parse_nonempty_path(raw: str | None, label: str) -> Path | None:
+    if raw is None:
+        return None
+    if not raw:
+        raise ValueError(f"{label} must not be empty")
+    return Path(raw)
+
+
+def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
+    """The shell wrapper calls the same validation before its build or artifact reuse."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--artifacts", required=True, type=Path, help="cargo --message-format=json output")
-    ap.add_argument("--root", required=True, type=Path, help="workspace root (for .cargo/config.toml)")
-    ap.add_argument("--known", type=Path, default=None)
-    ap.add_argument("--jobs", type=int, default=8)
-    ap.add_argument("--timeout", type=float, default=1800.0, help="seconds per test")
-    ap.add_argument("--log-dir", required=True, type=Path)
-    ap.add_argument("--summary", type=Path, default=None, help="write a JSON summary here")
-    args = ap.parse_args()
-    if not 1 <= args.jobs <= 8:
-        print("test_product: --jobs must be between 1 and 8 (machine envelope)", file=sys.stderr)
-        return 2
+    ap.add_argument("--artifacts", required=True, help="cargo --message-format=json output")
+    ap.add_argument("--root", required=True, help="workspace root (for .cargo/config.toml)")
+    ap.add_argument("--known", default=None)
+    # Defer conversion until a previous summary is no longer visible as a pass.
+    ap.add_argument("--jobs", default="8")
+    ap.add_argument("--timeout", default="1800", help="seconds per test")
+    ap.add_argument("--log-dir", required=True)
+    ap.add_argument("--summary", default=None, help="write a JSON summary here")
+    args = ap.parse_args(argv)
+
+    _STOP.clear()
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, _stop)
+
     try:
-        with open(args.artifacts) as fh:
+        summary_path = _parse_nonempty_path(args.summary, "--summary")
+        if summary_path is not None:
+            _check_output_target(summary_path, "--summary", [
+                ("--artifacts", Path(args.artifacts) if args.artifacts else None),
+                ("--known", Path(args.known) if args.known else None),
+            ])
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            _write_summary(summary_path, incomplete_summary("RUN INCOMPLETE: build or test execution did not finish"))
+
+        try:
+            args.jobs = int(args.jobs)
+        except ValueError as exc:
+            raise ValueError("--jobs must be a number") from exc
+        if not 1 <= args.jobs <= 8:
+            raise ValueError("--jobs must be between 1 and 8 (machine envelope)")
+        try:
+            args.timeout = float(args.timeout)
+        except ValueError as exc:
+            raise ValueError("--timeout must be a positive number") from exc
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            raise ValueError("--timeout must be a positive number")
+        artifacts_path = _parse_nonempty_path(args.artifacts, "--artifacts")
+        root_path = _parse_nonempty_path(args.root, "--root")
+        log_dir_path = _parse_nonempty_path(args.log_dir, "--log-dir")
+        known_path = _parse_nonempty_path(args.known, "--known")
+        assert artifacts_path is not None and root_path is not None and log_dir_path is not None
+        if not root_path.is_dir():
+            raise ValueError(f"--root ({root_path}) must be an existing directory")
+        known, skips, alone, rows = read_known(known_path)
+        if prepare == "build":
+            _check_output_target(artifacts_path, "build artifacts",
+                                 [("--known", known_path), ("--summary", summary_path)])
+        else:
+            _validate_readable_file(artifacts_path, "--artifacts")
+        if _stop_signal() is not None:
+            raise ValueError(f"stopped by signal {_stop_signal()}")
+        if prepare is not None:
+            return 0
+        with open(artifacts_path, encoding="utf-8") as fh:
             binaries = read_artifacts(fh)
-        known, skips, alone, rows = read_known(args.known)
     except (OSError, ValueError) as e:
         print(f"test_product: {e}", file=sys.stderr)
         return 2
@@ -620,12 +777,16 @@ def main() -> int:
             unexpected.append(f"KNOWN LIST rows names {b.key}, which is not a tier program")
         elif b.key in rows:
             b.args = ("--entries-only",)
-    args.log_dir.mkdir(parents=True, exist_ok=True)
-    base_env = cargo_env(args.root)
+    try:
+        log_dir_path.mkdir(parents=True, exist_ok=True)
+        base_env = cargo_env(root_path)
+        # A per-test log can coincide with an existing input even without links.
+        paths = [artifacts_path, known_path, summary_path, *(Path(b.executable) for b in binaries)]
+        protected = frozenset((s.st_dev, s.st_ino) for s in (p.stat() for p in paths if p is not None))
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
+        print(f"test_product: {e}", file=sys.stderr)
+        return 2
     started = time.monotonic()
-    _STOP.clear()
-    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(signum, _stop)
     plans = [Plan(b, reason=f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
     with ThreadPoolExecutor(args.jobs) as pool:
         plans += list(pool.map(lambda b: plan_binary(b, base_env), [b for b in binaries if b.key not in skips]))
@@ -643,10 +804,11 @@ def main() -> int:
             for t in p.tests
             if t in alone.get(p.binary.key, {})
         ]
-        outcomes = list(pool.map(lambda u: run_test_guarded(u[0], u[1], base_env, args.timeout, args.log_dir),
-                                 parallel_units))
+        run = partial(run_test_guarded, base_env=base_env, timeout=args.timeout, log_dir=log_dir_path,
+                      protected=protected)
+        outcomes = list(pool.map(lambda unit: run(*unit), parallel_units))
     for binary, test in alone_units:
-        outcomes.append(run_test_guarded(binary, test, base_env, args.timeout, args.log_dir))
+        outcomes.append(run(binary, test))
     wall = time.monotonic() - started
 
     by_key: dict[str, list[TestOutcome]] = {}
@@ -711,6 +873,9 @@ def main() -> int:
         f"{b.key} {t}: {alone[b.key][t]}"
         for b, t in alone_units
     )
+    written_sig = _stop_signal()
+    if written_sig is not None:
+        unexpected.append(f"RUN STOPPED BY SIGNAL {written_sig}")
     summary = {
         "schema": "frob.test-product/1",
         "binaries_built": len(binaries),
@@ -730,8 +895,12 @@ def main() -> int:
         "known_now_passing": now_passing,
         "wall_seconds": round(wall, 1),
     }
-    if args.summary:
-        args.summary.write_text(json.dumps(summary, indent=1) + "\n")
+    if summary_path is not None:
+        try:
+            _write_summary(summary_path, summary)
+        except (OSError, ValueError) as e:
+            print(f"test_product: {e}", file=sys.stderr)
+            return 2
     print(f"test_product: {summary['binaries_built']} binaries built, {summary['binaries_run']} run, "
           f"{summary['passed']} passed, {summary['failed']} failed, {summary['not_run']} not run; "
           f"tests {summary['tests_passed']} passed, {summary['tests_failed']} failed, "
@@ -748,9 +917,16 @@ def main() -> int:
         print(f"  KNOWN FAILURE NOW PASSES {line}: remove it from the known list")
     for line in unexpected:
         print(f"  {line}")
-    sig = _stop_signal()
-    if sig is not None:
-        print(f"test_product: stopped by signal {sig}; the tests above that did not run were never started "
+    final_sig = _stop_signal()
+    if final_sig is not None:
+        if written_sig is None:
+            unexpected.append(f"RUN STOPPED BY SIGNAL {final_sig}")
+            if summary_path is not None:
+                try:
+                    _write_summary(summary_path, summary)
+                except (OSError, ValueError) as e:
+                    print(f"test_product: {e}", file=sys.stderr)
+        print(f"test_product: stopped by signal {final_sig}; the tests above that did not run were never started "
               f"or were killed", file=sys.stderr)
         return 2
     return 1 if unexpected or now_passing else 0

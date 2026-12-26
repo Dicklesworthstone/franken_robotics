@@ -291,6 +291,9 @@ _e2e_finish() {
     force_exit="$harness_rc"
   elif [ "$raw_rc" -eq 2 ] || [ "$raw_rc" -eq 77 ]; then
     force_exit="$raw_rc"
+  elif [ "$raw_rc" -eq 124 ] || [ "$raw_rc" -ge 128 ]; then
+    # A timeout or signal after a planted assertion is a harness failure.
+    force_exit="2"
   elif [ "$raw_rc" -ne 0 ]; then
     force_exit="1"
   fi
@@ -511,6 +514,9 @@ e2e_init() {
   fi
 
   _E2E_INITIALIZED="1"
+  # On a fatal signal, Bash can pass the last successful command's status
+  # to EXIT. Give the summary an explicit harness failure instead.
+  trap 'exit 2' HUP INT TERM
   trap _e2e_finish EXIT
 }
 
@@ -555,10 +561,17 @@ e2e_step() {
 # Keep those failures out of both plant assertions and expected rejections.
 _e2e_parse_run_result() {
   local expected="${2:-}"
+  # A truncated result must never reuse the preceding command or its receipt.
   E2E_LAST_EXIT=""
+  E2E_LAST_STDOUT=""
+  E2E_LAST_STDERR=""
+  E2E_LAST_CMD_SEQ=""
+  E2E_LAST_RECEIPT=""
+  E2E_LAST_SECRET_WRITTEN=0
   _e2e_parse_kv_output "$1"
   case "$E2E_LAST_EXIT" in
     "") _e2e_harness_error "step $E2E_CURRENT_STEP: missing command status" ;;
+    *[!0-9]*) _e2e_harness_error "step $E2E_CURRENT_STEP: invalid command status" ;;
     126|127)
       case ",$expected," in
         *,"$E2E_LAST_EXIT",*) return 0 ;;
@@ -900,10 +913,10 @@ e2e_expect_refusal() {
 
   local kv_out rc=0
   kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
-  if [ "$rc" -eq 2 ]; then
-    _e2e_harness_error "frob-e2e run failed for e2e_expect_refusal $code"
+  if [ "$rc" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for e2e_expect_refusal $code (exit $rc)"
   fi
-  _e2e_parse_kv_output "$kv_out"
+  _e2e_parse_run_result "$kv_out" "$exp_exit"
 }
 
 # ---------------------------------------------------------------------------
@@ -1368,10 +1381,10 @@ e2e_tier() {
   else
     kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "${exec_cmd[@]}")" || rc=$?
   fi
-  if [ "$rc" -eq 2 ]; then
-    _e2e_harness_error "frob-e2e run failed for e2e_tier ${target}"
+  if [ "$rc" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for e2e_tier ${target} (exit $rc)"
   fi
-  _e2e_parse_kv_output "$kv_out"
+  _e2e_parse_run_result "$kv_out" "$expect_exit"
 }
 
 # ---------------------------------------------------------------------------
@@ -1571,10 +1584,10 @@ e2e_session() {
 
       local kv_out rc=0
       kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "${cmd[@]}")" || rc=$?
-      if [ "$rc" -eq 2 ]; then
-        _e2e_harness_error "frob-e2e run failed for e2e_session open ${label}"
+      if [ "$rc" -ne 0 ]; then
+        _e2e_harness_error "frob-e2e run failed for e2e_session open ${label} (exit $rc)"
       fi
-      _e2e_parse_kv_output "$kv_out"
+      _e2e_parse_run_result "$kv_out"
 
       if [ "${E2E_LAST_SECRET_WRITTEN}" = "1" ] && [ -f "$tok_file" ]; then
         chmod 0600 "$tok_file"
@@ -1644,10 +1657,10 @@ e2e_session() {
 
       local kv_out rc=0
       kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "${cmd[@]}")" || rc=$?
-      if [ "$rc" -eq 2 ]; then
-        _e2e_harness_error "frob-e2e run failed for e2e_session derive ${label}"
+      if [ "$rc" -ne 0 ]; then
+        _e2e_harness_error "frob-e2e run failed for e2e_session derive ${label} (exit $rc)"
       fi
-      _e2e_parse_kv_output "$kv_out"
+      _e2e_parse_run_result "$kv_out"
 
       if [ "${E2E_LAST_EXIT}" = "0" ] && [ "${E2E_LAST_SECRET_WRITTEN}" = "1" ] && [ -f "$tok_file" ]; then
         chmod 0600 "$tok_file"

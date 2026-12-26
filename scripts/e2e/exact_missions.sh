@@ -125,6 +125,7 @@ CMD_SEQ=0
 FAILURES=0
 SCRIPT_T0_MS="$(python3 -c 'import time; print(int(time.time()*1000))')"
 SUMMARY_WRITTEN=0
+SUMMARY_EXIT=0
 
 _sha256_file() {
   local f="$1"
@@ -326,19 +327,54 @@ with open(log_path, "a", encoding="utf-8") as fh:
 PY
 }
 
-# Emit final `end` and `summary` events with exact body_sha256 and exact recounts.
+# Normalize a raw shell status to match scripts/e2e/lib.sh summary/process exits:
+#   0 -> 0; 2 or 77 -> preserved; 124 (timeout) or >=128 (signal) -> 2; other nonzero -> 1.
+_normalize_exit_code() {
+  local raw_rc="$1"
+  if [ "$raw_rc" -eq 0 ]; then
+    printf '0'
+  elif [ "$raw_rc" -eq 2 ] || [ "$raw_rc" -eq 77 ]; then
+    printf '%s' "$raw_rc"
+  elif [ "$raw_rc" -eq 124 ] || [ "$raw_rc" -ge 128 ]; then
+    printf '2'
+  else
+    printf '1'
+  fi
+}
+
+# Emit final `end` and `summary` events with exact body_sha256, exit code, and recounts.
+# Usage: _log_finish [complete|incomplete] [exit_code]
+# Records the summary exit code in SUMMARY_EXIT so process exit always agrees with the log.
 _log_finish() {
-  if [ "${SUMMARY_WRITTEN:-0}" = "1" ] || [ -z "${LOG_FILE:-}" ] || [ ! -f "${LOG_FILE}" ]; then
+  local raw_rc=$?
+  local completion="${1:-incomplete}"
+  local requested_exit="${2:-}"
+  if [ "${SUMMARY_WRITTEN:-0}" = "1" ] || [ -z "${LOG_FILE:-}" ] || [ ! -s "${LOG_FILE}" ]; then
     return 0
+  fi
+  local exit_code
+  if [ -n "$requested_exit" ]; then
+    exit_code="$(_normalize_exit_code "$requested_exit")"
+  elif [ "$completion" = "complete" ] && [ "${FAILURES:-0}" -eq 0 ] && [ "$raw_rc" -eq 0 ]; then
+    exit_code=0
+  elif [ "$raw_rc" -ne 0 ]; then
+    exit_code="$(_normalize_exit_code "$raw_rc")"
+  elif [ "${FAILURES:-0}" -ne 0 ]; then
+    exit_code=1
+  else
+    # An incomplete exit with raw_rc=0 (premature exit or direct `_log_finish`
+    # before completion) must not report exit 0 or claim gates.
+    exit_code=2
   fi
   SUMMARY_WRITTEN=1
   local t1 wall_ms
   t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
   wall_ms=$((t1 - ${SCRIPT_T0_MS:-0}))
   [ "$wall_ms" -ge 0 ] || wall_ms=0
-  python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$wall_ms" "${1:-incomplete}" <<'PY'
+  SUMMARY_EXIT="$(python3 - "$LOG_FILE" "$RUN_ID" "${E2E_SEED:-0}" "$wall_ms" "$completion" "$exit_code" <<'PY'
 import datetime, hashlib, json, sys
-log_path, run_id, seed, wall_ms, completion = sys.argv[1:6]
+log_path, run_id, seed, wall_ms, completion, req_exit = sys.argv[1:7]
+exit_code = int(req_exit)
 raw = open(log_path, "rb").read()
 lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
 ap = af = ask = cc = cm = re = ru = 0
@@ -364,6 +400,9 @@ for ln in lines:
         else:
             ru += 1
 
+if exit_code == 0 and (af > 0 or cm > 0 or ru > 0):
+    exit_code = 1
+
 ts_end = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 end_rec = {
     "schema": "frob.e2elog/1",
@@ -385,9 +424,21 @@ with open(log_path, "ab") as fh:
 body_bytes = open(log_path, "rb").read()
 body_sha = hashlib.sha256(body_bytes).hexdigest()
 ts_sum = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-# EXIT can fire on malformed output after several controls have passed.
-full_run = bool(lines) and json.loads(lines[0]).get("scale") == "full"
-measured_ok = (full_run and completion == "complete" and af == 0 and cc > 0 and cm == 0)
+# EXIT can fire on malformed output or signal after several controls have passed.
+first = json.loads(lines[0]) if lines else {}
+full_run = first.get("scale") == "full"
+planted_run = bool(first.get("plant")) and first.get("plant") != "verify-plants"
+measured_ok = (
+    full_run
+    and not planted_run
+    and completion == "complete"
+    and exit_code == 0
+    and ap > 0
+    and af == 0
+    and cc > 0
+    and cm == 0
+    and ru == 0
+)
 gates = (
     [{"id": "GATE-AUGUR-07", "measured_ok": measured_ok, "controls_caught": cc}]
     if cc > 0
@@ -413,14 +464,36 @@ sum_rec = {
     "gates": gates,
     "gates_claimable": measured_ok,
     "registries": "of-record",
+    "exit": exit_code,
+    "wall_ms": int(wall_ms),
     "body_sha256": body_sha,
 }
 with open(log_path, "ab") as fh:
     fh.write((json.dumps(sum_rec, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+print(exit_code)
 PY
+)"
 }
 
-trap _log_finish EXIT
+_log_on_exit() {
+  local raw_rc=$?
+  if [ "${SUMMARY_WRITTEN:-0}" = "1" ]; then
+    exit "${SUMMARY_EXIT:-$raw_rc}"
+  fi
+  local exit_code
+  exit_code="$(_normalize_exit_code "$raw_rc")"
+  if [ "$exit_code" -eq 0 ]; then
+    # Reached EXIT without calling `_log_finish complete` (e.g. premature exit 0).
+    exit_code=2
+  fi
+  _log_finish incomplete "$exit_code"
+  exit "${SUMMARY_EXIT:-$exit_code}"
+}
+
+# On a fatal signal, Bash can pass the last successful command's status
+# to EXIT. Give the summary and process an explicit harness failure instead.
+trap 'exit 2' HUP INT TERM
+trap _log_on_exit EXIT
 
 # Run a command, capture stdout/stderr, measure wall ms, and emit a frob.e2elog/1 cmd + assert.
 run_logged() {
@@ -437,7 +510,10 @@ run_logged() {
   local in_dig out_dig verdict="pass"
   in_dig="$(_sha256_file "$in_file")"
   out_dig="$(_sha256_file "$out_file")"
-  if [ "$expected_exit" != "any" ] && [ "$rc" -ne "$expected_exit" ]; then
+  if [ "$rc" -eq 124 ] || [ "$rc" -ge 128 ]; then
+    verdict="fail"
+    FAILURES=$((FAILURES + 1))
+  elif [ "$expected_exit" != "any" ] && [ "$rc" -ne "$expected_exit" ]; then
     verdict="fail"
     FAILURES=$((FAILURES + 1))
   fi
@@ -485,10 +561,15 @@ PY
   _log_cmd_event "$step" "$key" "$rc" "$expected_exit" "$in_dig" "$out_dig" "$wall_ms" "$out_file" "$err_file" "$detail" "$@"
   if [ "$expected_exit" != "any" ]; then
     _log_assert "$step" "exit_${step}" "exit" "$verdict" "$rc" "$expected_exit"
+  elif [ "$verdict" = "fail" ]; then
+    _log_assert "$step" "exit_${step}" "exit" "fail" "$rc" "no-signal"
   fi
   LAST_OUT="$out_file"
   if [ "$verdict" = "fail" ]; then
     printf 'FAIL [%s]: expected exit %s, got %s (stderr: %s)\n' "$step" "$expected_exit" "$rc" "$(head -n 3 "$err_file" | tr '\n' ' ')" >&2
+    if [ "$rc" -eq 124 ] || [ "$rc" -ge 128 ]; then
+      return 2
+    fi
     return 1
   fi
   return 0
@@ -749,11 +830,12 @@ PY
       exit 2
       ;;
   esac
-  _log_finish
   if [ "$FAILURES" -ne 0 ]; then
-    exit 1
+    _log_finish incomplete 1
+    exit "${SUMMARY_EXIT:-1}"
   fi
-  exit 0
+  _log_finish incomplete 0
+  exit "${SUMMARY_EXIT:-0}"
 fi
 
 # ============================================================================
@@ -1212,10 +1294,14 @@ PY
   fi
 fi
 
-_log_finish complete
-
 if [ "$FAILURES" -ne 0 ]; then
+  _log_finish complete 1
   printf 'exact_missions.sh: %d failure(s); log: %s\n' "$FAILURES" "$LOG_FILE" >&2
-  exit 1
+  exit "${SUMMARY_EXIT:-1}"
+fi
+_log_finish complete 0
+if [ "${SUMMARY_EXIT:-0}" -ne 0 ]; then
+  printf 'exact_missions.sh: summary recorded failure (exit=%s); log: %s\n' "$SUMMARY_EXIT" "$LOG_FILE" >&2
+  exit "$SUMMARY_EXIT"
 fi
 printf 'exact_missions.sh: PASS (log=%s)\n' "$LOG_FILE"

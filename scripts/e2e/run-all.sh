@@ -312,19 +312,33 @@ run_one_invocation() {
     env_cmd=("${env_cmd[@]}" "E2E_PLANT_FAILURE=${plant}")
   fi
 
+  local latest_file="${LOGS_DIR}/${sname}/LATEST"
+  local prior="" stem="" log_path="" lint_rc=0 summary_exit=""
+  if [ -f "$latest_file" ]; then
+    prior="$(cat "$latest_file")"
+  fi
   run_with_timeout "${timeout_s:-600}" "${env_cmd[@]}" bash "$spath"
   local rc="$RUN_RC"
 
-  local latest_file="${LOGS_DIR}/${sname}/LATEST"
-  local log_path="" lint_rc=0
+  # A script can exit before e2e_init. Every real run reserves a fresh stem,
+  # including multiple plants that finish in the same second.
   if [ -f "$latest_file" ]; then
-    local stem
     stem="$(cat "$latest_file")"
+  fi
+  if [ -n "$stem" ] && [ "$stem" != "$prior" ]; then
     log_path="${LOGS_DIR}/${sname}/${stem}.ndjson"
   fi
 
   if [ -n "$log_path" ] && [ -f "$log_path" ]; then
-    "${FROB_E2E_TOOL}" lint "$log_path" >/dev/null 2>&1 || lint_rc=$?
+    "${FROB_E2E_TOOL}" lint "$log_path" || lint_rc=$?
+    if [ "$lint_rc" -eq 0 ]; then
+      summary_exit="$(tail -n 1 "$log_path" | "${FROB_E2E_TOOL}" get /exit)" || summary_exit=""
+      if [ "$summary_exit" != "$rc" ]; then
+        printf 'run-all.sh: %s summary exit=%s disagrees with process exit=%s\n' \
+          "$sname" "${summary_exit:-missing}" "$rc" >&2
+        lint_rc=1
+      fi
+    fi
   else
     lint_rc=1
   fi

@@ -1036,7 +1036,13 @@ EOF
     trap '_frob_on_parent_sig 15' TERM
     trap '_frob_on_parent_sig 1' HUP
     wait "$_frob_sup_pid" || _fer_rc=$?
-    trap - INT TERM HUP
+    # A completed envelope must hand signals back to the active E2E script,
+    # including when its envelope events went to a separate log.
+    if [ "${_E2E_INITIALIZED:-0}" = 1 ] && [ "${_E2E_FINISHED:-0}" = 0 ]; then
+      trap 'exit 2' INT TERM HUP
+    else
+      trap - INT TERM HUP
+    fi
   else
     "$@" || _fer_rc=$?
     printf 'EXIT=%s\nWALL_S=0.000\nWALL_MS=0\nPEAK_RSS_MIB=0.000\nBREACH_KIND=\nBREACH_OBS=\nBREACH_THR=\nBREACH_UNIT=\n' "$_fer_rc" > "$_fer_res_file"

@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
 LIB_DIR = Path(__file__).resolve().parents[1]
@@ -884,6 +884,127 @@ EOF
         self.assertEqual(self.summary()["known_still_failing"], [])
 
 
+class ReusedProductLogs(unittest.TestCase):
+    """Drive both entry points against one small artifact list, without building anything."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.d = Path(temp.name)
+        self.logs = self.d / "logs"
+        self.summary = self.logs / "summary.json"
+        self.artifacts = self.d / "tests.json"
+        exe = fake_libtest(self.d, "good", {"one": "ok"})
+        self.artifacts.write_text(artifact("p", "good", "test", exe, str(self.d)) + "\n" +
+                                  json.dumps({"reason": "build-finished", "success": True}) + "\n")
+
+    def invoke(self, wrapper, known=os.devnull, *, jobs="1", timeout="15", artifacts=None, setup_error=False):
+        cmd = (["bash", str(LIB_DIR.parent / "test_product.sh")] if wrapper else
+               [sys.executable, "-B", str(RUNNER), "--summary", str(self.summary)])
+        cmd += ["--root", str(self.d), "--jobs", jobs, "--timeout", timeout, "--log-dir", str(self.logs),
+                "--artifacts", str(artifacts or self.artifacts), "--known", str(known)]
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
+                   FROB_PLANTED_TARGET_DIR=str(self.d / ("target" if setup_error else "planted")))
+        return subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env)
+
+    def green(self, wrapper):
+        result = self.invoke(wrapper)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        summary = json.loads(self.summary.read_bytes())
+        self.assertEqual(summary["schema"], "frob.test-product/1")
+        self.assertEqual(summary["tests_passed"], 1)
+        self.assertFalse(summary["unexpected"])
+
+    def test_reused_logs_fail_closed_before_setup_and_validation(self):
+        bad = self.d / "truncated"
+        bad.write_text('{"reason":')
+        malformed = self.d / "malformed.known"
+        malformed.write_text("not a known entry\n")
+        for wrapper in (False, True):
+            cases = [{"known": self.d / "missing"}, {"known": malformed}, {"known": ""},
+                     {"artifacts": self.d / "missing"}, {"artifacts": bad},
+                     {"jobs": "bad"}, {"timeout": "bad"}, {"timeout": "nan"}]
+            if wrapper:
+                cases.append({"setup_error": True})
+            for case in cases:
+                with self.subTest(wrapper=wrapper, case=case):
+                    self.green(wrapper)
+                    result = self.invoke(wrapper, **case)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    summary = json.loads(self.summary.read_bytes())
+                    self.assertEqual(summary["tests_passed"], 0)
+                    self.assertTrue(summary["unexpected"])
+
+    def test_stale_known_entry_still_fails_both_entry_points(self):
+        known = self.d / "known"
+        known.write_text("known p/good one frob-test once failing\n")
+        for wrapper in (False, True):
+            result = self.invoke(wrapper, known)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(len(json.loads(self.summary.read_bytes())["known_now_passing"]), 1)
+
+    def test_summary_must_not_replace_known_or_artifacts(self):
+        self.logs.mkdir()
+        self.summary.write_text("# caller input\n")
+        for wrapper in (False, True):
+            for arg in ("known", "artifacts"):
+                result = self.invoke(wrapper, **{arg: self.summary})
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(self.summary.read_text(), "# caller input\n")
+
+    def check_link(self, hard):
+        self.logs.mkdir()
+        unrelated = self.d / "preserve"
+        unrelated.write_bytes(b"untouched")
+        if hard:
+            self.summary.hardlink_to(unrelated)
+        else:
+            self.summary.symlink_to(unrelated)
+        for wrapper in (False, True):
+            result = self.invoke(wrapper)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertEqual(unrelated.read_bytes(), b"untouched")
+
+    def test_summary_rejects_symlinks(self):
+        self.check_link(False)
+
+    def test_summary_rejects_hardlinks(self):
+        self.check_link(True)
+
+    def test_validate_before_build_with_default_and_explicit_known(self):
+        # The colliding target directories make the build unreachable, even if
+        # the earlier validation regresses. A typo must be diagnosed first.
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.d), FROB_PLANTED_TARGET_DIR=str(self.d))
+        for args, error in (([], "FROB_PLANTED_TARGET_DIR"),
+                            (["--known", "missing.known"], "missing.known"),
+                            (["--known", os.devnull], "FROB_PLANTED_TARGET_DIR")):
+            with self.subTest(args=args):
+                self.green(True)
+                p = subprocess.run(
+                    ["bash", str(LIB_DIR.parent / "test_product.sh"), "--root", str(self.d),
+                     "--log-dir", str(self.logs), "--jobs", "1", *args],
+                    cwd=self.d, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn(error, p.stderr)
+                self.assertNotIn("building test binaries", p.stderr)
+                summary = json.loads(self.summary.read_bytes())
+                self.assertEqual(summary["tests_passed"], 0)
+                self.assertTrue(summary["unexpected"])
+
+    def test_individual_log_cannot_truncate_inputs(self):
+        target = self.logs / "p__good" / "one.log"
+        target.parent.mkdir(parents=True)
+        for wrapper in (False, True):
+            for arg, data in (("known", b"# user settings\n"), ("artifacts", self.artifacts.read_bytes())):
+                with self.subTest(wrapper=wrapper, arg=arg):
+                    target.write_bytes(data)
+                    result = self.invoke(wrapper, **{arg: target})
+                    self.assertEqual(target.read_bytes(), data)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(json.loads(self.summary.read_bytes())["unexpected"])
+
+
 def _check(cond: bool, detail: object) -> None:
     if not cond:
         raise AssertionError(detail)
@@ -1055,6 +1176,37 @@ def _drive_list_timeout(cfg: dict[str, str]) -> None:
     print(json.dumps({"ok": True}))
 
 
+def _drive_final_signal(directory: Path) -> None:
+    """Deliver TERM after a passing result is written but before the runner returns."""
+    exe = fake_libtest(directory, "final", {"one": "ok"})
+    artifacts = directory / "test.json"
+    artifacts.write_text(artifact("p", "final", "test", exe, str(directory)) + "\n" +
+                         json.dumps({"reason": "build-finished", "success": True}) + "\n")
+    summary = directory / "summary.json"
+    sys.argv = [str(RUNNER), "--root", str(directory), "--artifacts", str(artifacts), "--jobs", "1",
+                "--log-dir", str(directory / "logs"), "--summary", str(summary)]
+    fired = False
+
+    def after_write(frame, event, _arg):
+        nonlocal fired
+        if event == "return" and frame.f_code is tpr._write_summary.__code__:
+            if not fired and json.loads(summary.read_bytes())["tests_passed"] == 1:
+                fired = True
+                os.kill(os.getpid(), signal.SIGTERM)
+
+    sys.setprofile(after_write)
+    try:
+        with redirect_stdout(sys.stderr):
+            exit_code = tpr.main()
+    finally:
+        sys.setprofile(None)
+    _check(fired and exit_code == 2, (fired, exit_code))
+    result = json.loads(summary.read_bytes())
+    _check(result["tests_passed"] == 1, result)
+    _check(f"RUN STOPPED BY SIGNAL {int(signal.SIGTERM)}" in result["unexpected"], result)
+    print(json.dumps({"ok": True}))
+
+
 def _drive_case(case: str, cfg_json: str) -> int:
     try:
         cfg = json.loads(cfg_json)
@@ -1062,6 +1214,8 @@ def _drive_case(case: str, cfg_json: str) -> int:
         raise ValueError(f"invalid driver config JSON: {exc}") from exc
     if case == "mixed_signal":
         _drive_mixed_signal()
+    elif case == "final_signal":
+        _drive_final_signal(Path(cfg["dir"]))
     elif case == "spawn_and_reap":
         _drive_spawn_and_reap(cfg)
     elif case == "list_timeout":
@@ -1106,6 +1260,9 @@ class SignalCancellation(unittest.TestCase):
 
     def test_mixed_signal_reentry_latches_single_stable_signal(self):
         self._run_driver("mixed_signal", {})
+
+    def test_signal_after_final_summary_prevents_green_result(self):
+        self._run_driver("final_signal", {"dir": str(self.d)}, timeout=30.0)
 
     def test_signal_around_spawn_and_after_reap(self):
         marker_pre = self.d / "pre_started"

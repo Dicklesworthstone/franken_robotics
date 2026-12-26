@@ -35,35 +35,67 @@ export FROB_REPO_ROOT
 # shellcheck source=scripts/lib/envelope.sh
 source "${SCRIPT_DIR}/lib/envelope.sh"
 
-root="${REPO_ROOT}"
+root_arg="${REPO_ROOT}"
 jobs=8
 timeout_s=1800
 known="${REPO_ROOT}/scripts/test_product.known"
 artifacts=""
+artifacts_supplied=0
 log_dir=""
+log_dir_supplied=0
 usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+need_val() {
+  if [ "$#" -lt 2 ]; then
+    printf 'test_product: %s requires a value\n' "$1" >&2
+    usage
+  fi
+}
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --root) root="$(cd "$2" && pwd -P)"; shift 2 ;;
-    --jobs) jobs="$2"; shift 2 ;;
-    --timeout) timeout_s="$2"; shift 2 ;;
-    --known) known="$2"; shift 2 ;;
-    --artifacts) artifacts="$2"; shift 2 ;;
-    --log-dir) log_dir="$2"; shift 2 ;;
+    --root) need_val "$@"; root_arg="$2"; shift 2 ;;
+    --jobs) need_val "$@"; jobs="$2"; shift 2 ;;
+    --timeout) need_val "$@"; timeout_s="$2"; shift 2 ;;
+    --known) need_val "$@"; known="$2"; shift 2 ;;
+    --artifacts) need_val "$@"; artifacts="$2"; artifacts_supplied=1; shift 2 ;;
+    --log-dir) need_val "$@"; log_dir="$2"; log_dir_supplied=1; shift 2 ;;
     -h|--help) usage ;;
     *) printf 'test_product: unknown argument %s\n' "$1" >&2; usage ;;
   esac
 done
-case "$jobs" in ''|*[!0-9]*) printf 'test_product: --jobs must be a number\n' >&2; exit 2 ;; esac
-if [ "$jobs" -lt 1 ] || [ "$jobs" -gt 8 ]; then
-  printf 'test_product: --jobs must be between 1 and 8 (machine envelope)\n' >&2
-  exit 2
-fi
 
 target="${CARGO_TARGET_DIR:-$(frob_target_dir test-product)}"
 planted_target="${FROB_PLANTED_TARGET_DIR:-${target}/planted}"
+if [ "$log_dir_supplied" -eq 1 ] && [ -z "$log_dir" ]; then
+  printf 'test_product: --log-dir must not be empty\n' >&2
+  exit 2
+fi
 [ -n "$log_dir" ] || log_dir="${target}/test-product-logs"
-mkdir -p "$target" "$planted_target" "$log_dir"
+if { [ -e "$log_dir" ] || [ -L "$log_dir" ]; } && [ ! -d "$log_dir" ]; then
+  printf 'test_product: --log-dir (%s) exists and is not a directory\n' "$log_dir" >&2
+  exit 2
+fi
+mkdir -p "$log_dir"
+# Resolve paths that will also be used by the build subshell after it changes directory.
+log_dir="$(cd "$log_dir" && pwd -P)"
+summary="${log_dir}/summary.json"
+prepare=reuse
+if [ "$artifacts_supplied" -eq 0 ]; then
+  artifacts="${log_dir}/artifacts.json"
+  prepare=build
+fi
+
+# Invalidate the previous summary and check inputs before preflight or any cargo invocation.
+python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import test_product_run as tpr
+sys.exit(tpr.main(sys.argv[3:], prepare=sys.argv[2]))
+' "${SCRIPT_DIR}/lib" "$prepare" \
+  --summary "$summary" --root "$root_arg" --jobs "$jobs" --timeout "$timeout_s" \
+  --known "$known" --artifacts "$artifacts" --log-dir "$log_dir" || exit 2
+
+root="$(cd "$root_arg" && pwd -P)"
+mkdir -p "$target" "$planted_target"
 _target_real="$(cd "$target" && pwd -P)"
 _planted_real="$(cd "$planted_target" && pwd -P)"
 if [ "$_planted_real" = "$_target_real" ]; then
@@ -73,11 +105,14 @@ if [ "$_planted_real" = "$_target_real" ]; then
 fi
 export FROB_PLANTED_TARGET_DIR="$_planted_real"
 
-if [ -z "$artifacts" ]; then
+if [ "$artifacts_supplied" -eq 0 ]; then
   frob_disk_preflight "$target" 40 || exit 2
-  artifacts="${log_dir}/artifacts.json"
+  if [ -L "$artifacts" ] || { [ -e "$artifacts" ] && [ ! -f "$artifacts" ]; }; then
+    printf 'test_product: build artifacts (%s) must be a regular file and not a symlink\n' "$artifacts" >&2
+    exit 2
+  fi
   printf 'test_product: building test binaries of %s into %s\n' "$root" "$target" >&2
-  if ! (cd "$root" && export CARGO_TARGET_DIR="$target" \
+  if ! (cd "$root" && export CARGO_TARGET_DIR="$_target_real" \
         && frob_envelope_run --cores "$jobs" --wall-s 3600 -- cargo test --workspace --locked \
           --no-run -j "$jobs" --message-format=json-render-diagnostics > "$artifacts"); then
     printf 'test_product: the build failed; compiler messages are above\n' >&2
@@ -85,9 +120,7 @@ if [ -z "$artifacts" ]; then
   fi
 fi
 
-known_args=()
-[ -f "$known" ] && known_args=(--known "$known")
 export CARGO_BUILD_JOBS=1
-exec python3 "${SCRIPT_DIR}/lib/test_product_run.py" --artifacts "$artifacts" --root "$root" \
-  --jobs "$jobs" --timeout "$timeout_s" --log-dir "$log_dir" --summary "${log_dir}/summary.json" \
-  ${known_args[@]+"${known_args[@]}"}
+exec python3 -B "${SCRIPT_DIR}/lib/test_product_run.py" --artifacts "$artifacts" --root "$root" \
+  --jobs "$jobs" --timeout "$timeout_s" --log-dir "$log_dir" --summary "$summary" \
+  --known "$known"

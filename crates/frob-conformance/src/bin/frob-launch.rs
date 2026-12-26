@@ -229,6 +229,7 @@ nested = bool(
     and str(os.getsid(0)) != parent_outer_sid
 )
 tree_fd = None
+watch_pid = os.getpid()
 if nested:
     if any(ch.isspace() for ch in parent_ancestors):
         print("envelope: cannot register nested settlement group: malformed ancestor chain", file=sys.stderr)
@@ -246,6 +247,9 @@ if nested:
     except OSError as exc:
         print(f"envelope: cannot register nested settlement group: {exc}", file=sys.stderr)
         sys.exit(126)
+    # Anchor relative tree metadata before --settling/G2 changes cwd.
+    if not os.path.isabs(parent_tree):
+        os.environ["FROB_ENVELOPE_TREE"] = os.path.join(os.getcwd(), parent_tree)
 def protect_settlement():
     for sig in signals:
         signal.signal(sig, signal.SIG_DFL)
@@ -253,6 +257,10 @@ def protect_settlement():
         if tree_fd is not None:
             os.close(tree_fd)
         raise OSError(f"stopped by signal {requested}")
+    if os.getppid() != watch_pid:
+        if tree_fd is not None:
+            os.close(tree_fd)
+        raise OSError("watcher gone before exec")
     if nested:
         line = f"{os.getpid()} {parent_ancestors}\n".encode("ascii")
         try:

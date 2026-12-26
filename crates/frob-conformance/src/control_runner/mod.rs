@@ -613,11 +613,14 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
         // Its two mutants first diverge at the zero crossing. Later
         // crossings can cancel the error, so compare the entire prefix.
         let tier = if ka == "KA-257" { "G0" } else { "G1" };
+        // The half-turn law carries its admission gate even when run alone.
+        // A failed entry must fail that gate, with no other gate or control.
         let mut lines = obs.lines().map(str::trim);
         return lines
             .next()
             .is_some_and(|line| line.starts_with(&format!("tier={tier} filter={ka} ")))
             && lines.next() == Some(exp)
+            && (ka != "KA-776" || lines.next() == Some("gate INT-FSIM-05: fail"))
             && lines.next() == Some("counts: pass=0 fail=1 refused=0 skipped=0 obligations=0")
             && lines
                 .next()

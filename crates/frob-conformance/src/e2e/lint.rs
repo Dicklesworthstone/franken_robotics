@@ -1,6 +1,6 @@
 //! Linter (`frob-e2e lint`) for `frob.e2elog/1` NDJSON logs and capture artifacts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -129,11 +129,29 @@ pub fn lint_log_file(
     private_root: Option<&str>,
 ) -> Result<Vec<LintFinding>, String> {
     let raw = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    Ok(lint_log_bytes(
+        path,
+        &raw,
+        extra_canaries,
+        private_root,
+        true,
+    ))
+}
+
+/// Reports must validate the same bytes they aggregate. They do not open
+/// transcripts or artifacts, which can live outside an archived log tree.
+pub(super) fn lint_log_bytes(
+    path: &Path,
+    raw: &[u8],
+    extra_canaries: &[String],
+    private_root: Option<&str>,
+    inspect_artifacts: bool,
+) -> Vec<LintFinding> {
     let fstr = path.to_string_lossy().into_owned();
-    let Ok(text) = std::str::from_utf8(&raw) else {
+    let Ok(text) = std::str::from_utf8(raw) else {
         let mut f = Vec::new();
         push(&mut f, "schema", &fstr, 0, "log is not valid UTF-8");
-        return Ok(f);
+        return f;
     };
     let mut canaries: Vec<&str> = vec![PRIVATE_CANARY, TOKEN_CANARY];
     canaries.extend(
@@ -164,7 +182,7 @@ pub fn lint_log_file(
             0,
             "log file has no summary",
         );
-        return Ok(out);
+        return out;
     }
 
     let (mut scale, mut bead, mut log_script, mut log_run_id, mut last_event) = (
@@ -177,6 +195,8 @@ pub fn lint_log_file(
     let (mut ap, mut af, mut ask, mut cc, mut cm, mut re, mut ru) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let mut artifacts = BTreeSet::<PathBuf>::new();
+    let mut caught_by_gate = BTreeMap::<String, u64>::new();
+    let mut untagged_caught = 0;
 
     for (idx, &(ln, byte_off, raw_line)) in lines.iter().enumerate() {
         if raw_line.len() > MAX_LINE_BYTES {
@@ -418,7 +438,15 @@ pub fn lint_log_file(
                 }
                 if kind == "negative-control" {
                     match val.get("caught").and_then(JsonValue::as_bool) {
-                        Some(true) => cc += 1,
+                        Some(true) => {
+                            cc += 1;
+                            let gate = val.get("gate").and_then(JsonValue::as_str).unwrap_or("");
+                            if gate.is_empty() {
+                                untagged_caught += 1;
+                            } else {
+                                *caught_by_gate.entry(gate.to_owned()).or_default() += 1;
+                            }
+                        }
                         Some(false) => cm += 1,
                         None => push(
                             &mut out,
@@ -604,6 +632,33 @@ pub fn lint_log_file(
                 }
                 match val.get("gates").and_then(JsonValue::as_array) {
                     Some(gates) => {
+                        let successful = val.get("exit").and_then(JsonValue::as_i64) == Some(0)
+                            && ap > 0
+                            && af == 0
+                            && cm == 0
+                            && ru == 0;
+                        let measured = |g: &JsonValue| {
+                            g.get("measured_ok").and_then(JsonValue::as_bool) == Some(true)
+                        };
+                        if !successful && (claimable || gates.iter().any(measured)) {
+                            push(
+                                &mut out,
+                                "incomplete-measurement",
+                                &fstr,
+                                ln,
+                                "a failed, skipped or incomplete run cannot measure or claim gates",
+                            );
+                        }
+                        if claimable && (gates.is_empty() || !gates.iter().all(measured)) {
+                            push(
+                                &mut out,
+                                "unmeasured-claim",
+                                &fstr,
+                                ln,
+                                "gate claim requires at least one gate and all measurements passing",
+                            );
+                        }
+                        let mut reported = BTreeSet::new();
                         for g in gates {
                             let (gid, mok, gcc) = (
                                 g.get("id")
@@ -633,6 +688,23 @@ pub fn lint_log_file(
                                     ),
                                 );
                             }
+                            if let Some(id) = gid {
+                                // Match the emitter. Untagged controls apply to
+                                // all declared gates, tagged ones only to theirs.
+                                let count =
+                                    caught_by_gate.get(id).copied().unwrap_or(0) + untagged_caught;
+                                if !reported.insert(id) || gcc != Some(count) {
+                                    push(
+                                        &mut out,
+                                        "summary-recount",
+                                        &fstr,
+                                        ln,
+                                        format!(
+                                            "gate '{id}' must occur once with {count} controls caught"
+                                        ),
+                                    );
+                                }
+                            }
                         }
                     }
                     None => push(&mut out, "schema", &fstr, ln, "summary missing gates array"),
@@ -650,6 +722,9 @@ pub fn lint_log_file(
             lines.last().map_or(0, |l| l.0),
             "last line must be summary",
         );
+    }
+    if !inspect_artifacts {
+        return out;
     }
     let mut transcript_path = None;
     if let Some(stem) = fstr.strip_suffix(".ndjson") {
@@ -693,7 +768,7 @@ pub fn lint_log_file(
             }
         }
     }
-    Ok(out)
+    out
 }
 
 fn check_common(val: &JsonValue, exp_seq: u64, file: &str, ln: usize, out: &mut Vec<LintFinding>) {

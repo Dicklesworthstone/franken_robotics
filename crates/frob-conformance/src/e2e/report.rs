@@ -272,18 +272,22 @@ fn newest_log_for_script(logs_dir: &Path, script: &str) -> Option<PathBuf> {
     if !dir.is_dir() {
         return None;
     }
-    if let Ok(name) = fs::read_to_string(dir.join("LATEST")) {
-        let stem = name.trim();
-        if !stem.is_empty() {
-            let cand = dir.join(if stem.ends_with(".ndjson") {
-                stem.into()
-            } else {
-                format!("{stem}.ndjson")
-            });
-            if cand.is_file() {
-                return Some(cand);
+    // e2e_init reserves LATEST before emitting the first event. An aborted
+    // attempt can leave no log at that name. Never resurrect an older pass.
+    let latest = dir.join("LATEST");
+    match latest.symlink_metadata() {
+        Ok(meta) if meta.is_file() => {
+            let name = fs::read_to_string(latest).ok()?;
+            let name = name.trim();
+            let stem = name.strip_suffix(".ndjson").unwrap_or(name);
+            if Path::new(stem).file_name()?.to_str()? != stem {
+                return None;
             }
+            let log = dir.join(format!("{stem}.ndjson"));
+            return log.symlink_metadata().ok()?.is_file().then_some(log);
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
     }
     let mut ndjsons: Vec<PathBuf> = fs::read_dir(&dir)
         .ok()?
@@ -305,6 +309,7 @@ fn parse_log_for_report(path: &Path) -> Option<ParsedLogSummary> {
         0u32,
         false,
     );
+    let mut claimable = false;
     let (mut receipts, mut gates, mut metrics) = (Vec::new(), BTreeMap::new(), Vec::new());
     for line in text.lines().filter(|l| !l.is_empty()) {
         let Ok(val) = json::parse_strict(line) else {
@@ -362,6 +367,7 @@ fn parse_log_for_report(path: &Path) -> Option<ParsedLogSummary> {
             }
             "summary" => {
                 summary_count += 1;
+                claimable = val.get("gates_claimable").and_then(JsonValue::as_bool) == Some(true);
                 if let Some(r) = val.get("registries").and_then(JsonValue::as_str) {
                     registries = r.into();
                 }
@@ -399,6 +405,17 @@ fn parse_log_for_report(path: &Path) -> Option<ParsedLogSummary> {
             }
             _ => {}
         }
+    }
+    if !corrupt && exit == 0 && !gates.is_empty() {
+        // Keep the specific no-control and small-only results. A successful
+        // full measurement still needs a valid log and an affirmative claim.
+        corrupt = super::lint::lint_log_bytes(path, text.as_bytes(), &[], None, false)
+            .iter()
+            .any(|finding| finding.rule != "no-control")
+            || (scale == "full"
+                && registries == "of-record"
+                && gates.values().all(|&(_, count)| count > 0)
+                && !claimable);
     }
     if corrupt || summary_count != 1 {
         exit = 2;
@@ -451,6 +468,7 @@ pub fn generate_gate_report(
         any_fail: bool,
         any_missing: bool,
         any_non_claimable: bool,
+        any_no_control: bool,
         cc: u64,
         receipts: BTreeSet<String>,
         metrics: Vec<JsonValue>,
@@ -500,7 +518,8 @@ pub fn generate_gate_report(
                     if !ok || log.exit != 0 {
                         a.any_fail = true;
                     }
-                    a.cc += cc;
+                    a.any_no_control |= cc == 0;
+                    a.cc = a.cc.saturating_add(cc);
                 }
                 None if log.exit != 0 => a.any_fail = true,
                 None => a.any_missing = true,
@@ -519,7 +538,7 @@ pub fn generate_gate_report(
             "not-run"
         } else if a.any_non_claimable {
             "small-only"
-        } else if a.cc == 0 {
+        } else if a.any_no_control || a.cc == 0 {
             "no-control"
         } else {
             "pass"

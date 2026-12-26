@@ -561,6 +561,7 @@ fn fixture_one_controls_require_the_complete_failed_measurement() {
             run.replace(&format!("@{site}"), "@other"),
             run.replace("fail diff=", "pass diff="),
             run.replace("fail=1", "fail=2"),
+            run.replace("counts:", "  gate INT-FSIM-05: fail\ncounts:"),
             run.replace("  entry", "panic quoting entry"),
             format!("{run}{run}"),
             format!("{logged}unexpected panic\n"),
@@ -570,6 +571,38 @@ fn fixture_one_controls_require_the_complete_failed_measurement() {
                 "{id}: {unrelated}"
             );
         }
+    }
+}
+
+#[test]
+fn half_turn_mutant_requires_its_own_failed_gate() {
+    let root = workspace_root();
+    let (controls, _) = Controls::load(&root).expect("real controls");
+    let control = controls.get("NC-2871").expect("half-turn control");
+    let mut cfg = ControlRunnerConfig::new(root, Milestone::M0);
+    cfg.allow_m0_host_standin = false;
+    cfg.cargo_target_dir = Some(shared_planted_target_dir("half-turn"));
+    let verdict = run_controls_for_gate_default("INT-FSIM-05", true, &controls, &cfg);
+    let line = verdict
+        .lines
+        .iter()
+        .find(|line| line.id == control.id)
+        .expect("the planar drive must run its chord mutation");
+    assert_eq!(line.status, ControlStatus::Caught, "{line:?}");
+    let observed = &line.observed;
+    let gate = "  gate INT-FSIM-05: fail\n";
+    assert!(observed.contains(gate), "{observed}");
+    assert!(expect_matches(&control.expect, observed));
+    for wrong in [
+        observed.replace(gate, ""),
+        observed.replace(gate, "  gate INT-FSIM-05: pass\n"),
+        observed.replace(gate, "  gate INT-FSIM-06: fail\n"),
+        observed.replace(gate, &gate.repeat(2)),
+        observed.replace("1.000000000", "0.636619772"),
+        observed.replace("fail=1", "fail=2"),
+        format!("{observed}\npanic after printing the measurement"),
+    ] {
+        assert!(!expect_matches(&control.expect, &wrong), "{wrong}");
     }
 }
 

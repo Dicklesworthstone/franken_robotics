@@ -1532,50 +1532,6 @@ pub fn run_emit(args: &[String]) -> Result<String, String> {
             if !matches!(registries, "of-record" | "override") {
                 return Err(format!("invalid --registries: {registries}"));
             }
-            let mut gate_ids: BTreeSet<String> = state.gates.keys().cloned().collect();
-            gate_ids.extend(
-                f.get_or("--gates", "")
-                    .split(',')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            );
-            let (mut gate_objs, mut all_ok) = (Vec::new(), !gate_ids.is_empty());
-            for gid in &gate_ids {
-                let (gp, gf, tcc, tcm) = state.gates.get(gid).map_or((0, 0, 0, 0), |t| {
-                    (
-                        t.asserts_passed,
-                        t.asserts_failed,
-                        t.tagged_controls_caught,
-                        t.tagged_controls_missed,
-                    )
-                });
-                let cc = tcc + state.untagged_controls_caught;
-                let ok = if gf > 0
-                    || tcm > 0
-                    || state.controls_missed > 0
-                    || state.refusals_unexpected > 0
-                {
-                    false
-                } else if gp > 0 {
-                    true
-                } else {
-                    state.asserts_passed > 0 && state.asserts_failed == 0
-                };
-                if !ok || cc == 0 {
-                    all_ok = false;
-                }
-                gate_objs.push(obj(vec![
-                    ("id", JsonValue::String(gid.clone())),
-                    ("measured_ok", JsonValue::Bool(ok)),
-                    ("controls_caught", JsonValue::Number(cc.to_string())),
-                ]));
-            }
-            let claimable = state.scale == "full"
-                && registries == "of-record"
-                && state.asserts_failed == 0
-                && state.controls_missed == 0
-                && state.refusals_unexpected == 0
-                && all_ok;
             let exit_code = match f.get("--exit") {
                 Some(v) => v
                     .parse::<i64>()
@@ -1590,6 +1546,34 @@ pub fn run_emit(args: &[String]) -> Result<String, String> {
                 None if state.asserts_skipped > 0 => 77,
                 None => 2,
             };
+            // A tier can fail or be interrupted after earlier controls passed.
+            // Both the per-gate report and the script claim need a complete run.
+            let measured_ok = exit_code == 0
+                && state.asserts_passed > 0
+                && state.asserts_failed == 0
+                && state.controls_missed == 0
+                && state.refusals_unexpected == 0;
+            let mut gate_ids: BTreeSet<String> = state.gates.keys().cloned().collect();
+            gate_ids.extend(
+                f.get_or("--gates", "")
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            );
+            let (mut gate_objs, mut all_ok) = (Vec::new(), measured_ok && !gate_ids.is_empty());
+            for gid in &gate_ids {
+                let cc = state.gates.get(gid).map_or(0, |t| t.tagged_controls_caught)
+                    + state.untagged_controls_caught;
+                if cc == 0 {
+                    all_ok = false;
+                }
+                gate_objs.push(obj(vec![
+                    ("id", JsonValue::String(gid.clone())),
+                    ("measured_ok", JsonValue::Bool(measured_ok)),
+                    ("controls_caught", JsonValue::Number(cc.to_string())),
+                ]));
+            }
+            let claimable = state.scale == "full" && registries == "of-record" && all_ok;
             let wall = f.get("--wall-ms").map_or_else(
                 || {
                     Ok(state
@@ -1791,6 +1775,12 @@ pub fn run_exec(args: &[String]) -> Result<String, String> {
         .map_err(|e| format!("failed to execute `{}`: {e}", child_argv[0]))?;
     let wall_ms = started.elapsed().as_millis() as u64;
     let child_exit = status_to_code(&output.status);
+    // A killed process can leave a complete refusal on stdout. Distinguish
+    // signals from programs that deliberately return a code such as 137.
+    let driver_finished = output
+        .status
+        .code()
+        .is_some_and(|code| !matches!(code, 126 | 127));
 
     let (mut stdout_bytes, mut stderr_bytes) = (output.stdout, output.stderr);
     let (mut secret_written, mut tok_redaction) = (0u8, None);
@@ -2069,9 +2059,10 @@ pub fn run_exec(args: &[String]) -> Result<String, String> {
                     .and_then(JsonValue::as_i64)
             })
             .unwrap_or(child_exit as i64);
-        let is_expected = exp_ref.map_or(exp_caught.is_some(), |ec| {
-            rcode == ec && expected_exits.contains(&child_exit)
-        });
+        let is_expected = driver_finished
+            && exp_ref.map_or(exp_caught.is_some(), |ec| {
+                rcode == ec && expected_exits.contains(&child_exit)
+            });
         let mut rp = base_line(
             format_utc_rfc3339_ms(now_utc_ms()),
             seq,
@@ -2146,11 +2137,11 @@ pub fn run_exec(args: &[String]) -> Result<String, String> {
                 &mut seq,
                 ctrl.into(),
                 "negative-control",
-                "pass",
-                format!("refused:{rcode}"),
+                if is_expected { "pass" } else { "fail" },
+                format!("refused:{rcode} (exit {child_exit})"),
                 "caught".into(),
-                Some(true),
-                None,
+                Some(is_expected),
+                (!is_expected).then_some("/exit"),
             )?;
         } else {
             emit_assert(
@@ -2176,7 +2167,7 @@ pub fn run_exec(args: &[String]) -> Result<String, String> {
             Some("/ok"),
         )?;
     } else if let Some(ctrl) = exp_caught {
-        let ok = child_exit != 0;
+        let ok = driver_finished && child_exit != 0;
         emit_assert(
             &mut seq,
             ctrl.into(),

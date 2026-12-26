@@ -13,6 +13,11 @@ layer = 4
 rank = 3
 tier = "F"
 
+[features]
+default = []
+conformance = []
+planted = ["conformance"]
+
 [dependencies]
 frob-core = { path = "../frob-core" }
 

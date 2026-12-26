@@ -260,9 +260,9 @@ owner_expected_nc_count = 1
 alternate_kind = "mutation"
 alternate_defect = "The cyclic-quotient condition omitted from the enumeration -> extra pairs listed"
 coincides_with_owner = false
-disposition = "pending-owner"
-date = "2026-12-21"
-note = "Open disposition pending SPEC-C-10 (M4) registering its NC record in controls.toml."
+disposition = "declined"
+date = "2026-12-24"
+note = "Declined non-owed alternate on 2026-12-24. Owner N10-KA1/SPEC-C-10 registered NC-2878. It substitutes the abelian test and admits all three extra pairs."
 
 [[row]]
 ka = "KA-073"
@@ -276,9 +276,9 @@ owner_expected_nc_count = 1
 alternate_kind = "mutation"
 alternate_defect = "Largest row sum used instead of the maximum cycle mean -> wrong period"
 coincides_with_owner = false
-disposition = "pending-owner"
-date = "2026-12-21"
-note = "Open disposition pending SPEC-C-10 (M4) registering its NC record in controls.toml."
+disposition = "declined"
+date = "2026-12-24"
+note = "Declined non-owed alternate on 2026-12-24. Owner N10-KA1/SPEC-C-10 registered NC-2879. Its largest entry gives 3/4 s."
 
 [[row]]
 ka = "KA-075"

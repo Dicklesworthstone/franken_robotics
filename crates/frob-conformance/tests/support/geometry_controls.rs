@@ -56,6 +56,8 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("CX-021", "SPEC-C-03:cx-021", "frob-conformance"),
     ("CX-022", "SPEC-C-03:cx-022", "frob-conformance"),
     ("CX-032", "SPEC-C-09:cx-032", "frob-algebra"),
+    ("CX-034", "SPEC-C-10:cx-034", "frob-gait"),
+    ("CX-035", "SPEC-C-10:cx-035", "frob-gait"),
     ("KA-043", "SPEC-C-03:ka-043", "frob-algebra"),
     ("KA-044", "SPEC-C-03:ka-044", "frob-algebra"),
     ("KA-045", "SPEC-C-03:ka-045", "frob-algebra"),
@@ -66,6 +68,8 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("KA-069", "SPEC-C-09:ka-069", "frob-algebra"),
     ("KA-070", "SPEC-C-09:ka-070", "frob-algebra"),
     ("KA-071", "SPEC-C-09:ka-071", "frob-algebra"),
+    ("KA-072", "SPEC-C-10:ka-072", "frob-gait"),
+    ("KA-073", "SPEC-C-10:ka-073", "frob-gait"),
     ("KA-077", "N10a-11:ka-077", "frob-design"),
     ("KA-079", "N10a-11:ka-079", "frob-design"),
     ("KA-080", "N10a-11:ka-080", "frob-design"),
@@ -104,7 +108,23 @@ fn published_geometry_bindings_are_complete() {
         }
         ids.insert(id);
     }
-    assert_eq!(ids.len(), 18, "two pairs of seeds share their controls");
+    assert_eq!(ids.len(), 22, "two pairs of seeds share their controls");
+    let normality = controls.get("NC-2882").unwrap();
+    assert_eq!(normality.target, "SPEC-C-10:skip-normality");
+    assert_eq!(normality.state, ControlState::Runnable);
+    assert!(
+        gates
+            .get("GATE-ATEL-02")
+            .unwrap()
+            .controls
+            .contains(&normality.id)
+    );
+    let route = resolve_mutation_route(&root, normality, "GATE-ATEL-02", "g1_known_answers", false)
+        .unwrap();
+    assert!(
+        matches!(route, MutationRoute::LawSuite { test_target, test_name: Some(name), .. }
+        if test_target == "laws_c10" && name == "s1_enumeration_complete")
+    );
 }
 
 #[test]
@@ -173,7 +193,18 @@ fn calibrated_controls() {
             let args = inspect_cargo_args(&root, &route, false);
             let runtime_planted = crate_uses_planted(&root, owner)
                 && !is_compile_time_feature_defect(&root, owner, suffix);
-            let (expected, target) = if owner == "frob-design" {
+            let (expected, target) = if owner == "frob-gait" {
+                assert!(runtime_planted);
+                let MutationRoute::LawSuite {
+                    test_name: Some(test),
+                    ..
+                } = &route
+                else {
+                    panic!("unfiltered gait mutation {plant}");
+                };
+                assert!(args.windows(2).any(|a| a == ["--", test.as_str()]));
+                ("planted".to_owned(), "laws_c10")
+            } else if owner == "frob-design" {
                 let MutationRoute::LawSuite {
                     test_name: Some(test),
                     ..
@@ -233,7 +264,7 @@ fn calibrated_controls() {
         map.insert(seed, plant, id);
         ids.insert(id);
     }
-    assert_eq!(ids.len(), 18);
+    assert_eq!(ids.len(), 22);
     for entry in input.seed_map.all() {
         assert_eq!(map.get(&entry.seed, &entry.plant), Some(entry.nc.as_str()));
     }

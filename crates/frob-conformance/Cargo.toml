@@ -241,6 +241,7 @@ frob-contact = { path = "../frob-contact" }
 frob-control = { path = "../frob-control" }
 frob-dyn = { path = "../frob-dyn" }
 frob-foundry = { path = "../frob-foundry" }
+frob-gait = { path = "../frob-gait" }
 frob-ground = { path = "../frob-ground" }
 frob-kir = { path = "../frob-kir", default-features = false }
 frob-lemma = { path = "../frob-lemma" }

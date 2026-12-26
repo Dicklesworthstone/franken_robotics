@@ -215,19 +215,21 @@ title = "Gaits are subgroups, and their timing is max-plus linear"
 tier = ["F"]
 chapters = ["22"]
 crates = ["frob-algebra", "frob-gait"]
-contract = ""
+contract = "docs/math/C-10.md"
 status = "active"
-rust_type = ""
+rust_type = "frob_gait::floquet::FloquetReport"
+# BD-332 owns gait.atlas. Bind NC-2878 only after a caught receipt.
 verb = ""
-failing_test = { test = "", control = "" }
-payoff = { gate = "", measured = "", by = "" }
-statements = []
-known_answers = []
-cards = []
-gates = []
+failing_test = { test = "frob-gait::laws_c10::s1_enumeration_complete", control = "" }
+payoff = { gate = "GATE-ATEL-02", measured = "", by = "M4" }
+statements = ["C-10.S1", "C-10.S2", "C-10.S3", "C-10.S4", "C-10.S5", "C-10.S6", "C-10.S7"]
+known_answers = ["KA-072", "KA-073"]
+cards = ["T-25"]
+gates = ["GATE-ATEL-02", "GATE-GAIT-01", "GATE-GAIT-02", "GATE-GAIT-03"]
+# N10a-17 owns the ten-design pilot and its measured Kendall correlation.
 pilot = []
-generic_comparator = ""
-retired_when = ""
+generic_comparator = "Hand-tuned phase offsets for each robot and full-period shooting"
+retired_when = "If KILL-GAIT fires, keep clock patterns, stability diagnostics and warm starts. Stop ranking designs by orbits."
 
 [[construction]]
 id = "C-11"

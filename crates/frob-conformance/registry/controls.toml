@@ -9555,6 +9555,61 @@ due = "M1"
 state = "runnable"
 
 [[control]]
+id = "NC-2878"
+seed = "KA-072"
+gate = ["GATE-ATEL-02"]
+kind = "mutation"
+target = "SPEC-C-10:ka-072"
+defect = "Mutation SPEC-C-10:ka-072 (feature frob-gait/ka-072) accepts abelian quotients. The extra pairs (Γ,⟨ω²⟩), (Γ,{e}) and (⟨ω²,κ⟩,{e}) give 26 total and 8 with H = Γ."
+expect = "KA-072 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-gait/ka-072"
+due = "M4"
+
+[[control]]
+id = "NC-2879"
+seed = "KA-073"
+gate = ["GATE-ATEL-02"]
+kind = "mutation"
+target = "SPEC-C-10:ka-073"
+defect = "Mutation SPEC-C-10:ka-073 (feature frob-gait/ka-073) uses the largest entry, 3/4 s, as the eigenvalue."
+expect = "KA-073 fails: the observed value leaves the row's tolerance about its truth"
+feature = "frob-gait/ka-073"
+due = "M4"
+
+[[control]]
+id = "NC-2880"
+seed = "CX-034"
+gate = ["GATE-GAIT-01"]
+kind = "mutation"
+target = "SPEC-C-10:cx-034"
+defect = "Find a gait orbit inside Fix(K) and judge its stability there"
+expect = "Judging on Fix(K) gives a stable verdict with the transverse multiplier exp(1) omitted"
+feature = "frob-gait/cx-034"
+due = "M4"
+
+[[control]]
+id = "NC-2881"
+seed = "CX-035"
+gate = ["GATE-GAIT-02"]
+kind = "mutation"
+target = "SPEC-C-10:cx-035"
+defect = "Refuse simultaneous impacts, or impose an order on them"
+expect = "imposing an arbitrary order on simultaneous trot/bound/pronk touchdowns fails the coupled impact solve with outgoing-velocity mismatch"
+feature = "frob-gait/cx-035"
+due = "M4"
+
+[[control]]
+id = "NC-2882"
+seed = "GATE-ATEL-02"
+gate = ["GATE-ATEL-02"]
+kind = "mutation"
+target = "SPEC-C-10:skip-normality"
+defect = "Admit K whenever one more generator spans H, without checking normality"
+expect = "The extra nonnormal pairs on D3 and D6 differ from the left and right coset oracle"
+feature = "frob-gait/skip-normality"
+due = "M4"
+
+[[control]]
 id = "NC-2888"
 seed = "INV-SUITE-02"
 gate = ["INT-ASUP-01"]

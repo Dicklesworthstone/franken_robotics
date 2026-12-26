@@ -274,7 +274,7 @@ say what a gate has recorded.
 | GATE-ARENA-14             | design-comparison | M2 (M2, M3)                         | blocked: claim reading |              | **none registered** | —            |
 | GATE-ARENA-15             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-ATEL-01              | design-comparison | M3                                  | open                   |              | **none registered** | —            |
-| GATE-ATEL-02              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 2 caught       | —            |
+| GATE-ATEL-02              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 5 caught       | —            |
 | GATE-ATEL-03              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-ATEL-04              | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-ATEL-05              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 4 caught       | —            |
@@ -396,8 +396,8 @@ say what a gate has recorded.
 | GATE-FOUNDRY-13           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-FOUNDRY-14           | known-answer      | M5                                  | open                   |              | **none registered** | —            |
 | GATE-FOUNDRY-15           | known-answer      | M3                                  | open                   |              | **none registered** | —            |
-| GATE-GAIT-01              | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
-| GATE-GAIT-02              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-GAIT-01              | known-answer      | M4                                  | open                   |              | 0 of 3 caught       | —            |
+| GATE-GAIT-02              | known-answer      | M4                                  | open                   |              | 0 of 2 caught       | —            |
 | GATE-GAIT-03              | design-comparison | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-GAIT-04              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-GAIT-05              | known-answer      | M4                                  | open                   |              | 0 of 1 caught       | —            |

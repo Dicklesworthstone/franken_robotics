@@ -748,6 +748,7 @@ dependencies = [
  "frob-dyn",
  "frob-foundry",
  "frob-fsim",
+ "frob-gait",
  "frob-ground",
  "frob-kir",
  "frob-lemma",

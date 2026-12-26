@@ -342,6 +342,22 @@ pub fn resolve_mutation_route(
         });
     }
 
+    if crate_name == "frob-gait" && control.target == format!("SPEC-C-10:{feature}") {
+        let test = match feature.as_str() {
+            "ka-072" | "skip-normality" => "s1_enumeration_complete",
+            "ka-073" => "s4_trot_eigen",
+            "cx-034" => "s6_hidden_transverse_instability",
+            "cx-035" => "s7_simultaneity_not_refused",
+            _ => return Err(format!("unknown C-10 control {feature}")),
+        };
+        return Ok(MutationRoute::LawSuite {
+            crate_name,
+            feature,
+            test_target: "laws_c10".to_owned(),
+            test_name: Some(test.to_owned()),
+        });
+    }
+
     if crate_name == "frob-algebra" && control.target == format!("SPEC-C-06:{feature}") {
         let test = match feature.as_str() {
             "ka-055" | "cx-026" => "s7_pyramid_excess",

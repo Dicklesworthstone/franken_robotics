@@ -25,6 +25,8 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+conformance = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }
 
 [api.float_ok]
 "floquet" = "Full isotypic monodromy assembly across symmetric Fix(K) and antisymmetric blocks (PO-GAIT-01, N22a-32)."

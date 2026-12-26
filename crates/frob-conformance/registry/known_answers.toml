@@ -1317,7 +1317,7 @@ truth = { kind = "text", value = "Recover the primary gaits. For ℤ₄ × ℤ�
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Require only abelian quotients. The extra pairs (Γ,⟨ω²⟩), (Γ,{e}) and (⟨ω²,κ⟩,{e}) give 26 total and 8 with H = Γ", nc = [] }
+control = { text = "Mutation SPEC-C-10:ka-072 (feature frob-gait/ka-072) accepts abelian quotients. The extra pairs (Γ,⟨ω²⟩), (Γ,{e}) and (⟨ω²,κ⟩,{e}) give 26 total and 8 with H = Γ.", nc = ["NC-2878"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M4"
@@ -1335,7 +1335,7 @@ truth = { kind = "text", value = "Stride period 1/2 s and phase vector (0,1/4)" 
 tolerance = { kind = "exact" }
 tier = "G1"
 sites = ["host"]
-control = { text = "Use the largest entry, 3/4 s, as the eigenvalue", nc = [] }
+control = { text = "Mutation SPEC-C-10:ka-073 (feature frob-gait/ka-073) uses the largest entry, 3/4 s, as the eigenvalue.", nc = ["NC-2879"] }
 derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M4"

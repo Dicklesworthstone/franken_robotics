@@ -547,7 +547,7 @@ defined_in = "C-10"
 same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
-plant = "SPEC-C-10:cx-034"
+plant = [{ id = "SPEC-C-10:cx-034", feature = "frob-gait/cx-034", gates = ["GATE-GAIT-01"], expect = "Judging on Fix(K) gives a stable verdict with the transverse multiplier exp(1) omitted" }]
 
 [[cx]]
 id = "CX-035"
@@ -562,7 +562,7 @@ defined_in = "C-10; C-16"
 same_as = ""
 label = "DESIGN"
 control_kind = "mutation"
-plant = [{ id = "SPEC-C-10:cx-035", expect = "imposing an arbitrary order on simultaneous trot/bound/pronk touchdowns fails the coupled impact solve with outgoing-velocity mismatch" }]
+plant = [{ id = "SPEC-C-10:cx-035", feature = "frob-gait/cx-035", gates = ["GATE-GAIT-02"], expect = "imposing an arbitrary order on simultaneous trot/bound/pronk touchdowns fails the coupled impact solve with outgoing-velocity mismatch" }]
 
 [[cx]]
 id = "CX-036"

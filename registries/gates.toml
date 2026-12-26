@@ -3292,7 +3292,7 @@ section = "22.18"
 threshold = "Rimless-wheel fixed point and multiplier within 10⁻⁶; compass-gait multipliers within 10⁻⁶ of an independent high-precision computation; the planted transverse instability is found and the restricted computation is marked incomplete; PO-GAIT-01."
 milestone = "M4"
 tier = ["G1:host", "G1:referee", "G2:referee"]
-controls = ["NC-2579", "NC-2658"]
+controls = ["NC-2579", "NC-2658", "NC-2880"]
 
 [[gate.part]]
 milestone = "M4"
@@ -3310,7 +3310,7 @@ section = "22.18"
 threshold = "100-case suite: in at least 72 of 80 regular cases the gradient's cosine against central differences is at least 0.95; all 20 grazing and fold controls labeled or refused; no case refused for simultaneity alone; the bar fixture returns rest, v/4 and the sign of the coupling term."
 milestone = "M4"
 tier = ["G1:referee", "G1:strict"]
-controls = ["NC-2580"]
+controls = ["NC-2580", "NC-2881"]
 
 [[gate.part]]
 milestone = "M4"
@@ -4711,7 +4711,7 @@ section = "28.23"
 threshold = "Each analysis A-01 to A-14 passes its known-answer tests; `design check` finishes in under 2 s at the 95th percentile on templates."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0463", "NC-0467"]
+controls = ["NC-0463", "NC-0467", "NC-2878", "NC-2879", "NC-2882"]
 
 [[gate.part]]
 milestone = "M1"

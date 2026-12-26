@@ -225,6 +225,20 @@ pub(super) fn trot(_: &mut Ctx) -> Outcome {
     {
         return Outcome::fail(format!("period {lambda} vs largest entry {largest}"));
     }
+    // Also exercise the four-contact constructor. The two diagonal
+    // groups must have the same clock before and after lifting.
+    let lifted = d5::maxplus_trot_schedule_matrix(&stance, &flight, &overlap);
+    let feet = [
+        phases[0].clone(),
+        phases[0].clone(),
+        phases[1].clone(),
+        phases[1].clone(),
+    ];
+    if !d5::maxplus_verify_eigenpair(&lifted, &lambda, &feet) {
+        return Outcome::fail(format!(
+            "four-foot clock disagrees with {lambda} s at {feet:?}"
+        ));
+    }
     exact(
         "stride, phases and maximum entry (s)",
         format!("{lambda},{phases:?},{largest}"),

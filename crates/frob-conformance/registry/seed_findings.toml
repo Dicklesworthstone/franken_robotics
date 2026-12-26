@@ -356,28 +356,6 @@ disposition = ""
 disposition_detail = ""
 
 [[finding]]
-entry = "KA-072"
-reason = "rule-without-gate"
-rule = "C-10"
-plant = ""
-old_value = ""
-new_value = ""
-dispositions = ["gate-added", "withdrawn"]
-disposition = ""
-disposition_detail = ""
-
-[[finding]]
-entry = "KA-073"
-reason = "rule-without-gate"
-rule = "C-10"
-plant = ""
-old_value = ""
-new_value = ""
-dispositions = ["gate-added", "withdrawn"]
-disposition = ""
-disposition_detail = ""
-
-[[finding]]
 entry = "KA-074"
 reason = "rule-without-gate"
 rule = "C-11"

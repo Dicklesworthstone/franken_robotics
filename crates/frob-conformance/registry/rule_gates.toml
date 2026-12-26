@@ -260,6 +260,11 @@ gates = ["GATE-KIN-01"]
 source = "constructions.toml"
 
 [[rule]]
+id = "C-10"
+gates = ["GATE-ATEL-02", "GATE-GAIT-01", "GATE-GAIT-02", "GATE-GAIT-03"]
+source = "constructions.toml"
+
+[[rule]]
 id = "C-14"
 gates = ["GATE-LEMMA-01", "GATE-SPARK-02"]
 source = "constructions.toml"

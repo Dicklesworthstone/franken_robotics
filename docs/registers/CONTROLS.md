@@ -772,10 +772,15 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2875 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-design::document::parameter::Parameter::admit |
 | NC-2876 | GATE-SKEL-02 | GATE-SKEL-02 | mutation | M1 | runnable | — | frob-design::document::compile::inertia |
 | NC-2877 | GATE-TRAC-01 | GATE-TRAC-01 | mutation | M1 | runnable | — | frob-design::document::compile::block |
+| NC-2878 | KA-072 | GATE-ATEL-02 | mutation | M4 | runnable | — | SPEC-C-10:ka-072 |
+| NC-2879 | KA-073 | GATE-ATEL-02 | mutation | M4 | runnable | — | SPEC-C-10:ka-073 |
+| NC-2880 | CX-034 | GATE-GAIT-01 | mutation | M4 | runnable | — | SPEC-C-10:cx-034 |
+| NC-2881 | CX-035 | GATE-GAIT-02 | mutation | M4 | runnable | — | SPEC-C-10:cx-035 |
+| NC-2882 | GATE-ATEL-02 | GATE-ATEL-02 | mutation | M4 | runnable | — | SPEC-C-10:skip-normality |
 | NC-2888 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2889 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2890 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2891 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2892 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 
-Summary: 772 controls (obligation: 422, runnable: 350; history records: 0).
+Summary: 777 controls (obligation: 422, runnable: 355; history records: 0).

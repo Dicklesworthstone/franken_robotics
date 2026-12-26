@@ -19,6 +19,16 @@ plant = "SPEC-C-09:cx-032"
 nc = "NC-1932"
 
 [[entry]]
+seed = "CX-034"
+plant = "SPEC-C-10:cx-034"
+nc = "NC-2880"
+
+[[entry]]
+seed = "CX-035"
+plant = "SPEC-C-10:cx-035"
+nc = "NC-2881"
+
+[[entry]]
 seed = "CX-122"
 plant = "N13-14:cx-122"
 nc = "NC-0755"
@@ -732,6 +742,16 @@ nc = "NC-1271"
 seed = "KA-071"
 plant = "SPEC-C-09:ka-071"
 nc = "NC-1272"
+
+[[entry]]
+seed = "KA-072"
+plant = "SPEC-C-10:ka-072"
+nc = "NC-2878"
+
+[[entry]]
+seed = "KA-073"
+plant = "SPEC-C-10:ka-073"
+nc = "NC-2879"
 
 [[entry]]
 seed = "KA-077"

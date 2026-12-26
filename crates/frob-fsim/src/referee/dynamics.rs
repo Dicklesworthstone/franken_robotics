@@ -16,6 +16,9 @@ use fs_mbd::articulated::{
 };
 use fs_mbd::robot_models::{CatalogRobotModel, unitree_g1_29dof};
 
+#[cfg(feature = "conformance")]
+pub mod conditioning;
+
 use super::scene::StepEnergy;
 use super::{
     CatalogRobot, CoordEntry, CoordKind, CoordLayout, ModelFacts, ORIENTATION_PARAMETERIZATION,

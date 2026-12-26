@@ -148,8 +148,14 @@ path = "pilots/utility_bracket/tests.rs"
 name = "pilot_coupling_budget"
 path = "pilots/coupling_budget/tests.rs"
 
+[[test]]
+name = "export_contact_hessians"
+path = "tests/export_contact_hessians.rs"
+required-features = ["pilot-conditioning"]
+
 [features]
 default = []
+pilot-conditioning = ["dep:frob-fsim", "frob-fsim/referee", "frob-fsim/conformance"]
 # N36-20 requires Chronicle's ledger but no referee physics handlers.
 launch = ["dep:frob-verbs", "frob-verbs/meter"]
 # Umbrella for workspace crate conformance facilities (BD-025 / ADR-GAUNT-03).

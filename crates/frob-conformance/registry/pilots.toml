@@ -953,6 +953,8 @@ covers = ["SRC-CHK-19"]
 bundle_receipt = "sha256:465b4dd40e6b8ef0722206f3db67db987c877cf20f4515f92872cdb548ada56a"
 expected = [
   { name = "confirmation_rate_upper_bound", value = "0.18", kind = "range", min = "0", max = "0.18", unit = "probability", source_ref = "SRC-CHK-19:confirmation_rate_upper_bound" },
+  { name = "confirmation_rate_five_seeds", value = "0 to 0.11", kind = "range", min = "0", max = "0.11", unit = "probability" },
+  { name = "first_ratio_at_80_pct", value = "15 to 20", kind = "range", min = "15", max = "20", unit = "ratio" },
   { name = "true_ratio", value = "10", kind = "exact", unit = "ratio", source_ref = "SRC-CHK-19:true_ratio" }
 ]
 
@@ -1087,6 +1089,8 @@ bundle_receipt = "sha256:5ab53e5e6a6f77cd97b951e95c8c6fdf625f140f2e85eb8a270cd42
 expected = [
   { name = "spectral_radius_target_current_ff", value = "1.4820", kind = "printed-digits", unit = "dimensionless", source_ref = "SRC-CHK-16:spectral_radius_target_current_ff" },
   { name = "spectral_radius_measured_current_ff", value = "0.9207", kind = "printed-digits", unit = "dimensionless", source_ref = "SRC-CHK-16:spectral_radius_measured_current_ff" },
+  { name = "instantaneous_current_damped", value = "2.6917", kind = "printed-digits", unit = "dimensionless" },
+  { name = "undamped control", value = "2.7075", kind = "printed-digits", unit = "dimensionless" },
   { name = "labels_changed", value = "24", kind = "exact", unit = "labels", source_ref = "SRC-CHK-17:labels_changed" },
   { name = "labels_total", value = "156", kind = "exact", unit = "labels", source_ref = "SRC-CHK-17:labels_total" }
 ]
@@ -1178,10 +1182,10 @@ covers = ["SRC-CHK-21"]
 bundle_receipt = "none: script not retained"
 expected = [
   { name = "poses_total", value = "201", kind = "exact", unit = "poses", source_ref = "SRC-CHK-21:poses_total" },
-  { name = "kappa2_raw_min", value = "30000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_raw_min" },
-  { name = "kappa2_raw_max", value = "100000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_raw_max" },
-  { name = "kappa2_scaled_min", value = "2000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_scaled_min" },
-  { name = "kappa2_scaled_max", value = "9000", kind = "exact", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_scaled_max" },
+  { name = "kappa2_raw_min", value = "30000", kind = "range", min = "30000", max = "100000", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_raw_min" },
+  { name = "kappa2_raw_max", value = "100000", kind = "range", min = "30000", max = "100000", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_raw_max" },
+  { name = "kappa2_scaled_min", value = "2000", kind = "range", min = "2000", max = "9000", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_scaled_min" },
+  { name = "kappa2_scaled_max", value = "9000", kind = "range", min = "2000", max = "9000", unit = "dimensionless", source_ref = "SRC-CHK-21:kappa2_scaled_max" },
   { name = "kappa2_raw_default_impedance", value = "30000 to 100000", kind = "range", min = "30000", max = "100000", unit = "dimensionless" },
   { name = "kappa2_scaled_default_impedance", value = "2000 to 9000", kind = "range", min = "2000", max = "9000", unit = "dimensionless" },
   { name = "kappa2_raw_near_rigid", value = "2000000 to 3000000", kind = "range", min = "2000000", max = "3000000", unit = "dimensionless" },

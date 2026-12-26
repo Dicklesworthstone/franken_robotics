@@ -12,6 +12,7 @@ pub mod arms;
 pub mod canon;
 pub mod clock;
 pub mod cost;
+pub mod draft_rule;
 pub mod ids;
 pub mod phase;
 pub mod preopen;

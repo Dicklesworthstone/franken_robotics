@@ -24,6 +24,8 @@ pub mod sill;
 
 #[cfg(feature = "referee")]
 pub use dynamics::InProcRefereeDynamics;
+#[cfg(all(feature = "referee", feature = "conformance"))]
+pub use dynamics::conditioning;
 
 /// The airlock group represented by this module.
 pub const GROUP: Group = Group::Referee;

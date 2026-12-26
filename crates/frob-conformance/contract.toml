@@ -50,6 +50,7 @@ planted = { tier = "S", dev_only = true }
 cuda = { tier = "S" }
 metal = { tier = "S" }
 oracle-fsci = { tier = "S" }
+pilot-conditioning = { tier = "S" }
 
 [[gate]]
 id = "GATE-GAUNT-01"

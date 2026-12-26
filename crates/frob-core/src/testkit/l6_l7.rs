@@ -387,6 +387,21 @@ impl Tok {
     }
 }
 
+/// Tokens for source-level convention checks, with one-based line numbers.
+/// Keep quoted examples opaque. Comments, raw identifiers and token
+/// boundaries follow the public signature scanner.
+pub fn rust_code_tokens(src: &str) -> impl Iterator<Item = (usize, String)> {
+    lex_rust(src).into_iter().map(|token| {
+        let word = match token.kind {
+            TokKind::Ident(s) | TokKind::Lifetime(s) => s,
+            TokKind::Punct(c) => c.to_string(),
+            TokKind::Literal(s) if s.bytes().all(|c| c.is_ascii_digit()) => s,
+            TokKind::Literal(_) => "<literal>".to_owned(),
+        };
+        (token.line, word)
+    })
+}
+
 fn lex_rust(src: &str) -> Vec<Tok> {
     let bytes = src.as_bytes();
     let len = bytes.len();

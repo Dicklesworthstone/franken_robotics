@@ -4364,13 +4364,19 @@ export class MealWorkcell {
           if (lift) {
             const now = cad.saveWorkGrip(r.id);
             if (now && now.rig === lift.rig && now.hand === lift.hand) {
-              let angle = Math.abs((now.waistPitch ?? 0) - (lift.waistPitch ?? 0));
+              // Straighten the sink-reach forward waist lean (-0.22 rad) to the upright
+              // carry posture (-0.05 rad) while still planted clear of the drainboard so
+              // the loaded torso CoM sits over the feet before corridor walking begins.
+              const targetWaist = withdraw.sinkLowered && a.id === "board" && withdraw.source === "sink"
+                ? Math.max(lift.waistPitch ?? 0, -0.05)
+                : lift.waistPitch;
+              let angle = Math.abs((now.waistPitch ?? 0) - (targetWaist ?? 0));
               for (const [i, value] of now.angles[now.hand]!.entries()) {
                 angle = Math.max(angle, Math.abs(value - lift.angles[now.hand]![i]!));
               }
               if (angle > 1e-8) {
                 const angles = now.angles.map((v, i) => i === now.hand ? lift.angles[i]! : v);
-                const target = { ...now, angles, waistPitch: lift.waistPitch };
+                const target = { ...now, angles, waistPitch: targetWaist };
                 if (cad.restoreWorkGrip(r.id, now, Math.min(1, .35 * this.stepSeconds / angle), target)) continue;
               }
             }

@@ -174,10 +174,13 @@ function handlingBar(root:Object3D,cookBarZ?:number,fittedFor?:"produce"|"beans"
       // free carry (board -> range and range -> dish return) with >= 25 mm tabletop clearance
       // across P05/P50/P95, aligned to the -0.205 m outboard plane of rear cook grip so cooler
       // shelf separation from side-lemons remains > 100 mm while keeping rear cook grip intact.
+      // Offset the vertical stem to x = +0.055 m along the -Z rim so Optimus's axial pickup
+      // approach corridor at (0, 0.132, -0.128) retains > 36 mm clearance (> 27 mm required)
+      // while keeping the stem flush on the -Z lip for P05/P50/P95 bilateral carry & rack pours.
       const carryLeftKnob=new Vector3(0.005,highY,-0.205);
       const carryLeftButton=part(root,new SphereGeometry(.00875,24,16),bowlSteel,carryLeftKnob.x,carryLeftKnob.y,carryLeftKnob.z);
       carryLeftButton.name="carry cook grip left";
-      const carryBend=new Vector3(carryLeftKnob.x+.022,carryLeftKnob.y+.0047,-cookBarZ);
+      const carryBend=new Vector3(carryLeftKnob.x+.050,carryLeftKnob.y+.0047,-cookBarZ);
       const carryWeld=carryLeftKnob.clone().addScaledVector(carryBend.clone().sub(carryLeftKnob).normalize(),.006);
       const carryFoot=new Vector3(carryBend.x,.037,-cookBarZ);
       for(const [a,b] of [[carryFoot,carryBend],[carryBend,carryWeld]] as const){

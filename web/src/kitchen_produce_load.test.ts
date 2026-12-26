@@ -278,7 +278,7 @@ test("the mirrored upper-left carry knob and its welded support tubes are weighe
   // Removing the two 7.6 mm OD / 1 mm wall tubes drops tare by their exact hollow-cylinder stainless mass.
   for (const tube of carryTubes) tray.remove(tube);
   const withoutCarryHandle = produceMassProperties(tray, raw, cut);
-  const carryTubeLenM = (0.154 + 0.0047 - 0.037) + Math.hypot(0.022, 0.0047, 0.0465) - 0.006;
+  const carryTubeLenM = (0.154 + 0.0047 - 0.037) + Math.hypot(0.050, 0.0047, 0.0465) - 0.006;
   const expectedTubeKg = carryTubeLenM * Math.PI * (0.0038 ** 2 - 0.0028 ** 2) * 7900;
   expect(withoutKnob.tare.kg - withoutCarryHandle.tare.kg).toBeCloseTo(expectedTubeKg, 5);
   expect(fullTare.tare.inertiaOrigin[0]).toBeGreaterThan(withoutCarryHandle.tare.inertiaOrigin[0]);

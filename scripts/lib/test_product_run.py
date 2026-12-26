@@ -59,22 +59,18 @@ _REAP_TIMEOUT_S = 60.0
 _REAP_RETRY_S = 1.0
 
 # Each child runs in its own session/process group (pgid == proc.pid), so a signal to the runner
-# does not reach it directly. The signal handler only latches the first signal without locking,
-# waiting, or signaling another process; the thread owning each Popen observes cancellation,
-# kills the group only while its child is still unreaped, and reaps it before returning.
-_STOP: list[int] = []
+# does not reach it directly. The signal handler only latches the first signal via a single
+# dict.setdefault without locking, waiting, or signaling another process; the thread owning each
+# Popen observes cancellation, kills its group only while still unreaped, and reaps before return.
+_STOP: dict[str, int] = {}
 
 
 def _stop(signum: int, _frame) -> None:
-    if not _STOP:
-        _STOP.append(signum)
+    _STOP.setdefault("signal", signum)
 
 
 def _stop_signal() -> int | None:
-    try:
-        return _STOP[0]
-    except IndexError:
-        return None
+    return _STOP.get("signal")
 
 
 def _kill_group(pgid: int) -> None:
@@ -628,7 +624,7 @@ def main() -> int:
     base_env = cargo_env(args.root)
     started = time.monotonic()
     _STOP.clear()
-    for signum in (signal.SIGTERM, signal.SIGINT):
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, _stop)
     plans = [Plan(b, reason=f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
     with ThreadPoolExecutor(args.jobs) as pool:

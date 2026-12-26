@@ -8,8 +8,9 @@ use super::{
     ExactMissionDoc, MissionBody, RatInterval, Tree, VerifiedArtifact, arr, format_ratio,
     interval_tree, text,
 };
+use frob_core::id::Blake3;
 use frob_core::proof::Ratio;
-use frob_mission::doc::{DockingSpec, ParamRange, StanceSpec};
+use frob_mission::doc::{DockingSpec, MissionTemplate, ParamRange, QuantifierOrder, StanceSpec};
 use frob_mission::docking::{exact_command_bound_threshold, feasible_probe_interval_for_gain};
 use frob_mission::rat::{parse_ratio, rat_add, rat_div, rat_inv, rat_mul, rat_neg, rat_sub};
 use frob_mission::stance::normalized_rect_matrix;
@@ -19,7 +20,46 @@ const PER_LOAD_EXCLUDED_ID: &str = "stance-per-load-excluded";
 const PER_LOAD_UNDECIDED_ID: &str = "stance-per-load-undecided";
 const PER_LOAD_BUDGET_REASON: &str = "step budget exhausted during exact rational LP simplex";
 const PER_LOAD_SIMPLEX_LIMIT_REASON: &str = "exact rational LP simplex iteration limit reached";
+const PER_LOAD_CORNER_COUNT: usize = 4;
 const PER_LOAD_SIMPLEX_ITER_CAP: usize = 512;
+const PER_LOAD_MAX_STEPS: usize = PER_LOAD_CORNER_COUNT * PER_LOAD_SIMPLEX_ITER_CAP;
+
+const STORED_ANSWER_KEYS: [&str; 20] = [
+    "schema",
+    "answer_id",
+    "answer_path",
+    "template",
+    "family",
+    "model",
+    "mission_digest",
+    "quantifiers",
+    "quantifier_echo",
+    "observation_summary",
+    "exact_boundary_m",
+    "boundary_included",
+    "included",
+    "excluded",
+    "undecided",
+    "certificates",
+    "all_certificates_verified",
+    "steps_used",
+    "budget_exhausted",
+    "authorization",
+];
+
+const CERT_RECORD_KEYS: [&str; 11] = [
+    "cell_id",
+    "kind",
+    "claim_kind",
+    "verdict",
+    "claim_class",
+    "bundle_path",
+    "query_path",
+    "bundle_digest",
+    "query_digest",
+    "merkle_root",
+    "recomputed",
+];
 
 pub(super) struct Subject<'a> {
     pub doc: &'a ExactMissionDoc,
@@ -145,6 +185,46 @@ fn interval(value: &Tree) -> Option<RatInterval> {
     value.same_value(&interval_tree(iv)).then_some(iv)
 }
 
+fn check_partition_pieces(
+    axis: &str,
+    range_bounds: Option<ParamRange>,
+    stored: &Tree,
+    mut pieces: Vec<(RatInterval, &str)>,
+) -> Option<()> {
+    if pieces.is_empty() {
+        return None;
+    }
+    pieces.sort_unstable_by_key(|(iv, _)| (iv.lo, iv.hi));
+    let (range_lo, range_hi) = match range_bounds {
+        Some(range) => (range.lo, range.hi),
+        None => (pieces[0].0.lo, pieces.last()?.0.hi),
+    };
+    let mut boundary = None;
+    for &(iv, group) in &pieces {
+        // Width exclusion ends just below the reported critical width.
+        // A cut at the very end of the requested range is not interior.
+        if axis == "half_width_m" && group == "excluded" && !iv.hi_closed && iv.hi < range_hi {
+            boundary = Some(iv.hi);
+        }
+    }
+    let mut next = (range_lo, true);
+    let mut boundary_included = Tree::Null;
+    for (iv, group) in pieces {
+        if (iv.lo, iv.lo_closed) != next {
+            return None;
+        }
+        if group == "included" && boundary == Some(iv.lo) {
+            boundary_included = Tree::Bool(true);
+        }
+        next = (iv.hi, !iv.hi_closed);
+    }
+    (next == (range_hi, false)
+        && *stored.get("exact_boundary_m")?
+            == boundary.map_or(Tree::Null, |b| text(format_ratio(b)))
+        && *stored.get("boundary_included")? == boundary_included)
+        .then_some(())
+}
+
 /// Joint answers partition one requested parameter, including any unproved
 /// remainder. A missing cell, duplicated range or changed boundary closure
 /// invalidates that partition even if every remaining proof checks out.
@@ -156,7 +236,6 @@ pub(super) fn check_partition(doc: &ExactMissionDoc, stored: &Tree) -> Option<()
     };
     let mut ids = std::collections::BTreeSet::new();
     let mut pieces = Vec::new();
-    let mut boundary = None;
     for group in ["included", "excluded", "undecided"] {
         for cell in stored.get(group)?.as_array()? {
             let name = cell.get("id")?.as_str()?;
@@ -168,45 +247,110 @@ pub(super) fn check_partition(doc: &ExactMissionDoc, stored: &Tree) -> Option<()
             {
                 return None;
             }
-            let iv = interval(cell.get("interval")?)?;
-            // Width exclusion ends just below the reported critical width.
-            // A cut at the very end of the requested range is not interior.
-            if axis == "half_width_m" && group == "excluded" && !iv.hi_closed && iv.hi < range.hi {
-                boundary = Some(iv.hi);
-            }
-            pieces.push((iv, group));
+            pieces.push((interval(cell.get("interval")?)?, group));
         }
     }
-    pieces.sort_unstable_by_key(|(iv, _)| (iv.lo, iv.hi));
-    let mut next = (range.lo, true);
-    let mut boundary_included = Tree::Null;
-    for (iv, group) in pieces {
-        if (iv.lo, iv.lo_closed) != next {
-            return None;
-        }
-        if group == "included" && boundary == Some(iv.lo) {
-            boundary_included = Tree::Bool(true);
-        }
-        next = (iv.hi, !iv.hi_closed);
-    }
-    (next == (range.hi, false)
-        && *stored.get("exact_boundary_m")?
-            == boundary.map_or(Tree::Null, |b| text(format_ratio(b)))
-        && *stored.get("boundary_included")? == boundary_included)
-        .then_some(())
+    check_partition_pieces(axis, Some(range), stored, pieces)
 }
 
-/// Reversed-quantifier (`forall loads exists stance`) answers are `Estimated`
-/// with zero proof bundles, so replay verifies the recorded witness, Farkas
-/// dual, or budget-undecided cell directly against `spec` in O(1) exact
-/// rational arithmetic without solving an LP.
-pub(super) fn check_per_world_stance(
-    spec: &StanceSpec,
-    budget_steps: Option<usize>,
+/// Enforce the exact outer object shape of a persisted `frob.mission.answer/1`
+/// document before replay or stored-answer readers forward it to closed output
+/// envelopes. Rejects missing fields, invalid digests or quantifier/echo pairs,
+/// unbacked verification flags, non-canonical `steps_used`, and any stray outer
+/// or authorization properties (e.g. injected `evidence` or `replayed_idempotent`).
+pub(super) fn check_stored_answer_shape(
     stored: &Tree,
-) -> Option<()> {
+) -> Option<(MissionTemplate, QuantifierOrder)> {
+    let members = stored.as_object()?;
+    if members.len() != STORED_ANSWER_KEYS.len()
+        || !STORED_ANSWER_KEYS
+            .iter()
+            .all(|key| stored.get(key).is_some())
+    {
+        return None;
+    }
+    if stored.get("authorization")?.as_object()?.len() != 3 {
+        return None;
+    }
+    for key in [
+        "answer_id",
+        "answer_path",
+        "family",
+        "model",
+        "observation_summary",
+    ] {
+        if stored.get(key)?.as_str()?.is_empty() {
+            return None;
+        }
+    }
+    if Blake3::from_hex(stored.get("mission_digest")?.as_str()?).is_err() {
+        return None;
+    }
+    let template_raw = stored.get("template")?.as_str()?;
+    let template = MissionTemplate::parse(template_raw).ok()?;
+    if template_raw != template.as_str() {
+        return None;
+    }
+    let quant_raw = stored.get("quantifiers")?.as_str()?;
+    let quantifiers = QuantifierOrder::parse(quant_raw).ok()?;
+    if quant_raw != quantifiers.code(template)
+        || stored.get("quantifier_echo")?.as_str()? != quantifiers.plain_english(template)
+    {
+        return None;
+    }
+    let steps = usize::try_from(stored.get("steps_used")?.as_int53()?).ok()?;
+    if *stored.get("steps_used")? != Tree::Num(steps.to_string()) {
+        return None;
+    }
+    stored.get("budget_exhausted")?.as_bool()?;
+    let all_certs = stored.get("all_certificates_verified")?.as_bool()?;
+    let exact_boundary = stored.get("exact_boundary_m")?;
+    let boundary_included = stored.get("boundary_included")?;
+    if *exact_boundary != Tree::Null && ratio(exact_boundary).is_none() {
+        return None;
+    }
+    if !matches!(boundary_included, Tree::Null | Tree::Bool(_))
+        || (*exact_boundary == Tree::Null && *boundary_included != Tree::Null)
+    {
+        return None;
+    }
+    for key in ["included", "excluded", "undecided"] {
+        stored.get(key)?.as_array()?;
+    }
+    let certs = stored.get("certificates")?.as_array()?;
+    if (all_certs && certs.is_empty())
+        || (quantifiers == QuantifierOrder::PerWorldExists && (!certs.is_empty() || all_certs))
+    {
+        return None;
+    }
+    Some((template, quantifiers))
+}
+
+struct PerWorldEnvelope<'a> {
+    included: &'a [Tree],
+    excluded: &'a [Tree],
+    undecided: &'a [Tree],
+    steps: usize,
+}
+
+struct ParsedCorner {
+    px: Ratio,
+    py: Ratio,
+    forces: [Ratio; 4],
+    weight: Ratio,
+}
+
+struct ParsedPerLoadWitness {
+    corner: ParsedCorner,
+    b: Ratio,
+    dx: Ratio,
+}
+
+fn check_per_world_envelope(stored: &Tree) -> Option<PerWorldEnvelope<'_>> {
     if *stored.get("exact_boundary_m")? != Tree::Null
         || *stored.get("boundary_included")? != Tree::Null
+        || !stored.get("certificates")?.as_array()?.is_empty()
+        || stored.get("all_certificates_verified")?.as_bool()?
     {
         return None;
     }
@@ -220,33 +364,563 @@ pub(super) fn check_per_world_stance(
         return None;
     }
     let steps = usize::try_from(stored.get("steps_used")?.as_int53()?).ok()?;
-    if budget_steps.is_some_and(|limit| steps > limit) {
+    if *stored.get("steps_used")? != Tree::Num(steps.to_string()) {
         return None;
     }
+    Some(PerWorldEnvelope {
+        included,
+        excluded,
+        undecided,
+        steps,
+    })
+}
 
-    let (axis, range) = stance_axis_and_range(spec);
-    let expected_iv = range.as_closed_interval();
-    let check_cell_header = |cell: &Tree, expected_id: &str, expected_keys: usize| -> Option<()> {
-        if cell.as_object()?.len() != expected_keys
-            || cell.get("id")?.as_str()? != expected_id
-            || cell.get("parameter")?.as_str()? != axis
-            || interval(cell.get("interval")?)? != expected_iv
+fn check_stance_cell_header(cell: &Tree, expected_keys: usize) -> Option<(&str, RatInterval)> {
+    if cell.as_object()?.len() != expected_keys || cell.get("id")?.as_str()?.is_empty() {
+        return None;
+    }
+    let axis = cell.get("parameter")?.as_str()?;
+    if !matches!(axis, "half_width_m" | "center_shift_x_m") {
+        return None;
+    }
+    let iv = interval(cell.get("interval")?)?;
+    if axis == "half_width_m" && iv.lo <= Ratio::zero() {
+        return None;
+    }
+    Some((axis, iv))
+}
+
+fn check_per_world_cell_header<'a>(
+    cell: &'a Tree,
+    expected_id: &str,
+    expected_keys: usize,
+) -> Option<(&'a str, RatInterval)> {
+    let (axis, iv) = check_stance_cell_header(cell, expected_keys)?;
+    if cell.get("id")?.as_str()? != expected_id || !iv.lo_closed || !iv.hi_closed {
+        return None;
+    }
+    Some((axis, iv))
+}
+
+fn parse_stance_corner(entry: &Tree, expected_keys: usize, b: Ratio) -> Option<ParsedCorner> {
+    if entry.as_object()?.len() != expected_keys {
+        return None;
+    }
+    let zero = Ratio::zero();
+    if b <= zero {
+        return None;
+    }
+    let [px, py] = ratios::<2>(entry.get("first_moment")?)?;
+    let [tx, ty, tz] = ratios::<3>(entry.get("support_torque")?)?;
+    if tx != py || ty != rat_neg(px).ok()? || !tz.is_zero() {
+        return None;
+    }
+    let forces = ratios::<4>(entry.get("forces_newton")?)?;
+    let mut weight = zero;
+    for &fj in &forces {
+        if fj < zero {
+            return None;
+        }
+        weight = rat_add(weight, fj).ok()?;
+    }
+    if weight <= zero {
+        return None;
+    }
+    // Lateral moment balance does not depend on half_length_m:
+    // b * ((f0 + f2) - (f1 + f3)) == P_y.
+    let my_diff = rat_sub(
+        rat_add(forces[0], forces[2]).ok()?,
+        rat_add(forces[1], forces[3]).ok()?,
+    )
+    .ok()?;
+    if rat_mul(b, my_diff).ok()? != py {
+        return None;
+    }
+    Some(ParsedCorner {
+        px,
+        py,
+        forces,
+        weight,
+    })
+}
+
+fn parse_per_load_witness(witness: &Tree) -> Option<ParsedPerLoadWitness> {
+    let b = ratio(witness.get("chosen_half_width_m")?)?;
+    let dx = ratio(witness.get("chosen_center_shift_x_m")?)?;
+    let corner = parse_stance_corner(witness, 5, b)?;
+    Some(ParsedPerLoadWitness { corner, b, dx })
+}
+
+struct StanceCornerBox {
+    px: [Ratio; 2],
+    py: [Ratio; 2],
+    weight: Ratio,
+    half_length: Option<Ratio>,
+}
+
+/// Verify spec-independent physical self-consistency across 4 stance load-box
+/// corners: distinct 2x2 axis-aligned load box, identical total weight `W > 0`,
+/// lateral balance (checked in `parse_stance_corner`), and one shared implied
+/// `half_length_m > 0` across every corner with non-zero longitudinal moment
+/// difference `(f0 + f1) - (f2 + f3)`.
+fn check_stance_corner_box(corners: &[(ParsedCorner, Ratio)]) -> Option<StanceCornerBox> {
+    if corners.len() != PER_LOAD_CORNER_COUNT {
+        return None;
+    }
+    let zero = Ratio::zero();
+    let expected_weight = corners[0].0.weight;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut xs = std::collections::BTreeSet::new();
+    let mut ys = std::collections::BTreeSet::new();
+    let mut inferred_a: Option<Ratio> = None;
+
+    for (corner, dx) in corners {
+        if corner.weight != expected_weight || !seen.insert([corner.px, corner.py]) {
+            return None;
+        }
+        xs.insert(corner.px);
+        ys.insert(corner.py);
+        // Longitudinal balance: a * ((f0 + f1) - (f2 + f3)) == P_x - W * dx.
+        let lhs_x = rat_sub(corner.px, rat_mul(expected_weight, *dx).ok()?).ok()?;
+        let mx_diff = rat_sub(
+            rat_add(corner.forces[0], corner.forces[1]).ok()?,
+            rat_add(corner.forces[2], corner.forces[3]).ok()?,
+        )
+        .ok()?;
+        if mx_diff.is_zero() {
+            if !lhs_x.is_zero() {
+                return None;
+            }
+        } else {
+            let a = rat_div(lhs_x, mx_diff).ok()?;
+            if a <= zero {
+                return None;
+            }
+            if *inferred_a.get_or_insert(a) != a {
+                return None;
+            }
+        }
+    }
+    if seen.len() != PER_LOAD_CORNER_COUNT || xs.len() != 2 || ys.len() != 2 {
+        return None;
+    }
+    let mut x_iter = xs.into_iter();
+    let mut y_iter = ys.into_iter();
+    Some(StanceCornerBox {
+        px: [x_iter.next()?, x_iter.next()?],
+        py: [y_iter.next()?, y_iter.next()?],
+        weight: expected_weight,
+        half_length: inferred_a,
+    })
+}
+
+fn check_stance_excluded_cell(cell: &Tree, per_world: bool) -> Option<([Ratio; 2], RatInterval)> {
+    let (axis, iv) = if per_world {
+        check_per_world_cell_header(cell, PER_LOAD_EXCLUDED_ID, 10)?
+    } else {
+        check_stance_cell_header(cell, 10)?
+    };
+    if cell.get("explanation")?.as_str()?.is_empty() {
+        return None;
+    }
+    let [px, py] = ratios::<2>(cell.get("failing_load_corner")?)?;
+    let multipliers = ratios::<3>(cell.get("multipliers")?)?;
+    if multipliers.into_iter().all(Ratio::is_zero) {
+        return None;
+    }
+    let zero = Ratio::zero();
+    let mode = cell.get("farkas_mode")?.as_str()?;
+    if per_world {
+        if *cell.get("certificate_id")? != Tree::Null {
+            return None;
+        }
+    } else {
+        let id = cell.get("id")?.as_str()?;
+        let suffix = if mode == "affine-rhs-interval" {
+            "lp-farkas-affine"
+        } else {
+            "lp-farkas"
+        };
+        if cell.get("certificate_id")?.as_str()? != format!("{id}-{suffix}") {
+            return None;
+        }
+    }
+    match mode {
+        "affine-rhs-interval" if axis == "half_width_m" && !iv.is_point() => {
+            let v_iv = inverse_interval(iv)?;
+            if interval(cell.get("v_interval")?)? != v_iv {
+                return None;
+            }
+            let gap = cell.get("gap")?;
+            if gap.as_object()?.len() != 2 {
+                return None;
+            }
+            let g_lo = ratio(gap.get("at_lower_v")?)?;
+            let g_hi = ratio(gap.get("at_upper_v")?)?;
+            let lo_ok = g_lo > zero || (!per_world && !v_iv.lo_closed && g_lo.is_zero());
+            let hi_ok = g_hi > zero || (!per_world && !v_iv.hi_closed && g_hi.is_zero());
+            // Match frob-cert lp_farkas_interval: nonnegative at both ends, positive at every
+            // closed end, strictly positive at least at one end, and exact affine identity
+            // gap(v_hi) - gap(v_lo) == y2 * P_y * (v_hi - v_lo).
+            let expected_diff = rat_mul(
+                rat_mul(multipliers[2], py).ok()?,
+                rat_sub(v_iv.hi, v_iv.lo).ok()?,
+            )
+            .ok()?;
+            (lo_ok
+                && hi_ok
+                && (g_lo > zero || g_hi > zero)
+                && rat_sub(g_hi, g_lo).ok()? == expected_diff)
+                .then_some(([px, py], iv))
+        }
+        "fixed" if axis == "center_shift_x_m" || iv.is_point() => {
+            if *cell.get("v_interval")? != Tree::Null {
+                return None;
+            }
+            (ratio(cell.get("gap")?)? > zero).then_some(([px, py], iv))
+        }
+        _ => None,
+    }
+}
+
+fn check_stance_cert_record<'a>(
+    record: &'a Tree,
+    expected_cell_id: &str,
+    expected_kind: &str,
+    expected_claim_kind: &str,
+) -> Option<&'a Tree> {
+    let members = record.as_object()?;
+    if members.len() != CERT_RECORD_KEYS.len()
+        || !CERT_RECORD_KEYS.iter().all(|key| record.get(key).is_some())
+    {
+        return None;
+    }
+    if record.get("cell_id")?.as_str()? != expected_cell_id
+        || record.get("kind")?.as_str()? != expected_kind
+        || record.get("claim_kind")?.as_str()? != expected_claim_kind
+        || record.get("verdict")?.as_str()? != "accept"
+        || record.get("claim_class")?.as_str()? != "Certified"
+        || record.get("bundle_path")?.as_str()?.is_empty()
+        || record.get("query_path")?.as_str()?.is_empty()
+    {
+        return None;
+    }
+    for digest_key in ["bundle_digest", "query_digest", "merkle_root"] {
+        if Blake3::from_hex(record.get(digest_key)?.as_str()?).is_err() {
+            return None;
+        }
+    }
+    record.get("recomputed")
+}
+
+fn check_lp_primal_recomputed(recomputed: &Tree, corner_box: &StanceCornerBox) -> Option<()> {
+    let verts = recomputed.get("vertices")?.as_array()?;
+    if verts.len() != PER_LOAD_CORNER_COUNT {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for v in verts {
+        let w = ratio(v.get("sum_force_newton")?)?;
+        let px = ratio(v.get("first_moment_x_newton_meter")?)?;
+        let py = ratio(v.get("first_moment_y_newton_meter")?)?;
+        let [tx, ty, tz] = ratios::<3>(v.get("support_torque_newton_meter")?)?;
+        if w != corner_box.weight
+            || !corner_box.px.contains(&px)
+            || !corner_box.py.contains(&py)
+            || !seen.insert([px, py])
+            || tx != py
+            || ty != rat_neg(px).ok()?
+            || !tz.is_zero()
         {
             return None;
         }
-        Some(())
-    };
+    }
+    (seen.len() == PER_LOAD_CORNER_COUNT).then_some(())
+}
 
-    if let [cell] = included {
-        if steps < 4 {
+fn check_lp_farkas_recomputed(recomputed: &Tree, cell: &Tree, iv: RatInterval) -> Option<()> {
+    match cell.get("farkas_mode")?.as_str()? {
+        "fixed" => (ratio(recomputed.get("gap")?)? == ratio(cell.get("gap")?)?).then_some(()),
+        "affine-rhs-interval" => {
+            let v_iv = inverse_interval(iv)?;
+            let [lo, hi] = recomputed.get("endpoints")?.as_array()? else {
+                return None;
+            };
+            let gap = cell.get("gap")?;
+            (ratio(lo.get("parameter")?)? == v_iv.lo
+                && ratio(hi.get("parameter")?)? == v_iv.hi
+                && lo.get("closed")?.as_bool()? == v_iv.lo_closed
+                && hi.get("closed")?.as_bool()? == v_iv.hi_closed
+                && ratio(lo.get("gap")?)? == ratio(gap.get("at_lower_v")?)?
+                && ratio(hi.get("gap")?)? == ratio(gap.get("at_upper_v")?)?)
+            .then_some(())
+        }
+        _ => None,
+    }
+}
+
+fn check_per_world_undecided_reason(
+    cell: &Tree,
+    steps: usize,
+    known_budget: Option<Option<usize>>,
+) -> Option<()> {
+    match cell.get("reason")?.as_str()? {
+        PER_LOAD_BUDGET_REASON => {
+            let budget_ok = match known_budget {
+                Some(budget_steps) => budget_steps == Some(steps),
+                None => true,
+            };
+            (budget_ok && steps < PER_LOAD_MAX_STEPS).then_some(())
+        }
+        PER_LOAD_SIMPLEX_LIMIT_REASON => (PER_LOAD_SIMPLEX_ITER_CAP..=PER_LOAD_MAX_STEPS)
+            .contains(&steps)
+            .then_some(()),
+        _ => None,
+    }
+}
+
+fn check_joint_stance_for_reader(stored: &Tree) -> Option<()> {
+    let included = stored.get("included")?.as_array()?;
+    let excluded = stored.get("excluded")?.as_array()?;
+    let undecided = stored.get("undecided")?.as_array()?;
+    if included.is_empty() && excluded.is_empty() && undecided.is_empty() {
+        return None;
+    }
+    let certs = stored.get("certificates")?.as_array()?;
+    let all_certs = stored.get("all_certificates_verified")?.as_bool()?;
+    let mut records = certs.iter();
+    let mut ids = std::collections::BTreeSet::new();
+    let mut pieces = Vec::with_capacity(included.len() + excluded.len() + undecided.len());
+    let mut expected_axis: Option<&str> = None;
+    let mut shared_box: Option<StanceCornerBox> = None;
+    let mut shared_fixed: Option<Ratio> = None;
+
+    for cell in included {
+        let (axis, iv) = check_stance_cell_header(cell, 7)?;
+        let id = cell.get("id")?.as_str()?;
+        if !ids.insert(id) || expected_axis.is_some_and(|prev| prev != axis) {
             return None;
         }
-        check_cell_header(cell, PER_LOAD_INCLUDED_ID, 5)?;
+        expected_axis = Some(axis);
+        let b = ratio(cell.get("witness_half_width_m")?)?;
+        let dx = ratio(cell.get("witness_center_shift_x_m")?)?;
+        if b <= Ratio::zero() {
+            return None;
+        }
+        let fixed_coord = match axis {
+            "half_width_m" => {
+                if b != iv.lo {
+                    return None;
+                }
+                dx
+            }
+            "center_shift_x_m" => {
+                if dx != iv.lo {
+                    return None;
+                }
+                b
+            }
+            _ => return None,
+        };
+        if *shared_fixed.get_or_insert(fixed_coord) != fixed_coord {
+            return None;
+        }
+        let vertices = cell.get("vertices")?.as_array()?;
+        if vertices.len() != PER_LOAD_CORNER_COUNT {
+            return None;
+        }
+        let mut corners = Vec::with_capacity(PER_LOAD_CORNER_COUNT);
+        for vertex in vertices {
+            corners.push((parse_stance_corner(vertex, 3, b)?, dx));
+        }
+        let corner_box = check_stance_corner_box(&corners)?;
+        if let Some(prev) = &mut shared_box {
+            if prev.px != corner_box.px
+                || prev.py != corner_box.py
+                || prev.weight != corner_box.weight
+            {
+                return None;
+            }
+            if let Some(a) = corner_box.half_length
+                && *prev.half_length.get_or_insert(a) != a
+            {
+                return None;
+            }
+        } else {
+            shared_box = Some(corner_box);
+        }
+        let box_ref = shared_box.as_ref()?;
+        let cert_ids = cell.get("certificate_ids")?.as_array()?;
+        let want_certs = if iv.is_point() { 1 } else { 2 };
+        if cert_ids.len() != want_certs {
+            return None;
+        }
+        for (idx, cid) in cert_ids.iter().enumerate() {
+            let suffix = if idx == 0 {
+                "lp-primal-lo"
+            } else {
+                "lp-primal-hi"
+            };
+            let expected_cid = format!("{id}-{suffix}");
+            if cid.as_str()? != expected_cid {
+                return None;
+            }
+            let recomputed = check_stance_cert_record(
+                records.next()?,
+                &expected_cid,
+                "lp-primal",
+                "family-inclusion",
+            )?;
+            check_lp_primal_recomputed(recomputed, box_ref)?;
+        }
+        pieces.push((iv, "included"));
+    }
+
+    for cell in excluded {
+        let ([px, py], iv) = check_stance_excluded_cell(cell, false)?;
+        let id = cell.get("id")?.as_str()?;
+        let axis = cell.get("parameter")?.as_str()?;
+        if !ids.insert(id) || expected_axis.is_some_and(|prev| prev != axis) {
+            return None;
+        }
+        expected_axis = Some(axis);
+        if let Some(box_ref) = &shared_box
+            && (!box_ref.px.contains(&px) || !box_ref.py.contains(&py))
+        {
+            return None;
+        }
+        let cid = cell.get("certificate_id")?.as_str()?;
+        let recomputed =
+            check_stance_cert_record(records.next()?, cid, "lp-farkas", "family-exclusion")?;
+        check_lp_farkas_recomputed(recomputed, cell, iv)?;
+        pieces.push((iv, "excluded"));
+    }
+
+    for cell in undecided {
+        let (axis, iv) = check_stance_cell_header(cell, 4)?;
+        let id = cell.get("id")?.as_str()?;
+        if !ids.insert(id)
+            || expected_axis.is_some_and(|prev| prev != axis)
+            || !is_clean_undecided_cell(cell, false)
+        {
+            return None;
+        }
+        expected_axis = Some(axis);
+        pieces.push((iv, "undecided"));
+    }
+
+    if records.next().is_some() || all_certs != !certs.is_empty() {
+        return None;
+    }
+    check_partition_pieces(expected_axis?, None, stored, pieces)
+}
+
+fn check_per_world_stance_for_reader(stored: &Tree) -> Option<()> {
+    let env = check_per_world_envelope(stored)?;
+
+    if let [cell] = env.included {
+        if !(PER_LOAD_CORNER_COUNT..=PER_LOAD_MAX_STEPS).contains(&env.steps) {
+            return None;
+        }
+        let (axis, iv) = check_per_world_cell_header(cell, PER_LOAD_INCLUDED_ID, 5)?;
         if !cell.get("certificate_ids")?.as_array()?.is_empty() {
             return None;
         }
         let witnesses = cell.get("per_load_witnesses")?.as_array()?;
-        if witnesses.len() != 4 {
+        if witnesses.len() != PER_LOAD_CORNER_COUNT {
+            return None;
+        }
+        let mut parsed = Vec::with_capacity(PER_LOAD_CORNER_COUNT);
+        for witness in witnesses {
+            parsed.push(parse_per_load_witness(witness)?);
+        }
+        let fixed_b = parsed[0].b;
+        let fixed_dx = parsed[0].dx;
+        let mut corners = Vec::with_capacity(PER_LOAD_CORNER_COUNT);
+        for w in parsed {
+            match axis {
+                "half_width_m" => {
+                    if w.b < iv.lo || w.b > iv.hi || w.dx != fixed_dx {
+                        return None;
+                    }
+                }
+                "center_shift_x_m" => {
+                    if w.dx < iv.lo || w.dx > iv.hi || w.b != fixed_b {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+            corners.push((w.corner, w.dx));
+        }
+        return check_stance_corner_box(&corners).map(|_| ());
+    }
+
+    if let [cell] = env.excluded {
+        if !(1..=PER_LOAD_MAX_STEPS).contains(&env.steps) {
+            return None;
+        }
+        return check_stance_excluded_cell(cell, true).map(|_| ());
+    }
+
+    if let [cell] = env.undecided {
+        check_per_world_cell_header(cell, PER_LOAD_UNDECIDED_ID, 4)?;
+        return check_per_world_undecided_reason(cell, env.steps, None);
+    }
+
+    None
+}
+
+/// Spec-free self-consistency check for stored-answer readers (`mission.show`,
+/// `mission.separate`) that do not receive the original `.fmission` file.
+///
+/// Validates exact outer answer shape, quantifier/echo consistency, and
+/// spec-independent stance invariants (blocking common-design impersonation,
+/// invalid stop reasons / step bounds, and detectable physical splices) without
+/// demanding unavailable `StanceSpec` bounds or touching docking cell semantics.
+pub(super) fn check_stored_answer_for_reader(stored: &Tree) -> Option<()> {
+    match check_stored_answer_shape(stored)? {
+        (MissionTemplate::Docking, _) => Some(()),
+        (MissionTemplate::Stance, QuantifierOrder::JointForAllWorlds) => {
+            check_joint_stance_for_reader(stored)
+        }
+        (MissionTemplate::Stance, QuantifierOrder::PerWorldExists) => {
+            check_per_world_stance_for_reader(stored)
+        }
+    }
+}
+
+/// Reversed-quantifier (`forall loads exists stance`) answers are `Estimated`
+/// with zero proof bundles, so replay verifies the recorded witness, Farkas
+/// dual, or budget-undecided cell directly against `spec` in O(1) exact
+/// rational arithmetic without solving an LP.
+pub(super) fn check_per_world_stance(
+    spec: &StanceSpec,
+    budget_steps: Option<usize>,
+    stored: &Tree,
+) -> Option<()> {
+    let env = check_per_world_envelope(stored)?;
+    if budget_steps.is_some_and(|limit| env.steps > limit) {
+        return None;
+    }
+
+    let (expected_axis, range) = stance_axis_and_range(spec);
+    let expected_iv = range.as_closed_interval();
+    let check_header = |cell: &Tree, expected_id: &str, expected_keys: usize| -> Option<()> {
+        let (axis, iv) = check_per_world_cell_header(cell, expected_id, expected_keys)?;
+        (axis == expected_axis && iv == expected_iv).then_some(())
+    };
+
+    if let [cell] = env.included {
+        if !(PER_LOAD_CORNER_COUNT..=PER_LOAD_MAX_STEPS).contains(&env.steps) {
+            return None;
+        }
+        check_header(cell, PER_LOAD_INCLUDED_ID, 5)?;
+        if !cell.get("certificate_ids")?.as_array()?.is_empty() {
+            return None;
+        }
+        let witnesses = cell.get("per_load_witnesses")?.as_array()?;
+        if witnesses.len() != PER_LOAD_CORNER_COUNT {
             return None;
         }
         let [px0, px1] = spec.load_px;
@@ -255,33 +929,24 @@ pub(super) fn check_per_world_stance(
         let mut seen = std::collections::BTreeSet::new();
         let zero = Ratio::zero();
         for witness in witnesses {
-            if witness.as_object()?.len() != 5 {
-                return None;
-            }
-            let [px, py] = ratios::<2>(witness.get("first_moment")?)?;
-            if !corners.contains(&[px, py]) || !seen.insert([px, py]) {
-                return None;
-            }
-            let [tx, ty, tz] = ratios::<3>(witness.get("support_torque")?)?;
-            if tx != py || ty != rat_neg(px).ok()? || !tz.is_zero() {
-                return None;
-            }
-            let b = ratio(witness.get("chosen_half_width_m")?)?;
-            let dx = ratio(witness.get("chosen_center_shift_x_m")?)?;
-            if b <= zero
-                || b < spec.half_width_m.lo
-                || b > spec.half_width_m.hi
-                || dx < spec.center_shift_x_m.lo
-                || dx > spec.center_shift_x_m.hi
+            let parsed = parse_per_load_witness(witness)?;
+            let [px, py] = [parsed.corner.px, parsed.corner.py];
+            if !corners.contains(&[px, py])
+                || !seen.insert([px, py])
+                || parsed.corner.weight != spec.weight_newton
+                || parsed.b < spec.half_width_m.lo
+                || parsed.b > spec.half_width_m.hi
+                || parsed.dx < spec.center_shift_x_m.lo
+                || parsed.dx > spec.center_shift_x_m.hi
             {
                 return None;
             }
-            let forces = ratios::<4>(witness.get("forces_newton")?)?;
-            let feet = stance_feet(spec.half_length_m, b, dx)?;
-            let mut sum_f = zero;
+            let feet = stance_feet(spec.half_length_m, parsed.b, parsed.dx)?;
             let mut sum_px = zero;
             let mut sum_py = zero;
-            for ((&fj, foot), (&floor, &cap)) in forces
+            for ((&fj, foot), (&floor, &cap)) in parsed
+                .corner
+                .forces
                 .iter()
                 .zip(&feet)
                 .zip(spec.force_floors_newton.iter().zip(&spec.capacities_newton))
@@ -289,27 +954,22 @@ pub(super) fn check_per_world_stance(
                 if fj < floor || fj > cap {
                     return None;
                 }
-                sum_f = rat_add(sum_f, fj).ok()?;
                 sum_px = rat_add(sum_px, rat_mul(foot[0], fj).ok()?).ok()?;
                 sum_py = rat_add(sum_py, rat_mul(foot[1], fj).ok()?).ok()?;
             }
-            if sum_f != spec.weight_newton || sum_px != px || sum_py != py {
+            if sum_px != px || sum_py != py {
                 return None;
             }
         }
-        return (seen.len() == 4).then_some(());
+        return (seen.len() == PER_LOAD_CORNER_COUNT).then_some(());
     }
 
-    if let [cell] = excluded {
-        if steps < 1 {
+    if let [cell] = env.excluded {
+        if !(1..=PER_LOAD_MAX_STEPS).contains(&env.steps) {
             return None;
         }
-        check_cell_header(cell, PER_LOAD_EXCLUDED_ID, 10)?;
-        if *cell.get("certificate_id")? != Tree::Null
-            || cell.get("explanation")?.as_str()?.is_empty()
-        {
-            return None;
-        }
+        check_header(cell, PER_LOAD_EXCLUDED_ID, 10)?;
+        check_stance_excluded_cell(cell, true)?;
         let [px, py] = ratios::<2>(cell.get("failing_load_corner")?)?;
         if !spec.load_px.contains(&px) || !spec.load_py.contains(&py) {
             return None;
@@ -333,18 +993,13 @@ pub(super) fn check_per_world_stance(
                 let g_lo = gap_at(dx, v_iv.lo)?;
                 let g_hi = gap_at(dx, v_iv.hi)?;
                 let gap = cell.get("gap")?;
-                (interval(cell.get("v_interval")?)? == v_iv
-                    && g_lo > zero
+                (g_lo > zero
                     && g_hi > zero
-                    && gap.as_object()?.len() == 2
                     && ratio(gap.get("at_lower_v")?)? == g_lo
                     && ratio(gap.get("at_upper_v")?)? == g_hi)
                     .then_some(())
             }
             "fixed" if shift || spec.half_width_m.is_point() => {
-                if *cell.get("v_interval")? != Tree::Null {
-                    return None;
-                }
                 let v = rat_inv(spec.half_width_m.lo).ok()?;
                 let g_lo = gap_at(spec.center_shift_x_m.lo, v)?;
                 let g_hi = if shift {
@@ -359,13 +1014,9 @@ pub(super) fn check_per_world_stance(
         };
     }
 
-    if let [cell] = undecided {
-        check_cell_header(cell, PER_LOAD_UNDECIDED_ID, 4)?;
-        return match cell.get("reason")?.as_str()? {
-            PER_LOAD_BUDGET_REASON => (budget_steps == Some(steps)).then_some(()),
-            PER_LOAD_SIMPLEX_LIMIT_REASON => (steps >= PER_LOAD_SIMPLEX_ITER_CAP).then_some(()),
-            _ => None,
-        };
+    if let [cell] = env.undecided {
+        check_header(cell, PER_LOAD_UNDECIDED_ID, 4)?;
+        return check_per_world_undecided_reason(cell, env.steps, Some(budget_steps));
     }
     None
 }

@@ -1254,10 +1254,37 @@ const PER_LOAD_POINT_EXC_SETS: [&str; 6] = [
 ];
 
 const PER_LOAD_INCONSISTENT: &str = "inconsistent cells or certificate references";
+const READER_INCONSISTENT: &str = "inconsistent stored mission answer";
+
+fn assert_show_and_separate_refuse(
+    d: &InProcess,
+    store: &Path,
+    path: &str,
+    edited: &str,
+    code: &str,
+    observed: &str,
+) {
+    let (receipt, updated) = rewrite_answer_and_receipt(store, path, edited);
+    for verb in ["mission.show", "mission.separate"] {
+        let refused = call(d, verb, obj([("answer", s(path))]), None);
+        assert_mission_refusal(&refused, code);
+        assert_eq!(
+            refused.get("refusal").unwrap().get("observed"),
+            Some(&s(observed)),
+            "{verb} unexpected observed: {refused:?}"
+        );
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+    assert_eq!(fs::read_to_string(receipt).unwrap(), updated);
+}
+
+fn canonical_json(tree: &Tree) -> String {
+    tree.to_canonical().unwrap().as_str().to_owned()
+}
 
 fn replace_once(haystack: &str, old: &Tree, new: &Tree) -> String {
-    let old_s = old.to_canonical().unwrap();
-    let new_s = new.to_canonical().unwrap();
+    let old_s = canonical_json(old);
+    let new_s = canonical_json(new);
     assert_eq!(haystack.matches(old_s.as_str()).count(), 1);
     haystack.replacen(old_s.as_str(), new_s.as_str(), 1)
 }
@@ -1283,7 +1310,9 @@ fn insert_field(entry: &Tree, field: &str, value: Tree) -> Tree {
     Tree::Obj(pairs)
 }
 
-fn backdate_store(store: &Path, answer_path: &str) -> (Vec<PathBuf>, Vec<(SystemTime, Vec<u8>)>) {
+type StoreSnapshot = Vec<(SystemTime, Vec<u8>)>;
+
+fn backdate_store(store: &Path, answer_path: &str) -> (Vec<PathBuf>, StoreSnapshot) {
     let mut files = vec![PathBuf::from(answer_path)];
     files.extend(
         fs::read_dir(store.join("keys"))
@@ -1310,7 +1339,7 @@ fn backdate_store(store: &Path, answer_path: &str) -> (Vec<PathBuf>, Vec<(System
     (files, before)
 }
 
-fn read_store_snapshot(files: &[PathBuf]) -> Vec<(SystemTime, Vec<u8>)> {
+fn read_store_snapshot(files: &[PathBuf]) -> StoreSnapshot {
     files
         .iter()
         .map(|p| {
@@ -1382,7 +1411,7 @@ fn replay_per_world_stance_inclusion_retains_witnesses_and_rejects_tampering() {
             result
                 .get("steps_used")
                 .and_then(Tree::as_int53)
-                .is_some_and(|n| n >= 4)
+                .is_some_and(|n| (4..=2048).contains(&n))
         );
         assert!(
             result
@@ -1551,25 +1580,41 @@ fn replay_per_world_stance_inclusion_retains_witnesses_and_rejects_tampering() {
                 cell,
                 &insert_field(cell, "reason", s("stray")),
             ));
-            edits.push(
-                set_field(&saved, "steps_used", Tree::Num("3".to_owned()))
-                    .to_canonical()
-                    .unwrap(),
-            );
-            edits.push(
-                set_field(&saved, "all_certificates_verified", Tree::Bool(true))
-                    .to_canonical()
-                    .unwrap(),
-            );
-            edits.push(
-                set_field(
-                    &saved,
-                    "certificates",
-                    Tree::Arr(vec![obj([("cell_id", s("forged"))])]),
-                )
-                .to_canonical()
-                .unwrap(),
-            );
+            edits.push(canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num("3".to_owned()),
+            )));
+            edits.push(canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num("2049".to_owned()),
+            )));
+            edits.push(canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num("1000000".to_owned()),
+            )));
+            edits.push(canonical_json(&insert_field(
+                &saved,
+                "evidence",
+                obj([("class", s("Certified"))]),
+            )));
+            edits.push(canonical_json(&insert_field(
+                &saved,
+                "replayed_idempotent",
+                Tree::Bool(false),
+            )));
+            edits.push(canonical_json(&set_field(
+                &saved,
+                "all_certificates_verified",
+                Tree::Bool(true),
+            )));
+            edits.push(canonical_json(&set_field(
+                &saved,
+                "certificates",
+                Tree::Arr(vec![obj([("cell_id", s("forged"))])]),
+            )));
         } else if tag == "per-load-point-inc" {
             let mut off_point = witnesses.to_vec();
             off_point[0] = set_field(&off_point[0], "chosen_half_width_m", s("1/5"));
@@ -1581,6 +1626,33 @@ fn replay_per_world_stance_inclusion_retains_witnesses_and_rejects_tampering() {
         }
         for edited in edits {
             assert_inconsistent_answer(&store, answer_path, &edited, retry, PER_LOAD_INCONSISTENT);
+        }
+        if tag == "per-load-width" {
+            // Extra /authorization keys refuse consistently with FROB-REF-816 across
+            // replay, show, and separate without touching stored files or meter ledger.
+            let extra_auth = canonical_json(&set_field(
+                &saved,
+                "authorization",
+                insert_field(
+                    saved.get("authorization").unwrap(),
+                    "override",
+                    Tree::Bool(true),
+                ),
+            ));
+            assert_show_and_separate_refuse(
+                &d,
+                &store,
+                answer_path,
+                &extra_auth,
+                "FROB-REF-816",
+                "extra:override",
+            );
+            let replay_auth = retry();
+            assert_mission_refusal(&replay_auth, "FROB-REF-816");
+            assert_eq!(
+                replay_auth.get("refusal").unwrap().get("observed"),
+                Some(&s("extra:override"))
+            );
         }
         #[cfg(feature = "meter")]
         assert_eq!(ledger_state(&ledger), admitted);
@@ -1631,6 +1703,12 @@ fn replay_per_world_stance_exclusion_verifies_farkas_and_rejects_tampering() {
                 .is_empty()
         );
         assert_eq!(result.get("budget_exhausted"), Some(&Tree::Bool(false)));
+        assert!(
+            result
+                .get("steps_used")
+                .and_then(Tree::as_int53)
+                .is_some_and(|n| (1..=2048).contains(&n))
+        );
         let exc_cell = &result.get("excluded").and_then(Tree::as_array).unwrap()[0];
         assert_eq!(
             exc_cell.get("id").and_then(Tree::as_str),
@@ -1687,9 +1765,22 @@ fn replay_per_world_stance_exclusion_verifies_farkas_and_rejects_tampering() {
                 exc_cell,
                 &insert_field(exc_cell, "reason", s("stray")),
             ),
-            set_field(&saved, "steps_used", Tree::Num("0".to_owned()))
-                .to_canonical()
-                .unwrap(),
+            canonical_json(&set_field(&saved, "steps_used", Tree::Num("0".to_owned()))),
+            canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num("2049".to_owned()),
+            )),
+            canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num("1000000".to_owned()),
+            )),
+            canonical_json(&insert_field(
+                &saved,
+                "evidence",
+                obj([("class", s("Certified"))]),
+            )),
         ];
         if expected_mode == "affine-rhs-interval" {
             let bad_gap = set_field(
@@ -1817,19 +1908,26 @@ fn replay_per_world_stance_budget_undecided_and_stop_reasons() {
                 &set_field(und_cell, "reason", s("arbitrary stop reason")),
             ),
             replace_once(&orig, und_cell, &insert_field(und_cell, "gap", s("1"))),
-            set_field(&saved, "budget_exhausted", Tree::Bool(false))
-                .to_canonical()
-                .unwrap(),
-            set_field(&saved, "steps_used", Tree::Num((limit + 1).to_string()))
-                .to_canonical()
-                .unwrap(),
+            canonical_json(&set_field(&saved, "budget_exhausted", Tree::Bool(false))),
+            canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num((limit + 1).to_string()),
+            )),
         ];
+        if limit == 0 {
+            edits.push(canonical_json(&insert_field(
+                &saved,
+                "evidence",
+                obj([("class", s("Certified"))]),
+            )));
+        }
         if limit == 1 {
-            edits.push(
-                set_field(&saved, "steps_used", Tree::Num("0".to_owned()))
-                    .to_canonical()
-                    .unwrap(),
-            );
+            edits.push(canonical_json(&set_field(
+                &saved,
+                "steps_used",
+                Tree::Num("0".to_owned()),
+            )));
             edits.push(replace_once(
                 &orig,
                 und_cell,
@@ -1845,8 +1943,33 @@ fn replay_per_world_stance_budget_undecided_and_stop_reasons() {
         }
     }
 
-    // 2. Unlimited budget: forging an undecided cell with unspent/small steps or user-budget
-    //    reason is refused, while the real internal simplex-limit path (>= 512 steps) is preserved.
+    let make_undecided = |base: &Tree, reason: &str, steps: i64| -> String {
+        let und = obj([
+            ("id", s("stance-per-load-undecided")),
+            ("parameter", s("half_width_m")),
+            (
+                "interval",
+                obj([
+                    ("bracket", s("[1/20, 1/4]")),
+                    ("lo", s("1/20")),
+                    ("hi", s("1/4")),
+                    ("lo_closed", Tree::Bool(true)),
+                    ("hi_closed", Tree::Bool(true)),
+                ]),
+            ),
+            ("reason", s(reason)),
+        ]);
+        let doc = set_field(base, "included", Tree::Arr(vec![]));
+        let doc = set_field(&doc, "undecided", Tree::Arr(vec![und]));
+        let doc = set_field(&doc, "budget_exhausted", Tree::Bool(true));
+        canonical_json(&set_field(&doc, "steps_used", Tree::Num(steps.to_string())))
+    };
+
+    // 2. Unlimited budget: synthetic structural compatibility cases for the internal
+    //    512-iteration simplex cap (a valid 3x5 stance LP has <= 90 vertices by
+    //    McMullen's UBT, so the real solver does not produce this outcome; replay
+    //    preserves compatibility on 512..=2048 and rejects < 512, > 2048, or any
+    //    user-budget exhaustion reason when budget_steps is None).
     let (mission, first) = new_and_synth(
         &d,
         &dir,
@@ -1872,56 +1995,887 @@ fn replay_per_world_stance_budget_undecided_and_stop_reasons() {
         .as_str()
         .unwrap();
     let saved = Tree::parse(fs::read(path).unwrap().as_slice()).unwrap();
-    let make_undecided = |reason: &str, steps: i64| -> String {
-        let und = obj([
-            ("id", s("stance-per-load-undecided")),
-            ("parameter", s("half_width_m")),
-            (
-                "interval",
-                obj([
-                    ("bracket", s("[1/20, 1/4]")),
-                    ("lo", s("1/20")),
-                    ("hi", s("1/4")),
-                    ("lo_closed", Tree::Bool(true)),
-                    ("hi_closed", Tree::Bool(true)),
-                ]),
-            ),
-            ("reason", s(reason)),
-        ]);
-        let doc = set_field(&saved, "included", Tree::Arr(vec![]));
-        let doc = set_field(&doc, "undecided", Tree::Arr(vec![und]));
-        let doc = set_field(&doc, "budget_exhausted", Tree::Bool(true));
-        set_field(&doc, "steps_used", Tree::Num(steps.to_string()))
-            .to_canonical()
-            .unwrap()
-    };
-    let simplex_limit_ok = make_undecided("exact rational LP simplex iteration limit reached", 512);
-    rewrite_answer_and_receipt(&store, path, &simplex_limit_ok);
-    let simplex_replay = retry();
-    assert_eq!(simplex_replay.get("ok"), Some(&Tree::Bool(true)));
-    assert_eq!(
-        simplex_replay.get("idempotent_replay"),
-        Some(&Tree::Bool(true))
-    );
-    assert_eq!(
-        simplex_replay
-            .get("evidence")
-            .and_then(|e| e.get("class"))
-            .and_then(Tree::as_str),
-        Some("Estimated")
-    );
-    assert_per_load_stance_quantifiers(simplex_replay.get("result").unwrap());
+    for synthetic_simplex_steps in [512i64, 2048i64] {
+        let synthetic_compat = make_undecided(
+            &saved,
+            "exact rational LP simplex iteration limit reached",
+            synthetic_simplex_steps,
+        );
+        rewrite_answer_and_receipt(&store, path, &synthetic_compat);
+        let simplex_replay = retry();
+        assert_eq!(simplex_replay.get("ok"), Some(&Tree::Bool(true)));
+        assert_eq!(
+            simplex_replay.get("idempotent_replay"),
+            Some(&Tree::Bool(true))
+        );
+        assert_eq!(
+            simplex_replay
+                .get("evidence")
+                .and_then(|e| e.get("class"))
+                .and_then(Tree::as_str),
+            Some("Estimated")
+        );
+        assert_per_load_stance_quantifiers(simplex_replay.get("result").unwrap());
+    }
 
     for forged in [
-        make_undecided("exact rational LP simplex iteration limit reached", 511),
-        make_undecided("exact rational LP simplex iteration limit reached", 0),
-        make_undecided("step budget exhausted during exact rational LP simplex", 0),
         make_undecided(
+            &saved,
+            "exact rational LP simplex iteration limit reached",
+            511,
+        ),
+        make_undecided(
+            &saved,
+            "exact rational LP simplex iteration limit reached",
+            0,
+        ),
+        make_undecided(
+            &saved,
+            "exact rational LP simplex iteration limit reached",
+            2049,
+        ),
+        make_undecided(
+            &saved,
+            "exact rational LP simplex iteration limit reached",
+            1_000_000,
+        ),
+        make_undecided(
+            &saved,
+            "step budget exhausted during exact rational LP simplex",
+            0,
+        ),
+        make_undecided(
+            &saved,
             "step budget exhausted during exact rational LP simplex",
             512,
         ),
+        make_undecided(
+            &saved,
+            "step budget exhausted during exact rational LP simplex",
+            2047,
+        ),
     ] {
         assert_inconsistent_answer(&store, path, &forged, retry, PER_LOAD_INCONSISTENT);
+    }
+
+    // 3. Explicit user budgets >= 2048: user-budget exhaustion is mechanically
+    //    impossible (4 corners * 512 iters never requests a 2049th step), and
+    //    no branch may exceed 2048 even when budget_steps > 2048.
+    for (tag, limit) in [
+        ("per-load-cap-2048", 2048i64),
+        ("per-load-cap-5000", 5000i64),
+    ] {
+        let (cap_mission, cap_first) = new_and_synth_with_budget(
+            &d,
+            &dir,
+            tag,
+            "stance",
+            &PER_LOAD_WIDTH_SETS,
+            tag,
+            Some(limit),
+        );
+        let cap_store = dir.join(format!("store-{tag}"));
+        let cap_retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args_with_budget(&cap_mission, &cap_store, Some(limit)),
+                Some(tag),
+            )
+        };
+        assert_replay(&cap_first, &cap_retry(), "Estimated");
+        let cap_path = cap_first
+            .get("result")
+            .unwrap()
+            .get("answer_path")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        let cap_saved = Tree::parse(fs::read(cap_path).unwrap().as_slice()).unwrap();
+        for forged in [
+            make_undecided(
+                &cap_saved,
+                "step budget exhausted during exact rational LP simplex",
+                limit,
+            ),
+            make_undecided(
+                &cap_saved,
+                "step budget exhausted during exact rational LP simplex",
+                2047,
+            ),
+            make_undecided(
+                &cap_saved,
+                "exact rational LP simplex iteration limit reached",
+                2049,
+            ),
+            canonical_json(&set_field(
+                &cap_saved,
+                "steps_used",
+                Tree::Num("2049".to_owned()),
+            )),
+        ] {
+            assert_inconsistent_answer(
+                &cap_store,
+                cap_path,
+                &forged,
+                cap_retry,
+                PER_LOAD_INCONSISTENT,
+            );
+        }
+    }
+}
+
+#[test]
+fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
+    let d = dispatch();
+    let dir = temp_dir("show-sep-consistency");
+
+    // 1. Honest joint docking, joint stance (full + budget=0), and per-world stance
+    //    positives remain accepted by both mission.show and mission.separate.
+    let (_, dock_env) = new_and_synth(
+        &d,
+        &dir,
+        "honest-dock",
+        "docking",
+        &["command_bound=3/4"],
+        "honest-dock",
+    );
+    let (_, joint_st_env) = new_and_synth(
+        &d,
+        &dir,
+        "honest-joint-st",
+        "stance",
+        &["half_width=1/6..3/10"],
+        "honest-joint-st",
+    );
+    let (_, joint_b0_env) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "honest-joint-b0",
+        "stance",
+        &["half_width=1/6..3/10"],
+        "honest-joint-b0",
+        Some(0),
+    );
+    for env in [&dock_env, &joint_st_env, &joint_b0_env] {
+        let ans = env
+            .get("result")
+            .unwrap()
+            .get("answer_path")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        for verb in ["mission.show", "mission.separate"] {
+            let resp = call(&d, verb, obj([("answer", s(ans))]), None);
+            assert_eq!(resp.get("ok"), Some(&Tree::Bool(true)), "{verb}: {resp:?}");
+        }
+    }
+    let joint_st_ans = joint_st_env
+        .get("result")
+        .unwrap()
+        .get("answer_path")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let joint_sep = call(
+        &d,
+        "mission.separate",
+        obj([("answer", s(joint_st_ans))]),
+        None,
+    );
+    assert_eq!(
+        joint_sep
+            .get("result")
+            .unwrap()
+            .get("separable_cells")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get("witness_half_width_m"),
+        Some(&s("3/14"))
+    );
+
+    // 2. Per-world width inclusion: test genuinely resealed authorization tampers,
+    //    shape/quantifier tampers, common-design impersonation, flattened width, and
+    //    real cross-mission witness splices (different weight, load box, half-length).
+    let (_, width_env) = new_and_synth(
+        &d,
+        &dir,
+        "reader-width",
+        "stance",
+        &PER_LOAD_WIDTH_SETS,
+        "reader-width",
+    );
+    let width_store = dir.join("store-reader-width");
+    let width_res = width_env.get("result").unwrap();
+    let width_path = width_res.get("answer_path").unwrap().as_str().unwrap();
+    let width_orig = fs::read_to_string(width_path).unwrap();
+    let width_saved = Tree::parse(width_orig.as_bytes()).unwrap();
+    let width_cell = &width_res.get("included").unwrap().as_array().unwrap()[0];
+    let width_witnesses_tree = width_cell.get("per_load_witnesses").unwrap();
+    let width_witnesses = width_witnesses_tree.as_array().unwrap();
+
+    // Real donor missions for genuine cross-mission physical splices.
+    let (_, donor_weight_env) = new_and_synth(
+        &d,
+        &dir,
+        "donor-weight",
+        "stance",
+        &[
+            "half_length=1/3",
+            "half_width=1/20..1/4",
+            "weight=420",
+            "capacity=250,100,250,100",
+            "floor=0",
+            "px=-10..10",
+            "py=15..45",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "donor-weight",
+    );
+    let (_, donor_box_env) = new_and_synth(
+        &d,
+        &dir,
+        "donor-box",
+        "stance",
+        &[
+            "half_length=1/3",
+            "half_width=1/20..1/4",
+            "weight=400",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=15..40",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "donor-box",
+    );
+    let (_, donor_len_env) = new_and_synth(
+        &d,
+        &dir,
+        "donor-len",
+        "stance",
+        &[
+            "half_length=1/2",
+            "half_width=1/20..1/4",
+            "weight=400",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=15..45",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "donor-len",
+    );
+    let first_witness = |env: &Tree| -> Tree {
+        env.get("result")
+            .unwrap()
+            .get("included")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get("per_load_witnesses")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .clone()
+    };
+
+    // Authorization tampers -> FROB-REF-816.
+    let extra_auth = canonical_json(&set_field(
+        &width_saved,
+        "authorization",
+        insert_field(
+            width_saved.get("authorization").unwrap(),
+            "override",
+            Tree::Bool(true),
+        ),
+    ));
+    assert_show_and_separate_refuse(
+        &d,
+        &width_store,
+        width_path,
+        &extra_auth,
+        "FROB-REF-816",
+        "extra:override",
+    );
+    let true_auth = canonical_json(&set_field(
+        &width_saved,
+        "authorization",
+        set_field(
+            width_saved.get("authorization").unwrap(),
+            "execution_authorized",
+            Tree::Bool(true),
+        ),
+    ));
+    assert_show_and_separate_refuse(
+        &d,
+        &width_store,
+        width_path,
+        &true_auth,
+        "FROB-REF-816",
+        "true:execution_authorized",
+    );
+
+    // Common-design impersonation: replace per_load_witnesses with joint stance fields.
+    let fake_vertices: Vec<Tree> = width_witnesses
+        .iter()
+        .map(|w| {
+            obj([
+                ("first_moment", w.get("first_moment").unwrap().clone()),
+                ("support_torque", w.get("support_torque").unwrap().clone()),
+                ("forces_newton", w.get("forces_newton").unwrap().clone()),
+            ])
+        })
+        .collect();
+    let impersonated_cell = obj([
+        ("id", s("stance-per-load-included")),
+        ("parameter", s("half_width_m")),
+        ("interval", width_cell.get("interval").unwrap().clone()),
+        (
+            "witness_half_width_m",
+            width_witnesses[0]
+                .get("chosen_half_width_m")
+                .unwrap()
+                .clone(),
+        ),
+        (
+            "witness_center_shift_x_m",
+            width_witnesses[0]
+                .get("chosen_center_shift_x_m")
+                .unwrap()
+                .clone(),
+        ),
+        ("vertices", Tree::Arr(fake_vertices)),
+        ("certificate_ids", Tree::Arr(vec![])),
+    ]);
+    let mut flat_width = width_witnesses.to_vec();
+    flat_width[1] = set_field(
+        &flat_width[1],
+        "chosen_half_width_m",
+        width_witnesses[0]
+            .get("chosen_half_width_m")
+            .unwrap()
+            .clone(),
+    );
+    let mut shifted_fixed_dx = width_witnesses.to_vec();
+    shifted_fixed_dx[0] = set_field(&shifted_fixed_dx[0], "chosen_center_shift_x_m", s("1/100"));
+    let splice_corner0 = |donor: &Tree| -> String {
+        let mut spliced = width_witnesses.to_vec();
+        spliced[0] = first_witness(donor);
+        replace_once(&width_orig, width_witnesses_tree, &Tree::Arr(spliced))
+    };
+
+    for bad in [
+        canonical_json(&insert_field(
+            &width_saved,
+            "evidence",
+            obj([("class", s("Certified"))]),
+        )),
+        canonical_json(&set_field(
+            &width_saved,
+            "all_certificates_verified",
+            Tree::Bool(true),
+        )),
+        canonical_json(&set_field(
+            &width_saved,
+            "quantifier_echo",
+            joint_st_env
+                .get("result")
+                .unwrap()
+                .get("quantifier_echo")
+                .unwrap()
+                .clone(),
+        )),
+        canonical_json(&set_field(
+            &width_saved,
+            "steps_used",
+            Tree::Num("2049".to_owned()),
+        )),
+        replace_once(&width_orig, width_cell, &impersonated_cell),
+        replace_once(&width_orig, width_witnesses_tree, &Tree::Arr(flat_width)),
+        replace_once(
+            &width_orig,
+            width_witnesses_tree,
+            &Tree::Arr(shifted_fixed_dx),
+        ),
+        splice_corner0(&donor_weight_env),
+        splice_corner0(&donor_box_env),
+        splice_corner0(&donor_len_env),
+    ] {
+        assert_show_and_separate_refuse(
+            &d,
+            &width_store,
+            width_path,
+            &bad,
+            "FROB-REF-802",
+            READER_INCONSISTENT,
+        );
+    }
+
+    // 3. Per-world shift inclusion: flattening chosen_center_shift_x_m breaks shared half_length_m.
+    let (_, shift_env) = new_and_synth(
+        &d,
+        &dir,
+        "reader-shift",
+        "stance",
+        &PER_LOAD_SHIFT_SETS,
+        "reader-shift",
+    );
+    let shift_store = dir.join("store-reader-shift");
+    let shift_res = shift_env.get("result").unwrap();
+    let shift_path = shift_res.get("answer_path").unwrap().as_str().unwrap();
+    let shift_orig = fs::read_to_string(shift_path).unwrap();
+    let shift_witnesses_tree = shift_res.get("included").unwrap().as_array().unwrap()[0]
+        .get("per_load_witnesses")
+        .unwrap();
+    let shift_witnesses = shift_witnesses_tree.as_array().unwrap();
+    let mut flat_shift = shift_witnesses.to_vec();
+    flat_shift[2] = set_field(
+        &flat_shift[2],
+        "chosen_center_shift_x_m",
+        shift_witnesses[0]
+            .get("chosen_center_shift_x_m")
+            .unwrap()
+            .clone(),
+    );
+    let flat_shift_json = replace_once(&shift_orig, shift_witnesses_tree, &Tree::Arr(flat_shift));
+    assert_show_and_separate_refuse(
+        &d,
+        &shift_store,
+        shift_path,
+        &flat_shift_json,
+        "FROB-REF-802",
+        READER_INCONSISTENT,
+    );
+
+    // 4. Per-world affine exclusion: altering a positive gap endpoint breaks the exact
+    //    affine identity gap(v_hi) - gap(v_lo) == y2 * P_y * (v_hi - v_lo).
+    let (_, exc_env) = new_and_synth(
+        &d,
+        &dir,
+        "reader-exc",
+        "stance",
+        &PER_LOAD_EXC_WIDTH_SETS,
+        "reader-exc",
+    );
+    let exc_store = dir.join("store-reader-exc");
+    let exc_res = exc_env.get("result").unwrap();
+    let exc_path = exc_res.get("answer_path").unwrap().as_str().unwrap();
+    let exc_orig = fs::read_to_string(exc_path).unwrap();
+    let exc_cell = &exc_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let exc_gap = exc_cell.get("gap").unwrap();
+    let bumped_lo = if exc_gap.get("at_lower_v") == Some(&s("1")) {
+        s("2")
+    } else {
+        s("1")
+    };
+    let bad_exc_gap = replace_once(
+        &exc_orig,
+        exc_cell,
+        &set_field(exc_cell, "gap", set_field(exc_gap, "at_lower_v", bumped_lo)),
+    );
+    assert_show_and_separate_refuse(
+        &d,
+        &exc_store,
+        exc_path,
+        &bad_exc_gap,
+        "FROB-REF-802",
+        READER_INCONSISTENT,
+    );
+
+    // 5. Per-world undecided: honest budget=0 passes, invalid stop reason or impossible
+    //    step totals are rejected by both show and separate.
+    let (_, und_env) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "reader-und",
+        "stance",
+        &PER_LOAD_WIDTH_SETS,
+        "reader-und",
+        Some(0),
+    );
+    let und_store = dir.join("store-reader-und");
+    let und_res = und_env.get("result").unwrap();
+    let und_path = und_res.get("answer_path").unwrap().as_str().unwrap();
+    for verb in ["mission.show", "mission.separate"] {
+        let ok = call(&d, verb, obj([("answer", s(und_path))]), None);
+        assert_eq!(ok.get("ok"), Some(&Tree::Bool(true)));
+    }
+    let und_orig = fs::read_to_string(und_path).unwrap();
+    let und_saved = Tree::parse(und_orig.as_bytes()).unwrap();
+    let und_cell = &und_res.get("undecided").unwrap().as_array().unwrap()[0];
+    let bad_reason = replace_once(
+        &und_orig,
+        und_cell,
+        &set_field(und_cell, "reason", s("arbitrary stop reason")),
+    );
+    let impossible_budget_steps = canonical_json(&set_field(
+        &und_saved,
+        "steps_used",
+        Tree::Num("2048".to_owned()),
+    ));
+    let simplex_cell = set_field(
+        und_cell,
+        "reason",
+        s("exact rational LP simplex iteration limit reached"),
+    );
+    let simplex_base = set_field(&und_saved, "undecided", Tree::Arr(vec![simplex_cell]));
+    let low_simplex = canonical_json(&set_field(
+        &simplex_base,
+        "steps_used",
+        Tree::Num("511".to_owned()),
+    ));
+    let high_simplex = canonical_json(&set_field(
+        &simplex_base,
+        "steps_used",
+        Tree::Num("2049".to_owned()),
+    ));
+    for bad in [
+        bad_reason,
+        impossible_budget_steps,
+        low_simplex,
+        high_simplex,
+    ] {
+        assert_show_and_separate_refuse(
+            &d,
+            &und_store,
+            und_path,
+            &bad,
+            "FROB-REF-802",
+            READER_INCONSISTENT,
+        );
+    }
+}
+
+#[test]
+fn show_and_separate_verify_mixed_proof_joint_stance_consistency() {
+    let d = dispatch();
+    let dir = temp_dir("show-sep-mixed-joint");
+
+    // 1. Real positive multi-cell and partial-budget joint stance answers pass show,
+    //    separate, and replay without false rejections:
+    //    - NS-13: [1/6, 3/14) excluded + [3/14, 3/10] included (3 certs, boundary 3/14)
+    //    - Dual-cut 3-cell: [1/20, 3/40) excluded + [3/40, 1/10] included + (1/10, 1/4] excluded
+    //    - Partial-budget NS-13 (budget_steps=10): [1/6, 3/14) excluded + [3/14, 3/10] undecided
+    let (ns13_mission, ns13_env) = new_and_synth(
+        &d,
+        &dir,
+        "mixed-ns13",
+        "stance",
+        &["half_width=1/6..3/10"],
+        "mixed-ns13",
+    );
+    let (dual_mission, dual_env) = new_and_synth(
+        &d,
+        &dir,
+        "mixed-dual-cut",
+        "stance",
+        &[
+            "half_length=1/3",
+            "half_width=1/20..1/4",
+            "weight=400",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=20..30",
+        ],
+        "mixed-dual-cut",
+    );
+    let (part_mission, part_env) = new_and_synth_with_budget(
+        &d,
+        &dir,
+        "mixed-partial",
+        "stance",
+        &["half_width=1/6..3/10"],
+        "mixed-partial",
+        Some(10),
+    );
+
+    let dual_res = dual_env.get("result").unwrap();
+    assert_eq!(
+        dual_res.get("included").unwrap().as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        dual_res.get("excluded").unwrap().as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        dual_res.get("exact_boundary_m").and_then(Tree::as_str),
+        Some("3/40")
+    );
+    assert_eq!(dual_res.get("boundary_included"), Some(&Tree::Bool(true)));
+
+    for (tag, mission, env, budget) in [
+        ("mixed-ns13", &ns13_mission, &ns13_env, None),
+        ("mixed-dual-cut", &dual_mission, &dual_env, None),
+        ("mixed-partial", &part_mission, &part_env, Some(10i64)),
+    ] {
+        let store = dir.join(format!("store-{tag}"));
+        let ans = env
+            .get("result")
+            .unwrap()
+            .get("answer_path")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        for verb in ["mission.show", "mission.separate"] {
+            let resp = call(&d, verb, obj([("answer", s(ans))]), None);
+            assert_eq!(
+                resp.get("ok"),
+                Some(&Tree::Bool(true)),
+                "{tag} {verb}: {resp:?}"
+            );
+        }
+        let replayed = call(
+            &d,
+            "mission.synthesize",
+            synth_args_with_budget(mission, &store, budget),
+            Some(tag),
+        );
+        assert_replay(env, &replayed, "Certified");
+    }
+
+    // 2. Resealed NS-13 mixed-proof tampers must be rejected by both mission.show and
+    //    mission.separate with FROB-REF-802.
+    let ns13_store = dir.join("store-mixed-ns13");
+    let ns13_res = ns13_env.get("result").unwrap();
+    let ns13_path = ns13_res.get("answer_path").unwrap().as_str().unwrap();
+    let ns13_orig = fs::read_to_string(ns13_path).unwrap();
+    let ns13_saved = Tree::parse(ns13_orig.as_bytes()).unwrap();
+    let exc_cell = &ns13_res.get("excluded").unwrap().as_array().unwrap()[0];
+    let inc_cell = &ns13_res.get("included").unwrap().as_array().unwrap()[0];
+    let certs = ns13_res.get("certificates").unwrap().as_array().unwrap();
+    assert_eq!(certs.len(), 3);
+
+    // 2a. Foreign P_x on excluded cell (same P_y, multipliers, and gap).
+    let foreign_px = replace_once(
+        &ns13_orig,
+        exc_cell,
+        &set_field(exc_cell, "failing_load_corner", str_arr(&["999", "30"])),
+    );
+    // 2b. Foreign (P_x, P_y) with equal affine slope y2 * P_y = 15 and identical gap {0, 20}.
+    let foreign_slope_eq = replace_once(
+        &ns13_orig,
+        exc_cell,
+        &set_field(
+            &set_field(exc_cell, "failing_load_corner", str_arr(&["100", "15"])),
+            "multipliers",
+            str_arr(&["0", "1/2", "1"]),
+        ),
+    );
+    // 2c. Detached certificate records: nulls, mismatched cell_id, tampered lp-primal-hi
+    //     recomputed load corner, and tampered lp-farkas recomputed gap.
+    let null_certs = canonical_json(&set_field(
+        &ns13_saved,
+        "certificates",
+        Tree::Arr(vec![Tree::Null, Tree::Null, Tree::Null]),
+    ));
+    let mut wrong_cid_certs = certs.to_vec();
+    wrong_cid_certs[2] = set_field(&wrong_cid_certs[2], "cell_id", s("forged-cell-lp-farkas"));
+    let bad_cert_id = canonical_json(&set_field(
+        &ns13_saved,
+        "certificates",
+        Tree::Arr(wrong_cid_certs),
+    ));
+    let mut bad_hi_certs = certs.to_vec();
+    let hi_recomp = bad_hi_certs[1].get("recomputed").unwrap();
+    let mut hi_verts = hi_recomp
+        .get("vertices")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec();
+    hi_verts[0] = set_field(&hi_verts[0], "first_moment_x_newton_meter", s("999"));
+    bad_hi_certs[1] = set_field(
+        &bad_hi_certs[1],
+        "recomputed",
+        set_field(hi_recomp, "vertices", Tree::Arr(hi_verts)),
+    );
+    let bad_hi_recomputed = canonical_json(&set_field(
+        &ns13_saved,
+        "certificates",
+        Tree::Arr(bad_hi_certs),
+    ));
+    let mut bad_fk_certs = certs.to_vec();
+    let fk_recomp = bad_fk_certs[2].get("recomputed").unwrap();
+    let mut fk_ends = fk_recomp
+        .get("endpoints")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec();
+    fk_ends[1] = set_field(&fk_ends[1], "gap", s("99"));
+    bad_fk_certs[2] = set_field(
+        &bad_fk_certs[2],
+        "recomputed",
+        set_field(fk_recomp, "endpoints", Tree::Arr(fk_ends)),
+    );
+    let bad_fk_recomputed = canonical_json(&set_field(
+        &ns13_saved,
+        "certificates",
+        Tree::Arr(bad_fk_certs),
+    ));
+
+    // 2d. Multi-included cross-mission splice: keep a valid contiguous closed partition
+    //     [1/6, 3/14) + [3/14, 1/4) + [1/4, 3/10] and valid matching certificates, but
+    //     splice included[1] from a different load box px=-50..50.
+    let (_, donor_inc_env) = new_and_synth(
+        &d,
+        &dir,
+        "donor-joint-px50",
+        "stance",
+        &["half_width=1/4..3/10", "px=-50..50"],
+        "donor-joint-px50",
+    );
+    let donor_res = donor_inc_env.get("result").unwrap();
+    let donor_inc = &donor_res.get("included").unwrap().as_array().unwrap()[0];
+    let donor_certs = donor_res.get("certificates").unwrap().as_array().unwrap();
+    assert_eq!(donor_certs.len(), 2);
+    let inc0_trimmed = set_field(
+        inc_cell,
+        "interval",
+        obj([
+            ("bracket", s("[3/14, 1/4)")),
+            ("lo", s("3/14")),
+            ("hi", s("1/4")),
+            ("lo_closed", Tree::Bool(true)),
+            ("hi_closed", Tree::Bool(false)),
+        ]),
+    );
+    let inc1_spliced = set_field(
+        &set_field(donor_inc, "id", s("stance-included-spliced")),
+        "certificate_ids",
+        str_arr(&[
+            "stance-included-spliced-lp-primal-lo",
+            "stance-included-spliced-lp-primal-hi",
+        ]),
+    );
+    let spliced_cert_lo = set_field(
+        &donor_certs[0],
+        "cell_id",
+        s("stance-included-spliced-lp-primal-lo"),
+    );
+    let spliced_cert_hi = set_field(
+        &donor_certs[1],
+        "cell_id",
+        s("stance-included-spliced-lp-primal-hi"),
+    );
+    let multi_inc_splice = canonical_json(&set_field(
+        &set_field(
+            &ns13_saved,
+            "included",
+            Tree::Arr(vec![inc0_trimmed, inc1_spliced]),
+        ),
+        "certificates",
+        Tree::Arr(vec![
+            certs[0].clone(),
+            certs[1].clone(),
+            spliced_cert_lo,
+            spliced_cert_hi,
+            certs[2].clone(),
+        ]),
+    ));
+
+    // 2e. Open-open zero-separation affine exclusion: contiguous closed partition
+    //     [1/10, 1/6] (undecided) + (1/6, 3/14) (excluded, gap 0 at both open ends,
+    //     multipliers [1,0,0]) + [3/14, 3/10] (included), matching recomputed endpoints.
+    let zero_sep_exc = set_field(
+        &set_field(
+            &set_field(
+                &set_field(
+                    exc_cell,
+                    "interval",
+                    obj([
+                        ("bracket", s("(1/6, 3/14)")),
+                        ("lo", s("1/6")),
+                        ("hi", s("3/14")),
+                        ("lo_closed", Tree::Bool(false)),
+                        ("hi_closed", Tree::Bool(false)),
+                    ]),
+                ),
+                "v_interval",
+                obj([
+                    ("bracket", s("(14/3, 6)")),
+                    ("lo", s("14/3")),
+                    ("hi", s("6")),
+                    ("lo_closed", Tree::Bool(false)),
+                    ("hi_closed", Tree::Bool(false)),
+                ]),
+            ),
+            "multipliers",
+            str_arr(&["1", "0", "0"]),
+        ),
+        "gap",
+        obj([("at_lower_v", s("0")), ("at_upper_v", s("0"))]),
+    );
+    let zero_sep_fk_recomp = set_field(
+        certs[2].get("recomputed").unwrap(),
+        "endpoints",
+        Tree::Arr(vec![
+            obj([
+                ("parameter", s("14/3")),
+                ("y_tw", s("400")),
+                ("gap", s("0")),
+                ("closed", Tree::Bool(false)),
+            ]),
+            obj([
+                ("parameter", s("6")),
+                ("y_tw", s("400")),
+                ("gap", s("0")),
+                ("closed", Tree::Bool(false)),
+            ]),
+        ]),
+    );
+    let zero_sep_cert = set_field(&certs[2], "recomputed", zero_sep_fk_recomp);
+    let left_und = obj([
+        ("id", s("stance-undecided-pad")),
+        ("parameter", s("half_width_m")),
+        (
+            "interval",
+            obj([
+                ("bracket", s("[1/10, 1/6]")),
+                ("lo", s("1/10")),
+                ("hi", s("1/6")),
+                ("lo_closed", Tree::Bool(true)),
+                ("hi_closed", Tree::Bool(true)),
+            ]),
+        ),
+        ("reason", s("budget stop")),
+    ]);
+    let zero_sep_open_open = canonical_json(&set_field(
+        &set_field(
+            &set_field(&ns13_saved, "excluded", Tree::Arr(vec![zero_sep_exc])),
+            "undecided",
+            Tree::Arr(vec![left_und]),
+        ),
+        "certificates",
+        Tree::Arr(vec![certs[0].clone(), certs[1].clone(), zero_sep_cert]),
+    ));
+
+    // 2f. Boundary / partition tamper: wrong exact_boundary_m on an otherwise valid partition.
+    let bad_boundary = canonical_json(&set_field(&ns13_saved, "exact_boundary_m", s("1/4")));
+
+    for bad in [
+        foreign_px,
+        foreign_slope_eq,
+        null_certs,
+        bad_cert_id,
+        bad_hi_recomputed,
+        bad_fk_recomputed,
+        multi_inc_splice,
+        zero_sep_open_open,
+        bad_boundary,
+    ] {
+        assert_show_and_separate_refuse(
+            &d,
+            &ns13_store,
+            ns13_path,
+            &bad,
+            "FROB-REF-802",
+            READER_INCONSISTENT,
+        );
     }
 }
 

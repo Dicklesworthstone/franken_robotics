@@ -1,17 +1,43 @@
 //! Narrow bridge to in-process Dispatch. Runs and requested landing
 //! simulations are metered. Static reads and schema errors remain free.
 use super::*;
-use crate::dispatch::{DispatchCx, DispatchError, ResolvedRequest, SessionBudget};
+use crate::dispatch::{
+    AdmissionControl, DispatchCx, DispatchError, ResolvedRequest, SessionBudget, TerminalDecision,
+};
 use crate::envelope::{Cost, Envelope, JsonBody, Warning};
+#[cfg(feature = "referee")]
+use crate::envelope::{HandlerFault, RefusalFields};
 use frob_core::envelope::{GIB, Outcome};
 use frob_core::refusal::{RefusalCode, Repair, RetryPolicy};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
 
 pub(crate) struct LocalRun {
     pub admission: AdmittedRun,
+    pub control: Arc<AdmissionControl>,
     meter: Meter,
     initial: ProcessUsage,
+}
+
+pub(crate) fn wall_budget_refusal() -> Refusal {
+    Refusal::new(
+        RefusalCode::FrobRef702,
+        "run stopped at its wall limit",
+        "/budget/wall_seconds",
+        "deadline",
+        "within admitted wall limit",
+        "s",
+        RetryPolicy::AfterChange,
+        vec![Repair::new("Reduce the duration and submit with a new key")],
+    )
+}
+
+#[cfg(feature = "referee")]
+pub(crate) fn wall_budget_fault() -> HandlerFault {
+    let refusal = wall_budget_refusal();
+    HandlerFault::Refused {
+        code: refusal.code.as_str().to_owned(),
+        fields: RefusalFields::of(&refusal),
+    }
 }
 
 #[derive(Default)]
@@ -272,8 +298,10 @@ pub(crate) fn start(
             session,
         },
     )?;
+    let control = Arc::new(AdmissionControl::new(admission.deadline));
     Ok(LocalRun {
         meter,
+        control,
         admission,
         initial: process_usage(),
     })
@@ -301,14 +329,25 @@ impl LocalRun {
         cx: &DispatchCx,
         mut env: Envelope,
     ) -> Result<Envelope, DispatchError> {
-        let outcome = if Instant::now() >= self.admission.deadline {
-            Outcome::TimedOut
-        } else if cx.is_cancelled() {
-            Outcome::Cancelled
-        } else if env.ok() {
-            Outcome::Completed
-        } else {
-            Outcome::Failed
+        let outcome = match self.control.decision() {
+            TerminalDecision::PublishedCompleted if env.ok() => Outcome::Completed,
+            TerminalDecision::PublishedCancelled if env.ok() => Outcome::Cancelled,
+            TerminalDecision::PublishedCompleted
+            | TerminalDecision::PublishedCancelled
+            | TerminalDecision::Failed => Outcome::Failed,
+            #[cfg(feature = "referee")]
+            TerminalDecision::BudgetStopped => Outcome::TimedOut,
+            TerminalDecision::Pending => {
+                if self.control.is_expired() {
+                    Outcome::TimedOut
+                } else if cx.caller_cancelled() {
+                    Outcome::Cancelled
+                } else if env.ok() {
+                    Outcome::Completed
+                } else {
+                    Outcome::Failed
+                }
+            }
         };
         let usage = process_usage();
         let description = self.admission.description();
@@ -323,19 +362,7 @@ impl LocalRun {
             )
             .map_err(|e| DispatchError::Protocol(e.to_string()))?;
         if outcome == Outcome::TimedOut {
-            env = refusal(
-                env.verb(),
-                &Refusal::new(
-                    RefusalCode::FrobRef702,
-                    "run stopped at its wall limit",
-                    "/budget/wall_seconds",
-                    "deadline",
-                    "within admitted wall limit",
-                    "s",
-                    RetryPolicy::AfterChange,
-                    vec![Repair::new("Reduce the duration and submit with a new key")],
-                ),
-            )?;
+            env = refusal(env.verb(), &wall_budget_refusal())?;
         }
         if invalid {
             env = env.with_warning(

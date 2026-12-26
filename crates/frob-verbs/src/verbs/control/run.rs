@@ -15,6 +15,7 @@ use super::{
 };
 use crate::handlers::sim_run::{
     covers_fixture_horizon,
+    referee::{BudgetStop, commit_budget_stop, finish_outcome, finish_replay},
     stack_guard::{
         conflict_803, enforce_same_stack, num, object, parse_stored_stack, stack_identity_tree,
         text, unmapped,
@@ -405,6 +406,14 @@ fn finish_prepared(
     req: &ResolvedRequest,
     prepared: PreparedFixtureRun,
 ) -> Result<Envelope, HandlerFault> {
+    finish_outcome(cx, finish_prepared_inner(cx, req, prepared))
+}
+
+fn finish_prepared_inner(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    prepared: PreparedFixtureRun,
+) -> Result<Envelope, HandlerFault> {
     let PreparedFixtureRun { plan, key, path } = prepared;
     let mut ledger = m0::open(&path).map_err(unmapped)?;
     if let Some(k) = &key
@@ -412,15 +421,51 @@ fn finish_prepared(
             .get_committed(TableId::Meta, k.as_bytes())
             .map_err(unmapped)?
     {
-        return plan.replay(req, &stored);
+        return finish_replay(cx, plan.replay(req, &stored));
     }
     let trace = m0::new_trace(m0::unix_ms()).map_err(unmapped)?;
-    let evaluation = episodes::evaluate(cx, &plan.f, plan.seed, plan.worlds, &plan.id)?;
+    // The patch also integrates one physical mirror for every world.
+    let copies = if plan.f.terrain().is_some() { 2 } else { 1 };
+    let budget_stop = |ledger: &mut m0::FsqliteLedger, steps: u64| {
+        commit_budget_stop(
+            ledger,
+            cx,
+            BudgetStop {
+                request_key: key.as_deref(),
+                run_id: &plan.id,
+                trace,
+                end_ms: m0::unix_ms(),
+                stack: BUILT_UNDER,
+                steps,
+            },
+            |stored| plan.replay(req, stored),
+        )
+    };
+    if cx.admission_expired() {
+        return budget_stop(&mut ledger, 0);
+    }
+    let evaluation = match episodes::evaluate(cx, &plan.f, plan.seed, plan.worlds, &plan.id)? {
+        episodes::EvaluateOutcome::Completed(evaluation) => evaluation,
+        episodes::EvaluateOutcome::Stopped { completed_worlds } => {
+            let steps = u64::from(completed_worlds) * u64::from(plan.steps) * copies;
+            if cx.admission_expired() {
+                return budget_stop(&mut ledger, steps);
+            }
+            if steps > 0 {
+                let mut txn = ledger.begin().map_err(unmapped)?;
+                crate::envelope_meter::stepped(&mut txn, steps).map_err(unmapped)?;
+                txn.commit().map_err(unmapped)?;
+            }
+            return Err(unmapped(format!(
+                "cancelled before fixture world {completed_worlds}"
+            )));
+        }
+    };
     let mut txn = ledger.begin().map_err(unmapped)?;
     if let Some(k) = &key
         && let Some(stored) = txn.get(TableId::Meta, k.as_bytes()).map_err(unmapped)?
     {
-        return plan.replay(req, &stored);
+        return finish_replay(cx, plan.replay(req, &stored));
     }
     let card = object([
         ("run", text(&plan.id)),
@@ -441,11 +486,11 @@ fn finish_prepared(
         plan.eval_result(&evaluation, digest(&card)?)
     };
     let envelope = plan.answer(req, &result)?;
-    // The patch also integrates one physical mirror for every world.
-    let copies = if plan.f.terrain().is_some() { 2 } else { 1 };
     let steps = u64::from(plan.worlds) * u64::from(plan.steps) * copies;
-    crate::envelope_meter::stepped(&mut txn, steps).map_err(unmapped)?;
-    if let Some(k) = key {
+    if steps > 0 {
+        crate::envelope_meter::stepped(&mut txn, steps).map_err(unmapped)?;
+    }
+    if let Some(k) = &key {
         let receipt = object([
             ("model_id", text(plan.f.model_id())),
             ("request_digest", text(req.digest)),
@@ -468,6 +513,40 @@ fn finish_prepared(
         execution.as_bytes(),
     )
     .map_err(unmapped)?;
+    #[cfg(test)]
+    if cx.run_before_commit_hook() {
+        assert!(
+            txn.get(TableId::Execution, trace.to_string().as_bytes())
+                .map_err(unmapped)?
+                .is_some()
+        );
+        if let Some(k) = &key {
+            assert!(
+                txn.get(TableId::Meta, k.as_bytes())
+                    .map_err(unmapped)?
+                    .is_some()
+            );
+        }
+        assert!(
+            txn.get(TableId::Run, plan.id.as_bytes())
+                .map_err(unmapped)?
+                .is_some()
+        );
+        for ep in &evaluation.episodes {
+            let ep_key = format!("{}/{}/0", plan.id, ep.world);
+            assert!(
+                txn.get(TableId::Episode, ep_key.as_bytes())
+                    .map_err(unmapped)?
+                    .is_some()
+            );
+        }
+    }
+    if cx.admission_expired() {
+        // Roll back every staged write before re-checking the key race and accounting once.
+        drop(txn);
+        return budget_stop(&mut ledger, steps);
+    }
     txn.commit().map_err(unmapped)?;
+    cx.record_published(false);
     Ok(envelope)
 }

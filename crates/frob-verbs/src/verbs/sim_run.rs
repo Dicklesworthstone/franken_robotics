@@ -1010,6 +1010,19 @@ pub(super) mod referee {
         req: &ResolvedRequest,
         prepared: PreparedReferee,
         oracle: &Table,
+        after_chunk: impl FnMut(),
+    ) -> Result<Envelope, HandlerFault> {
+        finish_outcome(
+            cx,
+            run_prepared_inner(cx, req, prepared, oracle, after_chunk),
+        )
+    }
+
+    fn run_prepared_inner(
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        prepared: PreparedReferee,
+        oracle: &Table,
         mut after_chunk: impl FnMut(),
     ) -> Result<Envelope, HandlerFault> {
         let PreparedReferee {
@@ -1040,7 +1053,7 @@ pub(super) mod referee {
             seed,
             stack,
         };
-        let record = match begin(req, &path, &run)? {
+        let record = match begin(cx, req, &path, &run)? {
             Begun::New(record) => record,
             Begun::Replayed(envelope) => return Ok(*envelope),
         };
@@ -1072,6 +1085,9 @@ pub(super) mod referee {
         let mut completed_steps = 0;
         let mut final_digest = String::new();
         for (index, (begin, end)) in chunk_ranges(steps).enumerate() {
+            if cx.admission_expired() {
+                break;
+            }
             for _ in begin..end {
                 state = dyns
                     .step_free(&model, &state, &tau, Rational::ONE_OVER_480)
@@ -1089,7 +1105,17 @@ pub(super) mod referee {
                 break;
             }
         }
-        let cancelled = cx.is_cancelled();
+        if cx.admission_expired() {
+            return record.budget_stop(
+                cx,
+                req,
+                &run,
+                trace,
+                m0::unix_ms(),
+                u64::try_from(completed_steps).unwrap_or(0),
+            );
+        }
+        let cancelled = completed_steps < steps;
         let end = m0::unix_ms();
         let (final_z, momentum) = dyns
             .vertical_observables(&model, &state)
@@ -1167,7 +1193,7 @@ pub(super) mod referee {
             findings,
         };
         let row = |state: &str| manifest.run_row(&format!("r:{run_digest}"), state);
-        record.commit(req, &run, produced, row, |recorded| {
+        record.commit(cx, req, &run, produced, row, |recorded| {
             object([
                 ("run", text(format!("r:{run_digest}"))),
                 ("trace", text(trace)),
@@ -1285,7 +1311,73 @@ pub(super) mod referee {
         Ok(None)
     }
 
+    /// Record a non-budget failure once on `cx` when a handler returns `Err`, preserving
+    /// an earlier `BudgetStopped` decision via `AdmissionControl::record_decision`.
+    pub(in crate::handlers) fn finish_outcome(
+        cx: &DispatchCx,
+        outcome: Result<Envelope, HandlerFault>,
+    ) -> Result<Envelope, HandlerFault> {
+        if outcome.is_err() {
+            cx.record_failed();
+        }
+        outcome
+    }
+
+    /// Record an idempotent replay as a completed publication for this call.
+    pub(in crate::handlers) fn finish_replay(
+        cx: &DispatchCx,
+        outcome: Result<Envelope, HandlerFault>,
+    ) -> Result<Envelope, HandlerFault> {
+        if outcome.is_ok() {
+            cx.record_published(false);
+        }
+        outcome
+    }
+
+    /// Parameters for recording a budget-stopped local execution without publishing a result.
+    pub(in crate::handlers) struct BudgetStop<'a> {
+        pub request_key: Option<&'a str>,
+        pub run_id: &'a str,
+        pub trace: TraceId,
+        pub end_ms: u64,
+        pub stack: StackIdentity,
+        pub steps: u64,
+    }
+
+    /// Record stepped work and an execution row for a wall-budget stop without publishing
+    /// partial run, episode, or idempotency-receipt rows. Preserves a concurrent writer's
+    /// already-committed receipt under `stop.request_key`.
+    pub(in crate::handlers) fn commit_budget_stop(
+        ledger: &mut m0::FsqliteLedger,
+        cx: &DispatchCx,
+        stop: BudgetStop<'_>,
+        replay: impl FnOnce(&[u8]) -> Result<Envelope, HandlerFault>,
+    ) -> Result<Envelope, HandlerFault> {
+        let mut txn = ledger.begin().map_err(unmapped)?;
+        if let Some(key) = stop.request_key
+            && let Some(stored) = txn.get(TableId::Meta, key.as_bytes()).map_err(unmapped)?
+        {
+            return finish_replay(cx, replay(&stored));
+        }
+        if stop.steps > 0 {
+            crate::envelope_meter::stepped(&mut txn, stop.steps).map_err(unmapped)?;
+        }
+        let execution =
+            m0::execution_row_with_stack(stop.run_id, stop.trace, stop.end_ms, stop.stack)
+                .map_err(unmapped)?;
+        txn.put(
+            TableId::Execution,
+            stop.trace.to_string().as_bytes(),
+            execution.as_bytes(),
+        )
+        .map_err(unmapped)?;
+        txn.commit().map_err(unmapped)?;
+        cx.record_budget_stopped();
+        Err(crate::envelope_meter::local::wall_budget_fault())
+    }
+
     pub(super) fn begin(
+        cx: &DispatchCx,
         req: &ResolvedRequest,
         path: &std::path::Path,
         run: &RunIdentity<'_>,
@@ -1303,7 +1395,9 @@ pub(super) mod referee {
                 .get_committed(TableId::Meta, key.as_bytes())
                 .map_err(unmapped)?
         {
-            return run.replay(&stored, req).map(Box::new).map(Begun::Replayed);
+            return finish_replay(cx, run.replay(&stored, req))
+                .map(Box::new)
+                .map(Begun::Replayed);
         }
         Ok(Begun::New(Box::new(Record {
             ledger,
@@ -1324,22 +1418,64 @@ pub(super) mod referee {
     }
 
     impl Record {
+        /// Record already-executed steps when a run aborts on a real non-budget failure.
+        pub(super) fn record_failed_steps(&mut self, steps: u64) -> Result<(), HandlerFault> {
+            if steps == 0 {
+                return Ok(());
+            }
+            let mut txn = self.ledger.begin().map_err(unmapped)?;
+            crate::envelope_meter::stepped(&mut txn, steps).map_err(unmapped)?;
+            txn.commit().map_err(unmapped)?;
+            Ok(())
+        }
+
+        /// Stop on an exhausted admission wall limit without publishing a partial answer,
+        /// run row, comparable episode, or idempotency receipt. If a concurrent writer already
+        /// committed a receipt under this key, preserve that replay or conflict check.
+        pub(super) fn budget_stop(
+            mut self,
+            cx: &DispatchCx,
+            req: &ResolvedRequest,
+            run: &RunIdentity<'_>,
+            trace: TraceId,
+            end_ms: u64,
+            steps: u64,
+        ) -> Result<Envelope, HandlerFault> {
+            let run_id = format!("r:{}", run.digest);
+            commit_budget_stop(
+                &mut self.ledger,
+                cx,
+                BudgetStop {
+                    request_key: self.request_key.as_deref(),
+                    run_id: &run_id,
+                    trace,
+                    end_ms,
+                    stack: run.stack,
+                    steps,
+                },
+                |stored| run.replay(stored, req),
+            )
+        }
+
         /// Compare with an earlier run of the same identity and write everything in one transaction.
         pub(super) fn commit(
             self,
+            cx: &DispatchCx,
             req: &ResolvedRequest,
             run: &RunIdentity<'_>,
             produced: Produced<'_>,
             run_row: impl FnOnce(&str) -> Result<CanonicalBytes, CanonError>,
             result: impl FnOnce(Recorded) -> Tree,
         ) -> Result<Envelope, HandlerFault> {
-            self.commit_with_rows(req, run, produced, &[], run_row, result)
+            self.commit_with_rows(cx, req, run, produced, &[], run_row, result)
         }
 
         /// Publish per-world episodes in the same transaction as the aggregate,
         /// execution, meter and key. A repeated run keeps the first observation.
+        #[allow(clippy::too_many_arguments)]
         pub(super) fn commit_with_rows(
             mut self,
+            cx: &DispatchCx,
             req: &ResolvedRequest,
             run: &RunIdentity<'_>,
             produced: Produced<'_>,
@@ -1370,9 +1506,12 @@ pub(super) mod referee {
             if let Some(key) = &self.request_key
                 && let Some(stored) = txn.get(TableId::Meta, key.as_bytes()).map_err(unmapped)?
             {
-                return run.replay(&stored, req);
+                return finish_replay(cx, run.replay(&stored, req));
             }
-            crate::envelope_meter::stepped(&mut txn, steps as u64).map_err(unmapped)?;
+            if steps > 0 {
+                crate::envelope_meter::stepped(&mut txn, u64::try_from(steps).unwrap_or(0))
+                    .map_err(unmapped)?;
+            }
             let episode_key = m0::episode_key(&run_id);
             let previous = txn
                 .get(TableId::Episode, episode_key.as_bytes())
@@ -1424,7 +1563,7 @@ pub(super) mod referee {
                 reproduced,
             });
             let envelope = build_answer(&result, seed, model_id, digest, stack)?;
-            if let Some(key) = self.request_key {
+            if let Some(key) = &self.request_key {
                 let receipt =
                     encode_meta_receipt(req.digest, stack, model_id, seed, &run_id, result)?;
                 txn.put(TableId::Meta, key.as_bytes(), receipt.as_bytes())
@@ -1438,7 +1577,57 @@ pub(super) mod referee {
                 execution.as_bytes(),
             )
             .map_err(unmapped)?;
+            #[cfg(test)]
+            if cx.run_before_commit_hook() {
+                assert!(
+                    txn.get(TableId::Execution, trace.to_string().as_bytes())
+                        .map_err(unmapped)?
+                        .is_some()
+                );
+                if let Some(key) = &self.request_key {
+                    assert!(
+                        txn.get(TableId::Meta, key.as_bytes())
+                            .map_err(unmapped)?
+                            .is_some()
+                    );
+                }
+                if previous.is_none() {
+                    assert!(
+                        txn.get(TableId::Run, run_id.as_bytes())
+                            .map_err(unmapped)?
+                            .is_some()
+                    );
+                }
+                if !cancelled && previous.is_none() {
+                    assert!(
+                        txn.get(TableId::Episode, episode_key.as_bytes())
+                            .map_err(unmapped)?
+                            .is_some()
+                    );
+                    for (address, _) in world_rows {
+                        assert!(
+                            txn.get(TableId::Episode, address.as_bytes())
+                                .map_err(unmapped)?
+                                .is_some()
+                        );
+                    }
+                }
+            }
+            if cx.admission_expired() {
+                // Roll back every staged write (stepped, Run, Episode, source, world_rows, Meta,
+                // Execution) before re-checking the key race and recording budget-only accounting.
+                drop(txn);
+                return self.budget_stop(
+                    cx,
+                    req,
+                    run,
+                    trace,
+                    end_ms,
+                    u64::try_from(steps).unwrap_or(0),
+                );
+            }
             txn.commit().map_err(unmapped)?;
+            cx.record_published(cancelled);
             Ok(envelope)
         }
     }

@@ -667,6 +667,7 @@ fn replay_claims(
     stored: &Tree,
 ) -> Result<Vec<ClaimProduct>, HandlerFault> {
     let invalid = || refuse_replay(answer_dir, "inconsistent cells or certificate references");
+    replay::check_stored_answer_shape(stored).ok_or_else(invalid)?;
     let mut records = stored
         .get("certificates")
         .and_then(Tree::as_array)
@@ -1871,6 +1872,29 @@ fn load_stored_answer_tree(path: &Path) -> Result<Tree, HandlerFault> {
 }
 
 fn parse_stored_answer(path: &Path, bytes: &[u8]) -> Result<Tree, HandlerFault> {
+    const AUTH_FLAGS: [&str; 3] = [
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+    ];
+    let refuse_auth = |pointer: String, observed: String, message: String, required: &str| {
+        HandlerFault::Refused {
+            code: "FROB-REF-816".to_owned(),
+            fields: RefusalFields {
+                message,
+                pointer,
+                observed,
+                required: required.to_owned(),
+                unit: String::new(),
+                detail: None,
+                affected_claims: vec![],
+                retry: RetryPolicy::Never,
+                repairs: vec![Repair::new(
+                    "Re-generate the answer via `frob mission synthesize`.",
+                )],
+            },
+        }
+    };
     let tree = Tree::parse(bytes).map_err(|e| {
         refuse_arg(
             "/answer",
@@ -1882,48 +1906,55 @@ fn parse_stored_answer(path: &Path, bytes: &[u8]) -> Result<Tree, HandlerFault> 
             ),
         )
     })?;
-    // Enforce constant-false authorization flags on stored answers (FROB-REF-816).
-    let auth = tree
-        .get("authorization")
-        .ok_or_else(|| HandlerFault::Refused {
-            code: "FROB-REF-816".to_owned(),
-            fields: RefusalFields {
-                message: "stored answer is missing authorization flags".to_owned(),
-                pointer: "/authorization".to_owned(),
-                observed: "missing:authorization".to_owned(),
-                required: "all three authorization flags false".to_owned(),
-                unit: String::new(),
-                detail: None,
-                affected_claims: vec![],
-                retry: RetryPolicy::Never,
-                repairs: vec![Repair::new(
-                    "Re-generate the answer via `frob mission synthesize`.",
-                )],
-            },
-        })?;
-    for flag in [
-        "execution_authorized",
-        "hardware_safety_signoff",
-        "sim_to_real_certified",
-    ] {
-        if auth.get(flag).and_then(Tree::as_bool) != Some(false) {
-            return Err(HandlerFault::Refused {
-                code: "FROB-REF-816".to_owned(),
-                fields: RefusalFields {
-                    message: format!("stored answer authorization flag `{flag}` must be false"),
-                    pointer: format!("/authorization/{flag}"),
-                    observed: format!("not-false:{flag}"),
-                    required: "false".to_owned(),
-                    unit: String::new(),
-                    detail: None,
-                    affected_claims: vec![],
-                    retry: RetryPolicy::Never,
-                    repairs: vec![Repair::new(
-                        "Re-generate the answer via `frob mission synthesize`.",
-                    )],
-                },
-            });
-        }
+    // Enforce exact constant-false authorization flags on stored answers (FROB-REF-816).
+    let auth = tree.get("authorization").ok_or_else(|| {
+        refuse_auth(
+            "/authorization".to_owned(),
+            "missing:authorization".to_owned(),
+            "stored answer is missing authorization flags".to_owned(),
+            "all three authorization flags false",
+        )
+    })?;
+    let Some(auth_members) = auth.as_object() else {
+        return Err(refuse_auth(
+            "/authorization".to_owned(),
+            "not-false:authorization".to_owned(),
+            "stored answer authorization must be a JSON object".to_owned(),
+            "object with all three authorization flags false",
+        ));
+    };
+    for flag in AUTH_FLAGS {
+        let observed = match auth.get(flag) {
+            Some(Tree::Bool(false)) => continue,
+            Some(Tree::Bool(true)) => format!("true:{flag}"),
+            Some(_) => format!("not-false:{flag}"),
+            None => format!("missing:{flag}"),
+        };
+        return Err(refuse_auth(
+            format!("/authorization/{flag}"),
+            observed,
+            format!("stored answer authorization flag `{flag}` must be false"),
+            "false",
+        ));
+    }
+    if let Some((extra, _)) = auth_members
+        .iter()
+        .find(|(key, _)| !AUTH_FLAGS.contains(&key.as_str()))
+    {
+        return Err(refuse_auth(
+            format!("/authorization/{extra}"),
+            format!("extra:{extra}"),
+            format!("stored answer authorization contains unexpected field `{extra}`"),
+            "only the three constant-false authorization flags",
+        ));
+    }
+    if auth_members.len() != AUTH_FLAGS.len() {
+        return Err(refuse_auth(
+            "/authorization".to_owned(),
+            "extra:duplicate".to_owned(),
+            "stored answer authorization contains duplicate or unexpected entries".to_owned(),
+            "only the three constant-false authorization flags",
+        ));
     }
     if tree.get("schema").and_then(Tree::as_str) != Some(ANSWER_SCHEMA) {
         return Err(refuse_arg(
@@ -1936,6 +1967,19 @@ fn parse_stored_answer(path: &Path, bytes: &[u8]) -> Result<Tree, HandlerFault> 
         ));
     }
     Ok(tree)
+}
+
+fn load_checked_stored_answer(path: &Path) -> Result<Tree, HandlerFault> {
+    let stored = load_stored_answer_tree(path)?;
+    replay::check_stored_answer_for_reader(&stored).ok_or_else(|| {
+        refuse_arg(
+            "/answer",
+            "inconsistent stored mission answer",
+            "self-consistent frob.mission.answer/1 document",
+            "Re-run `frob mission synthesize` to regenerate an intact stored answer",
+        )
+    })?;
+    Ok(stored)
 }
 
 fn strip_stored_only_fields(tree: &Tree) -> Tree {
@@ -1960,7 +2004,7 @@ fn mission_show(
     let started = Instant::now();
     cx.checkpoint().map_err(unmapped)?;
     let path = resolve_answer_path(req)?;
-    let stored = load_stored_answer_tree(&path)?;
+    let stored = load_checked_stored_answer(&path)?;
     let model = stored
         .get("model")
         .and_then(Tree::as_str)
@@ -2057,7 +2101,7 @@ fn mission_separate(
     let started = Instant::now();
     cx.checkpoint().map_err(unmapped)?;
     let path = resolve_answer_path(req)?;
-    let stored = load_stored_answer_tree(&path)?;
+    let stored = load_checked_stored_answer(&path)?;
     let model = stored
         .get("model")
         .and_then(Tree::as_str)
@@ -2066,6 +2110,8 @@ fn mission_separate(
         .get("template")
         .and_then(Tree::as_str)
         .unwrap_or("docking");
+    let is_per_world_stance =
+        stored.get("quantifiers").and_then(Tree::as_str) == Some("forall-loads-exists-stance");
     let included = stored
         .get("included")
         .and_then(Tree::as_array)
@@ -2129,8 +2175,13 @@ fn mission_separate(
                     arr([text("P_x"), text("P_y")]),
                 ),
             ];
-            if let Some(witnesses) = cell.get("per_load_witnesses") {
-                entries.push(("per_load_witnesses".to_owned(), witnesses.clone()));
+            if is_per_world_stance {
+                entries.push((
+                    "per_load_witnesses".to_owned(),
+                    cell.get("per_load_witnesses")
+                        .cloned()
+                        .unwrap_or(Tree::Null),
+                ));
             } else {
                 entries.push((
                     "witness_half_width_m".to_owned(),

@@ -90,13 +90,18 @@ pub(super) struct Evaluation {
     pub digest: Blake3,
 }
 
+pub(super) enum EvaluateOutcome {
+    Completed(Evaluation),
+    Stopped { completed_worlds: u32 },
+}
+
 pub(super) fn evaluate(
     cx: &DispatchCx,
     fixture: &Fixture,
     seed: u64,
     worlds: u32,
     run_id: &str,
-) -> Result<Evaluation, HandlerFault> {
+) -> Result<EvaluateOutcome, HandlerFault> {
     let stance = fixture
         .terrain()
         .map(|_| Stance::new(fixture))
@@ -122,7 +127,9 @@ pub(super) fn evaluate(
     path.str(run_id);
     for world in 0..worlds {
         if cx.is_cancelled() {
-            return Err(unmapped(format!("cancelled before fixture world {world}")));
+            return Ok(EvaluateOutcome::Stopped {
+                completed_worlds: world,
+            });
         }
         let addr = WorldAddr::recorded(seed, world, 0);
         let trial = run(fixture, stance.as_ref(), addr)?;
@@ -177,9 +184,9 @@ pub(super) fn evaluate(
     if card.total_episodes != worlds as usize || card.total_infeasible != 0 {
         return Err(unmapped("invalid fixture scorecard denominator"));
     }
-    Ok(Evaluation {
+    Ok(EvaluateOutcome::Completed(Evaluation {
         episodes,
         card,
         digest: path.finish_digest(),
-    })
+    }))
 }

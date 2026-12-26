@@ -33,8 +33,8 @@ use frob_fsim::referee::scene::{
 use frob_fsim::referee::{Rational, RefereeRefusal, RefereeRefusalKind};
 
 use super::referee::{
-    Begun, Produced, RunIdentity, bad_input, begin, chunk_ranges, exact_fraction, foundation_pin,
-    peek_existing, reduced, steps_of,
+    Begun, Produced, RunIdentity, bad_input, begin, chunk_ranges, exact_fraction, finish_outcome,
+    foundation_pin, peek_existing, reduced, steps_of,
 };
 use super::stack_guard::{num, object, text, unmapped};
 use super::{HandlerFault, argument_fields, refused};
@@ -252,6 +252,14 @@ fn finish_scene(
     req: &ResolvedRequest,
     checked: CheckedScene,
 ) -> Result<Envelope, HandlerFault> {
+    finish_outcome(cx, finish_scene_inner(cx, req, checked))
+}
+
+fn finish_scene_inner(
+    cx: &DispatchCx,
+    req: &ResolvedRequest,
+    checked: CheckedScene,
+) -> Result<Envelope, HandlerFault> {
     let CheckedScene {
         design,
         document,
@@ -302,7 +310,7 @@ fn finish_scene(
         seed,
         stack: BUILT_UNDER,
     };
-    let record = match begin(req, &ledger, &run)? {
+    let record = match begin(cx, req, &ledger, &run)? {
         Begun::New(record) => record,
         Begun::Replayed(envelope) => return Ok(*envelope),
     };
@@ -324,6 +332,9 @@ fn finish_scene(
     let mut completed = 0;
     let mut final_digest = String::new();
     for (index, (begin, end)) in chunk_ranges(steps).enumerate() {
+        if cx.admission_expired() {
+            break;
+        }
         for i in begin..end {
             let step = scene.step(&control, h).map_err(|mut r| {
                 r.reason = format!("step {} of {steps}: {}", i + 1, r.reason);
@@ -355,6 +366,16 @@ fn finish_scene(
         if cx.is_cancelled() {
             break;
         }
+    }
+    if cx.admission_expired() {
+        return record.budget_stop(
+            cx,
+            req,
+            &run,
+            trace,
+            m0::unix_ms(),
+            u64::try_from(completed).unwrap_or(0),
+        );
     }
     let cancelled = completed < steps;
     let wall_s = clock.elapsed().as_secs_f64();
@@ -533,7 +554,7 @@ fn finish_scene(
     };
     let run_id = format!("r:{}", run.digest);
     let row = |state: &str| manifest.run_row(&run_id, state);
-    record.commit(req, &run, produced, row, |recorded| {
+    record.commit(cx, req, &run, produced, row, |recorded| {
         object([
             ("run", text(&run_id)),
             ("trace", text(trace)),

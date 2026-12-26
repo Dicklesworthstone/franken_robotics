@@ -44,10 +44,16 @@ artifacts_supplied=0
 log_dir=""
 log_dir_supplied=0
 parse_err=""
-extra_args=()
+orig_args=("$@")
 usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+is_wrapper_flag() {
+  case "$1" in
+    --*|-h) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 need_val() {
-  if [ "$#" -lt 2 ]; then
+  if [ "$#" -lt 2 ] || is_wrapper_flag "$2"; then
     [ -n "$parse_err" ] || parse_err="$1 requires a value"
     return 1
   fi
@@ -55,16 +61,20 @@ need_val() {
 }
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --root) need_val "$@" || break; root_arg="$2"; shift 2 ;;
-    --jobs) need_val "$@" || break; jobs="$2"; shift 2 ;;
-    --timeout) need_val "$@" || break; timeout_s="$2"; shift 2 ;;
-    --known) need_val "$@" || break; known="$2"; shift 2 ;;
-    --artifacts) need_val "$@" || break; artifacts="$2"; artifacts_supplied=1; shift 2 ;;
-    --log-dir) need_val "$@" || break; log_dir="$2"; log_dir_supplied=1; shift 2 ;;
+    --root) need_val "$@" || { shift; continue; }; root_arg="$2"; shift 2 ;;
+    --jobs) need_val "$@" || { shift; continue; }; jobs="$2"; shift 2 ;;
+    --timeout) need_val "$@" || { shift; continue; }; timeout_s="$2"; shift 2 ;;
+    --known) need_val "$@" || { shift; continue; }; known="$2"; shift 2 ;;
+    --artifacts) need_val "$@" || { shift; continue; }; artifacts="$2"; artifacts_supplied=1; shift 2 ;;
+    --log-dir)
+      need_val "$@" || { shift; continue; }
+      if [ "$log_dir_supplied" -eq 1 ]; then
+        [ -n "$parse_err" ] || parse_err="--log-dir must not be repeated"
+      fi
+      log_dir="$2"; log_dir_supplied=1; shift 2 ;;
     -h|--help) usage ;;
     *)
       [ -n "$parse_err" ] || parse_err="unknown argument $1"
-      extra_args+=("$1")
       shift
       ;;
   esac
@@ -73,32 +83,17 @@ done
 target="${CARGO_TARGET_DIR:-$(frob_target_dir test-product)}"
 planted_target="${FROB_PLANTED_TARGET_DIR:-${target}/planted}"
 if [ -n "$parse_err" ]; then
-  if [ "$log_dir_supplied" -eq 0 ] || [ -n "$log_dir" ]; then
-    cand_log_dir="$log_dir"
-    [ -n "$cand_log_dir" ] || cand_log_dir="${target}/test-product-logs"
-    cand_check="$cand_log_dir"
-    while [ "$cand_check" != "/" ] && [ "${cand_check%/}" != "$cand_check" ]; do
-      cand_check="${cand_check%/}"
-    done
-    if [ ! -L "$cand_check" ] && [ -d "$cand_log_dir" ] && [ -e "${cand_check}/summary.json" ] && [ ! -L "${cand_check}/summary.json" ]; then
-      python3 -B -c '
+  python3 -B -c '
 import sys
-from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import test_product_run as tpr
-protected = []
-for p in sys.argv[3:]:
-    if p:
-        protected.append(("argument", Path(p)))
-        if p.startswith("--") and "=" in p:
-            val = p.split("=", 1)[1]
-            if val:
-                protected.append(("argument", Path(val)))
-tpr._invalidate_existing_summary(Path(sys.argv[2]), protected, "RUN INCOMPLETE: invalid wrapper arguments")
-' "${SCRIPT_DIR}/lib" "${cand_check}/summary.json" "$known" "$artifacts" "$root_arg" \
-        ${extra_args[@]+"${extra_args[@]}"} || true
-    fi
-  fi
+tpr._invalidate_on_parse_error(
+    sys.argv[3:],
+    default_log_dir=sys.argv[2],
+    reason="RUN INCOMPLETE: invalid wrapper arguments",
+)
+' "${SCRIPT_DIR}/lib" "${target}/test-product-logs" \
+    ${orig_args[@]+"${orig_args[@]}"} || true
   printf 'test_product: %s\n' "$parse_err" >&2
   usage
 fi
@@ -108,21 +103,6 @@ if [ "$log_dir_supplied" -eq 1 ] && [ -z "$log_dir" ]; then
   exit 2
 fi
 [ -n "$log_dir" ] || log_dir="${target}/test-product-logs"
-log_dir_check="$log_dir"
-while [ "$log_dir_check" != "/" ] && [ "${log_dir_check%/}" != "$log_dir_check" ]; do
-  log_dir_check="${log_dir_check%/}"
-done
-if [ -L "$log_dir_check" ]; then
-  printf 'test_product: --log-dir (%s) must not be a symlink\n' "$log_dir" >&2
-  exit 2
-fi
-if [ -e "$log_dir" ] && [ ! -d "$log_dir" ]; then
-  printf 'test_product: --log-dir (%s) exists and is not a directory\n' "$log_dir" >&2
-  exit 2
-fi
-mkdir -p "$log_dir" || exit 2
-# Resolve paths that will also be used by the build subshell after it changes directory.
-log_dir="$(cd "$log_dir" && pwd -P)" || exit 2
 summary="${log_dir}/summary.json"
 prepare=reuse
 if [ "$artifacts_supplied" -eq 0 ]; then
@@ -130,7 +110,8 @@ if [ "$artifacts_supplied" -eq 0 ]; then
   prepare=build
 fi
 
-# Invalidate the previous summary and check inputs before preflight or any cargo invocation.
+# Validate --log-dir (including intermediate symlinks), invalidate the previous summary,
+# and check inputs before creating directories, preflight, or any cargo invocation.
 python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -140,10 +121,17 @@ sys.exit(tpr.main(sys.argv[3:], prepare=sys.argv[2]))
   --summary="$summary" --root="$root_arg" --jobs="$jobs" --timeout="$timeout_s" \
   --known="$known" --artifacts="$artifacts" --log-dir="$log_dir" || exit 2
 
-root="$(cd "$root_arg" && pwd -P)" || exit 2
-mkdir -p "$target" "$planted_target" || exit 2
-_target_real="$(cd "$target" && pwd -P)" || exit 2
-_planted_real="$(cd "$planted_target" && pwd -P)" || exit 2
+# Resolve paths that will also be used by the build subshell after it changes directory.
+log_dir="$(cd -- "$log_dir" && pwd -P)" || exit 2
+summary="${log_dir}/summary.json"
+if [ "$artifacts_supplied" -eq 0 ]; then
+  artifacts="${log_dir}/artifacts.json"
+fi
+
+root="$(cd -- "$root_arg" && pwd -P)" || exit 2
+mkdir -p -- "$target" "$planted_target" || exit 2
+_target_real="$(cd -- "$target" && pwd -P)" || exit 2
+_planted_real="$(cd -- "$planted_target" && pwd -P)" || exit 2
 if [ "$_planted_real" = "$_target_real" ]; then
   printf 'test_product: FROB_PLANTED_TARGET_DIR (%s) must not equal the product target directory (%s)\n' \
     "$planted_target" "$target" >&2

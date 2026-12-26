@@ -34,6 +34,7 @@ Exit status: 0 when nothing failed or was not run except what the known list nam
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
 import os
@@ -101,6 +102,7 @@ class _ProcResult:
     stopped_by: int | None = None
     timed_out: bool = False
     start_error: OSError | None = None
+    started: bool = False
 
 
 def _terminate_and_reap(proc: subprocess.Popen) -> int | None:
@@ -152,9 +154,14 @@ try:
     for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.SIG_DFL)
+    if os.write(report, b"+") != 1:
+        raise OSError(errno.EIO, "short envelope launch marker write")
     os.execvp(sys.argv[4], sys.argv[4:])
 except OSError as exc:
-    os.write(report, f"{exc.errno or errno.EIO}:{exc.strerror}".encode()[:512])
+    try:
+        os.write(report, f"{exc.errno or errno.EIO}:{exc.strerror}".encode()[:512])
+    except OSError:
+        pass
     sys.exit(126)
 """
 
@@ -192,6 +199,44 @@ def _spawn_group(cmd: list[str], env: dict[str, str], **kwargs) -> tuple[subproc
     return proc, errors
 
 
+def _read_spawn_error(errors: int | None, prog: str) -> tuple[bool, OSError | None]:
+    """Decode _REGISTER_AND_EXEC's non-blocking report pipe into `(launched, start_error)`.
+
+    In standalone mode (`errors is None`), Popen's own exec-pipe already proved exec succeeded.
+    Under outer envelope registration, `_REGISTER_AND_EXEC` writes a single pre-exec `b"+"`
+    byte only after registering its PGID and immediately before `os.execvp`; any trailing
+    `<errno>:<strerror>` bytes report registration or `os.execvp` failure, and an empty pipe
+    means the bootstrap process died before reaching `os.execvp`.
+    """
+    if errors is None:
+        return True, None
+    # Never wait for EOF from an unrelated concurrent fork.
+    chunks: list[bytes] = []
+    total = 0
+    while total < 1024:
+        try:
+            chunk = os.read(errors, 1024 - total)
+        except BlockingIOError:
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    detail = b"".join(chunks)
+    if not detail:
+        return False, None
+    if detail.startswith(b"+"):
+        detail = detail[1:]
+        if not detail:
+            return True, None
+    number, _, reason = detail.partition(b":")
+    try:
+        err_no = int(number)
+    except ValueError:
+        err_no = errno.EIO
+    return False, OSError(err_no, reason.decode(errors="replace"), prog)
+
+
 def _run_process(
     cmd: list[str],
     *,
@@ -204,7 +249,7 @@ def _run_process(
     """Run one isolated group, observing _STOP before spawn and throughout wait."""
     sig = _stop_signal()
     if sig is not None:
-        return _ProcResult(returncode=None, stopped_by=sig)
+        return _ProcResult(returncode=None, stopped_by=sig, started=False)
     try:
         proc, errors = _spawn_group(
             cmd,
@@ -215,7 +260,7 @@ def _run_process(
             stderr=stderr,
         )
     except OSError as e:
-        return _ProcResult(returncode=None, start_error=e)
+        return _ProcResult(returncode=None, start_error=e, started=False)
 
     deadline = time.monotonic() + timeout
     try:
@@ -223,24 +268,27 @@ def _run_process(
             sig = _stop_signal()
             if sig is not None:
                 rc = _terminate_and_reap(proc)
-                return _ProcResult(returncode=rc, stopped_by=sig)
+                launched, _ = _read_spawn_error(errors, cmd[0])
+                return _ProcResult(returncode=rc, stopped_by=sig, started=launched)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 _terminate_and_reap(proc)
-                return _ProcResult(returncode=None, timed_out=True)
+                launched, spawn_err = _read_spawn_error(errors, cmd[0])
+                if spawn_err is not None:
+                    return _ProcResult(returncode=None, start_error=spawn_err, started=False)
+                return _ProcResult(returncode=None, timed_out=True, started=launched)
             try:
                 rc = proc.wait(timeout=min(remaining, _STOP_POLL_S))
-                if errors is not None:
-                    # Never wait for EOF from an unrelated concurrent fork.
-                    try:
-                        detail = os.read(errors, 512)
-                    except BlockingIOError:
-                        detail = b""
-                    if detail:
-                        number, _, reason = detail.partition(b":")
-                        error = OSError(int(number), reason.decode(errors="replace"), cmd[0])
-                        return _ProcResult(returncode=None, start_error=error)
-                return _ProcResult(returncode=rc)
+                launched, spawn_err = _read_spawn_error(errors, cmd[0])
+                if spawn_err is not None:
+                    return _ProcResult(returncode=None, start_error=spawn_err, started=False)
+                if not launched and rc >= 0:
+                    return _ProcResult(
+                        returncode=None,
+                        start_error=OSError(errno.EIO, f"bootstrap exited {rc} before exec", cmd[0]),
+                        started=False,
+                    )
+                return _ProcResult(returncode=rc, started=launched)
             except subprocess.TimeoutExpired:
                 continue
     except BaseException:
@@ -293,6 +341,7 @@ class TestOutcome:
     seconds: float = 0.0
     log: str = ""
     known_matchable: bool = False  # True only on positive evidence that `test` itself failed
+    executed: bool = False  # True only when the test actually launched and attempted execution
 
 
 def parse_package_id(pid: str) -> tuple[str, str]:
@@ -397,8 +446,42 @@ def _paths_conflict(out_path: Path, in_path: Path) -> bool:
     return out_parent_real in (in_real, in_parent_real) or in_parent_real == out_real
 
 
+def _is_darwin_root_link(path: Path) -> bool:
+    return sys.platform == "darwin" and path in (Path("/tmp"), Path("/var"), Path("/etc"))
+
+
+def _check_no_symlink_components(path: Path, label: str) -> None:
+    """Refuse symlinks at any component along path (allowing only macOS root /tmp, /var, /etc)."""
+    raw_parts = path.parts
+    if not raw_parts:
+        return
+    if path.is_absolute():
+        cur = Path(raw_parts[0])
+        rest = raw_parts[1:]
+    else:
+        cur = Path(".")
+        rest = raw_parts
+    for idx, part in enumerate(rest):
+        if part in ("", "."):
+            continue
+        cur = cur / part
+        if _is_darwin_root_link(cur):
+            continue
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            if ".." in rest[idx + 1:]:
+                raise ValueError(f"{label} ({path}) traverses '..' past missing component ({cur})") from None
+            return
+        except OSError as e:
+            raise ValueError(f"cannot inspect {label} ({path}): {e}") from e
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"{label} ({path}) must not traverse symlink ({cur})")
+
+
 def _check_output_dir(path: Path, label: str) -> None:
-    """Refuse symlinks and non-directory paths for an output directory."""
+    """Refuse symlinks (including intermediate components) and non-directory paths for an output directory."""
+    _check_no_symlink_components(path, label)
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -416,12 +499,13 @@ def _check_output_target(
     label: str,
     inputs: list[tuple[str, Path | None]],
 ) -> None:
-    """Refuse conflicting paths, symlinks, and non-regular output targets before any write."""
+    """Refuse conflicting paths, symlinks (including intermediate), and non-regular output targets before any write."""
     for in_label, in_path in inputs:
         if in_path is not None and _paths_conflict(path, in_path):
             raise ValueError(f"{label} ({path}) conflicts with {in_label} ({in_path})")
+    _check_no_symlink_components(path, label)
     parent = path.parent
-    if parent != Path(".") and not (sys.platform == "darwin" and parent in (Path("/tmp"), Path("/var"))):
+    if parent != Path(".") and not _is_darwin_root_link(parent):
         _check_output_dir(parent, f"{label} directory")
     try:
         st = os.lstat(path)
@@ -491,10 +575,20 @@ def _write_summary(
     payload: dict[str, object],
     *,
     protected: frozenset[tuple[int, int]] = frozenset(),
-) -> None:
-    data = json.dumps(payload, indent=1) + "\n"
+    stop_unexpected: list[str] | None = None,
+) -> int | None:
+    """Write summary JSON safely via _output_fd; when stop_unexpected is given, fold any
+    already-latched stop signal into payload before writing so no transient green summary hits disk."""
+    recorded: int | None = None
     with open(path, "w", encoding="utf-8", opener=partial(_output_fd, protected=protected)) as out:
+        if stop_unexpected is not None:
+            sig = _stop_signal()
+            if sig is not None:
+                recorded = sig
+                stop_unexpected.append(f"RUN STOPPED BY SIGNAL {sig}")
+        data = json.dumps(payload, indent=1) + "\n"
         out.write(data)
+    return recorded
 
 
 def _capture_stream(out_path_str: str, protected_strs: list[str]) -> int:
@@ -550,60 +644,102 @@ def _invalidate_existing_summary(
         return
 
 
-def _invalidate_on_parse_error(raw_argv: list[str]) -> None:
-    """Invalidate a pre-existing summary on CLI parse errors without creating or clobbering files."""
+_CLI_FLAGS = frozenset({
+    "--artifacts", "--root", "--known", "--jobs", "--timeout", "--log-dir", "--summary", "-h", "--help",
+})
+
+
+def _is_cli_flag(tok: str) -> bool:
+    return tok in ("-h", "--help") or tok.startswith("--")
+
+
+def _invalidate_on_parse_error(
+    raw_argv: list[str],
+    *,
+    default_log_dir: str | None = None,
+    reason: str = "RUN INCOMPLETE: invalid runner arguments",
+) -> None:
+    """Invalidate pre-existing summaries on CLI parse errors without creating or clobbering files."""
     if "-h" in raw_argv or "--help" in raw_argv:
         return
-    known_flags = frozenset({
-        "--artifacts", "--root", "--known", "--jobs", "--timeout", "--log-dir", "--summary", "-h", "--help",
-    })
-    summary_raw: str | None = None
-    summary_indices: set[int] = set()
-    log_dir_raw: str | None = None
+    summary_vals: list[tuple[int, str]] = []
+    log_dir_supplied = False
+    log_dir_cands: list[str] = []
+    flag_indices: set[int] = set()
     i = 0
     while i < len(raw_argv):
         tok = raw_argv[i]
-        if tok == "--summary" and i + 1 < len(raw_argv):
-            summary_raw = raw_argv[i + 1]
-            summary_indices = {i, i + 1}
-            i += 2
-            continue
-        if tok.startswith("--summary="):
-            summary_raw = tok.split("=", 1)[1]
-            summary_indices = {i}
+        if tok == "--summary":
+            flag_indices.add(i)
+            if i + 1 < len(raw_argv) and not _is_cli_flag(raw_argv[i + 1]):
+                summary_vals.append((i + 1, raw_argv[i + 1]))
+                i += 2
+                continue
             i += 1
             continue
-        if tok == "--log-dir" and i + 1 < len(raw_argv):
-            log_dir_raw = raw_argv[i + 1]
-            i += 2
+        if tok.startswith("--summary="):
+            summary_vals.append((i, tok.split("=", 1)[1]))
+            i += 1
+            continue
+        if tok == "--log-dir":
+            flag_indices.add(i)
+            if i + 1 < len(raw_argv) and not _is_cli_flag(raw_argv[i + 1]):
+                log_dir_supplied = True
+                log_dir_cands.append(raw_argv[i + 1])
+                i += 2
+                continue
+            i += 1
             continue
         if tok.startswith("--log-dir="):
-            log_dir_raw = tok.split("=", 1)[1]
+            log_dir_supplied = True
+            log_dir_cands.append(tok.split("=", 1)[1])
             i += 1
             continue
         i += 1
-    if not summary_raw:
-        return
-    summary_path = Path(summary_raw)
-    if log_dir_raw:
-        log_dir_path = Path(log_dir_raw)
-        if log_dir_path.is_symlink() and (summary_path == log_dir_path or log_dir_path in summary_path.parents):
-            return
-    protected_paths: list[tuple[str, Path | None]] = []
-    for idx, tok in enumerate(raw_argv):
-        if idx in summary_indices or tok in known_flags:
-            continue
-        if tok.startswith("--") and "=" in tok:
-            flag, val = tok.split("=", 1)
-            if flag == "--summary" and val == summary_raw:
+
+    targets: list[Path] = []
+    if default_log_dir is None:
+        for _idx, val in summary_vals:
+            if not val:
                 continue
-            if val:
-                protected_paths.append((flag, Path(val)))
-        elif tok:
-            if idx > 0 and raw_argv[idx - 1] == "--summary" and tok == summary_raw:
+            sp = Path(val)
+            if any(
+                Path(ld).is_symlink() and (sp == Path(ld) or Path(ld) in sp.parents)
+                for ld in log_dir_cands if ld
+            ):
                 continue
-            protected_paths.append(("argument", Path(tok)))
-    _invalidate_existing_summary(summary_path, protected_paths, "RUN INCOMPLETE: invalid runner arguments")
+            targets.append(sp)
+    else:
+        cand_dirs = log_dir_cands if log_dir_supplied else ([default_log_dir] if default_log_dir else [])
+        for cand_raw in cand_dirs:
+            if not cand_raw:
+                continue
+            cand_dir = Path(cand_raw)
+            try:
+                _check_output_dir(cand_dir, "--log-dir")
+                st = os.lstat(cand_dir)
+            except (OSError, ValueError):
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            targets.append(cand_dir / "summary.json")
+
+    for summary_path in targets:
+        skip_indices = set(flag_indices)
+        for idx, val in summary_vals:
+            if val and not Path(val).is_symlink() and _paths_conflict(summary_path, Path(val)):
+                skip_indices.add(idx)
+        protected_paths: list[tuple[str, Path | None]] = []
+        for idx, tok in enumerate(raw_argv):
+            if idx in skip_indices or tok in _CLI_FLAGS:
+                continue
+            if tok.startswith("--") and "=" in tok:
+                flag, val = tok.split("=", 1)
+                if val:
+                    protected_paths.append((flag, Path(val)))
+            elif tok:
+                protected_paths.append(("argument", Path(tok)))
+        _invalidate_existing_summary(summary_path, protected_paths, reason)
 
 
 def read_known(
@@ -876,7 +1012,7 @@ def run_test_guarded(b: Binary, test: str, base_env: dict[str, str], timeout: fl
     try:
         return run_test(b, test, base_env, timeout, log_dir, protected)
     except Exception as e:  # noqa: BLE001 - one test's runner error must not lose every other result
-        return TestOutcome(b, test, "not-run", f"runner error: {type(e).__name__}: {e}")
+        return TestOutcome(b, test, "not-run", f"runner error: {type(e).__name__}: {e}", executed=False)
 
 
 def safe_name(s: str) -> str:
@@ -888,7 +1024,7 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
     log = log_dir / safe_name(b.key.replace("/", "__")) / (safe_name(test) + ".log")
     sig = _stop_signal()
     if sig is not None:
-        return TestOutcome(b, test, "not-run", f"run stopped by signal {sig}", log=str(log))
+        return TestOutcome(b, test, "not-run", f"run stopped by signal {sig}", log=str(log), executed=False)
     if log.parent.is_symlink():
         raise OSError(f"test log directory ({log.parent}) must not be a symlink")
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -907,15 +1043,15 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
             timeout=timeout,
         )
     if res.start_error is not None:
-        return TestOutcome(b, test, "not-run", f"could not start: {res.start_error}", log=str(log))
+        return TestOutcome(b, test, "not-run", f"could not start: {res.start_error}", log=str(log), executed=False)
     secs = time.monotonic() - start
     if res.stopped_by is not None:
         return TestOutcome(b, test, "not-run", f"run stopped by signal {res.stopped_by}",
-                           seconds=secs, log=str(log))
+                           seconds=secs, log=str(log), executed=res.started)
     rc = res.returncode
     reason = f"timed out after {timeout:.0f} s" if res.timed_out else ""
     text = log.read_text(errors="replace")
-    o = TestOutcome(b, test, "passed", "", "", secs, str(log))
+    o = TestOutcome(b, test, "passed", "", "", secs, str(log), executed=res.started)
     if rc is None:
         o.status, o.reason = "not-run", reason
         if parse_output(text)[3]:
@@ -932,7 +1068,7 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
         if not parsed.saw_result:
             o.status, o.reason = "not-run", f"exited {rc} before printing a result line"
         elif parsed.passed == 0 and parsed.failed == 0 and not parsed.started_tests and not parsed.failures:
-            o.status, o.reason = "not-run", "ran no test"
+            o.status, o.reason, o.executed = "not-run", "ran no test", False
         elif parsed.failed or parsed.failures or "FAILED" in parsed.result_statuses:
             if test not in parsed.failures:
                 reported = list(parsed.failures) or parsed.started_tests or ["<none>"]
@@ -1033,10 +1169,10 @@ def _evaluate_run(
         raw_results = by_key.get(k, [])
         if p.reason:
             status[k] = "not-run"
+            not_executed_binaries += 1
             if not p.reason.startswith("skipped"):
                 unexpected.append(f"NOT RUN {k}: {p.reason}")
             else:
-                not_executed_binaries += 1
                 if k in known:
                     unexpected.append(f"KNOWN LIST known names {k}, which is also skipped")
                 if k in alone:
@@ -1070,15 +1206,23 @@ def _evaluate_run(
             for test in p.tests:
                 obs = by_test.get(test, [])
                 if not obs:
-                    plan_outcomes.append(TestOutcome(p.binary, test, "not-run", "missing test outcome"))
+                    plan_outcomes.append(
+                        TestOutcome(p.binary, test, "not-run", "missing test outcome", executed=False)
+                    )
                 elif len(obs) == 1:
-                    executed_here += 1
+                    if obs[0].executed:
+                        executed_here += 1
                     plan_outcomes.append(obs[0])
                 else:
-                    executed_here += 1
+                    any_executed = any(o.executed for o in obs)
+                    if any_executed:
+                        executed_here += 1
                     name = f"{k} {test}" if test else k
                     plan_outcomes.append(
-                        TestOutcome(p.binary, test, "not-run", f"duplicate outcomes ({len(obs)})")
+                        TestOutcome(
+                            p.binary, test, "not-run", f"duplicate outcomes ({len(obs)})",
+                            executed=any_executed,
+                        )
                     )
                     for o in obs:
                         if o.status == "failed":
@@ -1145,15 +1289,15 @@ def _parse_nonempty_path(raw: str | None, label: str) -> Path | None:
 
 def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
     """The shell wrapper calls the same validation before its build or artifact reuse."""
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False)
     ap.add_argument("--artifacts", required=True, help="cargo --message-format=json output")
     ap.add_argument("--root", required=True, help="workspace root (for .cargo/config.toml)")
     ap.add_argument("--known", default=None)
     # Defer conversion until a previous summary is no longer visible as a pass.
     ap.add_argument("--jobs", default="8")
     ap.add_argument("--timeout", default="1800", help="seconds per test")
-    ap.add_argument("--log-dir", required=True)
-    ap.add_argument("--summary", default=None, help="write a JSON summary here")
+    ap.add_argument("--log-dir", action="append", required=True)
+    ap.add_argument("--summary", action="append", default=None, help="write a JSON summary here")
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
         args = ap.parse_args(raw_argv)
@@ -1168,6 +1312,13 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         signal.signal(signum, _stop)
 
     try:
+        if len(args.log_dir) > 1 or (args.summary is not None and len(args.summary) > 1):
+            _invalidate_on_parse_error(raw_argv)
+            if args.summary is not None and len(args.summary) > 1:
+                raise ValueError("--summary must not be repeated")
+            raise ValueError("--log-dir must not be repeated")
+        args.log_dir = args.log_dir[0]
+        args.summary = args.summary[0] if args.summary is not None else None
         summary_path = _parse_nonempty_path(args.summary, "--summary")
         raw_log_dir = Path(args.log_dir) if args.log_dir else None
         if summary_path is not None:
@@ -1285,8 +1436,14 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
     count = lambda s: sum(1 for v in status.values() if v == s)
     tests = lambda s: sum(1 for o in outcomes if o.status == s)
     alone_ran = sorted(
-        f"{b.key} {t}: {alone[b.key][t]}"
-        for b, t in alone_units
+        f"{o.binary.key} {o.test}: {alone[o.binary.key][o.test]}"
+        for o in outcomes
+        if o.executed and o.test in alone.get(o.binary.key, {})
+    )
+    rows_ran = sorted(
+        f"{o.binary.key}: {rows[o.binary.key]}"
+        for o in outcomes
+        if o.executed and o.binary.key in rows and not o.binary.harness
     )
     if recorded_sig is None:
         recorded_sig = _stop_signal()
@@ -1301,7 +1458,7 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         "not_run": count("not-run"),
         "skipped": sorted(f"{k}: {r}" for k, r in skips.items() if k in status),
         "alone": alone_ran,
-        "rows_only": sorted(f"{k}: {r}" for k, r in rows.items() if k in status),
+        "rows_only": rows_ran,
         "tests_passed": tests("passed"),
         "tests_failed": tests("failed"),
         "tests_not_run": tests("not-run"),
@@ -1351,14 +1508,22 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
     if summary_path is not None:
         try:
-            _write_summary(summary_path, summary, protected=protected_inputs)
+            write_sig = _write_summary(
+                summary_path,
+                summary,
+                protected=protected_inputs,
+                stop_unexpected=unexpected if recorded_sig is None else None,
+            )
+            if write_sig is not None:
+                recorded_sig = write_sig
         except (OSError, ValueError) as e:
             print(f"test_product: {e}", file=sys.stderr)
             return 2
     final_sig = _stop_signal()
     if final_sig is not None:
         if recorded_sig is None:
-            unexpected.append(f"RUN STOPPED BY SIGNAL {final_sig}")
+            recorded_sig = final_sig
+            unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
             if summary_path is not None:
                 try:
                     _write_summary(summary_path, summary, protected=protected_inputs)

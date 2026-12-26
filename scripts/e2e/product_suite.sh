@@ -87,4 +87,7 @@ export PRODUCT_SUITE_SLEEP_S=60
 run slow 1 --artifacts "$artifacts" --known "$lists/known" --timeout 3
 unset PRODUCT_SUITE_SLEEP_S
 e2e_assert_eq timeout_not_run "$(has "$E2E_LAST_STDOUT" 'NOT RUN alpha/lib tests::adds: timed out')" 1
+e2e_metric slow_binaries_run "$(summary slow binaries_run)" count '==' 2
+e2e_metric slow_passed "$(summary slow passed)" count '==' 0
+e2e_metric slow_not_run "$(summary slow not_run)" count '==' 2
 e2e_metric wall_seconds "$(( $(date +%s) - start ))" s --observe

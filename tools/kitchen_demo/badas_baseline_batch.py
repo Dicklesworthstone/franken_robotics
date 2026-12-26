@@ -291,9 +291,16 @@ def main():
                     partial.rename(out)
                     sys.stderr.write(result.stderr.decode(errors="replace"))
             return
+        planned_stems: dict[str, list[str]] = {}
+        for name, _robot, _seed, stem in cells(plan):
+            planned_stems.setdefault(name, []).append(stem)
         reports = {}
         for spec in plan["selection"]["arms"]:
-            scores = sorted(args.dir.glob(f"{spec['name']}.*.chunk*.scores.jsonl"))
+            scores = sorted(
+                path
+                for stem in planned_stems.get(spec["name"], [])
+                for path in args.dir.glob(f"{stem}.chunk*.scores.jsonl")
+            )
             if not scores:
                 continue
             rows = eye.scored(scores)

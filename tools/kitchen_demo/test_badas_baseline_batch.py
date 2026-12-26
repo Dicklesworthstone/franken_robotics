@@ -1,4 +1,7 @@
+import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -166,3 +169,42 @@ class SeededFamilyTests(unittest.TestCase):
             path.write_text('{"stem": \n')
             with self.assertRaisesRegex(ValueError, "exclusions.jsonl:1"):
                 batch.read_jsonl(path)
+
+    def test_report_cli_scopes_score_chunks_to_planned_cells_in_shared_dir(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            plan_doc = plan(
+                robots=["optimus"],
+                arms=[("observe", 1)],
+                seeds=[1],
+            )
+            plan_path = root / "plan.json"
+            plan_bytes = json.dumps(plan_doc).encode("utf-8")
+            plan_path.write_bytes(plan_bytes)
+            plan_sha = hashlib.sha256(plan_bytes).hexdigest()
+
+            def score_row(robot: str, seed: int) -> str:
+                row = dict(scored(robot, 32, 0.4, 0.9), patrol_seed=seed, patrol_family_sha256="a" * 64)
+                return json.dumps(row)
+
+            # Planned chunk for plan.json (optimus-01, seed 1)
+            (root / "observe.optimus-01.s1.chunk000.scores.jsonl").write_text(
+                score_row("optimus-01", 1) + "\n", encoding="utf-8"
+            )
+            # Unplanned sibling chunks sharing the same --dir (extra seed 2 + extra robot g1-01)
+            (root / "observe.optimus-01.s2.chunk000.scores.jsonl").write_text(
+                score_row("optimus-01", 2) + "\n", encoding="utf-8"
+            )
+            (root / "observe.g1-01.s1.chunk000.scores.jsonl").write_text(
+                score_row("g1-01", 1) + "\n", encoding="utf-8"
+            )
+
+            proc = subprocess.run(
+                [sys.executable, str(Path(batch.__file__)), "report",
+                 "--plan", str(plan_path), "--plan-sha256", plan_sha, "--dir", str(root)],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report_doc = json.loads((root / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report_doc["arms"]["observe"]["windows"], 1)
+            self.assertEqual(report_doc["arms"]["observe"]["planned_kitchens"], 1)

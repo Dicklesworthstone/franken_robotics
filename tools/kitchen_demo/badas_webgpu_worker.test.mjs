@@ -9,6 +9,11 @@ import {
   clipBlake3,
   validateManifest,
 } from '../../web/static/kitchen/badas_webgpu_worker.mjs';
+import {
+  adapterSupportsSgmF32,
+  layerPackedBytes,
+  prepareWgslPredictor,
+} from '../../web/static/kitchen/badas_wgsl_engine.mjs';
 import { encodeClip } from './badas_pipe.mjs';
 
 const rgb = Buffer.alloc(256 * 256 * 3, 37);
@@ -457,4 +462,68 @@ test('sensor-speed stopping integration, chosen-mode controls, latent RMS and ol
   assert.equal(p.latent_norm, p.latent_delta);
   assert.throws(() => decodeHeads({ ...heads, risk_logit: [NaN] }, 0.1), /Invalid checkpoint/);
   assert.throws(() => validateManifest({ schema: 'arbitrary' }), /released FP32/);
+});
+
+test('prepareWgslPredictor falls back to portable core WebGPU when subgroup_matrix requestDevice rejects', async () => {
+  const layerBytes = layerPackedBytes(7);
+  const validManifest = {
+    bits: 7,
+    block: 128,
+    precision: 'wgsl-q7a128-f32',
+    graphs: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`layer-${i}`, { bytes: layerBytes }])),
+  };
+
+  // Case 1: Adapter advertises subgroup_matrix f32 8x8x8, but requestDevice rejects it.
+  // Must retry once with forceCore=true (no subgroup_matrix feature or 32 KiB workgroup limit).
+  const sgmCalls = [];
+  const sgmAdapter = {
+    features: new Set(['subgroups', 'chromium-experimental-subgroup-matrix']),
+    limits: {
+      maxComputeWorkgroupStorageSize: 32768,
+      maxStorageBufferBindingSize: 256 * 1024 * 1024,
+      maxBufferSize: 256 * 1024 * 1024,
+    },
+    info: {
+      subgroupMatrixConfigs: [{ componentType: 'f32', resultComponentType: 'f32', M: 8, N: 8, K: 8 }],
+    },
+    async requestDevice(opts) {
+      sgmCalls.push(opts);
+      if (opts.requiredFeatures.includes('chromium-experimental-subgroup-matrix')) {
+        throw new Error('subgroup_matrix driver refused');
+      }
+      throw new Error('core_fallback_invoked');
+    },
+  };
+  assert.equal(adapterSupportsSgmF32(sgmAdapter), true);
+  await assert.rejects(
+    prepareWgslPredictor({}, sgmAdapter, validManifest, async () => new Uint8Array(0)),
+    /core_fallback_invoked/,
+  );
+  assert.equal(sgmCalls.length, 2);
+  assert.ok(sgmCalls[0].requiredFeatures.includes('chromium-experimental-subgroup-matrix'));
+  assert.equal(sgmCalls[0].requiredLimits.maxComputeWorkgroupStorageSize, 32768);
+  assert.deepEqual(sgmCalls[1].requiredFeatures, []);
+  assert.equal(sgmCalls[1].requiredLimits.maxComputeWorkgroupStorageSize, undefined);
+
+  // Case 2 (negative control): Core-only adapter rejecting requestDevice must NOT retry redundantly.
+  const coreCalls = [];
+  const coreAdapter = {
+    features: new Set(),
+    limits: {
+      maxComputeWorkgroupStorageSize: 16384,
+      maxStorageBufferBindingSize: 128 * 1024 * 1024,
+      maxBufferSize: 128 * 1024 * 1024,
+    },
+    info: {},
+    async requestDevice(opts) {
+      coreCalls.push(opts);
+      throw new Error('core_device_refused');
+    },
+  };
+  assert.equal(adapterSupportsSgmF32(coreAdapter), false);
+  await assert.rejects(
+    prepareWgslPredictor({}, coreAdapter, validManifest, async () => new Uint8Array(0)),
+    /core_device_refused/,
+  );
+  assert.equal(coreCalls.length, 1);
 });

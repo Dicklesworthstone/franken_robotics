@@ -19,6 +19,7 @@ compile_error!(
 );
 
 pub mod actuation;
+pub mod bounds;
 pub mod convert;
 pub mod geometry;
 pub mod groups;

@@ -9,6 +9,9 @@
 
 use crate::groups::{Group, GroupAbsent};
 
+#[cfg(feature = "optimize")]
+pub mod sos;
+
 /// The airlock group represented by this module.
 pub const GROUP: Group = Group::Optimize;
 

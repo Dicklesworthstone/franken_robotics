@@ -1203,6 +1203,116 @@ fn sibling_numbers_have_rerun() {
     }
 }
 
+mod bounds_recheck {
+    use super::*;
+    use frob_conformance::counterexamples::serialize_counterexamples_file;
+    use frob_conformance::suite::FloatBoundFact;
+    use frob_core::id::hash_blob;
+
+    #[test]
+    fn float_bound_rerun_sets_flag_on_scratch_catalogue() {
+        let tmp = scratch_dir("float-bound");
+        copy_registry_tree(&real_workspace_root(), &tmp);
+        // The seeder fills in `case_supplied_by` for suppliers added since the committed run.
+        // Settle the copy first, so that every later change of the file is this test's own.
+        seed_tree(&tmp, None).expect("settle the copy");
+        let path = tmp.join(COUNTEREXAMPLES_PATH);
+        let (catalogue, _) = Counterexamples::load(&tmp).expect("catalogue");
+        let mut rows = catalogue.all().to_vec();
+        let index = rows
+            .iter()
+            .position(|r| r.slug.as_deref() == Some("suite-float-bound"))
+            .expect("CX-435");
+        let row = &mut rows[index];
+        assert_eq!(row.id, "CX-435");
+        // Isolate the synthetic starting condition even after a real rerun.
+        row.label = "FACT: synthetic N33c-45 receipt test".to_owned();
+        row.rerun = Some(false);
+        row.rerun_receipt.clear();
+        let original = row.clone();
+        let before = serialize_counterexamples_file(&rows);
+        fs::write(&path, &before).expect("scratch catalogue");
+        let control = || {
+            let (controls, _) = Controls::load(&tmp).expect("load controls");
+            controls
+                .all()
+                .iter()
+                .find(|c| c.seed == "CX-435")
+                .expect("seeded float-bound control")
+                .clone()
+        };
+        let baseline = seed_tree(&tmp, None).expect("seed obligation");
+        assert!(
+            baseline.validation.is_ok(),
+            "{:?}",
+            baseline.validation.errors
+        );
+        let prior = control();
+        assert_eq!(prior.state, ControlState::Obligation);
+
+        let one = 1_f64.to_bits();
+        let fixed = 1_f64.next_down().to_bits();
+        let receipt = format!(
+            "blake3:{}",
+            hash_blob(br#"{"bits":["3FF0000000000000","3FF0000000000000"],"synthetic":true}"#)
+                .to_hex()
+        );
+        for fact in [
+            FloatBoundFact::classify([one, fixed], [true, false], true),
+            FloatBoundFact::classify([fixed, one], [true, true], true),
+            FloatBoundFact::classify([one; 2], [true, false], true),
+            FloatBoundFact::classify([one; 2], [true; 2], false),
+        ] {
+            assert!(!fact.record(&mut rows[index], &receipt).expect("no write"));
+            assert_eq!(serialize_counterexamples_file(&rows), before);
+        }
+        assert_eq!(fs::read_to_string(&path).expect("unchanged"), before);
+        assert_eq!(
+            FloatBoundFact::classify([one, fixed], [true, false], true).label(),
+            "changed"
+        );
+        let reproduced = FloatBoundFact::classify([one; 2], [true; 2], true);
+        assert!(reproduced.record(&mut rows[index], "invalid").is_err());
+        assert_eq!(rows[index], original);
+        assert!(
+            reproduced
+                .record(&mut rows[index], &receipt)
+                .expect("record")
+        );
+        let mut expected = original;
+        expected.rerun = Some(true);
+        expected.rerun_receipt = receipt.clone();
+        assert_eq!(rows[index], expected);
+        assert!(
+            !reproduced
+                .record(&mut rows[index], &receipt)
+                .expect("repeat")
+        );
+        let other = format!("blake3:{}", hash_blob(b"different").to_hex());
+        assert!(reproduced.record(&mut rows[index], &other).is_err());
+        let after = serialize_counterexamples_file(&rows);
+        fs::write(&path, &after).expect("set scratch rerun");
+        let seeded = seed_tree(&tmp, None).expect("seed rerun");
+        assert!(seeded.validation.is_ok(), "{:?}", seeded.validation.errors);
+        let promoted = control();
+        assert_eq!(promoted.id, prior.id);
+        assert_eq!(promoted.state, ControlState::Runnable);
+        let snapshot = || {
+            [
+                COUNTEREXAMPLES_PATH,
+                CONTROLS_PATH,
+                SEED_MAP_PATH,
+                SEED_FINDINGS_PATH,
+            ]
+            .map(|file| fs::read(tmp.join(file)).expect("snapshot"))
+        };
+        let once = snapshot();
+        assert_eq!(once[0], after.as_bytes());
+        assert!(seed_tree(&tmp, None).expect("second seed").is_noop());
+        assert_eq!(snapshot(), once);
+    }
+}
+
 #[test]
 fn block_request_of_nine() {
     let ws = real_workspace_root();

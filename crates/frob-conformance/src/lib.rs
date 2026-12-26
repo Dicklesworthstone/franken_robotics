@@ -166,6 +166,7 @@ pub mod session_record;
 pub mod shield_levels;
 pub mod sibling_facts;
 pub mod status_accounting;
+pub mod suite;
 pub mod tenfold;
 pub mod thesis;
 pub mod tier_matrix;

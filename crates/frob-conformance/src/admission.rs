@@ -1449,6 +1449,26 @@ fn load_head_stack_receipt(repo_root: &Path) -> Result<(String, StackReceiptSnap
     Ok((head, decode_stack_snapshot(&bytes)?))
 }
 
+/// Compare a probe with the authenticated workspace receipt. Exactly one
+/// matching foundation row must have supplied the observed revision.
+#[cfg(feature = "gauntlet-mutations")]
+pub(crate) fn probe_stack_matches(
+    root: &Path,
+    built_under: &str,
+    foundation: &str,
+    revision: &str,
+) -> Result<bool, AdmissionError> {
+    let (head, snapshot) = load_head_stack_receipt(root)?;
+    Ok(head == built_under
+        && snapshot.require_clean().is_ok()
+        && snapshot
+            .siblings
+            .iter()
+            .filter(|s| s.fd == foundation)
+            .map(|s| s.rev.as_str())
+            .eq([revision]))
+}
+
 pub(crate) fn decode_stack_snapshot(bytes: &[u8]) -> Result<StackReceiptSnap, AdmissionError> {
     let admitted = json::admit(bytes, &Limits::default()).map_err(|e| {
         AdmissionError::new("receipt-missing", format!("invalid receipt JSON: {e}"))
@@ -2233,6 +2253,39 @@ mod tests {
         .expect("write stack receipt");
         fs::write(repo.join("receipts/HEAD"), format!("{sr_hash}\n")).expect("write HEAD");
         (repo, sr_hash)
+    }
+
+    #[cfg(feature = "gauntlet-mutations")]
+    #[test]
+    fn bounds_recheck_requires_the_same_clean_stack_receipt() {
+        let root = fresh_dir("sos_stack");
+        let receipts = root.join("receipts");
+        fs::create_dir_all(&receipts).expect("receipts");
+        let write = |siblings: &str| {
+            let input = format!(
+                r#"{{"duplicates":[],"repo_dirty":false,"siblings":[{siblings}],"toolchain":"test"}}"#
+            );
+            let head = hash_blob(input.as_bytes()).to_hex();
+            fs::write(receipts.join(format!("{head}.json")), input).expect("fixture");
+            fs::write(receipts.join("HEAD"), &head).expect("fixture HEAD");
+            head
+        };
+        let row = r#"{"dirty":false,"fd":"FD-FSIM","rev":"pin"}"#;
+        let head = write(row);
+        let check = |hash: &str, rev: &str| probe_stack_matches(&root, hash, "FD-FSIM", rev);
+        assert!(check(&head, "pin").expect("matching receipt"));
+        assert!(!check(&head, "new").expect("moved checkout"));
+        assert!(!check(&"0".repeat(64), "pin").expect("different build"));
+        for bad in [
+            String::new(),
+            format!("{row},{row}"),
+            row.replace("false", "true"),
+        ] {
+            assert!(!check(&write(&bad), "pin").expect("unverified sibling"));
+        }
+        let latest = write(row);
+        fs::write(receipts.join(format!("{latest}.json")), b"{}").expect("tamper");
+        assert!(check(&latest, "pin").is_err());
     }
 
     #[test]

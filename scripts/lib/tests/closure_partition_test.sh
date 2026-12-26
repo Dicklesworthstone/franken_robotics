@@ -415,6 +415,141 @@ else
   fail "default_features_false_and_transitive_feature_propagation" "default-features=false or transitive feature propagation check failed"
 fi
 
+# 8. Space-separated --features, pass-through -- --all-features / -- --features, and multi-hop workspace drift
+SPACE_OUT="${TMP_ROOT}/fast_space.json"
+ALLF_OUT="${TMP_ROOT}/fast_allf.json"
+PASSF_OUT="${TMP_ROOT}/fast_passf.json"
+if "${BASH_BIN}" "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-verbs --features "default referee" --mode static --dry-run --json > "${SPACE_OUT}" \
+  && "${BASH_BIN}" "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-verbs --mode static --dry-run --json -- --all-features > "${ALLF_OUT}" \
+  && "${BASH_BIN}" "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-verbs --mode static --dry-run --json -- --features referee > "${PASSF_OUT}"; then
+  if python3 - "${SPACE_OUT}" "${ALLF_OUT}" "${PASSF_OUT}" <<'PY'
+import json, sys
+space_d, allf_d, passf_d = [json.load(open(p)) for p in sys.argv[1:4]]
+for name, doc in (("space", space_d), ("all-features", allf_d), ("passthrough-features", passf_d)):
+    assert doc["overall_partition"] == "Airlock-Full", f"{name}: {doc}"
+    assert "frob-airlock-" in doc["target_dir"], f"{name}: {doc['target_dir']}"
+    assert "frob-fsim" in doc["crates"]["frob-verbs"]["airlock_boundary_hits"], f"{name}: {doc}"
+PY
+  then
+    pass "fast_check_space_and_passthrough_features_escalate"
+  else
+    fail "fast_check_space_and_passthrough_features_escalate" "feature-forwarding partition assertions failed"
+  fi
+else
+  fail "fast_check_space_and_passthrough_features_escalate" "fast_check.sh exited non-zero"
+fi
+
+TRANS_WS="${TMP_ROOT}/trans_ws"
+mkdir -p "${TRANS_WS}/crates/alpha/src" "${TRANS_WS}/crates/beta/src" "${TRANS_WS}/crates/gamma/src" \
+  "${TRANS_WS}/crates/alpha2/src" "${TRANS_WS}/crates/mid2/src" "${TRANS_WS}/crates/top2/src" \
+  "${TRANS_WS}/crates/frob-fsim/src"
+cat > "${TRANS_WS}/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+EOF
+cat > "${TRANS_WS}/rust-toolchain.toml" <<'EOF'
+[toolchain]
+channel = "nightly-2026-08-31"
+EOF
+for c in alpha beta gamma alpha2 mid2 top2 frob-fsim; do
+  printf 'pub fn %s() -> u32 { 1 }\n' "$(printf '%s' "${c}" | tr '-' '_')" > "${TRANS_WS}/crates/${c}/src/lib.rs"
+done
+cat > "${TRANS_WS}/crates/frob-fsim/Cargo.toml" <<'EOF'
+[package]
+name = "frob-fsim"
+version = "0.0.1"
+edition = "2024"
+EOF
+cat > "${TRANS_WS}/crates/alpha/Cargo.toml" <<'EOF'
+[package]
+name = "alpha"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+frob-fsim = { path = "../frob-fsim", optional = true }
+
+[features]
+default = []
+extra-sim = ["dep:frob-fsim"]
+EOF
+cat > "${TRANS_WS}/crates/beta/Cargo.toml" <<'EOF'
+[package]
+name = "beta"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+alpha = { path = "../alpha", features = ["extra-sim"] }
+EOF
+cat > "${TRANS_WS}/crates/gamma/Cargo.toml" <<'EOF'
+[package]
+name = "gamma"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+alpha = { path = "../alpha" }
+EOF
+cat > "${TRANS_WS}/crates/alpha2/Cargo.toml" <<'EOF'
+[package]
+name = "alpha2"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+frob-fsim = { path = "../frob-fsim", optional = true }
+
+[features]
+default = []
+extra-sim = ["dep:frob-fsim"]
+EOF
+cat > "${TRANS_WS}/crates/mid2/Cargo.toml" <<'EOF'
+[package]
+name = "mid2"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+alpha2 = { path = "../alpha2" }
+
+[features]
+default = []
+m = ["alpha2/extra-sim"]
+EOF
+cat > "${TRANS_WS}/crates/top2/Cargo.toml" <<'EOF'
+[package]
+name = "top2"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+mid2 = { path = "../mid2", features = ["m"] }
+EOF
+
+TRANS_OUT="${TMP_ROOT}/trans_ws.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${TRANS_WS}" --mode static --json > "${TRANS_OUT}"
+if python3 - "${TRANS_OUT}" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+# Dependent of escalated crate (gamma -> alpha) must escalate to Airlock-Full
+assert d["crates"]["alpha"]["partition"] == "Airlock-Full", d["crates"]["alpha"]
+assert d["crates"]["beta"]["partition"] == "Airlock-Full", d["crates"]["beta"]
+assert d["crates"]["gamma"]["partition"] == "Airlock-Full", d["crates"]["gamma"]
+assert d["crates"]["gamma"]["partition_escalation"] == "feature-unification-drift", d["crates"]["gamma"]
+# 2-hop transitive workspace feature chain (top2 -> mid2/m -> alpha2/extra-sim) must escalate alpha2 too
+assert d["crates"]["top2"]["partition"] == "Airlock-Full", d["crates"]["top2"]
+assert d["crates"]["mid2"]["partition"] == "Airlock-Full", d["crates"]["mid2"]
+assert d["crates"]["alpha2"]["partition"] == "Airlock-Full", d["crates"]["alpha2"]
+assert d["crates"]["alpha2"]["partition_escalation"] == "feature-unification-drift", d["crates"]["alpha2"]
+PY
+then
+  pass "workspace_drift_escalates_dependents_and_multihop_chains"
+else
+  fail "workspace_drift_escalates_dependents_and_multihop_chains" "transitive workspace drift check failed"
+fi
+
 printf '\nclosure_partition_test.sh: passed=%s failed=%s\n' "${PASS}" "${FAIL}"
 if [ "${FAIL}" -ne 0 ]; then
   exit 1

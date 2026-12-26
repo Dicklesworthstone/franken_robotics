@@ -359,14 +359,20 @@ def resolve_closure_for_root(
     extra_features_by_crate: Mapping[str, Sequence[str]],
     include_dev_deps: bool,
     meta_adj: Optional[Mapping[str, Sequence[str]]] = None,
+    *,
+    root_no_default_features: bool = False,
+    root_all_features: bool = False,
 ) -> Tuple[Set[str], Dict[str, Set[str]]]:
     """Resolve feature-aware transitive closure C(root) respecting per-edge default-features."""
     active_crates: Set[str] = {root}
     active_features: Dict[str, Set[str]] = defaultdict(set)
-    defaults_enabled: Dict[str, bool] = {root: True}
+    defaults_enabled: Dict[str, bool] = {root: not root_no_default_features or root_all_features}
 
     root_cm = crates[root]
-    if "default" in root_cm.features:
+    if root_all_features:
+        active_features[root].update(root_cm.features.keys())
+        active_features[root].update(root_cm.opt_dep_keys)
+    elif not root_no_default_features and "default" in root_cm.features:
         active_features[root].add("default")
     for feat in extra_features_by_crate.get(root, ()):
         if feat:
@@ -385,6 +391,10 @@ def resolve_closure_for_root(
                 continue
 
             cm = crates[u]
+            extra_u = {f for f in extra_features_by_crate.get(u, ()) if f}
+            if extra_u - active_features[u]:
+                active_features[u].update(extra_u)
+                changed = True
             seeds = set(active_features[u])
             if defaults_enabled.get(u, False) and "default" in cm.features:
                 seeds.add("default")
@@ -461,15 +471,15 @@ def try_load_cargo_metadata(repo_root: Path) -> Optional[Dict[str, List[str]]]:
     resolve = raw.get("resolve") or {}
     nodes = resolve.get("nodes") or []
     pkg_id_to_name = {p["id"]: p["name"] for p in raw.get("packages", [])}
-    adj: Dict[str, List[str]] = {}
+    adj_sets: Dict[str, Set[str]] = defaultdict(set)
     for n in nodes:
         nid = n.get("id", "")
         name = pkg_id_to_name.get(nid)
         if not name:
             continue
         deps = [pkg_id_to_name[d] for d in n.get("dependencies", []) if d in pkg_id_to_name]
-        adj[name] = sorted(set(deps))
-    return adj
+        adj_sets[name].update(deps)
+    return {k: sorted(v) for k, v in adj_sets.items()}
 
 
 def read_toolchain_channel(repo_root: Path) -> str:
@@ -570,6 +580,9 @@ def compute_partitions(
     mode: str = "auto",
     extra_features_by_crate: Optional[Mapping[str, Sequence[str]]] = None,
     include_dev_deps: bool = True,
+    *,
+    no_default_features_crates: Optional[Set[str]] = None,
+    all_features_crates: Optional[Set[str]] = None,
 ) -> Dict[str, object]:
     t0 = time.monotonic()
     crates = load_static_workspace(repo_root)
@@ -611,27 +624,42 @@ def compute_partitions(
     if cycles:
         raise RuntimeError(f"crate dependency cycle detected by Tarjan SCC: {cycles}")
 
-    # Workspace-wide features requested on each workspace crate by other workspace members'
-    # active default dependency edges (excluding non-default optional edges).
+    # Workspace-wide features requested on each workspace crate by OTHER workspace members'
+    # active dependency edges, propagated to a fixed point so multi-hop transitive feature
+    # chains (e.g. top -> mid/m -> alpha/extra-sim) and dev-dep feature requests (when
+    # include_dev_deps=True) are captured. A crate's own `default` is never placed into
+    # ws_requested_features[self], preserving default-features = false isolation when no
+    # other workspace crate activates that feature.
     ws_requested_features: Dict[str, Set[str]] = defaultdict(set)
-    for cname, cm in crates.items():
-        seeds = ("default",) if "default" in cm.features else ()
-        _, active_opt_keys, strong_dep_feats, weak_dep_feats = expand_feature_closure(
-            cm.features, cm.opt_dep_keys, seeds
-        )
-        active_edges: List[DepEdge] = list(cm.normal_deps)
-        for edge in cm.optional_deps:
-            if edge.dep_key in active_opt_keys:
-                active_edges.append(edge)
-        for edge in active_edges:
-            if edge.pkg_name in crates:
-                ws_requested_features[edge.pkg_name].update(edge.features)
-                ws_requested_features[edge.pkg_name].update(
-                    strong_dep_feats.get(edge.dep_key, set())
-                )
-                ws_requested_features[edge.pkg_name].update(
-                    weak_dep_feats.get(edge.dep_key, set())
-                )
+    ws_changed = True
+    while ws_changed:
+        ws_changed = False
+        for cname, cm in crates.items():
+            seeds: Set[str] = set(ws_requested_features.get(cname, ()))
+            if "default" in cm.features:
+                seeds.add("default")
+            _, active_opt_keys, strong_dep_feats, weak_dep_feats = expand_feature_closure(
+                cm.features, cm.opt_dep_keys, seeds
+            )
+            active_edges: List[DepEdge] = list(cm.normal_deps)
+            for edge in cm.optional_deps:
+                if edge.dep_key in active_opt_keys:
+                    active_edges.append(edge)
+            if include_dev_deps:
+                active_edges.extend(cm.dev_deps)
+            for edge in active_edges:
+                if edge.pkg_name in crates and edge.pkg_name != cname:
+                    req = (
+                        set(edge.features)
+                        | strong_dep_feats.get(edge.dep_key, set())
+                        | weak_dep_feats.get(edge.dep_key, set())
+                    )
+                    if req - ws_requested_features[edge.pkg_name]:
+                        ws_requested_features[edge.pkg_name].update(req)
+                        ws_changed = True
+
+    no_default_set = set(no_default_features_crates or ())
+    all_features_set = set(all_features_crates or ())
 
     # Compute exact feature-aware transitive closure & partition for every workspace crate.
     partition_rows: Dict[str, Dict[str, object]] = {}
@@ -651,6 +679,8 @@ def compute_partitions(
             extra_feats,
             include_dev_deps=include_dev_deps,
             meta_adj=meta_adj,
+            root_no_default_features=cname in no_default_set,
+            root_all_features=cname in all_features_set,
         )
 
         boundary_hits = sorted(d for d in visited if is_airlock_boundary(d))
@@ -659,30 +689,49 @@ def compute_partitions(
         isolated_features = active_features_by_crate.get(cname, set())
         ws_extra_features = sorted(ws_requested_features.get(cname, set()) - isolated_features)
 
-        # Feature-unification drift check: if workspace dependents activate optional features
-        # on `cname` that are NOT in isolated default features AND any such feature touches
-        # optional dependencies (directly or transitively) or airlock crates, auto-escalate!
+        # Feature-unification drift check: check workspace-requested extra features on
+        # `cname` AND on every workspace crate inside `cname`'s transitive closure so
+        # dependents of an escalated crate also auto-escalate whenever workspace
+        # unification pulls an airlock boundary crate into their closure (without false
+        # escalations when a transitive dep's non-airlock feature is unified, e.g. xtask -> frob-verbs).
         drift_triggers: List[str] = []
-        if ws_extra_features:
-            opt_pkg_by_key = {e.dep_key: e.pkg_name for e in cm.optional_deps}
-            for wf in ws_extra_features:
-                _, wf_opt_keys, _, _ = expand_feature_closure(cm.features, cm.opt_dep_keys, (wf,))
-                for dk in sorted(wf_opt_keys):
-                    drift_triggers.append(f"{wf}->dep:{opt_pkg_by_key.get(dk, dk)}")
-                if is_airlock_boundary(wf):
-                    drift_triggers.append(f"{wf}->airlock:{wf}")
-            unified_extra = {
-                cname: list(extra_feats.get(cname, ())) + ws_extra_features,
-            }
+        unified_extra: Dict[str, List[str]] = {k: list(v) for k, v in extra_feats.items()}
+        closure_has_ws_extra = False
+        for dep in sorted(visited):
+            if dep not in crates:
+                continue
+            dep_ws_extra = sorted(
+                ws_requested_features.get(dep, set())
+                - active_features_by_crate.get(dep, set())
+            )
+            if not dep_ws_extra:
+                continue
+            closure_has_ws_extra = True
+            unified_extra[dep] = list(unified_extra.get(dep, ())) + dep_ws_extra
+            if dep == cname:
+                opt_pkg_by_key = {e.dep_key: e.pkg_name for e in cm.optional_deps}
+                for wf in dep_ws_extra:
+                    _, wf_opt_keys, _, _ = expand_feature_closure(
+                        cm.features, cm.opt_dep_keys, (wf,)
+                    )
+                    for dk in sorted(wf_opt_keys):
+                        drift_triggers.append(f"{wf}->dep:{opt_pkg_by_key.get(dk, dk)}")
+                    if is_airlock_boundary(wf):
+                        drift_triggers.append(f"{wf}->airlock:{wf}")
+
+        if closure_has_ws_extra:
             unified_visited, _ = resolve_closure_for_root(
                 cname,
                 crates,
                 unified_extra,
                 include_dev_deps=include_dev_deps,
                 meta_adj=meta_adj,
+                root_no_default_features=cname in no_default_set,
+                root_all_features=cname in all_features_set,
             )
             for added_dep in sorted(unified_visited - visited):
-                drift_triggers.append(f"ws-unified->dep:{added_dep}")
+                if ws_extra_features or is_airlock_boundary(added_dep):
+                    drift_triggers.append(f"ws-unified->dep:{added_dep}")
 
         escalation: Optional[str] = None
         if boundary_hits:
@@ -752,8 +801,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--crate", action="append", default=[], help="Filter output to named crate(s).")
     parser.add_argument(
         "--features",
-        default="",
-        help="Optional comma-separated extra features applied to --crate targets.",
+        action="append",
+        default=[],
+        help="Optional comma- or space-separated extra features applied to --crate targets (repeatable).",
+    )
+    parser.add_argument(
+        "--all-features",
+        action="store_true",
+        help="Activate all declared features and optional dependencies on --crate targets.",
+    )
+    parser.add_argument(
+        "--no-default-features",
+        action="store_true",
+        help="Do not activate the `default` feature on --crate targets.",
     )
     parser.add_argument(
         "--lib-only",
@@ -764,10 +824,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     extra_map: Dict[str, List[str]] = {}
-    if args.features and args.crate:
-        flist = [f.strip() for f in args.features.split(",") if f.strip()]
+    flist: List[str] = []
+    for raw_spec in args.features:
+        for tok in raw_spec.replace(",", " ").split():
+            if tok and tok not in flist:
+                flist.append(tok)
+    if flist and args.crate:
         for c in args.crate:
-            extra_map[c] = flist
+            extra_map[c] = list(flist)
+
+    no_default_crates = set(args.crate) if (args.no_default_features and args.crate) else set()
+    all_features_crates = set(args.crate) if (args.all_features and args.crate) else set()
 
     try:
         payload = compute_partitions(
@@ -775,6 +842,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             mode=args.mode,
             extra_features_by_crate=extra_map,
             include_dev_deps=not args.lib_only,
+            no_default_features_crates=no_default_crates,
+            all_features_crates=all_features_crates,
         )
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"schema": SCHEMA_ID, "error": str(exc)}), file=sys.stderr)

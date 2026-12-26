@@ -94,7 +94,7 @@ frob_scratch_dir() {
 
 _frob_is_positive_number() {
   case "$1" in
-    ''|.|*[!0-9.]*|*.*.*)
+    ''|.|.*|*.|*[!0-9.]*|*.*.*|0[0-9]*)
       return 1
       ;;
   esac
@@ -103,7 +103,7 @@ _frob_is_positive_number() {
 
 _frob_is_positive_int() {
   case "$1" in
-    ''|*[!0-9]*)
+    ''|0*|*[!0-9]*)
       return 1
       ;;
   esac
@@ -139,10 +139,10 @@ _frob_log_emit_standalone() {
 
 _frob_next_seq() {
   if [ -n "${FROB_ENVELOPE_LOG_FILE:-}" ] && [ -f "${FROB_ENVELOPE_LOG_FILE}" ]; then
-    wc -l < "${FROB_ENVELOPE_LOG_FILE}" | tr -d ' '
+    _frob_seq_val="$(wc -l < "${FROB_ENVELOPE_LOG_FILE}" | tr -d ' ')"
   else
     _frob_env_seq="${_frob_env_seq:-0}"
-    printf '%s' "$_frob_env_seq"
+    _frob_seq_val="$_frob_env_seq"
     _frob_env_seq=$((_frob_env_seq + 1))
   fi
 }
@@ -210,7 +210,8 @@ _frob_emit_refusal_assert() {
     return 0
   fi
 
-  _fera_seq="$(_frob_next_seq)"
+  _frob_next_seq
+  _fera_seq="$_frob_seq_val"
   _fera_rid="${E2E_RUN_ID:-env-$$}"
   _fera_scr="${E2E_SCRIPT:-envelope}"
   _fera_bead="${E2E_BEAD:-N34-15}"
@@ -886,12 +887,22 @@ EOF
     if [ -n "$_fer_l_dev" ] && _frob_is_positive_int "$_fer_l_dev"; then
       _fer_eff_devices="$_fer_l_dev"
     fi
-    if [ "$_fer_needs_approval" -eq 0 ]; then
-      # An optional citation may tighten E0, never silently raise it.
-      _fer_eff_mem="$(awk -v a="$_fer_eff_mem" -v b="$FROB_ENVELOPE_E0_MEM_GIB" 'BEGIN {print (a + 0 < b + 0 ? a : b)}')"
-      _fer_eff_wall="$(awk -v a="$_fer_eff_wall" -v b="$FROB_ENVELOPE_E0_WALL_S" 'BEGIN {print (a + 0 < b + 0 ? a : b)}')"
-      [ "$_fer_eff_cores" -le "$FROB_ENVELOPE_E0_CORES" ] || _fer_eff_cores="$FROB_ENVELOPE_E0_CORES"
+    if [ "$_fer_req_rank" -eq 0 ]; then
+      # Under class E0, unrequested dimensions stay clamped to E0 (an optional citation
+      # or single-dimension override never silently raises the other dimensions or devices).
+      if [ "$_fer_needs_approval" -eq 0 ] || [ -z "$_fer_req_mem" ]; then
+        _fer_eff_mem="$(awk -v a="$_fer_eff_mem" -v b="$FROB_ENVELOPE_E0_MEM_GIB" 'BEGIN {print (a + 0 < b + 0 ? a : b)}')"
+      fi
+      if [ "$_fer_needs_approval" -eq 0 ] || [ -z "$_fer_req_wall" ]; then
+        _fer_eff_wall="$(awk -v a="$_fer_eff_wall" -v b="$FROB_ENVELOPE_E0_WALL_S" 'BEGIN {print (a + 0 < b + 0 ? a : b)}')"
+      fi
+      if [ "$_fer_needs_approval" -eq 0 ] || [ -z "$_fer_req_cores" ]; then
+        [ "$_fer_eff_cores" -le "$FROB_ENVELOPE_E0_CORES" ] || _fer_eff_cores="$FROB_ENVELOPE_E0_CORES"
+      fi
       _fer_eff_devices=1
+      if [ "$_fer_needs_approval" -eq 1 ]; then
+        _fer_class="$_fer_row_class"
+      fi
     fi
   fi
 
@@ -971,7 +982,8 @@ EOF
         --expected "approved:${_fer_class}" >/dev/null 2>&1 || true
     fi
   else
-    _fer_seq_start="$(_frob_next_seq)"
+    _frob_next_seq
+    _fer_seq_start="$_frob_seq_val"
     _fer_rid="${E2E_RUN_ID:-env-$$}"
     _fer_scr="${E2E_SCRIPT:-envelope}"
     _fer_bead="${E2E_BEAD:-N34-15}"
@@ -1143,24 +1155,29 @@ EOF
     _fer_seed="${E2E_SEED:-0}"
     _fer_af=0
 
-    _fer_s1="$(_frob_next_seq)"
+    _frob_next_seq
+    _fer_s1="$_frob_seq_val"
     _frob_log_emit_standalone "{\"schema\":\"frob.e2elog/1\",\"ts\":\"${_fer_ts_end}\",\"seq\":${_fer_s1},\"run_id\":\"${_fer_rid}\",\"script\":\"${_fer_scr}\",\"bead\":\"${_fer_bead}\",\"step\":\"envelope\",\"event\":\"metric\",\"seed\":\"${_fer_seed}\",\"name\":\"peak_rss_mib\",\"value\":${_fer_peak_mib},\"unit\":\"MiB\",\"threshold\":{\"op\":\"<=\",\"value\":${_fer_mem_mib_thr}}}"
 
-    _fer_s2="$(_frob_next_seq)"
+    _frob_next_seq
+    _fer_s2="$_frob_seq_val"
     _frob_log_emit_standalone "{\"schema\":\"frob.e2elog/1\",\"ts\":\"${_fer_ts_end}\",\"seq\":${_fer_s2},\"run_id\":\"${_fer_rid}\",\"script\":\"${_fer_scr}\",\"bead\":\"${_fer_bead}\",\"step\":\"envelope\",\"event\":\"metric\",\"seed\":\"${_fer_seed}\",\"name\":\"wall_s\",\"value\":${_fer_wall_s},\"unit\":\"s\",\"threshold\":{\"op\":\"<=\",\"value\":${_fer_eff_wall}}}"
 
-    _fer_s3="$(_frob_next_seq)"
+    _frob_next_seq
+    _fer_s3="$_frob_seq_val"
     _frob_log_emit_standalone "{\"schema\":\"frob.e2elog/1\",\"ts\":\"${_fer_ts_end}\",\"seq\":${_fer_s3},\"run_id\":\"${_fer_rid}\",\"script\":\"${_fer_scr}\",\"bead\":\"${_fer_bead}\",\"step\":\"envelope\",\"event\":\"metric\",\"seed\":\"${_fer_seed}\",\"name\":\"exit_code\",\"value\":${_fer_exit},\"unit\":\"code\"}"
 
     if [ -n "$_fer_breach_kind" ]; then
       _fer_af=1
-      _fer_s4="$(_frob_next_seq)"
+      _frob_next_seq
+      _fer_s4="$_frob_seq_val"
       _fer_bk="$(_frob_json_escape "$_fer_breach_kind")"
       _fer_bu="$(_frob_json_escape "$_fer_breach_unit")"
       _frob_log_emit_standalone "{\"schema\":\"frob.e2elog/1\",\"ts\":\"${_fer_ts_end}\",\"seq\":${_fer_s4},\"run_id\":\"${_fer_rid}\",\"script\":\"${_fer_scr}\",\"bead\":\"${_fer_bead}\",\"step\":\"envelope\",\"event\":\"assert\",\"seed\":\"${_fer_seed}\",\"name\":\"envelope:${_fer_bk}\",\"kind\":\"num\",\"status\":\"fail\",\"observed\":${_fer_breach_obs},\"expected\":${_fer_breach_thr},\"op\":\"<=\",\"unit\":\"${_fer_bu}\",\"first_diff\":{\"path\":\"envelope:${_fer_bk}\",\"observed\":\"${_fer_breach_obs} ${_fer_bu}\",\"expected\":\"<= ${_fer_breach_thr} ${_fer_bu}\"},\"repro\":{\"cmd_seq\":0,\"artifacts\":[]}}"
     fi
 
-    _fer_s5="$(_frob_next_seq)"
+    _frob_next_seq
+    _fer_s5="$_frob_seq_val"
     _frob_log_emit_standalone "{\"schema\":\"frob.e2elog/1\",\"ts\":\"${_fer_ts_end}\",\"seq\":${_fer_s5},\"run_id\":\"${_fer_rid}\",\"script\":\"${_fer_scr}\",\"bead\":\"${_fer_bead}\",\"step\":\"envelope\",\"event\":\"end\",\"seed\":\"${_fer_seed}\",\"wall_ms\":${_fer_wall_ms},\"asserts_passed\":0,\"asserts_failed\":${_fer_af}}"
   fi
 
@@ -1274,13 +1291,13 @@ def header_has_pilot_or_train(lines):
             continue
         if not s.startswith("#"):
             break
-        # Match `# e2e: ... labels=pilot,foo` or `# labels: pilot` or `# label: train`
-        m = re.search(r"(?:\blabels?\s*[:=]\s*)([A-Za-z0-9_, -]+)", s)
+        # Match `# e2e: ... labels=pilot,foo` or `# e2e: ... labels=smoke, pilot` or `# labels: train`
+        m = re.search(r"(?:\blabels?\s*[:=]\s*)(.+)", s)
         if m:
             raw = m.group(1)
-            # Stop before next key=value token if `# e2e:` multi-field header
-            first_field = raw.split()[0] if "=" in s else raw
-            toks = [t.strip().lower() for t in re.split(r"[,;\s]+", first_field) if t.strip()]
+            # Stop before next `key=value` field if `# e2e:` multi-field header
+            field = re.split(r"\s+[A-Za-z_][A-Za-z0-9_-]*\s*[:=]", raw, maxsplit=1)[0]
+            toks = [t.strip().lower() for t in re.split(r"[,;\s]+", field) if t.strip()]
             if "pilot" in toks or "train" in toks:
                 return True
     return False
@@ -1292,6 +1309,99 @@ def collect_local_funcs(lines):
         if m:
             funcs.add(m.group(1))
     return funcs
+
+def find_heredoc_delim(buf):
+    """Find an unquoted POSIX heredoc delimiter on `buf`, ignoring quotes, `<<<`, and `$((...))`.
+
+    Tracks nested `$(...)` command substitutions inside double quotes so idioms like
+    `var="$(python3 - <<'PY'"` still detect their real heredoc delimiter while `echo "a << b"`
+    and `$(( 1 << SHIFT ))` do not.
+    """
+    stack = ["top"]
+    esc = False
+    j = 0
+    m = len(buf)
+    while j < m:
+        ch = buf[j]
+        state = stack[-1]
+        if esc:
+            esc = False
+            j += 1
+            continue
+        if state == "sq":
+            if ch == "'":
+                stack.pop()
+            j += 1
+            continue
+        if state == "arith":
+            if buf[j:j + 3] == "$((":
+                stack.append("arith")
+                j += 3
+                continue
+            if buf[j:j + 2] == "))":
+                stack.pop()
+                j += 2
+                continue
+            j += 1
+            continue
+        if state == "dq":
+            if ch == "\\":
+                esc = True
+                j += 1
+                continue
+            if ch == '"':
+                stack.pop()
+                j += 1
+                continue
+            if buf[j:j + 3] == "$((":
+                stack.append("arith")
+                j += 3
+                continue
+            if buf[j:j + 2] == "$(":
+                stack.append("cmdsub")
+                j += 2
+                continue
+            j += 1
+            continue
+        # state in ("top", "cmdsub")
+        if ch == "\\":
+            esc = True
+            j += 1
+            continue
+        if ch == "'":
+            stack.append("sq")
+            j += 1
+            continue
+        if ch == '"':
+            stack.append("dq")
+            j += 1
+            continue
+        if ch == "#":
+            break
+        if buf[j:j + 3] == "$((":
+            stack.append("arith")
+            j += 3
+            continue
+        if buf[j:j + 2] == "$(":
+            stack.append("cmdsub")
+            j += 2
+            continue
+        if ch == ")" and state == "cmdsub":
+            stack.pop()
+            j += 1
+            continue
+        if buf[j:j + 2] == "<<":
+            if j + 2 < m and buf[j + 2] == "<":
+                j += 3
+                continue
+            rest = buf[j + 2:]
+            hm = re.match(r"-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1(?:\s|$|[;&|)])", rest)
+            if hm:
+                return hm.group(2)
+            j += 2
+            continue
+        j += 1
+    return None
 
 def join_logical_lines(lines):
     """Yield (start_lineno, text) skipping pure comments and heredoc bodies."""
@@ -1313,10 +1423,10 @@ def join_logical_lines(lines):
         while buf.endswith("\\") and i < n:
             buf = buf[:-1] + " " + lines[i].strip()
             i += 1
-        # Detect heredoc opener on this logical line so body lines are skipped.
-        hm = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", buf)
-        if hm:
-            heredoc_end = hm.group(1)
+        # Detect unquoted heredoc opener on this logical line so body lines are skipped.
+        delim = find_heredoc_delim(buf)
+        if delim is not None:
+            heredoc_end = delim
         yield lineno, buf
 
 def split_commands(stmt):
@@ -1491,9 +1601,12 @@ def scan_file(path, is_e2e_script):
             if w0 == "command":
                 continue
 
-            # Check B1: frob_envelope_run --class E1|E2|E3 with non-allowed inner command.
+            # Check B1: above-E0 frob_envelope_run (class E1..E3, --approval, or limits > E0)
+            # with non-allowed inner command.
             if w0 == "frob_envelope_run":
                 cls = "E0"
+                has_approval = False
+                above_e0_override = False
                 inner = []
                 k = 1
                 while k < len(ut):
@@ -1501,11 +1614,39 @@ def scan_file(path, is_e2e_script):
                         cls = ut[k + 1]
                         k += 2
                         continue
+                    if ut[k] == "--approval" and k + 1 < len(ut):
+                        has_approval = True
+                        k += 2
+                        continue
+                    if ut[k] == "--mem-gib" and k + 1 < len(ut):
+                        try:
+                            if float(ut[k + 1]) > 16.0:
+                                above_e0_override = True
+                        except ValueError:
+                            above_e0_override = True
+                        k += 2
+                        continue
+                    if ut[k] == "--cores" and k + 1 < len(ut):
+                        try:
+                            if int(ut[k + 1]) > 8:
+                                above_e0_override = True
+                        except ValueError:
+                            above_e0_override = True
+                        k += 2
+                        continue
+                    if ut[k] == "--wall-s" and k + 1 < len(ut):
+                        try:
+                            if float(ut[k + 1]) > 3600.0:
+                                above_e0_override = True
+                        except ValueError:
+                            above_e0_override = True
+                        k += 2
+                        continue
                     if ut[k] == "--":
                         inner = strip_leading_env_and_assigns(ut[k + 1:])
                         break
                     k += 1
-                if cls in ("E1", "E2", "E3") and inner:
+                if (cls in ("E1", "E2", "E3") or has_approval or above_e0_override) and inner:
                     iw0 = inner[0]
                     if not (
                         is_frob_bin(iw0)
@@ -1513,11 +1654,12 @@ def scan_file(path, is_e2e_script):
                         or is_cargo_bin(iw0)
                         or is_shared_helper(iw0)
                     ):
+                        reason_tag = f"--class {cls}" if cls in ("E1", "E2", "E3") else "above-E0/approval"
                         findings.append((
                             path,
                             lineno,
                             "device-lane-outside-launcher",
-                            f"above-E0 frob_envelope_run (--class {cls}) starts '{iw0}' outside frob-launch",
+                            f"above-E0 frob_envelope_run ({reason_tag}) starts '{iw0}' outside frob-launch",
                         ))
                 continue
 

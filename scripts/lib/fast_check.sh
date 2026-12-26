@@ -24,7 +24,9 @@ export FROB_REPO_ROOT
 source "${SCRIPT_DIR}/envelope.sh"
 
 CRATES=()
-FEATURES=""
+FEATURES=()
+ALL_FEATURES="0"
+NO_DEFAULT_FEATURES="0"
 MODE="auto"
 DRY_RUN="0"
 JSON_OUT="0"
@@ -32,7 +34,8 @@ EXTRA_CARGO_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: scripts/lib/fast_check.sh -p <crate> [-p <crate> ...] [--features <csv>]
+Usage: scripts/lib/fast_check.sh -p <crate> [-p <crate> ...] [--features <list>]
+                                 [--all-features] [--no-default-features]
                                  [--mode auto|static|metadata] [--dry-run] [--json]
                                  [-- <extra cargo args...>]
 EOF
@@ -45,10 +48,26 @@ while [ "$#" -gt 0 ]; do
       CRATES=("${CRATES[@]+"${CRATES[@]}"}" "$2")
       shift 2
       ;;
-    --features)
+    -F|--features)
       [ "$#" -ge 2 ] || { usage >&2; exit 2; }
-      FEATURES="$2"
+      FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}" "$2")
       shift 2
+      ;;
+    --features=*)
+      FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}" "${1#--features=}")
+      shift
+      ;;
+    -F=*)
+      FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}" "${1#-F=}")
+      shift
+      ;;
+    --all-features)
+      ALL_FEATURES="1"
+      shift
+      ;;
+    --no-default-features)
+      NO_DEFAULT_FEATURES="1"
+      shift
       ;;
     --mode)
       [ "$#" -ge 2 ] || { usage >&2; exit 2; }
@@ -86,6 +105,40 @@ if [ "${#CRATES[@]}" -eq 0 ]; then
   exit 2
 fi
 
+# Extract any feature-selection flags passed after `--` so closure partitioning
+# classifies the exact feature set that cargo will compile (never fail-open).
+PY_EXTRA_FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}")
+PY_ALL_FEATURES="${ALL_FEATURES}"
+PY_NO_DEFAULT="${NO_DEFAULT_FEATURES}"
+if [ "${#EXTRA_CARGO_ARGS[@]}" -gt 0 ]; then
+  _ei=0
+  _en="${#EXTRA_CARGO_ARGS[@]}"
+  while [ "${_ei}" -lt "${_en}" ]; do
+    _ea="${EXTRA_CARGO_ARGS[${_ei}]}"
+    case "${_ea}" in
+      --all-features)
+        PY_ALL_FEATURES="1"
+        ;;
+      --no-default-features)
+        PY_NO_DEFAULT="1"
+        ;;
+      --features|-F)
+        if [ $((_ei + 1)) -lt "${_en}" ]; then
+          _ei=$((_ei + 1))
+          PY_EXTRA_FEATURES=("${PY_EXTRA_FEATURES[@]+"${PY_EXTRA_FEATURES[@]}"}" "${EXTRA_CARGO_ARGS[${_ei}]}")
+        fi
+        ;;
+      --features=*)
+        PY_EXTRA_FEATURES=("${PY_EXTRA_FEATURES[@]+"${PY_EXTRA_FEATURES[@]}"}" "${_ea#--features=}")
+        ;;
+      -F=*)
+        PY_EXTRA_FEATURES=("${PY_EXTRA_FEATURES[@]+"${PY_EXTRA_FEATURES[@]}"}" "${_ea#-F=}")
+        ;;
+    esac
+    _ei=$((_ei + 1))
+  done
+fi
+
 PY_ARGS=(
   "${SCRIPT_DIR}/closure_partition.py"
   "--repo-root" "${REPO_ROOT}"
@@ -95,8 +148,16 @@ PY_ARGS=(
 for c in "${CRATES[@]}"; do
   PY_ARGS=("${PY_ARGS[@]}" "--crate" "$c")
 done
-if [ -n "${FEATURES}" ]; then
-  PY_ARGS=("${PY_ARGS[@]}" "--features" "${FEATURES}")
+if [ "${#PY_EXTRA_FEATURES[@]}" -gt 0 ]; then
+  for fspec in "${PY_EXTRA_FEATURES[@]}"; do
+    PY_ARGS=("${PY_ARGS[@]}" "--features" "${fspec}")
+  done
+fi
+if [ "${PY_ALL_FEATURES}" = "1" ]; then
+  PY_ARGS=("${PY_ARGS[@]}" "--all-features")
+fi
+if [ "${PY_NO_DEFAULT}" = "1" ]; then
+  PY_ARGS=("${PY_ARGS[@]}" "--no-default-features")
 fi
 
 PART_JSON="$(python3 "${PY_ARGS[@]}")"
@@ -114,8 +175,16 @@ for c in "${CRATES[@]}"; do
   CARGO_CMD=("${CARGO_CMD[@]}" -p "$c")
 done
 CARGO_CMD=("${CARGO_CMD[@]}" --all-targets)
-if [ -n "${FEATURES}" ]; then
-  CARGO_CMD=("${CARGO_CMD[@]}" --features "${FEATURES}")
+if [ "${#FEATURES[@]}" -gt 0 ]; then
+  for fspec in "${FEATURES[@]}"; do
+    CARGO_CMD=("${CARGO_CMD[@]}" --features "${fspec}")
+  done
+fi
+if [ "${ALL_FEATURES}" = "1" ]; then
+  CARGO_CMD=("${CARGO_CMD[@]}" --all-features)
+fi
+if [ "${NO_DEFAULT_FEATURES}" = "1" ]; then
+  CARGO_CMD=("${CARGO_CMD[@]}" --no-default-features)
 fi
 if [ "${#EXTRA_CARGO_ARGS[@]}" -gt 0 ]; then
   CARGO_CMD=("${CARGO_CMD[@]}" "${EXTRA_CARGO_ARGS[@]}")

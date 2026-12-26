@@ -702,6 +702,77 @@ EOF
   fi
 }
 
+test_e0_override_does_not_silently_escalate_other_dims_and_selftest_bypasses_closed() {
+  # 1) Runtime: --class E0 --wall-s 3601 --approval R-E2-OK must keep mem/cores/devices at E0 (16/8/1)
+  #    and log effective class E2 (not E0).
+  _log="${TMP_ROOT}/e0_wall_override.ndjson"
+  _rc=0
+  _out="$(FROB_ENVELOPE_LOG_FILE="$_log" frob_envelope_run --class E0 --wall-s 3601 --approval R-E2-OK --registry "$REG_OK" -- sh -c 'printf "%s:%s:%s:%s" "$FROB_ENVELOPE_MEM_GIB" "$FROB_ENVELOPE_CORES" "$FROB_ENVELOPE_WALL_S" "$FROB_ENVELOPE_DEVICES"')" || _rc=$?
+  if [ "$_rc" -ne 0 ] || [ "$_out" != "16:8:3601:1" ] || ! grep -Fq '"class":"E2"' "$_log"; then
+    fail "e0_override_clamps_unrequested_dims" "rc=${_rc} out='${_out}' log=$(head -n 1 "$_log")"
+    return
+  fi
+
+  # 2) Numeric validation rejects invalid JSON literals (.5, 5., 04) and stderr seq increments monotonically.
+  _rc_dot=0
+  frob_envelope_run --mem-gib .5 -- true >/dev/null 2>&1 || _rc_dot=$?
+  _rc_trail=0
+  frob_envelope_run --wall-s 5. -- true >/dev/null 2>&1 || _rc_trail=$?
+  _rc_lead=0
+  frob_envelope_run --cores 04 -- true >/dev/null 2>&1 || _rc_lead=$?
+  _stderr_log="${TMP_ROOT}/stderr_seq.ndjson"
+  ( unset FROB_ENVELOPE_LOG_FILE; _frob_env_seq=0; frob_envelope_run --class E0 -- true ) 2>"$_stderr_log" >/dev/null
+  if [ "$_rc_dot" -ne 2 ] || [ "$_rc_trail" -ne 2 ] || [ "$_rc_lead" -ne 2 ]; then
+    fail "envelope_numeric_validation_and_stderr_seq" "expected rc=2 for .5/5./04, got ${_rc_dot}/${_rc_trail}/${_rc_lead}"
+    return
+  fi
+  if ! python3 - "$_stderr_log" <<'PY'
+import json, sys
+seqs = [json.loads(line)["seq"] for line in open(sys.argv[1]) if line.strip()]
+assert len(seqs) >= 4 and seqs == list(range(len(seqs))), f"bad seqs: {seqs}"
+PY
+  then
+    fail "envelope_numeric_validation_and_stderr_seq" "stderr JSONL seq not monotonic: $(cat "$_stderr_log")"
+    return
+  fi
+
+  # 3) Selftest closes all 3 bypasses: --class E0 --wall-s 3601 --approval, literal `<<` in quotes/arith,
+  #    and comma-space `labels=smoke, pilot`.
+  _bdir="${TMP_ROOT}/selftest_bypasses"
+  mkdir -p "${_bdir}/e2e"
+  cat > "${_bdir}/e0_approval_bypass.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+frob_envelope_run --class E0 --wall-s 3601 --approval R-E2-OK -- python3 train.py
+EOF
+  cat > "${_bdir}/e2e/shift_hides_cargo.sh" <<'EOF'
+#!/usr/bin/env bash
+# e2e: bead=TEST milestone=M0 labels=m0 seed=0 needs=cpu
+set -euo pipefail
+echo "a << b"
+x=$(( 1 << SHIFT ))
+cargo test -p frob-core
+EOF
+  cat > "${_bdir}/spaced_pilot_label.sh" <<'EOF'
+#!/usr/bin/env bash
+# e2e: tier=T2 labels=smoke, pilot seed=0
+set -euo pipefail
+python3 train.py --epochs 1
+EOF
+
+  _bout="${TMP_ROOT}/selftest_bypasses.txt"
+  _brc=0
+  frob_envelope_selftest --scripts-dir "${_bdir}" --e2e-dir "${_bdir}/e2e" >"$_bout" 2>&1 || _brc=$?
+  if [ "$_brc" -eq 1 ] &&
+     grep -Fq "/e0_approval_bypass.sh:3:" "$_bout" &&
+     grep -Fq "/shift_hides_cargo.sh:6:" "$_bout" &&
+     grep -Fq "/spaced_pilot_label.sh:4:" "$_bout"; then
+    pass "e0_override_clamps_unrequested_dims_and_selftest_bypasses_closed"
+  else
+    fail "e0_override_clamps_unrequested_dims_and_selftest_bypasses_closed" "rc=${_brc} out=$(cat "$_bout")"
+  fi
+}
+
 # Runs scripts/precommit.sh in a scratch repo whose synthetic `cargo xtask` prints the
 # usage text in file $2; sets _rc, _ran (comma-joined checks run) and _out.
 run_precommit_with_usage() {
@@ -866,6 +937,7 @@ test_precommit_passes_when_xtask_lists_none
 test_precommit_none_elsewhere_does_not_pass
 test_precommit_covers_surface_crates
 test_device_lane_outside_launcher_is_flagged
+test_e0_override_does_not_silently_escalate_other_dims_and_selftest_bypasses_closed
 
 printf '\nenvelope_test.sh: passed=%d failed=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

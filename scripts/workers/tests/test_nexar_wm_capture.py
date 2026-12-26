@@ -1,8 +1,8 @@
-"""Capture orchestration and one optional real offline checkpoint integration.
+"""Capture orchestration and optional real offline checkpoint integrations.
 
 LocalClient is an explicit protocol double for pooling, split and failure-path
-tests. The optional final test launches the real capture CLI and shipped worker
-against saved Hugging Face weights; it never substitutes the loader or forward.
+tests. The optional integrations launch the shipped worker from the session
+client or capture CLI against saved weights with the real loader and forward.
 """
 
 import contextlib
@@ -446,6 +446,42 @@ class CheckpointCaptureTests(unittest.TestCase):
     setUp = checkpoint_fixture.CheckpointInterventionTests.setUp
     stage = checkpoint_fixture.CheckpointInterventionTests.stage
 
+    def enable_forward_trace(self):
+        trace = self.root / "capture-forwards.jsonl"
+        config_path = self.checkpoint / "config.json"
+        config = json.loads(config_path.read_text())
+        config["trace_file"] = str(trace)
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        return trace
+
+    def test_checkpoint_session_keeps_authenticated_heads_after_rejecting_gym_requests(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        trace = self.enable_forward_trace()
+        with patch.dict(os.environ, self.environment), capture.WorkerClient(
+            model_dir=self.checkpoint, scratch_dir=scratch, device="cpu",
+        ) as client:
+            pid = client.pid
+            frames = client.stage_array("frames.npy", np.array([[2, 0]], dtype=np.float32))
+            for name in ("before", "after"):
+                if name == "after":
+                    info = client.request("describe", "description")["description"]
+                    self.assertEqual(info["device"], "cpu")
+                with self.assertRaisesRegex(capture.ClientError, "sidecars cannot be disabled"):
+                    client.request("infer", name, inputs=[frames], params={"head_sidecars": False})
+                self.assertEqual(list(scratch.iterdir()), [scratch / "frames.npy"])
+            result = client.request("infer", "baseline", inputs=[frames], params={"tap_layers": ["tap"]})
+            heads = result["heads"]
+            self.assertEqual(set(heads), {"ego_speed", "ego_path", "risk"})
+            self.assertEqual(len(result["outputs"]), 4)
+            np.testing.assert_array_equal(client.read_array(heads["ego_path"]["output"]), [[2, 4], [4, 8]])
+            self.assertEqual(client.read_array(heads["ego_speed"]["output"]).item(), 2)
+            self.assertAlmostEqual(client.read_array(heads["risk"]["output"]).item(), 0.2)
+            self.assertEqual(client.pid, pid)
+            self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
+        events = [json.loads(line)["event"] for line in trace.read_text().splitlines()]
+        self.assertEqual(events, ["load", "forward"])
+
     def test_real_capture_cli_reuses_one_loaded_checkpoint_and_retains_nonlinear_heads(self):
         import numpy as np
 
@@ -464,11 +500,7 @@ class CheckpointCaptureTests(unittest.TestCase):
             "schema": capture.INPUT_SCHEMA, "tap": "tap", "cases": cases,
             "split": {"train": ["training"], "heldout": ["heldout"]},
         }), encoding="utf-8")
-        trace = self.root / "capture-forwards.jsonl"
-        config_path = self.checkpoint / "config.json"
-        config = json.loads(config_path.read_text())
-        config["trace_file"] = str(trace)
-        config_path.write_text(json.dumps(config), encoding="utf-8")
+        trace = self.enable_forward_trace()
         out = self.root / "captured"
         result = subprocess.run(
             [sys.executable, str(WORKERS / "nexar_wm_capture.py"),

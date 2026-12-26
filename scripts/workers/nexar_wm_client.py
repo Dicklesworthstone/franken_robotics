@@ -612,6 +612,8 @@ class WorkerClient:
                     raise ClientError("prediction kind or shape differs from the session description")
             head_outputs[descriptor["name"]] = shape
         if inference:
+            if not live and head_outputs:
+                raise ClientError("synthetic inference cannot publish prediction head files")
             if (not isinstance(tap_layers, tuple) or len(tap_layers) > 256
                     or any(not isinstance(tap, str) or not 1 <= len(tap) <= 128 for tap in tap_layers)):
                 raise ClientError("worker accepted an invalid tap list")
@@ -676,7 +678,12 @@ class WorkerClient:
 
     def inference_params(self, params):
         """Return the wire parameters for the session's negotiated inference backend."""
-        if self._inference_mode != "badas3":
+        mode = self._inference_mode or self.mode
+        # The gym's scalar-only option bypasses file verification, including
+        # on a live session's first request before its heads are described.
+        if mode == "nexar-hf" and params.get("head_sidecars") is False:
+            raise ClientError("authenticated head sidecars cannot be disabled")
+        if mode != "badas3":
             return params
         if not self._head_sidecars:
             raise ClientError("BADAS3 inference requires authenticated head sidecars")

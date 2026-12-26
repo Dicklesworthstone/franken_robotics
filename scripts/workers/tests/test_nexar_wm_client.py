@@ -369,6 +369,66 @@ class WorkerClientTests(ClientTestCase):
             self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
         self.assert_stopped(client)
 
+    def test_synthetic_tap_can_have_a_head_prefix(self):
+        client = self.client()
+        frames = client.stage_file("frames.npy", self.source)
+        with client:
+            client.request("describe", "description")
+            result = client.request("infer", "act", inputs=[frames], params={"tap_layers": ["head.velocity"]})
+            self.assertFalse(result.get("heads"))
+            item, = result["outputs"]
+            self.assertEqual(item["name"], "act.head.velocity.npy")
+            payload = (self.scratch / item["name"]).read_bytes()
+            self.assertEqual((item["bytes"], item["blake3"]), (len(payload), CLIENT.hash_bytes(payload)))
+            client.request("shutdown", "stop")
+        self.assert_stopped(client)
+
+    def test_synthetic_predictions_cannot_publish_even_valid_head_files(self):
+        payload = npy_bytes([1.5], ())
+        for job in ("infer", "infer-edit"):
+            for describe in (False, True):
+                job_id = f"predict_{job}_{int(describe)}"
+                item = {"name": f"{job_id}.head.velocity.npy", "bytes": len(payload),
+                        "blake3": CLIENT.hash_bytes(payload)}
+                client = self.fault_client(f"""
+                    req = receive()
+                    if req["job"] == "describe":
+                        info = response(req)
+                        info["description"]["heads"] = [dict(name="velocity", kind="speed", output_shape=[])]
+                        send(info)
+                        req = receive()
+                    reply = response(req)
+                    item = {item!r}
+                    (scratch / item["name"]).write_bytes({payload!r})
+                    reply["outputs"] = [item]
+                    reply["heads"] = dict(velocity=dict(kind="speed", shape=[], output=item))
+                    send(reply)
+                    time.sleep(20)
+                """)
+                with self.subTest(job=job, describe=describe), client:
+                    if describe:
+                        client.request("describe", "description")
+                    with self.assertRaisesRegex(CLIENT.ClientError, "synthetic.*head"):
+                        client.request(job, job_id)
+                    self.assert_stopped(client)
+
+    def test_generic_scalar_only_option_is_rejected_before_dispatch(self):
+        client = self.fault_client("""
+            for job in ("describe", "shutdown"):
+                req = receive()
+                assert req["job"] == job
+                send(response(req) | dict(model_mode="nexar-hf"))
+        """, mode="nexar-hf")
+        with client:
+            pid = client.pid
+            for control in ("describe", "shutdown"):
+                for job in ("infer", "infer-edit"):
+                    with self.assertRaisesRegex(CLIENT.ClientError, "sidecars cannot be disabled"):
+                        client.request(job, "disabled", params={"head_sidecars": False})
+                self.assertEqual(client.pid, pid)
+                self.assertEqual(client.request(control, control)["status"], "ok")
+        self.assert_stopped(client)
+
     def test_only_requested_job_taps_may_accompany_prediction_files(self):
         data = npy_bytes([3.5], ())
         digest = CLIENT.hash_bytes(data)

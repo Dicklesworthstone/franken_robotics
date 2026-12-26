@@ -42,6 +42,10 @@ import re
 import stat
 import struct
 import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 MAX_IPC_FRAME_BYTES = 16 * 1024 * 1024
 MAX_JOB_FRAME_BYTES = 1024 * 1024
@@ -1009,6 +1013,7 @@ def run_nexar_hf(
     req: dict, model_dir: str, device: str, *,
     model=None, output_names=None, output_quota=None, frames=None, edit=None,
     heads=None, head_output_names=None, pool_tokens: bool = False, edit_direction=None,
+    scalars_only: bool = False,
 ) -> dict:
     """Run one checkpoint forward pass, capturing read taps and applying at most one write-tap edit.
 
@@ -1057,17 +1062,18 @@ def run_nexar_hf(
     model_device = _model_device(model, resolved_device)
     if not is_badas3:
         frames = _prepare_model_input(frames, model)
-    # The one-shot Rust launcher needs exactly two scalars. Resolve their
-    # release names without writing the persistent protocol's head sidecars.
+    # The gym and one-shot Rust launcher use the same declared scalar selectors.
+    # An explicit scalar request cannot fall back to undeclared attributes.
     if is_badas3:
         declarations = heads if heads is not None else _describe_badas3(model)["heads"]
     else:
         declarations = _declared_heads(model) if heads is None and output_names is None else heads
     aliases = _scalar_aliases(declarations or [])
-    if not is_badas3 and heads is None and declarations and len(aliases) != 2:
-        raise WorkerError("invalid-configuration", "one-shot inference requires unique scalar speed and risk heads")
+    if (scalars_only or (not is_badas3 and heads is None and declarations)) and len(aliases) != 2:
+        raise WorkerError("invalid-configuration", "inline inference requires unique scalar speed and risk heads")
 
-    head_bytes = sum(math.prod(head["output_shape"]) * 8 for head in heads) if heads is not None else 0
+    file_heads = None if scalars_only else heads
+    head_bytes = sum(math.prod(head["output_shape"]) * 8 for head in file_heads or ())
     capture_limit = output_quota if output_quota is not None else DEFAULT_OUTPUT_QUOTA_BYTES
     if head_bytes > capture_limit:
         raise WorkerError("output-quota-exceeded", "declared heads exceed output quota")
@@ -1192,7 +1198,7 @@ def run_nexar_hf(
         result.update(extra)
         result.update(speed_mps=speed_mps, collision_risk=collision_risk,
                       speed_source=speed_inputs["speed_source"], trajectory_dt_s=float(model.config.dt))
-    elif heads is None:
+    elif file_heads is None:
         if declarations:
             scalars = {
                 aliases[head["name"]]: _head_array(outputs, head).item()
@@ -1229,8 +1235,8 @@ def run_nexar_hf(
     for layer in tap_layers:
         safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
         enqueue(safe_name, np.ascontiguousarray(captured[layer], dtype=np.float64))
-    if heads is not None:
-        for head in heads:
+    if file_heads is not None:
+        for head in file_heads:
             name = head["name"]
             if is_badas3:
                 array = badas3_arrays[name]
@@ -1484,19 +1490,22 @@ class WorkerSession:
         quota = request.get("output_quota_bytes", DEFAULT_OUTPUT_QUOTA_BYTES)
         if type(quota) is not int or not 0 <= quota <= MAX_OUTPUT_QUOTA_BYTES:
             raise WorkerError("invalid-request", "invalid output quota")
-        response = {
+        # The session owns job identity, authority and the verified file
+        # inventory, including the empty inventory on scalar-only requests.
+        job_fields = {
             "schema": SCHEMA, "job": job, "job_id": job_id, "status": "ok",
-            "model_mode": self.mode, "authorization": authorization(), "outputs": [],
+            "authorization": authorization(), "outputs": [],
         }
         if job not in ("infer", "infer-edit"):
             if inputs or params:
                 raise WorkerError("invalid-request", "this job accepts no inputs or parameters")
+            job_fields["model_mode"] = self.mode
             if job == "describe":
                 with redirect_stdout(sys.stderr):
-                    response["description"] = self.describe()
+                    job_fields["description"] = self.describe()
             else:
                 self.close()
-            return response
+            return job_fields
 
         allowed_params = {"seed", "tap_layers", "init", "init_seed", "pool_tokens"}
         if self.mode == "nexar-hf":
@@ -1598,6 +1607,7 @@ class WorkerSession:
         if sensor_speed is not None:
             legacy_request["sensor_speed_mps"] = sensor_speed
         model, heads, head_output_names = None, None, {}
+        scalars_only = False
         if self.mode != "synthetic":
             with redirect_stdout(sys.stderr):
                 model = self._load_model(init, init_seed)
@@ -1606,11 +1616,15 @@ class WorkerSession:
                     heads = _describe_badas3(model)["heads"] if head_sidecars else None
                 else:
                     if "head_sidecars" in params:
-                        raise WorkerError("invalid-request", "head_sidecars is a BADAS3 transport option")
+                        if head_sidecars or job != "infer" or layers:
+                            raise WorkerError(
+                                "invalid-request", "generic head_sidecars must be false on an infer job without taps",
+                            )
+                        scalars_only = True
                     heads = _declared_heads(model)
                 if edit is not None and rank1_spec is None:
                     edit = _bind_activation_edit(edit, _model_tap_capabilities(model))
-            if heads is not None:
+            if heads is not None and not scalars_only:
                 for head in heads:
                     head_output_names[head["name"]] = _name(f"{job_id}.head.{head['name']}.npy")
         # A single namespace covers both old tap names and new head files.
@@ -1637,19 +1651,18 @@ class WorkerSession:
                     legacy_request, self.model_dir, self.device,
                     model=model, output_names=output_names, output_quota=quota,
                     frames=frames, edit=edit, heads=heads, head_output_names=head_output_names,
-                    pool_tokens=pool_tokens, edit_direction=edit_direction,
+                    pool_tokens=pool_tokens, edit_direction=edit_direction, scalars_only=scalars_only,
                 )
-        response.update(result)
         if edit is not None and rank1_spec is None:
-            response["edit"] = {key: edit[key] for key in ("tap", "alpha", "blake3")}
+            job_fields["edit"] = {key: edit[key] for key in ("tap", "alpha", "blake3")}
             for selector in ("output_path", "invocation"):
                 if selector in edit:
-                    response["edit"][selector] = edit[selector]
+                    job_fields["edit"][selector] = edit[selector]
         if rank1_spec is not None:
-            response["edit_applied"] = {"tap": rank1_spec["tap"], "mode": rank1_spec["mode"]}
-        response["initialization"] = {"mode": init}
+            job_fields["edit_applied"] = {"tap": rank1_spec["tap"], "mode": rank1_spec["mode"]}
+        job_fields["initialization"] = {"mode": init}
         if init == "random":
-            response["initialization"]["seed"] = str(init_seed)
+            job_fields["initialization"]["seed"] = str(init_seed)
         total = 0
         head_by_output = {filename: name for name, filename in head_output_names.items()}
         for name in all_output_names:
@@ -1658,10 +1671,10 @@ class WorkerSession:
             if total > quota:
                 raise WorkerError("output-quota-exceeded", "outputs exceed shared quota")
             descriptor = {"name": name, "bytes": size, "blake3": digest}
-            response["outputs"].append(descriptor)
+            job_fields["outputs"].append(descriptor)
             if name in head_by_output:
-                response["heads"][head_by_output[name]]["output"] = descriptor
-        return response
+                result["heads"][head_by_output[name]]["output"] = descriptor
+        return {**result, **job_fields}
 
 
 def _error_response(request, error: WorkerError) -> dict:

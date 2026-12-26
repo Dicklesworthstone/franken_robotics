@@ -101,9 +101,13 @@ class DeclaredHeadTests(unittest.TestCase):
             from_pretrained=lambda *a, **k: self.model,
             from_config=lambda *a, **k: self.model,
         )
-        factory_patch = patch.dict(sys.modules, {"transformers": loaders})
-        factory_patch.start()
-        self.addCleanup(factory_patch.stop)
+        # Restore only the loader stub. Restoring all of sys.modules removes
+        # lazy Torch imports but leaves their native registrations behind.
+        if "transformers" in sys.modules:
+            self.addCleanup(sys.modules.__setitem__, "transformers", sys.modules["transformers"])
+        else:
+            self.addCleanup(sys.modules.pop, "transformers", None)
+        sys.modules["transformers"] = loaders
         self.session = WORKER.WorkerSession("nexar-hf", "tiny-local-model", "cpu", 2, str(self.scratch))
         self.addCleanup(self.session.close)
         self.frames = self.stage("frames.npy", [[1.0, 2.0]])
@@ -286,6 +290,56 @@ class DeclaredHeadTests(unittest.TestCase):
                 self.assert_no_publication(f"bad-values-{index}")
         self.model.override.clear()
         self.assertEqual(self.infer("finite-recovered")["status"], "ok")
+
+    def test_scalar_only_inference_requires_unambiguous_declared_speed_and_risk(self):
+        speed, risk = self.model.configuration["heads"][:2]
+        self.model.legacy_aliases = True
+        request = self.request("inline", taps=[], quota=0)
+        request["params"]["head_sidecars"] = False
+        for heads in (None, [], [speed], [speed, risk, dict(risk, name="other")],
+                      [dict(speed, unit="km/h"), risk], [speed, dict(risk, output_shape=[1])]):
+            if heads is None:
+                self.model.configuration.pop("heads")
+            else:
+                self.model.configuration["heads"] = heads
+            with self.subTest(heads=heads):
+                with self.assertRaises(WORKER.WorkerError) as caught:
+                    self.session.handle(request)
+                self.assertEqual(caught.exception.status, "invalid-configuration")
+                self.assertEqual(self.model.forward_calls, 0)
+                self.assert_no_publication("inline")
+
+    def test_scalar_only_inference_checks_selected_values_and_preserves_default_files(self):
+        request = self.request("inline", taps=[], quota=0)
+        request["params"]["head_sidecars"] = False
+        self.model.legacy_aliases = True
+        for value in (torch.tensor(1), torch.tensor([1.0]), float("nan"), float("inf")):
+            self.model.override["velocity"] = value
+            with self.subTest(value=value):
+                with self.assertRaises(WORKER.WorkerError) as caught:
+                    self.session.handle(request)
+                self.assertEqual(caught.exception.status, "worker-error")
+                self.assert_no_publication("inline")
+        self.model.override.clear()
+        self.model.omit.add("risk")
+        with self.assertRaisesRegex(WORKER.WorkerError, "omitted a declared head"):
+            self.session.handle(request)
+        self.model.omit.clear()
+        self.model.override.update(speed_mps=999.0, collision_risk=0.0)
+        result = self.session.handle(request)
+        self.assertEqual(result["speed_mps"], 2.0)
+        self.assertEqual(result["collision_risk"], 0.6)
+        self.assertEqual(result["outputs"], [])
+        self.assertNotIn("heads", result)
+        self.assert_no_publication("inline")
+        with self.assertRaises(WORKER.WorkerError) as caught:
+            self.infer("zero-quota", taps=[], quota=0)
+        self.assertEqual(caught.exception.status, "output-quota-exceeded")
+        self.assert_no_publication("zero-quota")
+        full = self.infer("sidecars", taps=[])
+        self.assertEqual(len(full["outputs"]), 4)
+        for name in ("velocity", "risk", "path", "modes"):
+            self.head(full, name)
 
     def test_combined_tap_and_head_quota_counts_serialized_headers_before_publication(self):
         baseline = self.infer("quota-baseline")

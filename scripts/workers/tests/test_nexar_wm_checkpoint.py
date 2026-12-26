@@ -302,6 +302,31 @@ class LocalCheckpointWorkerTests(unittest.TestCase):
         self.assertEqual(base["speed_mps"], 2.0)
         self.assertEqual(base["collision_risk"], 0.25)
 
+        # The gym only consumes two inline scalars, both selected by nested
+        # output paths. Normal capture and edit requests still need files.
+        request = self.job("gym")
+        request["params"].update(head_sidecars=False, tap_layers=[])
+        request["output_quota_bytes"] = 0
+        before = set(self.scratch.iterdir())
+        inline = self.request(proc, request)
+        self.assertEqual(inline["status"], "ok", inline)
+        self.assertEqual(inline["outputs"], [])
+        self.assertNotIn("heads", inline)
+        for key in ("speed_mps", "collision_risk", "device", "initialization"):
+            self.assertEqual(inline[key], base[key])
+        for invalid in (
+            self.job("with-taps"),
+            self.job("with-edit", kind="infer-edit",
+                     edit={"tap": "tap", "alpha": 1.0, "edit": {"u": u, "v": v, "anchor": anchor}}),
+        ):
+            invalid["params"]["head_sidecars"] = False
+            if invalid["job"] == "infer-edit":
+                invalid["params"]["tap_layers"] = []
+            refusal = self.request(proc, invalid)
+            self.assertEqual(refusal["status"], "invalid-request", refusal)
+            self.assertEqual(refusal["outputs"], [])
+        self.assertEqual(set(self.scratch.iterdir()), before)
+
         zero = self.request(proc, self.job(
             "zero", kind="infer-edit",
             edit={"tap": "tap", "alpha": 0.0, "edit": {"u": u, "v": v, "anchor": anchor}},

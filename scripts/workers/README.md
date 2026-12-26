@@ -105,6 +105,14 @@ every generated tap and declared-head file. Latent files are named
 for each inference that writes files; existing files are never overwritten.
 The caller must check the response status before using predictions or files.
 
+The closed-loop gym requests `params.head_sidecars: false` for raw `infer`
+jobs on generic checkpoints with declared heads. This requires an empty
+tap list and exactly one scalar speed in `m/s` and one scalar collision
+risk in `1`. The worker resolves their declared output paths and returns
+`speed_mps` and `collision_risk` inline with an empty file inventory.
+Omit this option for generic capture, interventions and the Python session
+client, which verify prediction files against the full declaration.
+
 Requests cannot supply a host path, command, environment, URL or script.
 Input files must be regular files directly inside scratch, not symlinks.
 The input digest is checked before inference. Duplicate JSON keys, unknown

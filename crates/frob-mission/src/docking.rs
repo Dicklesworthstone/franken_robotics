@@ -56,12 +56,20 @@ pub struct DockingPolicyWitness {
     /// Populated only for `|G| <= 2` where the `finite-game/1` two-branch threshold profile
     /// faithfully represents the entire policy.
     pub two_branch: Option<TwoBranchThreshold>,
-    /// Exact winning probe set `W_0` (union of rational intervals) discovered by backward search.
+    /// Exact winning probe set `W_0` at the representative point `(rep_u, rep_eps)`.
     pub winning_probe_set: RatIntervalSet,
+    /// Exact uniform winning probe set `W_0(cell)` valid across every point in the cell
+    /// (on open-upper `reading_error` cells like `[0, 5/16)`, strictly narrower than the
+    /// midpoint set: `[5/8, 5/8]` rather than `(5/16, 5/8]`).
+    pub uniform_winning_probe_set: RatIntervalSet,
     /// Per-world trajectories verified by exact three-tick replay.
     pub trajectories: Vec<WorldTrajectory>,
-    /// Minimum strict separation margin between adjacent reading intervals (when `|G| >= 2`).
+    /// Minimum strict separation margin between adjacent reading intervals at the
+    /// representative point (when `|G| >= 2`).
     pub separation_margin: Option<Ratio>,
+    /// Exact infimum of separation margin across the entire cell (when `|G| >= 2`):
+    /// `min_i ((g_{i+1} - g_i) * |probe| - 2 * eps_hi)` (e.g. `0` on `[0, 5/16)` at `probe = 5/8`).
+    pub uniform_separation_margin_inf: Option<Ratio>,
 }
 
 impl DockingPolicyWitness {
@@ -188,6 +196,230 @@ pub fn verify_emitted_policy(
     Ok(())
 }
 
+/// Exact uniform winning probe set `W_0(cell)` over a docking cell `command_bound_iv x reading_error_iv`.
+///
+/// A constant probe `p` must stay feasible at the tightest command bound `command_bound_iv.lo`
+/// (even when `!command_bound_iv.lo_closed`) and strictly separate every adjacent gain pair across
+/// all `eps in reading_error_iv`: when `reading_error_iv.hi_closed`, subtracts the closed aliasing
+/// interval `[-2*eps_hi/dg, +2*eps_hi/dg]`; when `!reading_error_iv.hi_closed`, subtracts the open
+/// interval `(-2*eps_hi/dg, +2*eps_hi/dg)` (e.g. `[5/8, 5/8]` on `[0, 5/16)` for `{1, 2}, U=3/4`).
+pub fn uniform_winning_probe_set_for_cell(
+    gains_unsorted: &[Ratio],
+    command_bound_iv: RatInterval,
+    reading_error_iv: RatInterval,
+) -> Result<RatIntervalSet, RatError> {
+    let mut gains = gains_unsorted.to_vec();
+    gains.sort();
+    gains.dedup();
+    if gains.is_empty() {
+        return Ok(RatIntervalSet::empty());
+    }
+    let mut joint: Option<RatInterval> = None;
+    for &g in &gains {
+        let Some(iv) = feasible_probe_interval_for_gain(g, command_bound_iv.lo)? else {
+            return Ok(RatIntervalSet::empty());
+        };
+        joint = match joint {
+            None => Some(iv),
+            Some(cur) => match cur.intersect(iv) {
+                Some(next) => Some(next),
+                None => return Ok(RatIntervalSet::empty()),
+            },
+        };
+    }
+    let mut winning = RatIntervalSet::from_interval(joint.expect("nonempty gains"));
+    if gains.len() < 2 {
+        return Ok(winning);
+    }
+    let two_eps_hi = rat_add(reading_error_iv.hi, reading_error_iv.hi)?;
+    for pair in gains.windows(2) {
+        let dg = rat_sub(pair[1], pair[0])?;
+        let cutoff = rat_div(two_eps_hi, dg)?;
+        let neg_cutoff = rat_neg(cutoff)?;
+        if let Some(alias_iv) = RatInterval::new(
+            neg_cutoff,
+            cutoff,
+            reading_error_iv.hi_closed,
+            reading_error_iv.hi_closed,
+        ) {
+            winning = winning.subtract_interval(alias_iv);
+        }
+    }
+    Ok(winning)
+}
+
+/// Exact cell-wide infimum of the adjacent-gain reading separation margin for `probe`
+/// across `reading_error <= reading_error_hi` (returns `None` when `|G| < 2`).
+pub fn uniform_separation_margin_inf_for_cell(
+    gains_unsorted: &[Ratio],
+    probe: Ratio,
+    reading_error_hi: Ratio,
+) -> Result<Option<Ratio>, RatError> {
+    let mut gains = gains_unsorted.to_vec();
+    gains.sort();
+    gains.dedup();
+    if gains.len() < 2 {
+        return Ok(None);
+    }
+    let abs_p = rat_abs(probe)?;
+    let two_eps_hi = rat_add(reading_error_hi, reading_error_hi)?;
+    let mut min_gap: Option<Ratio> = None;
+    for pair in gains.windows(2) {
+        let dg = rat_sub(pair[1], pair[0])?;
+        let gap = rat_sub(rat_mul(dg, abs_p)?, two_eps_hi)?;
+        min_gap = Some(match min_gap {
+            Some(cur) => cur.min(gap),
+            None => gap,
+        });
+    }
+    Ok(min_gap)
+}
+
+/// Independently verify that `wit` docks every `g in gains` uniformly across the entire cell
+/// `command_bound_iv x reading_error_iv` (including open upper `reading_error` limits and open
+/// lower `command_bound` limits): every reachable command satisfies `|u_k| <= command_bound_iv.lo`
+/// and every reachable reading in `[v1 - eps_hi, v1 + eps_hi]` (closed) or `(v1 - eps_hi, v1 + eps_hi)`
+/// (open when `!reading_error_iv.hi_closed`) drives `(x_3, v_3) == (1, 0)`.
+pub fn verify_emitted_policy_on_cell(
+    gains: &[Ratio],
+    command_bound_iv: RatInterval,
+    reading_error_iv: RatInterval,
+    packet_arrival_time: Ratio,
+    wit: &DockingPolicyWitness,
+) -> Result<(), String> {
+    if gains.is_empty() {
+        return Err("empty gain set".to_owned());
+    }
+    if wit.branches.is_empty() {
+        return Err("emitted policy has no branches".to_owned());
+    }
+    let u_min = command_bound_iv.lo;
+    if rat_abs(wit.probe).map_err(|e| e.to_string())? > u_min {
+        return Err(format!(
+            "probe {} exceeds cell minimum command_bound {u_min}",
+            wit.probe
+        ));
+    }
+    if let Some(tb) = &wit.two_branch {
+        for (name, pair) in [
+            ("without_packet", tb.without_packet),
+            ("reading_le", tb.reading_le),
+            ("reading_gt", tb.reading_gt),
+        ] {
+            for (k, u) in pair.into_iter().enumerate() {
+                if rat_abs(u).map_err(|e| e.to_string())? > u_min {
+                    return Err(format!(
+                        "two_branch.{name}[{k}] command {u} exceeds cell minimum command_bound {u_min}"
+                    ));
+                }
+            }
+        }
+    }
+    if wit.branches.last().is_none_or(|b| b.max_reading.is_some()) {
+        return Err("emitted policy branch table must end with a catch-all branch".to_owned());
+    }
+    let mut last_cut: Option<Ratio> = None;
+    for (idx, branch) in wit.branches.iter().enumerate() {
+        if let Some(cut) = branch.max_reading {
+            if last_cut.is_some_and(|prev| cut <= prev) {
+                return Err(format!(
+                    "branch[{idx}] max_reading {cut} is not strictly increasing"
+                ));
+            }
+            last_cut = Some(cut);
+        } else if idx + 1 != wit.branches.len() {
+            return Err(format!(
+                "catch-all branch[{idx}] appears before end of branch table"
+            ));
+        }
+    }
+    let arrived_t1 = packet_arrival_time <= Ratio::one();
+    let arrived_t2 = packet_arrival_time <= Ratio::from_int(2);
+    let fallback = wit.branches[0].commands;
+    let eps_hi = reading_error_iv.hi;
+    let hi_closed = reading_error_iv.hi_closed;
+
+    let check_cmds = |g: Ratio, cmds: &[Ratio; 3], label: &str| -> Result<(), String> {
+        for (k, &u) in cmds.iter().enumerate() {
+            if rat_abs(u).map_err(|e| e.to_string())? > u_min {
+                return Err(format!(
+                    "gain {g} {label} tick {k} command {u} exceeds cell minimum command_bound {u_min}"
+                ));
+            }
+        }
+        let (pos, vel) = replay_three_ticks(g, cmds).map_err(|e| e.to_string())?;
+        if pos != Ratio::one() || vel != Ratio::zero() {
+            return Err(format!(
+                "emitted policy fails cell replay for gain {g} ({label}): ended at ({pos}, {vel}), required (1, 0)"
+            ));
+        }
+        Ok(())
+    };
+
+    for &g in gains {
+        let v1 = rat_mul(g, wit.probe).map_err(|e| e.to_string())?;
+        let lo_r = rat_sub(v1, eps_hi).map_err(|e| e.to_string())?;
+        let hi_r = rat_add(v1, eps_hi).map_err(|e| e.to_string())?;
+
+        if let Some(tb) = &wit.two_branch {
+            let le_reachable = if hi_closed {
+                lo_r <= tb.threshold
+            } else {
+                lo_r < tb.threshold
+            };
+            let gt_reachable = hi_r > tb.threshold;
+            for (lower, reachable, label) in [
+                (true, le_reachable, "two_branch reading_le"),
+                (false, gt_reachable, "two_branch reading_gt"),
+            ] {
+                if reachable {
+                    let obs = if lower { tb.reading_le } else { tb.reading_gt };
+                    let cmds = [
+                        wit.probe,
+                        if arrived_t1 {
+                            obs[0]
+                        } else {
+                            tb.without_packet[0]
+                        },
+                        if arrived_t2 {
+                            obs[1]
+                        } else {
+                            tb.without_packet[1]
+                        },
+                    ];
+                    check_cmds(g, &cmds, label)?;
+                }
+            }
+        }
+
+        let mut prev_cut: Option<Ratio> = None;
+        for (idx, branch) in wit.branches.iter().enumerate() {
+            let above_prev = prev_cut.is_none_or(|c| hi_r > c);
+            let below_cur = branch
+                .max_reading
+                .is_none_or(|c| if hi_closed { lo_r <= c } else { lo_r < c });
+            if above_prev && below_cur {
+                let cmds = [
+                    wit.probe,
+                    if arrived_t1 {
+                        branch.commands[0]
+                    } else {
+                        fallback[0]
+                    },
+                    if arrived_t2 {
+                        branch.commands[1]
+                    } else {
+                        fallback[1]
+                    },
+                ];
+                check_cmds(g, &cmds, &format!("branch[{idx}]"))?;
+            }
+            prev_cut = branch.max_reading;
+        }
+    }
+    Ok(())
+}
+
 /// Why no causal controller can dock the admitted world set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AliasReason {
@@ -237,6 +469,10 @@ pub struct DockingAliasRefutation {
     /// (`|p| in (2*eps/(g_b - g_a), U]`), exact docking `(x_3, v_3) = (1, 0)` can remain excluded
     /// even when this infimum is `0` (unattained).
     pub worst_case_position_error_lb_m: Ratio,
+    /// Exact infimum lower bound on worst-case rest-terminal position error `|x_3 - 1|` (in m)
+    /// across the entire cell interval (evaluated at the hardest endpoint: `interval.hi` for
+    /// `command_bound` cells and `interval.lo` for `reading_error` cells). Always `<= worst_case_position_error_lb_m`.
+    pub cell_worst_case_position_error_lb_m: Ratio,
     /// Human-readable explanation naming the two indistinguishable worlds.
     pub explanation: String,
 }
@@ -477,6 +713,7 @@ pub fn solve_docking_point(
                     reading_interval_b: [Ratio::zero(), Ratio::zero()],
                     separation_residual: Ratio::zero(),
                     worst_case_position_error_lb_m: lb,
+                    cell_worst_case_position_error_lb_m: lb,
                     explanation: format!(
                         "world gain {g} alone has no exact three-tick docking sequence within |u| <= {command_bound}; at point (U={command_bound}, eps={reading_error}) rest-terminal position error is at least {lb} m"
                     ),
@@ -536,6 +773,7 @@ pub fn solve_docking_point(
                 reading_interval_b: [Ratio::zero(), Ratio::zero()],
                 separation_residual: Ratio::zero(),
                 worst_case_position_error_lb_m: lb,
+                cell_worst_case_position_error_lb_m: lb,
                 explanation,
             }));
         };
@@ -581,6 +819,7 @@ pub fn solve_docking_point(
                         reading_interval_b: [Ratio::zero(), Ratio::zero()],
                         separation_residual: Ratio::zero(),
                         worst_case_position_error_lb_m: lb,
+                        cell_worst_case_position_error_lb_m: lb,
                         explanation: format!(
                             "no shared exact-docking probe u_0 satisfies |u_k| <= {command_bound} simultaneously for gains {ga} and {gb}; for selected pair ({ga}, {gb}) at point (U={command_bound}, eps={reading_error}) rest-terminal position error infimum is {lb} m"
                         ),
@@ -615,6 +854,7 @@ pub fn solve_docking_point(
                 reading_gt: tail,
             }),
             winning_probe_set: RatIntervalSet::from_interval(joint_probe),
+            uniform_winning_probe_set: RatIntervalSet::from_interval(joint_probe),
             trajectories: vec![WorldTrajectory {
                 gain: g,
                 commands: cmds,
@@ -623,6 +863,7 @@ pub fn solve_docking_point(
                 terminal_velocity: vel,
             }],
             separation_margin: None,
+            uniform_separation_margin_inf: None,
         };
         if let Err(reason) = verify_emitted_policy(
             &gains,
@@ -693,6 +934,7 @@ pub fn solve_docking_point(
             reading_interval_b: rb,
             separation_residual: Ratio::zero(),
             worst_case_position_error_lb_m: lb,
+            cell_worst_case_position_error_lb_m: lb,
             explanation,
         }));
     }
@@ -753,6 +995,7 @@ pub fn solve_docking_point(
             reading_interval_b: rb,
             separation_residual: residual,
             worst_case_position_error_lb_m: lb,
+            cell_worst_case_position_error_lb_m: lb,
             explanation,
         }));
     }
@@ -827,9 +1070,11 @@ pub fn solve_docking_point(
         probe,
         branches,
         two_branch,
+        uniform_winning_probe_set: winning_set.clone(),
         winning_probe_set: winning_set,
         trajectories,
         separation_margin: min_margin,
+        uniform_separation_margin_inf: min_margin,
     };
     if let Err(reason) = verify_emitted_policy(
         &gains,
@@ -906,19 +1151,57 @@ pub fn solve_docking_family(
     gains.sort();
     gains.dedup();
 
+    let merge_observations = spec.merge_observations;
     let push_cell = |mut cell: DockingCell,
                      inc: &mut Vec<DockingCell>,
                      exc: &mut Vec<DockingCell>,
                      und: &mut Vec<DockingCell>,
-                     exhausted: &mut bool| {
-        if !cell.interval.is_point()
-            && let DockingPointVerdict::Excluded(refut) = &mut cell.verdict
-        {
-            let _ = write!(
-                refut.explanation,
-                " (representative point only, not a uniform numeric bound across {})",
-                cell.interval.bracket_string()
-            );
+                     exhausted: &mut bool|
+     -> Result<(), RatError> {
+        if !cell.interval.is_point() {
+            let (u_iv, eps_iv) = if cell.parameter == "command_bound" {
+                (cell.interval, RatInterval::point(cell.representative_eps))
+            } else {
+                (RatInterval::point(cell.representative_u), cell.interval)
+            };
+            let mut downgrade_reason: Option<String> = None;
+            match &mut cell.verdict {
+                DockingPointVerdict::Included(wit) => {
+                    wit.uniform_winning_probe_set =
+                        uniform_winning_probe_set_for_cell(&cell.gains, u_iv, eps_iv)?;
+                    wit.uniform_separation_margin_inf =
+                        uniform_separation_margin_inf_for_cell(&cell.gains, wit.probe, eps_iv.hi)?;
+                    if let Err(reason) = verify_emitted_policy_on_cell(
+                        &cell.gains,
+                        u_iv,
+                        eps_iv,
+                        cell.packet_arrival_time,
+                        wit,
+                    ) {
+                        downgrade_reason = Some(reason);
+                    }
+                }
+                DockingPointVerdict::Excluded(refut) => {
+                    refut.cell_worst_case_position_error_lb_m = rest_terminal_error_lb_pair(
+                        refut.gain_a,
+                        refut.gain_b,
+                        u_iv.hi,
+                        eps_iv.lo,
+                        cell.packet_arrival_time,
+                        merge_observations,
+                    )?;
+                    let _ = write!(
+                        refut.explanation,
+                        " (representative point only, not a uniform numeric bound across {})",
+                        cell.interval.bracket_string()
+                    );
+                }
+                DockingPointVerdict::IncludedPerWorld(_)
+                | DockingPointVerdict::Undecided { .. } => {}
+            }
+            if let Some(reason) = downgrade_reason {
+                cell.verdict = DockingPointVerdict::Undecided { reason };
+            }
         }
         match &cell.verdict {
             DockingPointVerdict::Included(_) | DockingPointVerdict::IncludedPerWorld(_) => {
@@ -930,6 +1213,7 @@ pub fn solve_docking_family(
                 und.push(cell);
             }
         }
+        Ok(())
     };
 
     if spec.reading_error.is_point() && spec.command_bound.is_point() {
@@ -960,7 +1244,7 @@ pub fn solve_docking_family(
             &mut excluded,
             &mut undecided,
             &mut budget_exhausted,
-        );
+        )?;
     } else if !spec.reading_error.is_point() {
         // Exact parametric split over `reading_error in [eps_lo, eps_hi]` at fixed `U`.
         let u = spec.command_bound.lo;
@@ -1004,7 +1288,7 @@ pub fn solve_docking_family(
                 &mut excluded,
                 &mut undecided,
                 &mut budget_exhausted,
-            );
+            )?;
         } else if let Some(eps_star) = exact_docking_error_threshold(&gains, u)? {
             // Included on `[eps_lo, eps_star)` (strictly open at `eps_star`!),
             // Excluded on `[eps_star, eps_hi]` (closed at `eps_star`!).
@@ -1040,7 +1324,7 @@ pub fn solve_docking_family(
                     &mut excluded,
                     &mut undecided,
                     &mut budget_exhausted,
-                );
+                )?;
             }
             if let Some(exc_iv) =
                 RatInterval::new(eps_star, range.hi, true, true).and_then(|iv| iv.intersect(range))
@@ -1071,7 +1355,7 @@ pub fn solve_docking_family(
                     &mut excluded,
                     &mut undecided,
                     &mut budget_exhausted,
-                );
+                )?;
             }
         } else {
             let verdict = solve_docking_point(
@@ -1099,7 +1383,7 @@ pub fn solve_docking_family(
                 &mut excluded,
                 &mut undecided,
                 &mut budget_exhausted,
-            );
+            )?;
         }
     } else {
         // Exact parametric split over `command_bound in [u_lo, u_hi]` at fixed `eps`.
@@ -1140,7 +1424,7 @@ pub fn solve_docking_family(
                 &mut excluded,
                 &mut undecided,
                 &mut budget_exhausted,
-            );
+            )?;
         } else {
             let (threshold_u, exc_closed_at_threshold) =
                 exact_command_bound_threshold(&gains, eps, quantifiers)?;
@@ -1196,7 +1480,7 @@ pub fn solve_docking_family(
                     &mut excluded,
                     &mut undecided,
                     &mut budget_exhausted,
-                );
+                )?;
             }
             if let Some(inc_iv) = inc_iv_opt {
                 if !inc_iv.lo_closed {
@@ -1255,7 +1539,7 @@ pub fn solve_docking_family(
                             &mut excluded,
                             &mut undecided,
                             &mut budget_exhausted,
-                        );
+                        )?;
                     }
                 } else {
                     // Closed lower endpoint: inclusion is hardest at `lo` (KA-103 polarity), so
@@ -1286,7 +1570,7 @@ pub fn solve_docking_family(
                         &mut excluded,
                         &mut undecided,
                         &mut budget_exhausted,
-                    );
+                    )?;
                 }
             }
         }

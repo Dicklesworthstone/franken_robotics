@@ -15,13 +15,15 @@ use frob_mission::doc::{
     StanceSpec,
 };
 use frob_mission::docking::{
-    AliasReason, DockingPointVerdict, TwoBranchThreshold, exact_command_bound_threshold,
-    exact_commands_for_gain, exact_docking_error_threshold, replay_three_ticks,
-    rest_terminal_error_lb_pair, rest_terminal_error_lb_single, solve_docking_family,
-    solve_docking_point, verify_emitted_policy,
+    AliasReason, DockingPointVerdict, DockingPolicyWitness, ObservationBranch, TwoBranchThreshold,
+    WorldTrajectory, exact_command_bound_threshold, exact_commands_for_gain,
+    exact_docking_error_threshold, replay_three_ticks, rest_terminal_error_lb_pair,
+    rest_terminal_error_lb_single, solve_docking_family, solve_docking_point,
+    uniform_separation_margin_inf_for_cell, uniform_winning_probe_set_for_cell,
+    verify_emitted_policy, verify_emitted_policy_on_cell,
 };
 use frob_mission::rat::{
-    RatInterval, rat_abs, rat_add, rat_div, rat_inv, rat_mul, rat_neg, rat_sub,
+    RatInterval, RatIntervalSet, rat_abs, rat_add, rat_div, rat_inv, rat_mul, rat_neg, rat_sub,
 };
 use frob_mission::stance::{
     BoxLpOutcome, StanceFarkasCertificateSpec, StancePerLoadWitness, StanceSolveResult,
@@ -1451,6 +1453,264 @@ fn docking_open_endpoints_cover_interior_without_false_witnesses() {
     for u_pt in [q(17, 20), q(9, 10), q(19, 20), q(1, 1)] {
         verify_emitted_policy(&[q(1, 1), q(2, 1)], u_pt, q(3, 10), q(1, 1), uwit).unwrap();
     }
+}
+
+#[test]
+fn docking_full_cell_uniform_sets_margins_and_infima_for_open_endpoints() {
+    // 1. {3/4, 1}, eps = 0, U = [1/2, 3/4]: excluded [1/2, 2/3) separates representative LB 1/8
+    // at U = 7/12 from exact cell infimum 0 at U_hi = 2/3; included [2/3, 3/4] is uniform.
+    let mut u_3_4 = DockingSpec::default_fixture();
+    u_3_4.gains = vec![q(3, 4), q(1, 1)];
+    u_3_4.command_bound = ParamRange::new(q(1, 2), q(3, 4), "/u").unwrap();
+    u_3_4.reading_error = ParamRange::point(q(0, 1));
+    let res_3_4 = solve_docking_family(&u_3_4, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    let DockingPointVerdict::Excluded(refut_3_4) = &res_3_4.excluded[0].verdict else {
+        panic!("expected excluded [1/2, 2/3)");
+    };
+    assert_eq!(res_3_4.excluded[0].representative_u, q(7, 12));
+    assert_eq!(refut_3_4.worst_case_position_error_lb_m, q(1, 8));
+    assert_eq!(refut_3_4.cell_worst_case_position_error_lb_m, Ratio::zero());
+    let DockingPointVerdict::Included(wit_3_4) = &res_3_4.included[0].verdict else {
+        panic!("expected included [2/3, 3/4]");
+    };
+    assert_eq!(
+        wit_3_4.uniform_winning_probe_set.pieces,
+        vec![RatInterval::point(q(2, 3))]
+    );
+    assert_eq!(wit_3_4.uniform_separation_margin_inf, Some(q(1, 6)));
+    verify_emitted_policy_on_cell(
+        &[q(3, 4), q(1, 1)],
+        res_3_4.included[0].interval,
+        RatInterval::point(Ratio::zero()),
+        Ratio::one(),
+        wit_3_4,
+    )
+    .unwrap();
+    assert!(
+        verify_emitted_policy_on_cell(
+            &[q(3, 4), q(1, 1)],
+            RatInterval::closed(q(1, 2), q(3, 4)).unwrap(),
+            RatInterval::point(Ratio::zero()),
+            Ratio::one(),
+            wit_3_4,
+        )
+        .is_err()
+    );
+
+    // 2. {1, 2}, eps = 3/10: closed [1/2, 7/10] has cell infimum 0 while closed [1/2, 3/5]
+    // attains cell infimum 1/3; included [17/20, 1] fails full-cell verification on (7/10, 1].
+    let mut u_3_10 = DockingSpec::default_fixture();
+    u_3_10.command_bound = ParamRange::new(q(1, 2), q(1, 1), "/u").unwrap();
+    u_3_10.reading_error = ParamRange::point(q(3, 10));
+    let res_3_10 = solve_docking_family(&u_3_10, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    let DockingPointVerdict::Excluded(refut_710) = &res_3_10.excluded[0].verdict else {
+        panic!("expected excluded [1/2, 7/10]");
+    };
+    assert_eq!(refut_710.worst_case_position_error_lb_m, Ratio::zero());
+    assert_eq!(refut_710.cell_worst_case_position_error_lb_m, Ratio::zero());
+    let DockingPointVerdict::Included(wit_1720) = &res_3_10.included[0].verdict else {
+        panic!("expected included [17/20, 1]");
+    };
+    assert!(
+        verify_emitted_policy_on_cell(
+            &[q(1, 1), q(2, 1)],
+            RatInterval::new(q(7, 10), q(1, 1), false, true).unwrap(),
+            RatInterval::point(q(3, 10)),
+            Ratio::one(),
+            wit_1720,
+        )
+        .is_err()
+    );
+
+    let mut u_3_5 = DockingSpec::default_fixture();
+    u_3_5.command_bound = ParamRange::new(q(1, 2), q(3, 5), "/u").unwrap();
+    u_3_5.reading_error = ParamRange::point(q(3, 10));
+    let res_3_5 = solve_docking_family(&u_3_5, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    let DockingPointVerdict::Excluded(refut_35) = &res_3_5.excluded[0].verdict else {
+        panic!("expected excluded [1/2, 3/5]");
+    };
+    assert_eq!(refut_35.worst_case_position_error_lb_m, q(1, 3));
+    assert_eq!(refut_35.cell_worst_case_position_error_lb_m, q(1, 3));
+
+    // 3. Open-upper reading_error [0, 5/16) on {1, 2}, U = 3/4:
+    // uniform winning probe set is [5/8, 5/8] (excludes 1/2!) and uniform margin infimum is 0
+    // (NOT midpoint (5/16, 5/8] / 5/16!).
+    let mut eps_spec = DockingSpec::default_fixture();
+    eps_spec.reading_error = ParamRange::new(q(0, 1), q(1, 2), "/eps").unwrap();
+    let res_eps =
+        solve_docking_family(&eps_spec, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    let inc_eps = &res_eps.included[0];
+    let DockingPointVerdict::Included(wit_eps) = &inc_eps.verdict else {
+        panic!("expected included [0, 5/16)");
+    };
+    assert_eq!(wit_eps.probe, q(5, 8));
+    assert_eq!(wit_eps.separation_margin, Some(q(5, 16)));
+    assert_eq!(wit_eps.uniform_separation_margin_inf, Some(Ratio::zero()));
+    assert!(wit_eps.winning_probe_set.contains(q(1, 2)));
+    assert_eq!(
+        wit_eps.uniform_winning_probe_set.pieces,
+        vec![RatInterval::point(q(5, 8))]
+    );
+    assert!(!wit_eps.uniform_winning_probe_set.contains(q(1, 2)));
+    verify_emitted_policy_on_cell(
+        &[q(1, 1), q(2, 1)],
+        RatInterval::point(q(3, 4)),
+        inc_eps.interval,
+        Ratio::one(),
+        wit_eps,
+    )
+    .unwrap();
+    assert!(
+        verify_emitted_policy_on_cell(
+            &[q(1, 1), q(2, 1)],
+            RatInterval::point(q(3, 4)),
+            RatInterval::closed(Ratio::zero(), q(5, 16)).unwrap(),
+            Ratio::one(),
+            wit_eps,
+        )
+        .is_err()
+    );
+
+    // 4. Direct eps = 1/4 at probe = 1/2 regression for gains {1, 2}, U = 3/4:
+    let gains = [q(1, 1), q(2, 1)];
+    let u_pt = RatInterval::point(q(3, 4));
+    let iv_1_4_open = RatInterval::new(Ratio::zero(), q(1, 4), true, false).unwrap();
+    let iv_1_4_closed = RatInterval::closed(Ratio::zero(), q(1, 4)).unwrap();
+    let set_open = uniform_winning_probe_set_for_cell(&gains, u_pt, iv_1_4_open).unwrap();
+    let set_closed = uniform_winning_probe_set_for_cell(&gains, u_pt, iv_1_4_closed).unwrap();
+    assert_eq!(
+        set_open.pieces,
+        vec![RatInterval::closed(q(1, 2), q(5, 8)).unwrap()]
+    );
+    assert!(set_open.contains(q(1, 2)));
+    assert_eq!(
+        set_closed.pieces,
+        vec![RatInterval::new(q(1, 2), q(5, 8), false, true).unwrap()]
+    );
+    assert!(!set_closed.contains(q(1, 2)));
+    assert_eq!(
+        uniform_separation_margin_inf_for_cell(&gains, q(1, 2), q(1, 4)).unwrap(),
+        Some(Ratio::zero())
+    );
+    let mid_probe_wit = DockingPolicyWitness {
+        probe: q(1, 2),
+        branches: vec![
+            ObservationBranch {
+                max_reading: Some(q(3, 4)),
+                commands: [Ratio::zero(), q(-1, 2)],
+            },
+            ObservationBranch {
+                max_reading: None,
+                commands: [q(-1, 2), Ratio::zero()],
+            },
+        ],
+        two_branch: Some(TwoBranchThreshold {
+            threshold: q(3, 4),
+            without_packet: [Ratio::zero(); 2],
+            reading_le: [Ratio::zero(), q(-1, 2)],
+            reading_gt: [q(-1, 2), Ratio::zero()],
+        }),
+        winning_probe_set: RatIntervalSet::from_interval(RatInterval::point(q(1, 2))),
+        uniform_winning_probe_set: set_open,
+        trajectories: vec![
+            WorldTrajectory {
+                gain: q(1, 1),
+                commands: [q(1, 2), Ratio::zero(), q(-1, 2)],
+                reading_interval: [q(3, 8), q(5, 8)],
+                terminal_position: Ratio::one(),
+                terminal_velocity: Ratio::zero(),
+            },
+            WorldTrajectory {
+                gain: q(2, 1),
+                commands: [q(1, 2), q(-1, 2), Ratio::zero()],
+                reading_interval: [q(7, 8), q(9, 8)],
+                terminal_position: Ratio::one(),
+                terminal_velocity: Ratio::zero(),
+            },
+        ],
+        separation_margin: Some(q(1, 4)),
+        uniform_separation_margin_inf: Some(Ratio::zero()),
+    };
+    verify_emitted_policy_on_cell(&gains, u_pt, iv_1_4_open, Ratio::one(), &mid_probe_wit).unwrap();
+    assert!(
+        verify_emitted_policy_on_cell(&gains, u_pt, iv_1_4_closed, Ratio::one(), &mid_probe_wit)
+            .is_err()
+    );
+    assert!(
+        verify_emitted_policy_on_cell(&gains, u_pt, inc_eps.interval, Ratio::one(), &mid_probe_wit)
+            .is_err()
+    );
+
+    // 5. Reversed {3/4, 2}, U = [1/2, 3/4]: excluded [1/2, 2/3) separates rep LB 1/8 from cell infimum 0.
+    let mut rev_u = DockingSpec::default_fixture();
+    rev_u.gains = vec![q(3, 4), q(2, 1)];
+    rev_u.command_bound = ParamRange::new(q(1, 2), q(3, 4), "/u").unwrap();
+    rev_u.reading_error = ParamRange::point(Ratio::zero());
+    let res_rev = solve_docking_family(&rev_u, QuantifierOrder::PerWorldExists, None).unwrap();
+    let DockingPointVerdict::Excluded(refut_rev) = &res_rev.excluded[0].verdict else {
+        panic!("expected excluded per-world [1/2, 2/3)");
+    };
+    assert_eq!(refut_rev.worst_case_position_error_lb_m, q(1, 8));
+    assert_eq!(refut_rev.cell_worst_case_position_error_lb_m, Ratio::zero());
+
+    // 6. Small-epsilon margin partitions:
+    // (a) reading_error = [0, 319/1024] (5/16 - 1/1024): single closed included cell with
+    //     uniform margin infimum 1/512 and uniform winning probe set (319/512, 5/8].
+    let mut eps_small_in = DockingSpec::default_fixture();
+    eps_small_in.reading_error = ParamRange::new(Ratio::zero(), q(319, 1024), "/eps").unwrap();
+    let res_es_in =
+        solve_docking_family(&eps_small_in, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(res_es_in.included.len(), 1);
+    assert!(res_es_in.excluded.is_empty());
+    let DockingPointVerdict::Included(wit_es_in) = &res_es_in.included[0].verdict else {
+        panic!("expected included [0, 319/1024]");
+    };
+    assert_eq!(wit_es_in.uniform_separation_margin_inf, Some(q(1, 512)));
+    assert_eq!(
+        wit_es_in.uniform_winning_probe_set.pieces,
+        vec![RatInterval::new(q(319, 512), q(5, 8), false, true).unwrap()]
+    );
+
+    // (b) reading_error = [0, 321/1024] (5/16 + 1/1024): splits into open [0, 5/16) (infimum 0)
+    //     plus closed [5/16, 321/1024] (cell_lb 0).
+    let mut eps_small_split = DockingSpec::default_fixture();
+    eps_small_split.reading_error = ParamRange::new(Ratio::zero(), q(321, 1024), "/eps").unwrap();
+    let res_es_sp =
+        solve_docking_family(&eps_small_split, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(res_es_sp.included.len(), 1);
+    assert_eq!(res_es_sp.excluded.len(), 1);
+    assert!(!res_es_sp.included[0].interval.hi_closed);
+    assert_eq!(res_es_sp.included[0].interval.hi, q(5, 16));
+    assert_eq!(res_es_sp.excluded[0].interval.lo, q(5, 16));
+    assert_eq!(res_es_sp.excluded[0].interval.hi, q(321, 1024));
+
+    // (c) command_bound = [1/2, 1997/3000] (2/3 - 1/1000) on {3/4, 1}, eps = 0:
+    //     single closed excluded cell with positive cell infimum 3/2000.
+    let mut u_small_exc = DockingSpec::default_fixture();
+    u_small_exc.gains = vec![q(3, 4), Ratio::one()];
+    u_small_exc.command_bound = ParamRange::new(q(1, 2), q(1997, 3000), "/u").unwrap();
+    u_small_exc.reading_error = ParamRange::point(Ratio::zero());
+    let res_us_exc =
+        solve_docking_family(&u_small_exc, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert!(res_us_exc.included.is_empty());
+    assert_eq!(res_us_exc.excluded.len(), 1);
+    let DockingPointVerdict::Excluded(refut_us_exc) = &res_us_exc.excluded[0].verdict else {
+        panic!("expected excluded [1/2, 1997/3000]");
+    };
+    assert_eq!(refut_us_exc.cell_worst_case_position_error_lb_m, q(3, 2000));
+
+    // 7. Negative cell-verifier checks: out-of-bound `without_packet` and non-catch-all branches reject.
+    let mut bad_wp = mid_probe_wit.clone();
+    bad_wp.two_branch.as_mut().unwrap().without_packet = [q(2, 1), Ratio::zero()];
+    assert!(
+        verify_emitted_policy_on_cell(&gains, u_pt, iv_1_4_open, Ratio::one(), &bad_wp).is_err()
+    );
+    let mut bad_branches = mid_probe_wit;
+    bad_branches.branches.last_mut().unwrap().max_reading = Some(q(2, 1));
+    assert!(
+        verify_emitted_policy_on_cell(&gains, u_pt, iv_1_4_open, Ratio::one(), &bad_branches)
+            .is_err()
+    );
 }
 
 fn parse_stance_doc(overrides: &[&str]) -> (StanceSpec, QuantifierOrder, Option<usize>) {

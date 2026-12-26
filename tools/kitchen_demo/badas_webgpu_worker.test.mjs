@@ -484,6 +484,8 @@ test('prepareWgslPredictor falls back to portable core WebGPU when subgroup_matr
       maxBufferSize: 256 * 1024 * 1024,
     },
     info: {
+      subgroupMinSize: 32,
+      subgroupMaxSize: 32,
       subgroupMatrixConfigs: [{ componentType: 'f32', resultComponentType: 'f32', M: 8, N: 8, K: 8 }],
     },
     async requestDevice(opts) {
@@ -495,6 +497,14 @@ test('prepareWgslPredictor falls back to portable core WebGPU when subgroup_matr
     },
   };
   assert.equal(adapterSupportsSgmF32(sgmAdapter), true);
+  // Reject non-32 subgroup sizes (Intel 8/16, AMD Wave64, or unreported sizes) because kernels hardcode @workgroup_size(32).
+  for (const badInfo of [
+    { subgroupMinSize: 16, subgroupMaxSize: 32, subgroupMatrixConfigs: sgmAdapter.info.subgroupMatrixConfigs },
+    { subgroupMinSize: 32, subgroupMaxSize: 64, subgroupMatrixConfigs: sgmAdapter.info.subgroupMatrixConfigs },
+    { subgroupMatrixConfigs: sgmAdapter.info.subgroupMatrixConfigs },
+  ]) {
+    assert.equal(adapterSupportsSgmF32({ ...sgmAdapter, info: badInfo }), false);
+  }
   await assert.rejects(
     prepareWgslPredictor({}, sgmAdapter, validManifest, async () => new Uint8Array(0)),
     /core_fallback_invoked/,

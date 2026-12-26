@@ -1,0 +1,4 @@
+# synthetic
+The pilot_shared_nuisance example computes truth.json from the four pad
+relaxation laws in PILOT-NUISANCE-01. The pilot receipt and truth.sha256
+pin the exact bytes of truth.json. See docs/pilots/shared_nuisance.md.

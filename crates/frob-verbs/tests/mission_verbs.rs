@@ -119,6 +119,18 @@ fn new_and_synth(
     sets: &[&str],
     key: &str,
 ) -> (PathBuf, Tree) {
+    new_and_synth_with_budget(d, dir, tag, template, sets, key, None)
+}
+
+fn new_and_synth_with_budget(
+    d: &InProcess,
+    dir: &Path,
+    tag: &str,
+    template: &str,
+    sets: &[&str],
+    key: &str,
+    budget_steps: Option<i64>,
+) -> (PathBuf, Tree) {
     let mpath = dir.join(format!("{tag}.fmission"));
     let new_env = call(
         d,
@@ -145,23 +157,30 @@ fn new_and_synth(
     assert_eq!(chk_env.get("ok").and_then(Tree::as_bool), Some(true));
 
     let out_dir = dir.join(format!("store-{tag}"));
-    let synth_env = call(
-        d,
-        "mission.synthesize",
-        obj([
-            ("mission", s(mpath.to_str().unwrap())),
-            ("out_dir", s(out_dir.to_str().unwrap())),
-        ]),
-        Some(key),
-    );
+    let mut entries = vec![
+        ("mission".to_owned(), s(mpath.to_str().unwrap())),
+        ("out_dir".to_owned(), s(out_dir.to_str().unwrap())),
+    ];
+    if let Some(limit) = budget_steps {
+        entries.push(("budget_steps".to_owned(), Tree::Num(limit.to_string())));
+    }
+    let synth_env = call(d, "mission.synthesize", Tree::Obj(entries), Some(key));
     (mpath, synth_env)
 }
 
 fn synth_args(path: &Path, store: &Path) -> Tree {
-    obj([
-        ("mission", s(path.to_str().unwrap())),
-        ("out_dir", s(store.to_str().unwrap())),
-    ])
+    synth_args_with_budget(path, store, None)
+}
+
+fn synth_args_with_budget(path: &Path, store: &Path, budget_steps: Option<i64>) -> Tree {
+    let mut entries = vec![
+        ("mission".to_owned(), s(path.to_str().unwrap())),
+        ("out_dir".to_owned(), s(store.to_str().unwrap())),
+    ];
+    if let Some(limit) = budget_steps {
+        entries.push(("budget_steps".to_owned(), Tree::Num(limit.to_string())));
+    }
+    Tree::Obj(entries)
 }
 
 fn assert_replay(first: &Tree, replay: &Tree, class: &str) {
@@ -711,15 +730,7 @@ fn replay_requires_distinct_stance_endpoints_even_with_a_matching_receipt() {
     assert_mission_refusal(&replay, "FROB-REF-819");
 }
 
-// Make the receipt agree with the edited answer, so rejection must come
-// from inspecting the evidence. Refusal must leave the files untouched.
-fn assert_inconsistent_answer(
-    store: &Path,
-    path: &str,
-    edited: &str,
-    retry: impl FnOnce() -> Tree,
-    expected: &str,
-) {
+fn rewrite_answer_and_receipt(store: &Path, path: &str, edited: &str) -> (PathBuf, String) {
     use frob_core::id::hash_blob;
 
     let before = fs::read_to_string(path).unwrap();
@@ -736,6 +747,19 @@ fn assert_inconsistent_answer(
     assert_ne!(updated, raw);
     fs::write(path, edited).unwrap();
     fs::write(&receipt, &updated).unwrap();
+    (receipt, updated)
+}
+
+// Make the receipt agree with the edited answer, so rejection must come
+// from inspecting the evidence. Refusal must leave the files untouched.
+fn assert_inconsistent_answer(
+    store: &Path,
+    path: &str,
+    edited: &str,
+    retry: impl FnOnce() -> Tree,
+    expected: &str,
+) {
+    let (receipt, updated) = rewrite_answer_and_receipt(store, path, edited);
     let refused = retry();
     assert_mission_refusal(&refused, "FROB-REF-819");
     assert_eq!(
@@ -1166,6 +1190,738 @@ fn replay_rejects_docking_outputs_that_disagree_with_the_auditor() {
             );
             verify_all_certificates(&first);
         }
+    }
+}
+
+const PER_LOAD_WIDTH_SETS: [&str; 8] = [
+    "half_length=1/3",
+    "half_width=1/20..1/4",
+    "weight=400",
+    "capacity=250,50,250,50",
+    "floor=0",
+    "px=-10..10",
+    "py=15..45",
+    "quantifiers=forall-loads-exists-stance",
+];
+
+const PER_LOAD_SHIFT_SETS: [&str; 7] = [
+    "half_width=1/4",
+    "center_shift_x=-1/2..0",
+    "capacity=250,250,50,50",
+    "floor=0",
+    "px=-50..50",
+    "py=-10..10",
+    "quantifiers=forall-loads-exists-stance",
+];
+
+const PER_LOAD_POINT_INC_SETS: [&str; 6] = [
+    "half_width=1/10",
+    "capacity=250,50,250,50",
+    "floor=0",
+    "px=-10..10",
+    "py=20..30",
+    "quantifiers=forall-loads-exists-stance",
+];
+
+const PER_LOAD_EXC_WIDTH_SETS: [&str; 8] = [
+    "half_length=1/3",
+    "half_width=1/5..1/4",
+    "weight=400",
+    "capacity=250,50,250,50",
+    "floor=0",
+    "px=-10..10",
+    "py=20..30",
+    "quantifiers=forall-loads-exists-stance",
+];
+
+const PER_LOAD_EXC_SHIFT_SETS: [&str; 7] = [
+    "half_width=1/4",
+    "center_shift_x=0..1/4",
+    "capacity=250,250,50,50",
+    "floor=0",
+    "px=20..30",
+    "py=-10..10",
+    "quantifiers=forall-loads-exists-stance",
+];
+
+const PER_LOAD_POINT_EXC_SETS: [&str; 6] = [
+    "half_width=1/4",
+    "capacity=250,50,250,50",
+    "floor=0",
+    "px=-10..10",
+    "py=20..30",
+    "quantifiers=forall-loads-exists-stance",
+];
+
+const PER_LOAD_INCONSISTENT: &str = "inconsistent cells or certificate references";
+
+fn replace_once(haystack: &str, old: &Tree, new: &Tree) -> String {
+    let old_s = old.to_canonical().unwrap();
+    let new_s = new.to_canonical().unwrap();
+    assert_eq!(haystack.matches(old_s.as_str()).count(), 1);
+    haystack.replacen(old_s.as_str(), new_s.as_str(), 1)
+}
+
+fn set_field(entry: &Tree, field: &str, value: Tree) -> Tree {
+    let Tree::Obj(mut pairs) = entry.clone() else {
+        panic!("expected JSON object");
+    };
+    let slot = pairs
+        .iter_mut()
+        .find(|(k, _)| k == field)
+        .expect("field present");
+    slot.1 = value;
+    Tree::Obj(pairs)
+}
+
+fn insert_field(entry: &Tree, field: &str, value: Tree) -> Tree {
+    let Tree::Obj(mut pairs) = entry.clone() else {
+        panic!("expected JSON object");
+    };
+    assert!(!pairs.iter().any(|(k, _)| k == field));
+    pairs.push((field.to_owned(), value));
+    Tree::Obj(pairs)
+}
+
+fn backdate_store(store: &Path, answer_path: &str) -> (Vec<PathBuf>, Vec<(SystemTime, Vec<u8>)>) {
+    let mut files = vec![PathBuf::from(answer_path)];
+    files.extend(
+        fs::read_dir(store.join("keys"))
+            .unwrap()
+            .map(|e| e.unwrap().path()),
+    );
+    for file in &files {
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .unwrap();
+    }
+    let before = files
+        .iter()
+        .map(|p| {
+            (
+                fs::metadata(p).unwrap().modified().unwrap(),
+                fs::read(p).unwrap(),
+            )
+        })
+        .collect();
+    (files, before)
+}
+
+fn read_store_snapshot(files: &[PathBuf]) -> Vec<(SystemTime, Vec<u8>)> {
+    files
+        .iter()
+        .map(|p| {
+            (
+                fs::metadata(p).unwrap().modified().unwrap(),
+                fs::read(p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn assert_per_load_stance_quantifiers(body: &Tree) {
+    assert_eq!(
+        body.get("quantifiers").and_then(Tree::as_str),
+        Some("forall-loads-exists-stance")
+    );
+    assert!(
+        body.get("quantifier_echo")
+            .and_then(Tree::as_str)
+            .is_some_and(|echo| echo.starts_with("REVERSED quantifiers (per-payload stance):")),
+        "missing reversed stance quantifier_echo in {body:?}"
+    );
+}
+
+#[cfg(feature = "meter")]
+fn ledger_state(ledger: &Path) -> (u64, u64) {
+    (
+        frob_verbs::envelope_meter::Meter::at(ledger)
+            .total("adhoc")
+            .unwrap()
+            .rows,
+        frob_chronicle::m0::open(ledger)
+            .unwrap()
+            .latest_commit_seq()
+            .unwrap()
+            .as_u64(),
+    )
+}
+
+#[test]
+fn replay_per_world_stance_inclusion_retains_witnesses_and_rejects_tampering() {
+    use frob_mission::rat::parse_ratio;
+
+    let dir = temp_dir("replay-per-world-inc");
+    let ledger = dir.join("ledger.db");
+    let d = dispatch().with_store_path(&ledger);
+
+    for (tag, sets, distinct_check) in [
+        (
+            "per-load-width",
+            &PER_LOAD_WIDTH_SETS[..],
+            Some(("chosen_half_width_m", 1usize)),
+        ),
+        (
+            "per-load-shift",
+            &PER_LOAD_SHIFT_SETS[..],
+            Some(("chosen_center_shift_x_m", 2usize)),
+        ),
+        ("per-load-point-inc", &PER_LOAD_POINT_INC_SETS[..], None),
+    ] {
+        let (mission, first) = new_and_synth(&d, &dir, tag, "stance", sets, tag);
+        let store = dir.join(format!("store-{tag}"));
+        let result = first.get("result").unwrap();
+        assert_per_load_stance_quantifiers(result);
+        assert_eq!(result.get("exact_boundary_m"), Some(&Tree::Null));
+        assert_eq!(result.get("boundary_included"), Some(&Tree::Null));
+        assert_eq!(result.get("budget_exhausted"), Some(&Tree::Bool(false)));
+        assert!(
+            result
+                .get("steps_used")
+                .and_then(Tree::as_int53)
+                .is_some_and(|n| n >= 4)
+        );
+        assert!(
+            result
+                .get("certificates")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        let inc = result.get("included").and_then(Tree::as_array).unwrap();
+        assert_eq!(inc.len(), 1);
+        assert!(
+            result
+                .get("excluded")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            result
+                .get("undecided")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        let cell = &inc[0];
+        assert_eq!(
+            cell.get("id").and_then(Tree::as_str),
+            Some("stance-per-load-included")
+        );
+        assert!(cell.get("witness_half_width_m").is_none());
+        assert!(cell.get("witness_center_shift_x_m").is_none());
+        assert!(cell.get("vertices").is_none());
+        let witnesses_tree = cell.get("per_load_witnesses").unwrap();
+        let witnesses = witnesses_tree.as_array().unwrap();
+        assert_eq!(witnesses.len(), 4);
+        if let Some((field, other_idx)) = distinct_check {
+            let v0 = parse_ratio(witnesses[0].get(field).unwrap().as_str().unwrap()).unwrap();
+            let v_other =
+                parse_ratio(witnesses[other_idx].get(field).unwrap().as_str().unwrap()).unwrap();
+            assert!(
+                v_other < v0,
+                "{tag}: expected distinct {field}, got {v_other} vs {v0}"
+            );
+        } else {
+            for w in witnesses {
+                assert_eq!(w.get("chosen_half_width_m"), Some(&s("1/10")));
+                assert_eq!(w.get("chosen_center_shift_x_m"), Some(&s("0")));
+            }
+        }
+
+        let answer_path = result.get("answer_path").unwrap().as_str().unwrap();
+        let saved = Tree::parse(fs::read(answer_path).unwrap().as_slice()).unwrap();
+        assert_per_load_stance_quantifiers(&saved);
+        assert_eq!(
+            saved.get("included").unwrap().as_array().unwrap()[0].get("per_load_witnesses"),
+            Some(witnesses_tree)
+        );
+
+        let shown = call(&d, "mission.show", obj([("answer", s(answer_path))]), None);
+        assert_eq!(shown.get("ok"), Some(&Tree::Bool(true)));
+        let show_res = shown.get("result").unwrap();
+        assert_per_load_stance_quantifiers(show_res);
+        let show_cell = &show_res.get("included").unwrap().as_array().unwrap()[0];
+        assert_eq!(show_cell.get("per_load_witnesses"), Some(witnesses_tree));
+        assert!(show_cell.get("witness_half_width_m").is_none());
+
+        let separated = call(
+            &d,
+            "mission.separate",
+            obj([("answer", s(answer_path))]),
+            None,
+        );
+        assert_eq!(separated.get("ok"), Some(&Tree::Bool(true)));
+        let sep_res = separated.get("result").unwrap();
+        assert_per_load_stance_quantifiers(sep_res);
+        let sep_cell = &sep_res.get("separable_cells").unwrap().as_array().unwrap()[0];
+        assert_eq!(sep_cell.get("per_load_witnesses"), Some(witnesses_tree));
+        assert!(sep_cell.get("witness_half_width_m").is_none());
+
+        let (files, before) = backdate_store(&store, answer_path);
+        #[cfg(feature = "meter")]
+        let admitted = ledger_state(&ledger);
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args(&mission, &store),
+                Some(tag),
+            )
+        };
+        let replayed = retry();
+        assert_replay(&first, &replayed, "Estimated");
+        assert_per_load_stance_quantifiers(replayed.get("result").unwrap());
+        assert_eq!(
+            read_store_snapshot(&files),
+            before,
+            "{tag} rewrote stored evidence on replay"
+        );
+        #[cfg(feature = "meter")]
+        assert_eq!(ledger_state(&ledger), admitted);
+
+        // Matching-receipt tamper controls -> FROB-REF-819 without writes or meter charges.
+        let original = fs::read_to_string(answer_path).unwrap();
+        let mut edits = Vec::new();
+        if let Some((field, other_idx)) = distinct_check {
+            let mut same_geom = witnesses.to_vec();
+            same_geom[other_idx] = set_field(
+                &same_geom[other_idx],
+                field,
+                witnesses[0].get(field).unwrap().clone(),
+            );
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(same_geom),
+            ));
+        }
+        if tag == "per-load-width" {
+            let mut duplicated = witnesses.to_vec();
+            duplicated[1] = witnesses[0].clone();
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(duplicated),
+            ));
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(witnesses[..3].to_vec()),
+            ));
+            let mut bad_force = witnesses.to_vec();
+            let mut forces = bad_force[0]
+                .get("forces_newton")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .to_vec();
+            forces[0] = if forces[0] == s("0") { s("1") } else { s("0") };
+            bad_force[0] = set_field(&bad_force[0], "forces_newton", Tree::Arr(forces));
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(bad_force),
+            ));
+            let mut bad_torque = witnesses.to_vec();
+            bad_torque[0] = set_field(&bad_torque[0], "support_torque", str_arr(&["0", "0", "0"]));
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(bad_torque),
+            ));
+            let mut stray_witness = witnesses.to_vec();
+            stray_witness[0] = insert_field(&stray_witness[0], "extra", s("1"));
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(stray_witness),
+            ));
+            edits.push(replace_once(
+                &original,
+                cell,
+                &set_field(cell, "id", s("stance-custom")),
+            ));
+            edits.push(replace_once(
+                &original,
+                cell,
+                &insert_field(cell, "reason", s("stray")),
+            ));
+            edits.push(
+                set_field(&saved, "steps_used", Tree::Num("3".to_owned()))
+                    .to_canonical()
+                    .unwrap(),
+            );
+            edits.push(
+                set_field(&saved, "all_certificates_verified", Tree::Bool(true))
+                    .to_canonical()
+                    .unwrap(),
+            );
+            edits.push(
+                set_field(
+                    &saved,
+                    "certificates",
+                    Tree::Arr(vec![obj([("cell_id", s("forged"))])]),
+                )
+                .to_canonical()
+                .unwrap(),
+            );
+        } else if tag == "per-load-point-inc" {
+            let mut off_point = witnesses.to_vec();
+            off_point[0] = set_field(&off_point[0], "chosen_half_width_m", s("1/5"));
+            edits.push(replace_once(
+                &original,
+                witnesses_tree,
+                &Tree::Arr(off_point),
+            ));
+        }
+        for edited in edits {
+            assert_inconsistent_answer(&store, answer_path, &edited, retry, PER_LOAD_INCONSISTENT);
+        }
+        #[cfg(feature = "meter")]
+        assert_eq!(ledger_state(&ledger), admitted);
+    }
+}
+
+#[test]
+fn replay_per_world_stance_exclusion_verifies_farkas_and_rejects_tampering() {
+    let d = dispatch();
+    let dir = temp_dir("replay-per-world-exc");
+
+    for (tag, sets, expected_mode) in [
+        (
+            "per-load-exc-b",
+            &PER_LOAD_EXC_WIDTH_SETS[..],
+            "affine-rhs-interval",
+        ),
+        ("per-load-exc-dx", &PER_LOAD_EXC_SHIFT_SETS[..], "fixed"),
+        ("per-load-point-exc", &PER_LOAD_POINT_EXC_SETS[..], "fixed"),
+    ] {
+        let (mission, first) = new_and_synth(&d, &dir, tag, "stance", sets, tag);
+        let store = dir.join(format!("store-{tag}"));
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args(&mission, &store),
+                Some(tag),
+            )
+        };
+        let replayed = retry();
+        assert_replay(&first, &replayed, "Estimated");
+        let result = first.get("result").unwrap();
+        assert_per_load_stance_quantifiers(result);
+        assert_per_load_stance_quantifiers(replayed.get("result").unwrap());
+        assert!(
+            result
+                .get("included")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            result
+                .get("undecided")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(result.get("budget_exhausted"), Some(&Tree::Bool(false)));
+        let exc_cell = &result.get("excluded").and_then(Tree::as_array).unwrap()[0];
+        assert_eq!(
+            exc_cell.get("id").and_then(Tree::as_str),
+            Some("stance-per-load-excluded")
+        );
+        assert_eq!(
+            exc_cell.get("farkas_mode").and_then(Tree::as_str),
+            Some(expected_mode)
+        );
+        let answer_path = result.get("answer_path").unwrap().as_str().unwrap();
+        let refuted = call(
+            &d,
+            "mission.refute",
+            obj([("answer", s(answer_path))]),
+            None,
+        );
+        assert_eq!(refuted.get("ok"), Some(&Tree::Bool(true)));
+        let ref_res = refuted.get("result").unwrap();
+        assert_per_load_stance_quantifiers(ref_res);
+        assert_eq!(ref_res.get("has_refutations"), Some(&Tree::Bool(true)));
+        let separated = call(
+            &d,
+            "mission.separate",
+            obj([("answer", s(answer_path))]),
+            None,
+        );
+        assert_eq!(separated.get("ok"), Some(&Tree::Bool(true)));
+        let sep_res = separated.get("result").unwrap();
+        assert_per_load_stance_quantifiers(sep_res);
+        assert_eq!(
+            sep_res
+                .get("blocked_cells")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let original = fs::read_to_string(answer_path).unwrap();
+        let saved = Tree::parse(original.as_bytes()).unwrap();
+        let mut edits = vec![
+            replace_once(
+                &original,
+                exc_cell,
+                &set_field(exc_cell, "multipliers", str_arr(&["1", "0", "0"])),
+            ),
+            replace_once(
+                &original,
+                exc_cell,
+                &set_field(exc_cell, "id", s("stance-custom")),
+            ),
+            replace_once(
+                &original,
+                exc_cell,
+                &insert_field(exc_cell, "reason", s("stray")),
+            ),
+            set_field(&saved, "steps_used", Tree::Num("0".to_owned()))
+                .to_canonical()
+                .unwrap(),
+        ];
+        if expected_mode == "affine-rhs-interval" {
+            let bad_gap = set_field(
+                exc_cell,
+                "gap",
+                set_field(exc_cell.get("gap").unwrap(), "at_lower_v", s("0")),
+            );
+            let bad_v = set_field(
+                exc_cell,
+                "v_interval",
+                obj([
+                    ("bracket", s("[4, 9/2]")),
+                    ("lo", s("4")),
+                    ("hi", s("9/2")),
+                    ("lo_closed", Tree::Bool(true)),
+                    ("hi_closed", Tree::Bool(true)),
+                ]),
+            );
+            edits.extend([
+                replace_once(&original, exc_cell, &bad_gap),
+                replace_once(&original, exc_cell, &bad_v),
+                replace_once(
+                    &original,
+                    exc_cell,
+                    &set_field(exc_cell, "farkas_mode", s("fixed")),
+                ),
+                replace_once(
+                    &original,
+                    exc_cell,
+                    &set_field(exc_cell, "failing_load_corner", str_arr(&["999", "999"])),
+                ),
+            ]);
+        } else {
+            edits.push(replace_once(
+                &original,
+                exc_cell,
+                &set_field(exc_cell, "gap", s("0")),
+            ));
+        }
+        for edited in edits {
+            assert_inconsistent_answer(&store, answer_path, &edited, retry, PER_LOAD_INCONSISTENT);
+        }
+    }
+}
+
+#[test]
+fn replay_per_world_stance_budget_undecided_and_stop_reasons() {
+    let d = dispatch();
+    let dir = temp_dir("replay-per-world-und");
+
+    // 1. Explicit budget_steps = 0 and budget_steps = 1 both replay cleanly as Estimated
+    //    with exact solver ID and user-budget stop reason.
+    for (tag, limit) in [("per-load-und-0", 0i64), ("per-load-und-1", 1i64)] {
+        let (mission, first) = new_and_synth_with_budget(
+            &d,
+            &dir,
+            tag,
+            "stance",
+            &PER_LOAD_WIDTH_SETS,
+            tag,
+            Some(limit),
+        );
+        let store = dir.join(format!("store-{tag}"));
+        let retry = || {
+            call(
+                &d,
+                "mission.synthesize",
+                synth_args_with_budget(&mission, &store, Some(limit)),
+                Some(tag),
+            )
+        };
+        let replayed = retry();
+        assert_replay(&first, &replayed, "Estimated");
+        let res = first.get("result").unwrap();
+        assert_per_load_stance_quantifiers(res);
+        assert_per_load_stance_quantifiers(replayed.get("result").unwrap());
+        assert_eq!(res.get("budget_exhausted"), Some(&Tree::Bool(true)));
+        assert_eq!(res.get("steps_used").and_then(Tree::as_int53), Some(limit));
+        assert!(
+            res.get("included")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            res.get("excluded")
+                .and_then(Tree::as_array)
+                .unwrap()
+                .is_empty()
+        );
+        let und_cell = &res.get("undecided").and_then(Tree::as_array).unwrap()[0];
+        assert_eq!(
+            und_cell.get("id").and_then(Tree::as_str),
+            Some("stance-per-load-undecided")
+        );
+        assert_eq!(
+            und_cell.get("reason").and_then(Tree::as_str),
+            Some("step budget exhausted during exact rational LP simplex")
+        );
+
+        let path = res.get("answer_path").unwrap().as_str().unwrap();
+        let orig = fs::read_to_string(path).unwrap();
+        let saved = Tree::parse(orig.as_bytes()).unwrap();
+        let shrunk = set_field(
+            und_cell,
+            "interval",
+            obj([
+                ("bracket", s("[1/20, 1/5]")),
+                ("lo", s("1/20")),
+                ("hi", s("1/5")),
+                ("lo_closed", Tree::Bool(true)),
+                ("hi_closed", Tree::Bool(true)),
+            ]),
+        );
+        let mut edits = vec![
+            replace_once(&orig, und_cell, &shrunk),
+            replace_once(
+                &orig,
+                und_cell,
+                &set_field(und_cell, "id", s("stance-custom")),
+            ),
+            replace_once(
+                &orig,
+                und_cell,
+                &set_field(und_cell, "reason", s("arbitrary stop reason")),
+            ),
+            replace_once(&orig, und_cell, &insert_field(und_cell, "gap", s("1"))),
+            set_field(&saved, "budget_exhausted", Tree::Bool(false))
+                .to_canonical()
+                .unwrap(),
+            set_field(&saved, "steps_used", Tree::Num((limit + 1).to_string()))
+                .to_canonical()
+                .unwrap(),
+        ];
+        if limit == 1 {
+            edits.push(
+                set_field(&saved, "steps_used", Tree::Num("0".to_owned()))
+                    .to_canonical()
+                    .unwrap(),
+            );
+            edits.push(replace_once(
+                &orig,
+                und_cell,
+                &set_field(
+                    und_cell,
+                    "reason",
+                    s("exact rational LP simplex iteration limit reached"),
+                ),
+            ));
+        }
+        for edited in edits {
+            assert_inconsistent_answer(&store, path, &edited, retry, PER_LOAD_INCONSISTENT);
+        }
+    }
+
+    // 2. Unlimited budget: forging an undecided cell with unspent/small steps or user-budget
+    //    reason is refused, while the real internal simplex-limit path (>= 512 steps) is preserved.
+    let (mission, first) = new_and_synth(
+        &d,
+        &dir,
+        "per-load-unbounded",
+        "stance",
+        &PER_LOAD_WIDTH_SETS,
+        "per-load-unbounded",
+    );
+    let store = dir.join("store-per-load-unbounded");
+    let retry = || {
+        call(
+            &d,
+            "mission.synthesize",
+            synth_args(&mission, &store),
+            Some("per-load-unbounded"),
+        )
+    };
+    let path = first
+        .get("result")
+        .unwrap()
+        .get("answer_path")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let saved = Tree::parse(fs::read(path).unwrap().as_slice()).unwrap();
+    let make_undecided = |reason: &str, steps: i64| -> String {
+        let und = obj([
+            ("id", s("stance-per-load-undecided")),
+            ("parameter", s("half_width_m")),
+            (
+                "interval",
+                obj([
+                    ("bracket", s("[1/20, 1/4]")),
+                    ("lo", s("1/20")),
+                    ("hi", s("1/4")),
+                    ("lo_closed", Tree::Bool(true)),
+                    ("hi_closed", Tree::Bool(true)),
+                ]),
+            ),
+            ("reason", s(reason)),
+        ]);
+        let doc = set_field(&saved, "included", Tree::Arr(vec![]));
+        let doc = set_field(&doc, "undecided", Tree::Arr(vec![und]));
+        let doc = set_field(&doc, "budget_exhausted", Tree::Bool(true));
+        set_field(&doc, "steps_used", Tree::Num(steps.to_string()))
+            .to_canonical()
+            .unwrap()
+    };
+    let simplex_limit_ok = make_undecided("exact rational LP simplex iteration limit reached", 512);
+    rewrite_answer_and_receipt(&store, path, &simplex_limit_ok);
+    let simplex_replay = retry();
+    assert_eq!(simplex_replay.get("ok"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        simplex_replay.get("idempotent_replay"),
+        Some(&Tree::Bool(true))
+    );
+    assert_eq!(
+        simplex_replay
+            .get("evidence")
+            .and_then(|e| e.get("class"))
+            .and_then(Tree::as_str),
+        Some("Estimated")
+    );
+    assert_per_load_stance_quantifiers(simplex_replay.get("result").unwrap());
+
+    for forged in [
+        make_undecided("exact rational LP simplex iteration limit reached", 511),
+        make_undecided("exact rational LP simplex iteration limit reached", 0),
+        make_undecided("step budget exhausted during exact rational LP simplex", 0),
+        make_undecided(
+            "step budget exhausted during exact rational LP simplex",
+            512,
+        ),
+    ] {
+        assert_inconsistent_answer(&store, path, &forged, retry, PER_LOAD_INCONSISTENT);
     }
 }
 

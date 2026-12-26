@@ -23,7 +23,7 @@ use frob_core::evidence::{
     TierMeet,
 };
 use frob_core::id::{Blake3, hash_blob};
-use frob_core::proof::{OrderedPorts, PortId};
+use frob_core::proof::{OrderedPorts, PortId, Ratio};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_lemma::bundle::docking::{
     AliasPairReason, AliasPairWitness, DockingBundleInput, DockingContext, DockingExclusionInput,
@@ -41,8 +41,10 @@ use frob_mission::doc::{
     ExactMissionDoc, MissionBody, MissionDocError, MissionTemplate, QuantifierOrder,
 };
 use frob_mission::docking::{AliasReason, DockingCell, DockingPointVerdict, solve_docking_family};
-use frob_mission::rat::{RatInterval, format_ratio};
-use frob_mission::stance::{StanceCornerWitness, StanceFarkasCertificateSpec, solve_stance_family};
+use frob_mission::rat::{RatInterval, format_ratio, rat_neg};
+use frob_mission::stance::{
+    StanceCornerWitness, StanceFarkasCertificateSpec, StancePerLoadWitness, solve_stance_family,
+};
 
 use super::session::WriterLock;
 use crate::dispatch::{
@@ -674,6 +676,8 @@ fn replay_claims(
     let joint = doc.quantifiers == QuantifierOrder::JointForAllWorlds;
     if joint {
         replay::check_partition(doc, stored).ok_or_else(invalid)?;
+    } else if let MissionBody::Stance(spec) = &doc.body {
+        replay::check_per_world_stance(spec, doc.budget_steps, stored).ok_or_else(invalid)?;
     }
     for (group, claim_kind) in [
         ("included", "family-inclusion"),
@@ -1271,6 +1275,11 @@ fn run_mission_synthesize(
             let mut inc = Vec::new();
             for reg in &solved.included {
                 let mut cert_ids = Vec::new();
+                let mut entries = vec![
+                    ("id".to_owned(), text(&reg.id)),
+                    ("parameter".to_owned(), text(&reg.parameter)),
+                    ("interval".to_owned(), interval_tree(reg.interval)),
+                ];
                 if doc.quantifiers == QuantifierOrder::JointForAllWorlds {
                     let bundle_lo = StanceBundleInput {
                         context: StanceContext {
@@ -1326,24 +1335,40 @@ fn run_mission_synthesize(
                         cert_ids.push(cid_hi);
                         verified_artifacts.push(art_hi);
                     }
+                    entries.extend([
+                        (
+                            "witness_half_width_m".to_owned(),
+                            text(format_ratio(reg.witness_half_width_m)),
+                        ),
+                        (
+                            "witness_center_shift_x_m".to_owned(),
+                            text(format_ratio(reg.witness_center_shift_x_m)),
+                        ),
+                        (
+                            "vertices".to_owned(),
+                            arr(reg.vertices.iter().map(stance_vertex_tree)),
+                        ),
+                    ]);
                 } else {
                     uncertified_decided_cells += 1;
+                    if solved.per_load_witnesses.len() != 4 {
+                        return Err(unmapped(format!(
+                            "expected 4 per-load stance witnesses, got {}",
+                            solved.per_load_witnesses.len()
+                        )));
+                    }
+                    let per_load_trees: Vec<Tree> = solved
+                        .per_load_witnesses
+                        .iter()
+                        .map(stance_per_load_witness_tree)
+                        .collect::<Result<_, _>>()?;
+                    entries.push(("per_load_witnesses".to_owned(), arr(per_load_trees)));
                 }
-                inc.push(obj([
-                    ("id", text(&reg.id)),
-                    ("parameter", text(&reg.parameter)),
-                    ("interval", interval_tree(reg.interval)),
-                    (
-                        "witness_half_width_m",
-                        text(format_ratio(reg.witness_half_width_m)),
-                    ),
-                    (
-                        "witness_center_shift_x_m",
-                        text(format_ratio(reg.witness_center_shift_x_m)),
-                    ),
-                    ("vertices", arr(reg.vertices.iter().map(stance_vertex_tree))),
-                    ("certificate_ids", arr(cert_ids.into_iter().map(text))),
-                ]));
+                entries.push((
+                    "certificate_ids".to_owned(),
+                    arr(cert_ids.into_iter().map(text)),
+                ));
+                inc.push(Tree::Obj(entries));
             }
             included_trees = inc;
 
@@ -1731,28 +1756,64 @@ fn stance_vertices_to_lemma(verts: &[StanceCornerWitness; 4]) -> [StanceVertex; 
     })
 }
 
+fn stance_corner_entries(
+    first_moment: [Ratio; 2],
+    support_torque: [Ratio; 3],
+    forces_newton: &[Ratio; 4],
+) -> Vec<(String, Tree)> {
+    vec![
+        (
+            "first_moment".to_owned(),
+            arr([
+                text(format_ratio(first_moment[0])),
+                text(format_ratio(first_moment[1])),
+            ]),
+        ),
+        (
+            "support_torque".to_owned(),
+            arr([
+                text(format_ratio(support_torque[0])),
+                text(format_ratio(support_torque[1])),
+                text(format_ratio(support_torque[2])),
+            ]),
+        ),
+        (
+            "forces_newton".to_owned(),
+            arr(forces_newton.iter().map(|f| text(format_ratio(*f)))),
+        ),
+    ]
+}
+
 fn stance_vertex_tree(v: &StanceCornerWitness) -> Tree {
-    obj([
-        (
-            "first_moment",
-            arr([
-                text(format_ratio(v.first_moment[0])),
-                text(format_ratio(v.first_moment[1])),
-            ]),
-        ),
-        (
-            "support_torque",
-            arr([
-                text(format_ratio(v.support_torque[0])),
-                text(format_ratio(v.support_torque[1])),
-                text(format_ratio(v.support_torque[2])),
-            ]),
-        ),
-        (
-            "forces_newton",
-            arr(v.forces_newton.iter().map(|f| text(format_ratio(*f)))),
-        ),
-    ])
+    Tree::Obj(stance_corner_entries(
+        v.first_moment,
+        v.support_torque,
+        &v.forces_newton,
+    ))
+}
+
+fn stance_per_load_witness_tree(w: &StancePerLoadWitness) -> Result<Tree, HandlerFault> {
+    let neg_px =
+        rat_neg(w.load_corner[0]).map_err(|e| unmapped(format!("stance witness torque: {e}")))?;
+    let mut entries = stance_corner_entries(
+        w.load_corner,
+        [w.load_corner[1], neg_px, Ratio::zero()],
+        &w.forces_newton,
+    );
+    entries.splice(
+        2..2,
+        [
+            (
+                "chosen_half_width_m".to_owned(),
+                text(format_ratio(w.chosen_half_width_m)),
+            ),
+            (
+                "chosen_center_shift_x_m".to_owned(),
+                text(format_ratio(w.chosen_center_shift_x_m)),
+            ),
+        ],
+    );
+    Ok(Tree::Obj(entries))
 }
 
 // ============================================================================
@@ -2054,20 +2115,31 @@ fn mission_separate(
                 ),
             ]));
         } else {
-            separable_cells.push(obj([
-                ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
+            let mut entries = vec![
                 (
-                    "interval",
+                    "id".to_owned(),
+                    cell.get("id").cloned().unwrap_or(Tree::Null),
+                ),
+                (
+                    "interval".to_owned(),
                     cell.get("interval").cloned().unwrap_or(Tree::Null),
                 ),
-                ("observed_before_decision", arr([text("P_x"), text("P_y")])),
                 (
-                    "witness_half_width_m",
+                    "observed_before_decision".to_owned(),
+                    arr([text("P_x"), text("P_y")]),
+                ),
+            ];
+            if let Some(witnesses) = cell.get("per_load_witnesses") {
+                entries.push(("per_load_witnesses".to_owned(), witnesses.clone()));
+            } else {
+                entries.push((
+                    "witness_half_width_m".to_owned(),
                     cell.get("witness_half_width_m")
                         .cloned()
                         .unwrap_or(Tree::Null),
-                ),
-            ]));
+                ));
+            }
+            separable_cells.push(Tree::Obj(entries));
         }
     }
 

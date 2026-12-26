@@ -239,8 +239,9 @@ elif sub == "synthesize":
         if spec["template"] == "stance" and spec["sets"].get("quantifiers") == "forall-loads-exists-stance":
             cell = saved["included"][0]
             ws = cell["per_load_witnesses"]
+            steps = saved.get("steps_used", 0)
             if (cell.get("id") != "stance-per-load-included"
-                    or saved.get("steps_used", 0) < 4
+                    or not (4 <= steps <= 2048)
                     or len(ws) != 4
                     or ws[0]["chosen_half_width_m"] == ws[1]["chosen_half_width_m"]):
                 refuse("FROB-REF-819", 3, "inconsistent cells or certificate references")
@@ -438,7 +439,7 @@ assert summ["asserts_failed"] == 0, summ
 passed = {o["name"] for o in objs if o.get("event") == "assert" and o["status"] == "pass"}
 assert {"retry_dock", "retry_stance", "retry_empty", "retry_cli_to_mcp", "retry_mcp_to_cli",
         "retry_per_load", "retry_per_load_cli_to_mcp", "per_load_four_witnesses",
-        "per_load_show_separate_parity", "tampered_per_load",
+        "per_load_show_separate_parity", "tampered_per_load", "tampered_per_load_reason",
         "changed_request", "changed_proof", "wrong_endpoint", "wrong_endpoint_reason"} <= passed
 assert summ["controls_caught"] == 27, summ  # 20 mutations + 3 plants + 4 replay refusals
 assert objs[0]["scale"] == "small"

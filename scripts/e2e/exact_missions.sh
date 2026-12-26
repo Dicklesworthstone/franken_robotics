@@ -562,11 +562,14 @@ if expected == "Estimated":
     if tag == "empty":
         checks["budget"] = a["budget_exhausted"] and a["steps_used"] == 0 and bool(a["undecided"])
     elif tag in ("per_load", "per_load_cli_to_mcp"):
+        steps = a.get("steps_used")
         checks["per_load_meta"] = (
             a.get("quantifiers") == "forall-loads-exists-stance"
             and (a.get("quantifier_echo") or "").startswith("REVERSED quantifiers (per-payload stance):")
             and a.get("budget_exhausted") is False
-            and a.get("steps_used", 0) >= 4
+            and isinstance(steps, int)
+            and not isinstance(steps, bool)
+            and 4 <= steps <= 2048
         )
 print(next((name for name, passed in checks.items() if not passed), expected))
 PY
@@ -915,7 +918,8 @@ assert r["quantifiers"] == "forall-loads-exists-stance", r.get("quantifiers")
 assert r["quantifier_echo"].startswith("REVERSED quantifiers (per-payload stance):"), r.get("quantifier_echo")
 assert r["all_certificates_verified"] is False and r["certificates"] == []
 assert r["exact_boundary_m"] is None and r["boundary_included"] is None
-assert r["budget_exhausted"] is False and r["steps_used"] >= 4
+assert r["budget_exhausted"] is False
+assert isinstance(r["steps_used"], int) and not isinstance(r["steps_used"], bool) and 4 <= r["steps_used"] <= 2048
 assert len(r["included"]) == 1 and not r["excluded"] and not r["undecided"]
 cell = r["included"][0]
 assert cell["id"] == "stance-per-load-included", cell.get("id")
@@ -961,6 +965,14 @@ run_logged per_load_tamper_control rc24-per-load-tamper "${WORK_DIR}/stance_per_
 rewrite_stored_answer_and_receipt "$LAST_OUT" "$per_load_dir" per_load_width || exit 1
 run_logged retry_tampered_per_load rc24-per-load-tamper "${WORK_DIR}/stance_per_load.fmission" 3 "${per_load_cmd[@]}"
 check_replay_refusal tampered_per_load FROB-REF-819
+per_load_reason="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["observed"])' "$LAST_OUT")" || exit 1
+expected_per_load_reason="inconsistent cells or certificate references"
+if [ "$per_load_reason" != "$expected_per_load_reason" ]; then
+  _log_assert replay tampered_per_load_reason eq fail "$per_load_reason" "$expected_per_load_reason"
+  FAILURES=$((FAILURES + 1))
+  exit 1
+fi
+_log_assert replay tampered_per_load_reason eq pass "$per_load_reason" "$expected_per_load_reason"
 
 # ============================================================================
 # 3. MCP: Both templates through frob-mcp --stdio-once

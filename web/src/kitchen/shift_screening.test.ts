@@ -259,8 +259,10 @@ test("bands, ranges, the break-even sign flip and the sign test on fixed inputs"
   expect(bandNeedsRange(b)).toBe(false);
   expect(bandNeedsRange(b, [100.5])).toBe(true);
   expect(bandNeedsRange(band([1, 2, 3]))).toBe(true); // Wider than 20 % of its median.
-  // Constant-zero outputs (e.g. zero spill across seeds) have 0 relative width, not 0/0 NaN.
-  expect(band([0, 0, 0, 0, 0]).relativeWidth).toBe(0);
+  // Constant non-zero series have 0 relative width; constant-zero has 0/0 = NaN (formatted as "–" in shift_screen).
+  expect(band([5, 5, 5, 5, 5]).relativeWidth).toBe(0);
+  expect(bandNeedsRange(band([5, 5, 5, 5, 5]))).toBe(false);
+  expect(band([0, 0, 0, 0, 0]).relativeWidth).toBeNaN();
   expect(bandNeedsRange(band([0, 0, 0, 0, 0]))).toBe(false);
   expect(band([-1, 0, 1]).relativeWidth).toBe(Infinity);
   expect(bandNeedsRange(band([-1, 0, 1]))).toBe(true);

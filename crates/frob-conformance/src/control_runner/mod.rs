@@ -630,6 +630,7 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     // Only a completed measurement can produce these messages. A panic during
     // setup, a refusal, a test name or a quoted input number cannot kill a mutant.
     if exp.starts_with("RC2-03 ")
+        || exp.starts_with("N24b-06 ")
         || matches!(
             exp,
             "The 75m wheel escapes its range check"

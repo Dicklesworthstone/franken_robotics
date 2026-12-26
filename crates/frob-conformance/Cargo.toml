@@ -80,6 +80,10 @@ name = "perf"
 path = "examples/perf.rs"
 
 [[example]]
+name = "preanalysis_reference"
+path = "examples/preanalysis_reference.rs"
+
+[[example]]
 name = "pilots"
 path = "examples/pilots.rs"
 

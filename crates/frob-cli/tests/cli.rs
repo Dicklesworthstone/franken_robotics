@@ -1211,3 +1211,20 @@ fn process_options_registries_root_and_session_token_file() {
         );
     }
 }
+
+#[test]
+fn a_preanalysis_is_a_table_for_people_and_a_record_for_programs() {
+    let rule = "paired-clopper-pearson/1";
+    let ask = ["eval", "preanalyze", "--rule", rule, "--n", "64"];
+    let answer = checked(&call(&[&ask[..], &["--json"]].concat()), 0);
+    let record = answer.get("result").unwrap();
+    let hash = record.get("hash").and_then(Tree::as_str).unwrap();
+
+    let out = call(&ask);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let table = String::from_utf8(out.stdout).unwrap();
+    let head = format!("{rule} at n = 64, margin 0.05, \u{3b1} = 0.05: 2145 outcomes\n");
+    assert!(table.starts_with(&head), "{table}");
+    assert!(table.contains("first reachable at n = 86"), "{table}");
+    assert!(table.ends_with(&format!("\nRecord {hash}\n")), "{table}");
+}

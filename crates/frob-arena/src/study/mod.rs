@@ -3,6 +3,9 @@
 //! `RCB-17`, `RCB-18`, `RCB-19`).
 
 pub mod alpha_fdr;
+pub mod clopper_pearson;
 pub mod eprocess_mlmc;
 pub mod mondrian_crc;
 pub mod orbit_compress;
+pub mod preanalysis;
+pub mod rule;

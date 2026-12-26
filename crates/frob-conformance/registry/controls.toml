@@ -59,13 +59,13 @@ state = "runnable"
 id = "NC-0398"
 seed = "KA-612"
 gate = ["GATE-ARENA-05"]
-kind = "planted-input"
+kind = "mutation"
 target = "N24b-01:eval-preanalyze-unreachable-tie"
 defect = "request for a tie verdict at n = 64 with unreachable-verdict guard disabled"
-expect = "eval.preanalyze fails to refuse unreachable tie verdict at n = 64 (FROB-REF-532)"
-fixture = "fixtures/arena/ka_612_unreachable_tie.toml"
+expect = "N24b-06 a tie is promised to 64 pairs"
+feature = "frob-arena/nc-0398"
 due = "M1"
-state = "obligation"
+state = "runnable"
 removed_check = "unreachable tie verdict refusal at n = 64"
 
 [[control]]
@@ -9673,3 +9673,39 @@ fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
 due = "M0"
 state = "runnable"
 removed_check = "Refuse an edge from a shipped workspace into a standalone one"
+
+[[control]]
+id = "NC-2911"
+seed = "GATE-ARENA-05"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-arena::study::clopper_pearson::upper"
+defect = "Round the endpoints of an interval inward"
+expect = "N24b-06 an endpoint lies inside the exact interval"
+feature = "frob-arena/nc-2911"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2912"
+seed = "GATE-ARENA-05"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-arena::study::rule::Rule::tail"
+defect = "Give each of the four tails of a paired rule half the level instead of a quarter"
+expect = "N24b-06 the outcomes of 64 pairs lead to other answers"
+feature = "frob-arena/nc-2912"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2913"
+seed = "GATE-ARENA-05"
+gate = ["GATE-ARENA-05"]
+kind = "mutation"
+target = "frob-arena::study::clopper_pearson::upper"
+defect = "Take the interval of the normal approximation"
+expect = "N24b-06 an outcome of 64 pairs is a tie"
+feature = "frob-arena/nc-2913"
+due = "M1"
+state = "runnable"

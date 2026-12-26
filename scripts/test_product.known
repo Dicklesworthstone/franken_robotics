@@ -15,7 +15,7 @@
 # every milestone runs once, but no control and no gate line. A red row fails the suite; the controls
 # stay not run, and the summary says so.
 
-known frob-verbs/one_name mechanisms_have_one_name frob-verbs-eval-utbd5 eval.preanalyze is due in the active eval cluster and lands with VERBS-eval
+known frob-verbs/one_name mechanisms_have_one_name frob-verbs-mission-yugtt mission.transport (N25c-02) and fidelity.modelform (BD-266) are due in active clusters
 known frob-conformance/std_test_lint due_rows_have_tests frob-bd-021-3jns KA-211 and KA-220 need the kernel certificates of BD-021, KA-221 the compile-fail suite of N12-11 (WAITING_ROWS in std_test_lint.rs)
 
 # Wall-clock tests sensitive to concurrent disk I/O across parallel binaries (run serially after all

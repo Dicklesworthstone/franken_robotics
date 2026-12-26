@@ -9,7 +9,7 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0002 | GATE-GAUNT-05 | GATE-GAUNT-05 | planted-input | M0 | runnable | — | frob-conformance::controls::validate |
 | NC-0003 | GATE-GAUNT-08 | GATE-GAUNT-08 | planted-input | M0 | obligation | — | N38a-09:pilot-missing-falsifier |
 | NC-0004 | GATE-GAUNT-10 | GATE-GAUNT-10 | planted-input | M0 | runnable | — | frob-conformance::controls::check_registry |
-| NC-0398 | KA-612 | GATE-ARENA-05 | planted-input | M1 | obligation | — | N24b-01:eval-preanalyze-unreachable-tie |
+| NC-0398 | KA-612 | GATE-ARENA-05 | mutation | M1 | runnable | — | N24b-01:eval-preanalyze-unreachable-tie |
 | NC-0399 | KA-613 | GATE-ARENA-05 | mutation | M1 | runnable | — | N24b-01:eval-preanalyze-power |
 | NC-0412 | CX-262 | GATE-ARENA-04 | mutation | M1 | runnable | — | frob-actuate::stage::integrate |
 | NC-0413 | KA-800 | GATE-CHRON-07 | planted-input | M2 | runnable | — | frob-core::hist::two_centroid_sketch |
@@ -782,5 +782,8 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2890 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2891 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2892 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
+| NC-2911 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::study::clopper_pearson::upper |
+| NC-2912 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::study::rule::Rule::tail |
+| NC-2913 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::study::clopper_pearson::upper |
 
-Summary: 777 controls (obligation: 422, runnable: 355; history records: 0).
+Summary: 780 controls (obligation: 421, runnable: 359; history records: 0).

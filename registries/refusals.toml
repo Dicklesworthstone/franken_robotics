@@ -121,7 +121,7 @@ defined_in = "§13.9"
 exit = 3
 retry = "after-change"
 repairs = ["Rescale the expression", "Narrow the declared input ranges", "Split the predicate into factors of lower degree", "For host computations, justify a larger declared size in the contract or use the tolerance route labelled Tested"]
-raised_by = ["N13-10", "N13-11", "N13-13", "N13-14", "BD-049", "BD-053"]
+raised_by = ["N13-10", "N13-11", "N13-13", "N13-14", "BD-049", "BD-053", "eval.preanalyze"]
 
 [[refusal]]
 code = "FROB-REF-247"
@@ -452,7 +452,7 @@ defined_in = "§24.14"
 exit = 3
 retry = "after-change"
 repairs = ["Run eval.preanalyze", "Raise n to the first n at which the verdict is reachable", "Remove the verdict from the declared set"]
-raised_by = ["BD-124", "N24b-14"]
+raised_by = ["BD-124", "N24b-14", "eval.preanalyze"]
 
 [[refusal]]
 code = "FROB-REF-533"

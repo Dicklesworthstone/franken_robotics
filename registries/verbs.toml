@@ -412,6 +412,26 @@ purpose = "Run two designs over the same worlds and return a paired verdict and 
 use_when = "Choosing between two cart designs on the sill task, with common worlds for both."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
+# N24b-06: the fixed-n mode of the row VERBS-eval specifies. The cadence of a training run enters with N23b-34 and the plan
+# of a ten-fold claim with N39b-34.
+[[verb]]
+name = "eval.preanalyze"
+cluster = "eval"
+kind = "read"
+tier = "S"
+capabilities = ["eval:read"]
+input_schema = "frob.eval.preanalyze.in/1"
+output_schema = "frob.eval.preanalyze.out/1"
+refusals = ["FROB-REF-215", "FROB-REF-532"]
+idempotent = true
+cost_model = "static: at most a few core-seconds, for 1024 units"
+first_milestone = "M1"
+task_clusters = ["studies"]
+examples = ["frob eval preanalyze --rule paired-clopper-pearson/1 --n 64 --margin 0.05 --level 0.05 --json"]
+owner = "frob-arena"
+purpose = "List the verdicts a fixed-n rule can reach at a given n and level, with their power."
+use_when = "Choosing the sample size of a study before its first run, or checking that it can return the verdict it promises."
+
 # RL-03 replacement for eval.rankcheck and fidelity.rank. VERBS-eval
 # reserves the name now. Capabilities continue to report no executor (724)
 # until BD-265 / BD-328 register their handlers and 537, 545, 546 and 548.

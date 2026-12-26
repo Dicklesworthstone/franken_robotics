@@ -394,6 +394,24 @@ pub fn resolve_mutation_route(
         }
     }
 
+    if crate_name == "frob-arena" {
+        let test = match (control.id.as_str(), feature.as_str()) {
+            ("NC-0398", "nc-0398") => Some("a_tie_is_not_promised_to_64_pairs"),
+            ("NC-2911", "nc-2911") => Some("every_endpoint_lies_outside_the_exact_interval"),
+            ("NC-2912", "nc-2912") => Some("the_outcomes_of_64_pairs_are_the_known_ones"),
+            ("NC-2913", "nc-2913") => Some("no_outcome_of_64_pairs_is_a_tie"),
+            _ => None,
+        };
+        if let Some(test) = test {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "preanalysis".to_owned(),
+                test_name: Some(test.to_owned()),
+            });
+        }
+    }
+
     if crate_name == "frob-design" {
         let document_law = match (control.id.as_str(), feature.as_str()) {
             ("NC-2875", "nc-2875") => Some("radius_metres_cannot_be_millimetres"),

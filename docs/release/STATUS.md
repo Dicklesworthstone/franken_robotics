@@ -70,7 +70,7 @@ This document is the gate-status half of the release rubric. For the full releas
 |---|---|---|---|---|---|
 | GATE-ARENA-03 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-ARENA-04 | known-answer | open |  | 0 of 8 caught | — |
-| GATE-ARENA-05 | known-answer | open |  | 0 of 8 caught | — |
+| GATE-ARENA-05 | known-answer | open |  | 0 of 11 caught | — |
 | GATE-ATEL-02 | known-answer | open |  | 0 of 5 caught | — |
 | GATE-ATEL-05 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-ATEL-06 | known-answer | open |  | 0 of 11 caught | — |

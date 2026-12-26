@@ -132,7 +132,7 @@ section = "24.17"
 threshold = "eval.preanalyze reproduces the tables of §24.10 exactly and refuses the unreachable verdict"
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0398", "NC-0399", "NC-0510", "NC-0511", "NC-0523", "NC-2669", "NC-2670", "NC-2672"]
+controls = ["NC-0398", "NC-0399", "NC-0510", "NC-0511", "NC-0523", "NC-2669", "NC-2670", "NC-2672", "NC-2911", "NC-2912", "NC-2913"]
 
 [[gate.part]]
 milestone = "M1"

@@ -27,6 +27,7 @@ A value in the Arena chapter (§24) that follows from a stated formula is a deri
 - **INV-ARENA-03 (`ADR-ARENA-09`, owned by downstream scorecard beads):** An infeasible scenario is kept and counted as a failed cell, never excluded from the denominator (`GATE-ARENA-07`).
 - **INV-ARENA-04 (`ADR-ARENA-10`, owned by downstream fixture beads):** A fixture is complete and content-hashed before its first run, with a derivation on file for each analytic answer (`FROB-REF-530`).
 - **INV-ARENA-05 & qualification invariants (`ADR-ARENA-07`, `ADR-ARENA-08`, owned by downstream study/qualification beads):** A study is anytime-valid or fixed-n, never both (`FROB-REF-552`); discovery and confirmation remain separate lanes with separate data rights (`FROB-REF-840`, `GATE-QUAL-01`).
+- **Fixed-n rules (`N24b-06`, `GATE-ARENA-05`):** `study::rule` decides every outcome of a study of `n` units in exact integers. An endpoint of an interval is rounded outward to a multiple of 2⁻⁴⁸. `study::preanalysis` turns this into the record `frob.preanalysis/1`, which reads back only if its own inputs give the same bytes again.
 - **Acyclic layer-4 boundary (`CX-363`, rule L-1):** `frob-arena` (layer 4, rank 6) never depends on `frob-opt` (layer 4, rank 7) or `frob-nemesis` (layer 5); paired comparison lives in `frob-opt`, calling down into `frob-arena`.
 - **Workspace hygiene (L-5, L-6, L-7, L-10):** Zero `serde`/`serde_json` dependency; zero `unsafe` (`#![forbid(unsafe_code)]`); zero stdout/stderr printing (L-7); zero bare `f64` physical quantities in public signatures (L-6).
 
@@ -40,7 +41,7 @@ At the skeleton (`N24a-01`), `contract.toml` keeps `refusals = []` (each mechani
 
 ## Evidence class of outputs
 
-`Tested` for empirical scorecards, study evaluations, and qualification lane runs; `Estimated` for pre-run study plans; never `Certified` or `Proved` without an independent offline checker.
+`Tested` for empirical scorecards, study evaluations, and qualification lane runs, and for the record of `study::preanalysis`, because it enumerates every outcome of the study in exact arithmetic (`runner::issue_tested_preanalysis_claim`); `Estimated` for other pre-run study plans; never `Certified` or `Proved` without an independent offline checker.
 
 ## Validity domain
 

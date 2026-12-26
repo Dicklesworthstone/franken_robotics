@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.preanalyze.in/1",
+  "type": "object",
+  "required": [
+    "rule",
+    "n"
+  ],
+  "properties": {
+    "rule": {
+      "enum": [
+        "paired-clopper-pearson/1",
+        "paired-total-discordance/1",
+        "one-sided-binomial-bound/1"
+      ],
+      "description": "paired-clopper-pearson/1 compares two designs on the same units. paired-total-discordance/1 asks for equivalence. one-sided-binomial-bound/1 bounds the failure rate of one design."
+    },
+    "n": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "description": "Units, for a paired rule the number of pairs. At most 1024."
+    },
+    "margin": {
+      "type": "string",
+      "minLength": 1,
+      "default": "0.05",
+      "description": "The difference that still counts as none. For the rule on one design the largest failure rate allowed. Zero is accepted."
+    },
+    "level": {
+      "type": "string",
+      "minLength": 1,
+      "default": "0.05",
+      "description": "The error level of the whole answer, as a decimal or a fraction, such as 0.05, 1/20 or 0.05/2."
+    },
+    "declared_verdicts": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "promote",
+          "inferior",
+          "practical-tie",
+          "inconclusive"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "The answers the study promises to be able to give. One that no outcome leads to is refused."
+    },
+    "alternatives": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Truths to work out the power for. Each is the share of units in which only B succeeds and the share in which only A does, as in 0.25:0.02."
+    },
+    "first_reachable_up_to": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 1024,
+      "default": 512,
+      "description": "How far to look for the first n at which an answer can be given."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "rule": "paired-clopper-pearson/1",
+      "n": 64,
+      "margin": "0.05",
+      "level": "0.05",
+      "alternatives": [
+        [
+          "0.17",
+          "0"
+        ],
+        [
+          "0.25",
+          "0.02"
+        ]
+      ]
+    },
+    {
+      "rule": "one-sided-binomial-bound/1",
+      "n": 200,
+      "margin": "0.05",
+      "level": "0.05/2",
+      "declared_verdicts": [
+        "promote"
+      ]
+    }
+  ]
+}

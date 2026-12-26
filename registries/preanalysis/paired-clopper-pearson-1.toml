@@ -1,0 +1,221 @@
+# The tables of paired-clopper-pearson/1 at a margin of 0.05 (N24b-06, section 24.10): what the outcomes of n pairs lead to,
+# the chance of each answer, and the first n at which a practical tie is possible at all. `frob eval preanalyze` gives
+# every number. The unit test the_committed_tables_are_what_the_verb_gives and scripts/e2e/preanalyze_tables.sh compare.
+rule = "paired-clopper-pearson/1"
+margin = "0.05"
+
+[[enumeration]]
+n = 64
+level = "1/20"
+outcomes = 2145
+promote = 521
+inferior = 521
+practical-tie = 0
+inconclusive = 1103
+
+[[enumeration]]
+n = 86
+level = "1/20"
+outcomes = 3828
+promote = 1031
+inferior = 1031
+practical-tie = 1
+inconclusive = 1765
+
+[[enumeration]]
+n = 128
+level = "1/20"
+outcomes = 8385
+promote = 2517
+inferior = 2517
+practical-tie = 4
+inconclusive = 3347
+
+[[enumeration]]
+n = 256
+level = "1/20"
+outcomes = 33153
+promote = 11384
+inferior = 11384
+practical-tie = 39
+inconclusive = 10346
+
+[[power]]
+n = 64
+level = "1/20"
+alternative = ["0.17", "0"]
+promote = "0.116535"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.883465"
+
+[[power]]
+n = 64
+level = "1/20"
+alternative = ["0.25", "0.02"]
+promote = "0.406123"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.593877"
+
+[[power]]
+n = 64
+level = "1/20"
+alternative = ["0.4", "0.02"]
+promote = "0.962383"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.037617"
+
+[[power]]
+n = 64
+level = "1/20"
+alternative = ["0.02", "0.02"]
+promote = "0"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "1"
+
+[[power]]
+n = 64
+level = "1/20"
+alternative = ["0", "0"]
+promote = "0"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "1"
+
+[[power]]
+n = 128
+level = "1/20"
+alternative = ["0.17", "0"]
+promote = "0.775267"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.224733"
+
+[[power]]
+n = 128
+level = "1/20"
+alternative = ["0.25", "0.02"]
+promote = "0.906031"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.093969"
+
+[[power]]
+n = 128
+level = "1/20"
+alternative = ["0.4", "0.02"]
+promote = "0.999977"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.000023"
+
+[[power]]
+n = 128
+level = "1/20"
+alternative = ["0.02", "0.02"]
+promote = "0"
+inferior = "0"
+practical-tie = "0.072022"
+inconclusive = "0.927978"
+
+[[power]]
+n = 128
+level = "1/20"
+alternative = ["0", "0"]
+promote = "0"
+inferior = "0"
+practical-tie = "1"
+inconclusive = "0"
+
+[[power]]
+n = 256
+level = "1/20"
+alternative = ["0.17", "0"]
+promote = "0.997468"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.002532"
+
+[[power]]
+n = 256
+level = "1/20"
+alternative = ["0.25", "0.02"]
+promote = "0.999554"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0.000446"
+
+[[power]]
+n = 256
+level = "1/20"
+alternative = ["0.4", "0.02"]
+promote = "1"
+inferior = "0"
+practical-tie = "0"
+inconclusive = "0"
+
+[[power]]
+n = 256
+level = "1/20"
+alternative = ["0.02", "0.02"]
+promote = "0"
+inferior = "0"
+practical-tie = "0.426719"
+inconclusive = "0.573281"
+
+[[power]]
+n = 256
+level = "1/20"
+alternative = ["0", "0"]
+promote = "0"
+inferior = "0"
+practical-tie = "1"
+inconclusive = "0"
+
+[[level]]
+level = "1/10"
+first-practical-tie = 72
+n = 64
+promote = 570
+inferior = 570
+practical-tie = 0
+inconclusive = 1005
+
+[[level]]
+level = "1/20"
+first-practical-tie = 86
+n = 64
+promote = 521
+inferior = 521
+practical-tie = 0
+inconclusive = 1103
+
+[[level]]
+level = "1/40"
+first-practical-tie = 99
+n = 64
+promote = 478
+inferior = 478
+practical-tie = 0
+inconclusive = 1189
+
+[[level]]
+level = "1/2200"
+first-practical-tie = 178
+n = 64
+promote = 304
+inferior = 304
+practical-tie = 0
+inconclusive = 1537
+
+[[level]]
+level = "1/5010000"
+first-practical-tie = 328
+n = 64
+promote = 127
+inferior = 127
+practical-tie = 0
+inconclusive = 1891

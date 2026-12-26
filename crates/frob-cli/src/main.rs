@@ -20,7 +20,7 @@ use frob_verbs::{
         Pipeline, Request, Socket, WireEnvelope,
     },
     envelope::{Cost, Envelope, FaultContext, RefusalFields, Tree, embedded_registry},
-    handlers::handler_table,
+    handlers::{handler_table, preanalysis_lines},
     operator,
     registry::{VERBS, VerbEntry, lookup_input_schema},
 };
@@ -506,7 +506,10 @@ fn render(
         .get("result")
         .or_else(|| answer.tree().get("job"))
     {
-        writeln!(out, "{}", result.to_canonical()?.as_str())?;
+        match preanalysis_lines(result) {
+            Some(lines) => writeln!(out, "{}", lines.join("\n"))?,
+            None => writeln!(out, "{}", result.to_canonical()?.as_str())?,
+        }
     }
     if !json && let Some(line) = answer.tree().get("result").and_then(ground_friction_notice) {
         writeln!(out, "{line}")?;

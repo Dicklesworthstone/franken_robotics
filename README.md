@@ -131,6 +131,22 @@ A quarantined or refused world remains in the population with its first bad tick
 and terminal digest.
 Exit 2 indicates findings. The remaining worlds can still complete.
 
+### Ask what a comparison can show before running it
+
+A study with a fixed number of pairs can return some answers and never others. This works in the default build:
+
+```sh
+frob eval preanalyze --rule paired-clopper-pearson/1 --n 64 --alternatives 0.25:0.02
+frob eval preanalyze --rule paired-clopper-pearson/1 --n 64 --declared-verdicts practical-tie --json
+```
+
+At a margin and a level of 0.05, no result of 64 pairs shows that two designs are equally good. That takes 86 pairs.
+The first command lists this together with the chance of each answer, here if only the
+second design succeeds in 25% of the pairs and only the first in 2%. The second exits 3 with `FROB-REF-532` and offers
+commands that are accepted.
+
+### Put a robot on the ground
+
 To put a robot on the ground, name a scene and a pose to hold, or give a robot file. These need the
 `referee` build too:
 
@@ -175,7 +191,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-actuate` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-algebra` | runs from frob | `frob`, `frob-mcp` | `algebra.irreps` |
 | `frob-analyze` | runs from frob | `frob`, `frob-mcp` | `analyze.symmetry` (referee) |
-| `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.compare` (referee), `eval.run` (referee) |
+| `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.compare` (referee), `eval.preanalyze`, `eval.run` (referee) |
 | `frob-cert` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-chronicle` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `sim.replay` (referee), `telemetry.export-html` (referee) |
 | `frob-cli` | runs from frob | `frob` | — |
@@ -214,7 +230,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
 | `xtask` | registry and tooling | `xtask` | — |
 
-Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 41 default, 49 with `--features referee`)
+Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 42 default, 50 with `--features referee`)
 <!-- crates:end -->
 
 The generated tables below give the current gate results and bet verdicts. Every artifact carries
@@ -262,7 +278,7 @@ say what a gate has recorded.
 | GATE-ARENA-02             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-ARENA-03             | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-ARENA-04             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 8 caught       | —            |
-| GATE-ARENA-05             | known-answer      | M1                                  | open                   |              | 0 of 8 caught       | —            |
+| GATE-ARENA-05             | known-answer      | M1                                  | open                   |              | 0 of 11 caught      | —            |
 | GATE-ARENA-06             | known-answer      | M2                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-ARENA-07             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-ARENA-08             | known-answer      | M2                                  | open                   |              | **none registered** | —            |

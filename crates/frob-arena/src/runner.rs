@@ -12,20 +12,24 @@
 //! never raise the issued claim above [`EvidenceClass::Estimated`](frob_core::evidence::EvidenceClass::Estimated)
 //! and always stamp `ConditionFlag::OriginSynthetic` (`INV-GAUNT-04`, `RC2-06`).
 //!
+//! The second issuer, [`issue_tested_preanalysis_claim`], speaks about no run at all (`N24b-06`).
+//!
 //! Zero bare `f64` in public signatures (Rule L-6); zero `unsafe`; zero stdout/stderr (Rule L-7).
 
 use std::collections::BTreeMap;
 use std::fmt;
 
+use frob_core::canon::CanonError;
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
 };
-use frob_core::id::{Blake3, BlobHasher};
+use frob_core::id::{Blake3, BlobHasher, hash_blob};
 use frob_spec::VerdictKind;
 
 pub use crate::scorecard::{
     RecordedEpisode, RecordedScorecard, RecordedTaskRow, RunId, Scorecard, WorldAddress,
 };
+use crate::study::preanalysis::PreAnalysis;
 
 /// Execution standing of a recorded ledger run (`RC2-06`, `N38b-07`, `INV-GAUNT-04`).
 ///
@@ -536,4 +540,28 @@ pub fn issue_tested_scorecard_claim(
         )
     };
     Ok(StudyRunVerdict { scorecard, claim })
+}
+
+/// Issue the `Tested` claim of a fixed-n pre-analysis (`N24b-06`, theorem card T-26).
+///
+/// What was tested is every outcome the study can have: the record enumerates them in exact arithmetic. The claim is
+/// about that table and nothing else. It speaks about no run, no robot and no reality, and does not say that one of the
+/// alternatives is true. Until a checker accepts T-26 it is not `Certified`.
+///
+/// Only a worked-out record is accepted: its fields are private, and `PreAnalysis::parse` works a stored one out again. So
+/// numbers written by hand cannot get this class.
+///
+/// # Errors
+/// If the record cannot be written in canonical form.
+#[allow(deprecated)]
+pub fn issue_tested_preanalysis_claim(record: &PreAnalysis) -> Result<ClaimProduct, CanonError> {
+    Ok(ClaimProduct::tested(
+        ClaimKind::KnownAnswer,
+        InputRef::new(hash_blob(&record.to_bytes()?), "/result"),
+        Scope::default(),
+        TierMeet::Static,
+        DetClass::D0Exact,
+        RealityScope::NoClaim,
+        FlagSet::new(),
+    ))
 }

@@ -22,6 +22,8 @@ mod documents;
 #[cfg(feature = "referee")]
 #[path = "verbs/eval_compare.rs"]
 mod eval_compare;
+#[path = "verbs/eval_preanalyze.rs"]
+mod eval_preanalyze;
 #[path = "verbs/eval_rank_agreement.rs"]
 mod eval_rank_agreement;
 #[path = "verbs/mission.rs"]
@@ -46,6 +48,7 @@ mod weights;
 #[path = "verbs/wm.rs"]
 mod wm;
 
+pub use eval_preanalyze::preanalysis_lines;
 pub use wm::{WmRolloutEnvOverrides, with_wm_rollout_env_overrides};
 
 /// Return the slice of verb entries present in the compiled static registry table.
@@ -68,6 +71,7 @@ pub fn handler_table() -> HandlerTable {
     design::register(&mut table);
     #[cfg(feature = "referee")]
     eval_compare::register(&mut table);
+    eval_preanalyze::register(&mut table);
     eval_rank_agreement::register(&mut table);
     mission::register(&mut table);
     session::register(&mut table);

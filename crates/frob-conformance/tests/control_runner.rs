@@ -370,6 +370,35 @@ fn admission_defects_run_the_hand_case_that_names_their_number() {
 }
 
 #[test]
+fn preanalysis_mutations_are_wired_to_their_own_tests() {
+    let root = workspace_root();
+    let controls = parse_controls(&fs::read_to_string(root.join(CONTROLS_PATH)).unwrap());
+    let gates = parse_gates(&fs::read_to_string(root.join(GATES_PATH)).unwrap());
+    let id = "GATE-ARENA-05";
+    let gate = gates.all().iter().find(|g| g.id == id).unwrap();
+    for (nc, test) in [
+        ("NC-0398", "a_tie_is_not_promised_to_64_pairs"),
+        ("NC-2911", "every_endpoint_lies_outside_the_exact_interval"),
+        ("NC-2912", "the_outcomes_of_64_pairs_are_the_known_ones"),
+        ("NC-2913", "no_outcome_of_64_pairs_is_a_tie"),
+    ] {
+        let control = controls.all().iter().find(|c| c.id == nc).unwrap();
+        assert!(gate.controls.contains(&control.id) && control.gate.contains(&gate.id));
+        let route = resolve_mutation_route(&root, control, id, "g1_known_answers", false).unwrap();
+        let args = inspect_cargo_args(&root, &route, false);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert!(
+            args.windows(2).any(|w| w == ["-p", "frob-arena"])
+                && args.ends_with(&["--test", "preanalysis", "--", test]),
+            "{args:?}"
+        );
+        let said = format!("panicked\n{}\n", control.expect);
+        assert!(expect_matches(&control.expect, &said));
+        assert!(!expect_matches(&control.expect, "panicked in the setup"));
+    }
+}
+
+#[test]
 fn design_mutations_are_wired_to_their_own_measurements() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

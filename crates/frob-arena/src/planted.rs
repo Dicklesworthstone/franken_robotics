@@ -24,6 +24,10 @@ pub const CATALOG: Catalog = Catalog::new(
         "nc-0523",
         "nc-0524",
         "rc2-06-skip-verdict-check",
+        "nc-0398",
+        "nc-2911",
+        "nc-2912",
+        "nc-2913",
     ],
     &[],
 );

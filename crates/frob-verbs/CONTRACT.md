@@ -40,6 +40,7 @@ Later-bead entry fields remain refused as `unknown-field` until their owning bea
 
 ## Inputs
 
+- `eval.preanalyze` (N24b-06) answers with the record `frob.preanalysis/1` of `frob-arena` unchanged, so its hash is the one a study plan cites. More than 1,024 units receive `FROB-REF-215`. A declared verdict that no outcome leads to receives `FROB-REF-532`, whose repairs are commands. Without `--json` the CLI prints the record as a table (`preanalysis_lines`).
 - RC2-10 adds `design.templates`, `design.new`, `design.import`, `design.edit`, `design.diff` and `design.view`. CLI and MCP share these handlers. Use a workspace-relative destination ending in `.fbot`. Imports may contain private source text and meshes. New documents and mesh blobs use mode `0600`, subject to the process umask. Repeating a write preserves permissions on identical files and refuses to overwrite different bytes. With the referee feature, a robot file may be supplied directly wherever the corresponding imported document is accepted.
 
 - With `referee`, `control.show`, `sim.run` and `eval.run` resolve the four N22b-39 synthetic controllers from an embedded `fixture:<name>` or a complete controller identity. The only accepted pairs are `two-latch` on its own task and `quad-sym` on `slippery-strip`. An unknown controller, mismatched task or partial fixture horizon is refused before the first physical step.

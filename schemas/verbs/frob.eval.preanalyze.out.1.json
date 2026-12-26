@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.eval.preanalyze.out/1",
+  "$comment": "The result is the record frob.preanalysis/1 itself. Its hash is the b3sum of its canonical bytes without the member hash.",
+  "type": "object",
+  "required": [
+    "schema",
+    "rule",
+    "n",
+    "margin",
+    "level",
+    "interval_level",
+    "outcomes",
+    "counts",
+    "reachable",
+    "first_reachable",
+    "searched_up_to",
+    "min_b_for_prefer",
+    "largest_count",
+    "concordance_interval",
+    "power",
+    "hash"
+  ],
+  "properties": {
+    "schema": {
+      "const": "frob.preanalysis/1"
+    },
+    "rule": {
+      "enum": [
+        "paired-clopper-pearson/1",
+        "paired-total-discordance/1",
+        "one-sided-binomial-bound/1"
+      ]
+    },
+    "n": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 1024
+    },
+    "margin": {
+      "type": "string",
+      "minLength": 1,
+      "description": "As the shortest decimal."
+    },
+    "level": {
+      "type": "string",
+      "minLength": 1,
+      "description": "As a fraction in lowest terms."
+    },
+    "interval_level": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The coverage of each interval the rule looks at, as a fraction in lowest terms."
+    },
+    "outcomes": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 2,
+      "description": "All results a study of this size can have."
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "promote",
+        "inferior",
+        "practical-tie",
+        "inconclusive"
+      ],
+      "properties": {
+        "promote": {
+          "type": "integer",
+          "x-frob-int-type": "int53",
+          "minimum": 0
+        },
+        "inferior": {
+          "type": "integer",
+          "x-frob-int-type": "int53",
+          "minimum": 0
+        },
+        "practical-tie": {
+          "type": "integer",
+          "x-frob-int-type": "int53",
+          "minimum": 0
+        },
+        "inconclusive": {
+          "type": "integer",
+          "x-frob-int-type": "int53",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "description": "How many outcomes lead to each answer."
+    },
+    "reachable": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "promote",
+          "inferior",
+          "practical-tie",
+          "inconclusive"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "first_reachable": {
+      "type": "object",
+      "required": [
+        "promote",
+        "inferior",
+        "practical-tie",
+        "inconclusive"
+      ],
+      "properties": {
+        "promote": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "x-frob-int-type": "int53",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inferior": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "x-frob-int-type": "int53",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "practical-tie": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "x-frob-int-type": "int53",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inconclusive": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "x-frob-int-type": "int53",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "The smallest n at which an answer can be given, or null if there is none up to searched_up_to."
+    },
+    "searched_up_to": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 1024
+    },
+    "min_b_for_prefer": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "x-frob-int-type": "int53",
+            "minimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "minItems": 5,
+      "maxItems": 5,
+      "description": "The fewest units in which only B succeeds that make a paired rule prefer B, with 0 to 4 units in which only A does."
+    },
+    "largest_count": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "x-frob-int-type": "int53",
+          "minimum": 0,
+          "description": "The most failures or discordant pairs with which a rule on one count still holds."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "concordance_interval": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "What remains possible when no unit differs, or none fails. Rounded outward."
+    },
+    "power": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "alternative",
+          "promote",
+          "inferior",
+          "practical-tie",
+          "inconclusive"
+        ],
+        "properties": {
+          "alternative": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(0|1|0\\.[0-9]{1,6})$"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "promote": {
+            "type": "string",
+            "pattern": "^(0|1|0\\.[0-9]{1,6})$"
+          },
+          "inferior": {
+            "type": "string",
+            "pattern": "^(0|1|0\\.[0-9]{1,6})$"
+          },
+          "practical-tie": {
+            "type": "string",
+            "pattern": "^(0|1|0\\.[0-9]{1,6})$"
+          },
+          "inconclusive": {
+            "type": "string",
+            "pattern": "^(0|1|0\\.[0-9]{1,6})$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "The chance of each answer if an alternative is the truth."
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^b3:[0-9a-f]{64}$"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "concordance_interval": [
+        "-0.066177747021",
+        "0.066177747021"
+      ],
+      "counts": {
+        "inconclusive": 1103,
+        "inferior": 521,
+        "practical-tie": 0,
+        "promote": 521
+      },
+      "first_reachable": {
+        "inconclusive": 1,
+        "inferior": 7,
+        "practical-tie": 86,
+        "promote": 7
+      },
+      "interval_level": "39/40",
+      "largest_count": null,
+      "level": "1/20",
+      "margin": "0.05",
+      "min_b_for_prefer": [
+        15,
+        17,
+        19,
+        21,
+        23
+      ],
+      "n": 64,
+      "outcomes": 2145,
+      "power": [
+        {
+          "alternative": [
+            "0.17",
+            "0"
+          ],
+          "inconclusive": "0.883465",
+          "inferior": "0",
+          "practical-tie": "0",
+          "promote": "0.116535"
+        },
+        {
+          "alternative": [
+            "0.25",
+            "0.02"
+          ],
+          "inconclusive": "0.593877",
+          "inferior": "0",
+          "practical-tie": "0",
+          "promote": "0.406123"
+        }
+      ],
+      "reachable": [
+        "promote",
+        "inferior",
+        "inconclusive"
+      ],
+      "rule": "paired-clopper-pearson/1",
+      "schema": "frob.preanalysis/1",
+      "searched_up_to": 512,
+      "hash": "b3:574256e158db44ee095f4196e4c7cbf32380925aa01db4d12e8be95cfb9de9e3"
+    }
+  ]
+}

@@ -101,6 +101,23 @@ pub fn parse_arguments(
     Ok(Tree::Obj(members))
 }
 
+/// The entries of an inner list stand between colons, as in `0.25:0.02,0.17:0`.
+fn list(raw: &str, separator: char, schema: &Tree) -> Option<Tree> {
+    let default = Tree::Null;
+    let items = schema.get("items").unwrap_or(&default);
+    let inner = items.get("type").and_then(Tree::as_str) == Some("array");
+    raw.split(separator)
+        .map(|item| {
+            if inner {
+                list(item, ':', items)
+            } else {
+                value(item, items)
+            }
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(Tree::Arr)
+}
+
 fn value(raw: &str, schema: &Tree) -> Option<Tree> {
     match schema.get("type").and_then(Tree::as_str) {
         Some("boolean") => raw.parse().ok().map(Tree::Bool),
@@ -108,13 +125,7 @@ fn value(raw: &str, schema: &Tree) -> Option<Tree> {
             n @ Tree::Num(_) => Some(n),
             _ => None,
         },
-        Some("array") => {
-            let default = Tree::Null;
-            raw.split(',')
-                .map(|item| value(item, schema.get("items").unwrap_or(&default)))
-                .collect::<Option<Vec<_>>>()
-                .map(Tree::Arr)
-        }
+        Some("array") => list(raw, ',', schema),
         Some("object") => {
             let default = Tree::Null;
             let mut fields: Vec<(String, Tree)> = Vec::new();
@@ -133,5 +144,27 @@ fn value(raw: &str, schema: &Tree) -> Option<Tree> {
             Some(Tree::Obj(fields))
         }
         _ => Some(Tree::Str(raw.to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(raw: &str, schema: &str) -> String {
+        let schema = Tree::parse(schema.as_bytes()).unwrap();
+        let read = value(raw, &schema).unwrap();
+        read.to_canonical().unwrap().as_str().to_owned()
+    }
+
+    #[test]
+    fn colons_part_the_entries_of_an_inner_list_only() {
+        let pairs = r#"{"type":"array","items":{"type":"array","items":{"type":"string"}}}"#;
+        assert_eq!(
+            read("0.25:0.02,0.17:0", pairs),
+            r#"[["0.25","0.02"],["0.17","0"]]"#
+        );
+        let names = r#"{"type":"array","items":{"type":"string"}}"#;
+        assert_eq!(read("tier:a,b", names), r#"["tier:a","b"]"#);
     }
 }

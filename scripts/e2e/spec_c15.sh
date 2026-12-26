@@ -123,7 +123,7 @@ preanalysis() {
         e2e_assert_eq "reachable-$n" "$tie_present" true
     fi
     hash="$(e2e_get /result/hash)"
-    [[ $hash =~ ^(blake3:)?[0-9a-f]{64}$ ]] || exit 1
+    [[ $hash =~ ^b3:[0-9a-f]{64}$ ]] || exit 1
     e2e_cmd --name "replay-$n" -- "$FROB_BIN" eval preanalyze --rule paired-clopper-pearson/1 --n "$n" --level 1/20 --margin 0.05 --json
     e2e_assert_json "stable-hash-$n" /result/hash "$hash"
 }

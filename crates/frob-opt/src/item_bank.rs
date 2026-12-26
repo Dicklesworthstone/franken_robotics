@@ -54,6 +54,47 @@ fn defensive_importance_weight(p: f64, q: f64, defensive_eps: f64) -> Option<f64
     w.is_finite().then_some(w)
 }
 
+// Neumaier summation retains a small weighted contribution between two
+// large, opposite ones, including when the next term dominates the sum.
+fn compensated_sum(values: impl Iterator<Item = f64>) -> f64 {
+    let (mut sum, mut correction) = (0.0_f64, 0.0);
+    for x in values {
+        let next = sum + x;
+        correction += if sum.abs() >= x.abs() {
+            (sum - next) + x
+        } else {
+            (x - next) + sum
+        };
+        sum = next;
+    }
+    sum + correction
+}
+
+// The caller has already checked that there are at least two finite draws.
+fn sample_statistics(draws: &[f64]) -> (f64, f64, f64) {
+    let first = draws[0];
+    if draws.iter().all(|&x| x == first) {
+        // Even the sum of two identical, finite draws can overflow.
+        return (first, 0.0, 0.0);
+    }
+    let n = draws.len() as f64;
+    let mean = compensated_sum(draws.iter().copied()) / n;
+    let offsets = draws.iter().map(|&x| x - mean);
+    let scale = offsets.clone().map(f64::abs).fold(0.0, f64::max);
+
+    // The rounded mean need not be the midpoint of adjacent floats.
+    // Recenter the offsets in units of their largest magnitude before
+    // squaring so both the lost midpoint and very small spreads survive.
+    let scaled = offsets.map(|d| d / scale);
+    let center = compensated_sum(scaled.clone()) / n;
+    let variance = compensated_sum(scaled.map(|x| (x - center).powi(2))) / (n - 1.0);
+
+    // Restore each statistic separately. The half width can be representable
+    // even when the variance in the original units rounds to zero.
+    let half_width = 1.96 * (variance / n).sqrt() * scale;
+    (mean, variance * scale * scale, half_width)
+}
+
 /// Compute an unbiased defensive-mixture importance estimator where the sampling proposal
 /// mixes `(1 - eps) * q + eps * p` with the frozen target probability `p`, refusing `eps <= 0`
 /// and reporting realized empirical variance (`N24c-31:arena-i1`, `GATE-ARENA-12`).
@@ -92,17 +133,7 @@ pub fn estimate_defensive_mixture(
         weighted.push(wv);
     }
 
-    let mean = weighted.iter().sum::<f64>() / (n as f64);
-    let realized_variance = weighted
-        .iter()
-        .map(|&x| {
-            let d = x - mean;
-            d * d
-        })
-        .sum::<f64>()
-        / ((n - 1) as f64);
-    let se = (realized_variance / (n as f64)).sqrt();
-    let realized_half_width_95 = 1.96 * se;
+    let (mean, realized_variance, realized_half_width_95) = sample_statistics(&weighted);
     if !mean.is_finite() || !realized_variance.is_finite() || !realized_half_width_95.is_finite() {
         return Err(ItemBankError::InvalidSamples);
     }
@@ -146,6 +177,78 @@ pub fn refuse_with_tier_correction(
 mod tests {
     use super::{ItemBankError, estimate_defensive_mixture, refuse_with_tier_correction};
     use frob_core::auth::NoAuthorization;
+
+    #[test]
+    fn adjacent_draws_use_the_unrounded_midpoint_for_variance() {
+        // With two observations the sample variance is half the squared
+        // difference, even when their exact mean lies between adjacent floats.
+        let gap = 2.0_f64.powi(-53);
+        for pair in [[1.0, 1.0 - gap], [1.0 - gap, 1.0]] {
+            let est = estimate_defensive_mixture(&pair, &[0.5; 2], &[0.5; 2], 1.0).unwrap();
+            assert_eq!(est.mean_estimate, 1.0);
+            assert_eq!(est.realized_variance, gap * gap / 2.0);
+            assert_eq!(est.realized_half_width_95, 0.98 * gap);
+        }
+    }
+
+    #[test]
+    fn constant_draws_have_exactly_zero_width_even_at_the_range_limit() {
+        for value in [0.1, f64::MAX, -f64::MAX] {
+            let est = estimate_defensive_mixture(&[value; 3], &[0.5; 3], &[0.5; 3], 1.0).unwrap();
+            assert_eq!(est.mean_estimate, value);
+            assert_eq!(est.realized_variance, 0.0);
+            assert_eq!(est.realized_half_width_95, 0.0);
+            assert_eq!(est.no_auth, NoAuthorization::VALUE);
+        }
+    }
+
+    #[test]
+    fn cancellation_preserves_a_rare_items_weighted_contribution() {
+        // The middle draw's weight rounds to 2^-57. Adding it directly
+        // to either unit contribution loses the entire residual mean.
+        let mut values = [1.0, 1.0, -1.0];
+        let mut p = [0.25, 2.0_f64.powi(-60), 0.25];
+        for _ in 0..3 {
+            let est = estimate_defensive_mixture(&values, &p, &[0.25; 3], 0.5).unwrap();
+            assert_eq!(est.mean_estimate, 2.0_f64.powi(-57) / 3.0);
+            assert_eq!(est.max_importance_weight, 1.0);
+            assert_eq!(est.realized_variance, 1.0);
+            values.rotate_left(1);
+            p.rotate_left(1);
+        }
+    }
+
+    #[test]
+    fn spread_and_width_respect_their_own_numeric_ranges() {
+        // The unnormalized sum of squares is 2^1024, but s² is only a third of it.
+        let large = 2.0_f64.powi(511);
+        let est = estimate_defensive_mixture(
+            &[large, -large, large, -large],
+            &[0.25; 4],
+            &[0.25; 4],
+            1.0,
+        )
+        .unwrap();
+        assert_eq!(est.realized_variance, (4.0 / 3.0) * large * large);
+        assert!((est.realized_half_width_95 / large - 1.96 / 3.0_f64.sqrt()).abs() < 1e-15);
+
+        // Variance rounds to zero, but its square root is representable.
+        let tiny = 2.0_f64.powi(-598);
+        let est = estimate_defensive_mixture(&[tiny, -tiny], &[0.5; 2], &[0.5; 2], 1.0).unwrap();
+        assert_eq!(est.realized_variance, 0.0);
+        assert_eq!(est.realized_half_width_95, 1.96 * tiny);
+
+        // Actual variance overflow and a non-finite weighted draw remain refusals.
+        for (values, proposal) in [
+            ([f64::MAX, -f64::MAX], [0.5, 0.5]),
+            ([f64::MAX, 0.0], [0.0, 1.0]),
+        ] {
+            assert_eq!(
+                estimate_defensive_mixture(&values, &[0.5; 2], &proposal, 0.5),
+                Err(ItemBankError::InvalidSamples)
+            );
+        }
+    }
 
     #[test]
     fn sixteen_draw_frozen_target_mixture_matches_exact_statistics() {

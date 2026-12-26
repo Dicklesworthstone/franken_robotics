@@ -2,18 +2,29 @@
 //! replay of one checked-in specimen cannot certify an entire kernel set,
 //! a second machine, or the complete export sweep.
 
-use frob_cert::{Verdict, audit_bytes};
+use frob_cert::{
+    Verdict, audit_bytes, blake3,
+    json::{JsonValue, parse_canonical, serialize_canonical},
+    kinds::registry::Class,
+    limits::COMPILED_LIMITS,
+    schema::{AUTHORIZATION_FLAGS, bundle_leaf_digest},
+};
 use frob_conformance::{
     control_runner::lemma::check_envelope_flags,
     tiers::{Budget, Ctx, Entry, Milestone, Outcome, Site, TableError, Tier, TierTable},
 };
-use frob_core::auth::NoAuthorization;
+
+const STANCE: &str = "specimens/lp-primal/accept-stance.frobcert";
+
+fn specimen(ctx: &Ctx, file: &str) -> Result<Vec<u8>, String> {
+    let path = ctx.workspace_root.join("crates/frob-cert/tests").join(file);
+    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
+}
 
 fn replay(ctx: &Ctx, file: &str, outstanding: &str) -> Outcome {
-    let path = ctx.workspace_root.join("crates/frob-cert/tests").join(file);
-    let bytes = match std::fs::read(&path) {
+    let bytes = match specimen(ctx, file) {
         Ok(bytes) => bytes,
-        Err(error) => return Outcome::fail(format!("{}: {error}", path.display())),
+        Err(error) => return Outcome::fail(error),
     };
     match audit_bytes(&bytes).verdict {
         Verdict::Accept => Outcome::Obligation {
@@ -23,7 +34,79 @@ fn replay(ctx: &Ctx, file: &str, outstanding: &str) -> Outcome {
     }
 }
 
+fn member<'a>(doc: &'a mut JsonValue, key: &str) -> Result<&'a mut JsonValue, String> {
+    let JsonValue::Obj(fields) = doc else {
+        return Err(format!("expected an object containing {key}"));
+    };
+    fields
+        .iter_mut()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .ok_or_else(|| format!("missing {key}"))
+}
+
+// The historical rejection specimens are schema examples with an unsupported
+// cost bound. Also isolate each fault on a proof the auditor actually accepts.
+pub(super) fn flag_probes(bytes: &[u8]) -> Result<(), String> {
+    let clean = audit_bytes(bytes);
+    if clean.verdict != Verdict::Accept
+        || clean.kind.as_deref() != Some("lp-primal")
+        || clean.claim_class != Some(Class::Certified)
+    {
+        return Err(format!(
+            "expected a certified lp-primal control, got {:?} {:?} {:?}",
+            clean.verdict, clean.kind, clean.claim_class
+        ));
+    }
+    if let Some(error) = check_envelope_flags(bytes)? {
+        return Err(error);
+    }
+    let doc = parse_canonical(bytes, &COMPILED_LIMITS).map_err(|e| format!("{e:?}"))?;
+    for &key in AUTHORIZATION_FLAGS {
+        let field = format!("authorization.{key}");
+        for (value, expected, code) in [
+            (None, "flags.missing", Some("FROB-REF-833")),
+            (
+                Some(JsonValue::Bool(true)),
+                "flags.true",
+                Some("FROB-REF-833"),
+            ),
+            (
+                Some(JsonValue::Str("false".into())),
+                "schema.field-type",
+                None,
+            ),
+        ] {
+            let mut probe = doc.clone();
+            let flags = member(&mut probe, "authorization")?;
+            if let Some(value) = value {
+                *member(flags, key)? = value;
+            } else if let JsonValue::Obj(fields) = flags {
+                fields.retain(|(k, _)| k != key);
+            }
+            // A stale root must not be what causes the rejection.
+            let leaf = bundle_leaf_digest(&probe).map_err(|e| e.message)?;
+            *member(member(&mut probe, "lineage")?, "merkle_root")? =
+                JsonValue::Str(blake3::to_hex(&leaf));
+            let wire = serialize_canonical(&probe);
+            match audit_bytes(wire.as_bytes()).verdict {
+                Verdict::Reject {
+                    rule,
+                    path,
+                    refusal,
+                    ..
+                } if rule == expected && path == field && refusal == code => {}
+                other => return Err(format!("{field}: expected {expected}, got {other:?}")),
+            }
+        }
+    }
+    Ok(())
+}
+
 fn certificate_flags(ctx: &mut Ctx) -> Outcome {
+    if let Err(error) = specimen(ctx, STANCE).and_then(|bytes| flag_probes(&bytes)) {
+        return Outcome::fail(format!("{STANCE}: {error}"));
+    }
     for (file, expected_rule, field) in [
         (
             "reject-flags.missing-signoff.frobcert",
@@ -36,13 +119,9 @@ fn certificate_flags(ctx: &mut Ctx) -> Outcome {
             "authorization.execution_authorized",
         ),
     ] {
-        let path = ctx
-            .workspace_root
-            .join("crates/frob-cert/tests/golden/mutants")
-            .join(file);
-        let bytes = match std::fs::read(&path) {
+        let bytes = match specimen(ctx, &format!("golden/mutants/{file}")) {
             Ok(bytes) => bytes,
-            Err(error) => return Outcome::fail(format!("{}: {error}", path.display())),
+            Err(error) => return Outcome::fail(error),
         };
         match audit_bytes(&bytes).verdict {
             Verdict::Reject {
@@ -58,14 +137,14 @@ fn certificate_flags(ctx: &mut Ctx) -> Outcome {
 }
 
 fn export(ctx: &mut Ctx) -> Outcome {
-    let bytes = format!(
-        r#"{{"authorization":{},"result":"tested"}}"#,
-        NoAuthorization::new().to_json()
-    );
-    match check_envelope_flags(bytes.as_bytes()) {
+    let bytes = match specimen(ctx, STANCE) {
+        Ok(bytes) => bytes,
+        Err(error) => return Outcome::fail(error),
+    };
+    match check_envelope_flags(&bytes) {
         Ok(None) => Outcome::Obligation {
             reason: format!(
-                "clean envelope accepted at {}. N12-11 requires the compile-fail suite and full export sweep",
+                "{STANCE} flags accepted at {}. N12-11 requires the compile-fail suite and full export sweep",
                 ctx.milestone.as_str()
             ),
         },
@@ -101,7 +180,7 @@ pub fn extend(base: TierTable) -> Result<TierTable, TableError> {
             run: |ctx| {
                 replay(
                     ctx,
-                    "specimens/lp-primal/accept-stance.frobcert",
+                    STANCE,
                     "N12-35 second-machine replay of the entire mission slice",
                 )
             },

@@ -17,6 +17,66 @@ use frob_conformance::review_log::load_bead_statuses;
 use frob_conformance::tiers::{Milestone, Site, Tier};
 use frob_core::testkit::registry::{Control, ControlState, Controls};
 
+#[path = "g0/lemma_gates.rs"]
+mod lemma_gates;
+
+#[test]
+fn lemma_flags_require_an_accepted_proof_and_keep_the_export_sweep_open() {
+    use frob_conformance::tiers::{Ctx, Outcome, RunOptions, builtins, select_entries};
+
+    let opts = RunOptions {
+        filter: Some("GATE-LEMMA-06".into()),
+        milestone: Milestone::M0,
+        ..RunOptions::from_env()
+    };
+    let table = builtins::g0_table()
+        .and_then(lemma_gates::extend)
+        .expect("G0 Lemma table");
+    let selected = select_entries(&table, &opts).expect("bare gate filter");
+    for (id, site) in [
+        ("lemma_gates::certificate_flags", Site::Auditor),
+        ("lemma_gates::export", Site::Host),
+    ] {
+        let entry = selected
+            .entries
+            .iter()
+            .find(|e| e.id == id && e.site == site)
+            .expect("registered Lemma callback");
+        let mut ctx = Ctx {
+            seed: 0,
+            tier: Tier::G0Laws,
+            site,
+            milestone: Milestone::M0,
+            workspace_root: workspace_root(),
+            requested_count: None,
+            target_count: None,
+        };
+        let result = (entry.run)(&mut ctx);
+        if site == Site::Auditor {
+            assert!(matches!(result, Outcome::Pass { .. }), "{id}: {result:?}");
+        } else {
+            assert!(
+                matches!(&result, Outcome::Obligation { reason } if reason.contains("N12-11")),
+                "{id}: {result:?}"
+            );
+        }
+        ctx.workspace_root.push("registries/gates.toml");
+        assert!(
+            matches!((entry.run)(&mut ctx), Outcome::Fail { .. }),
+            "{id} ignored missing input"
+        );
+    }
+    let example = workspace_root().join("crates/frob-cert/tests/golden/stance_inclusion.frobcert");
+    let bytes = std::fs::read(example).expect("out-of-scope schema example");
+    assert_eq!(
+        frob_conformance::control_runner::lemma::check_envelope_flags(&bytes),
+        Ok(None)
+    );
+    let err = lemma_gates::flag_probes(&bytes)
+        .expect_err("valid flags cannot rescue an unsupported proof");
+    assert!(err.contains("kind.out-of-scope"), "{err}");
+}
+
 type Gaps = BTreeMap<String, Vec<String>>;
 
 struct Exception<'a> {

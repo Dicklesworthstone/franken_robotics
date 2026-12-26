@@ -202,7 +202,9 @@ fn launch(args: impl Iterator<Item = OsString>) -> Result<i32, String> {
 
 // Keep the metering process alive long enough to settle on TERM/INT/HUP.
 // Rust itself uses no unsafe signal handlers. The launcher PID is retained
-// by exec. Only its private process group ever receives forwarded signals.
+// by exec. Standalone launches start a new session; nested launches keep the
+// enclosing envelope's session so outer RSS metering and teardown still own
+// descendants, while isolating settlement in its own process group.
 #[cfg(unix)]
 fn supervise() -> std::io::Error {
     use std::os::unix::process::CommandExt;
@@ -212,19 +214,159 @@ requested = 0
 signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 def mark(signum, frame):
     global requested
-    requested = signum
+    if not requested:
+        requested = signum
 for sig in signals:
     signal.signal(sig, mark)
+parent_outer_sid = os.environ.get("FROB_ENVELOPE_OUTER_SID", "")
+nested = bool(
+    os.environ.get("FROB_ENVELOPE_TREE")
+    and os.environ.get("FROB_ENVELOPE_ANCESTORS")
+    and parent_outer_sid
+    and str(os.getsid(0)) != parent_outer_sid
+)
 def protect_settlement():
-    os.setsid()
+    if nested:
+        os.setpgid(0, 0)
+    else:
+        os.setsid()
     for sig in signals:
         signal.signal(sig, signal.SIG_IGN)
+if requested:
+    sys.exit(128 + requested)
 os.environ["FROB_LAUNCH_PARENT"] = str(os.getpid())
 p = subprocess.Popen(sys.argv[1:], preexec_fn=protect_settlement)
+expected_sid = os.getsid(0) if nested else p.pid
+def pid_owned(pid):
+    if pid <= 1 or pid == os.getpid():
+        return False
+    if sys.platform.startswith("linux") and os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/stat", "r", encoding="ascii", errors="ignore") as fh:
+                st = fh.read()
+            rp = st.rfind(")")
+            if rp < 0:
+                return False
+            f = st[rp + 2:].split()
+            return (
+                len(f) >= 4
+                and f[0] not in ("Z", "X", "x")
+                and int(f[2]) == p.pid
+                and int(f[3]) == expected_sid
+            )
+        except FileNotFoundError:
+            return False
+        except PermissionError:
+            raise
+        except (OSError, ValueError):
+            return False
+    try:
+        return os.getpgid(pid) == p.pid and os.getsid(pid) == expected_sid
+    except ProcessLookupError:
+        return False
+def darwin_pgrp_pids():
+    try:
+        import ctypes as ct
+        libc = ct.CDLL(None)
+        listpids = libc.proc_listpids
+        listpids.argtypes = [ct.c_uint32, ct.c_uint32, ct.c_void_p, ct.c_int]
+        listpids.restype = ct.c_int
+        count = 32
+        while True:
+            buf = (ct.c_int * count)()
+            nbytes = listpids(2, p.pid, buf, ct.sizeof(buf))
+            if nbytes <= 0:
+                return []
+            if nbytes < ct.sizeof(buf):
+                return [int(x) for x in buf[:nbytes // ct.sizeof(ct.c_int)] if x > 1]
+            if count >= 65536:
+                return None
+            count *= 2
+    except (AttributeError, ImportError, OSError):
+        return None
+def darwin_group_snapshot():
+    pids = darwin_pgrp_pids()
+    if pids is not None:
+        has_zombie = False
+        live = []
+        for pid in pids:
+            if pid_owned(pid):
+                live.append(pid)
+                continue
+            try:
+                os.getsid(pid)
+                continue
+            except ProcessLookupError:
+                pass
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            has_zombie = True
+        return has_zombie, live
+    has_zombie = False
+    live = []
+    out = subprocess.check_output(
+        ["ps", "-g", str(p.pid), "-o", "pid=,pgid=,stat="],
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=2.0,
+    )
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        try:
+            pid = int(parts[0])
+            pg = int(parts[1])
+        except ValueError:
+            continue
+        if pg != p.pid:
+            continue
+        if parts[2].startswith("Z"):
+            has_zombie = True
+        elif pid_owned(pid):
+            live.append(pid)
+    return has_zombie, live
+def forward(sig):
+    if p.poll() is not None or not pid_owned(p.pid):
+        return
+    try:
+        os.killpg(p.pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError as perm_err:
+        if p.poll() is not None:
+            return
+        if sys.platform != "darwin":
+            raise
+        try:
+            has_zombie, live = darwin_group_snapshot()
+        except (OSError, subprocess.SubprocessError):
+            if p.poll() is not None:
+                return
+            raise perm_err
+        if not has_zombie:
+            if p.poll() is not None:
+                return
+            try:
+                os.killpg(p.pid, sig)
+            except ProcessLookupError:
+                pass
+            return
+        if not live:
+            if p.poll() is not None:
+                return
+            raise perm_err
+        for pid in live:
+            if pid_owned(pid):
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
 while p.poll() is None:
     if requested:
-        try: os.killpg(p.pid, requested)
-        except ProcessLookupError: pass
+        forward(requested)
     time.sleep(0.05)
 sys.exit(p.returncode if p.returncode >= 0 else 128 - p.returncode)
 "#;

@@ -1,10 +1,11 @@
 //! Independent std-only `frob-cert` tests for the `alias-pair` v1 docking exclusion checker.
 //! Verifies all four valid exclusion reasons and rejects 20+ single-field mutations.
 
+use frob_cert::Verdict;
 use frob_cert::audit_bytes_with_query;
 use frob_cert::blake3;
 use frob_cert::json::{JsonValue, parse_canonical, serialize_canonical};
-use frob_cert::limits::COMPILED_LIMITS;
+use frob_cert::limits::{COMPILED_LIMITS, Limits, RULE_LIMITS_EXCEEDED};
 
 struct AliasBundleSpec<'a> {
     gains: &'a [&'a str],
@@ -284,6 +285,8 @@ fn reseal(bytes: &[u8]) -> Vec<u8> {
 #[test]
 fn alias_pair_accepts_all_valid_docking_exclusions() {
     // 1. KA-099 strict boundary (U=3/4, eps=5/16 -> residual 0, witness reading 15/16).
+    // Exact docking is strictly excluded, while approximate separating probes p -> (5/8)+
+    // drive rest-terminal position error infimum to 0 (not 1/3).
     let (b99, q99) = build_alias_bundle(&AliasBundleSpec {
         gains: &["1", "2"],
         bound: "3/4",
@@ -311,7 +314,7 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
         rec99
             .get("worst_case_position_error_lb")
             .and_then(JsonValue::as_str),
-        Some("1/3")
+        Some("0")
     );
 
     // 2. KA-026 third gain 33/32 at eps=1/64 -> worst-case error lb == 1/65.
@@ -356,7 +359,7 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
         Some("1/65")
     );
 
-    // 3. KA-025 late packet (arrival=3 > 1).
+    // 3. KA-025 late packet (arrival=3 > 1) -> all-alias rest-terminal lb == 1/3.
     let (b25, q25) = build_alias_bundle(&AliasBundleSpec {
         gains: &["1", "2"],
         bound: "3/4",
@@ -375,8 +378,16 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
         "KA-025 rejected: {:?}",
         rep25.verdict
     );
+    assert_eq!(
+        rep25
+            .recomputed_values
+            .unwrap()
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
 
-    // 4. Merged observations channel.
+    // 4. Merged observations channel -> all-alias rest-terminal lb == 1/3.
     let (bm, qm) = build_alias_bundle(&AliasBundleSpec {
         gains: &["1", "2"],
         bound: "3/4",
@@ -395,8 +406,16 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
         "merged rejected: {:?}",
         repm.verdict
     );
+    assert_eq!(
+        repm.recomputed_values
+            .unwrap()
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
 
-    // 5. Empty probe intersection (gains 1/2 and 4 at U=1/2).
+    // 5. Empty probe intersection (gains 1/2 and 4 at U=1/2, eps=0, on-time):
+    // separating probe p=15/34 achieves rest-terminal error 9/17 < 7/9.
     let (be, qe) = build_alias_bundle(&AliasBundleSpec {
         gains: &["1/2", "4"],
         bound: "1/2",
@@ -414,6 +433,226 @@ fn alias_pair_accepts_all_valid_docking_exclusions() {
         repe.verdict.is_accept(),
         "empty-probe rejected: {:?}",
         repe.verdict
+    );
+    assert_eq!(
+        repe.recomputed_values
+            .unwrap()
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("9/17")
+    );
+}
+
+#[test]
+fn alias_pair_recomputes_sound_rest_terminal_bounds_across_regimes() {
+    let cases: [(&str, AliasBundleSpec<'_>, &str); 10] = [
+        (
+            "disjoint_nonempty_empty_probe_separating",
+            AliasBundleSpec {
+                gains: &["1", "4"],
+                bound: "1/2",
+                error: "0",
+                arrival: "1",
+                merged: false,
+                gain_a: "1",
+                gain_b: "4",
+                reason: "empty-probe-intersection",
+                probe: "0",
+                shared_reading: "0",
+            },
+            "1/9",
+        ),
+        (
+            "empty_probe_late_packet_forces_all_alias",
+            AliasBundleSpec {
+                gains: &["1/2", "4"],
+                bound: "1/2",
+                error: "0",
+                arrival: "2",
+                merged: false,
+                gain_a: "1/2",
+                gain_b: "4",
+                reason: "empty-probe-intersection",
+                probe: "0",
+                shared_reading: "0",
+            },
+            "7/9",
+        ),
+        (
+            "empty_probe_merged_forces_all_alias",
+            AliasBundleSpec {
+                gains: &["1/2", "4"],
+                bound: "1/2",
+                error: "0",
+                arrival: "1",
+                merged: true,
+                gain_a: "1/2",
+                gain_b: "4",
+                reason: "empty-probe-intersection",
+                probe: "0",
+                shared_reading: "0",
+            },
+            "7/9",
+        ),
+        (
+            "empty_probe_large_eps_all_alias",
+            AliasBundleSpec {
+                gains: &["1/2", "4"],
+                bound: "1/2",
+                error: "1",
+                arrival: "1",
+                merged: false,
+                gain_a: "1/2",
+                gain_b: "4",
+                reason: "empty-probe-intersection",
+                probe: "0",
+                shared_reading: "0",
+            },
+            "7/9",
+        ),
+        (
+            "overlap_separating_beats_alias",
+            AliasBundleSpec {
+                gains: &["1", "2"],
+                bound: "3/4",
+                error: "11/32",
+                arrival: "1",
+                merged: false,
+                gain_a: "1",
+                gain_b: "2",
+                reason: "observation-overlap",
+                probe: "5/8",
+                shared_reading: "15/16",
+            },
+            "1/4",
+        ),
+        (
+            "overlap_exact_crossover_tie",
+            AliasBundleSpec {
+                gains: &["1", "2"],
+                bound: "3/4",
+                error: "17/48",
+                arrival: "1",
+                merged: false,
+                gain_a: "1",
+                gain_b: "2",
+                reason: "observation-overlap",
+                probe: "5/8",
+                shared_reading: "15/16",
+            },
+            "1/3",
+        ),
+        (
+            "overlap_alias_beats_separating",
+            AliasBundleSpec {
+                gains: &["1", "2"],
+                bound: "3/4",
+                error: "23/64",
+                arrival: "1",
+                merged: false,
+                gain_a: "1",
+                gain_b: "2",
+                reason: "observation-overlap",
+                probe: "5/8",
+                shared_reading: "15/16",
+            },
+            "1/3",
+        ),
+        (
+            "overlap_all_alias_threshold",
+            AliasBundleSpec {
+                gains: &["1", "2"],
+                bound: "3/4",
+                error: "3/8",
+                arrival: "1",
+                merged: false,
+                gain_a: "1",
+                gain_b: "2",
+                reason: "observation-overlap",
+                probe: "5/8",
+                shared_reading: "15/16",
+            },
+            "1/3",
+        ),
+        (
+            "cap_binding_late_packet",
+            AliasBundleSpec {
+                gains: &["1/4", "1/2"],
+                bound: "1/2",
+                error: "0",
+                arrival: "3",
+                merged: false,
+                gain_a: "1/4",
+                gain_b: "1/2",
+                reason: "late-packet",
+                probe: "1/2",
+                shared_reading: "3/16",
+            },
+            "3/4",
+        ),
+        (
+            "cap_binding_merged_channel",
+            AliasBundleSpec {
+                gains: &["1/4", "1/2"],
+                bound: "1/2",
+                error: "0",
+                arrival: "1",
+                merged: true,
+                gain_a: "1/4",
+                gain_b: "1/2",
+                reason: "merged-observations",
+                probe: "1/2",
+                shared_reading: "3/16",
+            },
+            "3/4",
+        ),
+    ];
+
+    for (name, spec, expected_lb) in &cases {
+        let (bundle, query) = build_alias_bundle(spec);
+        let rep = audit_bytes_with_query(&bundle, Some(&query), COMPILED_LIMITS, false);
+        assert!(
+            rep.verdict.is_accept(),
+            "case `{name}` rejected: {:?}",
+            rep.verdict
+        );
+        let rec = rep.recomputed_values.unwrap();
+        assert_eq!(
+            rec.get("worst_case_position_error_lb")
+                .and_then(JsonValue::as_str),
+            Some(*expected_lb),
+            "case `{name}` recomputed unexpected bound: {rec:?}"
+        );
+    }
+
+    // Tight ExactWork / bit limits still govern the new bound recomputation:
+    // on `cases[5]` (eps=17/48), every input and overlap check stays <= 6 bits, while
+    // `rest_terminal_error_lb` forms intermediates > 63 (e.g. 11/20 - 17/24 -> den 120, 7 bits).
+    let (bundle, query) = build_alias_bundle(&cases[5].1);
+    let tight = Limits {
+        max_bigint_bits: 16,
+        ..COMPILED_LIMITS
+    };
+    let rep_ok = audit_bytes_with_query(&bundle, Some(&query), tight, false);
+    assert!(
+        rep_ok.verdict.is_accept(),
+        "reasonable 16-bit limit should pass"
+    );
+    let too_tight = Limits {
+        max_bigint_bits: 6,
+        ..COMPILED_LIMITS
+    };
+    let rep_rej = audit_bytes_with_query(&bundle, Some(&query), too_tight, false);
+    assert!(
+        matches!(
+            rep_rej.verdict,
+            Verdict::Reject {
+                rule: RULE_LIMITS_EXCEEDED,
+                ..
+            }
+        ),
+        "6-bit limit must reject with limits.exceeded inside rest_terminal_error_lb: {:?}",
+        rep_rej.verdict
     );
 }
 

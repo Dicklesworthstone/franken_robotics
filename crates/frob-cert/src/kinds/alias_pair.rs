@@ -84,8 +84,83 @@ fn clamp_r(
 }
 
 fn inv_r(g: &Rational, p: &str) -> Result<Rational, RuleRejection> {
-    g.recip()
-        .map_err(|_| rej(RuleId::AliasPairCheckFailed, p, "non-invertible gain"))
+    g.recip().map_err(|_| {
+        rej(
+            RuleId::AliasPairCheckFailed,
+            p,
+            "non-invertible denominator",
+        )
+    })
+}
+
+/// Independently recomputes the exact infimum lower bound on worst-case rest-terminal
+/// (`v[3] == 0`) position error `|x[3] - 1|` for the selected pair `(ga, gb)` at this
+/// fixed docking point `(bound, error, arrival, merged)`, under `ExactWork` limits.
+///
+/// - When observations are merged, packets arrive after tick 1 (`!on_time`), or no admissible
+///   probe separates the pair (`(gb - ga) * U <= 2 * eps`), every causal policy must share
+///   `(u[0], u[1])` across both worlds, yielding `max((gb - ga) / (ga + gb), 1 - 2 * ga * U)`.
+/// - Otherwise (`0 <= p_sep = 2 * eps / (gb - ga) < U`), compares the best aliasing probe
+///   `|p| <= p_sep` against the infimum over strictly separating probes `p in (p_sep, U]`:
+///   `E_sep(p) = max(0, 1 - ga * (p + U), gb * (2 * p - U) - 1)`, minimized over `[p_sep, U]` at
+///   `p_clamp = clamp((2 + (gb - ga) * U) / (ga + 2 * gb), p_sep, U)`.
+#[allow(clippy::too_many_arguments)]
+fn rest_terminal_error_lb(
+    ga: &Rational,
+    gb: &Rational,
+    dg: &Rational,
+    bound: &Rational,
+    two_eps: &Rational,
+    on_time: bool,
+    merged: bool,
+    w: &mut ExactWork,
+    p: &str,
+) -> Result<Rational, RuleRejection> {
+    let one = Rational::one();
+    let sum_g = w.add(ga, gb, p)?;
+    let shared_unconstrained = w.mul(dg, &inv_r(&sum_g, p)?, p)?;
+
+    let max_sep_lhs = w.mul(dg, bound, p)?;
+    if merged || !on_time || le(&max_sep_lhs, two_eps, w, p)? {
+        let two_u = w.add(bound, bound, p)?;
+        let ga_two_u = w.mul(ga, &two_u, p)?;
+        let cap_lb = w.sub(&one, &ga_two_u, p)?;
+        return clamp_r(&shared_unconstrained, &cap_lb, true, w, p);
+    }
+
+    // Strictly separating approximate probes exist: `0 <= p_sep = 2 * eps / (gb - ga) < U`.
+    let p_sep = w.mul(two_eps, &inv_r(dg, p)?, p)?;
+
+    // Best aliasing probe `|p| <= p_sep`: shared `s in [-(U + p_sep), U + p_sep]`.
+    let s_alias_max = w.add(bound, &p_sep, p)?;
+    let ga_s_alias = w.mul(ga, &s_alias_max, p)?;
+    let alias_cap_lb = w.sub(&one, &ga_s_alias, p)?;
+    let lb_alias = clamp_r(&shared_unconstrained, &alias_cap_lb, true, w, p)?;
+
+    // Infimum over strictly separating probes `p in (p_sep, U]`:
+    // `E_sep(p) = max(0, 1 - ga * (p + U), gb * (2 * p - U) - 1)`.
+    let two = Rational::from_i64(2);
+    let p_star_num = w.add(&two, &max_sep_lhs, p)?;
+    let two_gb = w.add(gb, gb, p)?;
+    let p_star_den = w.add(ga, &two_gb, p)?;
+    let p_star = w.mul(&p_star_num, &inv_r(&p_star_den, p)?, p)?;
+    let p_lo_clamped = clamp_r(&p_star, &p_sep, true, w, p)?;
+    let p_clamp = clamp_r(&p_lo_clamped, bound, false, w, p)?;
+
+    let p_plus_u = w.add(&p_clamp, bound, p)?;
+    let ga_term = w.mul(ga, &p_plus_u, p)?;
+    let f_dec = w.sub(&one, &ga_term, p)?;
+
+    let two_p = w.add(&p_clamp, &p_clamp, p)?;
+    let two_p_minus_u = w.sub(&two_p, bound, p)?;
+    let gb_term = w.mul(gb, &two_p_minus_u, p)?;
+    let f_inc = w.sub(&gb_term, &one, p)?;
+
+    let zero = Rational::zero();
+    let lb_sep_0 = clamp_r(&zero, &f_dec, true, w, p)?;
+    let lb_sep = clamp_r(&lb_sep_0, &f_inc, true, w, p)?;
+
+    clamp_r(&lb_alias, &lb_sep, false, w, p)
 }
 
 fn probe_interval_for_gain(
@@ -196,8 +271,17 @@ pub fn recompute_alias_pair(
         }
     };
 
-    let sum_g = w.add(&ga, &gb, wp)?;
-    let err_lb = w.mul(&dg, &inv_r(&sum_g, wp)?, wp)?;
+    let err_lb = rest_terminal_error_lb(
+        &ga,
+        &gb,
+        &dg,
+        &game.bound,
+        &two_eps,
+        game.arrived[0],
+        merged,
+        &mut w,
+        wp,
+    )?;
     Ok(JsonValue::Obj(vec![
         ("gain_a".into(), rational_slash_json(&ga)),
         ("gain_b".into(), rational_slash_json(&gb)),

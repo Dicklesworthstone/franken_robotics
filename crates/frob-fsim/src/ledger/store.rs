@@ -49,6 +49,7 @@ const WAL_HEADER_SIZE: usize = 32;
 const WAL_FRAME_HEADER_SIZE: usize = 24;
 const WAL_MAGIC_LE: u32 = 0x377F_0682;
 const WAL_MAGIC_BE: u32 = 0x377F_0683;
+const WAL_FORMAT_VERSION: u32 = 3_007_000;
 
 /// Process-local active writer set ensuring deterministic intra-process
 /// exclusion across distinct [`FsqliteLedger`] handles opened on the same path.
@@ -210,6 +211,32 @@ fn acquire_writer_lock(
     acquire_writer_lock_until(lock_path, key, LockDeadline::from_timeout(timeout), context)
 }
 
+// The main database path has already been resolved. Files derived from
+// that path must themselves be ordinary files, including when a new
+// database is opened beside leftover sidecars.
+fn regular_metadata(path: &Path) -> std::io::Result<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("expected a regular file at `{}`", path.display()),
+        ));
+    }
+    Ok(metadata)
+}
+
+fn open_writer_lock_file(path: &Path) -> std::io::Result<File> {
+    // Atomic creation never follows a dangling lock symlink. On a concurrent
+    // first open, both processes must lock the same existing regular file.
+    match File::create_new(path) {
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            regular_metadata(path)?;
+            FsOpenOptions::new().read(true).write(true).open(path)
+        }
+        other => other,
+    }
+}
+
 fn acquire_writer_lock_until(
     lock_path: &Path,
     key: &Path,
@@ -225,13 +252,7 @@ fn acquire_writer_lock_until(
         };
 
         if inserted {
-            let file = match FsOpenOptions::new()
-                .create(true)
-                .read(true)
-                .write(true)
-                .truncate(false)
-                .open(lock_path)
-            {
+            let file = match open_writer_lock_file(lock_path) {
                 Ok(f) => f,
                 Err(e) => {
                     let mut guard = active_writers()
@@ -594,22 +615,36 @@ struct WalInspection {
     finding: Option<WalFinding>,
 }
 
-fn parse_sqlite_page1_header(page: &[u8]) -> Option<(i64, bool)> {
-    if page.len() < 100 || &page[0..16] != SQLITE_HEADER_MAGIC {
-        return None;
+// The pager uses the same database header in the main file and in page 1
+// of a committed WAL transaction. Validate both before trusting user_version.
+fn parse_sqlite_page1_header(header: &[u8]) -> Result<(u32, i64, bool), String> {
+    if header.len() < 100 || &header[0..16] != SQLITE_HEADER_MAGIC {
+        return Err("failed SQLite magic header check".to_owned());
     }
-    let raw_ps = u16::from_be_bytes([page[16], page[17]]);
+    let raw_ps = u16::from_be_bytes([header[16], header[17]]);
     let page_size = if raw_ps == 1 {
         65536u32
     } else {
         u32::from(raw_ps)
     };
     if !is_valid_sqlite_page_size(page_size) {
-        return None;
+        return Err(format!("declares invalid page size {page_size}"));
     }
-    let user_version = i64::from(i32::from_be_bytes([page[60], page[61], page[62], page[63]]));
-    let wal_format = page[18] == 2 && page[19] == 2;
-    Some((user_version, wal_format))
+    let user_version = i64::from(i32::from_be_bytes([
+        header[60], header[61], header[62], header[63],
+    ]));
+    // Match the pager's journal_mode_from_database_header. A mixed
+    // read/write pair is corruption, not a request to switch to WAL.
+    let wal_format = match (header[18], header[19]) {
+        (1, 1) => false,
+        (2, 2) => true,
+        (write, read) => {
+            return Err(format!(
+                "has incompatible format versions: write={write}, read={read}"
+            ));
+        }
+    };
+    Ok((page_size, user_version, wal_format))
 }
 
 fn has_later_current_salt_commit_frame(
@@ -634,7 +669,11 @@ fn has_later_current_salt_commit_frame(
     false
 }
 
-fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
+fn inspect_wal_bytes(
+    wal_bytes: &[u8],
+    label: &str,
+    database_page_size: Option<u32>,
+) -> WalInspection {
     let mut out = WalInspection {
         frames_checked: 0,
         saw_commit_frame: false,
@@ -670,11 +709,32 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
         return out;
     }
     let big_endian = magic == WAL_MAGIC_BE;
+    let version = read_be_u32(&wal_bytes[4..8]);
+    if version != WAL_FORMAT_VERSION {
+        out.finding = Some(WalFinding {
+            fatal_on_open: true,
+            detail: format!("{label}: unsupported WAL format version {version}"),
+        });
+        return out;
+    }
     let page_size_u32 = read_be_u32(&wal_bytes[8..12]);
     if !is_valid_sqlite_page_size(page_size_u32) {
         out.finding = Some(WalFinding {
             fatal_on_open: true,
             detail: format!("{label}: invalid WAL page size {page_size_u32}"),
+        });
+        return out;
+    }
+    // The engine refuses to attach this WAL to a pager with a different
+    // page size. Never use such a WAL as evidence of an initialized ledger.
+    if let Some(expected) = database_page_size
+        && expected != page_size_u32
+    {
+        out.finding = Some(WalFinding {
+            fatal_on_open: true,
+            detail: format!(
+                "{label}: WAL page size {page_size_u32} differs from database page size {expected}"
+            ),
         });
         return out;
     }
@@ -701,7 +761,7 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
     let mut offset = WAL_HEADER_SIZE;
     let mut running = hdr_calc;
     let mut frame_index: u64 = 0;
-    let mut pending_page1: Option<(i64, bool)> = None;
+    let mut pending_page1 = None;
 
     while wal_bytes.len().saturating_sub(offset) >= frame_size {
         let frame = &wal_bytes[offset..offset + frame_size];
@@ -773,19 +833,32 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
 
         running = computed;
         if page_no == 1 {
-            // Track committed page-1 header metadata only when a frame carries
-            // a valid SQLite header; a corrupt/unrecognized page-1 frame falls
-            // back to conservative uninitialized state so cold-init
-            // serialization is never bypassed.
-            pending_page1 =
-                parse_sqlite_page1_header(&frame[WAL_FRAME_HEADER_SIZE..]).or(Some((0, false)));
+            // Only the last image of page 1 in a committed transaction is
+            // visible. Ignore superseded frames and an uncommitted tail.
+            pending_page1 = Some((frame_index, &frame[WAL_FRAME_HEADER_SIZE..]));
         }
         if db_size_after_commit > 0 {
             out.saw_commit_frame = true;
             out.uncommitted_after_commit = false;
-            if let Some((uv, wf)) = pending_page1.take() {
-                out.committed_page1_user_version = Some(uv);
-                out.committed_page1_wal_format = Some(wf);
+            if let Some((index, page)) = pending_page1.take() {
+                let problem = match parse_sqlite_page1_header(page) {
+                    Ok((size, uv, wf)) if size == page_size_u32 => {
+                        out.committed_page1_user_version = Some(uv);
+                        out.committed_page1_wal_format = Some(wf);
+                        None
+                    }
+                    Ok((size, _, _)) => Some(format!(
+                        "declares page size {size} but the WAL uses {page_size_u32}"
+                    )),
+                    Err(detail) => Some(detail),
+                };
+                if let Some(detail) = problem {
+                    out.finding = Some(WalFinding {
+                        fatal_on_open: true,
+                        detail: format!("{label}: committed WAL frame {index} (page 1) {detail}"),
+                    });
+                    break;
+                }
             }
         } else {
             out.uncommitted_after_commit = true;
@@ -805,13 +878,30 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
 enum MainHeaderState {
     Missing,
     Empty,
-    Partial { len: usize },
-    Invalid { detail: String },
-    Valid { user_version: i64, wal_format: bool },
+    Partial {
+        len: usize,
+    },
+    Invalid {
+        detail: String,
+    },
+    Valid {
+        page_size: u32,
+        user_version: i64,
+        wal_format: bool,
+    },
+}
+
+impl MainHeaderState {
+    fn page_size(&self) -> Option<u32> {
+        match self {
+            Self::Valid { page_size, .. } => Some(*page_size),
+            _ => None,
+        }
+    }
 }
 
 fn inspect_sqlite_main_header(db_path: &Path) -> Result<MainHeaderState, LedgerRefusal> {
-    let file = match File::open(db_path) {
+    let file = match regular_metadata(db_path).and_then(|_| File::open(db_path)) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(MainHeaderState::Missing),
         Err(e) => {
@@ -834,41 +924,24 @@ fn inspect_sqlite_main_header(db_path: &Path) -> Result<MainHeaderState, LedgerR
     if bytes.len() < 100 {
         return Ok(MainHeaderState::Partial { len: bytes.len() });
     }
-    if &bytes[0..16] != SQLITE_HEADER_MAGIC {
-        return Ok(MainHeaderState::Invalid {
-            detail: format!(
-                "database file `{}` failed SQLite magic header check",
-                db_path.display()
-            ),
-        });
-    }
-    let raw_ps = u16::from_be_bytes([bytes[16], bytes[17]]);
-    let page_size = if raw_ps == 1 {
-        65536u32
-    } else {
-        u32::from(raw_ps)
-    };
-    if !is_valid_sqlite_page_size(page_size) {
-        return Ok(MainHeaderState::Invalid {
-            detail: format!(
-                "database file `{}` declares invalid page size {page_size}",
-                db_path.display()
-            ),
-        });
-    }
-    let user_version = i64::from(i32::from_be_bytes([
-        bytes[60], bytes[61], bytes[62], bytes[63],
-    ]));
-    let wal_format = bytes[18] == 2 && bytes[19] == 2;
-    Ok(MainHeaderState::Valid {
-        user_version,
-        wal_format,
+    Ok(match parse_sqlite_page1_header(&bytes) {
+        Ok((page_size, user_version, wal_format)) => MainHeaderState::Valid {
+            page_size,
+            user_version,
+            wal_format,
+        },
+        Err(detail) => MainHeaderState::Invalid {
+            detail: format!("database file `{}` {detail}", db_path.display()),
+        },
     })
 }
 
-fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
-    match inspect_sqlite_main_header(db_path)? {
-        MainHeaderState::Missing | MainHeaderState::Empty | MainHeaderState::Valid { .. } => Ok(()),
+fn validate_sqlite_main_header(db_path: &Path) -> Result<Option<u32>, LedgerRefusal> {
+    let main = inspect_sqlite_main_header(db_path)?;
+    match main {
+        MainHeaderState::Missing | MainHeaderState::Empty | MainHeaderState::Valid { .. } => {
+            Ok(main.page_size())
+        }
         MainHeaderState::Partial { len } => Err(LedgerRefusal::integrity(
             "sqlite.header",
             format!(
@@ -887,6 +960,7 @@ struct PreOpenInspection {
     main: MainHeaderState,
     report: RecoveryReport,
     wal_findings: Vec<WalFinding>,
+    incomplete_engine_wal: bool,
     committed_wal_page1_user_version: Option<i64>,
     committed_wal_page1_wal_format: Option<bool>,
 }
@@ -896,16 +970,23 @@ impl PreOpenInspection {
         match self.main {
             MainHeaderState::Valid {
                 user_version,
-                wal_format,
+                wal_format: false,
+                ..
+            } => {
+                // The pager reads user_version from the main file in Delete
+                // mode. Even a current or newer page 1 in a leftover WAL
+                // cannot authorize a migration or bypass the writer lock.
+                Some((user_version, false))
+            }
+            MainHeaderState::Valid {
+                user_version,
+                wal_format: true,
+                ..
             } => {
                 let effective_uv = self
                     .committed_wal_page1_user_version
                     .unwrap_or(user_version);
-                // The pager chooses its initial journal mode from the main
-                // header. Even a committed WAL page 1 cannot make a pending
-                // journal-mode change safe to perform outside the writer lock.
-                let effective_wal =
-                    wal_format && self.committed_wal_page1_wal_format.unwrap_or(true);
+                let effective_wal = self.committed_wal_page1_wal_format.unwrap_or(true);
                 Some((effective_uv, effective_wal))
             }
             MainHeaderState::Missing
@@ -997,6 +1078,37 @@ fn validate_pre_open_under_lock(
             None,
         ));
     }
+    // A zero-length WAL can be attached in place. The pinned engine
+    // replaces a short, nonempty header during recovery, even before it
+    // can tell us whether the database belongs to this application.
+    if !create_if_missing && inspection.incomplete_engine_wal {
+        return Err(LedgerRefusal::open_failed(
+            "open",
+            format!(
+                "ledger `{}` needs a writable open to recover its truncated WAL header",
+                db_path.display()
+            ),
+            None,
+        ));
+    }
+    // An export cannot establish M0 ownership until it reads the control
+    // header. FsLedger::open would switch journal mode or migrate first.
+    // Leave those operations to a writable open. The engine rejects negative
+    // and future versions itself before issuing any mutating pragma.
+    if !create_if_missing
+        && let Some((version, wal)) = inspection.effective_schema_state()
+        && (1..=ENGINE_SCHEMA_VERSION).contains(&version)
+        && (!wal || version < ENGINE_SCHEMA_VERSION)
+    {
+        return Err(LedgerRefusal::open_failed(
+            "open",
+            format!(
+                "ledger `{}` needs a writable open before export (engine version {version}, WAL {wal})",
+                db_path.display()
+            ),
+            None,
+        ));
+    }
     Ok(())
 }
 
@@ -1005,35 +1117,40 @@ fn inspect_on_disk_before_open(
     target_path: &Path,
 ) -> Result<PreOpenInspection, LedgerRefusal> {
     let main = inspect_sqlite_main_header(target_path)?;
-    if matches!(main, MainHeaderState::Missing) {
-        return Ok(PreOpenInspection {
-            main,
-            report: RecoveryReport::Clean,
-            wal_findings: Vec::new(),
-            committed_wal_page1_user_version: None,
-            committed_wal_page1_wal_format: None,
-        });
-    }
-
+    // A missing main database does not imply absent sidecars. Recheck any
+    // suspect WAL with the creation lock held before touching the target.
     let (primary_base, alias_base) = sidecar_bases(raw_path, target_path);
 
     // Record rollback-journal recovery state, but never skip WAL inspection:
     // a rollback journal must not hide committed WAL corruption.
     let mut report = RecoveryReport::Clean;
-    let _ = for_each_sidecar(primary_base, alias_base, "-journal", |journal| {
-        if fs::metadata(journal).is_ok_and(|meta| meta.len() > 0) {
-            report = RecoveryReport::RolledBackIncompleteTxn;
-        }
-        Ok::<(), ()>(())
-    });
+    for suffix in ["-journal", "-shm"] {
+        for_each_sidecar(primary_base, alias_base, suffix, |file| {
+            match regular_metadata(file) {
+                Ok(meta) if suffix == "-journal" && meta.len() > 0 => {
+                    report = RecoveryReport::RolledBackIncompleteTxn;
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(LedgerRefusal::io(
+                        "open.sidecar",
+                        format!("inspect `{}`: {e}", file.display()),
+                    ));
+                }
+            }
+            Ok(())
+        })?;
+    }
 
     let mut wal_findings = Vec::new();
+    let mut incomplete_engine_wal = false;
     let mut committed_wal_page1_user_version = None;
     let mut committed_wal_page1_wal_format = None;
     let engine_wal = sidecar_path(primary_base, "-wal");
     for suffix in ["-wal", ".fsqlite-wal"] {
         for_each_sidecar(primary_base, alias_base, suffix, |wal| {
-            let bytes = match fs::read(wal) {
+            let bytes = match regular_metadata(wal).and_then(|_| fs::read(wal)) {
                 Ok(bytes) => bytes,
                 Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
                 Err(e) => {
@@ -1044,7 +1161,10 @@ fn inspect_on_disk_before_open(
                 }
             };
             if !bytes.is_empty() {
-                let insp = inspect_wal_bytes(&bytes, suffix);
+                if wal == engine_wal.as_path() && bytes.len() < WAL_HEADER_SIZE {
+                    incomplete_engine_wal = true;
+                }
+                let insp = inspect_wal_bytes(&bytes, suffix, main.page_size());
                 if let Some(finding) = insp.finding {
                     wal_findings.push(finding);
                 }
@@ -1070,6 +1190,7 @@ fn inspect_on_disk_before_open(
         main,
         report,
         wal_findings,
+        incomplete_engine_wal,
         committed_wal_page1_user_version,
         committed_wal_page1_wal_format,
     })
@@ -1432,10 +1553,14 @@ impl FsqliteLedger {
         let mut findings = self.pre_open_wal_findings.clone();
         let mut wal_frames_checked: u64 = 0;
 
-        // 1. Validate main SQLite database header on disk.
-        if let Err(err) = validate_sqlite_main_header(&self.path) {
-            findings.push(err.to_string());
-        }
+        // 1. Inspect the target we opened even if the caller's symlink moved.
+        let page_size = match validate_sqlite_main_header(&self.lock_key) {
+            Ok(size) => size,
+            Err(err) => {
+                findings.push(err.to_string());
+                None
+            }
+        };
 
         // 2. Audit any active WAL sidecar's header + frame cumulative checksums
         //    so a flipped byte in a committed WAL frame is reported rather than
@@ -1443,9 +1568,9 @@ impl FsqliteLedger {
         let (primary_base, alias_base) = sidecar_bases(&self.path, &self.lock_key);
         for suffix in ["-wal", ".fsqlite-wal"] {
             let _ = for_each_sidecar(primary_base, alias_base, suffix, |wal| {
-                match fs::read(wal) {
+                match regular_metadata(wal).and_then(|_| fs::read(wal)) {
                     Ok(bytes) => {
-                        let insp = inspect_wal_bytes(&bytes, suffix);
+                        let insp = inspect_wal_bytes(&bytes, suffix, page_size);
                         wal_frames_checked = wal_frames_checked.saturating_add(insp.frames_checked);
                         if let Some(finding) = insp.finding {
                             findings.push(finding.detail);
@@ -1760,7 +1885,7 @@ pub(super) fn test_wal_with_pages(
     let page_size_u32 = u32::try_from(page_size).expect("valid SQLite page size fits u32");
     let mut hdr = [0u8; WAL_HEADER_SIZE];
     hdr[0..4].copy_from_slice(&WAL_MAGIC_LE.to_be_bytes());
-    hdr[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
+    hdr[4..8].copy_from_slice(&WAL_FORMAT_VERSION.to_be_bytes());
     hdr[8..12].copy_from_slice(&page_size_u32.to_be_bytes());
     hdr[12..16].copy_from_slice(&1u32.to_be_bytes());
     hdr[16..20].copy_from_slice(&salt1.to_be_bytes());
@@ -1809,44 +1934,6 @@ mod tests {
         dir.join(format!("{tag}.db"))
     }
 
-    fn build_test_wal(
-        page_size: usize,
-        salt1: u32,
-        salt2: u32,
-        frames: &[(u32, u32, u8)],
-    ) -> Vec<u8> {
-        let mut hdr = [0u8; WAL_HEADER_SIZE];
-        hdr[0..4].copy_from_slice(&WAL_MAGIC_LE.to_be_bytes());
-        hdr[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
-        hdr[8..12].copy_from_slice(&(page_size as u32).to_be_bytes());
-        hdr[12..16].copy_from_slice(&1u32.to_be_bytes());
-        hdr[16..20].copy_from_slice(&salt1.to_be_bytes());
-        hdr[20..24].copy_from_slice(&salt2.to_be_bytes());
-        let hdr_cksum = wal_checksum_step(&hdr[0..24], (0, 0), false);
-        hdr[24..28].copy_from_slice(&hdr_cksum.0.to_be_bytes());
-        hdr[28..32].copy_from_slice(&hdr_cksum.1.to_be_bytes());
-
-        let frame_size = WAL_FRAME_HEADER_SIZE + page_size;
-        let mut wal = Vec::with_capacity(WAL_HEADER_SIZE + frames.len() * frame_size);
-        wal.extend_from_slice(&hdr);
-
-        let mut running = hdr_cksum;
-        for &(page_no, db_size_after_commit, fill) in frames {
-            let mut frame = vec![fill; frame_size];
-            frame[0..4].copy_from_slice(&page_no.to_be_bytes());
-            frame[4..8].copy_from_slice(&db_size_after_commit.to_be_bytes());
-            frame[8..12].copy_from_slice(&salt1.to_be_bytes());
-            frame[12..16].copy_from_slice(&salt2.to_be_bytes());
-            let step1 = wal_checksum_step(&frame[0..8], running, false);
-            let computed = wal_checksum_step(&frame[WAL_FRAME_HEADER_SIZE..], step1, false);
-            frame[16..20].copy_from_slice(&computed.0.to_be_bytes());
-            frame[20..24].copy_from_slice(&computed.1.to_be_bytes());
-            running = computed;
-            wal.extend_from_slice(&frame);
-        }
-        wal
-    }
-
     #[test]
     fn sqlite_header_check_reads_only_100_bytes_and_handles_edge_cases() {
         // Missing and empty files are allowed (brand-new DB).
@@ -1872,10 +1959,21 @@ mod tests {
         let mut header = [0u8; 100];
         header[0..16].copy_from_slice(SQLITE_HEADER_MAGIC);
         header[16..18].copy_from_slice(&4096u16.to_be_bytes());
+        header[18..20].copy_from_slice(&[1, 1]);
         let mut f = File::create(&large).expect("create large sparse");
         f.write_all(&header).expect("write header");
         f.set_len(128 * 1024 * 1024).expect("set sparse len");
         validate_sqlite_main_header(&large).expect("valid header passes without full-file read");
+
+        let mixed = scratch_file("mixed_journal_mode");
+        for pair in [[1, 2], [2, 1], [0, 0]] {
+            header[18..20].copy_from_slice(&pair);
+            fs::write(&mixed, header).expect("write invalid journal versions");
+            assert!(validate_sqlite_main_header(&mixed).is_err());
+        }
+        header[18..20].copy_from_slice(&[2, 2]);
+        fs::write(&mixed, header).expect("write valid WAL version");
+        validate_sqlite_main_header(&mixed).expect("valid WAL version passes");
 
         // Invalid page size (e.g. 500) refused.
         let bad_ps = scratch_file("bad_ps");
@@ -1890,18 +1988,20 @@ mod tests {
         let frame_size = WAL_FRAME_HEADER_SIZE + page_size;
         let salt1 = 0x1122_3344u32;
         let salt2 = 0x5566_7788u32;
-        let base = build_test_wal(
+        let first = test_sqlite_header_page(page_size, 1, true);
+        let base = test_wal_with_pages(
             page_size,
             salt1,
             salt2,
-            &[(1, 2, 0x11), (2, 0, 0x22), (3, 3, 0x33)],
+            &[(1, 2, &first), (2, 0, &[0x22; 512]), (3, 3, &[0x33; 512])],
         );
 
         let is_fatal =
             |insp: &WalInspection| insp.finding.as_ref().is_some_and(|f| f.fatal_on_open);
+        let inspect = |bytes: &[u8]| inspect_wal_bytes(bytes, "-wal", Some(512));
 
         // 1. Clean 2-transaction WAL.
-        let clean = inspect_wal_bytes(&base, "-wal");
+        let clean = inspect(&base);
         assert!(clean.finding.is_none());
         assert!(clean.saw_commit_frame);
         assert!(!clean.uncommitted_after_commit);
@@ -1910,40 +2010,40 @@ mod tests {
         // 2. Valid committed prefix + corrupted non-commit frame inside committed txn 2.
         let mut bad_mid = base.clone();
         bad_mid[WAL_HEADER_SIZE + frame_size + WAL_FRAME_HEADER_SIZE + 7] ^= 0x01;
-        assert!(is_fatal(&inspect_wal_bytes(&bad_mid, "-wal")));
+        assert!(is_fatal(&inspect(&bad_mid)));
 
         // 3. Valid committed prefix + corrupted commit frame of txn 2.
         let mut bad_commit = base.clone();
         bad_commit[WAL_HEADER_SIZE + 2 * frame_size + WAL_FRAME_HEADER_SIZE + 13] ^= 0x01;
-        assert!(is_fatal(&inspect_wal_bytes(&bad_commit, "-wal")));
+        assert!(is_fatal(&inspect(&bad_commit)));
 
         // 4. Valid committed prefix + corrupted salt1 on frame 1 before committed frame 2.
         let mut bad_salt = base.clone();
         bad_salt[WAL_HEADER_SIZE + frame_size + 8] ^= 0x01;
-        assert!(is_fatal(&inspect_wal_bytes(&bad_salt, "-wal")));
+        assert!(is_fatal(&inspect(&bad_salt)));
 
         // 5. Zeroed page_no on final current-salt commit frame.
         let mut zero_commit_page = base.clone();
         zero_commit_page[WAL_HEADER_SIZE + 2 * frame_size..WAL_HEADER_SIZE + 2 * frame_size + 4]
             .copy_from_slice(&0u32.to_be_bytes());
-        assert!(is_fatal(&inspect_wal_bytes(&zero_commit_page, "-wal")));
+        assert!(is_fatal(&inspect(&zero_commit_page)));
 
         // 6. Invalid full WAL header (magic, page size, header checksum).
         let mut bad_magic = base.clone();
         bad_magic[0] ^= 0x01;
-        assert!(is_fatal(&inspect_wal_bytes(&bad_magic, "-wal")));
+        assert!(is_fatal(&inspect(&bad_magic)));
 
         let mut bad_ps = base.clone();
         bad_ps[8..12].copy_from_slice(&500u32.to_be_bytes());
-        assert!(is_fatal(&inspect_wal_bytes(&bad_ps, "-wal")));
+        assert!(is_fatal(&inspect(&bad_ps)));
 
         let mut bad_hdr_cksum = base.clone();
         bad_hdr_cksum[31] ^= 0x01;
-        assert!(is_fatal(&inspect_wal_bytes(&bad_hdr_cksum, "-wal")));
+        assert!(is_fatal(&inspect(&bad_hdr_cksum)));
 
         // 7. Truncated < 32-byte WAL header is not a full header: non-fatal on open,
         //    still recorded as uncommitted and noted for integrity_check.
-        let short_hdr = inspect_wal_bytes(&base[..16], "-wal");
+        let short_hdr = inspect(&base[..16]);
         assert!(!is_fatal(&short_hdr));
         assert!(short_hdr.finding.is_some());
         assert!(short_hdr.uncommitted_after_commit);
@@ -1951,7 +2051,7 @@ mod tests {
         // 8. Valid committed prefix + partial trailing frame (< frame_size).
         let mut partial_tail = base.clone();
         partial_tail.extend_from_slice(&[0x5Au8; 137]);
-        let insp_partial = inspect_wal_bytes(&partial_tail, "-wal");
+        let insp_partial = inspect(&partial_tail);
         assert!(insp_partial.finding.is_none());
         assert!(insp_partial.saw_commit_frame);
         assert!(insp_partial.uncommitted_after_commit);
@@ -1965,7 +2065,7 @@ mod tests {
         frame[12..16].copy_from_slice(&salt2.to_be_bytes());
         frame[16..24].copy_from_slice(&0xDEAD_BEEF_CAFE_BABEu64.to_be_bytes());
         torn_uncommitted.extend_from_slice(&frame);
-        let insp_torn = inspect_wal_bytes(&torn_uncommitted, "-wal");
+        let insp_torn = inspect(&torn_uncommitted);
         assert!(insp_torn.finding.is_none());
         assert!(insp_torn.saw_commit_frame);
         assert!(insp_torn.uncommitted_after_commit);
@@ -1978,10 +2078,62 @@ mod tests {
         stale[8..12].copy_from_slice(&(salt1 ^ 1).to_be_bytes());
         stale[12..16].copy_from_slice(&salt2.to_be_bytes());
         recycled_tail.extend_from_slice(&stale);
-        let insp_stale = inspect_wal_bytes(&recycled_tail, "-wal");
+        let insp_stale = inspect(&recycled_tail);
         assert!(insp_stale.finding.is_none());
         assert!(insp_stale.saw_commit_frame);
         assert!(!insp_stale.uncommitted_after_commit);
+    }
+
+    #[test]
+    fn wal_header_must_match_the_pager_before_accepting_any_frame() {
+        let first = test_sqlite_header_page(512, 5, true);
+        let mut wal = test_wal_with_pages(512, 23, 47, &[(1, 1, &first)]);
+        let mismatch = inspect_wal_bytes(&wal, "-wal", Some(4096));
+        let finding = mismatch.finding.expect("incompatible WAL");
+        assert!(finding.fatal_on_open && finding.detail.contains("database page size 4096"));
+        assert_eq!(mismatch.committed_page1_user_version, None);
+
+        // Keep a complete checksummed header that cannot be mistaken for a
+        // torn frame. Even with no frames, a new format is not this engine's WAL.
+        let header = &mut wal[..WAL_HEADER_SIZE];
+        header[4..8].copy_from_slice(&3_007_001u32.to_be_bytes());
+        let sum = wal_checksum_step(&header[..24], (0, 0), false);
+        header[24..28].copy_from_slice(&sum.0.to_be_bytes());
+        header[28..32].copy_from_slice(&sum.1.to_be_bytes());
+        let unknown = inspect_wal_bytes(header, "-wal", Some(512));
+        let finding = unknown.finding.expect("unsupported WAL format");
+        assert!(finding.fatal_on_open && finding.detail.contains("format version 3007001"));
+    }
+
+    #[test]
+    fn wal_page_one_must_be_valid_only_when_visible_at_commit() {
+        const SIZE: usize = 512;
+        let good = test_sqlite_header_page(SIZE, 5, true);
+        let inspect = |frames: &[(u32, u32, &[u8])]| {
+            let wal = test_wal_with_pages(SIZE, 23, 47, frames);
+            inspect_wal_bytes(&wal, "-wal", Some(512))
+        };
+        for (offset, value) in [(0, 0), (16, 4), (18, 1), (19, 1)] {
+            let mut bad = good.clone();
+            bad[offset] = value;
+            // The WAL checksum is correct. It is the database header (magic,
+            // declared page size or journal format) that is inconsistent.
+            let committed = inspect(&[(1, 0, &bad), (2, 2, &[0; SIZE])]);
+            let finding = committed.finding.expect("corrupt committed page 1");
+            assert!(finding.fatal_on_open);
+            assert!(finding.detail.contains("frame 0 (page 1)"));
+            assert_eq!(committed.committed_page1_user_version, None);
+
+            let replaced = inspect(&[(1, 0, &bad), (1, 1, &good)]);
+            assert!(replaced.finding.is_none());
+            assert_eq!(replaced.committed_page1_user_version, Some(5));
+            assert_eq!(replaced.committed_page1_wal_format, Some(true));
+
+            let interrupted = inspect(&[(1, 1, &good), (1, 0, &bad)]);
+            assert!(interrupted.finding.is_none());
+            assert!(interrupted.uncommitted_after_commit);
+            assert_eq!(interrupted.committed_page1_user_version, Some(5));
+        }
     }
 
     #[test]
@@ -2156,9 +2308,10 @@ mod tests {
         let page2_data = [0x42u8; PAGE_SIZE];
 
         let inspect_with_wal = |main: MainHeaderState, wal_bytes: &[u8]| {
-            let insp = inspect_wal_bytes(wal_bytes, "-wal");
+            let insp = inspect_wal_bytes(wal_bytes, "-wal", main.page_size());
             PreOpenInspection {
                 main,
+                incomplete_engine_wal: false,
                 report: if insp.uncommitted_after_commit {
                     RecoveryReport::RolledBackIncompleteTxn
                 } else if insp.saw_commit_frame {
@@ -2176,6 +2329,7 @@ mod tests {
         let wal_page2_only = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(2, 2, &page2_data)]);
         let state_p2 = inspect_with_wal(
             MainHeaderState::Valid {
+                page_size: 512,
                 user_version: 0,
                 wal_format: true,
             },
@@ -2190,6 +2344,7 @@ mod tests {
         let wal_p1_v0 = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(1, 1, &page1_v0)]);
         let state_p1_v0 = inspect_with_wal(
             MainHeaderState::Valid {
+                page_size: 512,
                 user_version: 0,
                 wal_format: true,
             },
@@ -2203,6 +2358,7 @@ mod tests {
         let wal_uncommitted = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(1, 0, &page1_cur)]);
         let state_uncommitted = inspect_with_wal(
             MainHeaderState::Valid {
+                page_size: 512,
                 user_version: 0,
                 wal_format: true,
             },
@@ -2221,6 +2377,7 @@ mod tests {
         );
         let state_ready = inspect_with_wal(
             MainHeaderState::Valid {
+                page_size: 512,
                 user_version: 0,
                 wal_format: true,
             },
@@ -2235,22 +2392,22 @@ mod tests {
 
         let needs_mode_change = inspect_with_wal(
             MainHeaderState::Valid {
+                page_size: 512,
                 user_version: 0,
                 wal_format: false,
             },
             &wal_committed_then_uncommitted,
         );
-        assert_eq!(
-            needs_mode_change.effective_schema_state(),
-            Some((ENGINE_SCHEMA_VERSION, false))
-        );
+        assert_eq!(needs_mode_change.effective_schema_state(), Some((0, false)));
         assert!(!needs_mode_change.is_ready_for_lock_free_open());
-        assert!(!needs_mode_change.is_uninitialized());
+        assert!(needs_mode_change.is_uninitialized());
 
         // 5. Rollback-journal format at current version still serializes WAL upgrade;
         //    negative user_version is never treated as initialized.
         let non_wal = PreOpenInspection {
+            incomplete_engine_wal: false,
             main: MainHeaderState::Valid {
+                page_size: 512,
                 user_version: ENGINE_SCHEMA_VERSION,
                 wal_format: false,
             },
@@ -2261,9 +2418,15 @@ mod tests {
         };
         assert!(!non_wal.is_ready_for_lock_free_open());
         assert!(!non_wal.is_uninitialized());
+        let path = Path::new("non-wal");
+        assert!(validate_pre_open_under_lock(&non_wal, path, false).is_err());
+        validate_pre_open_under_lock(&non_wal, path, true)
+            .expect("normal opens still allow a serialized WAL upgrade");
 
         let neg_uv = PreOpenInspection {
+            incomplete_engine_wal: false,
             main: MainHeaderState::Valid {
+                page_size: 512,
                 user_version: -1,
                 wal_format: true,
             },

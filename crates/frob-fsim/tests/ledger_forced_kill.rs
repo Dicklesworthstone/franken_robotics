@@ -25,7 +25,7 @@ use std::net::Shutdown;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 #[cfg(unix)]
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -48,6 +48,8 @@ const CHILD_ARGS_ENV: &str = "FROB_LEDGER_KILL_PROBE_ARGS";
 const CHILD_ARG_SEP: &str = "\x1f";
 const CHILD_TEST_STDERR_BYTES_ENV: &str = "FROB_LEDGER_KILL_PROBE_TEST_STDERR_BYTES";
 const CHILD_TEST_BEHAVIOR_ENV: &str = "FROB_LEDGER_KILL_PROBE_TEST_BEHAVIOR";
+const CHILD_TEST_GRANDCHILD_ENV: &str = "FROB_LEDGER_KILL_PROBE_TEST_GRANDCHILD";
+const CHILD_TEST_GRANDCHILD_READY_ENV: &str = "FROB_LEDGER_KILL_PROBE_TEST_GC_READY";
 const PROBE_CHILD_TIMEOUT: Duration = Duration::from_secs(60);
 const PROBE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POST_EOF_REAP_GRACE: Duration = Duration::from_millis(250);
@@ -75,6 +77,8 @@ fn probe_command(args: &[&str]) -> Command {
     cmd.env(CHILD_ARGS_ENV, args.join(CHILD_ARG_SEP));
     cmd.env_remove(CHILD_TEST_STDERR_BYTES_ENV);
     cmd.env_remove(CHILD_TEST_BEHAVIOR_ENV);
+    cmd.env_remove(CHILD_TEST_GRANDCHILD_ENV);
+    cmd.env_remove(CHILD_TEST_GRANDCHILD_READY_ENV);
     cmd
 }
 
@@ -208,12 +212,287 @@ fn run_test_child_behavior(behavior: &str) -> ! {
     }
 }
 
+#[cfg(unix)]
+fn bind_unique_unix_listener(tag: &str) -> Result<(UnixListener, PathBuf), String> {
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let nonce_base = u64::try_from(nanos & 0x0000_FFFF_FFFF_FFFFu128).unwrap_or(0);
+    let base = std::env::var_os("BIG_SCRATCH")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let preferred_dir = base.join("frob-BrownHeron");
+    let _ = fs::create_dir_all(&preferred_dir);
+
+    let mut last_err = None;
+    for _ in 0..8 {
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nonce = nonce_base.wrapping_add(seq) & 0x0000_FFFF_FFFF_FFFF;
+        let preferred = preferred_dir.join(format!("f-{tag}-{pid:x}-{nonce:012x}-{seq}.sock"));
+        let path = if preferred.as_os_str().len() < 100 {
+            preferred
+        } else {
+            let tmp = std::env::temp_dir().join(format!("f-{tag}-{pid:x}-{nonce:012x}-{seq}.sock"));
+            if tmp.as_os_str().len() < 100 {
+                tmp
+            } else {
+                PathBuf::from("/tmp").join(format!("f-{tag}-{pid:x}-{nonce:012x}-{seq}.sock"))
+            }
+        };
+        match UnixListener::bind(&path) {
+            Ok(listener) => {
+                listener
+                    .set_nonblocking(true)
+                    .map_err(|e| format!("set_nonblocking {}: {e}", path.display()))?;
+                return Ok((listener, path));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                last_err = Some(e);
+            }
+            Err(e) => return Err(format!("bind {}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "bind unique Unix socket for `{tag}` exhausted retries: {}",
+        last_err.map_or_else(|| "address in use".to_owned(), |e| e.to_string())
+    ))
+}
+
+#[cfg(unix)]
+fn kill_watched_child(watched_child: Option<&mut Child>) {
+    let Some(child) = watched_child else {
+        return;
+    };
+    let _ = child.kill();
+    let kill_deadline = Instant::now() + POST_EOF_REAP_GRACE;
+    while Instant::now() < kill_deadline {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) => thread::sleep(PROBE_WAIT_POLL),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn accept_unix_bounded(
+    listener: &UnixListener,
+    timeout: Duration,
+    mut watched_child: Option<&mut Child>,
+    label: &str,
+) -> Result<UnixStream, String> {
+    if let Err(e) = listener.set_nonblocking(true) {
+        kill_watched_child(watched_child);
+        return Err(format!("{label}: set_nonblocking listener: {e}"));
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if let Err(e) = stream.set_nonblocking(false) {
+                    kill_watched_child(watched_child);
+                    return Err(format!("{label}: set_nonblocking accepted stream: {e}"));
+                }
+                return Ok(stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if let Some(child) = watched_child.as_deref_mut() {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            return Err(format!(
+                                "{label}: spawned grandchild exited before connecting ({})",
+                                format_exit_status(status)
+                            ));
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            kill_watched_child(watched_child);
+                            return Err(format!("{label}: try_wait spawned grandchild: {err}"));
+                        }
+                    }
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    kill_watched_child(watched_child);
+                    return Err(format!(
+                        "{label}: timed out waiting {} ms for Unix socket connection",
+                        timeout.as_millis()
+                    ));
+                }
+                thread::sleep(PROBE_WAIT_POLL.min(deadline.saturating_duration_since(now)));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                kill_watched_child(watched_child);
+                return Err(format!("{label}: accept failed: {e}"));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn stream_write_is_broken(mut w: impl Write) -> bool {
+    matches!(
+        w.write_all(b"gc-after-cleanup-probe\n")
+            .and_then(|()| w.flush()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            )
+    )
+}
+
+#[cfg(unix)]
+fn run_test_grandchild(spec: &str, ready_sock: &str) -> ! {
+    let fail = |msg: &str| -> ! {
+        let _ = writeln!(std::io::stderr().lock(), "test grandchild error: {msg}");
+        std::process::exit(2);
+    };
+    let Some((mode, parent_sock)) = spec.split_once(':') else {
+        fail("malformed grandchild spec");
+    };
+    let drip_newlines = match mode {
+        "hold" => false,
+        "drip-newline" => true,
+        other => fail(&format!("unknown grandchild mode `{other}`")),
+    };
+    let mut ctrl = match UnixStream::connect(parent_sock) {
+        Ok(stream) => stream,
+        Err(e) => fail(&format!("connect parent control socket: {e}")),
+    };
+    let poll = if drip_newlines {
+        Duration::from_millis(5)
+    } else {
+        Duration::from_millis(50)
+    };
+    if let Err(e) = ctrl.set_read_timeout(Some(poll)) {
+        fail(&format!("set_read_timeout on control socket: {e}"));
+    }
+    if let Err(e) = ctrl.set_write_timeout(Some(PROBE_CLEANUP_TIMEOUT)) {
+        fail(&format!("set_write_timeout on control socket: {e}"));
+    }
+    // Flush any libtest startup preamble emitted to inherited stdout before
+    // signalling ready to the direct child so protocol lines cannot interleave.
+    let _ = std::io::stdout().flush();
+    if let Err(e) = UnixStream::connect(ready_sock) {
+        fail(&format!("connect ready socket: {e}"));
+    }
+
+    let hard_deadline = Instant::now() + Duration::from_secs(15);
+    let mut stdout_broken = false;
+    let mut cmd_buf = [0u8; 1];
+
+    while Instant::now() < hard_deadline {
+        match ctrl.read(&mut cmd_buf) {
+            Ok(0) => std::process::exit(0),
+            Ok(_) if cmd_buf[0] == b'P' => {
+                let out_broken = stream_write_is_broken(std::io::stdout().lock());
+                let err_broken = stream_write_is_broken(std::io::stderr().lock());
+                let reply = if out_broken && err_broken {
+                    "OK\n".to_owned()
+                } else {
+                    format!("ERR out_broken={out_broken} err_broken={err_broken}\n")
+                };
+                let _ = ctrl.write_all(reply.as_bytes());
+                let _ = ctrl.flush();
+                std::process::exit(0);
+            }
+            Ok(_) => std::process::exit(0),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if drip_newlines && !stdout_broken {
+                    let mut out = std::io::stdout().lock();
+                    if out.write_all(b"\n").and_then(|()| out.flush()).is_err() {
+                        stdout_broken = true;
+                    }
+                }
+            }
+            Err(_) => std::process::exit(0),
+        }
+    }
+    std::process::exit(0);
+}
+
+#[cfg(unix)]
+fn spawn_test_grandchild(raw_args: &str, spec: &str) {
+    let (ready_listener, ready_sock) = match bind_unique_unix_listener("gcr") {
+        Ok(pair) => pair,
+        Err(err) => {
+            let _ = writeln!(std::io::stderr().lock(), "test grandchild {err}");
+            std::process::exit(2);
+        }
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        std::process::exit(2);
+    };
+    let mut gc_cmd = Command::new(exe); // ubs:ignore — re-execs own compiled test binary from std::env::current_exe()
+    // Multithreaded pretty libtest emits only `\nrunning 1 test\n` before
+    // entering ledger_kill_probe_child (no non-newline test name prefix), and
+    // run_test_grandchild always exits via process::exit so no result trailer
+    // is printed. Direct child waits on ready_sock before emitting protocol.
+    gc_cmd
+        .args([
+            "--exact",
+            "ledger_kill_probe_child",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=2",
+            "--format=pretty",
+            "--color=never",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .env(CHILD_ARGS_ENV, raw_args)
+        .env(CHILD_TEST_GRANDCHILD_ENV, spec)
+        .env(CHILD_TEST_GRANDCHILD_READY_ENV, &ready_sock)
+        .env_remove(CHILD_TEST_STDERR_BYTES_ENV)
+        .env_remove(CHILD_TEST_BEHAVIOR_ENV);
+    let mut gc_child = match gc_cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "test grandchild spawn failed: {e}"
+            );
+            std::process::exit(2);
+        }
+    };
+    if let Err(err) = accept_unix_bounded(
+        &ready_listener,
+        PROBE_CLEANUP_TIMEOUT,
+        Some(&mut gc_child),
+        "spawn-grandchild-ready",
+    ) {
+        let _ = writeln!(std::io::stderr().lock(), "test grandchild {err}");
+        std::process::exit(2);
+    }
+    drop(ready_listener);
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out);
+    let _ = out.flush();
+}
+
 #[test]
 #[ignore = "internal child entrypoint spawned by ledger_forced_kill trials"]
 fn ledger_kill_probe_child() {
     let Ok(raw) = std::env::var(CHILD_ARGS_ENV) else {
         return;
     };
+    #[cfg(unix)]
+    if let (Ok(spec), Ok(ready_sock)) = (
+        std::env::var(CHILD_TEST_GRANDCHILD_ENV),
+        std::env::var(CHILD_TEST_GRANDCHILD_READY_ENV),
+    ) {
+        run_test_grandchild(&spec, &ready_sock);
+    }
     let argv: Vec<String> = raw.split(CHILD_ARG_SEP).map(ToOwned::to_owned).collect();
     // The parent reads protocol lines by prefix. Start them on a fresh line: with one test thread
     // libtest has already written `test ledger_kill_probe_child ... ` without a newline.
@@ -221,6 +500,10 @@ fn ledger_kill_probe_child() {
         let mut out = std::io::stdout().lock();
         let _ = writeln!(out);
         let _ = out.flush();
+    }
+    #[cfg(unix)]
+    if let Ok(spec) = std::env::var(CHILD_TEST_GRANDCHILD_ENV) {
+        spawn_test_grandchild(&raw, &spec);
     }
     if let Ok(raw_bytes) = std::env::var(CHILD_TEST_STDERR_BYTES_ENV)
         && let Ok(min_bytes) = raw_bytes.parse::<usize>()
@@ -604,6 +887,7 @@ struct ProbeChild {
     stage: &'static str,
     child: Option<Child>,
     exited_status: Option<(ExitStatus, Instant)>,
+    last_reap_poll: Instant,
     reap_failed: bool,
     // Held open until after kill and bounded reap so wait_for_kill_signal()
     // stays latched on stdin EOF rather than waking for normal cleanup first.
@@ -661,6 +945,7 @@ impl ProbeChild {
             stage,
             child: Some(child),
             exited_status: None,
+            last_reap_poll: Instant::now(),
             reap_failed: false,
             stdin: StdinLatch::Unlatched,
             stdout_rx: None,
@@ -805,9 +1090,13 @@ impl ProbeChild {
         }
     }
 
+    fn secondary_cleanup_budget(&self) -> Duration {
+        POST_EOF_REAP_GRACE.min(self.cleanup_timeout)
+    }
+
     fn cleanup_wait_budget(&self) -> Duration {
         if self.reap_failed {
-            POST_EOF_REAP_GRACE.min(self.cleanup_timeout)
+            self.secondary_cleanup_budget()
         } else {
             self.cleanup_timeout
         }
@@ -815,7 +1104,7 @@ impl ProbeChild {
 
     fn thread_join_budget(&self) -> Duration {
         if self.reap_failed {
-            POST_EOF_REAP_GRACE.min(self.cleanup_timeout)
+            self.secondary_cleanup_budget()
         } else {
             self.cleanup_timeout.max(POST_EOF_REAP_GRACE)
         }
@@ -824,6 +1113,17 @@ impl ProbeChild {
     fn kill_and_reap(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
         let latch_released_early =
             self.stdin.is_released() && (self.child.is_some() || self.exited_status.is_some());
+        if self.reap_failed {
+            let err = format!("stage={} child reap already failed", self.stage);
+            return if latch_released_early {
+                Err(format!(
+                    "{err}; stage={} stdin shutdown latch released before kill_and_reap",
+                    self.stage
+                ))
+            } else {
+                Err(err)
+            };
+        }
         let result = self.kill_and_reap_inner(timeout);
         if result.is_err() {
             self.reap_failed = true;
@@ -848,45 +1148,67 @@ impl ProbeChild {
         result
     }
 
-    fn kill_and_reap_inner(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
-        if let Some(status) = self.try_reap_now()? {
-            return Ok(ReapStatus::AlreadyExited(status));
-        }
-        let kill_res = self
-            .child
-            .as_mut()
-            .ok_or_else(|| "child already reaped".to_owned())?
-            .kill();
-        if let Err(e) = kill_res {
-            if let Ok(Some(status)) = self.try_reap_now() {
-                return Ok(ReapStatus::AlreadyExited(status));
-            }
-            return Err(format!("SIGKILL child: {e}"));
-        }
-        let Some(status) = self.try_reap_until(Instant::now() + timeout)? else {
-            return Err(format!(
-                "child failed to reap within {} ms after SIGKILL",
-                timeout.as_millis()
-            ));
-        };
+    fn classify_reaped_after_kill(status: ExitStatus) -> ReapStatus {
         #[cfg(unix)]
         let killed_by_sigkill = status.signal() == Some(9);
         #[cfg(not(unix))]
         let killed_by_sigkill = !status.success();
         if killed_by_sigkill {
-            Ok(ReapStatus::Killed(status))
+            ReapStatus::Killed(status)
         } else {
-            Ok(ReapStatus::AlreadyExited(status))
+            ReapStatus::AlreadyExited(status)
         }
     }
 
-    fn close_stdout(&mut self) -> bool {
+    fn kill_and_reap_inner(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
+        let pre_reap_err = match self.try_reap_now() {
+            Ok(Some(status)) => return Ok(ReapStatus::AlreadyExited(status)),
+            Ok(None) => None,
+            Err(err) => Some(err),
+        };
+        let Some(child) = self.child.as_mut() else {
+            return Err(pre_reap_err.unwrap_or_else(|| "child already reaped".to_owned()));
+        };
+        let kill_res = child.kill();
+        if let Err(e) = kill_res {
+            if let Ok(Some(status)) = self.try_reap_now() {
+                return Ok(ReapStatus::AlreadyExited(status));
+            }
+            return match pre_reap_err {
+                Some(pre) => Err(format!("{pre}; SIGKILL child: {e}")),
+                None => Err(format!("SIGKILL child: {e}")),
+            };
+        }
+        match self.try_reap_until(Instant::now() + timeout) {
+            Ok(Some(status)) => Ok(Self::classify_reaped_after_kill(status)),
+            Ok(None) => Err(match pre_reap_err {
+                Some(pre) => format!(
+                    "{pre}; child failed to reap within {} ms after SIGKILL",
+                    timeout.as_millis()
+                ),
+                None => format!(
+                    "child failed to reap within {} ms after SIGKILL",
+                    timeout.as_millis()
+                ),
+            }),
+            Err(err) => Err(match pre_reap_err {
+                Some(pre) => format!("{pre}; {err}"),
+                None => err,
+            }),
+        }
+    }
+
+    fn close_stdout_with_budget(&mut self, wait_budget: Duration) -> bool {
         if let Some(cancel) = self.stdout_cancel.take() {
             cancel.trigger();
         }
         self.stdout_rx = None;
-        let wait_budget = self.thread_join_budget();
         join_bounded(&mut self.stdout_thread, wait_budget)
+    }
+
+    fn close_stdout(&mut self) -> bool {
+        let wait_budget = self.thread_join_budget();
+        self.close_stdout_with_budget(wait_budget)
     }
 
     fn fail_stdout_open_after_exit(&mut self, waiting_for: &str) -> TrialFailure {
@@ -907,7 +1229,26 @@ impl ProbeChild {
                 self.cleanup_timeout.as_millis()
             )
         };
-        self.format_failure(&reason, &exit_info)
+        let secondary = self.secondary_cleanup_budget();
+        self.format_failure_with_stderr_budget(&reason, &exit_info, secondary, secondary)
+    }
+
+    fn poll_child_exit(&mut self, now: Instant, waiting_for: &str) -> Result<(), TrialFailure> {
+        if self.exited_status.is_some() {
+            return Ok(());
+        }
+        self.last_reap_poll = now;
+        match self.try_reap_now() {
+            Ok(Some(status)) => {
+                self.exited_status = Some((status, now));
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(err) => Err(self.fail_and_abort(
+                &format!("try_wait while waiting for {waiting_for}: {err}"),
+                false,
+            )),
+        }
     }
 
     fn next_line(
@@ -916,14 +1257,19 @@ impl ProbeChild {
         waiting_for: &str,
     ) -> Result<Option<String>, TrialFailure> {
         loop {
-            let Some(rx) = self.stdout_rx.as_ref() else {
+            if self.stdout_rx.is_none() {
                 return Ok(None);
-            };
+            }
             let now = Instant::now();
             if now >= deadline {
                 return Err(
                     self.fail_and_abort(&format!("timed out waiting for {waiting_for}"), false)
                 );
+            }
+            if self.exited_status.is_none()
+                && now.saturating_duration_since(self.last_reap_poll) >= PROBE_IO_POLL
+            {
+                self.poll_child_exit(now, waiting_for)?;
             }
             let effective_deadline = match self.exited_status {
                 Some((_, exited_at)) => deadline.min(exited_at + self.cleanup_timeout),
@@ -933,6 +1279,9 @@ impl ProbeChild {
                 return Err(self.fail_stdout_open_after_exit(waiting_for));
             }
             let slice_deadline = effective_deadline.min(now + PROBE_IO_POLL);
+            let Some(rx) = self.stdout_rx.as_ref() else {
+                return Ok(None);
+            };
             match recv_raw_line(rx, slice_deadline) {
                 Ok(Ok(line)) => {
                     let trimmed = line.trim();
@@ -955,28 +1304,17 @@ impl ProbeChild {
                     return Ok(None);
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if self.exited_status.is_none() {
-                        match self.try_reap_now() {
-                            Ok(Some(status)) => {
-                                self.exited_status = Some((status, Instant::now()));
-                            }
-                            Ok(None) => {}
-                            Err(err) => {
-                                return Err(self.fail_and_abort(
-                                    &format!("try_wait while waiting for {waiting_for}: {err}"),
-                                    false,
-                                ));
-                            }
-                        }
-                    }
+                    self.poll_child_exit(Instant::now(), waiting_for)?;
                 }
             }
         }
     }
 
-    fn collect_stderr(&mut self) -> &StderrCapture {
-        let timeout = self.cleanup_wait_budget();
-        let join_budget = self.thread_join_budget();
+    fn collect_stderr_with_budgets(
+        &mut self,
+        timeout: Duration,
+        join_budget: Duration,
+    ) -> &StderrCapture {
         let state = &self.stderr_state;
         let eof_rx = self.stderr_eof_rx.as_ref();
         let thread_slot = &mut self.stderr_thread;
@@ -1034,6 +1372,12 @@ impl ProbeChild {
         })
     }
 
+    fn collect_stderr(&mut self) -> &StderrCapture {
+        let timeout = self.cleanup_wait_budget();
+        let join_budget = self.thread_join_budget();
+        self.collect_stderr_with_budgets(timeout, join_budget)
+    }
+
     fn finish_stderr(&mut self, exit_desc: &str) -> Result<u64, TrialFailure> {
         let (has_err, total_bytes) = {
             let cap = self.collect_stderr();
@@ -1045,13 +1389,27 @@ impl ProbeChild {
         Ok(total_bytes)
     }
 
-    fn format_failure(&mut self, reason: &str, exit_info: &str) -> TrialFailure {
-        let stderr_text = self.collect_stderr().format_for_diag();
+    fn format_failure_with_stderr_budget(
+        &mut self,
+        reason: &str,
+        exit_info: &str,
+        wait_budget: Duration,
+        join_budget: Duration,
+    ) -> TrialFailure {
+        let stderr_text = self
+            .collect_stderr_with_budgets(wait_budget, join_budget)
+            .format_for_diag();
         let last_line = self.last_stdout_line.as_deref().unwrap_or("<none>");
         let stage = self.stage;
         TrialFailure::HarnessError(format!(
             "stage={stage} {reason}; exit={exit_info}; last_stdout={last_line}; stderr={stderr_text}"
         ))
+    }
+
+    fn format_failure(&mut self, reason: &str, exit_info: &str) -> TrialFailure {
+        let wait_budget = self.cleanup_wait_budget();
+        let join_budget = self.thread_join_budget();
+        self.format_failure_with_stderr_budget(reason, exit_info, wait_budget, join_budget)
     }
 
     fn kill_for_diag(&mut self) -> String {
@@ -1088,12 +1446,13 @@ impl ProbeChild {
             } else {
                 self.kill_for_diag()
             }
+        } else if self.reap_failed {
+            "reap-failed".to_owned()
         } else {
             "already reaped".to_owned()
         };
         self.stdin.release();
-        let _ = self.close_stdout();
-        self.format_failure(reason, &exit_info)
+        self.fail_after_close_stdout(reason, &exit_info)
     }
 
     fn reap_after_eof(&mut self, deadline: Instant) -> Result<EofExit, String> {
@@ -1140,14 +1499,24 @@ impl ProbeChild {
         }
     }
 
+    fn fail_after_close_stdout(&mut self, reason: &str, exit_info: &str) -> TrialFailure {
+        if self.close_stdout() {
+            self.format_failure(reason, exit_info)
+        } else {
+            self.format_failure(
+                &format!("{reason} (stdout reader thread still blocked)"),
+                exit_info,
+            )
+        }
+    }
+
     fn kill_for_protocol(&mut self, marker: &str) -> Result<u64, TrialFailure> {
         let kill_res = self.kill_and_reap(self.cleanup_timeout);
         self.stdin.release();
         let status = match kill_res {
             Ok(ReapStatus::Killed(status)) => status,
             Ok(ReapStatus::AlreadyExited(status)) => {
-                let _ = self.close_stdout();
-                return Err(self.format_failure(
+                return Err(self.fail_after_close_stdout(
                     &format!(
                         "child did not die of SIGKILL: {}",
                         format_exit_status(status)
@@ -1156,8 +1525,7 @@ impl ProbeChild {
                 ));
             }
             Err(err) => {
-                let _ = self.close_stdout();
-                return Err(self.format_failure(&err, "sigkill-check-failed"));
+                return Err(self.fail_after_close_stdout(&err, "sigkill-check-failed"));
             }
         };
         let exit_desc = format!("killed ({})", format_exit_status(status));
@@ -1167,17 +1535,16 @@ impl ProbeChild {
                 Ok(Ok(line)) => {
                     let raw = strip_line_ending(&line);
                     self.last_stdout_line = Some(raw.to_owned());
-                    let _ = self.close_stdout();
-                    return Err(self.format_failure(
+                    return Err(self.fail_after_close_stdout(
                         &format!("unexpected post-{marker} stdout line `{raw}`"),
                         &exit_desc,
                     ));
                 }
                 Ok(Err(err)) => {
-                    let _ = self.close_stdout();
-                    return Err(
-                        self.format_failure(&format!("read stdout after kill: {err}"), &exit_desc)
-                    );
+                    return Err(self.fail_after_close_stdout(
+                        &format!("read stdout after kill: {err}"),
+                        &exit_desc,
+                    ));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.stdout_rx = None;
@@ -1203,12 +1570,16 @@ impl ProbeChild {
                             self.cleanup_timeout.as_millis()
                         )
                     };
-                    return Err(self.format_failure(&reason, &exit_desc));
+                    let secondary = self.secondary_cleanup_budget();
+                    return Err(self.format_failure_with_stderr_budget(
+                        &reason, &exit_desc, secondary, secondary,
+                    ));
                 }
             }
         }
         self.finish_stderr(&exit_desc)
     }
+
     fn teardown_on_drop(&mut self) -> Option<Result<ReapStatus, String>> {
         let kill_res = if self.is_alive() {
             Some(self.kill_and_reap(self.cleanup_timeout))
@@ -1216,9 +1587,10 @@ impl ProbeChild {
             None
         };
         self.stdin.release();
-        let _ = self.close_stdout();
+        let drop_budget = self.secondary_cleanup_budget();
+        let _ = self.close_stdout_with_budget(drop_budget);
         if self.stderr_snapshot.is_none() {
-            let _ = self.collect_stderr();
+            let _ = self.collect_stderr_with_budgets(drop_budget, drop_budget);
         }
         kill_res
     }
@@ -1253,11 +1625,13 @@ fn is_valid_blake3_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn is_valid_recovery_report(label: &str) -> bool {
-    matches!(
-        label,
-        "clean" | "rolled-back-incomplete-txn" | "replayed-log"
-    )
+fn parse_recovery_report(label: &str) -> Option<RecoveryReport> {
+    match label {
+        "clean" => Some(RecoveryReport::Clean),
+        "rolled-back-incomplete-txn" => Some(RecoveryReport::RolledBackIncompleteTxn),
+        "replayed-log" => Some(RecoveryReport::ReplayedLog),
+        _ => None,
+    }
 }
 
 fn parse_begin_line(raw: &str) -> Result<Option<u64>, String> {
@@ -1463,14 +1837,14 @@ fn verify_prefix_and_chain(
     Ok(recovered_m)
 }
 
-fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64, TrialFailure> {
-    let mut child = ProbeChild::spawn(
-        "recover-kill",
-        cmd,
-        true,
-        PROBE_CLEANUP_TIMEOUT,
-        CustomStreams::default(),
-    )?;
+fn spawn_recover_kill_until_latched(
+    stage: &'static str,
+    cmd: &mut Command,
+    timeout: Duration,
+    cleanup_timeout: Duration,
+    streams: CustomStreams,
+) -> Result<(ProbeChild, RecoveryReport), TrialFailure> {
+    let mut child = ProbeChild::spawn(stage, cmd, true, cleanup_timeout, streams)?;
     let deadline = Instant::now() + timeout;
     while let Some(line) = child.next_line(deadline, "AT_RECOVER")? {
         let raw = strip_line_ending(&line);
@@ -1481,12 +1855,12 @@ fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64,
             return Err(child.fail_and_abort("invalid AT_RECOVER report ``", false));
         }
         if let Some(rest) = raw.strip_prefix("AT_RECOVER ") {
-            if !is_valid_recovery_report(rest) {
+            let Some(report) = parse_recovery_report(rest) else {
                 return Err(
                     child.fail_and_abort(&format!("invalid AT_RECOVER report `{rest}`"), false)
                 );
-            }
-            return child.kill_for_protocol("AT_RECOVER");
+            };
+            return Ok((child, report));
         }
         return Err(child.fail_and_abort(
             &format!("unexpected recover-kill stdout line `{raw}`"),
@@ -1494,6 +1868,30 @@ fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64,
         ));
     }
     Err(child.diagnose_unexpected_eof("AT_RECOVER", deadline))
+}
+
+fn kill_recovery_child_with_options(
+    cmd: &mut Command,
+    timeout: Duration,
+    cleanup_timeout: Duration,
+    streams: CustomStreams,
+) -> Result<(RecoveryReport, u64), TrialFailure> {
+    let (mut child, report) =
+        spawn_recover_kill_until_latched("recover-kill", cmd, timeout, cleanup_timeout, streams)?;
+    let stderr_bytes = child.kill_for_protocol("AT_RECOVER")?;
+    Ok((report, stderr_bytes))
+}
+
+fn kill_recovery_child_with(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Result<(RecoveryReport, u64), TrialFailure> {
+    kill_recovery_child_with_options(
+        cmd,
+        timeout,
+        PROBE_CLEANUP_TIMEOUT,
+        CustomStreams::default(),
+    )
 }
 
 fn spawn_run_kill_until_latched(
@@ -1779,7 +2177,7 @@ fn run_single_trial_with_config(
         run_kill_child(&mut run_cmd, seed, expected_kp, cfg.timeout)?;
 
     // Step 6 (seeds 90..=99): kill a second child during recovery before parent reopens.
-    let recover_kill_stderr = if cfg.kill_during_recovery {
+    let (recover_kill_report, recover_kill_stderr) = if cfg.kill_during_recovery {
         let mut recover_cmd = probe_mode_command(
             &db,
             seed,
@@ -1789,9 +2187,10 @@ fn run_single_trial_with_config(
             &[],
             cfg.extra_env,
         );
-        kill_recovery_child_with(&mut recover_cmd, cfg.timeout)?
+        let (report, stderr_bytes) = kill_recovery_child_with(&mut recover_cmd, cfg.timeout)?;
+        (Some(report), stderr_bytes)
     } else {
-        0
+        (None, 0)
     };
 
     // Step 4: reopen in parent and check assertions 4a, 4b, 4c.
@@ -1820,14 +2219,19 @@ fn run_single_trial_with_config(
         skip_chain_check,
     )?;
 
-    // Assertion 4c: recovery report consistency with observed prefix.
-    if recovered_m == last_acked_a + 1 && recovery_report == RecoveryReport::RolledBackIncompleteTxn
+    // Assertion 4c: recovery report consistency with observed prefix (both
+    // the killed recovery probe when present and the parent reopen).
+    for report in recover_kill_report
+        .into_iter()
+        .chain(std::iter::once(recovery_report))
     {
-        return Err(TrialFailure::RecoveryInconsistent {
-            report: recovery_report,
-            last_acked_a,
-            recovered_m,
-        });
+        if recovered_m == last_acked_a + 1 && report == RecoveryReport::RolledBackIncompleteTxn {
+            return Err(TrialFailure::RecoveryInconsistent {
+                report,
+                last_acked_a,
+                recovered_m,
+            });
+        }
     }
 
     drop(reopened);
@@ -3497,5 +3901,498 @@ mod ledger {
         );
         drop(stdout_holder);
         drop(stderr_holder);
+
+        // Once reap_failed is set, kill_and_reap fails fast without retrying and
+        // fail_and_abort reports exit=reap-failed (not `already reaped`) boundedly.
+        let (stdout_reader, mut stdout_holder) =
+            UnixStream::pair().expect("create reap-failed abort stdout pair");
+        let child_stdout = stdout_holder
+            .try_clone()
+            .expect("clone reap-failed abort stdout");
+        let (stderr_reader, mut stderr_holder) =
+            UnixStream::pair().expect("create reap-failed abort stderr pair");
+        let child_stderr = stderr_holder
+            .try_clone()
+            .expect("clone reap-failed abort stderr");
+        let mut rf_abort = spawn_latched_emit_wait(
+            "abort-reap-failed",
+            &db,
+            Duration::from_secs(15),
+            CustomStreams {
+                stdout: Some((stdout_reader, child_stdout)),
+                stderr: Some((stderr_reader, child_stderr)),
+            },
+        );
+        assert_killed_reap(
+            Some(rf_abort.kill_and_reap(Duration::from_secs(5))),
+            "reap before verifying reap_failed guard",
+        );
+        rf_abort.reap_failed = true;
+        let retry_started = Instant::now();
+        let retry_err = rf_abort
+            .kill_and_reap(Duration::from_secs(15))
+            .expect_err("reap_failed must prevent redundant kill_and_reap retries");
+        assert!(
+            retry_started.elapsed() < Duration::from_secs(1),
+            "reap_failed kill_and_reap guard took {:?}: {retry_err}",
+            retry_started.elapsed()
+        );
+        assert!(
+            retry_err.contains("child reap already failed"),
+            "{retry_err}"
+        );
+        let abort_started = Instant::now();
+        let abort_detail = expect_harness_error::<()>(
+            Err(rf_abort.fail_and_abort("simulated-after-reap-failure", false)),
+            "fail_and_abort after reap_failed",
+        );
+        assert!(
+            abort_started.elapsed() < Duration::from_secs(5),
+            "fail_and_abort after reap_failed must cap stream cleanup at 250 ms, elapsed={:?}: {abort_detail}",
+            abort_started.elapsed()
+        );
+        assert_contains_all(
+            &abort_detail,
+            &[
+                "stage=abort-reap-failed",
+                "simulated-after-reap-failure",
+                "exit=reap-failed",
+            ],
+        );
+        assert!(
+            !abort_detail.contains("exit=already reaped"),
+            "reap_failed must not misreport already reaped: {abort_detail}"
+        );
+        assert_stream_reader_closed(
+            &mut stdout_holder,
+            "fail_and_abort after reap_failed must close stdout reader",
+        );
+        assert_stream_reader_closed(
+            &mut stderr_holder,
+            "fail_and_abort after reap_failed must close stderr drainer",
+        );
+        drop(rf_abort);
+        drop(stdout_holder);
+        drop(stderr_holder);
+    }
+
+    #[test]
+    fn probe_recover_kill_real_ledger_drop_and_report_consistency() {
+        let dir = scratch_dir("probe-recover-kill-real");
+        let db = dir.join("ledger.db");
+        let n_txns = 4;
+        let k_rows = 2;
+        let seed = (0u64..100)
+            .find(|&s| {
+                let kp = kill_point_for_seed(s, n_txns, k_rows);
+                kp.txn_idx >= 2 && matches!(kp.phase, KillPhase::InsideAfterPut { .. })
+            })
+            .expect("seed corpus has multi-txn inside-put kill point");
+        let kp = kill_point_for_seed(seed, n_txns, k_rows);
+
+        // 1. Create a real post-SIGKILL ledger with committed prefix and interrupted txn.
+        let mut run_cmd = probe_mode_command(&db, seed, n_txns, k_rows, "run-kill", &[], &[]);
+        let (last_acked_a, _) = run_kill_child(&mut run_cmd, seed, kp, Duration::from_secs(15))
+            .expect("real run-kill must reach inside-after-put pause");
+        assert_eq!(last_acked_a, kp.txn_idx - 1);
+
+        // 2. Real recover-kill child pauses at AT_RECOVER; Drop kills via SIGKILL before
+        //    releasing stdin (never waking `probe released before SIGKILL`).
+        let mut drop_rec_cmd =
+            probe_mode_command(&db, seed, n_txns, k_rows, "recover-kill", &[], &[]);
+        let (mut rec_child, rec_report) = spawn_recover_kill_until_latched(
+            "recover-drop-real",
+            &mut drop_rec_cmd,
+            Duration::from_secs(15),
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        )
+        .expect("real recover-kill must pause at AT_RECOVER");
+        assert!(rec_child.stdin.is_open());
+        assert_killed_reap(rec_child.teardown_on_drop(), "real recover-kill Drop");
+        assert!(rec_child.stdin.is_released());
+        let rec_cap = rec_child.collect_stderr();
+        assert!(
+            rec_cap.read_error.is_none(),
+            "unexpected stderr error on recover-kill drop: {:?}",
+            rec_cap.read_error
+        );
+        assert!(
+            !rec_cap
+                .format_for_diag()
+                .contains("probe released before SIGKILL"),
+            "recover-kill Drop woke child on stdin EOF before SIGKILL: {}",
+            rec_cap.format_for_diag()
+        );
+        drop(rec_child);
+
+        // 3. Full kill_recovery_child_with_options returns the typed RecoveryReport and
+        //    the parent reopen remains clean with exact prefix and consistent report.
+        let mut rec_cmd = probe_mode_command(&db, seed, n_txns, k_rows, "recover-kill", &[], &[]);
+        let (killed_report, _) = kill_recovery_child_with_options(
+            &mut rec_cmd,
+            Duration::from_secs(15),
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        )
+        .expect("real recover-kill protocol kill must succeed");
+        assert_eq!(killed_report, rec_report);
+
+        let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+            .expect("reopen real ledger after recover-kill");
+        assert!(reopened.integrity_check().expect("integrity").is_clean());
+        let recovered_m = verify_prefix_and_chain(
+            &reopened,
+            seed,
+            n_txns,
+            k_rows,
+            last_acked_a,
+            kp.phase,
+            PlantMode::None,
+            false,
+        )
+        .expect("prefix after recover-kill must verify");
+        assert_eq!(recovered_m, last_acked_a);
+        assert!(matches!(
+            reopened.recovered(),
+            RecoveryReport::Clean
+                | RecoveryReport::ReplayedLog
+                | RecoveryReport::RolledBackIncompleteTxn
+        ));
+    }
+
+    #[cfg(unix)]
+    struct GrandchildGate {
+        listener: UnixListener,
+        sock_path: PathBuf,
+        closed: bool,
+    }
+
+    #[cfg(unix)]
+    impl GrandchildGate {
+        fn new(tag: &str) -> Self {
+            let (listener, sock_path) =
+                bind_unique_unix_listener(tag).expect("bind grandchild control socket");
+            Self {
+                listener,
+                sock_path,
+                closed: false,
+            }
+        }
+
+        fn env_spec(&self, mode: &str) -> String {
+            format!("{mode}:{}", self.sock_path.display())
+        }
+
+        // Proves the live grandchild observed BrokenPipe/ConnectionReset on
+        // both inherited streams and closed its control socket before exit(0);
+        // the OS asynchronously reaps the reparented grandchild after its
+        // direct parent dies.
+        fn assert_streams_closed_and_exit_eof(&mut self, label: &str) {
+            self.closed = true;
+            let mut conn = accept_unix_bounded(&self.listener, PROBE_CLEANUP_TIMEOUT, None, label)
+                .expect("real grandchild must connect to control socket within timeout");
+            conn.set_read_timeout(Some(PROBE_CLEANUP_TIMEOUT))
+                .expect("set grandchild read timeout");
+            conn.set_write_timeout(Some(PROBE_CLEANUP_TIMEOUT))
+                .expect("set grandchild write timeout");
+            conn.write_all(b"P")
+                .expect("send stream-probe command to live grandchild");
+            conn.flush().expect("flush stream-probe command");
+            let mut reply = String::new();
+            conn.read_to_string(&mut reply)
+                .expect("read grandchild probe reply and control socket EOF");
+            assert_eq!(
+                reply.trim(),
+                "OK",
+                "{label}: live grandchild must see BrokenPipe/ConnectionReset on both stdout and stderr, got `{reply}`"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for GrandchildGate {
+        fn drop(&mut self) {
+            if !self.closed
+                && self.listener.set_nonblocking(true).is_ok()
+                && let Ok((mut conn, _)) = self.listener.accept()
+                && conn.set_nonblocking(true).is_ok()
+            {
+                let _ = conn.write_all(b"Q");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_mode_with_grandchild_expect_error(
+        db: &Path,
+        mode: &str,
+        behavior: &str,
+        gc_mode: &str,
+        expected_needles: &[&str],
+    ) {
+        let kp1 = KillPoint {
+            txn_idx: 1,
+            phase: KillPhase::BeforeBegin,
+        };
+        let mut gate = GrandchildGate::new("gc");
+        let spec = gate.env_spec(gc_mode);
+        let mut cmd = probe_mode_command(
+            db,
+            0,
+            4,
+            2,
+            mode,
+            &[],
+            &[
+                (CHILD_TEST_BEHAVIOR_ENV, behavior),
+                (CHILD_TEST_GRANDCHILD_ENV, &spec),
+            ],
+        );
+        let started = Instant::now();
+        let detail = match mode {
+            "run-kill" => expect_harness_error(
+                run_kill_child_with_options(
+                    &mut cmd,
+                    0,
+                    kp1,
+                    Duration::from_secs(15),
+                    Duration::from_millis(300),
+                    CustomStreams::default(),
+                ),
+                behavior,
+            ),
+            "recover-kill" => expect_harness_error(
+                kill_recovery_child_with_options(
+                    &mut cmd,
+                    Duration::from_secs(15),
+                    Duration::from_millis(300),
+                    CustomStreams::default(),
+                ),
+                behavior,
+            ),
+            _ => expect_harness_error(
+                run_done_child_with_options(
+                    "resume",
+                    &mut cmd,
+                    Duration::from_secs(15),
+                    Duration::from_millis(300),
+                    CustomStreams::default(),
+                ),
+                behavior,
+            ),
+        };
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "mode={mode} gc={gc_mode} stalled for {:?}: {detail}",
+            started.elapsed()
+        );
+        assert_contains_all(
+            &detail,
+            &[&format!("stage={mode}"), "did not reach EOF within 250 ms"],
+        );
+        assert_contains_all(&detail, expected_needles);
+        assert!(
+            !detail.contains("thread still blocked"),
+            "mode={mode} gc={gc_mode} leaked reader thread: {detail}"
+        );
+        gate.assert_streams_closed_and_exit_eof(mode);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_grandchild_socket_accept_bounds_missing_and_failed_child() {
+        let dir = scratch_dir("probe-gc-accept");
+        let db = dir.join("ledger.db");
+
+        // 1. Unique socket paths bind cleanly across repeated calls without deleting files.
+        let (listener_a, path_a) =
+            bind_unique_unix_listener("gc-miss").expect("bind first unique listener");
+        let (listener_b, path_b) =
+            bind_unique_unix_listener("gc-miss").expect("bind second unique listener");
+        assert_ne!(path_a, path_b);
+        assert!(path_a.as_os_str().len() < 100);
+        assert!(path_b.as_os_str().len() < 100);
+
+        // 2. Missing connection returns a bounded timeout error (no unbounded accept).
+        let started = Instant::now();
+        let miss_err = accept_unix_bounded(
+            &listener_a,
+            Duration::from_millis(120),
+            None,
+            "missing-grandchild",
+        )
+        .expect_err("listener with no peer must time out boundedly");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3),
+            "bounded accept elapsed={elapsed:?}: {miss_err}"
+        );
+        assert_contains_all(
+            &miss_err,
+            &["missing-grandchild", "timed out waiting 120 ms"],
+        );
+
+        // 3. A spawned child that exits without connecting fails fast well before timeout.
+        let mut dead_cmd = probe_mode_command(
+            &db,
+            0,
+            4,
+            2,
+            "run-kill",
+            &[],
+            &[(CHILD_TEST_BEHAVIOR_ENV, "early-fail")],
+        );
+        dead_cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut dead_child = dead_cmd.spawn().expect("spawn early-fail child");
+        let started = Instant::now();
+        let exit_err = accept_unix_bounded(
+            &listener_b,
+            Duration::from_secs(15),
+            Some(&mut dead_child),
+            "failed-grandchild",
+        )
+        .expect_err("exited child must fail bounded accept fast");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "early child exit stalled bounded accept for {:?}: {exit_err}",
+            started.elapsed()
+        );
+        assert_contains_all(
+            &exit_err,
+            &[
+                "failed-grandchild",
+                "spawned grandchild exited before connecting",
+                "exit code 17",
+            ],
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_grandchild_preamble_drip_and_dual_streams_bound_cleanup() {
+        let dir = scratch_dir("probe-real-grandchild");
+        let db = dir.join("ledger.db");
+        let kp1 = KillPoint {
+            txn_idx: 1,
+            phase: KillPhase::BeforeBegin,
+        };
+
+        // 1. Direct child exits 17 while a real OS grandchild streams `\n` faster than
+        //    PROBE_IO_POLL (5 ms < 25 ms): every stage detects child exit via periodic
+        //    reap polling and bounds at cleanup_timeout (300 ms), NOT the 15 s outer
+        //    timeout and NOT 2x cleanup_timeout across inherited stdout + stderr.
+        for mode in ["run-kill", "recover-kill", "resume"] {
+            run_mode_with_grandchild_expect_error(
+                &db,
+                mode,
+                "early-fail",
+                "drip-newline",
+                &[
+                    "child exited while stdout remained open",
+                    "exit code 17",
+                    "early-child-failure-sentinel",
+                ],
+            );
+        }
+
+        // 2. Real OS grandchild inherits BOTH stdout and stderr across post-SIGKILL
+        //    (run-kill & recover-kill) and post-DONE exit-0 (resume): never passes,
+        //    avoids double cleanup_timeout wait, and closes both stream readers cleanly.
+        for (mode, behavior, needle) in [
+            (
+                "run-kill",
+                "emit-wait:B 1\nAT_KILL 1 before-begin\n",
+                "stdout did not reach EOF within 300 ms after kill",
+            ),
+            (
+                "recover-kill",
+                "emit-wait:AT_RECOVER clean\n",
+                "stdout did not reach EOF within 300 ms after kill",
+            ),
+            (
+                "resume",
+                "done-with-stderr",
+                "child exited while stdout remained open",
+            ),
+        ] {
+            run_mode_with_grandchild_expect_error(&db, mode, behavior, "hold", &[needle]);
+        }
+
+        // 3. Normal Drop and panic-unwind Drop with cleanup_timeout=15s and a real OS
+        //    grandchild holding BOTH stdout and stderr: direct child dies of SIGKILL
+        //    before stdin release, Drop caps stream teardown at 250 ms (NOT 15 s!), and
+        //    both reader threads close while the real grandchild stays alive.
+        for unwind in [false, true] {
+            let mut gate = GrandchildGate::new("gc-drop");
+            let spec = gate.env_spec("hold");
+            let mut cmd = probe_mode_command(
+                &db,
+                0,
+                4,
+                2,
+                "run-kill",
+                &[],
+                &[
+                    (
+                        CHILD_TEST_BEHAVIOR_ENV,
+                        "emit-wait:B 1\nAT_KILL 1 before-begin\n",
+                    ),
+                    (CHILD_TEST_GRANDCHILD_ENV, &spec),
+                ],
+            );
+            let (mut child, last_acked_a) = spawn_run_kill_until_latched(
+                if unwind {
+                    "drop-unwind-gc"
+                } else {
+                    "drop-normal-gc"
+                },
+                &mut cmd,
+                0,
+                kp1,
+                Duration::from_secs(15),
+                Duration::from_secs(15),
+                CustomStreams::default(),
+            )
+            .expect("latched child with real grandchild must reach AT_KILL");
+            assert_eq!(last_acked_a, 0);
+            let stderr_state = Arc::clone(&child.stderr_state);
+
+            let started = Instant::now();
+            if unwind {
+                let _ = std::panic::catch_unwind::<_, ()>(std::panic::AssertUnwindSafe(|| {
+                    let armed = child;
+                    panic!("simulated-gc-unwind stage={}", armed.stage);
+                }))
+                .expect_err("simulated unwind must panic");
+            } else {
+                assert_killed_reap(
+                    child.teardown_on_drop(),
+                    "normal Drop with dual-stream grandchild",
+                );
+                drop(child);
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "Drop (unwind={unwind}) with dual-stream grandchild must cap at 250 ms not 15 s, elapsed={:?}",
+                started.elapsed()
+            );
+            let diag = stderr_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .format_for_diag();
+            assert!(
+                !diag.contains("stdin-eof-wakeup-sentinel"),
+                "Drop (unwind={unwind}) woke latched child before SIGKILL: {diag}"
+            );
+            gate.assert_streams_closed_and_exit_eof(if unwind {
+                "unwind-drop-gc"
+            } else {
+                "normal-drop-gc"
+            });
+        }
     }
 }

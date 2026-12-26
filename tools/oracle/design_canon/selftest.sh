@@ -239,5 +239,39 @@ for invalid in (
     status, bad = run_init(invalid)
     assert status == 3 and bad["status"] == "refused", (invalid, bad)
 
+# attach + serial / use constructors are no longer shadowed, no-defaults omits frame xyz,
+# and missing required keys return structured missing-field refusals (exit 3) rather than KeyError.
+attached_serial = design(limbs={"attach": "hip", "serial": "3", "of": {"chain": []}})
+assert json.loads(attached_serial[0])["limbs"] == {"attach": "hip", "of": {"chain": []}, "serial": 3}
+attached_use = design(limbs={"attach": "hip", "use": {"module": "leg-v1", "bind": {"len": "200 mm"}}})
+assert json.loads(attached_use[0])["limbs"] == {"attach": "hip", "use": {"bind": {"len": "0.2 m"}, "module": "leg-v1"}}
+
+frame_doc = json.dumps({"schema": "frob.design/1", "name": "nd", "root": {"ports": {"p0": {}}}}).encode()
+nd_bytes, _ = canon.canonicalize_bytes(frame_doc, mode="no-defaults")
+assert json.loads(nd_bytes)["root"]["ports"]["p0"] == {}
+ref_bytes, _ = canon.canonicalize_bytes(frame_doc, mode="ref")
+assert json.loads(ref_bytes)["root"]["ports"]["p0"]["xyz"] == ["0 m", "0 m", "0 m"]
+
+for missing_blocks in (
+    {"limbs": {"mirror": "xz"}},
+    {"limbs": {"radial": 4, "of": {"chain": []}}},
+    {"limbs": {"serial": 2}},
+    {"limbs": {"attach": "hip", "serial": 2}},
+    {"limbs": {"scale": "2"}},
+    {"limbs": {"replace": "a", "of": {"chain": []}}},
+    {"limbs": {"closure": ["a", "b"]}},
+    {"limbs": {"chain": [{"actuator": {}}]}},
+    {"root": {"region": {"union": [{}]}}},
+    {"power_bus": {"sink": {}}},
+):
+    raw = json.dumps({"schema": "frob.design/1", "name": "missing-key", **missing_blocks})
+    p = subprocess.run([sys.executable, canon.__file__], input=raw, text=True, capture_output=True)
+    assert p.returncode == 3, (missing_blocks, p.returncode, p.stderr)
+    reply_missing = json.loads(p.stdout)
+    assert reply_missing["status"] == "refused" and reply_missing["reason"] == "missing-field", (
+        missing_blocks,
+        reply_missing,
+    )
+
 print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON and key order)")
 PY

@@ -34,11 +34,12 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import stat
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 import numpy as np
@@ -69,14 +70,57 @@ class Recording(NamedTuple):
     speeds: np.ndarray
 
 
-def read_bounded(path, limit):
-    if not stat.S_ISREG(path.stat().st_mode) or path.stat().st_size > limit:
-        raise PairError(f"expected a regular file of at most {limit} bytes: {path}")
-    with path.open("rb") as f:
-        data = f.read(limit + 1)
+def _read_bounded_fd(fd, limit, label):
+    try:
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                raise PairError(f"expected a regular file of at most {limit} bytes: {label}")
+            data = f.read(limit + 1)
+    except OSError as exc:
+        raise PairError(f"cannot read regular file {label}: {exc}") from None
     if len(data) > limit:
-        raise PairError(f"file grew beyond its size limit: {path}")
+        raise PairError(f"file grew beyond its size limit: {label}")
     return data
+
+
+def read_bounded(path, limit):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise PairError(f"expected a regular non-symlink file of at most {limit} bytes: {path}: {exc}") from None
+    return _read_bounded_fd(fd, limit, path)
+
+
+def read_bounded_in_dir(root_dir, rel_path, limit):
+    """Read a relative regular file inside `root_dir` without following symlinks or escaping."""
+    if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path or "\\" in rel_path:
+        raise PairError(f"rgb path must be a safe relative path within {root_dir}")
+    posix = PurePosixPath(rel_path)
+    if posix.is_absolute() or rel_path.startswith("/"):
+        raise PairError(f"rgb path must be relative to the recording directory: {rel_path}")
+    parts = [part for part in posix.parts if part != "."]
+    if not parts or any(part in ("", "..", "/") for part in parts):
+        raise PairError(f"rgb path cannot escape the recording directory: {rel_path}")
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    step_dir_flags = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        dir_fd = os.open(root_dir, dir_flags)
+    except OSError as exc:
+        raise PairError(f"cannot open recording directory {root_dir}: {exc}") from None
+    try:
+        for component in parts[:-1]:
+            next_fd = os.open(component, step_dir_flags, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+        leaf_fd = os.open(parts[-1], file_flags, dir_fd=dir_fd)
+    except OSError as exc:
+        raise PairError(f"rgb path must stay within recording directory without symlinks: {rel_path}: {exc}") from None
+    finally:
+        os.close(dir_fd)
+    return _read_bounded_fd(leaf_fd, limit, root_dir / rel_path)
 
 
 def scalar(value):
@@ -149,10 +193,12 @@ def read_record(path, source):
     if min(speeds) < 0 or np.max(np.abs(np.diff(t) - 0.125)) > 0.002:
         raise PairError("expected nonnegative speed and consecutive synchronized 8 Hz exposures")
     rgb = m["rgb"]
+    if not isinstance(rgb, dict) or "path" not in rgb or "sha256" not in rgb:
+        raise PairError("missing rgb path or sha256")
     expected = len(rows) * height * width * 3
     if expected > 128 * 1024**2:
         raise PairError("RGB input exceeds 128 MiB per recording")
-    pixels = read_bounded(path.parent / rgb["path"], expected + 4096)
+    pixels = read_bounded_in_dir(path.parent, rgb["path"], expected + 4096)
     digest = hashlib.sha256(pixels).hexdigest()
     if rgb["sha256"] != digest:
         raise PairError("RGB file digest mismatch")

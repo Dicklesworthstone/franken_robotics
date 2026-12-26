@@ -262,3 +262,39 @@ class PairedInputs(unittest.TestCase):
             self.load({**self.doc, "rgb": {"path": "rgb.npy", "sha256": "0" * 64}})
         with self.assertRaisesRegex(pair.PairError, "RGB must"):
             self.load({**self.doc, "camera": {**self.doc["camera"], "width": 7}})
+
+    def test_rgb_path_rejects_absolute_traversal_and_symlinks(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        outside_dir = Path(outside.name)
+        outside_rgb = outside_dir / "outside.npy"
+        np.save(outside_rgb, np.zeros((16, 4, 6, 3), dtype=np.uint8))
+        outside_sha = hashlib.sha256(outside_rgb.read_bytes()).hexdigest()
+
+        # Absolute path outside the recording directory
+        with self.assertRaisesRegex(pair.PairError, "relative"):
+            self.load({**self.doc, "rgb": {"path": str(outside_rgb), "sha256": outside_sha}})
+
+        # Parent-directory traversal escaping the recording directory
+        sub = self.root / "nested"
+        sub.mkdir()
+        nested_manifest = sub / "nested.json"
+        nested_doc = {
+            **self.doc,
+            "rgb": {"path": "../rgb.npy", "sha256": self.doc["rgb"]["sha256"]},
+        }
+        nested_manifest.write_text(json.dumps(nested_doc))
+        with self.assertRaisesRegex(pair.PairError, "escape"):
+            pair.read_record(nested_manifest, nested_doc["source"])
+
+        # Symlink leaf pointing outside
+        link_leaf = self.root / "link.npy"
+        link_leaf.symlink_to(outside_rgb)
+        with self.assertRaisesRegex(pair.PairError, "symlink"):
+            self.load({**self.doc, "rgb": {"path": "link.npy", "sha256": outside_sha}})
+
+        # Symlink intermediate directory pointing outside
+        link_dir = self.root / "sublink"
+        link_dir.symlink_to(outside_dir, target_is_directory=True)
+        with self.assertRaisesRegex(pair.PairError, "symlink"):
+            self.load({**self.doc, "rgb": {"path": "sublink/outside.npy", "sha256": outside_sha}})

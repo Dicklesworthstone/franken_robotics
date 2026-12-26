@@ -519,6 +519,12 @@ def _canon_rotation(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
     }
 
 
+def _require_field(obj: Dict[str, Any], key: str, ctx: str) -> Any:
+    if key not in obj:
+        raise CanonRefusal("missing-field", f"{ctx}: missing required field `{key}`")
+    return obj[key]
+
+
 def _canon_frame(val: Any, ctx: str, mode: str, *, xyz_reader=None) -> Dict[str, Any]:
     obj = _expect_obj(val, ctx)
     _check_allowed_keys(obj, frozenset({"xyz", "rot"}), ctx)
@@ -528,7 +534,7 @@ def _canon_frame(val: Any, ctx: str, mode: str, *, xyz_reader=None) -> Dict[str,
             out["xyz"] = _canon_vec3_qty(obj["xyz"], f"{ctx}.xyz", "length", mode)
         else:
             out["xyz"] = xyz_reader(obj["xyz"], f"{ctx}.xyz", "length")
-    else:
+    elif mode != "no-defaults":
         out["xyz"] = ["0 m", "0 m", "0 m"]
     if "rot" in obj:
         out["rot"] = _canon_rotation(obj["rot"], f"{ctx}.rot", mode)
@@ -576,7 +582,9 @@ def _canon_region(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
         for idx, item in enumerate(arr):
             p = _expect_obj(item, f"{ctx}.{key}[{idx}]")
             _check_allowed_keys(p, frozenset({"of", "at"}), f"{ctx}.{key}[{idx}]")
-            po: Dict[str, Any] = {"of": _canon_region(p["of"], f"{ctx}.{key}[{idx}].of", mode)}
+            po: Dict[str, Any] = {
+                "of": _canon_region(_require_field(p, "of", f"{ctx}.{key}[{idx}]"), f"{ctx}.{key}[{idx}].of", mode)
+            }
             if "at" in p:
                 po["at"] = _canon_frame(p["at"], f"{ctx}.{key}[{idx}].at", mode)
             placed.append(po)
@@ -871,7 +879,7 @@ def _canon_actuator(val: Any, ctx: str, mode: str) -> Any:
         return val
     obj = _expect_obj(val, ctx)
     _check_allowed_keys(obj, frozenset({"card", "override"}), ctx)
-    out: Dict[str, Any] = {"card": _expect_str(obj["card"], f"{ctx}.card")}
+    out: Dict[str, Any] = {"card": _expect_str(_require_field(obj, "card", ctx), f"{ctx}.card")}
     if "override" in obj:
         ov = _expect_obj(obj["override"], f"{ctx}.override")
         out["override"] = {
@@ -909,6 +917,36 @@ def _canon_link(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
     return out
 
 
+def _canon_use_value(val: Any, ctx: str, mode: str) -> Any:
+    if isinstance(val, str):
+        return val
+    uo = _expect_obj(val, ctx)
+    _check_allowed_keys(uo, frozenset({"module", "at", "bind", "rename"}), ctx)
+    inner_u: Dict[str, Any] = {}
+    if "module" in uo:
+        inner_u["module"] = _expect_str(uo["module"], f"{ctx}.module")
+    if "at" in uo:
+        inner_u["at"] = _expect_str(uo["at"], f"{ctx}.at")
+    if "bind" in uo:
+        b_obj = _expect_obj(uo["bind"], f"{ctx}.bind")
+        inner_u["bind"] = {
+            bk: _canon_bind_val(bv, f"{ctx}.bind.{bk}", mode)
+            for bk, bv in b_obj.items()
+        }
+    if "rename" in uo:
+        r_obj = _expect_obj(uo["rename"], f"{ctx}.rename")
+        inner_u["rename"] = {rk: _expect_str(rv, f"{ctx}.rename.{rk}") for rk, rv in r_obj.items()}
+    return inner_u
+
+
+def _canon_serial_target(of_val: Any, ctx: str, mode: str) -> Any:
+    if isinstance(of_val, dict) and any(
+        k in of_val for k in ("joint", "body", "foot", "wheel", "track")
+    ):
+        return _canon_link(of_val, ctx, mode)
+    return _canon_constructor(of_val, ctx, mode)
+
+
 def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
     """Canonicalize constructor terms while keeping them strictly UNEXPANDED (Rule 7)."""
     if isinstance(val, list):
@@ -927,16 +965,16 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
             mo = _expect_obj(m, f"{ctx}.mirror")
             _check_allowed_keys(mo, frozenset({"normal", "offset"}), f"{ctx}.mirror")
             out["mirror"] = {
-                "normal": _canon_vec3_axis(mo["normal"], f"{ctx}.mirror.normal"),
-                "offset": _canon_qty(mo["offset"], f"{ctx}.mirror.offset", "length", mode=mode),
+                "normal": _canon_vec3_axis(_require_field(mo, "normal", f"{ctx}.mirror"), f"{ctx}.mirror.normal"),
+                "offset": _canon_qty(_require_field(mo, "offset", f"{ctx}.mirror"), f"{ctx}.mirror.offset", "length", mode=mode),
             }
-        out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
+        out["of"] = _canon_constructor(_require_field(obj, "of", ctx), f"{ctx}.of", mode)
         return out
 
     if "radial" in obj:
         _check_allowed_keys(obj, frozenset({"radial", "axis", "of"}), ctx)
         out["radial"] = _canon_integer(obj["radial"], f"{ctx}.radial")
-        ax = obj["axis"]
+        ax = _require_field(obj, "axis", ctx)
         if isinstance(ax, str):
             if ax not in VALID_RADIAL_AXES:
                 raise CanonRefusal("invalid-value", f"{ctx}.axis: unknown axis `{ax}`")
@@ -945,22 +983,32 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
             axo = _expect_obj(ax, f"{ctx}.axis")
             _check_allowed_keys(axo, frozenset({"dir", "point"}), f"{ctx}.axis")
             out["axis"] = {
-                "dir": _canon_vec3_axis(axo["dir"], f"{ctx}.axis.dir"),
-                "point": _canon_vec3_qty(axo["point"], f"{ctx}.axis.point", "length", mode),
+                "dir": _canon_vec3_axis(_require_field(axo, "dir", f"{ctx}.axis"), f"{ctx}.axis.dir"),
+                "point": _canon_vec3_qty(_require_field(axo, "point", f"{ctx}.axis"), f"{ctx}.axis.point", "length", mode),
             }
-        out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
+        out["of"] = _canon_constructor(_require_field(obj, "of", ctx), f"{ctx}.of", mode)
+        return out
+
+    if "attach" in obj or "chain" in obj:
+        _check_allowed_keys(obj, frozenset({"attach", "chain", "serial", "of", "use"}), ctx)
+        if "attach" in obj:
+            out["attach"] = _expect_str(obj["attach"], f"{ctx}.attach")
+        if "chain" in obj:
+            ch = _expect_list(obj["chain"], f"{ctx}.chain")
+            out["chain"] = [_canon_link(lnk, f"{ctx}.chain[{i}]", mode) for i, lnk in enumerate(ch)]
+        if "serial" in obj:
+            out["serial"] = _canon_integer(obj["serial"], f"{ctx}.serial")
+            out["of"] = _canon_serial_target(_require_field(obj, "of", ctx), f"{ctx}.of", mode)
+        elif "of" in obj:
+            out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
+        if "use" in obj:
+            out["use"] = _canon_use_value(obj["use"], f"{ctx}.use", mode)
         return out
 
     if "serial" in obj:
         _check_allowed_keys(obj, frozenset({"serial", "of"}), ctx)
         out["serial"] = _canon_integer(obj["serial"], f"{ctx}.serial")
-        of_val = obj["of"]
-        if isinstance(of_val, dict) and any(
-            k in of_val for k in ("joint", "body", "foot", "wheel", "track")
-        ):
-            out["of"] = _canon_link(of_val, f"{ctx}.of", mode)
-        else:
-            out["of"] = _canon_constructor(of_val, f"{ctx}.of", mode)
+        out["of"] = _canon_serial_target(_require_field(obj, "of", ctx), f"{ctx}.of", mode)
         return out
 
     if "scale" in obj:
@@ -968,14 +1016,14 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
         out["scale"] = _canon_qty(
             obj["scale"], f"{ctx}.scale", "dimensionless", allow_dimensionless=True, mode=mode
         )
-        out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
+        out["of"] = _canon_constructor(_require_field(obj, "of", ctx), f"{ctx}.of", mode)
         return out
 
     if "replace" in obj:
         _check_allowed_keys(obj, frozenset({"replace", "with", "of"}), ctx)
         out["replace"] = _expect_str(obj["replace"], f"{ctx}.replace")
-        out["with"] = _canon_link(obj["with"], f"{ctx}.with", mode)
-        out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
+        out["with"] = _canon_link(_require_field(obj, "with", ctx), f"{ctx}.with", mode)
+        out["of"] = _canon_constructor(_require_field(obj, "of", ctx), f"{ctx}.of", mode)
         return out
 
     if "closure" in obj:
@@ -984,31 +1032,12 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
         if len(pair) != 2:
             raise CanonRefusal("invalid-type", f"{ctx}.closure: expected 2 port refs")
         out["closure"] = [_expect_str(pair[0], f"{ctx}.closure[0]"), _expect_str(pair[1], f"{ctx}.closure[1]")]
-        out["joint"] = _canon_joint(obj["joint"], f"{ctx}.joint", mode)
+        out["joint"] = _canon_joint(_require_field(obj, "joint", ctx), f"{ctx}.joint", mode)
         return out
 
     if "use" in obj:
         _check_allowed_keys(obj, frozenset({"use", "module", "at", "bind", "rename"}), ctx)
-        if isinstance(obj["use"], str):
-            out["use"] = obj["use"]
-        else:
-            uo = _expect_obj(obj["use"], f"{ctx}.use")
-            _check_allowed_keys(uo, frozenset({"module", "at", "bind", "rename"}), f"{ctx}.use")
-            inner_u: Dict[str, Any] = {}
-            if "module" in uo:
-                inner_u["module"] = _expect_str(uo["module"], f"{ctx}.use.module")
-            if "at" in uo:
-                inner_u["at"] = _expect_str(uo["at"], f"{ctx}.use.at")
-            if "bind" in uo:
-                b_obj = _expect_obj(uo["bind"], f"{ctx}.use.bind")
-                inner_u["bind"] = {
-                    bk: _canon_bind_val(bv, f"{ctx}.use.bind.{bk}", mode)
-                    for bk, bv in b_obj.items()
-                }
-            if "rename" in uo:
-                r_obj = _expect_obj(uo["rename"], f"{ctx}.use.rename")
-                inner_u["rename"] = {rk: _expect_str(rv, f"{ctx}.use.rename.{rk}") for rk, rv in r_obj.items()}
-            out["use"] = inner_u
+        out["use"] = _canon_use_value(obj["use"], f"{ctx}.use", mode)
         if "module" in obj:
             out["module"] = _expect_str(obj["module"], f"{ctx}.module")
         if "at" in obj:
@@ -1021,17 +1050,6 @@ def _canon_constructor(val: Any, ctx: str, mode: str) -> Any:
         if "rename" in obj:
             r_obj = _expect_obj(obj["rename"], f"{ctx}.rename")
             out["rename"] = {rk: _expect_str(rv, f"{ctx}.rename.{rk}") for rk, rv in r_obj.items()}
-        return out
-
-    if "attach" in obj or "chain" in obj:
-        _check_allowed_keys(obj, frozenset({"attach", "chain", "serial", "of", "use"}), ctx)
-        if "attach" in obj:
-            out["attach"] = _expect_str(obj["attach"], f"{ctx}.attach")
-        if "chain" in obj:
-            ch = _expect_list(obj["chain"], f"{ctx}.chain")
-            out["chain"] = [_canon_link(lnk, f"{ctx}.chain[{i}]", mode) for i, lnk in enumerate(ch)]
-        if "of" in obj:
-            out["of"] = _canon_constructor(obj["of"], f"{ctx}.of", mode)
         return out
 
     raise CanonRefusal("unknown-field", f"{ctx}: unknown constructor form with keys {sorted(obj.keys())}")
@@ -1093,7 +1111,10 @@ def _canon_power_bus_one(val: Any, ctx: str, mode: str) -> Dict[str, Any]:
         _check_allowed_keys(sk, frozenset({"conductance"}), f"{ctx}.sink")
         out["sink"] = {
             "conductance": _canon_qty(
-                sk["conductance"], f"{ctx}.sink.conductance", "thermal_conductance", mode=mode
+                _require_field(sk, "conductance", f"{ctx}.sink"),
+                f"{ctx}.sink.conductance",
+                "thermal_conductance",
+                mode=mode,
             )
         }
     if "members" in obj:

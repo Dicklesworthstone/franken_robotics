@@ -891,6 +891,8 @@ export function adapterSupportsSgmF32(adapter) {
   if (!adapter.features.has('subgroups') || !adapter.features.has('chromium-experimental-subgroup-matrix'))
     return false;
   if ((adapter.limits?.maxComputeWorkgroupStorageSize ?? 16384) < 20480) return false;
+  // SGM kernels hardcode @workgroup_size(32) for one 32-lane subgroup (guard Intel 8/16 and AMD Wave64).
+  if (adapter.info?.subgroupMinSize !== 32 || adapter.info?.subgroupMaxSize !== 32) return false;
   const cfgs = adapter.info?.subgroupMatrixConfigs;
   if (!cfgs) return false;
   for (const c of cfgs) {

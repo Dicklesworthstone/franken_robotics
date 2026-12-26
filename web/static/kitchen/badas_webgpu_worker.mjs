@@ -221,7 +221,7 @@ export async function loadModel(message, post) {
   const wgsl = manifest.schema === WGSL_SCHEMA;
   const packed = manifest.schema === 'frob.badas.webgpu/2';
   progress(post, 'loading', 'adapter');
-  const adapter = await navigator.gpu?.requestAdapter();
+  const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
   if (!adapter) throw Error('This browser did not provide a WebGPU adapter');
   progress(post, 'loading', 'runtime');
   const runtime = new URL('./badas-runtime/', import.meta.url);

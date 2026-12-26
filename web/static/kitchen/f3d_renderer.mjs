@@ -222,6 +222,7 @@ export async function createKitchenRenderer(
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);
       const reversed = renderer.reversedDepthBuffer === true || renderer.capabilities?.reversedDepthBuffer === true;
+      const isGl = route === 'webgl' || route === 'webgl2';
       const eyeFrustum = new THREE.Frustum(), eyeMatrix = new THREE.Matrix4();
       const preparedSkinIndices = new WeakSet();
       const draw = async (view, reuseShadow = false) => {
@@ -231,7 +232,7 @@ export async function createKitchenRenderer(
           view._reversedDepth = reversed;
           view.updateProjectionMatrix();
         }
-        const eyesOnly = route === 'webgl' && reuseShadow;
+        const eyesOnly = isGl && reuseShadow;
         if (!reversed && !eyesOnly && route !== 'webgpu') return renderScene(view, reuseShadow);
         const offscreen = [];
         if (eyesOnly) {
@@ -315,7 +316,7 @@ export async function createKitchenRenderer(
         previousEye = undefined;
         await draw(view);
         const map = renderer.shadowMap;
-        if (route === 'webgl' && nextExposure && Number.isSafeInteger(nextExposure.tick) && nextExposure.tick >= 0 &&
+        if (isGl && nextExposure && Number.isSafeInteger(nextExposure.tick) && nextExposure.tick >= 0 &&
             map.enabled && map.autoUpdate && !map.needsUpdate && map.type === THREE.PCFShadowMap) {
           previousEye = shadowExposure(nextExposure.tick, nextExposure.camera.layers.mask, view.layers.mask);
         }
@@ -332,7 +333,7 @@ export async function createKitchenRenderer(
         if (contextLost) return {readback: Promise.resolve(null)};
         const map = renderer.shadowMap, mask = view.layers.mask;
         const samePose = Number.isSafeInteger(exposureTick) && exposureTick >= 0 && map.enabled &&
-          (route === 'webgpu' || route === 'webgl' && map.autoUpdate);
+          (route === 'webgpu' || isGl && map.autoUpdate);
         // captureCrew holds one accepted scene pose across its eyes. A directional
         // map sees the light's frustum and the eye's layer mask, not its viewpoint.
         const reuse = samePose && !map.needsUpdate && previousEye?.tick === exposureTick &&
@@ -342,7 +343,7 @@ export async function createKitchenRenderer(
         previousEye = undefined;
         renderer.setRenderTarget(target);
         try {
-          const holdFacadeMap = reuse && route === 'webgl';
+          const holdFacadeMap = reuse && isGl;
           if (holdFacadeMap) map.autoUpdate = false;
           try { await draw(view, reuse); }
           finally { if (holdFacadeMap) map.autoUpdate = true; }

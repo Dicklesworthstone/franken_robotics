@@ -832,26 +832,46 @@ fn renderset_frozen_repo_fixtures_parse_and_plan_known_answers() {
 }
 
 #[test]
-fn renderset_same_host_false_refuses_pairs_519_but_allows_plain_dataset() {
-    // UWM-12 §7: same_host=false MUST refuse a set with minimal pairs (`pair-noise-floor`),
-    // even when pair_base_digests is omitted, while allowing a plain dataset without pairs.
-    let out_pairs = unique_tmp_dir("same-host-pairs");
+fn renderset_paired_import_requires_measured_replay() {
+    let out = unique_tmp_dir("paired-replay");
     let mut req = mini_plan_and_import_req();
     assert!(!req.plan.pairs.is_empty());
-    req.identity.same_host = false;
-    req.pair_base_digests = None;
-    let err = import_renderset(&req, &out_pairs).unwrap_err();
+    assert!(req.identity.same_host);
+    req.reproducibility.bytes_reproducible_same_host = false;
+    req.assets[0].licence_admitted = false;
     assert!(matches!(
-        err,
+        import_renderset(&req, &out).unwrap_err(),
         WorldModelError::RenderSetInvalid {
-            reason: "pair-noise-floor",
+            reason: "asset-licence",
             ..
         }
     ));
-    assert_eq!(err.refusal_code(), "FROB-REF-519");
+    req.assets[0].licence_admitted = true;
+    let refuse_pair = |req: &RenderSetImportRequest| {
+        let err = import_renderset(req, &out).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-519");
+        assert!(matches!(
+            err,
+            WorldModelError::RenderSetInvalid {
+                reason: "pair-noise-floor",
+                ..
+            }
+        ));
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    };
+    refuse_pair(&req);
+    req.reproducibility.bytes_reproducible_same_host = true;
+    req.pair_base_digests = None;
+    refuse_pair(&req);
 
-    // Same check through write_plan_to_dir + import_renderset_from_dir (verifies parse_plan_json
-    // round-trips `pairs` instead of dropping them!).
+    req.plan.pairs.clear();
+    req.reproducibility.bytes_reproducible_same_host = false;
+    let plain = import_renderset(&req, &out).unwrap();
+    assert_eq!(plain.scope, DatasetScope::Synthetic);
+    assert!(!plain.reproducibility.bytes_reproducible_same_host);
+}
+
+fn write_replay_fixture(req: &RenderSetImportRequest) -> (PathBuf, PathBuf, String) {
     let plan_dir = unique_tmp_dir("same-host-plan-rt");
     write_plan_to_dir(&req.plan, &plan_dir).unwrap();
     let frames_dir = unique_tmp_dir("same-host-frames-rt");
@@ -880,12 +900,89 @@ fn renderset_same_host_false_refuses_pairs_519_but_allows_plain_dataset() {
             fpaths.join(",")
         ));
     }
+    (plan_dir, frames_dir, clips_json.join(","))
+}
+
+#[test]
+fn renderset_directory_import_does_not_infer_replay_from_identity() {
+    let req = mini_plan_and_import_req();
+    let (plan, frames, clips) = write_replay_fixture(&req);
+    let out = unique_tmp_dir("dir-replay");
+    let raw = make_rawframe(8, 6, 0, "plain", "three-webgl-r186", [80, 90, 100]);
+    let base = domain_hash_hex("frob.wm.renderset.frame/1", &raw.rgba8);
+    let evidence = format!(r#","pair_base_digests":["{base}","{base}"]"#);
+    let digests = evidence.as_str();
+    let unknown = r#","reproducibility":{"bytes_reproducible_same_host":null}"#;
+    let failed = r#","reproducibility":{"bytes_reproducible_same_host":false}"#;
+    let measured = r#","reproducibility":{"bytes_reproducible_same_host":true}"#;
+    let import = |pair: &str, replay: &str| {
+        let shader = "aa".repeat(32);
+        let manifest = format!(
+            r#"{{"identity":{{"browser":"chromium","gpu_vendor":"sw","shader_hash":"{shader}","seed":42,"same_host":true}},
+            "assets":[{{"asset_id":"road","licence_id":"MIT","licence_admitted":true}}],
+            "clips":[{clips}]{pair}{replay}}}"#
+        );
+        fs::write(frames.join("capture_manifest.json"), manifest).unwrap();
+        import_renderset_from_dir(&plan, &frames, None, Some(42), &out)
+    };
+    for (pair, replay) in [
+        (digests, ""),
+        (digests, r#","reproducibility":null"#),
+        (digests, r#","reproducibility":{}"#),
+        (digests, unknown),
+        (digests, failed),
+        ("", measured),
+        (r#","pair_base_digests":null"#, measured),
+    ] {
+        let err = import(pair, replay).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-519", "{pair} {replay}");
+        assert!(matches!(
+            err,
+            WorldModelError::RenderSetInvalid {
+                reason: "pair-noise-floor",
+                ..
+            }
+        ));
+    }
+    let wrong_type = r#","reproducibility":{"bytes_reproducible_same_host":0}"#;
+    assert_eq!(
+        import(digests, wrong_type).unwrap_err().refusal_code(),
+        "FROB-REF-802"
+    );
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    let paired = import(digests, measured).unwrap();
+    assert!(paired.reproducibility.bytes_reproducible_same_host);
+    assert!(out.join("renderset.mark.json").is_file());
+}
+
+#[test]
+fn renderset_same_host_false_refuses_pairs_519_but_allows_plain_dataset() {
+    // UWM-12 §7: same_host=false MUST refuse a set with minimal pairs (`pair-noise-floor`),
+    // even when pair_base_digests is omitted, while allowing a plain dataset without pairs.
+    let out_pairs = unique_tmp_dir("same-host-pairs");
+    let mut req = mini_plan_and_import_req();
+    assert!(!req.plan.pairs.is_empty());
+    req.identity.same_host = false;
+    req.pair_base_digests = None;
+    let err = import_renderset(&req, &out_pairs).unwrap_err();
+    assert!(matches!(
+        err,
+        WorldModelError::RenderSetInvalid {
+            reason: "pair-noise-floor",
+            ..
+        }
+    ));
+    assert_eq!(err.refusal_code(), "FROB-REF-519");
+
+    // Same check through write_plan_to_dir + import_renderset_from_dir (verifies parse_plan_json
+    // round-trips `pairs` instead of dropping them!).
+    let (plan_dir, frames_dir, clips_json) = write_replay_fixture(&req);
     fs::write(
         frames_dir.join("capture_manifest.json"),
         format!(
             "{{\"identity\":{{\"browser\":\"chromium\",\"gpu_vendor\":\"sw\",\"shader_hash\":\"{}\",\"seed\":1,\"same_host\":false}},\"assets\":[{{\"asset_id\":\"road\",\"licence_id\":\"MIT\",\"licence_admitted\":true}}],\"clips\":[{}]}}",
             "aa".repeat(32),
-            clips_json.join(",")
+            clips_json
         ),
     )
     .unwrap();

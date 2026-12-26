@@ -1904,8 +1904,20 @@ pub fn compute_renderset_digest(frames: &[RenderFrameLabel]) -> String {
     domain_hash_hex("frob.wm.renderset/1", &bytes)
 }
 
-/// Run all six `FROB-REF-519` checks in exact `NWM-REF` precedence order.
+/// Check a standalone frame record, including any supplied base comparison.
+/// For imported manifests use [`check_renderset_with_replay`] to check the
+/// plan's fresh-session replay evidence as well.
 pub fn check_renderset(record: &RenderSetRecord) -> Result<RenderSetCheckReceipt, WorldModelError> {
+    check_renderset_with_replay(record, None)
+}
+
+/// Run the six `FROB-REF-519` checks in `NWM-REF` order. A paired plan
+/// supplies `Some(true)` for a successful replay and `Some(false)` for a
+/// failed or absent measurement. Plain plans require no replay (`None`).
+pub fn check_renderset_with_replay(
+    record: &RenderSetRecord,
+    paired_replay: Option<bool>,
+) -> Result<RenderSetCheckReceipt, WorldModelError> {
     // 1. frame-count
     if record.frames.len() != record.plan_frame_count || record.plan_frame_count == 0 {
         let required = if record.plan_frame_count == 0 {
@@ -1985,30 +1997,41 @@ pub fn check_renderset(record: &RenderSetRecord) -> Result<RenderSetCheckReceipt
     }
 
     // 6. pair-noise-floor
-    if let Some((first, second)) = &record.pair_base_digests
-        && (!record.identity.same_host
-            || first.trim().is_empty()
-            || second.trim().is_empty()
-            || first != second)
-    {
-        return Err(WorldModelError::RenderSetInvalid {
-            reason: "pair-noise-floor",
-            pointer: "/renderset/pair_noise_floor".to_owned(),
-            observed: if !record.identity.same_host {
-                "same_host=false".to_owned()
-            } else if first.trim().is_empty() || second.trim().is_empty() {
-                "empty-pair-digest".to_owned()
-            } else {
-                format!("{first}!={second}")
-            },
-            required: "same_host=true and non-empty byte-identical base-frame re-render".to_owned(),
-        });
-    }
+    check_pair_noise_floor(
+        &record.identity,
+        record.pair_base_digests.as_ref(),
+        paired_replay,
+    )?;
 
     Ok(RenderSetCheckReceipt {
         frame_count: record.frames.len(),
         computed_set_digest_hex: computed,
         is_data_not_observation: true,
+    })
+}
+
+fn check_pair_noise_floor(
+    identity: &RendererIdentity,
+    digests: Option<&(String, String)>,
+    paired_replay: Option<bool>,
+) -> Result<(), WorldModelError> {
+    let observed = match digests {
+        None if paired_replay.is_none() => return Ok(()),
+        _ if !identity.same_host => "same_host=false".to_owned(),
+        None => "missing-pair-digests".to_owned(),
+        Some((first, second)) if first.trim().is_empty() || second.trim().is_empty() => {
+            "empty-pair-digest".to_owned()
+        }
+        Some((first, second)) if first != second => format!("{first}!={second}"),
+        Some(_) if paired_replay == Some(false) => "bytes_reproducible_same_host=false".to_owned(),
+        Some(_) => return Ok(()),
+    };
+    Err(WorldModelError::RenderSetInvalid {
+        reason: "pair-noise-floor",
+        pointer: "/renderset/pair_noise_floor".to_owned(),
+        observed,
+        required: "same_host=true, matching nonempty base digests and successful replay for pairs"
+            .to_owned(),
     })
 }
 
@@ -2199,33 +2222,11 @@ pub fn import_renderset(
     }
 
     // 6. pair-noise-floor (preflight before pixel degradation; check 5 digest-mismatch cannot fire on fresh import)
-    if let Some((first, second)) = &req.pair_base_digests
-        && (!req.identity.same_host
-            || first.trim().is_empty()
-            || second.trim().is_empty()
-            || first != second)
-    {
-        return Err(WorldModelError::RenderSetInvalid {
-            reason: "pair-noise-floor",
-            pointer: "/renderset/pair_noise_floor".to_owned(),
-            observed: if !req.identity.same_host {
-                "same_host=false".to_owned()
-            } else if first.trim().is_empty() || second.trim().is_empty() {
-                "empty-pair-digest".to_owned()
-            } else {
-                format!("{first}!={second}")
-            },
-            required: "same_host=true and non-empty byte-identical base-frame re-render".to_owned(),
-        });
-    }
-    if !req.plan.pairs.is_empty() && !req.identity.same_host {
-        return Err(WorldModelError::RenderSetInvalid {
-            reason: "pair-noise-floor",
-            pointer: "/renderset/pair_noise_floor".to_owned(),
-            observed: "same_host=false".to_owned(),
-            required: "same_host=true required when plan contains minimal pairs".to_owned(),
-        });
-    }
+    check_pair_noise_floor(
+        &req.identity,
+        req.pair_base_digests.as_ref(),
+        (!req.plan.pairs.is_empty()).then_some(req.reproducibility.bytes_reproducible_same_host),
+    )?;
 
     let mut flat_frames: Vec<RenderFrameLabel> = Vec::with_capacity(req.plan.total_frames);
     let mut degraded_clips: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.plan.clips.len());
@@ -2293,16 +2294,6 @@ pub fn import_renderset(
         pair_base_digests: req.pair_base_digests.clone(),
     };
     let receipt = check_renderset(&record)?;
-    // UWM-12 §7: a set whose same_host flag is false may still be read as a plain dataset,
-    // but its minimal pairs are refused with FROB-REF-519 (`pair-noise-floor`).
-    if !req.plan.pairs.is_empty() && !req.identity.same_host {
-        return Err(WorldModelError::RenderSetInvalid {
-            reason: "pair-noise-floor",
-            pointer: "/renderset/pair_noise_floor".to_owned(),
-            observed: "same_host=false".to_owned(),
-            required: "same_host=true required when plan contains minimal pairs".to_owned(),
-        });
-    }
 
     // Build Synthetic scope + joined asset licence WmMark (`UWM-12` §5).
     let scope = DatasetScope::Synthetic;
@@ -2333,7 +2324,7 @@ pub fn import_renderset(
 
     let manifest_json = encode_imported_manifest_json(
         &record,
-        &req.plan.plan_digest_hex,
+        &req.plan,
         &req.assets,
         &req.degrade,
         &req.reproducibility,
@@ -2567,10 +2558,7 @@ pub fn import_renderset_from_dir(
         }
     };
     let reproducibility = ReproducibilityRecord {
-        bytes_reproducible_same_host: opt_rep_bool(
-            "bytes_reproducible_same_host",
-            identity.same_host,
-        )?,
+        bytes_reproducible_same_host: opt_rep_bool("bytes_reproducible_same_host", false)?,
         bytes_reproducible_cross_platform: opt_rep_nullable_bool(
             "bytes_reproducible_cross_platform",
         )?,
@@ -3498,7 +3486,7 @@ fn encode_plan_json(
 
 fn encode_imported_manifest_json(
     record: &RenderSetRecord,
-    plan_digest_hex: &str,
+    plan: &RenderSetPlan,
     assets: &[RenderAssetLicence],
     degrade: &DegradeConfig,
     repro: &ReproducibilityRecord,
@@ -3514,12 +3502,13 @@ fn encode_imported_manifest_json(
     s.push_str(",\"sim_to_real_certified\":false");
     s.push_str(&format!(
         ",\"plan_digest_hex\":{}",
-        json_escape(plan_digest_hex)
+        json_escape(&plan.plan_digest_hex)
     ));
     s.push_str(&format!(
         ",\"plan_frame_count\":{}",
         record.plan_frame_count
     ));
+    s.push_str(&format!(",\"plan_pair_count\":{}", plan.pairs.len()));
     s.push_str(&format!(
         ",\"declared_set_digest_hex\":{}",
         json_escape(&record.declared_set_digest_hex)

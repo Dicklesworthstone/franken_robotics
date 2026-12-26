@@ -1164,12 +1164,17 @@ fn wm_audit_hardening_split_by_nested_auth_t1_and_manifest_decode_check() {
 
 #[cfg(feature = "handlers")]
 fn probe_runner() -> impl Fn(&str, Tree) -> frob_verbs::dispatch::WireEnvelope {
+    wm_runner(&["wm.infer", "wm.probe-latent", "wm.dream-vs-referee"])
+}
+
+#[cfg(feature = "handlers")]
+fn wm_runner(names: &'static [&str]) -> impl Fn(&str, Tree) -> frob_verbs::dispatch::WireEnvelope {
     use frob_verbs::dispatch::{Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request};
     use frob_verbs::handlers::handler_table;
 
     let registry = embedded_registry().unwrap();
     let mut schemas = BTreeMap::new();
-    for name in ["wm.infer", "wm.probe-latent", "wm.dream-vs-referee"] {
+    for &name in names {
         let entry = lookup(name).unwrap();
         let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
         let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
@@ -2397,39 +2402,27 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
 #[cfg(feature = "handlers")]
 #[test]
 fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
+    exercise_renderset_pipeline(42);
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn live_wm_renderset_roundtrips_full_width_seed_and_frame_time() {
+    exercise_renderset_pipeline(u64::MAX - 41);
+}
+
+#[cfg(feature = "handlers")]
+fn exercise_renderset_pipeline(seed: u64) {
     use std::fs;
 
-    use frob_verbs::dispatch::{
-        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
-    };
-    use frob_verbs::handlers::handler_table;
-    use frob_verbs::registry::lookup;
     use frob_worldmodel::{NpyArray, RawFrame, RawFrameHeader, encode_rawframe};
 
-    let registry = embedded_registry().unwrap();
-    let mut schemas = BTreeMap::new();
-    for name in ["wm.render-set", "wm.export-audit"] {
-        let entry = lookup(name).unwrap();
-        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
-        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
-        schemas.insert(
-            name.to_owned(),
-            InputSchema::compile_for(entry, &merged, registry).unwrap(),
-        );
-    }
-    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
-    let runner = InProcess::new(pipeline, handler_table()).with_store_path(scratch_meter_store());
-    let cx = DispatchCx::new();
+    let exec = wm_runner(&["wm.render-set", "wm.export-audit"]);
 
-    let exec = |verb: &str, args: Tree| {
-        let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
-        match stream.next_frame(&cx).unwrap().unwrap() {
-            Frame::Envelope(env) => env,
-            Frame::Progress(_) => panic!("unexpected progress frame"),
-        }
-    };
-
-    let tmp = std::env::temp_dir().join(format!("frob_verbs_wm_rs_pipe_{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!(
+        "frob_verbs_wm_rs_pipe_{}_{seed}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).unwrap();
 
@@ -2478,7 +2471,7 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
                 "camera".into(),
                 Tree::Str(cam_path.to_string_lossy().into_owned()),
             ),
-            ("seed".into(), Tree::Str("42".into())),
+            ("seed".into(), Tree::Str(seed.to_string())),
             (
                 "out".into(),
                 Tree::Str(plan_dir.to_string_lossy().into_owned()),
@@ -2504,6 +2497,12 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
 
     // 2. Materialize real frob.wm.rawframe/1 captures for every planned clip & frame.
     let plan_tree = Tree::parse(&fs::read(plan_dir.join("plan.json")).unwrap()).unwrap();
+    let seed_wire = if seed <= frob_core::json::INT53_MAX as u64 {
+        Tree::Num(seed.to_string())
+    } else {
+        Tree::Str(seed.to_string())
+    };
+    assert_eq!(plan_tree.get("seed"), Some(&seed_wire));
     let planned_clips = plan_tree.get("clips").and_then(Tree::as_array).unwrap();
     let frames_dir = tmp.join("frames_in");
     fs::create_dir_all(&frames_dir).unwrap();
@@ -2544,7 +2543,7 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
     let cap_manifest = format!(
         concat!(
             "{{\"identity\":{{\"browser\":\"chromium-130\",\"gpu_vendor\":\"swiftshader\",",
-            "\"shader_hash\":\"{}\",\"seed\":42,\"same_host\":true}},",
+            "\"shader_hash\":\"{}\",\"seed\":{},\"same_host\":true}},",
             "\"assets\":[{{\"asset_id\":\"road_kit\",\"licence_id\":\"MIT\",\"licence_admitted\":true}}],",
             "\"pair_base_digests\":[\"aa\",\"aa\"],",
             "\"reproducibility\":{{\"bytes_reproducible_same_host\":true,\"pose_identity_bytes\":true,",
@@ -2552,6 +2551,7 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
             "\"clips\":[{}]}}"
         ),
         "cc".repeat(32),
+        seed_wire.to_canonical().unwrap().as_str(),
         cap_clips_json.join(",")
     );
     fs::write(frames_dir.join("capture_manifest.json"), cap_manifest).unwrap();
@@ -2580,7 +2580,7 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
                 "degrade".into(),
                 Tree::Str(deg_path.to_string_lossy().into_owned()),
             ),
-            ("seed".into(), Tree::Str("42".into())),
+            ("seed".into(), Tree::Str(seed.to_string())),
             (
                 "out".into(),
                 Tree::Str(set_dir.to_string_lossy().into_owned()),
@@ -2639,6 +2639,151 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
         .unwrap()
         .to_owned();
     assert_eq!(import_digest, check_digest);
+
+    // The frame digest does not cover replay. Recheck the saved evidence
+    // independently, including legacy records without a plan pair count.
+    let saved = Tree::parse(&fs::read(set_dir.join("renderset.json")).unwrap()).unwrap();
+    let identity = saved.get("identity").unwrap();
+    assert_eq!(identity.get("seed"), Some(&seed_wire));
+    let pair_count = plan_tree
+        .get("pairs")
+        .and_then(Tree::as_array)
+        .unwrap()
+        .len();
+    assert!(pair_count > 0);
+    assert_eq!(
+        saved.get("plan_pair_count").and_then(Tree::as_int53),
+        i64::try_from(pair_count).ok()
+    );
+    let recheck = |tag: &str, changes: &[(&str, Option<Tree>)]| {
+        let mut fields = saved.as_object().unwrap().to_vec();
+        for (key, replacement) in changes {
+            fields.retain(|(name, _)| name != *key);
+            if let Some(value) = replacement {
+                fields.push(((*key).to_owned(), value.clone()));
+            }
+        }
+        let path = tmp.join(format!("set-{tag}.json"));
+        fs::write(&path, Tree::Obj(fields).to_canonical().unwrap().as_bytes()).unwrap();
+        exec(
+            "wm.render-set",
+            Tree::Obj(vec![
+                ("mode".into(), Tree::Str("check".into())),
+                ("set".into(), Tree::Str(path.to_string_lossy().into_owned())),
+                ("idempotency_key".into(), Tree::Str(format!("wmrs-{tag}"))),
+            ]),
+        )
+    };
+    // Only the final timestamp changes. Bind the digest to its exact u64
+    // value, so accepting a rounded f64 would still fail the recheck.
+    let changed = |object: &Tree, key: &str, value: Tree| {
+        let mut fields = object.as_object().unwrap().to_vec();
+        fields.iter_mut().find(|(k, _)| k == key).unwrap().1 = value;
+        Tree::Obj(fields)
+    };
+    let rows = saved.get("frames").and_then(Tree::as_array).unwrap();
+    let with_time = |time| {
+        let mut frames = rows.to_vec();
+        *frames.last_mut().unwrap() = changed(rows.last().unwrap(), "timestamp_ms", time);
+        ("frames", Some(Tree::Arr(frames)))
+    };
+    let mut labels: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(frame_index, row)| frob_worldmodel::RenderFrameLabel {
+            frame_index,
+            timestamp_ms: u64::try_from(row.get("timestamp_ms").unwrap().as_int53().unwrap())
+                .unwrap(),
+            frame_digest_hex: row
+                .get("frame_digest_hex")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        })
+        .collect();
+    let high_time = 9_007_199_254_740_993_u64;
+    labels.last_mut().unwrap().timestamp_ms = high_time;
+    let digest = frob_worldmodel::compute_renderset_digest(&labels);
+    let wide = recheck(
+        "wide-time",
+        &[
+            with_time(Tree::Str(high_time.to_string())),
+            ("declared_set_digest_hex", Some(Tree::Str(digest))),
+        ],
+    );
+    assert_eq!(wide.exit().code(), 0, "{}", wide.as_str());
+    for (i, bad) in [
+        Tree::Str("01".into()),
+        Tree::Str("+1".into()),
+        Tree::Str("18446744073709551616".into()),
+        Tree::Num("-1".into()),
+        Tree::Num("1.5".into()),
+        Tree::Bool(true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad_id = ("identity", Some(changed(identity, "seed", bad.clone())));
+        let bad_seed = recheck(&format!("bad-seed-{i}"), &[bad_id]);
+        let bad_time = recheck(&format!("bad-time-{i}"), &[with_time(bad)]);
+        assert_eq!(bad_seed.refusal_code(), Some("FROB-REF-802"));
+        assert_eq!(bad_time.refusal_code(), Some("FROB-REF-802"));
+    }
+    let replay = |value| {
+        Some(Tree::Obj(vec![(
+            "bytes_reproducible_same_host".into(),
+            value,
+        )]))
+    };
+    let missing_digests = ("pair_base_digests", None);
+    let no_replay = ("reproducibility", None);
+    let legacy = ("plan_pair_count", None);
+    let failed = ("reproducibility", replay(Tree::Bool(false)));
+    for (tag, changes) in [
+        ("failed", vec![failed.clone()]),
+        ("missing", vec![no_replay.clone()]),
+        ("null", vec![("reproducibility", replay(Tree::Null))]),
+        ("no-pair", vec![missing_digests.clone()]),
+        ("legacy-failed", vec![legacy.clone(), failed.clone()]),
+    ] {
+        let env = recheck(tag, &changes);
+        assert_eq!(env.refusal_code(), Some("FROB-REF-519"), "{tag}");
+        assert!(
+            env.as_str().contains("pair-noise-floor"),
+            "{}",
+            env.as_str()
+        );
+    }
+    let bad_digest = ("declared_set_digest_hex", Some(Tree::Str("bad".into())));
+    let precedence = recheck("bad-digest", &[failed, bad_digest]);
+    assert_eq!(precedence.refusal_code(), Some("FROB-REF-519"));
+    assert!(precedence.as_str().contains("digest-mismatch"));
+    for (tag, field) in [
+        (
+            "bad-count",
+            ("plan_pair_count", Some(Tree::Num("-1".into()))),
+        ),
+        ("bad-record", ("reproducibility", Some(Tree::Bool(true)))),
+        (
+            "bad-flag",
+            ("reproducibility", replay(Tree::Num("1".into()))),
+        ),
+    ] {
+        assert_eq!(recheck(tag, &[field]).refusal_code(), Some("FROB-REF-802"));
+    }
+    assert_eq!(recheck("legacy", &[legacy]).exit().code(), 0);
+    let plain = ("plan_pair_count", Some(Tree::Num("0".into())));
+    let dataset = recheck("plain", &[plain, missing_digests, no_replay]);
+    assert_eq!(dataset.exit().code(), 0, "{}", dataset.as_str());
+    assert_eq!(
+        dataset
+            .tree()
+            .get("result")
+            .and_then(|result| result.get("set_digest"))
+            .and_then(Tree::as_str),
+        Some(import_digest.as_str())
+    );
 
     // 5. Negative controls: non-monotone (k1, k2) refuses FROB-REF-802; wrong JSON types refuse FROB-REF-802.
     let bad_deg = tmp.join("bad_degrade.toml");

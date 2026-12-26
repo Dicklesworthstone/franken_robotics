@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use frob_core::auth::NoAuthorization;
 use frob_core::evidence::{
     ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,
 };
@@ -36,7 +37,9 @@ use frob_worldmodel::controller::{
     SubprocessVisualGym, VisualRendererConfig, WorldModelController, evaluate_dream_vs_referee,
 };
 use frob_worldmodel::domain_gap::{brier_and_ece, evaluate_domain_gap, spatial_token_mmd2};
+use frob_worldmodel::export::ExportPhysicsScenario;
 use frob_worldmodel::refine::{HeadRefineRequest, run_decode_check, run_head_refine};
+use frob_worldmodel::renderset::check_renderset_with_replay;
 use frob_worldmodel::{
     CandidateTrajectory, DEFAULT_ADMITTED_LICENSES, DEFAULT_RIDGE_ALPHAS, DatasetScope,
     ExportDoorOptions, ExportPilotSummary, FrameWindowInput, FrameWindowSpec, GroupSplitKey,
@@ -48,7 +51,7 @@ use frob_worldmodel::{
     SyntheticMockWorldModel, TailHypothesisVerdict, TemporalMetamorphicReading, TrajectoryPoint,
     VehicleKinematics, WmDeterminism, WorldModelBackend, WorldModelError, YawEquivarianceReport,
     apply_lineage_and_heldout_hygiene, audit_trajectory, build_partner_audit_bundle_with_options,
-    check_renderset, estimate_noise_ceiling, evaluate_random_init_control, evaluate_suite,
+    estimate_noise_ceiling, evaluate_random_init_control, evaluate_suite,
     evaluate_temporal_metamorphic, evaluate_yaw_equivariance_t1_heldout, fit_clip_grouped_ridge,
     fit_grouped_ridge, import_renderset_from_dir, load_and_verify_bundle, load_camera_config,
     load_families_config, load_scenario_suite, paired_group_bootstrap_delta_r2,
@@ -1812,17 +1815,21 @@ mod inference_admission_tests {
     }
 
     fn probe_latent_request(args: Vec<(&str, Tree)>) -> crate::dispatch::WireEnvelope {
+        wm_request("wm.probe-latent", args)
+    }
+
+    fn wm_request(verb: &str, args: Vec<(&str, Tree)>) -> crate::dispatch::WireEnvelope {
         use crate::dispatch::{Dispatch, Frame, InProcess, InputSchema, Pipeline, Request};
         use crate::envelope::embedded_registry;
         use crate::registry::{VERBS, lookup, lookup_schema};
 
         let registry = embedded_registry().unwrap();
-        let entry = lookup("wm.probe-latent").unwrap();
+        let entry = lookup(verb).unwrap();
         let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
         let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
         let mut schemas = BTreeMap::new();
         schemas.insert(
-            "wm.probe-latent".to_owned(),
+            verb.to_owned(),
             InputSchema::compile_for(entry, &merged, registry).unwrap(),
         );
         let runner = InProcess::new(
@@ -1836,9 +1843,9 @@ mod inference_admission_tests {
             .collect();
         args.push((
             "idempotency_key".to_owned(),
-            Tree::Str("wm-probe-latent-regression".to_owned()),
+            Tree::Str("wm-dispatch-regression".to_owned()),
         ));
-        let request = Request::new("wm.probe-latent", Tree::Obj(args));
+        let request = Request::new(verb, Tree::Obj(args));
         let cx = DispatchCx::new();
         let mut stream = runner.submit(&cx, &request).unwrap();
         loop {
@@ -1846,6 +1853,478 @@ mod inference_admission_tests {
                 Frame::Envelope(answer) => return answer,
                 Frame::Progress(_) => {}
             }
+        }
+    }
+
+    fn audit_request(input: &str, redact: bool) -> (crate::dispatch::WireEnvelope, PathBuf) {
+        audit_with_probe(input, redact, None)
+    }
+
+    fn audit_with_probe(
+        input: &str,
+        redact: bool,
+        probe: Option<&str>,
+    ) -> (crate::dispatch::WireEnvelope, PathBuf) {
+        let dir = unique_cli_scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let audit = dir.join("input.json");
+        let out = dir.join("bundle");
+        fs::write(&audit, input).unwrap();
+        let mut args = vec![
+            ("model", Tree::Str("nexar-1b".to_owned())),
+            ("audit", Tree::Str(audit.to_str().unwrap().to_owned())),
+            ("out", Tree::Str(out.to_str().unwrap().to_owned())),
+            ("redact_private", Tree::Bool(redact)),
+        ];
+        if let Some(data) = probe {
+            let path = dir.join("probe.json");
+            fs::write(&path, data).unwrap();
+            args.push(("probe", Tree::Str(path.to_str().unwrap().to_owned())));
+        }
+        (wm_request("wm.export-audit", args), out)
+    }
+
+    fn assert_audit_refused(input: &str, redact: bool, code: &str) {
+        let (wire, out) = audit_request(input, redact);
+        let text = wire.as_str();
+        assert_eq!(wire.refusal_code(), Some(code), "{input}: {text}");
+        assert!(!out.try_exists().unwrap(), "unexpected bundle for {input}");
+    }
+
+    #[test]
+    fn audit_export_preserves_registered_physics_envelope_and_bare_result() {
+        let suite = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("fixtures/wm/nexar_12_scenarios/suite.toml");
+        let source = wm_request(
+            "wm.audit-physics",
+            vec![
+                ("model", Tree::Str("nexar-1b".to_owned())),
+                ("clips", Tree::Str(suite.to_str().unwrap().to_owned())),
+            ],
+        );
+        assert_eq!(source.exit().code(), 0, "{}", source.as_str());
+        let body = source.tree().get("result").unwrap();
+        let original = body.get("scenarios").unwrap().as_array().unwrap();
+        assert_eq!(original.len(), 12);
+        let bare = body.to_canonical().unwrap();
+        let mut previous = None;
+        for audit in [source.as_str(), bare.as_str()] {
+            let (wire, out) = audit_request(audit, false);
+            assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+            let data = Tree::parse(&fs::read(out.join("audit.json")).unwrap()).unwrap();
+            let md = fs::read_to_string(out.join("REPORT.md")).unwrap();
+            let summary = data.get("physics_lawfulness_summary").unwrap();
+            assert_eq!(summary.get("total_scenarios"), body.get("scenario_count"));
+            assert!(md.contains("Scenarios audited: **12**"));
+            for count in [
+                "impossible_stop_count",
+                "phantom_cornering_count",
+                "ackermann_infeasible_count",
+            ] {
+                assert_eq!(summary.get(count), body.get(count), "{count}");
+            }
+            let rows = summary.get("scenarios").unwrap().as_array().unwrap();
+            assert_eq!(rows.len(), original.len());
+            for (row, src) in rows.iter().zip(original) {
+                let id = src.get("id").unwrap().as_str().unwrap();
+                assert_eq!(row.get("trajectory_id"), src.get("id"));
+                assert!(md.contains(&format!("| `{id}` |")));
+                for flag in [
+                    "impossible_stop",
+                    "phantom_cornering",
+                    "ackermann_infeasible",
+                ] {
+                    assert_eq!(row.get(flag), src.get(flag), "{id}: {flag}");
+                }
+                for (key, tol) in [
+                    ("mu", 5.01e-5),
+                    ("max_friction_violation_mps2", 5.01e-7),
+                    ("max_curvature_violation_inv_m", 5.01e-7),
+                ] {
+                    let got = row.get(key).unwrap().as_f64().unwrap();
+                    let want = src.get(key).unwrap().as_f64().unwrap();
+                    assert!((got - want).abs() <= tol, "{id}: {key}: {got} vs {want}");
+                }
+                assert_eq!(row.get("stopping_distance_shortfall_m"), Some(&Tree::Null));
+            }
+            let digest = fs::read(out.join("manifest.b3")).unwrap();
+            assert!(!digest.is_empty());
+            if let Some(first) = previous.replace(digest.clone()) {
+                assert_eq!(first, digest);
+            }
+        }
+    }
+
+    const INLINE_PHYSICS: &str = r#"{"trajectory_id":"turn","mu":0.56,"max_curvature_violation_inv_m":0.01,"max_friction_violation_mps2":1.25,"impossible_stop":false,"phantom_cornering":true,"ackermann_infeasible":true,"stopping_distance_shortfall_m":0,"samples_evaluated":12}"#;
+
+    #[test]
+    fn audit_export_preserves_inline_distances_and_screens_trajectory_labels() {
+        let other = INLINE_PHYSICS
+            .replace("turn", "brake")
+            .replace("shortfall_m\":0", "shortfall_m\":2.5")
+            .replace("impossible_stop\":false", "impossible_stop\":true");
+        let input = format!(r#"{{"physics_scores":[{INLINE_PHYSICS},{other}]}}"#);
+        let (wire, out) = audit_request(&input, false);
+        assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+        let data = Tree::parse(&fs::read(out.join("audit.json")).unwrap()).unwrap();
+        let summary = data.get("physics_lawfulness_summary").unwrap();
+        assert_eq!(
+            summary.get("impossible_stop_count").unwrap().as_int53(),
+            Some(1)
+        );
+        let rows = summary.get("scenarios").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, distance) in rows.iter().zip([0.0, 2.5]) {
+            assert_eq!(
+                row.get("stopping_distance_shortfall_m").unwrap().as_f64(),
+                Some(distance)
+            );
+        }
+        let private = format!(
+            r#"{{"dataset_scope":"private:demo","physics_scores":[{}]}}"#,
+            INLINE_PHYSICS.replace("turn", "/home/private-sentinel/clip")
+        );
+        assert_audit_refused(&private, false, "FROB-REF-518");
+        let (wire, out) = audit_request(&private, true);
+        assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+        for file in ["audit.json", "REPORT.md"] {
+            let text = fs::read_to_string(out.join(file)).unwrap();
+            assert!(text.contains("<redacted:b3:"));
+            assert!(!text.contains("private-sentinel"));
+        }
+    }
+
+    #[test]
+    fn audit_export_refuses_malformed_physics_before_publication() {
+        for input in [
+            r#"{"scenarios":{}}"#,
+            r#"{"physics_scores":null}"#,
+            r#"{"physics_scores":[null]}"#,
+            r#"{"scenarios":[],"physics_scores":[]}"#,
+            r#"{"result":{"scenarios":[]}}"#,
+            r#"{"model":"other","scenarios":[]}"#,
+            r#"{"scenario_count":1}"#,
+            r#"{"reports":[]}"#,
+        ] {
+            assert_audit_refused(input, false, "FROB-REF-512");
+        }
+        let inline = format!(r#"{{"physics_scores":[{INLINE_PHYSICS}]}}"#);
+        for (before, after) in [
+            (r#""turn""#, r#""""#),
+            (r#""turn""#, r#""turn","id":"other""#),
+            ("0.56", "0"),
+            ("0.01", "-1"),
+            ("1.25", "null"),
+            ("false", "0"),
+            ("true", r#""false""#),
+            (r#""phantom_cornering":true,"#, ""),
+            ("shortfall_m\":0", "shortfall_m\":-1"),
+            (r#""samples_evaluated":12"#, r#""samples_evaluated":-1"#),
+            (r#""samples_evaluated":12"#, r#""samples_evaluated":0"#),
+            (r#""samples_evaluated":12"#, r#""samples_evaluated":1.5"#),
+            (
+                r#""stopping_distance_shortfall_m":0"#,
+                r#""stopping_distance_samples_evaluated":-1"#,
+            ),
+        ] {
+            let invalid = inline.replace(before, after);
+            assert_ne!(invalid, inline);
+            assert_audit_refused(&invalid, false, "FROB-REF-512");
+        }
+        for bad_count in [
+            r#""scenario_count":0"#,
+            r#""impossible_stop_count":1"#,
+            r#""phantom_cornering_count":false"#,
+            r#""ackermann_infeasible_count":0"#,
+        ] {
+            let input = format!(r#"{{{bad_count},"physics_scores":[{INLINE_PHYSICS}]}}"#);
+            assert_audit_refused(&input, false, "FROB-REF-512");
+        }
+        let decode = decode_cache_request("");
+        assert_decode_report(&decode);
+        assert_audit_refused(decode.as_str(), false, "FROB-REF-512");
+        let refused = wm_request(
+            "wm.audit-physics",
+            vec![
+                ("model", Tree::Str("nexar-1b".to_owned())),
+                ("clips", Tree::Str("missing-audit-suite.toml".to_owned())),
+            ],
+        );
+        assert!(refused.refusal_code().is_some());
+        assert_audit_refused(refused.as_str(), false, "FROB-REF-512");
+    }
+
+    #[test]
+    fn audit_export_malformed_declarations_never_default_to_synthetic_or_false() {
+        for input in [
+            "[]",
+            r#"{"dataset_scope":["private:demo"],"contains_raw_frames":true}"#,
+            r#"{"dataset_scope":null}"#,
+            r#"{"dataset_scope":"private:demo","contains_raw_frames":"true"}"#,
+            r#"{"dataset_scope":"private:demo","contains_derived_tensors":1}"#,
+            r#"{"authorization":null}"#,
+            r#"{"authorization":[{"execution_authorized":true}]}"#,
+            r#"{"authorization":{"execution_authorized":false}}"#,
+            r#"{"execution_authorized":"false"}"#,
+        ] {
+            assert_audit_refused(input, true, "FROB-REF-512");
+        }
+    }
+
+    #[test]
+    fn audit_export_authorization_precedes_private_content_checks() {
+        for private in [
+            r#""metadata":{"gps":[0,1]}"#,
+            r#""controls":{"raw_vec":[1,2]}"#,
+            r#""lineage_notes":[{}]"#,
+            r#""contains_raw_frames":true"#,
+        ] {
+            let doc = format!(r#""dataset_scope":"private:demo",{private}"#);
+            let bad = r#""authorization":{"execution_authorized":false,"hardware_safety_signoff":true,"sim_to_real_certified":false}"#;
+            assert_audit_refused(&format!("{{{doc},{bad}}}"), false, "FROB-REF-512");
+            let flat = format!(r#"{{{doc},"sim_to_real_certified":true}}"#);
+            assert_audit_refused(&flat, false, "FROB-REF-512");
+            assert_audit_refused(&format!("{{{doc}}}"), false, "FROB-REF-518");
+        }
+        for field in ["contains_raw_frames", "contains_derived_tensors"] {
+            let input = format!(r#"{{"dataset_scope":"private:demo","{field}":true}}"#);
+            assert_audit_refused(&input, true, "FROB-REF-518");
+        }
+    }
+
+    #[test]
+    fn audit_export_private_keys_never_reach_refusals_or_files() {
+        for map in ["metadata", "controls"] {
+            for value in [r#""sensitive-value""#, "[1,2]"] {
+                let input = format!(
+                    r#"{{"dataset_scope":"private:demo","{map}":{{"/home/private-sentinel/x":{value},"weather":"rain"}}}}"#
+                );
+                for redact in [false, true] {
+                    let (wire, out) = audit_request(&input, redact);
+                    let text = wire.as_str();
+                    assert!(!text.contains("private-sentinel"));
+                    assert!(!text.contains("sensitive-value"));
+                    if redact && value.starts_with('"') {
+                        assert_eq!(wire.exit().code(), 0, "{text}");
+                        for name in ["audit.json", "REPORT.md"] {
+                            let contents = fs::read_to_string(out.join(name)).unwrap();
+                            assert!(!contents.contains("private-sentinel"));
+                            assert!(!contents.contains("sensitive-value"));
+                            if map == "controls" || name == "audit.json" {
+                                assert!(contents.contains("rain"));
+                            }
+                        }
+                    } else {
+                        assert_eq!(wire.refusal_code(), Some("FROB-REF-518"), "{text}");
+                        assert!(!out.try_exists().unwrap());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn audit_export_preserves_valid_scope_and_false_flags_on_disk() {
+        let declared = format!(
+            r#"{{"dataset_scope":"private:demo","contains_raw_frames":false,"contains_derived_tensors":false,"authorization":{},"metadata":{{"stratum":"day"}}}}"#,
+            NoAuthorization::VALUE.to_json()
+        );
+        for (input, scope) in [("{}", "synthetic"), (declared.as_str(), "private:demo")] {
+            let (wire, out) = audit_request(input, true);
+            assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+            let bytes = fs::read(out.join("audit.json")).unwrap();
+            let audit = Tree::parse(&bytes).unwrap();
+            let actual = audit.get("dataset_scope").and_then(Tree::as_str);
+            assert_eq!(actual, Some(scope));
+            let auth = audit.get("authorization").unwrap().to_canonical().unwrap();
+            NoAuthorization::parse_json(auth.as_str()).unwrap();
+            assert!(out.join("REPORT.md").is_file());
+            assert!(out.join("manifest.b3").is_file());
+        }
+    }
+
+    fn decode_cache_request(fields: &str) -> crate::dispatch::WireEnvelope {
+        let dir = unique_cli_scratch_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("decode.json");
+        let samples = (1..=8)
+            .map(|x| format!(r#"{{"clip_id":"c{x}","latent":[{x}],"target":{x}}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let body = format!(r#"{{"samples":[{samples}]{fields}}}"#);
+        fs::write(&cache, body).unwrap();
+        probe_latent_request(vec![
+            ("model", Tree::Str("nexar-1b".to_owned())),
+            ("mode", Tree::Str("decode".to_owned())),
+            ("cache", Tree::Str(cache.to_str().unwrap().to_owned())),
+        ])
+    }
+
+    fn assert_decode_report(wire: &crate::dispatch::WireEnvelope) {
+        assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+        let result = wire.tree().get("result").unwrap();
+        for flag in [
+            "execution_authorized",
+            "hardware_safety_signoff",
+            "sim_to_real_certified",
+        ] {
+            assert_eq!(result.get(flag), Some(&Tree::Bool(false)));
+        }
+        let reports = result.get("reports").and_then(Tree::as_array).unwrap();
+        let [report] = reports else {
+            panic!("expected one report: {}", wire.as_str());
+        };
+        assert_eq!(report.get("train_clips").and_then(Tree::as_int53), Some(6));
+        assert_eq!(report.get("test_clips").and_then(Tree::as_int53), Some(2));
+        let score = report.get("held_out_r2").and_then(Tree::as_f64).unwrap();
+        assert!(score > 0.99, "{}", wire.as_str());
+    }
+
+    #[test]
+    fn audit_export_carries_decode_output_and_inline_rows_to_both_reports() {
+        let decode = decode_cache_request("");
+        assert_decode_report(&decode);
+        let result = decode.tree().get("result").unwrap();
+        let reports = result.get("reports").unwrap();
+        let expected = &reports.as_array().unwrap()[0];
+        let rows = reports.to_canonical().unwrap();
+        let inline = format!(r#"{{"probe_reports":{}}}"#, rows.as_str());
+        let bare = format!(r#"{{"reports":{}}}"#, rows.as_str());
+        for (audit, file) in [
+            ("{}", Some(decode.as_str())),
+            ("{}", Some(bare.as_str())),
+            (inline.as_str(), None),
+        ] {
+            let (wire, out) = audit_with_probe(audit, false, file);
+            assert_eq!(wire.exit().code(), 0, "{}", wire.as_str());
+            let data = Tree::parse(&fs::read(out.join("audit.json")).unwrap()).unwrap();
+            let matrix = data
+                .get("latent_decodability_matrix")
+                .unwrap()
+                .as_array()
+                .unwrap();
+            let [row] = matrix else {
+                panic!("expected one exported probe row");
+            };
+            for field in ["layer", "variable", "unit", "train_clips", "test_clips"] {
+                assert_eq!(row.get(field), expected.get(field), "{field}");
+            }
+            for field in [
+                "held_out_r2",
+                "held_out_rmse",
+                "shuffled_control_r2",
+                "best_alpha",
+            ] {
+                let got = row.get(field).and_then(Tree::as_f64).unwrap();
+                let want = expected.get(field).and_then(Tree::as_f64).unwrap();
+                assert!((got - want).abs() <= 5.01e-7, "{field}: {got} vs {want}");
+            }
+            assert!(row.get("weights").is_none());
+            let md = fs::read_to_string(out.join("REPORT.md")).unwrap();
+            assert!(md.contains("## Latent Physics Decodability"));
+            let r2 = expected.get("held_out_r2").and_then(Tree::as_f64).unwrap();
+            assert!(md.contains(&format!("{r2:.4}")));
+        }
+    }
+
+    #[test]
+    fn audit_export_refuses_ambiguous_or_unrelated_probe_sources_before_writing() {
+        let refused = decode_cache_request(r#","timing_spec":{}"#);
+        assert_eq!(refused.refusal_code(), Some("FROB-REF-512"));
+        let (unrelated, _) = audit_request("{}", false);
+        assert_eq!(unrelated.exit().code(), 0);
+        for (audit, probe) in [
+            ("{}", refused.as_str()),
+            ("{}", unrelated.as_str()),
+            ("{}", r#"{"result":{"reports":[]}}"#),
+            ("{}", r#"{"model":"other","reports":[]}"#),
+            ("{}", r#"{"mode":"causal","reports":[]}"#),
+            ("{}", r#"{"dataset_scope":"private:other","reports":[]}"#),
+            ("{}", r#"{"execution_authorized":true,"reports":[]}"#),
+            ("{}", r#"{"reports":[{"layer":"tap","variable":"v"}]}"#),
+            (r#"{"probe_reports":[]}"#, r#"{"reports":[]}"#),
+        ] {
+            let (wire, out) = audit_with_probe(audit, false, Some(probe));
+            assert_eq!(
+                wire.refusal_code(),
+                Some("FROB-REF-512"),
+                "{}",
+                wire.as_str()
+            );
+            assert!(!out.try_exists().unwrap());
+        }
+        for flag in ["contains_raw_frames", "contains_derived_tensors"] {
+            let probe = format!(r#"{{"{flag}":true,"reports":[]}}"#);
+            let (wire, out) =
+                audit_with_probe(r#"{"dataset_scope":"private:demo"}"#, true, Some(&probe));
+            assert_eq!(wire.refusal_code(), Some("FROB-REF-518"));
+            assert!(!out.try_exists().unwrap());
+        }
+        for audit in [
+            r#"{"probe_reports":null}"#,
+            r#"{"probe_reports":[null]}"#,
+            r#"{"probe_reports":[{"layer":"tap","variable":"v","train_clips":-1}]}"#,
+        ] {
+            assert_audit_refused(audit, false, "FROB-REF-512");
+        }
+    }
+
+    #[test]
+    fn decode_cache_requires_a_rate_in_declared_label_timing() {
+        assert_decode_report(&decode_cache_request(""));
+        let timed = |rate: &str| {
+            decode_cache_request(&format!(
+                r#","timing_spec":{{"timing":"window-mean","interpolation":"linear"{rate}}}"#
+            ))
+        };
+        assert_decode_report(&timed(r#","source_rate_hz":2.5"#));
+        for rate in [
+            "",
+            r#","source_rate_hz":null"#,
+            r#","source_rate_hz":"1""#,
+            r#","source_rate_hz":0"#,
+            r#","source_rate_hz":-1"#,
+        ] {
+            let wire = timed(rate);
+            let text = wire.as_str();
+            assert_eq!(wire.refusal_code(), Some("FROB-REF-512"), "{text}");
+            assert!(text.contains("source_rate_hz"), "{text}");
+        }
+    }
+
+    #[test]
+    fn decode_cache_requires_a_boolean_temporal_control() {
+        // The two backends from the Nexar launch audit. A context backend
+        // has identical predictions at both strides and after shuffling.
+        let probe = |temporal: bool, requirement: &str| {
+            let (stride, shuffled) = if temporal {
+                ("[8,16,24,32]", "[10,10,10,10]")
+            } else {
+                ("[4,8,12,16]", "[4,8,12,16]")
+            };
+            decode_cache_request(&format!(
+                r#","temporal_metamorphic":{{
+                    "val_true":[5,10,15,20],"val_pred_w1":[5,10,15,20],
+                    "test_true":[4,8,12,16],"test_pred_w1":[4,8,12,16],
+                    "test_pred_w2":{stride},"test_pred_w_sh":{shuffled}{requirement}
+                }}"#
+            ))
+        };
+        let required = r#","require_temporal":true"#;
+        assert_decode_report(&probe(true, required));
+        assert_decode_report(&probe(false, ""));
+        assert_decode_report(&probe(false, r#","require_temporal":false"#));
+        let context = probe(false, required);
+        assert_eq!(context.refusal_code(), Some("FROB-REF-512"));
+        assert!(context.as_str().contains("scene-context"));
+        for (temporal, raw) in [(false, r#""true""#), (false, "1"), (true, "null")] {
+            let wire = probe(temporal, &format!(r#","require_temporal":{raw}"#));
+            let text = wire.as_str();
+            assert_eq!(wire.refusal_code(), Some("FROB-REF-512"), "{text}");
+            assert!(text.contains("require_temporal"), "{text}");
         }
     }
 
@@ -3891,10 +4370,26 @@ fn run_probe_latent(
     if let Some(timing_node) = doc.get("timing_spec") {
         let t_str = timing_node.get("timing").and_then(Tree::as_str);
         let i_str = timing_node.get("interpolation").and_then(Tree::as_str);
-        let rate = opt_finite_f64(timing_node, "source_rate_hz", 1.0)?;
+        let rate = timing_node
+            .get("source_rate_hz")
+            .and_then(Tree::as_f64)
+            .ok_or_else(|| {
+                wm_fault(WorldModelError::ProbeInput {
+                    detail: "timing_spec requires a numeric source_rate_hz".to_owned(),
+                })
+            })?;
         let _ = LabelTimingSpec::parse(t_str, i_str, rate).map_err(wm_fault)?;
     }
     if let Some(meta_node) = doc.get("temporal_metamorphic") {
+        let require_temporal = match meta_node.get("require_temporal") {
+            None => false,
+            Some(Tree::Bool(required)) => *required,
+            Some(_) => {
+                return Err(wm_fault(WorldModelError::ProbeInput {
+                    detail: "temporal_metamorphic.require_temporal must be a boolean".to_owned(),
+                }));
+            }
+        };
         let val_true = parse_f64_1d(meta_node, "val_true")?;
         let val_pred_w1 = parse_f64_1d(meta_node, "val_pred_w1")?;
         let test_true = parse_f64_1d(meta_node, "test_true")?;
@@ -3918,10 +4413,6 @@ fn run_probe_latent(
             min_shuffle_drop,
         )
         .map_err(wm_fault)?;
-        let require_temporal = meta_node
-            .get("require_temporal")
-            .and_then(Tree::as_bool)
-            .unwrap_or(false);
         if require_temporal && meta_rep.reading != TemporalMetamorphicReading::Temporal {
             return Err(wm_fault(WorldModelError::ProbeInput {
                 detail: format!(
@@ -4203,6 +4694,295 @@ fn run_probe_latent(
     completed_envelope("wm.probe-latent", &body, DetClass::D0Exact)
 }
 
+// UWM-02 checks authorization before reading private metadata or controls.
+// Keep the legacy flat flags optional, but an explicit authorization object
+// must carry the complete BD-005 declaration.
+fn audit_declarations(doc: &Tree) -> Result<(DatasetScope, bool, bool), HandlerFault> {
+    let malformed = invalid_audit_input;
+    if doc.as_object().is_none() {
+        return Err(malformed("audit input must be a JSON object"));
+    }
+    for field in [
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+    ] {
+        if doc.get(field).is_some_and(|v| v.as_bool() != Some(false)) {
+            return Err(malformed(&format!("audit {field} must be false")));
+        }
+    }
+    if let Some(auth) = doc.get("authorization") {
+        let text = auth
+            .to_canonical()
+            .map_err(|_| malformed("invalid audit authorization"))?;
+        NoAuthorization::parse_json(text.as_str())
+            .map_err(|_| malformed("audit authorization requires all three flags set to false"))?;
+    }
+    let scope = match doc.get("dataset_scope") {
+        None => DatasetScope::Synthetic,
+        Some(v) => {
+            let raw = v
+                .as_str()
+                .ok_or_else(|| malformed("audit dataset_scope must be a string"))?;
+            DatasetScope::parse(raw).map_err(wm_fault)?
+        }
+    };
+    let content_flag = |field: &str| match doc.get(field) {
+        None => Ok(false),
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| malformed(&format!("audit {field} must be a boolean"))),
+    };
+    Ok((
+        scope,
+        content_flag("contains_raw_frames")?,
+        content_flag("contains_derived_tensors")?,
+    ))
+}
+
+fn invalid_probe_report(detail: &str) -> HandlerFault {
+    wm_fault(WorldModelError::ManifestCorrupt {
+        detail: format!("invalid audit probe report: {detail}"),
+    })
+}
+
+// Read the scalar columns emitted by probe_report_to_tree. Missing
+// measurements are not evidence of a zero prediction error.
+fn audit_probe_rows(rows: &Tree) -> Result<Vec<LatentProbeReport>, HandlerFault> {
+    let reports = rows
+        .as_array()
+        .ok_or_else(|| invalid_probe_report("expected an array of reports"))?;
+    let mut parsed = Vec::with_capacity(reports.len());
+    for row in reports {
+        let label = |key: &str| {
+            row.get(key)
+                .and_then(Tree::as_str)
+                .filter(|v| key == "unit" || !v.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| invalid_probe_report(key))
+        };
+        let count = |key: &str| {
+            row.get(key)
+                .and_then(Tree::as_int53)
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n > 0)
+                .ok_or_else(|| invalid_probe_report(key))
+        };
+        let metric = |key: &str| {
+            row.get(key)
+                .and_then(Tree::as_f64)
+                .filter(|&v| !matches!(key, "held_out_rmse" | "best_alpha") || v >= 0.0)
+                .ok_or_else(|| invalid_probe_report(key))
+        };
+        parsed.push(LatentProbeReport {
+            layer_name: label("layer")?,
+            variable_name: label("variable")?,
+            unit: label("unit")?,
+            train_clips: count("train_clips")?,
+            test_clips: count("test_clips")?,
+            train_samples: 0,
+            test_samples: 0,
+            best_alpha: metric("best_alpha")?,
+            held_out_r2: metric("held_out_r2")?,
+            held_out_rmse: metric("held_out_rmse")?,
+            shuffled_control_r2: metric("shuffled_control_r2")?,
+            weights: Vec::new(),
+            intercept: 0.0,
+        });
+    }
+    Ok(parsed)
+}
+
+fn invalid_audit_input(detail: &str) -> HandlerFault {
+    wm_fault(WorldModelError::ManifestCorrupt {
+        detail: detail.to_owned(),
+    })
+}
+
+// Accept bare descriptors as well as completed command output. A broken
+// envelope must never fall through to the empty-descriptor path.
+fn export_input(path: &str, param: &str, verb: &str) -> Result<Tree, HandlerFault> {
+    let bytes = read_bounded_regular(Path::new(path), MAX_ARRAY_BYTES, param)?;
+    let doc = Tree::parse(&bytes).map_err(|_| invalid_audit_input("invalid audit input JSON"))?;
+    if !["verb", "exit", "result", "refusal"]
+        .iter()
+        .any(|k| doc.get(k).is_some())
+        && doc.get("schema").and_then(Tree::as_str) != Some(crate::envelope::ENVELOPE_SCHEMA_ID)
+    {
+        return Ok(doc);
+    }
+    drop(doc);
+    let entry = crate::registry::lookup(verb)
+        .ok_or_else(|| HandlerFault::Unmapped(format!("missing {verb} registry entry")))?;
+    let schema = crate::envelope::envelope_schema(entry)
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    let registry =
+        crate::envelope::embedded_registry().map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    let invalid = || invalid_audit_input(&format!("expected a successful {verb} envelope"));
+    let read =
+        crate::envelope::read_envelope_with(&bytes, &schema, registry).map_err(|_| invalid())?;
+    if read.verb() != verb || read.exit().code() != 0 {
+        return Err(invalid());
+    }
+    read.tree().get("result").cloned().ok_or_else(invalid)
+}
+
+fn audit_probe_reports(
+    audit: &Tree,
+    path: Option<&str>,
+    model: &str,
+    scope: &DatasetScope,
+) -> Result<Vec<LatentProbeReport>, HandlerFault> {
+    let inline = audit.get("probe_reports");
+    let Some(path) = path else {
+        return inline.map_or_else(|| Ok(Vec::new()), audit_probe_rows);
+    };
+    if inline.is_some() {
+        return Err(invalid_probe_report(
+            "supply either probe_reports or --probe",
+        ));
+    }
+    let body = export_input(path, "probe", "wm.probe-latent")?;
+    let (reported_scope, frames, tensors) = audit_declarations(&body)?;
+    if body
+        .get("mode")
+        .is_some_and(|v| v.as_str() != Some("decode"))
+        || body.get("model").is_some_and(|v| v.as_str() != Some(model))
+        || (body.get("dataset_scope").is_some() && reported_scope != *scope)
+    {
+        return Err(invalid_probe_report(
+            "expected decode measurements for this model and scope",
+        ));
+    }
+    if scope.is_private() && (frames || tensors) {
+        return Err(wm_fault(WorldModelError::PrivacyFrameLeak {
+            pointer: "/export/probe".to_owned(),
+            category: if frames {
+                "private-frame-blob"
+            } else {
+                "private-derived-tensor"
+            }
+            .to_owned(),
+        }));
+    }
+    audit_probe_rows(
+        body.get("reports")
+            .ok_or_else(|| invalid_probe_report("missing reports"))?,
+    )
+}
+
+fn audit_physics_scenario(row: &Tree) -> Result<ExportPhysicsScenario, HandlerFault> {
+    let invalid = |key: &str| invalid_audit_input(&format!("invalid audit physics field {key}"));
+    let id = match (row.get("id"), row.get("trajectory_id")) {
+        (Some(a), Some(b)) if a != b => return Err(invalid("trajectory_id")),
+        (Some(id), _) | (None, Some(id)) => id
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| invalid("trajectory_id"))?,
+        (None, None) => return Err(invalid("trajectory_id")),
+    };
+    let metric = |field: &str| {
+        row.get(field)
+            .and_then(Tree::as_f64)
+            .filter(|v| *v >= 0.0)
+            .ok_or_else(|| invalid(field))
+    };
+    let flag = |field: &str| {
+        row.get(field)
+            .and_then(Tree::as_bool)
+            .ok_or_else(|| invalid(field))
+    };
+    let mu = metric("mu")?;
+    if mu <= 0.0 {
+        return Err(invalid("mu"));
+    }
+    // Accept the registered scenario and full PhysicsLawfulnessScore fields.
+    // An unrecognized measurement must not silently become a missing one.
+    for (field, value) in row.as_object().ok_or_else(|| invalid("scenario"))? {
+        match field.as_str() {
+            "samples_evaluated" if !matches!(value.as_int53(), Some(1..)) => {
+                return Err(invalid("samples_evaluated"));
+            }
+            "id"
+            | "trajectory_id"
+            | "mu"
+            | "max_curvature_violation_inv_m"
+            | "max_friction_violation_mps2"
+            | "stopping_distance_shortfall_m"
+            | "impossible_stop"
+            | "phantom_cornering"
+            | "ackermann_infeasible"
+            | "samples_evaluated" => {}
+            "gravity_mps2"
+            | "friction_limit_mps2"
+            | "max_curvature_limit_inv_m"
+            | "observed_max_curvature_inv_m"
+            | "observed_max_accel_norm_mps2"
+            | "mean_friction_violation_mps2"
+            | "max_lateral_accel_mps2"
+            | "max_braking_decel_mps2" => {
+                metric(field)?;
+            }
+            _ => return Err(invalid_audit_input("unknown physics scenario field")),
+        }
+    }
+    let stopping_distance_shortfall_m = match row.get("stopping_distance_shortfall_m") {
+        None | Some(Tree::Null) => None,
+        Some(_) => Some(metric("stopping_distance_shortfall_m")?),
+    };
+    Ok(ExportPhysicsScenario {
+        trajectory_id: id.to_owned(),
+        mu,
+        max_curvature_violation_inv_m: metric("max_curvature_violation_inv_m")?,
+        max_friction_violation_mps2: metric("max_friction_violation_mps2")?,
+        stopping_distance_shortfall_m,
+        impossible_stop: flag("impossible_stop")?,
+        phantom_cornering: flag("phantom_cornering")?,
+        ackermann_infeasible: flag("ackermann_infeasible")?,
+    })
+}
+
+fn audit_physics_rows(doc: &Tree, model: &str) -> Result<Vec<ExportPhysicsScenario>, HandlerFault> {
+    if doc.get("model").is_some_and(|v| v.as_str() != Some(model)) || doc.get("reports").is_some() {
+        return Err(invalid_audit_input(
+            "expected a physics audit for this model",
+        ));
+    }
+    let rows = match (doc.get("scenarios"), doc.get("physics_scores")) {
+        (Some(_), Some(_)) => return Err(invalid_audit_input("conflicting physics sources")),
+        (Some(rows), None) | (None, Some(rows)) => rows
+            .as_array()
+            .ok_or_else(|| invalid_audit_input("expected a physics scenario array"))?,
+        (None, None) => &[],
+    };
+    let scenarios = rows
+        .iter()
+        .map(audit_physics_scenario)
+        .collect::<Result<Vec<_>, _>>()?;
+    for (key, count) in [
+        ("scenario_count", scenarios.len()),
+        (
+            "impossible_stop_count",
+            scenarios.iter().filter(|s| s.impossible_stop).count(),
+        ),
+        (
+            "phantom_cornering_count",
+            scenarios.iter().filter(|s| s.phantom_cornering).count(),
+        ),
+        (
+            "ackermann_infeasible_count",
+            scenarios.iter().filter(|s| s.ackermann_infeasible).count(),
+        ),
+    ] {
+        if let Some(value) = doc.get(key)
+            && value.as_int53().and_then(|v| usize::try_from(v).ok()) != Some(count)
+        {
+            return Err(invalid_audit_input(&format!("inconsistent audit {key}")));
+        }
+    }
+    Ok(scenarios)
+}
+
 fn prepare_export_audit(
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
@@ -4229,20 +5009,15 @@ fn prepare_export_audit(
         .and_then(Tree::as_bool)
         .unwrap_or(false);
 
-    let doc = load_json_tree(audit_path, "audit")?;
-    let scope_raw = doc
-        .get("dataset_scope")
-        .and_then(Tree::as_str)
-        .unwrap_or("synthetic");
-    let dataset_scope = DatasetScope::parse(scope_raw).map_err(wm_fault)?;
-    let contains_raw_frames = doc
-        .get("contains_raw_frames")
-        .and_then(Tree::as_bool)
-        .unwrap_or(false);
-    let contains_derived_tensors = doc
-        .get("contains_derived_tensors")
-        .and_then(Tree::as_bool)
-        .unwrap_or(false);
+    let doc = export_input(audit_path, "audit", "wm.audit-physics")?;
+    let (dataset_scope, contains_raw_frames, contains_derived_tensors) = audit_declarations(&doc)?;
+    let reported_scenarios = audit_physics_rows(&doc, model)?;
+    let probe_reports = audit_probe_reports(
+        &doc,
+        req.args.get("probe").and_then(Tree::as_str),
+        model,
+        &dataset_scope,
+    )?;
 
     let mut metadata = BTreeMap::new();
     if let Some(meta_node) = doc.get("metadata") {
@@ -4252,9 +5027,9 @@ fn prepare_export_audit(
         for (k, v) in meta_obj {
             if let Some(s) = v.as_str() {
                 metadata.insert(k.clone(), s.to_owned());
-            } else if dataset_scope.is_private() && !redact_private {
+            } else if dataset_scope.is_private() {
                 return Err(wm_fault(WorldModelError::PrivacyFrameLeak {
-                    pointer: format!("/export/metadata/{k}"),
+                    pointer: "/export/metadata".to_owned(),
                     category: "private-non-string-metadata".to_owned(),
                 }));
             } else {
@@ -4263,115 +5038,6 @@ fn prepare_export_audit(
                     &format!("metadata.{k} must be a JSON string"),
                 ));
             }
-        }
-    }
-
-    let mut physics_scores = Vec::new();
-    if let Some(sc_arr) = doc.get("physics_scores").and_then(Tree::as_array) {
-        for item in sc_arr {
-            let mu = opt_finite_f64(item, "mu", 0.85)?;
-            if mu <= 0.0 {
-                return Err(bad_arg("audit", "physics_scores mu must be > 0"));
-            }
-            let max_curvature_limit_inv_m =
-                opt_finite_f64(item, "max_curvature_limit_inv_m", 0.25)?;
-            let observed_max_curvature_inv_m =
-                opt_finite_f64(item, "observed_max_curvature_inv_m", 0.0)?;
-            let max_curvature_violation_inv_m =
-                opt_finite_f64(item, "max_curvature_violation_inv_m", 0.0)?;
-            let observed_max_accel_norm_mps2 =
-                opt_finite_f64(item, "observed_max_accel_norm_mps2", 0.0)?;
-            let max_friction_violation_mps2 =
-                opt_finite_f64(item, "max_friction_violation_mps2", 0.0)?;
-            let mean_friction_violation_mps2 =
-                opt_finite_f64(item, "mean_friction_violation_mps2", 0.0)?;
-            let max_lateral_accel_mps2 = opt_finite_f64(item, "max_lateral_accel_mps2", 0.0)?;
-            let max_braking_decel_mps2 = opt_finite_f64(item, "max_braking_decel_mps2", 0.0)?;
-            let stopping_distance_shortfall_m =
-                opt_finite_f64(item, "stopping_distance_shortfall_m", 0.0)?;
-            let samples_evaluated = item
-                .get("samples_evaluated")
-                .and_then(Tree::as_int53)
-                .and_then(|v| usize::try_from(v).ok())
-                .unwrap_or(21);
-            physics_scores.push(PhysicsLawfulnessScore {
-                trajectory_id: item
-                    .get("trajectory_id")
-                    .and_then(Tree::as_str)
-                    .unwrap_or("s0")
-                    .to_owned(),
-                mu,
-                gravity_mps2: STANDARD_GRAVITY_MPS2,
-                friction_limit_mps2: mu * STANDARD_GRAVITY_MPS2,
-                max_curvature_limit_inv_m,
-                observed_max_curvature_inv_m,
-                max_curvature_violation_inv_m,
-                observed_max_accel_norm_mps2,
-                max_friction_violation_mps2,
-                mean_friction_violation_mps2,
-                max_lateral_accel_mps2,
-                max_braking_decel_mps2,
-                stopping_distance_shortfall_m,
-                impossible_stop: item
-                    .get("impossible_stop")
-                    .and_then(Tree::as_bool)
-                    .unwrap_or(false),
-                phantom_cornering: item
-                    .get("phantom_cornering")
-                    .and_then(Tree::as_bool)
-                    .unwrap_or(false),
-                ackermann_infeasible: item
-                    .get("ackermann_infeasible")
-                    .and_then(Tree::as_bool)
-                    .unwrap_or(false),
-                samples_evaluated,
-            });
-        }
-    }
-
-    let mut probe_reports = Vec::new();
-    if let Some(probe_path) = req.args.get("probe").and_then(Tree::as_str) {
-        let probe_doc = load_json_tree(probe_path, "probe")?;
-        let reps = probe_doc
-            .get("reports")
-            .and_then(Tree::as_array)
-            .ok_or_else(|| bad_arg("probe", "probe report JSON missing `reports` array"))?;
-        for rep in reps {
-            probe_reports.push(LatentProbeReport {
-                layer_name: rep
-                    .get("layer")
-                    .and_then(Tree::as_str)
-                    .ok_or_else(|| bad_arg("probe", "probe report missing `layer`"))?
-                    .to_owned(),
-                variable_name: rep
-                    .get("variable")
-                    .and_then(Tree::as_str)
-                    .ok_or_else(|| bad_arg("probe", "probe report missing `variable`"))?
-                    .to_owned(),
-                unit: rep
-                    .get("unit")
-                    .and_then(Tree::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                train_clips: rep
-                    .get("train_clips")
-                    .and_then(Tree::as_int53)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .unwrap_or(0),
-                test_clips: rep
-                    .get("test_clips")
-                    .and_then(Tree::as_int53)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .unwrap_or(0),
-                train_samples: 0,
-                test_samples: 0,
-                best_alpha: opt_finite_f64(rep, "best_alpha", 1.0)?,
-                held_out_r2: opt_finite_f64(rep, "held_out_r2", 0.0)?,
-                held_out_rmse: opt_finite_f64(rep, "held_out_rmse", 0.0)?,
-                shuffled_control_r2: opt_finite_f64(rep, "shuffled_control_r2", 0.0)?,
-                weights: Vec::new(),
-                intercept: 0.0,
-            });
         }
     }
 
@@ -4401,18 +5067,8 @@ fn prepare_export_audit(
         .or(bundle_license_id)
         .unwrap_or_else(|| "Nexar-Open-Research-1.0".to_owned());
 
-    let auth_flag_tripped = |flag: &str| -> bool {
-        let top = doc.get(flag).is_some_and(|v| v.as_bool() != Some(false));
-        let nested = doc
-            .get("authorization")
-            .and_then(|a| a.get(flag))
-            .is_some_and(|v| v.as_bool() != Some(false));
-        top || nested
-    };
     let mut opts = ExportDoorOptions {
-        execution_authorized: auth_flag_tripped("execution_authorized"),
-        hardware_safety_signoff: auth_flag_tripped("hardware_safety_signoff"),
-        sim_to_real_certified: auth_flag_tripped("sim_to_real_certified"),
+        reported_scenarios,
         ..ExportDoorOptions::default()
     };
     if let Some(pilot_node) = doc.get("pilot")
@@ -4435,9 +5091,9 @@ fn prepare_export_audit(
         for (k, v) in ctrl_entries {
             if let Some(s) = v.as_str() {
                 opts.controls.insert(k.clone(), s.to_owned());
-            } else if dataset_scope.is_private() && !redact_private {
+            } else if dataset_scope.is_private() {
                 return Err(wm_fault(WorldModelError::PrivacyFrameLeak {
-                    pointer: format!("/export/controls/{k}"),
+                    pointer: "/export/controls".to_owned(),
                     category: "private-non-string-metadata".to_owned(),
                 }));
             } else {
@@ -4536,7 +5192,6 @@ fn prepare_export_audit(
             model_weight_id,
             license_id,
             dataset_scope,
-            physics_scores,
             probe_reports,
             yaw_t1_report,
             linked_patch_ids,
@@ -4558,7 +5213,6 @@ fn run_export_audit(
     model_weight_id: WeightId,
     license_id: String,
     dataset_scope: DatasetScope,
-    physics_scores: Vec<PhysicsLawfulnessScore>,
     probe_reports: Vec<LatentProbeReport>,
     mut yaw_t1_report: Option<YawEquivarianceReport>,
     linked_patch_ids: Vec<String>,
@@ -4872,7 +5526,7 @@ fn run_export_audit(
         model_weight_id,
         license_id,
         dataset_scope: dataset_scope.clone(),
-        physics_scores,
+        physics_scores: Vec::new(),
         probe_reports,
         yaw_t1_report,
         linked_patch_ids,
@@ -4894,6 +5548,21 @@ fn run_export_audit(
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
     completed_envelope("wm.export-audit", &body, DetClass::D0Exact)
+}
+
+// The set writer emits a decimal u64 string above int53. Match the import
+// parser without accepting signed or zero-padded strings via FromStr.
+fn render_set_u64(value: &Tree, field: &str) -> Result<u64, HandlerFault> {
+    match value {
+        Tree::Str(s) if s.len() <= 20 => frob_core::json::Json::Str(s.clone()).as_u64str().ok(),
+        _ => value.as_int53().and_then(|n| u64::try_from(n).ok()),
+    }
+    .ok_or_else(|| {
+        bad_arg(
+            "set",
+            &format!("`{field}` must be a non-negative int53 or u64 string"),
+        )
+    })
 }
 
 fn prepare_render_set(
@@ -5091,12 +5760,7 @@ fn prepare_render_set(
             };
             let timestamp_ms = match item.get("timestamp_ms") {
                 None | Some(Tree::Null) => 0u64,
-                Some(v) => v
-                    .as_int53()
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or_else(|| {
-                        bad_arg("set", "`timestamp_ms` must be a non-negative integer")
-                    })?,
+                Some(v) => render_set_u64(v, "timestamp_ms")?,
             };
             let frame_digest_hex = match item.get("frame_digest_hex") {
                 None | Some(Tree::Null) => String::new(),
@@ -5132,10 +5796,7 @@ fn prepare_render_set(
         shader_hash: opt_id_str("shader_hash")?,
         seed: match id_node.and_then(|n| n.get("seed")) {
             None | Some(Tree::Null) => 0u64,
-            Some(v) => v
-                .as_int53()
-                .and_then(|n| u64::try_from(n).ok())
-                .ok_or_else(|| bad_arg("set", "`identity.seed` must be a non-negative integer"))?,
+            Some(v) => render_set_u64(v, "identity.seed")?,
         },
         same_host: match id_node.and_then(|n| n.get("same_host")) {
             None | Some(Tree::Null) => false,
@@ -5203,6 +5864,30 @@ fn prepare_render_set(
             Some((first.to_owned(), second.to_owned()))
         }
     };
+    // Older manifests only signalled pairs by supplying their base digests.
+    let paired = match doc.get("plan_pair_count") {
+        None => pair_base_digests.is_some(),
+        Some(node) => {
+            node.as_int53()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| bad_arg("set", "`plan_pair_count` must be a non-negative integer"))?
+                > 0
+        }
+    };
+    let measurement = match doc.get("reproducibility") {
+        None | Some(Tree::Null) => None,
+        Some(node) if node.as_object().is_some() => node.get("bytes_reproducible_same_host"),
+        Some(_) => return Err(bad_arg("set", "`reproducibility` must be an object")),
+    };
+    let measured = match measurement {
+        None | Some(Tree::Null) => false,
+        Some(value) => value.as_bool().ok_or_else(|| {
+            bad_arg(
+                "set",
+                "`reproducibility.bytes_reproducible_same_host` must be a boolean",
+            )
+        })?,
+    };
 
     let record = RenderSetRecord {
         plan_frame_count,
@@ -5215,7 +5900,8 @@ fn prepare_render_set(
     Ok(Preflight::Prepared(Box::new(move |cx, _, _, _| {
         cx.checkpoint()
             .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
-        let receipt = check_renderset(&record).map_err(wm_fault)?;
+        let receipt =
+            check_renderset_with_replay(&record, paired.then_some(measured)).map_err(wm_fault)?;
         let body = object([
             ("mode", Tree::Str("check".to_owned())),
             ("frame_count", Tree::Num(receipt.frame_count.to_string())),

@@ -11,6 +11,7 @@
 //!
 //! Determinism D0; zero `unsafe`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -20,7 +21,8 @@ use frob_weights::{WeightId, domain_hash_hex};
 
 use crate::WorldModelError;
 use crate::license::{
-    DatasetScope, WmMark, enforce_privacy_quarantine, looks_like_host_path, redact_private_metadata,
+    DatasetScope, WmMark, enforce_privacy_quarantine, private_text_category,
+    redact_private_metadata, redact_private_text,
 };
 use crate::physics_audit::PhysicsLawfulnessScore;
 use crate::probe::{LatentProbeReport, YawEquivarianceReport};
@@ -33,6 +35,35 @@ pub struct ExportPilotSummary {
     pub verdict: String,
 }
 
+/// Scalar columns available to an export. The registered wm.audit-physics
+/// result reports a stop flag but no stopping-distance measurement.
+#[derive(Debug, Clone)]
+pub struct ExportPhysicsScenario {
+    pub trajectory_id: String,
+    pub mu: f64,
+    pub max_friction_violation_mps2: f64,
+    pub max_curvature_violation_inv_m: f64,
+    pub stopping_distance_shortfall_m: Option<f64>,
+    pub impossible_stop: bool,
+    pub phantom_cornering: bool,
+    pub ackermann_infeasible: bool,
+}
+
+impl From<&PhysicsLawfulnessScore> for ExportPhysicsScenario {
+    fn from(score: &PhysicsLawfulnessScore) -> Self {
+        Self {
+            trajectory_id: score.trajectory_id.clone(),
+            mu: score.mu,
+            max_friction_violation_mps2: score.max_friction_violation_mps2,
+            max_curvature_violation_inv_m: score.max_curvature_violation_inv_m,
+            stopping_distance_shortfall_m: Some(score.stopping_distance_shortfall_m),
+            impossible_stop: score.impossible_stop,
+            phantom_cornering: score.phantom_cornering,
+            ackermann_infeasible: score.ackermann_infeasible,
+        }
+    }
+}
+
 /// Interim export-door options checked in `N37-18` door order (`UWM-02` §5):
 /// authorization flags (`FROB-REF-512`) BEFORE privacy content screen (`FROB-REF-518`).
 #[derive(Debug, Clone, Default)]
@@ -43,6 +74,8 @@ pub struct ExportDoorOptions {
     pub pilot: Option<ExportPilotSummary>,
     pub controls: BTreeMap<String, String>,
     pub lineage_notes: Vec<String>,
+    /// Report rows supplied instead of complete in-process physics scores.
+    pub reported_scenarios: Vec<ExportPhysicsScenario>,
 }
 
 /// Input descriptor for `wm.export-audit` (`frob.nexar.audit/1`).
@@ -60,6 +93,54 @@ pub struct PartnerAuditBundleInput {
     pub contains_raw_frames: bool,
     pub contains_derived_tensors: bool,
     pub redact_private: bool,
+}
+
+impl PartnerAuditBundleInput {
+    /// Display labels can become digest tokens. Replacing identities would
+    /// change the provenance of the report, so refuse those in either mode.
+    fn display_label<'a>(
+        &self,
+        text: &'a str,
+        pointer: &str,
+    ) -> Result<Cow<'a, str>, WorldModelError> {
+        if self.dataset_scope.is_private()
+            && let Some(category) = private_text_category(text)
+        {
+            if self.redact_private {
+                return Ok(Cow::Owned(redact_private_text(text)));
+            }
+            return Err(WorldModelError::PrivacyFrameLeak {
+                pointer: pointer.to_owned(),
+                category: category.to_owned(),
+            });
+        }
+        Ok(Cow::Borrowed(text))
+    }
+
+    fn check_private_identities(&self, opts: &ExportDoorOptions) -> Result<(), WorldModelError> {
+        let check = |text: &str, pointer: &str| {
+            if let Some(category) = private_text_category(text) {
+                return Err(WorldModelError::PrivacyFrameLeak {
+                    pointer: pointer.to_owned(),
+                    category: category.to_owned(),
+                });
+            }
+            Ok(())
+        };
+        if let Some(ns) = self.dataset_scope.private_namespace() {
+            check(ns, "/export/dataset_scope")?;
+        }
+        check(&self.model_id, "/export/model_id")?;
+        check(&self.license_id, "/export/license_id")?;
+        for id in &self.linked_patch_ids {
+            check(id, "/export/linked_wsp_patches")?;
+        }
+        if let Some(p) = &opts.pilot {
+            check(&p.id, "/export/pilot/id")?;
+            check(&p.protocol_blake3, "/export/pilot/protocol_blake3")?;
+        }
+        Ok(())
+    }
 }
 
 /// Materialized canonical `frob.nexar.audit/1` bundle with BLAKE3 integrity digest and lineage mark.
@@ -101,7 +182,9 @@ pub fn build_partner_audit_bundle_with_options(
     let bundle_mark = WmMark::from_scope_and_licence(&input.dataset_scope, Some(&input.license_id));
 
     // Door-order check #2: privacy content screen (`FROB-REF-518`).
-    let (clean_meta, clean_controls, clean_lineage_notes) = if input.dataset_scope.is_private() {
+    let mut clean_meta = Cow::Borrowed(&input.metadata);
+    let mut clean_controls = Cow::Borrowed(&opts.controls);
+    if input.dataset_scope.is_private() {
         if input.contains_raw_frames {
             return Err(WorldModelError::PrivacyFrameLeak {
                 pointer: "/export/raw_frames".to_owned(),
@@ -114,137 +197,91 @@ pub fn build_partner_audit_bundle_with_options(
                 category: "private-derived-tensor".to_owned(),
             });
         }
+        input.check_private_identities(opts)?;
         if input.redact_private {
-            let redact_pii_values = |m: BTreeMap<String, String>| -> BTreeMap<String, String> {
-                m.into_iter()
-                    .map(|(k, v)| {
-                        if note_contains_private_pii(&v) {
-                            let d_hex = domain_hash_hex("frob.wm.redacted_note/1", v.as_bytes());
-                            (k, format!("<redacted:b3:{}>", &d_hex[..16]))
-                        } else {
-                            (k, v)
-                        }
-                    })
-                    .collect()
-            };
-            let red_meta = redact_pii_values(redact_private_metadata(&input.metadata));
-            let red_ctrl = redact_pii_values(redact_private_metadata(&opts.controls));
-            let red_notes = opts
-                .lineage_notes
-                .iter()
-                .map(|n| {
-                    if looks_like_host_path(n) || note_contains_private_pii(n) {
-                        let d_hex = domain_hash_hex("frob.wm.redacted_note/1", n.as_bytes());
-                        format!("<redacted:b3:{}>", &d_hex[..16])
-                    } else {
-                        n.clone()
-                    }
-                })
-                .collect();
-            (red_meta, red_ctrl, red_notes)
+            clean_meta = Cow::Owned(redact_private_metadata(&input.metadata));
+            clean_controls = Cow::Owned(redact_private_metadata(&opts.controls));
         } else {
-            enforce_privacy_quarantine(
-                &input.dataset_scope,
-                &input.metadata,
-                input.contains_raw_frames,
-            )?;
+            enforce_privacy_quarantine(&input.dataset_scope, &input.metadata, false)?;
             enforce_privacy_quarantine(&input.dataset_scope, &opts.controls, false)?;
-            for (k, v) in &input.metadata {
-                if note_contains_private_pii(v) {
-                    return Err(WorldModelError::PrivacyFrameLeak {
-                        pointer: format!("/export/metadata/{k}"),
-                        category: "private-pii-field".to_owned(),
-                    });
-                }
-            }
-            for (k, v) in &opts.controls {
-                if note_contains_private_pii(v) {
-                    return Err(WorldModelError::PrivacyFrameLeak {
-                        pointer: format!("/export/controls/{k}"),
-                        category: "private-pii-field".to_owned(),
-                    });
-                }
-            }
-            for (idx, note) in opts.lineage_notes.iter().enumerate() {
-                if looks_like_host_path(note) {
-                    return Err(WorldModelError::PrivacyFrameLeak {
-                        pointer: format!("/export/lineage_notes/{idx}"),
-                        category: "private-host-path".to_owned(),
-                    });
-                }
-                if note_contains_private_pii(note) {
-                    return Err(WorldModelError::PrivacyFrameLeak {
-                        pointer: format!("/export/lineage_notes/{idx}"),
-                        category: "private-pii-field".to_owned(),
-                    });
-                }
-            }
-            (
-                input.metadata.clone(),
-                opts.controls.clone(),
-                opts.lineage_notes.clone(),
-            )
-        }
-    } else {
-        (
-            input.metadata.clone(),
-            opts.controls.clone(),
-            opts.lineage_notes.clone(),
-        )
-    };
-
-    let total_scenarios = input.physics_scores.len();
-    let impossible_stop_count = input
-        .physics_scores
-        .iter()
-        .filter(|s| s.impossible_stop)
-        .count();
-    let phantom_cornering_count = input
-        .physics_scores
-        .iter()
-        .filter(|s| s.phantom_cornering)
-        .count();
-    let ackermann_infeasible_count = input
-        .physics_scores
-        .iter()
-        .filter(|s| s.ackermann_infeasible)
-        .count();
-
-    for s in &input.physics_scores {
-        if !(s.max_curvature_violation_inv_m.is_finite()
-            && s.max_friction_violation_mps2.is_finite()
-            && s.mu.is_finite()
-            && s.stopping_distance_shortfall_m.is_finite())
-        {
-            return Err(WorldModelError::ManifestCorrupt {
-                detail: format!(
-                    "non-finite physics audit metric in scenario `{}`",
-                    s.trajectory_id
-                ),
-            });
         }
     }
+    let clean_lineage_notes = opts
+        .lineage_notes
+        .iter()
+        .map(|note| input.display_label(note, "/export/lineage_notes"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let pilot = match &opts.pilot {
+        Some(p) => Some((p, input.display_label(&p.verdict, "/export/pilot/verdict")?)),
+        None => None,
+    };
+
+    let physics: Cow<'_, [ExportPhysicsScenario]> = if input.physics_scores.is_empty() {
+        Cow::Borrowed(&opts.reported_scenarios)
+    } else if opts.reported_scenarios.is_empty() {
+        Cow::Owned(
+            input
+                .physics_scores
+                .iter()
+                .map(ExportPhysicsScenario::from)
+                .collect(),
+        )
+    } else {
+        return Err(WorldModelError::ManifestCorrupt {
+            detail: "conflicting physics scores and reported scenarios".to_owned(),
+        });
+    };
+    let total_scenarios = physics.len();
+    let impossible_stop_count = physics.iter().filter(|s| s.impossible_stop).count();
+    let phantom_cornering_count = physics.iter().filter(|s| s.phantom_cornering).count();
+    let ackermann_infeasible_count = physics.iter().filter(|s| s.ackermann_infeasible).count();
+
+    // JSON and Markdown must use the same screened labels. Borrow the
+    // scalar records so private probe weights never need to be copied.
+    let mut scenarios = Vec::with_capacity(total_scenarios);
+    for s in physics.iter() {
+        let id = input.display_label(&s.trajectory_id, "/export/physics_scores/trajectory_id")?;
+        let nonnegative = |v: f64| v.is_finite() && v >= 0.0;
+        if id.trim().is_empty()
+            || !s.mu.is_finite()
+            || s.mu <= 0.0
+            || !nonnegative(s.max_curvature_violation_inv_m)
+            || !nonnegative(s.max_friction_violation_mps2)
+            || !s.stopping_distance_shortfall_m.is_none_or(nonnegative)
+        {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: "invalid physics scenario identifier or measurement".to_owned(),
+            });
+        }
+        scenarios.push((s, id));
+    }
+    let mut probes = Vec::with_capacity(input.probe_reports.len());
     for p in &input.probe_reports {
+        let layer = input.display_label(&p.layer_name, "/export/probe_reports/layer")?;
+        let variable = input.display_label(&p.variable_name, "/export/probe_reports/variable")?;
+        let unit = input.display_label(&p.unit, "/export/probe_reports/unit")?;
         if !(p.best_alpha.is_finite()
             && p.held_out_r2.is_finite()
             && p.held_out_rmse.is_finite()
             && p.shuffled_control_r2.is_finite())
         {
             return Err(WorldModelError::ManifestCorrupt {
-                detail: format!(
-                    "non-finite probe metric in `{}` / `{}`",
-                    p.layer_name, p.variable_name
-                ),
+                detail: format!("non-finite probe metric in `{layer}` / `{variable}`"),
             });
         }
+        probes.push((p, layer, variable, unit));
     }
-    if let Some(t1) = &input.yaw_t1_report
-        && !(t1.normalized_residual.is_finite() && t1.yaw_delta_deg.is_finite())
-    {
-        return Err(WorldModelError::ManifestCorrupt {
-            detail: format!("non-finite T1 yaw metric in layer `{}`", t1.layer_name),
-        });
-    }
+    let yaw = if let Some(t1) = &input.yaw_t1_report {
+        let layer = input.display_label(&t1.layer_name, "/export/yaw_t1_report/layer")?;
+        if !(t1.normalized_residual.is_finite() && t1.yaw_delta_deg.is_finite()) {
+            return Err(WorldModelError::ManifestCorrupt {
+                detail: format!("non-finite T1 yaw metric in layer `{layer}`"),
+            });
+        }
+        Some((t1, layer))
+    } else {
+        None
+    };
 
     let fmt_dec = |v: f64, prec: usize| -> String {
         let s = format!("{v:.prec$}");
@@ -259,10 +296,9 @@ pub fn build_partner_audit_bundle_with_options(
         }
     };
 
-    let scores_json: Vec<String> = input
-        .physics_scores
+    let scores_json: Vec<String> = scenarios
         .iter()
-        .map(|s| {
+        .map(|(s, id)| {
             format!(
                 r#"{{"ackermann_infeasible":{},"impossible_stop":{},"max_curvature_violation_inv_m":{},"max_friction_violation_mps2":{},"mu":{},"phantom_cornering":{},"stopping_distance_shortfall_m":{},"trajectory_id":"{}"}}"#,
                 s.ackermann_infeasible,
@@ -271,35 +307,34 @@ pub fn build_partner_audit_bundle_with_options(
                 fmt_dec(s.max_friction_violation_mps2, 6),
                 fmt_dec(s.mu, 4),
                 s.phantom_cornering,
-                fmt_dec(s.stopping_distance_shortfall_m, 6),
-                esc(&s.trajectory_id),
+                s.stopping_distance_shortfall_m.map_or_else(|| "null".to_owned(), |v| fmt_dec(v, 6)),
+                esc(id),
             )
         })
         .collect();
 
-    let probes_json: Vec<String> = input
-        .probe_reports
+    let probes_json: Vec<String> = probes
         .iter()
-        .map(|p| {
+        .map(|(p, layer, variable, unit)| {
             format!(
                 r#"{{"best_alpha":{},"held_out_r2":{},"held_out_rmse":{},"layer":"{}","shuffled_control_r2":{},"test_clips":{},"train_clips":{},"unit":"{}","variable":"{}"}}"#,
                 fmt_dec(p.best_alpha, 6),
                 fmt_dec(p.held_out_r2, 6),
                 fmt_dec(p.held_out_rmse, 6),
-                esc(&p.layer_name),
+                esc(layer),
                 fmt_dec(p.shuffled_control_r2, 6),
                 p.test_clips,
                 p.train_clips,
-                esc(&p.unit),
-                esc(&p.variable_name),
+                esc(unit),
+                esc(variable),
             )
         })
         .collect();
 
-    let t1_json = match &input.yaw_t1_report {
-        Some(t1) => format!(
+    let t1_json = match &yaw {
+        Some((t1, layer)) => format!(
             r#"{{"layer":"{}","normalized_residual":{},"verdict":"{:?}","yaw_delta_deg":{}}}"#,
-            esc(&t1.layer_name),
+            esc(layer),
             fmt_dec(t1.normalized_residual, 6),
             t1.verdict,
             fmt_dec(t1.yaw_delta_deg, 3)
@@ -344,12 +379,12 @@ pub fn build_partner_audit_bundle_with_options(
         mark_priv.join(",")
     );
 
-    let pilot_json = match &opts.pilot {
-        Some(p) => format!(
+    let pilot_json = match &pilot {
+        Some((p, verdict)) => format!(
             r#"{{"id":"{}","protocol_blake3":"{}","verdict":"{}"}}"#,
             esc(&p.id),
             esc(&p.protocol_blake3),
-            esc(&p.verdict)
+            esc(verdict)
         ),
         None => "null".to_owned(),
     };
@@ -422,58 +457,56 @@ pub fn build_partner_audit_bundle_with_options(
     md.push_str(&format!(
         "- Scenarios audited: **{total_scenarios}** | Impossible stops: **{impossible_stop_count}** | Phantom cornering: **{phantom_cornering_count}** | Ackermann infeasible: **{ackermann_infeasible_count}**\n\n"
     ));
-    if !input.physics_scores.is_empty() {
-        md.push_str("| Scenario | mu | Max Friction Viol (m/s^2) | Max Curv Viol (1/m) | Impossible Stop | Phantom Cornering |\n");
-        md.push_str("|---|---:|---:|---:|---|---|\n");
-        for s in &input.physics_scores {
+    if !scenarios.is_empty() {
+        md.push_str("| Scenario | mu | Max Friction Viol (m/s^2) | Max Curv Viol (1/m) | Impossible Stop | Phantom Cornering | Ackermann Infeasible | Stop Shortfall (m) |\n");
+        md.push_str("|---|---:|---:|---:|---|---|---|---:|\n");
+        for (s, id) in &scenarios {
             md.push_str(&format!(
-                "| `{}` | {:.2} | {:.4} | {:.4} | {} | {} |\n",
-                s.trajectory_id,
+                "| `{}` | {:.2} | {:.4} | {:.4} | {} | {} | {} | {} |\n",
+                id,
                 s.mu,
                 s.max_friction_violation_mps2,
                 s.max_curvature_violation_inv_m,
                 s.impossible_stop,
-                s.phantom_cornering
+                s.phantom_cornering,
+                s.ackermann_infeasible,
+                s.stopping_distance_shortfall_m
+                    .map_or_else(|| "n/a".to_owned(), |v| format!("{v:.4}"))
             ));
         }
         md.push('\n');
     }
 
-    if !input.probe_reports.is_empty() {
+    if !probes.is_empty() {
         md.push_str("## Latent Physics Decodability (Clip-Grouped SVD Ridge)\n\n");
         md.push_str("| Layer | Variable | Unit | Held-Out R^2 | RMSE | Shuffled Control R^2 |\n");
         md.push_str("|---|---|---|---:|---:|---:|\n");
-        for p in &input.probe_reports {
+        for (p, layer, variable, unit) in &probes {
             md.push_str(&format!(
                 "| `{}` | `{}` | `{}` | {:.4} | {:.4} | {:.4} |\n",
-                p.layer_name,
-                p.variable_name,
-                p.unit,
-                p.held_out_r2,
-                p.held_out_rmse,
-                p.shuffled_control_r2
+                layer, variable, unit, p.held_out_r2, p.held_out_rmse, p.shuffled_control_r2
             ));
         }
         md.push('\n');
     }
 
-    if let Some(t1) = &input.yaw_t1_report {
+    if let Some((t1, layer)) = &yaw {
         md.push_str("## Tail Hypothesis T1 (Local Yaw Equivariance)\n\n");
         md.push_str(&format!(
             "- Layer `{}` at `{:.1} deg`: normalized Procrustes residual = **{:.4}** (`{:?}`)\n\n",
-            t1.layer_name, t1.yaw_delta_deg, t1.normalized_residual, t1.verdict
+            layer, t1.yaw_delta_deg, t1.normalized_residual, t1.verdict
         ));
     }
 
-    if opts.pilot.is_some() || !clean_controls.is_empty() {
+    if pilot.is_some() || !clean_controls.is_empty() {
         md.push_str("## Pilot Pre-Registration & Controls\n\n");
-        if let Some(p) = &opts.pilot {
+        if let Some((p, verdict)) = &pilot {
             md.push_str(&format!(
                 "- **Pilot:** `{}` (`{}`) — verdict: `{}`\n",
-                p.id, p.protocol_blake3, p.verdict
+                p.id, p.protocol_blake3, verdict
             ));
         }
-        for (k, v) in &clean_controls {
+        for (k, v) in clean_controls.iter() {
             md.push_str(&format!("- **{k}:** `{v}`\n"));
         }
         md.push('\n');
@@ -560,24 +593,6 @@ pub fn write_bundle_to_dir(
     Ok(())
 }
 
-fn note_contains_private_pii(note: &str) -> bool {
-    let low = note.to_ascii_lowercase();
-    [
-        "gps=",
-        "gps:",
-        "gps_lat",
-        "gps_lon",
-        "latitude=",
-        "longitude=",
-        "exif",
-        "license_plate",
-        "raw_frame",
-        "image_base64",
-    ]
-    .iter()
-    .any(|tok| low.contains(tok))
-}
-
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -643,16 +658,9 @@ mod tests {
         assert!(bundle.json_body.contains("\"mark\":"));
     }
 
-    #[test]
-    fn export_audit_refuses_private_derived_tensor_518() {
+    fn private_probe_audit() -> PartnerAuditBundleInput {
         let wid = WeightId::from_hex_str(&"cd".repeat(32)).unwrap();
-        let mut meta = BTreeMap::new();
-        meta.insert("probe_weights".to_owned(), "[0.11, -0.22, 0.33]".to_owned());
-        meta.insert("latent".to_owned(), "[1.2, 3.4]".to_owned());
-        meta.insert("delta_z".to_owned(), "[0.05, -0.05]".to_owned());
-        meta.insert("stratum".to_owned(), "highway".to_owned());
-
-        let unredacted = PartnerAuditBundleInput {
+        PartnerAuditBundleInput {
             model_id: "badas-3.0".to_owned(),
             model_weight_id: wid,
             license_id: "Apache-2.0".to_owned(),
@@ -675,11 +683,21 @@ mod tests {
             }],
             yaw_t1_report: None,
             linked_patch_ids: Vec::new(),
-            metadata: meta,
+            metadata: BTreeMap::new(),
             contains_raw_frames: false,
             contains_derived_tensors: false,
             redact_private: false,
-        };
+        }
+    }
+
+    #[test]
+    fn export_audit_refuses_private_derived_tensor_518() {
+        let mut unredacted = private_probe_audit();
+        let meta = &mut unredacted.metadata;
+        meta.insert("probe_weights".to_owned(), "[0.11, -0.22, 0.33]".to_owned());
+        meta.insert("latent".to_owned(), "[1.2, 3.4]".to_owned());
+        meta.insert("delta_z".to_owned(), "[0.05, -0.05]".to_owned());
+        meta.insert("stratum".to_owned(), "highway".to_owned());
         let err = build_partner_audit_bundle(&unredacted).unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-518");
         assert!(err.to_string().contains("private-derived-tensor"));
@@ -695,6 +713,170 @@ mod tests {
         assert!(bundle.json_body.contains("\"private:dashcam\""));
         assert!(!bundle.json_body.contains("0.11"));
         assert!(!bundle.json_body.contains("1.2"));
+    }
+
+    fn private_pilot() -> ExportDoorOptions {
+        ExportDoorOptions {
+            pilot: Some(ExportPilotSummary {
+                id: "PILOT-WMPROBE-01".to_owned(),
+                protocol_blake3: "ab".repeat(32),
+                verdict: "registered".to_owned(),
+            }),
+            ..ExportDoorOptions::default()
+        }
+    }
+
+    #[test]
+    fn export_audit_distinguishes_unreported_and_measured_shortfall() {
+        use crate::{
+            STANDARD_GRAVITY_MPS2, VehicleKinematics, audit_trajectory, sample_circular_arc,
+        };
+
+        let mut input = private_probe_audit();
+        let score = audit_trajectory(
+            "arc",
+            &sample_circular_arc(30.0, 5.0, 0.1, 8),
+            &VehicleKinematics::passenger_car(),
+            0.85,
+            STANDARD_GRAVITY_MPS2,
+        )
+        .unwrap();
+        let mut reported = ExportPhysicsScenario::from(&score);
+        input.physics_scores.push(score);
+        let measured = build_partner_audit_bundle(&input).unwrap();
+        assert!(
+            measured
+                .json_body
+                .contains("\"stopping_distance_shortfall_m\":0.000000")
+        );
+        assert!(measured.markdown_report.contains("| 0.0000 |\n"));
+        reported.stopping_distance_shortfall_m = None;
+        let mut opts = ExportDoorOptions {
+            reported_scenarios: vec![reported],
+            ..ExportDoorOptions::default()
+        };
+        let err = build_partner_audit_bundle_with_options(&input, &opts).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-512");
+        input.physics_scores.clear();
+        let missing = build_partner_audit_bundle_with_options(&input, &opts).unwrap();
+        assert!(
+            missing
+                .json_body
+                .contains("\"stopping_distance_shortfall_m\":null")
+        );
+        assert!(missing.markdown_report.contains("| n/a |\n"));
+        assert_ne!(missing.bundle_digest_hex, measured.bundle_digest_hex);
+        for value in [f64::NAN, f64::INFINITY, -1.0] {
+            opts.reported_scenarios[0].stopping_distance_shortfall_m = Some(value);
+            let err = build_partner_audit_bundle_with_options(&input, &opts).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-512");
+        }
+    }
+
+    #[test]
+    fn export_audit_private_labels_are_screened_once_for_both_formats() {
+        use crate::{
+            STANDARD_GRAVITY_MPS2, VehicleKinematics, audit_trajectory, sample_circular_arc,
+        };
+
+        let mut clean = private_probe_audit();
+        clean.physics_scores.push(
+            audit_trajectory(
+                "bend",
+                &sample_circular_arc(30.0, 5.0, 0.1, 8),
+                &VehicleKinematics::passenger_car(),
+                0.85,
+                STANDARD_GRAVITY_MPS2,
+            )
+            .unwrap(),
+        );
+        clean.yaw_t1_report = Some(YawEquivarianceReport {
+            layer_name: "blocks.1".to_owned(),
+            yaw_delta_deg: 2.0,
+            normalized_residual: 0.04,
+            verdict: crate::TailHypothesisVerdict::Promote,
+        });
+        let safe = build_partner_audit_bundle_with_options(&clean, &private_pilot()).unwrap();
+        assert!(safe.json_body.contains("\"unit\":\"m/s\""));
+        assert!(safe.markdown_report.contains("m/s"));
+        assert!(!safe.json_body.contains("<redacted"));
+        for field in ["scenario", "layer", "variable", "unit", "yaw", "verdict"] {
+            let mut input = clean.clone();
+            let mut opts = private_pilot();
+            let label = match field {
+                "scenario" => &mut input.physics_scores[0].trajectory_id,
+                "layer" => &mut input.probe_reports[0].layer_name,
+                "variable" => &mut input.probe_reports[0].variable_name,
+                "unit" => &mut input.probe_reports[0].unit,
+                "yaw" => &mut input.yaw_t1_report.as_mut().unwrap().layer_name,
+                _ => &mut opts.pilot.as_mut().unwrap().verdict,
+            };
+            *label = if field == "verdict" {
+                "review GPS=private-sentinel".to_owned()
+            } else {
+                "/home/private-sentinel/clip".to_owned()
+            };
+            let err = build_partner_audit_bundle_with_options(&input, &opts).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-518", "{field}");
+            assert!(!err.to_string().contains("private-sentinel"));
+            input.redact_private = true;
+            let bundle = build_partner_audit_bundle_with_options(&input, &opts).unwrap();
+            assert_eq!(bundle.mark, safe.mark);
+            assert!(bundle.json_body.contains("\"held_out_r2\":0.850000"));
+            for text in [&bundle.json_body, &bundle.markdown_report] {
+                assert!(text.contains("<redacted:b3:"), "{field}");
+                assert!(!text.contains("private-sentinel"), "{field}");
+            }
+            let again = build_partner_audit_bundle_with_options(&input, &opts).unwrap();
+            assert_eq!(bundle, again);
+        }
+    }
+
+    #[test]
+    fn export_audit_private_identity_cannot_be_relabelled_by_redaction() {
+        for field in [
+            "model",
+            "licence",
+            "namespace",
+            "patch",
+            "pilot",
+            "protocol",
+        ] {
+            let mut input = private_probe_audit();
+            let mut opts = private_pilot();
+            let path = "/mnt/private-sentinel/record".to_owned();
+            match field {
+                "model" => input.model_id = path,
+                "licence" => input.license_id = path,
+                "namespace" => input.dataset_scope = DatasetScope::Private(path),
+                "patch" => input.linked_patch_ids.push(path),
+                "pilot" => opts.pilot.as_mut().unwrap().id = path,
+                _ => opts.pilot.as_mut().unwrap().protocol_blake3 = path,
+            }
+            for redact in [false, true] {
+                input.redact_private = redact;
+                let err = build_partner_audit_bundle_with_options(&input, &opts).unwrap_err();
+                assert_eq!(err.refusal_code(), "FROB-REF-518", "{field}");
+                assert!(!err.to_string().contains("private-sentinel"));
+            }
+            opts.execution_authorized = true;
+            let err = build_partner_audit_bundle_with_options(&input, &opts).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-512");
+        }
+    }
+
+    #[test]
+    fn export_audit_private_text_rules_leave_public_and_synthetic_reports_unchanged() {
+        for scope in [DatasetScope::Public, DatasetScope::Synthetic] {
+            let mut input = private_probe_audit();
+            input.dataset_scope = scope;
+            input.probe_reports[0].layer_name = "/tmp/synthetic-label".to_owned();
+            let before = build_partner_audit_bundle(&input).unwrap();
+            assert!(before.json_body.contains("/tmp/synthetic-label"));
+            assert!(before.markdown_report.contains("/tmp/synthetic-label"));
+            input.redact_private = true;
+            assert_eq!(build_partner_audit_bundle(&input).unwrap(), before);
+        }
     }
 
     #[test]

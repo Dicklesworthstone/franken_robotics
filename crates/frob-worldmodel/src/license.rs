@@ -1896,6 +1896,56 @@ const FORBIDDEN_DERIVED_TENSOR_KEYS: &[&str] = &[
     "probe_weights",
 ];
 
+/// Private audit strings can carry a host path or identifying text even in
+/// fields that are normally short labels. Do not classify units like m/s or
+/// model IDs like org/model as absolute paths.
+pub(crate) fn private_text_category(text: &str) -> Option<&'static str> {
+    if looks_like_host_path(text)
+        || text
+            .split(|c: char| c.is_whitespace() || matches!(c, '=' | '"' | '\'' | '(' | '['))
+            .any(|part| part.starts_with('/') || part.starts_with(r"\\"))
+    {
+        return Some("private-host-path");
+    }
+    let low = text.to_ascii_lowercase();
+    [
+        "gps=",
+        "gps:",
+        "gps_lat",
+        "gps_lon",
+        "latitude=",
+        "longitude=",
+        "exif",
+        "license_plate",
+        "raw_frame",
+        "image_base64",
+    ]
+    .iter()
+    .any(|tok| low.contains(tok))
+    .then_some("private-pii-field")
+}
+
+fn private_key_category(key: &str) -> Option<&'static str> {
+    if let Some(category) = private_text_category(key) {
+        return Some(category);
+    }
+    let lower = key.to_ascii_lowercase();
+    if matches!(lower.as_str(), "lat" | "lon")
+        || FORBIDDEN_PRIVATE_KEYS
+            .iter()
+            .any(|&bad| lower.contains(bad))
+    {
+        Some("private-pii-field")
+    } else if FORBIDDEN_DERIVED_TENSOR_KEYS
+        .iter()
+        .any(|&bad| lower.contains(bad))
+    {
+        Some("private-derived-tensor")
+    } else {
+        None
+    }
+}
+
 /// Inspect a map of metadata fields for `private:*` privacy violations (`FROB-REF-518`).
 ///
 /// Crucially, the returned `WorldModelError::PrivacyFrameLeak` NEVER echoes the offending
@@ -1915,29 +1965,11 @@ pub fn enforce_privacy_quarantine(
         });
     }
     for (k, v) in metadata {
-        let lower_k = k.to_ascii_lowercase();
-        if FORBIDDEN_PRIVATE_KEYS
-            .iter()
-            .any(|&bad| lower_k == bad || lower_k.contains(bad))
-        {
+        if let Some(category) = private_key_category(k).or_else(|| private_text_category(v)) {
+            // Map keys are data too. Never interpolate them into a refusal.
             return Err(WorldModelError::PrivacyFrameLeak {
-                pointer: format!("/export/metadata/{k}"),
-                category: "private-pii-field".to_owned(),
-            });
-        }
-        if FORBIDDEN_DERIVED_TENSOR_KEYS
-            .iter()
-            .any(|&bad| lower_k == bad || lower_k.contains(bad))
-        {
-            return Err(WorldModelError::PrivacyFrameLeak {
-                pointer: format!("/export/metadata/{k}"),
-                category: "private-derived-tensor".to_owned(),
-            });
-        }
-        if looks_like_host_path(v) {
-            return Err(WorldModelError::PrivacyFrameLeak {
-                pointer: format!("/export/metadata/{k}"),
-                category: "private-host-path".to_owned(),
+                pointer: "/export/redaction".to_owned(),
+                category: category.to_owned(),
             });
         }
     }
@@ -1950,29 +1982,29 @@ pub fn enforce_privacy_quarantine(
 pub fn redact_private_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for (k, v) in metadata {
-        let lower_k = k.to_ascii_lowercase();
-        if FORBIDDEN_PRIVATE_KEYS
-            .iter()
-            .any(|&bad| lower_k == bad || lower_k.contains(bad))
-        {
-            continue;
-        }
-        if FORBIDDEN_DERIVED_TENSOR_KEYS
-            .iter()
-            .any(|&bad| lower_k == bad || lower_k.contains(bad))
-        {
-            let d_hex = domain_hash_hex("frob.wm.redacted_tensor/1", v.as_bytes());
-            out.insert(k.clone(), format!("<redacted-tensor:b3:{}>", &d_hex[..16]));
-            continue;
-        }
-        if looks_like_host_path(v) {
-            let d_hex = domain_hash_hex("frob.wm.redacted_path/1", v.as_bytes());
-            out.insert(k.clone(), format!("<redacted:b3:{}>", &d_hex[..16]));
-        } else {
-            out.insert(k.clone(), v.clone());
-        }
+        let value = match private_key_category(k) {
+            Some("private-derived-tensor") => {
+                let d_hex = domain_hash_hex("frob.wm.redacted_tensor/1", v.as_bytes());
+                format!("<redacted-tensor:b3:{}>", &d_hex[..16])
+            }
+            Some(_) => continue,
+            None => match private_text_category(v) {
+                Some("private-host-path") => {
+                    let d_hex = domain_hash_hex("frob.wm.redacted_path/1", v.as_bytes());
+                    format!("<redacted:b3:{}>", &d_hex[..16])
+                }
+                Some(_) => redact_private_text(v),
+                None => v.clone(),
+            },
+        };
+        out.insert(k.clone(), value);
     }
     out
+}
+
+pub(crate) fn redact_private_text(text: &str) -> String {
+    let d_hex = domain_hash_hex("frob.wm.redacted_note/1", text.as_bytes());
+    format!("<redacted:b3:{}>", &d_hex[..16])
 }
 
 fn is_safe_bundle_relative_path(rel_name: &str) -> bool {
@@ -2354,6 +2386,30 @@ mod tests {
         assert_eq!(err2.refusal_code(), "FROB-REF-518");
         assert!(!err2.to_string().contains("37.774929"));
         assert!(!err2.to_string().contains("/Users/secret"));
+    }
+
+    #[test]
+    fn privacy_guard_never_echoes_private_keys_or_keeps_their_values() {
+        let private = DatasetScope::Private("dashcam".to_owned());
+        for key in [
+            "/Users/private-sentinel/clip",
+            "GPS=private-sentinel",
+            "head_weights:/home/private-sentinel/clip",
+            "lat",
+            "lon",
+        ] {
+            let fields = BTreeMap::from([
+                (key.to_owned(), "private-value".to_owned()),
+                ("latency_ms".to_owned(), "42".to_owned()),
+            ]);
+            let err = enforce_privacy_quarantine(&private, &fields, false).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-518");
+            assert!(!err.to_string().contains("private-sentinel"));
+            assert!(!err.to_string().contains("private-value"));
+            let safe = redact_private_metadata(&fields);
+            assert_eq!(safe.len(), 1);
+            assert_eq!(safe["latency_ms"], "42");
+        }
     }
 
     #[test]

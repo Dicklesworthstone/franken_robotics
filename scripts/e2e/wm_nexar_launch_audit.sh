@@ -7,7 +7,7 @@
 #   - audit: executes wm.audit-physics across all 12 Euro NCAP/split-mu scenarios
 #   - probe: executes wm.probe-latent --protocol PILOT-WMPROBE-01.md --split-by drive
 #   - controls: verifies temporal metamorphic vs scene-context classification and leaky-split refusal
-#   - export: executes wm.export-audit (frob.nexar.audit/1), verifying mark/pilot/controls,
+#   - export: round-trips both live results through wm.export-audit, verifying mark/pilot/controls,
 #             private-derived-tensor FROB-REF-518 refusal, and door-order 512-before-518 check
 #   - tier: runs frob-worldmodel unit suite and registered GATE-WM-01 M0 mutation control NC-0430
 #
@@ -296,6 +296,41 @@ def main():
         res = doc.get("result", doc)
         rep = res["reports"][0]
         print(f"{rep['held_out_r2']} {rep['shuffled_control_r2']}")
+    elif cmd == "check-measured":
+        out_dir = Path(sys.argv[3])
+        physics = json.loads(Path(sys.argv[4]).read_bytes())["result"]
+        probes = json.loads(Path(sys.argv[5]).read_bytes())["result"]["reports"]
+        raw = (out_dir / "audit.json").read_bytes()
+        exported = json.loads(raw)
+        md = (out_dir / "REPORT.md").read_text(encoding="utf-8")
+        digest = domain_b3("frob.nexar.audit/1", raw)
+        assert (out_dir / "manifest.b3").read_text(encoding="utf-8") == f"b3:{digest}  audit.json\n"
+        assert f"`b3:{digest}`" in md
+        for flag in ("execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"):
+            assert exported["authorization"][flag] is False
+        summary = exported["physics_lawfulness_summary"]
+        assert summary["total_scenarios"] == physics["scenario_count"] == 12
+        assert len(summary["scenarios"]) == len(physics["scenarios"]) == 12
+        flags = ("impossible_stop", "phantom_cornering", "ackermann_infeasible")
+        for flag in flags:
+            count = sum(row[flag] for row in physics["scenarios"])
+            assert summary[flag + "_count"] == physics[flag + "_count"] == count
+        for row, src in zip(summary["scenarios"], physics["scenarios"]):
+            assert row["trajectory_id"] == src["id"] and f"| `{src['id']}` |" in md
+            assert row["stopping_distance_shortfall_m"] is None
+            assert abs(row["mu"] - src["mu"]) <= 5.01e-5
+            for key in ("max_friction_violation_mps2", "max_curvature_violation_inv_m"):
+                assert abs(row[key] - src[key]) <= 5.01e-7, (key, row, src)
+            for flag in flags:
+                assert row[flag] is src[flag], (flag, row, src)
+        matrix = exported["latent_decodability_matrix"]
+        assert len(matrix) == len(probes) > 0
+        for row, src in zip(matrix, probes):
+            for key in ("layer", "variable", "unit", "test_clips", "train_clips"):
+                assert row[key] == src[key], (key, row, src)
+            for key in ("best_alpha", "held_out_r2", "held_out_rmse", "shuffled_control_r2"):
+                assert abs(row[key] - src[key]) <= 5.01e-7, (key, row, src)
+        print("MEASURED_OK")
     elif cmd == "check-export":
         out_dir = Path(sys.argv[3])
         audit_json = json.loads((out_dir / "audit.json").read_text(encoding="utf-8"))
@@ -303,8 +338,13 @@ def main():
         assert audit_json["authorization"]["execution_authorized"] is False
         assert "private:dashcam" in audit_json["mark"]["private_namespaces"]
         assert audit_json["pilot"]["id"] == "PILOT-WMPROBE-01"
+        source = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8"))
+        rows = audit_json["latent_decodability_matrix"]
+        assert len(rows) == 1 and rows == source["probe_reports"], rows
         assert "0.11" not in (out_dir / "audit.json").read_text(encoding="utf-8")
         report_md = (out_dir / "REPORT.md").read_text(encoding="utf-8")
+        assert "## Latent Physics Decodability" in report_md
+        assert "| `pool` | `v` | `m/s` | 0.9900 | 0.0200 | 0.0100 |" in report_md
         assert "## Pilot Pre-Registration & Controls" in report_md, report_md
         assert "PILOT-WMPROBE-01" in report_md, report_md
         assert "## Lineage Notes" in report_md, report_md
@@ -399,7 +439,8 @@ e2e_step "audit" "Verify wm.audit-physics across all 12 Euro NCAP/split-mu scena
 e2e_cmd --name "wm02_audit" -- \
   "${FROB_BIN}" wm audit-physics "${MODEL_DIR}" --clips "${SUITE}" --key wm02-aud-1 --json
 e2e_assert_eq "wm02_audit_exit" "${E2E_LAST_EXIT}" "0"
-AUDIT_VALS="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-audit "${E2E_LAST_STDOUT}")"
+AUDIT_JSON="${E2E_LAST_STDOUT}"
+AUDIT_VALS="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-audit "${AUDIT_JSON}")"
 S02_FRIC="$(printf '%s' "${AUDIT_VALS}" | awk '{print $1}')"
 S04_FRIC="$(printf '%s' "${AUDIT_VALS}" | awk '{print $2}')"
 S06_CURV="$(printf '%s' "${AUDIT_VALS}" | awk '{print $3}')"
@@ -417,7 +458,8 @@ e2e_cmd --name "wm02_probe_clean" -- \
   --split-by drive --controls random-init,baselines,metamorphic \
   --key wm02-prb-1 --json
 e2e_assert_eq "wm02_probe_clean_exit" "${E2E_LAST_EXIT}" "0"
-PROBE_VALS="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-probe "${E2E_LAST_STDOUT}")"
+PROBE_JSON="${E2E_LAST_STDOUT}"
+PROBE_VALS="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-probe "${PROBE_JSON}")"
 HELD_R2="$(printf '%s' "${PROBE_VALS}" | awk '{print $1}')"
 SHUF_R2="$(printf '%s' "${PROBE_VALS}" | awk '{print $2}')"
 e2e_assert_num "wm02_probe_held_out_r2" "${HELD_R2}" ">=" "0.95" "r2"
@@ -448,12 +490,20 @@ e2e_assert_eq "probe_controls_tests_exit" "${E2E_LAST_EXIT}" "0"
 # Step 5: export
 # ---------------------------------------------------------------------------
 e2e_step "export" "Verify frob.nexar.audit/1 redacted export, private-derived-tensor 518, and door-order 512"
+e2e_cmd --name "wm02_export_measured" -- \
+  "${FROB_BIN}" wm export-audit "${MODEL_DIR}" \
+  --audit "${AUDIT_JSON}" --probe "${PROBE_JSON}" --out "${WORK}/out_measured" \
+  --key wm02-exp-measured --json
+e2e_assert_eq "wm02_export_measured_exit" "${E2E_LAST_EXIT}" "0"
+MEASURED_CHK="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-measured "${WORK}/out_measured" "${AUDIT_JSON}" "${PROBE_JSON}")"
+e2e_assert_eq "wm02_export_measured_integrity" "${MEASURED_CHK}" "MEASURED_OK"
+
 e2e_cmd --name "wm02_export_redacted" -- \
   "${FROB_BIN}" wm export-audit "${MODEL_DIR}" \
   --audit "${WORK}/audit_private.json" --out "${WORK}/out_redacted" --redact-private \
   --key wm02-exp-1 --json
 e2e_assert_eq "wm02_export_redacted_exit" "${E2E_LAST_EXIT}" "0"
-EXPORT_CHK="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-export "${WORK}/out_redacted")"
+EXPORT_CHK="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-export "${WORK}/out_redacted" "${WORK}/audit_private.json")"
 e2e_assert_eq "wm02_export_integrity" "${EXPORT_CHK}" "EXPORT_OK"
 
 e2e_expect_refusal "FROB-REF-518" 3 -- \

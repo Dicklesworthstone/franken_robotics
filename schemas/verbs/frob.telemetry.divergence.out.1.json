@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.telemetry.divergence.out/1",
+  "$comment": "BD-206 and N29a-20. The synthetic example illustrates a comparison without replay.",
+  "$defs": {
+    "index": {"type": "integer", "minimum": 0},
+    "pair": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/index"}},
+    "name": {"type": "string", "minLength": 1},
+    "run": {"type": "string", "pattern": "^r:[0-9a-f]{4,64}$"},
+    "state": {
+      "type": "object",
+      "required": ["resolution", "tick", "interval"],
+      "properties": {
+        "resolution": {"enum": ["tick", "interval"]},
+        "tick": {"type": ["integer", "null"], "minimum": 0},
+        "interval": {"anyOf": [{"$ref": "#/$defs/pair"}, {"type": "null"}]},
+        "substep": {"$ref": "#/$defs/index"},
+        "stage": {"$ref": "#/$defs/name"},
+        "kernel": {"$ref": "#/$defs/name"},
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "unit", "a", "b"],
+            "properties": {
+              "name": {"$ref": "#/$defs/name"},
+              "unit": {"type": "string"},
+              "a": {"type": "number"},
+              "b": {"type": "number"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "if": {"properties": {"resolution": {"const": "tick"}}},
+      "then": {
+        "required": ["substep", "stage", "kernel", "variables"],
+        "properties": {"tick": {"$ref": "#/$defs/index"}, "interval": {"type": "null"}}
+      },
+      "else": {"properties": {"tick": {"type": "null"}, "interval": {"$ref": "#/$defs/pair"}}},
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "required": ["a", "b", "mode", "compared", "agree", "first_state_divergence", "first_decision_divergence", "order_of_departure", "coverage_gaps", "frontier", "caveat"],
+  "properties": {
+    "a": {"$ref": "#/$defs/run"},
+    "b": {"$ref": "#/$defs/run"},
+    "mode": {"enum": ["exact", "tolerance"]},
+    "compared": {
+      "type": "object",
+      "required": ["ticks", "variables", "unpaired"],
+      "properties": {
+        "ticks": {"$ref": "#/$defs/pair"},
+        "variables": {"$ref": "#/$defs/index"},
+        "unpaired": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+      },
+      "additionalProperties": false
+    },
+    "agree": {"type": "boolean"},
+    "first_state_divergence": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/state"}]},
+    "first_decision_divergence": {
+      "type": ["null", "object"],
+      "required": ["tick", "what", "a", "b"],
+      "properties": {
+        "tick": {"$ref": "#/$defs/index"},
+        "what": {"$ref": "#/$defs/name"},
+        "a": {},
+        "b": {}
+      },
+      "additionalProperties": false
+    },
+    "order_of_departure": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["class", "tick"],
+        "properties": {"class": {"$ref": "#/$defs/name"}, "tick": {"$ref": "#/$defs/index"}},
+        "additionalProperties": false
+      }
+    },
+    "coverage_gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "run", "reason"],
+        "properties": {
+          "from": {"$ref": "#/$defs/index"},
+          "to": {"$ref": "#/$defs/index"},
+          "run": {"$ref": "#/$defs/run"},
+          "reason": {"$ref": "#/$defs/name"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "unresolved": {
+      "type": "object",
+      "required": ["interval", "bounds", "reason"],
+      "properties": {
+        "interval": {"$ref": "#/$defs/pair"},
+        "bounds": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2},
+        "reason": {"$ref": "#/$defs/name"}
+      },
+      "additionalProperties": false
+    },
+    "frontier": {"$ref": "#/$defs/pair"},
+    "caveat": {"const": "This is where the two computations part. It is not a statement about cause, and the order in which solver stages report residuals is not evidence of a first physical cause."}
+  },
+  "allOf": [
+    {
+      "if": {"required": ["unresolved"]},
+      "then": {"properties": {"agree": {"const": false}, "first_state_divergence": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"agree": {"const": true}}},
+      "then": {
+        "properties": {
+          "first_state_divergence": {"type": "null"},
+          "first_decision_divergence": {"type": "null"},
+          "order_of_departure": {"maxItems": 0},
+          "coverage_gaps": {"maxItems": 0}
+        }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "a": "r:19e2",
+      "b": "r:5c11",
+      "mode": "tolerance",
+      "compared": {"ticks": [0, 7], "variables": 2, "unpaired": []},
+      "agree": false,
+      "first_state_divergence": null,
+      "first_decision_divergence": null,
+      "order_of_departure": [],
+      "coverage_gaps": [],
+      "unresolved": {"interval": [0, 7], "bounds": [0.6, 1.4], "reason": "Replay disabled"},
+      "frontier": [2, 3],
+      "caveat": "This is where the two computations part. It is not a statement about cause, and the order in which solver stages report residuals is not evidence of a first physical cause."
+    }
+  ]
+}

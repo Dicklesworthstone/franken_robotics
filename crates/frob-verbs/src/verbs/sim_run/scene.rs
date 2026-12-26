@@ -4,16 +4,27 @@
 #[path = "scene_tests.rs"]
 mod tests;
 
+#[path = "trace.rs"]
+mod trace;
+pub(in crate::handlers) use trace::{
+    Restored, reconstruct_scene_kernel, replay_for_export, source_row,
+};
+
+use std::borrow::Cow;
 use std::collections::VecDeque;
 #[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use frob_chronicle::m0::{self, SceneManifest};
+use frob_chronicle::replay::{RetainedDesign, SceneSource};
+use frob_core::canon::CanonicalBytes;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::stack::BUILT_UNDER;
-use frob_fsim::referee::profile::{ContactProfile, ContactProfiles, ProfileRow};
+#[cfg(test)]
+use frob_fsim::referee::profile::ContactProfile;
+use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
 use frob_fsim::referee::scene::{
     FLOOR_PRIORITY, FrictionSource, GroundFriction, LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S,
     SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions, SceneRobot,
@@ -40,6 +51,8 @@ const SUPPORT_WINDOW_S: f64 = 0.5;
 struct CheckedScene {
     design: String,
     document: Tree,
+    retained: Option<RetainedDesign>,
+    is_mjcf: bool,
     name: String,
     model_id: String,
     pin: String,
@@ -114,71 +127,38 @@ fn prepare_at(
     let robot = SceneRobot::ALL.into_iter().find(|r| r.as_str() == design);
     let floor = string("scene").map(floor_friction).transpose()?;
     let hold = string("hold");
-    let profile = &contact_profile(string("contact_profile"))?.profile;
-    let (name, model, document, prepared) = match robot {
-        Some(robot) => {
-            let (file, is_mjcf) = robot.file();
-            let model = object([
-                ("file", text(hash_blob(file.as_bytes()))),
-                ("format", text(if is_mjcf { "mjcf" } else { "urdf" })),
-            ]);
-            let prepared = prepare(file, is_mjcf, robot == SceneRobot::G1, floor, hold, profile)?;
-            (design.to_owned(), model, Tree::Null, prepared)
-        }
+    let options = SceneOptions {
+        profile: contact_profile(string("contact_profile"))?.profile.clone(),
+        ..SceneOptions::default()
+    };
+    let (input, document) = match robot {
+        Some(robot) => (RobotInput::catalog(robot)?, Tree::Null),
         None => {
             let opened = design::open(root, design, "design")?;
             let document = design::metadata(&opened)?;
-            let id = opened.design.id().map_err(design::refuse)?;
-            let (file_hash, format, prepared) = if let Some(file) = opened.external {
-                // The document keeps the surroundings. A named world replaces
-                // them only in the scene used for this particular run.
-                let supplied = floor.is_some();
-                let options = SceneOptions {
-                    profile: profile.clone(),
-                    ..SceneOptions::default()
-                };
-                let scene = file
-                    .source
-                    .load(supplied, &file.assets, &options)
-                    .map_err(|e| bad_input("design", &e, "a robot the referee can load"))?;
-                (
-                    hash_blob(file.source.xml(supplied).as_bytes()),
-                    file.source.format,
-                    prepare_loaded(scene, false, floor, hold)?,
-                )
-            } else {
-                let robot = opened.design.compile(true).map_err(design::refuse)?;
-                let xml = robot
-                    .mjcf()
-                    .map_err(|e| bad_input("design", &e, "a physical model"))?;
-                let prepared = prepare(
-                    &xml,
-                    true,
-                    true,
-                    Some(floor.unwrap_or(FLOOR_FRICTION)),
-                    hold,
-                    profile,
-                )?;
-                (hash_blob(xml.as_bytes()), "mjcf", prepared)
-            };
-            let model = object([
-                ("file", text(file_hash)),
-                ("format", text(format)),
-                ("design_id", text(id)),
-            ]);
-            (format!("file:{file_hash}"), model, document, prepared)
+            (RobotInput::document(opened, floor.is_some())?, document)
         }
     };
-    let model_id = format!(
-        "m:{}",
-        hash_blob(model.to_canonical().map_err(unmapped)?.as_bytes())
-    );
     let Prepared {
         mut scene,
         control,
         ground,
         servos,
-    } = prepared;
+    } = input.prepare(floor, hold, &options)?;
+    let RobotInput {
+        name,
+        model_id,
+        is_mjcf,
+        body,
+        canonical,
+    } = input;
+    let retained = canonical.map(|document| RetainedDesign {
+        document,
+        meshes: match body {
+            Body::External(file) => file.assets,
+            Body::Xml { .. } => Default::default(),
+        },
+    });
 
     let facts = scene.facts().clone();
     // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
@@ -240,6 +220,8 @@ fn prepare_at(
     Ok(SceneOrReplay::Checked(Box::new(CheckedScene {
         design: design.to_owned(),
         document,
+        retained,
+        is_mjcf,
         name,
         model_id,
         pin,
@@ -272,6 +254,8 @@ fn finish_scene(
     let CheckedScene {
         design,
         document,
+        retained,
+        is_mjcf,
         name,
         model_id,
         pin,
@@ -530,6 +514,12 @@ fn finish_scene(
     argv.push("--json");
     let argv = argv.into_iter().map(text).collect();
     let produced = Produced {
+        source: Some(SceneSource {
+            design: &name,
+            retained: retained.as_ref(),
+            is_mjcf,
+            hold: hold.as_deref(),
+        }),
         trace,
         end_ms: m0::unix_ms(),
         steps: completed,
@@ -679,6 +669,127 @@ fn floor_friction(scene: &str) -> Result<f64, HandlerFault> {
         })
 }
 
+enum Body {
+    Xml {
+        text: Cow<'static, str>,
+        stands: bool,
+    },
+    External(Box<design::External>),
+}
+
+/// Run and replay derive both the model identity and scene from the same
+/// in-memory input. A file could change between two opens. A design may
+/// change without changing its compiled XML (for example a contact edit).
+struct RobotInput {
+    name: String,
+    model_id: String,
+    is_mjcf: bool,
+    body: Body,
+    canonical: Option<CanonicalBytes>,
+}
+
+fn model_identity(hash: Blake3, mjcf: bool, id: Option<String>) -> Result<String, HandlerFault> {
+    let mut fields = vec![
+        ("file".into(), text(hash)),
+        ("format".into(), text(if mjcf { "mjcf" } else { "urdf" })),
+    ];
+    if let Some(id) = id {
+        fields.push(("design_id".into(), text(id)));
+    }
+    let bytes = Tree::Obj(fields).to_canonical().map_err(unmapped)?;
+    Ok(format!("m:{}", hash_blob(bytes.as_bytes())))
+}
+
+impl RobotInput {
+    fn catalog(robot: SceneRobot) -> Result<Self, HandlerFault> {
+        let (xml, is_mjcf) = robot.file();
+        Ok(Self {
+            name: robot.as_str().to_owned(),
+            model_id: model_identity(hash_blob(xml.as_bytes()), is_mjcf, None)?,
+            is_mjcf,
+            body: Body::Xml {
+                text: Cow::Borrowed(xml),
+                stands: robot == SceneRobot::G1,
+            },
+            canonical: None,
+        })
+    }
+
+    /// Prior to RC2-10 the model identity bound only file bytes and format.
+    fn legacy(xml: String, is_mjcf: bool) -> Result<Self, HandlerFault> {
+        let hash = hash_blob(xml.as_bytes());
+        Ok(Self {
+            name: format!("file:{hash}"),
+            model_id: model_identity(hash, is_mjcf, None)?,
+            is_mjcf,
+            body: Body::Xml {
+                text: Cow::Owned(xml),
+                stands: false,
+            },
+            canonical: None,
+        })
+    }
+
+    fn document(opened: design::Opened, world_supplied: bool) -> Result<Self, HandlerFault> {
+        let id = opened.design.id().map_err(design::refuse)?;
+        let canonical = opened.design.canonical_bytes().map_err(design::refuse)?;
+        let (hash, is_mjcf, body) = if let Some(file) = opened.external {
+            // The retained document includes any native surroundings. When a
+            // named world replaces them, hash exactly the XML used by the solve.
+            (
+                hash_blob(file.source.xml(world_supplied).as_bytes()),
+                file.source.format == "mjcf",
+                Body::External(Box::new(file)),
+            )
+        } else {
+            let xml = opened
+                .design
+                .compile(true)
+                .map_err(design::refuse)?
+                .mjcf()
+                .map_err(|e| bad_input("design", &e, "a physical model"))?;
+            (
+                hash_blob(xml.as_bytes()),
+                true,
+                Body::Xml {
+                    text: Cow::Owned(xml),
+                    stands: true,
+                },
+            )
+        };
+        Ok(Self {
+            name: format!("file:{hash}"),
+            model_id: model_identity(hash, is_mjcf, Some(id.to_string()))?,
+            is_mjcf,
+            body,
+            canonical: Some(canonical),
+        })
+    }
+
+    fn prepare(
+        &self,
+        floor: Option<f64>,
+        hold: Option<&str>,
+        options: &SceneOptions,
+    ) -> Result<Prepared, HandlerFault> {
+        match &self.body {
+            Body::Xml { text, stands } => {
+                // A compiled family includes the rated payload and, absent a
+                // selected world, stands on a flat surface with default friction.
+                let floor = floor.or_else(|| self.canonical.is_some().then_some(FLOOR_FRICTION));
+                prepare_with_options(text, self.is_mjcf, *stands, floor, hold, options)
+            }
+            Body::External(file) => {
+                let scene = file
+                    .source
+                    .load(floor.is_some(), &file.assets, options)
+                    .map_err(|e| bad_input("design", &e, "a robot the referee can load"))?;
+                prepare_loaded(scene, false, floor, hold)
+            }
+        }
+    }
+}
+
 /// A scene in its starting pose, and the constant control that goes with it.
 struct Prepared {
     scene: RefereeScene,
@@ -689,6 +800,7 @@ struct Prepared {
     servos: bool,
 }
 
+#[cfg(test)]
 fn prepare(
     file: &str,
     is_mjcf: bool,
@@ -701,10 +813,21 @@ fn prepare(
         profile: profile.clone(),
         ..SceneOptions::default()
     };
+    prepare_with_options(file, is_mjcf, stands_as_loaded, floor, hold, &options)
+}
+
+fn prepare_with_options(
+    file: &str,
+    is_mjcf: bool,
+    stands_as_loaded: bool,
+    floor: Option<f64>,
+    hold: Option<&str>,
+    options: &SceneOptions,
+) -> Result<Prepared, HandlerFault> {
     let scene = if is_mjcf {
-        RefereeScene::from_mjcf(file, &options)
+        RefereeScene::from_mjcf(file, options)
     } else {
-        RefereeScene::from_urdf(file, &options)
+        RefereeScene::from_urdf(file, options)
     }
     .map_err(|r| fault("design", &r))?;
     prepare_loaded(scene, stands_as_loaded, floor, hold)

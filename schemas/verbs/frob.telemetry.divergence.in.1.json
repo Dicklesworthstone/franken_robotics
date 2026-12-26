@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.telemetry.divergence.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["a", "b"]},
+  "required": ["a", "b"],
+  "properties": {
+    "a": {"type": "string", "pattern": "^r:[0-9a-f]{4,64}$"},
+    "b": {"type": "string", "pattern": "^r:[0-9a-f]{4,64}$"},
+    "world": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0},
+    "mode": {
+      "type": "string",
+      "enum": ["exact", "tolerance"],
+      "description": "Defaults to exact when the runs share an exact comparison class and to tolerance otherwise."
+    },
+    "from": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0},
+    "to": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0},
+    "scales": {"type": "string", "minLength": 1},
+    "no_replay": {"type": "boolean", "description": "Use only retained samples and digests. Leave undecided intervals unresolved."}
+  },
+  "additionalProperties": false,
+  "examples": [
+    {"a": "r:19e2", "b": "r:5c11"},
+    {"a": "r:19e2", "b": "r:5c11", "world": 311, "mode": "tolerance", "from": 0, "to": 7, "scales": "task", "no_replay": true}
+  ]
+}

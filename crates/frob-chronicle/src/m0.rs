@@ -178,6 +178,25 @@ pub fn open(path: &Path) -> Result<FsqliteLedger, LedgerRefusal> {
     FsqliteLedger::open(path, SchemaVersion::new(1), OpenOptions::default())
 }
 
+/// Exports must not initialize a missing or empty store. A regular but empty
+/// file passes an existence check and the ledger otherwise treats it as new.
+pub fn open_existing(path: &Path) -> Result<FsqliteLedger, LedgerRefusal> {
+    let file = path
+        .metadata()
+        .map_err(|e| LedgerRefusal::io("open", e.to_string()))?;
+    if !file.is_file() || file.len() == 0 {
+        return Err(LedgerRefusal::invalid_input(
+            "open",
+            "expected an initialized ledger",
+        ));
+    }
+    FsqliteLedger::open(
+        path,
+        SchemaVersion::new(1),
+        OpenOptions::default().with_create_if_missing(false),
+    )
+}
+
 pub fn episode_key(run_id: &str) -> String {
     format!("{run_id}/0/0")
 }

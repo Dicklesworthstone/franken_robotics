@@ -364,6 +364,15 @@ export async function launch(name, options = {}) {
     async pixels(rect) {
       return await session.pixels(rect);
     },
+    async viewport(width, height) {
+      if (![width, height].every((d) => Number.isInteger(d) && d >= 240 && d <= 4096)) {
+        throw new Error('viewport dimensions must be between 240 and 4096 pixels');
+      }
+      await session.viewport(width, height);
+    },
+    async screenshot() {
+      return Buffer.from(await session.screenshot(), 'base64');
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -678,6 +687,15 @@ async function startChromium({ binPath, wrap, useNetnsBridge, bridgeNode, sandbo
       }
       return res.result?.value;
     },
+    async viewport(width, height) {
+      await rpc.call('Emulation.setDeviceMetricsOverride', {
+        width, height, deviceScaleFactor: 1, mobile: false,
+      });
+    },
+    async screenshot() {
+      const shot = await rpc.call('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      return shot.data;
+    },
     requestLog() {
       return requests.map(({ url, failed }) => ({ url, failed }));
     },
@@ -979,6 +997,17 @@ async function startFirefox({ binPath, wrap, useNetnsBridge, bridgeNode, sandbox
       }
       if (!res.result || res.result.value === undefined) return undefined;
       return JSON.parse(res.result.value);
+    },
+    async viewport(width, height) {
+      await rpc.call('browsingContext.setViewport', {
+        context: ctxId, viewport: { width, height }, devicePixelRatio: 1,
+      });
+    },
+    async screenshot() {
+      const shot = await rpc.call('browsingContext.captureScreenshot', {
+        context: ctxId, origin: 'viewport',
+      });
+      return shot.data;
     },
     requestLog() {
       return requests.map(({ url, failed }) => ({ url, failed }));

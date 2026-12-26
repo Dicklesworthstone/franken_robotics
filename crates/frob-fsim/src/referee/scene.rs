@@ -43,6 +43,7 @@ pub use super::profile::FrictionCone;
 use super::{Rational, RefereeRefusal, RefereeRefusalKind, RefereeState, digest};
 
 pub mod document;
+pub mod replay;
 
 /// Error, in rad or m, at which a servo from [`RefereeScene::add_effort_servos`] gives full effort.
 pub const SERVO_FULL_EFFORT_AT: f64 = 0.3;

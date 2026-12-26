@@ -750,3 +750,624 @@ fn a_turned_body_sees_up_turned_the_other_way() {
         assert!((got - expected).abs() < 1e-15, "{up:?}");
     }
 }
+
+fn export(
+    dir: &Path,
+    run: &str,
+    out: &str,
+    options: &[(&str, &str)],
+) -> Result<Envelope, HandlerFault> {
+    let mut fields = vec![("run".to_owned(), text(run)), ("out".to_owned(), text(out))];
+    fields.extend(options.iter().map(|(k, v)| (k.to_string(), text(v))));
+    crate::handlers::telemetry::export_at(
+        &DispatchCx::new(),
+        &Tree::Obj(fields),
+        &dir.join("ledger.db"),
+        dir,
+    )
+}
+
+fn slider_run(dir: &Path, ground: &str) -> String {
+    fs::write(dir.join("slider.xml"), SLIDER).expect("write slider");
+    let answer = try_run(
+        dir,
+        &[
+            ("design", "slider.xml"),
+            ("scene", ground),
+            ("hold", "home"),
+            ("seconds", "0.5"),
+        ],
+    )
+    .expect("record slider");
+    string(result(&answer), "run").to_owned()
+}
+
+#[test]
+fn replay_does_not_create_or_initialize_a_store() {
+    let dir = scratch();
+    let ledger = dir.join("ledger.db");
+    let run = format!("r:{}", hash_blob(b"missing"));
+    assert_eq!(
+        refusal(export(&dir, &run, "missing.html", &[])).2,
+        "ledger unavailable"
+    );
+    assert!(!ledger.exists());
+    fs::File::create_new(&ledger).expect("empty ledger");
+    assert_eq!(
+        refusal(export(&dir, &run, "empty.html", &[])).2,
+        "ledger unavailable"
+    );
+    assert_eq!(ledger.metadata().expect("regular file").len(), 0);
+    assert!(!dir.join("exports").exists());
+}
+
+#[test]
+fn export_checks_only_the_rows_of_its_run_before_publication() {
+    use frob_chronicle::replay::source_key;
+    use m0::TableId;
+
+    let dir = scratch();
+    let path = dir.join("ledger.db");
+    let run = slider_run(&dir, "flat:0.4");
+    let output = crate::handlers::documents::Export::new(&dir, "checked.html").unwrap();
+    let ledger = m0::open_existing(&path).unwrap();
+    let trace = replay_for_export(&DispatchCx::new(), &ledger, &output, &run, "source", None)
+        .expect("check original trace");
+    let before = ledger.latest_commit_seq().unwrap();
+    drop(ledger);
+
+    let other = slider_run(&dir, "flat:0.8");
+    assert_ne!(other, run);
+    let mut ledger = m0::open_existing(&path).unwrap();
+    assert_ne!(ledger.latest_commit_seq().unwrap(), before);
+    trace.inputs.verify(&ledger).expect("unrelated commit");
+
+    for (table, key) in [
+        (TableId::Run, run.clone()),
+        (TableId::Episode, m0::episode_key(&run)),
+        (TableId::Meta, source_key(&run)),
+    ] {
+        let original = ledger
+            .get_committed(table, key.as_bytes())
+            .unwrap()
+            .unwrap();
+        let mut changed = original.clone();
+        changed.push(b' ');
+        let mut txn = ledger.begin().unwrap();
+        txn.put(table, key.as_bytes(), &changed).unwrap();
+        txn.commit().unwrap();
+        let err = trace.inputs.verify(&ledger).expect_err("row changed");
+        assert!(matches!(err, HandlerFault::Refused { code, fields }
+            if code == "FROB-REF-802" && fields.observed == "run changed during export"));
+        let mut txn = ledger.begin().unwrap();
+        txn.put(table, key.as_bytes(), &original).unwrap();
+        txn.commit().unwrap();
+        trace.inputs.verify(&ledger).expect("same bytes again");
+    }
+    assert!(!dir.join("exports").exists());
+}
+
+#[test]
+fn retained_robot_and_home_replay_without_a_file_or_ledger_writes() {
+    let dir = scratch();
+    let run = slider_run(&dir, "flat");
+    // Replacing the original input must neither change the export nor be read implicitly.
+    fs::write(dir.join("slider.xml"), "different robot").expect("change the file");
+    let sequence = || {
+        m0::open_existing(&dir.join("ledger.db"))
+            .expect("open")
+            .latest_commit_seq()
+            .expect("sequence")
+    };
+    let before = sequence();
+    let a = export(&dir, &run, "a.html", &[]).expect("export retained scene");
+    let b = export(&dir, &run, "nested/b.html", &[]).expect("second export");
+    assert_eq!(before, sequence());
+    assert_eq!(at(result(&a), "blake3"), at(result(&b), "blake3"));
+    let bytes = fs::read(dir.join("exports/a.html")).expect("page");
+    assert_eq!(
+        bytes,
+        fs::read(dir.join("exports/nested/b.html")).expect("identical page")
+    );
+    assert_eq!(string(result(&a), "blake3"), hash_blob(&bytes).to_hex());
+    assert_eq!(number(result(&a), "bytes") as usize, bytes.len());
+    assert_eq!(
+        number(result(&a), "sizes/page_bytes") + number(result(&a), "sizes/data_bytes"),
+        bytes.len() as f64
+    );
+    let entry = lookup("telemetry.export-html").expect("row");
+    let raw = lookup_schema(entry.output_schema.as_str()).expect("output schema");
+    Schema::compile_json(raw)
+        .expect("schema")
+        .validate(result(&a))
+        .expect("result");
+    let body = a.to_canonical().expect("wire");
+    crate::envelope::read_envelope(body.as_bytes()).expect("valid envelope");
+    let wire = Tree::parse(body.as_bytes()).expect("JSON");
+    for key in [
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+    ] {
+        assert_eq!(
+            at(&wire, &format!("authorization/{key}")),
+            &Tree::Bool(false)
+        );
+    }
+    assert_eq!(string(&wire, "evidence/class"), "Estimated");
+    let wrong = refusal(export(
+        &dir,
+        &run,
+        "wrong.html",
+        &[("source", "slider.xml")],
+    ));
+    assert_eq!(wrong.1, "/source");
+    assert!(!dir.join("exports/wrong.html").exists());
+    let duplicate = refusal(export(&dir, &run, "a.html", &[]));
+    assert_eq!(duplicate.2, "existing destination");
+    assert_eq!(
+        bytes,
+        fs::read(dir.join("exports/a.html")).expect("untouched")
+    );
+}
+
+#[test]
+fn legacy_scene_requires_matching_original_bytes_and_reconstructed_start() {
+    let dir = scratch();
+    let run = slider_run(&dir, "flat");
+    let original = m0::open_existing(&dir.join("ledger.db")).expect("original");
+    // An old ledger has only the manifest and episode, including a home keyframe's
+    // initial velocity. It cannot be recreated from control values alone.
+    let old = scratch();
+    let mut ledger = m0::open(&old.join("ledger.db")).expect("legacy");
+    let mut txn = ledger.begin().expect("transaction");
+    for (table, key) in [
+        (m0::TableId::Run, run.clone()),
+        (m0::TableId::Episode, m0::episode_key(&run)),
+    ] {
+        let bytes = original
+            .get_committed(table, key.as_bytes())
+            .expect("read")
+            .expect("row");
+        txn.put(table, key.as_bytes(), &bytes)
+            .expect("copy old row");
+    }
+    txn.commit().expect("commit");
+    drop(ledger);
+    let missing = refusal(export(&old, &run, "missing.html", &[]));
+    assert_eq!(missing.1, "/source");
+    assert!(missing.2.contains("file:") && missing.2.contains(&run));
+    fs::write(old.join("source.xml"), QUADRUPED_XML).expect("wrong file");
+    let with_source = [("source", "source.xml")];
+    assert_eq!(
+        refusal(export(&old, &run, "wrong.html", &with_source)).1,
+        "/source"
+    );
+    assert!(!old.join("exports").exists());
+    fs::write(old.join("source.xml"), SLIDER).expect("right file");
+    let new = export(&dir, &run, "new.html", &[]).expect("retained source");
+    let legacy = export(&old, &run, "old.html", &with_source).expect("restored source");
+    assert_eq!(at(result(&legacy), "blake3"), at(result(&new), "blake3"));
+
+    let output = crate::handlers::documents::Export::new(&old, "late.html").unwrap();
+    let mut ledger = m0::open_existing(&old.join("ledger.db")).unwrap();
+    let trace = replay_for_export(
+        &DispatchCx::new(),
+        &ledger,
+        &output,
+        &run,
+        "source",
+        Some("source.xml"),
+    )
+    .expect("reconstruct legacy source");
+    trace.inputs.verify(&ledger).expect("still absent");
+    let key = frob_chronicle::replay::source_key(&run);
+    let bytes = original
+        .get_committed(m0::TableId::Meta, key.as_bytes())
+        .unwrap()
+        .unwrap();
+    let mut txn = ledger.begin().unwrap();
+    txn.put(m0::TableId::Meta, key.as_bytes(), &bytes).unwrap();
+    txn.commit().unwrap();
+    assert!(
+        matches!(trace.inputs.verify(&ledger), Err(HandlerFault::Refused { code, .. })
+        if code == "FROB-REF-802")
+    );
+    assert!(!old.join("exports/late.html").exists());
+}
+
+#[test]
+fn pre_document_run_replays_with_the_byte_and_format_model_id() {
+    use super::super::stack_guard::encode_episode_row;
+    use m0::TableId;
+    let dir = scratch();
+    let name = format!("file:{}", hash_blob(SLIDER.as_bytes()));
+    // Recreate the original model term directly without the RC2-10 loader.
+    let raw = object([
+        ("file", text(hash_blob(SLIDER.as_bytes()))),
+        ("format", text("mjcf")),
+    ])
+    .to_canonical()
+    .unwrap();
+    let model_id = format!("m:{}", hash_blob(raw.as_bytes()));
+    let pin = foundation_pin().unwrap();
+    let default = ContactProfile::default_profile();
+    let mut initial = prepare(SLIDER, true, false, Some(0.8), Some("home"), &default).unwrap();
+    let facts = initial.scene.facts().clone();
+    let (n, d, h) = step_length(facts.step_s).unwrap();
+    let start = initial.scene.state_digest();
+    let controls: Vec<_> = facts
+        .controls
+        .iter()
+        .cloned()
+        .zip(initial.control.iter().copied())
+        .collect();
+    let profile = initial.scene.profile();
+    let digest = profile.digest();
+    let manifest = SceneManifest {
+        design: &name,
+        model_id: &model_id,
+        foundation_pin: &pin,
+        step: (n, d),
+        steps: 50,
+        seed: 0,
+        cone: facts.cone.as_str(),
+        contact_profile: (&profile.name, &digest),
+        ground: initial.ground,
+        start_digest: &start,
+        control: &controls,
+        servo: initial
+            .servos
+            .then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+        stack: BUILT_UNDER,
+    };
+    let run = format!("r:{}", manifest.digest().unwrap());
+    let row = manifest.run_row(&run, "completed").unwrap();
+    for _ in 0..50 {
+        initial.scene.step(&initial.control, h).unwrap();
+    }
+    let end = initial.scene.state_digest();
+    let chunks = Tree::Arr(vec![object([
+        ("index", num(0)),
+        ("tick_range", Tree::Arr(vec![num(0), num(50)])),
+        ("state_digest", text(&end)),
+    ])]);
+    let (sn, sd) = reduced(50 * n as u128, d as u128).unwrap();
+    let episode = encode_episode_row(
+        &run,
+        &model_id,
+        BUILT_UNDER,
+        50,
+        0,
+        Tree::Arr(vec![num(sn), num(sd)]),
+        chunks,
+        &end,
+        Tree::Null,
+    )
+    .unwrap();
+    let mut ledger = m0::open(&dir.join("ledger.db")).unwrap();
+    let mut txn = ledger.begin().unwrap();
+    txn.put(TableId::Run, run.as_bytes(), row.as_bytes())
+        .unwrap();
+    txn.put(
+        TableId::Episode,
+        m0::episode_key(&run).as_bytes(),
+        episode.as_bytes(),
+    )
+    .unwrap();
+    txn.commit().unwrap();
+    drop(ledger);
+    fs::write(dir.join("saved.xml"), SLIDER).unwrap();
+    let replay = export(&dir, &run, "old.html", &[("source", "saved.xml")]).expect("pre-RC2-10");
+    let header = &at(result(&replay), "runs").as_array().unwrap()[0];
+    assert_eq!(string(header, "model_id"), model_id);
+    assert_eq!(string(header, "final_state_digest"), end);
+    fs::write(dir.join("another.xml"), format!("{SLIDER}\n")).unwrap();
+    let wrong = refusal(export(
+        &dir,
+        &run,
+        "other.html",
+        &[("source", "another.xml")],
+    ));
+    assert_eq!(wrong.1, "/source");
+    assert!(!dir.join("exports/other.html").exists());
+}
+
+fn replay_retained_scene(dir: &Path, run: &str, key: &str) -> Tree {
+    use crate::dispatch::{Dispatch, InProcess};
+    use crate::handlers::handler_table;
+
+    let entry = lookup("sim.replay").unwrap();
+    let registry = embedded_registry().unwrap();
+    let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+    let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+    let schema = InputSchema::compile_for(entry, &merged, registry).unwrap();
+    let pipeline = Pipeline::new(
+        vec![*entry],
+        [(entry.name.to_owned(), schema)].into(),
+        registry.clone(),
+    );
+    let runner = InProcess::new(pipeline, handler_table()).with_store_path(dir.join("ledger.db"));
+    let req = Request::new(entry.name, object([("run", text(run)), ("world", num(0))]))
+        .with_common(CommonArgs {
+            idempotency_key: Some(key.to_owned()),
+            ..Default::default()
+        });
+    let (_, env) = runner
+        .submit(&DispatchCx::new(), &req)
+        .unwrap()
+        .into_parts()
+        .unwrap();
+    env.tree().clone()
+}
+
+#[test]
+fn replay_uses_the_recorded_template_and_default_ground_after_an_edit() {
+    use frob_design::{Design, Family};
+    let dir = scratch();
+    let cart = Design::new(Family::Cart).expect("cart template");
+    let bytes = cart.canonical_bytes().expect("canonical document");
+    let digest = hash_blob(bytes.as_bytes()).to_hex();
+    fs::write(dir.join("cart.fbot"), bytes.as_bytes()).expect("initial cart");
+    let answer =
+        try_run(&dir, &[("design", "cart.fbot"), ("seconds", "0.1")]).expect("implicit flat floor");
+    let original = result(&answer);
+    assert_eq!(number(original, "scene/ground/friction"), FLOOR_FRICTION);
+    assert_eq!(
+        string(original, "scene/design_document/design_id"),
+        cart.id().unwrap().to_string()
+    );
+    let run = string(original, "run");
+    let a = export(&dir, run, "before.html", &[("source", "cart.fbot")]).expect("supplied");
+    let updated = cart.edited(&[("wheel_radius", "75mm")]).expect("edit").0;
+    fs::write(
+        dir.join("cart.fbot"),
+        updated.canonical_bytes().unwrap().as_bytes(),
+    )
+    .expect("edit");
+    let b = export(&dir, run, "after.html", &[]).expect("retained");
+    assert_eq!(at(result(&a), "blake3"), at(result(&b), "blake3"));
+    assert_eq!(
+        refusal(export(&dir, run, "other.html", &[("source", "cart.fbot")])).1,
+        "/source"
+    );
+    assert!(!dir.join("exports/other.html").exists());
+
+    let replay = replay_retained_scene(&dir, run, "replay-after-edit");
+    assert_eq!(string(&replay, "result/result"), "Bitwise");
+    assert_eq!(at(&replay, "result/to"), at(original, "steps"));
+
+    let mut ledger = m0::open_existing(&dir.join("ledger.db")).expect("ledger");
+    let mut txn = ledger.begin().expect("begin");
+    let key = frob_chronicle::replay::blob_key(&digest);
+    let mut stored = txn
+        .get(m0::TableId::Meta, key.as_bytes())
+        .unwrap()
+        .expect("retained cart");
+    assert_eq!(stored, bytes.as_bytes());
+    stored[0] ^= 1;
+    txn.put(m0::TableId::Meta, key.as_bytes(), &stored)
+        .expect("corrupt document");
+    txn.commit().expect("commit");
+    drop(ledger);
+    let bad = refusal(export(&dir, run, "corrupt.html", &[]));
+    assert_eq!(bad.0, "FROB-REF-802");
+    assert_eq!(bad.2, "damaged or oversized robot blob");
+    assert!(!dir.join("exports/corrupt.html").exists());
+    let replay = replay_retained_scene(&dir, run, "replay-after-corruption");
+    assert_eq!(string(&replay, "refusal/code"), bad.0);
+    assert_eq!(string(&replay, "refusal/observed"), bad.2);
+}
+
+#[test]
+fn replay_binds_the_design_even_if_the_imported_xml_is_identical() {
+    let dir = scratch();
+    fs::write(dir.join("quad.mjcf"), QUADRUPED_XML).expect("floor and robot");
+    let initial = design::open(&dir, "quad.mjcf", "design").unwrap().design;
+    let edited = initial.edited(&[("control_period", "15ms")]).unwrap().0;
+    assert_eq!(initial.source(), edited.source());
+    assert_ne!(initial.id().unwrap(), edited.id().unwrap());
+    for (name, doc) in [("initial.fbot", initial), ("edited.fbot", edited)] {
+        fs::write(dir.join(name), doc.canonical_bytes().unwrap().as_bytes()).expect("save design");
+    }
+    // The selected world strips the original floor on both runs. The document
+    // retains it, so replay must repeat precisely the same substitution.
+    let solve = |name| {
+        try_run(
+            &dir,
+            &[
+                ("design", name),
+                ("scene", "flat:0.65"),
+                ("hold", "home"),
+                ("seconds", "0.1"),
+            ],
+        )
+        .expect("replaced world")
+    };
+    let a = solve("initial.fbot");
+    let b = solve("edited.fbot");
+    let run = string(result(&a), "run");
+    assert_ne!(run, string(result(&b), "run"));
+    assert_eq!(
+        string(result(&a), "scene/design"),
+        string(result(&b), "scene/design")
+    );
+    assert_eq!(
+        string(result(&a), "final_state_digest"),
+        string(result(&b), "final_state_digest")
+    );
+    let saved = export(&dir, run, "recorded.html", &[]).expect("document and substituted world");
+    let xml = export(&dir, run, "xml.html", &[("source", "quad.mjcf")]).expect("same design");
+    assert_eq!(at(result(&saved), "blake3"), at(result(&xml), "blake3"));
+    let bad = refusal(export(
+        &dir,
+        run,
+        "wrong.html",
+        &[("source", "edited.fbot")],
+    ));
+    assert_eq!(
+        (bad.0.as_str(), bad.1.as_str()),
+        ("FROB-REF-802", "/source")
+    );
+    assert!(!dir.join("exports/wrong.html").exists());
+    let wrong_comparison = refusal(export(
+        &dir,
+        run,
+        "compare.html",
+        &[
+            ("compare", string(result(&b), "run")),
+            ("compare_source", "initial.fbot"),
+        ],
+    ));
+    assert_eq!(wrong_comparison.1, "/compare_source");
+    assert!(!dir.join("exports/compare.html").exists());
+}
+
+#[test]
+fn retained_mesh_has_no_fallback_to_an_ambient_file() {
+    use frob_chronicle::replay::blob_key;
+    use m0::TableId;
+
+    let dir = scratch();
+    let xml = r#"<mujoco><asset><mesh name="tetra" file="sole.obj"/></asset>
+        <worldbody><body name="foot"><freejoint/>
+        <inertial pos="0 0 0" mass="1" diaginertia="0.01 0.01 0.01"/>
+        <geom type="mesh" mesh="tetra"/></body></worldbody></mujoco>"#;
+    let mesh = b"v 0 0 0\nv 0.1 0 0\nv 0 0.1 0\nv 0 0 0.1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+    fs::write(dir.join("mesh.xml"), xml).unwrap();
+    fs::write(dir.join("sole.obj"), mesh).unwrap();
+    let document = design::open(&dir, "mesh.xml", "design")
+        .expect("original model")
+        .design
+        .canonical_bytes()
+        .unwrap();
+    let answer = try_run(&dir, &[("design", "mesh.xml"), ("seconds", "0.1")]).expect("mesh run");
+    let run = string(result(&answer), "run");
+    fs::write(dir.join("sole.obj"), "unrelated bytes").unwrap();
+    let saved = export(&dir, run, "stored.html", &[]).expect("from the retained asset only");
+    assert!(number(result(&saved), "bytes") > 0.);
+    // A portable document can provide its own blob. A symlink in that
+    // location must not fall through to even a matching project mesh.
+    let digest = hash_blob(mesh).to_hex();
+    let portable = dir.join("portable");
+    fs::create_dir_all(portable.join("blobs")).unwrap();
+    fs::write(portable.join("foot.fbot"), document.as_bytes()).unwrap();
+    fs::write(portable.join("blobs").join(&digest), mesh).unwrap();
+    let supplied = export(
+        &dir,
+        run,
+        "supplied.html",
+        &[("source", "portable/foot.fbot")],
+    )
+    .expect("portable project blob");
+    assert_eq!(
+        at(result(&saved), "blake3"),
+        at(result(&supplied), "blake3")
+    );
+    let linked = dir.join("linked");
+    fs::create_dir_all(linked.join("blobs")).unwrap();
+    fs::write(linked.join("foot.fbot"), document.as_bytes()).unwrap();
+    fs::write(linked.join("sole.obj"), mesh).unwrap();
+    std::os::unix::fs::symlink("../sole.obj", linked.join("blobs").join(digest)).unwrap();
+    let refused = refusal(export(
+        &dir,
+        run,
+        "linked.html",
+        &[("source", "linked/foot.fbot")],
+    ));
+    assert_eq!(refused.0, "FROB-REF-734");
+    assert_eq!(refused.1, "/source");
+    assert!(!dir.join("exports/linked.html").exists());
+    assert!(export(&dir, run, "invalid.html", &[("source", "mesh.xml")]).is_err());
+    assert!(!dir.join("exports/invalid.html").exists());
+    fs::write(dir.join("sole.obj"), mesh).unwrap();
+    let original = m0::open_existing(&dir.join("ledger.db")).expect("source ledger");
+    let partial = scratch();
+    fs::write(partial.join("sole.obj"), mesh).unwrap();
+    let source_key = frob_chronicle::replay::source_key(run);
+    let metadata = original
+        .get_committed(TableId::Meta, source_key.as_bytes())
+        .unwrap()
+        .unwrap();
+    let source = Tree::parse(&metadata).unwrap();
+    let key = blob_key(string(&source, "document"));
+    let mut ledger = m0::open(&partial.join("ledger.db")).unwrap();
+    let mut txn = ledger.begin().unwrap();
+    for (table, name) in [
+        (TableId::Run, run.to_owned()),
+        (TableId::Episode, m0::episode_key(run)),
+        (TableId::Meta, source_key),
+        (TableId::Meta, key),
+    ] {
+        let row = original
+            .get_committed(table, name.as_bytes())
+            .unwrap()
+            .unwrap();
+        txn.put(table, name.as_bytes(), &row).unwrap();
+    }
+    txn.commit().unwrap();
+    drop(ledger);
+    let missing = refusal(export(&partial, run, "missing.html", &[]));
+    assert_eq!(missing.2, "missing robot blob");
+    assert!(!partial.join("exports").exists());
+    let mesh_key = blob_key(&hash_blob(mesh).to_hex());
+    let mut ledger = m0::open_existing(&partial.join("ledger.db")).unwrap();
+    let mut txn = ledger.begin().unwrap();
+    txn.put(TableId::Meta, mesh_key.as_bytes(), b"wrong bytes")
+        .unwrap();
+    txn.commit().unwrap();
+    drop(ledger);
+    let wrong = refusal(export(&partial, run, "wrong.html", &[]));
+    assert_eq!(wrong.2, "damaged or oversized robot blob");
+    assert!(!partial.join("exports").exists());
+}
+
+#[test]
+fn one_edited_trace_byte_refuses_before_publishing() {
+    let dir = scratch();
+    let run = slider_run(&dir, "flat");
+    let mut ledger = m0::open_existing(&dir.join("ledger.db")).expect("open");
+    let key = m0::episode_key(&run);
+    let mut txn = ledger.begin().expect("transaction");
+    let mut data = txn
+        .get(m0::TableId::Episode, key.as_bytes())
+        .expect("read")
+        .expect("record");
+    let tag = b"\"state_digest\":\"";
+    let at = data
+        .windows(tag.len())
+        .position(|w| w == tag)
+        .expect("first chunk")
+        + tag.len();
+    data[at] = if data[at] == b'0' { b'1' } else { b'0' };
+    txn.put(m0::TableId::Episode, key.as_bytes(), &data)
+        .expect("write altered trace");
+    txn.commit().expect("commit");
+    drop(ledger);
+    let (code, _, observed, _) = refusal(export(&dir, &run, "false.html", &[]));
+    assert_eq!(code, "FROB-REF-802");
+    assert!(observed.contains("chunk 0"), "{observed}");
+    assert!(!dir.join("exports").exists());
+}
+
+#[test]
+fn different_friction_and_escaping_output_paths_are_refused() {
+    let dir = scratch();
+    let a = slider_run(&dir, "flat:0.4");
+    let b = slider_run(&dir, "flat:0.8");
+    let mismatch = refusal(export(&dir, &a, "both.html", &[("compare", &b)]));
+    assert_eq!(mismatch.1, "/compare");
+    assert!(!dir.join("exports").exists());
+    let selected = export(&dir, &a, "same.html", &[("compare", &a)]).expect("same world");
+    assert_eq!(
+        at(result(&selected), "runs").as_array().expect("two").len(),
+        2
+    );
+    let outside = scratch();
+    std::os::unix::fs::symlink(&outside, dir.join("exports/link")).expect("link");
+    for path in ["../escape.html", "link/escape.html"] {
+        assert_eq!(refusal(export(&dir, &a, path, &[])).0, "FROB-REF-734");
+    }
+    assert!(!outside.join("escape.html").exists());
+    assert!(!dir.join("escape.html").exists());
+}

@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.telemetry.export-html.out/1",
+  "type": "object",
+  "required": ["out", "format", "blake3", "header_blake3", "blocks", "bytes", "cap_bytes", "sizes", "runs", "pose_checks", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+  "properties": {
+    "out": {"type": "string", "minLength": 1},
+    "format": {"const": "frob.replay-packet/1"},
+    "blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "header_blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "blocks": {
+      "type": "array", "minItems": 2, "maxItems": 4,
+      "items": {
+        "type": "object", "required": ["run_index", "kind", "blake3", "bytes", "encoded_bytes"],
+        "properties": {
+          "run_index": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0, "maximum": 1},
+          "kind": {"enum": ["affine-f32-le", "contact-json"]},
+          "blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1},
+          "encoded_bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 4}
+        },
+        "additionalProperties": false
+      }
+    },
+    "bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "maximum": 15000000},
+    "cap_bytes": {"const": 8388608},
+    "sizes": {
+      "type": "object",
+      "required": ["page_bytes", "data_bytes", "header_bytes", "encoded_bytes"],
+      "properties": {
+        "page_bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "maximum": 600000},
+        "header_bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1},
+        "encoded_bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 8},
+        "data_bytes": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "runs": {
+      "type": "array", "minItems": 1, "maxItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["run", "design", "model_id", "world_id", "contact_profile", "evidence_class", "tier", "determinism", "reality", "stack_receipt", "steps", "step_s", "frame_count", "fps", "mass_kg", "gravity_m_s2", "weight_n", "final_state_digest", "events", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
+        "properties": {
+          "run": {"type": "string", "pattern": "^r:[0-9a-f]{64}$"},
+          "design": {"type": "string"},
+          "model_id": {"type": "string", "pattern": "^m:[0-9a-f]{64}$"},
+          "world_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+          "contact_profile": {
+            "type": "object", "required": ["name", "digest", "failing_laws", "defects"],
+            "properties": {
+              "name": {"type": "string"},
+              "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "failing_laws": {"type": "array", "items": {"type": "string"}},
+              "defects": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
+          },
+          "evidence_class": {"const": "Estimated"},
+          "tier": {"const": "referee"},
+          "determinism": {"const": "D2"},
+          "reality": {"const": "no-claim"},
+          "stack_receipt": {"type": "string"},
+          "steps": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1},
+          "step_s": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1}},
+          "frame_count": {"type": "integer", "x-frob-int-type": "int53", "minimum": 2},
+          "fps": {"const": 60},
+          "mass_kg": {"type": "number", "minimum": 0},
+          "gravity_m_s2": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+          "weight_n": {"type": "number", "minimum": 0},
+          "final_state_digest": {"type": "string"},
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object", "required": ["tick", "kind"],
+              "properties": {
+                "tick": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0},
+                "kind": {"enum": ["slip", "limit", "brownout", "failure"]}
+              },
+              "additionalProperties": false
+            }
+          },
+          "execution_authorized": {"const": false},
+          "hardware_safety_signoff": {"const": false},
+          "sim_to_real_certified": {"const": false}
+        },
+        "additionalProperties": false
+      }
+    },
+    "pose_checks": {
+      "type": "array", "minItems": 1, "maxItems": 2,
+      "items": {
+        "type": "array", "minItems": 2, "maxItems": 20,
+        "items": {
+          "type": "object", "required": ["frame", "tick", "poses"],
+          "properties": {
+            "frame": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0},
+            "tick": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0},
+            "poses": {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 7, "maxItems": 7, "items": {"type": "number"}}}
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "execution_authorized": {"const": false},
+    "hardware_safety_signoff": {"const": false},
+    "sim_to_real_certified": {"const": false}
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "out": "replay.html",
+      "format": "frob.replay-packet/1",
+      "blake3": "1111111111111111111111111111111111111111111111111111111111111111",
+      "header_blake3": "2222222222222222222222222222222222222222222222222222222222222222",
+      "blocks": [
+        {"run_index": 0, "kind": "affine-f32-le", "blake3": "3333333333333333333333333333333333333333333333333333333333333333", "bytes": 144, "encoded_bytes": 192},
+        {"run_index": 0, "kind": "contact-json", "blake3": "4444444444444444444444444444444444444444444444444444444444444444", "bytes": 90, "encoded_bytes": 120}
+      ],
+      "bytes": 203000,
+      "cap_bytes": 8388608,
+      "sizes": {"page_bytes": 200000, "header_bytes": 2688, "encoded_bytes": 312, "data_bytes": 3000},
+      "runs": [
+        {
+          "run": "r:5555555555555555555555555555555555555555555555555555555555555555",
+          "design": "quadruped-12",
+          "model_id": "m:6666666666666666666666666666666666666666666666666666666666666666",
+          "world_id": "w:7777777777777777777777777777777777777777777777777777777777777777",
+          "contact_profile": {"name": "round-newton", "digest": "8888888888888888888888888888888888888888888888888888888888888888", "failing_laws": [], "defects": []},
+          "evidence_class": "Estimated",
+          "tier": "referee",
+          "determinism": "D2",
+          "reality": "no-claim",
+          "stack_receipt": "sr:9999999999999999999999999999999999999999999999999999999999999999",
+          "steps": 8,
+          "step_s": [1, 500],
+          "frame_count": 2,
+          "fps": 60,
+          "mass_kg": 12.0,
+          "gravity_m_s2": [0, 0, -9.81],
+          "weight_n": 117.72,
+          "final_state_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "events": [],
+          "execution_authorized": false,
+          "hardware_safety_signoff": false,
+          "sim_to_real_certified": false
+        }
+      ],
+      "pose_checks": [
+        [
+          {"frame": 0, "tick": 0, "poses": [[0, 0, 0.3, 1, 0, 0, 0]]},
+          {"frame": 1, "tick": 8, "poses": [[0, 0, 0.3, 1, 0, 0, 0]]}
+        ]
+      ],
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    }
+  ]
+}

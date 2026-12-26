@@ -14,10 +14,7 @@ use frob_core::evidence::{
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::{BUILT_UNDER, StackIdentity};
-use frob_fsim::referee::profile::{ContactProfile, ContactProfiles};
-use frob_fsim::referee::scene::{
-    RefereeScene, SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneOptions, SceneRobot,
-};
+use frob_fsim::referee::scene::RefereeScene;
 use frob_fsim::referee::{
     CatalogRobot, InProcRefereeDynamics, ModelFacts, Rational, RefereeDynamics, RefereeModel,
     digest, new_referee_dynamics,
@@ -26,7 +23,7 @@ use frob_fsim::referee::{
 #[cfg(feature = "conformance")]
 use super::sim_run::referee::perturb_one_ulp;
 use super::sim_run::referee::{bad_input, chunk_ranges, foundation_pin, model_identity};
-use super::sim_run::scene::step_length;
+use super::sim_run::scene::{Restored, reconstruct_scene_kernel, source_row};
 use super::sim_run::stack_guard::{
     conflict_803, enforce_same_stack, num, object, parse_stored_stack, stack_identity_tree, text,
     unmapped,
@@ -375,265 +372,6 @@ fn verify_and_build_idempotent_replay(
     .replayed())
 }
 
-enum StartPose<'a> {
-    Loaded,
-    HomeKeyframe,
-    Joints(&'a [(&'a str, f64)]),
-}
-
-fn build_scene_candidate(
-    file: &str,
-    is_mjcf: bool,
-    pose: StartPose<'_>,
-    has_servo: bool,
-    ground: Option<(f64, f64, i32)>,
-    profile: &ContactProfile,
-) -> Result<RefereeScene, HandlerFault> {
-    let options = SceneOptions {
-        profile: profile.clone(),
-        ..SceneOptions::default()
-    };
-    let mut scene = if is_mjcf {
-        RefereeScene::from_mjcf(file, &options)
-    } else {
-        RefereeScene::from_urdf(file, &options)
-    }
-    .map_err(|r| bad_input("run", &r.reason, "a scene the referee can load"))?;
-    match pose {
-        StartPose::Loaded => {}
-        StartPose::HomeKeyframe => {
-            scene
-                .apply_keyframe("home")
-                .map_err(|r| bad_input("run", &r.reason, "a valid home keyframe"))?;
-        }
-        StartPose::Joints(pairs) => {
-            scene
-                .start_at(pairs)
-                .map_err(|r| bad_input("run", &r.reason, "valid joint pose from manifest"))?;
-        }
-    }
-    if has_servo {
-        scene
-            .add_effort_servos()
-            .map_err(|r| bad_input("run", &r.reason, "effort servos for recorded scene"))?;
-    }
-    if let Some((height_m, friction, priority)) = ground {
-        scene
-            .add_ground_with_priority(height_m, friction, priority)
-            .map_err(|r| bad_input("run", &r.reason, "recorded ground parameters"))?;
-    }
-    Ok(scene)
-}
-
-fn reconstruct_scene_kernel(
-    manifest: &Tree,
-    expected_model_id: &str,
-) -> Result<ReplayKernel, HandlerFault> {
-    let design = manifest
-        .get("design")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| unmapped("stored scene manifest missing `design`"))?;
-    let robot = SceneRobot::ALL
-        .into_iter()
-        .find(|r| r.as_str() == design)
-        .ok_or_else(|| {
-            missing_identity(
-                "run",
-                design,
-                "a catalog robot (g1 or quadruped-12); external robot files require stored snapshots",
-            )
-        })?;
-    let (file, is_mjcf) = robot.file();
-    let model = object([
-        ("file", text(hash_blob(file.as_bytes()))),
-        ("format", text(if is_mjcf { "mjcf" } else { "urdf" })),
-    ]);
-    let computed_model_id = format!(
-        "m:{}",
-        hash_blob(model.to_canonical().map_err(unmapped)?.as_bytes())
-    );
-    if computed_model_id != expected_model_id {
-        return Err(missing_identity(
-            "run",
-            &computed_model_id,
-            expected_model_id,
-        ));
-    }
-
-    let (num_s, den_s) = parse_fraction_pair(manifest, "h")?;
-    let cone = manifest
-        .get("cone")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| unmapped("stored scene manifest missing `cone`"))?;
-    let cp = manifest
-        .get("contact_profile")
-        .ok_or_else(|| unmapped("stored scene manifest missing `contact_profile`"))?;
-    let cp_name = cp
-        .get("name")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| unmapped("stored contact_profile missing `name`"))?;
-    let cp_digest = cp
-        .get("digest")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| unmapped("stored contact_profile missing `digest`"))?;
-    let start_digest = manifest
-        .get("start_digest")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| unmapped("stored scene manifest missing `start_digest`"))?;
-    let has_servo = match manifest.get("servo") {
-        None => false,
-        Some(s) => {
-            let full_effort_at = s
-                .get("full_effort_at")
-                .and_then(Tree::as_f64)
-                .ok_or_else(|| unmapped("stored manifest `servo.full_effort_at` missing"))?;
-            let damping_time_s = s
-                .get("damping_time_s")
-                .and_then(Tree::as_f64)
-                .ok_or_else(|| unmapped("stored manifest `servo.damping_time_s` missing"))?;
-            if full_effort_at.to_bits() != SERVO_FULL_EFFORT_AT.to_bits()
-                || damping_time_s.to_bits() != SERVO_DAMPING_TIME_S.to_bits()
-            {
-                return Err(bad_input(
-                    "run",
-                    &format!(
-                        "servo(full_effort_at={full_effort_at}, damping_time_s={damping_time_s})"
-                    ),
-                    &format!(
-                        "servo(full_effort_at={SERVO_FULL_EFFORT_AT}, damping_time_s={SERVO_DAMPING_TIME_S})"
-                    ),
-                ));
-            }
-            true
-        }
-    };
-    let ground = match manifest.get("ground") {
-        None => None,
-        Some(g) => {
-            let height_m = g
-                .get("height_m")
-                .and_then(Tree::as_f64)
-                .ok_or_else(|| unmapped("stored manifest `ground.height_m` missing"))?;
-            let friction = g
-                .get("friction")
-                .and_then(Tree::as_f64)
-                .ok_or_else(|| unmapped("stored manifest `ground.friction` missing"))?;
-            let priority_i64 = g
-                .get("priority")
-                .and_then(Tree::as_int53)
-                .ok_or_else(|| unmapped("stored manifest `ground.priority` missing"))?;
-            let priority = i32::try_from(priority_i64)
-                .map_err(|_| unmapped("stored manifest `ground.priority` out of i32 range"))?;
-            Some((height_m, friction, priority))
-        }
-    };
-
-    let raw_control = manifest
-        .get("control")
-        .and_then(Tree::as_array)
-        .ok_or_else(|| unmapped("stored scene manifest missing `control` array"))?;
-    let mut control_names = Vec::with_capacity(raw_control.len());
-    let mut control_values = Vec::with_capacity(raw_control.len());
-    for pair in raw_control {
-        let items = pair
-            .as_array()
-            .filter(|a| a.len() == 2)
-            .ok_or_else(|| unmapped("stored manifest control entry must be [name, value]"))?;
-        let name = items[0]
-            .as_str()
-            .ok_or_else(|| unmapped("stored manifest control name must be string"))?;
-        let value = items[1]
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| unmapped("stored manifest control value must be finite f64"))?;
-        control_names.push(name.to_owned());
-        control_values.push(value);
-    }
-
-    // The scene is solved again under the contact profile it was recorded with (RC2-12).
-    let profile = ContactProfiles::builtin()
-        .profiles
-        .iter()
-        .map(|row| &row.profile)
-        .find(|p| p.name == cp_name && p.digest() == cp_digest)
-        .ok_or_else(|| {
-            bad_input(
-                "run",
-                &format!("{cp_name}:{cp_digest} (recorded contact profile)"),
-                "a contact profile of registries/contact_profiles.toml, unchanged since the run",
-            )
-        })?;
-
-    // Try starting poses in order: (1) loaded pose, (2) `home` keyframe if defined, and
-    // (3) `--hold joint=value,...` from the manifest's servo `control` targets. Accept a candidate
-    // only when its `state_digest()` matches the recorded `start_digest` bit-for-bit.
-    let mut scene =
-        build_scene_candidate(file, is_mjcf, StartPose::Loaded, has_servo, ground, profile)?;
-    if scene.state_digest() != start_digest && scene.keyframe_control("home").is_some() {
-        let home_scene = build_scene_candidate(
-            file,
-            is_mjcf,
-            StartPose::HomeKeyframe,
-            has_servo,
-            ground,
-            profile,
-        )?;
-        if home_scene.state_digest() == start_digest {
-            scene = home_scene;
-        }
-    }
-    if scene.state_digest() != start_digest && has_servo && !control_names.is_empty() {
-        let joint_pairs: Vec<(&str, f64)> = control_names
-            .iter()
-            .zip(control_values.iter())
-            .map(|(name, &val)| (name.as_str(), val))
-            .collect();
-        if let Ok(joint_scene) = build_scene_candidate(
-            file,
-            is_mjcf,
-            StartPose::Joints(&joint_pairs),
-            has_servo,
-            ground,
-            profile,
-        ) && joint_scene.state_digest() == start_digest
-        {
-            scene = joint_scene;
-        }
-    }
-
-    if scene.facts().cone.as_str() != cone {
-        return Err(bad_input("run", scene.facts().cone.as_str(), cone));
-    }
-    let (live_n, live_d, h) = step_length(scene.facts().step_s)?;
-    if (live_n, live_d) != (num_s, den_s) {
-        return Err(bad_input(
-            "run",
-            &format!("{live_n}/{live_d}"),
-            &format!("{num_s}/{den_s}"),
-        ));
-    }
-    if scene.state_digest() != start_digest {
-        return Err(missing_identity(
-            "episode",
-            &scene.state_digest(),
-            &format!("initial state matching start_digest {start_digest}"),
-        ));
-    }
-    if scene.facts().controls != control_names {
-        return Err(bad_input(
-            "run",
-            "control-layout-mismatch",
-            "control names matching recorded manifest",
-        ));
-    }
-
-    Ok(ReplayKernel::ContactScene {
-        scene,
-        control: control_values,
-        h,
-    })
-}
-
 fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     let meter = ctx.meter();
     match prepare_at(req, meter.path(), BUILT_UNDER)? {
@@ -839,7 +577,12 @@ fn prepare_at(
             }
         }
         "frob-fsim/referee:scene" | "frob-fsim/referee:scene-flat-v2" => {
-            reconstruct_scene_kernel(manifest, &model_id)?
+            let recorded = reconstruct_scene_kernel(manifest, &model_id)?;
+            let source = source_row(&ledger, &target.run_id)?;
+            let Restored {
+                scene, control, h, ..
+            } = recorded.restore(&ledger, &target.run_id, source.as_deref(), None, "run")?;
+            ReplayKernel::ContactScene { scene, control, h }
         }
         other => {
             return Err(unavailable(
@@ -1210,6 +953,8 @@ mod tests {
 
     use frob_chronicle::m0::{self, TableId};
     use frob_core::stack::{BUILT_UNDER, StackIdentity, StackLockDigest, StackReceiptHash};
+    use frob_fsim::referee::profile::ContactProfiles;
+    use frob_fsim::referee::scene::{SERVO_DAMPING_TIME_S, SERVO_FULL_EFFORT_AT, SceneRobot};
 
     use super::*;
     use crate::dispatch::{

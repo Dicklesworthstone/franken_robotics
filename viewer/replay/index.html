@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Run replay · FrankenRobotics</title>
+<style>
+:root{color-scheme:light;--ink:#142b42;--muted:#50657a;--line:#d1dce5;--paper:#fff;--a:#005fae;--b:#a34a0a;--teal:#007573;--signal:#8c459e}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f8;color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit}
+button,select,summary,label{cursor:pointer}
+button,select{display:inline-flex;gap:6px;align-items:center;justify-content:center;background:white;border:1px solid var(--line);color:var(--ink);border-radius:8px;min-height:36px;padding:7px 12px;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+button:hover:not(:disabled),select:hover{background:#e5eff7}
+button[aria-pressed=true]{border-color:#c2d9ed;color:var(--a);background:#e5f1ff}
+:focus-visible{outline:3px solid #a3369e;outline-offset:3px}
+[hidden]{display:none!important}
+header{background:var(--ink);color:white}
+.row{display:flex;gap:10px;align-items:center}
+.top,.content{width:min(1460px,100%);margin:auto;padding-inline:clamp(16px,3.8vw,64px)}
+.top{min-height:55px;justify-content:space-between}
+.brand{font-weight:700;letter-spacing:-.3px;font-size:16px}
+.brand svg{width:25px;height:25px}
+.product{font-size:13px;color:#cfdfed;border-left:1px solid #5a7185;margin-left:4px;padding-left:16px;font-weight:400}
+.local{color:#dceaf5;font-size:12px;letter-spacing:.4px}
+.local:before{content:"";height:7px;width:7px;border-radius:50%;background:#65d8ce}
+.heading{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:space-between;margin:23px 0 14px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,2.2vw,31px);line-height:1.16;letter-spacing:-.8px;overflow-wrap:anywhere}
+h2{font-size:15px;letter-spacing:-.2px}
+#titles{max-width:100%;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.badge{font-weight:600;font-size:12px;padding:3px 9px;border:1px solid #a7d2da;color:#075e66;border-radius:6px;background:#e0f3f4}
+.meta{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;font-size:13px;color:var(--muted);margin-bottom:19px}
+.meta b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.meta summary{color:var(--a);font-weight:600}
+.meta details[open]{flex-basis:100%}
+#identities{display:grid;gap:8px 18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));padding:12px 0}
+#identities div{font:12px/1.7 ui-monospace,monospace;word-break:break-all}
+#identities p{line-height:1.5;overflow-wrap:anywhere;color:#834414;margin:6px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(310px,26vw,390px);gap:16px}
+.card{border:1px solid var(--line);border-radius:15px;background:var(--paper);min-width:0;overflow:hidden;box-shadow:0 2px 5px #142b4206}
+.scene{position:relative;isolation:isolate;background:linear-gradient(#f7fbff,#dfebf5);flex:1;min-height:360px}
+#workspace{display:flex;flex-direction:column}
+#stage{width:100%;height:100%;position:absolute;inset:0;display:block;touch-action:none;cursor:grab;outline-offset:-4px}
+#stage:active{cursor:grabbing}
+.scene.divided:after{position:absolute;content:"";left:50%;top:0;bottom:0;width:1px;background:#9bafbf99;pointer-events:none}
+#stage[data-error]{display:none}
+#issue{padding:70px 35px;max-width:480px;font-size:16px}
+#tags{position:absolute;top:16px;left:18px;right:18px;display:flex;gap:12px;pointer-events:none}
+.key{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:12px;font-weight:600;color:var(--ink)}
+.key i{background:var(--a);color:white;border-radius:5px;width:22px;height:22px;display:grid;place-items:center;font-style:normal;flex:none}
+.key.b i{background:var(--b)}
+#tags .key{padding:4px 9px 4px 4px;border:1px solid var(--line);border-radius:8px;background:#ffffffef}
+#tags span span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tools{position:absolute;right:15px;bottom:15px;gap:5px}
+#tools button{height:34px;min-height:34px;padding:0 10px;font-size:13px;box-shadow:0 2px 3px #142b4210}
+#tools .square{font-size:18px;width:34px}
+#scale{position:absolute;left:20px;bottom:17px;border-bottom:2px solid var(--muted);text-align:center;font-size:11px;font-weight:600;padding-bottom:2px}
+#scale:before,#scale:after{position:absolute;bottom:0;height:5px;width:2px;background:var(--muted);content:""}
+#scale:before{left:0}#scale:after{right:0}
+.controls{justify-content:space-between;flex-wrap:wrap;padding:10px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.switches{display:flex;gap:5px 15px;align-items:center;flex-wrap:wrap}
+.switches label{display:inline-flex;gap:6px;align-items:center;min-height:27px;font-weight:500;color:var(--ink)}
+input[type=checkbox]{margin:0;accent-color:var(--a);width:15px;height:15px}
+#mode{gap:4px;flex-wrap:wrap}
+#mode button{min-height:32px;font-size:13px}
+.timeline{border-top:1px solid var(--line);padding:16px 19px 13px}
+.transport{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.transport .row{gap:5px}
+.transport button{width:36px;padding:0}
+#play{border-color:var(--a);background:var(--a);color:white;border-radius:50%;height:40px;width:40px}
+#play:hover{background:#064980}
+.transport svg{width:17px;height:17px;fill:currentColor}
+#speed{font-size:13px;padding:6px;min-height:32px;margin-left:6px}
+#clock{font-weight:650;letter-spacing:-.35px;font-size:17px}
+#end,#frame{font-size:12px;color:var(--muted)}
+.ruler{position:relative;margin:16px 0 3px;--progress:0%}
+#scrub{display:block;cursor:pointer;width:100%;height:24px;appearance:none;background:transparent;margin:0;position:relative}
+#scrub::-webkit-slider-runnable-track{height:6px;background:linear-gradient(to right,var(--a) var(--progress),#d9e4ed var(--progress));border-radius:6px}
+#scrub::-webkit-slider-thumb{appearance:none;margin-top:-6px;width:18px;height:18px;border:3px solid white;box-shadow:0 0 0 1px var(--a);border-radius:50%;background:var(--a)}
+#scrub::-moz-range-track{height:6px;background:#d9e4ed;border-radius:6px}
+#scrub::-moz-range-progress{height:6px;background:var(--a)}
+#scrub::-moz-range-thumb{width:13px;height:13px;background:var(--a);border:3px solid white;box-shadow:0 0 0 1px var(--a);border-radius:50%}
+#marks{position:absolute;top:-9px;left:9px;right:9px;height:14px;width:calc(100% - 18px)}
+#ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+#panel{padding:17px 18px;display:flex;flex-direction:column;gap:12px}
+#panel>div:first-child{justify-content:space-between}
+#panelTime{font:12px ui-monospace,monospace;color:var(--muted)}
+#charts{flex:1;display:flex;flex-direction:column;gap:9px}
+.plot{flex:1;border-top:1px solid #e2e8ee;padding-top:10px;display:flex;flex-direction:column}
+.plot .label{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.plot strong{font-size:19px;letter-spacing:-.35px;font-weight:650}
+.plot strong+strong{margin-left:15px}
+.plot .unit{font-size:12px;color:var(--muted);font-weight:500;margin-left:3px}
+.plot .values{display:flex;flex-wrap:wrap}
+.seriesA{color:var(--a)}.seriesB{color:var(--b)}
+.plot canvas{display:block;width:100%;height:62px;cursor:crosshair;margin-top:3px;touch-action:pan-y}
+.plot small{font-size:11px;color:var(--muted)}
+#panel p{font-size:12px;color:var(--muted)}
+#events{margin-top:16px;padding:15px 19px}
+#events summary{font-size:14px;font-weight:600}
+#eventList{max-height:185px;overflow:auto;padding:10px 0 2px;display:flex;gap:7px;flex-wrap:wrap}
+#eventList button{min-height:32px;font-size:12px}
+#eventList b{color:var(--signal)}
+#eventList button.active{border-color:var(--a);box-shadow:inset 0 0 0 1px var(--a)}
+footer{font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--muted);padding:16px 1px 25px}
+footer summary{font-weight:600}
+footer details p{max-width:560px;padding-top:6px}
+@media(min-width:1001px){.scene{min-height:clamp(375px,48vh,690px)}}
+@media(max-width:1000px){.grid{grid-template-columns:1fr}#charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 25px}.scene{min-height:clamp(340px,55vw,480px)}.plot{min-width:0}}
+@media(max-width:600px){.top,.content{padding-inline:13px}.top{min-height:48px}.brand{font-size:14px}.local{font-size:11px}.product,.hint{display:none}.heading{gap:12px;margin:18px 2px 10px}.meta{font-size:12px;gap:4px 12px;margin:0 2px 14px}#tags{top:10px;left:10px;right:10px}.scene{min-height:320px}#tools{bottom:10px;right:10px}.controls,.timeline{padding:9px 13px}#clock{font-size:15px}.transport{gap:6px}.transport .row{gap:4px}#frame{display:none}#panel{padding:14px}#charts{gap:12px}.plot strong{font-size:16px}.plot strong+strong{margin-left:6px}.plot canvas{height:55px}.plot small{font-size:10px}.switches{gap:3px 12px}.card{border-radius:11px}#scale{left:13px}.grid{gap:12px}#end{font-size:11px}}
+@media(max-width:380px){#charts{grid-template-columns:1fr}.transport .row{flex-wrap:wrap}#tags{gap:5px}.key{font-size:11px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="top row">
+    <div class="brand row">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M5 26V6h22M5 16h14" stroke="#70e0d1" stroke-width="5" stroke-linejoin="round"/>
+        <path d="M18 16l9 10" stroke="white" stroke-width="5"/>
+        <circle cx="18" cy="16" r="4" stroke="white" fill="#142b42" stroke-width="2"/>
+      </svg>FrankenRobotics<span class="product">Run replay</span>
+    </div>
+    <span class="local row">Offline replay</span>
+  </div>
+</header>
+<main class="content">
+  <div class="heading">
+    <div id="titles"><h1 id="title">Contact replay</h1><span class="badge" id="evidence"></span></div>
+    <div class="row" id="mode" role="group" aria-label="Comparison view" hidden>
+      <button id="overlay" aria-pressed="true">Overlay</button>
+      <button id="split" aria-pressed="false">Side by side</button>
+    </div>
+  </div>
+  <div class="meta">
+    <span>Design <b id="design"></b></span>
+    <span>World <b id="world"></b></span>
+    <span>Contact <b id="profile"></b></span>
+    <details><summary id="detailLabel">Run details</summary><div id="identities"></div></details>
+  </div>
+  <div class="grid">
+    <section class="card" id="workspace" aria-label="Scene and playback">
+      <div class="scene">
+        <canvas id="stage" tabindex="0" role="img" aria-label="Robot and world in 3D. Drag to orbit. Use the timeline to step between recorded frames."></canvas>
+        <p id="issue" role="alert" hidden></p>
+        <div id="tags"></div>
+        <div id="scale"></div>
+        <div id="tools" class="row">
+          <button id="minus" class="square" aria-label="Zoom out">−</button>
+          <button id="plus" class="square" aria-label="Zoom in">+</button>
+          <button id="reset" aria-label="Reset camera">Reset view</button>
+        </div>
+      </div>
+      <div class="controls row">
+        <div class="switches">
+          <label><input type="checkbox" id="forces" checked>Forces</label>
+          <label><input type="checkbox" id="tracks" checked>Tracks</label>
+          <label><input type="checkbox" id="skeleton" checked>Links</label>
+        </div>
+        <span class="hint">Drag to orbit · Scroll to zoom</span>
+      </div>
+      <div class="timeline">
+        <div class="row transport">
+          <div class="row">
+            <button id="prev" aria-label="Previous frame" title="Previous frame (←)">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h2v14H4zm12 0L7 10l9 7z"/></svg>
+            </button>
+            <button id="play" aria-label="Play" title="Play or pause (Space)">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path id="playIcon" d="M5 2l13 8-13 8z"/></svg>
+            </button>
+            <button id="next" aria-label="Next frame" title="Next frame (→)">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14 3h2v14h-2zM4 3l9 7-9 7z"/></svg>
+            </button>
+            <select id="speed" aria-label="Playback speed">
+              <option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option>
+            </select>
+          </div>
+          <span id="frame"></span>
+          <div><span id="clock"></span> <span id="end"></span></div>
+        </div>
+        <div class="ruler">
+          <canvas id="marks" aria-hidden="true"></canvas>
+          <input type="range" id="scrub" min="0" step="any" value="0" aria-label="Replay timeline">
+          <div id="ticks" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+    <aside class="card" id="panel" aria-label="Measurements">
+      <div class="row"><h2>Measurements</h2><span id="panelTime"></span></div>
+      <div id="charts"></div>
+      <p id="observed"></p>
+    </aside>
+  </div>
+  <details id="events" class="card">
+    <summary id="count">Events</summary>
+    <div id="eventList"></div>
+  </details>
+  <footer>
+    <span>Simulation only · No execution authorization, hardware safety sign-off or sim-to-real certification.</span>
+    <details><summary>Controls and measurements</summary>
+      <p>Use ← and → to step, Home or End to jump, and Space to play. Use A and D to orbit, W and S to tilt, + and − to zoom, and R to reset. The page starts paused and honors reduced motion.</p>
+      <p>Each frame is a solver state. A shared clock selects the nearest frame in each run. A shorter run holds its last pose. Purple arrows show contact forces on each moving body. The support plot includes only forces from the fixed world. Tracks follow ground contact points. Friction changes tint fixed shapes.</p>
+      <p>Links connect joint origins to show the articulation where no collision shape exists. Limit margins are signed joint distances. Loads are peak absolute actuator efforts. Energy is kinetic. Unrecorded channels are omitted.</p>
+    </details>
+  </footer>
+</main>
+<!--FROB-PACKET-BLOCKS-->
+<script>/* FROB_RENDERER */</script>
+</body>
+</html>

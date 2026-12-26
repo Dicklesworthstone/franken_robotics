@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.telemetry.export-html.in/1",
+  "type": "object",
+  "x-frob-cli": {"positional": ["run"]},
+  "required": ["run", "out"],
+  "properties": {
+    "run": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Complete r: identifier of a referee contact run. Cell replay awaits the cell ledger."},
+    "compare": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Another contact run in the same world, shown on the same clock."},
+    "source": {"type": "string", "maxLength": 4096, "x-frob-path": {"root": "project", "access": "read", "kind": "file"}, "description": "Original .fbot, MJCF or URDF for a legacy run. The source, asset digests and model identity must match."},
+    "compare_source": {"type": "string", "maxLength": 4096, "x-frob-path": {"root": "project", "access": "read", "kind": "file"}, "description": "Original robot file for a legacy comparison run."},
+    "out": {"type": "string", "maxLength": 4096, "x-frob-path": {"root": "export", "access": "create", "kind": "file"}, "description": "New .html filename relative to the private exports/ directory."}
+  },
+  "additionalProperties": false,
+  "examples": [{"run": "r:19e2", "out": "replay.html"}]
+}

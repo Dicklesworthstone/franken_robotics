@@ -16,7 +16,7 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `5xx` | Learning and evaluation protocol | 3 | 56 | 36 | 0 | ok (2 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 16 | 0 | ok (77 free 3-digit) |
-| `8xx` | Evidence and protocol | 3 | 94 | 33 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
+| `8xx` | Evidence and protocol | 3 | 94 | 35 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
 | `9xx` | Internal | 9 | 0 | 1 | 0 | ok (97 free 3-digit) |
 
 ## Family `1xx` — Design and model
@@ -174,10 +174,12 @@ _No rows registered yet at current milestone._
 | `FROB-REF-865` | Summary statistic that omits what it excluded (worlds marked Degraded or Faulted, unscored pairs, masked samples); pointer statistic; observed inputs counted against denominator; required excluded table with counts by reason | §35.11 | 3 |
 | `FROB-REF-866` | Speed experiment requested without its computed ceiling, or with a ceiling below its goal. Triggers: (1) campaign of kind optimization or speed-experiment with no ceiling record; (2) ceiling filed after first measurement; (3) ceiling computed on cold or uncached baseline; (4) ceiling below goal; (5) pilot whose falsifier is a speed ratio with no ceiling. Pointer experiment's ceiling field, or goal field when ceiling is below it; observed ceiling (absent or value, when, baseline) and goal; required ceiling present, filed before first measurement, computed on warm cached baseline, and at least the goal | §35.11 | 3 |
 | `FROB-REF-881` | Evidence or a certificate establishes a different quantifier prefix than the query's, including clairvoyant evidence offered for a robust claim | §25.24 | 3 |
+| `FROB-REF-888` | A metric, monitor or aggregate was requested over missing samples, including a range with no recorded telemetry | §29.17 | 3 |
 | `FROB-REF-890` | Evidence recorded under another stack receipt is offered as same-stack evidence without revalidation | §33.16 | 3 |
 | `FROB-REF-891` | Format version unsupported (format-version-unsupported): unknown schema major version or unknown required field; pointer is the schema member or JSON Pointer of the unknown field; fixture crates/frob-core/tests/fixtures/workspace_refusals/ref891_major_raised.json (and ref891_unknown_field.json); affected_claims filled per occurrence from the verb's declared outputs (CX-361) | §34.9 | 3 |
 | `FROB-REF-892` | View is not identity (view-is-not-identity): a registered view, non-canonical JSON, or stored-view reference is offered where an identity is required; pointer is the parameter with observed view:<kind> or non-canonical-spelling; fixture crates/frob-core/tests/fixtures/workspace_refusals/ref892_view_sexp.sexp (and ref892_noncanonical.json); affected_claims filled per occurrence from the verb's declared outputs (CX-360) | §34.9 | 3 |
 | `FROB-REF-893` | Format owner bypass (format-owner-bypass): a file with a registered extension or JSON with a registered top-level schema reaches a verb outside its owner's reader; pointer is the parameter and file with observed naming the registered format; fixture crates/frob-core/tests/fixtures/workspace_refusals/ref893_registered_ext.fbot (and ref893_registered_schema.json); affected_claims filled per occurrence from the verb's declared outputs (CX-358) | §34.9 | 3 |
+| `FROB-REF-894` | A snapshot restored under another numerical profile was labelled a continuation. FROB-REF-247 concerns a determinism class unattainable on the requested placement at admission. | §29.17 | 3 |
 
 ## Family `9xx` — Internal
 

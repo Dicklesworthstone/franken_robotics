@@ -636,6 +636,8 @@ pub(super) mod stack_guard {
 #[cfg(feature = "referee")]
 #[path = "sim_run/scene.rs"]
 pub(super) mod scene;
+#[cfg(feature = "referee")]
+pub(super) use scene::replay_for_export;
 
 #[cfg(feature = "referee")]
 pub(super) mod referee {
@@ -1128,6 +1130,7 @@ pub(super) mod referee {
         }
 
         let produced = Produced {
+            source: None,
             trace,
             end_ms: end,
             steps: completed_steps,
@@ -1181,6 +1184,7 @@ pub(super) mod referee {
 
     /// What a run produced.
     pub(super) struct Produced<'a> {
+        pub source: Option<frob_chronicle::replay::SceneSource<'a>>,
         pub trace: TraceId,
         pub end_ms: u64,
         pub steps: i64,
@@ -1305,6 +1309,7 @@ pub(super) mod referee {
             result: impl FnOnce(Recorded) -> Tree,
         ) -> Result<Envelope, HandlerFault> {
             let Produced {
+                source,
                 trace,
                 end_ms,
                 steps,
@@ -1364,6 +1369,9 @@ pub(super) mod referee {
                 )?;
                 txn.put(TableId::Episode, episode_key.as_bytes(), episode.as_bytes())
                     .map_err(unmapped)?;
+                if let Some(source) = source {
+                    source.store(&mut txn, &run_id).map_err(unmapped)?;
+                }
             }
             let result = result(Recorded {
                 chunks,

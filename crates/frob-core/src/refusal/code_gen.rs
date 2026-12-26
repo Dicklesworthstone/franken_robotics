@@ -243,6 +243,8 @@ pub enum RefusalCode {
     FrobRef866 = 866,
     /// FROB-REF-881 (§25.24): Evidence or a certificate establishes a different quantifier prefix than the query's, including clairvoyant evidence offered for a robust claim
     FrobRef881 = 881,
+    /// FROB-REF-888 (§29.17): A metric, monitor or aggregate was requested over missing samples, including a range with no recorded telemetry
+    FrobRef888 = 888,
     /// FROB-REF-890 (§33.16): Evidence recorded under another stack receipt is offered as same-stack evidence without revalidation
     FrobRef890 = 890,
     /// FROB-REF-891 (§34.9): Format version unsupported (format-version-unsupported): unknown schema major version or unknown required field; pointer is the schema member or JSON Pointer of the unknown field; fixture crates/frob-core/tests/fixtures/workspace_refusals/ref891_major_raised.json (and ref891_unknown_field.json); affected_claims filled per occurrence from the verb's declared outputs (CX-361)
@@ -251,6 +253,8 @@ pub enum RefusalCode {
     FrobRef892 = 892,
     /// FROB-REF-893 (§34.9): Format owner bypass (format-owner-bypass): a file with a registered extension or JSON with a registered top-level schema reaches a verb outside its owner's reader; pointer is the parameter and file with observed naming the registered format; fixture crates/frob-core/tests/fixtures/workspace_refusals/ref893_registered_ext.fbot (and ref893_registered_schema.json); affected_claims filled per occurrence from the verb's declared outputs (CX-358)
     FrobRef893 = 893,
+    /// FROB-REF-894 (§29.17): A snapshot restored under another numerical profile was labelled a continuation. FROB-REF-247 concerns a determinism class unattainable on the requested placement at admission.
+    FrobRef894 = 894,
     /// FROB-REF-990 (§32.4): Internal fault (internal-fault): handler panicked, returned an error mapping to no refusal code, or serializer refused an out-of-range int53; one envelope is still written with pointer naming the verb and observed holding the diagnostic file path; never listed in any verb's refusals (RL-06; due M0)
     FrobRef990 = 990,
 }
@@ -375,10 +379,12 @@ impl RefusalCode {
         Self::FrobRef865,
         Self::FrobRef866,
         Self::FrobRef881,
+        Self::FrobRef888,
         Self::FrobRef890,
         Self::FrobRef891,
         Self::FrobRef892,
         Self::FrobRef893,
+        Self::FrobRef894,
         Self::FrobRef990,
     ];
 
@@ -520,10 +526,12 @@ impl RefusalCode {
             Self::FrobRef865 => "FROB-REF-865",
             Self::FrobRef866 => "FROB-REF-866",
             Self::FrobRef881 => "FROB-REF-881",
+            Self::FrobRef888 => "FROB-REF-888",
             Self::FrobRef890 => "FROB-REF-890",
             Self::FrobRef891 => "FROB-REF-891",
             Self::FrobRef892 => "FROB-REF-892",
             Self::FrobRef893 => "FROB-REF-893",
+            Self::FrobRef894 => "FROB-REF-894",
             Self::FrobRef990 => "FROB-REF-990",
         }
     }
@@ -649,10 +657,12 @@ impl RefusalCode {
             "FROB-REF-865" => Some(Self::FrobRef865),
             "FROB-REF-866" => Some(Self::FrobRef866),
             "FROB-REF-881" => Some(Self::FrobRef881),
+            "FROB-REF-888" => Some(Self::FrobRef888),
             "FROB-REF-890" => Some(Self::FrobRef890),
             "FROB-REF-891" => Some(Self::FrobRef891),
             "FROB-REF-892" => Some(Self::FrobRef892),
             "FROB-REF-893" => Some(Self::FrobRef893),
+            "FROB-REF-894" => Some(Self::FrobRef894),
             "FROB-REF-990" => Some(Self::FrobRef990),
             _ => None,
         }

@@ -287,6 +287,47 @@ use_when = "Stepping a built-in robot, a robot file on a floor, or an embedded c
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 conformance_only = ["perturb_ulp"]
 
+# RL-03 requires the replacement for autopsy.diverge when the first
+# telemetry verb lands. BD-206 owns its executor. Until then the normal
+# availability check reports FROB-REF-724 on both surfaces.
+[[verb]]
+name = "telemetry.divergence"
+cluster = "telemetry"
+kind = "read"
+tier = "S"
+capabilities = ["telemetry:read"]
+input_schema = "frob.telemetry.divergence.in/1"
+output_schema = "frob.telemetry.divergence.out/1"
+refusals = ["FROB-REF-840", "FROB-REF-888", "FROB-REF-894"]
+idempotent = true
+cost_model = "static: answered from the store or by a small CPU computation; a per-tick capture replay that needs a device runs as a job and the verb returns exit 8 with a job handle (BD-206)"
+first_milestone = "M2"
+task_clusters = ["runs", "repair"]
+examples = ["frob telemetry divergence r:19e2 r:5c11 --json"]
+owner = "frob-chronicle"
+purpose = "First divergence between two runs, in exact mode along the digest chain or in tolerance mode"
+use_when = "Locating the first change in state or a task decision between two recorded runs."
+
+# VERBS-telemetry. RC2-27 serves retained contact runs on both surfaces.
+[[verb]]
+name = "telemetry.export-html"
+cluster = "telemetry"
+kind = "read"
+tier = "S"
+capabilities = ["telemetry:read", "export:report"]
+input_schema = "frob.telemetry.export-html.in/1"
+output_schema = "frob.telemetry.export-html.out/1"
+refusals = ["FROB-REF-562", "FROB-REF-731", "FROB-REF-733", "FROB-REF-734", "FROB-REF-816", "FROB-REF-840"]
+idempotent = true
+exports = true
+cost_model = "estimated: one integration per recorded contact run and one bounded HTML file"
+first_milestone = "M2"
+task_clusters = ["runs"]
+examples = ["frob telemetry export-html r:19e2 --out replay.html --json"]
+owner = "frob-chronicle"
+purpose = "Write a verified replay as one self-contained HTML file."
+use_when = "Scrubbing a stored referee run or comparing two runs of the same world offline."
+
 # VERBS-control and VERBS-eval. N22b-39 supplies the fixture and
 # single-task forms. Battery, policy and synthesis fields enter with their
 # owning implementations. Neither handler accepts an arbitrary host path.

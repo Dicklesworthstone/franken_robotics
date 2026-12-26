@@ -173,6 +173,101 @@ fn lint_same_handler() {
 }
 
 #[test]
+fn telemetry_replacement_has_one_contract_on_both_surfaces() {
+    use frob_verbs::envelope::{Schema, Tree};
+    use frob_verbs::registry::{
+        Kind, Milestone, Tier, lookup_input_schema, lookup_schema, parse_arguments,
+    };
+
+    let retired = lookup_retired_verb("autopsy.diverge").unwrap();
+    assert_eq!(retired.use_instead, ["telemetry.divergence"]);
+    let row = lookup(retired.use_instead[0]).unwrap();
+    assert_eq!(lookup_tool("telemetry_divergence").unwrap().name, row.name);
+    assert_eq!(row.kind, Kind::Read);
+    assert_eq!(row.tier, Tier::S);
+    assert_eq!(row.first_milestone, Milestone::M2);
+    assert_eq!(row.task_clusters, ["runs", "repair"]);
+    assert_eq!(row.capabilities.len(), 1);
+    assert_eq!(row.capabilities[0].as_str(), "telemetry:read");
+    assert!(row.idempotent && row.wait.is_none());
+    assert!(row.cost_model.contains("job handle"));
+    assert_eq!(
+        row.all_refusals()
+            .iter()
+            .map(|r| r.code)
+            .collect::<Vec<_>>(),
+        [720, 723, 724, 802, 808, 840, 888, 894]
+    );
+
+    let input = Tree::parse(lookup_input_schema(row.name).unwrap().as_bytes()).unwrap();
+    let schema = row.input_schema_with_common_fields().unwrap();
+    let cmd =
+        "r:19e2 r:5c11 --world 311 --mode tolerance --from 0 --to 7 --scales task --no-replay";
+    let args = cmd
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let parsed = parse_arguments(&input, &row.common_properties(), &args).unwrap();
+    schema.validate(&parsed).unwrap();
+    assert!(parsed.same_value(&input.get("examples").unwrap().as_array().unwrap()[1]));
+    for bad in [
+        r#"{"a":"r:19e2"}"#,
+        r#"{"a":"r:19e2","b":"r:5c11","mode":"midpoint"}"#,
+        r#"{"a":"r:19e2","b":"r:5c11","sync_wait_ms":1}"#,
+    ] {
+        let invalid = Tree::parse(bad.as_bytes()).unwrap();
+        assert!(schema.validate(&invalid).is_err());
+    }
+    let raw = lookup_schema(row.output_schema.as_str()).unwrap();
+    let output = Tree::parse(raw.as_bytes()).unwrap();
+    let example = &output.get("examples").unwrap().as_array().unwrap()[0];
+    let report = Schema::compile_json(raw).unwrap();
+    report.validate(example).unwrap();
+    let mut fields = example.as_object().unwrap().to_vec();
+    fields.retain(|(key, _)| key != "unresolved" && key != "first_state_divergence");
+    for (tick, valid) in [(Tree::Null, true), (Tree::Num("3".to_owned()), false)] {
+        let mut partial = fields.clone();
+        let interval = Tree::parse(br#"[0,7]"#).unwrap();
+        partial.push((
+            "first_state_divergence".to_owned(),
+            Tree::Obj(vec![
+                ("resolution".to_owned(), Tree::Str("interval".to_owned())),
+                ("tick".to_owned(), tick),
+                ("interval".to_owned(), interval),
+            ]),
+        ));
+        assert_eq!(report.validate(&Tree::Obj(partial)).is_ok(), valid);
+    }
+    row.envelope_schema().unwrap();
+}
+
+#[test]
+#[cfg(feature = "handlers")]
+fn divergence_without_a_search_executor_refuses_before_running() {
+    use frob_verbs::dispatch::{Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request};
+    use frob_verbs::envelope::{Tree, embedded_registry};
+    use frob_verbs::registry::lookup_input_schema;
+
+    let row = lookup("telemetry.divergence").unwrap();
+    let table = frob_verbs::handlers::handler_table();
+    assert!(table.get(row.name).is_none());
+    let registry = embedded_registry().unwrap();
+    let raw = lookup_input_schema(row.name).unwrap();
+    let schema = InputSchema::compile_for(row, raw, registry).unwrap();
+    let schemas = [(row.name.to_owned(), schema)].into();
+    let dispatch = InProcess::new(Pipeline::new(vec![*row], schemas, registry.clone()), table);
+    let args = Tree::parse(br#"{"a":"r:19e2","b":"r:5c11"}"#).unwrap();
+    let request = Request::new(row.name, args);
+    let (_, env) = dispatch
+        .submit(&DispatchCx::new(), &request)
+        .unwrap()
+        .into_parts()
+        .unwrap();
+    assert_eq!(env.exit().code(), 5);
+    assert_eq!(env.refusal_code(), Some("FROB-REF-724"));
+}
+
+#[test]
 fn fidelity_rank_has_one_status() {
     assert_ne!(
         lookup("fidelity.rank").is_some(),

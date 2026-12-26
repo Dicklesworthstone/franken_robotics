@@ -36,6 +36,9 @@ mod sim_replay;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
 #[cfg(feature = "referee")]
+#[path = "verbs/telemetry.rs"]
+mod telemetry;
+#[cfg(feature = "referee")]
 #[path = "verbs/train.rs"]
 mod train;
 #[path = "verbs/weights.rs"]
@@ -72,6 +75,8 @@ pub fn handler_table() -> HandlerTable {
     #[cfg(feature = "referee")]
     sim_replay::register(&mut table);
     sim_run::register(&mut table);
+    #[cfg(feature = "referee")]
+    telemetry::register(&mut table);
     #[cfg(feature = "referee")]
     train::register(&mut table);
     weights::register(&mut table);

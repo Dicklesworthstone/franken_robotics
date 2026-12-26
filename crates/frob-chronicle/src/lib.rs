@@ -6,4 +6,5 @@ pub mod frontier;
 pub mod frontier_receipt;
 pub mod m0;
 pub mod raptorq_por;
+pub mod replay;
 pub mod run_source;

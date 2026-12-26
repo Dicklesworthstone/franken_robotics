@@ -60,6 +60,27 @@ pub(in crate::handlers) struct External {
 }
 
 #[cfg(feature = "referee")]
+type BlobReader<'a> = dyn Fn(&str, u64) -> Result<Vec<u8>, HandlerFault> + 'a;
+
+/// Resolve a document through exactly one authority. Stored mesh names are
+/// labels only. They must never trigger a read from the working directory.
+#[cfg(feature = "referee")]
+enum Files<'a> {
+    Project(&'a documents::Project),
+    Retained(&'a BlobReader<'a>),
+}
+
+#[cfg(feature = "referee")]
+impl Files<'_> {
+    fn include(&self, name: &str, arg: &str) -> Result<Option<String>, HandlerFault> {
+        match self {
+            Self::Project(root) => documents::include(root, name, arg),
+            Self::Retained(_) => Err(bad(arg, "unresolved include", "fully expanded XML")),
+        }
+    }
+}
+
+#[cfg(feature = "referee")]
 impl External {
     fn mapping(&self) -> Mapping {
         Mapping {
@@ -75,7 +96,7 @@ impl External {
     }
 
     fn bind(
-        root: &Path,
+        files: &Files<'_>,
         arg: &str,
         name: &str,
         xml: &str,
@@ -94,7 +115,7 @@ impl External {
             if embedded.is_some() {
                 return Err(format!("unresolved include {path} in design"));
             }
-            documents::include(root, &relative(path), arg).map_err(|e| {
+            files.include(&relative(path), arg).map_err(|e| {
                 problem = Some(e);
                 format!("unreadable include {path}")
             })
@@ -115,21 +136,27 @@ impl External {
         let mut remaining = documents::MAX_MESH_BYTES;
         for path in &source.meshes {
             let expected = embedded.and_then(|file| file.meshes.get(path));
-            let data = match expected {
-                Some(id) => match documents::mesh_blob(root, name, arg, id, remaining)? {
-                    Some(blob) => Ok(blob),
+            let data = match files {
+                Files::Retained(read) => {
+                    let id = expected
+                        .ok_or_else(|| bad(arg, "unbound mesh", "a retained mesh digest"))?;
+                    read(id, remaining)?
+                }
+                Files::Project(root) => match expected {
+                    Some(id) => match documents::mesh_blob(root, name, arg, id, remaining)? {
+                        Some(blob) => Ok(blob),
+                        None => documents::bytes(root, &relative(path), arg, remaining),
+                    },
                     None => documents::bytes(root, &relative(path), arg, remaining),
-                },
-                None => documents::bytes(root, &relative(path), arg, remaining),
+                }
+                .map_err(|fault| match &fault {
+                    HandlerFault::Refused { code, .. } if code == "FROB-REF-734" => fault,
+                    _ => missing_mesh(arg, path),
+                })?,
+            };
+            if data.len() as u64 > remaining {
+                return Err(missing_mesh(arg, path));
             }
-            .map_err(|fault| match &fault {
-                HandlerFault::Refused { code, .. } if code == "FROB-REF-734" => fault,
-                _ => bad(
-                    arg,
-                    &format!("missing mesh {path}"),
-                    "a readable mesh blob within the 32 MiB asset budget",
-                ),
-            })?;
             if let Some(id) = expected
                 && hash_blob(&data).to_string() != *id
             {
@@ -158,12 +185,68 @@ impl External {
     }
 }
 
+#[cfg(feature = "referee")]
+fn missing_mesh(arg: &str, path: &str) -> HandlerFault {
+    bad(
+        arg,
+        &format!("missing mesh {path}"),
+        "a readable mesh blob within the 32 MiB asset budget",
+    )
+}
+
+#[cfg(feature = "referee")]
+pub(in crate::handlers) fn supplied(
+    root: &documents::Project,
+    name: &str,
+    arg: &str,
+    text: &str,
+) -> Result<Opened, HandlerFault> {
+    open_text(Files::Project(root), name, arg, text)
+}
+
+#[cfg(feature = "referee")]
+pub(in crate::handlers) fn retained(
+    bytes: &[u8],
+    read: &BlobReader<'_>,
+) -> Result<Opened, HandlerFault> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| bad("run", "non-UTF-8", "a stored design"))?;
+    if !text.starts_with('{') {
+        return Err(bad("run", "non-document", "a stored design"));
+    }
+    let file = open_text(Files::Retained(read), "retained.fbot", "run", text)?;
+    if file.design.canonical_bytes().map_err(refuse)?.as_bytes() != bytes {
+        return Err(bad(
+            "run",
+            "noncanonical design",
+            "the recorded canonical bytes",
+        ));
+    }
+    Ok(file)
+}
+
 pub(in crate::handlers) fn open(
     root: &Path,
     name: &str,
     arg: &str,
 ) -> Result<Opened, HandlerFault> {
-    let text = documents::read(root, name, arg)?;
+    let project = documents::project(root, arg)?;
+    let text = documents::read_from(&project, name, arg)?;
+    open_text(
+        #[cfg(feature = "referee")]
+        Files::Project(&project),
+        name,
+        arg,
+        &text,
+    )
+}
+
+fn open_text(
+    #[cfg(feature = "referee")] files: Files<'_>,
+    name: &str,
+    arg: &str,
+    text: &str,
+) -> Result<Opened, HandlerFault> {
     let start = text.trim_start();
     if start.starts_with('<')
         || name.ends_with(".xml")
@@ -174,7 +257,7 @@ pub(in crate::handlers) fn open(
         return Err(super::not_linked(arg, "referee"));
         #[cfg(feature = "referee")]
         {
-            let file = External::bind(root, arg, name, &text, None)?;
+            let file = External::bind(&files, arg, name, text, None)?;
             let design = Design::import(
                 Import {
                     source: file.source.text.clone(),
@@ -196,7 +279,7 @@ pub(in crate::handlers) fn open(
         return Err(bad(arg, name, "a .fbot, MJCF or URDF file"));
     }
     if !start.starts_with('{') {
-        let (design, notes) = Design::migrate(&text).map_err(refuse)?;
+        let (design, notes) = Design::migrate(text).map_err(refuse)?;
         let mut loaded = Opened::new(design);
         loaded.assumptions = notes;
         return Ok(loaded);
@@ -206,15 +289,16 @@ pub(in crate::handlers) fn open(
         let mut external = None;
         let mut problem = None;
         let result = Design::read_with(text.as_bytes(), |file| {
-            let robot = External::bind(root, arg, name, &file.source, Some(file)).map_err(|e| {
-                problem = Some(e);
-                DesignError::new(
-                    "FROB-REF-103",
-                    "import",
-                    "unbound",
-                    "the original source and assets",
-                )
-            })?;
+            let robot =
+                External::bind(&files, arg, name, &file.source, Some(file)).map_err(|e| {
+                    problem = Some(e);
+                    DesignError::new(
+                        "FROB-REF-103",
+                        "import",
+                        "unbound",
+                        "the original source and assets",
+                    )
+                })?;
             let mapping = robot.mapping();
             external = Some(robot);
             Ok(mapping)

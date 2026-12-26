@@ -12,8 +12,9 @@ use crate::{
     envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, Tree},
     operator::argument_fields,
 };
-use files::Opened;
-pub(super) use files::open;
+#[cfg(feature = "referee")]
+pub(super) use files::{External, retained, supplied};
+pub(super) use files::{Opened, open};
 use frob_core::{
     evidence::{
         ClaimKind, ClaimProduct, DetClass, FlagSet, InputRef, RealityScope, Scope, TierMeet,

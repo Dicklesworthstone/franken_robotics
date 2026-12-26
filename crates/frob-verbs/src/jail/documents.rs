@@ -9,11 +9,17 @@ use crate::operator::argument_fields;
 use cap_std::fs::{Dir, File, MetadataExt, OpenOptions, OpenOptionsExt};
 use frob_core::refusal::{Repair, RetryPolicy};
 use std::io::{ErrorKind, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+#[cfg(feature = "referee")]
+#[path = "export.rs"]
+mod export;
+#[cfg(feature = "referee")]
+pub(super) use export::Export;
 
 pub(super) const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) const MAX_PATH_BYTES: usize = 4096;
-const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 pub(super) const MAX_MESH_BYTES: u64 = 32 * 1024 * 1024;
 
 fn outside(argument: &str, observed: &str) -> HandlerFault {
@@ -48,43 +54,73 @@ fn problem(arg: &str, got: &str, want: &str) -> HandlerFault {
     }
 }
 
-fn parent(root: &Path, name: &str, arg: &str) -> Result<(Dir, PathBuf), HandlerFault> {
+/// A retained project root. Callers can share it across document reads and
+/// export, but only this module can open paths relative to the directory.
+pub(super) struct Project {
+    dir: Dir,
+}
+
+pub(super) fn project(root: &Path, arg: &str) -> Result<Project, HandlerFault> {
+    Dir::open_ambient_dir(root, cap_std::ambient_authority())
+        .map(|dir| Project { dir })
+        .map_err(|_| outside(arg, "root-unset"))
+}
+
+fn parent(root: &Project, name: &str, arg: &str) -> Result<(Dir, PathBuf), HandlerFault> {
     locate(root, name, arg)?.ok_or_else(|| problem(arg, "missing directory", "a readable path"))
 }
 
-fn locate(root: &Path, name: &str, arg: &str) -> Result<Option<(Dir, PathBuf)>, HandlerFault> {
+// Check the whole name before touching its first component. A missing
+// directory must not hide a later invalid component during include fallback.
+fn parts<'a>(arg: &str, name: &'a str) -> Result<Vec<&'a str>, HandlerFault> {
     if name.is_empty() {
         return Err(outside(arg, "empty"));
     }
-    if name.len() > MAX_PATH_BYTES {
+    if name.len() > MAX_PATH_BYTES || name.split('/').any(|part| part.len() > 255) {
         return Err(outside(arg, "too-long"));
     }
     if name.chars().any(char::is_control) {
         return Err(outside(arg, "control-character"));
     }
+    if name.starts_with(['/', '~'])
+        || name.starts_with("\\\\")
+        || name.split('/').next().is_some_and(|s| s.contains(':'))
+    {
+        return Err(outside(arg, "absolute"));
+    }
     if name.contains('\\') {
         return Err(outside(arg, "backslash"));
     }
-    let mut parts = Path::new(name).components().peekable();
-    let mut dir = Dir::open_ambient_dir(root, cap_std::ambient_authority())
+    if name.split('/').any(|part| part == "..") {
+        return Err(outside(arg, "parent-component"));
+    }
+    if name.ends_with('/') || name == "." || name.ends_with("/.") {
+        return Err(outside(arg, "not-regular"));
+    }
+    Ok(name
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect())
+}
+
+fn locate(root: &Project, name: &str, arg: &str) -> Result<Option<(Dir, PathBuf)>, HandlerFault> {
+    let components = parts(arg, name)?;
+    let (leaf, parents) = components
+        .split_last()
+        .ok_or_else(|| outside(arg, "not-regular"))?;
+    let mut dir = root
+        .dir
+        .try_clone()
         .map_err(|_| outside(arg, "root-unset"))?;
-    while let Some(c) = parts.next() {
-        let item = match c {
-            Component::Normal(p) => Path::new(p),
-            Component::CurDir => continue,
-            Component::ParentDir => return Err(outside(arg, "parent-component")),
-            Component::RootDir | Component::Prefix(_) => return Err(outside(arg, "absolute")),
-        };
-        if parts.peek().is_none() {
-            return Ok(Some((dir, item.to_owned())));
-        }
+    for part in parents {
+        let item = Path::new(part);
         let meta = match dir.symlink_metadata(item) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             entry => entry.map_err(|_| problem(arg, name, "a readable directory"))?,
         };
         dir = open_checked(&dir, item, &meta, arg)?;
     }
-    Err(outside(arg, "not-regular"))
+    Ok(Some((dir, PathBuf::from(*leaf))))
 }
 
 fn open_checked(
@@ -109,7 +145,7 @@ fn open_checked(
 }
 
 pub(super) fn bytes(
-    root: &Path,
+    root: &Project,
     name: &str,
     arg: &str,
     limit: u64,
@@ -157,7 +193,7 @@ fn read_at(dir: &Dir, file: &Path, arg: &str, limit: u64) -> Result<Option<Vec<u
 // oversized, linked or inconsistent blob must be reported, never skipped.
 #[cfg(feature = "referee")]
 pub(super) fn mesh_blob(
-    root: &Path,
+    root: &Project,
     document: &str,
     arg: &str,
     digest: &str,
@@ -175,7 +211,11 @@ pub(super) fn mesh_blob(
 }
 
 #[cfg(feature = "referee")]
-pub(super) fn include(root: &Path, name: &str, arg: &str) -> Result<Option<String>, HandlerFault> {
+pub(super) fn include(
+    root: &Project,
+    name: &str,
+    arg: &str,
+) -> Result<Option<String>, HandlerFault> {
     let Some((dir, file)) = locate(root, name, arg)? else {
         return Ok(None);
     };
@@ -185,7 +225,12 @@ pub(super) fn include(root: &Path, name: &str, arg: &str) -> Result<Option<Strin
         .map_err(|_| problem(arg, name, "a UTF-8 include"))
 }
 
+#[cfg(not(feature = "referee"))]
 pub(super) fn read(root: &Path, name: &str, arg: &str) -> Result<String, HandlerFault> {
+    read_from(&project(root, arg)?, name, arg)
+}
+
+pub(super) fn read_from(root: &Project, name: &str, arg: &str) -> Result<String, HandlerFault> {
     let limit = if name.ends_with(".fbot") {
         MAX_DOCUMENT_BYTES
     } else {
@@ -201,7 +246,7 @@ pub(super) fn publish(
     content: &[u8],
     assets: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
 ) -> Result<(), HandlerFault> {
-    let (dir, file) = parent(root, name, "out")?;
+    let (dir, file) = parent(&project(root, "out")?, name, "out")?;
     if content.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(problem("out", "oversized document", "at most 16 MiB"));
     }
@@ -294,6 +339,60 @@ pub(super) fn publish_new(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn reject_ambiguous_paths_before_opening() {
+        for path in [
+            "",
+            ".",
+            "..",
+            "../p",
+            "missing/../b",
+            "p\\x",
+            "~x",
+            "/x",
+            "C:x",
+            "file:p",
+            "x\u{7f}",
+            "p\n",
+            "x/",
+            "a/.",
+            &"x".repeat(256),
+        ] {
+            assert!(parts("out", path).is_err(), "accepted {path:?}");
+        }
+        assert_eq!(parts("out", "./a/b.html").expect("normal"), ["a", "b.html"]);
+        assert_eq!(parts("out", "%2e%2e/b").expect("literal"), ["%2e%2e", "b"]);
+    }
+
+    #[cfg(feature = "referee")]
+    #[test]
+    fn export_reads_and_publishes_in_the_same_project_after_a_rename() -> std::io::Result<()> {
+        use std::fs;
+
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let base = std::env::temp_dir().join(format!(
+            "frob-export-root-{}-{}",
+            std::process::id(),
+            now.as_nanos()
+        ));
+        fs::create_dir(&base)?;
+        let root = base.join("project");
+        let moved = base.join("original");
+        fs::create_dir(&root)?;
+        fs::write(root.join("robot.xml"), b"original")?;
+        let export = Export::new(&root, "replay.html").unwrap();
+        fs::rename(&root, &moved)?;
+        fs::create_dir(&root)?;
+        fs::write(root.join("robot.xml"), b"replacement")?;
+
+        let text = read_from(export.project(), "robot.xml", "design").unwrap();
+        assert_eq!(text, "original");
+        export.publish(text.as_bytes()).unwrap();
+        assert_eq!(fs::read(moved.join("exports/replay.html"))?, b"original");
+        assert!(!root.join("exports").try_exists()?);
+        Ok(())
+    }
 
     #[test]
     fn partial_writes_stay_private_and_a_racing_publisher_cannot_overwrite() {

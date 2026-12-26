@@ -71,6 +71,22 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong seed"):
             power("pt14 2 5 0.25 10 100000 0 0 0 0 0 0 0", 3)
 
+    def test_archive_and_revision_work_outside_repo_root(self):
+        import os
+        import tempfile
+        from pilot_results import revision
+
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                rev = revision()
+                self.assertEqual(len(rev), 40)
+                for archive_rev in REVISIONS:
+                    verify_archive(archive_bytes(archive_rev), archive_rev)
+            finally:
+                os.chdir(orig_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

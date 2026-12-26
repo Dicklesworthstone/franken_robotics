@@ -134,7 +134,7 @@ def refinement(matrix, rhs):
                     break
                 if step < 10:
                     x += solve(residual)
-            return initial != 0 and best >= initial, not converged_by_five
+            return (not converged_by_five) and initial != 0 and best >= initial, not converged_by_five
     except (np.linalg.LinAlgError, FloatingPointError):
         return True, True
 
@@ -210,7 +210,7 @@ def read_groups(paths):
             samples = groups.setdefault((*key, profile), {})
             if index in samples:
                 raise ValueError(f"duplicate pose {index}")
-            if "stack_receipt" in pose:
+            if "stack_receipt" in pose or source.startswith("referee:"):
                 check_export(pose)
             raw_h, scaled_h = contact_hessian(pose["M"], pose["J"], pose["D"])
             rng = np.random.default_rng(np.random.SeedSequence([seed, index]))

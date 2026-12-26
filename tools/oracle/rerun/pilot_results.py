@@ -34,8 +34,8 @@ def digest(path):
 
 def revision():
     # A history-free RCH snapshot must supply the full revision it was made from.
-    if Path(".git").exists() or os.environ.get("GIT_DIR"):
-        return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=60).strip()
+    if (ROOT / ".git").exists() or os.environ.get("GIT_DIR"):
+        return subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, timeout=60).strip()
     rev = os.environ.get("FROB_GIT_REV", "")
     if not re.fullmatch(r"[0-9a-f]{40}", rev):
         raise ValueError("missing git history and FROB_GIT_REV")
@@ -115,7 +115,10 @@ def result(row, seed, data, commands, registry, site="host"):
     key = f"PILOT-PT-{row:02}"
     record, = (p for p in tomllib.loads(registry.read_text())["pilot"] if p["id"] == key)
     protocol = record["protocol"]
-    if not compare_digest(digest(protocol["path"]), protocol["blake3"]):
+    proto_path = Path(protocol["path"])
+    if not proto_path.is_absolute():
+        proto_path = ROOT / proto_path
+    if not compare_digest(digest(proto_path), protocol["blake3"]):
         raise ValueError("ledger protocol changed")
     fields = {v["name"] for v in record["expected"]}
     if missing := fields - data["values"].keys():

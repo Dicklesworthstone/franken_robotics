@@ -1450,17 +1450,31 @@ def home_plan_fixtures() -> tuple[tuple[float, float, float, float], list[tuple[
 
 
 def near_fit_exact_share(band_2e_m: float, door_range: tuple[float, float] = (0.70, 0.90), base_range: tuple[float, float] = (0.45, 0.70)) -> float:
-    """Analytical area share inside [door_min..door_max] x [base_min..base_max] with |D - w| < band_2e."""
+    """Analytical area share inside [door_min..door_max] x [base_min..base_max] with 0 <= D - b < band_2e."""
     d0, d1 = door_range
     b0, b1 = base_range
+    if not (math.isfinite(band_2e_m) and math.isfinite(d0) and math.isfinite(d1) and math.isfinite(b0) and math.isfinite(b1)):
+        raise ValueError("near_fit_exact_share requires finite bounds and band")
+    if d1 <= d0 or b1 <= b0:
+        raise ValueError("near_fit_exact_share requires non-degenerate bounds")
+    if band_2e_m <= 0.0:
+        return 0.0
     total_area = (d1 - d0) * (b1 - b0)
-    # Exact integral over (D in [d0,d1], b in [b0,b1]) of [0 <= D - b < band_2e] (or |D - b| < band_2e when overlapping):
-    # Wait: the plan's near-fit formula specifically computes P(0 <= D - b < 2e) on [0.70,0.90] x [0.45,0.70]
-    # where min D = 0.70 = max b, so the corner triangle of side 2e has exact area 0.5 * (2e)^2!
+    # Exact piecewise-linear integral of L(D) = max(0, min(b1, D) - max(b0, D - band_2e_m)) over [d0, d1].
     if d0 == b1 and band_2e_m <= min(d1 - d0, b1 - b0):
         return (0.5 * band_2e_m * band_2e_m) / total_area
-    # General 2D grid fallback if bounds differ
-    return (0.5 * min(band_2e_m, d1 - d0) * min(band_2e_m, b1 - b0)) / total_area
+    pts = sorted(
+        {d0, d1}
+        | {x for x in (b0, b1, b0 + band_2e_m, b1 + band_2e_m) if d0 < x < d1}
+    )
+
+    def slice_len(d: float) -> float:
+        return max(0.0, min(b1, d) - max(b0, d - band_2e_m))
+
+    area = 0.0
+    for left, right in zip(pts, pts[1:]):
+        area += 0.5 * (slice_len(left) + slice_len(right)) * (right - left)
+    return area / total_area
 
 
 def near_fit_monte_carlo(band_2e_m: float, samples: int = 200_000, seed: int = 1925) -> float:
@@ -1731,9 +1745,9 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
         1 for c in cases if c["oracle_status"] == "unknown" or c["oracle_budget_exhausted"]
     )
     total_unverified_cuts = sum(c["unverified_cuts"] for c in cases)
-    falsifier_tripped = (total_fw > 0) or (total_fc > 0)
+    falsifier_tripped = (total_fw > 0) or (total_fc > 0) or (not planted_wall_flipped)
     if falsifier_tripped:
-        verdict = "falsifier-held"
+        verdict = "falsifier-holds"
     elif total_unknown_oracles > 0 or total_unverified_cuts > 0:
         verdict = "inconclusive"
     else:

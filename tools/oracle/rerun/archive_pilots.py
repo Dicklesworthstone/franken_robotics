@@ -21,6 +21,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
+ROOT = Path(__file__).resolve().parents[3]
 ARCHIVE = "planning/astra-10x-reproduction.zip"
 REVISIONS = {
     "a635b91": (241568, "0326e89d76b88a2aa7d198d53556f80ab131fe5a902113dd37f7f32e93b09a4f"),
@@ -37,8 +38,8 @@ def archive_bytes(revision):
         # RCH workers may have the source tree without its Git history.
         if path := os.environ.get("FROB_PILOT_CITED_ZIP"):
             return Path(path).read_bytes()
-        return subprocess.check_output(["git", "show", revision + ":" + ARCHIVE], timeout=60)
-    return Path(ARCHIVE).read_bytes()
+        return subprocess.check_output(["git", "-C", str(ROOT), "show", revision + ":" + ARCHIVE], timeout=60)
+    return (ROOT / ARCHIVE).read_bytes()
 
 
 def verify_archive(data, revision):

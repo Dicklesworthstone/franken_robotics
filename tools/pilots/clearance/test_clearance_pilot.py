@@ -506,6 +506,18 @@ class ClearancePilotTests(unittest.TestCase):
             )
         )
 
+    def test_near_fit_exact_share_general_bounds_and_wide_band(self) -> None:
+        from clearance_pilot import near_fit_exact_share
+
+        # Wide band beyond corner-triangle regime: exact integral over [0.70,0.90] x [0.45,0.70] for band=0.30 is 0.775.
+        self.assertAlmostEqual(near_fit_exact_share(0.30), 0.775, places=12)
+        # Sufficiently large band covers entire rectangle -> 1.0 (not 0.5).
+        self.assertAlmostEqual(near_fit_exact_share(1.0), 1.0, places=12)
+        # Non-touching bounds where D - b >= 0.10 everywhere -> exact share is 0.0 for band=0.05.
+        self.assertAlmostEqual(near_fit_exact_share(0.05, (0.80, 1.00), (0.45, 0.70)), 0.0, places=12)
+        # Zero band -> 0.0.
+        self.assertEqual(near_fit_exact_share(0.0), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

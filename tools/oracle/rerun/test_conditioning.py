@@ -176,6 +176,33 @@ class ConditioningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing or duplicate"):
                 pilot_observations([first, second], 22, 19)
 
+    def test_step_zero_converged_well_conditioned_is_not_fails_outright(self):
+        # Exact unit-diagonal SPD system where x_0 already hits single-precision working
+        # accuracy on step 0 must never be classified as fails_outright=True.
+        h = np.eye(6, dtype=np.float64)
+        h[0, 1] = h[1, 0] = 0.00011045226130653266
+        rhs = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float64)
+        self.assertEqual(refinement(h, rhs), (False, False))
+
+    def test_cli_referee_pose_without_stack_receipt_refused(self):
+        # A pose claiming source="referee:fs_mbd@..." must never bypass check_export by omitting stack_receipt.
+        pose = dict(
+            seed=22,
+            pose=0,
+            robot="threshold-cart-75",
+            model_digest="0" * 64,
+            source="referee:fs_mbd@" + "a" * 40,
+            impedance="default",
+            M=np.eye(10).tolist(),
+            J=np.zeros((12, 10)).tolist(),
+            D=[0.0] * 12,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / "referee_no_receipt.json"
+            p.write_text(json.dumps(pose))
+            with self.assertRaisesRegex(ValueError, "invalid stack receipt"):
+                read_groups([p])
+
 
 if __name__ == "__main__":
     unittest.main()

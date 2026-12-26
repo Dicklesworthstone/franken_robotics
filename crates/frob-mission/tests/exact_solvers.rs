@@ -19,10 +19,12 @@ use frob_mission::docking::{
     exact_commands_for_gain, exact_docking_error_threshold, replay_three_ticks,
     solve_docking_family, solve_docking_point, verify_emitted_policy,
 };
-use frob_mission::rat::{rat_abs, rat_add, rat_div, rat_mul, rat_neg, rat_sub};
+use frob_mission::rat::{
+    RatInterval, rat_abs, rat_add, rat_div, rat_inv, rat_mul, rat_neg, rat_sub,
+};
 use frob_mission::stance::{
-    BoxLpOutcome, StanceFarkasCertificateSpec, StancePerLoadWitness, normalized_rect_matrix,
-    solve_box_lp_exact, solve_stance_family,
+    BoxLpOutcome, StanceFarkasCertificateSpec, StancePerLoadWitness, StanceSolveResult,
+    normalized_rect_matrix, solve_box_lp_exact, solve_stance_family,
 };
 
 fn q(n: i128, d: i128) -> Ratio {
@@ -770,219 +772,53 @@ fn farkas_gap_at_design(
     rat_sub(y_dot_d, beta).unwrap()
 }
 
-#[test]
-fn stance_per_world_exists_asymmetric_half_width_repro_and_joint_consistency() {
-    // Regression for frob-stance-family-feasibility-4q78l:
-    // Asymmetric foot capacities `[250, 50, 250, 50]` require `m_y = P_y / b >= 200`, so the
-    // widest stance `b = 1/4` fails while narrower stances `b in [3/40, 1/10]` carry every load
-    // corner. Both joint and reversed quantifiers must succeed (never false-exclude reversed).
-    let (spec, q_order, budget) = parse_stance_doc(&[
-        "half_length=1/3",
-        "half_width=1/20..1/4",
-        "weight=400",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=20..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
+fn solve_per_load_doc(overrides: &[&str]) -> (StanceSpec, StanceSolveResult) {
+    let (spec, q_order, budget) = parse_stance_doc(overrides);
     assert_eq!(q_order, QuantifierOrder::PerWorldExists);
-
-    let joint = solve_stance_family(&spec, QuantifierOrder::JointForAllWorlds, None).unwrap();
-    assert_eq!(joint.included.len(), 1);
-    assert_eq!(joint.included[0].interval.lo, q(3, 40));
-    assert_eq!(joint.included[0].interval.hi, q(1, 10));
-    assert!(joint.included[0].interval.lo_closed);
-    assert!(joint.included[0].interval.hi_closed);
-
-    let rev = solve_stance_family(&spec, q_order, budget).unwrap();
-    assert!(!rev.budget_exhausted);
-    assert!(rev.safe_mode.is_none());
-    assert_eq!(rev.included.len(), 1);
-    assert!(rev.excluded.is_empty());
-    assert!(rev.undecided.is_empty());
-    assert_eq!(rev.included[0].parameter, "half_width_m");
-    assert_eq!(
-        rev.included[0].interval,
-        spec.half_width_m.as_closed_interval()
-    );
-    assert_per_load_witnesses_valid(&spec, &rev.per_load_witnesses);
-    for w in &rev.per_load_witnesses {
-        assert!(
-            w.chosen_half_width_m < q(1, 4),
-            "b = 1/4 is infeasible under asymmetric capacities; solver must choose a narrower stance"
-        );
-    }
-
-    // Strict quantifier separation over varying `half_width_m`:
-    // With `P_y in [15, 45]`, `P_y = 15` requires `b in [1/20, 3/40]` while `P_y = 45` requires
-    // `b in [9/80, 9/40]`, which are disjoint (`3/40 < 9/80`). Joint is empty; reversed succeeds
-    // with genuinely distinct `chosen_half_width_m` per load corner.
-    let (spec_sep, q_sep, _) = parse_stance_doc(&[
-        "half_length=1/3",
-        "half_width=1/20..1/4",
-        "weight=400",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=15..45",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let joint_sep =
-        solve_stance_family(&spec_sep, QuantifierOrder::JointForAllWorlds, None).unwrap();
-    assert!(joint_sep.included.is_empty());
-    assert!(!joint_sep.excluded.is_empty());
-
-    let rev_sep = solve_stance_family(&spec_sep, q_sep, None).unwrap();
-    assert_eq!(rev_sep.included.len(), 1);
-    assert!(rev_sep.excluded.is_empty());
-    assert!(rev_sep.undecided.is_empty());
-    assert_per_load_witnesses_valid(&spec_sep, &rev_sep.per_load_witnesses);
-    assert!(
-        rev_sep.per_load_witnesses[1].chosen_half_width_m
-            < rev_sep.per_load_witnesses[0].chosen_half_width_m,
-        "P_y=15 corner must pick a narrower stance (<= 3/40) than P_y=45 corner (>= 9/80)"
-    );
+    let res = solve_stance_family(&spec, q_order, budget).unwrap();
+    (spec, res)
 }
 
-#[test]
-fn stance_per_world_exists_asymmetric_center_shift_feasible_and_infeasible() {
-    // Front/rear asymmetric capacities `[250, 250, 50, 50]` require `m_x >= 200`, so the naive
-    // guess `dx = P_x / W` (`m_x = 0`) fails even though `dx <= P_x/400 - 1/6` succeeds across
-    // `P_y in [-10, 10]` (crossing 0).
-    let (spec, q_order, _) = parse_stance_doc(&[
-        "half_width=1/4",
-        "center_shift_x=-1/4..1/4",
-        "capacity=250,250,50,50",
-        "floor=0",
-        "px=20..30",
-        "py=-10..10",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let rev = solve_stance_family(&spec, q_order, None).unwrap();
-    assert!(!rev.budget_exhausted);
-    assert_eq!(rev.included.len(), 1);
-    assert!(rev.excluded.is_empty());
-    assert!(rev.undecided.is_empty());
-    assert_eq!(rev.included[0].parameter, "center_shift_x_m");
-    assert_eq!(
-        rev.included[0].interval,
+fn expected_param_interval(spec: &StanceSpec, param: &str) -> RatInterval {
+    if param == "center_shift_x_m" {
         spec.center_shift_x_m.as_closed_interval()
-    );
-    assert_per_load_witnesses_valid(&spec, &rev.per_load_witnesses);
-    for w in &rev.per_load_witnesses {
-        let ideal_dx = rat_div(w.load_corner[0], spec.weight_newton).unwrap();
-        assert!(
-            w.chosen_center_shift_x_m < ideal_dx,
-            "asymmetric front/rear capacities require negative shift away from naive P_x / W"
-        );
-    }
-
-    // Strict quantifier separation over asymmetric `center_shift_x_m`:
-    // With `P_x in [-50, 50]`, `P_x = -50` needs `dx in [-11/24, -7/24]` while `P_x = 50` needs
-    // `dx in [-5/24, -1/24]` (disjoint). Joint excludes all of `[-1/2, 0]`; reversed succeeds.
-    let (spec_sep, q_sep, _) = parse_stance_doc(&[
-        "half_width=1/4",
-        "center_shift_x=-1/2..0",
-        "capacity=250,250,50,50",
-        "floor=0",
-        "px=-50..50",
-        "py=-10..10",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let joint_sep =
-        solve_stance_family(&spec_sep, QuantifierOrder::JointForAllWorlds, None).unwrap();
-    assert!(joint_sep.included.is_empty());
-    assert!(!joint_sep.excluded.is_empty());
-
-    let rev_sep = solve_stance_family(&spec_sep, q_sep, None).unwrap();
-    assert_eq!(rev_sep.included.len(), 1);
-    assert!(rev_sep.excluded.is_empty());
-    assert_per_load_witnesses_valid(&spec_sep, &rev_sep.per_load_witnesses);
-    assert!(
-        rev_sep.per_load_witnesses[2].chosen_center_shift_x_m
-            < rev_sep.per_load_witnesses[0].chosen_center_shift_x_m,
-        "P_x=-50 corner must pick a more negative center_shift_x than P_x=50 corner"
-    );
-
-    // Genuinely infeasible `center_shift_x in [0, 1/4]`: `m_x <= 90 < 200` for every `dx in [0, 1/4]`.
-    let (spec_inf, q_inf, _) = parse_stance_doc(&[
-        "half_width=1/4",
-        "center_shift_x=0..1/4",
-        "capacity=250,250,50,50",
-        "floor=0",
-        "px=20..30",
-        "py=-10..10",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let rev_inf = solve_stance_family(&spec_inf, q_inf, None).unwrap();
-    assert!(rev_inf.included.is_empty());
-    assert!(rev_inf.undecided.is_empty());
-    assert_eq!(rev_inf.excluded.len(), 1);
-    let exc = &rev_inf.excluded[0];
-    assert_eq!(exc.parameter, "center_shift_x_m");
-    assert_eq!(exc.interval, spec_inf.center_shift_x_m.as_closed_interval());
-    let StanceFarkasCertificateSpec::Fixed {
-        multipliers, gap, ..
-    } = &exc.farkas
-    else {
-        panic!("expected Fixed Farkas certificate for center_shift_x_m exclusion");
-    };
-    assert!(*gap > Ratio::zero());
-    for dx_pt in [q(0, 1), q(1, 8), q(1, 4)] {
-        let g = farkas_gap_at_design(
-            &spec_inf,
-            exc.failing_load_corner,
-            q(1, 4),
-            dx_pt,
-            multipliers,
-        );
-        assert!(
-            g >= *gap && g > Ratio::zero(),
-            "Farkas dual must strictly separate across full dx interval (dx={dx_pt}, gap={g})"
-        );
+    } else {
+        spec.half_width_m.as_closed_interval()
     }
 }
 
-#[test]
-fn stance_per_world_exists_asymmetric_force_floors_feasible_and_infeasible() {
-    // Asymmetric force floors `[140, 0, 140, 0]` enforce `f_0 + f_2 >= 280`, so `m_y >= 160`.
-    // At `b = 1/4`, `P_y / b <= 120 < 160` fails, but narrower stances in `[1/20, 1/4]` succeed.
-    let (spec, q_order, _) = parse_stance_doc(&[
-        "half_width=1/20..1/4",
-        "capacity=200",
-        "floor=140,0,140,0",
-        "px=-10..10",
-        "py=20..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let rev = solve_stance_family(&spec, q_order, None).unwrap();
-    assert!(!rev.budget_exhausted);
-    assert_eq!(rev.included.len(), 1);
-    assert!(rev.excluded.is_empty());
-    assert!(rev.undecided.is_empty());
-    assert_per_load_witnesses_valid(&spec, &rev.per_load_witnesses);
-    for w in &rev.per_load_witnesses {
-        assert!(w.chosen_half_width_m < q(1, 4));
-    }
+fn assert_per_load_included(
+    overrides: &[&str],
+    expected_param: &str,
+) -> (StanceSpec, StanceSolveResult) {
+    let (spec, res) = solve_per_load_doc(overrides);
+    assert!(!res.budget_exhausted);
+    assert!(res.safe_mode.is_none());
+    assert_eq!(res.included.len(), 1);
+    assert!(res.excluded.is_empty());
+    assert!(res.undecided.is_empty());
+    assert_eq!(res.included[0].parameter, expected_param);
+    assert_eq!(
+        res.included[0].interval,
+        expected_param_interval(&spec, expected_param)
+    );
+    assert_per_load_witnesses_valid(&spec, &res.per_load_witnesses);
+    (spec, res)
+}
 
-    // Restricting to `half_width in [1/4, 1/3]` (`v in [3, 4]`) forces `P_y * v <= 120 < 160`,
-    // which is genuinely infeasible across the entire interval with a single affine Farkas dual.
-    let (spec_inf, q_inf, _) = parse_stance_doc(&[
-        "half_width=1/4..1/3",
-        "capacity=200",
-        "floor=140,0,140,0",
-        "px=-10..10",
-        "py=20..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let rev_inf = solve_stance_family(&spec_inf, q_inf, None).unwrap();
-    assert!(rev_inf.included.is_empty());
-    assert!(rev_inf.undecided.is_empty());
-    assert_eq!(rev_inf.excluded.len(), 1);
-    let exc = &rev_inf.excluded[0];
+fn assert_per_load_excluded_affine_width(
+    overrides: &[&str],
+    sample_b: Ratio,
+) -> (StanceSpec, StanceSolveResult) {
+    let (spec, res) = solve_per_load_doc(overrides);
+    assert!(!res.budget_exhausted);
+    assert!(res.safe_mode.is_none());
+    assert!(res.included.is_empty());
+    assert!(res.undecided.is_empty());
+    assert_eq!(res.excluded.len(), 1);
+    let exc = &res.excluded[0];
     assert_eq!(exc.parameter, "half_width_m");
-    assert_eq!(exc.interval, spec_inf.half_width_m.as_closed_interval());
+    assert_eq!(exc.interval, spec.half_width_m.as_closed_interval());
     let StanceFarkasCertificateSpec::AffineInverseWidth {
         parameter_name,
         offset,
@@ -996,16 +832,23 @@ fn stance_per_world_exists_asymmetric_force_floors_feasible_and_infeasible() {
     else {
         panic!("expected AffineInverseWidth Farkas certificate for half_width_m exclusion");
     };
+    let dx = spec.center_shift_x_m.lo;
+    let v_lo = rat_inv(spec.half_width_m.hi).unwrap();
+    let v_hi = rat_inv(spec.half_width_m.lo).unwrap();
+    let shifted_px = rat_sub(
+        exc.failing_load_corner[0],
+        rat_mul(spec.weight_newton, dx).unwrap(),
+    )
+    .unwrap();
     assert_eq!(parameter_name, "v");
-    assert_eq!(v_interval.lo, q(3, 1));
-    assert_eq!(v_interval.hi, q(4, 1));
+    assert_eq!((v_interval.lo, v_interval.hi), (v_lo, v_hi));
     assert!(v_interval.lo_closed && v_interval.hi_closed);
     assert!(*gap_at_lower_v > Ratio::zero() && *gap_at_upper_v > Ratio::zero());
     assert_eq!(
         offset.as_slice(),
         &[
-            spec_inf.weight_newton,
-            rat_div(exc.failing_load_corner[0], spec_inf.half_length_m).unwrap(),
+            spec.weight_newton,
+            rat_div(shifted_px, spec.half_length_m).unwrap(),
             Ratio::zero(),
         ]
     );
@@ -1015,99 +858,261 @@ fn stance_per_world_exists_asymmetric_force_floors_feasible_and_infeasible() {
     );
     assert_eq!(
         farkas_gap_at_design(
-            &spec_inf,
+            &spec,
             exc.failing_load_corner,
-            q(1, 3),
-            Ratio::zero(),
+            spec.half_width_m.hi,
+            dx,
             multipliers
         ),
         *gap_at_lower_v
     );
     assert_eq!(
         farkas_gap_at_design(
-            &spec_inf,
+            &spec,
             exc.failing_load_corner,
-            q(1, 4),
-            Ratio::zero(),
+            spec.half_width_m.lo,
+            dx,
             multipliers
         ),
         *gap_at_upper_v
     );
+    let mid_gap = farkas_gap_at_design(&spec, exc.failing_load_corner, sample_b, dx, multipliers);
     assert!(
-        farkas_gap_at_design(
-            &spec_inf,
-            exc.failing_load_corner,
-            q(2, 7),
-            Ratio::zero(),
-            multipliers
-        ) > Ratio::zero()
+        mid_gap > Ratio::zero(),
+        "interior Farkas gap must be strictly positive at b={sample_b} (gap={mid_gap})"
+    );
+    if exc.failing_load_corner[1].is_zero() {
+        assert_eq!(*gap_at_lower_v, *gap_at_upper_v);
+        assert_eq!(mid_gap, *gap_at_lower_v);
+    }
+    (spec, res)
+}
+
+fn assert_per_load_excluded_fixed(
+    overrides: &[&str],
+    expected_param: &str,
+    sample_designs: &[(Ratio, Ratio)],
+) -> (StanceSpec, StanceSolveResult) {
+    let (spec, res) = solve_per_load_doc(overrides);
+    assert!(!res.budget_exhausted);
+    assert!(res.safe_mode.is_none());
+    assert!(res.included.is_empty());
+    assert!(res.undecided.is_empty());
+    assert_eq!(res.excluded.len(), 1);
+    let exc = &res.excluded[0];
+    assert_eq!(exc.parameter, expected_param);
+    assert_eq!(exc.interval, expected_param_interval(&spec, expected_param));
+    let StanceFarkasCertificateSpec::Fixed {
+        multipliers, gap, ..
+    } = &exc.farkas
+    else {
+        panic!("expected Fixed Farkas certificate for {expected_param} exclusion");
+    };
+    assert!(*gap > Ratio::zero());
+    let gaps: Vec<Ratio> = sample_designs
+        .iter()
+        .map(|&(b, dx)| {
+            let g = farkas_gap_at_design(&spec, exc.failing_load_corner, b, dx, multipliers);
+            assert!(
+                g >= *gap && g > Ratio::zero(),
+                "Farkas dual must strictly separate at b={b}, dx={dx} (gap={g}, reported={gap})"
+            );
+            g
+        })
+        .collect();
+    assert_eq!(gaps.into_iter().min(), Some(*gap));
+    (spec, res)
+}
+
+#[test]
+fn stance_per_world_exists_asymmetric_half_width_repro_and_joint_consistency() {
+    // Regression for frob-stance-family-feasibility-4q78l:
+    // Asymmetric foot capacities `[250, 50, 250, 50]` require `m_y = P_y / b >= 200`, so the
+    // widest stance `b = 1/4` fails while narrower stances `b in [3/40, 1/10]` carry every load
+    // corner. Both joint and reversed quantifiers must succeed (never false-exclude reversed).
+    let (spec, rev) = assert_per_load_included(
+        &[
+            "half_length=1/3",
+            "half_width=1/20..1/4",
+            "weight=400",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=20..30",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "half_width_m",
+    );
+    let joint = solve_stance_family(&spec, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(joint.included.len(), 1);
+    assert_eq!(joint.included[0].interval.lo, q(3, 40));
+    assert_eq!(joint.included[0].interval.hi, q(1, 10));
+    assert!(joint.included[0].interval.lo_closed && joint.included[0].interval.hi_closed);
+    assert!(
+        rev.per_load_witnesses
+            .iter()
+            .all(|w| w.chosen_half_width_m < q(1, 4))
+    );
+
+    // Strict quantifier separation over varying `half_width_m`:
+    // With `P_y in [15, 45]`, `P_y = 15` needs `b in [1/20, 3/40]` while `P_y = 45` needs
+    // `b in [9/80, 9/40]` (disjoint). Joint is empty; reversed picks distinct widths per corner.
+    let (spec_sep, rev_sep) = assert_per_load_included(
+        &[
+            "half_length=1/3",
+            "half_width=1/20..1/4",
+            "weight=400",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=15..45",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "half_width_m",
+    );
+    let joint_sep =
+        solve_stance_family(&spec_sep, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert!(joint_sep.included.is_empty() && !joint_sep.excluded.is_empty());
+    assert!(
+        rev_sep.per_load_witnesses[1].chosen_half_width_m
+            < rev_sep.per_load_witnesses[0].chosen_half_width_m
+    );
+}
+
+#[test]
+fn stance_per_world_exists_asymmetric_center_shift_feasible_and_infeasible() {
+    // Front/rear asymmetric capacities `[250, 250, 50, 50]` require `m_x >= 200`, so naive
+    // `dx = P_x / W` (`m_x = 0`) fails even though `dx <= P_x/400 - 1/6` succeeds across `P_y=0`.
+    let (spec, rev) = assert_per_load_included(
+        &[
+            "half_width=1/4",
+            "center_shift_x=-1/4..1/4",
+            "capacity=250,250,50,50",
+            "floor=0",
+            "px=20..30",
+            "py=-10..10",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "center_shift_x_m",
+    );
+    for w in &rev.per_load_witnesses {
+        assert!(w.chosen_center_shift_x_m < rat_div(w.load_corner[0], spec.weight_newton).unwrap());
+    }
+
+    // Strict quantifier separation over asymmetric `center_shift_x_m` (`P_x = -50` vs `P_x = 50`).
+    let (spec_sep, rev_sep) = assert_per_load_included(
+        &[
+            "half_width=1/4",
+            "center_shift_x=-1/2..0",
+            "capacity=250,250,50,50",
+            "floor=0",
+            "px=-50..50",
+            "py=-10..10",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "center_shift_x_m",
+    );
+    let joint_sep =
+        solve_stance_family(&spec_sep, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert!(joint_sep.included.is_empty() && !joint_sep.excluded.is_empty());
+    assert!(
+        rev_sep.per_load_witnesses[2].chosen_center_shift_x_m
+            < rev_sep.per_load_witnesses[0].chosen_center_shift_x_m
+    );
+
+    // Genuinely infeasible `center_shift_x in [0, 1/4]` (`m_x <= 90 < 200` on whole interval).
+    assert_per_load_excluded_fixed(
+        &[
+            "half_width=1/4",
+            "center_shift_x=0..1/4",
+            "capacity=250,250,50,50",
+            "floor=0",
+            "px=20..30",
+            "py=-10..10",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "center_shift_x_m",
+        &[(q(1, 4), q(0, 1)), (q(1, 4), q(1, 8)), (q(1, 4), q(1, 4))],
+    );
+}
+
+#[test]
+fn stance_per_world_exists_asymmetric_force_floors_feasible_and_infeasible() {
+    // Asymmetric force floors `[140, 0, 140, 0]` enforce `m_y >= 160`: `b = 1/4` fails while
+    // narrower stances in `[1/20, 1/4]` succeed, and `[1/4, 1/3]` is genuinely infeasible.
+    let (_, rev) = assert_per_load_included(
+        &[
+            "half_width=1/20..1/4",
+            "capacity=200",
+            "floor=140,0,140,0",
+            "px=-10..10",
+            "py=20..30",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "half_width_m",
+    );
+    assert!(
+        rev.per_load_witnesses
+            .iter()
+            .all(|w| w.chosen_half_width_m < q(1, 4))
+    );
+
+    assert_per_load_excluded_affine_width(
+        &[
+            "half_width=1/4..1/3",
+            "capacity=200",
+            "floor=140,0,140,0",
+            "px=-10..10",
+            "py=20..30",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        q(2, 7),
     );
 }
 
 #[test]
 fn stance_per_world_exists_point_and_py_crossing_zero_cases() {
-    // 1. Point stance feasible (`b = 1/10`).
-    let (pt_ok_spec, q_ok, _) = parse_stance_doc(&[
-        "half_width=1/10",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=20..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let pt_ok = solve_stance_family(&pt_ok_spec, q_ok, None).unwrap();
-    assert_eq!(pt_ok.included.len(), 1);
-    assert!(pt_ok.excluded.is_empty());
-    assert_per_load_witnesses_valid(&pt_ok_spec, &pt_ok.per_load_witnesses);
+    // Point stance feasible (`b = 1/10`) and infeasible (`b = 1/4`).
+    let (_, pt_ok) = assert_per_load_included(
+        &[
+            "half_width=1/10",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=20..30",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "half_width_m",
+    );
     for w in &pt_ok.per_load_witnesses {
         assert_eq!(w.chosen_half_width_m, q(1, 10));
         assert_eq!(w.chosen_center_shift_x_m, Ratio::zero());
     }
-
-    // 2. Point stance infeasible (`b = 1/4`).
-    let (pt_bad_spec, q_bad, _) = parse_stance_doc(&[
-        "half_width=1/4",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=20..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let pt_bad = solve_stance_family(&pt_bad_spec, q_bad, None).unwrap();
-    assert!(pt_bad.included.is_empty());
-    assert_eq!(pt_bad.excluded.len(), 1);
-    let StanceFarkasCertificateSpec::Fixed {
-        multipliers, gap, ..
-    } = &pt_bad.excluded[0].farkas
-    else {
-        panic!("expected Fixed Farkas certificate for point stance exclusion");
-    };
-    assert!(*gap > Ratio::zero());
-    assert_eq!(
-        farkas_gap_at_design(
-            &pt_bad_spec,
-            pt_bad.excluded[0].failing_load_corner,
-            q(1, 4),
-            Ratio::zero(),
-            multipliers
-        ),
-        *gap
+    assert_per_load_excluded_fixed(
+        &[
+            "half_width=1/4",
+            "capacity=250,50,250,50",
+            "floor=0",
+            "px=-10..10",
+            "py=20..30",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "half_width_m",
+        &[(q(1, 4), Ratio::zero())],
     );
 
-    // 3. `P_y` crossing 0, feasible (`cap = [220, 110, 220, 110]` gives `m_y in [-40, 400]`).
-    let (cross_ok_spec, q_cross_ok, _) = parse_stance_doc(&[
-        "half_width=1/20..1/4",
-        "capacity=220,110,220,110",
-        "floor=0",
-        "px=-10..10",
-        "py=-10..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let cross_ok = solve_stance_family(&cross_ok_spec, q_cross_ok, None).unwrap();
-    assert_eq!(cross_ok.included.len(), 1);
-    assert!(cross_ok.excluded.is_empty());
-    assert_per_load_witnesses_valid(&cross_ok_spec, &cross_ok.per_load_witnesses);
-    // Independently check interior `P_y = 0` slices remain feasible at `b = 1/4`.
+    // `P_y` crossing 0, feasible (`cap = [220, 110, 220, 110]` gives `m_y in [-40, 400]`).
+    let (cross_ok_spec, _) = assert_per_load_included(
+        &[
+            "half_width=1/20..1/4",
+            "capacity=220,110,220,110",
+            "floor=0",
+            "px=-10..10",
+            "py=-10..30",
+            "quantifiers=forall-loads-exists-stance",
+        ],
+        "half_width_m",
+    );
     let a_mat = normalized_rect_matrix();
     for px in [q(-10, 1), Ratio::zero(), q(10, 1)] {
         let rhs = [
@@ -1125,212 +1130,83 @@ fn stance_per_world_exists_point_and_py_crossing_zero_cases() {
             None,
         )
         .unwrap();
-        assert!(
-            matches!(out, BoxLpOutcome::Feasible(_)),
-            "interior P_y=0 must be feasible at P_x={px}"
-        );
+        assert!(matches!(out, BoxLpOutcome::Feasible(_)));
     }
 
-    // 4. `P_y` crossing 0, genuinely infeasible (`cap = [250, 50, 250, 50]` requires `m_y >= 200`,
-    //    so `P_y = -10` fails for every positive `b` in `[1/20, 1/4]`).
-    let (cross_bad_spec, q_cross_bad, _) = parse_stance_doc(&[
-        "half_width=1/20..1/4",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=-10..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let cross_bad = solve_stance_family(&cross_bad_spec, q_cross_bad, None).unwrap();
-    assert!(cross_bad.included.is_empty());
-    assert_eq!(cross_bad.excluded.len(), 1);
-    assert!(cross_bad.excluded[0].failing_load_corner[1] < Ratio::zero());
-    let StanceFarkasCertificateSpec::AffineInverseWidth {
-        v_interval,
-        multipliers,
-        gap_at_lower_v,
-        gap_at_upper_v,
-        ..
-    } = &cross_bad.excluded[0].farkas
-    else {
-        panic!("expected AffineInverseWidth Farkas certificate");
-    };
-    assert_eq!((v_interval.lo, v_interval.hi), (q(4, 1), q(20, 1)));
-    assert!(*gap_at_lower_v > Ratio::zero() && *gap_at_upper_v > Ratio::zero());
-    assert_eq!(
-        farkas_gap_at_design(
-            &cross_bad_spec,
-            cross_bad.excluded[0].failing_load_corner,
-            q(1, 4),
-            Ratio::zero(),
-            multipliers
-        ),
-        *gap_at_lower_v
-    );
-    assert_eq!(
-        farkas_gap_at_design(
-            &cross_bad_spec,
-            cross_bad.excluded[0].failing_load_corner,
-            q(1, 20),
-            Ratio::zero(),
-            multipliers
-        ),
-        *gap_at_upper_v
-    );
-    assert!(
-        farkas_gap_at_design(
-            &cross_bad_spec,
-            cross_bad.excluded[0].failing_load_corner,
-            q(1, 10),
-            Ratio::zero(),
-            multipliers
-        ) > Ratio::zero()
-    );
-
-    // 5. `P_y = 0` boundary corner genuinely infeasible (zero `v` column in extended 3x5 LP).
-    let (py0_bad_spec, q_py0_bad, _) = parse_stance_doc(&[
-        "half_width=1/20..1/4",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=0..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let py0_bad = solve_stance_family(&py0_bad_spec, q_py0_bad, None).unwrap();
-    assert!(py0_bad.included.is_empty());
-    assert_eq!(py0_bad.excluded.len(), 1);
-    assert_eq!(py0_bad.excluded[0].failing_load_corner[1], Ratio::zero());
-    let StanceFarkasCertificateSpec::AffineInverseWidth {
-        v_interval,
-        multipliers,
-        gap_at_lower_v,
-        gap_at_upper_v,
-        ..
-    } = &py0_bad.excluded[0].farkas
-    else {
-        panic!("expected AffineInverseWidth Farkas certificate for P_y=0 exclusion");
-    };
-    assert_eq!((v_interval.lo, v_interval.hi), (q(4, 1), q(20, 1)));
-    assert!(*gap_at_lower_v > Ratio::zero());
-    assert_eq!(*gap_at_lower_v, *gap_at_upper_v);
-    for b_pt in [q(1, 20), q(1, 10), q(1, 4)] {
-        assert_eq!(
-            farkas_gap_at_design(
-                &py0_bad_spec,
-                py0_bad.excluded[0].failing_load_corner,
-                b_pt,
-                Ratio::zero(),
-                multipliers
-            ),
-            *gap_at_lower_v
+    // Table-driven genuinely infeasible `half_width_m` cases:
+    // (1) `P_y` crossing 0 (`P_y = -10` fails), (2) `P_y = 0` boundary corner fails (zero slope),
+    // (3) positive `P_y` fails on restricted `[1/5, 1/4]`.
+    let infeasible_cases: [(&str, &str, Ratio, i8); 3] = [
+        ("half_width=1/20..1/4", "py=-10..30", q(1, 10), -1),
+        ("half_width=1/20..1/4", "py=0..30", q(1, 10), 0),
+        ("half_width=1/5..1/4", "py=20..30", q(2, 9), 1),
+    ];
+    for (hw_opt, py_opt, sample_b, expected_py_sign) in infeasible_cases {
+        let (_, res) = assert_per_load_excluded_affine_width(
+            &[
+                hw_opt,
+                "capacity=250,50,250,50",
+                "floor=0",
+                "px=-10..10",
+                py_opt,
+                "quantifiers=forall-loads-exists-stance",
+            ],
+            sample_b,
         );
+        let py = res.excluded[0].failing_load_corner[1];
+        match expected_py_sign {
+            -1 => assert!(py < Ratio::zero()),
+            0 => assert_eq!(py, Ratio::zero()),
+            _ => assert!(py > Ratio::zero()),
+        }
     }
-
-    // 6. Positive `P_y` genuinely infeasible across full `half_width in [1/5, 1/4]` (`v in [4, 5]`).
-    let (pos_bad_spec, q_pos_bad, _) = parse_stance_doc(&[
-        "half_width=1/5..1/4",
-        "capacity=250,50,250,50",
-        "floor=0",
-        "px=-10..10",
-        "py=20..30",
-        "quantifiers=forall-loads-exists-stance",
-    ]);
-    let pos_bad = solve_stance_family(&pos_bad_spec, q_pos_bad, None).unwrap();
-    assert!(pos_bad.included.is_empty());
-    assert_eq!(pos_bad.excluded.len(), 1);
-    let StanceFarkasCertificateSpec::AffineInverseWidth {
-        v_interval,
-        multipliers,
-        gap_at_lower_v,
-        gap_at_upper_v,
-        ..
-    } = &pos_bad.excluded[0].farkas
-    else {
-        panic!("expected AffineInverseWidth Farkas certificate");
-    };
-    assert_eq!((v_interval.lo, v_interval.hi), (q(4, 1), q(5, 1)));
-    assert!(*gap_at_lower_v > Ratio::zero() && *gap_at_upper_v > Ratio::zero());
-    assert_eq!(
-        farkas_gap_at_design(
-            &pos_bad_spec,
-            pos_bad.excluded[0].failing_load_corner,
-            q(1, 4),
-            Ratio::zero(),
-            multipliers
-        ),
-        *gap_at_lower_v
-    );
-    assert_eq!(
-        farkas_gap_at_design(
-            &pos_bad_spec,
-            pos_bad.excluded[0].failing_load_corner,
-            q(1, 5),
-            Ratio::zero(),
-            multipliers
-        ),
-        *gap_at_upper_v
-    );
-    assert!(
-        farkas_gap_at_design(
-            &pos_bad_spec,
-            pos_bad.excluded[0].failing_load_corner,
-            q(2, 9),
-            Ratio::zero(),
-            multipliers
-        ) > Ratio::zero()
-    );
 }
 
 #[test]
 fn stance_per_world_exists_budget_exhaustion_preserves_undecided_parameter() {
-    for budget_opt in ["budget_steps=0", "budget_steps=1"] {
-        let (hw_spec, hw_q, hw_budget) = parse_stance_doc(&[
-            "half_width=1/20..1/4",
-            "capacity=250,50,250,50",
-            "floor=0",
-            "px=-10..10",
-            "py=20..30",
-            "quantifiers=forall-loads-exists-stance",
-            budget_opt,
-        ]);
-        let hw_res = solve_stance_family(&hw_spec, hw_q, hw_budget).unwrap();
-        assert!(hw_res.budget_exhausted);
-        assert_eq!(
-            hw_res.safe_mode,
-            Some(SafeModeOutcome::PreserveUnresolvedRemainder)
-        );
-        assert!(hw_res.included.is_empty());
-        assert!(hw_res.excluded.is_empty());
-        assert_eq!(hw_res.undecided.len(), 1);
-        assert_eq!(hw_res.undecided[0].parameter, "half_width_m");
-        assert_eq!(
-            hw_res.undecided[0].interval,
-            hw_spec.half_width_m.as_closed_interval()
-        );
-
-        let (dx_spec, dx_q, dx_budget) = parse_stance_doc(&[
-            "half_width=1/4",
-            "center_shift_x=-1/4..1/4",
-            "capacity=250,250,50,50",
-            "floor=0",
-            "px=20..30",
-            "py=-10..10",
-            "quantifiers=forall-loads-exists-stance",
-            budget_opt,
-        ]);
-        let dx_res = solve_stance_family(&dx_spec, dx_q, dx_budget).unwrap();
-        assert!(dx_res.budget_exhausted);
-        assert_eq!(
-            dx_res.safe_mode,
-            Some(SafeModeOutcome::PreserveUnresolvedRemainder)
-        );
-        assert!(dx_res.included.is_empty());
-        assert!(dx_res.excluded.is_empty());
-        assert_eq!(dx_res.undecided.len(), 1);
-        assert_eq!(dx_res.undecided[0].parameter, "center_shift_x_m");
-        assert_eq!(
-            dx_res.undecided[0].interval,
-            dx_spec.center_shift_x_m.as_closed_interval()
-        );
+    let cases: [(&str, &[&str]); 2] = [
+        (
+            "half_width_m",
+            &[
+                "half_width=1/20..1/4",
+                "capacity=250,50,250,50",
+                "floor=0",
+                "px=-10..10",
+                "py=20..30",
+                "quantifiers=forall-loads-exists-stance",
+            ],
+        ),
+        (
+            "center_shift_x_m",
+            &[
+                "half_width=1/4",
+                "center_shift_x=-1/4..1/4",
+                "capacity=250,250,50,50",
+                "floor=0",
+                "px=20..30",
+                "py=-10..10",
+                "quantifiers=forall-loads-exists-stance",
+            ],
+        ),
+    ];
+    for (expected_param, base_overrides) in cases {
+        for budget_opt in ["budget_steps=0", "budget_steps=1"] {
+            let mut overrides = base_overrides.to_vec();
+            overrides.push(budget_opt);
+            let (spec, res) = solve_per_load_doc(&overrides);
+            assert!(res.budget_exhausted);
+            assert_eq!(
+                res.safe_mode,
+                Some(SafeModeOutcome::PreserveUnresolvedRemainder)
+            );
+            assert!(res.included.is_empty());
+            assert!(res.excluded.is_empty());
+            assert_eq!(res.undecided.len(), 1);
+            assert_eq!(res.undecided[0].parameter, expected_param);
+            assert_eq!(
+                res.undecided[0].interval,
+                expected_param_interval(&spec, expected_param)
+            );
+        }
     }
 }

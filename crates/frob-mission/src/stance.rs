@@ -326,7 +326,10 @@ pub fn solve_box_lp_exact(
     }
 
     // Bland's rule exact simplex iterations.
+    // A 3x5 box LP Phase-I polytope is a 5-box cut by 3 half-spaces (<= 13 facets, <= 90
+    // vertices by McMullen's UBT), so 512 suffices; fail closed if a larger LP ever hits the cap.
     let max_internal_iters = 512usize;
+    let mut optimal = false;
     for _ in 0..max_internal_iters {
         if !consume_step(steps_used, step_budget) {
             return Ok(BoxLpOutcome::BudgetExhausted {
@@ -337,6 +340,7 @@ pub fn solve_box_lp_exact(
         // Entering variable: smallest column index with strictly negative reduced cost.
         let entering = (0..total_vars).find(|&col| tab[total_rows][col].sign() == Ordering::Less);
         let Some(enter_col) = entering else {
+            optimal = true;
             break; // Optimal!
         };
 
@@ -403,6 +407,12 @@ pub fn solve_box_lp_exact(
             }
         }
         basis[leave_row] = enter_col;
+    }
+
+    if !optimal {
+        return Ok(BoxLpOutcome::BudgetExhausted {
+            reason: "exact rational LP simplex iteration limit reached".to_owned(),
+        });
     }
 
     // Optimal objective = -tab[total_rows][rhs_col] >= 0.
@@ -700,6 +710,270 @@ fn invert_v_interval_to_b(v_iv: RatInterval) -> Result<RatInterval, RatError> {
     })
 }
 
+enum PerLoadParam {
+    /// Varying `half_width_m` (`v = 1/b in [v_lo, v_hi]`), or a point stance (`v_lo == v_hi`).
+    InverseHalfWidth {
+        v_lo: Ratio,
+        v_hi: Ratio,
+        fixed_dx: Ratio,
+    },
+    /// Varying `center_shift_x_m` (`dx in [dx_lo, dx_hi]`) at fixed `b`.
+    CenterShiftX {
+        fixed_b: Ratio,
+        fixed_v: Ratio,
+        dx_lo: Ratio,
+        dx_hi: Ratio,
+    },
+}
+
+enum PerLoadCornerOutcome {
+    Feasible(Box<StancePerLoadWitness>),
+    Infeasible(Box<StanceExcludedRegion>),
+    BudgetExhausted(String),
+}
+
+fn verify_per_load_witness(
+    spec: &StanceSpec,
+    witness: &StancePerLoadWitness,
+) -> Result<(), RatError> {
+    let b = witness.chosen_half_width_m;
+    let dx = witness.chosen_center_shift_x_m;
+    if b <= Ratio::zero() || b < spec.half_width_m.lo || b > spec.half_width_m.hi {
+        return Err(RatError::InvalidFormat {
+            input: format!("b={b}"),
+            detail: "per-load stance witness half_width_m outside allowed family".to_owned(),
+        });
+    }
+    if dx < spec.center_shift_x_m.lo || dx > spec.center_shift_x_m.hi {
+        return Err(RatError::InvalidFormat {
+            input: format!("dx={dx}"),
+            detail: "per-load stance witness center_shift_x_m outside allowed family".to_owned(),
+        });
+    }
+    for (j, (&fj, (&fl, &cap))) in witness
+        .forces_newton
+        .iter()
+        .zip(
+            spec.force_floors_newton
+                .iter()
+                .zip(spec.capacities_newton.iter()),
+        )
+        .enumerate()
+    {
+        if fj < fl || fj > cap {
+            return Err(RatError::InvalidFormat {
+                input: format!("f[{j}]={fj}"),
+                detail: "per-load stance witness force outside [floor, capacity]".to_owned(),
+            });
+        }
+    }
+    let coords = rect_coordinates(spec.half_length_m, b, dx)?;
+    let mut sum_f = Ratio::zero();
+    let mut sum_px = Ratio::zero();
+    let mut sum_py = Ratio::zero();
+    for (coord, &fj) in coords.iter().zip(witness.forces_newton.iter()) {
+        sum_f = rat_add(sum_f, fj)?;
+        sum_px = rat_add(sum_px, rat_mul(coord[0], fj)?)?;
+        sum_py = rat_add(sum_py, rat_mul(coord[1], fj)?)?;
+    }
+    if sum_f != spec.weight_newton
+        || sum_px != witness.load_corner[0]
+        || sum_py != witness.load_corner[1]
+    {
+        return Err(RatError::InvalidFormat {
+            input: format!(
+                "(W, Px, Py)=({sum_f}, {sum_px}, {sum_py}) != ({}, {}, {})",
+                spec.weight_newton, witness.load_corner[0], witness.load_corner[1]
+            ),
+            detail: "per-load stance witness violated static equilibrium".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Solve `A f = offset + t * slope` with `floor <= f <= cap` and `t in [lo, hi]` as one 3x5
+/// exact-rational box LP (`A f - t * slope = offset`), covering varying `half_width_m`,
+/// varying `center_shift_x_m`, and point designs (`lo == hi`).
+fn solve_per_load_corner(
+    spec: &StanceSpec,
+    a_mat: &[Vec<Ratio>],
+    param: &PerLoadParam,
+    corner: [Ratio; 2],
+    steps_used: &mut usize,
+    budget: Option<usize>,
+) -> Result<PerLoadCornerOutcome, RatError> {
+    let (offset, slope, lo, hi) = match *param {
+        PerLoadParam::InverseHalfWidth {
+            v_lo,
+            v_hi,
+            fixed_dx,
+        } => {
+            let (offset, slope) = affine_rhs_for_corner_v(spec, corner, fixed_dx)?;
+            (offset, slope, v_lo, v_hi)
+        }
+        PerLoadParam::CenterShiftX {
+            fixed_v,
+            dx_lo,
+            dx_hi,
+            ..
+        } => {
+            let offset = [
+                spec.weight_newton,
+                rat_div(corner[0], spec.half_length_m)?,
+                rat_mul(corner[1], fixed_v)?,
+            ];
+            let slope = [
+                Ratio::zero(),
+                rat_neg(rat_div(spec.weight_newton, spec.half_length_m)?)?,
+                Ratio::zero(),
+            ];
+            (offset, slope, dx_lo, dx_hi)
+        }
+    };
+
+    let mut a_ext = Vec::with_capacity(a_mat.len());
+    for (row, &s) in a_mat.iter().zip(slope.iter()) {
+        let mut ext_row = Vec::with_capacity(row.len() + 1);
+        ext_row.extend_from_slice(row);
+        ext_row.push(rat_neg(s)?);
+        a_ext.push(ext_row);
+    }
+    let mut floors_ext = Vec::with_capacity(spec.force_floors_newton.len() + 1);
+    floors_ext.extend_from_slice(&spec.force_floors_newton);
+    floors_ext.push(lo);
+    let mut caps_ext = Vec::with_capacity(spec.capacities_newton.len() + 1);
+    caps_ext.extend_from_slice(&spec.capacities_newton);
+    caps_ext.push(hi);
+
+    match solve_box_lp_exact(&a_ext, &offset, &floors_ext, &caps_ext, steps_used, budget)? {
+        BoxLpOutcome::Feasible(sol) => {
+            let [f0, f1, f2, f3, t]: [Ratio; 5] =
+                sol.try_into().map_err(|_| RatError::InvalidFormat {
+                    input: "affine stance LP solution".to_owned(),
+                    detail: "expected 5 variables from 3x5 box LP".to_owned(),
+                })?;
+            let (b, dx) = match *param {
+                PerLoadParam::InverseHalfWidth { fixed_dx, .. } => (rat_inv(t)?, fixed_dx),
+                PerLoadParam::CenterShiftX { fixed_b, .. } => (fixed_b, t),
+            };
+            let witness = StancePerLoadWitness {
+                load_corner: corner,
+                chosen_half_width_m: b,
+                chosen_center_shift_x_m: dx,
+                forces_newton: [f0, f1, f2, f3],
+            };
+            verify_per_load_witness(spec, &witness)?;
+            Ok(PerLoadCornerOutcome::Feasible(Box::new(witness)))
+        }
+        BoxLpOutcome::Infeasible { mut dual, .. } => {
+            normalize_farkas_dual(&mut dual, a_mat)?;
+            let check_endpoint = |t: Ratio, y: &[Ratio]| -> Result<([Ratio; 3], Ratio), RatError> {
+                let rhs = [
+                    rat_add(offset[0], rat_mul(slope[0], t)?)?,
+                    rat_add(offset[1], rat_mul(slope[1], t)?)?,
+                    rat_add(offset[2], rat_mul(slope[2], t)?)?,
+                ];
+                let (_, _, gap) = verify_farkas_box(
+                    a_mat,
+                    &rhs,
+                    &spec.force_floors_newton,
+                    &spec.capacities_newton,
+                    y,
+                )?;
+                Ok((rhs, gap))
+            };
+            let (rhs_lo, gap_lo) = check_endpoint(lo, &dual)?;
+            let (rhs_hi, gap_hi) = if lo == hi {
+                (rhs_lo, gap_lo)
+            } else {
+                check_endpoint(hi, &dual)?
+            };
+
+            let (parameter, interval, farkas, explanation) = match *param {
+                PerLoadParam::InverseHalfWidth { fixed_dx, .. } if lo == hi => {
+                    let b_iv = spec.half_width_m.as_closed_interval();
+                    (
+                        "half_width_m",
+                        b_iv,
+                        StanceFarkasCertificateSpec::Fixed {
+                            matrix: a_mat.to_vec(),
+                            rhs_newton: rhs_lo.to_vec(),
+                            multipliers: dual,
+                            gap: gap_lo,
+                        },
+                        format!(
+                            "even under reversed quantifiers (per-payload stance), fixed stance b={} m, dx={fixed_dx} m cannot carry load corner ({}, {}) (Farkas gap {gap_lo} N)",
+                            b_iv.lo, corner[0], corner[1]
+                        ),
+                    )
+                }
+                PerLoadParam::InverseHalfWidth { .. } => {
+                    let b_iv = spec.half_width_m.as_closed_interval();
+                    let v_iv = RatInterval::closed(lo, hi).expect("v_lo <= v_hi");
+                    (
+                        "half_width_m",
+                        b_iv,
+                        StanceFarkasCertificateSpec::AffineInverseWidth {
+                            matrix: a_mat.to_vec(),
+                            parameter_name: "v".to_owned(),
+                            offset: offset.to_vec(),
+                            slope: slope.to_vec(),
+                            v_interval: v_iv,
+                            multipliers: dual,
+                            gap_at_lower_v: gap_lo,
+                            gap_at_upper_v: gap_hi,
+                        },
+                        format!(
+                            "even under reversed quantifiers (per-payload stance), no half_width_m in {} (v = 1/b in {}) carries load corner ({}, {}) (affine Farkas gaps {gap_lo} N at v_lo, {gap_hi} N at v_hi)",
+                            b_iv.bracket_string(),
+                            v_iv.bracket_string(),
+                            corner[0],
+                            corner[1]
+                        ),
+                    )
+                }
+                PerLoadParam::CenterShiftX { fixed_b, .. } => {
+                    let dx_iv = spec.center_shift_x_m.as_closed_interval();
+                    let (tight_rhs, tight_gap) = if gap_lo <= gap_hi {
+                        (rhs_lo, gap_lo)
+                    } else {
+                        (rhs_hi, gap_hi)
+                    };
+                    (
+                        "center_shift_x_m",
+                        dx_iv,
+                        StanceFarkasCertificateSpec::Fixed {
+                            matrix: a_mat.to_vec(),
+                            rhs_newton: tight_rhs.to_vec(),
+                            multipliers: dual,
+                            gap: tight_gap,
+                        },
+                        format!(
+                            "even under reversed quantifiers (per-payload stance), no center_shift_x_m in {} at b={fixed_b} m carries load corner ({}, {}) (Farkas gaps {gap_lo} N at dx_lo, {gap_hi} N at dx_hi)",
+                            dx_iv.bracket_string(),
+                            corner[0],
+                            corner[1]
+                        ),
+                    )
+                }
+            };
+            Ok(PerLoadCornerOutcome::Infeasible(Box::new(
+                StanceExcludedRegion {
+                    id: "stance-per-load-excluded".to_owned(),
+                    parameter: parameter.to_owned(),
+                    interval,
+                    failing_load_corner: corner,
+                    farkas,
+                    explanation,
+                },
+            )))
+        }
+        BoxLpOutcome::BudgetExhausted { reason } => {
+            Ok(PerLoadCornerOutcome::BudgetExhausted(reason))
+        }
+    }
+}
+
 /// Solve a rectangular stance mission family via exact rational LP + parametric dual cuts.
 pub fn solve_stance_family(
     spec: &StanceSpec,
@@ -717,87 +991,106 @@ pub fn solve_stance_family(
     let mut boundary_included: Option<bool> = None;
 
     // Reversed quantifiers: `forall loads in load_box, exists stance in family`.
+    //
+    // Why 4-corner feasibility is exact for the entire axis-aligned load box (including across
+    // `P_y = 0`): let `K = {(m_x, m_y) : A f = (W, m_x, m_y), floor <= f <= cap}` be the compact
+    // convex feasible normalized-moment polygon, with vertical slices `K(m_x) = [L(m_x), U(m_x)]`
+    // (`L` convex, `U` concave).
+    // - Point or varying `center_shift_x_m`: feasible loads `{(a*m_x + W*dx, b*m_y)}` form a
+    //   linear image of the convex set `K x [dx_lo, dx_hi]`, hence convex in `(P_x, P_y)`.
+    // - Varying `half_width_m` (`b in [b_lo, b_hi]`, `0 < b_lo <= b_hi`): each vertical slice
+    //   `Y(m_x) = union_{b} [b*L(m_x), b*U(m_x)]` is a single closed interval, and each horizontal
+    //   slice `{m_x : c in Y(m_x)}` (for `c > 0`, `c = 0`, or `c < 0`) is defined by
+    //   `L(m_x) <= c_hi` and `U(m_x) >= c_lo`, hence a convex interval. Thus the feasible load
+    //   set is orthogonally convex, so `[px_lo, px_hi] x [py_lo, py_hi]` lies inside it iff all 4
+    //   corners do (covering every interior point, including `P_y = 0`).
     if quantifiers == QuantifierOrder::PerWorldExists {
-        let corners = load_corners(spec);
-        let b_best = spec.half_width_m.hi;
-        let v_best = rat_inv(b_best)?;
-        let mut all_ok = true;
-        let mut fail_corner = corners[0];
-        let mut fail_dual = Vec::new();
-        let mut fail_rhs = Vec::new();
-        let mut fail_gap = Ratio::zero();
+        if spec.half_length_m <= Ratio::zero()
+            || spec.half_width_m.lo <= Ratio::zero()
+            || spec.half_width_m.lo > spec.half_width_m.hi
+            || spec.center_shift_x_m.lo > spec.center_shift_x_m.hi
+            || spec.weight_newton <= Ratio::zero()
+            || (!spec.half_width_m.is_point() && !spec.center_shift_x_m.is_point())
+        {
+            return Err(RatError::InvalidFormat {
+                input: format!(
+                    "half_length={}, half_width={}..{}, center_shift_x={}..{}, weight={}",
+                    spec.half_length_m,
+                    spec.half_width_m.lo,
+                    spec.half_width_m.hi,
+                    spec.center_shift_x_m.lo,
+                    spec.center_shift_x_m.hi,
+                    spec.weight_newton
+                ),
+                detail: "invalid or doubly-varying stance specification".to_owned(),
+            });
+        }
 
-        for corner in corners {
-            // Optimal center shift `dx` for this single load corner clamps `P_x / W` to `[dx_lo, dx_hi]`.
-            let ideal_dx = rat_div(corner[0], spec.weight_newton)?;
-            let dx = ideal_dx
-                .max(spec.center_shift_x_m.lo)
-                .min(spec.center_shift_x_m.hi);
-            let rhs = rhs_for_corner_at_v(spec, corner, dx, v_best)?;
-            match solve_box_lp_exact(
+        let (param, param_name, param_iv) = if !spec.center_shift_x_m.is_point() {
+            let fixed_b = spec.half_width_m.lo;
+            (
+                PerLoadParam::CenterShiftX {
+                    fixed_b,
+                    fixed_v: rat_inv(fixed_b)?,
+                    dx_lo: spec.center_shift_x_m.lo,
+                    dx_hi: spec.center_shift_x_m.hi,
+                },
+                "center_shift_x_m",
+                spec.center_shift_x_m.as_closed_interval(),
+            )
+        } else {
+            (
+                PerLoadParam::InverseHalfWidth {
+                    v_lo: rat_inv(spec.half_width_m.hi)?,
+                    v_hi: rat_inv(spec.half_width_m.lo)?,
+                    fixed_dx: spec.center_shift_x_m.lo,
+                },
+                "half_width_m",
+                spec.half_width_m.as_closed_interval(),
+            )
+        };
+
+        for corner in load_corners(spec) {
+            match solve_per_load_corner(
+                spec,
                 &a_mat,
-                &rhs,
-                &spec.force_floors_newton,
-                &spec.capacities_newton,
+                &param,
+                corner,
                 &mut steps_used,
                 budget_steps,
             )? {
-                BoxLpOutcome::Feasible(f) => {
-                    per_load_witnesses.push(StancePerLoadWitness {
-                        load_corner: corner,
-                        chosen_half_width_m: b_best,
-                        chosen_center_shift_x_m: dx,
-                        forces_newton: f.try_into().expect("4 forces"),
-                    });
+                PerLoadCornerOutcome::Feasible(witness) => {
+                    per_load_witnesses.push(*witness);
                 }
-                BoxLpOutcome::Infeasible { dual, gap, .. } => {
-                    all_ok = false;
-                    fail_corner = corner;
-                    fail_dual = dual;
-                    fail_rhs = rhs.to_vec();
-                    fail_gap = gap;
+                PerLoadCornerOutcome::Infeasible(region) => {
+                    excluded.push(*region);
                     break;
                 }
-                BoxLpOutcome::BudgetExhausted { reason } => {
+                PerLoadCornerOutcome::BudgetExhausted(reason) => {
                     budget_exhausted = true;
                     undecided.push(StanceUndecidedRegion {
                         id: "stance-per-load-undecided".to_owned(),
-                        parameter: "half_width_m".to_owned(),
-                        interval: spec.half_width_m.as_closed_interval(),
+                        parameter: param_name.to_owned(),
+                        interval: param_iv,
                         reason,
                     });
-                    all_ok = false;
                     break;
                 }
             }
         }
-        if all_ok && !per_load_witnesses.is_empty() {
+
+        if excluded.is_empty() && !budget_exhausted && per_load_witnesses.len() == 4 {
             // Package the per-load witness summary as an included reversed-quantifier cell.
             let first = &per_load_witnesses[0];
-            let vertices: [StanceCornerWitness; 4] = per_load_witnesses
-                .iter()
-                .map(|w| StanceCornerWitness {
+            let mut vertex_vec = Vec::with_capacity(4);
+            for w in &per_load_witnesses {
+                vertex_vec.push(StanceCornerWitness {
                     first_moment: w.load_corner,
-                    support_torque: [
-                        w.load_corner[1],
-                        rat_neg(w.load_corner[0]).unwrap_or_else(|_| Ratio::zero()),
-                        Ratio::zero(),
-                    ],
+                    support_torque: [w.load_corner[1], rat_neg(w.load_corner[0])?, Ratio::zero()],
                     forces_newton: w.forces_newton,
-                })
-                .collect::<Vec<_>>()
-                .try_into()
-                .expect("4 corners");
-            let param_name = if !spec.center_shift_x_m.is_point() {
-                "center_shift_x_m"
-            } else {
-                "half_width_m"
-            };
-            let param_iv = if !spec.center_shift_x_m.is_point() {
-                spec.center_shift_x_m.as_closed_interval()
-            } else {
-                spec.half_width_m.as_closed_interval()
-            };
+                });
+            }
+            let vertices: [StanceCornerWitness; 4] = vertex_vec.try_into().expect("4 corners");
             included.push(StanceIncludedRegion {
                 id: "stance-per-load-included".to_owned(),
                 parameter: param_name.to_owned(),
@@ -813,25 +1106,6 @@ pub fn solve_stance_family(
                 upper_endpoint_half_width_m: None,
                 upper_endpoint_coordinates_m: None,
                 upper_endpoint_vertices: None,
-            });
-        } else if !budget_exhausted {
-            excluded.push(StanceExcludedRegion {
-                id: "stance-per-load-excluded".to_owned(),
-                parameter: "half_width_m".to_owned(),
-                interval: spec.half_width_m.as_closed_interval(),
-                failing_load_corner: fail_corner,
-                farkas: StanceFarkasCertificateSpec::Fixed {
-                    matrix: a_mat,
-                    rhs_newton: fail_rhs,
-                    multipliers: fail_dual,
-                    gap: fail_gap,
-                },
-                explanation: format!(
-                    "even under reversed quantifiers (per-payload stance), no stance in {} carries load corner ({}, {})",
-                    spec.half_width_m.as_closed_interval().bracket_string(),
-                    fail_corner[0],
-                    fail_corner[1]
-                ),
             });
         }
         return Ok(StanceSolveResult {

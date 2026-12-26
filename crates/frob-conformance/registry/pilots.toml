@@ -2734,4 +2734,67 @@ fallback = { ships = "experiment.suggest with the expert grid and the direct mea
 cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
 tool = { name = "cargo run -p frob-conformance --example pilot_shared_nuisance", pin = "N25e-40", site = "host" }
 integrated_gate = "GATE-AUGUR-34"
-status = "registered"
+status = "reproduced"
+
+[[pilot.result]]
+date = "2026-12-26"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:288cc4d8f19380837114adc900fe53d71330b73fca06bf975b3e5c8c1a80467f"
+site = "host"
+environment = "CSS (superserver) and vmi1153651, Linux 7.0.0-48-generic x86_64, glibc 2.43, rustc 1.100.0-nightly (908501772). One CPU core per host under E0. RCH ts1 build 30167829384424767, executable SHA-256 fc4a62b6359796a832ae3d742c0aac83c2edfe8794ff63f8ada0d5dcee6a52e0."
+commands = [
+  "cargo build --locked -j 2 -p frob-conformance --example pilots --example pilot_shared_nuisance --bin frob-e2e",
+  "FROB_PILOTS_ROOT=$PWD ./pilot_shared_nuisance --out-dir $out/first --assert-reproduced",
+  "FROB_PILOTS_ROOT=$PWD ./pilot_shared_nuisance --out-dir $out/second --assert-reproduced",
+  "diff -r $out/first $out/second",
+  "bash scripts/e2e/run-all.sh --script augur_pilot_shared_nuisance",
+  "bash scripts/e2e/run-all.sh --script augur_pilot_shared_nuisance --verify-plants"
+]
+values = [
+  { name = "V_shared_grid_min_n", observed = "4.499382500", expected = "4.4994", kind = "abs" },
+  { name = "V_shared_enclosure_lo_n", observed = "4.498894412", expected = "4.4994", kind = "abs" },
+  { name = "V_independent_grid_min_n", observed = "0.283572461", expected = "0.2836", kind = "abs" },
+  { name = "V_independent_enclosure_lo_n", observed = "0.283572460", expected = "0.2836", kind = "abs" },
+  { name = "P_shared_grid_min_n", observed = "-13.059775264", expected = "-13.0598", kind = "abs" },
+  { name = "P_shared_enclosure_lo_n", observed = "-13.060243270", expected = "-13.0598", kind = "abs" },
+  { name = "P_independent_grid_min_n", observed = "-15.075140326", expected = "-15.0751", kind = "abs" },
+  { name = "P_independent_enclosure_lo_n", observed = "-15.075140326", expected = "-15.0751", kind = "abs" },
+  { name = "P_shared_grid_max_n", observed = "-10.016168278", expected = "-10.0162", kind = "abs" },
+  { name = "P_shared_enclosure_hi_n", observed = "-10.015854803", expected = "-10.0162", kind = "abs" },
+  { name = "C_shared_grid_min_n", observed = "4.499382500", expected = "4.4994", kind = "abs" },
+  { name = "C_shared_enclosure_lo_n", observed = "4.498894412", expected = "4.4994", kind = "abs" },
+  { name = "C_independent_grid_min_n", observed = "0.283572461", expected = "0.2836", kind = "abs" },
+  { name = "C_independent_enclosure_lo_n", observed = "0.283572460", expected = "0.2836", kind = "abs" },
+  { name = "D_shared_grid_min_n", observed = "4.723981464", expected = "4.7240", kind = "abs" },
+  { name = "D_shared_enclosure_lo_n", observed = "4.723494378", expected = "4.7240", kind = "abs" },
+  { name = "D_independent_grid_min_n", observed = "-0.077623826", expected = "-0.0776", kind = "abs" },
+  { name = "D_independent_enclosure_lo_n", observed = "-0.077623826", expected = "-0.0776", kind = "abs" },
+  { name = "probe_3_2_p_min", observed = "0.820590726", expected = "0.8206", kind = "abs" },
+  { name = "probe_3_2_vcd_max", observed = "0.767716910", expected = "0.7677", kind = "abs" },
+  { name = "probe_3_2_gap_after_errors", observed = "0.012873816", expected = "0.0129", kind = "abs" },
+  { name = "probe_3_2_cost", observed = "0.750000000", expected = "0.75", kind = "abs" },
+  { name = "probe_2_p_min", observed = "0.893666275", expected = "0.8937", kind = "abs" },
+  { name = "probe_2_vcd_max", observed = "0.787426997", expected = "0.7874", kind = "abs" },
+  { name = "probe_2_gap_after_errors", observed = "0.066239278", expected = "0.0662", kind = "abs" },
+  { name = "probe_2_cost", observed = "0.750000000", expected = "0.75", kind = "abs" },
+  { name = "probe_3_p_min", observed = "0.950913323", expected = "0.9509", kind = "abs" },
+  { name = "probe_3_vcd_max", observed = "0.801938415", expected = "0.8019", kind = "abs" },
+  { name = "probe_3_gap_after_errors", observed = "0.108974907", expected = "0.1090", kind = "abs" },
+  { name = "probe_3_cost", observed = "0.750000000", expected = "0.75", kind = "abs" },
+  { name = "short_dwell_separating_count", observed = "0", expected = "0", kind = "exact" },
+  { name = "four_law_r3_2_t500ms", observed = "900", expected = "900", kind = "exact" },
+  { name = "four_law_r2_t500ms", observed = "900", expected = "900", kind = "exact" },
+  { name = "four_law_r3_t500ms", observed = "900", expected = "900", kind = "exact" },
+  { name = "three_law_in_class", observed = "675", expected = "675", kind = "exact" },
+  { name = "three_law_D", observed = "0", expected = "0", kind = "exact" },
+  { name = "three_law_D_wrong", observed = "225", expected = "225", kind = "exact" },
+  { name = "direct_mission_dwell", observed = "900", expected = "900", kind = "exact" }
+]
+verdict = "reproduced"
+limits = [
+  "See docs/pilots/shared_nuisance.md for the margin bounds, falsifier, probe table and exposure ceiling.",
+  "Two runs per host agreed byte for byte on the same RCH executable. This checks repeatability across hosts with the same architecture and toolchain.",
+  "The synthetic four-law fixture establishes no physical performance claim. A fifth law may reverse the decision."
+]
+receipt = "blake3:9c52cfa242c1fc5d2b6ac5167d053fe0d182ad42c68bd08e6a72ded84126f2a7"
+synthetic = true

@@ -168,37 +168,80 @@ function rgbaToRgbBytes(rgba) {
   return rgb;
 }
 
-class IpcWorkerClient {
-  constructor(proc) {
+class GymPeer {
+  constructor(proc, name) {
     this.proc = proc;
-    this.buf = Buffer.alloc(0);
+    this.name = name;
     this.waiters = [];
-    this.stderrChunks = [];
-    this.closed = false;
-
-    proc.stdout.on('data', (chunk) => {
-      this.buf = Buffer.concat([this.buf, chunk]);
-      try {
-        this.#drain();
-      } catch (error) {
-        this.#fail(error);
-      }
-    });
-    proc.stderr.on('data', (chunk) => {
-      this.stderrChunks.push(chunk.toString('utf8'));
-    });
-    proc.on('error', error => this.#fail(error));
-    proc.stdin.on('error', error => this.#fail(error));
-    proc.on('close', (code, sig) => {
-      this.#fail(new Error(
-        `nexar_wm_worker exited (${code}/${sig}); stderr:\n${this.stderrChunks.join('').slice(-1500)}`
-      ));
+    this.closing = false;
+    let stderr = '';
+    proc.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-1500); });
+    for (const stream of [proc, proc.stdin, proc.stdout, proc.stderr]) {
+      stream.on('error', error => this.fail(error));
+    }
+    // 'close' follows delivery of the last stdout bytes. A successful final
+    // reply alone says nothing about the exit status or trailing output.
+    this.finished = new Promise(resolve => {
+      proc.once('close', (code, signal) => {
+        if (!this.closing || this.waiters.length || code !== 0 || signal) {
+          this.fail(new Error(`${name} exited (${code}/${signal}); stderr:\n${stderr}`));
+        }
+        resolve();
+      });
     });
   }
 
-  #fail(error) {
-    this.closed = true;
-    for (const waiter of this.waiters.splice(0)) waiter.reject(error);
+  fail(error) {
+    this.failure ??= error;
+    for (const waiter of this.waiters.splice(0)) waiter.reject(this.failure);
+  }
+
+  send(frame) {
+    if (this.failure) return Promise.reject(this.failure);
+    return new Promise((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+      this.proc.stdin.write(frame);
+    });
+  }
+
+  async finish(handshake, completed) {
+    this.closing = true;
+    const timer = setTimeout(() => {
+      this.fail(new Error(`${this.name} shutdown timed out`));
+      if (this.proc.exitCode === null && this.proc.signalCode === null) this.proc.kill('SIGKILL');
+      // Descendants may still hold a pipe after the direct child exits.
+      for (const stream of [this.proc.stdin, this.proc.stdout, this.proc.stderr]) stream.destroy();
+    }, 30_000);
+    try {
+      try {
+        await handshake();
+      } catch (error) {
+        this.fail(error);
+      }
+      this.proc.stdin.end();
+      await this.finished;
+      // If the rollout itself failed, keep the original diagnostic.
+      if (completed && this.failure) throw this.failure;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+class IpcWorkerClient extends GymPeer {
+  constructor(proc) {
+    super(proc, 'nexar_wm_worker');
+    this.buf = Buffer.alloc(0);
+    proc.stdout.on('data', (chunk) => {
+      if (this.failure) return;
+      this.buf = Buffer.concat([this.buf, chunk]);
+      try {
+        this.#drain();
+        if (!this.waiters.length && this.buf.length) throw new Error('unexpected worker output');
+      } catch (error) {
+        this.fail(error);
+      }
+    });
   }
 
   #drain() {
@@ -218,14 +261,7 @@ class IpcWorkerClient {
     const payload = Buffer.from(JSON.stringify(obj), 'utf8');
     const hdr = Buffer.allocUnsafe(4);
     hdr.writeUInt32LE(payload.length, 0);
-    const reply = await new Promise((resolve, reject) => {
-      if (this.closed) {
-        reject(new Error('IPC worker already exited'));
-        return;
-      }
-      this.waiters.push({ resolve, reject });
-      this.proc.stdin.write(Buffer.concat([hdr, payload]));
-    });
+    const reply = await this.send(Buffer.concat([hdr, payload]));
     assert.equal(reply.schema, IPC_SCHEMA);
     assert.equal(reply.job, obj.job);
     assert.equal(reply.job_id, obj.job_id);
@@ -236,68 +272,35 @@ class IpcWorkerClient {
   }
 }
 
-class ServeGymClient {
+class ServeGymClient extends GymPeer {
   constructor({ browser, width, height }) {
-    this.proc = spawn(
+    super(spawn(
       process.execPath,
       [DEFAULT_CAPTURE_SCRIPT, 'serve-gym', browser, String(width), String(height)],
       { stdio: ['pipe', 'pipe', 'pipe'] }
-    );
-    this.waiters = [];
-    this.stderrChunks = [];
-    this.closed = false;
+    ), 'capture.mjs serve-gym');
     this.readyPromise = new Promise((resolve, reject) => {
       this.waiters.push({ resolve, reject });
     });
 
     const rl = readline.createInterface({ input: this.proc.stdout, crlfDelay: Infinity });
+    rl.on('error', error => this.fail(error));
     rl.on('line', (raw) => {
       const line = raw.trim();
       if (!line) return;
       const waiter = this.waiters.shift();
-      if (waiter) {
-        try {
-          waiter.resolve(JSON.parse(line));
-        } catch (err) {
-          waiter.reject(err);
-        }
-      }
-    });
-    this.proc.stderr.on('data', (chunk) => {
-      this.stderrChunks.push(chunk.toString('utf8'));
-    });
-    this.proc.on('exit', (code, sig) => {
-      this.closed = true;
-      while (this.waiters.length > 0) {
-        const w = this.waiters.shift();
-        w.reject(
-          new Error(
-            `capture.mjs serve-gym exited (${code}/${sig}); stderr:\n${this.stderrChunks.join('').slice(-1500)}`
-          )
-        );
+      if (!waiter) return this.fail(new Error('unexpected renderer output'));
+      try {
+        waiter.resolve(JSON.parse(line));
+      } catch (err) {
+        waiter.reject(err);
+        this.fail(err);
       }
     });
   }
 
   request(obj) {
-    return new Promise((resolve, reject) => {
-      if (this.closed) {
-        reject(new Error('capture.mjs serve-gym already exited'));
-        return;
-      }
-      this.waiters.push({ resolve, reject });
-      this.proc.stdin.write(`${JSON.stringify(obj)}\n`);
-    });
-  }
-
-  async close() {
-    if (this.closed) return;
-    try {
-      await this.request({ cmd: 'quit' });
-      this.proc.stdin.end();
-    } catch {
-      this.proc.kill();
-    }
+    return this.send(`${JSON.stringify(obj)}\n`);
   }
 }
 
@@ -381,23 +384,25 @@ export async function runClosedLoopGym(options = {}) {
   const scratchDir = path.join(workDir, 'scratch');
   fs.mkdirSync(scratchDir, { recursive: true });
 
-  const workerProc = spawnWorkerProcess({ ...opts, scratchDir });
-  const ipc = new IpcWorkerClient(workerProc);
+  let ipc;
+  let completed = false;
   try {
-    return await runGymSession(opts, scratchDir, ipc);
+    ipc = new IpcWorkerClient(spawnWorkerProcess({ ...opts, scratchDir }));
+    const report = await runGymSession(opts, scratchDir, ipc);
+    completed = true;
+    return report;
   } finally {
     try {
-      await ipc.request({
+      await ipc?.finish(() => ipc.request({
         schema: IPC_SCHEMA,
         job: 'shutdown',
         job_id: 'gym_shutdown',
         inputs: [],
         params: {},
-      }, opts.mode);
-    } catch {
-      workerProc.kill();
+      }, opts.mode), completed);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
     }
-    fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
@@ -442,6 +447,7 @@ async function runGymSession(opts, scratchDir, ipc) {
   };
 
   const trace = [];
+  let completed = false;
   try {
     ready = await renderer.readyPromise;
     assert.equal(ready.ready, true, 'serve-gym handshake failed');
@@ -523,8 +529,12 @@ async function runGymSession(opts, scratchDir, ipc) {
       });
       pose = nextPose;
     }
+    completed = true;
   } finally {
-    await renderer.close();
+    await renderer.finish(async () => {
+      const reply = await renderer.request({ cmd: 'quit' });
+      assert.deepEqual(reply, { ok: true, quit: true }, 'invalid renderer shutdown acknowledgement');
+    }, completed);
   }
 
   return {

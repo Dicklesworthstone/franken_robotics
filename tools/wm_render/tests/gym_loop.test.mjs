@@ -86,6 +86,54 @@ test('gym consumes predictions without retaining advertised activation files', {
   }
 });
 
+for (const [fault, diagnostic] of [
+  ['exit', /nexar_wm_worker exited \(7/],
+  ['renderer', /serve-gym exited \(7/],
+  ['refusal', /injected shutdown refusal/],
+  ['trailer', /unexpected worker output/],
+  ['stall', /worker shutdown timed out/],
+]) {
+  test(`gym rejects a failed shutdown before reporting a rollout: ${fault}`, { timeout: 120000 }, async t => {
+    const node = await pinnedNode(t);
+    if (!node) return;
+    const env = { ...process.env, FROB_WM_PYTHON: workerProbe, FROB_GYM_PROBE_FAULT: fault };
+    if (fault === 'renderer') {
+      // Run the normal renderer through quit, then fail its process exit.
+      const hook = "if (process.argv[1]?.endsWith('/capture.mjs') && process.argv[2] === 'serve-gym') process.exitCode = 7;";
+      env.NODE_OPTIONS = `--import=data:text/javascript,${encodeURIComponent(hook)}`;
+    }
+    await assert.rejects(run(node, [cli, '--ticks', '1'], { env, timeout: 110000 }), error => {
+      assert.equal(error.code, 1);
+      assert.equal(error.stdout, '');
+      assert.match(error.stderr, diagnostic);
+      return true;
+    });
+  });
+}
+
+test('gym keeps the rollout error when shutdown also fails', { timeout: 90000 }, async t => {
+  const node = await pinnedNode(t);
+  if (!node) return;
+  const env = { ...process.env, FROB_WM_PYTHON: workerProbe, FROB_GYM_PROBE_FAULT: 'refusal' };
+  await assert.rejects(run(node, [cli, '--ticks', '1', '--dt', String(Number.MAX_VALUE),
+    '--target-speed', '50'], { env, timeout: 80000 }), error => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /non-finite gym trajectory at tick 0/);
+    return true;
+  });
+});
+
+test('gym reports a failed worker start without waiting for shutdown', async () => {
+  const env = { ...process.env, FROB_WM_PYTHON: `${cli}/missing` };
+  await assert.rejects(run(process.execPath, [cli, '--ticks', '1'], { env, timeout: 10000 }), error => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /ENOENT|ENOTDIR/);
+    return true;
+  });
+});
+
 test('offline gym replays three synthetic ticks and refuses an overflowing plant', { timeout: 120000 }, async t => {
   const node = await pinnedNode(t);
   if (!node) return;

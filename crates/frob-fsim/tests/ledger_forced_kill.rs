@@ -15,14 +15,18 @@
 #[path = "ledger_kill_probe/runner.rs"]
 mod probe_runner;
 
+use std::collections::VecDeque;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use frob_core::id::Blake3;
 use frob_fsim::ledger::probe::{
@@ -34,6 +38,16 @@ use frob_fsim::ledger::{FsqliteLedger, OpenOptions, RecoveryReport, SchemaVersio
 
 const CHILD_ARGS_ENV: &str = "FROB_LEDGER_KILL_PROBE_ARGS";
 const CHILD_ARG_SEP: &str = "\x1f";
+const CHILD_TEST_STDERR_BYTES_ENV: &str = "FROB_LEDGER_KILL_PROBE_TEST_STDERR_BYTES";
+const CHILD_TEST_BEHAVIOR_ENV: &str = "FROB_LEDGER_KILL_PROBE_TEST_BEHAVIOR";
+const PROBE_CHILD_TIMEOUT: Duration = Duration::from_secs(60);
+const PROBE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const POST_EOF_REAP_GRACE: Duration = Duration::from_millis(250);
+const PROBE_WAIT_POLL: Duration = Duration::from_millis(5);
+const STDERR_TAIL_CAP: usize = 8 * 1024;
+const STDOUT_LINE_CAP: usize = 16 * 1024;
+const STDOUT_LINE_READ_LIMIT: u64 = (STDOUT_LINE_CAP + 1) as u64;
+const STDOUT_CHANNEL_CAP: usize = 64;
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -51,7 +65,138 @@ fn probe_command(args: &[&str]) -> Command {
         "--nocapture",
     ]);
     cmd.env(CHILD_ARGS_ENV, args.join(CHILD_ARG_SEP));
+    cmd.env_remove(CHILD_TEST_STDERR_BYTES_ENV);
+    cmd.env_remove(CHILD_TEST_BEHAVIOR_ENV);
     cmd
+}
+
+fn probe_mode_command(
+    db: &Path,
+    seed: u64,
+    n_txns: u64,
+    k_rows: u32,
+    mode: &str,
+    extra_args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Command {
+    let seed_s = seed.to_string();
+    let txns_s = n_txns.to_string();
+    let rows_s = k_rows.to_string();
+    let mut args = vec![
+        "--db",
+        db.to_str().unwrap_or(""),
+        "--seed",
+        &seed_s,
+        "--txns",
+        &txns_s,
+        "--rows",
+        &rows_s,
+        "--mode",
+        mode,
+    ];
+    args.extend_from_slice(extra_args);
+    let mut cmd = probe_command(&args);
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd
+}
+
+fn write_test_stderr_pressure(min_bytes: usize) {
+    let mut err = std::io::stderr().lock();
+    let chunk = b"stderr-pressure-padding-line-for-pipe-drain-verification\n";
+    let mut written = 0usize;
+    while written < min_bytes {
+        if err.write_all(chunk).is_err() {
+            return;
+        }
+        written += chunk.len();
+    }
+    let _ = writeln!(err, "stderr-pressure-end total={written}");
+    let _ = err.flush();
+}
+
+fn run_test_child_behavior(behavior: &str) -> ! {
+    fn emit_stdout(text: &str) {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.flush();
+    }
+    fn emit_stderr(text: &str) {
+        let mut err = std::io::stderr().lock();
+        let _ = err.write_all(text.as_bytes());
+        let _ = err.flush();
+    }
+
+    if let Some(payload) = behavior.strip_prefix("emit-exit:") {
+        emit_stdout(payload);
+        std::process::exit(0);
+    }
+    if let Some(payload) = behavior.strip_prefix("emit-wait:") {
+        emit_stdout(payload);
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = [0u8; 32];
+        while matches!(stdin.read(&mut buf), Ok(n) if n > 0) {}
+        std::process::exit(0);
+    }
+    match behavior {
+        "early-fail" => {
+            emit_stderr("early-child-failure-sentinel: simulated probe failure\n");
+            std::process::exit(17);
+        }
+        "stall" => {
+            emit_stderr("stalled-child-diag: waiting without emitting marker\n");
+            emit_stdout("B 1\n");
+            thread::sleep(Duration::from_secs(30));
+            std::process::exit(0);
+        }
+        "stall-after-done" => {
+            emit_stderr("stall-after-done-diag: keeping stdout open\n");
+            emit_stdout(&format!("DONE {GOLDEN_SEED_0_N200_K8}\n"));
+            thread::sleep(Duration::from_secs(30));
+            std::process::exit(0);
+        }
+        "missing-done" => {
+            emit_stderr("missing-done-diag: exiting cleanly without DONE\n");
+            std::process::exit(0);
+        }
+        "done-then-fail" => {
+            emit_stdout(&format!("DONE {GOLDEN_SEED_0_N200_K8}\n"));
+            emit_stderr("done-then-fail-diag: post-done failure\n");
+            std::process::exit(17);
+        }
+        "done-with-stderr" => {
+            emit_stdout(&format!("DONE {GOLDEN_SEED_0_N200_K8}\n"));
+            emit_stderr("inherited-stderr-diag\n");
+            std::process::exit(0);
+        }
+        "flood-after-bad-ack" => {
+            emit_stdout("C bogus\n");
+            let mut out = std::io::stdout().lock();
+            for _ in 0..4096 {
+                if out
+                    .write_all(
+                        b"flood-stdout-padding-line-beyond-channel-and-pipe-capacity-0123456789\n",
+                    )
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            let _ = out.flush();
+            std::process::exit(0);
+        }
+        "oversized-stdout" => {
+            emit_stderr("oversized-stdout-diag\n");
+            emit_stdout(&"x".repeat(STDOUT_LINE_CAP + 64));
+            thread::sleep(Duration::from_secs(30));
+            std::process::exit(0);
+        }
+        other => {
+            emit_stderr(&format!("unknown test child behavior: {other}\n"));
+            std::process::exit(2);
+        }
+    }
 }
 
 #[test]
@@ -67,6 +212,15 @@ fn ledger_kill_probe_child() {
         let mut out = std::io::stdout().lock();
         let _ = writeln!(out);
         let _ = out.flush();
+    }
+    if let Ok(raw_bytes) = std::env::var(CHILD_TEST_STDERR_BYTES_ENV)
+        && let Ok(min_bytes) = raw_bytes.parse::<usize>()
+        && min_bytes > 0
+    {
+        write_test_stderr_pressure(min_bytes);
+    }
+    if let Ok(behavior) = std::env::var(CHILD_TEST_BEHAVIOR_ENV) {
+        run_test_child_behavior(&behavior);
     }
     match probe_runner::run_from_args(argv) {
         Ok(()) => std::process::exit(0),
@@ -110,50 +264,645 @@ impl PlantMode {
     }
 }
 
-struct ChildGuard(Option<Child>);
-
-impl ChildGuard {
-    fn new(child: Child) -> Self {
-        Self(Some(child))
+fn format_exit_status(status: ExitStatus) -> String {
+    #[cfg(unix)]
+    if let Some(sig) = status.signal() {
+        return format!("signal {sig} ({status})");
     }
-
-    fn kill_and_wait(&mut self) -> Result<(), String> {
-        let child = self.0.as_mut().ok_or("child already reaped")?;
-        child.kill().map_err(|e| format!("SIGKILL child: {e}"))?;
-        let status = child
-            .wait()
-            .map_err(|e| format!("wait killed child: {e}"))?;
-        self.0 = None;
-        #[cfg(unix)]
-        let killed = status.signal() == Some(9);
-        #[cfg(not(unix))]
-        let killed = !status.success();
-        if !killed {
-            return Err(format!("child did not die of SIGKILL: {status}"));
-        }
-        Ok(())
+    if let Some(code) = status.code() {
+        format!("exit code {code} ({status})")
+    } else {
+        format!("{status}")
     }
+}
 
-    fn wait_success(&mut self) -> Result<(), String> {
-        let Some(mut child) = self.0.take() else {
-            return Ok(());
-        };
-        let status = child.wait().map_err(|e| format!("wait child: {e}"))?;
-        if status.success() {
-            Ok(())
+enum ReapStatus {
+    AlreadyExited(ExitStatus),
+    Killed(ExitStatus),
+}
+
+enum EofExit {
+    Exited(ExitStatus),
+    TimedOutKilled { status: ExitStatus, waited_ms: u128 },
+}
+
+#[derive(Debug, Default, Clone)]
+struct StderrCapture {
+    total_bytes: u64,
+    tail: VecDeque<u8>,
+    read_error: Option<String>,
+}
+
+impl StderrCapture {
+    fn push_chunk(&mut self, chunk: &[u8]) {
+        self.total_bytes = self.total_bytes.saturating_add(chunk.len() as u64);
+        if chunk.len() >= STDERR_TAIL_CAP {
+            self.tail.clear();
+            self.tail
+                .extend(chunk[chunk.len() - STDERR_TAIL_CAP..].iter().copied());
         } else {
-            Err(format!("child exited non-zero: {status}"))
+            let overflow = (self.tail.len() + chunk.len()).saturating_sub(STDERR_TAIL_CAP);
+            if overflow > 0 {
+                self.tail.drain(..overflow);
+            }
+            self.tail.extend(chunk.iter().copied());
+        }
+    }
+
+    fn format_for_diag(&self) -> String {
+        if self.total_bytes == 0 && self.read_error.is_none() {
+            return "<empty>".to_owned();
+        }
+        let mut parts = Vec::new();
+        let omitted = self.total_bytes.saturating_sub(self.tail.len() as u64);
+        if omitted > 0 {
+            parts.push(format!("[... {omitted} earlier stderr bytes omitted ...]"));
+        }
+        let tail_bytes: Vec<u8> = self.tail.iter().copied().collect();
+        let text = String::from_utf8_lossy(&tail_bytes);
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed.to_owned());
+        }
+        if let Some(err) = &self.read_error {
+            parts.push(format!("stderr read error: {err}"));
+        }
+        if parts.is_empty() {
+            format!("<{} whitespace bytes>", self.total_bytes)
+        } else {
+            parts.join(" ")
         }
     }
 }
 
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+fn spawn_stderr_drainer(
+    mut stderr: impl Read + Send + 'static,
+    state: Arc<Mutex<StderrCapture>>,
+) -> std::io::Result<(Receiver<()>, JoinHandle<()>)> {
+    let (eof_tx, eof_rx) = mpsc::sync_channel(1);
+    let handle = thread::Builder::new()
+        .name("frob-probe-stderr".to_owned())
+        .spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match stderr.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push_chunk(&buf[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .read_error = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+            let _ = eof_tx.send(());
+        })?;
+    Ok((eof_rx, handle))
+}
+
+fn spawn_stdout_reader(
+    stdout: impl Read + Send + 'static,
+) -> std::io::Result<(Receiver<Result<String, String>>, JoinHandle<()>)> {
+    let (tx, rx) = mpsc::sync_channel(STDOUT_CHANNEL_CAP);
+    let handle = thread::Builder::new()
+        .name("frob-probe-stdout".to_owned())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                let read_res = reader
+                    .by_ref()
+                    .take(STDOUT_LINE_READ_LIMIT)
+                    .read_until(b'\n', &mut buf);
+                match read_res {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if buf.len() > STDOUT_LINE_CAP {
+                            let _ = tx
+                                .send(Err(format!("stdout line exceeded {STDOUT_LINE_CAP} bytes")));
+                            break;
+                        }
+                        let line = match String::from_utf8(std::mem::take(&mut buf)) {
+                            Ok(line) => line,
+                            Err(e) => {
+                                let _ = tx.send(Err(format!("stdout invalid UTF-8: {e}")));
+                                break;
+                            }
+                        };
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        let _ = tx.send(Err(e.to_string()));
+                        break;
+                    }
+                }
+            }
+        })?;
+    Ok((rx, handle))
+}
+
+fn recv_raw_line(
+    rx: &Receiver<Result<String, String>>,
+    deadline: Instant,
+) -> Result<Result<String, String>, RecvTimeoutError> {
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(RecvTimeoutError::Timeout);
+    };
+    if remaining.is_zero() {
+        return Err(RecvTimeoutError::Timeout);
+    }
+    rx.recv_timeout(remaining)
+}
+
+struct ProbeChild {
+    stage: &'static str,
+    child: Option<Child>,
+    reap_failed: bool,
+    // Held open until after intentional SIGKILL so wait_for_kill_signal() blocks
+    // on stdin EOF rather than exiting cleanly before signal 9 lands.
+    stdin: Option<ChildStdin>,
+    stdout_rx: Option<Receiver<Result<String, String>>>,
+    stdout_thread: Option<JoinHandle<()>>,
+    stderr_state: Arc<Mutex<StderrCapture>>,
+    stderr_eof_rx: Option<Receiver<()>>,
+    stderr_thread: Option<JoinHandle<()>>,
+    stderr_snapshot: Option<StderrCapture>,
+    cleanup_timeout: Duration,
+    last_stdout_line: Option<String>,
+}
+
+impl ProbeChild {
+    fn spawn(
+        stage: &'static str,
+        cmd: &mut Command,
+        pipe_stdin: bool,
+        cleanup_timeout: Duration,
+        custom_stderr: Option<(PipeReader, PipeWriter)>,
+    ) -> Result<Self, TrialFailure> {
+        cmd.stdin(if pipe_stdin {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        let (custom_reader, custom_writer) = custom_stderr.unzip();
+        cmd.stdout(Stdio::piped())
+            .stderr(custom_writer.map_or_else(Stdio::piped, Stdio::from));
+        let spawn_res = cmd.spawn();
+        // Drop any custom PipeWriter owned by `cmd` so only the child (and any
+        // caller-held clone) keeps the pipe write-end open.
+        cmd.stderr(Stdio::null());
+        let child = spawn_res
+            .map_err(|e| TrialFailure::HarnessError(format!("stage={stage} spawn failed: {e}")))?;
+
+        // Own the child immediately so any pipe or thread-spawn failure below
+        // kills and reaps it through Drop instead of leaving an orphan.
+        let mut probe = Self {
+            stage,
+            child: Some(child),
+            reap_failed: false,
+            stdin: None,
+            stdout_rx: None,
+            stdout_thread: None,
+            stderr_state: Arc::new(Mutex::new(StderrCapture::default())),
+            stderr_eof_rx: None,
+            stderr_thread: None,
+            stderr_snapshot: None,
+            cleanup_timeout,
+            last_stdout_line: None,
+        };
+
+        let (stdin, stdout) = {
+            let child_ref = probe.child.as_mut().ok_or_else(|| {
+                TrialFailure::HarnessError(format!("stage={stage} child missing"))
+            })?;
+            let stdin = if pipe_stdin {
+                Some(child_ref.stdin.take().ok_or_else(|| {
+                    TrialFailure::HarnessError(format!("stage={stage} stdin pipe missing"))
+                })?)
+            } else {
+                None
+            };
+            let stdout = child_ref.stdout.take().ok_or_else(|| {
+                TrialFailure::HarnessError(format!("stage={stage} stdout pipe missing"))
+            })?;
+            (stdin, stdout)
+        };
+        probe.stdin = stdin;
+
+        let (stderr_eof_rx, stderr_thread) = match custom_reader {
+            Some(reader) => spawn_stderr_drainer(reader, Arc::clone(&probe.stderr_state)),
+            None => {
+                let stderr = probe
+                    .child
+                    .as_mut()
+                    .and_then(|c| c.stderr.take())
+                    .ok_or_else(|| {
+                        TrialFailure::HarnessError(format!("stage={stage} stderr pipe missing"))
+                    })?;
+                spawn_stderr_drainer(stderr, Arc::clone(&probe.stderr_state))
+            }
+        }
+        .map_err(|e| {
+            TrialFailure::HarnessError(format!("stage={stage} spawn stderr drainer thread: {e}"))
+        })?;
+        probe.stderr_eof_rx = Some(stderr_eof_rx);
+        probe.stderr_thread = Some(stderr_thread);
+
+        let (stdout_rx, stdout_thread) = spawn_stdout_reader(stdout).map_err(|e| {
+            TrialFailure::HarnessError(format!("stage={stage} spawn stdout reader thread: {e}"))
+        })?;
+        probe.stdout_rx = Some(stdout_rx);
+        probe.stdout_thread = Some(stdout_thread);
+
+        Ok(probe)
+    }
+
+    fn is_alive(&self) -> bool {
+        self.child.is_some() && !self.reap_failed
+    }
+
+    fn try_reap_now(&mut self) -> Result<Option<ExitStatus>, String> {
+        let Some(child) = self.child.as_mut() else {
+            return Ok(None);
+        };
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                self.child = None;
+                Ok(Some(status))
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(format!("try_wait child: {e}")),
         }
     }
+
+    fn try_reap_until(&mut self, deadline: Instant) -> Result<Option<ExitStatus>, String> {
+        loop {
+            if let Some(status) = self.try_reap_now()? {
+                return Ok(Some(status));
+            }
+            if self.child.is_none() {
+                return Ok(None);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(None);
+            }
+            thread::sleep(PROBE_WAIT_POLL.min(deadline.saturating_duration_since(now)));
+        }
+    }
+
+    fn kill_and_reap(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
+        let res = self.kill_and_reap_inner(timeout);
+        if res.is_err() {
+            self.reap_failed = true;
+        }
+        res
+    }
+
+    fn kill_and_reap_inner(&mut self, timeout: Duration) -> Result<ReapStatus, String> {
+        if let Some(status) = self.try_reap_now()? {
+            return Ok(ReapStatus::AlreadyExited(status));
+        }
+        let kill_res = self
+            .child
+            .as_mut()
+            .ok_or_else(|| "child already reaped".to_owned())?
+            .kill();
+        if let Err(e) = kill_res {
+            if let Ok(Some(status)) = self.try_reap_now() {
+                return Ok(ReapStatus::AlreadyExited(status));
+            }
+            return Err(format!("SIGKILL child: {e}"));
+        }
+        let Some(status) = self.try_reap_until(Instant::now() + timeout)? else {
+            return Err(format!(
+                "child failed to reap within {} ms after SIGKILL",
+                timeout.as_millis()
+            ));
+        };
+        #[cfg(unix)]
+        let killed_by_sigkill = status.signal() == Some(9);
+        #[cfg(not(unix))]
+        let killed_by_sigkill = !status.success();
+        if killed_by_sigkill {
+            Ok(ReapStatus::Killed(status))
+        } else {
+            Ok(ReapStatus::AlreadyExited(status))
+        }
+    }
+
+    fn close_stdout(&mut self) {
+        self.stdout_rx = None;
+        let Some(handle) = self.stdout_thread.take() else {
+            return;
+        };
+        let wait_budget = if self.reap_failed {
+            Duration::ZERO
+        } else {
+            self.cleanup_timeout
+        };
+        let deadline = Instant::now() + wait_budget;
+        while !handle.is_finished() {
+            let now = Instant::now();
+            if now >= deadline {
+                return;
+            }
+            thread::sleep(PROBE_WAIT_POLL.min(deadline.saturating_duration_since(now)));
+        }
+        let _ = handle.join();
+    }
+
+    fn next_line(
+        &mut self,
+        deadline: Instant,
+        waiting_for: &str,
+    ) -> Result<Option<String>, TrialFailure> {
+        let Some(rx) = self.stdout_rx.as_ref() else {
+            return Ok(None);
+        };
+        match recv_raw_line(rx, deadline) {
+            Ok(Ok(line)) => {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    self.last_stdout_line = Some(trimmed.to_owned());
+                }
+                Ok(Some(line))
+            }
+            Ok(Err(err)) => Err(self.fail_and_abort(&format!("read stdout: {err}"), true)),
+            Err(RecvTimeoutError::Disconnected) => {
+                self.stdout_rx = None;
+                if let Some(handle) = self.stdout_thread.take()
+                    && handle.join().is_err()
+                {
+                    return Err(self.fail_and_abort("stdout reader thread panicked", true));
+                }
+                Ok(None)
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                Err(self.fail_and_abort(&format!("timed out waiting for {waiting_for}"), false))
+            }
+        }
+    }
+
+    fn collect_stderr(&mut self) -> &StderrCapture {
+        let state = &self.stderr_state;
+        let eof_rx = self.stderr_eof_rx.as_ref();
+        let thread_slot = &mut self.stderr_thread;
+        let timeout = self.cleanup_timeout;
+        self.stderr_snapshot.get_or_insert_with(|| {
+            let Some(eof_rx) = eof_rx else {
+                return state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+            };
+            let status_err = match eof_rx.recv_timeout(timeout) {
+                Ok(()) => thread_slot
+                    .take()
+                    .and_then(|h| h.join().err())
+                    .map(|_| "stderr drainer thread panicked".to_owned()),
+                Err(RecvTimeoutError::Disconnected) => {
+                    let panicked = thread_slot.take().is_some_and(|h| h.join().is_err());
+                    Some(if panicked {
+                        "stderr drainer thread panicked".to_owned()
+                    } else {
+                        "stderr drainer disconnected before EOF".to_owned()
+                    })
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    *thread_slot = None;
+                    Some(format!(
+                        "stderr drainer did not reach EOF within {} ms",
+                        timeout.as_millis()
+                    ))
+                }
+            };
+            let mut snap = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if snap.read_error.is_none() {
+                snap.read_error = status_err;
+            }
+            snap
+        })
+    }
+
+    fn finish_stderr(&mut self, exit_desc: &str) -> Result<u64, TrialFailure> {
+        let (has_err, total_bytes) = {
+            let cap = self.collect_stderr();
+            (cap.read_error.is_some(), cap.total_bytes)
+        };
+        if has_err {
+            return Err(self.format_failure("stderr cleanup failed", exit_desc));
+        }
+        Ok(total_bytes)
+    }
+
+    fn format_failure(&mut self, reason: &str, exit_info: &str) -> TrialFailure {
+        let stderr_text = self.collect_stderr().format_for_diag();
+        let last_line = self.last_stdout_line.as_deref().unwrap_or("<none>");
+        let stage = self.stage;
+        TrialFailure::HarnessError(format!(
+            "stage={stage} {reason}; exit={exit_info}; last_stdout={last_line}; stderr={stderr_text}"
+        ))
+    }
+
+    fn kill_for_diag(&mut self) -> String {
+        match self.kill_and_reap(self.cleanup_timeout) {
+            Ok(ReapStatus::AlreadyExited(status)) => format_exit_status(status),
+            Ok(ReapStatus::Killed(status)) => format!("killed ({})", format_exit_status(status)),
+            Err(err) => format!("kill/reap error ({err})"),
+        }
+    }
+
+    fn fail_and_abort(&mut self, reason: &str, allow_exit_grace: bool) -> TrialFailure {
+        // Drop stdout receiver first so a child blocked on a full pipe / bounded
+        // sync_channel gets EPIPE instead of stalling across the exit-grace window,
+        // while keeping the reader thread handle to join once the child is reaped.
+        self.stdout_rx = None;
+        let exit_info = if self.is_alive() {
+            if allow_exit_grace {
+                drop(self.stdin.take());
+                match self.try_reap_until(Instant::now() + POST_EOF_REAP_GRACE) {
+                    Ok(Some(status)) => format_exit_status(status),
+                    Ok(None) => self.kill_for_diag(),
+                    Err(err) => {
+                        let _ = self.kill_and_reap(self.cleanup_timeout);
+                        format!("try_wait error ({err})")
+                    }
+                }
+            } else {
+                self.kill_for_diag()
+            }
+        } else {
+            "already reaped".to_owned()
+        };
+        drop(self.stdin.take());
+        self.close_stdout();
+        self.format_failure(reason, &exit_info)
+    }
+
+    fn reap_after_eof(&mut self, deadline: Instant) -> Result<EofExit, String> {
+        drop(self.stdin.take());
+        let now = Instant::now();
+        let wait_cap = deadline
+            .saturating_duration_since(now)
+            .max(POST_EOF_REAP_GRACE)
+            .min(self.cleanup_timeout);
+        match self.try_reap_until(now + wait_cap) {
+            Ok(Some(status)) => Ok(EofExit::Exited(status)),
+            Ok(None) => match self.kill_and_reap(self.cleanup_timeout)? {
+                ReapStatus::AlreadyExited(status) => Ok(EofExit::Exited(status)),
+                ReapStatus::Killed(status) => Ok(EofExit::TimedOutKilled {
+                    status,
+                    waited_ms: wait_cap.as_millis(),
+                }),
+            },
+            Err(err) => {
+                let _ = self.kill_and_reap(self.cleanup_timeout);
+                Err(err)
+            }
+        }
+    }
+
+    fn diagnose_unexpected_eof(&mut self, waiting_for: &str, deadline: Instant) -> TrialFailure {
+        match self.reap_after_eof(deadline) {
+            Ok(EofExit::Exited(status)) => self.format_failure(
+                &format!("child exited before announcing {waiting_for}"),
+                &format_exit_status(status),
+            ),
+            Ok(EofExit::TimedOutKilled { status, waited_ms }) => self.format_failure(
+                &format!(
+                    "child closed stdout before announcing {waiting_for} while still running; killed after {waited_ms} ms wait"
+                ),
+                &format!("killed ({})", format_exit_status(status)),
+            ),
+            Err(err) => self.format_failure(
+                &format!("child closed stdout before announcing {waiting_for}; wait failed: {err}"),
+                "reap-error",
+            ),
+        }
+    }
+
+    fn kill_for_protocol(&mut self, marker: &str) -> Result<u64, TrialFailure> {
+        let kill_res = self.kill_and_reap(self.cleanup_timeout);
+        drop(self.stdin.take());
+        let status = match kill_res {
+            Ok(ReapStatus::Killed(status)) => status,
+            Ok(ReapStatus::AlreadyExited(status)) => {
+                self.close_stdout();
+                return Err(self.format_failure(
+                    &format!(
+                        "child did not die of SIGKILL: {}",
+                        format_exit_status(status)
+                    ),
+                    "sigkill-check-failed",
+                ));
+            }
+            Err(err) => {
+                self.close_stdout();
+                return Err(self.format_failure(&err, "sigkill-check-failed"));
+            }
+        };
+        let exit_desc = format!("killed ({})", format_exit_status(status));
+        let drain_deadline = Instant::now() + self.cleanup_timeout;
+        while let Some(rx) = self.stdout_rx.as_ref() {
+            match recv_raw_line(rx, drain_deadline) {
+                Ok(Ok(line)) => {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        self.last_stdout_line = Some(trimmed.to_owned());
+                        self.close_stdout();
+                        return Err(self.format_failure(
+                            &format!("unexpected post-{marker} stdout line `{trimmed}`"),
+                            &exit_desc,
+                        ));
+                    }
+                }
+                Ok(Err(err)) => {
+                    self.close_stdout();
+                    return Err(
+                        self.format_failure(&format!("read stdout after kill: {err}"), &exit_desc)
+                    );
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.stdout_rx = None;
+                    if let Some(handle) = self.stdout_thread.take()
+                        && handle.join().is_err()
+                    {
+                        return Err(
+                            self.format_failure("stdout reader thread panicked", &exit_desc)
+                        );
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.stdout_rx = None;
+                    if let Some(handle) = self.stdout_thread.take()
+                        && handle.is_finished()
+                    {
+                        let _ = handle.join();
+                    }
+                    return Err(self.format_failure(
+                        &format!(
+                            "stdout did not reach EOF within {} ms after kill",
+                            self.cleanup_timeout.as_millis()
+                        ),
+                        &exit_desc,
+                    ));
+                }
+            }
+        }
+        self.finish_stderr(&exit_desc)
+    }
+}
+
+impl Drop for ProbeChild {
+    fn drop(&mut self) {
+        self.stdout_rx = None;
+        drop(self.stdin.take());
+        if self.is_alive() {
+            let _ = self.kill_and_reap(self.cleanup_timeout);
+        }
+        self.close_stdout();
+        if self.stderr_snapshot.is_none() {
+            let _ = self.collect_stderr();
+        }
+    }
+}
+
+fn is_valid_blake3_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_valid_recovery_report(label: &str) -> bool {
+    matches!(
+        label,
+        "clean" | "rolled-back-incomplete-txn" | "replayed-log"
+    )
+}
+
+fn parse_ack_line(trimmed: &str) -> Result<Option<u64>, String> {
+    if trimmed == "C" {
+        return Err("malformed C acknowledgement (missing txn index)".to_owned());
+    }
+    let Some(rest) = trimmed.strip_prefix("C ") else {
+        return Ok(None);
+    };
+    rest.trim()
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|e| format!("malformed C acknowledgement `{trimmed}`: {e}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,58 +1084,164 @@ fn verify_prefix_and_chain(
     Ok(recovered_m)
 }
 
-fn kill_recovery_child(db: &Path, seed: u64, n_txns: u64, k_rows: u32) -> Result<(), TrialFailure> {
-    let seed_s = seed.to_string();
-    let txns_s = n_txns.to_string();
-    let rows_s = k_rows.to_string();
-    let mut child = probe_command(&[
-        "--db",
-        db.to_str().unwrap_or(""),
-        "--seed",
-        &seed_s,
-        "--txns",
-        &txns_s,
-        "--rows",
-        &rows_s,
-        "--mode",
-        "recover-kill",
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|e| TrialFailure::HarnessError(format!("spawn recover-kill child: {e}")))?;
+fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64, TrialFailure> {
+    let mut child = ProbeChild::spawn("recover-kill", cmd, true, PROBE_CLEANUP_TIMEOUT, None)?;
+    let deadline = Instant::now() + timeout;
+    while let Some(line) = child.next_line(deadline, "AT_RECOVER")? {
+        let trimmed = line.trim();
+        if trimmed == "AT_RECOVER" || trimmed.starts_with("AT_RECOVER ") {
+            let rest = trimmed.strip_prefix("AT_RECOVER").unwrap_or("").trim();
+            if !is_valid_recovery_report(rest) {
+                return Err(
+                    child.fail_and_abort(&format!("invalid AT_RECOVER report `{rest}`"), false)
+                );
+            }
+            return child.kill_for_protocol("AT_RECOVER");
+        }
+    }
+    Err(child.diagnose_unexpected_eof("AT_RECOVER", deadline))
+}
 
-    let _stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| TrialFailure::HarnessError("recover-kill stdin missing".to_owned()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| TrialFailure::HarnessError("recover-kill stdout missing".to_owned()))?;
-    let mut guard = ChildGuard::new(child);
+fn run_kill_child(
+    cmd: &mut Command,
+    seed: u64,
+    expected_kp: KillPoint,
+    timeout: Duration,
+) -> Result<(u64, u64), TrialFailure> {
+    let mut child = ProbeChild::spawn("run-kill", cmd, true, PROBE_CLEANUP_TIMEOUT, None)?;
+    let deadline = Instant::now() + timeout;
+    let expected_ann = format!("{} {}", expected_kp.txn_idx, expected_kp.phase.label());
+    let expected_acks = expected_kp.txn_idx.saturating_sub(1);
+    let mut last_acked_a: u64 = 0;
 
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
+    while let Some(line) = child.next_line(deadline, "AT_KILL")? {
+        let trimmed = line.trim();
+        match parse_ack_line(trimmed) {
+            Ok(Some(idx)) => {
+                if idx != last_acked_a + 1 {
+                    return Err(child.fail_and_abort(
+                        &format!(
+                            "seed {seed} non-monotonic C acknowledgement: expected {}, got {idx}",
+                            last_acked_a + 1
+                        ),
+                        true,
+                    ));
+                }
+                if idx > expected_acks {
+                    return Err(child.fail_and_abort(
+                        &format!(
+                            "seed {seed} unexpected C acknowledgement {idx} past expected {expected_acks} before AT_KILL"
+                        ),
+                        true,
+                    ));
+                }
+                last_acked_a = idx;
+                continue;
+            }
+            Err(err) => return Err(child.fail_and_abort(&err, true)),
+            Ok(None) => {}
+        }
+        if trimmed == "AT_KILL" || trimmed.starts_with("AT_KILL ") {
+            let rest = trimmed.strip_prefix("AT_KILL").unwrap_or("").trim();
+            if rest != expected_ann {
+                return Err(child.fail_and_abort(
+                    &format!(
+                        "seed {seed} kill announcement mismatch: expected `{expected_ann}`, got `{rest}`"
+                    ),
+                    false,
+                ));
+            }
+            if last_acked_a != expected_acks {
+                return Err(child.fail_and_abort(
+                    &format!(
+                        "seed {seed} missing C acknowledgements before AT_KILL: expected {expected_acks}, got {last_acked_a}"
+                    ),
+                    false,
+                ));
+            }
+            let stderr_bytes = child.kill_for_protocol("AT_KILL")?;
+            return Ok((last_acked_a, stderr_bytes));
+        }
+    }
+    Err(child.diagnose_unexpected_eof("AT_KILL", deadline))
+}
+
+fn run_done_child_with_cleanup(
+    stage: &'static str,
+    cmd: &mut Command,
+    timeout: Duration,
+    cleanup_timeout: Duration,
+    custom_stderr: Option<(PipeReader, PipeWriter)>,
+) -> Result<(String, u64), TrialFailure> {
+    let mut child = ProbeChild::spawn(stage, cmd, false, cleanup_timeout, custom_stderr)?;
+    let deadline = Instant::now() + timeout;
+    let mut done_hex: Option<String> = None;
+
     loop {
-        line.clear();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| TrialFailure::HarnessError(format!("read recover-kill stdout: {e}")))?;
-        if n == 0 {
-            return Err(TrialFailure::HarnessError(
-                "recover-kill child exited before SIGKILL".to_owned(),
-            ));
+        let waiting = if done_hex.is_some() {
+            "stdout EOF after DONE"
+        } else {
+            "DONE"
+        };
+        let Some(line) = child.next_line(deadline, waiting)? else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
         }
-        if line.trim().starts_with("AT_RECOVER ") {
-            guard.kill_and_wait().map_err(TrialFailure::HarnessError)?;
-            return Ok(());
+        if let Some(prev) = &done_hex {
+            let msg = if trimmed == "DONE" || trimmed.starts_with("DONE ") {
+                let hex = trimmed.strip_prefix("DONE").unwrap_or("").trim();
+                format!("duplicate DONE marker `{hex}` after `{prev}`")
+            } else {
+                format!("unexpected post-DONE stdout line `{trimmed}`")
+            };
+            return Err(child.fail_and_abort(&msg, true));
         }
+        if trimmed == "DONE" || trimmed.starts_with("DONE ") {
+            let hex = trimmed.strip_prefix("DONE").unwrap_or("").trim();
+            if !is_valid_blake3_hex(hex) {
+                return Err(child.fail_and_abort(
+                    &format!("malformed DONE marker `{trimmed}` (expected 64 lowercase hex chars)"),
+                    true,
+                ));
+            }
+            done_hex = Some(hex.to_owned());
+        }
+    }
+
+    match child.reap_after_eof(deadline) {
+        Ok(EofExit::Exited(status)) if status.success() => {
+            let exit_desc = format_exit_status(status);
+            let stderr_bytes = child.finish_stderr(&exit_desc)?;
+            let Some(hex) = done_hex else {
+                return Err(
+                    child.format_failure("child exited 0 without emitting DONE", &exit_desc)
+                );
+            };
+            Ok((hex, stderr_bytes))
+        }
+        Ok(EofExit::Exited(status)) => {
+            Err(child.format_failure("child exited non-zero", &format_exit_status(status)))
+        }
+        Ok(EofExit::TimedOutKilled { status, waited_ms }) => Err(child.format_failure(
+            &format!("child closed stdout while still running; killed after {waited_ms} ms wait"),
+            &format!("killed ({})", format_exit_status(status)),
+        )),
+        Err(err) => Err(child.format_failure(&format!("wait child failed: {err}"), "reap-error")),
     }
 }
 
-fn run_single_trial(
+fn run_done_child(
+    stage: &'static str,
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Result<(String, u64), TrialFailure> {
+    run_done_child_with_cleanup(stage, cmd, timeout, PROBE_CLEANUP_TIMEOUT, None)
+}
+
+struct TrialConfig<'a> {
     seed: u64,
     n_txns: u64,
     k_rows: u32,
@@ -394,97 +1249,50 @@ fn run_single_trial(
     skip_chain_check: bool,
     kill_during_recovery: bool,
     run_resume: bool,
-) -> Result<TrialOutcome, TrialFailure> {
+    extra_env: &'a [(&'a str, &'a str)],
+    timeout: Duration,
+}
+
+fn run_single_trial_with_config(
+    cfg: &TrialConfig<'_>,
+) -> Result<(TrialOutcome, [u64; 3]), TrialFailure> {
+    let seed = cfg.seed;
+    let n_txns = cfg.n_txns;
+    let k_rows = cfg.k_rows;
+    let plant = cfg.plant;
+    let skip_chain_check = cfg.skip_chain_check;
     let dir = scratch_dir(&format!("s{seed}-{}", plant.as_arg()));
     let db = dir.join("ledger.db");
     let expected_kp = kill_point_for_seed(seed, n_txns, k_rows);
 
-    // Steps 1-3: spawn child, read pipe until AT_KILL, SIGKILL immediately, drain pipe for `a`.
-    let seed_s = seed.to_string();
-    let txns_s = n_txns.to_string();
-    let rows_s = k_rows.to_string();
-    let mut child = probe_command(&[
-        "--db",
-        db.to_str().unwrap_or(""),
-        "--seed",
-        &seed_s,
-        "--txns",
-        &txns_s,
-        "--rows",
-        &rows_s,
-        "--mode",
+    // Steps 1-3: spawn child, read pipe until AT_KILL, SIGKILL immediately, verify clean EOF.
+    let mut run_cmd = probe_mode_command(
+        &db,
+        seed,
+        n_txns,
+        k_rows,
         "run-kill",
-        "--plant",
-        plant.as_arg(),
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|e| TrialFailure::HarnessError(format!("spawn run-kill child: {e}")))?;
-
-    let _stdin = child.stdin.take();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| TrialFailure::HarnessError("child stdout missing".to_owned()))?;
-    let mut guard = ChildGuard::new(child);
-
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let mut last_acked_a: u64 = 0;
-    let mut killed = false;
-
-    loop {
-        line.clear();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| TrialFailure::HarnessError(format!("read child stdout: {e}")))?;
-        if n == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("C ") {
-            if let Ok(idx) = rest.parse::<u64>() {
-                last_acked_a = idx;
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("AT_KILL ") {
-            let expected_ann = format!("{} {}", expected_kp.txn_idx, expected_kp.phase.label());
-            if rest != expected_ann {
-                return Err(TrialFailure::HarnessError(format!(
-                    "seed {seed} kill announcement mismatch: expected `{expected_ann}`, got `{rest}`"
-                )));
-            }
-            guard.kill_and_wait().map_err(TrialFailure::HarnessError)?;
-            killed = true;
-            // Drain stdout to EOF after child death to read any buffered `C a` lines.
-            loop {
-                line.clear();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if let Some(c_rest) = line.trim().strip_prefix("C ")
-                            && let Ok(idx) = c_rest.parse::<u64>()
-                        {
-                            last_acked_a = idx;
-                        }
-                    }
-                }
-            }
-            break;
-        }
-    }
-
-    if !killed {
-        return Err(TrialFailure::HarnessError(format!(
-            "seed {seed} child exited before announcing AT_KILL"
-        )));
-    }
+        &["--plant", plant.as_arg()],
+        cfg.extra_env,
+    );
+    let (last_acked_a, run_kill_stderr) =
+        run_kill_child(&mut run_cmd, seed, expected_kp, cfg.timeout)?;
 
     // Step 6 (seeds 90..=99): kill a second child during recovery before parent reopens.
-    if kill_during_recovery {
-        kill_recovery_child(&db, seed, n_txns, k_rows)?;
-    }
+    let recover_kill_stderr = if cfg.kill_during_recovery {
+        let mut recover_cmd = probe_mode_command(
+            &db,
+            seed,
+            n_txns,
+            k_rows,
+            "recover-kill",
+            &[],
+            cfg.extra_env,
+        );
+        kill_recovery_child_with(&mut recover_cmd, cfg.timeout)?
+    } else {
+        0
+    };
 
     // Step 4: reopen in parent and check assertions 4a, 4b, 4c.
     let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
@@ -524,58 +1332,33 @@ fn run_single_trial(
 
     drop(reopened);
 
-    if !run_resume {
-        return Ok(TrialOutcome {
-            seed,
-            kill_point: expected_kp,
-            last_acked_a,
-            recovered_m,
-            recovery_report,
-            integrity_clean: true,
-            final_chain_hex: String::new(),
-        });
+    if !cfg.run_resume {
+        return Ok((
+            TrialOutcome {
+                seed,
+                kill_point: expected_kp,
+                last_acked_a,
+                recovered_m,
+                recovery_report,
+                integrity_clean: true,
+                final_chain_hex: String::new(),
+            },
+            [run_kill_stderr, recover_kill_stderr, 0],
+        ));
     }
 
     // Step 5: resume at m + 1 through N uninterrupted and verify final chain == reference.
     let start_from_s = (recovered_m + 1).to_string();
-    let mut resume_child = probe_command(&[
-        "--db",
-        db.to_str().unwrap_or(""),
-        "--seed",
-        &seed_s,
-        "--txns",
-        &txns_s,
-        "--rows",
-        &rows_s,
-        "--mode",
+    let mut resume_cmd = probe_mode_command(
+        &db,
+        seed,
+        n_txns,
+        k_rows,
         "resume",
-        "--start-from",
-        &start_from_s,
-        "--plant",
-        plant.as_arg(),
-    ])
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|e| TrialFailure::HarnessError(format!("spawn resume child: {e}")))?;
-
-    let resume_stdout = resume_child
-        .stdout
-        .take()
-        .ok_or_else(|| TrialFailure::HarnessError("resume stdout missing".to_owned()))?;
-    let mut resume_guard = ChildGuard::new(resume_child);
-
-    let mut final_hex = String::new();
-    for line_res in BufReader::new(resume_stdout).lines() {
-        let l =
-            line_res.map_err(|e| TrialFailure::HarnessError(format!("read resume stdout: {e}")))?;
-        if let Some(hex) = l.trim().strip_prefix("DONE ") {
-            final_hex = hex.to_owned();
-        }
-    }
-    resume_guard
-        .wait_success()
-        .map_err(TrialFailure::HarnessError)?;
+        &["--start-from", &start_from_s, "--plant", plant.as_arg()],
+        cfg.extra_env,
+    );
+    let (final_hex, resume_stderr) = run_done_child("resume", &mut resume_cmd, cfg.timeout)?;
 
     let final_ledger = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
         .map_err(|e| TrialFailure::HarnessError(format!("reopen final ledger: {e}")))?;
@@ -619,15 +1402,95 @@ fn run_single_trial(
         }
     }
 
-    Ok(TrialOutcome {
+    Ok((
+        TrialOutcome {
+            seed,
+            kill_point: expected_kp,
+            last_acked_a,
+            recovered_m,
+            recovery_report,
+            integrity_clean: true,
+            final_chain_hex: final_hex,
+        },
+        [run_kill_stderr, recover_kill_stderr, resume_stderr],
+    ))
+}
+
+fn run_single_trial(
+    seed: u64,
+    n_txns: u64,
+    k_rows: u32,
+    plant: PlantMode,
+    skip_chain_check: bool,
+    kill_during_recovery: bool,
+    run_resume: bool,
+) -> Result<TrialOutcome, TrialFailure> {
+    let cfg = TrialConfig {
         seed,
-        kill_point: expected_kp,
-        last_acked_a,
-        recovered_m,
-        recovery_report,
-        integrity_clean: true,
-        final_chain_hex: final_hex,
-    })
+        n_txns,
+        k_rows,
+        plant,
+        skip_chain_check,
+        kill_during_recovery,
+        run_resume,
+        extra_env: &[],
+        timeout: PROBE_CHILD_TIMEOUT,
+    };
+    run_single_trial_with_config(&cfg).map(|(out, _)| out)
+}
+
+fn evaluate_split_writer_seeds<F>(
+    seeds: std::ops::Range<u64>,
+    n_txns: u64,
+    k_rows: u32,
+    mut run_seed: F,
+) -> Result<(u64, u64, u32), String>
+where
+    F: FnMut(u64) -> Result<TrialOutcome, TrialFailure>,
+{
+    let half = (k_rows / 2).max(1);
+    for seed in seeds {
+        let kp = kill_point_for_seed(seed, n_txns, k_rows);
+        let in_split_window =
+            matches!(kp.phase, KillPhase::InsideAfterPut { put_count } if put_count >= half);
+        match run_seed(seed) {
+            Ok(_) => {}
+            Err(TrialFailure::PartialTransaction {
+                txn_idx,
+                present_rows,
+                expected_rows,
+            }) => {
+                if !in_split_window
+                    || txn_idx != kp.txn_idx
+                    || present_rows != half
+                    || expected_rows != k_rows
+                {
+                    return Err(format!(
+                        "split-writer control saw unintended partial transaction at seed {seed}: got txn={txn_idx} rows={present_rows}/{expected_rows}, expected split at kp={kp:?} with {half}/{k_rows} rows"
+                    ));
+                }
+                // BD-009 AC3 requires catching a k/2 partial transaction in at least one of
+                // seeds 0..99 (and failing only if none of the 100 catches). Stop at the first
+                // caught trial (seed 0 trips at txn 34) instead of burning ~530 s on the
+                // remaining 99 seeds after the negative control has already tripped.
+                return Ok((seed, txn_idx, present_rows));
+            }
+            Err(TrialFailure::HarnessError(detail)) => {
+                return Err(format!(
+                    "split-writer control aborted on harness/protocol failure at seed {seed} (not credited as a catch): {detail}"
+                ));
+            }
+            Err(other) => {
+                return Err(format!(
+                    "split-writer control aborted on unexpected non-split failure at seed {seed} (not credited as a catch): {other:?}"
+                ));
+            }
+        }
+    }
+    Err(
+        "negative control FAILED: --plant split-writer must leave a k/2 partial transaction in at least one of 100 trials"
+            .to_owned(),
+    )
 }
 
 mod ledger {
@@ -637,9 +1500,6 @@ mod ledger {
     #[test]
     fn symlink_writer_refused_across_processes() {
         use std::os::unix::fs::symlink;
-        use std::sync::mpsc;
-        use std::thread;
-        use std::time::{Duration, Instant};
 
         let dir = scratch_dir("writer-file-alias");
         let db = dir.join("ledger.db");
@@ -669,66 +1529,87 @@ mod ledger {
                 )
             })
             .expect("seed corpus contains an inside-transaction pause");
-        let mut child = probe_command(&[
-            "--db",
-            db.to_str().expect("UTF-8 scratch path"),
-            "--seed",
-            &seed.to_string(),
-            "--txns",
-            "1",
-            "--rows",
-            "1",
-            "--mode",
-            "run-kill",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn writer process");
-        let _stdin = child.stdin.take().expect("keep probe pause pipe open");
-        let stdout = child.stdout.take().expect("probe stdout");
-        let mut child = ChildGuard::new(child);
-        let (sender, messages) = mpsc::channel();
-        let reader = thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                match line {
-                    Ok(line) => {
-                        // libtest may prefix a line when output is uncaptured.
-                        if let Some((_, message)) = line.trim().split_once("AT_KILL ") {
-                            let _ = sender.send(Ok(message.to_owned()));
-                            return;
-                        }
-                    }
-                    Err(error) => {
-                        let _ = sender.send(Err(error.to_string()));
-                        return;
-                    }
-                }
-            }
-            let _ = sender.send(Err("writer exited before its pause".to_owned()));
-        });
-        let announcement = messages
-            .recv_timeout(Duration::from_secs(15))
+        let mut cmd = probe_mode_command(&db, seed, 1, 1, "run-kill", &[], &[]);
+        let mut child =
+            ProbeChild::spawn("symlink-pause", &mut cmd, true, PROBE_CLEANUP_TIMEOUT, None)
+                .expect("spawn writer process");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut paused = false;
+        while let Some(line) = child
+            .next_line(deadline, "AT_KILL")
             .expect("writer must reach its pause within the timeout")
-            .expect("read writer pause");
-        assert_eq!(announcement, "1 inside-after-put:1");
+        {
+            let trimmed = line.trim();
+            if trimmed == "AT_KILL" || trimmed.starts_with("AT_KILL ") {
+                let got = trimmed.strip_prefix("AT_KILL").unwrap_or("").trim();
+                if got != "1 inside-after-put:1" {
+                    let diag = child.fail_and_abort(
+                        &format!(
+                            "unexpected AT_KILL announcement: expected `1 inside-after-put:1`, got `{got}`"
+                        ),
+                        false,
+                    );
+                    assert_eq!(got, "1 inside-after-put:1", "{diag:?}");
+                }
+                paused = true;
+                break;
+            }
+        }
+        if !paused {
+            let diag = child.diagnose_unexpected_eof("AT_KILL", deadline);
+            assert!(paused, "writer exited before announcing AT_KILL: {diag:?}");
+        }
 
         let started = Instant::now();
-        let refusal = ledger
-            .begin()
-            .err()
-            .expect("file alias must not bypass another process's writer lock");
-        assert!(refusal.is_busy(), "expected Busy, got {refusal:?}");
-        assert!(refusal.is_retryable());
-        assert_eq!(refusal.context, "begin");
-        assert_eq!(refusal.upstream_reason, None);
-        assert!(refusal.detail.contains("single-writer lock"));
+        let refusal = match ledger.begin() {
+            Err(refusal) => refusal,
+            Ok(txn) => {
+                drop(txn);
+                let diag = child.fail_and_abort(
+                    "file alias must not bypass another process's writer lock",
+                    false,
+                );
+                panic!("file alias must not bypass another process's writer lock: {diag:?}");
+            }
+        };
+        assert!(
+            refusal.is_busy(),
+            "expected Busy, got {refusal:?}; child={:?}",
+            child.fail_and_abort("unexpected non-busy refusal", false)
+        );
+        assert!(
+            refusal.is_retryable(),
+            "expected retryable refusal, got {refusal:?}; child={:?}",
+            child.fail_and_abort("unexpected non-retryable refusal", false)
+        );
+        assert_eq!(
+            refusal.context,
+            "begin",
+            "child={:?}",
+            child.fail_and_abort("unexpected refusal context", false)
+        );
+        assert_eq!(
+            refusal.upstream_reason,
+            None,
+            "child={:?}",
+            child.fail_and_abort("unexpected upstream refusal reason", false)
+        );
+        assert!(
+            refusal.detail.contains("single-writer lock"),
+            "unexpected refusal detail `{}`; child={:?}",
+            refusal.detail,
+            child.fail_and_abort("unexpected refusal detail", false)
+        );
         let elapsed = started.elapsed();
-        assert!(elapsed >= busy_timeout && elapsed < Duration::from_secs(5));
+        assert!(
+            elapsed >= busy_timeout && elapsed < Duration::from_secs(5),
+            "unexpected busy wait elapsed={elapsed:?}; child={:?}",
+            child.fail_and_abort("unexpected busy wait duration", false)
+        );
 
-        child.kill_and_wait().expect("kill and reap paused writer");
-        reader.join().expect("writer output reader");
+        child
+            .kill_for_protocol("AT_KILL")
+            .expect("kill and reap paused writer");
         let mut txn = ledger.begin().expect("OS releases lock after writer death");
         assert_eq!(
             txn.get(table_for_row(0), &row_key(seed, 1, 0))
@@ -862,41 +1743,23 @@ mod ledger {
 
     #[test]
     fn control_split_writer_caught() {
-        let mut first_partial: Option<(u64, u64, u32)> = None;
-
-        for seed in 0u64..100 {
-            let res = run_single_trial(
-                seed,
-                DEFAULT_TXN_COUNT,
-                DEFAULT_ROWS_PER_TXN,
-                PlantMode::SplitWriter,
-                false,
-                false,
-                false,
-            );
-            if let Err(TrialFailure::PartialTransaction {
-                txn_idx,
-                present_rows,
-                expected_rows,
-            }) = res
-            {
-                assert_eq!(
-                    present_rows,
-                    expected_rows / 2,
-                    "split-writer partial transaction at seed {seed} txn {txn_idx} must leave k/2 rows"
-                );
-                first_partial = Some((seed, txn_idx, present_rows));
-                // BD-009 AC3 requires catching a k/2 partial transaction in at least one of
-                // seeds 0..99 (and failing only if none of the 100 catches). Stop at the first
-                // caught trial (seed 0 trips at txn 34) instead of burning ~530 s on the
-                // remaining 99 seeds after the negative control has already tripped.
-                break;
-            }
-        }
-
-        let (first_seed, first_txn, first_rows) = first_partial.expect(
-            "negative control FAILED: --plant split-writer must leave a k/2 partial transaction in at least one of 100 trials",
-        );
+        let (first_seed, first_txn, first_rows) = evaluate_split_writer_seeds(
+            0u64..100,
+            DEFAULT_TXN_COUNT,
+            DEFAULT_ROWS_PER_TXN,
+            |seed| {
+                run_single_trial(
+                    seed,
+                    DEFAULT_TXN_COUNT,
+                    DEFAULT_ROWS_PER_TXN,
+                    PlantMode::SplitWriter,
+                    false,
+                    false,
+                    false,
+                )
+            },
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
         eprintln!(
             "control split-writer caught_trials=1 first_seed={first_seed} first_txn={first_txn} present_rows={first_rows}"
         );
@@ -942,35 +1805,20 @@ mod ledger {
         let pure_hex = reference_chain_digest(0, DEFAULT_TXN_COUNT, DEFAULT_ROWS_PER_TXN).to_hex();
         assert_eq!(pure_hex, GOLDEN_SEED_0_N200_K8);
 
-        // Real ledger uninterrupted run produces the exact same digest on disk.
+        // Real ledger uninterrupted run uses the same bounded DONE probe protocol.
         let dir = scratch_dir("uninterrupted-seed0");
         let db = dir.join("ledger.db");
-        let txns_s = DEFAULT_TXN_COUNT.to_string();
-        let rows_s = DEFAULT_ROWS_PER_TXN.to_string();
-        let output = probe_command(&[
-            "--db",
-            db.to_str().unwrap_or(""),
-            "--seed",
-            "0",
-            "--txns",
-            &txns_s,
-            "--rows",
-            &rows_s,
-            "--mode",
+        let mut cmd = probe_mode_command(
+            &db,
+            0,
+            DEFAULT_TXN_COUNT,
+            DEFAULT_ROWS_PER_TXN,
             "uninterrupted",
-        ])
-        .output()
-        .expect("run uninterrupted probe");
-        assert!(
-            output.status.success(),
-            "uninterrupted probe failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            &[],
+            &[],
         );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let done_hex = stdout
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("DONE "))
-            .expect("uninterrupted probe must emit DONE <hex>");
+        let (done_hex, _) = run_done_child("uninterrupted", &mut cmd, PROBE_CHILD_TIMEOUT)
+            .expect("uninterrupted probe must emit single valid DONE and exit 0");
         assert_eq!(done_hex, GOLDEN_SEED_0_N200_K8);
 
         let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
@@ -983,5 +1831,513 @@ mod ledger {
         let (head_idx, head_digest) = decode_chain_head(&head_raw).expect("decode head");
         assert_eq!(head_idx, DEFAULT_TXN_COUNT);
         assert_eq!(head_digest.to_hex(), GOLDEN_SEED_0_N200_K8);
+    }
+
+    fn expect_harness_error<T: std::fmt::Debug>(
+        res: Result<T, TrialFailure>,
+        context: &str,
+    ) -> String {
+        let is_harness = matches!(res, Err(TrialFailure::HarnessError(_)));
+        assert!(is_harness, "{context}: expected HarnessError, got {res:?}");
+        match res {
+            Err(TrialFailure::HarnessError(detail)) => detail,
+            _ => String::new(),
+        }
+    }
+
+    fn assert_contains_all(detail: &str, needles: &[&str]) {
+        for needle in needles {
+            assert!(detail.contains(needle), "missing `{needle}` in: {detail}");
+        }
+    }
+
+    #[test]
+    fn probe_drains_stderr_beyond_pipe_capacity_across_all_phases() {
+        const STDERR_PRESSURE_BYTES: u64 = 262_144;
+        let n_txns = 6;
+        let k_rows = 2;
+        let seed = (0u64..100)
+            .find(|&s| kill_point_for_seed(s, n_txns, k_rows).txn_idx >= 2)
+            .expect("seed corpus includes a multi-transaction kill point");
+        let pressure = STDERR_PRESSURE_BYTES.to_string();
+        let started = Instant::now();
+        let cfg = TrialConfig {
+            seed,
+            n_txns,
+            k_rows,
+            plant: PlantMode::None,
+            skip_chain_check: false,
+            kill_during_recovery: true,
+            run_resume: true,
+            extra_env: &[(CHILD_TEST_STDERR_BYTES_ENV, &pressure)],
+            timeout: Duration::from_secs(30),
+        };
+        let (outcome, stderr_bytes) = run_single_trial_with_config(&cfg)
+            .expect("real child phases must drain >=256 KiB stderr without pipe deadlock");
+        assert!(
+            started.elapsed() < Duration::from_secs(25),
+            "stderr-pressure trial must finish within bounded wall time, elapsed={:?}",
+            started.elapsed()
+        );
+        assert!(outcome.integrity_clean);
+        assert_eq!(
+            outcome.last_acked_a,
+            outcome.kill_point.txn_idx - 1,
+            "buffered C acknowledgements must be preserved under stderr pressure"
+        );
+        assert_eq!(
+            outcome.final_chain_hex,
+            reference_chain_digest(seed, n_txns, k_rows).to_hex()
+        );
+        for (stage, bytes) in ["run-kill", "recover-kill", "resume"]
+            .into_iter()
+            .zip(stderr_bytes)
+        {
+            assert!(
+                bytes >= STDERR_PRESSURE_BYTES,
+                "stage={stage} drained only {bytes} stderr bytes (< {STDERR_PRESSURE_BYTES})"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_protocol_errors_and_split_control_fail_fast() {
+        let dir = scratch_dir("probe-protocol-errors");
+        let db = dir.join("ledger.db");
+        let test_cmd = |mode: &str, behavior: &str| {
+            probe_mode_command(
+                &db,
+                0,
+                4,
+                2,
+                mode,
+                &[],
+                &[(CHILD_TEST_BEHAVIOR_ENV, behavior)],
+            )
+        };
+        let kp1 = KillPoint {
+            txn_idx: 1,
+            phase: KillPhase::BeforeBegin,
+        };
+        let kp2 = KillPoint {
+            txn_idx: 2,
+            phase: KillPhase::BeforeBegin,
+        };
+        let split_seed = (0u64..100)
+            .find(|&s| {
+                matches!(
+                    kill_point_for_seed(s, 4, 2).phase,
+                    KillPhase::InsideAfterPut { .. }
+                )
+            })
+            .expect("seed corpus has a split-window seed");
+        let split_kp = kill_point_for_seed(split_seed, 4, 2);
+        let non_split_seed = (0u64..100)
+            .find(|&s| {
+                !matches!(
+                    kill_point_for_seed(s, 4, 2).phase,
+                    KillPhase::InsideAfterPut { .. }
+                )
+            })
+            .expect("seed corpus has a non-split seed");
+
+        // 1. Split-writer control fails fast on seed 0 harness/non-split failures even when
+        //    later seeds return the intended split, and never credits unintended partials.
+        let mut seeds_attempted = 0u64;
+        let split_err = evaluate_split_writer_seeds(0u64..100, 4, 2, |seed| {
+            seeds_attempted += 1;
+            if seed > 0 {
+                return Err(TrialFailure::PartialTransaction {
+                    txn_idx: kill_point_for_seed(seed, 4, 2).txn_idx,
+                    present_rows: 1,
+                    expected_rows: 2,
+                });
+            }
+            let mut cmd = test_cmd("run-kill", "early-fail");
+            run_kill_child(&mut cmd, seed, kp1, Duration::from_secs(5))?;
+            unreachable!("early-fail child must not return Ok")
+        })
+        .expect_err("split-writer control must fail fast on harness error");
+        assert_eq!(seeds_attempted, 1);
+        assert_contains_all(
+            &split_err,
+            &[
+                "stage=run-kill",
+                "exit code 17",
+                "early-child-failure-sentinel",
+            ],
+        );
+
+        let non_harness_err = evaluate_split_writer_seeds(0u64..100, 4, 2, |seed| {
+            if seed == 0 {
+                Err(TrialFailure::IntegrityNotClean {
+                    detail: "simulated corruption".to_owned(),
+                })
+            } else {
+                Err(TrialFailure::PartialTransaction {
+                    txn_idx: kill_point_for_seed(seed, 4, 2).txn_idx,
+                    present_rows: 1,
+                    expected_rows: 2,
+                })
+            }
+        })
+        .expect_err("split-writer control must reject non-target integrity failures");
+        assert!(non_harness_err.contains("unexpected non-split failure"));
+
+        for (bad_seed, bad_txn, bad_rows) in [
+            (non_split_seed, 1, 1),
+            (split_seed, (split_kp.txn_idx % 4) + 1, 1),
+            (split_seed, split_kp.txn_idx, 2),
+        ] {
+            let err = evaluate_split_writer_seeds(bad_seed..bad_seed + 1, 4, 2, |_| {
+                Err(TrialFailure::PartialTransaction {
+                    txn_idx: bad_txn,
+                    present_rows: bad_rows,
+                    expected_rows: 2,
+                })
+            })
+            .expect_err("unintended partial transaction must not be credited");
+            assert!(err.contains("unintended partial transaction"), "{err}");
+        }
+
+        // 2. Real-child run-kill rejects wrong/missing/post-AT_KILL acks, bad announcement,
+        //    and oversized stdout lines.
+        for (behavior, kp, needle) in [
+            ("emit-exit:C bogus\n", kp1, "malformed C acknowledgement"),
+            ("emit-exit:C 2\n", kp1, "non-monotonic C acknowledgement"),
+            (
+                "emit-wait:AT_KILL 2 before-begin\n",
+                kp2,
+                "missing C acknowledgements before AT_KILL",
+            ),
+            (
+                "emit-wait:AT_KILL 1 before-begin\nC 1\n",
+                kp1,
+                "unexpected post-AT_KILL stdout line",
+            ),
+            (
+                "emit-wait:AT_KILL 1 after-commit-before-ack\n",
+                kp1,
+                "kill announcement mismatch",
+            ),
+            ("oversized-stdout", kp1, "stdout line exceeded"),
+        ] {
+            let mut cmd = test_cmd("run-kill", behavior);
+            let detail = expect_harness_error(
+                run_kill_child(&mut cmd, 0, kp, Duration::from_secs(5)),
+                behavior,
+            );
+            assert!(
+                detail.contains("stage=run-kill") && detail.contains(needle),
+                "behavior={behavior} missing `{needle}`: {detail}"
+            );
+            if behavior.starts_with("emit-wait:") {
+                assert!(
+                    detail.contains("killed ("),
+                    "behavior={behavior} must abort paused writer without closing stdin first: {detail}"
+                );
+                #[cfg(unix)]
+                assert!(
+                    detail.contains("signal 9"),
+                    "behavior={behavior} expected SIGKILL while stdin held open: {detail}"
+                );
+            }
+        }
+
+        // Dropping stdout receiver before reap/kill ensures a child flooding stdout past
+        // sync_channel + pipe capacity terminates boundedly with full protocol diagnostics
+        // without assuming whether EPIPE teardown finishes inside the 250 ms exit grace.
+        let flood_started = Instant::now();
+        let mut flood_cmd = test_cmd("run-kill", "flood-after-bad-ack");
+        let flood_detail = expect_harness_error(
+            run_kill_child(&mut flood_cmd, 0, kp1, Duration::from_secs(5)),
+            "flood-after-bad-ack",
+        );
+        assert!(
+            flood_started.elapsed() < Duration::from_secs(5),
+            "flood-after-bad-ack must finish boundedly, elapsed={:?}: {flood_detail}",
+            flood_started.elapsed()
+        );
+        assert_contains_all(
+            &flood_detail,
+            &[
+                "stage=run-kill",
+                "malformed C acknowledgement",
+                "last_stdout=C bogus",
+            ],
+        );
+        assert!(
+            flood_detail.contains("exit=exit code 0") || flood_detail.contains("exit=killed ("),
+            "unexpected exit state for flood-after-bad-ack: {flood_detail}"
+        );
+
+        // Deterministically prove stdout pipe progress without a 250 ms scheduling race:
+        // dropping the bounded receiver unblocks frob-probe-stdout, closes the pipe read
+        // end, joins the reader thread, and delivers BrokenPipe to a flooding writer.
+        let (pipe_reader, mut pipe_writer) = std::io::pipe().expect("create stdout pipe");
+        let (pipe_rx, pipe_reader_thread) =
+            spawn_stdout_reader(pipe_reader).expect("spawn stdout reader on pipe");
+        let writer_thread = thread::Builder::new()
+            .name("frob-probe-flood-writer".to_owned())
+            .spawn(move || -> std::io::Result<bool> {
+                pipe_writer.write_all(b"C bogus\n")?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    match pipe_writer.write_all(
+                        b"flood-stdout-padding-line-beyond-channel-and-pipe-capacity-0123456789\n",
+                    ) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(true),
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(false)
+            })
+            .expect("spawn flood writer thread");
+        let first_line = recv_raw_line(&pipe_rx, Instant::now() + Duration::from_secs(5))
+            .expect("receive initial bad ack from flooded pipe")
+            .expect("initial bad ack must be valid UTF-8");
+        assert_eq!(first_line.trim(), "C bogus");
+        drop(pipe_rx);
+        pipe_reader_thread
+            .join()
+            .expect("stdout reader thread must exit cleanly after receiver drop");
+        let saw_broken_pipe = writer_thread
+            .join()
+            .expect("flood writer thread must not panic")
+            .expect("flood writer must terminate with BrokenPipe, not other I/O error");
+        assert!(
+            saw_broken_pipe,
+            "dropping stdout receiver must close pipe read end and break flooding writer with EPIPE"
+        );
+
+        // 3. Real-child recover-kill reports early failure and rejects invalid/post-marker lines.
+        for (behavior, needles) in [
+            (
+                "early-fail",
+                &["exit code 17", "early-child-failure-sentinel"][..],
+            ),
+            (
+                "emit-wait:AT_RECOVER bogus-label\n",
+                &["invalid AT_RECOVER report"][..],
+            ),
+            (
+                "emit-wait:AT_RECOVER clean\nextra-after-recover\n",
+                &["unexpected post-AT_RECOVER stdout line"][..],
+            ),
+        ] {
+            let mut cmd = test_cmd("recover-kill", behavior);
+            let detail = expect_harness_error(
+                kill_recovery_child_with(&mut cmd, Duration::from_secs(5)),
+                behavior,
+            );
+            assert!(detail.contains("stage=recover-kill"), "{detail}");
+            assert_contains_all(&detail, needles);
+            if behavior.starts_with("emit-wait:") {
+                assert!(
+                    detail.contains("killed ("),
+                    "behavior={behavior} must abort paused recover-kill child without closing stdin first: {detail}"
+                );
+                #[cfg(unix)]
+                assert!(
+                    detail.contains("signal 9"),
+                    "behavior={behavior} expected SIGKILL while stdin held open: {detail}"
+                );
+            }
+        }
+
+        // 4. Real-child resume rejects early fail, missing/malformed/duplicate/post-DONE lines,
+        //    and non-zero exit after DONE while preserving diagnostics.
+        let dup_done =
+            format!("emit-exit:DONE {GOLDEN_SEED_0_N200_K8}\nDONE {GOLDEN_SEED_17_N200_K8}\n");
+        let post_done = format!("emit-exit:DONE {GOLDEN_SEED_0_N200_K8}\nTRAILING extra\n");
+        for (behavior, needles) in [
+            (
+                "early-fail",
+                &["exit code 17", "early-child-failure-sentinel"][..],
+            ),
+            (
+                "missing-done",
+                &["without emitting DONE", "missing-done-diag"][..],
+            ),
+            (
+                "emit-exit:DONE not-a-64-hex-digest\n",
+                &["malformed DONE marker"][..],
+            ),
+            (dup_done.as_str(), &["duplicate DONE marker"][..]),
+            (
+                post_done.as_str(),
+                &["unexpected post-DONE stdout line"][..],
+            ),
+            (
+                "done-then-fail",
+                &[
+                    "child exited non-zero",
+                    "exit code 17",
+                    "done-then-fail-diag",
+                ][..],
+            ),
+        ] {
+            let mut cmd = test_cmd("resume", behavior);
+            let detail = expect_harness_error(
+                run_done_child("resume", &mut cmd, Duration::from_secs(5)),
+                behavior,
+            );
+            assert!(detail.contains("stage=resume"), "{detail}");
+            assert_contains_all(&detail, needles);
+        }
+    }
+
+    #[test]
+    fn probe_stalled_closed_stdout_and_inherited_stderr_reap_bounded() {
+        let dir = scratch_dir("probe-stalled");
+        let db = dir.join("ledger.db");
+        let kp = kill_point_for_seed(0, 4, 2);
+        let test_cmd = |mode: &str, behavior: &str| {
+            probe_mode_command(
+                &db,
+                0,
+                4,
+                2,
+                mode,
+                &[],
+                &[(CHILD_TEST_BEHAVIOR_ENV, behavior)],
+            )
+        };
+
+        // 1. Stalled run-kill child and stalled-after-DONE resume child both reap boundedly.
+        let started = Instant::now();
+        let stall_detail = expect_harness_error(
+            run_kill_child(
+                &mut test_cmd("run-kill", "stall"),
+                0,
+                kp,
+                Duration::from_secs(2),
+            ),
+            "stalled run-kill",
+        );
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert_contains_all(
+            &stall_detail,
+            &[
+                "stage=run-kill",
+                "timed out",
+                "killed (",
+                "last_stdout=B 1",
+                "stalled-child-diag",
+            ],
+        );
+        #[cfg(unix)]
+        assert!(stall_detail.contains("signal 9"), "{stall_detail}");
+
+        let started = Instant::now();
+        let post_done_stall = expect_harness_error(
+            run_done_child(
+                "resume",
+                &mut test_cmd("resume", "stall-after-done"),
+                Duration::from_secs(2),
+            ),
+            "stalled after DONE",
+        );
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert_contains_all(
+            &post_done_stall,
+            &[
+                "stage=resume",
+                "stdout EOF after DONE",
+                "stall-after-done-diag",
+            ],
+        );
+        #[cfg(unix)]
+        assert!(post_done_stall.contains("signal 9"), "{post_done_stall}");
+
+        #[cfg(unix)]
+        {
+            // 2. Live children closing stdout (before AT_KILL and after valid DONE) reap boundedly.
+            let mut closed_before = Command::new("/bin/sh"); // ubs:ignore — fixed test shell snippet closing fd 1
+            closed_before.args([
+                "-c",
+                "printf 'closed-stdout-before-marker-diag\\n' >&2; exec 1>&-; exec sleep 30",
+            ]);
+            let started = Instant::now();
+            let detail = expect_harness_error(
+                run_kill_child(&mut closed_before, 0, kp, Duration::from_secs(1)),
+                "closed stdout before AT_KILL",
+            );
+            assert!(started.elapsed() < Duration::from_secs(15));
+            assert_contains_all(
+                &detail,
+                &[
+                    "stage=run-kill",
+                    "closed stdout",
+                    "still running",
+                    "signal 9",
+                    "closed-stdout-before-marker-diag",
+                ],
+            );
+
+            let after_script = format!(
+                "printf 'DONE {GOLDEN_SEED_0_N200_K8}\\n'; printf 'closed-stdout-after-done-diag\\n' >&2; exec 1>&-; exec sleep 30"
+            );
+            let mut closed_after = Command::new("/bin/sh"); // ubs:ignore — fixed test shell snippet closing fd 1 after DONE
+            closed_after.args(["-c", &after_script]);
+            let started = Instant::now();
+            let detail = expect_harness_error(
+                run_done_child("resume", &mut closed_after, Duration::from_secs(1)),
+                "closed stdout after DONE",
+            );
+            assert!(started.elapsed() < Duration::from_secs(15));
+            assert_contains_all(
+                &detail,
+                &[
+                    "stage=resume",
+                    "closed stdout while still running",
+                    "signal 9",
+                    "closed-stdout-after-done-diag",
+                ],
+            );
+        }
+
+        // 3. Externally inherited stderr pipe writer blocks EOF past cleanup_timeout:
+        //    real child exits 0, cleanup returns boundedly preserving drained diagnostics,
+        //    and dropping the extra writer closes the pipe with zero detached background jobs.
+        let (stderr_reader, stderr_holder) = std::io::pipe().expect("create stderr pipe");
+        let child_stderr = stderr_holder.try_clone().expect("clone stderr pipe writer");
+        let started = Instant::now();
+        let detail = expect_harness_error(
+            run_done_child_with_cleanup(
+                "resume",
+                &mut test_cmd("resume", "done-with-stderr"),
+                Duration::from_secs(5),
+                Duration::from_millis(300),
+                Some((stderr_reader, child_stderr)),
+            ),
+            "inherited stderr handle",
+        );
+        drop(stderr_holder);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_contains_all(
+            &detail,
+            &[
+                "stage=resume",
+                "stderr cleanup failed",
+                "exit code 0",
+                "inherited-stderr-diag",
+                "did not reach EOF within 300 ms",
+            ],
+        );
+
+        // 4. Expired deadline refuses immediately even when stdout lines are already queued
+        //    (no sleeps), closing the noise-flood liveness hole.
+        let (tx, rx) = mpsc::sync_channel(STDOUT_CHANNEL_CAP);
+        for _ in 0..4 {
+            tx.send(Ok("\n".to_owned()))
+                .expect("prefill stdout channel");
+        }
+        let expired = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap_or_else(Instant::now);
+        assert_eq!(recv_raw_line(&rx, expired), Err(RecvTimeoutError::Timeout));
+        drop(tx);
     }
 }

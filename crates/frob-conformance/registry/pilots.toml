@@ -2717,3 +2717,21 @@ fallback = { ships = "f_Q and f_R as user-set constants per scenario (N15b-14)",
 cost = { cpu_core_h = "0.1667", gpu_h = "0", wall_h = "0.1667", envelope = "E0" }
 tool = { name = "tools/pilots/sinew_ageing.py", pin = "blake3:5b2a6b9b0a0a1776f304184042d156efb727b1f8c9d8df8ad044afb1706df48b", site = "host" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-NUISANCE-01"
+mechanism = "shared nuisance scope in comparison bounds and the four-law probe"
+tier = "F"
+owner = "§25.38"
+bead = "N25e-40"
+work_package = "WP-66"
+milestone = "M4"
+gated_beads = ["N25e-38", "N25e-39", "N25e-41"]
+protocol = { path = "docs/pilots/PILOT-NUISANCE-01.md", blake3 = "blake3:288cc4d8f19380837114adc900fe53d71330b73fca06bf975b3e5c8c1a80467f", frozen = "2026-12-26", ledger_seq = "0001" }
+falsifier = "any table entry differing from expected by more than 1e-3 N (margins) or 1e-4 (readings), any separating candidate at t <= 1/4 s, fewer than 900 of 900 for any of the three four-law probes, or an enclosure that contradicts the grid"
+ceiling = { statement = "modeled exposure time against the direct measurement", value = "5/3", basis = "1.25 s against 0.75 s; 1 against a programmed expert" }
+fallback = { ships = "experiment.suggest with the expert grid and the direct measurement; the experiment grammar parked", tier = "S", kill_gate = "KILL-AUGUR-PROBE" }
+cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
+tool = { name = "cargo run -p frob-conformance --example pilot_shared_nuisance", pin = "N25e-40", site = "host" }
+integrated_gate = "GATE-AUGUR-34"
+status = "registered"

@@ -392,3 +392,42 @@ test("a swinging leaf reaches the rim at the analytic angle, with signed rotatio
     expect(read(1.4*sign).ttc_s).toBeNull();
   }
 });
+
+test("grazing outside a rotating arc and extreme angular speed terminate promptly without hanging", () => {
+  // Normal swinging door with a stationary probe 2e-7 m outside the swept outer radius:
+  // without radial pruning / step cap, gap / bound would spin for ~16M iterations.
+  const door: FixtureMotion = {
+    id: "hazard-walkin-door",
+    from: [0, 0, 0, -0.1],
+    to: [0, 0, 0, 0],
+    parts: [[0.5, 0, 0.5, 0.05, 0.02, 0.5]],
+    remaining: 64,
+  };
+  const outerR = Math.hypot(0.55, 0.02);
+  const t0 = performance.now();
+  const graze = includeMovingFixtures(probe(0, outerR + 0.01 + 2e-7), 0.01, 1, [door], 0.1);
+  expect(graze.ttc_s).toBeNull();
+  expect(graze.nearest).toBe(door.id);
+  expect(performance.now() - t0).toBeLessThan(100);
+
+  // Huge omega = 1e12 rad/s from tiny dt = 1e-13 s makes g / bound <= float64 ulp / cap.
+  const fastDoor: FixtureMotion = {
+    id: "hazard-walkin-door",
+    from: [0, 0, 0, 0],
+    to: [0, 0, 0, 0.1],
+    parts: [[0.5, 0, 0.5, 0.05, 0.02, 0.5]],
+    remaining: 1e13,
+  };
+  const t1 = performance.now();
+  const fast = includeMovingFixtures(probe(0.49, 0.08), 0.01, 1, [fastDoor], 1e-13);
+  expect(fast.nearest).toBe(fastDoor.id);
+  expect(fast.clearance_m).toBeLessThan(0.1);
+  expect(fast.ttc_s).not.toBeNull();
+  expect(performance.now() - t1).toBeLessThan(200);
+
+  // Non-intersecting fast spin inside pivotRadius must also terminate promptly via step cap.
+  const t2 = performance.now();
+  const innerMiss = includeMovingFixtures(probe(0.1, 0), 0.01, 1, [fastDoor], 1e-13);
+  expect(innerMiss.ttc_s).toBeNull();
+  expect(performance.now() - t2).toBeLessThan(200);
+});

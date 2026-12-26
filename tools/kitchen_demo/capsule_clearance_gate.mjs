@@ -36,7 +36,18 @@ export function nearMiss(model) {
 /** One robot's consecutive readings: [{t, disc, posed, ...}] in time order, 8 Hz. */
 export function windows(readings) {
   const out = [], per = Math.round(HORIZON_S / READING_S);
+  // Track the longest contiguous run ending at each index (strictly increasing, no skipped > 1.5*READING_S).
+  const run = new Int32Array(readings.length);
+  for (let i = 0; i < readings.length; i++) {
+    if (i === 0) {
+      run[i] = 1;
+    } else {
+      const step = readings[i].t - readings[i - 1].t;
+      run[i] = step > 0 && step <= 1.5 * READING_S ? run[i - 1] + 1 : 1;
+    }
+  }
   for (let i = 0; i + per < readings.length; i++) {
+    if (run[i + per] < per + 1) continue;
     const span = readings.slice(i, i + per + 1);
     // A gap in the readings (a camera generation change, a robot swap) breaks the horizon.
     if (Math.abs(span.at(-1).t - span[0].t - per * READING_S) > READING_S / 2) continue;
@@ -49,22 +60,21 @@ export function windows(readings) {
   return out;
 }
 
-const quantile = (xs, q) => {
-  const s = [...xs].sort((a, b) => a - b);
-  return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : null;
-};
+const quantileSorted = (sorted, q) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] : null;
 
 export function tally(windowRows, readings) {
   const n = windowRows.length, share = f => n ? windowRows.filter(f).length / n : null;
   const bias = readings.map(r => r.posed.clearance_m - r.disc.clearance_m);
+  const sortedBias = [...bias].sort((a, b) => a - b);
   const changedReading = readings.filter(r => bin(r.disc.clearance_m) !== bin(r.posed.clearance_m)).length;
   return {readings: readings.length, windows: n,
     bin_changed: share(w => w.bin_changed), near_miss_changed: share(w => w.near_miss_changed),
     any_changed: share(w => w.bin_changed || w.near_miss_changed),
     near_miss_disc: share(w => w.disc.near_miss), near_miss_posed: share(w => w.posed.near_miss),
     reading_bin_changed: readings.length ? changedReading / readings.length : null,
-    clearance_bias_m: {mean: bias.length ? bias.reduce((a, b) => a + b, 0) / bias.length : null, p05: quantile(bias, .05),
-      median: quantile(bias, .5), p95: quantile(bias, .95), min: bias.length ? Math.min(...bias) : null}};
+    clearance_bias_m: {mean: bias.length ? bias.reduce((a, b) => a + b, 0) / bias.length : null,
+      p05: quantileSorted(sortedBias, .05), median: quantileSorted(sortedBias, .5),
+      p95: quantileSorted(sortedBias, .95), min: sortedBias.length ? sortedBias[0] : null}};
 }
 
 /** Group by (source, robot), build windows once, and decide. */

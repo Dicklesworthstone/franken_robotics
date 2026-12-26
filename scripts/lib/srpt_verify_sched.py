@@ -48,8 +48,14 @@ class VerifyJob:
 
 def rate_latency_curve(rate: float, latency_s: float, horizon_s: int) -> List[float]:
     """Build discrete service curve beta_{R,T}(t) = max(0, R * (t - T)) for t = 0..horizon_s."""
-    if rate <= 0.0 or latency_s < 0.0 or horizon_s < 0:
-        raise ValueError("rate must be > 0, latency_s >= 0, horizon_s >= 0")
+    if (
+        not math.isfinite(rate)
+        or rate <= 0.0
+        or not math.isfinite(latency_s)
+        or latency_s < 0.0
+        or horizon_s < 0
+    ):
+        raise ValueError("rate must be finite and > 0, latency_s finite and >= 0, horizon_s >= 0")
     return [max(0.0, rate * (t - latency_s)) for t in range(horizon_s + 1)]
 
 
@@ -58,6 +64,10 @@ def min_plus_convolve(f: Sequence[float], g: Sequence[float]) -> List[float]:
     n = min(len(f), len(g))
     if n == 0:
         return []
+    for seq_name, seq in (("f", f[:n]), ("g", g[:n])):
+        for val in seq:
+            if math.isnan(val):
+                raise ValueError(f"{seq_name} contains NaN")
     out: List[float] = [math.inf] * n
     for t in range(n):
         best = math.inf
@@ -175,7 +185,8 @@ def schedule_srpt_with_aging(
         pending.remove(chosen)
 
         start_s = max(now, chosen.arrival_s)
-        wait_s = round(start_s - chosen.arrival_s, 3)
+        exact_wait_s = max(0.0, start_s - chosen.arrival_s)
+        wait_s = round(exact_wait_s, 3)
         finish_s = round(start_s + chosen.total_service_s, 3)
         lane_free_at[lane_idx] = finish_s
         env = pipeline_p99_envelope_s(chosen.sync_s, chosen.compile_s, chosen.test_s, workers=1)
@@ -192,7 +203,7 @@ def schedule_srpt_with_aging(
                 "wait_s": wait_s,
                 "service_s": round(chosen.total_service_s, 3),
                 "finish_s": finish_s,
-                "aged_override": wait_s >= aging_cap_s - 1e-9,
+                "aged_override": exact_wait_s >= aging_cap_s - 1e-9,
                 "tropical_envelope": env,
             }
         )
@@ -217,6 +228,15 @@ def schedule_srpt_with_aging(
 
 def schedule_fifo_fallback(jobs: Sequence[VerifyJob], num_lanes: int = 4) -> Dict[str, object]:
     lanes = max(1, int(num_lanes))
+    for job in jobs:
+        for field_name, val in (
+            ("sync_s", job.sync_s),
+            ("compile_s", job.compile_s),
+            ("test_s", job.test_s),
+            ("arrival_s", job.arrival_s),
+        ):
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(f"job `{job.job_id}` has invalid {field_name}: {val}")
     lane_free_at = [0.0] * lanes
     dispatched = []
     for idx, job in enumerate(jobs):

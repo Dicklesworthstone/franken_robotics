@@ -233,16 +233,34 @@ assert heavy_row["wait_s"] <= 30.0, f"heavy-0 starved past aging bound: {heavy_r
 
 # Verify malformed non-finite / negative job timings fail closed instead of crashing in ceil()
 import math
+from srpt_verify_sched import schedule_fifo_fallback
 for bad_job in (
     VerifyJob("neg", "frob-core", "Surface-Fast", -1.0, 1.0, 1.0, 0.0),
     VerifyJob("inf", "frob-core", "Surface-Fast", math.inf, 1.0, 1.0, 0.0),
+    VerifyJob("nan", "frob-core", "Surface-Fast", math.nan, 1.0, 1.0, 0.0),
 ):
+    for sched_fn in (schedule_srpt_with_aging, schedule_fifo_fallback):
+        try:
+            sched_fn([bad_job], num_lanes=1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for malformed job {bad_job} in {sched_fn.__name__}")
+
+for bad_args in ((math.nan, 1.0, 5), (1.0, math.nan, 5), (math.inf, 1.0, 5)):
     try:
-        schedule_srpt_with_aging([bad_job], num_lanes=1)
+        rate_latency_curve(*bad_args)
     except ValueError:
         pass
     else:
-        raise AssertionError(f"expected ValueError for malformed job {bad_job}")
+        raise AssertionError(f"expected ValueError for rate_latency_curve{bad_args}")
+
+try:
+    min_plus_convolve([0.0, math.nan], [0.0, 1.0])
+except ValueError:
+    pass
+else:
+    raise AssertionError("expected ValueError for NaN in min_plus_convolve")
 PY
 then
   pass "tropical_min_plus_and_srpt_anti_starvation"

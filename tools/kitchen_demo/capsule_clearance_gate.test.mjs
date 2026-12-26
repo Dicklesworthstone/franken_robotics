@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {ADOPT_AT, bin, gate, nearMiss, windows} from './capsule_clearance_gate.mjs';
+import {ADOPT_AT, bin, gate, nearMiss, tally, windows} from './capsule_clearance_gate.mjs';
 
 const model = (clearance, ttc = null, speed = null) => ({clearance_m: clearance, ttc_s: ttc, ttc_speed_mps: speed});
 const reading = (i, disc, posed) => ({t: i * 0.125, disc, posed});
@@ -79,4 +79,27 @@ test('the CLI logs exactly the scored windows across batches, gaps and robot bou
     assert.equal(row.posed.min_clearance_m, changed ? .1 : .4);
   }
   assert.equal(report.overall.any_changed, 77 / rows.length);
+});
+
+test('windows rejects duplicate+skip cancellations and backward resets, and tally handles 150k readings without stack overflow', () => {
+  // Duplicate timestamp at index 20 paired with a 0.25 s skip at index 30 keeps endpoint span exact (51 * 0.125 s),
+  // but the internal discontinuity must break every window spanning indices 20..30.
+  const readings = Array.from({length: 60}, (_, i) => {
+    const t = i < 20 ? i * 0.125 : i === 20 ? 19 * 0.125 : i < 30 ? (i - 1) * 0.125 : i * 0.125;
+    return {t, disc: model(0.5), posed: model(0.4)};
+  });
+  assert.equal(windows(readings).length, 0);
+
+  // Backward timestamp reset followed by forward jump must also produce zero windows across the reset.
+  const resetReadings = Array.from({length: 60}, (_, i) => {
+    const t = i < 25 ? i * 0.125 : i === 25 ? 0 : i * 0.125;
+    return {t, disc: model(0.5), posed: model(0.4)};
+  });
+  assert.equal(windows(resetReadings).length, 0);
+
+  // 150,000 readings would overflow V8's argument stack under Math.min(...bias).
+  const many = Array.from({length: 150_000}, (_, i) => ({t: i * 0.125, disc: model(0.5), posed: model(i === 123_456 ? 0.1 : 0.45)}));
+  const summary = tally([], many);
+  assert.equal(summary.readings, 150_000);
+  assert(Math.abs(summary.clearance_bias_m.min + 0.4) < 1e-12);
 });

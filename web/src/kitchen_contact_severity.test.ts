@@ -202,3 +202,22 @@ test("a cook who walks into a standing robot exceeds the limit without the robot
   expect(Math.abs(records[0]!.robotMps)).toBe(0);
   expect(summarizeEncounters(records).byRobot.q).toMatchObject({ exceedances: 1, robotAlone: 0 });
 });
+
+test("exact centerline overlap (d === 0) is graded as deep penetration instead of silently skipped", () => {
+  const cook = p50Cook(0, 0, 0);
+  const torso = cook.volumes.find((v) => v.capsule_id === "torso_upper")!;
+  const mid: Vec3 = [
+    (torso.p0[0] + torso.p1[0]) / 2,
+    (torso.p0[1] + torso.p1[1]) / 2,
+    (torso.p0[2] + torso.p1[2]) / 2,
+  ];
+  const sample: CookSample = { frame: cook, endVelocities: new Map() };
+  const monitor = new ContactSeverityMonitor();
+  const exceeded = monitor.observePair(0, "g1", [{ robot: "g1", link: "hand", p: mid, v: [-1.5, 0, 0] }], sample, () => 10);
+  expect(exceeded).toBe(true);
+  const [e] = monitor.finish();
+  expect(e).toBeDefined();
+  expect(e!.minGapM).toBeCloseTo(-torso.radius_m, 9);
+  expect(e!.closingMps).toBeCloseTo(1.5, 9);
+  expect(e!.exceeded).toBe(true);
+});

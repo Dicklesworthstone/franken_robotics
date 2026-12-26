@@ -129,7 +129,8 @@ export function includeMovingFixtures<T extends SafetySample>(sample: T, radius:
       if (!horizon) continue;
       // In the rotating frame the probe sweeps its own radius about the hinge. Both bounds
       // hold, so near the pivot a distant tip cannot force arbitrarily small steps.
-      const arm = omega === 0 ? 0 : Math.min(Math.hypot(Math.abs(bx) + hx, Math.abs(by) + hy), distance + speed * stop);
+      const boxOuterR = Math.hypot(Math.abs(bx) + hx, Math.abs(by) + hy);
+      const arm = omega === 0 ? 0 : Math.min(boxOuterR, distance + speed * stop);
       const bound = speed + Math.abs(omega) * arm;
       if (gap > bound * stop + robotSpeed * (horizon - stop)) continue;
       let hit: number | null = gap <= 0 ? 0 : null;
@@ -138,9 +139,9 @@ export function includeMovingFixtures<T extends SafetySample>(sample: T, radius:
         if (omega === 0) {
           hit = timeToBox(p.x, p.y, radius, p.ca * (vx - ux) + p.sa * (vy - uy),
             -p.sa * (vx - ux) + p.ca * (vy - uy), box, stop);
-        } else {
+        } else if (closestApproach(dx, dy, vx - ux, vy - uy, stop) <= boxOuterR + radius) {
           // No surface point can close the current gap in less than gap / bound seconds.
-          for (let t = 0; t <= stop;) {
+          for (let t = 0, steps = 0; t <= stop && steps < 20_000; steps++) {
             const q = local(t);
             const g = gapToBox(q.x, q.y, radius, box);
             if (g <= 1e-7) {
@@ -152,7 +153,9 @@ export function includeMovingFixtures<T extends SafetySample>(sample: T, radius:
               break;
             }
             if (!bound) break;
-            t += g / bound;
+            const next = t + g / bound;
+            if (!(next > t)) break;
+            t = next;
           }
         }
       }

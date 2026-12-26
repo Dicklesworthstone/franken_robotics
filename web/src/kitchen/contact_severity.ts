@@ -191,13 +191,23 @@ export class ContactSeverityMonitor {
       for (const vol of cook.frame.volumes) {
         const s = nearestOnSegment(rp.p, vol.p0, vol.p1), axis = lerp(vol.p0, vol.p1, s);
         const toCook = sub(axis, rp.p), d = Math.hypot(...toCook), g = d - vol.radius_m;
-        if (g >= best || d === 0) continue;
-        const n: Vec3 = [toCook[0] / d, toCook[1] / d, toCook[2] / d];
+        if (g >= best) continue;
         const [v0, v1] = cook.endVelocities.get(vol.capsule_id) ?? [STILL, STILL];
+        const vc = lerp(v0, v1, s);
+        let n: Vec3;
+        if (d > 0) {
+          n = [toCook[0] / d, toCook[1] / d, toCook[2] / d];
+        } else {
+          // Point coincides with the capsule axis (maximum penetration): grade along relative motion.
+          const rel = sub(rp.v, vc), relMag = Math.hypot(...rel);
+          n = relMag > 0 ? [rel[0] / relMag, rel[1] / relMag, rel[2] / relMag] : [1, 0, 0];
+        }
         best = g;
         // The skin point faces the robot: the capsule's axis point moved back along the approach by its radius.
-        at = { rp, skin: [axis[0] - n[0] * vol.radius_m, axis[1] - n[1] * vol.radius_m,
-          axis[2] - n[2] * vol.radius_m], vc: lerp(v0, v1, s), n, gap: g };
+        const skin: Vec3 = d > 0
+          ? [axis[0] - n[0] * vol.radius_m, axis[1] - n[1] * vol.radius_m, axis[2] - n[2] * vol.radius_m]
+          : axis;
+        at = { rp, skin, vc, n, gap: g };
       }
       if (at && best <= this.exitM) near.push(at);
       gap = Math.min(gap, best);
@@ -265,14 +275,24 @@ export interface SeverityGroup {
   minGapM: number;
 }
 
+function minMax(values: readonly number[]): [number, number] {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of values) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
+}
+
 function group(list: readonly Encounter[]): SeverityGroup {
   const exceedances = list.filter((e) => e.exceeded).length;
+  const [minGapM] = minMax(list.map((e) => e.minGapM));
   return {
     encounters: list.length, exceedances, share: exceedances / list.length,
     robotAlone: list.filter((e) => e.robotMps > e.permissibleMps).length,
     closingP95Mps: quantile(list.map((e) => e.closingMps), .95)!, massP95Kg: quantile(list.map((e) => e.effectiveMassKg), .95)!,
     ratioP95: quantile(list.filter((e) => e.permissibleMps > 0).map((e) => e.closingMps / e.permissibleMps), .95),
-    minGapM: Math.min(...list.map((e) => e.minGapM)),
+    minGapM,
   };
 }
 
@@ -287,9 +307,9 @@ export function summarizeEncounters(encounters: readonly Encounter[]) {
   const byRegion: Partial<Record<BodyRegion, SeverityGroup & { maxClosingMps: number; minPermissibleMps: number;
     maxPermissibleMps: number }>> = {};
   for (const [body, list] of regions) {
-    const permitted = list.map((e) => e.permissibleMps);
-    byRegion[body] = { ...group(list), maxClosingMps: Math.max(...list.map((e) => e.closingMps)),
-      minPermissibleMps: Math.min(...permitted), maxPermissibleMps: Math.max(...permitted) };
+    const [, maxClosingMps] = minMax(list.map((e) => e.closingMps));
+    const [minPermissibleMps, maxPermissibleMps] = minMax(list.map((e) => e.permissibleMps));
+    byRegion[body] = { ...group(list), maxClosingMps, minPermissibleMps, maxPermissibleMps };
   }
   return { encounters: encounters.length, exceedances: encounters.filter((e) => e.exceeded).length,
     all: encounters.length ? group(encounters) : null,

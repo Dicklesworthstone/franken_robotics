@@ -1,4 +1,8 @@
-//! C-12.B1–B5. Exact reference subject for the finite and affine fragments.
+//! C-12.B1–B5. Exact reference and the production order binding for B1–B4.
+use frob_algebra::order::{
+    Chain, Monotonicity, Outcome, Upper, bracket, check_monotone, is_upper_witness, kleene,
+    try_kleene,
+};
 use frob_core::exact::{Budget, Rational as Q};
 use frob_design::{FbotDocument, SiUnit, parse_fbot};
 use std::collections::BTreeSet;
@@ -101,6 +105,7 @@ pub struct Trace {
 pub enum Invalid {
     OutsideChain,
     Decreasing(usize),
+    DidNotStabilize,
 }
 
 #[derive(Debug)]
@@ -129,6 +134,8 @@ impl Bus {
 }
 
 pub trait BudgetSubject {
+    // Keep the original E2E fields unique when both subjects run.
+    const METRIC_PREFIX: &'static str = "c12";
     fn least(map: &[usize]) -> Result<usize, Invalid>;
     fn close(p: &Spiral, steps: usize) -> Trace;
     fn iterate_f64(p: &Spiral, steps: usize) -> f64;
@@ -245,5 +252,142 @@ impl BudgetSubject for Reference {
             }
         }
         out
+    }
+}
+
+/// BD-052 supplies the order operations. Robot equations and the consumer's
+/// interpretation of a first exit stay here in the C-12 test adapter.
+pub struct WithOrder;
+
+impl BudgetSubject for WithOrder {
+    const METRIC_PREFIX: &'static str = "c12_order";
+
+    fn least(map: &[usize]) -> Result<usize, Invalid> {
+        if map.is_empty() || map.iter().any(|&i| i >= map.len()) {
+            return Err(Invalid::OutsideChain);
+        }
+        let order = Chain(0);
+        let step = |i: &usize| map[*i];
+        let domain: Vec<_> = (0..map.len()).collect();
+        if let Monotonicity::Violation { a, b } = check_monotone(step, &order, &domain) {
+            // The suite reports the first decreasing adjacent edge.
+            let edge = (a..b).find(|&i| map[i] > map[i + 1]).unwrap();
+            return Err(Invalid::Decreasing(edge));
+        }
+        let top = map.len() - 1;
+        match kleene(step, &order, &top, map.len()).unwrap() {
+            Outcome::FixedPoint { value, .. } => Ok(value),
+            Outcome::LeftBound { .. } => Err(Invalid::OutsideChain),
+            Outcome::Budget { .. } => Err(Invalid::DidNotStabilize),
+        }
+    }
+
+    fn close(p: &Spiral, steps: usize) -> Trace {
+        let gain = p.gain();
+        let b = &mut Budget::default();
+        let affine = |mass: &Q, b: &mut Budget| p.structure.plus(&gain.times(mass, b)?, b);
+        let mut chain = vec![Q::from(0)];
+        let outcome = try_kleene(
+            |x| {
+                let next = affine(x, b)?;
+                chain.push(next.clone());
+                Ok::<_, frob_core::exact::Error>(next)
+            },
+            &Chain(Q::from(0)),
+            &p.bound,
+            steps,
+        )
+        .unwrap();
+        let verdict = match outcome {
+            Outcome::FixedPoint { value, .. } => Closure::Fixed(value),
+            Outcome::LeftBound { chain: witness, .. } => {
+                assert_eq!(chain, witness);
+                if gain < Q::from(1) {
+                    Closure::AboveBound
+                } else {
+                    Closure::Divergent {
+                        code: "FROB-REF-116",
+                        gain,
+                        parameters: Box::new(p.clone()),
+                    }
+                }
+            }
+            Outcome::Budget { .. } if gain < Q::from(1) => {
+                // C-12 also asks for the exact affine solution. The finite
+                // prefix alone cannot justify this verdict.
+                let mass = p
+                    .structure
+                    .divide(&Q::from(1).minus(&gain, b).unwrap(), b)
+                    .unwrap();
+                assert!(is_upper_witness(|u| affine(u, b), &mass).unwrap());
+                assert_eq!(affine(&mass, b).unwrap(), mass);
+                if mass <= p.bound {
+                    Closure::Fixed(mass)
+                } else {
+                    Closure::AboveBound
+                }
+            }
+            Outcome::Budget { last, .. } => {
+                if frob_core::planted!(frob_design::planted::CATALOG, "ka-077") {
+                    Closure::Fixed(last)
+                } else {
+                    Closure::Exhausted
+                }
+            }
+        };
+        Trace { verdict, chain }
+    }
+
+    fn iterate_f64(p: &Spiral, steps: usize) -> f64 {
+        let (gain, base) = (real(&p.gain()), real(&p.structure));
+        let result = bracket(
+            |x: &f64, _| Ok(base + gain * x),
+            0.0,
+            steps,
+            Upper::None,
+            &mut Budget::default(),
+        )
+        .unwrap();
+        assert_eq!(result.label(), "lower-bound-only");
+        *result.lower()
+    }
+
+    fn catalogue(p: &Spiral, entries: &[(Q, Q)]) -> Result<Option<usize>, Invalid> {
+        if let Some(i) = entries
+            .windows(2)
+            .position(|w| w[0].0 > w[1].0 || w[0].1 > w[1].1)
+        {
+            return Err(Invalid::Decreasing(i));
+        }
+        let b = &mut Budget::default();
+        let torque_per_kg = p
+            .gravity
+            .times(&p.length, b)
+            .unwrap()
+            .times(&p.share, b)
+            .unwrap();
+        // A missing rating is the first step outside the actual catalogue.
+        let Some(top) = entries.len().checked_sub(1) else {
+            return Ok(None);
+        };
+        let step = |i: &usize| {
+            let motor_mass = entries[*i].1.times(&p.count, b).unwrap();
+            let mass = motor_mass.plus(&p.structure, b).unwrap();
+            let need = mass.times(&torque_per_kg, b).unwrap();
+            entries
+                .iter()
+                .position(|(rated, _)| *rated >= need)
+                .unwrap_or(entries.len())
+        };
+        match kleene(step, &Chain(0), &top, entries.len()).unwrap() {
+            Outcome::FixedPoint { value, .. } => Ok(Some(value)),
+            Outcome::LeftBound { .. } => Ok(None),
+            Outcome::Budget { .. } => Err(Invalid::DidNotStabilize),
+        }
+    }
+
+    fn schedules(bus: &Bus, ticks: usize) -> BTreeSet<[usize; 2]> {
+        // B5 is the separate scheduling law. Only the reference runs B5.
+        Reference::schedules(bus, ticks)
     }
 }

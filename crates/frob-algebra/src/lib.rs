@@ -1,5 +1,6 @@
 //! Finite-group representation theory ($C_2$, $D_2$, $D_n$), Reynolds isotypic projection,
-//! runtime equivariance defect detection, and exact dense linear fallback (`RCB-07B`, Lever M5).
+//! runtime equivariance defect detection, exact dense linear fallback (`RCB-07B`, Lever M5)
+//! and ordered resource spaces for monotone co-design (BD-052).
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +17,7 @@ pub mod dense;
 pub mod field;
 pub mod group;
 pub mod isotypic_block;
+pub mod order;
 #[cfg(feature = "planted")]
 #[cfg(feature = "planted")]
 pub mod planted;

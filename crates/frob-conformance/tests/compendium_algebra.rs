@@ -165,3 +165,76 @@ fn compendium_d5_cross_check() {
         "the C3 inverse control must be exercised"
     );
 }
+
+/// Each output combines two sorted lookup tables by min or max. The
+/// construction guarantees monotonicity independently of either solver.
+#[test]
+fn oracle_cross_check_d5_kleene() {
+    use frob_algebra::order::{Chain, IterationError, Outcome, ProductN, kleene};
+    use frob_core::testkit::prop::{Gen, base_seed};
+
+    let env = std::env::var("FROB_TEST_SEED").map_or(0, |s| s.parse().unwrap());
+    let seed = base_seed("frob-conformance", "oracle_cross_check_d5_kleene", env);
+    for case in 0..1000 {
+        let mut rng = Gen::new(seed, case);
+        let n = (case % 4 + 1) as usize;
+        let heights: Vec<_> = (0..n).map(|_| rng.u64_range(0, 1, 8) as usize).collect();
+        let mut table = |top: usize| {
+            let axis = rng.u64_range(1, 0, n as u64 - 1) as usize;
+            let mut values: Vec<_> = (0..=heights[axis])
+                .map(|_| rng.u64_range(2, 0, top as u64) as usize)
+                .collect();
+            values.sort_unstable();
+            (axis, values)
+        };
+        let rows: Vec<_> = heights.iter().map(|&h| (table(h), table(h))).collect();
+        let choose_max: Vec<_> = (0..n).map(|_| rng.u64_range(3, 0, 1) == 1).collect();
+        let map = |x: &[usize]| -> Vec<usize> {
+            rows.iter()
+                .zip(&choose_max)
+                .map(|(((i, a), (j, b)), &hi)| {
+                    let (u, v) = (a[x[*i]], b[x[*j]]);
+                    if hi { u.max(v) } else { u.min(v) }
+                })
+                .collect()
+        };
+        let expected = d5::brute_force_lfp_chain_product(&heights, map).unwrap();
+        let height: usize = heights.iter().sum();
+        let mut trace = vec![vec![0; n]];
+        let outcome = kleene(
+            |x| {
+                let next = map(x);
+                assert_eq!(trace.last(), Some(x), "seed={seed} case={case}");
+                assert!(
+                    x.iter().zip(&next).all(|(a, b)| a <= b),
+                    "seed={seed} case={case} step={} {x:?} -> {next:?}",
+                    trace.len() - 1
+                );
+                trace.push(next.clone());
+                next
+            },
+            &ProductN(vec![Chain(0); n]),
+            &heights,
+            height + 1,
+        )
+        .unwrap();
+        let Outcome::FixedPoint { value, iterations } = outcome else {
+            panic!("seed={seed} case={case} heights={heights:?} trace={trace:?}")
+        };
+        assert!(iterations <= height, "seed={seed} case={case}");
+        assert_eq!(trace.len(), iterations + 2);
+        assert_eq!(trace[iterations], trace[iterations + 1]);
+        assert_eq!(value, expected, "seed={seed} case={case} trace={trace:?}");
+    }
+
+    let flip = |x: &[usize]| vec![1 - x[0]];
+    assert_eq!(d5::brute_force_lfp_chain_product(&[1], flip), None);
+    assert_eq!(
+        kleene(|x| flip(x), &ProductN(vec![Chain(0)]), &vec![1], 2),
+        Err(IterationError::NotAscending {
+            k: 1,
+            x_k: vec![1],
+            x_k1: vec![0]
+        })
+    );
+}

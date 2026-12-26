@@ -7,7 +7,9 @@ mod budget;
 #[path = "support/invalidation.rs"]
 mod invalidation;
 
-use budget::{BudgetSubject, Bus, Closure, Invalid, LONG, Reference, SHORT, Spiral, q, real};
+use budget::{
+    BudgetSubject, Bus, Closure, Invalid, LONG, Reference, SHORT, Spiral, WithOrder, q, real,
+};
 use frob_core::exact::{Budget, Rational as Q};
 use frob_core::testkit::prop::{Gen, base_seed};
 use invalidation::{EditSubject, GLOBALS, Memo, Product, QUAD, digest};
@@ -43,6 +45,7 @@ fn b1_kleene_finite_chains() {
         assert_eq!(S::least(&[1, 2, 3, 3]), Ok(3));
         assert_eq!(S::least(&[1]), Err(Invalid::OutsideChain));
     }
+    check::<WithOrder>();
     check::<Reference>();
 }
 
@@ -77,11 +80,13 @@ fn b2_mass_spiral_exact() {
         assert_eq!(format!("{:.4} {kg:.2}", kg / 6.), "2.4307 14.58");
         writeln!(
             io::stdout().lock(),
-            "c12_short gain={} mass_kg={kg} relative={relative}",
+            "{}_short gain={} mass_kg={kg} relative={relative}",
+            S::METRIC_PREFIX,
             real(&k)
         )
         .unwrap();
     }
+    check::<WithOrder>();
     check::<Reference>();
 }
 
@@ -101,6 +106,7 @@ fn b2_mass_spiral_long_leg() {
         let factor = real(&mass) / 6.;
         assert_eq!(format!("{factor:.1} {factor:.0}"), "52.6 53");
     }
+    check::<WithOrder>();
     check::<Reference>();
 }
 
@@ -140,7 +146,8 @@ fn b3_divergent_loop() {
             assert!(last > &p.bound);
             writeln!(
                 io::stdout().lock(),
-                "c12_divergent gain={} bound_kg={} witness_kg={} steps={}",
+                "{}_divergent gain={} bound_kg={} witness_kg={} steps={}",
+                S::METRIC_PREFIX,
                 real(&k),
                 real(&p.bound),
                 real(last),
@@ -149,6 +156,7 @@ fn b3_divergent_loop() {
             .unwrap();
         }
     }
+    check::<WithOrder>();
     check::<Reference>();
 }
 
@@ -173,6 +181,7 @@ fn b3_step_catalogue() {
             "least of two closing assignments"
         );
     }
+    check::<WithOrder>();
     check::<Reference>();
 }
 
@@ -187,6 +196,7 @@ fn b4_non_monotone_refused() {
             Err(Invalid::Decreasing(0))
         );
     }
+    check::<WithOrder>();
     check::<Reference>();
 }
 

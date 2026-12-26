@@ -24,6 +24,7 @@ frob-core = { path = "../frob-core" }
 frob-fsim = { path = "../frob-fsim", default-features = false }
 
 [dev-dependencies]
+frob-algebra = { path = "../frob-algebra" }
 frob-core = { path = "../frob-core", features = ["test-support"] }
 
 [lints]

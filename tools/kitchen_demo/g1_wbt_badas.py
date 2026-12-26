@@ -293,6 +293,18 @@ def verify_episodes(plan, root, eps):
         require(expected and file_sha256(path) == expected, f"dataset file differs from the plan: {key}")
 
 
+def _is_finite_real(value):
+    return (
+        isinstance(value, (int, float, np.integer, np.floating))
+        and not isinstance(value, (bool, np.bool_))
+        and math.isfinite(float(value))
+    )
+
+
+def _valid_probability(value):
+    return _is_finite_real(value) and 0 <= float(value) <= 1
+
+
 def scored_windows(plan, digest, rows, checkpoint):
     """Use the same window identity for interrupted runs and for scoring."""
     windows = plan["selection"]["windows"]
@@ -311,7 +323,11 @@ def scored_windows(plan, digest, rows, checkpoint):
         identity = (*key, name)
         require(identity not in done, f"duplicate score for {identity}")
         risk = r["collision_risk"]
-        require(risk == r["translation"]["collision_risk"] and 0 <= risk <= 1, f"invalid risk for {identity}")
+        trans_risk = r["translation"]["collision_risk"]
+        require(
+            _valid_probability(risk) and _valid_probability(trans_risk) and float(risk) == float(trans_risk),
+            f"invalid risk for {identity}",
+        )
         done.add(identity)
     return done
 
@@ -368,14 +384,21 @@ def run(plan, digest, root, model_dir, device, out, scratch):
 
 def auc(real, sim):
     """P(a real window's risk > a simulated window's), ties counting half (the Mann-Whitney AUC)."""
-    real, sim = np.asarray(real, dtype=np.float64), np.asarray(sim, dtype=np.float64)
-    require(len(real) and len(sim), "expected both risk samples")
-    greater = (real[:, None] > sim[None, :]).sum() + .5 * (real[:, None] == sim[None, :]).sum()
-    return float(greater / (len(real) * len(sim)))
+    real_seq, sim_seq = list(real), list(sim)
+    require(len(real_seq) and len(sim_seq), "expected both risk samples")
+    require(all(_is_finite_real(v) for v in real_seq), "non-finite or non-numeric real risk sample")
+    require(all(_is_finite_real(v) for v in sim_seq), "non-finite or non-numeric simulated risk sample")
+    real_arr = np.asarray(real_seq, dtype=np.float64)
+    sim_arr = np.asarray(sim_seq, dtype=np.float64)
+    greater = (real_arr[:, None] > sim_arr[None, :]).sum() + .5 * (real_arr[:, None] == sim_arr[None, :]).sum()
+    return float(greater / (len(real_arr) * len(sim_arr)))
 
 
 def quantiles(values):
-    v = np.asarray(values, dtype=np.float64)
+    seq = list(values)
+    require(len(seq) > 0, "expected non-empty sample for quantiles")
+    require(all(_is_finite_real(v) for v in seq), "non-finite or non-numeric value in quantiles")
+    v = np.asarray(seq, dtype=np.float64)
     return dict(n=int(len(v)), mean=float(v.mean()), **{f"q{int(q * 100):02}": float(np.quantile(v, q))
                                                          for q in (0, .1, .25, .5, .75, .9, 1)})
 
@@ -393,8 +416,8 @@ def report(plan, digest, rows, sim_rows):
         key = r["record_sha256"]
         require(key not in seen, f"duplicate simulated window {key}")
         seen.add(key)
-        require(0 <= r["collision_risk"] <= 1, f"invalid simulated risk for {key}")
-        sim_risk.append(r["collision_risk"])
+        require(_valid_probability(r["collision_risk"]), f"invalid simulated risk for {key}")
+        sim_risk.append(float(r["collision_risk"]))
     out = dict(schema="frankenrobotics.kitchen.g1-wbt-badas-report.v1", reality="no-claim", status=plan["status"],
                plan_sha256=digest, dataset=plan["dataset"]["repo"], revision=plan["dataset"]["revision"],
                checkpoint_sha256=checkpoint, episodes=plan["dataset"]["episodes"],

@@ -180,8 +180,31 @@ class ReportTests(unittest.TestCase):
     def test_auc_and_quantiles(self):
         self.assertEqual(g.auc([.2, .8], [.5]), .5)
         self.assertEqual(g.auc([.6, .6], [.6, .1]), .75)
+        for bad_real, bad_sim in [
+            ([float("nan")], [.5]),
+            ([.5], [float("nan")]),
+            ([float("inf")], [.5]),
+            ([True], [.5]),
+            ([.5], [False]),
+            ([], [.5]),
+        ]:
+            with self.subTest(real=bad_real, sim=bad_sim), self.assertRaises(ValueError):
+                g.auc(bad_real, bad_sim)
         q = g.quantiles([0., 1., 2., 3., 4.])
         self.assertEqual((q["n"], q["q00"], q["q50"], q["q100"], q["mean"]), (5, 0., 2., 4., 2.))
+        for bad_vals in [[], [float("nan")], [float("inf")], [True]]:
+            with self.subTest(vals=bad_vals), self.assertRaises(ValueError):
+                g.quantiles(bad_vals)
+        w = {"episode_index": 7, "anchor_s": 2., "video_frames": g.cut_windows(330)[0]["frames"]}
+        plan = {"selection": {"windows": [w]}, "presentations": g.PRESENTATIONS}
+        for bad_risk in (True, False, float("nan"), float("inf"), -0.1, 1.1):
+            bad_row = {
+                **w, "record": "window", "plan_sha256": "pin", "checkpoint_sha256": "model",
+                "presentation": "generic", "collision_risk": bad_risk,
+                "translation": {"collision_risk": bad_risk},
+            }
+            with self.subTest(risk=bad_risk), self.assertRaisesRegex(ValueError, "invalid risk"):
+                g.scored_windows(plan, "pin", [bad_row], "model")
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "scores.jsonl"
             path.write_text('{"a": 1}\n\n{"a": 2}\n')
@@ -258,3 +281,6 @@ class ReportTests(unittest.TestCase):
             g.report(plan, "d", [row(19., "generic", .1, .1, .1)], [])
         with self.assertRaises(ValueError):
             g.report(plan, "other", rows, [])
+        for bad_sim_risk in (True, False, float("nan"), float("inf"), -0.1, 1.1):
+            with self.subTest(sim_risk=bad_sim_risk), self.assertRaisesRegex(ValueError, "invalid simulated risk"):
+                g.report(plan, "d", rows, [{"record_sha256": "bad", "checkpoint_sha256": "m", "collision_risk": bad_sim_risk}])

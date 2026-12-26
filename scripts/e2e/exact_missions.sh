@@ -61,6 +61,8 @@ Retry a CLI docking request through MCP and an MCP stance request through the CL
 frob mission synthesize <work>/stance_ns13.fmission --budget-steps 0 --out-dir <work>/store --key rc24-empty --json --no-daemon (twice)
 Retry after changing the mission or a proof in an isolated store (FROB-REF-803 and FROB-REF-819).
 Retry with the independently accepted lower proof and query in the upper endpoint slot (FROB-REF-819).
+frob mission new --template stance --set half_width=1/20..1/4 --set capacity=250,50,250,50 --set px=-10..10 --set py=15..45 --set quantifiers=forall-loads-exists-stance --out <work>/stance_per_load.fmission --json --no-daemon
+Retain all 4 distinct per-load stance witnesses across synthesize/show/separate/replay (CLI and MCP) and refuse a matching-receipt witness tamper (FROB-REF-819).
 frob mission show <answer_path> --json --no-daemon
 frob mission refute <answer_path> --json --no-daemon
 frob mission separate <answer_path> --json --no-daemon
@@ -535,7 +537,7 @@ check_synthesis_replay() {
 
 check_retry_result() {
   local tag="$1" first="$2" class="$3" outcome
-  outcome="$(python3 - "$first" "$LAST_OUT" "$class" <<'PY'
+  outcome="$(python3 - "$first" "$LAST_OUT" "$class" "$tag" <<'PY'
 import json, sys
 def envelope(path):
     with open(path, encoding="utf-8") as f:
@@ -546,7 +548,7 @@ def envelope(path):
         return doc["result"]["structuredContent"]
     return doc
 first, retry = map(envelope, sys.argv[1:3])
-expected = sys.argv[3]
+expected, tag = sys.argv[3:5]
 a, b = first["result"], retry["result"]
 checks = {
     "first request": first["ok"] and not first.get("idempotent_replay") and a.pop("replayed_idempotent", None) is False,
@@ -557,10 +559,18 @@ checks = {
     "charge": all(retry["cost"][k] == 0 for k in ("cpu_core_s", "gpu_s", "wall_ms")),
 }
 if expected == "Estimated":
-    checks["budget"] = a["budget_exhausted"] and a["steps_used"] == 0 and bool(a["undecided"])
+    if tag == "empty":
+        checks["budget"] = a["budget_exhausted"] and a["steps_used"] == 0 and bool(a["undecided"])
+    elif tag in ("per_load", "per_load_cli_to_mcp"):
+        checks["per_load_meta"] = (
+            a.get("quantifiers") == "forall-loads-exists-stance"
+            and (a.get("quantifier_echo") or "").startswith("REVERSED quantifiers (per-payload stance):")
+            and a.get("budget_exhausted") is False
+            and a.get("steps_used", 0) >= 4
+        )
 print(next((name for name, passed in checks.items() if not passed), expected))
 PY
-)"
+)" || exit 1
   if [ "$outcome" != "$class" ]; then
     _log_assert replay "retry_$tag" eq fail "$outcome" "$class"
     FAILURES=$((FAILURES + 1))
@@ -571,13 +581,69 @@ PY
 
 check_replay_refusal() {
   local tag="$1" expected="$2" observed
-  observed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["code"])' "$LAST_OUT")"
+  observed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["code"])' "$LAST_OUT")" || exit 1
   if [ "$observed" != "$expected" ]; then
     _log_assert replay "$tag" negative-control fail "$observed" "$expected" false
     FAILURES=$((FAILURES + 1))
     return 1
   fi
   _log_assert replay "$tag" negative-control pass "$observed" "$expected" true
+}
+
+rewrite_stored_answer_and_receipt() {
+  local synth_out="$1" store_root="$2" mode="$3"
+  python3 -IB - "$synth_out" "$store_root" "$REPO_ROOT" "$mode" <<'PY' || return 1
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[3]) / "tools/oracle/design_canon"))
+from blake3_ref import hash_hex
+
+def encode(doc):
+    return json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+root = Path(sys.argv[2]).resolve()
+mode = sys.argv[4]
+answer = Path(json.loads(Path(sys.argv[1]).read_bytes())["result"]["answer_path"]).resolve()
+receipt, = (root / "keys").glob("*.json")
+if answer.parent.parent != root or receipt.resolve().parent != root / "keys":
+    raise SystemExit(f"unexpected store under {root}")
+before = answer.read_bytes()
+record = json.loads(receipt.read_bytes())
+stored = json.loads(before)
+if encode(stored) != before or record["answer_digest"] != hash_hex(before):
+    raise SystemExit("original answer or receipt digest changed")
+
+if mode == "endpoint":
+    lo, hi = stored["certificates"][:2]
+    if not (lo["cell_id"].endswith("-lp-primal-lo") and hi["cell_id"].endswith("-lp-primal-hi")
+            and lo["query_digest"] != hi["query_digest"]):
+        raise SystemExit("expected two distinct primal endpoints")
+    for field in ("bundle", "query"):
+        src, dst = (Path(item[field + "_path"]).resolve() for item in (lo, hi))
+        if src == dst or src.parent != answer.parent or dst.parent != answer.parent:
+            raise SystemExit("unexpected endpoint proof paths")
+        data = src.read_bytes()
+        if hash_hex(data) != lo[field + "_digest"]:
+            raise SystemExit("lower endpoint digest changed")
+        dst.write_bytes(data)
+        print(dst)
+    for field in ("bundle_digest", "query_digest", "merkle_root", "recomputed"):
+        hi[field] = lo[field]
+elif mode == "per_load_width":
+    ws = stored["included"][0]["per_load_witnesses"]
+    if len(ws) != 4 or ws[0]["chosen_half_width_m"] == ws[1]["chosen_half_width_m"]:
+        raise SystemExit("expected 4 distinct per-load witnesses")
+    ws[1]["chosen_half_width_m"] = ws[0]["chosen_half_width_m"]
+else:
+    raise SystemExit(f"unknown rewrite mode {mode}")
+
+after = encode(stored)
+if after == before:
+    raise SystemExit(f"rewrite mode {mode} produced identical answer bytes")
+record["answer_digest"] = hash_hex(after)
+answer.write_bytes(after)
+receipt.write_bytes(encode(record))
+PY
 }
 
 _log_start "${RAW_ARGV[@]+"${RAW_ARGV[@]}"}"
@@ -812,53 +878,14 @@ endpoint_dir="$WORK_DIR/mutants/endpoint"
 endpoint_cmd=("$FROB_BIN" mission synthesize "$WORK_DIR/stance_ns13.fmission" \
   --out-dir "$endpoint_dir" --key rc24-endpoints --json --no-daemon)
 run_logged endpoint_control rc24-endpoints "$WORK_DIR/stance_ns13.fmission" 0 "${endpoint_cmd[@]}"
-endpoint_paths="$(python3 -IB - "$LAST_OUT" "$endpoint_dir" "$REPO_ROOT" <<'PY'
-import json, sys
-from pathlib import Path
-sys.path.insert(0, str(Path(sys.argv[3]) / "tools/oracle/design_canon"))
-from blake3_ref import hash_hex
-
-def encode(doc):
-    return json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
-
-root = Path(sys.argv[2]).resolve()
-answer = Path(json.loads(Path(sys.argv[1]).read_bytes())["result"]["answer_path"]).resolve()
-receipt, = (root / "keys").glob("*.json")
-if answer.parent.parent != root or receipt.resolve().parent != root / "keys":
-    raise SystemExit("unexpected endpoint store")
-before = answer.read_bytes()
-record = json.loads(receipt.read_bytes())
-stored = json.loads(before)
-if encode(stored) != before or record["answer_digest"] != hash_hex(before):
-    raise SystemExit("original answer or receipt digest changed")
-lo, hi = stored["certificates"][:2]
-if not (lo["cell_id"].endswith("-lp-primal-lo") and hi["cell_id"].endswith("-lp-primal-hi")
-        and lo["query_digest"] != hi["query_digest"]):
-    raise SystemExit("expected two distinct primal endpoints")
-for field in ("bundle", "query"):
-    src, dst = (Path(item[field + "_path"]).resolve() for item in (lo, hi))
-    if src == dst or src.parent != answer.parent or dst.parent != answer.parent:
-        raise SystemExit("unexpected endpoint proof paths")
-    data = src.read_bytes()
-    if hash_hex(data) != lo[field + "_digest"]:
-        raise SystemExit("lower endpoint digest changed")
-    dst.write_bytes(data)
-    print(dst)
-for field in ("bundle_digest", "query_digest", "merkle_root", "recomputed"):
-    hi[field] = lo[field]
-after = encode(stored)
-record["answer_digest"] = hash_hex(after)
-answer.write_bytes(after)
-receipt.write_bytes(encode(record))
-PY
-)"
+endpoint_paths="$(rewrite_stored_answer_and_receipt "$LAST_OUT" "$endpoint_dir" endpoint)" || exit 1
 endpoint_bundle="${endpoint_paths%%$'\n'*}"
 endpoint_query="${endpoint_paths#*$'\n'}"
 run_logged verify_substitution verify-endpoint "$endpoint_bundle" 0 \
   "$FROB_VERIFY_BIN" --json --query "$endpoint_query" "$endpoint_bundle"
 run_logged retry_wrong_endpoint rc24-endpoints "$WORK_DIR/stance_ns13.fmission" 3 "${endpoint_cmd[@]}"
 check_replay_refusal wrong_endpoint FROB-REF-819
-reason="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["observed"])' "$LAST_OUT")"
+reason="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refusal"]["observed"])' "$LAST_OUT")" || exit 1
 expected_reason="audited proof does not cover the recorded mission cell"
 if [ "$reason" != "$expected_reason" ]; then
   _log_assert replay wrong_endpoint_reason eq fail "$reason" "$expected_reason"
@@ -866,6 +893,74 @@ if [ "$reason" != "$expected_reason" ]; then
   exit 1
 fi
 _log_assert replay wrong_endpoint_reason eq pass "$reason" "$expected_reason"
+
+_log_step "cli_stance_per_load" "CLI reversed-quantifier stance retains 4 distinct per-load witnesses across show, separate, and replay"
+run_logged "cli_stance_per_load_new" "none" "/dev/null" 0 \
+  "$FROB_BIN" mission new --template stance \
+  --set half_length=1/3 --set half_width=1/20..1/4 --set weight=400 \
+  --set capacity=250,50,250,50 --set floor=0 --set px=-10..10 --set py=15..45 \
+  --set quantifiers=forall-loads-exists-stance \
+  --out "${WORK_DIR}/stance_per_load.fmission" --json --no-daemon
+run_logged "cli_stance_per_load_synth" "rc24-stance-per-load" "${WORK_DIR}/stance_per_load.fmission" 0 \
+  "$FROB_BIN" mission synthesize "${WORK_DIR}/stance_per_load.fmission" \
+  --out-dir "${WORK_DIR}/store" --key rc24-stance-per-load --json --no-daemon
+STANCE_PER_LOAD_ENV="$LAST_OUT"
+STANCE_PER_LOAD_ANS="$(python3 - "$STANCE_PER_LOAD_ENV" <<'PY'
+import json, sys
+env = json.load(open(sys.argv[1], encoding="utf-8"))
+assert env["ok"] is True
+assert env["evidence"]["class"] == "Estimated", env["evidence"]
+r = env["result"]
+assert r["quantifiers"] == "forall-loads-exists-stance", r.get("quantifiers")
+assert r["quantifier_echo"].startswith("REVERSED quantifiers (per-payload stance):"), r.get("quantifier_echo")
+assert r["all_certificates_verified"] is False and r["certificates"] == []
+assert r["exact_boundary_m"] is None and r["boundary_included"] is None
+assert r["budget_exhausted"] is False and r["steps_used"] >= 4
+assert len(r["included"]) == 1 and not r["excluded"] and not r["undecided"]
+cell = r["included"][0]
+assert cell["id"] == "stance-per-load-included", cell.get("id")
+for bad in ("witness_half_width_m", "witness_center_shift_x_m", "vertices"):
+    assert bad not in cell, f"unexpected flattened field {bad}"
+ws = cell["per_load_witnesses"]
+assert len(ws) == 4, len(ws)
+assert len({tuple(w["first_moment"]) for w in ws}) == 4
+assert ws[0]["chosen_half_width_m"] != ws[1]["chosen_half_width_m"], ws
+print(r["answer_path"])
+PY
+)" || exit 1
+_log_assert "cli_stance_per_load" "per_load_four_witnesses" "check" "pass" "4" "4"
+run_logged "cli_stance_per_load_show" "none" "$STANCE_PER_LOAD_ANS" 0 \
+  "$FROB_BIN" mission show "$STANCE_PER_LOAD_ANS" --json --no-daemon
+STANCE_PER_LOAD_SHOW="$LAST_OUT"
+run_logged "cli_stance_per_load_separate" "none" "$STANCE_PER_LOAD_ANS" 0 \
+  "$FROB_BIN" mission separate "$STANCE_PER_LOAD_ANS" --json --no-daemon
+python3 - "$STANCE_PER_LOAD_ENV" "$STANCE_PER_LOAD_SHOW" "$LAST_OUT" <<'PY' || exit 1
+import json, sys
+synth_r = json.load(open(sys.argv[1], encoding="utf-8"))["result"]
+show_r = json.load(open(sys.argv[2], encoding="utf-8"))["result"]
+sep_r = json.load(open(sys.argv[3], encoding="utf-8"))["result"]
+for name, doc in (("show", show_r), ("separate", sep_r)):
+    assert doc["quantifiers"] == "forall-loads-exists-stance", f"{name} quantifiers: {doc.get('quantifiers')}"
+    assert doc["quantifier_echo"].startswith("REVERSED quantifiers (per-payload stance):"), f"{name} echo: {doc.get('quantifier_echo')}"
+synth = synth_r["included"][0]["per_load_witnesses"]
+show = show_r["included"][0]["per_load_witnesses"]
+sep_cell = sep_r["separable_cells"][0]
+assert show == synth, "mission.show altered per_load_witnesses"
+assert sep_cell["per_load_witnesses"] == synth, "mission.separate altered per_load_witnesses"
+assert "witness_half_width_m" not in sep_cell, sep_cell
+PY
+_log_assert "cli_stance_per_load" "per_load_show_separate_parity" "eq" "pass" "4" "4"
+check_synthesis_replay per_load "$STANCE_PER_LOAD_ENV" "${WORK_DIR}/stance_per_load.fmission" rc24-stance-per-load Estimated
+
+# Mutate one per-load witness width to match corner 0 while updating the
+# receipt digest. Replay must check exact per-load equilibrium and refuse.
+per_load_dir="$WORK_DIR/mutants/per_load"
+per_load_cmd=("$FROB_BIN" mission synthesize "${WORK_DIR}/stance_per_load.fmission" \
+  --out-dir "$per_load_dir" --key rc24-per-load-tamper --json --no-daemon)
+run_logged per_load_tamper_control rc24-per-load-tamper "${WORK_DIR}/stance_per_load.fmission" 0 "${per_load_cmd[@]}"
+rewrite_stored_answer_and_receipt "$LAST_OUT" "$per_load_dir" per_load_width || exit 1
+run_logged retry_tampered_per_load rc24-per-load-tamper "${WORK_DIR}/stance_per_load.fmission" 3 "${per_load_cmd[@]}"
+check_replay_refusal tampered_per_load FROB-REF-819
 
 # ============================================================================
 # 3. MCP: Both templates through frob-mcp --stdio-once
@@ -894,6 +989,8 @@ verify_certs_from_envelope "$MCP_STANCE_ENV" "mcp_stance"
 mcp_synthesize retry_cli_to_mcp "$WORK_DIR/dock_inc.fmission" rc24-dock-inc
 check_retry_result cli_to_mcp "$DOCK_INC_ENV" Certified
 check_synthesis_replay mcp_to_cli "$MCP_STANCE_ENV" "$WORK_DIR/stance_ns13.fmission" rc24-mcp-stance Certified
+mcp_synthesize retry_per_load_cli_to_mcp "$WORK_DIR/stance_per_load.fmission" rc24-stance-per-load
+check_retry_result per_load_cli_to_mcp "$STANCE_PER_LOAD_ENV" Estimated
 
 # ============================================================================
 # 4. 20 single-field altered certificates -> frob-verify MUST reject all 20

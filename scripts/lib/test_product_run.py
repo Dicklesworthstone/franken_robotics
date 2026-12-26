@@ -38,7 +38,7 @@ import re
 import signal
 import subprocess
 import sys
-import threading
+import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -54,19 +54,27 @@ SECTION_RE = re.compile(r"^---- (\S+) std(?:out|err) ----$")
 SUMMARY_FAIL_RE = re.compile(r"^    (\S+)$")
 LIB_KINDS = frozenset({"lib", "proc-macro", "rlib", "cdylib", "dylib", "staticlib"})
 LIST_TIMEOUT_S = 300.0
+_STOP_POLL_S = 0.05
+_REAP_TIMEOUT_S = 60.0
+_REAP_RETRY_S = 1.0
 
-# Each test runs in a process group of its own, so a signal to the runner does not reach it. On
-# SIGTERM or SIGINT the runner kills every live group, starts no further test, and exits 2.
-_LIVE: set[int] = set()
-_LIVE_LOCK = threading.Lock()
+# Each child runs in its own session/process group (pgid == proc.pid), so a signal to the runner
+# does not reach it directly. The signal handler only latches the first signal without locking,
+# waiting, or signaling another process; the thread owning each Popen observes cancellation,
+# kills the group only while its child is still unreaped, and reaps it before returning.
 _STOP: list[int] = []
 
 
-def _stop(signum, _frame) -> None:
-    with _LIVE_LOCK:
+def _stop(signum: int, _frame) -> None:
+    if not _STOP:
         _STOP.append(signum)
-        for pgid in list(_LIVE):
-            _kill_group(pgid)
+
+
+def _stop_signal() -> int | None:
+    try:
+        return _STOP[0]
+    except IndexError:
+        return None
 
 
 def _kill_group(pgid: int) -> None:
@@ -81,6 +89,83 @@ def _kill_group(pgid: int) -> None:
             os.kill(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+
+
+@dataclass
+class _ProcResult:
+    returncode: int | None
+    stopped_by: int | None = None
+    timed_out: bool = False
+    start_error: OSError | None = None
+
+
+def _terminate_and_reap(proc: subprocess.Popen) -> int | None:
+    """SIGKILL proc's process group only while proc is still unreaped, then reap it."""
+    if proc.returncode is not None:
+        return proc.returncode
+    # SAFETY: proc was started with start_new_session=True (pgid == proc.pid) and has not been
+    # reaped yet (proc.returncode is None), so POSIX guarantees proc.pid cannot have been recycled
+    # for an unrelated process or process group.
+    _kill_group(proc.pid)
+    reap_deadline = time.monotonic() + _REAP_TIMEOUT_S
+    while True:
+        remaining = reap_deadline - time.monotonic()
+        if remaining <= 0:
+            return proc.poll()
+        try:
+            return proc.wait(timeout=min(remaining, _REAP_RETRY_S))
+        except subprocess.TimeoutExpired:
+            if proc.returncode is not None:
+                return proc.returncode
+            _kill_group(proc.pid)
+
+
+def _run_process(
+    cmd: list[str],
+    *,
+    cwd: str,
+    env: dict[str, str],
+    stdout,
+    stderr,
+    timeout: float,
+) -> _ProcResult:
+    """Run one child in a new session, observing _STOP before spawn and throughout wait."""
+    sig = _stop_signal()
+    if sig is not None:
+        return _ProcResult(returncode=None, stopped_by=sig)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
+    except OSError as e:
+        return _ProcResult(returncode=None, start_error=e)
+
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            sig = _stop_signal()
+            if sig is not None:
+                rc = _terminate_and_reap(proc)
+                return _ProcResult(returncode=rc, stopped_by=sig)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _terminate_and_reap(proc)
+                return _ProcResult(returncode=None, timed_out=True)
+            try:
+                rc = proc.wait(timeout=min(remaining, _STOP_POLL_S))
+                return _ProcResult(returncode=rc)
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException:
+        if proc.returncode is None:
+            _terminate_and_reap(proc)
+        raise
 
 
 @dataclass
@@ -368,23 +453,37 @@ def parse_list(text: str) -> list[str]:
 
 
 def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
+    sig = _stop_signal()
+    if sig is not None:
+        return Plan(b, reason=f"run stopped by signal {sig}")
     if not b.harness:
         return Plan(b, [""])
     env = binary_env(b, base_env)
     lists = []
     for extra in ([], ["--ignored"]):
-        try:
-            r = subprocess.run([b.executable, "--list", "--format", "terse", *extra], cwd=b.manifest_dir, env=env,
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                               timeout=LIST_TIMEOUT_S, check=False)
-        except subprocess.TimeoutExpired:
-            return Plan(b, reason=f"listing its tests timed out after {LIST_TIMEOUT_S:.0f} s")
-        except OSError as e:
-            return Plan(b, reason=f"could not start: {e}")
-        if r.returncode != 0:
-            last = (r.stderr.strip().splitlines() or [""])[-1]
-            return Plan(b, reason=f"listing its tests exited {r.returncode}: {last}")
-        lists.append(parse_list(r.stdout))
+        with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+            res = _run_process(
+                [b.executable, "--list", "--format", "terse", *extra],
+                cwd=b.manifest_dir,
+                env=env,
+                stdout=out_f,
+                stderr=err_f,
+                timeout=LIST_TIMEOUT_S,
+            )
+            if res.start_error is not None:
+                return Plan(b, reason=f"could not start: {res.start_error}")
+            if res.stopped_by is not None:
+                return Plan(b, reason=f"run stopped by signal {res.stopped_by}")
+            if res.timed_out:
+                return Plan(b, reason=f"listing its tests timed out after {LIST_TIMEOUT_S:.0f} s")
+            if res.returncode != 0:
+                err_f.seek(0)
+                stderr = err_f.read().decode("utf-8", errors="replace")
+                last = (stderr.strip().splitlines() or [""])[-1]
+                return Plan(b, reason=f"listing its tests exited {res.returncode}: {last}")
+            out_f.seek(0)
+            stdout = out_f.read().decode("utf-8", errors="replace")
+            lists.append(parse_list(stdout))
     listed, ignored = lists
     skip = set(ignored)
     return Plan(b, [t for t in listed if t not in skip], ignored)
@@ -405,34 +504,30 @@ def safe_name(s: str) -> str:
 
 def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log_dir: Path) -> TestOutcome:
     log = log_dir / safe_name(b.key.replace("/", "__")) / (safe_name(test) + ".log")
+    sig = _stop_signal()
+    if sig is not None:
+        return TestOutcome(b, test, "not-run", f"run stopped by signal {sig}", log=str(log))
     log.parent.mkdir(parents=True, exist_ok=True)
     cmd = [b.executable, *b.args] if test == "" else [b.executable, "--exact", test]
+    env = binary_env(b, base_env)
     start = time.monotonic()
     with open(log, "w") as out:
-        with _LIVE_LOCK:
-            if _STOP:
-                return TestOutcome(b, test, "not-run", f"run stopped by signal {_STOP[0]}", log=str(log))
-            try:
-                proc = subprocess.Popen(cmd, cwd=b.manifest_dir, env=binary_env(b, base_env),
-                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                        start_new_session=True)
-            except OSError as e:
-                return TestOutcome(b, test, "not-run", f"could not start: {e}", log=str(log))
-            _LIVE.add(proc.pid)
-        try:
-            rc = proc.wait(timeout=timeout)
-            reason = ""
-        except subprocess.TimeoutExpired:
-            _kill_group(proc.pid)
-            try:
-                proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                pass
-            rc, reason = None, f"timed out after {timeout:.0f} s"
-        finally:
-            with _LIVE_LOCK:
-                _LIVE.discard(proc.pid)
+        res = _run_process(
+            cmd,
+            cwd=b.manifest_dir,
+            env=env,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+        )
+    if res.start_error is not None:
+        return TestOutcome(b, test, "not-run", f"could not start: {res.start_error}", log=str(log))
     secs = time.monotonic() - start
+    if res.stopped_by is not None:
+        return TestOutcome(b, test, "not-run", f"run stopped by signal {res.stopped_by}",
+                           seconds=secs, log=str(log))
+    rc = res.returncode
+    reason = f"timed out after {timeout:.0f} s" if res.timed_out else ""
     text = log.read_text(errors="replace")
     o = TestOutcome(b, test, "passed", "", "", secs, str(log))
     if rc is None:
@@ -532,6 +627,7 @@ def main() -> int:
     args.log_dir.mkdir(parents=True, exist_ok=True)
     base_env = cargo_env(args.root)
     started = time.monotonic()
+    _STOP.clear()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, _stop)
     plans = [Plan(b, reason=f"skipped: {skips[b.key]}") for b in binaries if b.key in skips]
@@ -656,8 +752,9 @@ def main() -> int:
         print(f"  KNOWN FAILURE NOW PASSES {line}: remove it from the known list")
     for line in unexpected:
         print(f"  {line}")
-    if _STOP:
-        print(f"test_product: stopped by signal {_STOP[0]}; the tests above that did not run were never started "
+    sig = _stop_signal()
+    if sig is not None:
+        print(f"test_product: stopped by signal {sig}; the tests above that did not run were never started "
               f"or were killed", file=sys.stderr)
         return 2
     return 1 if unexpected or now_passing else 0

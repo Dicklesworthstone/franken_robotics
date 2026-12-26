@@ -95,7 +95,7 @@ test_e2elog_lifecycle_and_real_lint() (
   _log_assert "cli_docking" "plant1_losing_cell" "negative-control" "pass" "reject" "reject" "true"
   _log_finish
 
-  python3 - "$logfile" <<'PY'
+  python3 - "$logfile" <<'PY' || exit 1
 import hashlib, json, re, sys
 raw = open(sys.argv[1], "rb").read()
 lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
@@ -139,7 +139,7 @@ PY
     done
   fi
   if [ -n "$linter" ] && [ -x "$linter" ]; then
-    "$linter" lint --json "$logfile" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"'
+    "$linter" lint --json "$logfile" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"' || exit 1
   fi
 )
 check_suite "e2elog_lifecycle_and_real_lint" test_e2elog_lifecycle_and_real_lint
@@ -236,6 +236,14 @@ elif sub == "synthesize":
                 query = json.loads(Path(cert["query_path"]).read_bytes())
                 if query["half_width"] != st_width(spec):
                     refuse("FROB-REF-819", 3, "audited proof does not cover the recorded mission cell")
+        if spec["template"] == "stance" and spec["sets"].get("quantifiers") == "forall-loads-exists-stance":
+            cell = saved["included"][0]
+            ws = cell["per_load_witnesses"]
+            if (cell.get("id") != "stance-per-load-included"
+                    or saved.get("steps_used", 0) < 4
+                    or len(ws) != 4
+                    or ws[0]["chosen_half_width_m"] == ws[1]["chosen_half_width_m"]):
+                refuse("FROB-REF-819", 3, "inconsistent cells or certificate references")
         emit(saved, True)
         sys.exit(0)
     tmpl = spec["template"]
@@ -274,6 +282,20 @@ elif sub == "synthesize":
             qp.write_text(json.dumps({"reading_error": st.get("reading_error", "5/16")}, separators=(",", ":")), encoding="utf-8")
             certs.append({"cell_id": "c_ex", "kind": "alias-pair", "bundle_path": str(bp), "query_path": str(qp), "bundle_digest": "c"*64, "verdict": "exclude"})
             res = {"included": [], "excluded": ["c_ex"], "undecided": [], "quantifier_echo": "exists-policy-forall-worlds", "certificates": certs}
+    elif st.get("quantifiers") == "forall-loads-exists-stance":
+        witnesses = [
+            {"first_moment": ["10", "45"], "support_torque": ["45", "-10", "0"], "chosen_half_width_m": "3/20", "chosen_center_shift_x_m": "0", "forces_newton": ["190", "25", "160", "25"]},
+            {"first_moment": ["10", "15"], "support_torque": ["15", "-10", "0"], "chosen_half_width_m": "1/16", "chosen_center_shift_x_m": "0", "forces_newton": ["175", "40", "145", "40"]},
+            {"first_moment": ["-10", "45"], "support_torque": ["45", "10", "0"], "chosen_half_width_m": "3/20", "chosen_center_shift_x_m": "0", "forces_newton": ["160", "25", "190", "25"]},
+            {"first_moment": ["-10", "15"], "support_torque": ["15", "10", "0"], "chosen_half_width_m": "1/16", "chosen_center_shift_x_m": "0", "forces_newton": ["145", "40", "175", "40"]},
+        ]
+        res = {
+            "quantifiers": "forall-loads-exists-stance",
+            "quantifier_echo": "REVERSED quantifiers (per-payload stance): for every allowed payload in the load box separately, there exists some stance in the design family that carries that single payload (not one stance carrying every payload).",
+            "included": [{"id": "stance-per-load-included", "parameter": "half_width_m", "per_load_witnesses": witnesses, "certificate_ids": []}],
+            "excluded": [], "undecided": [], "exact_boundary_m": None, "boundary_included": None,
+            "certificates": [], "steps_used": 12, "budget_exhausted": False,
+        }
     else:
         bp1 = cdir / "pr.frobcert"
         qp1 = cdir / "pr.query.json"
@@ -310,6 +332,21 @@ elif sub == "synthesize":
     receipt.parent.mkdir(exist_ok=True)
     receipt.write_bytes(encode({"request": request, "answer_digest": hash_hex(ans.read_bytes())}))
     emit(res, False)
+elif sub == "show":
+    saved = json.loads(Path(args[2]).read_bytes())
+    print(json.dumps({"ok": True, "result": saved}))
+elif sub == "separate":
+    saved = json.loads(Path(args[2]).read_bytes())
+    inc = saved.get("included", [])
+    if inc and isinstance(inc[0], dict) and "per_load_witnesses" in inc[0]:
+        cells = [{"id": inc[0]["id"], "per_load_witnesses": inc[0]["per_load_witnesses"]}]
+        print(json.dumps({"ok": True, "result": {
+            "quantifiers": saved.get("quantifiers"),
+            "quantifier_echo": saved.get("quantifier_echo"),
+            "separable_cells": cells,
+        }}))
+    else:
+        print(json.dumps({"ok": True, "result": {"sub": sub}}))
 else:
     print(json.dumps({"ok": True, "result": {"sub": sub}}))
 PY
@@ -379,12 +416,12 @@ PY
   FROB_VERIFY_BIN="${bindir}/frob-verify" \
   FROB_MCP_BIN="${bindir}/frob-mcp" \
   E2E_LOGS_ROOT="${logsdir}" \
-    bash "$TARGET" --verify-plants --work-dir "${workdir}/full" >"${tmpdir}/full.out"
+    bash "$TARGET" --verify-plants --work-dir "${workdir}/full" >"${tmpdir}/full.out" || exit 1
 
   local latest_stem full_log
-  latest_stem="$(cat "${logsdir}/exact_missions/LATEST")"
+  latest_stem="$(cat "${logsdir}/exact_missions/LATEST")" || exit 1
   full_log="${logsdir}/exact_missions/${latest_stem}.ndjson"
-  python3 - "$full_log" <<'PY'
+  python3 - "$full_log" <<'PY' || exit 1
 import json, sys
 objs = [json.loads(ln) for ln in open(sys.argv[1], encoding="utf-8") if ln.strip()]
 mut_cmds = [o for o in objs if o.get("event") == "cmd" and o.get("step", "").startswith("mutant_")]
@@ -400,8 +437,10 @@ assert summ["event"] == "summary"
 assert summ["asserts_failed"] == 0, summ
 passed = {o["name"] for o in objs if o.get("event") == "assert" and o["status"] == "pass"}
 assert {"retry_dock", "retry_stance", "retry_empty", "retry_cli_to_mcp", "retry_mcp_to_cli",
+        "retry_per_load", "retry_per_load_cli_to_mcp", "per_load_four_witnesses",
+        "per_load_show_separate_parity", "tampered_per_load",
         "changed_request", "changed_proof", "wrong_endpoint", "wrong_endpoint_reason"} <= passed
-assert summ["controls_caught"] == 26, summ  # 20 mutations + 3 plants + 3 replay refusals
+assert summ["controls_caught"] == 27, summ  # 20 mutations + 3 plants + 4 replay refusals
 assert objs[0]["scale"] == "small"
 assert not summ["gates_claimable"] and not any(g["measured_ok"] for g in summ["gates"])
 PY
@@ -413,8 +452,8 @@ PY
   FROB_VERIFY_BIN="${bindir}/frob-verify" \
   FROB_MCP_BIN="${bindir}/frob-mcp" \
     bash "$TARGET" --work-dir "${workdir}/neg_reject" --log "${tmpdir}/neg_reject.ndjson" >"${tmpdir}/neg_reject.out" 2>"${tmpdir}/neg_reject.err" || rej_rc=$?
-  test "$rej_rc" -ne 0
-  python3 - "${tmpdir}/neg_reject.ndjson" <<'PY'
+  test "$rej_rc" -ne 0 || exit 1
+  python3 - "${tmpdir}/neg_reject.ndjson" <<'PY' || exit 1
 import json, sys
 log = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
 assert any(r.get("step", "").startswith("verify_dock_inc_") and r.get("status") == "fail" for r in log)
@@ -432,10 +471,10 @@ PY
     FROB_VERIFY_BIN="${bindir}/frob-verify" \
     FROB_MCP_BIN="${bindir}/frob-mcp" \
       bash "$TARGET" --work-dir "${workdir}/plant_${p}" >"${tmpdir}/plant_${p}.out" 2>"${tmpdir}/plant_${p}.err" || prc=$?
-    test "$prc" -eq 1
-    pstem="$(cat "${plogs}/exact_missions/LATEST")"
+    test "$prc" -eq 1 || exit 1
+    pstem="$(cat "${plogs}/exact_missions/LATEST")" || exit 1
     plog="${plogs}/exact_missions/${pstem}.ndjson"
-    python3 - "$plog" "$p" <<'PY'
+    python3 - "$plog" "$p" <<'PY' || exit 1
 import json, sys
 objs = [json.loads(ln) for ln in open(sys.argv[1], encoding="utf-8") if ln.strip()]
 plant = sys.argv[2]
@@ -460,10 +499,29 @@ PY
     done
   fi
   if [ -n "$linter" ] && [ -x "$linter" ]; then
-    "$linter" lint --json "$full_log" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"'
+    "$linter" lint --json "$full_log" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("findings")==[], f"frob-e2e lint failed: {d}"' || exit 1
   fi
 )
 check_suite "real_auditor_format_and_plants" test_real_auditor_format_and_plants
+
+# Negative control for harness failure propagation: an inner Python failure must
+# exit non-zero even if the enclosing function is evaluated under an `if` condition.
+test_harness_propagates_inner_python_failure() (
+  set -euo pipefail
+  local inner_rc=0
+  probe() (
+    set -euo pipefail
+    python3 -c 'import sys; sys.exit(1)' || exit 1
+    true
+  )
+  if probe; then
+    inner_rc=0
+  else
+    inner_rc=$?
+  fi
+  test "$inner_rc" -ne 0 || exit 1
+)
+check_suite "harness_propagates_inner_python_failure" test_harness_propagates_inner_python_failure
 
 printf 'exact_missions_test.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

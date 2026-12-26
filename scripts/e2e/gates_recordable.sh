@@ -1,23 +1,54 @@
 #!/usr/bin/env bash
-# e2e: bead=RC2-52 milestone=M0 labels=gate,gauntlet,registry gates=GATE-GAUNT-01,GATE-TRAC-01,GATE-GAUNT-05 seed=0 timeout_s=3500 needs=cpu
+# e2e: bead=RC2-52 milestone=M0 labels=gate,gauntlet,registry gates=GATE-GAUNT-01,GATE-TRAC-01,GATE-GAUNT-05 seed=0 timeout_s=3500 needs=cpu plants=missing-tier,empty-controls,wrong-seed
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "$here/lib.sh"
 
-# The table and the mutation probes come from the same Rust check. A build
-# error or an empty test selection must never count as a caught control.
+# The Rust test checks the live row, then mutates a copy for each defect.
+# Validate the whole run before crediting any of its rejections.
+registration_rejection() {
+    awk -F '\t' -v selected="$2" '
+        BEGIN {
+            why["missing-tier"] = "missing or invalid tier"
+            why["empty-controls"] = "empty controls"
+            why["wrong-seed"] = "NC-0001 seeded by another gate GATE-GAUNT-05"
+        }
+        $1 == "plant" {
+            if (NF != 5 || $2 != "GATE-GAUNT-01" || !($3 in why) ||
+                $4 != "caught" || $5 != why[$3] || ++seen[$3] != 1) bad = 1
+            if ($3 == selected) result = $5
+        }
+        /^test result:/ {
+            if ($0 !~ /^test result: ok\. [1-9][0-9]* passed; 0 failed;/) bad = 1
+            runs++
+        }
+        END {
+            for (p in why) if (seen[p] != 1) bad = 1
+            if (bad || runs != 1 || !result) exit 1
+            print result
+        }' "$1"
+}
+
 check_registration_probes() {
-    local output=$1 plant actual
+    local output=$1 plant reason
     for plant in missing-tier empty-controls wrong-seed; do
-        actual="$(awk -F '\t' -v p="$plant" '
-            $1=="plant" && $2=="GATE-GAUNT-01" && $3==p && $4=="caught" && length($5) {n++}
-            END {print n+0}' "$output")"
-        e2e_assert_eq "$plant evidence" "$actual" 1 --gate GATE-GAUNT-01
-        [[ $actual == 1 ]] || return 1
+        if [[ -n ${E2E_PLANT_FAILURE:-} ]] && ! e2e_plant "$plant"; then
+            continue
+        fi
+        reason="$(registration_rejection "$output" "$plant")" || {
+            printf 'incomplete or inconsistent GATE-GAUNT-01 registration evidence\n' >&2
+            return 2
+        }
+        if e2e_plant "$plant"; then
+            # Apply the clean-row requirement to this particular mutated row.
+            e2e_assert_eq "GATE-GAUNT-01 $plant" "$reason" "no registration errors" --gate GATE-GAUNT-01
+            return
+        fi
         _e2e_emit_assert "$plant" negative-control pass --caught true --gate GATE-GAUNT-01 \
-            --observed "GATE-GAUNT-01 rejected $plant" --expected "GATE-GAUNT-01 rejected $plant"
+            --observed "$reason" --expected "GATE-GAUNT-01 rejects $plant"
     done
+    [[ -z ${E2E_PLANT_FAILURE:-} ]] || return 2
 }
 
 # Verify the new receipt named by the harness, including its binding to this
@@ -26,7 +57,9 @@ receipt_controls() {
     local receipt=$1 table=$2 tier=$3 gate=$4 seed=$5 digest
     digest="$(b3sum --num-threads 1 --no-names "$receipt")" || return 1
     [[ ${receipt##*/} == "$digest.json" ]] || { printf 'receipt hash mismatch for %s\n' "$gate" >&2; return 1; }
-    python3 -B - "$receipt" "$table" "$tier" "$gate" "$seed" <<'PY'
+    # Bash may block writing a here-document before the reader starts on a
+    # busy host. Pass the fixed program as an argument and keep all data in argv.
+    python3 -B -c '
 import json
 from pathlib import Path
 import sys
@@ -82,7 +115,7 @@ for nc, wanted in registered.items():
     require(observed.get(nc) == wanted, f"{nc} observed {observed.get(nc)}, expected {wanted} at {milestone}")
 # A failure in the last control must not leak apparent catches for earlier ones.
 print(*expected, sep="\n")
-PY
+' "$receipt" "$table" "$tier" "$gate" "$seed"
 }
 
 check_tier() {
@@ -115,7 +148,8 @@ main() {
     frob_disk_preflight "${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}" 10
     frob_disk_preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 2
     e2e_init gates_recordable RC2-52 "$@"
-    CARGO_TARGET_DIR="$(frob_target_dir "frob-recordable-$E2E_RUN_ID")"
+    # The three sequential plant invocations can share the lane's isolated build.
+    CARGO_TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-$(frob_target_dir "frob-recordable-$E2E_RUN_ID")}"
     export CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
     export FROB_REGISTRY_ROOT="$E2E_REPO_ROOT" FROB_CONFORMANCE_ROOT="$E2E_REPO_ROOT"
     export FROB_GAUNTLET_RECEIPTS_DIR="$E2E_SCRATCH_DIR/receipts"
@@ -128,7 +162,8 @@ main() {
     awk -F '\t' '$1=="recordability" || $1=="gate" || $1=="later"' "$table"
     e2e_assert_eq "registry guard exit" "$E2E_LAST_EXIT" 0
     [[ $E2E_LAST_EXIT == 0 ]] || return 1
-    check_registration_probes "$table"
+    check_registration_probes "$table" || return $?
+    [[ -z ${E2E_PLANT_FAILURE:-} ]] || return 0
     check_tier M0 g0_laws G0 GATE-GAUNT-01 "$table"
     check_tier M1 g1_known_answers G1 GATE-TRAC-01 "$table"
     check_tier M0 g2_parity G2 GATE-GAUNT-05 "$table"

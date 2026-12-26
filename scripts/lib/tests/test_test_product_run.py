@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import signal
 import stat
 import subprocess
 import sys
@@ -122,6 +124,57 @@ def program(directory: Path, name: str, body: str) -> str:
     path.write_text("#!/bin/sh\n" + body)
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return str(path)
+
+
+def _read_fifo_line(fd: int, timeout: float = 10.0) -> str:
+    """Read one newline-terminated line from a nonblocking FIFO fd without sleep loops."""
+    deadline = time.monotonic() + timeout
+    buf = bytearray()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"FIFO readiness line not received within {timeout:.1f}s (got {bytes(buf)!r})")
+        ready, _, _ = select.select([fd], [], [], remaining)
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            continue
+        buf.extend(chunk)
+        if b"\n" in buf:
+            return buf.split(b"\n", 1)[0].decode("utf-8")
+
+
+def _wait_gone(pid: int, timeout: float = 5.0) -> bool:
+    """Wait up to `timeout` seconds for `pid` to disappear from the process table."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+
+
+def _cleanup_pids(*pids: int) -> None:
+    for pid in pids:
+        if pid <= 0:
+            continue
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def artifact(package: str, target: str, kind: str, exe: str, manifest_dir: str) -> str:
@@ -794,6 +847,534 @@ EOF
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("FAILED p/bad_rc wanted", r.stdout)
         self.assertEqual(self.summary()["known_still_failing"], [])
+
+
+class SignalCancellation(unittest.TestCase):
+    """Watchdog-bounded subprocess regressions for signal safety, gaps, post-reap and --list."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.d = Path(self.dir.name)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def _run_driver(self, name: str, source: str, timeout: float = 15.0) -> subprocess.CompletedProcess:
+        driver = self.d / name
+        driver.write_text(source)
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(driver)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _cleanup_pids(proc.pid)
+            try:
+                out, err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                out, err = "", ""
+            self.fail(f"{name} hung past {timeout:.1f}s watchdog\nstdout:\n{out}\nstderr:\n{err}")
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+    def test_sigterm_during_alone_spawn_and_post_spawn_gap_does_not_deadlock_or_strand(self):
+        # Subcase A reproduces SIGTERM interrupting main inside run_test/_run_process pre-spawn
+        # (previously deadlocked _LIVE_LOCK at :413 -> _stop :66).
+        # Subcase B reproduces the post-spawn/pre-wait gap (SIGTERM + back-to-back SIGINT firing
+        # right after Popen spawns a child + live grandchild, before Popen returns to _run_process).
+        marker_pre = self.d / "pre_started"
+        marker_a2 = self.d / "a2_started"
+        fifo = self.d / "post_spawn.fifo"
+        os.mkfifo(fifo)
+        pre_bin = program(
+            self.d,
+            "pre_sleeper",
+            f': > "{marker_pre}"\nsleep 60\n',
+        )
+        gap_bin = program(
+            self.d,
+            "gap_sleeper",
+            f'''[ "$1" = --exact ] || exit 64
+if [ "$2" = a2 ]; then
+  : > "{marker_a2}"
+  exit 0
+fi
+sleep 60 &
+gpid=$!
+printf '%s %s\\n' "$$" "$gpid" > "{fifo}"
+wait "$gpid"
+''',
+        )
+        driver_src = f"""
+import json, os, select, signal, sys, time
+from pathlib import Path
+
+sys.path.insert(0, {str(LIB_DIR)!r})
+import test_product_run as tpr
+
+d = Path({str(self.d)!r})
+logs = d / "logs"
+
+def read_fifo_line(fd, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    buf = bytearray()
+    while True:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("fifo timeout")
+        ready, _, _ = select.select([fd], [], [], rem)
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            continue
+        buf.extend(chunk)
+        if b"\\n" in buf:
+            return buf.split(b"\\n", 1)[0].decode("utf-8")
+
+def wait_gone(pid, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+
+signal.signal(signal.SIGTERM, tpr._stop)
+signal.signal(signal.SIGINT, tpr._stop)
+
+# Subcase A: real SIGTERM injected via sys.settrace inside _run_process pre-spawn on main thread.
+tpr._STOP.clear()
+fired = False
+def trace_pre(frame, event, _arg):
+    global fired
+    if not fired and event == "line" and frame.f_code is tpr._run_process.__code__:
+        fired = True
+        sys.settrace(None)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return trace_pre
+
+b_pre = tpr.Binary("p", "0.1.0", "pre", "test", {pre_bin!r}, str(d))
+sys.settrace(trace_pre)
+try:
+    out_pre = tpr.run_test(b_pre, "a1", {{}}, 120.0, logs)
+finally:
+    sys.settrace(None)
+assert fired, "trace hook did not fire"
+assert out_pre.status == "not-run", out_pre
+assert "stopped by signal 15" in out_pre.reason, out_pre
+assert not Path({str(marker_pre)!r}).exists(), "pre-spawn child launched after SIGTERM"
+assert tpr._STOP == [signal.SIGTERM], tpr._STOP
+
+# Subcase B: real SIGTERM + back-to-back SIGINT injected AFTER Popen spawns child+grandchild,
+# BEFORE Popen returns to _run_process (closes the post-spawn/pre-register gap).
+tpr._STOP.clear()
+fifo_fd = os.open({str(fifo)!r}, os.O_RDWR | os.O_NONBLOCK)
+spawned_pids = []
+real_popen = tpr.subprocess.Popen
+def wrapped_popen(*args, **kwargs):
+    proc = real_popen(*args, **kwargs)
+    line = read_fifo_line(fifo_fd, timeout=10.0)
+    spawned_pids.extend(int(tok) for tok in line.split())
+    os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.SIGINT)
+    return proc
+
+b_gap = tpr.Binary("p", "0.1.0", "gap", "test", {gap_bin!r}, str(d))
+tpr.subprocess.Popen = wrapped_popen
+try:
+    out_gap1 = tpr.run_test(b_gap, "a1", {{}}, 120.0, logs)
+    out_gap2 = tpr.run_test(b_gap, "a2", {{}}, 120.0, logs)
+    assert len(spawned_pids) == 2, spawned_pids
+    assert out_gap1.status == "not-run", out_gap1
+    assert "stopped by signal 15" in out_gap1.reason, out_gap1
+    assert out_gap2.status == "not-run", out_gap2
+    assert "stopped by signal 15" in out_gap2.reason, out_gap2
+    assert not Path({str(marker_a2)!r}).exists(), "queued alone test launched after SIGTERM"
+    assert tpr._STOP == [signal.SIGTERM], tpr._STOP
+    for pid in spawned_pids:
+        assert wait_gone(pid), f"pid {{pid}} outlived post-spawn cancellation"
+finally:
+    tpr.subprocess.Popen = real_popen
+    os.close(fifo_fd)
+    for pid in spawned_pids:
+        for fn in (os.killpg, os.kill):
+            try:
+                fn(pid, signal.SIGKILL)
+            except OSError:
+                pass
+print(json.dumps({{"ok": True, "pids": spawned_pids}}))
+"""
+        r = self._run_driver("driver_spawn_gap.py", driver_src, timeout=15.0)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(r.stdout.strip())
+        self.assertTrue(data["ok"])
+        for pid in data["pids"]:
+            self.assertTrue(_wait_gone(pid, timeout=5.0), f"pid {pid} still alive")
+
+    def test_post_reap_signal_never_kills_reaped_pid(self):
+        # Inject real SIGTERM immediately after Popen.wait() returns 0 (reaping the child).
+        # No killpg/kill may target the already-reaped PID, and no subsequent test may launch.
+        next_marker = self.d / "next_started"
+        ok_bin = fake_libtest(self.d, "fast_ok", {"first": "ok"})
+        next_bin = program(self.d, "next_bin", f': > "{next_marker}"\nexit 0\n')
+        driver_src = f"""
+import json, os, signal, sys
+from pathlib import Path
+
+sys.path.insert(0, {str(LIB_DIR)!r})
+import test_product_run as tpr
+
+d = Path({str(self.d)!r})
+logs = d / "logs"
+
+real_killpg = os.killpg
+real_kill = os.kill
+real_popen = tpr.subprocess.Popen
+kill_calls = []
+signal_injected = False
+
+def spy_killpg(pgid, sig):
+    kill_calls.append(("killpg", pgid, sig))
+    return real_killpg(pgid, sig)
+
+def spy_kill(pid, sig):
+    kill_calls.append(("kill", pid, sig))
+    return real_kill(pid, sig)
+
+class PostReapPopen(real_popen):
+    def wait(self, timeout=None):
+        global signal_injected
+        rc = super().wait(timeout=timeout)
+        if rc is not None and not signal_injected:
+            signal_injected = True
+            real_kill(os.getpid(), signal.SIGTERM)
+        return rc
+
+signal.signal(signal.SIGTERM, tpr._stop)
+tpr._STOP.clear()
+tpr.os.killpg = spy_killpg
+tpr.os.kill = spy_kill
+tpr.subprocess.Popen = PostReapPopen
+try:
+    b1 = tpr.Binary("p", "0.1.0", "fast_ok", "test", {ok_bin!r}, str(d))
+    b2 = tpr.Binary("p", "0.1.0", "next_bin", "test", {next_bin!r}, str(d))
+    out1 = tpr.run_test(b1, "first", {{}}, 30.0, logs)
+    out2 = tpr.run_test(b2, "second", {{}}, 30.0, logs)
+finally:
+    tpr.subprocess.Popen = real_popen
+    tpr.os.killpg = real_killpg
+    tpr.os.kill = real_kill
+
+assert signal_injected, "post-reap signal hook did not fire"
+assert out1.status == "passed", out1
+assert kill_calls == [], f"signaled already-reaped pid: {{kill_calls}}"
+assert tpr._STOP == [signal.SIGTERM], tpr._STOP
+assert out2.status == "not-run", out2
+assert "stopped by signal 15" in out2.reason, out2
+assert not Path({str(next_marker)!r}).exists(), "subsequent test launched after post-reap SIGTERM"
+print(json.dumps({{"ok": True}}))
+"""
+        r = self._run_driver("driver_post_reap.py", driver_src, timeout=15.0)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.loads(r.stdout.strip())["ok"])
+
+    def test_sigterm_during_enumeration_kills_list_tree_and_stops_further_launches(self):
+        # Interrupt the real runner during --list with a live descendant inheriting stdout/stderr,
+        # and a second binary queued behind it (--jobs 1).
+        fifo = self.d / "list_ready.fifo"
+        os.mkfifo(fifo)
+        b1_after = self.d / "b1_after_list"
+        b2_launched = self.d / "b2_launched"
+        bin1 = program(
+            self.d,
+            "list_hang",
+            f'''if [ "$1" = --list ]; then
+  if [ "$4" = --ignored ]; then
+    : > "{b1_after}"
+    exit 0
+  fi
+  sleep 60 &
+  gpid=$!
+  printf '%s %s\\n' "$$" "$gpid" > "{fifo}"
+  wait "$gpid"
+  exit 0
+fi
+: > "{b1_after}"
+exit 0
+''',
+        )
+        bin2 = program(
+            self.d,
+            "queued_bin",
+            f': > "{b2_launched}"\nexit 0\n',
+        )
+        artifacts = self.d / "artifacts.json"
+        artifacts.write_text(
+            "\n".join([
+                artifact("p", "a_list_hang", "test", bin1, str(self.d)),
+                artifact("p", "b_queued_bin", "test", bin2, str(self.d)),
+                json.dumps({"reason": "build-finished", "success": True}),
+            ])
+            + "\n"
+        )
+        summary_path = self.d / "summary.json"
+        fifo_fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        pids: list[int] = []
+        runner = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                str(RUNNER),
+                "--artifacts",
+                str(artifacts),
+                "--root",
+                str(self.d),
+                "--jobs",
+                "1",
+                "--timeout",
+                "120",
+                "--log-dir",
+                str(self.d / "logs"),
+                "--summary",
+                str(summary_path),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            line = _read_fifo_line(fifo_fd, timeout=10.0)
+            pids = [int(tok) for tok in line.split()]
+            self.assertEqual(len(pids), 2, line)
+            for pid in pids:
+                os.kill(pid, 0)  # both --list parent and descendant are live
+            runner.terminate()
+            try:
+                out, err = runner.communicate(timeout=15.0)
+            except subprocess.TimeoutExpired:
+                self.fail("runner hung past 15s watchdog after SIGTERM during --list")
+
+            self.assertEqual(runner.returncode, 2, out + err)
+            self.assertIn("stopped by signal 15", err)
+            for pid in pids:
+                self.assertTrue(_wait_gone(pid, timeout=5.0), f"--list process {pid} survived runner SIGTERM")
+            self.assertFalse(b1_after.exists(), "--ignored or test launched for bin1 after SIGTERM")
+            self.assertFalse(b2_launched.exists(), "queued bin2 launched after SIGTERM")
+            s = json.loads(summary_path.read_text())
+            self.assertEqual((s["binaries_run"], s["not_run"], s["tests_passed"], s["tests_failed"]), (2, 2, 0, 0))
+        finally:
+            os.close(fifo_fd)
+            if runner.poll() is None:
+                _cleanup_pids(runner.pid)
+                try:
+                    runner.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            _cleanup_pids(*pids)
+
+    def test_sigterm_during_alone_end_to_end_kills_group_and_starts_no_further_alone(self):
+        # Interrupt the real runner on main thread during alone_units with a live grandchild
+        # and a second alone test queued behind it.
+        fifo = self.d / "alone_ready.fifo"
+        os.mkfifo(fifo)
+        a2_launched = self.d / "a2_launched"
+        par = fake_libtest(self.d, "par", {"p1": "ok"})
+        solo = program(
+            self.d,
+            "solo",
+            f'''if [ "$1" = --list ]; then
+  [ "$4" = --ignored ] && exit 0
+  printf 'a1: test\\na2: test\\n'
+  exit 0
+fi
+[ "$1" = --exact ] || exit 64
+if [ "$2" = a2 ]; then
+  : > "{a2_launched}"
+  exit 0
+fi
+sleep 60 &
+gpid=$!
+printf '%s %s\\n' "$$" "$gpid" > "{fifo}"
+wait "$gpid"
+''',
+        )
+        artifacts = self.d / "artifacts.json"
+        artifacts.write_text(
+            "\n".join([
+                artifact("p", "par", "test", par, str(self.d)),
+                artifact("p", "solo", "test", solo, str(self.d)),
+                json.dumps({"reason": "build-finished", "success": True}),
+            ])
+            + "\n"
+        )
+        known = self.d / "known"
+        known.write_text("alone p/solo a1 timing budget\nalone p/solo a2 timing budget\n")
+        summary_path = self.d / "summary.json"
+        fifo_fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        pids: list[int] = []
+        runner = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                str(RUNNER),
+                "--artifacts",
+                str(artifacts),
+                "--root",
+                str(self.d),
+                "--known",
+                str(known),
+                "--jobs",
+                "2",
+                "--timeout",
+                "120",
+                "--log-dir",
+                str(self.d / "logs"),
+                "--summary",
+                str(summary_path),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            line = _read_fifo_line(fifo_fd, timeout=10.0)
+            pids = [int(tok) for tok in line.split()]
+            self.assertEqual(len(pids), 2, line)
+            for pid in pids:
+                os.kill(pid, 0)
+            runner.terminate()
+            try:
+                out, err = runner.communicate(timeout=15.0)
+            except subprocess.TimeoutExpired:
+                self.fail("runner hung past 15s watchdog after SIGTERM during alone test")
+
+            self.assertEqual(runner.returncode, 2, out + err)
+            self.assertIn("stopped by signal 15", err)
+            for pid in pids:
+                self.assertTrue(_wait_gone(pid, timeout=5.0), f"alone process {pid} survived runner SIGTERM")
+            self.assertFalse(a2_launched.exists(), "queued alone test a2 launched after SIGTERM")
+            s = json.loads(summary_path.read_text())
+            self.assertEqual((s["tests_passed"], s["tests_failed"], s["tests_not_run"]), (1, 0, 2))
+        finally:
+            os.close(fifo_fd)
+            if runner.poll() is None:
+                _cleanup_pids(runner.pid)
+                try:
+                    runner.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            _cleanup_pids(*pids)
+
+    def test_listing_timeout_kills_descendant_without_pipe_hang(self):
+        # A --list child whose descendant inherits stdout/stderr must time out promptly, kill the
+        # entire process group, and never block waiting for pipe EOF.
+        fifo = self.d / "list_timeout.fifo"
+        os.mkfifo(fifo)
+        list_bin = program(
+            self.d,
+            "list_timeout",
+            f'''sleep 60 &
+gpid=$!
+printf 'partial_output: test\\n'
+printf '%s %s\\n' "$$" "$gpid" > "{fifo}"
+wait "$gpid"
+''',
+        )
+        driver_src = f"""
+import json, os, select, signal, sys, time
+from pathlib import Path
+
+sys.path.insert(0, {str(LIB_DIR)!r})
+import test_product_run as tpr
+
+d = Path({str(self.d)!r})
+fifo_fd = os.open({str(fifo)!r}, os.O_RDWR | os.O_NONBLOCK)
+pids = []
+real_popen = tpr.subprocess.Popen
+
+def read_fifo_line(fd, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    buf = bytearray()
+    while True:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("fifo timeout")
+        ready, _, _ = select.select([fd], [], [], rem)
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            continue
+        buf.extend(chunk)
+        if b"\\n" in buf:
+            return buf.split(b"\\n", 1)[0].decode("utf-8")
+
+def wait_gone(pid, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+
+def wrapped_popen(*args, **kwargs):
+    proc = real_popen(*args, **kwargs)
+    line = read_fifo_line(fifo_fd, timeout=10.0)
+    pids.extend(int(tok) for tok in line.split())
+    return proc
+
+tpr.LIST_TIMEOUT_S = 0.25
+tpr.subprocess.Popen = wrapped_popen
+t0 = time.monotonic()
+try:
+    b = tpr.Binary("p", "0.1.0", "list_timeout", "test", {list_bin!r}, str(d))
+    plan = tpr.plan_binary(b, {{}})
+    elapsed = time.monotonic() - t0
+    assert plan.tests == [], plan
+    assert "timed out" in plan.reason, plan
+    assert elapsed < 5.0, f"listing timeout blocked on inherited fd: {{elapsed:.2f}}s"
+    assert len(pids) == 2, pids
+    for pid in pids:
+        assert wait_gone(pid), f"--list timeout descendant {{pid}} survived"
+finally:
+    tpr.subprocess.Popen = real_popen
+    os.close(fifo_fd)
+    for pid in pids:
+        for fn in (os.killpg, os.kill):
+            try:
+                fn(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+print(json.dumps({{"ok": True, "pids": pids, "elapsed": round(elapsed, 3)}}))
+"""
+        r = self._run_driver("driver_list_timeout.py", driver_src, timeout=15.0)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(r.stdout.strip())
+        self.assertTrue(data["ok"])
+        for pid in data["pids"]:
+            self.assertTrue(_wait_gone(pid, timeout=5.0), f"--list timeout descendant {pid} survived")
 
 
 if __name__ == "__main__":

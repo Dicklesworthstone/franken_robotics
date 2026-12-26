@@ -22,12 +22,38 @@ E2E_DRY_RUN=1 preview
 # shellcheck source=scripts/e2e/gates_recordable.sh
 source "$script"
 scratch="$(mktemp -d "$(frob_scratch_dir frob-recordable-reader.XXXXXXXX)")"
+[[ $(_e2e_read_header_key "$script" plants) == missing-tier,empty-controls,wrong-seed ]]
+
+# Only test the transcript reader here. These inputs are never tier receipts.
+probes="$scratch/registration.stdout"
+{
+    printf 'plant\tGATE-GAUNT-01\tmissing-tier\tcaught\tmissing or invalid tier\n'
+    printf 'plant\tGATE-GAUNT-01\tempty-controls\tcaught\tempty controls\n'
+    printf 'plant\tGATE-GAUNT-01\twrong-seed\tcaught\tNC-0001 seeded by another gate GATE-GAUNT-05\n'
+    printf 'test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+} > "$probes"
+[[ $(registration_rejection "$probes" missing-tier) == "missing or invalid tier" ]]
+[[ $(registration_rejection "$probes" empty-controls) == "empty controls" ]]
+[[ $(registration_rejection "$probes" wrong-seed) == "NC-0001 seeded by another gate GATE-GAUNT-05" ]]
+if registration_rejection "$probes" unknown; then
+    printf 'accepted an undeclared registration plant\n' >&2
+    exit 1
+fi
+for change in '1d' '2p' '1s/01/02/' '3s/caught/missed/' '3s/05/01/' \
+              '2s/$/ extra/' '4d' '4s/5 passed/0 passed/' '4s/0 failed/1 failed/'; do
+    sed "$change" "$probes" > "$scratch/bad.stdout"
+    if registration_rejection "$scratch/bad.stdout" missing-tier; then
+        printf 'credited a plant from invalid registration output (%s)\n' "$change" >&2
+        exit 1
+    fi
+done
+
 table="$scratch/table.tsv"
 printf 'gate\tM1\tGATE-TEST-01\tG1:host\tNC-2001=runnable,NC-2002=not-yet-due,NC-2003=runnable\n' > "$table"
 
 sample() {
     local variant=$1 file="$scratch/$1.input" hash
-    python3 -B - "$variant" >"$file" <<'PY'
+    python3 -B -c '
 import json
 import sys
 
@@ -71,12 +97,12 @@ elif variant == "partial":
 elif variant == "float-seed":
     doc["seed"] = 42.0
 elif variant == "duplicate-field":
-    print('{"seed":0,' + json.dumps(doc, sort_keys=True, separators=(",", ":"))[1:])
+    print("{\"seed\":0," + json.dumps(doc, sort_keys=True, separators=(",", ":"))[1:])
     sys.exit(0)
 elif variant != "valid":
     sys.exit("unknown reader test input")
 print(json.dumps(doc, sort_keys=True, separators=(",", ":")))
-PY
+' "$variant" > "$file" || return 1
     hash="$(b3sum --num-threads 1 --no-names "$file")"
     cp "$file" "$scratch/$hash.json"
     printf '%s\n' "$scratch/$hash.json"

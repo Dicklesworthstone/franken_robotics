@@ -73,6 +73,28 @@ class RowFilter(unittest.TestCase):
         ]
         self.assertEqual([m["pd_id"] for m in es.roll_in_class(rows, 37.0, 38.5, 20)], [10, 11, 18])
 
+    def test_nonpositive_input_rate_or_pan_capacity_is_flagged_and_not_credible(self):
+        for bad_kw in (0, -5):
+            n = es.normalize(row(19, bad_kw, pans=None))
+            self.assertIsNone(n["input_kw"])
+            self.assertIn("input_rate_impossible", n["flags"])
+            self.assertFalse(es.credible(n))
+        bad_pans = es.normalize(row(20, 37.2, pans=0))
+        self.assertIsNone(bad_pans["pans"])
+        self.assertIn("pan_capacity_impossible", bad_pans["flags"])
+        with self.assertRaises(ValueError):
+            es.compare(
+                {
+                    "energyStarPdId": 19, "pans": 20, "frozenAt": "2026-12-11T00:00:00Z",
+                    "run": {"ratedW": 37200.0}, "twin": {"wasmSha256": "0" * 64},
+                    "prediction": {"convection": {"preheatS": 90.0, "idleKw": 1.8, "preheatKwh": 0.8},
+                                   "steam": {"preheatS": 120.0, "idleKw": 1.5}},
+                },
+                [row(19, 0, pans=20)],
+                37.0,
+                38.5,
+            )
+
 
 class Comparison(unittest.TestCase):
     def prediction(self, rated_w=37200.0, pans=20):

@@ -369,6 +369,13 @@ class ConstantTwistComparisonTests(unittest.TestCase):
         # 100 windows, 40 wins: 2 * P(X <= 40), X ~ Bin(100, 1/2).
         self.assertAlmostEqual(eye.sign_test(40, 60), 2 * sum(math.comb(100, k) for k in range(41)) / 2**100, places=15)
         self.assertAlmostEqual(eye.sign_test(40, 60), .056887933640980, places=12)
+        # Large batches (> 1024 windows, e.g. 3 robots x 36 windows x 10 seeds = 1080) must not overflow float.
+        self.assertEqual(eye.sign_test(540, 540), 1.)
+        p_1080 = eye.sign_test(580, 500)
+        self.assertTrue(math.isfinite(p_1080) and 0.01 < p_1080 < 0.02)
+        p_2000 = eye.sign_test(1050, 950)
+        # Exact normal approx: z = (1050 - 1000 - 0.5) / sqrt(500) = 2.2137 -> two-sided p ~= 0.02685.
+        self.assertAlmostEqual(p_2000, 0.02684, places=3)
 
     def test_clopper_pearson_interval(self):
         low, high = eye.clopper_pearson(0, 10)
@@ -381,8 +388,21 @@ class ConstantTwistComparisonTests(unittest.TestCase):
         self.assertAlmostEqual(low, .187086, places=6)
         self.assertAlmostEqual(high, .812914, places=6)
         self.assertEqual(eye.clopper_pearson(0, 0), [0., 1.])
+        # Large batches (> 1000 windows) stay exact and fast without integer-to-float overflow.
+        low, high = eye.clopper_pearson(540, 1080)
+        self.assertAlmostEqual(low, 0.46974, places=4)
+        self.assertAlmostEqual(high, 0.53026, places=4)
+        low, high = eye.clopper_pearson(0, 2000)
+        self.assertEqual(low, 0.)
+        self.assertAlmostEqual(high, 1 - .025 ** (1 / 2000), places=10)
+        low, high = eye.clopper_pearson(2000, 2000)
+        self.assertAlmostEqual(low, .025 ** (1 / 2000), places=10)
+        self.assertEqual(high, 1.)
         with self.assertRaises(ValueError):
             eye.clopper_pearson(3, 2)
+        for bad_alpha in (0., 1., -0.05, math.nan, math.inf, True):
+            with self.subTest(alpha=bad_alpha), self.assertRaises(ValueError):
+                eye.clopper_pearson(5, 10, alpha=bad_alpha)
 
     def test_motion_strata_of_hand_built_futures(self):
         t = np.arange(1, 65) * .1

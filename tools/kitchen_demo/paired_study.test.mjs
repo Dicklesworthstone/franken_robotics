@@ -221,6 +221,11 @@ test('the exact sign test matches hand-computed binomial tails', () => {
   // A large n stays finite and agrees with the normal approximation's order of magnitude.
   const big = signTest([...Array(900).fill(1), ...Array(100).fill(-1)]);
   assert(big.p > 0 && big.p < 1e-100);
+  // Non-finite inputs or invalid tie tolerances must not silently tally as negative differences.
+  assert.throws(() => signTest([1, Number.NaN, -1]), RangeError);
+  assert.throws(() => signTest([1, Number.POSITIVE_INFINITY]), RangeError);
+  assert.throws(() => signTest([1, -1], Number.NaN), RangeError);
+  assert.throws(() => signTest([1, -1], -1e-9), RangeError);
 });
 
 test('the paired bootstrap is reproducible by seed and brackets the sample mean', () => {

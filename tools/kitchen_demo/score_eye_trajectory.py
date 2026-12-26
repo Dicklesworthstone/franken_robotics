@@ -323,30 +323,86 @@ def paired(row):
     return out
 
 
+def _betainc_cf(a, b, x):
+    """Modified Lentz continued fraction for I_x(a, b) where x < (a + 1) / (a + b + 2)."""
+    qab, qap, qam = a + b, a + 1., a - 1.
+    tiny = 1e-300
+    c = 1.
+    d = 1. - qab * x / qap
+    if abs(d) < tiny:
+        d = tiny
+    d = 1. / d
+    h = d
+    for m in range(1, 2000):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1. + aa * d
+        if abs(d) < tiny:
+            d = tiny
+        c = 1. + aa / c
+        if abs(c) < tiny:
+            c = tiny
+        d = 1. / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1. + aa * d
+        if abs(d) < tiny:
+            d = tiny
+        c = 1. + aa / c
+        if abs(c) < tiny:
+            c = tiny
+        d = 1. / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.) <= 1e-15:
+            break
+    return h
+
+
+def _regularized_beta(a, b, x):
+    """Regularized incomplete beta function I_x(a, b) via log-gamma + Lentz CF (no int->float overflow)."""
+    if x <= 0.:
+        return 0.
+    if x >= 1.:
+        return 1.
+    log_bt = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+              + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.) / (a + b + 2.):
+        return min(1., max(0., math.exp(log_bt) * _betainc_cf(a, b, x) / a))
+    return min(1., max(0., 1. - math.exp(log_bt) * _betainc_cf(b, a, 1. - x) / b))
+
+
 def sign_test(wins, losses):
     """Exact two-sided binomial sign test of wins against losses at p = 1/2 (ties excluded)."""
     n = integer(wins) + integer(losses)
     if n == 0:
         return 1.
-    tail = sum(math.comb(n, k) for k in range(min(wins, losses) + 1))
-    return min(1., 2 * tail / 2**n)
+    k = min(wins, losses)
+    if n <= 1000:
+        tail = sum(math.comb(n, j) for j in range(k + 1))
+        return min(1., 2 * tail / 2**n)
+    # For n > 1000, 2**n overflows float; P(Bin(n, 0.5) <= k) = I_0.5(n - k, k + 1).
+    return min(1., 2. * _regularized_beta(float(n - k), float(k + 1), .5))
 
 
 def clopper_pearson(k, n, alpha=.05):
     """Exact (Clopper-Pearson) two-sided confidence interval for a binomial proportion k / n."""
-    require(0 <= integer(k) <= integer(n) <= 1000, "expected 0 <= k <= n <= 1000")
+    alpha = scalar(alpha)
+    require(0. < alpha < 1., "expected 0 < alpha < 1")
+    require(0 <= integer(k) <= integer(n), "expected 0 <= k <= n")
     if n == 0:
         return [0., 1.]
 
-    def upper_tail(p):  # P(X >= k)
-        return sum(math.comb(n, j) * p**j * (1 - p)**(n - j) for j in range(k, n + 1))
+    # P(Bin(n, p) >= k) = I_p(k, n - k + 1); P(Bin(n, p) <= k) = I_{1-p}(n - k, k + 1).
+    def upper_tail(p):
+        return _regularized_beta(float(k), float(n - k + 1), p)
 
-    def lower_tail(p):  # P(X <= k)
-        return sum(math.comb(n, j) * p**j * (1 - p)**(n - j) for j in range(k + 1))
+    def lower_tail(p):
+        return _regularized_beta(float(n - k), float(k + 1), 1. - p)
 
     def solve(f, increasing):
         lo, hi = 0., 1.
-        for _ in range(200):
+        for _ in range(100):
             mid = .5 * (lo + hi)
             if (f(mid) < alpha / 2) == increasing:
                 lo = mid

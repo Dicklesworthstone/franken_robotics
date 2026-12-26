@@ -103,8 +103,10 @@ export function rng(seed) {
 
 /** Exact two-sided binomial sign test; differences within `tie` of zero are dropped. */
 export function signTest(diffs, tie = 0) {
+  if (!nonnegative(tie)) throw new RangeError('signTest requires a finite nonnegative tie tolerance');
   let positive = 0, negative = 0, ties = 0;
   for (const d of diffs) {
+    if (!finite(d)) throw new RangeError('signTest requires finite differences');
     if (Math.abs(d) <= tie) ties++;
     else if (d > 0) positive++;
     else negative++;

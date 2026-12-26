@@ -60,11 +60,17 @@ def normalize(row: dict) -> dict:
     """The row's oven class, rating, pan count and measured quantities, with every defect it carries."""
     flags: list[str] = []
     kw = number(row.get("input_rate_kw"))
-    if kw is not None and kw > WATTS_TYPED_AS_KW:
+    if kw is not None and kw <= 0.0:
+        flags.append("input_rate_impossible")
+        kw = None
+    elif kw is not None and kw > WATTS_TYPED_AS_KW:
         kw /= 1000.0
         flags.append("input_rate_in_watts")
     pans = number(row.get("half_size_and_full_size_steam_pan_capacity"))
-    if kw is not None and pans and kw / pans < MIN_KW_PER_PAN:
+    if pans is not None and pans <= 0.0:
+        flags.append("pan_capacity_impossible")
+        pans = None
+    if kw is not None and pans is not None and kw / pans < MIN_KW_PER_PAN:
         flags.append("input_rate_below_pan_load")
     values = {name: number(row.get(column)) for name, column in QUANTITIES.items()}
     for name in ("convection_preheat_min", "steam_preheat_min"):
@@ -72,9 +78,10 @@ def normalize(row: dict) -> dict:
         if v is not None and not 0.0 < v <= MAX_PREHEAT_MIN:
             flags.append(name + "_impossible")
             values[name] = None
+    upper_kw = kw if kw is not None else math.inf
     for name in ("convection_idle_kw", "steam_idle_kw", "convection_preheat_kwh"):
         v = values[name]
-        if v is not None and not 0.0 < v < (kw if kw else math.inf):
+        if v is not None and not 0.0 < v < upper_kw:
             flags.append(name + "_impossible")
             values[name] = None
     return {
@@ -93,7 +100,7 @@ def normalize(row: dict) -> dict:
 
 
 def credible(n: dict) -> bool:
-    return n["input_kw"] is not None and "input_rate_below_pan_load" not in n["flags"]
+    return n["input_kw"] is not None and n["input_kw"] > 0.0 and "input_rate_below_pan_load" not in n["flags"]
 
 
 def roll_in_class(rows: list[dict], kw_low: float, kw_high: float, pans: float) -> list[dict]:
@@ -144,7 +151,7 @@ def compare(prediction: dict, rows: list[dict], kw_low: float, kw_high: float) -
     if len(chosen) != 1:
         raise ValueError(f"ENERGY STAR id {pd_id} matches {len(chosen)} rows")
     row = chosen[0]
-    if abs(row["input_kw"] * 1000.0 - prediction["run"]["ratedW"]) > 1e-6 or row["pans"] != pans:
+    if row["input_kw"] is None or abs(row["input_kw"] * 1000.0 - prediction["run"]["ratedW"]) > 1e-6 or row["pans"] != pans:
         raise ValueError(f"the twin ran at {prediction['run']['ratedW']} W, {pans} pans; the row lists "
                          f"{row['input_kw']} kW, {row['pans']} pans")
     members = roll_in_class(rows, kw_low, kw_high, pans)

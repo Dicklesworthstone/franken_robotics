@@ -178,7 +178,9 @@ export const MIN_PANEL_PAIRS = 5;
 
 export function band(sample: readonly number[]): Band {
   const p10 = quantile(sample, 0.1), p50 = quantile(sample, 0.5), p90 = quantile(sample, 0.9);
-  return { p10, p50, p90, n: sample.filter(Number.isFinite).length, relativeWidth: (p90 - p10) / Math.abs(p50) };
+  const spread = p90 - p10;
+  const relativeWidth = spread === 0 ? 0 : spread / Math.abs(p50);
+  return { p10, p50, p90, n: sample.filter(Number.isFinite).length, relativeWidth };
 }
 
 /**

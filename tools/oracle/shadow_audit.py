@@ -401,7 +401,11 @@ def run_shadow_audit(
         gdoc = tomllib.loads(gates_file.read_text(encoding="utf-8"))
         for g in gdoc.get("gate", []):
             gate_total += 1
-            if g.get("status") == "pass":
+            parts = g.get("part")
+            if isinstance(parts, list) and parts:
+                if any(isinstance(p, dict) and p.get("status") == "pass" for p in parts):
+                    gate_pass_count += 1
+            elif g.get("status") == "pass":
                 gate_pass_count += 1
 
     errors: List[str] = []

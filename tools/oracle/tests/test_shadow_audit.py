@@ -91,6 +91,51 @@ class ShadowAuditTests(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertTrue(any("empty-control-history" in e for e in res["errors"]))
 
+    def test_m0_certified_counts_passing_gate_parts_and_rejects_all_not_run(self) -> None:
+        nonempty_ch = self.tmp / "control_history.ndjson"
+        nonempty_ch.write_text('{"control":"NC-0001","outcome":"caught"}\n', encoding="utf-8")
+
+        passing_gates = self.tmp / "gates_pass.toml"
+        passing_gates.write_text(
+            '[[gate]]\n'
+            'id = "GATE-TEST-01"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "pass"\n'
+            '[[gate.part]]\n'
+            'milestone = "M2"\n'
+            'status = "not-run"\n',
+            encoding="utf-8",
+        )
+        ok_res = shadow_audit.run_shadow_audit(
+            self.repo_root,
+            control_history_path=nonempty_ch,
+            gates_toml_path=passing_gates,
+            require_certified_m0=True,
+        )
+        self.assertTrue(ok_res["ok"], f"unexpected errors: {ok_res['errors']}")
+        self.assertEqual(ok_res["gates_total"], 1)
+        self.assertEqual(ok_res["gates_pass"], 1)
+
+        not_run_gates = self.tmp / "gates_not_run.toml"
+        not_run_gates.write_text(
+            '[[gate]]\n'
+            'id = "GATE-TEST-01"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "not-run"\n',
+            encoding="utf-8",
+        )
+        bad_res = shadow_audit.run_shadow_audit(
+            self.repo_root,
+            control_history_path=nonempty_ch,
+            gates_toml_path=not_run_gates,
+            require_certified_m0=True,
+        )
+        self.assertFalse(bad_res["ok"])
+        self.assertEqual(bad_res["gates_pass"], 0)
+        self.assertTrue(any("zero-passing-gates" in e for e in bad_res["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -315,6 +315,27 @@ test("plain capture measures pair and fresh-session WebGL2 replay before publica
   assert.equal(saved.clips[0].frames.length, 4);
   assert.equal(saved.identity.seed, highSeed);
   assert.deepEqual(saved.clips[0].timestamps_ms, stamps);
+});
+
+test("an occupied capture path refuses before loading the renderer", async t => {
+  const { node, row } = await pinnedCapture();
+  if (!node) return t.skip("requires the project's pinned Chromium and Node binaries");
+  const root = await mkdtemp(join(tmpdir(), "frob-occupied-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "capture.json"), link = join(root, "dangling");
+  await writeFile(file, "published");
+  await symlink("missing", link);
+  const binary = resolveLockedBinary(DEFAULT_REPO_ROOT, row);
+  // A retry must be cheap even when the rendering dependencies are offline.
+  const env = { ...process.env, RENDERSET_PLAYWRIGHT: join(root, "missing.mjs") };
+  for (const out of [root, file, link]) {
+    await assert.rejects(promisify(execFile)(node, [captureCli, "--plan", plan, "--binary", binary,
+      "--sha256", row.binary_sha256, "--three", root, "--out", out], { env, timeout: 30000 }),
+      error => error.code === 1 && !error.stdout && /EEXIST/.test(error.stderr));
+  }
+  assert.deepEqual((await readdir(root)).sort(), ["capture.json", "dangling"]);
+  assert.equal(await readFile(file, "utf8"), "published");
+  assert.equal(await readlink(link), "missing");
 });
 
 test("CLI records both pairs and replays every base frame in a new browser", {

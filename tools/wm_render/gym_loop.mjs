@@ -421,6 +421,7 @@ async function runGymSession(opts, scratchDir, ipc) {
   }
   if (opts.mode === 'synthetic') assert.equal(desc.latent_dim, opts.latentDim);
   const isBadas3 = opts.mode === 'nexar-hf' && desc.model_type === 'badas3';
+  const scalarHeads = opts.mode === 'nexar-hf' && !isBadas3 && desc.heads?.length > 0;
   const numFrames = isBadas3 ? desc.input.num_frames : FEATURE_FRAMES;
   const width = isBadas3 ? desc.input.width : 256;
   const height = isBadas3 ? desc.input.height : 144;
@@ -488,9 +489,9 @@ async function runGymSession(opts, scratchDir, ipc) {
         job: 'infer',
         job_id: `gym_tick_${tick}`,
         inputs: [{ name: npyName, blake3: npyB3 }],
-        // Control uses the inline predictions. Each requested encoder tap
-        // would persist another full activation array until the rollout ends.
-        params: { seed: tick + 1, tap_layers: [] },
+        // Control only uses inline speed and risk. Retaining every head or
+        // activation file here would grow scratch throughout the rollout.
+        params: { seed: tick + 1, tap_layers: [], ...(scalarHeads && { head_sidecars: false }) },
       }, isBadas3 ? 'badas3' : opts.mode);
       assert.equal(wmResp.device, desc.device, 'inference device changed');
       fs.rmSync(npyPath, { force: true });

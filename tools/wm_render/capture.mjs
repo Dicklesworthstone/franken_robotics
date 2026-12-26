@@ -581,8 +581,15 @@ export async function captureSet({ plan, three, binary, sha256, out }) {
       planned.set(variant.clip, JSON.parse(await readFile(resolve(dirname(planPath), variant.clip), "utf8")));
   }
   const clips = expandPairs(specification, base, planned);
-  const { chromium } = await import(process.env.RENDERSET_PLAYWRIGHT || "playwright");
   const destination = resolve(out);
+  // Refuse retries before rendering or staging any bytes. Keep the exclusive
+  // mkdir at publication too, in case another writer wins during capture.
+  const occupied = await lstat(destination).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (occupied) throw Object.assign(new Error(`EEXIST: capture output already exists: ${destination}`),
+    { code: "EEXIST", path: destination });
+  const { chromium } = await import(process.env.RENDERSET_PLAYWRIGHT || "playwright");
   const staging = await mkdtemp(join(dirname(destination), ".frob-render-"));
   let work;
   try {

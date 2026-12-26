@@ -1086,14 +1086,14 @@ def run_nexar_hf(
     rank1 = edit is not None and "mode" in edit
     rank1_apply = None
     if edit is not None:
+        if edit["tap"] not in capabilities["write"]:
+            raise WorkerError("unsupported-edit", "tap is not declared readable and writable")
+        if edit["tap"] not in named:
+            raise WorkerError("worker-error", "requested write tap layer is unavailable")
         if rank1:
-            if edit["tap"] not in named:
-                raise WorkerError("worker-error", "requested write tap layer is unavailable")
             if is_badas3 and edit["tap"] not in _badas3_tap_names(model):
                 raise WorkerError("invalid-request", "requested tap is not a declared BADAS3 write tap")
             rank1_apply = _rank1_edit_fn(edit, edit_direction)
-        elif edit["tap"] not in capabilities["write"]:
-            raise WorkerError("unsupported-edit", "tap is not declared readable and writable")
         if edit["tap"] not in hook_layers:
             hook_layers.append(edit["tap"])
     readable = set(capabilities["read"])

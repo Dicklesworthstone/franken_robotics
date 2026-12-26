@@ -262,6 +262,50 @@ class ActivationEditTests(unittest.TestCase):
         self.assertEqual(description["taps"]["write"], ["tap"])
         self.assertEqual(self.session.handle(self.job("declared"))["speed_mps"], 6.0)
 
+    def test_rank1_edit_enforces_declared_write_tap_capabilities(self):
+        def rank1_job(job_id: str, *, tap: str = "tap", tap_layers=None):
+            return {
+                "schema": WORKER.SCHEMA,
+                "job": "infer-edit",
+                "job_id": job_id,
+                "inputs": [self.frames],
+                "params": {
+                    "seed": 7,
+                    "tap_layers": ["tap"] if tap_layers is None else tap_layers,
+                    "edit": {"tap": tap, "mode": "add", "direction": [1.0, 0.0], "scale": 10.0, "bias": 0.0},
+                },
+            }
+
+        # Positive control: declared readable & writable tap succeeds with rank-1 add.
+        # Baseline frames [[1, 2]] -> speed_mps = 1 * 2 = 2.0; +10 on coord 0 -> (1 + 10) * 2 = 22.0.
+        declared = self.session.handle(rank1_job("rank1-declared"))
+        self.assertEqual(declared["speed_mps"], 22.0)
+        self.assert_no_hooks()
+
+        # Negative controls: undeclared internal module, read-only tap, or empty write list must refuse.
+        original = copy.deepcopy(self.model.capabilities)
+        try:
+            with self.assertRaises(WORKER.WorkerError) as undeclared:
+                self.session.handle(rank1_job("rank1-undeclared-module", tap="downstream", tap_layers=[]))
+            self.assertEqual(undeclared.exception.status, "unsupported-edit")
+            self.assert_no_hooks()
+            self.assertFalse(list(self.scratch.glob("rank1-undeclared-module.*")))
+
+            for index, capabilities in enumerate((
+                {},
+                {"read": ["tap"]},
+                {"read": ["tap"], "write": []},
+                {"read": ["downstream"], "write": ["tap"]},
+            )):
+                self.model.capabilities = capabilities
+                with self.subTest(capabilities=capabilities), self.assertRaises(WORKER.WorkerError) as caught:
+                    self.session.handle(rank1_job(f"rank1-disallowed-{index}", tap="tap", tap_layers=[]))
+                self.assertEqual(caught.exception.status, "unsupported-edit")
+                self.assert_no_hooks()
+                self.assertFalse(list(self.scratch.glob(f"rank1-disallowed-{index}.*")))
+        finally:
+            self.model.capabilities = original
+
     def test_edit_unfired_tap_and_forward_failure_publish_no_outputs_and_remove_hooks(self):
         self.model.skip_tap = True
         with self.assertRaises(WORKER.WorkerError):

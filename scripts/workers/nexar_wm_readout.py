@@ -235,7 +235,10 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
         baseline = response_tap(case.get("baseline"), "infer")
         if not _bit_equal(baseline, captured_tap(capture_row)):
             raise ReadoutError("campaign readout baseline differs from the captured raw tap")
-        case_arms, arm_observations = [case, *case["control_arms"]], [primary, *controls]
+        control_arms = case.get("control_arms", [])
+        if not isinstance(control_arms, list):
+            raise ReadoutError("readout control arms must be a list")
+        case_arms, arm_observations = [case, *control_arms], [primary, *controls]
         if len(case_arms) != arms or len(arm_observations) != arms:
             raise ReadoutError("readout control inventory differs from the fitted arms")
         for arm_index, (arm, observation) in enumerate(zip(case_arms, arm_observations, strict=True)):

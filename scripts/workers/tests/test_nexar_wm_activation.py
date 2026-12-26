@@ -56,9 +56,9 @@ class ActivationTests(unittest.TestCase):
     def setUp(self):
         self.make_fixture()
 
-    def make_fixture(self, alpha=1., first=None, second=None, capture_rows=(4, 2, 3)):
+    def make_fixture(self, alpha=1., first=None, second=None, capture_rows=(4, 2, 3), *, invocation=0):
         self.alpha = alpha
-        self.selection = {"output_path": [], "invocation": 0}
+        self.selection = {"output_path": [], "invocation": invocation}
         raw = np.asarray([
             [[-2., -1.], [-2., 1.]], [[2., -1.], [2., 1.]],
             [[3., 1.], [3., 3.]], [[4., 2.], [4., 4.]],
@@ -605,6 +605,36 @@ class ActivationTests(unittest.TestCase):
         with patch.object(activation, "MAX_AFFINE_WORK", 48):
             with self.assertRaisesRegex(activation.ActivationError, "operation bound"):
                 self.collect()
+
+    def test_null_selection_raises_activation_error_and_max_invocation_boundary_matches_fit(self):
+        # fitted.selection is legitimately None when declared_tap_selection is omitted.
+        self.fitted.selection = None
+        with self.assertRaisesRegex(activation.ActivationError, "invocation selector"):
+            self.collect()
+
+        # 2**31 is the inclusive upper bound accepted by fit/interventions/worker/readout.
+        self.make_fixture(invocation=2**31)
+        result = self.collect()
+        self.assertEqual(len(result["diagnostics"]["affine_max_absolute_error_by_arm"]), 2)
+
+        # Negative control: 2**31 + 1 exceeds the inclusive upper bound and must refuse.
+        self.fitted.selection = {"output_path": [], "invocation": 2**31 + 1}
+        with self.assertRaisesRegex(activation.ActivationError, "invocation selector"):
+            self.collect()
+
+    def test_zero_control_campaign_omitting_control_arms_key_succeeds(self):
+        self.fitted.controls = []
+        self.fitted.control_factors = []
+        for case in self.cases:
+            case.pop("control_arms", None)
+        self.observations = [(primary, []) for primary, _ in self.observations]
+        result = self.collect()
+        self.assertEqual(len(result["diagnostics"]["affine_max_absolute_error_by_arm"]), 1)
+
+        # Negative control: non-list control_arms refuses cleanly with ActivationError.
+        self.cases[0]["control_arms"] = "bad"
+        with self.assertRaisesRegex(activation.ActivationError, "control arms must be a list"):
+            self.collect()
 
     def test_cooperative_checkpoint_cancellation_is_not_swallowed(self):
         class Cancelled(RuntimeError):

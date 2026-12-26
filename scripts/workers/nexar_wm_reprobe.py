@@ -121,6 +121,29 @@ def _svd(center, centered):
     return center, u, singular, vt
 
 
+def _ridge_filter(retained, count, ridge_alpha):
+    """Evaluate s / (s^2 + count * ridge_alpha) with exact power-of-two scaling."""
+    _, s_exp = np.frexp(retained)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
+        if ridge_alpha == 0.0:
+            gain = 1.0 / retained
+        else:
+            _, count_exp = np.frexp(float(count))
+            _, alpha_exp = np.frexp(float(ridge_alpha))
+            penalty_half_exp = (count_exp + alpha_exp + 1) // 2
+            scale_exp = np.maximum(s_exp, penalty_half_exp)
+            s_scaled = np.ldexp(retained, -scale_exp)
+            count_scaled = np.ldexp(float(count), -count_exp)
+            alpha_scaled = np.ldexp(float(ridge_alpha), count_exp - 2 * scale_exp)
+            denom_scaled = s_scaled * s_scaled + count_scaled * alpha_scaled
+            if not np.isfinite(denom_scaled).all() or np.any(denom_scaled <= 0):
+                raise ReprobeError("probe ridge denominator exceeded finite positive bounds")
+            gain = np.ldexp(s_scaled / denom_scaled, -scale_exp)
+    if not np.isfinite(gain).all() or np.any(gain < 0):
+        raise ReprobeError("probe ridge denominator exceeded finite positive bounds")
+    return gain
+
+
 def _ridge_weights(decomposition, centered_targets, ridge_alpha, cutoff):
     _center_value, left, singular, right = decomposition
     keep = singular > cutoff
@@ -128,10 +151,9 @@ def _ridge_weights(decomposition, centered_targets, ridge_alpha, cutoff):
     if not np.any(keep):
         return np.zeros((right.shape[1], centered_targets.shape[1])), 0
     retained = singular[keep]
-    denominator = retained * retained + count * ridge_alpha
-    if not np.isfinite(denominator).all() or np.any(denominator <= 0):
-        raise ReprobeError("probe ridge denominator exceeded finite positive bounds")
-    weights = right[keep].T @ ((retained / denominator)[:, None] * (left[:, keep].T @ centered_targets))
+    gain = _ridge_filter(retained, count, ridge_alpha)
+    with np.errstate(over="ignore", invalid="ignore"):
+        weights = right[keep].T @ (gain[:, None] * (left[:, keep].T @ centered_targets))
     if not np.isfinite(weights).all():
         raise ReprobeError("probe coefficients exceeded finite bounds")
     return weights, int(np.sum(keep))

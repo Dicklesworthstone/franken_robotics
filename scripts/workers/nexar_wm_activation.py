@@ -152,7 +152,9 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
     interchange = method == "interchange"
     if interchange and (split_role != "heldout" or include_tokens):
         raise ActivationError("interchange activation diagnostics require heldout rows without token probes")
-    if type(fitted.selection.get("invocation")) is not int or not 0 <= fitted.selection["invocation"] < 2**31:
+    if (not isinstance(fitted.selection, dict)
+            or type(fitted.selection.get("invocation")) is not int
+            or not 0 <= fitted.selection["invocation"] <= 2**31):
         raise ActivationError("activation diagnostics require an explicit tap invocation selector")
     if not len(cases) == len(selected) == len(observations) or not cases:
         raise ActivationError("activation cases, selected rows, and observations disagree")
@@ -346,7 +348,10 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
             if any(supplied_anchor.get(key) != source_identity.get(key) for key in ("name", "blake3", "bytes")):
                 raise ActivationError("interchange anchor is not the retained source tap")
             anchor = np.asarray(source, dtype=np.float64)
-        arms = [case, *case["control_arms"]]
+        control_arms = case.get("control_arms", [])
+        if not isinstance(control_arms, list):
+            raise ActivationError("activation control arms must be a list")
+        arms = [case, *control_arms]
         arm_observations = [primary_observation, *control_observations]
         if len(arms) != len(factors) or len(arm_observations) != len(factors):
             raise ActivationError("activation random-control inventory disagrees with the fit")

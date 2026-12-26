@@ -227,6 +227,21 @@ class ProbeRetentionTests(unittest.TestCase):
         for arm in (result["baseline"], result["arms"][0], result["refitted"]["arms"][0]):
             self.assertAlmostEqual(arm["targets"][0]["r2"], 1.)
 
+    def test_large_finite_ridge_alpha_does_not_overflow_denominator(self):
+        result = retention.assess_probe_retention(
+            train_latents=[[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]],
+            train_targets=[1.0, -1.0, 2.0, -2.0],
+            heldout_latents=[[1.0, 0.0], [-1.0, 0.0]],
+            heldout_targets=[1.0, -1.0],
+            edited_heldout_latents=[[[1.0, 0.0]], [[-1.0, 0.0]]],
+            train_groups=["g1", "g1", "g2", "g2"],
+            heldout_groups=["h1", "h1"],
+            ridge_alpha=1e308,
+            arm_names=["primary"],
+        )
+        self.assertAlmostEqual(result["baseline"]["targets"][0]["r2"], 0.0)
+        self.assertAlmostEqual(result["arms"][0]["targets"][0]["r2"], 0.0)
+
     def test_train_and_heldout_group_overlap_is_rejected(self):
         with self.assertRaisesRegex(retention.RetentionError, "overlap"):
             self.assess(heldout_groups=["a", "d", "c"])

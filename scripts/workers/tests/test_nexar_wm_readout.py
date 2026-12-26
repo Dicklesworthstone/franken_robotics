@@ -339,6 +339,19 @@ class ReadoutBindingTests(unittest.TestCase):
                 self.collect()
         self.assertNotIn("worker/capture_0.downstream.npy", self.readout.reads)
 
+    def test_zero_control_campaign_omitting_control_arms_key_succeeds(self):
+        self.fitted.controls = []
+        for case in self.cases:
+            case.pop("control_arms", None)
+        self.observations = [(primary, []) for primary, _ in self.observations]
+        result = self.collect()
+        self.assertEqual(result["edited_selected_latents"].shape, (len(self.cases), 1, 2))
+
+        # Negative control: non-list control_arms refuses cleanly with ReadoutError.
+        self.cases[0]["control_arms"] = "bad"
+        with self.assertRaisesRegex(readout.ReadoutError, "control arms must be a list"):
+            self.collect()
+
     def test_cooperative_cancellation_is_propagated(self):
         class Cancelled(Exception):
             pass

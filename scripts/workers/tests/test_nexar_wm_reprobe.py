@@ -351,6 +351,49 @@ class PooledReprobeTests(unittest.TestCase):
         np.testing.assert_array_equal(self.train, before_train)
         np.testing.assert_array_equal(self.train_y, before_y)
 
+    def test_ridge_weights_survive_extreme_singular_values_and_large_alpha(self):
+        # 1. Large singular values (s ~ 3.16e160): s^2 would overflow without scaling.
+        large = reprobe.assess_pooled_erasure(
+            train_latents=[[1e60, 0.0], [-1e60, 0.0], [2e60, 1.0], [-2e60, -1.0]],
+            train_targets=[1.0, -1.0, 2.0, -2.0],
+            heldout_latents=[[3e60, 0.5], [-3e60, -0.5]],
+            heldout_targets=[3.0, -3.0],
+            u=[[0.0], [1.0]],
+            v=[[0.0], [1.0]],
+            anchor=[0.0, 0.0],
+            scale=[1e-100, 1.0],
+            train_groups=["g1", "g1", "g2", "g2"],
+            heldout_groups=["h1", "h1"],
+            ridge_alpha=1e-6,
+        )
+        self.assertAlmostEqual(large["baseline"]["targets"][0]["r2"], 1.0)
+        self.assertAlmostEqual(large["erased"]["targets"][0]["r2"], 1.0)
+
+        # 2. Small singular values with zero ridge (s ~ 3.16e-165): s^2 would underflow to 0.
+        tiny = reprobe.assess_pooled_erasure(
+            train_latents=[[1e-165, 0.0], [-1e-165, 0.0], [2e-165, 0.0], [-2e-165, 0.0]],
+            train_targets=[1.0, -1.0, 2.0, -2.0],
+            heldout_latents=[[3e-165, 0.0], [-3e-165, 0.0]],
+            heldout_targets=[3.0, -3.0],
+            u=[[0.0], [1.0]],
+            v=[[0.0], [1.0]],
+            anchor=[0.0, 0.0],
+            scale=[1.0, 1.0],
+            train_groups=["g1", "g1", "g2", "g2"],
+            heldout_groups=["h1", "h1"],
+            ridge_alpha=0.0,
+            rank_rtol=1e-200,
+        )
+        self.assertAlmostEqual(tiny["baseline"]["targets"][0]["r2"], 1.0)
+
+        # 3. Extreme finite ridge_alpha (count * ridge_alpha would overflow): shrinks smoothly to mean.
+        heavy = self.assess(ridge_alpha=1e308)
+        self.assertAlmostEqual(heavy["baseline"]["targets"][0]["r2"], 0.0)
+
+        # 4. Negative control: genuinely non-finite 1/s (subnormal singular value at alpha=0) refuses.
+        with self.assertRaisesRegex(reprobe.ReprobeError, "finite"):
+            reprobe._ridge_filter(np.array([1e-320]), 4, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,12 +17,20 @@ mod probe_runner;
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
+#[cfg(not(unix))]
+use std::io::{PipeReader, PipeWriter};
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::net::Shutdown;
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -44,9 +52,9 @@ const PROBE_CHILD_TIMEOUT: Duration = Duration::from_secs(60);
 const PROBE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POST_EOF_REAP_GRACE: Duration = Duration::from_millis(250);
 const PROBE_WAIT_POLL: Duration = Duration::from_millis(5);
+const PROBE_IO_POLL: Duration = Duration::from_millis(25);
 const STDERR_TAIL_CAP: usize = 8 * 1024;
 const STDOUT_LINE_CAP: usize = 16 * 1024;
-const STDOUT_LINE_READ_LIMIT: u64 = (STDOUT_LINE_CAP + 1) as u64;
 const STDOUT_CHANNEL_CAP: usize = 64;
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -335,86 +343,223 @@ impl StderrCapture {
     }
 }
 
+type StdoutLine = Result<String, String>;
+
+#[cfg(unix)]
+type StreamPair = (UnixStream, UnixStream);
+#[cfg(not(unix))]
+type StreamPair = (PipeReader, PipeWriter);
+
+#[derive(Default)]
+struct CustomStreams {
+    stdout: Option<StreamPair>,
+    stderr: Option<StreamPair>,
+}
+
+struct ReaderCancel {
+    stop: Arc<AtomicBool>,
+    #[cfg(unix)]
+    socket: Option<UnixStream>,
+}
+
+impl ReaderCancel {
+    fn new(stop: Arc<AtomicBool>) -> Self {
+        Self {
+            stop,
+            #[cfg(unix)]
+            socket: None,
+        }
+    }
+
+    #[cfg(unix)]
+    fn with_socket(stop: Arc<AtomicBool>, socket: UnixStream) -> Self {
+        Self {
+            stop,
+            socket: Some(socket),
+        }
+    }
+
+    fn trigger(&self) {
+        self.stop.store(true, Ordering::Release);
+        #[cfg(unix)]
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+struct StderrDrainer {
+    eof_rx: Receiver<()>,
+    thread: JoinHandle<()>,
+    cancel: ReaderCancel,
+}
+
+struct StdoutReader {
+    rx: Receiver<StdoutLine>,
+    thread: JoinHandle<()>,
+    cancel: ReaderCancel,
+}
+
+fn join_bounded(thread_slot: &mut Option<JoinHandle<()>>, timeout: Duration) -> bool {
+    let Some(handle) = thread_slot.take() else {
+        return true;
+    };
+    let deadline = Instant::now() + timeout;
+    while !handle.is_finished() {
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        thread::sleep(PROBE_WAIT_POLL.min(deadline.saturating_duration_since(now)));
+    }
+    let _ = handle.join();
+    true
+}
+
+#[cfg(unix)]
+fn make_stream_pair(
+    custom: Option<StreamPair>,
+    stage: &'static str,
+    name: &str,
+) -> Result<(UnixStream, Stdio), TrialFailure> {
+    let (reader, writer) = match custom {
+        Some(pair) => pair,
+        None => UnixStream::pair().map_err(|e| {
+            TrialFailure::HarnessError(format!("stage={stage} create {name} socket pair: {e}"))
+        })?,
+    };
+    reader.set_read_timeout(Some(PROBE_IO_POLL)).map_err(|e| {
+        TrialFailure::HarnessError(format!("stage={stage} set {name} read timeout: {e}"))
+    })?;
+    Ok((reader, Stdio::from(OwnedFd::from(writer))))
+}
+
 fn spawn_stderr_drainer(
     mut stderr: impl Read + Send + 'static,
     state: Arc<Mutex<StderrCapture>>,
-) -> std::io::Result<(Receiver<()>, JoinHandle<()>)> {
+    cancel: ReaderCancel,
+) -> std::io::Result<StderrDrainer> {
     let (eof_tx, eof_rx) = mpsc::sync_channel(1);
-    let handle = thread::Builder::new()
+    let stop = Arc::clone(&cancel.stop);
+    let thread = thread::Builder::new()
         .name("frob-probe-stderr".to_owned())
         .spawn(move || {
             let mut buf = [0u8; 4096];
             loop {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 match stderr.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .push_chunk(&buf[..n]),
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::Interrupted
+                                | std::io::ErrorKind::WouldBlock
+                                | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        continue;
+                    }
                     Err(e) => {
-                        state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .read_error = Some(e.to_string());
+                        if !stop.load(Ordering::Acquire) {
+                            state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .read_error = Some(e.to_string());
+                        }
                         break;
                     }
                 }
             }
             let _ = eof_tx.send(());
         })?;
-    Ok((eof_rx, handle))
+    Ok(StderrDrainer {
+        eof_rx,
+        thread,
+        cancel,
+    })
 }
 
 fn spawn_stdout_reader(
-    stdout: impl Read + Send + 'static,
-) -> std::io::Result<(Receiver<Result<String, String>>, JoinHandle<()>)> {
+    mut stdout: impl Read + Send + 'static,
+    cancel: ReaderCancel,
+) -> std::io::Result<StdoutReader> {
     let (tx, rx) = mpsc::sync_channel(STDOUT_CHANNEL_CAP);
-    let handle = thread::Builder::new()
+    let stop = Arc::clone(&cancel.stop);
+    let thread = thread::Builder::new()
         .name("frob-probe-stdout".to_owned())
         .spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut pending = Vec::new();
             loop {
-                buf.clear();
-                let read_res = reader
-                    .by_ref()
-                    .take(STDOUT_LINE_READ_LIMIT)
-                    .read_until(b'\n', &mut buf);
-                match read_res {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        if buf.len() > STDOUT_LINE_CAP {
-                            let _ = tx
-                                .send(Err(format!("stdout line exceeded {STDOUT_LINE_CAP} bytes")));
-                            break;
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                match stdout.read(&mut chunk) {
+                    Ok(0) => {
+                        if !pending.is_empty() && !stop.load(Ordering::Acquire) {
+                            let preview = String::from_utf8_lossy(&pending);
+                            let _ = tx.send(Err(format!(
+                                "unterminated stdout line `{}` (missing trailing newline)",
+                                preview.trim()
+                            )));
                         }
-                        let line = match String::from_utf8(std::mem::take(&mut buf)) {
-                            Ok(line) => line,
-                            Err(e) => {
-                                let _ = tx.send(Err(format!("stdout invalid UTF-8: {e}")));
-                                break;
+                        break;
+                    }
+                    Ok(n) => {
+                        for &b in &chunk[..n] {
+                            pending.push(b);
+                            if pending.len() > STDOUT_LINE_CAP {
+                                let _ = tx.send(Err(format!(
+                                    "stdout line exceeded {STDOUT_LINE_CAP} bytes"
+                                )));
+                                return;
                             }
-                        };
-                        if tx.send(Ok(line)).is_err() {
-                            break;
+                            if b == b'\n' {
+                                let line = match String::from_utf8(std::mem::take(&mut pending)) {
+                                    Ok(line) => line,
+                                    Err(e) => {
+                                        let _ = tx.send(Err(format!("stdout invalid UTF-8: {e}")));
+                                        return;
+                                    }
+                                };
+                                if tx.send(Ok(line)).is_err() {
+                                    return;
+                                }
+                            }
                         }
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::Interrupted
+                                | std::io::ErrorKind::WouldBlock
+                                | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        continue;
+                    }
                     Err(e) => {
-                        let _ = tx.send(Err(e.to_string()));
+                        if !stop.load(Ordering::Acquire) {
+                            let _ = tx.send(Err(e.to_string()));
+                        }
                         break;
                     }
                 }
             }
         })?;
-    Ok((rx, handle))
+    Ok(StdoutReader { rx, thread, cancel })
 }
 
 fn recv_raw_line(
-    rx: &Receiver<Result<String, String>>,
+    rx: &Receiver<StdoutLine>,
     deadline: Instant,
-) -> Result<Result<String, String>, RecvTimeoutError> {
+) -> Result<StdoutLine, RecvTimeoutError> {
     let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
         return Err(RecvTimeoutError::Timeout);
     };
@@ -427,15 +572,18 @@ fn recv_raw_line(
 struct ProbeChild {
     stage: &'static str,
     child: Option<Child>,
+    exited_status: Option<(ExitStatus, Instant)>,
     reap_failed: bool,
     // Held open until after intentional SIGKILL so wait_for_kill_signal() blocks
     // on stdin EOF rather than exiting cleanly before signal 9 lands.
     stdin: Option<ChildStdin>,
-    stdout_rx: Option<Receiver<Result<String, String>>>,
+    stdout_rx: Option<Receiver<StdoutLine>>,
     stdout_thread: Option<JoinHandle<()>>,
+    stdout_cancel: Option<ReaderCancel>,
     stderr_state: Arc<Mutex<StderrCapture>>,
     stderr_eof_rx: Option<Receiver<()>>,
     stderr_thread: Option<JoinHandle<()>>,
+    stderr_cancel: Option<ReaderCancel>,
     stderr_snapshot: Option<StderrCapture>,
     cleanup_timeout: Duration,
     last_stdout_line: Option<String>,
@@ -447,20 +595,32 @@ impl ProbeChild {
         cmd: &mut Command,
         pipe_stdin: bool,
         cleanup_timeout: Duration,
-        custom_stderr: Option<(PipeReader, PipeWriter)>,
+        streams: CustomStreams,
     ) -> Result<Self, TrialFailure> {
         cmd.stdin(if pipe_stdin {
             Stdio::piped()
         } else {
             Stdio::null()
         });
-        let (custom_reader, custom_writer) = custom_stderr.unzip();
-        cmd.stdout(Stdio::piped())
-            .stderr(custom_writer.map_or_else(Stdio::piped, Stdio::from));
+        #[cfg(unix)]
+        let (stdout_reader_stream, stderr_reader_stream) = {
+            let (out_r, out_stdio) = make_stream_pair(streams.stdout, stage, "stdout")?;
+            let (err_r, err_stdio) = make_stream_pair(streams.stderr, stage, "stderr")?;
+            cmd.stdout(out_stdio).stderr(err_stdio);
+            (out_r, err_r)
+        };
+        #[cfg(not(unix))]
+        let (custom_out_reader, custom_err_reader) = {
+            let (out_r, out_w) = streams.stdout.unzip();
+            let (err_r, err_w) = streams.stderr.unzip();
+            cmd.stdout(out_w.map_or_else(Stdio::piped, Stdio::from))
+                .stderr(err_w.map_or_else(Stdio::piped, Stdio::from));
+            (out_r, err_r)
+        };
         let spawn_res = cmd.spawn();
-        // Drop any custom PipeWriter owned by `cmd` so only the child (and any
-        // caller-held clone) keeps the pipe write-end open.
-        cmd.stderr(Stdio::null());
+        // Drop any configured write-end descriptors retained on `cmd` so EOF
+        // depends strictly on the child (and any external handle kept by a test).
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
         let child = spawn_res
             .map_err(|e| TrialFailure::HarnessError(format!("stage={stage} spawn failed: {e}")))?;
 
@@ -469,60 +629,110 @@ impl ProbeChild {
         let mut probe = Self {
             stage,
             child: Some(child),
+            exited_status: None,
             reap_failed: false,
             stdin: None,
             stdout_rx: None,
             stdout_thread: None,
+            stdout_cancel: None,
             stderr_state: Arc::new(Mutex::new(StderrCapture::default())),
             stderr_eof_rx: None,
             stderr_thread: None,
+            stderr_cancel: None,
             stderr_snapshot: None,
             cleanup_timeout,
             last_stdout_line: None,
         };
 
-        let (stdin, stdout) = {
+        let stdin = {
             let child_ref = probe.child.as_mut().ok_or_else(|| {
                 TrialFailure::HarnessError(format!("stage={stage} child missing"))
             })?;
-            let stdin = if pipe_stdin {
+            if pipe_stdin {
                 Some(child_ref.stdin.take().ok_or_else(|| {
                     TrialFailure::HarnessError(format!("stage={stage} stdin pipe missing"))
                 })?)
             } else {
                 None
-            };
-            let stdout = child_ref.stdout.take().ok_or_else(|| {
-                TrialFailure::HarnessError(format!("stage={stage} stdout pipe missing"))
-            })?;
-            (stdin, stdout)
+            }
         };
         probe.stdin = stdin;
 
-        let (stderr_eof_rx, stderr_thread) = match custom_reader {
-            Some(reader) => spawn_stderr_drainer(reader, Arc::clone(&probe.stderr_state)),
-            None => {
-                let stderr = probe
-                    .child
-                    .as_mut()
-                    .and_then(|c| c.stderr.take())
-                    .ok_or_else(|| {
-                        TrialFailure::HarnessError(format!("stage={stage} stderr pipe missing"))
-                    })?;
-                spawn_stderr_drainer(stderr, Arc::clone(&probe.stderr_state))
+        #[cfg(unix)]
+        let stderr_drainer = {
+            let cancel_sock = stderr_reader_stream.try_clone().map_err(|e| {
+                TrialFailure::HarnessError(format!("stage={stage} clone stderr cancel socket: {e}"))
+            })?;
+            let cancel = ReaderCancel::with_socket(Arc::new(AtomicBool::new(false)), cancel_sock);
+            spawn_stderr_drainer(
+                stderr_reader_stream,
+                Arc::clone(&probe.stderr_state),
+                cancel,
+            )
+        }
+        .map_err(|e| {
+            TrialFailure::HarnessError(format!("stage={stage} spawn stderr drainer thread: {e}"))
+        })?;
+        #[cfg(not(unix))]
+        let stderr_drainer = {
+            let cancel = ReaderCancel::new(Arc::new(AtomicBool::new(false)));
+            match custom_err_reader {
+                Some(reader) => {
+                    spawn_stderr_drainer(reader, Arc::clone(&probe.stderr_state), cancel)
+                }
+                None => {
+                    let stderr = probe
+                        .child
+                        .as_mut()
+                        .and_then(|c| c.stderr.take())
+                        .ok_or_else(|| {
+                            TrialFailure::HarnessError(format!("stage={stage} stderr pipe missing"))
+                        })?;
+                    spawn_stderr_drainer(stderr, Arc::clone(&probe.stderr_state), cancel)
+                }
             }
         }
         .map_err(|e| {
             TrialFailure::HarnessError(format!("stage={stage} spawn stderr drainer thread: {e}"))
         })?;
-        probe.stderr_eof_rx = Some(stderr_eof_rx);
-        probe.stderr_thread = Some(stderr_thread);
+        probe.stderr_eof_rx = Some(stderr_drainer.eof_rx);
+        probe.stderr_thread = Some(stderr_drainer.thread);
+        probe.stderr_cancel = Some(stderr_drainer.cancel);
 
-        let (stdout_rx, stdout_thread) = spawn_stdout_reader(stdout).map_err(|e| {
+        #[cfg(unix)]
+        let stdout_reader = {
+            let cancel_sock = stdout_reader_stream.try_clone().map_err(|e| {
+                TrialFailure::HarnessError(format!("stage={stage} clone stdout cancel socket: {e}"))
+            })?;
+            let cancel = ReaderCancel::with_socket(Arc::new(AtomicBool::new(false)), cancel_sock);
+            spawn_stdout_reader(stdout_reader_stream, cancel)
+        }
+        .map_err(|e| {
             TrialFailure::HarnessError(format!("stage={stage} spawn stdout reader thread: {e}"))
         })?;
-        probe.stdout_rx = Some(stdout_rx);
-        probe.stdout_thread = Some(stdout_thread);
+        #[cfg(not(unix))]
+        let stdout_reader = {
+            let cancel = ReaderCancel::new(Arc::new(AtomicBool::new(false)));
+            match custom_out_reader {
+                Some(reader) => spawn_stdout_reader(reader, cancel),
+                None => {
+                    let stdout = probe
+                        .child
+                        .as_mut()
+                        .and_then(|c| c.stdout.take())
+                        .ok_or_else(|| {
+                            TrialFailure::HarnessError(format!("stage={stage} stdout pipe missing"))
+                        })?;
+                    spawn_stdout_reader(stdout, cancel)
+                }
+            }
+        }
+        .map_err(|e| {
+            TrialFailure::HarnessError(format!("stage={stage} spawn stdout reader thread: {e}"))
+        })?;
+        probe.stdout_rx = Some(stdout_reader.rx);
+        probe.stdout_thread = Some(stdout_reader.thread);
+        probe.stdout_cancel = Some(stdout_reader.cancel);
 
         Ok(probe)
     }
@@ -532,6 +742,9 @@ impl ProbeChild {
     }
 
     fn try_reap_now(&mut self) -> Result<Option<ExitStatus>, String> {
+        if let Some((status, _)) = self.exited_status.take() {
+            return Ok(Some(status));
+        }
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
         };
@@ -601,25 +814,38 @@ impl ProbeChild {
         }
     }
 
-    fn close_stdout(&mut self) {
-        self.stdout_rx = None;
-        let Some(handle) = self.stdout_thread.take() else {
-            return;
-        };
-        let wait_budget = if self.reap_failed {
-            Duration::ZERO
-        } else {
-            self.cleanup_timeout
-        };
-        let deadline = Instant::now() + wait_budget;
-        while !handle.is_finished() {
-            let now = Instant::now();
-            if now >= deadline {
-                return;
-            }
-            thread::sleep(PROBE_WAIT_POLL.min(deadline.saturating_duration_since(now)));
+    fn close_stdout(&mut self) -> bool {
+        if let Some(cancel) = self.stdout_cancel.take() {
+            cancel.trigger();
         }
-        let _ = handle.join();
+        self.stdout_rx = None;
+        let wait_budget = if self.reap_failed {
+            Duration::from_millis(250).min(self.cleanup_timeout)
+        } else {
+            self.cleanup_timeout.max(Duration::from_millis(250))
+        };
+        join_bounded(&mut self.stdout_thread, wait_budget)
+    }
+
+    fn fail_stdout_open_after_exit(&mut self, waiting_for: &str) -> TrialFailure {
+        let exit_info = self.exited_status.take().map_or_else(
+            || "already reaped".to_owned(),
+            |(s, _)| format_exit_status(s),
+        );
+        drop(self.stdin.take());
+        let stdout_joined = self.close_stdout();
+        let reason = if stdout_joined {
+            format!(
+                "child exited while stdout remained open (waiting for {waiting_for} past {} ms cleanup)",
+                self.cleanup_timeout.as_millis()
+            )
+        } else {
+            format!(
+                "child exited while stdout remained open (waiting for {waiting_for} past {} ms cleanup; stdout reader thread still blocked)",
+                self.cleanup_timeout.as_millis()
+            )
+        };
+        self.format_failure(&reason, &exit_info)
     }
 
     fn next_line(
@@ -627,29 +853,61 @@ impl ProbeChild {
         deadline: Instant,
         waiting_for: &str,
     ) -> Result<Option<String>, TrialFailure> {
-        let Some(rx) = self.stdout_rx.as_ref() else {
-            return Ok(None);
-        };
-        match recv_raw_line(rx, deadline) {
-            Ok(Ok(line)) => {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    self.last_stdout_line = Some(trimmed.to_owned());
-                }
-                Ok(Some(line))
+        loop {
+            let Some(rx) = self.stdout_rx.as_ref() else {
+                return Ok(None);
+            };
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(
+                    self.fail_and_abort(&format!("timed out waiting for {waiting_for}"), false)
+                );
             }
-            Ok(Err(err)) => Err(self.fail_and_abort(&format!("read stdout: {err}"), true)),
-            Err(RecvTimeoutError::Disconnected) => {
-                self.stdout_rx = None;
-                if let Some(handle) = self.stdout_thread.take()
-                    && handle.join().is_err()
-                {
-                    return Err(self.fail_and_abort("stdout reader thread panicked", true));
-                }
-                Ok(None)
+            let effective_deadline = match self.exited_status {
+                Some((_, exited_at)) => deadline.min(exited_at + self.cleanup_timeout),
+                None => deadline,
+            };
+            if now >= effective_deadline {
+                return Err(self.fail_stdout_open_after_exit(waiting_for));
             }
-            Err(RecvTimeoutError::Timeout) => {
-                Err(self.fail_and_abort(&format!("timed out waiting for {waiting_for}"), false))
+            let slice_deadline = effective_deadline.min(now + PROBE_IO_POLL);
+            match recv_raw_line(rx, slice_deadline) {
+                Ok(Ok(line)) => {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        self.last_stdout_line = Some(trimmed.to_owned());
+                    }
+                    return Ok(Some(line));
+                }
+                Ok(Err(err)) => {
+                    return Err(self.fail_and_abort(&format!("read stdout: {err}"), true));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.stdout_rx = None;
+                    self.stdout_cancel = None;
+                    if let Some(handle) = self.stdout_thread.take()
+                        && handle.join().is_err()
+                    {
+                        return Err(self.fail_and_abort("stdout reader thread panicked", true));
+                    }
+                    return Ok(None);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.exited_status.is_none() {
+                        match self.try_reap_now() {
+                            Ok(Some(status)) => {
+                                self.exited_status = Some((status, Instant::now()));
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                return Err(self.fail_and_abort(
+                                    &format!("try_wait while waiting for {waiting_for}: {err}"),
+                                    false,
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -658,6 +916,7 @@ impl ProbeChild {
         let state = &self.stderr_state;
         let eof_rx = self.stderr_eof_rx.as_ref();
         let thread_slot = &mut self.stderr_thread;
+        let cancel_slot = &mut self.stderr_cancel;
         let timeout = self.cleanup_timeout;
         self.stderr_snapshot.get_or_insert_with(|| {
             let Some(eof_rx) = eof_rx else {
@@ -667,11 +926,15 @@ impl ProbeChild {
                     .clone();
             };
             let status_err = match eof_rx.recv_timeout(timeout) {
-                Ok(()) => thread_slot
-                    .take()
-                    .and_then(|h| h.join().err())
-                    .map(|_| "stderr drainer thread panicked".to_owned()),
+                Ok(()) => {
+                    *cancel_slot = None;
+                    thread_slot
+                        .take()
+                        .and_then(|h| h.join().err())
+                        .map(|_| "stderr drainer thread panicked".to_owned())
+                }
                 Err(RecvTimeoutError::Disconnected) => {
+                    *cancel_slot = None;
                     let panicked = thread_slot.take().is_some_and(|h| h.join().is_err());
                     Some(if panicked {
                         "stderr drainer thread panicked".to_owned()
@@ -680,11 +943,21 @@ impl ProbeChild {
                     })
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    *thread_slot = None;
-                    Some(format!(
-                        "stderr drainer did not reach EOF within {} ms",
-                        timeout.as_millis()
-                    ))
+                    if let Some(cancel) = cancel_slot.take() {
+                        cancel.trigger();
+                    }
+                    let joined = join_bounded(thread_slot, timeout.max(Duration::from_millis(250)));
+                    Some(if joined {
+                        format!(
+                            "stderr drainer did not reach EOF within {} ms",
+                            timeout.as_millis()
+                        )
+                    } else {
+                        format!(
+                            "stderr drainer did not reach EOF within {} ms (stderr drainer thread still blocked)",
+                            timeout.as_millis()
+                        )
+                    })
                 }
             };
             let mut snap = state
@@ -727,11 +1000,16 @@ impl ProbeChild {
     }
 
     fn fail_and_abort(&mut self, reason: &str, allow_exit_grace: bool) -> TrialFailure {
-        // Drop stdout receiver first so a child blocked on a full pipe / bounded
-        // sync_channel gets EPIPE instead of stalling across the exit-grace window,
-        // while keeping the reader thread handle to join once the child is reaped.
+        // Cancel stdout reader and drop receiver first so a child blocked on a
+        // full stream / bounded sync_channel gets EPIPE instead of stalling across
+        // the exit-grace window, and an inherited writer cannot leak the reader.
+        if let Some(cancel) = self.stdout_cancel.take() {
+            cancel.trigger();
+        }
         self.stdout_rx = None;
-        let exit_info = if self.is_alive() {
+        let exit_info = if let Some((status, _)) = self.exited_status.take() {
+            format_exit_status(status)
+        } else if self.is_alive() {
             if allow_exit_grace {
                 drop(self.stdin.take());
                 match self.try_reap_until(Instant::now() + POST_EOF_REAP_GRACE) {
@@ -749,7 +1027,7 @@ impl ProbeChild {
             "already reaped".to_owned()
         };
         drop(self.stdin.take());
-        self.close_stdout();
+        let _ = self.close_stdout();
         self.format_failure(reason, &exit_info)
     }
 
@@ -801,7 +1079,7 @@ impl ProbeChild {
         let status = match kill_res {
             Ok(ReapStatus::Killed(status)) => status,
             Ok(ReapStatus::AlreadyExited(status)) => {
-                self.close_stdout();
+                let _ = self.close_stdout();
                 return Err(self.format_failure(
                     &format!(
                         "child did not die of SIGKILL: {}",
@@ -811,7 +1089,7 @@ impl ProbeChild {
                 ));
             }
             Err(err) => {
-                self.close_stdout();
+                let _ = self.close_stdout();
                 return Err(self.format_failure(&err, "sigkill-check-failed"));
             }
         };
@@ -820,24 +1098,23 @@ impl ProbeChild {
         while let Some(rx) = self.stdout_rx.as_ref() {
             match recv_raw_line(rx, drain_deadline) {
                 Ok(Ok(line)) => {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        self.last_stdout_line = Some(trimmed.to_owned());
-                        self.close_stdout();
-                        return Err(self.format_failure(
-                            &format!("unexpected post-{marker} stdout line `{trimmed}`"),
-                            &exit_desc,
-                        ));
-                    }
+                    let raw = strip_line_ending(&line);
+                    self.last_stdout_line = Some(raw.to_owned());
+                    let _ = self.close_stdout();
+                    return Err(self.format_failure(
+                        &format!("unexpected post-{marker} stdout line `{raw}`"),
+                        &exit_desc,
+                    ));
                 }
                 Ok(Err(err)) => {
-                    self.close_stdout();
+                    let _ = self.close_stdout();
                     return Err(
                         self.format_failure(&format!("read stdout after kill: {err}"), &exit_desc)
                     );
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.stdout_rx = None;
+                    self.stdout_cancel = None;
                     if let Some(handle) = self.stdout_thread.take()
                         && handle.join().is_err()
                     {
@@ -847,19 +1124,19 @@ impl ProbeChild {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    self.stdout_rx = None;
-                    if let Some(handle) = self.stdout_thread.take()
-                        && handle.is_finished()
-                    {
-                        let _ = handle.join();
-                    }
-                    return Err(self.format_failure(
-                        &format!(
+                    let joined = self.close_stdout();
+                    let reason = if joined {
+                        format!(
                             "stdout did not reach EOF within {} ms after kill",
                             self.cleanup_timeout.as_millis()
-                        ),
-                        &exit_desc,
-                    ));
+                        )
+                    } else {
+                        format!(
+                            "stdout did not reach EOF within {} ms after kill (stdout reader thread still blocked)",
+                            self.cleanup_timeout.as_millis()
+                        )
+                    };
+                    return Err(self.format_failure(&reason, &exit_desc));
                 }
             }
         }
@@ -869,16 +1146,38 @@ impl ProbeChild {
 
 impl Drop for ProbeChild {
     fn drop(&mut self) {
+        if let Some(cancel) = self.stdout_cancel.take() {
+            cancel.trigger();
+        }
         self.stdout_rx = None;
         drop(self.stdin.take());
         if self.is_alive() {
             let _ = self.kill_and_reap(self.cleanup_timeout);
         }
-        self.close_stdout();
+        let _ = self.close_stdout();
         if self.stderr_snapshot.is_none() {
             let _ = self.collect_stderr();
         }
     }
+}
+
+fn strip_line_ending(line: &str) -> &str {
+    let without_lf = line.strip_suffix('\n').unwrap_or(line);
+    without_lf.strip_suffix('\r').unwrap_or(without_lf)
+}
+
+fn is_libtest_preamble(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.is_empty()
+        || trimmed == "running 1 test"
+        || trimmed == "test ledger_kill_probe_child ..."
+}
+
+fn parse_strict_u64(token: &str) -> Option<u64> {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    token.parse::<u64>().ok()
 }
 
 fn is_valid_blake3_hex(s: &str) -> bool {
@@ -892,17 +1191,28 @@ fn is_valid_recovery_report(label: &str) -> bool {
     )
 }
 
-fn parse_ack_line(trimmed: &str) -> Result<Option<u64>, String> {
-    if trimmed == "C" {
-        return Err("malformed C acknowledgement (missing txn index)".to_owned());
+fn parse_begin_line(raw: &str) -> Result<Option<u64>, String> {
+    if raw == "B" {
+        return Err("malformed B marker (missing txn index)".to_owned());
     }
-    let Some(rest) = trimmed.strip_prefix("C ") else {
+    let Some(rest) = raw.strip_prefix("B ") else {
         return Ok(None);
     };
-    rest.trim()
-        .parse::<u64>()
+    parse_strict_u64(rest)
         .map(Some)
-        .map_err(|e| format!("malformed C acknowledgement `{trimmed}`: {e}"))
+        .ok_or_else(|| format!("malformed B marker `{raw}`"))
+}
+
+fn parse_ack_line(raw: &str) -> Result<Option<u64>, String> {
+    if raw == "C" {
+        return Err("malformed C acknowledgement (missing txn index)".to_owned());
+    }
+    let Some(rest) = raw.strip_prefix("C ") else {
+        return Ok(None);
+    };
+    parse_strict_u64(rest)
+        .map(Some)
+        .ok_or_else(|| format!("malformed C acknowledgement `{raw}`"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1085,12 +1395,23 @@ fn verify_prefix_and_chain(
 }
 
 fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64, TrialFailure> {
-    let mut child = ProbeChild::spawn("recover-kill", cmd, true, PROBE_CLEANUP_TIMEOUT, None)?;
+    let mut child = ProbeChild::spawn(
+        "recover-kill",
+        cmd,
+        true,
+        PROBE_CLEANUP_TIMEOUT,
+        CustomStreams::default(),
+    )?;
     let deadline = Instant::now() + timeout;
     while let Some(line) = child.next_line(deadline, "AT_RECOVER")? {
-        let trimmed = line.trim();
-        if trimmed == "AT_RECOVER" || trimmed.starts_with("AT_RECOVER ") {
-            let rest = trimmed.strip_prefix("AT_RECOVER").unwrap_or("").trim();
+        let raw = strip_line_ending(&line);
+        if is_libtest_preamble(raw) {
+            continue;
+        }
+        if raw == "AT_RECOVER" {
+            return Err(child.fail_and_abort("invalid AT_RECOVER report ``", false));
+        }
+        if let Some(rest) = raw.strip_prefix("AT_RECOVER ") {
             if !is_valid_recovery_report(rest) {
                 return Err(
                     child.fail_and_abort(&format!("invalid AT_RECOVER report `{rest}`"), false)
@@ -1098,26 +1419,57 @@ fn kill_recovery_child_with(cmd: &mut Command, timeout: Duration) -> Result<u64,
             }
             return child.kill_for_protocol("AT_RECOVER");
         }
+        return Err(child.fail_and_abort(
+            &format!("unexpected recover-kill stdout line `{raw}`"),
+            !raw.starts_with("AT_RECOVER"),
+        ));
     }
     Err(child.diagnose_unexpected_eof("AT_RECOVER", deadline))
 }
 
-fn run_kill_child(
+fn run_kill_child_with_options(
     cmd: &mut Command,
     seed: u64,
     expected_kp: KillPoint,
     timeout: Duration,
+    cleanup_timeout: Duration,
+    streams: CustomStreams,
 ) -> Result<(u64, u64), TrialFailure> {
-    let mut child = ProbeChild::spawn("run-kill", cmd, true, PROBE_CLEANUP_TIMEOUT, None)?;
+    let mut child = ProbeChild::spawn("run-kill", cmd, true, cleanup_timeout, streams)?;
     let deadline = Instant::now() + timeout;
     let expected_ann = format!("{} {}", expected_kp.txn_idx, expected_kp.phase.label());
     let expected_acks = expected_kp.txn_idx.saturating_sub(1);
+    let mut last_begun: u64 = 0;
     let mut last_acked_a: u64 = 0;
+    let mut saw_protocol = false;
 
     while let Some(line) = child.next_line(deadline, "AT_KILL")? {
-        let trimmed = line.trim();
-        match parse_ack_line(trimmed) {
+        let raw = strip_line_ending(&line);
+        if !saw_protocol && is_libtest_preamble(raw) {
+            continue;
+        }
+        match parse_begin_line(raw) {
             Ok(Some(idx)) => {
+                saw_protocol = true;
+                let expected_begin = last_acked_a + 1;
+                if idx != expected_begin || last_begun >= idx || idx > expected_kp.txn_idx {
+                    return Err(child.fail_and_abort(
+                        &format!(
+                            "seed {seed} out-of-order B marker: expected {expected_begin} (max {}), got {idx} after B {last_begun}/C {last_acked_a}",
+                            expected_kp.txn_idx
+                        ),
+                        true,
+                    ));
+                }
+                last_begun = idx;
+                continue;
+            }
+            Err(err) => return Err(child.fail_and_abort(&err, true)),
+            Ok(None) => {}
+        }
+        match parse_ack_line(raw) {
+            Ok(Some(idx)) => {
+                saw_protocol = true;
                 if idx != last_acked_a + 1 {
                     return Err(child.fail_and_abort(
                         &format!(
@@ -1135,14 +1487,29 @@ fn run_kill_child(
                         true,
                     ));
                 }
+                if last_begun != idx {
+                    return Err(child.fail_and_abort(
+                        &format!(
+                            "seed {seed} missing B {idx} marker before C {idx} acknowledgement (last B {last_begun})"
+                        ),
+                        true,
+                    ));
+                }
                 last_acked_a = idx;
                 continue;
             }
             Err(err) => return Err(child.fail_and_abort(&err, true)),
             Ok(None) => {}
         }
-        if trimmed == "AT_KILL" || trimmed.starts_with("AT_KILL ") {
-            let rest = trimmed.strip_prefix("AT_KILL").unwrap_or("").trim();
+        if raw == "AT_KILL" {
+            return Err(child.fail_and_abort(
+                &format!(
+                    "seed {seed} kill announcement mismatch: expected `{expected_ann}`, got ``"
+                ),
+                false,
+            ));
+        }
+        if let Some(rest) = raw.strip_prefix("AT_KILL ") {
             if rest != expected_ann {
                 return Err(child.fail_and_abort(
                     &format!(
@@ -1159,21 +1526,50 @@ fn run_kill_child(
                     false,
                 ));
             }
+            if last_begun != expected_kp.txn_idx {
+                return Err(child.fail_and_abort(
+                    &format!(
+                        "seed {seed} missing B {} marker before AT_KILL (last B {last_begun})",
+                        expected_kp.txn_idx
+                    ),
+                    false,
+                ));
+            }
             let stderr_bytes = child.kill_for_protocol("AT_KILL")?;
             return Ok((last_acked_a, stderr_bytes));
         }
+        return Err(child.fail_and_abort(
+            &format!("seed {seed} unexpected run-kill stdout line `{raw}`"),
+            !raw.starts_with("AT_KILL"),
+        ));
     }
     Err(child.diagnose_unexpected_eof("AT_KILL", deadline))
 }
 
-fn run_done_child_with_cleanup(
+fn run_kill_child(
+    cmd: &mut Command,
+    seed: u64,
+    expected_kp: KillPoint,
+    timeout: Duration,
+) -> Result<(u64, u64), TrialFailure> {
+    run_kill_child_with_options(
+        cmd,
+        seed,
+        expected_kp,
+        timeout,
+        PROBE_CLEANUP_TIMEOUT,
+        CustomStreams::default(),
+    )
+}
+
+fn run_done_child_with_options(
     stage: &'static str,
     cmd: &mut Command,
     timeout: Duration,
     cleanup_timeout: Duration,
-    custom_stderr: Option<(PipeReader, PipeWriter)>,
+    streams: CustomStreams,
 ) -> Result<(String, u64), TrialFailure> {
-    let mut child = ProbeChild::spawn(stage, cmd, false, cleanup_timeout, custom_stderr)?;
+    let mut child = ProbeChild::spawn(stage, cmd, false, cleanup_timeout, streams)?;
     let deadline = Instant::now() + timeout;
     let mut done_hex: Option<String> = None;
 
@@ -1186,29 +1582,37 @@ fn run_done_child_with_cleanup(
         let Some(line) = child.next_line(deadline, waiting)? else {
             break;
         };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
+        let raw = strip_line_ending(&line);
         if let Some(prev) = &done_hex {
-            let msg = if trimmed == "DONE" || trimmed.starts_with("DONE ") {
-                let hex = trimmed.strip_prefix("DONE").unwrap_or("").trim();
+            let msg = if raw == "DONE" {
+                format!("duplicate DONE marker `` after `{prev}`")
+            } else if let Some(hex) = raw.strip_prefix("DONE ") {
                 format!("duplicate DONE marker `{hex}` after `{prev}`")
             } else {
-                format!("unexpected post-DONE stdout line `{trimmed}`")
+                format!("unexpected post-DONE stdout line `{raw}`")
             };
             return Err(child.fail_and_abort(&msg, true));
         }
-        if trimmed == "DONE" || trimmed.starts_with("DONE ") {
-            let hex = trimmed.strip_prefix("DONE").unwrap_or("").trim();
+        if is_libtest_preamble(raw) {
+            continue;
+        }
+        if raw == "DONE" {
+            return Err(child.fail_and_abort(
+                "malformed DONE marker `DONE` (expected 64 lowercase hex chars)",
+                true,
+            ));
+        }
+        if let Some(hex) = raw.strip_prefix("DONE ") {
             if !is_valid_blake3_hex(hex) {
                 return Err(child.fail_and_abort(
-                    &format!("malformed DONE marker `{trimmed}` (expected 64 lowercase hex chars)"),
+                    &format!("malformed DONE marker `{raw}` (expected 64 lowercase hex chars)"),
                     true,
                 ));
             }
             done_hex = Some(hex.to_owned());
+            continue;
         }
+        return Err(child.fail_and_abort(&format!("unexpected {stage} stdout line `{raw}`"), true));
     }
 
     match child.reap_after_eof(deadline) {
@@ -1238,7 +1642,13 @@ fn run_done_child(
     cmd: &mut Command,
     timeout: Duration,
 ) -> Result<(String, u64), TrialFailure> {
-    run_done_child_with_cleanup(stage, cmd, timeout, PROBE_CLEANUP_TIMEOUT, None)
+    run_done_child_with_options(
+        stage,
+        cmd,
+        timeout,
+        PROBE_CLEANUP_TIMEOUT,
+        CustomStreams::default(),
+    )
 }
 
 struct TrialConfig<'a> {
@@ -1530,18 +1940,34 @@ mod ledger {
             })
             .expect("seed corpus contains an inside-transaction pause");
         let mut cmd = probe_mode_command(&db, seed, 1, 1, "run-kill", &[], &[]);
-        let mut child =
-            ProbeChild::spawn("symlink-pause", &mut cmd, true, PROBE_CLEANUP_TIMEOUT, None)
-                .expect("spawn writer process");
+        let mut child = ProbeChild::spawn(
+            "symlink-pause",
+            &mut cmd,
+            true,
+            PROBE_CLEANUP_TIMEOUT,
+            CustomStreams::default(),
+        )
+        .expect("spawn writer process");
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut paused = false;
+        let mut saw_begin = false;
         while let Some(line) = child
             .next_line(deadline, "AT_KILL")
             .expect("writer must reach its pause within the timeout")
         {
-            let trimmed = line.trim();
-            if trimmed == "AT_KILL" || trimmed.starts_with("AT_KILL ") {
-                let got = trimmed.strip_prefix("AT_KILL").unwrap_or("").trim();
+            let raw = strip_line_ending(&line);
+            if !saw_begin && is_libtest_preamble(raw) {
+                continue;
+            }
+            if raw == "B 1" && !saw_begin {
+                saw_begin = true;
+                continue;
+            }
+            if let Some(got) = raw.strip_prefix("AT_KILL ") {
+                if !saw_begin {
+                    let diag = child.fail_and_abort("missing B 1 marker before AT_KILL", false);
+                    panic!("missing B 1 marker before AT_KILL: {diag:?}");
+                }
                 if got != "1 inside-after-put:1" {
                     let diag = child.fail_and_abort(
                         &format!(
@@ -1554,6 +1980,11 @@ mod ledger {
                 paused = true;
                 break;
             }
+            let diag = child.fail_and_abort(
+                &format!("unexpected symlink-pause stdout line `{raw}`"),
+                !raw.starts_with("AT_KILL"),
+            );
+            panic!("unexpected symlink-pause stdout line `{raw}`: {diag:?}");
         }
         if !paused {
             let diag = child.diagnose_unexpected_eof("AT_KILL", deadline);
@@ -1853,7 +2284,7 @@ mod ledger {
 
     #[test]
     fn probe_drains_stderr_beyond_pipe_capacity_across_all_phases() {
-        const STDERR_PRESSURE_BYTES: u64 = 262_144;
+        const STDERR_PRESSURE_BYTES: u64 = 524_288;
         let n_txns = 6;
         let k_rows = 2;
         let seed = (0u64..100)
@@ -2000,25 +2431,83 @@ mod ledger {
             assert!(err.contains("unintended partial transaction"), "{err}");
         }
 
-        // 2. Real-child run-kill rejects wrong/missing/post-AT_KILL acks, bad announcement,
-        //    and oversized stdout lines.
+        // 2. Real-child run-kill rejects wrong/incomplete/post-ack duplicate/trailing
+        //    markers, bad announcements, and oversized stdout lines.
         for (behavior, kp, needle) in [
             ("emit-exit:C bogus\n", kp1, "malformed C acknowledgement"),
+            ("emit-exit:C +1\n", kp1, "malformed C acknowledgement"),
+            ("emit-exit:C\t1\n", kp1, "unexpected run-kill stdout line"),
+            ("emit-exit:C 1", kp1, "unterminated stdout line"),
             ("emit-exit:C 2\n", kp1, "non-monotonic C acknowledgement"),
+            (
+                "emit-exit:C 1\nB 2\nAT_KILL 2 before-begin\n",
+                kp2,
+                "missing B 1 marker before C 1",
+            ),
+            (
+                "emit-exit:B 1\nC 1\nC 1\n",
+                kp2,
+                "non-monotonic C acknowledgement",
+            ),
+            (
+                "emit-exit:B 1\nC 1\nC 2\n",
+                kp2,
+                "unexpected C acknowledgement 2 past expected 1",
+            ),
+            (
+                "emit-exit:B 1\nC 1\nB 1\nAT_KILL 2 before-begin\n",
+                kp2,
+                "out-of-order B marker",
+            ),
+            (
+                "emit-exit:B 1\nC 1\nTRAILING extra\nAT_KILL 2 before-begin\n",
+                kp2,
+                "unexpected run-kill stdout line",
+            ),
             (
                 "emit-wait:AT_KILL 2 before-begin\n",
                 kp2,
                 "missing C acknowledgements before AT_KILL",
             ),
             (
-                "emit-wait:AT_KILL 1 before-begin\nC 1\n",
+                "emit-wait:AT_KILL 1 before-begin\n",
                 kp1,
+                "missing B 1 marker before AT_KILL",
+            ),
+            (
+                "emit-wait:B 1\nC 1\nAT_KILL 2 before-begin\n",
+                kp2,
+                "missing B 2 marker before AT_KILL",
+            ),
+            (
+                "emit-wait:B 1\nAT_KILL 1 before-begin\nC 1\n",
+                kp1,
+                "unexpected post-AT_KILL stdout line",
+            ),
+            (
+                "emit-wait:B 1\nC 1\nB 2\nAT_KILL 2 before-begin\nAT_KILL 2 before-begin\n",
+                kp2,
                 "unexpected post-AT_KILL stdout line",
             ),
             (
                 "emit-wait:AT_KILL 1 after-commit-before-ack\n",
                 kp1,
                 "kill announcement mismatch",
+            ),
+            (
+                "emit-wait:AT_KILL  1 before-begin\n",
+                kp1,
+                "kill announcement mismatch",
+            ),
+            (
+                "emit-wait:AT_KILL\t1 before-begin\n",
+                kp1,
+                "unexpected run-kill stdout line",
+            ),
+            (
+                "emit-exit:AT_KILL 1 before-begin",
+                kp1,
+                "unterminated stdout line",
             ),
             ("oversized-stdout", kp1, "stdout line exceeded"),
         ] {
@@ -2075,8 +2564,15 @@ mod ledger {
         // dropping the bounded receiver unblocks frob-probe-stdout, closes the pipe read
         // end, joins the reader thread, and delivers BrokenPipe to a flooding writer.
         let (pipe_reader, mut pipe_writer) = std::io::pipe().expect("create stdout pipe");
-        let (pipe_rx, pipe_reader_thread) =
-            spawn_stdout_reader(pipe_reader).expect("spawn stdout reader on pipe");
+        let StdoutReader {
+            rx: pipe_rx,
+            thread: pipe_reader_thread,
+            cancel: _pipe_cancel,
+        } = spawn_stdout_reader(
+            pipe_reader,
+            ReaderCancel::new(Arc::new(AtomicBool::new(false))),
+        )
+        .expect("spawn stdout reader on pipe");
         let writer_thread = thread::Builder::new()
             .name("frob-probe-flood-writer".to_owned())
             .spawn(move || -> std::io::Result<bool> {
@@ -2111,7 +2607,7 @@ mod ledger {
             "dropping stdout receiver must close pipe read end and break flooding writer with EPIPE"
         );
 
-        // 3. Real-child recover-kill reports early failure and rejects invalid/post-marker lines.
+        // 3. Real-child recover-kill reports early failure and rejects invalid/incomplete/post-marker lines.
         for (behavior, needles) in [
             (
                 "early-fail",
@@ -2120,6 +2616,14 @@ mod ledger {
             (
                 "emit-wait:AT_RECOVER bogus-label\n",
                 &["invalid AT_RECOVER report"][..],
+            ),
+            (
+                "emit-wait:AT_RECOVER\tclean\n",
+                &["unexpected recover-kill stdout line"][..],
+            ),
+            (
+                "emit-exit:AT_RECOVER clean",
+                &["unterminated stdout line"][..],
             ),
             (
                 "emit-wait:AT_RECOVER clean\nextra-after-recover\n",
@@ -2146,11 +2650,14 @@ mod ledger {
             }
         }
 
-        // 4. Real-child resume rejects early fail, missing/malformed/duplicate/post-DONE lines,
-        //    and non-zero exit after DONE while preserving diagnostics.
+        // 4. Real-child resume rejects early fail, missing/malformed/incomplete/duplicate/post-DONE
+        //    lines, and non-zero exit after DONE while preserving diagnostics.
         let dup_done =
             format!("emit-exit:DONE {GOLDEN_SEED_0_N200_K8}\nDONE {GOLDEN_SEED_17_N200_K8}\n");
         let post_done = format!("emit-exit:DONE {GOLDEN_SEED_0_N200_K8}\nTRAILING extra\n");
+        let unterminated_done = format!("emit-exit:DONE {GOLDEN_SEED_0_N200_K8}");
+        let tab_done = format!("emit-exit:DONE\t{GOLDEN_SEED_0_N200_K8}\n");
+        let pre_done_trailing = format!("emit-exit:TRAILING\nDONE {GOLDEN_SEED_0_N200_K8}\n");
         for (behavior, needles) in [
             (
                 "early-fail",
@@ -2163,6 +2670,15 @@ mod ledger {
             (
                 "emit-exit:DONE not-a-64-hex-digest\n",
                 &["malformed DONE marker"][..],
+            ),
+            (
+                unterminated_done.as_str(),
+                &["unterminated stdout line"][..],
+            ),
+            (tab_done.as_str(), &["unexpected resume stdout line"][..]),
+            (
+                pre_done_trailing.as_str(),
+                &["unexpected resume stdout line"][..],
             ),
             (dup_done.as_str(), &["duplicate DONE marker"][..]),
             (
@@ -2253,6 +2769,17 @@ mod ledger {
 
         #[cfg(unix)]
         {
+            fn assert_stream_reader_closed(holder: &mut UnixStream, label: &str) {
+                let err = holder.write_all(b"after-cleanup-probe\n").expect_err(label);
+                assert!(
+                    matches!(
+                        err.kind(),
+                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                    ),
+                    "{label}: expected BrokenPipe/ConnectionReset while holder stays alive, got {err:?}"
+                );
+            }
+
             // 2. Live children closing stdout (before AT_KILL and after valid DONE) reap boundedly.
             let mut closed_before = Command::new("/bin/sh"); // ubs:ignore — fixed test shell snippet closing fd 1
             closed_before.args([
@@ -2296,38 +2823,220 @@ mod ledger {
                     "closed-stdout-after-done-diag",
                 ],
             );
+
+            // 3. Early child exit (both non-zero early-fail and exit-0 after DONE) plus
+            //    post-SIGKILL drain with a live inherited stdout writer: returns at
+            //    cleanup_timeout (not the long outer timeout) and cancels/joins the stdout
+            //    reader thread while the live holder is still open (proven by BrokenPipe).
+            let kp1 = KillPoint {
+                txn_idx: 1,
+                phase: KillPhase::BeforeBegin,
+            };
+
+            let (stdout_reader, mut stdout_holder) =
+                UnixStream::pair().expect("create stdout socket pair");
+            let child_stdout = stdout_holder.try_clone().expect("clone stdout writer");
+            let started = Instant::now();
+            let early_fail_detail = expect_harness_error(
+                run_kill_child_with_options(
+                    &mut test_cmd("run-kill", "early-fail"),
+                    0,
+                    kp1,
+                    Duration::from_secs(15),
+                    Duration::from_millis(300),
+                    CustomStreams {
+                        stdout: Some((stdout_reader, child_stdout)),
+                        stderr: None,
+                    },
+                ),
+                "early-fail with live stdout holder",
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "early-fail with live stdout holder must not stall for 15s outer timeout, elapsed={:?}: {early_fail_detail}",
+                started.elapsed()
+            );
+            assert_contains_all(
+                &early_fail_detail,
+                &[
+                    "stage=run-kill",
+                    "child exited while stdout remained open",
+                    "exit code 17",
+                    "early-child-failure-sentinel",
+                ],
+            );
+            assert!(
+                !early_fail_detail.contains("reader thread still blocked"),
+                "stdout reader thread leaked on early-fail: {early_fail_detail}"
+            );
+            assert_stream_reader_closed(
+                &mut stdout_holder,
+                "stdout reader thread must exit and close read end before early-fail returns",
+            );
+            drop(stdout_holder);
+
+            let (stdout_reader, mut stdout_holder) =
+                UnixStream::pair().expect("create done stdout socket pair");
+            let child_stdout = stdout_holder.try_clone().expect("clone done stdout writer");
+            let started = Instant::now();
+            let early_done_detail = expect_harness_error(
+                run_done_child_with_options(
+                    "resume",
+                    &mut test_cmd("resume", "done-with-stderr"),
+                    Duration::from_secs(15),
+                    Duration::from_millis(300),
+                    CustomStreams {
+                        stdout: Some((stdout_reader, child_stdout)),
+                        stderr: None,
+                    },
+                ),
+                "early exit after DONE with live stdout holder",
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "early exit after DONE with live stdout holder must bound at cleanup_timeout, elapsed={:?}: {early_done_detail}",
+                started.elapsed()
+            );
+            assert_contains_all(
+                &early_done_detail,
+                &[
+                    "stage=resume",
+                    "child exited while stdout remained open",
+                    "stdout EOF after DONE",
+                    "exit code 0",
+                    "inherited-stderr-diag",
+                ],
+            );
+            assert!(
+                !early_done_detail.contains("reader thread still blocked"),
+                "stdout reader thread leaked after DONE exit: {early_done_detail}"
+            );
+            assert_stream_reader_closed(
+                &mut stdout_holder,
+                "stdout reader thread must exit and close read end before DONE cleanup returns",
+            );
+            drop(stdout_holder);
+
+            let (stdout_reader, mut stdout_holder) =
+                UnixStream::pair().expect("create post-kill stdout socket pair");
+            let child_stdout = stdout_holder
+                .try_clone()
+                .expect("clone post-kill stdout writer");
+            let started = Instant::now();
+            let post_kill_detail = expect_harness_error(
+                run_kill_child_with_options(
+                    &mut test_cmd("run-kill", "emit-wait:B 1\nAT_KILL 1 before-begin\n"),
+                    0,
+                    kp1,
+                    Duration::from_secs(5),
+                    Duration::from_millis(300),
+                    CustomStreams {
+                        stdout: Some((stdout_reader, child_stdout)),
+                        stderr: None,
+                    },
+                ),
+                "post-kill drain timeout with live stdout holder",
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "post-kill drain with live stdout holder must finish boundedly, elapsed={:?}: {post_kill_detail}",
+                started.elapsed()
+            );
+            assert_contains_all(
+                &post_kill_detail,
+                &[
+                    "stage=run-kill",
+                    "stdout did not reach EOF within 300 ms after kill",
+                    "signal 9",
+                ],
+            );
+            assert!(
+                !post_kill_detail.contains("reader thread still blocked"),
+                "stdout reader thread leaked after post-kill timeout: {post_kill_detail}"
+            );
+            assert_stream_reader_closed(
+                &mut stdout_holder,
+                "stdout reader thread must exit and close read end after post-kill drain timeout",
+            );
+            drop(stdout_holder);
+
+            // 4. Externally inherited stderr writer blocks EOF past cleanup_timeout:
+            //    real child exits 0, cleanup returns boundedly preserving drained diagnostics,
+            //    and the stderr drainer thread is cancelled and joined while the holder stays live.
+            let (stderr_reader, mut stderr_holder) =
+                UnixStream::pair().expect("create stderr socket pair");
+            let child_stderr = stderr_holder
+                .try_clone()
+                .expect("clone stderr socket writer");
+            let started = Instant::now();
+            let detail = expect_harness_error(
+                run_done_child_with_options(
+                    "resume",
+                    &mut test_cmd("resume", "done-with-stderr"),
+                    Duration::from_secs(5),
+                    Duration::from_millis(300),
+                    CustomStreams {
+                        stdout: None,
+                        stderr: Some((stderr_reader, child_stderr)),
+                    },
+                ),
+                "inherited stderr handle",
+            );
+            assert!(started.elapsed() < Duration::from_secs(5));
+            assert_contains_all(
+                &detail,
+                &[
+                    "stage=resume",
+                    "stderr cleanup failed",
+                    "exit code 0",
+                    "inherited-stderr-diag",
+                    "did not reach EOF within 300 ms",
+                ],
+            );
+            assert!(
+                !detail.contains("thread still blocked"),
+                "stderr drainer thread leaked on timeout: {detail}"
+            );
+            assert_stream_reader_closed(
+                &mut stderr_holder,
+                "stderr drainer thread must exit and close read end while holder stays alive",
+            );
+            drop(stderr_holder);
         }
 
-        // 3. Externally inherited stderr pipe writer blocks EOF past cleanup_timeout:
-        //    real child exits 0, cleanup returns boundedly preserving drained diagnostics,
-        //    and dropping the extra writer closes the pipe with zero detached background jobs.
-        let (stderr_reader, stderr_holder) = std::io::pipe().expect("create stderr pipe");
-        let child_stderr = stderr_holder.try_clone().expect("clone stderr pipe writer");
-        let started = Instant::now();
-        let detail = expect_harness_error(
-            run_done_child_with_cleanup(
-                "resume",
-                &mut test_cmd("resume", "done-with-stderr"),
-                Duration::from_secs(5),
-                Duration::from_millis(300),
-                Some((stderr_reader, child_stderr)),
-            ),
-            "inherited stderr handle",
-        );
-        drop(stderr_holder);
-        assert!(started.elapsed() < Duration::from_secs(5));
-        assert_contains_all(
-            &detail,
-            &[
-                "stage=resume",
-                "stderr cleanup failed",
-                "exit code 0",
-                "inherited-stderr-diag",
-                "did not reach EOF within 300 ms",
-            ],
-        );
+        #[cfg(not(unix))]
+        {
+            let (stderr_reader, stderr_holder) = std::io::pipe().expect("create stderr pipe");
+            let child_stderr = stderr_holder.try_clone().expect("clone stderr pipe writer");
+            let started = Instant::now();
+            let detail = expect_harness_error(
+                run_done_child_with_options(
+                    "resume",
+                    &mut test_cmd("resume", "done-with-stderr"),
+                    Duration::from_secs(5),
+                    Duration::from_millis(300),
+                    CustomStreams {
+                        stdout: None,
+                        stderr: Some((stderr_reader, child_stderr)),
+                    },
+                ),
+                "inherited stderr handle",
+            );
+            drop(stderr_holder);
+            assert!(started.elapsed() < Duration::from_secs(5));
+            assert_contains_all(
+                &detail,
+                &[
+                    "stage=resume",
+                    "stderr cleanup failed",
+                    "exit code 0",
+                    "inherited-stderr-diag",
+                    "did not reach EOF within 300 ms",
+                ],
+            );
+        }
 
-        // 4. Expired deadline refuses immediately even when stdout lines are already queued
+        // 5. Expired deadline refuses immediately even when stdout lines are already queued
         //    (no sleeps), closing the noise-flood liveness hole.
         let (tx, rx) = mpsc::sync_channel(STDOUT_CHANNEL_CAP);
         for _ in 0..4 {

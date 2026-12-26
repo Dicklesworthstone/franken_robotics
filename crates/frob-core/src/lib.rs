@@ -11,7 +11,7 @@
 //! integer histograms and octave-splitting bin functions (`hist`), the standing L-10
 //! dependency-inversion port traits and null implementations (`ports`), the fork vocabulary
 //! and `ForkService` L-10 inversion (`fork`), the shared drift monitor and diagnostic
-//! trust decision kernel (`trust`), and the opt-in test-support kit (`testkit`
+//! trust decision kernel (`trust`), the plain rigid-body model of a robot (`model`), and the opt-in test-support kit (`testkit`
 //! behind feature `test-support`).
 //! Prints nothing (rule L-7), admits no `serde` or async runtime (rule L-5), and contains
 //! zero `unsafe` code.
@@ -48,6 +48,7 @@ pub mod hist;
 pub mod id;
 pub mod json;
 pub mod m1_contracts;
+pub mod model;
 pub mod perf;
 pub mod planted;
 pub mod ports;

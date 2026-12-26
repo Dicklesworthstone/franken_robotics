@@ -1,7 +1,7 @@
 //! Compile checked SI parameters into the shared model. Geometry, inertia,
 //! views and simulation all consume these same links.
 use super::{Atom, DesignError, Family, Result, Values};
-use frob_fsim::model::{Body, Components, Contact, Drive, Joint, Part, Point, Robot, Shape, sub};
+use frob_core::model::{Body, Components, Contact, Drive, Joint, Part, Point, Robot, Shape, sub};
 
 const ORIGIN: Point = [0.; 3];
 const X: Point = [1., 0., 0.];

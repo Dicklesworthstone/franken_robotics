@@ -7,7 +7,7 @@ mod wire;
 
 use frob_core::canon::{CanonicalBytes, to_canonical};
 use frob_core::id::{DesignId, SchemaName, identity};
-pub use frob_fsim::model::{Contact, Geometry, LEG_SERVO_KP, LEG_SERVO_KV, Robot};
+pub use frob_core::model::{Contact, Geometry, LEG_SERVO_KP, LEG_SERVO_KV, Robot};
 use parameter::{Atom, Values, controls, identifier};
 pub use parameter::{Kind, Parameter};
 use std::collections::{BTreeMap, BTreeSet};

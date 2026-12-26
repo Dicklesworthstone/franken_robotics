@@ -1,6 +1,6 @@
 //! Orthographic projections and quantities derived from the rest pose.
+use frob_core::model::Geometry;
 use frob_core::qty::{Area, Length, Mass};
-use frob_fsim::model::Geometry;
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

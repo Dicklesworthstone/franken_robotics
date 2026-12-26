@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
+use frob_core::model::{Contact, Drive, Joint};
 use frob_design::{
     Design, Family,
     document::{Import, Mapping, Measures, svg},
 };
-use frob_fsim::model::{Contact, Drive, Joint};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]

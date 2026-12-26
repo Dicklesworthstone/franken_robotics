@@ -34,7 +34,7 @@ defects for negative controls, refused in release builds).
 
 ## Inputs
 
-- RC2-10 defines the engine-independent rigid body and component data in `model`. Its MJCF export carries explicit link inertias, a named payload mount, and collision geometry with no priority override. With `referee`, `scene::document::Source` resolves relative XML includes through a caller-supplied reader. It loads external meshes by supplied bytes, reports fixed surroundings, and excludes them when a world is supplied.
+- The engine-independent rigid body and component data live in `frob_core::model` (RC2-10) and are re-exported here as `model`. `RefereeScene::from_model` loads them. Their MJCF export carries explicit link inertias, a named payload mount, and collision geometry with no priority override. With `referee`, `scene::document::Source` resolves relative XML includes through a caller-supplied reader. It loads external meshes by supplied bytes, reports fixed surroundings, and excludes them when a world is supplied.
 
 - Slice of required runtime groups `&[Group]` passed to `require(...)`.
 - Compile-time Cargo feature flags (`default`, per-group features, `optimize-race`, `mode-inproc`, `mode-remote`, `conformance`, `planted`).

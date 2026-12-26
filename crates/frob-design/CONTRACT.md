@@ -17,7 +17,7 @@ Layer 2, Rank 2 — Compute plane — Tier Solid (`RCB-07A`, §14, §6.2, §34.2
 
 ## Outputs
 
-- The design ID is the domain-separated digest of the canonical term. Names of files, locations of blobs and edit history do not enter it. The template compiler returns a `frob_fsim::model::Robot` with inertias, geometry, joints, controls, a payload site and field provenance. Body quantities and SVG projections describe the initial pose. Reach is the largest horizontal distance from the centre of mass to a projected bounding corner. Stance area is the convex hull of the bottom contact centres.
+- The design ID is the domain-separated digest of the canonical term. Names of files, locations of blobs and edit history do not enter it. The template compiler returns a `frob_core::model::Robot` with inertias, geometry, joints, controls, a payload site and field provenance. Body quantities and SVG projections describe the initial pose. Reach is the largest horizontal distance from the centre of mass to a projected bounding corner. Stance area is the convex hull of the bottom contact centres.
 
 - Validated `FbotDocument` ASTs with SI-normalized typed quantities (`frob_core::qty`), canonical `.fbot` text, and structured `DesignDiagnostic` errors carrying exact line number, field name, expected dimension, and observed dimension on any unit mismatch.
 

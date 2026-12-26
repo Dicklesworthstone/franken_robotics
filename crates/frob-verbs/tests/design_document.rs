@@ -147,8 +147,7 @@ fn thousand_bounded_samples_per_family_compile_and_load_or_refuse_by_rule() {
                     assert_eq!(decoded.id().unwrap(), d.id().unwrap());
                     assert_eq!(decoded.fields(), values);
                     let model = decoded.compile(true).unwrap();
-                    let scene = model
-                        .load(&SceneOptions::default())
+                    let scene = RefereeScene::from_model(&model, &SceneOptions::default())
                         .unwrap_or_else(|e| panic!("{family:?}/{i} {updates:?}: {e}"));
                     check_mass(&model, &scene);
                     accepted += 1;
@@ -165,7 +164,7 @@ fn thousand_bounded_samples_per_family_compile_and_load_or_refuse_by_rule() {
 }
 
 fn grounded(model: &Robot) -> RefereeScene {
-    let mut scene = model.load(&SceneOptions::default()).unwrap();
+    let mut scene = RefereeScene::from_model(model, &SceneOptions::default()).unwrap();
     check_mass(model, &scene);
     let z = scene.lowest_point_m().unwrap().unwrap();
     assert!(z.abs() < 1e-10, "lowest point {z}");

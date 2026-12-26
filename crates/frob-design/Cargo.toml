@@ -20,8 +20,6 @@ planted = ["conformance"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }
-# RC2-10 shares the plain body model. Engine loading stays behind frob-verbs/referee.
-frob-fsim = { path = "../frob-fsim", default-features = false }
 
 [dev-dependencies]
 frob-algebra = { path = "../frob-algebra" }

@@ -263,6 +263,11 @@ pub struct RefereeScene {
 }
 
 impl RefereeScene {
+    /// Load a plain body model, exactly as its MJCF export loads.
+    pub fn from_model(model: &crate::model::Robot, options: &SceneOptions) -> Result<Self, String> {
+        Self::from_mjcf(&model.mjcf()?, options).map_err(|e| e.to_string())
+    }
+
     /// Load an MJCF text.
     pub fn from_mjcf(xml: &str, options: &SceneOptions) -> Result<Self, RefereeRefusal> {
         Self::from_scaled_mjcf(xml, options, 1.0)

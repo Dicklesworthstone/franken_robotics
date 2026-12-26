@@ -184,7 +184,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-core` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-design` | runs from frob | `frob`, `frob-mcp` | `design.edit`, `design.import`, `design.new`, `design.templates`, `design.view` |
 | `frob-dyn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `sim.estimate`, `sim.run` |
-| `frob-fsim` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-fsim` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
 | `frob-learn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `train.start` (referee) |
 | `frob-lemma` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-lie` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |

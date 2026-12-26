@@ -380,13 +380,4 @@ impl Robot {
         }
         out.push_str("</body>");
     }
-
-    #[cfg(feature = "referee")]
-    pub fn load(
-        &self,
-        options: &crate::referee::scene::SceneOptions,
-    ) -> Result<crate::referee::scene::RefereeScene, String> {
-        crate::referee::scene::RefereeScene::from_mjcf(&self.mjcf()?, options)
-            .map_err(|e| e.to_string())
-    }
 }

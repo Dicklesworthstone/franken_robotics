@@ -25,7 +25,6 @@ pub mod geometry;
 pub mod groups;
 pub mod job;
 pub mod ledger;
-pub mod model;
 pub mod multiphysics;
 pub mod optimize;
 #[cfg(feature = "planted")]
@@ -50,6 +49,7 @@ pub mod harness;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 
+pub use frob_core::model;
 pub use groups::{
     BUILT_WITH, BUILT_WITH_OPTIMIZE_RACE, GROUP_REGISTRY, Group, GroupAbsent, GroupDescriptor,
     all_group_descriptors, built_with_names, group_descriptor,

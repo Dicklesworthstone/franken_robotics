@@ -9,12 +9,13 @@ use std::fs::{self, OpenOptions as FsOpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
-    CommitSeq, FsqliteLedger, Ledger, LedgerRefusalKind, LedgerTxn, OpenOptions, SchemaVersion,
-    TableId,
+    CommitSeq, FsqliteLedger, Ledger, LedgerRefusalKind, LedgerTxn, OpenOptions, RecoveryReport,
+    SchemaVersion, TableId,
 };
 
 /// Exercise the public `Ledger` / `LedgerTxn` trait surface generically (not just
@@ -93,6 +94,202 @@ fn flip_one_byte_at(path: &Path, offset: u64) {
     f.seek(SeekFrom::Start(offset)).expect("seek write");
     f.write_all(&orig).expect("write flipped byte");
     f.sync_all().expect("sync flipped byte");
+}
+
+fn sidecar_file(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn find_wal_sidecar(db_path: &Path) -> PathBuf {
+    ["-wal", ".fsqlite-wal"]
+        .into_iter()
+        .map(|suffix| sidecar_file(db_path, suffix))
+        .find(|p| fs::metadata(p).is_ok_and(|m| m.len() > 32))
+        .expect("expected active WAL sidecar (> 32 bytes)")
+}
+
+fn find_payload_in_committed_wal_frame(wal_path: &Path, needle: &[u8]) -> u64 {
+    let bytes = fs::read(wal_path).expect("read WAL sidecar");
+    assert!(
+        bytes.len() >= 32,
+        "WAL sidecar `{}` must hold a full 32-byte header, got {} bytes",
+        wal_path.display(),
+        bytes.len()
+    );
+    let page_size = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    assert!(
+        (512..=65536).contains(&page_size) && page_size.is_power_of_two(),
+        "unexpected WAL page size {page_size}"
+    );
+    let hdr_salt1 = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let hdr_salt2 = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    let frame_size = 24 + page_size;
+    let pos = bytes
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("committed sentinel payload must exist inside active WAL sidecar");
+    assert!(
+        pos >= 32,
+        "sentinel matched inside WAL header at offset {pos}"
+    );
+    let rel = pos - 32;
+    let frame_idx = rel / frame_size;
+    let in_frame = rel % frame_size;
+    assert!(
+        in_frame >= 24 && in_frame + needle.len() <= frame_size,
+        "sentinel at offset {pos} must reside inside a single WAL frame payload"
+    );
+
+    let mut off = 32 + frame_idx * frame_size;
+    let mut saw_commit = false;
+    while bytes.len().saturating_sub(off) >= frame_size {
+        let f = &bytes[off..off + frame_size];
+        let pno = u32::from_be_bytes([f[0], f[1], f[2], f[3]]);
+        let db_size = u32::from_be_bytes([f[4], f[5], f[6], f[7]]);
+        let s1 = u32::from_be_bytes([f[8], f[9], f[10], f[11]]);
+        let s2 = u32::from_be_bytes([f[12], f[13], f[14], f[15]]);
+        if pno == 0 || s1 != hdr_salt1 || s2 != hdr_salt2 {
+            break;
+        }
+        if db_size > 0 {
+            saw_commit = true;
+            break;
+        }
+        off += frame_size;
+    }
+    assert!(
+        saw_commit,
+        "sentinel at offset {pos} in `{}` must belong to a committed WAL transaction",
+        wal_path.display()
+    );
+    (pos + 8) as u64
+}
+
+fn sentinel_payload(sentinel: &[u8], tag: u8) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(512);
+    payload.extend_from_slice(sentinel);
+    payload.push(tag);
+    payload.resize(512, tag.wrapping_mul(37).wrapping_add(13));
+    payload
+}
+
+fn commit_single_run_store(tag: &str, schema: SchemaVersion, key: &[u8], val: &[u8]) -> PathBuf {
+    let db = scratch_db(tag);
+    {
+        let mut ledger = FsqliteLedger::open(&db, schema, OpenOptions::default())
+            .expect("open fresh single-commit ledger");
+        let mut txn = ledger.begin().expect("begin single commit");
+        txn.put(TableId::Run, key, val).expect("put single row");
+        assert_eq!(txn.commit().expect("commit single row"), CommitSeq::new(1));
+    }
+    db
+}
+
+fn commit_prefix_and_sentinel_tail(
+    ledger: &mut FsqliteLedger,
+    prefix_key: &[u8],
+    prefix_val: &[u8],
+    tail_prefix: &str,
+    sentinel: &[u8],
+) {
+    // Transaction 1: valid committed prefix.
+    let mut txn1 = ledger.begin().expect("begin prefix txn");
+    txn1.put(TableId::Run, prefix_key, prefix_val)
+        .expect("put prefix run");
+    txn1.put(TableId::Episode, b"r:prefix/0/0", prefix_val)
+        .expect("put prefix episode");
+    assert_eq!(txn1.commit().expect("commit prefix txn"), CommitSeq::new(1));
+
+    // Transaction 2: committed tail rows residing in the active WAL.
+    let mut txn2 = ledger.begin().expect("begin sentinel tail txn");
+    txn2.put(
+        TableId::Run,
+        tail_prefix.as_bytes(),
+        &sentinel_payload(sentinel, 0),
+    )
+    .expect("put tail run");
+    for i in 1u8..=4 {
+        txn2.put(
+            TableId::Episode,
+            format!("{tail_prefix}/0/{i}").as_bytes(),
+            &sentinel_payload(sentinel, i),
+        )
+        .expect("put tail episode");
+    }
+    assert_eq!(
+        txn2.commit().expect("commit sentinel tail txn"),
+        CommitSeq::new(2)
+    );
+}
+
+fn create_prefix_and_sentinel_store(tag: &str, sentinel: &[u8]) -> (PathBuf, PathBuf) {
+    let db = scratch_db(tag);
+    {
+        let mut ledger = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+            .expect("open fresh prefix+tail ledger");
+        commit_prefix_and_sentinel_tail(
+            &mut ledger,
+            b"r:prefix",
+            b"committed-prefix-row",
+            "r:tail",
+            sentinel,
+        );
+    }
+    let wal = find_wal_sidecar(&db);
+    (db, wal)
+}
+
+fn assert_open_refuses_integrity_preserving_durable_bytes(
+    open_path: &Path,
+    snapshot_db: &Path,
+    opts: OpenOptions,
+    expected_context: &str,
+) {
+    let before = durable_snapshot(snapshot_db);
+    let err = FsqliteLedger::open(open_path, SchemaVersion::M0, opts)
+        .expect_err("corrupted WAL must be refused directly on open");
+    assert!(
+        err.is_integrity(),
+        "expected Integrity refusal, got: {err:?}"
+    );
+    assert!(
+        !err.is_retryable(),
+        "Integrity refusal must never be retryable"
+    );
+    assert_eq!(err.context, expected_context);
+    assert_eq!(
+        before,
+        durable_snapshot(snapshot_db),
+        "refused open must preserve database and WAL bytes bit-for-bit"
+    );
+}
+
+fn assert_clean_reopen_row(
+    reopened: &FsqliteLedger,
+    expected_report: RecoveryReport,
+    key: &[u8],
+    expected_val: &[u8],
+    expected_seq: u64,
+) {
+    assert_eq!(reopened.recovered(), expected_report);
+    assert_eq!(
+        reopened
+            .get_committed(TableId::Run, key)
+            .expect("read committed row"),
+        Some(expected_val.to_vec())
+    );
+    assert_eq!(
+        reopened.latest_commit_seq().expect("commit seq"),
+        CommitSeq::new(expected_seq)
+    );
+    assert!(
+        reopened
+            .integrity_check()
+            .expect("integrity check")
+            .is_clean()
+    );
 }
 
 #[test]
@@ -451,4 +648,546 @@ fn second_writer_refused() {
         .expect("handle 2 puts row");
     let seq2 = txn2.commit().expect("handle 2 commits");
     assert_eq!(seq2, CommitSeq::new(2));
+}
+
+#[test]
+fn committed_wal_corruption_refused_on_open_preserving_bytes() {
+    let tail_sentinel = b"FROB_KEPD8_COMMITTED_TAIL_SENTINEL_V1";
+    let (db, wal) = create_prefix_and_sentinel_store("wal-committed-tail-refused", tail_sentinel);
+    let offset = find_payload_in_committed_wal_frame(&wal, tail_sentinel);
+    flip_one_byte_at(&wal, offset);
+
+    // Direct reopen without calling integrity_check() must refuse as non-retryable Integrity
+    // even though Transaction 1 forms a valid committed prefix.
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db,
+        &db,
+        OpenOptions::default(),
+        "open.wal_integrity",
+    );
+
+    // Repeating open must still refuse identically and never erase corruption evidence.
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db,
+        &db,
+        OpenOptions::default(),
+        "open.wal_integrity",
+    );
+}
+
+#[test]
+fn invalid_full_wal_header_refused_on_open_without_reinit() {
+    let db = commit_single_run_store(
+        "wal-invalid-full-header",
+        SchemaVersion::new(2),
+        b"r:v2",
+        b"written-under-v2",
+    );
+    let wal = find_wal_sidecar(&db);
+    // Flip a byte inside the full 32-byte WAL header (magic + header checksum).
+    flip_one_byte_at(&wal, 0);
+
+    // Older M0 binary must refuse as Integrity without truncating WAL or re-initializing schema=1.
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db,
+        &db,
+        OpenOptions::default(),
+        "open.wal_integrity",
+    );
+}
+
+#[test]
+fn rollback_journal_cannot_hide_committed_wal_corruption_and_clean_journal_recovers() {
+    // Control A: legitimate non-empty cleared rollback journal alongside a clean WAL recovers
+    // committed rows cleanly.
+    let db_clean = commit_single_run_store(
+        "journal-clean-recovery",
+        SchemaVersion::M0,
+        b"r:journal-clean",
+        b"survives-journal-recovery",
+    );
+    fs::write(sidecar_file(&db_clean, "-journal"), [0u8; 512])
+        .expect("write cleared rollback journal");
+
+    let reopened = FsqliteLedger::open(&db_clean, SchemaVersion::M0, OpenOptions::default())
+        .expect("clean ledger with cleared rollback journal must recover");
+    assert_clean_reopen_row(
+        &reopened,
+        RecoveryReport::RolledBackIncompleteTxn,
+        b"r:journal-clean",
+        b"survives-journal-recovery",
+        1,
+    );
+
+    // Control B: a non-empty rollback journal MUST NOT hide committed WAL corruption.
+    let sentinel = b"FROB_KEPD8_JOURNAL_MASK_SENTINEL_V1";
+    let (db_corrupt, wal) =
+        create_prefix_and_sentinel_store("journal-cannot-hide-wal-corruption", sentinel);
+    let offset = find_payload_in_committed_wal_frame(&wal, sentinel);
+    flip_one_byte_at(&wal, offset);
+    fs::write(sidecar_file(&db_corrupt, "-journal"), [0u8; 512])
+        .expect("write rollback journal sidecar");
+
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db_corrupt,
+        &db_corrupt,
+        OpenOptions::default(),
+        "open.wal_integrity",
+    );
+}
+
+#[test]
+fn partial_uncommitted_wal_tail_recovers_committed_rows() {
+    // Subcase A: partial trailing uncommitted frame (< frame_size bytes) appended after a commit.
+    let db_partial = commit_single_run_store(
+        "wal-partial-uncommitted-tail",
+        SchemaVersion::M0,
+        b"r:torn-a",
+        b"committed-before-partial-tail",
+    );
+    let wal_partial = find_wal_sidecar(&db_partial);
+    {
+        let mut f = FsOpenOptions::new()
+            .append(true)
+            .open(&wal_partial)
+            .expect("open wal append");
+        f.write_all(&[0x5Au8; 137])
+            .expect("append partial trailing frame bytes");
+        f.sync_all().expect("sync partial tail");
+    }
+
+    let mut reopened = FsqliteLedger::open(&db_partial, SchemaVersion::M0, OpenOptions::default())
+        .expect("partial uncommitted WAL tail must recover cleanly");
+    assert_clean_reopen_row(
+        &reopened,
+        RecoveryReport::RolledBackIncompleteTxn,
+        b"r:torn-a",
+        b"committed-before-partial-tail",
+        1,
+    );
+    let mut next_txn = reopened.begin().expect("begin follow-up txn");
+    next_txn
+        .put(TableId::Run, b"r:after-torn-a", b"next-commit-ok")
+        .expect("put follow-up");
+    assert_eq!(
+        next_txn.commit().expect("commit follow-up"),
+        CommitSeq::new(2)
+    );
+
+    // Subcase B: full torn uncommitted trailing frame (db_size == 0, current salt, bad checksum).
+    let db_uncommitted = commit_single_run_store(
+        "wal-full-uncommitted-torn-frame",
+        SchemaVersion::M0,
+        b"r:torn-b",
+        b"committed-before-uncommitted-frame",
+    );
+    let wal_uncommitted = find_wal_sidecar(&db_uncommitted);
+    {
+        let existing = fs::read(&wal_uncommitted).expect("read wal");
+        let page_size =
+            u32::from_be_bytes([existing[8], existing[9], existing[10], existing[11]]) as usize;
+        let mut torn_frame = vec![0xCCu8; 24 + page_size];
+        torn_frame[0..4].copy_from_slice(&1u32.to_be_bytes());
+        torn_frame[4..8].copy_from_slice(&0u32.to_be_bytes());
+        torn_frame[8..16].copy_from_slice(&existing[16..24]);
+        torn_frame[16..24].copy_from_slice(&0xDEAD_BEEF_CAFE_BABEu64.to_be_bytes());
+        let mut f = FsOpenOptions::new()
+            .append(true)
+            .open(&wal_uncommitted)
+            .expect("open wal append");
+        f.write_all(&torn_frame)
+            .expect("append torn uncommitted frame");
+        f.sync_all().expect("sync torn uncommitted frame");
+    }
+
+    let mut reopened_b =
+        FsqliteLedger::open(&db_uncommitted, SchemaVersion::M0, OpenOptions::default())
+            .expect("full torn uncommitted WAL frame must recover cleanly");
+    assert_clean_reopen_row(
+        &reopened_b,
+        RecoveryReport::RolledBackIncompleteTxn,
+        b"r:torn-b",
+        b"committed-before-uncommitted-frame",
+        1,
+    );
+    let mut next_txn_b = reopened_b.begin().expect("begin follow-up txn b");
+    next_txn_b
+        .put(TableId::Run, b"r:after-torn-b", b"next-commit-b-ok")
+        .expect("put follow-up b");
+    assert_eq!(
+        next_txn_b.commit().expect("commit follow-up b"),
+        CommitSeq::new(2)
+    );
+}
+
+#[test]
+fn clean_recovery_and_new_store_controls() {
+    let db = scratch_db("clean-recovery-and-new-store");
+    {
+        let mut fresh = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+            .expect("open brand-new store");
+        assert_eq!(fresh.recovered(), RecoveryReport::Clean);
+        assert_eq!(fresh.latest_commit_seq().expect("seq"), CommitSeq::new(0));
+        assert!(fresh.integrity_check().expect("integrity").is_clean());
+
+        let mut txn1 = fresh.begin().expect("begin 1");
+        txn1.put(TableId::Run, b"r:clean-1", b"payload-1")
+            .expect("put 1");
+        assert_eq!(txn1.commit().expect("commit 1"), CommitSeq::new(1));
+
+        let mut txn2 = fresh.begin().expect("begin 2");
+        txn2.put(TableId::Run, b"r:clean-2", b"payload-2")
+            .expect("put 2");
+        assert_eq!(txn2.commit().expect("commit 2"), CommitSeq::new(2));
+    }
+
+    let reopened = FsqliteLedger::open(
+        &db,
+        SchemaVersion::M0,
+        OpenOptions::default().with_create_if_missing(false),
+    )
+    .expect("reopen clean committed store");
+    assert!(matches!(
+        reopened.recovered(),
+        RecoveryReport::ReplayedLog | RecoveryReport::Clean
+    ));
+    assert_eq!(
+        reopened
+            .get_committed(TableId::Run, b"r:clean-1")
+            .expect("read 1"),
+        Some(b"payload-1".to_vec())
+    );
+    assert_eq!(
+        reopened
+            .get_committed(TableId::Run, b"r:clean-2")
+            .expect("read 2"),
+        Some(b"payload-2".to_vec())
+    );
+    assert_eq!(
+        reopened.latest_commit_seq().expect("seq"),
+        CommitSeq::new(2)
+    );
+    assert!(reopened.integrity_check().expect("integrity").is_clean());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_access_recovers_clean_and_refuses_corrupted_wal() {
+    use std::os::unix::fs::symlink;
+
+    // Part A: clean symlink open reads committed rows and never creates an alias-named lock.
+    let (db_clean, _) =
+        create_prefix_and_sentinel_store("symlink-wal-clean", b"FROB_KEPD8_SYMLINK_CLEAN_V1");
+    let dir_clean = db_clean.parent().expect("scratch dir");
+    let alias_clean = dir_clean.join("alias.db");
+    symlink("ledger.db", &alias_clean).expect("create relative clean symlink");
+
+    {
+        let reopened = FsqliteLedger::open(
+            &alias_clean,
+            SchemaVersion::M0,
+            OpenOptions::default().with_create_if_missing(false),
+        )
+        .expect("clean symlink open must succeed");
+        assert_eq!(
+            reopened
+                .get_committed(TableId::Run, b"r:prefix")
+                .expect("read prefix through symlink"),
+            Some(b"committed-prefix-row".to_vec())
+        );
+        assert!(
+            reopened
+                .get_committed(TableId::Run, b"r:tail")
+                .expect("read tail through symlink")
+                .is_some()
+        );
+        assert_eq!(
+            reopened.latest_commit_seq().expect("seq through symlink"),
+            CommitSeq::new(2)
+        );
+        assert!(
+            reopened
+                .integrity_check()
+                .expect("integrity through symlink")
+                .is_clean()
+        );
+        assert!(!dir_clean.join("alias.db.frob-writer.lock").exists());
+    }
+
+    // Part B: corrupt a committed WAL frame on a fresh closed target and reopen via symlink.
+    let sentinel = b"FROB_KEPD8_SYMLINK_WAL_SENTINEL_V1";
+    let (db_corrupt, wal) = create_prefix_and_sentinel_store("symlink-wal-corrupt", sentinel);
+    let dir_corrupt = db_corrupt.parent().expect("scratch dir");
+    let alias_corrupt = dir_corrupt.join("alias.db");
+    symlink("ledger.db", &alias_corrupt).expect("create relative corrupt symlink");
+
+    let offset = find_payload_in_committed_wal_frame(&wal, sentinel);
+    flip_one_byte_at(&wal, offset);
+
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &alias_corrupt,
+        &db_corrupt,
+        OpenOptions::default().with_create_if_missing(false),
+        "open.wal_integrity",
+    );
+    assert!(
+        fs::symlink_metadata(&alias_corrupt)
+            .expect("symlink metadata")
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!dir_corrupt.join("alias.db.frob-writer.lock").exists());
+}
+
+#[test]
+fn concurrent_writer_and_reader_opens_have_no_false_corruption_or_hang() {
+    // Subcase A: reader opening while an active writer holds an uncommitted transaction succeeds
+    // promptly without waiting on the writer lock or falsely reporting corruption.
+    let db = commit_single_run_store(
+        "concurrent-writer-reader",
+        SchemaVersion::M0,
+        b"r:seed",
+        b"seed-payload",
+    );
+
+    {
+        let mut writer = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+            .expect("open writer");
+        let mut txn = writer.begin().expect("begin active writer txn");
+        txn.put(TableId::Run, b"r:in-flight", b"uncommitted-payload")
+            .expect("put in-flight");
+
+        let reader = FsqliteLedger::open(
+            &db,
+            SchemaVersion::M0,
+            OpenOptions::default().with_busy_timeout(Duration::from_millis(300)),
+        )
+        .expect("reader open must succeed while writer holds uncommitted transaction");
+        assert_eq!(
+            reader
+                .get_committed(TableId::Run, b"r:seed")
+                .expect("read seed"),
+            Some(b"seed-payload".to_vec())
+        );
+        assert_eq!(
+            reader
+                .get_committed(TableId::Run, b"r:in-flight")
+                .expect("read in-flight"),
+            None
+        );
+        drop(reader);
+        assert_eq!(
+            txn.commit().expect("commit active writer txn"),
+            CommitSeq::new(2)
+        );
+    }
+
+    // Subcase B: writer thread commits in batches around a bounded mpsc handshake while the test
+    // thread concurrently reopens and reads. Channel timeouts + disconnect-on-drop guarantee:
+    // (1) bounded failure if the writer errors or panics at any step,
+    // (2) at least one verified reader open+read while the writer is still live mid-batch, and
+    // (3) non-vacuous reader success (zero false Integrity refusals, monotone final CommitSeq).
+    let (started_tx, started_rx) = mpsc::channel::<Result<(), String>>();
+    let (ack_tx, ack_rx) = mpsc::channel::<()>();
+    let (done_tx, done_rx) = mpsc::channel::<Result<u64, String>>();
+
+    let writer_db = db.clone();
+    let writer_handle = thread::spawn(move || {
+        let mut ledger =
+            match FsqliteLedger::open(&writer_db, SchemaVersion::M0, OpenOptions::default()) {
+                Ok(ledger) => ledger,
+                Err(err) => {
+                    let _ = started_tx.send(Err(format!("writer open failed: {err:?}")));
+                    return;
+                }
+            };
+        let commit_batch =
+            |ledger: &mut FsqliteLedger, range: std::ops::Range<u64>| -> Result<(), String> {
+                for i in range {
+                    let mut txn = ledger
+                        .begin()
+                        .map_err(|e| format!("writer begin {i} failed: {e:?}"))?;
+                    let payload = vec![(i as u8).wrapping_mul(19).wrapping_add(7); 512];
+                    txn.put(TableId::Episode, format!("r:w/{i:02}").as_bytes(), &payload)
+                        .map_err(|e| format!("writer put {i} failed: {e:?}"))?;
+                    let seq = txn
+                        .commit()
+                        .map_err(|e| format!("writer commit {i} failed: {e:?}"))?;
+                    if seq != CommitSeq::new(3 + i) {
+                        return Err(format!(
+                            "writer commit {i} expected seq {}, got {seq}",
+                            3 + i
+                        ));
+                    }
+                }
+                Ok(())
+            };
+
+        if let Err(err) = commit_batch(&mut ledger, 0..5) {
+            let _ = started_tx.send(Err(err));
+            return;
+        }
+        if started_tx.send(Ok(())).is_err() {
+            return;
+        }
+
+        let res = (|| -> Result<u64, String> {
+            commit_batch(&mut ledger, 5..10)?;
+            ack_rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|e| format!("writer timed out waiting for live reader ack: {e}"))?;
+            commit_batch(&mut ledger, 10..20)?;
+            Ok(22)
+        })();
+        let _ = done_tx.send(res);
+    });
+
+    let started = started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("writer must start within bounded timeout");
+    assert!(started.is_ok(), "writer failed before ready: {started:?}");
+
+    let mut ack_tx = Some(ack_tx);
+    let mut done_result: Option<Result<u64, String>> = None;
+    let mut ok_opens = 0usize;
+    let mut ok_reads = 0usize;
+    let mut live_ok_reads = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(15);
+
+    while done_result.is_none() || ok_reads < 5 {
+        assert!(
+            Instant::now() < deadline,
+            "concurrent reader loop timed out (ok_opens={ok_opens}, ok_reads={ok_reads}, live_ok_reads={live_ok_reads})"
+        );
+        let opts = OpenOptions::default().with_busy_timeout(Duration::from_secs(2));
+        match FsqliteLedger::open(&db, SchemaVersion::M0, opts) {
+            Ok(reader) => {
+                ok_opens += 1;
+                match reader.get_committed(TableId::Run, b"r:seed") {
+                    Ok(val) => {
+                        assert_eq!(
+                            val.as_deref(),
+                            Some(b"seed-payload".as_slice()),
+                            "seed row must never vanish during concurrent writes"
+                        );
+                        ok_reads += 1;
+                        if done_result.is_none() {
+                            live_ok_reads += 1;
+                            if let Some(tx) = ack_tx.take() {
+                                let _ = tx.send(());
+                            }
+                        }
+                    }
+                    Err(err) => assert!(
+                        err.is_busy() && err.is_retryable(),
+                        "unexpected non-busy read refusal during concurrent writes: {err:?}"
+                    ),
+                }
+            }
+            Err(err) => assert!(
+                err.is_busy() && err.is_retryable(),
+                "concurrent writer must never trigger false non-busy/Integrity refusal on open: {err:?}"
+            ),
+        }
+        if done_result.is_none() {
+            match done_rx.try_recv() {
+                Ok(res) => {
+                    let failed = res.is_err();
+                    done_result = Some(res);
+                    if failed {
+                        break;
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    done_result = Some(Err("writer exited without sending done result".to_owned()));
+                    break;
+                }
+            }
+        }
+    }
+    drop(ack_tx);
+
+    let writer_final_seq = done_result
+        .expect("writer result recorded")
+        .expect("writer must complete all 20 commits cleanly");
+    assert_eq!(writer_final_seq, 22);
+    assert!(
+        live_ok_reads >= 1 && ok_opens >= 5 && ok_reads >= 5,
+        "expected non-vacuous live reader progress (ok_opens={ok_opens}, ok_reads={ok_reads}, live_ok_reads={live_ok_reads})"
+    );
+    writer_handle.join().expect("writer thread join");
+
+    let final_reopen = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+        .expect("final reopen after concurrent loop");
+    assert_eq!(
+        final_reopen.latest_commit_seq().expect("final seq"),
+        CommitSeq::new(22)
+    );
+    assert_eq!(
+        final_reopen
+            .get_committed(TableId::Run, b"r:seed")
+            .expect("final seed"),
+        Some(b"seed-payload".to_vec())
+    );
+    for i in 0u64..20 {
+        assert!(
+            final_reopen
+                .get_committed(TableId::Episode, format!("r:w/{i:02}").as_bytes())
+                .expect("read writer row")
+                .is_some(),
+            "writer row {i} must persist after concurrent opens"
+        );
+    }
+    assert!(
+        final_reopen
+            .integrity_check()
+            .expect("final integrity check")
+            .is_clean()
+    );
+
+    // Subcase C: if WAL appears suspect while an active writer holds the single-writer lock,
+    // open must return bounded retryable Busy (never hang, never false Integrity, never truncate),
+    // and then refuse as non-retryable Integrity once the writer releases the lock.
+    let db_busy = scratch_db("busy-verify-while-writer-locked");
+    let busy_sentinel = b"FROB_KEPD8_BUSY_VERIFY_SENTINEL_V1";
+    let mut holder = FsqliteLedger::open(&db_busy, SchemaVersion::M0, OpenOptions::default())
+        .expect("open busy-verify ledger");
+    commit_prefix_and_sentinel_tail(&mut holder, b"r:b1", b"prefix-b1", "r:b2", busy_sentinel);
+
+    let wal_busy = find_wal_sidecar(&db_busy);
+    let offset_busy = find_payload_in_committed_wal_frame(&wal_busy, busy_sentinel);
+    let held_txn = holder.begin().expect("hold single-writer lock");
+    flip_one_byte_at(&wal_busy, offset_busy);
+
+    let timeout = Duration::from_millis(150);
+    let started = Instant::now();
+    let busy_err = FsqliteLedger::open(
+        &db_busy,
+        SchemaVersion::M0,
+        OpenOptions::default().with_busy_timeout(timeout),
+    )
+    .expect_err("open seeing suspect WAL while writer lock is held must return Busy");
+    let elapsed = started.elapsed();
+    assert!(
+        busy_err.is_busy(),
+        "expected Busy while active writer holds lock, got: {busy_err:?}"
+    );
+    assert!(busy_err.is_retryable());
+    assert_eq!(busy_err.context, "open.wal_verify");
+    assert!(
+        elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(3),
+        "expected bounded wait around 150 ms busy_timeout, elapsed = {elapsed:?}"
+    );
+
+    // Release the read-only held transaction (dropping writer lock without touching committed WAL);
+    // the next open confirms corruption under the lock and refuses as non-retryable Integrity.
+    drop(held_txn);
+    assert_open_refuses_integrity_preserving_durable_bytes(
+        &db_busy,
+        &db_busy,
+        OpenOptions::default().with_busy_timeout(timeout),
+        "open.wal_integrity",
+    );
+    drop(holder);
 }

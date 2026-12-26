@@ -388,6 +388,38 @@ fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+fn sidecar_bases<'a>(raw: &'a Path, canonical: &'a Path) -> (&'a Path, Option<&'a Path>) {
+    if raw != canonical && fs::symlink_metadata(raw).is_ok_and(|m| m.file_type().is_symlink()) {
+        (canonical, Some(raw))
+    } else {
+        (canonical, None)
+    }
+}
+
+fn for_each_sidecar<E>(
+    primary_base: &Path,
+    alias_base: Option<&Path>,
+    suffix: &str,
+    mut f: impl FnMut(&Path) -> Result<(), E>,
+) -> Result<(), E> {
+    let primary = sidecar_path(primary_base, suffix);
+    f(&primary)?;
+    if let Some(alias_base) = alias_base {
+        let alias = sidecar_path(alias_base, suffix);
+        if alias != primary {
+            let alias_canon = match fs::canonicalize(&alias) {
+                Ok(p) => Some(p),
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(_) => None,
+            };
+            if alias_canon.is_none() || alias_canon != fs::canonicalize(&primary).ok() {
+                f(&alias)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn read_be_u32(slice: &[u8]) -> u32 {
     u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]])
 }
@@ -415,11 +447,38 @@ fn is_valid_sqlite_page_size(page_size: u32) -> bool {
     (512..=65536).contains(&page_size) && page_size.is_power_of_two()
 }
 
+struct WalFinding {
+    fatal_on_open: bool,
+    detail: String,
+}
+
 struct WalInspection {
     frames_checked: u64,
     saw_commit_frame: bool,
     uncommitted_after_commit: bool,
-    corruption_findings: Vec<String>,
+    finding: Option<WalFinding>,
+}
+
+fn has_later_current_salt_commit_frame(
+    wal_bytes: &[u8],
+    start_offset: usize,
+    frame_size: usize,
+    hdr_salt1: u32,
+    hdr_salt2: u32,
+) -> bool {
+    let mut probe_off = start_offset;
+    while wal_bytes.len().saturating_sub(probe_off) >= frame_size {
+        let f = &wal_bytes[probe_off..probe_off + frame_size];
+        let pno = read_be_u32(&f[0..4]);
+        let db_size = read_be_u32(&f[4..8]);
+        let s1 = read_be_u32(&f[8..12]);
+        let s2 = read_be_u32(&f[12..16]);
+        if pno != 0 && db_size > 0 && s1 == hdr_salt1 && s2 == hdr_salt2 {
+            return true;
+        }
+        probe_off += frame_size;
+    }
+    false
 }
 
 fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
@@ -427,31 +486,41 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
         frames_checked: 0,
         saw_commit_frame: false,
         uncommitted_after_commit: false,
-        corruption_findings: Vec::new(),
+        finding: None,
     };
     if wal_bytes.is_empty() {
         return out;
     }
     if wal_bytes.len() < WAL_HEADER_SIZE {
+        // Fewer than 32 bytes cannot hold any committed frame (could be a torn
+        // initial WAL header write). Record for integrity_check, but do not
+        // refuse open as a full-header corruption.
         out.uncommitted_after_commit = true;
-        out.corruption_findings.push(format!(
-            "{label}: truncated WAL header ({} bytes < {WAL_HEADER_SIZE})",
-            wal_bytes.len()
-        ));
+        out.finding = Some(WalFinding {
+            fatal_on_open: false,
+            detail: format!(
+                "{label}: truncated WAL header ({} bytes < {WAL_HEADER_SIZE})",
+                wal_bytes.len()
+            ),
+        });
         return out;
     }
 
     let magic = read_be_u32(&wal_bytes[0..4]);
     if magic != WAL_MAGIC_LE && magic != WAL_MAGIC_BE {
-        out.corruption_findings
-            .push(format!("{label}: invalid WAL magic {magic:#010x}"));
+        out.finding = Some(WalFinding {
+            fatal_on_open: true,
+            detail: format!("{label}: invalid WAL magic {magic:#010x}"),
+        });
         return out;
     }
     let big_endian = magic == WAL_MAGIC_BE;
     let page_size_u32 = read_be_u32(&wal_bytes[8..12]);
     if !is_valid_sqlite_page_size(page_size_u32) {
-        out.corruption_findings
-            .push(format!("{label}: invalid WAL page size {page_size_u32}"));
+        out.finding = Some(WalFinding {
+            fatal_on_open: true,
+            detail: format!("{label}: invalid WAL page size {page_size_u32}"),
+        });
         return out;
     }
     let page_size = page_size_u32 as usize;
@@ -464,9 +533,12 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
     );
     let hdr_calc = wal_checksum_step(&wal_bytes[0..24], (0, 0), big_endian);
     if hdr_stored != hdr_calc {
-        out.corruption_findings.push(format!(
-            "{label}: WAL header checksum mismatch (stored {hdr_stored:?}, computed {hdr_calc:?})"
-        ));
+        out.finding = Some(WalFinding {
+            fatal_on_open: true,
+            detail: format!(
+                "{label}: WAL header checksum mismatch (stored {hdr_stored:?}, computed {hdr_calc:?})"
+            ),
+        });
         return out;
     }
 
@@ -475,7 +547,7 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
     let mut running = hdr_calc;
     let mut frame_index: u64 = 0;
 
-    while offset + frame_size <= wal_bytes.len() {
+    while wal_bytes.len().saturating_sub(offset) >= frame_size {
         let frame = &wal_bytes[offset..offset + frame_size];
         let page_no = read_be_u32(&frame[0..4]);
         let db_size_after_commit = read_be_u32(&frame[4..8]);
@@ -483,8 +555,31 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
         let salt2 = read_be_u32(&frame[12..16]);
 
         // Frames from an earlier checkpointed generation carry different salts;
-        // zeroed/unallocated trailing space carries page_no == 0.
+        // zeroed/unallocated trailing space carries page_no == 0. However, a
+        // zeroed page_no on a current-salt commit frame or any later current-salt
+        // commit frame after a broken header proves committed WAL corruption
+        // rather than a clean generation boundary.
         if page_no == 0 || salt1 != hdr_salt1 || salt2 != hdr_salt2 {
+            let broken_commit_here = page_no == 0
+                && db_size_after_commit > 0
+                && salt1 == hdr_salt1
+                && salt2 == hdr_salt2;
+            let later_commit = has_later_current_salt_commit_frame(
+                wal_bytes,
+                offset + frame_size,
+                frame_size,
+                hdr_salt1,
+                hdr_salt2,
+            );
+            if broken_commit_here || later_commit {
+                out.finding = Some(WalFinding {
+                    fatal_on_open: true,
+                    detail: format!(
+                        "{label}: WAL frame {frame_index} header discontinuity \
+                         (page {page_no}, db_size {db_size_after_commit}) inside committed generation"
+                    ),
+                });
+            }
             break;
         }
 
@@ -498,29 +593,22 @@ fn inspect_wal_bytes(wal_bytes: &[u8], label: &str) -> WalInspection {
             // produce during an incomplete write) from corruption inside a
             // committed transaction (where this frame or any later current-salt
             // frame carries db_size_after_commit > 0).
-            let mut committed_affected = db_size_after_commit > 0;
-            if !committed_affected {
-                let mut probe_off = offset + frame_size;
-                while probe_off + frame_size <= wal_bytes.len() {
-                    let f = &wal_bytes[probe_off..probe_off + frame_size];
-                    let pno = read_be_u32(&f[0..4]);
-                    let s1 = read_be_u32(&f[8..12]);
-                    let s2 = read_be_u32(&f[12..16]);
-                    if pno == 0 || s1 != hdr_salt1 || s2 != hdr_salt2 {
-                        break;
-                    }
-                    if read_be_u32(&f[4..8]) > 0 {
-                        committed_affected = true;
-                        break;
-                    }
-                    probe_off += frame_size;
-                }
-            }
+            let committed_affected = db_size_after_commit > 0
+                || has_later_current_salt_commit_frame(
+                    wal_bytes,
+                    offset + frame_size,
+                    frame_size,
+                    hdr_salt1,
+                    hdr_salt2,
+                );
             if committed_affected {
-                out.corruption_findings.push(format!(
-                    "{label}: WAL frame {frame_index} (page {page_no}) checksum mismatch \
-                     (stored {stored:?}, computed {computed:?})"
-                ));
+                out.finding = Some(WalFinding {
+                    fatal_on_open: true,
+                    detail: format!(
+                        "{label}: WAL frame {frame_index} (page {page_no}) checksum mismatch \
+                         (stored {stored:?}, computed {computed:?})"
+                    ),
+                });
             } else {
                 out.uncommitted_after_commit = true;
             }
@@ -607,42 +695,65 @@ fn validate_sqlite_main_header(db_path: &Path) -> Result<(), LedgerRefusal> {
     Ok(())
 }
 
-fn inspect_recovery_before_open(
-    db_path: &Path,
-) -> Result<(RecoveryReport, Vec<String>), LedgerRefusal> {
+struct PreOpenInspection {
+    report: RecoveryReport,
+    wal_findings: Vec<WalFinding>,
+}
+
+fn inspect_recovery_before_open(db_path: &Path) -> Result<PreOpenInspection, LedgerRefusal> {
     if !db_path.exists() {
-        return Ok((RecoveryReport::Clean, Vec::new()));
+        return Ok(PreOpenInspection {
+            report: RecoveryReport::Clean,
+            wal_findings: Vec::new(),
+        });
     }
     validate_sqlite_main_header(db_path)?;
 
-    let journal = sidecar_path(db_path, "-journal");
-    if let Ok(meta) = fs::metadata(&journal)
-        && meta.len() > 0
-    {
-        return Ok((RecoveryReport::RolledBackIncompleteTxn, Vec::new()));
-    }
+    let canonical = canonical_lock_key(db_path);
+    let (primary_base, alias_base) = sidecar_bases(db_path, &canonical);
 
+    // Record rollback-journal recovery state, but never skip WAL inspection:
+    // a rollback journal must not hide committed WAL corruption.
     let mut report = RecoveryReport::Clean;
-    let mut pre_open_findings = Vec::new();
+    let _ = for_each_sidecar(primary_base, alias_base, "-journal", |journal| {
+        if fs::metadata(journal).is_ok_and(|meta| meta.len() > 0) {
+            report = RecoveryReport::RolledBackIncompleteTxn;
+        }
+        Ok::<(), ()>(())
+    });
+
+    let mut wal_findings = Vec::new();
     for suffix in ["-wal", ".fsqlite-wal"] {
-        let wal = sidecar_path(db_path, suffix);
-        if wal.exists() {
-            let bytes = fs::read(&wal).map_err(|e| {
-                LedgerRefusal::io("open.wal_inspect", format!("read `{}`: {e}", wal.display()))
-            })?;
+        for_each_sidecar(primary_base, alias_base, suffix, |wal| {
+            let bytes = match fs::read(wal) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(e) => {
+                    return Err(LedgerRefusal::io(
+                        "open.wal_inspect",
+                        format!("read `{}`: {e}", wal.display()),
+                    ));
+                }
+            };
             if !bytes.is_empty() {
                 let insp = inspect_wal_bytes(&bytes, suffix);
-                pre_open_findings.extend(insp.corruption_findings);
+                if let Some(finding) = insp.finding {
+                    wal_findings.push(finding);
+                }
                 if insp.uncommitted_after_commit {
                     report = RecoveryReport::RolledBackIncompleteTxn;
                 } else if insp.saw_commit_frame && report == RecoveryReport::Clean {
                     report = RecoveryReport::ReplayedLog;
                 }
             }
-        }
+            Ok(())
+        })?;
     }
 
-    Ok((report, pre_open_findings))
+    Ok(PreOpenInspection {
+        report,
+        wal_findings,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -735,7 +846,43 @@ impl FsqliteLedger {
         }
 
         // 1. Inspect existing on-disk header & WAL before opening (zero writes).
-        let (recovered, pre_open_wal_findings) = inspect_recovery_before_open(path)?;
+        //    When lock-free inspection sees WAL corruption findings, re-verify
+        //    under the single-writer lock before handing the ledger to the
+        //    engine so an active writer mid-commit is never misclassified as
+        //    corruption, while confirmed invalid full WAL headers and corrupted
+        //    committed WAL frames are refused as non-retryable Integrity before
+        //    opening can truncate or initialize durable data.
+        let mut inspection = inspect_recovery_before_open(path)?;
+        if !inspection.wal_findings.is_empty() {
+            let verify_key = canonical_lock_key(path);
+            let verify_lock_path = writer_lock_path(&verify_key);
+            let _verify_guard = acquire_writer_lock(
+                &verify_lock_path,
+                &verify_key,
+                opts.busy_timeout,
+                "open.wal_verify",
+            )?;
+            inspection = inspect_recovery_before_open(path)?;
+            let fatal: Vec<&str> = inspection
+                .wal_findings
+                .iter()
+                .filter(|f| f.fatal_on_open)
+                .map(|f| f.detail.as_str())
+                .collect();
+            if !fatal.is_empty() {
+                return Err(LedgerRefusal::integrity(
+                    "open.wal_integrity",
+                    format!("confirmed WAL corruption before open: {}", fatal.join("; ")),
+                    None,
+                ));
+            }
+        }
+        let recovered = inspection.report;
+        let pre_open_wal_findings: Vec<String> = inspection
+            .wal_findings
+            .into_iter()
+            .map(|f| f.detail)
+            .collect();
         checkpoint(recovered)
             .map_err(|e| LedgerRefusal::io("open.recovery_checkpoint", e.to_string()))?;
 
@@ -932,20 +1079,24 @@ impl FsqliteLedger {
         // 2. Audit any active WAL sidecar's header + frame cumulative checksums
         //    so a flipped byte in a committed WAL frame is reported rather than
         //    silently truncated by SQLite recovery.
+        let (primary_base, alias_base) = sidecar_bases(&self.path, &self.lock_key);
         for suffix in ["-wal", ".fsqlite-wal"] {
-            let wal = sidecar_path(&self.path, suffix);
-            if wal.exists() {
-                match fs::read(&wal) {
+            let _ = for_each_sidecar(primary_base, alias_base, suffix, |wal| {
+                match fs::read(wal) {
                     Ok(bytes) => {
                         let insp = inspect_wal_bytes(&bytes, suffix);
                         wal_frames_checked = wal_frames_checked.saturating_add(insp.frames_checked);
-                        findings.extend(insp.corruption_findings);
+                        if let Some(finding) = insp.finding {
+                            findings.push(finding.detail);
+                        }
                     }
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
                     Err(e) => {
                         findings.push(format!("failed reading WAL sidecar `{suffix}`: {e}"));
                     }
                 }
-            }
+                Ok::<(), ()>(())
+            });
         }
 
         // 3. Structural & referential hygiene check in the underlying ledger.
@@ -1191,7 +1342,7 @@ impl Drop for Txn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn scratch_file(tag: &str) -> PathBuf {
@@ -1203,6 +1354,44 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("create scratch dir");
         dir.join(format!("{tag}.db"))
+    }
+
+    fn build_test_wal(
+        page_size: usize,
+        salt1: u32,
+        salt2: u32,
+        frames: &[(u32, u32, u8)],
+    ) -> Vec<u8> {
+        let mut hdr = [0u8; WAL_HEADER_SIZE];
+        hdr[0..4].copy_from_slice(&WAL_MAGIC_LE.to_be_bytes());
+        hdr[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
+        hdr[8..12].copy_from_slice(&(page_size as u32).to_be_bytes());
+        hdr[12..16].copy_from_slice(&1u32.to_be_bytes());
+        hdr[16..20].copy_from_slice(&salt1.to_be_bytes());
+        hdr[20..24].copy_from_slice(&salt2.to_be_bytes());
+        let hdr_cksum = wal_checksum_step(&hdr[0..24], (0, 0), false);
+        hdr[24..28].copy_from_slice(&hdr_cksum.0.to_be_bytes());
+        hdr[28..32].copy_from_slice(&hdr_cksum.1.to_be_bytes());
+
+        let frame_size = WAL_FRAME_HEADER_SIZE + page_size;
+        let mut wal = Vec::with_capacity(WAL_HEADER_SIZE + frames.len() * frame_size);
+        wal.extend_from_slice(&hdr);
+
+        let mut running = hdr_cksum;
+        for &(page_no, db_size_after_commit, fill) in frames {
+            let mut frame = vec![fill; frame_size];
+            frame[0..4].copy_from_slice(&page_no.to_be_bytes());
+            frame[4..8].copy_from_slice(&db_size_after_commit.to_be_bytes());
+            frame[8..12].copy_from_slice(&salt1.to_be_bytes());
+            frame[12..16].copy_from_slice(&salt2.to_be_bytes());
+            let step1 = wal_checksum_step(&frame[0..8], running, false);
+            let computed = wal_checksum_step(&frame[WAL_FRAME_HEADER_SIZE..], step1, false);
+            frame[16..20].copy_from_slice(&computed.0.to_be_bytes());
+            frame[20..24].copy_from_slice(&computed.1.to_be_bytes());
+            running = computed;
+            wal.extend_from_slice(&frame);
+        }
+        wal
     }
 
     #[test]
@@ -1240,5 +1429,205 @@ mod tests {
         header[16..18].copy_from_slice(&500u16.to_be_bytes());
         fs::write(&bad_ps, header).expect("write bad page size");
         assert!(validate_sqlite_main_header(&bad_ps).is_err());
+    }
+
+    #[test]
+    fn wal_inspection_distinguishes_committed_corruption_from_uncommitted_tail() {
+        let page_size = 512usize;
+        let frame_size = WAL_FRAME_HEADER_SIZE + page_size;
+        let salt1 = 0x1122_3344u32;
+        let salt2 = 0x5566_7788u32;
+        let base = build_test_wal(
+            page_size,
+            salt1,
+            salt2,
+            &[(1, 2, 0x11), (2, 0, 0x22), (3, 3, 0x33)],
+        );
+
+        let is_fatal =
+            |insp: &WalInspection| insp.finding.as_ref().is_some_and(|f| f.fatal_on_open);
+
+        // 1. Clean 2-transaction WAL.
+        let clean = inspect_wal_bytes(&base, "-wal");
+        assert!(clean.finding.is_none());
+        assert!(clean.saw_commit_frame);
+        assert!(!clean.uncommitted_after_commit);
+        assert_eq!(clean.frames_checked, 3);
+
+        // 2. Valid committed prefix + corrupted non-commit frame inside committed txn 2.
+        let mut bad_mid = base.clone();
+        bad_mid[WAL_HEADER_SIZE + frame_size + WAL_FRAME_HEADER_SIZE + 7] ^= 0x01;
+        assert!(is_fatal(&inspect_wal_bytes(&bad_mid, "-wal")));
+
+        // 3. Valid committed prefix + corrupted commit frame of txn 2.
+        let mut bad_commit = base.clone();
+        bad_commit[WAL_HEADER_SIZE + 2 * frame_size + WAL_FRAME_HEADER_SIZE + 13] ^= 0x01;
+        assert!(is_fatal(&inspect_wal_bytes(&bad_commit, "-wal")));
+
+        // 4. Valid committed prefix + corrupted salt1 on frame 1 before committed frame 2.
+        let mut bad_salt = base.clone();
+        bad_salt[WAL_HEADER_SIZE + frame_size + 8] ^= 0x01;
+        assert!(is_fatal(&inspect_wal_bytes(&bad_salt, "-wal")));
+
+        // 5. Zeroed page_no on final current-salt commit frame.
+        let mut zero_commit_page = base.clone();
+        zero_commit_page[WAL_HEADER_SIZE + 2 * frame_size..WAL_HEADER_SIZE + 2 * frame_size + 4]
+            .copy_from_slice(&0u32.to_be_bytes());
+        assert!(is_fatal(&inspect_wal_bytes(&zero_commit_page, "-wal")));
+
+        // 6. Invalid full WAL header (magic, page size, header checksum).
+        let mut bad_magic = base.clone();
+        bad_magic[0] ^= 0x01;
+        assert!(is_fatal(&inspect_wal_bytes(&bad_magic, "-wal")));
+
+        let mut bad_ps = base.clone();
+        bad_ps[8..12].copy_from_slice(&500u32.to_be_bytes());
+        assert!(is_fatal(&inspect_wal_bytes(&bad_ps, "-wal")));
+
+        let mut bad_hdr_cksum = base.clone();
+        bad_hdr_cksum[31] ^= 0x01;
+        assert!(is_fatal(&inspect_wal_bytes(&bad_hdr_cksum, "-wal")));
+
+        // 7. Truncated < 32-byte WAL header is not a full header: non-fatal on open,
+        //    still recorded as uncommitted and noted for integrity_check.
+        let short_hdr = inspect_wal_bytes(&base[..16], "-wal");
+        assert!(!is_fatal(&short_hdr));
+        assert!(short_hdr.finding.is_some());
+        assert!(short_hdr.uncommitted_after_commit);
+
+        // 8. Valid committed prefix + partial trailing frame (< frame_size).
+        let mut partial_tail = base.clone();
+        partial_tail.extend_from_slice(&[0x5Au8; 137]);
+        let insp_partial = inspect_wal_bytes(&partial_tail, "-wal");
+        assert!(insp_partial.finding.is_none());
+        assert!(insp_partial.saw_commit_frame);
+        assert!(insp_partial.uncommitted_after_commit);
+
+        // 9. Valid committed prefix + full torn uncommitted frame (db_size == 0, bad checksum).
+        let mut torn_uncommitted = base.clone();
+        let mut frame = vec![0xCCu8; frame_size];
+        frame[0..4].copy_from_slice(&9u32.to_be_bytes());
+        frame[4..8].copy_from_slice(&0u32.to_be_bytes());
+        frame[8..12].copy_from_slice(&salt1.to_be_bytes());
+        frame[12..16].copy_from_slice(&salt2.to_be_bytes());
+        frame[16..24].copy_from_slice(&0xDEAD_BEEF_CAFE_BABEu64.to_be_bytes());
+        torn_uncommitted.extend_from_slice(&frame);
+        let insp_torn = inspect_wal_bytes(&torn_uncommitted, "-wal");
+        assert!(insp_torn.finding.is_none());
+        assert!(insp_torn.saw_commit_frame);
+        assert!(insp_torn.uncommitted_after_commit);
+
+        // 10. Valid committed prefix + stale older-generation recycled frame (different salt).
+        let mut recycled_tail = base;
+        let mut stale = vec![0x77u8; frame_size];
+        stale[0..4].copy_from_slice(&4u32.to_be_bytes());
+        stale[4..8].copy_from_slice(&5u32.to_be_bytes());
+        stale[8..12].copy_from_slice(&(salt1 ^ 1).to_be_bytes());
+        stale[12..16].copy_from_slice(&salt2.to_be_bytes());
+        recycled_tail.extend_from_slice(&stale);
+        let insp_stale = inspect_wal_bytes(&recycled_tail, "-wal");
+        assert!(insp_stale.finding.is_none());
+        assert!(insp_stale.saw_commit_frame);
+        assert!(!insp_stale.uncommitted_after_commit);
+    }
+
+    #[test]
+    fn open_recovery_checkpoint_fires_on_clean_and_skips_on_wal_corruption() {
+        // Part A: healthy reopen invokes the recovery checkpoint before FsLedger::open.
+        let db_clean = scratch_file("recovery-checkpoint-clean");
+        {
+            let mut ledger =
+                FsqliteLedger::open(&db_clean, SchemaVersion::M0, OpenOptions::default())
+                    .expect("open fresh clean ledger");
+            let mut txn = ledger.begin().expect("begin");
+            txn.put(TableId::Run, b"cp-clean", b"healthy-payload")
+                .expect("put");
+            txn.commit().expect("commit");
+        }
+
+        let mut clean_report = None;
+        let reopened = FsqliteLedger::open_with_recovery_checkpoint(
+            &db_clean,
+            SchemaVersion::M0,
+            OpenOptions::default(),
+            |report| {
+                clean_report = Some(report);
+                Ok(())
+            },
+        )
+        .expect("healthy checkpoint open");
+        assert!(
+            matches!(
+                clean_report,
+                Some(RecoveryReport::ReplayedLog | RecoveryReport::Clean)
+            ),
+            "expected checkpoint report on clean reopen, got {clean_report:?}"
+        );
+        drop(reopened);
+
+        // Part B: corrupt a committed WAL frame payload byte on a fresh closed ledger;
+        // open must refuse BEFORE invoking the recovery checkpoint.
+        let db_corrupt = scratch_file("recovery-checkpoint-corrupt");
+        let sentinel = b"FROB_KEPD8_CHECKPOINT_WAL_SENTINEL_V1";
+        {
+            let mut ledger =
+                FsqliteLedger::open(&db_corrupt, SchemaVersion::M0, OpenOptions::default())
+                    .expect("open fresh corrupt ledger");
+            let mut txn = ledger.begin().expect("begin");
+            for i in 0u8..4 {
+                let mut payload = Vec::with_capacity(512);
+                payload.extend_from_slice(sentinel);
+                payload.push(i);
+                payload.resize(512, 0x42 ^ i);
+                txn.put(TableId::Run, format!("cp-{i}").as_bytes(), &payload)
+                    .expect("put");
+            }
+            txn.commit().expect("commit");
+        }
+
+        let wal = ["-wal", ".fsqlite-wal"]
+            .into_iter()
+            .map(|s| sidecar_path(&db_corrupt, s))
+            .find(|p| fs::metadata(p).is_ok_and(|m| m.len() > WAL_HEADER_SIZE as u64))
+            .expect("active WAL sidecar must exist");
+        let wal_bytes = fs::read(&wal).expect("read wal");
+        let pos = wal_bytes
+            .windows(sentinel.len())
+            .position(|w| w == sentinel)
+            .expect("sentinel payload must reside in WAL");
+        let mut f = FsOpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&wal)
+            .expect("open wal rw");
+        let target = (pos + 8) as u64;
+        let mut b = [0u8; 1];
+        f.seek(SeekFrom::Start(target)).expect("seek read");
+        f.read_exact(&mut b).expect("read byte");
+        b[0] ^= 0x01;
+        f.seek(SeekFrom::Start(target)).expect("seek write");
+        f.write_all(&b).expect("write flipped byte");
+        f.sync_all().expect("sync flipped byte");
+
+        let mut checkpoint_called = false;
+        let err = FsqliteLedger::open_with_recovery_checkpoint(
+            &db_corrupt,
+            SchemaVersion::M0,
+            OpenOptions::default(),
+            |_| {
+                checkpoint_called = true;
+                Ok(())
+            },
+        )
+        .expect_err("corrupted committed WAL must refuse before checkpoint");
+        assert!(
+            err.is_integrity(),
+            "expected Integrity refusal, got {err:?}"
+        );
+        assert!(!err.is_retryable());
+        assert!(
+            !checkpoint_called,
+            "recovery checkpoint must not fire when open refuses fatal WAL corruption"
+        );
     }
 }

@@ -49,6 +49,47 @@ if [ "$dry" != 1 ]; then
     done
 fi
 
+e2e_step referee "Compare the full contact-free state of quadruped-12 with its sagittal image"
+referee=(cargo test -j 1 --manifest-path "$E2E_REPO_ROOT/Cargo.toml" -p frob-conformance
+    --features "referee-tests,planted" --test c09_referee -- --test-threads=1 --format=pretty)
+e2e_cmd --name referee_lr -- "${referee[@]}"
+if [ "$dry" != 1 ]; then
+    e2e_assert_eq referee_exit "$E2E_LAST_EXIT" 0
+    # Direct stdout may share a line with libtest's progress prefix.
+    result="$(awk -v seed="$E2E_SEED" '
+        /^test s1_contact_free_referee_equivariance \.\.\. / { target++ }
+        /^test result:/ { summaries++ }
+        /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;/ { ok++ }
+        /c09_referee / {
+            rows++
+            sub(/^.*c09_referee /, "")
+            if (NF==5 && $1=="generator=lr" && $2~/^states=[0-9]+$/ &&
+                $3~/^f64=[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/ &&
+                $4=="seed=" seed && $5=="f32=unavailable") {
+                states=substr($2,8); peak=substr($3,5)
+            }
+        }
+        END { if(target!=1 || summaries!=1 || ok!=1 || rows!=1 || peak=="") exit 1; print states,peak }
+    ' "$E2E_LAST_STDOUT")" || result="missing -"
+    read -r referee_states referee_peak <<< "$result"
+    e2e_assert_eq referee_states "$referee_states" 1000 --ka KA-066
+    if [ "$referee_states" != 1000 ]; then exit 1; fi
+    e2e_metric referee_f64 "$referee_peak" relative '<=' 1e-12 --n 1000 --gate GATE-MARROW-03
+fi
+e2e_cmd --name referee_polar --expect-exit 101 -- env FROB_PLANTED=frob-algebra/cx-032 "${referee[@]}"
+if [ "$dry" != 1 ]; then
+    # A different panic in this same test does not demonstrate NC-1932.
+    angular_failures="$(awk '
+        /^KA-066 observed generator=lr case=[0-9]+ component=v\[[345]\] expected=.* actual=.* residual=/ {
+            if (substr($4,6)+0<1000 && $8~/^residual=[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/ &&
+                substr($8,10)+0>1e-12) n++
+        }
+        END { print n+0 }' "$E2E_LAST_STDOUT")"
+    e2e_assert_eq referee_angular_failure "$angular_failures" 1 --nc NC-1932
+    if [ "$angular_failures" != 1 ]; then exit 1; fi
+    e2e_assert_libtest_control NC-1932 GATE-MARROW-03 --exact s1_contact_free_referee_equivariance
+fi
+
 # Resolve the exact executable feature from the seeded control. Never
 # treat compilation diagnostics or a zero-test match as a caught defect.
 mutant() {

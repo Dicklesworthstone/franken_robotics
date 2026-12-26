@@ -112,6 +112,11 @@ name = "validate_register"
 path = "examples/validate_register.rs"
 
 [[test]]
+name = "c09_referee"
+path = "tests/c09_referee.rs"
+required-features = ["referee-tests"]
+
+[[test]]
 name = "g0_laws"
 path = "tests/g0_laws.rs"
 harness = false
@@ -160,6 +165,8 @@ required-features = ["pilot-conditioning"]
 
 [features]
 default = []
+# Keep the physics engine out of the default law and registry tests.
+referee-tests = ["dep:frob-fsim", "frob-fsim/referee"]
 pilot-conditioning = ["dep:frob-fsim", "frob-fsim/referee", "frob-fsim/conformance"]
 # N36-20 requires Chronicle's ledger but no referee physics handlers.
 launch = ["dep:frob-verbs", "frob-verbs/meter"]

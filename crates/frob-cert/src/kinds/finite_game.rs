@@ -11,12 +11,14 @@ use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
-use crate::schema::{Bundle, RuleRejection};
+use crate::schema::{Bundle, Domain, RuleRejection};
 
 pub const PAYLOAD_SCHEMA: &str = "frob.cert.payload.finite-game/1";
 pub const PROFILE: &str = "three-tick-docking";
 pub const FRAME: &str = "docking rail 1D, +x toward dock";
 pub const CHART: &str = "fixed three-tick docking design";
+pub const COMMAND_BOUND_INTERVAL_CHART: &str = "three-tick docking command_bound interval";
+pub const READING_ERROR_INTERVAL_CHART: &str = "three-tick docking reading_error interval";
 pub const HORIZON: &str = "three-unit-ticks";
 pub const CLOCKS: &[&str] = &["docking-clock"];
 pub const PORTS: &[&str] = &["actuator"];
@@ -72,9 +74,125 @@ pub struct GameReplay {
     pub error_vertices: Vec<Replay>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DockingDomain {
+    Fixed,
+    CommandBound {
+        lo: Rational,
+        hi: Rational,
+        lo_closed: bool,
+        hi_closed: bool,
+    },
+    ReadingError {
+        lo: Rational,
+        hi: Rational,
+        lo_closed: bool,
+        hi_closed: bool,
+    },
+}
+
+impl DockingDomain {
+    pub(super) fn interval_meta(&self) -> Option<(&'static str, &Rational, &Rational, bool, bool)> {
+        match self {
+            Self::Fixed => None,
+            Self::CommandBound {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            } => Some(("command_bound", lo, hi, *lo_closed, *hi_closed)),
+            Self::ReadingError {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            } => Some(("reading_error", lo, hi, *lo_closed, *hi_closed)),
+        }
+    }
+
+    pub(super) fn validate_bounds_and_contains(
+        &self,
+        game: &DockingGame,
+        work: &mut ExactWork,
+        fail_rule: RuleId,
+    ) -> Result<(), RuleRejection> {
+        let (lo, hi, lo_closed, hi_closed, rep, path, msg) = match self {
+            Self::Fixed => return Ok(()),
+            Self::CommandBound {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            } => {
+                ensure!(
+                    le(&game.half, lo, work, "domain.cell.lo")?
+                        && le(hi, &Rational::one(), work, "domain.cell.hi")?
+                    => KindOutOfScope,
+                    "domain.cell",
+                    "the docking fixture requires 1/2 <= command_bound <= 1 across the interval"
+                );
+                (
+                    lo,
+                    hi,
+                    *lo_closed,
+                    *hi_closed,
+                    &game.bound,
+                    "proof.payload.game.command_bound",
+                    "game.command_bound must lie inside the claimed command_bound interval",
+                )
+            }
+            Self::ReadingError {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            } => {
+                ensure!(
+                    !lo.num().is_negative() => KindOutOfScope,
+                    "domain.cell.lo",
+                    "reading_error interval lower bound must be nonnegative"
+                );
+                (
+                    lo,
+                    hi,
+                    *lo_closed,
+                    *hi_closed,
+                    &game.error,
+                    "proof.payload.game.reading_error",
+                    "game.reading_error must lie inside the claimed reading_error interval",
+                )
+            }
+        };
+        let width = work.sub(hi, lo, "domain.cell")?;
+        ensure!(
+            !(width.is_negative() || (width.is_zero() && !(lo_closed && hi_closed))) => KindOutOfScope,
+            "domain.cell",
+            "docking domain interval is reversed or empty"
+        );
+        let d_lo = work.sub(rep, lo, path)?;
+        let ok_lo = d_lo.is_positive() || (lo_closed && d_lo.is_zero());
+        let d_hi = work.sub(hi, rep, path)?;
+        let ok_hi = d_hi.is_positive() || (hi_closed && d_hi.is_zero());
+        if !(ok_lo && ok_hi) {
+            return err(fail_rule, path, msg);
+        }
+        Ok(())
+    }
+}
+
+struct IntervalReplayMeta {
+    parameter: &'static str,
+    lo: Rational,
+    hi: Rational,
+    lo_closed: bool,
+    hi_closed: bool,
+    max_policy_command: Rational,
+    uniform_separation_margin_inf: Option<Rational>,
+}
+
 impl GameReplay {
-    pub fn into_json(self) -> JsonValue {
-        let vertices = self.error_vertices.into_iter().map(|r| {
+    fn vertices_json(&self) -> JsonValue {
+        let vertices = self.error_vertices.iter().map(|r| {
             JsonValue::Obj(vec![
                 (
                     "commands".into(),
@@ -88,11 +206,52 @@ impl GameReplay {
                 ("world".into(), JsonValue::Int(r.world as i64)),
             ])
         });
+        JsonValue::Arr(vertices.collect())
+    }
+
+    pub fn into_json(self) -> JsonValue {
         JsonValue::Obj(vec![
-            ("error_vertices".into(), JsonValue::Arr(vertices.collect())),
+            ("error_vertices".into(), self.vertices_json()),
             (
                 "reachable_branches".into(),
                 JsonValue::Int(self.reachable_branches as i64),
+            ),
+            ("worlds".into(), JsonValue::Int(self.worlds as i64)),
+        ])
+    }
+
+    fn into_json_with_meta(self, meta: Option<IntervalReplayMeta>) -> JsonValue {
+        let Some(meta) = meta else {
+            return self.into_json();
+        };
+        JsonValue::Obj(vec![
+            (
+                "domain_closed".into(),
+                JsonValue::Arr(vec![
+                    JsonValue::Bool(meta.lo_closed),
+                    JsonValue::Bool(meta.hi_closed),
+                ]),
+            ),
+            ("domain_hi".into(), rational_slash_json(&meta.hi)),
+            ("domain_lo".into(), rational_slash_json(&meta.lo)),
+            (
+                "domain_parameter".into(),
+                JsonValue::Str(meta.parameter.into()),
+            ),
+            ("error_vertices".into(), self.vertices_json()),
+            (
+                "max_policy_command".into(),
+                rational_slash_json(&meta.max_policy_command),
+            ),
+            (
+                "reachable_branches".into(),
+                JsonValue::Int(self.reachable_branches as i64),
+            ),
+            (
+                "uniform_separation_margin_inf".into(),
+                meta.uniform_separation_margin_inf
+                    .as_ref()
+                    .map_or(JsonValue::Null, rational_slash_json),
             ),
             ("worlds".into(), JsonValue::Int(self.worlds as i64)),
         ])
@@ -119,12 +278,12 @@ impl Checker for FiniteGameChecker {
 
     fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
         match bind_statement(bundle, limits)
-            .and_then(|()| recompute_game(&bundle.proof.payload, limits))
+            .and_then(|domain| recompute_game_on_domain(&bundle.proof.payload, &domain, limits))
         {
-            Ok(replay) => CheckOutcome {
+            Ok((replay, meta)) => CheckOutcome {
                 verdict: CheckVerdict::Accept,
                 path: "proof.payload".into(),
-                recomputed_values: Some(replay.into_json()),
+                recomputed_values: Some(replay.into_json_with_meta(meta)),
             },
             Err(e) => rejected(e),
         }
@@ -201,13 +360,110 @@ fn payload_shape(payload: &JsonValue) -> Result<(), RuleRejection> {
     )
 }
 
+fn pair_matches(value: &JsonValue, number: &Rational) -> bool {
+    let (n, d) = number.to_pair_strings();
+    value.as_arr().is_some_and(|p| {
+        p.len() == 2 && p[0].as_str() == Some(n.as_str()) && p[1].as_str() == Some(d.as_str())
+    })
+}
+
 pub(crate) fn validate_raw_domain(domain: &JsonValue, path: &str) -> Result<(), RuleRejection> {
     closed(domain, &["chart", "cell"], path)?;
+    let cell_path = format!("{path}.cell");
     let cell = required_named(domain, "cell", path)?;
-    closed(cell, &["lo", "hi", "closed"], &format!("{path}.cell"))?;
-    ensure!(str_at(domain, "chart") == Some(CHART) && is_fixed_singleton_cell(cell) =>
-        KindOutOfScope, path, "this profile proves one fixed docking design, encoded by the closed singleton [0,0]");
-    Ok(())
+    closed(cell, &["lo", "hi", "closed"], &cell_path)?;
+    match str_at(domain, "chart") {
+        Some(CHART) => {
+            ensure!(is_fixed_singleton_cell(cell) => KindOutOfScope, path,
+                "this profile proves one fixed docking design, encoded by the closed singleton [0,0]");
+            Ok(())
+        }
+        Some(COMMAND_BOUND_INTERVAL_CHART | READING_ERROR_INTERVAL_CHART) => {
+            for key in ["lo", "hi"] {
+                let ep = format!("{cell_path}.{key}");
+                let pair = req_arr(required_named(cell, key, &ep)?, &ep)?;
+                ensure!(pair.len() == 2 && pair.iter().all(|v| v.as_str().is_some()) => KindOutOfScope,
+                    &ep, "expected one canonical rational pair [numerator, denominator]");
+            }
+            let cl_path = format!("{cell_path}.closed");
+            let cl = req_arr(required_named(cell, "closed", &cl_path)?, &cl_path)?;
+            ensure!(cl.len() == 2 && cl.iter().all(|v| v.as_bool().is_some()) => KindOutOfScope,
+                &cl_path, "expected [lower_closed, upper_closed] booleans");
+            Ok(())
+        }
+        _ => err(
+            RuleId::KindOutOfScope,
+            path,
+            "unsupported docking domain chart",
+        ),
+    }
+}
+
+fn bind_domain(
+    bundle_domain: &Domain,
+    raw_query_domain: &JsonValue,
+) -> Result<DockingDomain, RuleRejection> {
+    validate_raw_domain(raw_query_domain, "query.domain")?;
+    let cell = required_named(raw_query_domain, "cell", "query.domain.cell")?;
+    let cl = req_arr(
+        required_named(cell, "closed", "query.domain.cell.closed")?,
+        "query.domain.cell.closed",
+    )?;
+    let q_closed = (
+        cl[0].as_bool().unwrap_or(false),
+        cl[1].as_bool().unwrap_or(false),
+    );
+    ensure!(
+        str_at(raw_query_domain, "chart") == Some(bundle_domain.chart.as_str())
+            && bundle_domain.cell.lo.len() == 1
+            && bundle_domain.cell.hi.len() == 1
+            && pair_matches(
+                required_named(cell, "lo", "query.domain.cell.lo")?,
+                &bundle_domain.cell.lo[0],
+            )
+            && pair_matches(
+                required_named(cell, "hi", "query.domain.cell.hi")?,
+                &bundle_domain.cell.hi[0],
+            )
+            && bundle_domain.cell.closed.as_deref() == Some(&[q_closed])
+        => QueryDomain, "domain",
+        "bundle and query must have the exact same docking domain chart, endpoints and closure"
+    );
+    let lo = bundle_domain.cell.lo[0].clone();
+    let hi = bundle_domain.cell.hi[0].clone();
+    let (lo_closed, hi_closed) = q_closed;
+    match bundle_domain.chart.as_str() {
+        CHART => {
+            ensure!(is_fixed_singleton_domain(bundle_domain, CHART) => QueryDomain, "domain",
+                "bundle and query must have the same fixed docking domain");
+            Ok(DockingDomain::Fixed)
+        }
+        COMMAND_BOUND_INTERVAL_CHART => {
+            ensure!(lo < hi || (lo_closed && hi_closed) => KindOutOfScope, "domain.cell",
+                "docking command_bound interval is reversed or empty");
+            Ok(DockingDomain::CommandBound {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            })
+        }
+        READING_ERROR_INTERVAL_CHART => {
+            ensure!(lo < hi || (lo_closed && hi_closed) => KindOutOfScope, "domain.cell",
+                "docking reading_error interval is reversed or empty");
+            Ok(DockingDomain::ReadingError {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            })
+        }
+        _ => err(
+            RuleId::KindOutOfScope,
+            "domain",
+            "unsupported docking domain chart",
+        ),
+    }
 }
 
 pub(super) fn bind_docking_statement(
@@ -215,7 +471,7 @@ pub(super) fn bind_docking_statement(
     limits: &Limits,
     claim_kind: &str,
     unknown_msg: &str,
-) -> Result<(), RuleRejection> {
+) -> Result<DockingDomain, RuleRejection> {
     ensure!(
         bundle.claim.kind == claim_kind
             && bundle.claim.horizon == HORIZON
@@ -294,16 +550,13 @@ pub(super) fn bind_docking_statement(
         => KindOutOfScope, "query.policy_class",
         "the profile requires one deterministic causal decision maker indexed by the known nominal design"
     );
-    validate_raw_domain(
+    bind_domain(
+        &bundle.domain,
         required_named(&query, "domain", "query.domain")?,
-        "query.domain",
-    )?;
-    ensure!(is_fixed_singleton_domain(&bundle.domain, CHART) => QueryDomain, "domain",
-        "bundle and query must have the same fixed docking domain");
-    Ok(())
+    )
 }
 
-fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
+fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<DockingDomain, RuleRejection> {
     payload_shape(&bundle.proof.payload)?;
     bind_docking_statement(bundle, limits, "family-inclusion", UNKNOWN_MSG)
 }
@@ -423,9 +676,9 @@ fn check_cmd(
 
 fn parse_policy(
     value: &JsonValue,
-    game: &DockingGame,
+    effective_bound: &Rational,
     work: &mut ExactWork,
-) -> Result<Policy, RuleRejection> {
+) -> Result<(Policy, Rational), RuleRejection> {
     let path = "proof.payload.policy";
     let policy = Policy {
         probe: scalar(value, "probe", path, work)?,
@@ -436,20 +689,26 @@ fn parse_policy(
     };
     check_cmd(
         &policy.probe,
-        &game.bound,
+        effective_bound,
         work,
         "proof.payload.policy.probe",
     )?;
+    let mut max_cmd = policy.probe.abs();
     for (name, pair) in [
         ("without_packet", &policy.without_packet),
         ("reading_le", &policy.reading_le),
         ("reading_gt", &policy.reading_gt),
     ] {
         for (i, c) in pair.iter().enumerate() {
-            check_cmd(c, &game.bound, work, &format!("{path}.{name}[{i}]"))?;
+            let p = format!("{path}.{name}[{i}]");
+            check_cmd(c, effective_bound, work, &p)?;
+            let mag = c.abs();
+            if !le(&mag, &max_cmd, work, &p)? {
+                max_cmd = mag;
+            }
         }
     }
-    Ok(policy)
+    Ok((policy, max_cmd))
 }
 
 fn commands(game: &DockingGame, policy: &Policy, lower: bool) -> [Rational; 3] {
@@ -495,7 +754,51 @@ fn replay(
     Ok((pos, vel))
 }
 
-pub fn recompute_game(payload: &JsonValue, limits: &Limits) -> Result<GameReplay, RuleRejection> {
+fn compute_uniform_margin_inf(
+    gains: &[Rational],
+    probe: &Rational,
+    max_error: &Rational,
+    work: &mut ExactWork,
+) -> Result<Option<Rational>, RuleRejection> {
+    if gains.len() < 2 {
+        return Ok(None);
+    }
+    let mut sorted = gains.to_vec();
+    for i in 1..sorted.len() {
+        let mut j = i;
+        while j > 0
+            && !le(
+                &sorted[j - 1],
+                &sorted[j],
+                work,
+                "proof.payload.game.gain_support",
+            )?
+        {
+            sorted.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    let abs_p = probe.abs();
+    let two_err = work.add(max_error, max_error, "proof.payload.policy.probe")?;
+    let mut min_gap: Option<Rational> = None;
+    for pair in sorted.windows(2) {
+        let dg = work.sub(&pair[1], &pair[0], "proof.payload.game.gain_support")?;
+        let sep = work.mul(&dg, &abs_p, "proof.payload.policy.probe")?;
+        let gap = work.sub(&sep, &two_err, "proof.payload.policy.probe")?;
+        min_gap = match min_gap {
+            None => Some(gap),
+            Some(cur) if !le(&cur, &gap, work, "proof.payload.policy.probe")? => Some(gap),
+            Some(cur) => Some(cur),
+        };
+    }
+    Ok(min_gap)
+}
+
+fn recompute_game_on_domain(
+    payload: &JsonValue,
+    domain: &DockingDomain,
+    limits: &Limits,
+) -> Result<(GameReplay, Option<IntervalReplayMeta>), RuleRejection> {
     payload_shape(payload)?;
     let raw_game = required_named(payload, "game", "proof.payload.game")?;
     let gains = req_arr(
@@ -504,26 +807,46 @@ pub fn recompute_game(payload: &JsonValue, limits: &Limits) -> Result<GameReplay
     )?;
     ensure!(!gains.is_empty() => FiniteGameCheckFailed, "proof.payload.game.gain_support", "the admitted world set cannot be empty");
     ensure!(gains.len() <= MAX_WORLDS => LimitsExceeded, "proof.payload.game.gain_support", "the docking profile admits at most 64 worlds");
-    ensure!(2 * (gains.len() + 16) <= limits.max_numeric_entries.min(COMPILED_LIMITS.max_numeric_entries) =>
+    let extra_entries = usize::from(!matches!(domain, DockingDomain::Fixed)) * 2;
+    ensure!(2 * (gains.len() + 16) + extra_entries <= limits.max_numeric_entries.min(COMPILED_LIMITS.max_numeric_entries) =>
         LimitsExceeded, "proof.payload", "docking payload exceeds the numeric-entry limit");
     let mut work = ExactWork::new(limits);
     let game = parse_docking_game(raw_game, &mut work, RuleId::FiniteGameCheckFailed)?;
-    let policy = parse_policy(
+    domain.validate_bounds_and_contains(&game, &mut work, RuleId::FiniteGameCheckFailed)?;
+
+    // For a command_bound interval `<lo, hi>` (even with `!lo_closed`), a constant policy
+    // satisfies `|u_k| <= U` for every `U` in the interval iff `|u_k| <= lo`.
+    let effective_bound = match domain {
+        DockingDomain::CommandBound { lo, .. } => lo,
+        DockingDomain::Fixed | DockingDomain::ReadingError { .. } => &game.bound,
+    };
+    let (policy, max_policy_command) = parse_policy(
         required_named(payload, "policy", "proof.payload.policy")?,
-        &game,
+        effective_bound,
         &mut work,
     )?;
+
+    // For a reading_error interval `<lo, hi>`, the union of `[-eps, +eps]` over `eps` in the
+    // interval is closed `[-hi, +hi]` when `hi_closed`, and open `(-hi, +hi)` when `!hi_closed`.
+    let (effective_error, error_open_upper) = match domain {
+        DockingDomain::ReadingError { hi, hi_closed, .. } => (hi, !*hi_closed),
+        DockingDomain::Fixed | DockingDomain::CommandBound { .. } => (&game.error, false),
+    };
+
     let (mut error_vertices, mut reachable_branches) =
         (Vec::with_capacity(2 * game.gains.len()), 0);
     for (world, gain) in game.gains.iter().enumerate() {
         let path = format!("proof.payload.game.gain_support[{world}]");
         let true_r = work.mul(gain, &policy.probe, &path)?;
-        let lo_r = work.sub(&true_r, &game.error, &path)?;
-        let hi_r = work.add(&true_r, &game.error, &path)?;
-        for (lower, reachable) in [
-            (true, le(&lo_r, &policy.threshold, &mut work, &path)?),
-            (false, !le(&hi_r, &policy.threshold, &mut work, &path)?),
-        ] {
+        let lo_r = work.sub(&true_r, effective_error, &path)?;
+        let hi_r = work.add(&true_r, effective_error, &path)?;
+        let le_reachable = if error_open_upper {
+            work.sub(&policy.threshold, &lo_r, &path)?.is_positive()
+        } else {
+            le(&lo_r, &policy.threshold, &mut work, &path)?
+        };
+        let gt_reachable = !le(&hi_r, &policy.threshold, &mut work, &path)?;
+        for (lower, reachable) in [(true, le_reachable), (false, gt_reachable)] {
             if reachable {
                 replay(gain, &commands(&game, &policy, lower), &mut work, &path)?;
                 reachable_branches += 1;
@@ -548,9 +871,33 @@ pub fn recompute_game(payload: &JsonValue, limits: &Limits) -> Result<GameReplay
             });
         }
     }
-    Ok(GameReplay {
-        worlds: game.gains.len(),
-        reachable_branches,
-        error_vertices,
-    })
+    let meta = match domain.interval_meta() {
+        None => None,
+        Some((parameter, lo, hi, lo_closed, hi_closed)) => Some(IntervalReplayMeta {
+            parameter,
+            lo: lo.clone(),
+            hi: hi.clone(),
+            lo_closed,
+            hi_closed,
+            max_policy_command,
+            uniform_separation_margin_inf: compute_uniform_margin_inf(
+                &game.gains,
+                &policy.probe,
+                effective_error,
+                &mut work,
+            )?,
+        }),
+    };
+    Ok((
+        GameReplay {
+            worlds: game.gains.len(),
+            reachable_branches,
+            error_vertices,
+        },
+        meta,
+    ))
+}
+
+pub fn recompute_game(payload: &JsonValue, limits: &Limits) -> Result<GameReplay, RuleRejection> {
+    recompute_game_on_domain(payload, &DockingDomain::Fixed, limits).map(|(replay, _)| replay)
 }

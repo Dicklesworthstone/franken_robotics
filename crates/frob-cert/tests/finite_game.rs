@@ -10,7 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_cert::blake3;
 use frob_cert::json::{JsonValue, parse_canonical, serialize_canonical};
-use frob_cert::kinds::finite_game::recompute_game;
+use frob_cert::kinds::finite_game::{
+    COMMAND_BOUND_INTERVAL_CHART, READING_ERROR_INTERVAL_CHART, recompute_game,
+};
 use frob_cert::kinds::registry::{KindStatus, lookup};
 use frob_cert::kinds::rules::RuleId;
 use frob_cert::limits::{COMPILED_LIMITS, Limits};
@@ -918,6 +920,536 @@ fn standalone_auditor_checks_real_files_offline_and_preserves_canonical_bytes() 
     );
     assert_eq!(
         row.get("refusal").and_then(JsonValue::as_str),
+        Some("FROB-REF-826")
+    );
+}
+
+fn set_interval_domain(
+    document: &mut JsonValue,
+    chart: &str,
+    lo: [&str; 2],
+    hi: [&str; 2],
+    closed: [bool; 2],
+) {
+    set(
+        document,
+        "domain",
+        obj(vec![
+            ("chart", s(chart)),
+            (
+                "cell",
+                obj(vec![
+                    ("lo", arr([s(lo[0]), s(lo[1])])),
+                    ("hi", arr([s(hi[0]), s(hi[1])])),
+                    (
+                        "closed",
+                        arr([JsonValue::Bool(closed[0]), JsonValue::Bool(closed[1])]),
+                    ),
+                ]),
+            ),
+        ]),
+    );
+    refresh_query(document);
+}
+
+#[test]
+fn finite_game_interval_domains_verify_endpoints_and_reject_midpoint_extrapolation() {
+    // 1. Open-upper reading_error [0, 5/16) for {1, 2}, U = 3/4:
+    // uniform policy p = 5/8, T = 15/16 is accepted with uniform margin infimum 0 (not midpoint 5/16).
+    let mut uniform_open = bundle(
+        "3/4",
+        "5/32",
+        "1",
+        &["1", "2"],
+        policy_table("5/8", "15/16", ["-1/4", "-3/8"], ["-3/4", "1/8"]),
+    );
+    set_interval_domain(
+        &mut uniform_open,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["5", "16"],
+        [true, false],
+    );
+    let rep = accepted(uniform_open.clone());
+    let rec = rep.recomputed_values.unwrap();
+    assert_eq!(
+        rec.get("domain_parameter").and_then(JsonValue::as_str),
+        Some("reading_error")
+    );
+    assert_eq!(rec.get("domain_lo").and_then(JsonValue::as_str), Some("0"));
+    assert_eq!(
+        rec.get("domain_hi").and_then(JsonValue::as_str),
+        Some("5/16")
+    );
+    assert_eq!(
+        rec.get("domain_closed"),
+        Some(&arr([JsonValue::Bool(true), JsonValue::Bool(false)]))
+    );
+    assert_eq!(
+        rec.get("max_policy_command").and_then(JsonValue::as_str),
+        Some("3/4")
+    );
+    assert_eq!(
+        rec.get("uniform_separation_margin_inf")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    // Closed [0, 5/16] MUST reject (at eps = 5/16 both worlds reach reading 15/16).
+    let mut uniform_closed = uniform_open.clone();
+    set_interval_domain(
+        &mut uniform_closed,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["5", "16"],
+        [true, true],
+    );
+    rejected(uniform_closed, Some(RuleId::FiniteGameCheckFailed));
+
+    // Shifting threshold away from 15/16 on [0, 5/16) MUST reject at the open limit.
+    for bad_t in ["31/32", "29/32"] {
+        let mut shifted = uniform_open.clone();
+        set(policy(&mut shifted), "threshold", s(bad_t));
+        refresh_query(&mut shifted);
+        rejected(shifted, Some(RuleId::FiniteGameCheckFailed));
+    }
+
+    // Representative reading_error outside the open upper endpoint MUST reject.
+    let mut rep_out = uniform_open.clone();
+    set(game(&mut rep_out), "reading_error", s("5/16"));
+    refresh_query(&mut rep_out);
+    rejected(rep_out, Some(RuleId::FiniteGameCheckFailed));
+
+    // 2. Regression for probe = 1/2, threshold = 3/4 on {1, 2}, U = 3/4:
+    // valid at midpoint eps = 5/32, INVALID on [0, 5/16) and closed [0, 1/4], VALID on open [0, 1/4).
+    let midpoint_fixed = bundle(
+        "3/4",
+        "5/32",
+        "1",
+        &["1", "2"],
+        policy_table("1/2", "3/4", ["0", "-1/2"], ["-1/2", "0"]),
+    );
+    accepted(midpoint_fixed.clone());
+
+    let mut mid_on_5_16 = midpoint_fixed.clone();
+    set_interval_domain(
+        &mut mid_on_5_16,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["5", "16"],
+        [true, false],
+    );
+    rejected(mid_on_5_16, Some(RuleId::FiniteGameCheckFailed));
+
+    let mut mid_on_1_4_closed = bundle(
+        "3/4",
+        "1/8",
+        "1",
+        &["1", "2"],
+        policy_table("1/2", "3/4", ["0", "-1/2"], ["-1/2", "0"]),
+    );
+    set_interval_domain(
+        &mut mid_on_1_4_closed,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["1", "4"],
+        [true, true],
+    );
+    rejected(mid_on_1_4_closed, Some(RuleId::FiniteGameCheckFailed));
+
+    let mut mid_on_1_4_open = bundle(
+        "3/4",
+        "1/8",
+        "1",
+        &["1", "2"],
+        policy_table("1/2", "3/4", ["0", "-1/2"], ["-1/2", "0"]),
+    );
+    set_interval_domain(
+        &mut mid_on_1_4_open,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["1", "4"],
+        [true, false],
+    );
+    let rep_mid_open = accepted(mid_on_1_4_open);
+    let rec_mid_open = rep_mid_open.recomputed_values.unwrap();
+    assert_eq!(
+        rec_mid_open
+            .get("uniform_separation_margin_inf")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        rec_mid_open
+            .get("max_policy_command")
+            .and_then(JsonValue::as_str),
+        Some("1/2")
+    );
+
+    // 3. Command_bound intervals: uniform policy must satisfy |u_k| <= domain.lo even when !lo_closed.
+    let mut u_2_3 = bundle(
+        "2/3",
+        "0",
+        "1",
+        &["3/4", "1"],
+        policy_table("2/3", "7/12", ["0", "-2/3"], ["-1/3", "-1/3"]),
+    );
+    set_interval_domain(
+        &mut u_2_3,
+        COMMAND_BOUND_INTERVAL_CHART,
+        ["2", "3"],
+        ["3", "4"],
+        [true, true],
+    );
+    let rep_u = accepted(u_2_3.clone());
+    let rec_u = rep_u.recomputed_values.unwrap();
+    assert_eq!(
+        rec_u.get("domain_parameter").and_then(JsonValue::as_str),
+        Some("command_bound")
+    );
+    assert_eq!(
+        rec_u.get("max_policy_command").and_then(JsonValue::as_str),
+        Some("2/3")
+    );
+    assert_eq!(
+        rec_u
+            .get("uniform_separation_margin_inf")
+            .and_then(JsonValue::as_str),
+        Some("1/6")
+    );
+
+    // Extending lower bound below 2/3 rejects because |u| = 2/3 > 1/2.
+    let mut u_too_wide = u_2_3;
+    set_interval_domain(
+        &mut u_too_wide,
+        COMMAND_BOUND_INTERVAL_CHART,
+        ["1", "2"],
+        ["3", "4"],
+        [true, true],
+    );
+    rejected(u_too_wide, Some(RuleId::FiniteGameCheckFailed));
+
+    // {1, 2}, eps = 3/10: closed [17/20, 1] accepted, open-lower (7/10, 1] rejected.
+    let mut u_17_20 = bundle(
+        "17/20",
+        "3/10",
+        "1",
+        &["1", "2"],
+        policy_table("27/40", "81/80", ["-7/20", "-13/40"], ["-17/20", "7/40"]),
+    );
+    set_interval_domain(
+        &mut u_17_20,
+        COMMAND_BOUND_INTERVAL_CHART,
+        ["17", "20"],
+        ["1", "1"],
+        [true, true],
+    );
+    let rep_17 = accepted(u_17_20.clone());
+    let rec_17 = rep_17.recomputed_values.unwrap();
+    assert_eq!(
+        rec_17.get("max_policy_command").and_then(JsonValue::as_str),
+        Some("17/20")
+    );
+    assert_eq!(
+        rec_17
+            .get("uniform_separation_margin_inf")
+            .and_then(JsonValue::as_str),
+        Some("3/40")
+    );
+
+    let mut u_open_lower_forged = u_17_20;
+    set_interval_domain(
+        &mut u_open_lower_forged,
+        COMMAND_BOUND_INTERVAL_CHART,
+        ["7", "10"],
+        ["1", "1"],
+        [false, true],
+    );
+    rejected(u_open_lower_forged, Some(RuleId::FiniteGameCheckFailed));
+
+    // 4. Offered query domain mismatch, empty/out-of-range intervals, and singleton interval.
+    let mut offered = query_of(&uniform_open);
+    set(
+        field(field(&mut offered, "domain"), "cell"),
+        "closed",
+        arr([JsonValue::Bool(true), JsonValue::Bool(true)]),
+    );
+    let bytes = seal(&mut uniform_open);
+    let offered_bytes = serialize_canonical(&offered).into_bytes();
+    let mismatch = audit_bytes_with_query(&bytes, Some(&offered_bytes), COMPILED_LIMITS, false);
+    assert!(matches!(
+        mismatch.verdict,
+        Verdict::Reject {
+            rule: "query.domain",
+            ..
+        }
+    ));
+
+    let mut empty_iv = bundle(
+        "3/4",
+        "1/4",
+        "1",
+        &["1"],
+        policy_table("1/2", "1/2", ["0", "-1/2"], ["0", "-1/2"]),
+    );
+    set_interval_domain(
+        &mut empty_iv,
+        READING_ERROR_INTERVAL_CHART,
+        ["1", "4"],
+        ["1", "4"],
+        [true, false],
+    );
+    rejected(empty_iv, Some(RuleId::KindOutOfScope));
+
+    let mut single_open = bundle(
+        "3/4",
+        "1/8",
+        "1",
+        &["1"],
+        policy_table("1/2", "1/2", ["0", "-1/2"], ["0", "-1/2"]),
+    );
+    set_interval_domain(
+        &mut single_open,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["1", "4"],
+        [true, false],
+    );
+    let rep_single = accepted(single_open);
+    assert_eq!(
+        rep_single
+            .recomputed_values
+            .unwrap()
+            .get("uniform_separation_margin_inf"),
+        Some(&JsonValue::Null)
+    );
+}
+
+#[test]
+fn finite_game_offline_interval_partition_small_margins_and_resealed_tamper() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "frob-finite-game-interval-{}-{suffix}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).unwrap();
+
+    let run_cli = |name: &str,
+                   doc: &mut JsonValue,
+                   offered_override: Option<&[u8]>,
+                   check_roundtrip: bool|
+     -> (Option<i32>, JsonValue) {
+        let bytes = seal(doc);
+        let input = directory.join(format!("{name}.frobcert"));
+        let query_path = directory.join(format!("{name}.query.json"));
+        let roundtrip = directory.join(format!("{name}.roundtrip.frobcert"));
+        fs::write(&input, &bytes).unwrap();
+        let qbytes = offered_override.map(<[u8]>::to_vec).unwrap_or_else(|| {
+            at(doc, &["query", "bytes"])
+                .as_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec()
+        });
+        fs::write(&query_path, &qbytes).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_frob-verify"));
+        cmd.env_clear()
+            .current_dir(&directory)
+            .arg("--json")
+            .arg("--query")
+            .arg(&query_path);
+        if check_roundtrip {
+            cmd.arg("--reserialize").arg(&roundtrip);
+        }
+        let output = cmd.arg(&input).output().unwrap();
+        let parsed = parse_canonical(
+            output
+                .stdout
+                .strip_suffix(b"\n")
+                .expect("JSON report newline"),
+            &COMPILED_LIMITS,
+        )
+        .unwrap();
+        let row = parsed.get("reports").unwrap().as_arr().unwrap()[0].clone();
+        if check_roundtrip {
+            assert_eq!(output.status.code(), Some(0));
+            assert_eq!(fs::read(&roundtrip).unwrap(), bytes);
+        }
+        (output.status.code(), row)
+    };
+
+    // 1. Point-only fixed bundle vs genuine interval bundles are unambiguously distinct in
+    //    `recomputed_values` (point-only omits `domain_parameter` & `uniform_separation_margin_inf`).
+    let mut fixed_doc = good();
+    let (code_fixed, row_fixed) = run_cli("fixed-point", &mut fixed_doc, None, true);
+    assert_eq!(code_fixed, Some(0));
+    let rec_fixed = row_fixed.get("recomputed_values").unwrap();
+    assert!(rec_fixed.get("domain_parameter").is_none());
+    assert!(rec_fixed.get("uniform_separation_margin_inf").is_none());
+
+    // 2. Positive offline interval verifications (including small positive epsilon margin 1/512
+    //    at eps = 319/1024 = 5/16 - 1/1024, open-upper [0, 5/16), and open-lower (2/3, 3/4]).
+    let mut small_margin = bundle(
+        "3/4",
+        "319/1024",
+        "1",
+        &["1", "2"],
+        policy_table("5/8", "15/16", ["-1/4", "-3/8"], ["-3/4", "1/8"]),
+    );
+    set_interval_domain(
+        &mut small_margin,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["319", "1024"],
+        [true, true],
+    );
+    let (_, row_sm) = run_cli("eps-small-margin", &mut small_margin, None, true);
+    let rec_sm = row_sm.get("recomputed_values").unwrap();
+    assert_eq!(
+        rec_sm.get("domain_parameter").and_then(JsonValue::as_str),
+        Some("reading_error")
+    );
+    assert_eq!(
+        rec_sm
+            .get("uniform_separation_margin_inf")
+            .and_then(JsonValue::as_str),
+        Some("1/512")
+    );
+
+    let mut open_5_16 = bundle(
+        "3/4",
+        "5/32",
+        "1",
+        &["1", "2"],
+        policy_table("5/8", "15/16", ["-1/4", "-3/8"], ["-3/4", "1/8"]),
+    );
+    set_interval_domain(
+        &mut open_5_16,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["5", "16"],
+        [true, false],
+    );
+    let (_, row_open) = run_cli("eps-open-5-16", &mut open_5_16, None, true);
+    assert_eq!(
+        row_open
+            .get("recomputed_values")
+            .unwrap()
+            .get("uniform_separation_margin_inf")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    let mut u_open_lo = bundle(
+        "17/24",
+        "0",
+        "1",
+        &["3/4", "1"],
+        policy_table("2/3", "7/12", ["0", "-2/3"], ["-1/3", "-1/3"]),
+    );
+    set_interval_domain(
+        &mut u_open_lo,
+        COMMAND_BOUND_INTERVAL_CHART,
+        ["2", "3"],
+        ["3", "4"],
+        [false, true],
+    );
+    let (_, row_ulo) = run_cli("u-open-lo-2-3", &mut u_open_lo, None, true);
+    assert_eq!(
+        row_ulo
+            .get("recomputed_values")
+            .unwrap()
+            .get("max_policy_command")
+            .and_then(JsonValue::as_str),
+        Some("2/3")
+    );
+
+    // 3. Fully re-sealed tamper attacks (refreshed query + blake3 + merkle_root) MUST fail
+    //    offline verification with exit code 3 and FROB-REF-829.
+    let mut widen_small = open_5_16.clone();
+    set_interval_domain(
+        &mut widen_small,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["321", "1024"],
+        [true, false],
+    );
+    let mut close_5_16 = open_5_16.clone();
+    set_interval_domain(
+        &mut close_5_16,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["5", "16"],
+        [true, true],
+    );
+    let mut nudge_t_hi = open_5_16.clone();
+    set(policy(&mut nudge_t_hi), "threshold", s("961/1024"));
+    refresh_query(&mut nudge_t_hi);
+    let mut nudge_t_lo = open_5_16.clone();
+    set(policy(&mut nudge_t_lo), "threshold", s("959/1024"));
+    refresh_query(&mut nudge_t_lo);
+    let mut forged_mid_chart = bundle(
+        "3/4",
+        "5/32",
+        "1",
+        &["1", "2"],
+        policy_table("1/2", "3/4", ["0", "-1/2"], ["-1/2", "0"]),
+    );
+    set_interval_domain(
+        &mut forged_mid_chart,
+        READING_ERROR_INTERVAL_CHART,
+        ["0", "1"],
+        ["5", "16"],
+        [true, false],
+    );
+    let mut swap_to_u = open_5_16.clone();
+    set_interval_domain(
+        &mut swap_to_u,
+        COMMAND_BOUND_INTERVAL_CHART,
+        ["1", "2"],
+        ["3", "4"],
+        [true, true],
+    );
+    for (name, mut doc) in [
+        ("tamper-widen-1-1024", widen_small),
+        ("tamper-close-5-16", close_5_16),
+        ("tamper-t-plus-1-1024", nudge_t_hi),
+        ("tamper-t-minus-1-1024", nudge_t_lo),
+        ("tamper-midpoint-p-half", forged_mid_chart),
+        ("tamper-swap-to-u-chart", swap_to_u),
+    ] {
+        let (code, row) = run_cli(name, &mut doc, None, false);
+        assert_eq!(code, Some(3), "{name} should exit 3: {row:?}");
+        assert_eq!(
+            row.get("rule").and_then(JsonValue::as_str),
+            Some("finite-game.check-failed"),
+            "{name}: {row:?}"
+        );
+        assert_eq!(
+            row.get("refusal").and_then(JsonValue::as_str),
+            Some("FROB-REF-829"),
+            "{name}: {row:?}"
+        );
+    }
+
+    // 4. Offering a point-only fixed query against an interval bundle (and vice versa) MUST reject.
+    let fixed_q = serialize_canonical(&query_of(&fixed_doc)).into_bytes();
+    let (code_q, row_q) = run_cli(
+        "tamper-fixed-query-on-interval",
+        &mut open_5_16,
+        Some(&fixed_q),
+        false,
+    );
+    assert_eq!(code_q, Some(3));
+    assert_eq!(
+        row_q.get("rule").and_then(JsonValue::as_str),
+        Some("query.domain")
+    );
+    assert_eq!(
+        row_q.get("refusal").and_then(JsonValue::as_str),
         Some("FROB-REF-826")
     );
 }

@@ -2,10 +2,12 @@
 
 use super::common::{ensure, rational_slash_json, rej, rejected, req_arr, required_named, str_at};
 pub use super::finite_game::{
-    CHART, CLOCKS, FRAME, HORIZON, PORTS, PRIMITIVE_EQUATIONS, PROFILE, QUANTIFIERS,
+    CHART, CLOCKS, COMMAND_BOUND_INTERVAL_CHART, FRAME, HORIZON, PORTS, PRIMITIVE_EQUATIONS,
+    PROFILE, QUANTIFIERS, READING_ERROR_INTERVAL_CHART,
 };
 use super::finite_game::{
-    MAX_WORLDS, bind_docking_statement, check_docking_shape, le, parse_docking_game, scalar,
+    DockingDomain, MAX_WORLDS, bind_docking_statement, check_docking_shape, le, parse_docking_game,
+    scalar,
 };
 use crate::json::JsonValue;
 use crate::kinds::lp_farkas::ExactWork;
@@ -38,8 +40,9 @@ impl Checker for AliasPairChecker {
     fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
         match check_shape(&bundle.proof.payload)
             .and_then(|()| bind_docking_statement(bundle, limits, "family-exclusion", UNKNOWN_MSG))
-            .and_then(|()| recompute_alias_pair(&bundle.proof.payload, limits))
-        {
+            .and_then(|domain| {
+                recompute_alias_pair_on_domain(&bundle.proof.payload, &domain, limits)
+            }) {
             Ok(v) => CheckOutcome {
                 verdict: CheckVerdict::Accept,
                 path: "proof.payload".into(),
@@ -182,8 +185,9 @@ fn probe_interval_for_gain(
     Ok((lo, hi))
 }
 
-pub fn recompute_alias_pair(
+fn recompute_alias_pair_on_domain(
     payload: &JsonValue,
+    domain: &DockingDomain,
     limits: &Limits,
 ) -> Result<JsonValue, RuleRejection> {
     check_shape(payload)?;
@@ -194,8 +198,12 @@ pub fn recompute_alias_pair(
     )?;
     ensure!(sup.len() >= 2 => AliasPairCheckFailed, "proof.payload.game.gain_support", "alias-pair requires at least two distinct gains");
     ensure!(sup.len() <= MAX_WORLDS => LimitsExceeded, "proof.payload.game.gain_support", "too many worlds");
+    let extra_entries = usize::from(!matches!(domain, DockingDomain::Fixed)) * 2;
+    ensure!(sup.len() + 16 + extra_entries <= limits.max_numeric_entries.min(COMPILED_LIMITS.max_numeric_entries) =>
+        LimitsExceeded, "proof.payload", "alias-pair payload exceeds the numeric-entry limit");
     let mut w = ExactWork::new(limits);
     let game = parse_docking_game(g_val, &mut w, RuleId::AliasPairCheckFailed)?;
+    domain.validate_bounds_and_contains(&game, &mut w, RuleId::AliasPairCheckFailed)?;
     let merged = str_at(g_val, "observation_channel") == Some("merged");
 
     let wit = required_named(payload, "witness", "proof.payload.witness")?;
@@ -209,16 +217,27 @@ pub fn recompute_alias_pair(
     let dg = w.sub(&gb, &ga, wp)?;
     ensure!(dg.num().is_positive() => AliasPairCheckFailed, wp, "witness requires strictly ordered gain_a < gain_b");
 
-    let (lo_a, hi_a) = probe_interval_for_gain(&ga, &game.bound, &game.half, &mut w, wp)?;
-    let (lo_b, hi_b) = probe_interval_for_gain(&gb, &game.bound, &game.half, &mut w, wp)?;
+    // Exclusion is hardest at the upper `command_bound` endpoint (including open upper limits)
+    // and at the lower `reading_error` endpoint. Check the full interval independently from the
+    // primitive equations at that hardest endpoint without trusting any producer threshold.
+    let (hard_bound, hard_error, empty_allow_eq) = match domain {
+        DockingDomain::Fixed => (&game.bound, &game.error, false),
+        DockingDomain::CommandBound { hi, hi_closed, .. } => (hi, &game.error, !*hi_closed),
+        DockingDomain::ReadingError { lo, .. } => (&game.bound, lo, false),
+    };
+
+    let (lo_a, hi_a) = probe_interval_for_gain(&ga, hard_bound, &game.half, &mut w, wp)?;
+    let (lo_b, hi_b) = probe_interval_for_gain(&gb, hard_bound, &game.half, &mut w, wp)?;
     let p_lo = clamp_r(&lo_a, &lo_b, true, &mut w, wp)?;
     let p_hi = clamp_r(&hi_a, &hi_b, false, &mut w, wp)?;
-    let p_empty = !le(&p_lo, &p_hi, &mut w, wp)?;
+    let p_gap = w.sub(&p_lo, &p_hi, wp)?;
+    let p_strictly_empty = p_gap.is_positive();
+    let p_empty_for_cell = p_strictly_empty || (empty_allow_eq && p_gap.is_zero());
 
-    let two_eps = w.add(&game.error, &game.error, wp)?;
+    let two_hard_eps = w.add(hard_error, hard_error, wp)?;
     let residual = match reason {
         "empty-probe-intersection" => {
-            ensure!(p_empty => AliasPairCheckFailed, wp, "feasible probe intersection for (gain_a, gain_b) is non-empty");
+            ensure!(p_empty_for_cell => AliasPairCheckFailed, wp, "feasible probe intersection for (gain_a, gain_b) is non-empty on claimed domain");
             ensure!(probe == Rational::zero() && shared == Rational::zero() => AliasPairCheckFailed, wp, "empty-probe-intersection requires zero probe and shared_reading");
             Rational::zero()
         }
@@ -228,8 +247,8 @@ pub fn recompute_alias_pair(
             } else {
                 ensure!(merged => AliasPairCheckFailed, wp, "merged-observations requires game.observation_channel == \"merged\"");
             }
-            ensure!(le(&game.bound.negate(), &probe, &mut w, wp)? && le(&probe, &game.bound, &mut w, wp)? => AliasPairCheckFailed, wp, "witness probe outside command_bound");
-            if !p_empty {
+            ensure!(le(&hard_bound.negate(), &probe, &mut w, wp)? && le(&probe, hard_bound, &mut w, wp)? => AliasPairCheckFailed, wp, "witness probe outside command_bound");
+            if !p_strictly_empty {
                 ensure!(le(&p_lo, &probe, &mut w, wp)? && le(&probe, &p_hi, &mut w, wp)? => AliasPairCheckFailed, wp, "witness probe outside joint probe interval");
             }
             let va = w.mul(&ga, &probe, wp)?;
@@ -240,26 +259,26 @@ pub fn recompute_alias_pair(
             Rational::zero()
         }
         "observation-overlap" => {
-            ensure!(!p_empty => AliasPairCheckFailed, wp, "probe intersection is empty; use empty-probe-intersection");
+            ensure!(!p_strictly_empty => AliasPairCheckFailed, wp, "probe intersection is empty; use empty-probe-intersection");
             let (mut all_lo, mut all_hi) = (p_lo, p_hi);
             for g in &game.gains {
-                let (gl, gh) = probe_interval_for_gain(g, &game.bound, &game.half, &mut w, wp)?;
+                let (gl, gh) = probe_interval_for_gain(g, hard_bound, &game.half, &mut w, wp)?;
                 all_lo = clamp_r(&all_lo, &gl, true, &mut w, wp)?;
                 all_hi = clamp_r(&all_hi, &gh, false, &mut w, wp)?;
             }
             ensure!(le(&all_lo, &all_hi, &mut w, wp)? => AliasPairCheckFailed, wp, "full-game probe intersection is empty");
             let max_p = clamp_r(&abs_r(&all_lo), &abs_r(&all_hi), true, &mut w, wp)?;
             let dg_p = w.mul(&dg, &max_p, wp)?;
-            let res = w.sub(&dg_p, &two_eps, wp)?;
+            let res = w.sub(&dg_p, &two_hard_eps, wp)?;
             ensure!(!res.num().is_positive() => AliasPairCheckFailed, wp, "gains are strictly separable; exclusion claim is false");
             ensure!(le(&all_lo, &probe, &mut w, wp)? && le(&probe, &all_hi, &mut w, wp)? && abs_r(&probe) == max_p =>
-                AliasPairCheckFailed, wp, "witness probe must attain max |p| in the feasible probe interval");
+                AliasPairCheckFailed, wp, "witness probe must attain max |p| in the feasible probe interval at the hardest endpoint");
             let va = w.mul(&ga, &probe, wp)?;
             let vb = w.mul(&gb, &probe, wp)?;
             let da = abs_r(&w.sub(&shared, &va, wp)?);
             let db = abs_r(&w.sub(&shared, &vb, wp)?);
-            ensure!(le(&da, &game.error, &mut w, wp)? && le(&db, &game.error, &mut w, wp)? =>
-                AliasPairCheckFailed, wp, "shared_reading does not lie in both worlds' reading intervals");
+            ensure!(le(&da, hard_error, &mut w, wp)? && le(&db, hard_error, &mut w, wp)? =>
+                AliasPairCheckFailed, wp, "shared_reading does not lie in both worlds' reading intervals at the hardest endpoint");
             res
         }
         _ => {
@@ -271,18 +290,61 @@ pub fn recompute_alias_pair(
         }
     };
 
+    let two_rep_eps = w.add(&game.error, &game.error, wp)?;
     let err_lb = rest_terminal_error_lb(
         &ga,
         &gb,
         &dg,
         &game.bound,
-        &two_eps,
+        &two_rep_eps,
+        game.arrived[0],
+        merged,
+        &mut w,
+        wp,
+    )?;
+
+    let Some((parameter, lo, hi, lo_closed, hi_closed)) = domain.interval_meta() else {
+        return Ok(JsonValue::Obj(vec![
+            ("gain_a".into(), rational_slash_json(&ga)),
+            ("gain_b".into(), rational_slash_json(&gb)),
+            ("probe".into(), rational_slash_json(&probe)),
+            ("reason".into(), JsonValue::Str(reason.to_owned())),
+            ("separation_residual".into(), rational_slash_json(&residual)),
+            ("shared_reading".into(), rational_slash_json(&shared)),
+            (
+                "worst_case_position_error_lb".into(),
+                rational_slash_json(&err_lb),
+            ),
+        ]));
+    };
+
+    // Exact cell-wide infimum: `E(U)` is non-increasing and left-continuous in `U` (so
+    // `inf E = E(hi)` on both closed and open upper `command_bound` intervals), and `E(eps)`
+    // is non-decreasing and right-continuous in `eps` (so `inf E = E(lo)` on `reading_error`
+    // intervals).
+    let cell_err_lb = rest_terminal_error_lb(
+        &ga,
+        &gb,
+        &dg,
+        hard_bound,
+        &two_hard_eps,
         game.arrived[0],
         merged,
         &mut w,
         wp,
     )?;
     Ok(JsonValue::Obj(vec![
+        (
+            "cell_worst_case_position_error_lb".into(),
+            rational_slash_json(&cell_err_lb),
+        ),
+        (
+            "domain_closed".into(),
+            JsonValue::Arr(vec![JsonValue::Bool(lo_closed), JsonValue::Bool(hi_closed)]),
+        ),
+        ("domain_hi".into(), rational_slash_json(hi)),
+        ("domain_lo".into(), rational_slash_json(lo)),
+        ("domain_parameter".into(), JsonValue::Str(parameter.into())),
         ("gain_a".into(), rational_slash_json(&ga)),
         ("gain_b".into(), rational_slash_json(&gb)),
         ("probe".into(), rational_slash_json(&probe)),
@@ -294,4 +356,11 @@ pub fn recompute_alias_pair(
             rational_slash_json(&err_lb),
         ),
     ]))
+}
+
+pub fn recompute_alias_pair(
+    payload: &JsonValue,
+    limits: &Limits,
+) -> Result<JsonValue, RuleRejection> {
+    recompute_alias_pair_on_domain(payload, &DockingDomain::Fixed, limits)
 }

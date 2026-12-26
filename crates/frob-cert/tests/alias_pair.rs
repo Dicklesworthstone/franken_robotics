@@ -1,12 +1,19 @@
 //! Independent std-only `frob-cert` tests for the `alias-pair` v1 docking exclusion checker.
 //! Verifies all four valid exclusion reasons and rejects 20+ single-field mutations.
 
+use std::fs;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use frob_cert::Verdict;
 use frob_cert::audit_bytes_with_query;
 use frob_cert::blake3;
 use frob_cert::json::{JsonValue, parse_canonical, serialize_canonical};
+use frob_cert::kinds::alias_pair::{COMMAND_BOUND_INTERVAL_CHART, READING_ERROR_INTERVAL_CHART};
+use frob_cert::kinds::rules::RuleId;
 use frob_cert::limits::{COMPILED_LIMITS, Limits, RULE_LIMITS_EXCEEDED};
 
+#[derive(Clone, Copy)]
 struct AliasBundleSpec<'a> {
     gains: &'a [&'a str],
     bound: &'a str,
@@ -20,7 +27,10 @@ struct AliasBundleSpec<'a> {
     shared_reading: &'a str,
 }
 
-fn build_alias_bundle(spec: &AliasBundleSpec<'_>) -> (Vec<u8>, Vec<u8>) {
+fn build_alias_bundle_with_domain(
+    spec: &AliasBundleSpec<'_>,
+    domain: JsonValue,
+) -> (Vec<u8>, Vec<u8>) {
     let AliasBundleSpec {
         gains,
         bound,
@@ -60,30 +70,6 @@ fn build_alias_bundle(spec: &AliasBundleSpec<'_>) -> (Vec<u8>, Vec<u8>) {
     }
     game_fields.sort_by(|a, b| a.0.cmp(&b.0));
     let game = JsonValue::Obj(game_fields);
-
-    let domain = JsonValue::Obj(vec![
-        (
-            "cell".into(),
-            JsonValue::Obj(vec![
-                (
-                    "closed".into(),
-                    JsonValue::Arr(vec![JsonValue::Bool(true), JsonValue::Bool(true)]),
-                ),
-                (
-                    "hi".into(),
-                    JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())]),
-                ),
-                (
-                    "lo".into(),
-                    JsonValue::Arr(vec![JsonValue::Str("0".into()), JsonValue::Str("1".into())]),
-                ),
-            ]),
-        ),
-        (
-            "chart".into(),
-            JsonValue::Str("fixed three-tick docking design".into()),
-        ),
-    ]);
     let policy_class = JsonValue::Obj(vec![
         ("decision_makers".into(), JsonValue::Int(1)),
         ("indexing".into(), JsonValue::Str("nominal-design".into())),
@@ -254,6 +240,47 @@ fn build_alias_bundle(spec: &AliasBundleSpec<'_>) -> (Vec<u8>, Vec<u8>) {
     let root = blake3::hash_hex(pre.as_bytes());
     let final_str = serialize_canonical(&make_bundle(&root));
     (final_str.into_bytes(), query_str.into_bytes())
+}
+
+fn domain_json(chart: &str, lo: [&str; 2], hi: [&str; 2], closed: [bool; 2]) -> JsonValue {
+    JsonValue::Obj(vec![
+        (
+            "cell".into(),
+            JsonValue::Obj(vec![
+                (
+                    "closed".into(),
+                    JsonValue::Arr(vec![JsonValue::Bool(closed[0]), JsonValue::Bool(closed[1])]),
+                ),
+                (
+                    "hi".into(),
+                    JsonValue::Arr(vec![
+                        JsonValue::Str(hi[0].into()),
+                        JsonValue::Str(hi[1].into()),
+                    ]),
+                ),
+                (
+                    "lo".into(),
+                    JsonValue::Arr(vec![
+                        JsonValue::Str(lo[0].into()),
+                        JsonValue::Str(lo[1].into()),
+                    ]),
+                ),
+            ]),
+        ),
+        ("chart".into(), JsonValue::Str(chart.into())),
+    ])
+}
+
+fn build_alias_bundle(spec: &AliasBundleSpec<'_>) -> (Vec<u8>, Vec<u8>) {
+    build_alias_bundle_with_domain(
+        spec,
+        domain_json(
+            "fixed three-tick docking design",
+            ["0", "1"],
+            ["0", "1"],
+            [true, true],
+        ),
+    )
 }
 
 fn replace_once(haystack: &[u8], needle: &str, replacement: &str) -> Vec<u8> {
@@ -925,4 +952,795 @@ fn alias_pair_rejects_feasible_games_and_twenty_single_field_mutations() {
             rep.verdict
         );
     }
+}
+
+#[test]
+fn alias_pair_interval_domains_verify_open_endpoints_and_reject_splicing() {
+    // 1. Open-upper exclusion [1/2, 2/3) for {3/4, 1}, eps = 0:
+    // accepted with representative U = 7/12 (lb = 1/8) and exact cell infimum 0 at U_hi = 2/3.
+    let spec_3_4 = AliasBundleSpec {
+        gains: &["3/4", "1"],
+        bound: "7/12",
+        error: "0",
+        arrival: "1",
+        merged: false,
+        gain_a: "3/4",
+        gain_b: "1",
+        reason: "empty-probe-intersection",
+        probe: "0",
+        shared_reading: "0",
+    };
+    let (b_open, q_open) = build_alias_bundle_with_domain(
+        &spec_3_4,
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["2", "3"],
+            [true, false],
+        ),
+    );
+    let rep_open = audit_bytes_with_query(&b_open, Some(&q_open), COMPILED_LIMITS, false);
+    assert!(
+        rep_open.verdict.is_accept(),
+        "open [1/2, 2/3) rejected: {:?}",
+        rep_open.verdict
+    );
+    let rec_open = rep_open.recomputed_values.unwrap();
+    assert_eq!(
+        rec_open.get("domain_parameter").and_then(JsonValue::as_str),
+        Some("command_bound")
+    );
+    assert_eq!(
+        rec_open.get("domain_hi").and_then(JsonValue::as_str),
+        Some("2/3")
+    );
+    assert_eq!(
+        rec_open
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/8")
+    );
+    assert_eq!(
+        rec_open
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    // Closed [1/2, 2/3] MUST reject (at U = 2/3 probe 2/3 is feasible) and forged [1/2, 7/10) MUST reject!
+    for (hi, closed, label) in [
+        (["2", "3"], [true, true], "closed [1/2, 2/3]"),
+        (["7", "10"], [true, false], "forged open [1/2, 7/10)"),
+    ] {
+        let (b_bad, q_bad) = build_alias_bundle_with_domain(
+            &spec_3_4,
+            domain_json(COMMAND_BOUND_INTERVAL_CHART, ["1", "2"], hi, closed),
+        );
+        let rep = audit_bytes_with_query(&b_bad, Some(&q_bad), COMPILED_LIMITS, false);
+        assert!(
+            matches!(
+                rep.verdict,
+                Verdict::Reject { rule, .. } if rule == RuleId::AliasPairCheckFailed.as_str()
+            ),
+            "{label} must reject with alias-pair.check-failed: {:?}",
+            rep.verdict
+        );
+    }
+
+    // Representative U = 2/3 outside open upper [1/2, 2/3) MUST reject.
+    let mut spec_rep_out = spec_3_4;
+    spec_rep_out.bound = "2/3";
+    let (b_out, q_out) = build_alias_bundle_with_domain(
+        &spec_rep_out,
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["2", "3"],
+            [true, false],
+        ),
+    );
+    let rep_out = audit_bytes_with_query(&b_out, Some(&q_out), COMPILED_LIMITS, false);
+    assert!(matches!(
+        rep_out.verdict,
+        Verdict::Reject { rule, .. } if rule == RuleId::AliasPairCheckFailed.as_str()
+    ));
+
+    // 2. Regression for {1, 2}, eps = 3/10: prevent splicing a genuine U = 3/5 bundle onto
+    // an open interval exceeding 3/5 or 7/10!
+    let spec_3_5 = AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/5",
+        error: "3/10",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "11/20",
+        shared_reading: "33/40",
+    };
+    // Genuine closed [1/2, 3/5] accepts with both rep_lb and cell_lb == 1/3.
+    let (b_35, q_35) = build_alias_bundle_with_domain(
+        &spec_3_5,
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["3", "5"],
+            [true, true],
+        ),
+    );
+    let rep_35 = audit_bytes_with_query(&b_35, Some(&q_35), COMPILED_LIMITS, false);
+    assert!(
+        rep_35.verdict.is_accept(),
+        "[1/2, 3/5] rejected: {:?}",
+        rep_35.verdict
+    );
+    let rec_35 = rep_35.recomputed_values.unwrap();
+    assert_eq!(
+        rec_35
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
+    assert_eq!(
+        rec_35
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
+
+    // Splicing U = 3/5 witness (probe = 11/20) onto [1/2, 7/10) OR [1/2, 3/4) MUST reject!
+    for (hi, label) in [
+        (["7", "10"], "splice U=3/5 onto [1/2, 7/10)"),
+        (["3", "4"], "splice U=3/5 onto [1/2, 3/4)"),
+    ] {
+        let (b_sp, q_sp) = build_alias_bundle_with_domain(
+            &spec_3_5,
+            domain_json(COMMAND_BOUND_INTERVAL_CHART, ["1", "2"], hi, [true, false]),
+        );
+        let rep_sp = audit_bytes_with_query(&b_sp, Some(&q_sp), COMPILED_LIMITS, false);
+        assert!(
+            matches!(
+                rep_sp.verdict,
+                Verdict::Reject { rule, .. } if rule == RuleId::AliasPairCheckFailed.as_str()
+            ),
+            "{label} must reject: {:?}",
+            rep_sp.verdict
+        );
+    }
+
+    // True upper-endpoint witness (probe = 3/5, shared = 9/10) on [1/2, 7/10) with u_rep = 3/5:
+    // accepts with residual 0, rep_lb = 1/3, and exact cell_lb = 0; forged [1/2, 3/4) rejects!
+    let spec_7_10_rep = AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/5",
+        error: "3/10",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "3/5",
+        shared_reading: "9/10",
+    };
+    let (b_710_open, q_710_open) = build_alias_bundle_with_domain(
+        &spec_7_10_rep,
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["7", "10"],
+            [true, false],
+        ),
+    );
+    let rep_710 = audit_bytes_with_query(&b_710_open, Some(&q_710_open), COMPILED_LIMITS, false);
+    assert!(
+        rep_710.verdict.is_accept(),
+        "valid [1/2, 7/10) rejected: {:?}",
+        rep_710.verdict
+    );
+    let rec_710 = rep_710.recomputed_values.unwrap();
+    assert_eq!(
+        rec_710
+            .get("separation_residual")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        rec_710
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
+    assert_eq!(
+        rec_710
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    let (b_710_forged, q_710_forged) = build_alias_bundle_with_domain(
+        &spec_7_10_rep,
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["3", "4"],
+            [true, false],
+        ),
+    );
+    let rep_forged =
+        audit_bytes_with_query(&b_710_forged, Some(&q_710_forged), COMPILED_LIMITS, false);
+    assert!(matches!(
+        rep_forged.verdict,
+        Verdict::Reject { rule, .. } if rule == RuleId::AliasPairCheckFailed.as_str()
+    ));
+
+    // 3. reading_error interval exclusions: [5/16, 1/2] accepted (cell_lb = 0 even at rep 3/8),
+    // while [1/4, 1/2] and (1/4, 1/2] reject because lo = 1/4 is separable.
+    let spec_eps_hi = AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "3/8",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "15/16",
+    };
+    let (b_eps_ok, q_eps_ok) = build_alias_bundle_with_domain(
+        &spec_eps_hi,
+        domain_json(
+            READING_ERROR_INTERVAL_CHART,
+            ["5", "16"],
+            ["1", "2"],
+            [true, true],
+        ),
+    );
+    let rep_eps_ok = audit_bytes_with_query(&b_eps_ok, Some(&q_eps_ok), COMPILED_LIMITS, false);
+    assert!(
+        rep_eps_ok.verdict.is_accept(),
+        "[5/16, 1/2] rejected: {:?}",
+        rep_eps_ok.verdict
+    );
+    let rec_eps = rep_eps_ok.recomputed_values.unwrap();
+    assert_eq!(
+        rec_eps
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/3")
+    );
+    assert_eq!(
+        rec_eps
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    for (closed, label) in [([true, true], "[1/4, 1/2]"), ([false, true], "(1/4, 1/2]")] {
+        let (b_eps_bad, q_eps_bad) = build_alias_bundle_with_domain(
+            &spec_eps_hi,
+            domain_json(READING_ERROR_INTERVAL_CHART, ["1", "4"], ["1", "2"], closed),
+        );
+        let rep_bad = audit_bytes_with_query(&b_eps_bad, Some(&q_eps_bad), COMPILED_LIMITS, false);
+        assert!(
+            matches!(
+                rep_bad.verdict,
+                Verdict::Reject { rule, .. } if rule == RuleId::AliasPairCheckFailed.as_str()
+            ),
+            "{label} must reject: {:?}",
+            rep_bad.verdict
+        );
+    }
+
+    // 4. Preserve KA-025 (late), merged, and KA-026 (3-gain) on interval domains + offered query mismatch.
+    for (spec, expected_cell_lb, label) in [
+        (
+            AliasBundleSpec {
+                gains: &["1", "2"],
+                bound: "3/4",
+                error: "0",
+                arrival: "3",
+                merged: false,
+                gain_a: "1",
+                gain_b: "2",
+                reason: "late-packet",
+                probe: "5/8",
+                shared_reading: "15/16",
+            },
+            "1/3",
+            "KA-025 late interval",
+        ),
+        (
+            AliasBundleSpec {
+                gains: &["1", "2"],
+                bound: "3/4",
+                error: "0",
+                arrival: "1",
+                merged: true,
+                gain_a: "1",
+                gain_b: "2",
+                reason: "merged-observations",
+                probe: "5/8",
+                shared_reading: "15/16",
+            },
+            "1/3",
+            "merged interval",
+        ),
+        (
+            AliasBundleSpec {
+                gains: &["1", "33/32", "2"],
+                bound: "3/4",
+                error: "1/64",
+                arrival: "1",
+                merged: false,
+                gain_a: "1",
+                gain_b: "33/32",
+                reason: "observation-overlap",
+                probe: "5/8",
+                shared_reading: "325/512",
+            },
+            "1/65",
+            "KA-026 3-gain interval",
+        ),
+    ] {
+        let (b, q) = build_alias_bundle_with_domain(
+            &spec,
+            domain_json(
+                COMMAND_BOUND_INTERVAL_CHART,
+                ["1", "2"],
+                ["3", "4"],
+                [true, true],
+            ),
+        );
+        let rep = audit_bytes_with_query(&b, Some(&q), COMPILED_LIMITS, false);
+        assert!(
+            rep.verdict.is_accept(),
+            "{label} rejected: {:?}",
+            rep.verdict
+        );
+        assert_eq!(
+            rep.recomputed_values
+                .unwrap()
+                .get("cell_worst_case_position_error_lb")
+                .and_then(JsonValue::as_str),
+            Some(expected_cell_lb)
+        );
+    }
+
+    // Offered query mutating interval closure [true, false] -> [true, true] MUST reject!
+    let q_mut = replace_once(&q_open, "[true,false]", "[true,true]");
+    let rep_qmut = audit_bytes_with_query(&b_open, Some(&q_mut), COMPILED_LIMITS, false);
+    assert!(matches!(
+        rep_qmut.verdict,
+        Verdict::Reject { rule, .. } if rule == RuleId::QueryDomain.as_str()
+    ));
+
+    // Tight bigint limit rejects interval cell bound recomputation with limits.exceeded:
+    // on [17/48, 1/2] with rep eps=3/8, every input fits in <= 6 bits, while computing
+    // cell_err_lb at lo=17/48 forms denominator 120 (7 bits) inside rest_terminal_error_lb.
+    let (b_eps_tight, q_eps_tight) = build_alias_bundle_with_domain(
+        &spec_eps_hi,
+        domain_json(
+            READING_ERROR_INTERVAL_CHART,
+            ["17", "48"],
+            ["1", "2"],
+            [true, true],
+        ),
+    );
+    let ok_16 = Limits {
+        max_bigint_bits: 16,
+        ..COMPILED_LIMITS
+    };
+    assert!(
+        audit_bytes_with_query(&b_eps_tight, Some(&q_eps_tight), ok_16, false)
+            .verdict
+            .is_accept()
+    );
+    let too_tight = Limits {
+        max_bigint_bits: 6,
+        ..COMPILED_LIMITS
+    };
+    let rep_lim = audit_bytes_with_query(&b_eps_tight, Some(&q_eps_tight), too_tight, false);
+    assert!(matches!(
+        rep_lim.verdict,
+        Verdict::Reject {
+            rule: RULE_LIMITS_EXCEEDED,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn alias_pair_offline_interval_partition_small_margins_and_resealed_tamper() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "frob-alias-pair-interval-{}-{suffix}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).unwrap();
+
+    let run_cli = |name: &str,
+                   bundle_bytes: &[u8],
+                   query_bytes: &[u8],
+                   check_roundtrip: bool|
+     -> (Option<i32>, JsonValue) {
+        let input = directory.join(format!("{name}.frobcert"));
+        let query_path = directory.join(format!("{name}.query.json"));
+        let roundtrip = directory.join(format!("{name}.roundtrip.frobcert"));
+        fs::write(&input, bundle_bytes).unwrap();
+        fs::write(&query_path, query_bytes).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_frob-verify"));
+        cmd.env_clear()
+            .current_dir(&directory)
+            .arg("--json")
+            .arg("--query")
+            .arg(&query_path);
+        if check_roundtrip {
+            cmd.arg("--reserialize").arg(&roundtrip);
+        }
+        let output = cmd.arg(&input).output().unwrap();
+        let parsed = parse_canonical(
+            output
+                .stdout
+                .strip_suffix(b"\n")
+                .expect("JSON report newline"),
+            &COMPILED_LIMITS,
+        )
+        .unwrap();
+        let row = parsed.get("reports").unwrap().as_arr().unwrap()[0].clone();
+        if check_roundtrip {
+            assert_eq!(output.status.code(), Some(0), "{name}: {row:?}");
+            assert_eq!(fs::read(&roundtrip).unwrap(), bundle_bytes);
+        }
+        (output.status.code(), row)
+    };
+
+    // 1. Point-only fixed proof omits interval metadata (`domain_parameter`,
+    //    `cell_worst_case_position_error_lb`), cleanly distinguishing it from interval proofs.
+    let (b_pt, q_pt) = build_alias_bundle(&AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "5/16",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "15/16",
+    });
+    let (_, row_pt) = run_cli("fixed-ka099", &b_pt, &q_pt, true);
+    let rec_pt = row_pt.get("recomputed_values").unwrap();
+    assert!(rec_pt.get("domain_parameter").is_none());
+    assert!(rec_pt.get("cell_worst_case_position_error_lb").is_none());
+
+    // 2. Positive offline interval bundles across small-margin and open-endpoint regimes:
+    // (a) {3/4, 1}, eps = 0, closed [1/2, 1997/3000] (2/3 - 1/1000) -> cell_lb = 3/2000.
+    let (b_u_sm, q_u_sm) = build_alias_bundle_with_domain(
+        &AliasBundleSpec {
+            gains: &["3/4", "1"],
+            bound: "7/12",
+            error: "0",
+            arrival: "1",
+            merged: false,
+            gain_a: "3/4",
+            gain_b: "1",
+            reason: "empty-probe-intersection",
+            probe: "0",
+            shared_reading: "0",
+        },
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["1997", "3000"],
+            [true, true],
+        ),
+    );
+    let (_, row_u_sm) = run_cli("u-3-4-small-margin", &b_u_sm, &q_u_sm, true);
+    let rec_u_sm = row_u_sm.get("recomputed_values").unwrap();
+    assert_eq!(
+        rec_u_sm
+            .get("worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/8")
+    );
+    assert_eq!(
+        rec_u_sm
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("3/2000")
+    );
+
+    // (b) {1, 2}, eps = 3/10, closed [1/2, 699/1000] (7/10 - 1/1000) -> residual -1/2000, cell_lb 1/500.
+    let (b_710_sm, q_710_sm) = build_alias_bundle_with_domain(
+        &AliasBundleSpec {
+            gains: &["1", "2"],
+            bound: "699/1000",
+            error: "3/10",
+            arrival: "1",
+            merged: false,
+            gain_a: "1",
+            gain_b: "2",
+            reason: "observation-overlap",
+            probe: "1199/2000",
+            shared_reading: "3597/4000",
+        },
+        domain_json(
+            COMMAND_BOUND_INTERVAL_CHART,
+            ["1", "2"],
+            ["699", "1000"],
+            [true, true],
+        ),
+    );
+    let (_, row_710_sm) = run_cli("u-7-10-small-margin", &b_710_sm, &q_710_sm, true);
+    let rec_710_sm = row_710_sm.get("recomputed_values").unwrap();
+    assert_eq!(
+        rec_710_sm
+            .get("separation_residual")
+            .and_then(JsonValue::as_str),
+        Some("-1/2000")
+    );
+    assert_eq!(
+        rec_710_sm
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/500")
+    );
+
+    // (c) {1, 2}, U = 3/4, open-lower (5/16, 1/2] (rep 3/8 -> rep_lb 1/3, cell_lb 0)
+    //     and small-margin closed [321/1024, 1/2] (5/16 + 1/1024 -> cell_lb 1/128).
+    let eps_rep_3_8 = AliasBundleSpec {
+        gains: &["1", "2"],
+        bound: "3/4",
+        error: "3/8",
+        arrival: "1",
+        merged: false,
+        gain_a: "1",
+        gain_b: "2",
+        reason: "observation-overlap",
+        probe: "5/8",
+        shared_reading: "15/16",
+    };
+    let (b_eps_open_lo, q_eps_open_lo) = build_alias_bundle_with_domain(
+        &eps_rep_3_8,
+        domain_json(
+            READING_ERROR_INTERVAL_CHART,
+            ["5", "16"],
+            ["1", "2"],
+            [false, true],
+        ),
+    );
+    let (_, row_eol) = run_cli("eps-open-lo-5-16", &b_eps_open_lo, &q_eps_open_lo, true);
+    assert_eq!(
+        row_eol
+            .get("recomputed_values")
+            .unwrap()
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("0")
+    );
+
+    let (b_eps_sm, q_eps_sm) = build_alias_bundle_with_domain(
+        &eps_rep_3_8,
+        domain_json(
+            READING_ERROR_INTERVAL_CHART,
+            ["321", "1024"],
+            ["1", "2"],
+            [true, true],
+        ),
+    );
+    let (_, row_esm) = run_cli("eps-small-margin-321", &b_eps_sm, &q_eps_sm, true);
+    assert_eq!(
+        row_esm
+            .get("recomputed_values")
+            .unwrap()
+            .get("cell_worst_case_position_error_lb")
+            .and_then(JsonValue::as_str),
+        Some("1/128")
+    );
+
+    // 3. Fully re-sealed tamper matrix (valid query/blake3/merkle_root, broken interval math)
+    //    MUST fail offline `frob-verify` with exit code 3 and exact refusal rules.
+    let mut bad_shared_at_lo = eps_rep_3_8;
+    bad_shared_at_lo.shared_reading = "1";
+    let tampers: [(&str, (Vec<u8>, Vec<u8>), RuleId); 9] = [
+        (
+            "tamper-u-3-4-widen-1-1000",
+            build_alias_bundle_with_domain(
+                &AliasBundleSpec {
+                    gains: &["3/4", "1"],
+                    bound: "7/12",
+                    error: "0",
+                    arrival: "1",
+                    merged: false,
+                    gain_a: "3/4",
+                    gain_b: "1",
+                    reason: "empty-probe-intersection",
+                    probe: "0",
+                    shared_reading: "0",
+                },
+                domain_json(
+                    COMMAND_BOUND_INTERVAL_CHART,
+                    ["1", "2"],
+                    ["2003", "3000"],
+                    [true, false],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+        (
+            "tamper-u-7-10-widen-1-1000",
+            build_alias_bundle_with_domain(
+                &AliasBundleSpec {
+                    gains: &["1", "2"],
+                    bound: "3/5",
+                    error: "3/10",
+                    arrival: "1",
+                    merged: false,
+                    gain_a: "1",
+                    gain_b: "2",
+                    reason: "observation-overlap",
+                    probe: "3/5",
+                    shared_reading: "9/10",
+                },
+                domain_json(
+                    COMMAND_BOUND_INTERVAL_CHART,
+                    ["1", "2"],
+                    ["701", "1000"],
+                    [true, false],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+        (
+            "tamper-eps-shrink-closed-1-1024",
+            build_alias_bundle_with_domain(
+                &eps_rep_3_8,
+                domain_json(
+                    READING_ERROR_INTERVAL_CHART,
+                    ["319", "1024"],
+                    ["1", "2"],
+                    [true, true],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+        (
+            "tamper-eps-shrink-open-1-1024",
+            build_alias_bundle_with_domain(
+                &eps_rep_3_8,
+                domain_json(
+                    READING_ERROR_INTERVAL_CHART,
+                    ["319", "1024"],
+                    ["1", "2"],
+                    [false, true],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+        (
+            "tamper-splice-3-5-onto-7-10",
+            build_alias_bundle_with_domain(
+                &AliasBundleSpec {
+                    gains: &["1", "2"],
+                    bound: "3/5",
+                    error: "3/10",
+                    arrival: "1",
+                    merged: false,
+                    gain_a: "1",
+                    gain_b: "2",
+                    reason: "observation-overlap",
+                    probe: "11/20",
+                    shared_reading: "33/40",
+                },
+                domain_json(
+                    COMMAND_BOUND_INTERVAL_CHART,
+                    ["1", "2"],
+                    ["7", "10"],
+                    [true, false],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+        (
+            "tamper-shared-valid-rep-only",
+            build_alias_bundle_with_domain(
+                &bad_shared_at_lo,
+                domain_json(
+                    READING_ERROR_INTERVAL_CHART,
+                    ["5", "16"],
+                    ["1", "2"],
+                    [true, true],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+        (
+            "tamper-u-below-half",
+            build_alias_bundle_with_domain(
+                &AliasBundleSpec {
+                    gains: &["3/4", "1"],
+                    bound: "7/12",
+                    error: "0",
+                    arrival: "1",
+                    merged: false,
+                    gain_a: "3/4",
+                    gain_b: "1",
+                    reason: "empty-probe-intersection",
+                    probe: "0",
+                    shared_reading: "0",
+                },
+                domain_json(
+                    COMMAND_BOUND_INTERVAL_CHART,
+                    ["499", "1000"],
+                    ["2", "3"],
+                    [true, false],
+                ),
+            ),
+            RuleId::KindOutOfScope,
+        ),
+        (
+            "tamper-u-above-one",
+            build_alias_bundle_with_domain(
+                &eps_rep_3_8,
+                domain_json(
+                    COMMAND_BOUND_INTERVAL_CHART,
+                    ["1", "2"],
+                    ["1001", "1000"],
+                    [true, true],
+                ),
+            ),
+            RuleId::KindOutOfScope,
+        ),
+        (
+            "tamper-swap-chart-to-eps",
+            build_alias_bundle_with_domain(
+                &AliasBundleSpec {
+                    gains: &["1", "2"],
+                    bound: "3/5",
+                    error: "3/10",
+                    arrival: "1",
+                    merged: false,
+                    gain_a: "1",
+                    gain_b: "2",
+                    reason: "observation-overlap",
+                    probe: "11/20",
+                    shared_reading: "33/40",
+                },
+                domain_json(
+                    READING_ERROR_INTERVAL_CHART,
+                    ["1", "2"],
+                    ["3", "5"],
+                    [true, true],
+                ),
+            ),
+            RuleId::AliasPairCheckFailed,
+        ),
+    ];
+    for (name, (b, q), expected_rule) in tampers {
+        let (code, row) = run_cli(name, &b, &q, false);
+        assert_eq!(code, Some(3), "{name} must exit 3: {row:?}");
+        assert_eq!(
+            row.get("rule").and_then(JsonValue::as_str),
+            Some(expected_rule.as_str()),
+            "{name}: {row:?}"
+        );
+    }
+
+    // 4. Offering a point-only fixed query against a genuine interval bundle MUST reject.
+    let (code_q, row_q) = run_cli(
+        "tamper-fixed-query-on-interval",
+        &b_eps_open_lo,
+        &q_pt,
+        false,
+    );
+    assert_eq!(code_q, Some(3));
+    assert_eq!(
+        row_q.get("rule").and_then(JsonValue::as_str),
+        Some(RuleId::QueryDomain.as_str())
+    );
 }

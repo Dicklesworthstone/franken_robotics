@@ -104,6 +104,21 @@ test("a delayed world is read the given number of steps late, and delay 0 is the
   expect(late.read("g1-01")?.t[2]).toBe(5);
   expect(() => new DelayedWorldPhysics(world, 1.5)).toThrow(/whole number/);
   expect(() => new DelayedWorldPhysics(world, -1)).toThrow(/whole number/);
+
+  // Rebuilding the inner world via sync() must clear pre-rebuild history at both delay 0 and delay > 0.
+  for (const delay of [0, 2]) {
+    const rebuilt = new CountingWorld();
+    rebuilt.sync = () => { rebuilt.builds++; rebuilt.steps = 100; };
+    const delayed = new DelayedWorldPhysics(rebuilt, delay);
+    expect(delayed.read("g1-01")!.t[2]).toBe(0);
+    delayed.step(1 / 30);
+    delayed.step(1 / 30);
+    expect(delayed.read("g1-01")!.t[2]).toBe(2 - delay);
+    delayed.sync([], []);
+    expect(delayed.read("g1-01")!.t[2]).toBe(100);
+    delayed.step(1 / 30);
+    expect(delayed.read("g1-01")!.t[2]).toBe(delay === 0 ? 101 : 100);
+  }
 });
 
 /** A scripted world for the recorder: readings, link poses and counters set by the test. */

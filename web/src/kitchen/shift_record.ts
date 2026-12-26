@@ -64,9 +64,18 @@ export class ShiftDigest {
  */
 export class DelayedWorldPhysics implements WorldPhysics {
   private readonly history = new Map<string, (WorldRobotReading | null)[]>();
+  private seenBuilds: number;
 
   constructor(readonly inner: WorldPhysics, readonly delay: number) {
     if (!Number.isInteger(delay) || delay < 0) throw new Error(`read delay must be a whole number of ticks, not ${delay}`);
+    this.seenBuilds = inner.builds;
+  }
+
+  private checkRebuild() {
+    if (this.inner.builds !== this.seenBuilds) {
+      this.seenBuilds = this.inner.builds;
+      this.history.clear();
+    }
   }
 
   get builds() { return this.inner.builds; }
@@ -77,7 +86,13 @@ export class DelayedWorldPhysics implements WorldPhysics {
     this.inner.retire(id);
   }
   figureJoints(id: string) { return this.inner.figureJoints(id); }
-  sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) { this.inner.sync(robots, boxes); }
+  sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
+    this.inner.sync(robots, boxes);
+    this.checkRebuild();
+    for (const id of this.history.keys()) {
+      if (!this.inner.has(id)) this.history.delete(id);
+    }
+  }
   command(id: string, vx: number, vy: number, wz: number) { this.inner.command(id, vx, vy, wz); }
   posture(id: string, angles: Readonly<Record<string, number>> | null) { this.inner.posture(id, angles); }
   payload(id: string, kg: number, left?: number) { this.inner.payload(id, kg, left); }
@@ -86,6 +101,7 @@ export class DelayedWorldPhysics implements WorldPhysics {
 
   step(dt: number, moving?: readonly FixtureMotion[]) {
     this.inner.step(dt, moving);
+    this.checkRebuild();
     for (const [id, h] of this.history) {
       if (!this.inner.has(id)) {
         this.history.delete(id);
@@ -100,6 +116,7 @@ export class DelayedWorldPhysics implements WorldPhysics {
   get synchronousReadback() { return this.delay === 0 && this.inner.synchronousReadback === true; }
 
   read(id: string): WorldRobotReading | null {
+    this.checkRebuild();
     if (!this.inner.has(id)) return null;
     let h = this.history.get(id);
     if (!h) this.history.set(id, h = [this.inner.read(id)]);
@@ -113,6 +130,7 @@ export class DelayedWorldPhysics implements WorldPhysics {
   reset() {
     this.history.clear();
     this.inner.reset();
+    this.seenBuilds = this.inner.builds;
   }
 
   dispose() {

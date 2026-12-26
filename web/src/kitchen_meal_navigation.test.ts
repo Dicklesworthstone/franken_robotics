@@ -11,7 +11,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, 
 import { KitchenStaffCrew, parseStaffManifest, setScenarioWalkSpeed, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { backOutWithLoad, clearDockTurn, clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { backOutWithLoad, clearDockTurn, clearLadleExit, COOK_SWING_CLEARANCE_M, crossesCookware, dockedChassisFootprint, KitchenWalkMap, loadedAisleEntry, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
@@ -62,6 +62,27 @@ test("the arm-dog backs clear of the holding cabinet before pivoting after dry d
   const pocket = new KitchenWalkMap(4, 1, [], .30, 1.85);
   expect(pocket.clear([2, .5], [2, .5], aligned)).toBe(true);
   expect(clearDockTurn([2, .5], 0, body, pocket, tolerance)).toBeNull();
+});
+
+test("KitchenWalkMap.clear and crossesCookware fail closed on NaN, Infinity, or negative footprints", () => {
+  const solidRoom = new KitchenWalkMap(10, 10, [{ id: "wall", min_m: [0, 0, 0], max_m: [10, 10, 2] }], 0.3, 1.85);
+  expect(solidRoom.clear([5, 5], [5, 5])).toBe(false);
+  expect(solidRoom.clear([Number.NaN, 5], [Number.NaN, 5])).toBe(false);
+  expect(solidRoom.clear([5, 5], [Number.NaN, 5])).toBe(false);
+  expect(solidRoom.clear([5, 5], [Number.POSITIVE_INFINITY, 5])).toBe(false);
+
+  const openRoom = new KitchenWalkMap(10, 10, [], 0.3, 1.85);
+  expect(openRoom.clear([5, 5], [5, 5])).toBe(true);
+  expect(openRoom.clear([5, 5], [5, 5], { halfX: Number.NaN, halfY: 0.3 })).toBe(false);
+  expect(openRoom.clear([5, 5], [5, 5], { halfX: -0.1, halfY: 0.3 })).toBe(false);
+
+  const load: KitchenAabb = { id: "load", min_m: [0, 0, 1], max_m: [0.5, 0.5, 1.2] };
+  const pot: KitchenAabb = { id: "pot", min_m: [2, 2, 1], max_m: [2.5, 2.5, 1.2] };
+  expect(crossesCookware(load, pot, 0, 0, 0, 0)).toBe(false);
+  expect(crossesCookware(load, pot, Number.NaN, 0, 0, 0)).toBe(true);
+  expect(crossesCookware(load, pot, 0, 0, Number.NaN, 0)).toBe(true);
+  expect(crossesCookware(load, pot, 0, 0, 0, Number.NaN)).toBe(true);
+  expect(crossesCookware({ ...load, min_m: [Number.NaN, 0, 1] }, pot, 0, 0, 0, 0)).toBe(true);
 });
 
 // The trained shift used the wider carrier. Refit its removable sheet and

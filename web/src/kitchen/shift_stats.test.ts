@@ -14,6 +14,9 @@ test("a fall-free segment needs every physical tick at the recorded rate, includ
   expect(worldSegmentObserved({ ...run, ticks: 20, mechanicsStepS: 1 / 20 }, 1)).toBe(true);
   expect(worldSegmentObserved({ ticks: 1000, falls: [] }, 1)).toBe(false);
   expect(worldSegmentObserved({ ...run, mechanicsStepS: Infinity }, 1)).toBe(false);
+  for (const badSeconds of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(worldSegmentObserved({ ticks: 0, mechanicsStepS: 1 / 30, falls: [] }, badSeconds)).toBe(false);
+  }
 });
 const plan: BracketPlan = { menu: "minestrone", mixed: "hybrid", control: "human", job: "pasta-in", worldJob: "dry", limitS: 3000, worldLimitS: 900, seed: 1,
   factorsPath: "/f.json" };
@@ -109,6 +112,13 @@ test("Clopper-Pearson bounds on a fall probability match the exact beta quantile
   expect(clopperPearson(0, 59).upperOneSided).toBeLessThan(0.05);
   expect(clopperPearson(0, 58).upperOneSided).toBeGreaterThan(0.05);
   expect(binomialCdf(2, 4, 0.5)).toBeCloseTo(11 / 16, 12);
+  expect(() => binomialCdf(Number.NaN, 10, 0.5)).toThrow(RangeError);
+  expect(() => binomialCdf(2, 10, Number.NaN)).toThrow(RangeError);
+  expect(() => binomialCdf(2, -1, 0.5)).toThrow(RangeError);
+  // Large-n Clopper-Pearson runs in O(n) without quadratic blowup and matches exact beta quantiles.
+  const large = clopperPearson(2500, 5000);
+  expect(large.lower).toBeCloseTo(0.48604178, 5);
+  expect(large.upper).toBeCloseTo(0.51395822, 5);
   expect(() => clopperPearson(3, 2)).toThrow();
   expect(() => clopperPearson(1, 2, 1)).toThrow();
 });

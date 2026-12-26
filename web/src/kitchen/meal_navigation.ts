@@ -52,6 +52,11 @@ export function rangeTurnApron(nominal: FloorPoint, stance: FloorPoint, yaw: num
 
 /** Sweep the lifted cargo bounds through a translation, optionally including the controller's tracking allowance. */
 export function crossesCookware(load: KitchenAabb, box: KitchenAabb, dx: number, dy: number, start: number, pad: number) {
+  if (
+    !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(start) || !Number.isFinite(pad) ||
+    !load.min_m.every(Number.isFinite) || !load.max_m.every(Number.isFinite) ||
+    !box.min_m.every(Number.isFinite) || !box.max_m.every(Number.isFinite)
+  ) return true;
   if (load.max_m[2] + pad < box.min_m[2] || load.min_m[2] - pad > box.max_m[2]) return false;
   let enter = start, leave = 1;
   for (const axis of [0, 1] as const) {
@@ -396,12 +401,15 @@ export class KitchenWalkMap {
   }
   clear(a: FloorPoint, b: FloorPoint, footprint?: {halfX: number; halfY: number}): boolean {
     const halfX = footprint?.halfX ?? this.radius, halfY = footprint?.halfY ?? this.radius;
+    if (
+      !Number.isFinite(a[0]) || !Number.isFinite(a[1]) ||
+      !Number.isFinite(b[0]) || !Number.isFinite(b[1]) ||
+      !Number.isFinite(halfX) || !Number.isFinite(halfY) ||
+      halfX < 0 || halfY < 0
+    ) return false;
     const wallX = Math.max(halfX, this.roomEdgeM), wallY = Math.max(halfY, this.roomEdgeM);
     for (const p of [a, b]) {
-      if (
-        p[0] < wallX || p[0] > this.width - wallX || p[1] < wallY ||
-        p[1] > this.depth - wallY
-      ) return false;
+      if (!(p[0] >= wallX && p[0] <= this.width - wallX && p[1] >= wallY && p[1] <= this.depth - wallY)) return false;
     }
     for (const block of this.blocks) {
       let enter = 0, leave = 1;

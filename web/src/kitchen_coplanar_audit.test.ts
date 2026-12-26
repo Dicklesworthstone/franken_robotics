@@ -165,6 +165,29 @@ describe("finding pairs", () => {
     expect(pairs).toHaveLength(1);
     expect(pairs[0]!.sameFacing).toBe(false);
   });
+
+  test("faces straddling the 45° opposite-sign canonical normal seam are paired with exact facing and outer side", () => {
+    // Rotate around x by 44.9° and 45.1°: normals are (0, -sin θ, cos θ) with opposing signs across θ = 45°.
+    const turn = (pts: number[], deg: number) => {
+      const out: number[] = [];
+      for (let i = 0; i < pts.length; i += 3) out.push(...rotX([pts[i]!, pts[i + 1]!, pts[i + 2]!], deg));
+      return out;
+    };
+    const baseA = quad([-0.25, -0.25, 0], [0.5, 0, 0], [0, 0.5, 0]);
+    const frontB = quad([-0.25, -0.25, 0.001], [0.5, 0, 0], [0, 0.5, 0]);
+    const backB = quad([-0.25, -0.25, 0.001], [0, 0.5, 0], [0.5, 0, 0]);
+    for (const [degA, degB] of [[44.9, 45.1], [45.1, 44.9], [45 - 1e-12, 45 + 1e-12]] as const) {
+      const same = findPlanePairs(...Object.values(soup(turn(baseA, degA), turn(frontB, degB))) as [number[], number[]], opts);
+      expect(same).toHaveLength(1);
+      expect(same[0]!.sameFacing).toBe(true);
+      expect(same[0]!.outer).toBe(1);
+      expect(same[0]!.minSeparationM).toBeLessThan(0.002);
+
+      const opp = findPlanePairs(...Object.values(soup(turn(baseA, degA), turn(backB, degB))) as [number[], number[]], opts);
+      expect(opp).toHaveLength(1);
+      expect(opp[0]!.sameFacing).toBe(false);
+    }
+  });
 });
 
 describe("classifying pairs", () => {

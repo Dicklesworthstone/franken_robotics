@@ -3,6 +3,7 @@ import { Box3, Group, Matrix4, Mesh, ObjectLoader, Quaternion, Scene, Vector3 } 
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { makers, type Link } from "./figures/bodies";
 import { QUAD_ARM } from "./figures/quad-arm";
+import { MOBILE_JAWS } from "./figures/mobile-arm";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
@@ -5450,3 +5451,46 @@ test.each([30, 32])(pantryDelivery + " (m98lu)", async hz => {
     cell.dispose();
   }
 }, 150_000);
+
+test("mobile-manipulator 1 mm compliant-give cap is enforced consistently in classify, refusedDepth, and pastaPalmContact", () => {
+  const world = new SpatialContactWorld({ skin_m: .0015 });
+  expect(() => new GraspContacts(world, { give_m: Number.NaN })).toThrow();
+  expect(() => new GraspContacts(world, { give_m: Number.POSITIVE_INFINITY })).toThrow();
+  const grasp = new GraspContacts(world, SERVICE_GRASP);
+  const jawName = MOBILE_JAWS[0].finger;
+  const jaw: Link = {
+    name: jawName, parent: -1, joint: "fixed", at: [0, 0, 0],
+    parts: [{ s: "ball", d: [.010, .010, .010], p: [0, 0, 0], m: "rubber" }],
+  };
+  const fleet = {
+    visuals: new Map([["mm-01", { archetypeId: "mobile-manipulator", posed: [{ link: jaw }] }]]),
+    saveWorkGrip: () => ({ hand: 0, activeMask: 1 }),
+  };
+  const at = (x: number): RigidPose => ({ p: [x, 0, 0], q: [0, 0, 0, 1] });
+  world.registerAgent({ id: "mm-01", kind: "robot", links: [{ id: jaw.name, shapes: bodyLinkShapes(jaw) }] });
+  world.registerAgent(vesselAgentDef("pasta-filler", [0, 0, 0], [{ kind: "sphere", c: [0, 0, 0], r: .012 }]));
+  world.detachVessel("pasta-filler", at(0));
+  const knob = new Group(), anchorNode = new Group();
+  anchorNode.name = "control_touch";
+  knob.add(anchorNode);
+  expect(grasp.measure("pasta-filler", knob)).toEqual([0]);
+  grasp.update(new Map([["mm-01", "pasta-filler"]]), new Map(), fleet);
+
+  // Sum of radii = 0.010 + 0.012 = 0.022 m. Pressing 0.5 mm (within 1 mm cap) is valid pad-on-handle.
+  world.setAgentPose("mm-01", at(0), { [jawName]: at(.0215) });
+  const within = grasp.observe();
+  expect(within).toHaveLength(1);
+  expect(within[0]!.kind).toBe("pad-on-handle");
+  expect(grasp.refusedDepth("mm-01", "pasta-filler", fleet)).toBe(0);
+  expect(grasp.pastaPalmContact("mm-01")).toBeDefined();
+  expect(grasp.faults()).toHaveLength(0);
+
+  // Pressing 1.5 mm exceeds the 1 mm mobile-manipulator cap even though default give is 2 mm.
+  world.setAgentPose("mm-01", at(0), { [jawName]: at(.0205) });
+  const past = grasp.observe();
+  expect(past).toHaveLength(1);
+  expect(past[0]!.kind).toBe("past-give");
+  expect(grasp.refusedDepth("mm-01", "pasta-filler", fleet)).toBeCloseTo(-.0005, 7);
+  expect(grasp.pastaPalmContact("mm-01")).toBeUndefined();
+  expect(grasp.faults()).toHaveLength(1);
+});

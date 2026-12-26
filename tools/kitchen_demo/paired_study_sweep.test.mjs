@@ -8,7 +8,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {falsifier, pairRow, physicsSection, planSha256, REPORT_SCHEMA, speedProvenance, summarize,
   validatePlan, validateReport} from './paired_study.mjs';
-import {matchesBase, sweep} from './paired_study_sweep.mjs';
+import {matchesBase, sweep, sweepFalsifier} from './paired_study_sweep.mjs';
 
 const base = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
 const plan = JSON.parse(await readFile(new URL('./paired_study_sweep_plan.json', import.meta.url), 'utf8'));
@@ -146,6 +146,24 @@ test('only a complete grid with finite common support can satisfy the sweep inte
   assert.equal(empty.levels[0].effect.effects.observe.min_clearance_m.ci, null);
   assert.match(empty.falsifier.verdict, /insufficient common support/);
   assert.deepEqual(empty.falsifier.moved, []);
+
+  // NaN, inverted, or null-bound effect intervals must never fail open to "these idealisations do not matter".
+  for (const badStat of [
+    {n: 3, mean: Number.NaN, ci: [-0.1, 0.1]},
+    {n: 3, mean: 0.5, ci: [Number.NaN, Number.NaN]},
+    {n: 3, mean: 0.0, ci: [0.5, -0.5]},
+    {n: 3, mean: 0.2, ci: [null, null]},
+  ]) {
+    const mutated = structuredClone(complete.levels);
+    mutated[0].effect.effects.apply.min_clearance_m = badStat;
+    const verdict = sweepFalsifier(mutated, plan, false);
+    assert.equal(verdict.scope, 'descriptive');
+    assert.deepEqual(verdict.moved, []);
+    assert.match(verdict.verdict, /invalid effect interval/);
+  }
+
+  // A default report missing runner.factor must hit the structured factor assertion, not a raw TypeError.
+  assert.throws(() => sweep(original, [original], [levelReport('speed', 'noise-0.05', 0.05)]), /registered factor levels/);
 });
 
 test('sweep CLI refuses mismatched defaults and keeps shared subsets local in both outputs', {timeout: 30000}, () => {

@@ -9,6 +9,7 @@ import type { ShiftSummary } from "./shift_report";
 /** Count a witnessed fall even if the run broke off. A negative result needs the whole physical
  * segment at this run's clock. Meal time can advance during heating without a single world tick. */
 export function worldSegmentObserved(s: Pick<ShiftSummary, "ticks" | "mechanicsStepS" | "falls">, seconds: number): boolean {
+  if (!Number.isFinite(seconds) || seconds <= 0) return false;
   if (s.falls.length) return true;
   const dt = s.mechanicsStepS;
   return Number.isSafeInteger(s.ticks) && dt !== undefined && Number.isFinite(dt) && dt > 0 &&
@@ -183,21 +184,38 @@ export interface BatchJob {
   args: string[];
 }
 
-/** ln C(n, k). */
-function logChoose(n: number, k: number): number {
-  let s = 0;
-  for (let i = 1; i <= k; i++) s += Math.log(n - k + i) - Math.log(i);
-  return s;
+const LANCZOS = [
+  0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+  -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
+  1.5056327351493116e-7,
+];
+
+/** ln Gamma(z) for z > 0 via 9-term Lanczos approximation (double precision). */
+function logGamma(z: number): number {
+  const x = z - 1;
+  let a = LANCZOS[0]!;
+  for (let i = 1; i < LANCZOS.length; i++) a += LANCZOS[i]! / (x + i);
+  const t = x + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
 }
 
-/** P(X <= k) for X ~ Binomial(n, p), by exact terms. */
+/** O(1) ln C(n, k). */
+function logChoose(n: number, k: number): number {
+  return logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1);
+}
+
+/** P(X <= k) for X ~ Binomial(n, p), by exact terms in O(k) time. */
 export function binomialCdf(k: number, n: number, p: number): number {
-  if (k < 0) return 0;
-  if (k >= n || p <= 0) return 1;
+  if (!Number.isFinite(k) || !Number.isInteger(n) || n < 0 || !Number.isFinite(p)) {
+    throw new RangeError(`binomialCdf: invalid arguments (k=${k}, n=${n}, p=${p})`);
+  }
+  const floorK = Math.floor(k);
+  if (floorK < 0) return 0;
+  if (floorK >= n || p <= 0) return 1;
   if (p >= 1) return 0;
   const lp = Math.log(p), lq = Math.log1p(-p);
   let sum = 0;
-  for (let i = 0; i <= k; i++) sum += Math.exp(logChoose(n, i) + i * lp + (n - i) * lq);
+  for (let i = 0; i <= floorK; i++) sum += Math.exp(logChoose(n, i) + i * lp + (n - i) * lq);
   return Math.min(1, sum);
 }
 

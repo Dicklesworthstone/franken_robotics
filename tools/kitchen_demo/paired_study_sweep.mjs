@@ -37,11 +37,19 @@ export function sweepFalsifier(levels, plan, stopped) {
       }
     }
   }
-  let degenerate = false;
+  let degenerate = false, invalid = false;
   for (const level of levels) {
     if (!level.complete) continue;
     for (const [arm, metrics] of Object.entries(level.effect.effects)) {
       for (const [metric, st] of Object.entries(metrics)) {
+        if (typeof st?.mean !== 'number' || !Number.isFinite(st.mean) ||
+            !Array.isArray(st.ci) || st.ci.length !== 2 ||
+            typeof st.ci[0] !== 'number' || typeof st.ci[1] !== 'number' ||
+            !Number.isFinite(st.ci[0]) || !Number.isFinite(st.ci[1]) ||
+            st.ci[1] < st.ci[0]) {
+          invalid = true;
+          continue;
+        }
         const width = st.ci[1] - st.ci[0];
         if (width === 0 && st.mean === 0) degenerate = true;
         if (Math.abs(st.mean) >= width && Math.abs(st.mean) > 0) moved.push({factor: level.factor, level: level.level, arm, metric,
@@ -50,7 +58,8 @@ export function sweepFalsifier(levels, plan, stopped) {
     }
   }
   const reason = stopped ? 'stopped replication' : levels.some(l => !l.complete) ? 'insufficient common support' :
-    missing.length ? 'missing registered levels' : !moved.length && degenerate ? 'zero change at zero interval width' : null;
+    missing.length ? 'missing registered levels' : invalid ? 'invalid effect interval' :
+    !moved.length && degenerate ? 'zero change at zero interval width' : null;
   return {scope: reason ? 'descriptive' : 'factor-sweep', minimum_n: minimum, missing_levels: missing,
     moved: reason ? [] : moved, verdict: reason ? 'not evaluated: ' + reason :
       moved.length ? 'some levels move metrics by at least their interval width' : 'these idealisations do not matter at this scale'};
@@ -64,7 +73,10 @@ export function sweep(base, defaults, levels) {
   const addresses = r => r.pairs.map(p => p.hazard + '/' + p.seed).sort();
   const seeds = addresses(defaults[0]);
   const baseRows = new Map(base.pairs.map(p => [p.hazard + '/' + p.seed, p.status]));
-  for (const d of defaults) assert.equal(Object.keys(d.runner.factor.params).length, 0, 'A default level sets no page parameter');
+  for (const d of defaults) {
+    assert(d?.runner?.factor, 'A sweep requires a base and registered factor levels');
+    assert.equal(Object.keys(d.runner.factor.params ?? {}).length, 0, 'A default level sets no page parameter');
+  }
   for (const r of [...defaults, ...levels]) {
     validateReport(r);
     assert(r.runner.factor && !base.runner.factor, 'A sweep requires a base and registered factor levels');

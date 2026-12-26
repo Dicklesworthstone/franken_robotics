@@ -214,24 +214,32 @@ export function findPlanePairs(
     const c0 = [Math.floor(lo[t * 3]! / cell), Math.floor(lo[t * 3 + 1]! / cell), Math.floor(lo[t * 3 + 2]! / cell)];
     const c1 = [Math.floor(hi[t * 3]! / cell), Math.floor(hi[t * 3 + 1]! / cell), Math.floor(hi[t * 3 + 2]! / cell)];
     const n = [canon[t * 3]!, canon[t * 3 + 1]!, canon[t * 3 + 2]!];
-    const nLo = n.map((v) => Math.floor((v - normalHalf) / normalCell));
-    const nHi = n.map((v) => Math.floor((v + normalHalf) / normalCell));
-    const nOwn = n.map((v) => Math.floor(v / normalCell));
+    const absSorted = [Math.abs(n[0]!), Math.abs(n[1]!), Math.abs(n[2]!)].sort((u, v) => v - u);
+    // Near a sign-flip seam (e.g. 45° diagonal with opposite-sign components), an adjacent normal within
+    // maxAngleDeg can canonicalize to the antipodal hemisphere. Also bucket (-n, -offset) without adding it to `own`.
+    const nearSignSeam = absSorted[0]! - absSorted[1]! <= 2 * normalHalf + 1e-6 || absSorted[0]! <= normalHalf + 1e-6;
     const keys: string[] = [];
-    for (let x = c0[0]!; x <= c1[0]!; x++) for (let y = c0[1]!; y <= c1[1]!; y++) for (let z = c0[2]!; z <= c1[2]!; z++) {
-      // Signed distance of the triangle's plane from the spatial cell's centre, along the canonical normal.
-      const d = offset[t]! - (n[0]! * cellCentre(x) + n[1]! * cellCentre(y) + n[2]! * cellCentre(z));
-      const dLo = Math.floor((d - binHalf) / bin), dHi = Math.floor((d + binHalf) / bin), dOwn = Math.floor(d / bin);
-      for (let i = nLo[0]!; i <= nHi[0]!; i++) for (let j = nLo[1]!; j <= nHi[1]!; j++) for (let k = nLo[2]!; k <= nHi[2]!; k++) {
-        for (let b = dLo; b <= dHi; b++) {
-          const key = `${x},${y},${z}|${i},${j},${k}|${b}`;
-          let list = buckets.get(key);
-          if (!list) buckets.set(key, (list = []));
-          list.push(t);
-          if (i === nOwn[0] && j === nOwn[1] && k === nOwn[2] && b === dOwn) keys.push(key);
+    const insertOrientation = (nx: number, ny: number, nz: number, off: number, isOwn: boolean) => {
+      const nLo = [Math.floor((nx - normalHalf) / normalCell), Math.floor((ny - normalHalf) / normalCell), Math.floor((nz - normalHalf) / normalCell)];
+      const nHi = [Math.floor((nx + normalHalf) / normalCell), Math.floor((ny + normalHalf) / normalCell), Math.floor((nz + normalHalf) / normalCell)];
+      const nOwn = [Math.floor(nx / normalCell), Math.floor(ny / normalCell), Math.floor(nz / normalCell)];
+      for (let x = c0[0]!; x <= c1[0]!; x++) for (let y = c0[1]!; y <= c1[1]!; y++) for (let z = c0[2]!; z <= c1[2]!; z++) {
+        // Signed distance of the triangle's plane from the spatial cell's centre, along this normal.
+        const d = off - (nx * cellCentre(x) + ny * cellCentre(y) + nz * cellCentre(z));
+        const dLo = Math.floor((d - binHalf) / bin), dHi = Math.floor((d + binHalf) / bin), dOwn = Math.floor(d / bin);
+        for (let i = nLo[0]!; i <= nHi[0]!; i++) for (let j = nLo[1]!; j <= nHi[1]!; j++) for (let k = nLo[2]!; k <= nHi[2]!; k++) {
+          for (let b = dLo; b <= dHi; b++) {
+            const key = `${x},${y},${z}|${i},${j},${k}|${b}`;
+            let list = buckets.get(key);
+            if (!list) buckets.set(key, (list = []));
+            if (list[list.length - 1] !== t) list.push(t);
+            if (isOwn && i === nOwn[0] && j === nOwn[1] && k === nOwn[2] && b === dOwn) keys.push(key);
+          }
         }
       }
-    }
+    };
+    insertOrientation(n[0]!, n[1]!, n[2]!, offset[t]!, true);
+    if (nearSignSeam) insertOrientation(-n[0]!, -n[1]!, -n[2]!, -offset[t]!, false);
     own.set(t, keys);
   }
   const pairs = new Map<string, PlanePair>();
@@ -260,7 +268,8 @@ export function findPlanePairs(
         }
         if (!inside || cx !== sx || cy !== sy || cz !== sz) continue;
         const dot = canon[P * 3]! * canon[Q * 3]! + canon[P * 3 + 1]! * canon[Q * 3 + 1]! + canon[P * 3 + 2]! * canon[Q * 3 + 2]!;
-        if (dot < cosTol) continue;
+        if (Math.abs(dot) < cosTol) continue;
+        const align = dot < 0 ? -1 : 1;
         const overlap = overlapOnPlane(positions, P, Q, canon, triA, triB);
         if (!overlap || overlap.area < options.minAreaM2) continue;
         // The gap at each corner of the overlap: distance from the point on P's plane to Q's plane.
@@ -276,9 +285,10 @@ export function findPlanePairs(
         }
         if (minSep > options.maxSeparationM) continue;
         const sa = surface[P]!, sb = surface[Q]!;
-        const sameFacing = flipped[P] === flipped[Q];
+        const authoredDot = normal[P * 3]! * normal[Q * 3]! + normal[P * 3 + 1]! * normal[Q * 3 + 1]! + normal[P * 3 + 2]! * normal[Q * 3 + 2]!;
+        const sameFacing = authoredDot >= 0;
         // Q's plane relative to the overlap on P's, along P's authored facing: positive means Q is in front.
-        const facingSign = flipped[P] ? -1 : 1;
+        const facingSign = (flipped[P] ? -1 : 1) * align;
         const ahead = facingSign * (canon[Q * 3]! * (overlap.centroid[0] - positions[qo]!) +
           canon[Q * 3 + 1]! * (overlap.centroid[1] - positions[qo + 1]!) + canon[Q * 3 + 2]! * (overlap.centroid[2] - positions[qo + 2]!));
         const outer = ahead < 0 ? surface[Q]! : surface[P]!;

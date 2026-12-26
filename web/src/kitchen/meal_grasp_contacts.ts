@@ -135,7 +135,12 @@ export class GraspContacts {
 
   constructor(private readonly world: SpatialContactWorld, private readonly options: GraspOptions = {}) {
     this.give = options.give_m ?? PAD_GIVE_M;
-    if (!(this.give > 0)) throw new Error("grasp give must be a length > 0");
+    if (!Number.isFinite(this.give) || !(this.give > 0)) throw new Error("grasp give must be a length > 0");
+  }
+
+  /** Effective compliant give for a worker archetype: mobile-manipulator jaws are capped at 1 mm. */
+  private giveFor(kind: string): number {
+    return kind === "mobile-manipulator" ? Math.min(.001, this.give) : this.give;
   }
 
   /**
@@ -384,7 +389,7 @@ export class GraspContacts {
         keep.add(key);
         if (!this.rules.has(key)) {
           const bar = { agent: prop, shape: handles };
-          const give = hand.kind === "mobile-manipulator" ? Math.min(.001, this.give) : this.give;
+          const give = this.giveFor(hand.kind);
           const rules = hand.selectors.map(s => this.world.allowCompliantContact(s, bar, give));
           if (leftHandles.length) {
             const leftBar = { agent: prop, shape: leftHandles };
@@ -522,9 +527,10 @@ export class GraspContacts {
       (workingLeftThumb.some(l => l === contact.a.link) || workingLeftIndex.some(l => l === contact.a.link));
     const onLeftHandle = contact.b.shape !== undefined && leftHandles.includes(contact.b.shape);
     const validPair = (byRightHand && onRightHandle) || (byLeftHand && onLeftHandle);
+    const give = this.giveFor(hand.kind);
     return !validPair
       ? "forbidden"
-      : contact.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M
+      : contact.gap_m >= -give - GRASP_SURFACE_TOLERANCE_M
       ? "pad-on-handle"
       : "past-give";
   }
@@ -537,10 +543,11 @@ export class GraspContacts {
     if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return 0;
     const hand = this.hand(worker, fleet, prop), handles = this.handleOf(prop, hand.kind);
     if (!this.options.enforce?.(hand.kind, worker, prop) || !handles.length || !hand.selectors.length) return 0;
+    const give = this.giveFor(hand.kind);
     let depth = 0;
     for (const contact of this.world.gapsBetween({ agent: worker }, { agent: prop }, 0)) {
       const kind = this.classify(hand, handles, prop, contact);
-      if (kind !== "pad-on-handle") depth = Math.min(depth, kind === "forbidden" ? contact.gap_m : contact.gap_m + this.give);
+      if (kind !== "pad-on-handle") depth = Math.min(depth, kind === "forbidden" ? contact.gap_m : contact.gap_m + give);
     }
     return depth;
   }

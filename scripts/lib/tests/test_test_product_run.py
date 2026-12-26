@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
@@ -699,10 +700,16 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("margin 0 is not > 0", r.stdout)
 
     def test_hung_test_is_named_as_not_run(self):
-        r = self.run_runner("known p/bad bad_margin frob-x-1 tracked\n", timeout="1")
+        r = self.run_runner("known p/bad bad_margin frob-x-1 tracked\n", timeout="3")
         self.assertEqual(r.returncode, 1)
         self.assertIn("NOT RUN p/slow s: timed out", r.stdout)
-        self.assertEqual(self.summary()["not_run"], 1)
+        s = self.summary()
+        # A real attempted test that times out counts its binary as run, never passed.
+        self.assertEqual(
+            (s["binaries_built"], s["binaries_run"], s["passed"], s["failed"], s["not_run"]),
+            (3, 3, 1, 1, 1),
+        )
+        self.assertEqual((s["tests_passed"], s["tests_failed"], s["tests_not_run"]), (3, 1, 1))
 
     def test_known_failure_that_passes_is_reported(self):
         r = self.run_runner("known p/good a frob-x-2 was failing\nknown p/bad bad_margin frob-x-1 tracked\nskip p/slow sleeps\n")
@@ -747,7 +754,10 @@ sleep 60
                 os.kill(int(pid), 0)
         self.assertEqual(len(pids.read_text().split()), 2, "a test started after the signal")
         s = self.summary()
-        self.assertEqual((s["tests_passed"], s["tests_not_run"]), (0, 3))
+        self.assertEqual(
+            (s["binaries_built"], s["binaries_run"], s["not_run"], s["tests_passed"], s["tests_not_run"]),
+            (1, 1, 1, 0, 3),
+        )
 
     def test_truncated_capture_and_missing_executables_are_refused(self):
         whole = self.artifacts.read_text()
@@ -964,6 +974,89 @@ EOF
                      "KNOWN LIST rows names p/good, which is not a tier program",
                      "KNOWN LIST rows names p/gone, which the build did not produce"):
             self.assertIn(want, r.stdout)
+        # Neither the skipped tier nor the non-tier libtest binary executed in rows-only mode.
+        self.assertEqual(self.summary()["rows_only"], [])
+        self.assertNotIn("rows only, no control ran:", r.stdout)
+
+    def test_rows_only_excludes_skipped_nontier_failed_exec_and_cancelled_tier(self):
+        done = json.dumps({"reason": "build-finished", "success": True})
+        (self.d / "Cargo.toml").write_text('[package]\nname = "p"\n\n[[test]]\nname = "tier"\nharness = false\n')
+
+        # 1. Failed-exec rows tier never gets execution credit in rows_only or binaries_run.
+        bad_tier = self.d / "bad_tier"
+        bad_tier.write_text(f"#!{self.d}/absent_tier_interp\n")
+        bad_tier.chmod(0o700)
+        good = fake_libtest(self.d, "rows_good", {"a": "ok"})
+        self.artifacts.write_text("\n".join([
+            artifact("p", "good", "test", good, str(self.d)),
+            artifact("p", "tier", "test", str(bad_tier), str(self.d)),
+            done,
+        ]) + "\n")
+        r_bad = self.run_runner("rows p/tier controls\n")
+        self.assertEqual(r_bad.returncode, 1, r_bad.stdout + r_bad.stderr)
+        s_bad = self.summary()
+        self.assertEqual((s_bad["binaries_built"], s_bad["binaries_run"], s_bad["passed"], s_bad["not_run"]), (2, 1, 1, 1))
+        self.assertEqual(s_bad["rows_only"], [])
+        self.assertNotIn("rows only, no control ran:", r_bad.stdout)
+
+        # 2. Queued rows tier cancelled by SIGTERM before spawn never appears in rows_only or binaries_run.
+        guard = self.d / "rows_term.guard"
+        ready = self.d / "rows_term.ready"
+        tier_marker = self.d / "tier_started"
+        par = program(
+            self.d,
+            "a_par_rows",
+            'if [ "$1" = --list ]; then\n'
+            '  [ "$4" = --ignored ] && exit 0\n'
+            "  printf 'p1: test\\n'; exit 0\nfi\n"
+            + _tree_wait_snippet(guard, ready),
+        )
+        queued_tier = program(self.d, "queued_tier", f': > "{tier_marker}"\nexit 0\n')
+        self.artifacts.write_text("\n".join([
+            artifact("p", "a_par_rows", "test", par, str(self.d)),
+            artifact("p", "tier", "test", queued_tier, str(self.d)),
+            done,
+        ]) + "\n")
+        known_rows = self.d / "rows_known"
+        known_rows.write_text("rows p/tier controls\n")
+        sum_rows = self.d / "rows_term_summary.json"
+        with _liveness_guard(guard), _fifo_reader(ready) as ready_fd:
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(RUNNER), "--artifacts", str(self.artifacts), "--root", str(self.d),
+                 "--known", str(known_rows), "--jobs", "1", "--timeout", "120",
+                 "--log-dir", str(self.d / "rows_term_logs"), "--summary", str(sum_rows)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, start_new_session=True,
+            )
+            try:
+                pids = [int(tok) for tok in _read_fifo_line(ready_fd).split()]
+                self.assertEqual(len(pids), 2, pids)
+                proc.terminate()
+                out_t, err_t = proc.communicate(timeout=15.0)
+                self.assertEqual(proc.returncode, 2, out_t + err_t)
+                for pid in pids:
+                    self.assertTrue(_wait_gone(pid), f"pid {pid} survived SIGTERM")
+            finally:
+                _stop_owned(proc)
+        self.assertFalse(tier_marker.exists(), "queued rows tier launched after SIGTERM")
+        s_term = json.loads(sum_rows.read_text())
+        self.assertEqual((s_term["binaries_built"], s_term["binaries_run"], s_term["not_run"]), (2, 1, 2))
+        self.assertEqual(s_term["rows_only"], [])
+        self.assertNotIn("rows only, no control ran:", out_t)
+
+        # 3. Positive control: a rows tier that actually launches and times out IS credited in rows_only and binaries_run.
+        slow_tier = program(self.d, "slow_tier", "sleep 30\n")
+        self.artifacts.write_text("\n".join([
+            artifact("p", "good", "test", good, str(self.d)),
+            artifact("p", "tier", "test", slow_tier, str(self.d)),
+            done,
+        ]) + "\n")
+        r_slow = self.run_runner("rows p/tier controls\n", timeout="3")
+        self.assertEqual(r_slow.returncode, 1, r_slow.stdout + r_slow.stderr)
+        s_slow = self.summary()
+        self.assertEqual((s_slow["binaries_built"], s_slow["binaries_run"], s_slow["passed"], s_slow["not_run"]), (2, 2, 1, 1))
+        self.assertEqual(s_slow["rows_only"], ["p/tier: controls"])
+        self.assertIn("rows only, no control ran: p/tier: controls", r_slow.stdout)
 
     def test_skip_for_unbuilt_binary_exits_one(self):
         # AmberForest #55306 item 3: a skip naming a binary absent from the build is refused.
@@ -1151,8 +1244,188 @@ EOF
                 self.assertIn(f"NOT RUN p/{label}:", r.stdout)
                 self.assertIn(needle, r.stdout)
                 s = self.summary()
-                self.assertEqual((s["binaries_built"], s["passed"], s["not_run"]), (2, 1, 1))
+                # Listing-failed binary never executed tests and must not be counted in binaries_run.
+                self.assertEqual(
+                    (s["binaries_built"], s["binaries_run"], s["passed"], s["not_run"]),
+                    (2, 1, 1, 1),
+                )
                 self.assertTrue(any(f"NOT RUN p/{label}:" in u and needle in u for u in s["unexpected"]))
+
+    def test_listing_failure_unstarted_and_zero_test_exec_excluded_from_binaries_run(self):
+        done = json.dumps({"reason": "build-finished", "success": True})
+        # 1. Sole listing-failure binaries (malformed, nonzero exit, unknown --ignored): binaries_run == 0 + NO TESTS RAN.
+        list_cases = [
+            ("sole_malformed_list", program(self.d, "sole_mal", "printf 'Usage: broken\\n'\n"), "invalid --list output"),
+            ("sole_list_exit3", fake_libtest(self.d, "sole_rc3", {"a": "ok"}, list_rc=3), "listing its tests exited 3"),
+            (
+                "sole_unknown_ignored",
+                program(
+                    self.d,
+                    "sole_unk_ign",
+                    'if [ "$4" = --ignored ]; then printf \'ghost: test\\n\'; else printf \'a: test\\n\'; fi\n',
+                ),
+                "outside --list",
+            ),
+        ]
+        for label, exe, needle in list_cases:
+            with self.subTest(case=label):
+                self.artifacts.write_text("\n".join([artifact("p", label, "test", exe, str(self.d)), done]) + "\n")
+                r = self.run_runner("")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                s = self.summary()
+                self.assertEqual(
+                    (s["binaries_built"], s["binaries_run"], s["passed"], s["failed"], s["not_run"]),
+                    (1, 0, 0, 0, 1),
+                )
+                self.assertEqual((s["tests_passed"], s["tests_failed"], s["tests_not_run"]), (0, 0, 0))
+                self.assertTrue(any(needle in u for u in s["unexpected"]), s["unexpected"])
+                self.assertIn("NO TESTS RAN: selection executed zero tests", s["unexpected"])
+
+        # 2. Sole ran-no-test binary: binaries_run == 0 and NO TESTS RAN is not suppressed.
+        ran_none = fake_libtest(self.d, "sole_ran_none", {"ghost": "nothing"})
+        self.artifacts.write_text("\n".join([artifact("p", "ran_none", "test", ran_none, str(self.d)), done]) + "\n")
+        r_none = self.run_runner("")
+        self.assertEqual(r_none.returncode, 1, r_none.stdout + r_none.stderr)
+        s_none = self.summary()
+        self.assertEqual(
+            (s_none["binaries_built"], s_none["binaries_run"], s_none["not_run"], s_none["tests_not_run"]),
+            (1, 0, 1, 1),
+        )
+        self.assertIn("NOT RUN p/ran_none ghost: ran no test", s_none["unexpected"])
+        self.assertIn("NO TESTS RAN: selection executed zero tests", s_none["unexpected"])
+
+        # 3. Sole failed-exec harness=false binary: binaries_run == 0 and NO TESTS RAN is not suppressed.
+        (self.d / "Cargo.toml").write_text('[package]\nname = "p"\n[[test]]\nname = "badexec"\nharness = false\n')
+        bad_exec = self.d / "bad_exec"
+        bad_exec.write_text(f"#!{self.d}/absent_interpreter\n")
+        bad_exec.chmod(0o700)
+        self.artifacts.write_text(
+            "\n".join([artifact("p", "badexec", "test", str(bad_exec), str(self.d)), done]) + "\n"
+        )
+        r_exec = self.run_runner("")
+        self.assertEqual(r_exec.returncode, 1, r_exec.stdout + r_exec.stderr)
+        s_exec = self.summary()
+        self.assertEqual(
+            (s_exec["binaries_built"], s_exec["binaries_run"], s_exec["not_run"], s_exec["tests_not_run"]),
+            (1, 0, 1, 1),
+        )
+        self.assertTrue(any("could not start" in u for u in s_exec["unexpected"]), s_exec["unexpected"])
+        self.assertIn("NO TESTS RAN: selection executed zero tests", s_exec["unexpected"])
+
+        # 4. Mixed real attempted timeout + listing failure + failed exec + ran-no-test:
+        #    ONLY the genuinely attempted timed-out binary counts in binaries_run (1 of 4).
+        slow = fake_libtest(self.d, "mix_slow", {"s": "sleep"})
+        mal = program(self.d, "mix_mal", "printf 'Usage: broken\\n'\n")
+        self.artifacts.write_text("\n".join([
+            artifact("p", "mix_slow", "test", slow, str(self.d)),
+            artifact("p", "mix_mal", "test", mal, str(self.d)),
+            artifact("p", "badexec", "test", str(bad_exec), str(self.d)),
+            artifact("p", "ran_none", "test", ran_none, str(self.d)),
+            done,
+        ]) + "\n")
+        r_mix = self.run_runner("", timeout="3")
+        self.assertEqual(r_mix.returncode, 1, r_mix.stdout + r_mix.stderr)
+        s_mix = self.summary()
+        self.assertEqual(
+            (s_mix["binaries_built"], s_mix["binaries_run"], s_mix["passed"], s_mix["failed"], s_mix["not_run"]),
+            (4, 1, 0, 0, 4),
+        )
+        self.assertEqual((s_mix["tests_passed"], s_mix["tests_failed"], s_mix["tests_not_run"]), (0, 0, 3))
+        self.assertFalse(any("NO TESTS RAN" in u for u in s_mix["unexpected"]), s_mix["unexpected"])
+
+        # 5. Direct _evaluate_run check proves explicit `executed` controls accounting, never reason-string parsing.
+        b_a = tpr.Binary("p", "0.1.0", "a", "test", "/bin/true", str(self.d))
+        b_b = tpr.Binary("p", "0.1.0", "b", "test", "/bin/true", str(self.d))
+        u_unstarted: list[str] = []
+        _st, _emp, _ks, _kn, _no, ran_unstarted = tpr._evaluate_run(
+            [tpr.Plan(b_a, tests=["t1"])],
+            [tpr.TestOutcome(b_a, "t1", "not-run", "timed out after 1 s", executed=False)],
+            {}, {}, {}, {}, u_unstarted, None,
+        )
+        self.assertEqual(ran_unstarted, 0)
+        self.assertIn("NO TESTS RAN: selection executed zero tests", u_unstarted)
+
+        u_started: list[str] = []
+        _st2, _emp2, _ks2, _kn2, _no2, ran_started = tpr._evaluate_run(
+            [tpr.Plan(b_a, tests=["t1"]), tpr.Plan(b_b, tests=["t2"])],
+            [
+                tpr.TestOutcome(b_a, "t1", "not-run", "could not start", executed=True),
+                tpr.TestOutcome(b_b, "t2", "not-run", "runner error: boom", executed=False),
+            ],
+            {}, {}, {}, {}, u_started, None,
+        )
+        self.assertEqual(ran_started, 1)
+        self.assertFalse(any("NO TESTS RAN" in u for u in u_started), u_started)
+
+    def test_sigterm_during_parallel_excludes_queued_binary_and_unstarted_alone(self):
+        guard = self.d / "par_term.guard"
+        ready = self.d / "par_term.ready"
+        queued_marker = self.d / "queued_started"
+        alone_marker = self.d / "alone_started"
+        par = program(
+            self.d,
+            "a_par",
+            'if [ "$1" = --list ]; then\n'
+            '  [ "$4" = --ignored ] && exit 0\n'
+            "  printf 'p1: test\\n'; exit 0\nfi\n"
+            + _tree_wait_snippet(guard, ready),
+        )
+        queued = program(
+            self.d,
+            "b_queued",
+            'if [ "$1" = --list ]; then\n'
+            '  [ "$4" = --ignored ] && exit 0\n'
+            "  printf 'q1: test\\n'; exit 0\nfi\n"
+            f': > "{queued_marker}"\n'
+            + BEHAVIOUR["ok"]("q1"),
+        )
+        solo = program(
+            self.d,
+            "c_solo",
+            'if [ "$1" = --list ]; then\n'
+            '  [ "$4" = --ignored ] && exit 0\n'
+            "  printf 'a1: test\\n'; exit 0\nfi\n"
+            f': > "{alone_marker}"\n'
+            + BEHAVIOUR["ok"]("a1"),
+        )
+        self.artifacts.write_text("\n".join([
+            artifact("p", "a_par", "test", par, str(self.d)),
+            artifact("p", "b_queued", "test", queued, str(self.d)),
+            artifact("p", "c_solo", "test", solo, str(self.d)),
+            json.dumps({"reason": "build-finished", "success": True}),
+        ]) + "\n")
+        known = self.d / "alone_known"
+        known.write_text("alone p/c_solo a1 timing budget\n")
+        summary_path = self.d / "par_term_summary.json"
+        with _liveness_guard(guard), _fifo_reader(ready) as ready_fd:
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(RUNNER), "--artifacts", str(self.artifacts), "--root", str(self.d),
+                 "--known", str(known), "--jobs", "1", "--timeout", "120",
+                 "--log-dir", str(self.d / "par_term_logs"), "--summary", str(summary_path)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, start_new_session=True,
+            )
+            try:
+                pids = [int(tok) for tok in _read_fifo_line(ready_fd).split()]
+                self.assertEqual(len(pids), 2, pids)
+                proc.terminate()
+                out, err = proc.communicate(timeout=15.0)
+                self.assertEqual(proc.returncode, 2, out + err)
+                for pid in pids:
+                    self.assertTrue(_wait_gone(pid), f"pid {pid} survived SIGTERM")
+            finally:
+                _stop_owned(proc)
+        self.assertFalse(queued_marker.exists(), "queued parallel test started after SIGTERM")
+        self.assertFalse(alone_marker.exists(), "queued alone test started after SIGTERM")
+        s = json.loads(summary_path.read_text())
+        self.assertEqual(
+            (s["binaries_built"], s["binaries_run"], s["passed"], s["failed"], s["not_run"]),
+            (3, 1, 0, 0, 3),
+        )
+        self.assertEqual((s["tests_passed"], s["tests_failed"], s["tests_not_run"]), (0, 0, 3))
+        self.assertEqual(s["alone"], [])
+        self.assertNotIn("ran alone", out)
+        self.assertIn("NOT RUN p/c_solo a1: run stopped by signal 15", out)
 
     def test_missing_duplicate_and_unplanned_outcomes_fail_closed(self):
         b = tpr.Binary("p", "0.1.0", "suite", "test", "/bin/true", str(self.d))
@@ -1168,10 +1441,14 @@ EOF
                 sum(1 for o in outs if o.status == "not-run"),
             )
 
+        # 0. Default TestOutcome.executed is False (fail-closed unless execution is proved).
+        self.assertFalse(tpr.TestOutcome(b, "a", "not-run", "missing").executed)
+        self.assertFalse(tpr.TestOutcome(b, "a", "passed").executed)
+
         # 1. Partially missing binary: exact 1 passed + 1 not-run, binary counted as run.
         unexpected: list[str] = []
         status, empty, _still, _now, norm, ran = tpr._evaluate_run(
-            [plan], [tpr.TestOutcome(b, "a", "passed")], {}, {}, {}, {}, unexpected, None
+            [plan], [tpr.TestOutcome(b, "a", "passed", executed=True)], {}, {}, {}, {}, unexpected, None
         )
         self.assertEqual((status["p/suite"], empty, ran, counts(norm)), ("not-run", [], 1, (1, 0, 1)))
         self.assertIn("NOT RUN p/suite b: missing test outcome", unexpected)
@@ -1189,7 +1466,7 @@ EOF
         unexpected_mix: list[str] = []
         status_mix, _e_m, _s_m, _n_m, norm_mix, ran_mix = tpr._evaluate_run(
             [tpr.Plan(ok_b, tests=["ok1"]), plan],
-            [tpr.TestOutcome(ok_b, "ok1", "passed")],
+            [tpr.TestOutcome(ok_b, "ok1", "passed", executed=True)],
             {}, {}, {}, {}, unexpected_mix, None,
         )
         self.assertEqual(status_mix, {"p/ok": "passed", "p/suite": "not-run"})
@@ -1201,11 +1478,11 @@ EOF
         status2, _empty2, _still2, _now2, norm2, ran2 = tpr._evaluate_run(
             [plan],
             [
-                tpr.TestOutcome(b, "a", "passed"),
-                tpr.TestOutcome(b, "a", "passed"),
-                tpr.TestOutcome(b, "b", "passed"),
-                tpr.TestOutcome(b, "ghost", "passed"),
-                tpr.TestOutcome(other, "x", "passed"),
+                tpr.TestOutcome(b, "a", "passed", executed=True),
+                tpr.TestOutcome(b, "a", "passed", executed=True),
+                tpr.TestOutcome(b, "b", "passed", executed=True),
+                tpr.TestOutcome(b, "ghost", "passed", executed=True),
+                tpr.TestOutcome(other, "x", "passed", executed=True),
             ],
             {}, {}, {}, {}, unexpected2, None,
         )
@@ -1219,11 +1496,11 @@ EOF
         status3, _e3, _s3, _n3, norm3, ran3 = tpr._evaluate_run(
             [plan],
             [
-                tpr.TestOutcome(b, "a", "passed"),
-                tpr.TestOutcome(b, "a", "failed", panic="dup_boom"),
-                tpr.TestOutcome(b, "b", "passed"),
-                tpr.TestOutcome(b, "ghost", "failed", reason="exited 1", panic="ghost_boom"),
-                tpr.TestOutcome(other, "x", "failed", panic="unplanned_bin_boom"),
+                tpr.TestOutcome(b, "a", "passed", executed=True),
+                tpr.TestOutcome(b, "a", "failed", panic="dup_boom", executed=True),
+                tpr.TestOutcome(b, "b", "passed", executed=True),
+                tpr.TestOutcome(b, "ghost", "failed", reason="exited 1", panic="ghost_boom", executed=True),
+                tpr.TestOutcome(other, "x", "failed", panic="unplanned_bin_boom", executed=True),
             ],
             {}, {}, {}, {}, unexpected3, None,
         )
@@ -1237,7 +1514,7 @@ EOF
         unexpected4: list[str] = []
         status4, _e4, _s4, _n4, norm4, ran4 = tpr._evaluate_run(
             [plan],
-            [tpr.TestOutcome(b, "a", "failed", panic="real_boom")],
+            [tpr.TestOutcome(b, "a", "failed", panic="real_boom", executed=True)],
             {}, {}, {}, {}, unexpected4, None,
         )
         self.assertEqual((status4["p/suite"], ran4, counts(norm4)), ("failed", 1, (0, 1, 1)))
@@ -1249,8 +1526,8 @@ EOF
         status5, empty5, _s5, _n5, norm5, ran5 = tpr._evaluate_run(
             [tpr.Plan(empty_b, tests=[])],
             [
-                tpr.TestOutcome(empty_b, "stray_ok", "passed"),
-                tpr.TestOutcome(empty_b, "stray_fail", "failed", panic="empty_boom"),
+                tpr.TestOutcome(empty_b, "stray_ok", "passed", executed=True),
+                tpr.TestOutcome(empty_b, "stray_fail", "failed", panic="empty_boom", executed=True),
             ],
             {}, {}, {}, {}, unexpected5, None,
         )
@@ -1467,6 +1744,263 @@ class ReusedProductLogs(unittest.TestCase):
                                    text=True, timeout=45, env=env, check=False)
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertEqual(alias_sum.read_text(), "# caller input\n")
+
+    def test_wrapper_parse_errors_handle_equals_missing_value_summary_and_protect_inputs(self):
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
+                   FROB_PLANTED_TARGET_DIR=str(self.d / "planted"))
+        wrapper = str(LIB_DIR.parent / "test_product.sh")
+        base_common = ["--root", str(self.d), "--artifacts", str(self.artifacts), "--jobs", "1"]
+
+        # 1. All stale-summary parse-error forms invalidate prior green summary.json cleanly on exit 2.
+        stale_cases = [
+            ("equals_log_dir", lambda ld: [*base_common, "--known", os.devnull, f"--log-dir={ld}"]),
+            ("missing_known_before_log_dir", lambda ld: [*base_common, "--known", "--log-dir", str(ld)]),
+            ("missing_known_before_equals_log_dir", lambda ld: [*base_common, "--known", f"--log-dir={ld}"]),
+            ("missing_artifacts_before_log_dir", lambda ld: ["--root", str(self.d), "--known", os.devnull, "--artifacts", "--log-dir", str(ld)]),
+            ("extra_summary_space", lambda ld: [*base_common, "--known", os.devnull, "--log-dir", str(ld), "--summary", str(ld / "summary.json")]),
+            ("extra_summary_equals", lambda ld: [*base_common, "--known", os.devnull, "--log-dir", str(ld), f"--summary={ld / 'summary.json'}"]),
+        ]
+        for label, build_args in stale_cases:
+            with self.subTest(invalidate=label):
+                self.green(True)
+                p = subprocess.run(
+                    ["bash", wrapper, *build_args(self.logs)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                summary = json.loads(self.summary.read_bytes())
+                self.assertEqual(summary["tests_passed"], 0, label)
+                self.assertTrue(summary["unexpected"], label)
+
+        # 2. Caller inputs aliasing summary.json remain protected under --log-dir=DIR, --known=..., and --summary.
+        for label, build_args in (
+            ("equals_log_dir_known_space", lambda ld, s: [*base_common, f"--log-dir={ld}", "--known", str(s)]),
+            ("equals_log_dir_known_equals", lambda ld, s: [*base_common, f"--log-dir={ld}", f"--known={s}"]),
+            ("known_and_summary_same", lambda ld, s: [*base_common, "--log-dir", str(ld), "--known", str(s), "--summary", str(s)]),
+        ):
+            with self.subTest(protect_input=label):
+                case_logs = self.d / f"prot_{label}"
+                case_logs.mkdir()
+                case_sum = case_logs / "summary.json"
+                case_sum.write_text("# caller known input\n")
+                p = subprocess.run(
+                    ["bash", wrapper, *build_args(case_logs, case_sum)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(case_sum.read_text(), "# caller known input\n")
+
+        # 3. Symlinked --log-dir via =, trailing /, and trailing /. (both parse-error and valid-arg forms) never touch victim.
+        victim = self.d / "victim_eq"
+        victim.mkdir()
+        victim_sum = victim / "summary.json"
+        victim_sum.write_text("KEEP_VICTIM_EQ")
+        link_logs = self.d / "link_eq"
+        link_logs.symlink_to(victim)
+        for extra in (
+            [f"--log-dir={link_logs}"],
+            [f"--log-dir={link_logs}/"],
+            [f"--log-dir={link_logs}/."],
+            ["--log-dir", f"{link_logs}/."],
+        ):
+            with self.subTest(symlink_dir=extra):
+                p = subprocess.run(
+                    ["bash", wrapper, *base_common, "--known", os.devnull, *extra],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(victim_sum.read_text(), "KEEP_VICTIM_EQ")
+
+        # 4. Symlinked or hardlinked summary.json inside --log-dir=DIR never clobbers target.
+        for kind in ("symlink", "hardlink"):
+            with self.subTest(link_summary=kind):
+                case_logs = self.d / f"linksum_{kind}"
+                case_logs.mkdir()
+                preserve = self.d / f"preserve_{kind}"
+                preserve.write_text(f"KEEP_{kind}")
+                if kind == "symlink":
+                    (case_logs / "summary.json").symlink_to(preserve)
+                else:
+                    (case_logs / "summary.json").hardlink_to(preserve)
+                p = subprocess.run(
+                    ["bash", wrapper, *base_common, "--known", os.devnull, f"--log-dir={case_logs}"],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(preserve.read_text(), f"KEEP_{kind}")
+
+        # 5. Explicitly empty --log-dir= or --log-dir "" on parse error must never fall back to default logs.
+        default_logs = Path(env["CARGO_TARGET_DIR"]) / "test-product-logs"
+        p_def = subprocess.run(
+            ["bash", wrapper, *base_common, "--known", os.devnull],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_def.returncode, 0, p_def.stdout + p_def.stderr)
+        default_sum = default_logs / "summary.json"
+        for extra in (["--log-dir=", "--bogus"], ["--log-dir", "", "--bogus"]):
+            with self.subTest(empty_log_dir=extra):
+                p = subprocess.run(
+                    ["bash", wrapper, *base_common, "--known", os.devnull, *extra],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                s_def = json.loads(default_sum.read_bytes())
+                self.assertEqual(s_def["tests_passed"], 1)
+                self.assertFalse(s_def["unexpected"])
+
+        # 6. Direct runner parse error with --log-dir FILE --summary FILE --bogus must not clobber FILE.
+        direct_alias = self.d / "direct_alias.json"
+        direct_alias.write_text("# caller direct file\n")
+        p_dir = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts),
+             "--log-dir", str(direct_alias), "--summary", str(direct_alias), "--bogus"],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_dir.returncode, 2, p_dir.stdout + p_dir.stderr)
+        self.assertEqual(direct_alias.read_text(), "# caller direct file\n")
+
+    def test_intermediate_symlinks_hardlink_known_aliases_and_duplicate_output_options(self):
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
+                   FROB_PLANTED_TARGET_DIR=str(self.d / "planted"))
+        wrapper = str(LIB_DIR.parent / "test_product.sh")
+        bad_known = self.d / "invalid.known"
+        bad_known.write_text("not a valid known line\n")
+
+        # 1. Intermediate symlink in --log-dir and --summary (plus '..' past missing component) must never touch victim.
+        victim_sub = self.d / "vic_inter" / "sub"
+        victim_sub.mkdir(parents=True)
+        vic_sum = victim_sub / "summary.json"
+        vic_sum.write_text("KEEP_INTERMEDIATE_VICTIM")
+        link_dir = self.d / "link_inter"
+        link_dir.symlink_to(self.d / "vic_inter")
+        for label, cmd in (
+            ("wrap_inter_valid", ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--jobs", "1", "--log-dir", str(link_dir / "sub")]),
+            ("wrap_inter_bad_known", ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", str(bad_known), "--jobs", "1", "--log-dir", str(link_dir / "sub")]),
+            ("wrap_inter_parse_err", ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--log-dir", str(link_dir / "sub"), "--bogus"]),
+            ("wrap_missing_dotdot_inter", ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--jobs", "1", "--log-dir", str(self.d / "missing_dir" / ".." / "link_inter" / "sub")]),
+            ("direct_inter_logdir", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--jobs", "1", "--log-dir", str(link_dir / "sub"), "--summary", str(link_dir / "sub" / "summary.json")]),
+            ("direct_inter_summary", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", str(bad_known), "--jobs", "1", "--log-dir", str(self.d / "real_inter_logs"), "--summary", str(link_dir / "sub" / "summary.json")]),
+            ("direct_inter_parse_err", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--log-dir", str(self.d / "real_inter_logs"), "--summary", str(link_dir / "sub" / "summary.json"), "--bogus"]),
+        ):
+            with self.subTest(intermediate_symlink=label):
+                p = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(vic_sum.read_text(), "KEEP_INTERMEDIATE_VICTIM")
+
+        # 2. Invalid --known aliasing summary.json or build-mode artifacts.json via hardlink or intermediate symlink
+        #    never clobbers the caller file, and invalidates any separate stale green summary.
+        for kind in ("hardlink", "intermediate_symlink"):
+            with self.subTest(invalid_known_summary=kind):
+                cd = self.d / f"inv_k_sum_{kind}"
+                logs = cd / "logs"
+                logs.mkdir(parents=True)
+                sm = logs / "summary.json"
+                if kind == "hardlink":
+                    k_file = cd / "bad.known"
+                    k_file.write_text("INVALID SUMMARY ALIAS\n")
+                    sm.hardlink_to(k_file)
+                    k_arg = str(k_file)
+                else:
+                    sm.write_text("INVALID SUMMARY ALIAS\n")
+                    lnk = cd / "lnk"
+                    lnk.symlink_to(logs)
+                    k_arg = str(lnk / "summary.json")
+                for cmd in (
+                    ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", k_arg, "--jobs", "1", "--log-dir", str(logs)],
+                    [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", k_arg, "--jobs", "1", "--log-dir", str(logs), "--summary", str(sm)],
+                ):
+                    p = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertEqual(sm.read_text(), "INVALID SUMMARY ALIAS\n")
+
+            with self.subTest(invalid_known_build_artifacts=kind):
+                cd = self.d / f"inv_k_art_{kind}"
+                logs = cd / "logs"
+                p_ok = subprocess.run(
+                    ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--jobs", "1", "--log-dir", str(logs)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+                art_out = logs / "artifacts.json"
+                if kind == "hardlink":
+                    k_file = cd / "bad.known"
+                    k_file.write_text("INVALID ARTIFACTS ALIAS\n")
+                    art_out.hardlink_to(k_file)
+                    k_arg = str(k_file)
+                else:
+                    art_out.write_text("INVALID ARTIFACTS ALIAS\n")
+                    lnk = cd / "lnk"
+                    lnk.symlink_to(logs)
+                    k_arg = str(lnk / "artifacts.json")
+                p = subprocess.run(
+                    ["bash", wrapper, "--root", str(self.d), "--known", k_arg, "--jobs", "1", "--log-dir", str(logs)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(art_out.read_text(), "INVALID ARTIFACTS ALIAS\n")
+                s = json.loads((logs / "summary.json").read_bytes())
+                self.assertEqual(s["tests_passed"], 0)
+                self.assertTrue(s["unexpected"])
+
+        # 3. Malformed --log-dir --bogus, abbreviated --sum, and duplicate --summary / --log-dir options.
+        self.green(True)
+        p_ld_bogus = subprocess.run(
+            ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull,
+             "--log-dir", str(self.logs), "--log-dir", "--bogus"],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_ld_bogus.returncode, 2, p_ld_bogus.stdout + p_ld_bogus.stderr)
+        self.assertEqual(json.loads(self.summary.read_bytes())["tests_passed"], 0)
+
+        p_abbrev = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts),
+             "--known", os.devnull, "--log-dir", str(self.logs), "--sum", str(self.summary)],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_abbrev.returncode, 2, p_abbrev.stdout + p_abbrev.stderr)
+
+        l1, l2 = self.d / "dup_l1", self.d / "dup_l2"
+        s1, s2 = l1 / "summary.json", l2 / "summary.json"
+
+        def prime_pair() -> None:
+            for ld in (l1, l2):
+                r = subprocess.run(
+                    ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts),
+                     "--known", os.devnull, "--jobs", "1", "--log-dir", str(ld)],
+                    capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+                )
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        for label, cmd, check_paths in (
+            ("direct_dup_summary_bad_known", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--log-dir", str(l2), "--summary", str(s1), "--summary", str(s2), "--known", str(self.d / "nope.known")], (s1, s2)),
+            ("direct_dup_summary_parse_err", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--log-dir", str(l2), "--summary", str(s1), "--summary", str(s2), "--bogus"], (s1, s2)),
+            ("direct_dup_summary_second_empty", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--log-dir", str(l1), "--summary", str(s1), "--summary", ""], (s1,)),
+            ("direct_dup_summary_missing_before_bogus", [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts), "--log-dir", str(l1), "--summary", str(s1), "--summary", "--bogus"], (s1,)),
+            ("wrap_dup_logdir", ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--log-dir", str(l1), "--log-dir", str(l2)], (s1, s2)),
+            ("wrap_dup_logdir_bogus", ["bash", wrapper, "--root", str(self.d), "--artifacts", str(self.artifacts), "--known", os.devnull, "--log-dir", str(l1), "--log-dir", str(l2), "--bogus"], (s1, s2)),
+        ):
+            with self.subTest(dup_option=label):
+                prime_pair()
+                p = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                for sp in check_paths:
+                    data = json.loads(sp.read_bytes())
+                    self.assertEqual(data["tests_passed"], 0, (label, sp, data))
+                    self.assertTrue(data["unexpected"], (label, sp, data))
+
+        # Duplicate --summary still never clobbers a caller input aliased via --known.
+        dup_prot_dir = self.d / "dup_prot"
+        dup_prot_dir.mkdir()
+        dup_prot_sum = dup_prot_dir / "summary.json"
+        dup_prot_sum.write_text("# caller known dup summary\n")
+        p_dp = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--root", str(self.d), "--artifacts", str(self.artifacts),
+             "--log-dir", str(dup_prot_dir), "--summary", str(dup_prot_sum), "--summary", str(dup_prot_sum),
+             "--known", str(dup_prot_sum), "--bogus"],
+            capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=45, env=env, check=False,
+        )
+        self.assertEqual(p_dp.returncode, 2, p_dp.stdout + p_dp.stderr)
+        self.assertEqual(dup_prot_sum.read_text(), "# caller known dup summary\n")
 
     def test_symlink_log_dir_and_summary_parent_refused_without_clobbering_victim(self):
         env = dict(os.environ, CARGO_TARGET_DIR=str(self.d / "target"),
@@ -1794,7 +2328,7 @@ def _drive_spawn_and_reap(cfg: dict[str, str]) -> None:
         out_pre = tpr.run_test(b_pre, "a1", {}, 120.0, logs)
     finally:
         sys.settrace(None)
-    _check(fired and out_pre.status == "not-run" and "stopped by signal 15" in out_pre.reason, out_pre)
+    _check(fired and out_pre.status == "not-run" and not out_pre.executed and "stopped by signal 15" in out_pre.reason, out_pre)
     _check(not Path(cfg["marker_pre"]).exists(), "pre-spawn child launched after SIGTERM")
     _check(tpr._STOP == {"signal": signal.SIGTERM}, tpr._STOP)
 
@@ -1818,8 +2352,8 @@ def _drive_spawn_and_reap(cfg: dict[str, str]) -> None:
         finally:
             tpr.subprocess.Popen = real_popen
         _check(len(spawned_pids) == 2, spawned_pids)
-        _check(out_g1.status == "not-run" and "stopped by signal 15" in out_g1.reason, out_g1)
-        _check(out_g2.status == "not-run" and "stopped by signal 15" in out_g2.reason, out_g2)
+        _check(out_g1.status == "not-run" and out_g1.executed and "stopped by signal 15" in out_g1.reason, out_g1)
+        _check(out_g2.status == "not-run" and not out_g2.executed and "stopped by signal 15" in out_g2.reason, out_g2)
         _check(not Path(cfg["marker_a2"]).exists(), "queued alone test launched after SIGTERM")
         _check(tpr._STOP == {"signal": signal.SIGTERM}, tpr._STOP)
         for pid in spawned_pids:
@@ -1854,10 +2388,10 @@ def _drive_spawn_and_reap(cfg: dict[str, str]) -> None:
         out_r2 = tpr.run_test(tpr.Binary("p", "0.1.0", "next_bin", "test", cfg["next_bin"], str(d)), "second", {}, 30.0, logs)
     finally:
         tpr.subprocess.Popen, tpr.os.killpg, tpr.os.kill = real_popen, real_killpg, real_kill
-    _check(reap_fired and out_r1.status == "passed", out_r1)
+    _check(reap_fired and out_r1.status == "passed" and out_r1.executed, out_r1)
     _check(kill_calls == [], f"signaled already-reaped pid: {kill_calls}")
     _check(tpr._STOP == {"signal": signal.SIGTERM}, tpr._STOP)
-    _check(out_r2.status == "not-run" and "stopped by signal 15" in out_r2.reason, out_r2)
+    _check(out_r2.status == "not-run" and not out_r2.executed and "stopped by signal 15" in out_r2.reason, out_r2)
     _check(not Path(cfg["next_marker"]).exists(), "subsequent test launched after post-reap SIGTERM")
     print(json.dumps({"ok": True}))
 
@@ -1923,6 +2457,46 @@ def _drive_final_signal(directory: Path) -> None:
     print(json.dumps({"ok": True}))
 
 
+def _drive_publish_signal(directory: Path) -> None:
+    """Deliver near-simultaneous TERM+INT right as _write_summary enters: zero transient green writes."""
+    exe = fake_libtest(directory, "pub_sig", {"one": "ok"})
+    artifacts = directory / "test.json"
+    artifacts.write_text(artifact("p", "pub_sig", "test", exe, str(directory)) + "\n" +
+                         json.dumps({"reason": "build-finished", "success": True}) + "\n")
+    summary = directory / "summary.json"
+    observed: list[dict[str, object]] = []
+    fired = False
+    real_write = tpr._write_summary
+
+    def spy_write(path, payload, **kw):
+        nonlocal fired
+        if not fired and payload.get("tests_passed") == 1:
+            fired = True
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGINT)
+        res = real_write(path, payload, **kw)
+        if path == summary:
+            observed.append(json.loads(summary.read_bytes()))
+        return res
+
+    tpr._write_summary = spy_write
+    try:
+        with redirect_stdout(sys.stderr):
+            exit_code = tpr.main([
+                "--root", str(directory), "--artifacts", str(artifacts), "--jobs", "1",
+                "--log-dir", str(directory / "logs"), "--summary", str(summary),
+            ])
+    finally:
+        tpr._write_summary = real_write
+    _check(fired and exit_code == 2, (fired, exit_code))
+    # Only two writes total (initial RUN INCOMPLETE + final interrupted summary), never a transient green.
+    _check(len(observed) == 2, observed)
+    _check(all(bool(w.get("unexpected")) for w in observed), observed)
+    final = observed[-1]
+    _check(final["unexpected"] == [f"RUN STOPPED BY SIGNAL {int(signal.SIGTERM)}"], final)
+    print(json.dumps({"ok": True}))
+
+
 def _drive_report_signal(directory: Path) -> None:
     """Deliver TERM during stdout reporting before final summary write: summary is never transiently green."""
     exe = fake_libtest(directory, "report_sig", {"one": "ok"})
@@ -1958,6 +2532,236 @@ def _drive_report_signal(directory: Path) -> None:
     print(json.dumps({"ok": True}))
 
 
+def _drive_publish_signal(directory: Path) -> None:
+    """Deliver near-simultaneous TERM+INT right as _write_summary enters: zero transient green writes."""
+    exe = fake_libtest(directory, "pub_sig", {"one": "ok"})
+    artifacts = directory / "test.json"
+    artifacts.write_text(artifact("p", "pub_sig", "test", exe, str(directory)) + "\n" +
+                         json.dumps({"reason": "build-finished", "success": True}) + "\n")
+    summary = directory / "summary.json"
+    observed: list[dict[str, object]] = []
+    fired = False
+    real_write = tpr._write_summary
+
+    def spy_write(path, payload, **kw):
+        nonlocal fired
+        if not fired and payload.get("tests_passed") == 1:
+            fired = True
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGINT)
+        res = real_write(path, payload, **kw)
+        if path == summary:
+            observed.append(json.loads(summary.read_bytes()))
+        return res
+
+    tpr._write_summary = spy_write
+    try:
+        with redirect_stdout(sys.stderr):
+            exit_code = tpr.main([
+                "--root", str(directory), "--artifacts", str(artifacts), "--jobs", "1",
+                "--log-dir", str(directory / "logs"), "--summary", str(summary),
+            ])
+    finally:
+        tpr._write_summary = real_write
+    _check(fired and exit_code == 2, (fired, exit_code))
+    # Only two writes total (initial RUN INCOMPLETE + final interrupted summary), never a transient green.
+    _check(len(observed) == 2, observed)
+    _check(all(bool(w.get("unexpected")) for w in observed), observed)
+    final = observed[-1]
+    _check(final["unexpected"] == [f"RUN STOPPED BY SIGNAL {int(signal.SIGTERM)}"], final)
+    print(json.dumps({"ok": True}))
+
+
+def _drive_bootstrap_launch(cfg: dict[str, str]) -> None:
+    """Under a real outer envelope guard, prove pre-exec byte separates killed bootstrap from launched exec."""
+    d = Path(cfg["dir"])
+    logs = d / "logs"
+    signal.signal(signal.SIGTERM, tpr._stop)
+
+    # 1. Direct _read_spawn_error pipe contract (including split writes and standalone None).
+    _check(tpr._read_spawn_error(None, "/bin/true") == (True, None), "standalone None")
+    for label, chunks, want_launched, want_errno in (
+        ("empty_killed_bootstrap", [], False, None),
+        ("launch_marker_only", [b"+"], True, None),
+        ("reg_error_before_marker", [b"21:Is a directory"], False, 21),
+        ("exec_error_after_marker", [b"+2:No such file or directory"], False, 2),
+        ("split_marker_then_exec_error", [b"+", b"13:Permission denied"], False, 13),
+    ):
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        try:
+            for chunk in chunks:
+                os.write(w_fd, chunk)
+            os.close(w_fd)
+            w_fd = -1
+            launched, err = tpr._read_spawn_error(r_fd, "/bin/probe")
+            _check(launched is want_launched, (label, launched, err))
+            if want_errno is None:
+                _check(err is None, (label, err))
+            else:
+                _check(isinstance(err, OSError) and err.errno == want_errno, (label, err))
+        finally:
+            if w_fd >= 0:
+                os.close(w_fd)
+            os.close(r_fd)
+
+    # 2. Real _spawn_group / _run_process under active FROB_ENVELOPE_* with FIFO-gated bootstrap wrapper:
+    #    A) SIGTERM kills bootstrap BEFORE pre-exec b"+" byte -> executed=False, binaries_run=0.
+    marker_a = d / "target_a_started"
+    target_a = program(d, "target_a", f': > "{marker_a}"\nexit 0\n')
+    guard_a, ready_a = d / "boot_a.guard", d / "boot_a.ready"
+    fake_py_a = program(
+        d,
+        "fake_py_a",
+        f'exec 3< "{guard_a}"\nprintf \'%s\\n\' "$$" > "{ready_a}"\nIFS= read -r _ <&3\n',
+    )
+    real_exe = tpr.sys.executable
+    b_a = tpr.Binary("p", "0.1.0", "boot_a", "test", target_a, str(d))
+    tpr._STOP.clear()
+    with _liveness_guard(guard_a), _fifo_reader(ready_a) as ready_fd:
+        boot_pids: list[int] = []
+
+        def killer_a() -> None:
+            boot_pids.append(int(_read_fifo_line(ready_fd, 10.0)))
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        t = threading.Thread(target=killer_a, daemon=True)
+        t.start()
+        tpr.sys.executable = fake_py_a
+        try:
+            out_a = tpr.run_test(b_a, "one", {}, 15.0, logs)
+        finally:
+            tpr.sys.executable = real_exe
+        t.join(timeout=10.0)
+        _check(not t.is_alive() and len(boot_pids) == 1, boot_pids)
+        _check(_wait_gone(boot_pids[0]), f"bootstrap {boot_pids[0]} survived SIGTERM")
+    _check(out_a.status == "not-run" and not out_a.executed and "stopped by signal 15" in out_a.reason, out_a)
+    _check(not marker_a.exists(), "target launched when bootstrap was killed before exec")
+    u_a: list[str] = []
+    _st_a, _emp_a, _ks_a, _kn_a, _no_a, ran_a = tpr._evaluate_run(
+        [tpr.Plan(b_a, tests=["one"])], [out_a], {}, {}, {}, {}, u_a, int(signal.SIGTERM),
+    )
+    _check(ran_a == 0, (ran_a, u_a))
+
+    #    B) Timeout kills bootstrap BEFORE pre-exec b"+" byte -> executed=False, binaries_run=0, NO TESTS RAN.
+    marker_b = d / "target_b_started"
+    target_b = program(d, "target_b", f': > "{marker_b}"\nexit 0\n')
+    guard_b = d / "boot_b.guard"
+    fake_py_b = program(d, "fake_py_b", f'exec 3< "{guard_b}"\nIFS= read -r _ <&3\n')
+    b_b = tpr.Binary("p", "0.1.0", "boot_b", "test", target_b, str(d))
+    tpr._STOP.clear()
+    with _liveness_guard(guard_b):
+        tpr.sys.executable = fake_py_b
+        try:
+            out_b = tpr.run_test(b_b, "one", {}, 0.3, logs)
+        finally:
+            tpr.sys.executable = real_exe
+    _check(out_b.status == "not-run" and not out_b.executed and "timed out" in out_b.reason, out_b)
+    _check(not marker_b.exists(), "target launched when bootstrap timed out before exec")
+    u_b: list[str] = []
+    _st_b, _emp_b, _ks_b, _kn_b, _no_b, ran_b = tpr._evaluate_run(
+        [tpr.Plan(b_b, tests=["one"])], [out_b], {}, {}, {}, {}, u_b, None,
+    )
+    _check(ran_b == 0 and "NO TESTS RAN: selection executed zero tests" in u_b, (ran_b, u_b))
+
+    #    C) Real _REGISTER_AND_EXEC + real timeout AFTER b"+" -> executed=True, binaries_run=1 (preserved).
+    #       Synchronize on real target readiness before _run_process starts its timeout clock so slow
+    #       bootstrap startup under host load never turns a post-exec timeout check into a pre-exec kill.
+    guard_c, ready_c = d / "boot_c.guard", d / "boot_c.ready"
+    sleeper_c = program(
+        d,
+        "sleeper_c",
+        f'exec 3< "{guard_c}"\nprintf \'%s\\n\' "$$" > "{ready_c}"\nIFS= read -r _ <&3\n',
+    )
+    b_c = tpr.Binary("p", "0.1.0", "boot_c", "test", sleeper_c, str(d))
+    tpr._STOP.clear()
+    real_spawn_group = tpr._spawn_group
+    target_c_pids: list[int] = []
+    with _liveness_guard(guard_c), _fifo_reader(ready_c) as ready_fd:
+        def wait_ready_spawn(*args, **kwargs):
+            proc, errors = real_spawn_group(*args, **kwargs)
+            try:
+                target_c_pids.append(int(_read_fifo_line(ready_fd, 15.0)))
+            except BaseException:
+                tpr._terminate_and_reap(proc)
+                if errors is not None:
+                    os.close(errors)
+                raise
+            return proc, errors
+
+        tpr._spawn_group = wait_ready_spawn
+        try:
+            out_c = tpr.run_test(b_c, "one", {}, 0.3, logs)
+        finally:
+            tpr._spawn_group = real_spawn_group
+        _check(len(target_c_pids) == 1, target_c_pids)
+        _check(_wait_gone(target_c_pids[0]), f"timed-out target {target_c_pids[0]} survived")
+    _check(out_c.status == "not-run" and out_c.executed and "timed out" in out_c.reason, out_c)
+    u_c: list[str] = []
+    _st_c, _emp_c, _ks_c, _kn_c, _no_c, ran_c = tpr._evaluate_run(
+        [tpr.Plan(b_c, tests=["one"])], [out_c], {}, {}, {}, {}, u_c, None,
+    )
+    _check(ran_c == 1 and not any("NO TESTS RAN" in u for u in u_c), (ran_c, u_c))
+
+    #    D) Real _REGISTER_AND_EXEC + execvp ENOENT AFTER b"+" -> start_error, executed=False, binaries_run=0.
+    bad_d = d / "bad_exec_d"
+    bad_d.write_text(f"#!{d}/absent_interp_d\n")
+    bad_d.chmod(0o700)
+    b_d = tpr.Binary("p", "0.1.0", "boot_d", "test", str(bad_d), str(d), harness=False)
+    tpr._STOP.clear()
+    out_d = tpr.run_test(b_d, "", {}, 15.0, logs)
+    _check(out_d.status == "not-run" and not out_d.executed and "could not start" in out_d.reason and "Errno 2" in out_d.reason, out_d)
+    u_d: list[str] = []
+    _st_d, _emp_d, _ks_d, _kn_d, _no_d, ran_d = tpr._evaluate_run(
+        [tpr.Plan(b_d, tests=[""])], [out_d], {}, {}, {}, {}, u_d, None,
+    )
+    _check(ran_d == 0 and "NO TESTS RAN: selection executed zero tests" in u_d, (ran_d, u_d))
+
+    #    E) Real _REGISTER_AND_EXEC + SIGTERM AFTER exec succeeded -> executed=True, binaries_run=1.
+    guard_e, ready_e = d / "boot_e.guard", d / "boot_e.ready"
+    real_e = program(
+        d,
+        "real_e",
+        f'exec 3< "{guard_e}"\nprintf \'%s\\n\' "$$" > "{ready_e}"\nIFS= read -r _ <&3\n',
+    )
+    b_e = tpr.Binary("p", "0.1.0", "boot_e", "test", real_e, str(d))
+    tpr._STOP.clear()
+    with _liveness_guard(guard_e), _fifo_reader(ready_e) as ready_fd:
+        real_pids: list[int] = []
+
+        def killer_e() -> None:
+            real_pids.append(int(_read_fifo_line(ready_fd, 10.0)))
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        t = threading.Thread(target=killer_e, daemon=True)
+        t.start()
+        out_e = tpr.run_test(b_e, "one", {}, 15.0, logs)
+        t.join(timeout=10.0)
+        _check(not t.is_alive() and len(real_pids) == 1, real_pids)
+        _check(_wait_gone(real_pids[0]), f"launched test {real_pids[0]} survived SIGTERM")
+    _check(out_e.status == "not-run" and out_e.executed and "stopped by signal 15" in out_e.reason, out_e)
+    u_e: list[str] = []
+    _st_e, _emp_e, _ks_e, _kn_e, _no_e, ran_e = tpr._evaluate_run(
+        [tpr.Plan(b_e, tests=["one"])], [out_e], {}, {}, {}, {}, u_e, int(signal.SIGTERM),
+    )
+    _check(ran_e == 1, (ran_e, u_e))
+
+    #    F) Bootstrap exiting 0 before writing b"+" is refused as start_error, never passed.
+    fake_py_f = program(d, "fake_py_f", "exit 0\n")
+    b_f = tpr.Binary("p", "0.1.0", "boot_f", "test", target_a, str(d), harness=False)
+    tpr._STOP.clear()
+    tpr.sys.executable = fake_py_f
+    try:
+        out_f = tpr.run_test(b_f, "", {}, 15.0, logs)
+    finally:
+        tpr.sys.executable = real_exe
+    _check(
+        out_f.status == "not-run" and not out_f.executed and "bootstrap exited 0 before exec" in out_f.reason,
+        out_f,
+    )
+    print(json.dumps({"ok": True}))
+
+
 def _drive_case(case: str, cfg_json: str) -> int:
     try:
         cfg = json.loads(cfg_json)
@@ -1969,10 +2773,14 @@ def _drive_case(case: str, cfg_json: str) -> int:
         _drive_final_signal(Path(cfg["dir"]))
     elif case == "report_signal":
         _drive_report_signal(Path(cfg["dir"]))
+    elif case == "publish_signal":
+        _drive_publish_signal(Path(cfg["dir"]))
     elif case == "spawn_and_reap":
         _drive_spawn_and_reap(cfg)
     elif case == "list_timeout":
         _drive_list_timeout(cfg)
+    elif case == "bootstrap_launch":
+        _drive_bootstrap_launch(cfg)
     else:
         raise ValueError(f"unknown driver case: {case}")
     return 0
@@ -2003,7 +2811,7 @@ class EnvelopeChildren(unittest.TestCase):
         )
 
     @contextmanager
-    def _guard(self, *, abrupt=False, memory=False, relative_meter=False):
+    def _guard(self, *, abrupt=False, memory=False, relative_meter=False, wall_s=45):
         env = {k: v for k, v in os.environ.items() if not k.startswith("FROB_ENVELOPE_")}
         command = self.command
         if abrupt:
@@ -2020,7 +2828,7 @@ class EnvelopeChildren(unittest.TestCase):
         # A relative E2E_META_DIR belongs to the guard's cwd, not the package cwd.
         meter = self.result.relative_to(self.d.parent) if relative_meter else self.result
         guard = subprocess.Popen(
-            [sys.executable, "-B", str(LIB_DIR / "envelope_guard.py"), "45",
+            [sys.executable, "-B", str(LIB_DIR / "envelope_guard.py"), str(wall_s),
              "0.125" if memory else "1", str(meter), str(os.getpid()), *command],
             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             cwd=self.d.parent, start_new_session=True,
@@ -2111,7 +2919,8 @@ class EnvelopeChildren(unittest.TestCase):
             self.assertFalse(marker.exists(), (out, err))
             self.assertNotEqual(guard.returncode, 0)
             self.assertIn(b"could not start", out + err)
-            self.assertEqual(json.loads(self.summary.read_text())["tests_passed"], 0)
+            s = json.loads(self.summary.read_text())
+            self.assertEqual((s["binaries_run"], s["tests_passed"]), (0, 0))
 
     def test_exec_failure_and_real_list_exit_126_stay_distinct(self):
         bad = self.d / "bad"
@@ -2168,6 +2977,16 @@ class EnvelopeChildren(unittest.TestCase):
             self.assertEqual(len(rows), 4)
             self.assertTrue(all(token.startswith(f"{guard.pid}:") for _, token in rows))
 
+    def test_bootstrap_launch_marker_distinguishes_killed_bootstrap_from_exec_and_timeout(self):
+        self.command = [
+            sys.executable, "-B", str(Path(__file__).resolve()), "--drive", "bootstrap_launch",
+            json.dumps({"dir": str(self.d)}),
+        ]
+        with self._guard(wall_s=60) as guard:
+            out, err = guard.communicate(timeout=55)
+            self.assertEqual(guard.returncode, 0, (out, err))
+            self.assertEqual(json.loads(out.decode().strip()), {"ok": True})
+
 
 class SignalCancellation(unittest.TestCase):
     """Watchdog-bounded subprocess regressions for signal safety, gaps, post-reap and --list."""
@@ -2210,6 +3029,9 @@ class SignalCancellation(unittest.TestCase):
 
     def test_signal_during_stdout_report_never_exposes_transient_green(self):
         self._run_driver("report_signal", {"dir": str(self.d)}, timeout=30.0)
+
+    def test_near_simultaneous_signals_at_summary_publish_never_write_transient_green(self):
+        self._run_driver("publish_signal", {"dir": str(self.d)}, timeout=30.0)
 
     def test_signal_around_spawn_and_after_reap(self):
         marker_pre = self.d / "pre_started"
@@ -2263,7 +3085,10 @@ class SignalCancellation(unittest.TestCase):
                 artifact("p", "b_queued_bin", "test", bin2, str(case_dir)),
             ]
             jobs = "1"
-            want_counts = lambda s: (s["binaries_run"], s["not_run"], s["tests_passed"], s["tests_failed"]) == (2, 2, 0, 0)
+            # Neither binary executed any test: a_list_hang stopped during --list and b_queued_bin never started.
+            want_counts = lambda s, _o: (
+                (s["binaries_run"], s["not_run"], s["tests_passed"], s["tests_failed"]) == (0, 2, 0, 0)
+            )
         else:
             a2_launched = case_dir / "a2_launched"
             blocked_markers = [a2_launched]
@@ -2284,7 +3109,13 @@ class SignalCancellation(unittest.TestCase):
             known_path = case_dir / "known"
             known_path.write_text("alone p/solo a1 timing budget\nalone p/solo a2 timing budget\n")
             jobs = "2"
-            want_counts = lambda s: (s["tests_passed"], s["tests_failed"], s["tests_not_run"]) == (1, 0, 2)
+            # par ran p1 and solo started a1 before signal; unstarted a2 must not appear in summary["alone"] or stdout.
+            want_counts = lambda s, out: (
+                (s["binaries_run"], s["tests_passed"], s["tests_failed"], s["tests_not_run"]) == (2, 1, 0, 2)
+                and s["alone"] == ["p/solo a1: timing budget"]
+                and "ran alone p/solo a1: timing budget" in out
+                and "ran alone p/solo a2" not in out
+            )
 
         artifacts = case_dir / "artifacts.json"
         artifacts.write_text("\n".join([*artifacts_lines, json.dumps({"reason": "build-finished", "success": True})]) + "\n")
@@ -2296,6 +3127,7 @@ class SignalCancellation(unittest.TestCase):
         ]
         if known_path is not None:
             cmd.extend(["--known", str(known_path)])
+        out = ""
         with _liveness_guard(guard), _fifo_reader(ready) as ready_fd:
             runner = subprocess.Popen(
                 cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -2325,7 +3157,7 @@ class SignalCancellation(unittest.TestCase):
             summary = json.loads(summary_path.read_text())
         except (OSError, json.JSONDecodeError) as exc:
             self.fail(f"{mode} {sig_name} summary missing or invalid JSON: {exc}")
-        self.assertTrue(want_counts(summary), summary)
+        self.assertTrue(want_counts(summary, out), (summary, out))
 
     def test_sigterm_kills_process_group_and_stops_queue(self):
         # Parameterized E2E checks: SIGTERM during --list enumeration and during main-thread alone_units.

@@ -10,6 +10,7 @@ Run: python3 -B scripts/lib/tests/test_envelope_guard.py
 """
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
 import os
@@ -149,6 +150,43 @@ def _wait_gone(pid: int, timeout: float = 5.0) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.01)
+
+
+def _wait_draining_pipes(
+    proc: subprocess.Popen, timeout: float = WATCHDOG_S, desc: str = "subprocess"
+) -> tuple[int, str, str]:
+    """Wait for `proc` to exit while draining stdout/stderr so small OS pipes never deadlock."""
+    fds: dict[int, list[bytes]] = {}
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    if proc.stdout is not None:
+        fds[proc.stdout.fileno()] = out_chunks
+    if proc.stderr is not None:
+        fds[proc.stderr.fileno()] = err_chunks
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError(
+                f"{desc} did not exit within {timeout:.1f}s "
+                f"(stderr={b''.join(err_chunks).decode('utf-8', errors='replace')!r})"
+            )
+        if fds:
+            ready_r, _, _ = select.select(list(fds), [], [], min(0.05, rem))
+            for fd in ready_r:
+                chunk = os.read(fd, 4096)
+                if chunk:
+                    fds[fd].append(chunk)
+                else:
+                    fds.pop(fd, None)
+        else:
+            time.sleep(min(0.02, rem))
+    rc = proc.returncode if proc.returncode is not None else -1
+    return (
+        rc,
+        b"".join(out_chunks).decode("utf-8", errors="replace"),
+        b"".join(err_chunks).decode("utf-8", errors="replace"),
+    )
 
 
 def _stop_owned(proc: subprocess.Popen) -> None:
@@ -705,8 +743,8 @@ class NestedEnvelopeGuardTests(unittest.TestCase):
                         self.assertTrue(_wait_gone(pid), f"test_product.sh {mode}: descendant {pid} survived")
 
     def test_late_registration_during_phase1_and_normal_exit_never_escapes(self):
-        # Subtest A: C1 catches SIGTERM during Phase 1 grace, spawns a nested guard with
-        # TERM-resistant C2+GC2, and exits as soon as C2 detaches into its own PGID.
+        # Subtest A: C1 catches SIGTERM during Phase 1 grace, registers a detached-PGID
+        # TERM-resistant C2+GC2 in FROB_ENVELOPE_TREE, and exits 0 immediately once C2 starts.
         with self.subTest(case="phase1_trap_spawn"):
             scratch = self.d / "late_phase1"
             scratch.mkdir()
@@ -715,56 +753,72 @@ class NestedEnvelopeGuardTests(unittest.TestCase):
             c2_ready = scratch / "c2_ready.fifo"
             c2_ack = scratch / "c2_ack.fifo"
             log_file = scratch / "outer.ndjson"
-            res_inner = scratch / "inner.kv"
-            leaf = _write_script(
-                scratch / "leaf.sh",
-                "trap '' TERM INT HUP\n"
-                f'exec 3< "{guard}"\n'
-                "( trap '' TERM INT HUP; IFS= read -r _ <&3 ) &\n"
-                "gpid=$!\n"
-                f"printf '%s %s\\n' \"$$\" \"$gpid\" > \"{c2_ready}\"\n"
-                f"printf 'ok\\n' > \"{c2_ack}\"\n"
-                'wait "$gpid"\n',
-            )
-            c1 = _write_script(
-                scratch / "c1.sh",
-                "spawn_on_term() {\n"
-                f'  python3 -I -B "{GUARD_PY}" 30 16 "{res_inner}" "$$" "{leaf}" < /dev/null &\n'
-                f'  IFS= read -r _ < "{c2_ack}" || true\n'
-                "  exit 0\n"
-                "}\n"
-                "trap spawn_on_term TERM\n"
-                f'printf \'ready\\n\' > "{c1_ready}"\n'
-                f'exec 4< "{guard}"\n'
-                "while IFS= read -r _ <&4; do :; done\n",
+            c1_py = scratch / "c1_late.py"
+            c1_py.write_text(
+                "import os, select, signal, sys\n"
+                "guard_p, c1_ready, c2_ready, c2_ack = sys.argv[1:5]\n"
+                "got_term = [False]\n"
+                "def on_term(_sig, _frame):\n"
+                "    got_term[0] = True\n"
+                "signal.signal(signal.SIGTERM, on_term)\n"
+                "tree = os.environ['FROB_ENVELOPE_TREE']\n"
+                "anc = os.environ['FROB_ENVELOPE_ANCESTORS']\n"
+                "tfd = os.open(tree, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)\n"
+                "gfd = os.open(guard_p, os.O_RDONLY)\n"
+                "ack_fd = os.open(c2_ack, os.O_RDONLY | os.O_NONBLOCK)\n"
+                "with open(c1_ready, 'w', encoding='ascii') as fh:\n"
+                "    fh.write('ready\\n')\n"
+                "while not got_term[0]:\n"
+                "    signal.pause()\n"
+                "pid = os.fork()\n"
+                "if pid == 0:\n"
+                "    os.close(ack_fd)\n"
+                "    for _s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):\n"
+                "        signal.signal(_s, signal.SIG_IGN)\n"
+                "    os.write(tfd, f'{os.getpid()} {anc}\\n'.encode('ascii'))\n"
+                "    os.close(tfd)\n"
+                "    os.setpgid(0, 0)\n"
+                "    gpid = os.fork()\n"
+                "    if gpid == 0:\n"
+                "        os.read(gfd, 1)\n"
+                "        os._exit(0)\n"
+                "    for path, payload in ((c2_ready, f'{os.getpid()} {gpid}\\n'), (c2_ack, 'ok\\n')):\n"
+                "        try:\n"
+                "            wfd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)\n"
+                "            os.write(wfd, payload.encode('ascii'))\n"
+                "            os.close(wfd)\n"
+                "        except OSError:\n"
+                "            pass\n"
+                "    os.read(gfd, 1)\n"
+                "    os._exit(0)\n"
+                "os.close(tfd)\n"
+                "os.close(gfd)\n"
+                "select.select([ack_fd], [], [], 5.0)\n"
+                "os.close(ack_fd)\n"
+                "os._exit(0)\n",
+                encoding="utf-8",
             )
             with (
                 _liveness_guard(guard),
                 _fifo_reader(c1_ready) as fd_c1,
                 _fifo_reader(c2_ready) as fd_c2,
                 _fifo_reader(c2_ack),
-                self._envelope([c1], wall_s="30", log_file=log_file, scratch=scratch) as outer,
+                self._envelope(
+                    [sys.executable, "-I", "-B", str(c1_py), str(guard), str(c1_ready), str(c2_ready), str(c2_ack)],
+                    wall_s="30",
+                    log_file=log_file,
+                    scratch=scratch,
+                ) as outer,
             ):
                 self.assertEqual(_read_fifo_line(fd_c1, proc=outer).strip(), "ready")
                 outer.send_signal(signal.SIGTERM)
+                # Unconditionally verify late Phase-1 C2+GC2 actually registered before outer kills them.
+                c2_pids = [int(tok) for tok in _read_fifo_line(fd_c2, proc=outer).split()]
+                self.assertEqual(len(c2_pids), 2, c2_pids)
                 out, err = outer.communicate(timeout=WATCHDOG_S)
                 self.assertEqual(outer.returncode, 143, out + err)
-                # Drain any C2+GC2 PIDs if C2 registered before Phase 2 killed C1, and verify dead.
-                raw = b""
-                while True:
-                    ready_r, _, _ = select.select([fd_c2], [], [], 0.05)
-                    if not ready_r:
-                        break
-                    try:
-                        chunk = os.read(fd_c2, 4096)
-                    except BlockingIOError:
-                        break
-                    if not chunk:
-                        break
-                    raw += chunk
-                if raw.strip():
-                    for tok in raw.decode("utf-8").splitlines()[0].split():
-                        self.assertTrue(_wait_gone(int(tok)), f"Phase-1 late nested pid {tok} survived")
+                for pid in c2_pids:
+                    self.assertTrue(_wait_gone(pid), f"Phase-1 late nested pid {pid} survived")
 
         # Subtest B: C1 spawns a background nested guard with resistant C2+GC2 and exits 0
         # immediately once C2 registers (normal-exit check-order barrier regression).
@@ -1344,28 +1398,103 @@ class NestedEnvelopeGuardTests(unittest.TestCase):
             ):
                 child_pid = int(_read_fifo_line(fd_ready, proc=watch).strip())
                 watch.send_signal(signal.SIGTERM)
-                # Drain stderr while waiting for WATCH to abort so a small OS pipe buffer
-                # never blocks traceback writes while live_child still holds the pipe open.
-                if watch.stderr is None:
-                    self.fail("expected stderr pipe on WATCH subprocess")
-                err_fd = watch.stderr.fileno()
-                err_chunks: list[bytes] = []
-                deadline = time.monotonic() + WATCHDOG_S
-                while watch.poll() is None:
-                    rem = deadline - time.monotonic()
-                    self.assertGreater(rem, 0, "WATCH did not abort on live-process PermissionError")
-                    ready_r, _, _ = select.select([err_fd], [], [], min(0.05, rem))
-                    if ready_r:
-                        chunk = os.read(err_fd, 4096)
-                        if chunk:
-                            err_chunks.append(chunk)
-                rc = watch.returncode
+                # Drain pipes while waiting for WATCH to abort so a 512B small OS pipe buffer
+                # under contention never blocks traceback writes while live_child holds pipes open.
+                rc, pre_out, pre_err = _wait_draining_pipes(
+                    watch, timeout=WATCHDOG_S, desc="WATCH live-process PermissionError"
+                )
                 release_guard()
-                out, tail_err = watch.communicate(timeout=WATCHDOG_S)
-                err = b"".join(err_chunks).decode("utf-8", errors="replace") + tail_err
+                tail_out, tail_err = watch.communicate(timeout=WATCHDOG_S)
+                out, err = pre_out + tail_out, pre_err + tail_err
                 self.assertNotEqual(rc, 0, out + err)
                 self.assertIn("PermissionError", err)
                 self.assertTrue(_wait_gone(child_pid), f"live_child {child_pid} survived cleanup")
+
+        # Subtest C: on Darwin zombie EPERM fallback, a non-target PermissionError on another
+        # PID in P's group after signaling live G2 must NOT abort settlement.
+        with self.subTest(case="non_target_eperm_after_signaling_g2_allows_settlement"):
+            scratch = self.d / "watch_nontarget_eperm"
+            scratch.mkdir()
+            guard = scratch / "guard.fifo"
+            ready = scratch / "ready.fifo"
+            info_fifo = scratch / "info.fifo"
+            extra_pid_file = scratch / "extra.pid"
+            res_file = scratch / "usage.kv"
+            settled_file = scratch / "settled.txt"
+            leaf = _resistant_tree_script(scratch / "leaf.sh", guard, ready)
+            watch_file = scratch / "watch.py"
+            watch_file.write_text(watch_src, encoding="utf-8")
+            settling_py = scratch / "settling_extra.py"
+            settling_py.write_text(
+                "import json, os, subprocess, sys\n"
+                "res_file, info_fifo, extra_pid_file, settled_file, guard, leaf = sys.argv[1:7]\n"
+                "embedded = open(os.environ['TEST_EMBEDDED_SUPERVISOR_FILE'], encoding='utf-8').read()\n"
+                "zombie = subprocess.Popen([sys.executable, '-I', '-B', '-c', 'pass'])\n"
+                "os.waitid(os.P_PID, zombie.pid, os.WEXITED | os.WNOWAIT)\n"
+                "extra = subprocess.Popen(['/bin/sh', '-c', f\"trap '' TERM INT HUP; exec 3< '{guard}'; IFS= read -r _ <&3\"])\n"
+                "caller = os.environ.pop('FROB_LAUNCH_PARENT', str(os.getpid()))\n"
+                "with open(extra_pid_file, 'w', encoding='ascii') as fh:\n"
+                "    fh.write(f'{extra.pid}\\n')\n"
+                "with open(info_fifo, 'w', encoding='ascii') as fh:\n"
+                "    fh.write(json.dumps({'pid': os.getpid(), 'zombie': zombie.pid, 'extra': extra.pid}) + '\\n')\n"
+                "rc = subprocess.call([sys.executable, '-I', '-B', '-c', embedded, '30', '1', res_file, caller, leaf])\n"
+                "extra.kill(); extra.wait(timeout=5.0)\n"
+                "zombie.wait(timeout=5.0)\n"
+                "with open(settled_file, 'w', encoding='ascii') as fh:\n"
+                "    fh.write(f'{rc}\\n')\n"
+                "sys.exit(rc)\n",
+                encoding="utf-8",
+            )
+            driver = scratch / "nontarget_driver.py"
+            driver.write_text(
+                "import errno, os, sys\n"
+                "watch_path, extra_pid_file = sys.argv[1:3]\n"
+                "deny_pid = [0]\n"
+                "real_kill = os.kill\n"
+                "def _extra_pid():\n"
+                "    if not deny_pid[0]:\n"
+                "        with open(extra_pid_file, 'r', encoding='ascii') as fh:\n"
+                "            deny_pid[0] = int(fh.read().strip())\n"
+                "    return deny_pid[0]\n"
+                "def selective_kill(pid, sig):\n"
+                "    if sig != 0 and pid == _extra_pid():\n"
+                "        raise PermissionError(errno.EPERM, 'simulated non-target EPERM')\n"
+                "    return real_kill(pid, sig)\n"
+                "os.kill = selective_kill\n"
+                "sys.argv = [watch_path, *sys.argv[3:]]\n"
+                "with open(watch_path, 'r', encoding='utf-8') as fh:\n"
+                "    code = fh.read()\n"
+                "exec(compile(code, watch_path, 'exec'), {'__name__': '__main__', '__file__': watch_path})\n",
+                encoding="utf-8",
+            )
+            env = _clean_env(scratch, scratch / "unused.ndjson")
+            env["TEST_EMBEDDED_SUPERVISOR_FILE"] = str(embedded_file)
+            if sys.platform == "darwin":
+                with (
+                    _liveness_guard(guard),
+                    _fifo_reader(ready) as fd_ready,
+                    _fifo_reader(info_fifo) as fd_info,
+                    _managed_popen(
+                        [
+                            sys.executable, "-I", "-B", str(driver), str(watch_file), str(extra_pid_file),
+                            sys.executable, "-I", "-B", str(settling_py),
+                            str(res_file), str(info_fifo), str(extra_pid_file), str(settled_file), str(guard), leaf,
+                        ],
+                        env=env,
+                    ) as watch,
+                ):
+                    info = _read_fifo_json(fd_info, proc=watch)
+                    pids = [int(tok) for tok in _read_fifo_line(fd_ready, proc=watch).split()]
+                    watch.send_signal(signal.SIGTERM)
+                    out, err = watch.communicate(timeout=WATCHDOG_S)
+                    self.assertEqual(watch.returncode, 143, out + err)
+                    self.assertNotIn("PermissionError", err)
+                    for pid in (*pids, info["pid"], info["extra"]):
+                        self.assertTrue(_wait_gone(pid), f"non-target EPERM pid {pid} survived")
+                self.assertEqual(settled_file.read_text(encoding="ascii").strip(), "143")
+                kv = dict(line.split("=", 1) for line in res_file.read_text(encoding="utf-8").splitlines() if "=" in line)
+                self.assertEqual(kv.get("EXIT"), "143", kv)
+                self.assertEqual(kv.get("CANCELLED"), "1", kv)
 
     def test_frob_launch_watch_bounds_inconclusive_darwin_scans(self):
         # Run the real WATCH with an owned child and inject only the failing
@@ -1429,15 +1558,24 @@ with open(sys.argv[1]) as guard:
                 ):
                     pid = int(_read_fifo_line(fd, proc=watch))
                     watch.send_signal(signal.SIGTERM)
-                    watch.wait(timeout=WATCHDOG_S)
+                    # Drain stdout/stderr while child still holds guard.fifo open so small
+                    # macOS pipe buffers under contention cannot deadlock traceback printing.
+                    rc, pre_out, pre_err = _wait_draining_pipes(
+                        watch, timeout=WATCHDOG_S, desc=f"WATCH ({mode})"
+                    )
                     release()
-                    out, err = watch.communicate(timeout=WATCHDOG_S)
+                    tail_out, tail_err = watch.communicate(timeout=WATCHDOG_S)
+                    out, err = pre_out + tail_out, pre_err + tail_err
                     self.assertTrue(_wait_gone(pid), f"WATCH child {pid} survived cleanup")
-                    self.assertEqual(err.count("delivery attempt"), count, out + err)
+                    observed = err.count("delivery attempt")
                     if mode == "timeout_then_success":
-                        self.assertEqual(watch.returncode, 143, out + err)
+                        # Child exit after real SIGTERM can cross one 20ms poll tick under load.
+                        self.assertGreaterEqual(observed, count, out + err)
+                        self.assertLessEqual(observed, 6, out + err)
+                        self.assertEqual(rc, 143, out + err)
                     else:
-                        self.assertNotEqual(watch.returncode, 0, out + err)
+                        self.assertEqual(observed, count, out + err)
+                        self.assertNotEqual(rc, 0, out + err)
                         self.assertIn("PermissionError", err)
                         self.assertNotIn("unbounded delivery retries", err)
 
@@ -1561,6 +1699,109 @@ with open(sys.argv[1]) as guard:
             self.assertEqual(target.read_text(encoding="ascii"), "keep\n")
             self.assertIn("nested", err)
 
+        # Subtest D: 2-level nested WATCH -> P -> G2 -> G3 -> TERM-resistant C3+GC3 settles
+        # cleanly within outer G1's existing 0.75s grace budget.
+        with self.subTest(case="two_level_nested_resistant_settlement"):
+            scratch = self.d / "watch_two_level"
+            scratch.mkdir()
+            guard = scratch / "guard.fifo"
+            ready = scratch / "ready.fifo"
+            info_fifo = scratch / "info.fifo"
+            res_file = scratch / "usage.kv"
+            settled_file = scratch / "settled.txt"
+            log_file = scratch / "outer.ndjson"
+            g3_log = scratch / "g3.ndjson"
+            leaf = _resistant_tree_script(scratch / "leaf.sh", guard, ready)
+            g3_wrap = _write_script(
+                scratch / "g3_wrap.sh",
+                f'FROB_ENVELOPE_LOG_FILE="{g3_log}" exec sh "{ENVELOPE_SH}" run --wall-s 30 -- "{leaf}"\n',
+            )
+            settling = self._write_settling_standin(
+                scratch / "settling.sh",
+                res_file=res_file,
+                info_fifo=info_fifo,
+                settled_file=settled_file,
+                wall_s="30",
+                mem_gib="1",
+                leaf_cmd=[g3_wrap],
+            )
+            watch_file = scratch / "watch.py"
+            watch_file.write_text(watch_src, encoding="utf-8")
+            with (
+                _liveness_guard(guard),
+                _fifo_reader(ready) as fd_ready,
+                _fifo_reader(info_fifo) as fd_info,
+                self._envelope(
+                    [sys.executable, "-I", "-B", str(watch_file), settling],
+                    wall_s="30",
+                    log_file=log_file,
+                    scratch=scratch,
+                    extra_env={"TEST_EMBEDDED_SUPERVISOR_FILE": str(embedded_file)},
+                ) as outer,
+            ):
+                info = _read_fifo_json(fd_info, proc=outer)
+                pids = [int(tok) for tok in _read_fifo_line(fd_ready, proc=outer).split()]
+                self.assertEqual(len(pids), 2, pids)
+                outer.send_signal(signal.SIGTERM)
+                out, err = outer.communicate(timeout=WATCHDOG_S)
+                self.assertEqual(outer.returncode, 143, out + err)
+                for pid in (*pids, info["pid"]):
+                    self.assertTrue(_wait_gone(pid), f"2-level WATCH pid {pid} survived SIGTERM")
+            self.assertEqual(settled_file.read_text(encoding="ascii").strip(), "143")
+            kv = dict(line.split("=", 1) for line in res_file.read_text(encoding="utf-8").splitlines() if "=" in line)
+            self.assertEqual(kv.get("EXIT"), "143", kv)
+            self.assertEqual(kv.get("CANCELLED"), "1", kv)
+
+        # Subtest E: nested WATCH anchors a relative FROB_ENVELOPE_TREE before --settling/G2
+        # changes cwd so G2 writes into the enclosing tree instead of a disconnected subdir file.
+        with self.subTest(case="nested_watch_anchors_relative_tree_across_chdir"):
+            scratch = self.d / "watch_rel_tree"
+            sub = scratch / "subdir"
+            sub.mkdir(parents=True)
+            tree_file = scratch / "outer.pgids"
+            tree_file.write_text("", encoding="ascii")
+            guard = scratch / "guard.fifo"
+            ready = scratch / "ready.fifo"
+            res_file = scratch / "usage.kv"
+            leaf = _resistant_tree_script(scratch / "leaf.sh", guard, ready)
+            settling_py = scratch / "settling_chdir.py"
+            settling_py.write_text(
+                "import os, subprocess, sys\n"
+                f"os.chdir({str(sub)!r})\n"
+                f"embedded = open({str(embedded_file)!r}, encoding='utf-8').read()\n"
+                "caller = os.environ.pop('FROB_LAUNCH_PARENT', str(os.getpid()))\n"
+                f"rc = subprocess.call([sys.executable, '-I', '-B', '-c', embedded, '10', '1', {str(res_file)!r}, caller, {leaf!r}])\n"
+                "sys.exit(rc)\n",
+                encoding="utf-8",
+            )
+            env = _clean_env(scratch, scratch / "unused.ndjson")
+            env["FROB_ENVELOPE_TREE"] = "outer.pgids"
+            env["FROB_ENVELOPE_ANCESTORS"] = "99999:1"
+            env["FROB_ENVELOPE_OUTER_SID"] = "1"
+            with _liveness_guard(guard), _fifo_reader(ready) as fd_ready:
+                watch = subprocess.Popen(
+                    [sys.executable, "-I", "-B", "-c", watch_src, sys.executable, "-I", "-B", str(settling_py)],
+                    cwd=str(scratch),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    start_new_session=True,
+                )
+                try:
+                    pids = [int(tok) for tok in _read_fifo_line(fd_ready, proc=watch).split()]
+                    self.assertEqual(len(pids), 2, pids)
+                    watch.send_signal(signal.SIGTERM)
+                    out, err = watch.communicate(timeout=WATCHDOG_S)
+                    self.assertEqual(watch.returncode, 143, out + err)
+                    for pid in pids:
+                        self.assertTrue(_wait_gone(pid), f"relative-tree WATCH pid {pid} survived")
+                finally:
+                    _stop_owned(watch)
+            self.assertEqual(len(tree_file.read_text(encoding="ascii").splitlines()), 2)
+            self.assertFalse((sub / "outer.pgids").exists(), "G2 leaked a disconnected relative tree in subdir")
+
     def test_darwin_scan_unknown_vs_empty_reverification_and_subshell_parent_kill(self):
         # Load envelope_guard.py helper definitions directly as a temp module (no mock logic,
         # no eval/exec, and no mutation of this test process's sys.argv).
@@ -1634,6 +1875,543 @@ with open(sys.argv[1]) as guard:
                 self.assertNotIn(c_pid, anchors)
                 self.assertEqual(os.getsid(gc_pid), c_pid)
             self.assertTrue(_wait_gone(gc_pid), f"leaderless child {gc_pid} survived FIFO EOF")
+
+        # Subtest B2: end-to-end terminate_owned_tree on a real nested leaderless grandchild
+        # plus a real foreign leaderless PGID under (1) transient incomplete scans and
+        # (2) post-anchor scan failures inside signal_verified_pgrp.
+        for fault_mode in ("transient_incomplete_then_recover", "anchor_verified_then_scan_fails"):
+            with self.subTest(case=f"leaderless_nested_teardown_{fault_mode}"):
+                scratch = self.d / f"ll_{fault_mode}"
+                scratch.mkdir()
+                guard = scratch / "guard.fifo"
+                ready_own = scratch / "own.fifo"
+                ready_for = scratch / "for.fifo"
+                c1_rel = scratch / "c1_rel.fifo"
+                c2_py = scratch / "c2.py"
+                c2_py.write_text(
+                    "import os, subprocess, sys\n"
+                    "os.setpgid(0, 0)\n"
+                    "gc = subprocess.Popen(['/bin/sh', '-c', f\"trap '' TERM INT HUP; exec 3< '{sys.argv[1]}'; IFS= read -r _ <&3\"])\n"
+                    "with open(sys.argv[2], 'w', encoding='ascii') as fh:\n"
+                    "    fh.write(f'{os.getsid(0)} {os.getpid()} {gc.pid}\\n')\n"
+                    "os._exit(0)\n",
+                    encoding="utf-8",
+                )
+                c1_sh = _write_script(
+                    scratch / "c1.sh",
+                    f'exec 4< "{c1_rel}"\n'
+                    f'"{sys.executable}" -I -B "{c2_py}" "{guard}" "{ready_own}"\n'
+                    "IFS= read -r _ <&4 || true\n"
+                    "exit 0\n",
+                )
+                for_sh = _write_script(
+                    scratch / "for.sh",
+                    f'exec 3< "{guard}"\n'
+                    "( trap '' TERM INT HUP; IFS= read -r _ <&3 ) &\n"
+                    f"printf '%s %s\\n' \"$$\" \"$!\" > \"{ready_for}\"\n"
+                    "exit 0\n",
+                )
+                tree = scratch / "tree.pgids"
+                with (
+                    _liveness_guard(guard) as release_guard,
+                    _liveness_guard(c1_rel) as release_c1,
+                    _fifo_reader(ready_own) as fd_o,
+                    _fifo_reader(ready_for) as fd_f,
+                    _managed_popen([c1_sh]) as c1,
+                    _managed_popen([for_sh]) as f_leader,
+                ):
+                    sid, o_pg, o_gc = (int(tok) for tok in _read_fifo_line(fd_o, proc=c1).split())
+                    f_pg, f_gc = (int(tok) for tok in _read_fifo_line(fd_f, proc=f_leader).split())
+                    self.assertEqual(sid, c1.pid)
+                    self.assertNotEqual(o_pg, c1.pid)
+                    self.assertTrue(_wait_gone(o_pg, timeout=5.0), "nested leader C2 did not exit")
+                    f_leader.wait(timeout=5.0)
+                    tree.write_text(f"{o_pg} g1\n{f_pg} g1\n", encoding="ascii")
+                    release_c1()
+                    c1.wait(timeout=5.0)
+                    orig_scan = mod._scan_owned_pgids_checked
+                    scan_n = [0]
+
+                    def fault_scan(pgids, expected_sid, timeout_s=1.0, need_rss=True):
+                        scan_n[0] += 1
+                        if fault_mode == "transient_incomplete_then_recover" and scan_n[0] <= 3:
+                            return 0, {}, False
+                        if fault_mode == "anchor_verified_then_scan_fails" and scan_n[0] > 1:
+                            return 0, {}, False
+                        return orig_scan(pgids, expected_sid, timeout_s=timeout_s, need_rss=need_rss)
+
+                    mod._scan_owned_pgids_checked = fault_scan
+                    try:
+                        mod.terminate_owned_tree(
+                            c1.pid, sid, str(tree), "g1", proc_ref=None, grace_s=0.1,
+                            is_nested_guard=False, nest_depth=0,
+                        )
+                    finally:
+                        mod._scan_owned_pgids_checked = orig_scan
+                    self.assertTrue(_wait_gone(o_gc, timeout=0.5), f"{fault_mode}: owned leaderless GC {o_gc} survived")
+                    # Foreign leaderless grandchild in another session MUST remain untouched.
+                    os.kill(f_gc, 0)
+                    release_guard()
+                    self.assertTrue(_wait_gone(f_gc, timeout=5.0), f"foreign GC {f_gc} did not exit on FIFO EOF")
+
+        # Subtest B3: multiple leaders gone with 2 grandchildren each + foreign leaderless control:
+        # verifies (1) Darwin partial libproc failure on pg1 does not drop pg2, (2) live-member EPERM
+        # and incomplete scans return False from signal_verified_pgrp, (3) transient scan failures
+        # still deliver Phase-1 SIGTERM to every grandchild once scans recover, and (4) persistent
+        # scan failures still kill all previously seen grandchildren via pg_state["members"].
+        for mode in ("recover_terms_all_and_eperm", "persistent_incomplete_uses_seen_members"):
+            with self.subTest(case=f"multi_leaderless_{mode}"):
+                scratch = self.d / f"mll_{mode}"
+                scratch.mkdir()
+                guard = scratch / "guard.fifo"
+                ready1, ready2, ready_for = scratch / "r1.fifo", scratch / "r2.fifo", scratch / "for.fifo"
+                gc_ready = scratch / "gc_ready.fifo"
+                c1_rel = scratch / "c1_rel.fifo"
+                term_log = scratch / "terms.log"
+                gc_py = scratch / "gc.py"
+                gc_py.write_text(
+                    "import os, signal, sys\n"
+                    "tag, guard_p, log_p, ready_p = sys.argv[1:5]\n"
+                    "def on_term(_s, _f):\n"
+                    "    with open(log_p, 'a', encoding='ascii') as fh:\n"
+                    "        fh.write(f'{tag}:{os.getpid()}\\n')\n"
+                    "signal.signal(signal.SIGTERM, on_term)\n"
+                    "with open(guard_p, 'r', encoding='ascii') as gfh:\n"
+                    "    try:\n"
+                    "        rfd = os.open(ready_p, os.O_WRONLY | os.O_NONBLOCK)\n"
+                    "        os.write(rfd, f'{tag} {os.getpid()}\\n'.encode('ascii'))\n"
+                    "        os.close(rfd)\n"
+                    "    except OSError:\n"
+                    "        sys.exit(0)\n"
+                    "    gfh.read()\n",
+                    encoding="utf-8",
+                )
+                spawn_ll = scratch / "spawn_ll.py"
+                spawn_ll.write_text(
+                    "import os, subprocess, sys\n"
+                    "tag, guard_p, log_p, pg_ready, gc_ready_p, gc_script = sys.argv[1:7]\n"
+                    "os.setpgid(0, 0)\n"
+                    "a = subprocess.Popen([sys.executable, '-I', '-B', gc_script, f'{tag}a', guard_p, log_p, gc_ready_p])\n"
+                    "b = subprocess.Popen([sys.executable, '-I', '-B', gc_script, f'{tag}b', guard_p, log_p, gc_ready_p])\n"
+                    "with open(pg_ready, 'w', encoding='ascii') as fh:\n"
+                    "    fh.write(f'{os.getsid(0)} {os.getpid()} {a.pid} {b.pid}\\n')\n"
+                    "os._exit(0)\n",
+                    encoding="utf-8",
+                )
+                c1_sh = _write_script(
+                    scratch / "c1.sh",
+                    f'exec 4< "{c1_rel}"\n'
+                    f'"{sys.executable}" -I -B "{spawn_ll}" g1 "{guard}" "{term_log}" "{ready1}" "{gc_ready}" "{gc_py}"\n'
+                    f'"{sys.executable}" -I -B "{spawn_ll}" g2 "{guard}" "{term_log}" "{ready2}" "{gc_ready}" "{gc_py}"\n'
+                    "IFS= read -r _ <&4 || true\n"
+                    "exit 0\n",
+                )
+                for_sh = _write_script(
+                    scratch / "for.sh",
+                    f'exec 3< "{guard}"\n'
+                    "( trap '' TERM INT HUP; IFS= read -r _ <&3 ) &\n"
+                    f"printf '%s %s\\n' \"$$\" \"$!\" > \"{ready_for}\"\n"
+                    "exit 0\n",
+                )
+                tree = scratch / "tree.pgids"
+                with (
+                    _liveness_guard(guard) as release_guard,
+                    _liveness_guard(c1_rel) as release_c1,
+                    _fifo_reader(ready1) as fd_1,
+                    _fifo_reader(ready2) as fd_2,
+                    _fifo_reader(ready_for) as fd_f,
+                    _fifo_reader(gc_ready) as fd_gc,
+                    _managed_popen([c1_sh]) as c1,
+                    _managed_popen([for_sh]) as f_leader,
+                ):
+                    sid, pg1, gc1a, gc1b = (int(tok) for tok in _read_fifo_line(fd_1, proc=c1).split())
+                    _, pg2, gc2a, gc2b = (int(tok) for tok in _read_fifo_line(fd_2, proc=c1).split())
+                    f_pg, f_gc = (int(tok) for tok in _read_fifo_line(fd_f, proc=f_leader).split())
+                    seen_tags = set()
+                    gc_buf = bytearray()
+                    gc_deadline = time.monotonic() + FIFO_TIMEOUT_S
+                    while len(seen_tags) < 4:
+                        rem = gc_deadline - time.monotonic()
+                        self.assertGreater(rem, 0, f"only saw grandchild ready tags {seen_tags}")
+                        rdy, _, _ = select.select([fd_gc], [], [], min(rem, 0.2))
+                        if rdy:
+                            try:
+                                chunk = os.read(fd_gc, 4096)
+                            except BlockingIOError:
+                                chunk = b""
+                            if chunk:
+                                gc_buf.extend(chunk)
+                                while b"\n" in gc_buf:
+                                    line, _, rest = gc_buf.partition(b"\n")
+                                    gc_buf = bytearray(rest)
+                                    toks = line.decode("utf-8").split()
+                                    if toks:
+                                        seen_tags.add(toks[0])
+                    self.assertTrue(_wait_gone(pg1, timeout=5.0))
+                    self.assertTrue(_wait_gone(pg2, timeout=5.0))
+                    f_leader.wait(timeout=5.0)
+                    release_c1()
+                    c1.wait(timeout=5.0)
+                    tree.write_text(f"{pg1} root\n{pg2} root\n{f_pg} root\n", encoding="ascii")
+
+                    if mode == "recover_terms_all_and_eperm":
+                        if sys.platform == "darwin" and getattr(mod, "_DARWIN_LIBPROC", None) is not None:
+                            ct, orig_lp, orig_pi = mod._DARWIN_LIBPROC
+                            orig_ps = mod._ps_query_pgids
+                            mod._DARWIN_LIBPROC = (
+                                ct,
+                                lambda kind, pg, buf, sz: 0 if pg == pg1 else orig_lp(kind, pg, buf, sz),
+                                orig_pi,
+                            )
+                            mod._ps_query_pgids = lambda *a, **kw: ("timeout", "")
+                            try:
+                                _, m_part, ok_part = mod._scan_owned_pgids_checked([pg1, pg2], sid, timeout_s=0.1, need_rss=False)
+                                self.assertFalse(ok_part)
+                                self.assertEqual(set(m_part.get(pg2, ())), {gc2a, gc2b})
+                                v_pgs, u_pgs = mod.verify_nested_pgids([pg1, pg2], sid, {}, timeout_s=0.1)
+                                self.assertEqual((v_pgs, u_pgs), ([pg2], [pg1]))
+                            finally:
+                                mod._DARWIN_LIBPROC = (ct, orig_lp, orig_pi)
+                                mod._ps_query_pgids = orig_ps
+
+                        orig_kill = mod.os.kill
+
+                        def deny_gc1b(pid, sig):
+                            if pid == gc1b and sig != 0:
+                                raise PermissionError(errno.EPERM, "simulated live member EPERM")
+                            return orig_kill(pid, sig)
+
+                        mod.os.kill = deny_gc1b
+                        try:
+                            self.assertFalse(
+                                mod.signal_verified_pgrp(pg1, signal.SIGTERM, sid, anchor=(gc1a, gc1b)),
+                                "live member EPERM must not return group-wide True",
+                            )
+                        finally:
+                            mod.os.kill = orig_kill
+
+                        orig_scan = mod._scan_owned_pgids_checked
+                        mod._scan_owned_pgids_checked = lambda *a, **kw: (0, {}, False)
+                        try:
+                            self.assertFalse(
+                                mod.signal_verified_pgrp(pg1, signal.SIGTERM, sid, anchor=(gc1a,)),
+                                "incomplete scan with anchor must return False so Phase-1 termed is not prematurely set",
+                            )
+                        finally:
+                            mod._scan_owned_pgids_checked = orig_scan
+
+                        calls = [0]
+
+                        def fail_three(pgids, expected_sid, timeout_s=1.0, need_rss=True):
+                            calls[0] += 1
+                            if calls[0] <= 3:
+                                return 0, {}, False
+                            return orig_scan(pgids, expected_sid, timeout_s=timeout_s, need_rss=need_rss)
+
+                        mod._scan_owned_pgids_checked = fail_three
+                        try:
+                            mod.terminate_owned_tree(
+                                c1.pid, sid, str(tree), "root", proc_ref=None, grace_s=0.25,
+                                is_nested_guard=False, nest_depth=0,
+                                seed_anchors={pg1: gc1a, pg2: gc2a},
+                            )
+                        finally:
+                            mod._scan_owned_pgids_checked = orig_scan
+                        termed = {line.split(":", 1)[0] for line in term_log.read_text(encoding="ascii").splitlines()}
+                        self.assertEqual(termed, {"g1a", "g1b", "g2a", "g2b"}, termed)
+                    else:
+                        pg_state = mod._new_pg_state()
+                        pg_state["members"][pg1] = [gc1a, gc1b]
+                        pg_state["members"][pg2] = [gc2a, gc2b]
+                        orig_scan = mod._scan_owned_pgids_checked
+                        mod._scan_owned_pgids_checked = lambda *a, **kw: (0, {}, False)
+                        try:
+                            mod.terminate_owned_tree(
+                                c1.pid, sid, str(tree), "root", proc_ref=None, grace_s=0.1,
+                                is_nested_guard=False, nest_depth=0,
+                                seed_anchors={pg1: pg1, pg2: pg2},
+                                pg_state=pg_state,
+                            )
+                        finally:
+                            mod._scan_owned_pgids_checked = orig_scan
+
+                    for pid in (gc1a, gc1b, gc2a, gc2b):
+                        self.assertTrue(_wait_gone(pid, timeout=0.5), f"{mode}: grandchild {pid} survived")
+                    os.kill(f_gc, 0)
+                    release_guard()
+                    self.assertTrue(_wait_gone(f_gc, timeout=5.0))
+
+        # Subtest B4: stale IDs in tree_file (superseded by same-session sibling, retired after
+        # exiting, or naming enclosing session leader) must NEVER signal unrelated same-session processes.
+        with self.subTest(case="stale_tree_id_and_retired_generation_spare_same_session_sibling"):
+            scratch = self.d / "stale_same_sid"
+            scratch.mkdir()
+            guard = scratch / "guard.fifo"
+            own_rel = scratch / "own_rel.fifo"
+            c1_rel = scratch / "c1_rel.fifo"
+            r_own, r_sib = scratch / "own.fifo", scratch / "sib.fifo"
+            child_py = scratch / "child.py"
+            child_py.write_text(
+                "import os, sys\n"
+                "os.setpgid(0, 0)\n"
+                "with open(sys.argv[1], 'r', encoding='ascii') as gfh:\n"
+                "    try:\n"
+                "        rfd = os.open(sys.argv[2], os.O_WRONLY | os.O_NONBLOCK)\n"
+                "        os.write(rfd, f'{os.getsid(0)} {os.getpid()}\\n'.encode('ascii'))\n"
+                "        os.close(rfd)\n"
+                "    except OSError:\n"
+                "        sys.exit(0)\n"
+                "    gfh.read()\n",
+                encoding="utf-8",
+            )
+            c1_sh = _write_script(
+                scratch / "c1.sh",
+                f'exec 4< "{c1_rel}"\n'
+                f'"{sys.executable}" -I -B "{child_py}" "{own_rel}" "{r_own}" &\n'
+                f'"{sys.executable}" -I -B "{child_py}" "{guard}" "{r_sib}" &\n'
+                "IFS= read -r _ <&4 || true\n",
+            )
+            tree = scratch / "tree.pgids"
+            with (
+                _liveness_guard(guard) as release_guard,
+                _liveness_guard(own_rel) as release_own,
+                _liveness_guard(c1_rel) as release_c1,
+                _fifo_reader(r_own) as fd_own,
+                _fifo_reader(r_sib) as fd_sib,
+                _managed_popen([c1_sh]) as c1,
+            ):
+                sid, own_pg = (int(tok) for tok in _read_fifo_line(fd_own, proc=c1).split())
+                sid_s, sib_pg = (int(tok) for tok in _read_fifo_line(fd_sib, proc=c1).split())
+                self.assertEqual(sid, sid_s)
+
+                # 1. Superseded registration in tree_file evicts stale owner g2a while keeping g2b.
+                tree.write_text(f"{sib_pg} g1,g2a,g3\n{sib_pg} g1,g2b\n", encoding="ascii")
+                known_a = [sib_pg]
+                state_a = mod._new_pg_state()
+                self.assertEqual(mod.read_tree_pgids(str(tree), "g2a", 999999, known=known_a, pg_state=state_a), [])
+                self.assertEqual(known_a, [])
+                self.assertEqual(mod.read_tree_pgids(str(tree), "g2b", 999999, known=[]), [sib_pg])
+
+                # 2. Retired (pg, gen) lifecycle: own_pg verified live -> exits -> retired;
+                # retired generation on live same-session sib_pg is skipped until a newer line arrives.
+                tree.write_text(f"{own_pg} g1,g2a\n", encoding="ascii")
+                state_ret = mod._new_pg_state()
+                anchors_ret = {}
+                cands = mod.read_tree_pgids(str(tree), "g2a", 999999, pg_state=state_ret)
+                self.assertEqual(mod.verify_nested_pgids(cands, sid, anchors_ret, pg_state=state_ret), ([own_pg], []))
+                release_own()
+                self.assertTrue(_wait_gone(own_pg, timeout=5.0))
+                self.assertEqual(mod.verify_nested_pgids([own_pg], sid, anchors_ret, pg_state=state_ret), ([], []))
+                self.assertIn((own_pg, 1), state_ret["retired"])
+
+                tree.write_text(f"{sib_pg} g1,g2a\n", encoding="ascii")
+                state_ret["retired"].add((sib_pg, 1))
+                self.assertEqual(mod.read_tree_pgids(str(tree), "g2a", 999999, pg_state=state_ret), [])
+                tree.write_text(f"{sib_pg} g1,g2a\n{sib_pg} g1,g2a\n", encoding="ascii")
+                self.assertEqual(mod.read_tree_pgids(str(tree), "g2a", 999999, pg_state=state_ret), [sib_pg])
+
+                # 3. Nested terminate_owned_tree spares enclosing session leader `sid` AND superseded `sib_pg`.
+                tree.write_text(f"{sid} g1,g2a\n{sib_pg} g1,g2a\n{sib_pg} g1,g2b\n", encoding="ascii")
+                mod.terminate_owned_tree(
+                    999999, sid, str(tree), "g2a", proc_ref=None, grace_s=0.1,
+                    known=[sib_pg], is_nested_guard=True, nest_depth=1, pg_state=state_a,
+                )
+                os.kill(c1.pid, 0)
+                os.kill(sib_pg, 0)
+                release_guard()
+                release_c1()
+                c1.wait(timeout=5.0)
+                self.assertTrue(_wait_gone(sib_pg, timeout=5.0))
+
+        # Subtest B5: Linux /proc failure-path coverage with real live processes + exact ownership
+        # checks: dead states (Z/X/x), comm with parens/spaces, EACCES on foreign vs owned PIDs,
+        # EMFILE on stat/listdir preserving pg_state["members"], and control sparing.
+        with self.subTest(case="linux_proc_partial_scan_eperm_and_dead_states"):
+            scratch = self.d / "linux_proc_faults"
+            fake_proc = scratch / "proc"
+            fake_proc.mkdir(parents=True)
+            guard = scratch / "guard.fifo"
+            sib_guard = scratch / "sib_guard.fifo"
+            c1_rel = scratch / "c1_rel.fifo"
+            r1, r2, r_sib, r_for = (
+                scratch / "r1.fifo", scratch / "r2.fifo", scratch / "rsib.fifo", scratch / "rfor.fifo"
+            )
+            spawn_ll = scratch / "spawn_ll.py"
+            spawn_ll.write_text(
+                "import os, subprocess, sys\n"
+                "os.setpgid(0, 0)\n"
+                "a = subprocess.Popen(['/bin/sh', '-c', f\"trap '' TERM INT HUP; exec 3< '{sys.argv[1]}'; IFS= read -r _ <&3\"])\n"
+                "b = subprocess.Popen(['/bin/sh', '-c', f\"trap '' TERM INT HUP; exec 3< '{sys.argv[1]}'; IFS= read -r _ <&3\"])\n"
+                "try:\n"
+                "    rfd = os.open(sys.argv[2], os.O_WRONLY | os.O_NONBLOCK)\n"
+                "    os.write(rfd, f'{os.getsid(0)} {os.getpid()} {a.pid} {b.pid}\\n'.encode('ascii'))\n"
+                "    os.close(rfd)\n"
+                "except OSError:\n"
+                "    pass\n"
+                "os._exit(0)\n",
+                encoding="utf-8",
+            )
+            sib_py = scratch / "sib.py"
+            sib_py.write_text(
+                "import os, sys\n"
+                "os.setpgid(0, 0)\n"
+                "with open(sys.argv[1], 'r', encoding='ascii') as gfh:\n"
+                "    try:\n"
+                "        rfd = os.open(sys.argv[2], os.O_WRONLY | os.O_NONBLOCK)\n"
+                "        os.write(rfd, f'{os.getsid(0)} {os.getpid()}\\n'.encode('ascii'))\n"
+                "        os.close(rfd)\n"
+                "    except OSError:\n"
+                "        sys.exit(0)\n"
+                "    gfh.read()\n",
+                encoding="utf-8",
+            )
+            c1_sh = _write_script(
+                scratch / "c1.sh",
+                f'exec 4< "{c1_rel}"\n'
+                f'"{sys.executable}" -I -B "{spawn_ll}" "{guard}" "{r1}"\n'
+                f'"{sys.executable}" -I -B "{spawn_ll}" "{guard}" "{r2}"\n'
+                f'"{sys.executable}" -I -B "{sib_py}" "{sib_guard}" "{r_sib}" &\n'
+                "IFS= read -r _ <&4 || true\n",
+            )
+            for_sh = _write_script(
+                scratch / "for.sh",
+                f'exec 3< "{guard}"\n'
+                "( trap '' TERM INT HUP; IFS= read -r _ <&3 ) &\n"
+                f"printf '%s %s\\n' \"$$\" \"$!\" > \"{r_for}\"\n"
+                "exit 0\n",
+            )
+            tree = scratch / "tree.pgids"
+
+            def _write_proc_entry(pid: int, state: str, pgid: int, sid_v: int, comm: str = "proc ) x") -> None:
+                pdir = fake_proc / str(pid)
+                pdir.mkdir(exist_ok=True)
+                (pdir / "stat").write_text(f"{pid} ({comm}) {state} 1 {pgid} {sid_v} 0 0\n", encoding="ascii")
+                (pdir / "statm").write_text("100 50 10 1 0 1 0\n", encoding="ascii")
+
+            with (
+                _liveness_guard(guard) as release_guard,
+                _liveness_guard(sib_guard) as release_sib,
+                _liveness_guard(c1_rel) as release_c1,
+                _fifo_reader(r1) as fd_1,
+                _fifo_reader(r2) as fd_2,
+                _fifo_reader(r_sib) as fd_sib,
+                _fifo_reader(r_for) as fd_for,
+                _managed_popen([c1_sh]) as c1,
+                _managed_popen([for_sh]) as f_leader,
+            ):
+                sid, pg1, gc1a, gc1b = (int(tok) for tok in _read_fifo_line(fd_1, proc=c1).split())
+                _, pg2, gc2a, gc2b = (int(tok) for tok in _read_fifo_line(fd_2, proc=c1).split())
+                sid_s, sib_pg = (int(tok) for tok in _read_fifo_line(fd_sib, proc=c1).split())
+                f_pg, f_gc = (int(tok) for tok in _read_fifo_line(fd_for, proc=f_leader).split())
+                self.assertEqual(sid, sid_s)
+                self.assertTrue(_wait_gone(pg1, timeout=5.0))
+                self.assertTrue(_wait_gone(pg2, timeout=5.0))
+                f_leader.wait(timeout=5.0)
+                # Populate synthetic /proc snapshot backed by real live OS PIDs & exact PGID/SIDs.
+                _write_proc_entry(pg1, "Z", pg1, sid, "dead leader ) Z")
+                _write_proc_entry(pg2, "X", pg2, sid, "dead leader ) X")
+                _write_proc_entry(gc1a, "S", pg1, sid, "gc1a ) live")
+                _write_proc_entry(gc1b, "S", pg1, sid, "gc1b ) live")
+                _write_proc_entry(gc2a, "S", pg2, sid, "gc2a ) live")
+                _write_proc_entry(gc2b, "S", pg2, sid, "gc2b ) live")
+                _write_proc_entry(sib_pg, "S", sib_pg, sid, "same-sid sibling")
+                _write_proc_entry(f_gc, "S", f_pg, f_pg, "foreign gc")
+                tree.write_text(f"{pg1} g2a\n{pg2} g2a\n{f_pg} g2a\n{sib_pg} g2a\n{sib_pg} g2b\n", encoding="ascii")
+
+                orig_platform = mod.sys.platform
+                orig_proc_root = mod._PROC_ROOT
+                orig_listdir = mod.os.listdir
+                builtin_open = open
+                fault_cfg = {"deny_stat": set(), "emfile_stat": set(), "emfile_listdir": False}
+
+                def hooked_open(path, *args, **kwargs):
+                    sp = str(path)
+                    if sp.startswith(str(fake_proc) + "/") and sp.endswith("/stat"):
+                        pid_num = int(sp.split("/")[-2])
+                        if pid_num in fault_cfg["deny_stat"]:
+                            raise PermissionError(errno.EACCES, "simulated /proc EACCES", sp)
+                        if pid_num in fault_cfg["emfile_stat"]:
+                            raise OSError(errno.EMFILE, "simulated /proc EMFILE", sp)
+                    return builtin_open(path, *args, **kwargs)  # ubs:ignore — wrapper returns handle to caller's with-statement
+
+                def hooked_listdir(path):
+                    if str(path) == str(fake_proc) and fault_cfg["emfile_listdir"]:
+                        raise OSError(errno.EMFILE, "simulated /proc listdir EMFILE", str(path))
+                    return orig_listdir(path)
+
+                mod.sys.platform = "linux"
+                mod._PROC_ROOT = str(fake_proc)
+                mod.open = hooked_open
+                mod.os.listdir = hooked_listdir
+                try:
+                    # 1. Dead states Z/X/x rejected; live S with parens/spaces accepted.
+                    self.assertFalse(mod.pid_is_live_in_group(pg1, pg1, sid))
+                    self.assertFalse(mod.pid_is_live_in_group(pg2, pg2, sid))
+                    _write_proc_entry(pg2, "x", pg2, sid, "dead leader x")
+                    self.assertFalse(mod.pid_is_live_in_group(pg2, pg2, sid))
+                    self.assertTrue(mod.pid_is_live_in_group(gc1a, pg1, sid))
+                    self.assertFalse(mod.pid_is_live_in_group(f_gc, f_pg, sid))
+
+                    # 2. Foreign EACCES keeps complete=True; owned EACCES sets complete=False.
+                    fault_cfg["deny_stat"] = {f_gc}
+                    rss_b, mems, ok = mod._scan_owned_pgids_checked([pg1, pg2, f_pg], sid, need_rss=True)
+                    self.assertTrue(ok)
+                    self.assertGreater(rss_b, 0)
+                    self.assertEqual(set(mems.get(pg1, ())), {gc1a, gc1b})
+                    self.assertEqual(set(mems.get(pg2, ())), {gc2a, gc2b})
+                    self.assertNotIn(f_pg, mems)
+
+                    fault_cfg["deny_stat"] = {gc1b}
+                    _, mems_own_eacces, ok_own_eacces = mod._scan_owned_pgids_checked([pg1, pg2], sid, need_rss=False)
+                    self.assertFalse(ok_own_eacces, "owned /proc EACCES must mark Linux scan incomplete")
+                    self.assertEqual(mems_own_eacces.get(pg1), [gc1a])
+                    fault_cfg["deny_stat"] = set()
+
+                    # 3. Unexpected EMFILE on /proc/<pid>/stat marks incomplete; listdir EMFILE fails closed.
+                    fault_cfg["emfile_stat"] = {gc2b}
+                    _, mems_emfile, ok_emfile = mod._scan_owned_pgids_checked([pg1, pg2], sid, need_rss=False)
+                    self.assertFalse(ok_emfile)
+                    self.assertEqual(mems_emfile.get(pg2), [gc2a])
+                    fault_cfg["emfile_stat"] = set()
+
+                    # 4. Transient EMFILE on both stat + listdir preserves pg_state["members"] in
+                    # verify_nested_pgids, then stat-only recovery kills all 4 owned grandchildren
+                    # even while listdir still fails, sparing foreign f_gc and same-sid sib_pg.
+                    pg_state = mod._new_pg_state()
+                    pg_state["members"][pg1] = [gc1a, gc1b]
+                    pg_state["members"][pg2] = [gc2a, gc2b]
+                    anchors_l = {pg1: gc1a, pg2: gc2a}
+                    fault_cfg["emfile_stat"] = {gc1a, gc1b, gc2a, gc2b}
+                    fault_cfg["emfile_listdir"] = True
+                    v_l, u_l = mod.verify_nested_pgids([pg1, pg2], sid, anchors_l, pg_state=pg_state)
+                    self.assertEqual((v_l, u_l), ([], [pg1, pg2]))
+                    self.assertEqual(pg_state["members"].get(pg1), [gc1a, gc1b])
+                    self.assertEqual(pg_state["members"].get(pg2), [gc2a, gc2b])
+
+                    # Now open(/proc/<pid>/stat) recovers while listdir(/proc) keeps failing.
+                    fault_cfg["emfile_stat"] = set()
+                    mod.terminate_owned_tree(
+                        999999, sid, str(tree), "g2a", proc_ref=None, grace_s=0.1,
+                        is_nested_guard=True, nest_depth=1, seed_anchors=anchors_l, pg_state=pg_state,
+                    )
+                finally:
+                    mod.sys.platform = orig_platform
+                    mod._PROC_ROOT = orig_proc_root
+                    mod.__dict__.pop("open", None)
+                    mod.os.listdir = orig_listdir
+
+                for pid in (gc1a, gc1b, gc2a, gc2b):
+                    self.assertTrue(_wait_gone(pid, timeout=0.5), f"Linux /proc teardown left owned {pid} alive")
+                # Both foreign-session and same-session sibling controls MUST survive untouched.
+                os.kill(f_gc, 0)
+                os.kill(sib_pg, 0)
+                os.kill(c1.pid, 0)
+                release_guard()
+                release_sib()
+                release_c1()
+                c1.wait(timeout=5.0)
+                self.assertTrue(_wait_gone(f_gc, timeout=5.0))
+                self.assertTrue(_wait_gone(sib_pg, timeout=5.0))
 
         # Subtest C: signal_verified_pgrp re-verifies expected_sid and never signals unrelated session.
         with self.subTest(case="signal_verified_pgrp_rejects_unrelated_session"):

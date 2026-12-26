@@ -8,6 +8,8 @@
 //! intervals (`RatIntervalSet`), never on a grid and never using floating point.
 //! Depends only on `frob-core` (`Ratio`); never touches `frob-lemma` or `frob-cert` (Rule L-1).
 
+use std::fmt::Write as _;
+
 use frob_core::proof::Ratio;
 
 use crate::SafeModeOutcome;
@@ -226,8 +228,14 @@ pub struct DockingAliasRefutation {
     pub reading_interval_b: [Ratio; 2],
     /// Exact separation residual `(g_b - g_a) * |p*| - 2 * eps` (`<= 0` for overlap; `0` at strict boundary).
     pub separation_residual: Ratio,
-    /// Exact lower bound `(g_b - g_a) / (g_a + g_b)` on worst-case terminal position error (in m)
-    /// when both worlds share `(u_0, u_1)` and end at rest (`v_3 = 0`).
+    /// Exact infimum lower bound on worst-case rest-terminal position error `|x_3 - 1|` (in m)
+    /// for the selected point `(U, eps, t_arr, merged)` and selected gain/pair `(gain_a, gain_b)`
+    /// over all causal policies that satisfy `|u_k| <= U` and terminate at rest (`v_3 = 0`).
+    ///
+    /// Scoped to the fixed representative point and selected gain/pair (not a uniform bound over
+    /// a wider parameter interval). When strictly separating approximate probes exist
+    /// (`|p| in (2*eps/(g_b - g_a), U]`), exact docking `(x_3, v_3) = (1, 0)` can remain excluded
+    /// even when this infimum is `0` (unattained).
     pub worst_case_position_error_lb_m: Ratio,
     /// Human-readable explanation naming the two indistinguishable worlds.
     pub explanation: String,
@@ -330,10 +338,84 @@ pub fn replay_three_ticks(gain: Ratio, cmds: &[Ratio; 3]) -> Result<(Ratio, Rati
     Ok((x, v))
 }
 
-fn position_error_lower_bound(ga: Ratio, gb: Ratio) -> Result<Ratio, RatError> {
-    let diff = rat_abs(rat_sub(gb, ga)?)?;
-    let sum = rat_add(ga, gb)?;
-    rat_div(diff, sum)
+/// Exact minimum rest-terminal (`v_3 = 0`) position error `|x_3 - 1|` (in m) for a single
+/// positive gain `g` under `|u_k| <= command_bound`: `max(0, 1 - 2 * g * command_bound)`.
+///
+/// Under `v_3 = 0 <=> u_2 = -(u_0 + u_1)`, `x_3 = g * (2 * u_0 + u_1)` with
+/// `2 * u_0 + u_1 in [-2 * U, 2 * U]` (attained at `(U, 0, -U)`).
+pub fn rest_terminal_error_lb_single(gain: Ratio, command_bound: Ratio) -> Result<Ratio, RatError> {
+    let two_u = rat_add(command_bound, command_bound)?;
+    let max_x3 = rat_mul(gain, two_u)?;
+    let err = rat_sub(Ratio::one(), max_x3)?;
+    Ok(err.max(Ratio::zero()))
+}
+
+/// Exact infimum lower bound on worst-case rest-terminal (`v_3 = 0`) position error `|x_3 - 1|`
+/// (in m) for a fixed two-gain subgame `{gain_a, gain_b}` at a single point
+/// `(command_bound, reading_error, packet_arrival_time, merge_observations)`.
+///
+/// - When `gain_a == gain_b`, reduces to [`rest_terminal_error_lb_single`].
+/// - When observations are merged, packets arrive after tick 1 (`t_arr > 1`), or no admissible
+///   probe separates the pair (`(g_b - g_a) * U <= 2 * eps`), every causal policy must share
+///   `(u_0, u_1)` across both worlds, giving `max((g_b - g_a) / (g_a + g_b), 1 - 2 * g_a * U)`.
+/// - Otherwise (`0 <= p_sep = 2 * eps / (g_b - g_a) < U`), compares the best aliasing probe
+///   `|p| <= p_sep` (`max((g_b - g_a) / (g_a + g_b), 1 - g_a * (U + p_sep))`) against the infimum
+///   over strictly separating probes `p in (p_sep, U]`:
+///   `E_sep(p) = max(0, 1 - g_a * (p + U), g_b * (2 * p - U) - 1)`, minimized on `[p_sep, U]` at
+///   `p_clamp = clamp((2 + (g_b - g_a) * U) / (g_a + 2 * g_b), p_sep, U)`.
+///   Negative separating probes `p in [-U, -p_sep)` never improve on `min(lb_alias, lb_sep)`.
+pub fn rest_terminal_error_lb_pair(
+    gain_a: Ratio,
+    gain_b: Ratio,
+    command_bound: Ratio,
+    reading_error: Ratio,
+    packet_arrival_time: Ratio,
+    merge_observations: bool,
+) -> Result<Ratio, RatError> {
+    if gain_a == gain_b {
+        return rest_terminal_error_lb_single(gain_a, command_bound);
+    }
+    let (ga, gb) = if gain_a < gain_b {
+        (gain_a, gain_b)
+    } else {
+        (gain_b, gain_a)
+    };
+    let dg = rat_sub(gb, ga)?;
+    let sum_g = rat_add(ga, gb)?;
+    let shared_unconstrained = rat_div(dg, sum_g)?;
+
+    let two_eps = rat_add(reading_error, reading_error)?;
+    let max_sep_lhs = rat_mul(dg, command_bound)?;
+    if merge_observations || packet_arrival_time > Ratio::one() || max_sep_lhs <= two_eps {
+        let two_u = rat_add(command_bound, command_bound)?;
+        let cap_lb = rat_sub(Ratio::one(), rat_mul(ga, two_u)?)?;
+        return Ok(shared_unconstrained.max(cap_lb));
+    }
+
+    // Strictly separating approximate probes exist: `0 <= p_sep = 2 * eps / (gb - ga) < U`.
+    let p_sep = rat_div(two_eps, dg)?;
+
+    // Best aliasing probe `|p| <= p_sep`: shared `s in [-(U + p_sep), U + p_sep]`.
+    let s_alias_max = rat_add(command_bound, p_sep)?;
+    let alias_cap_lb = rat_sub(Ratio::one(), rat_mul(ga, s_alias_max)?)?;
+    let lb_alias = shared_unconstrained.max(alias_cap_lb);
+
+    // Infimum over strictly separating probes `p in (p_sep, U]`:
+    // `E_sep(p) = max(0, 1 - ga * (p + U), gb * (2 * p - U) - 1)`.
+    let two = Ratio::from_int(2);
+    let p_star_num = rat_add(two, max_sep_lhs)?;
+    let p_star_den = rat_add(ga, rat_add(gb, gb)?)?;
+    let p_star = rat_div(p_star_num, p_star_den)?;
+    let p_clamp = p_star.max(p_sep).min(command_bound);
+
+    let f_dec = rat_sub(Ratio::one(), rat_mul(ga, rat_add(p_clamp, command_bound)?)?)?;
+    let f_inc = rat_sub(
+        rat_mul(gb, rat_sub(rat_add(p_clamp, p_clamp)?, command_bound)?)?,
+        Ratio::one(),
+    )?;
+    let lb_sep = Ratio::zero().max(f_dec).max(f_inc);
+
+    Ok(lb_alias.min(lb_sep))
 }
 
 fn consume_step(steps_used: &mut usize, budget: Option<usize>) -> bool {
@@ -384,7 +466,7 @@ pub fn solve_docking_point(
         let mut trajectories = Vec::with_capacity(gains.len());
         for &(g, iv_opt) in &per_world_intervals {
             let Some(iv) = iv_opt else {
-                let lb = Ratio::one();
+                let lb = rest_terminal_error_lb_single(g, command_bound)?;
                 return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
                     reason: AliasReason::EmptyProbeIntersection,
                     gain_a: g,
@@ -396,7 +478,7 @@ pub fn solve_docking_point(
                     separation_residual: Ratio::zero(),
                     worst_case_position_error_lb_m: lb,
                     explanation: format!(
-                        "world gain {g} alone has no feasible three-tick command sequence within |u| <= {command_bound}"
+                        "world gain {g} alone has no exact three-tick docking sequence within |u| <= {command_bound}; at point (U={command_bound}, eps={reading_error}) rest-terminal position error is at least {lb} m"
                     ),
                 }));
             };
@@ -427,10 +509,22 @@ pub fn solve_docking_point(
         let Some(iv) = iv_opt else {
             let other = gains.iter().copied().find(|&x| x != g).unwrap_or(g);
             let (ga, gb) = if g <= other { (g, other) } else { (other, g) };
-            let lb = if ga == gb {
-                Ratio::one()
+            let lb = rest_terminal_error_lb_pair(
+                ga,
+                gb,
+                command_bound,
+                reading_error,
+                packet_arrival_time,
+                merge_observations,
+            )?;
+            let explanation = if ga == gb {
+                format!(
+                    "world gain {g} has no exact three-tick docking sequence within |u| <= {command_bound}; at point (U={command_bound}, eps={reading_error}) rest-terminal position error is at least {lb} m"
+                )
             } else {
-                position_error_lower_bound(ga, gb)?
+                format!(
+                    "world gain {g} has no exact three-tick docking probe within |u| <= {command_bound}; for selected pair ({ga}, {gb}) at point (U={command_bound}, eps={reading_error}) rest-terminal position error infimum is {lb} m"
+                )
             };
             return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
                 reason: AliasReason::EmptyProbeIntersection,
@@ -442,9 +536,7 @@ pub fn solve_docking_point(
                 reading_interval_b: [Ratio::zero(), Ratio::zero()],
                 separation_residual: Ratio::zero(),
                 worst_case_position_error_lb_m: lb,
-                explanation: format!(
-                    "world gain {g} has no feasible probe command within |u| <= {command_bound}"
-                ),
+                explanation,
             }));
         };
         joint_probe_opt = match joint_probe_opt {
@@ -471,7 +563,14 @@ pub fn solve_docking_point(
                     } else {
                         (g, conflict_g)
                     };
-                    let lb = position_error_lower_bound(ga, gb)?;
+                    let lb = rest_terminal_error_lb_pair(
+                        ga,
+                        gb,
+                        command_bound,
+                        reading_error,
+                        packet_arrival_time,
+                        merge_observations,
+                    )?;
                     return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
                         reason: AliasReason::EmptyProbeIntersection,
                         gain_a: ga,
@@ -483,7 +582,7 @@ pub fn solve_docking_point(
                         separation_residual: Ratio::zero(),
                         worst_case_position_error_lb_m: lb,
                         explanation: format!(
-                            "no shared probe u_0 satisfies |u_k| <= {command_bound} simultaneously for gains {ga} and {gb}"
+                            "no shared exact-docking probe u_0 satisfies |u_k| <= {command_bound} simultaneously for gains {ga} and {gb}; for selected pair ({ga}, {gb}) at point (U={command_bound}, eps={reading_error}) rest-terminal position error infimum is {lb} m"
                         ),
                     }));
                 }
@@ -567,14 +666,21 @@ pub fn solve_docking_point(
             let rb = [rat_sub(vb, reading_error)?, rat_add(vb, reading_error)?];
             (ra, rb, rat_midpoint(va, vb)?)
         };
-        let lb = position_error_lower_bound(tight_a, tight_b)?;
+        let lb = rest_terminal_error_lb_pair(
+            tight_a,
+            tight_b,
+            command_bound,
+            reading_error,
+            packet_arrival_time,
+            merge_observations,
+        )?;
         let explanation = if merge_observations {
             format!(
-                "merged observations erase the velocity distinction between gains {tight_a} and {tight_b}; worst-case terminal position error is at least {lb} m"
+                "merged observations erase the velocity distinction between gains {tight_a} and {tight_b}; for selected pair ({tight_a}, {tight_b}) at point (U={command_bound}, eps={reading_error}) worst-case rest-terminal position error is at least {lb} m"
             )
         } else {
             format!(
-                "packet arrives at t={packet_arrival_time} > 1 (after decision 1), so gains {tight_a} and {tight_b} share identical pre-decision-1 histories and cannot both satisfy 2*u_0 + u_1 = 1/g (position error >= {lb} m)"
+                "packet arrives at t={packet_arrival_time} > 1 (after decision 1), so gains {tight_a} and {tight_b} share identical pre-decision-1 histories and cannot both satisfy 2*u_0 + u_1 = 1/g; for selected pair ({tight_a}, {tight_b}) at point (U={command_bound}, eps={reading_error}) worst-case rest-terminal position error is at least {lb} m"
             )
         };
         return Ok(DockingPointVerdict::Excluded(DockingAliasRefutation {
@@ -621,9 +727,16 @@ pub fn solve_docking_point(
         let overlap_lo = ra[0].max(rb[0]);
         let overlap_hi = ra[1].min(rb[1]);
         let shared = rat_midpoint(overlap_lo, overlap_hi)?;
-        let lb = position_error_lower_bound(tight_a, tight_b)?;
+        let lb = rest_terminal_error_lb_pair(
+            tight_a,
+            tight_b,
+            command_bound,
+            reading_error,
+            packet_arrival_time,
+            merge_observations,
+        )?;
         let explanation = format!(
-            "gains {tight_a} and {tight_b} alias at error radius {reading_error} across every feasible probe in {}: at probe {max_probe_pt} reading {shared} lies in both [{}, {}] and [{}, {}] (separation residual {residual} <= 0; terminal position error >= {lb} m)",
+            "gains {tight_a} and {tight_b} alias at error radius {reading_error} across every exact-docking probe in {}: at probe {max_probe_pt} reading {shared} lies in both [{}, {}] and [{}, {}] (separation residual {residual} <= 0; for selected pair ({tight_a}, {tight_b}) at point (U={command_bound}, eps={reading_error}) rest-terminal position error infimum is {lb} m)",
             joint_probe.bracket_string(),
             ra[0],
             ra[1],
@@ -793,18 +906,29 @@ pub fn solve_docking_family(
     gains.sort();
     gains.dedup();
 
-    let push_cell = |cell: DockingCell,
+    let push_cell = |mut cell: DockingCell,
                      inc: &mut Vec<DockingCell>,
                      exc: &mut Vec<DockingCell>,
                      und: &mut Vec<DockingCell>,
-                     exhausted: &mut bool| match &cell.verdict {
-        DockingPointVerdict::Included(_) | DockingPointVerdict::IncludedPerWorld(_) => {
-            inc.push(cell);
+                     exhausted: &mut bool| {
+        if !cell.interval.is_point()
+            && let DockingPointVerdict::Excluded(refut) = &mut cell.verdict
+        {
+            let _ = write!(
+                refut.explanation,
+                " (representative point only, not a uniform numeric bound across {})",
+                cell.interval.bracket_string()
+            );
         }
-        DockingPointVerdict::Excluded(_) => exc.push(cell),
-        DockingPointVerdict::Undecided { .. } => {
-            *exhausted = true;
-            und.push(cell);
+        match &cell.verdict {
+            DockingPointVerdict::Included(_) | DockingPointVerdict::IncludedPerWorld(_) => {
+                inc.push(cell);
+            }
+            DockingPointVerdict::Excluded(_) => exc.push(cell),
+            DockingPointVerdict::Undecided { .. } => {
+                *exhausted = true;
+                und.push(cell);
+            }
         }
     };
 

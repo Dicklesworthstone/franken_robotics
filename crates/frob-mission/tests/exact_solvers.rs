@@ -17,7 +17,8 @@ use frob_mission::doc::{
 use frob_mission::docking::{
     AliasReason, DockingPointVerdict, TwoBranchThreshold, exact_command_bound_threshold,
     exact_commands_for_gain, exact_docking_error_threshold, replay_three_ticks,
-    solve_docking_family, solve_docking_point, verify_emitted_policy,
+    rest_terminal_error_lb_pair, rest_terminal_error_lb_single, solve_docking_family,
+    solve_docking_point, verify_emitted_policy,
 };
 use frob_mission::rat::{
     RatInterval, rat_abs, rat_add, rat_div, rat_inv, rat_mul, rat_neg, rat_sub,
@@ -144,6 +145,7 @@ fn docking_known_answers_ka023_025_026_036_098_099_103_105_205() {
     };
     assert_eq!(r25.reason, AliasReason::LatePacket);
     assert_eq!((r25.gain_a, r25.gain_b), (q(1, 1), q(2, 1)));
+    assert_eq!(r25.worst_case_position_error_lb_m, q(1, 3));
 
     // KA-098 & KA-105: Reversed quantifiers on late packet (`forall worlds exists policy`)
     // flips answer to INCLUDED (F(V) strict subset of intersection of F({w})), and echo differs!
@@ -180,6 +182,7 @@ fn docking_known_answers_ka023_025_026_036_098_099_103_105_205() {
     assert_eq!(r99.separation_residual, Ratio::zero());
     assert_eq!(r99.witness_probe, q(5, 8));
     assert_eq!(r99.shared_reading, q(15, 16));
+    assert_eq!(r99.worst_case_position_error_lb_m, Ratio::zero());
 
     // Range split across eps in [0, 1/2] splits cleanly at open/closed boundary 5/16.
     let mut range_spec = DockingSpec::default_fixture();
@@ -192,6 +195,15 @@ fn docking_known_answers_ka023_025_026_036_098_099_103_105_205() {
     assert!(!split.included[0].interval.hi_closed);
     assert_eq!(split.excluded[0].interval.lo, q(5, 16));
     assert!(split.excluded[0].interval.lo_closed);
+    let DockingPointVerdict::Excluded(r_split) = &split.excluded[0].verdict else {
+        panic!("expected excluded cell on [5/16, 1/2]");
+    };
+    assert_eq!(r_split.worst_case_position_error_lb_m, Ratio::zero());
+    assert!(
+        r_split.explanation.contains("representative point only"),
+        "range cell explanation must scope numeric bound to representative point: {}",
+        r_split.explanation
+    );
 
     // KA-103: Polarity on eps < (U + 1/2)/4.
     let check_dock = |u: Ratio, eps: Ratio| -> bool {
@@ -237,6 +249,346 @@ fn docking_negative_control_merged_observations_makes_docking_impossible() {
         panic!("merged observations must exclude docking");
     };
     assert_eq!(refut.reason, AliasReason::MergedObservations);
+    assert_eq!(refut.worst_case_position_error_lb_m, q(1, 3));
+}
+
+fn best_rest_terminal_error_for_probe(
+    ga: Ratio,
+    gb: Ratio,
+    u: Ratio,
+    eps: Ratio,
+    t_arr: Ratio,
+    merged: bool,
+    p: Ratio,
+) -> Ratio {
+    let neg_u = rat_neg(u).unwrap();
+    let u1_lo = neg_u.max(rat_sub(neg_u, p).unwrap());
+    let u1_hi = u.min(rat_sub(u, p).unwrap());
+    let dg = rat_sub(gb, ga).unwrap();
+    let two_eps = rat_add(eps, eps).unwrap();
+    let separates =
+        !merged && t_arr <= Ratio::one() && rat_mul(dg, rat_abs(p).unwrap()).unwrap() > two_eps;
+    let two_p = rat_add(p, p).unwrap();
+    if separates {
+        let mut worst = Ratio::zero();
+        for g in [ga, gb] {
+            let u1_ideal = rat_sub(rat_inv(g).unwrap(), two_p).unwrap();
+            let u1 = u1_ideal.max(u1_lo).min(u1_hi);
+            let u2 = rat_neg(rat_add(p, u1).unwrap()).unwrap();
+            let (x3, v3) = replay_three_ticks(g, &[p, u1, u2]).unwrap();
+            assert_eq!(v3, Ratio::zero());
+            let err = rat_abs(rat_sub(x3, Ratio::one()).unwrap()).unwrap();
+            worst = worst.max(err);
+        }
+        worst
+    } else {
+        let s_star = rat_div(q(2, 1), rat_add(ga, gb).unwrap()).unwrap();
+        let u1_ideal = rat_sub(s_star, two_p).unwrap();
+        let u1 = u1_ideal.max(u1_lo).min(u1_hi);
+        let u2 = rat_neg(rat_add(p, u1).unwrap()).unwrap();
+        let (xa, va) = replay_three_ticks(ga, &[p, u1, u2]).unwrap();
+        let (xb, vb) = replay_three_ticks(gb, &[p, u1, u2]).unwrap();
+        assert_eq!(va, Ratio::zero());
+        assert_eq!(vb, Ratio::zero());
+        rat_abs(rat_sub(xa, Ratio::one()).unwrap())
+            .unwrap()
+            .max(rat_abs(rat_sub(xb, Ratio::one()).unwrap()).unwrap())
+    }
+}
+
+#[test]
+fn docking_excluded_rest_terminal_error_bounds_and_constructive_counterexamples() {
+    // 1. Single-world & reversed-quantifier empty interval: g=3/4, U=1/2.
+    // Controls (1/2, 0, -1/2) attain x3=3/4, v3=0 -> error 1/4 (never hard-coded 1).
+    let single_cmds = [q(1, 2), q(0, 1), q(-1, 2)];
+    assert!(single_cmds.iter().all(|&c| rat_abs(c).unwrap() <= q(1, 2)));
+    assert_eq!(
+        replay_three_ticks(q(3, 4), &single_cmds).unwrap(),
+        (q(3, 4), q(0, 1))
+    );
+    assert_eq!(
+        rest_terminal_error_lb_single(q(3, 4), q(1, 2)).unwrap(),
+        q(1, 4)
+    );
+    assert_eq!(
+        rest_terminal_error_lb_single(q(1, 1), q(0, 1)).unwrap(),
+        q(1, 1)
+    );
+    assert_eq!(
+        rest_terminal_error_lb_single(q(1, 1), q(3, 4)).unwrap(),
+        q(0, 1)
+    );
+
+    for (gains, quantifiers) in [
+        (vec![q(3, 4)], QuantifierOrder::JointForAllWorlds),
+        (vec![q(3, 4)], QuantifierOrder::PerWorldExists),
+        (vec![q(3, 4), q(2, 1)], QuantifierOrder::PerWorldExists),
+    ] {
+        let mut steps = 0;
+        let v = solve_docking_point(
+            &gains,
+            q(1, 2),
+            q(0, 1),
+            q(1, 1),
+            false,
+            quantifiers,
+            &mut steps,
+            None,
+        )
+        .unwrap();
+        let DockingPointVerdict::Excluded(refut) = v else {
+            panic!("expected excluded verdict for {gains:?} under {quantifiers:?}");
+        };
+        assert_eq!(refut.reason, AliasReason::EmptyProbeIntersection);
+        assert_eq!(refut.worst_case_position_error_lb_m, q(1, 4));
+    }
+
+    // 2. KA-099 constructive separating counterexample: G={1,2}, U=3/4, eps=5/16, on-time.
+    // Exact docking is strictly excluded, yet p=41/64 strictly separates and reaches rest with
+    // error 1/16 < 1/3; p -> (5/8)+ drives the rest-terminal error infimum to 0 without attaining 0.
+    let p99 = q(41, 64);
+    let c99_g1 = [p99, q(-9, 32), q(-23, 64)];
+    let c99_g2 = [p99, q(-3, 4), q(7, 64)];
+    assert!(c99_g1.iter().all(|&c| rat_abs(c).unwrap() <= q(3, 4)));
+    assert!(c99_g2.iter().all(|&c| rat_abs(c).unwrap() <= q(3, 4)));
+    assert!(
+        rat_add(rat_mul(q(1, 1), p99).unwrap(), q(5, 16)).unwrap()
+            < rat_sub(rat_mul(q(2, 1), p99).unwrap(), q(5, 16)).unwrap()
+    );
+    assert_eq!(
+        replay_three_ticks(q(1, 1), &c99_g1).unwrap(),
+        (q(1, 1), q(0, 1))
+    );
+    assert_eq!(
+        replay_three_ticks(q(2, 1), &c99_g2).unwrap(),
+        (q(17, 16), q(0, 1))
+    );
+    for denom in [64_i128, 256, 1024] {
+        let p_seq = rat_add(q(5, 8), q(1, denom)).unwrap();
+        let err = best_rest_terminal_error_for_probe(
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(5, 16),
+            q(1, 1),
+            false,
+            p_seq,
+        );
+        assert_eq!(err, q(4, denom));
+    }
+
+    // 3. Empty probe intersection with strictly separating probes:
+    // (a) Single gain empty + second gain: {1/2, 4}, U=1/2, eps=0 -> 9/17 < 7/9 via p=15/34.
+    let p_e1 = q(15, 34);
+    let c_e1_a = [p_e1, q(1, 17), q(-1, 2)];
+    let c_e1_b = [p_e1, q(-1, 2), q(1, 17)];
+    assert!(c_e1_a.iter().all(|&c| rat_abs(c).unwrap() <= q(1, 2)));
+    assert!(c_e1_b.iter().all(|&c| rat_abs(c).unwrap() <= q(1, 2)));
+    assert_eq!(
+        replay_three_ticks(q(1, 2), &c_e1_a).unwrap(),
+        (q(8, 17), q(0, 1))
+    );
+    assert_eq!(
+        replay_three_ticks(q(4, 1), &c_e1_b).unwrap(),
+        (q(26, 17), q(0, 1))
+    );
+    let mut s = 0;
+    let v_e1 = solve_docking_point(
+        &[q(1, 2), q(4, 1)],
+        q(1, 2),
+        q(0, 1),
+        q(1, 1),
+        false,
+        QuantifierOrder::JointForAllWorlds,
+        &mut s,
+        None,
+    )
+    .unwrap();
+    let DockingPointVerdict::Excluded(r_e1) = v_e1 else {
+        panic!("expected excluded for {{1/2, 4}}, U=1/2");
+    };
+    assert_eq!(r_e1.reason, AliasReason::EmptyProbeIntersection);
+    assert_eq!(r_e1.worst_case_position_error_lb_m, q(9, 17));
+
+    // (b) Both per-world intervals nonempty yet disjoint: {1, 4}, U=1/2, eps=0 -> 1/9 < 3/5 via p=7/18.
+    let p_e2 = q(7, 18);
+    let c_e2_a = [p_e2, q(1, 9), q(-1, 2)];
+    let c_e2_b = [p_e2, q(-1, 2), q(1, 9)];
+    assert!(c_e2_a.iter().all(|&c| rat_abs(c).unwrap() <= q(1, 2)));
+    assert!(c_e2_b.iter().all(|&c| rat_abs(c).unwrap() <= q(1, 2)));
+    assert_eq!(
+        replay_three_ticks(q(1, 1), &c_e2_a).unwrap(),
+        (q(8, 9), q(0, 1))
+    );
+    assert_eq!(
+        replay_three_ticks(q(4, 1), &c_e2_b).unwrap(),
+        (q(10, 9), q(0, 1))
+    );
+    let v_e2 = solve_docking_point(
+        &[q(1, 1), q(4, 1)],
+        q(1, 2),
+        q(0, 1),
+        q(1, 1),
+        false,
+        QuantifierOrder::JointForAllWorlds,
+        &mut s,
+        None,
+    )
+    .unwrap();
+    let DockingPointVerdict::Excluded(r_e2) = v_e2 else {
+        panic!("expected excluded for {{1, 4}}, U=1/2");
+    };
+    assert_eq!(r_e2.reason, AliasReason::EmptyProbeIntersection);
+    assert_eq!(r_e2.worst_case_position_error_lb_m, q(1, 9));
+
+    // (c) Empty probe intersection under late packet, merged channel, or all-alias eps=1 -> 7/9.
+    for (eps, arr, merged) in [
+        (q(0, 1), q(2, 1), false),
+        (q(0, 1), q(1, 1), true),
+        (q(1, 1), q(1, 1), false),
+    ] {
+        let v = solve_docking_point(
+            &[q(1, 2), q(4, 1)],
+            q(1, 2),
+            eps,
+            arr,
+            merged,
+            QuantifierOrder::JointForAllWorlds,
+            &mut s,
+            None,
+        )
+        .unwrap();
+        let DockingPointVerdict::Excluded(r) = v else {
+            panic!("expected excluded");
+        };
+        assert_eq!(r.worst_case_position_error_lb_m, q(7, 9));
+    }
+
+    // 4. Separating vs all-alias threshold sides, alias-beats-separating crossover, and cap-binding.
+    // At {1, 2}, U=3/4, eps=23/64: p_sep=23/32 < 3/4 separates with error >= 3/8, yet aliasing
+    // controls (0, 2/3, -2/3) attain 1/3 < 3/8!
+    let alias_cmds = [q(0, 1), q(2, 3), q(-2, 3)];
+    assert!(alias_cmds.iter().all(|&c| rat_abs(c).unwrap() <= q(3, 4)));
+    assert_eq!(
+        replay_three_ticks(q(1, 1), &alias_cmds).unwrap(),
+        (q(2, 3), q(0, 1))
+    );
+    assert_eq!(
+        replay_three_ticks(q(2, 1), &alias_cmds).unwrap(),
+        (q(4, 3), q(0, 1))
+    );
+
+    let pair_table: [(Ratio, Ratio, Ratio, Ratio, Ratio, bool, Ratio); 10] = [
+        // KA-099 strict boundary (separating infimum 0)
+        (q(1, 1), q(2, 1), q(3, 4), q(5, 16), q(1, 1), false, q(0, 1)),
+        // Separating beats alias (1/4 < 1/3)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(11, 32),
+            q(1, 1),
+            false,
+            q(1, 4),
+        ),
+        // Exact crossover tie (1/3 == 1/3)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(17, 48),
+            q(1, 1),
+            false,
+            q(1, 3),
+        ),
+        // Separating exists (3/8) but alias beats it (1/3 < 3/8)
+        (
+            q(1, 1),
+            q(2, 1),
+            q(3, 4),
+            q(23, 64),
+            q(1, 1),
+            false,
+            q(1, 3),
+        ),
+        // Exact all-alias boundary (dg*U == 2*eps)
+        (q(1, 1), q(2, 1), q(3, 4), q(3, 8), q(1, 1), false, q(1, 3)),
+        // Strictly all-alias (dg*U < 2*eps)
+        (q(1, 1), q(2, 1), q(3, 4), q(1, 2), q(1, 1), false, q(1, 3)),
+        // Cap-binding all-alias late/merged/on-time: {1/4, 1/2}, U=1/2 -> 1 - 2*(1/4)*(1/2) = 3/4 > 1/3
+        (q(1, 4), q(1, 2), q(1, 2), q(0, 1), q(3, 1), false, q(3, 4)),
+        (q(1, 4), q(1, 2), q(1, 2), q(0, 1), q(1, 1), true, q(3, 4)),
+        (q(1, 4), q(1, 2), q(1, 2), q(1, 16), q(1, 1), false, q(3, 4)),
+        // Single-empty + large gain: {3/4, 4}, U=1/2, eps=0 -> 11/35 > 1/4
+        (
+            q(3, 4),
+            q(4, 1),
+            q(1, 2),
+            q(0, 1),
+            q(1, 1),
+            false,
+            q(11, 35),
+        ),
+    ];
+    for (ga, gb, u, eps, arr, merged, expected_lb) in pair_table {
+        let computed = rest_terminal_error_lb_pair(ga, gb, u, eps, arr, merged).unwrap();
+        assert_eq!(
+            computed, expected_lb,
+            "pair LB mismatch for ({ga}, {gb}), U={u}, eps={eps}, arr={arr}, merged={merged}"
+        );
+        let v = solve_docking_point(
+            &[ga, gb],
+            u,
+            eps,
+            arr,
+            merged,
+            QuantifierOrder::JointForAllWorlds,
+            &mut s,
+            None,
+        )
+        .unwrap();
+        let DockingPointVerdict::Excluded(r) = v else {
+            panic!(
+                "expected excluded for ({ga}, {gb}), U={u}, eps={eps}, arr={arr}, merged={merged}"
+            );
+        };
+        assert_eq!(r.worst_case_position_error_lb_m, expected_lb);
+
+        // Independent soundness check over a rational probe grid in [-U, U].
+        for k in -16_i128..=16 {
+            let p = rat_mul(u, q(k, 16)).unwrap();
+            let err = best_rest_terminal_error_for_probe(ga, gb, u, eps, arr, merged, p);
+            assert!(
+                err >= expected_lb,
+                "probe {p} beat claimed LB {expected_lb} with {err} on ({ga}, {gb}), U={u}, eps={eps}"
+            );
+        }
+    }
+
+    // 5. Open upper command_bound range [1/2, 2/3) on {3/4, 1}, eps=0:
+    // representative U=7/12 has exact LB 1/8, while interior U=11/18 has smaller LB 1/12,
+    // so explanation must explicitly scope the numeric bound to the representative point.
+    let mut u_range = DockingSpec::default_fixture();
+    u_range.gains = vec![q(3, 4), q(1, 1)];
+    u_range.command_bound = ParamRange::new(q(1, 2), q(3, 4), "/u").unwrap();
+    u_range.reading_error = ParamRange::point(q(0, 1));
+    let u_res = solve_docking_family(&u_range, QuantifierOrder::JointForAllWorlds, None).unwrap();
+    assert_eq!(u_res.excluded.len(), 1);
+    assert_eq!(u_res.excluded[0].representative_u, q(7, 12));
+    let DockingPointVerdict::Excluded(r_ur) = &u_res.excluded[0].verdict else {
+        panic!("expected excluded cell on [1/2, 2/3)");
+    };
+    assert_eq!(r_ur.worst_case_position_error_lb_m, q(1, 8));
+    assert_eq!(
+        rest_terminal_error_lb_pair(q(3, 4), q(1, 1), q(11, 18), q(0, 1), q(1, 1), false).unwrap(),
+        q(1, 12)
+    );
+    assert!(
+        r_ur.explanation.contains("representative point only")
+            && r_ur.explanation.contains("[1/2, 2/3)"),
+        "range cell explanation must disclaim uniformity over [1/2, 2/3): {}",
+        r_ur.explanation
+    );
 }
 
 #[test]

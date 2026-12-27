@@ -94,11 +94,19 @@ The Unitree G1 is drawn from Unitree’s own description of it: `g1_29dof_rev_1_
 
 The worker uses `empiricearth/badas-3.0@3.10.0`. The site installer verifies the 42 original FP32 graphs, then packs the six large matrices in each of the 40 encoder layers into K-axis grouped asymmetric 7-bit weights (group size 128, FP16 min and scale) and compresses `stem.onnx` and `heads.onnx` with per-channel uint8 `DequantizeLinear` (schema `frob.badas.webgpu/3`, 935,740,312 graph bytes across 42 parts). All LayerNorms, biases, 3D RoPE, FlashAttention-2, exact GELU, residuals, stem and heads execute in FP32 precision.
 
-The Pure-WGSL encoder (`web/static/kitchen/badas_wgsl_engine.mjs`) keeps all 40 layers resident on a dedicated WebGPU device, automatically uses hardware 8×8×8 FP32 `subgroup_matrix` kernels where supported (falling back to portable WebGPU 1.0 tiled FP32 kernels otherwise), yields every 5 layers to keep 3D rendering fluid, and sizes activation scratch for single-camera realtime mode (`B=1`, 147 MiB scratch) or multi-camera lockstep batches (`B<=4`). On 64 archived Chrome WebGPU clips (`verify_badas_quantization.mjs --check-cache`), `wgsl-q7a128-f32` matched FP32 on 64/64 (100.0%) trajectory modes, 63/64 (98.44%) joint mode + risk-band decisions (7.46 mm mean selected-path displacement over 6.4 s, 0 missed visual brakes out of 139), cold-loaded in 2.84 s (1.48 s warm Cache Storage reload), and ran at 638.7 ms warm median per clip. On 24 fresh world-safety motion clips (`--check-motion`), it matched FP32 on 24/24 (100.0%) mode and risk decisions (0 missed visual brakes out of 72) with 0.3935 m mean 6.4 s displacement error against executed motion versus 0.3924 m for FP32 (+0.27%, `withinFivePercent: true`; 0.3519 m constant body twist). Schema `frob.badas.webgpu/2` (`badas_encoder.mjs`) and `frob.badas.webgpu/1` (FP32 reference) remain supported in the worker.
+The Pure-WGSL encoder (`web/static/kitchen/badas_wgsl_engine.mjs`) keeps all 40 layers resident on a dedicated WebGPU device, automatically uses hardware 8×8×8 FP32 `subgroup_matrix` kernels where supported (falling back to portable WebGPU 1.0 tiled FP32 kernels otherwise), yields every 5 layers to keep 3D rendering fluid, and sizes activation scratch for single-camera realtime mode (`B=1`, 147 MiB scratch) or multi-camera lockstep batches (`B<=4`). Schema `frob.badas.webgpu/2` (`badas_encoder.mjs`) and `frob.badas.webgpu/1` (FP32 reference) remain supported in the worker.
+
+The corrected FP16 scale and minimum conversion changes the compact manifest to `a17eb567…`. A paired Chrome WebGPU replay on loopback compared this export with FP32 in separate fresh contexts. On 64 archived clips (`verify_badas_quantization.mjs --check-cache`), FP32 and Q7 took 35.95 s and 8.73 s to load, respectively. Median warm inference took 10.12 s and 1.00 s. Q7 reloaded from Cache Storage in 2.23 s without transferring weights and fetched only layer 2 after a one-byte corruption.
+
+Both workers chose the same trajectory mode on all 64 clips and the same risk band on 63 (98.44% joint agreement). Selected paths differed by 7.30 mm on average over 6.4 s. Q7 retained all 139 FP32 visual brake requests. On the one divergent clip, risk rose from 0.629 to 0.657 across the 0.65 threshold, adding 63 brake steps.
+
+On 24 further simulator clips with recorded future motion (`--check-motion`), Q7 matched all mode and risk decisions, retained all 72 FP32 brake requests and added two steps. Mean displacement error over 6.4 s was 0.3940 m for Q7 and 0.3924 m for FP32 (+0.41%). Constant body twist scored 0.3519 m on the same clips.
 
 The first site build still needs the 4.11 GB reference. Set `FROB_BROWSER_CHECKPOINT_DIR` to the directory containing its pinned `manifest.json` and parts to work offline with runtime and license files already cached. The installer caches the compact release separately. `?badas=fp32` selects the reference in the browser. Existing `?evaluation=lockstep` URLs also use FP32. Use `?evaluation=lockstep&badas=webgpu` for the compact model on the same clock.
 
 To reproduce the compact export separately, install the web dependencies and run `node tools/kitchen_demo/quantize_browser_badas.mjs --source "$FP32_DIR" --out "$COMPACT_DIR"` from the repository root. The output directory must be new. The default `--schema frob.badas.webgpu/3 --bits 7 --block 128` reproduces the manifest digest pinned in `web/src/kitchen/weighted_camera.ts`.
+
+To check the application pin without using a cached compact model or writing another export, run `KITCHEN_COMPACT_TEST_SOURCE="$FP32_DIR" bun test web/src/weighted_camera.test.ts -t 'fresh FP32 export'` from the repository root. It repacks the reference and checks the manifest digest, precision, graph bytes and complete installed size.
 
 The local BADAS worker takes 16 onboard RGB frames at 8 Hz of simulation time from each robot. At the final exposure it supplies that body's measured planar speed to BADAS with `speed_source="sensor"`. BADAS uses the current speed to integrate and rank six candidate paths. Each 100 ms interval of the selected mode supplies longitudinal acceleration and signed curvature. The kitchen controller uses the interval corresponding to the current simulation time, computes its forward-speed and heading references, and applies the robot's speed and contact limits. The road-trained trajectory head describes forward motion along a curve. Independent lateral translation and rotation in place are outside its motion model.
 
@@ -124,25 +132,25 @@ For recordings made with `capture_eye_trajectory.mjs --world-safety`, add `--che
 
 To score the full schedule in one comparison, use `--check-patrol` with one `--capture` per robot and seed. This runs the motion checks with one four-clip batch per file. Before inference it checks all 27 runs for missing or repeated windows, changes to the world or camera, and signs that the robot used a forecast during the observation. The output includes agreement per robot and the overall score.
 
-We recorded the [seeded patrol schedule](../tools/kitchen_demo/badas_baseline_plan_seeded_v3.json) again with the current kitchen. Optimus, G1 and the arm dog each ran nine seeds. Each run supplied four distinct clips ending at ticks 124, 396, 668 and 940. The 108 windows included 81 straight segments, 14 lateral movements, 10 turns and 3 stationary periods. The first batch covered Optimus on seed 1, the arm dog on 8 and G1 on 17. For the remaining runs we took eight runs at a time in seed order, with Optimus, the arm dog and G1 in that order within a seed.
+We replayed the [seeded patrol schedule](../tools/kitchen_demo/badas_baseline_plan_seeded_v3.json) with the compact export pinned above. Optimus, G1 and the arm dog each ran nine seeds. Each recording supplied four distinct clips ending at ticks 124, 396, 668 and 940. The 108 windows included 81 straight segments, 14 lateral movements, 10 turns and 3 stationary periods.
 
-Headless Chrome 159 on an Apple M5 Ultra ran FP32 first and the compact model second, each in a fresh browser context. The table reports median startup and first prediction times across four batches and the median of 104 subsequent predictions per model. The server ran on loopback. Internet bandwidth affects download time, and live rendering competes for the GPU.
+Headless Chrome 159 on an Apple M5 Ultra ran FP32 first and the compact model second, each in a fresh browser context. Each model loaded once over loopback and made 108 predictions. The first two timings are single observations. The warm timing is the median of the remaining 107 predictions. Internet bandwidth affects download time, and live rendering competes for the GPU.
 
 | Measurement | FP32 | 7-bit weights |
 | --- | ---: | ---: |
-| Graph bytes fetched on first use | 4,114,094,731 | 987,501,302 |
-| Weight and graph requests | 204 | 45 |
-| Cold start to worker ready | 17.18 s | 4.37 s |
-| First prediction | 8.34 s | 1.03 s |
-| Subsequent prediction | 9.34 s | 0.78 s |
-| Mean displacement error over 6.4 s | 0.5332 m | 0.5325 m |
-| Mean endpoint error at 6.4 s | 1.088 m | 1.075 m |
+| Graph bytes fetched on first use | 4,114,094,731 | 935,740,312 |
+| Weight and graph requests | 204 | 42 |
+| Cold start to worker ready | 23.68 s | 7.86 s |
+| First prediction | 8.91 s | 1.73 s |
+| Subsequent prediction | 10.96 s | 1.25 s |
+| Mean displacement error over 6.4 s | 0.5332 m | 0.5412 m |
+| Mean endpoint error at 6.4 s | 1.088 m | 1.100 m |
 
-Constant body twist was closer to the executed motion, with 0.377 m mean error and 0.792 m mean endpoint error. The compact model matched the FP32 path choice and risk band on 104/108 patrol clips (96.3%). The first 12 clips alone missed the 95% target at 11/12. Each subsequent batch scored 31/32. Optimus and G1 each matched 35/36, and the arm dog matched 34/36.
+Constant body twist was closer to the executed motion, with 0.377 m mean error and 0.792 m mean endpoint error. Quantization increased mean displacement error by 1.50%. The compact model matched the FP32 path choice and risk band on 104/108 patrol clips (96.3%). Optimus matched on 35/36 clips and the arm dog on 36/36. G1 matched on 33/36 (91.7%), below the 95% target for that subset.
 
-The two models agreed on another 24/24 motion clips and 63/64 archived service and patrol clips. Across all 196 distinct clips they agreed on 191 path choices (97.4%) and all 196 risk bands. All five path changes occurred in the low-risk band. The largest change moved the selected path by 1.35 m on average, even though FP32 ranked its two leading modes at 21.42% and 21.31%.
+The two models also agreed on 24/24 motion clips and 63/64 archived service and patrol clips. Across all 196 distinct clips they agreed on 192 path choices, 195 risk bands and 191 paired decisions (97.4%). The largest path change moved the selected path by 1.35 m on average.
 
-Eight clips had risk above 0.65. At that risk the controller checks for nonpositive acceleration before applying the visual braking limit to a robot carrying nothing. Across the eight 64-step forecasts, the compact model retained 321 of 333 FP32 brake requests (96.4%) and added none. Acceleration crossed zero at 12 steps in three clips, including 10 consecutive steps starting 3.4 s into one quadruped forecast. These are differences in the predicted plans. Actual braking also depends on when a plan arrives, whether it is still current and what the robot carries. The replays establish neither closed-loop control benefit nor safety.
+Above 0.65 risk the controller checks for nonpositive acceleration before applying the visual braking limit to a robot carrying nothing. The compact model retained all 333 FP32 brake requests and added 67. One archived clip accounts for 63 of the additions. Its risk rose from 0.629 to 0.657, crossing the threshold. These are differences in the predicted plans. Actual braking also depends on when a plan arrives, whether it is still current and what the robot carries. The replays establish neither closed-loop control benefit nor safety.
 
 With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching on the active service fleet.
 

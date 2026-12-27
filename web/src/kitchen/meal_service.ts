@@ -770,7 +770,7 @@ export class KitchenMealService {
     this.servingGuestLandedKg += caught[bowl]!;
     // The gate is this share's own temperature as it left the hotel, not the dish's and not the bowl's earlier food.
     const drawnC = this.soupDraw.temperatureC;
-    if ((reading.heldKg <= epsilon && reading.airborneKg <= epsilon || (reading.tippedKg ?? 0) > 0 && caught[bowl]! > 0) &&
+    if ((reading.heldKg <= epsilon && reading.airborneKg <= epsilon || ordinal < 24 && (reading.tippedKg ?? 0) > 0 && caught[bowl]! > 0) &&
       this.familySoup[bowl]!.contentsKg + epsilon >= (1 + ordinal % 5) * target && drawnC >= hotHoldC &&
       this.servingGuestLandedKg > 0) {
       this.recordPortion("soup", ordinal, bowl, drawnC);

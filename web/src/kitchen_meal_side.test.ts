@@ -214,3 +214,18 @@ test("a declared cooked pan starts at the pass with paid-in food mass and zero c
   const inFlight=new LemonBroccoliSide(seaLevel);expect(inFlight.pickup("lemon-wash")).toBe(true);
   expect(()=>inFlight.stockPreparedPan(68)).toThrow();expect(inFlight.cargoKg("broccoli-stock")).toBe(recipe.broccoliKg);
 });
+
+test("cooling of an empty steel pass pan after all 25 portions are served does not latch hotHoldBreached", () => {
+  const side = new LemonBroccoliSide(seaLevel);
+  side.stockPreparedPan(68);
+  for (let i = 0; i < 25; i++) expect(side.servePortion(i)).toBe(true);
+  expect(side.panKg).toBe(0);
+  expect(side.stage).toBe("pass");
+  expect(side.hotHoldBreached).toBe(false);
+  // Empty steel pan cools below 135 °F while chef finishes returning the ladle prior to complete("broccoli-serve").
+  for (let t = 0; t < 180; t += 10) side.advance(10, { passHeatW: 250 });
+  expect(side.temperatureC).toBeLessThan(recipe.hotHoldC);
+  expect(side.hotHoldBreached).toBe(false);
+  expect(side.ready("broccoli-serve")).toBe(true);
+  expect(side.complete("broccoli-serve")).toBe(true);
+});

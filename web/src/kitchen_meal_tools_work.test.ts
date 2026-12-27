@@ -886,3 +886,54 @@ test("broccoli approach and scoop keep the planned rim-clearance pitch and clear
   expect(blockedTicks).toBe(0);
   expect(scoop1ClearedSkin).toBe(true);
 });
+
+test("MealToolsWork.observe() ignores non-finite frame timestamps and zeroes pan stockKg after 25 soup portions", async () => {
+  const p = await props();
+  const b = new KitchenMealService(stations, lab, "human", "minestrone", "pass");
+  const a: MealAssignment = { id: "serve", worker: "chef-line", station: "pass", phase: "collect", progress: 0 };
+  p.update(b);
+  const firstPlan = p.tools.plan(b, a)!;
+  expect(firstPlan.toolId).toBe("service-ladle");
+
+  const actor = new KitchenStaffCrew(rig);
+  const goal = { x: 5.5, y: 13.4, yaw: Math.PI / 2 };
+  actor.dispatch({
+    staff_id: a.worker, seq: 1, preset: "p50", at: goal, goal, activity: "prep", gesture: "touch",
+    work_point: { x: firstPlan.target.x, y: -firstPlan.target.z, z: firstPlan.target.y },
+  });
+  for (let i = 0; i < 60; i++) actor.step(1 / 30);
+  const frame = actor.frames()[0]!;
+  expect(frame.phase).toBe("working");
+
+  // Injecting a non-finite timestamp must not overwrite h.frame or poison priorTime.
+  expect(p.tools.observe(b, a, { ...frame, time_s: Number.POSITIVE_INFINITY })).toBe(false);
+  expect(p.tools.observe(b, a, { ...frame, time_s: Number.NaN })).toBe(false);
+  expect(p.tools["slots"]["service-ladle"].hold?.frame).toBeUndefined();
+
+  // Subsequent finite frame still advances normally (pickup -> lift when hand is at accepted ladle pose).
+  expect(p.tools.observe(b, a, frame)).toBe(false);
+  expect(p.tools["slots"]["service-ladle"].hold?.frame?.time_s).toBe(frame.time_s);
+
+  // During h.step === "pan" after 25 soup portions are served, observe() passes stockKg = 0 to ServingLadle
+  // so any residual soup left in a tilted pan cannot discharge unaccepted mass.
+  const b2 = new KitchenMealService(stations, lab, "human", "minestrone", "pass");
+  b2.assignments.set(a.worker, a);
+  for (let i = 0; i < 25; i++) expect(b2.servePortion("pasta", i)).toBe(true);
+  for (let i = 0; i < 25; i++) expect(b2.servePortion("soup", i)).toBe(true);
+  // Add a small residual amount in soup hotel and tilt the soup pan.
+  b2.soup.add(0.05, 0.15, 75);
+  p.update(b2);
+  const { source, bowls, obstructions, support } = p.tools["geometry"].soupServing(24);
+  source.quaternion.copy(new Quaternion().setFromAxisAngle(new Vector3(1, 0, -1).normalize(), 1.3));
+  source.updateMatrixWorld(true);
+  p.tools.reset();
+  const slot = p.tools["slots"]["service-ladle"];
+  slot.hold = { worker: a.worker, job: "serve", step: "pan", component: "soup", ordinal: 24, contactAt: -Infinity };
+  const { ServingPanAction } = await import("./kitchen/serving_pan");
+  const { bowlAperture } = await import("./kitchen/serving_ladle");
+  p.tools.pan = new ServingPanAction(source, bowls.map(bowlAperture), a.worker, stations.pass, support, obstructions);
+  p.tools.observe(b2, a, { ...frame, time_s: 1.0 });
+  p.tools.observe(b2, a, { ...frame, time_s: 1.05 });
+  expect(p.tools.soup.reading(24).tippedKg).toBe(0);
+  expect(p.tools.soup.reading(24).withdrawnKg).toBe(0);
+});

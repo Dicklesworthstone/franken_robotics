@@ -201,6 +201,7 @@ export class MealToolsWork {
     const s=this.state(b,a);if(!s)return null;
     const h=s.hold,hand=pinch(f),park=toThree(s.park);
     if(f.staff_id!==h.worker)return false;
+    if(!Number.isFinite(f.time_s))return h.step==="done";
     const p=toThree(s.accepted),near=(v:Vector3,r:number)=>hand.distanceTo(v)<=r;
     const priorTime=h.frame?.time_s;h.frame=f;
     if(h.step==="done")return true;
@@ -215,7 +216,7 @@ export class MealToolsWork {
       const ordinal=h.step==="pan"?Math.min(24,b.portionsServed("soup")):h.ordinal;
       const reading=this.soup.observe(f.time_s,ordinal,{
         held:near(p,0.022),dip:h.step==="scoop"&&b.soup.temperatureC>=60,withdraw:h.step==="lift-scoop"&&b.soup.temperatureC>=60,
-        floor:pan.floor,level:pan.surface??pan.floor,stockKg:b.soup.contentsKg,
+        floor:pan.floor,level:pan.surface??pan.floor,stockKg:b.portionsServed("soup")<25?b.soup.contentsKg:0,
       },b.dishes.map((d,i)=>(d?.pastaKg??0)+Math.max(0,(d?.soupKg??0)-this.soup.settledKgByBowl[i]!)));
       b.receiveServingLadle(a.worker,reading);
     }

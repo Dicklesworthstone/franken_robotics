@@ -65,6 +65,36 @@ test("a shared pasta contact must transmit equal and opposite forces", () => {
   expect(pastaPairSupportsWeight([a],[b],[joint],1,1)).toBe(false);
 });
 
+test("ServingPasta.scoop() and observe() reject non-finite inputs without hanging or poisoning state", async () => {
+  const {batch, props} = await openServingPass(), lane = props.tools.pasta;
+  const stock = batch.pasta.contentsKg, share = stock / 25;
+  expect(lane.scoop(Number.POSITIVE_INFINITY, share, stock)).toBe(false);
+  expect(lane.scoop(Number.NaN, share, stock)).toBe(false);
+  expect(lane.scoop(0, Number.POSITIVE_INFINITY, stock)).toBe(false);
+  expect(lane.scoop(0, share, Number.NaN)).toBe(false);
+  expect(lane.scoop(0, share, Number.POSITIVE_INFINITY)).toBe(false);
+  expect(lane.reading(0).withdrawnKg).toBe(0);
+
+  // Valid scoop still works after rejected non-finite calls.
+  expect(lane.scoop(1, share, stock)).toBe(true);
+  const piece = lane["pieces"][0]!;
+  lane["pieces"].splice(1);
+  piece.state = "air";
+  piece.probes = lane["bands"].map(b => ({offset:b.offset.clone().applyQuaternion(piece.q), radius:b.radius}));
+  piece.p.set(30, 2, 30);
+
+  // Non-finite observe() calls must return immediately without hanging (Infinity) or poisoning prior.time (NaN).
+  lane.observe(Number.POSITIVE_INFINITY);
+  lane.observe(Number.NaN);
+  lane.observe(Number.NEGATIVE_INFINITY);
+  expect(piece.p.y).toBe(2);
+
+  // Subsequent finite observe() advances gravity normally.
+  lane.observe(1.05);
+  expect(piece.p.y).toBeLessThan(2);
+  expect(Number.isFinite(piece.p.y)).toBe(true);
+});
+
 // Sample material lying strictly inside the rendered, faceted noodle. These
 // inscribed spheres are independent of the solver's enclosing band spheres.
 function flightClearance(mesh: InstancedMesh<TorusGeometry>) {

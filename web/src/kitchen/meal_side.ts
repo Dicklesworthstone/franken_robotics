@@ -291,7 +291,7 @@ export class LemonBroccoliSide {
           ? equipment.holdingAirC : held?65:ambientC+heatW/lossUK;
         this.dressedC+=(targetC-before)*-Math.expm1(-(held?18:lossUK)*seconds/capacity);
         if (this.stage === "holding") this.equipmentHeatJ += (this.dressedC-before)*capacity;
-        if (this.dressedC < lemonBroccoliRecipe.hotHoldC) this.hotHoldBreached = true;
+        if (this.panKg > 0 && this.dressedC < lemonBroccoliRecipe.hotHoldC) this.hotHoldBreached = true;
         if (this.stage === "holding" && this.dressedC >= lemonBroccoliRecipe.hotHoldC) this.hotHoldSeconds += seconds;
       }
     }

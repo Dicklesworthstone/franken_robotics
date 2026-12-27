@@ -99,6 +99,58 @@ test("a low corner arrested after the last lowering command gives the cook a new
   expect(action.step).toBe("seat");
 });
 
+test("ServingPanAction.update() rejects non-finite inputs and guards ordinal >= 25 in level without OOB bowl indexing", async () => {
+  const props = await load();
+  props.update(new KitchenMealService(stations, lab, "human", "minestrone", "pass"));
+  const { source, bowls, obstructions } = props.tools["geometry"].soupServing(24);
+  const action = new ServingPanAction(source, bowls.map(bowlAperture), "line", stations.pass, undefined, obstructions);
+  Object.assign(action, { phase: "pour", dish: 4, stockKg: 0.25, pourAngle: 0.6, lastMeter: 10 });
+  const levelPose = action["atBowl"](0);
+  source.position.copy(levelPose.origin);
+  source.quaternion.copy(levelPose.q);
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const crew = new KitchenStaffCrew(rigs);
+  const hands = action["carry"].grips();
+  const point = (v: Vector3) => ({ x: v.x, y: -v.z, z: v.y });
+  const stance = { x: 6.122782, y: 13.428833, yaw: Math.PI / 2 };
+  crew.dispatch({
+    staff_id: "line", seq: 1, preset: "p95", at: stance, goal: stance, activity: "prep",
+    gesture: "touch", carry_hand: "both", work_point: point(hands.right), left_work_point: point(hands.left),
+  });
+  for (let i = 0; i < 60; i++) crew.step(1 / 30);
+  const frame = crew.frames()[0]!;
+  expect(action["carry"].atGrip(frame)).toBe(true);
+
+  // Non-finite inputs must not latch lastMeter = Infinity/NaN or poison stockKg/pourAngle.
+  action.update({ ...frame, time_s: Number.POSITIVE_INFINITY }, 24, 0, 0.25, 0.1);
+  action.update({ ...frame, time_s: Number.NaN }, 24, 0, 0.25, 0.1);
+  action.update(frame, 24, Number.NaN, 0.25, 0.1);
+  action.update(frame, 24, 0, Number.NaN, 0.1);
+  action.update(frame, 24, 0, 0.25, Number.POSITIVE_INFINITY);
+  expect(action["lastMeter"]).toBe(10);
+  expect(action["stockKg"]).toBe(0.25);
+  expect(action["pourAngle"]).toBe(0.6);
+
+  // Reaching level with ordinal >= 25 even if returning was false must switch to "return" (never index bowls[5]).
+  Object.assign(action, { phase: "level", returning: false, dish: 4 });
+  const levelGoal = action["atBowl"](0);
+  source.position.copy(levelGoal.origin);
+  source.quaternion.copy(levelGoal.q);
+  source.updateMatrixWorld(true);
+  const levelHands = action["carry"].grips();
+  crew.dispatch({
+    staff_id: "line", seq: 2, preset: "p95", at: stance, goal: stance, activity: "prep",
+    gesture: "touch", carry_hand: "both", work_point: point(levelHands.right), left_work_point: point(levelHands.left),
+  });
+  for (let i = 0; i < 60; i++) crew.step(1 / 30);
+  const levelFrame = crew.frames()[0]!;
+  expect(action["carry"].atGrip(levelFrame)).toBe(true);
+  Object.assign(action, { waypoint: levelGoal });
+  action.update({ ...levelFrame, time_s: 11 }, 25, 0, 0, 0);
+  expect(action.step).toBe("return");
+  expect(() => action.plan(25)).not.toThrow();
+});
+
 for (const hz of [30, 32]) {
   test(`the two-handed hotel pours the shallow soup remaining at family four at ${hz} Hz`, async () => {
     const props = await load();

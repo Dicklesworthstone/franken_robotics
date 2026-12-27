@@ -305,7 +305,8 @@ export class ServingPasta {
 
   /** Called only with accepted steel immersed in funded food of serving temperature. */
   scoop(time: number, kg: number, stockKg: number) {
-    if (!(kg > 1e-8 && stockKg > 0 && this.cooked.count && time > this.lastScoop) ||
+    if (!Number.isFinite(time) || !Number.isFinite(kg) || !Number.isFinite(stockKg) ||
+      !(kg > 1e-8 && stockKg > 0 && this.cooked.count && time > this.lastScoop) ||
       this.pieces.some(p => p.state === "held" || p.state === "air")) return false;
     // A raw shift can lose elbows while draining; use the actual settled hotel
     // population and mass at the first scoop, including a partially served opening.
@@ -513,7 +514,7 @@ export class ServingPasta {
 
   observe(time: number) {
     const old = this.prior;
-    if (!old || time <= old.time) return;
+    if (!old || !Number.isFinite(time) || time <= old.time) return;
     const at = this.rim.getWorldPosition(new Vector3()), q = this.rim.getWorldQuaternion(new Quaternion());
     const duration = time - old.time;
     this.prior = {at, q, time};

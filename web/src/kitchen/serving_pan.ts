@@ -385,7 +385,9 @@ export class ServingPanAction {
       preserveGripDuringWalk: this.held || this.phase === "clear" || this.phase === "withdraw" };
   }
   update(f: StaffFrame, ordinal: number, airborne: number, stockKg: number, familyNeedKg: number, onSteel?: () => boolean) {
-    if (this.done || f.staff_id !== this.worker || f.phase !== "working") return;
+    if (this.done || f.staff_id !== this.worker || f.phase !== "working" ||
+      !Number.isFinite(f.time_s) || !Number.isFinite(airborne) ||
+      !Number.isFinite(stockKg) || !Number.isFinite(familyNeedKg)) return;
     this.stockKg = stockKg;
     const here = this.pose();
     if (this.phase === "clear" || this.phase === "withdraw") {
@@ -443,7 +445,7 @@ export class ServingPanAction {
       this.switchTo("pour");
     }
     else if (this.phase === "level" && airborne < 1e-8) {
-      if (this.returning) this.switchTo("return");
+      if (this.returning || ordinal >= 25) this.switchTo("return");
       else { this.dish = Math.floor(ordinal / 5); this.switchTo("over-bowl"); }
     } else if (this.phase === "return") {
       // Level the steel while both flanges are still above the table. If the

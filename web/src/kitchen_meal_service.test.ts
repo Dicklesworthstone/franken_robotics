@@ -1320,3 +1320,38 @@ test("receiveServingPasta credits a portion after a trailing-piece spill and ref
   })).toBe(true);
   expect(wrongBowl.portionsServed("pasta")).toBe(5);
 });
+
+test("final tipped soup portion (ordinal 24) waits for trailing airborne soup before advancing to 25", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  const share = batch.soup.contentsKg / 25;
+  // Earlier tipped portion (ordinal 23 < 24) still credits as soon as bowl quota lands while airborne soup remains.
+  for (let i = 0; i < 23; i++) expect(batch.servePortion("soup", i)).toBe(true);
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const remaining23 = batch.soup.contentsKg;
+  const trailing = 0.01;
+  expect(batch.receiveServingLadle("line", {
+    component: "soup", ordinal: 23, withdrawnKg: share + trailing, tippedKg: share + trailing,
+    returnedKg: 0, heldKg: 0, airborneKg: trailing, landedKg: share, spilledKg: 0,
+    settledKgByBowl: [0, 0, 0, 0, share],
+  })).toBe(true);
+  expect(batch.portionsServed("soup")).toBe(24);
+  // Final portion (ordinal 24): bowl 4 reaches 5*share with trailing soup still airborne.
+  // Must stay at 24 so the drain tick reconciles airborneKg -> 0 instead of freezing soupAtPass.airborneKg > 0.
+  const finalDraw = remaining23;
+  expect(batch.receiveServingLadle("line", {
+    component: "soup", ordinal: 24, withdrawnKg: finalDraw, tippedKg: finalDraw,
+    returnedKg: 0, heldKg: 0, airborneKg: trailing, landedKg: finalDraw - trailing, spilledKg: 0,
+    settledKgByBowl: [0, 0, 0, 0, finalDraw - trailing],
+  })).toBe(true);
+  expect(batch.portionsServed("soup")).toBe(24);
+  expect(batch.soupAtPass.airborneKg).toBeCloseTo(trailing, 12);
+  // Trailing airborne parcel lands (or spills): now airborneKg === 0, ordinal 24 credits to 25 cleanly.
+  expect(batch.receiveServingLadle("line", {
+    component: "soup", ordinal: 24, withdrawnKg: finalDraw, tippedKg: finalDraw,
+    returnedKg: 0, heldKg: 0, airborneKg: 0, landedKg: finalDraw, spilledKg: 0,
+    settledKgByBowl: [0, 0, 0, 0, finalDraw],
+  })).toBe(true);
+  expect(batch.portionsServed("soup")).toBe(25);
+  expect(batch.soupAtPass.airborneKg).toBeCloseTo(0, 12);
+  expect(batch.soup.contentsKg).toBeCloseTo(0, 12);
+});

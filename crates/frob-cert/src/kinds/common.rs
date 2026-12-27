@@ -15,6 +15,19 @@ macro_rules! ensure {
 }
 pub(crate) use ensure;
 
+/// The value of an `Option`, or a rejection. Path and message are only made when there is no value.
+macro_rules! need {
+    ($value:expr => $rule:ident, $path:expr, $msg:expr $(,)?) => {
+        match $value {
+            Some(value) => value,
+            None => {
+                return $crate::kinds::common::err($crate::kinds::rules::RuleId::$rule, $path, $msg)
+            }
+        }
+    };
+}
+pub(crate) use need;
+
 pub(crate) const MISSION_QUANTIFIERS: &[&str] = &[
     "exists_causal_policy_per_design",
     "forall_admitted_worlds",

@@ -7,7 +7,7 @@ use std::fmt;
 use crate::bigint::ArithError;
 use crate::blake3;
 use crate::json::{JsonValue, parse_canonical, parse_non_canonical, serialize_canonical};
-use crate::kinds::common::{ensure, err, is_fixed_singleton_cell, rej, same_canon, str_at};
+use crate::kinds::common::{ensure, err, is_fixed_singleton_cell, need, rej, same_canon, str_at};
 use crate::kinds::registry::{
     CheckVerdict, Class, KindRow, KindStatus, Scope, check_class_cap, dispatch, lookup,
     lookup_version, scope_for_claim_kind,
@@ -270,24 +270,12 @@ pub fn is_blake3_hex(s: &str) -> bool {
 }
 
 pub fn bundle_leaf_digest(val: &JsonValue) -> Result<[u8; 32], RuleRejection> {
-    let entries = val.as_obj().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            "$",
-            "bundle root must be an object",
-        )
-    })?;
+    let entries = need!(val.as_obj() => SchemaFieldType, "$", "bundle root must be an object");
     let (mut cloned, mut saw_lineage) = (Vec::with_capacity(entries.len()), false);
     for (k, v) in entries {
         if k == "lineage" {
             saw_lineage = true;
-            let lin = v.as_obj().ok_or_else(|| {
-                rej(
-                    RuleId::SchemaFieldType,
-                    "lineage",
-                    "lineage must be an object",
-                )
-            })?;
+            let lin = need!(v.as_obj() => SchemaFieldType, "lineage", "lineage must be an object");
             let (mut lin_out, mut saw_root) = (Vec::with_capacity(lin.len()), false);
             for (lk, lv) in lin {
                 if lk == "merkle_root" {
@@ -458,13 +446,8 @@ pub fn validate_bundle_value(
     limits: &Limits,
 ) -> Result<ValidatedBundle, RuleRejection> {
     // RULE 1: Structure, schema, R5 numerics, and recomputable hashes.
-    let root_entries = val.as_obj().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            "$",
-            "bundle root must be a JSON object",
-        )
-    })?;
+    let root_entries =
+        need!(val.as_obj() => SchemaFieldType, "$", "bundle root must be a JSON object");
     for (k, _) in root_entries {
         ensure!(TOP_LEVEL_KEYS.contains(&k.as_str()) => SchemaUnknownField, k.as_str(),
             format!("unknown top-level field {k:?} in frob.cert/1"));
@@ -568,13 +551,8 @@ pub fn validate_bundle_value(
     if let Some(rev) = &review
         && rev.equations_reviewed
     {
-        let eq_val = raw_primitive_eqs.ok_or_else(|| {
-            rej(
-                RuleId::SideEquationsMissing,
-                "proof.primitive_equations",
-                "equations_reviewed is true but proof.primitive_equations is absent",
-            )
-        })?;
+        let eq_val = need!(raw_primitive_eqs => SideEquationsMissing, "proof.primitive_equations",
+            "equations_reviewed is true but proof.primitive_equations is absent");
         let exp = blake3::hash_hex(serialize_canonical(eq_val).as_bytes());
         let decl = rev.equations_digest.as_deref().unwrap_or("");
         ensure!(decl == exp => HashEquationsDigest, "review.equations_digest",
@@ -615,16 +593,10 @@ pub fn validate_bundle_value(
                 format!("unknown proof kind {:?} in closed registry", proof.kind),
             );
         }
-        Some(_) => lookup_version(&proof.kind, proof.version).ok_or_else(|| {
-            rej(
-                RuleId::KindVersionUnknown,
-                "proof.version",
-                format!(
-                    "unknown version {} for proof kind {:?} in closed registry",
-                    proof.version, proof.kind
-                ),
-            )
-        })?,
+        Some(_) => {
+            need!(lookup_version(&proof.kind, proof.version) => KindVersionUnknown, "proof.version",
+            format!("unknown version {} for proof kind {:?} in closed registry", proof.version, proof.kind))
+        }
     };
     let scope = match scope_for_claim_kind(&claim_basic.kind) {
         Ok(s) => s,
@@ -902,25 +874,16 @@ fn req_obj<'a>(
     allowed: &[&str],
     path: &str,
 ) -> Result<&'a [(String, JsonValue)], RuleRejection> {
-    let entries = val.as_obj().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            path,
-            format!("{path:?} must be an object"),
-        )
-    })?;
+    let entries =
+        need!(val.as_obj() => SchemaFieldType, path, format!("{path:?} must be an object"));
     check_closed_keys(entries, allowed, path)?;
     Ok(entries)
 }
 
 fn req_str<'a>(obj: &'a JsonValue, key: &str, path: &str) -> Result<&'a str, RuleRejection> {
-    missing(obj, key, path)?.as_str().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            path,
-            format!("{path:?} must be a string"),
-        )
-    })
+    Ok(
+        need!(missing(obj, key, path)?.as_str() => SchemaFieldType, path, format!("{path:?} must be a string")),
+    )
 }
 
 fn req_non_empty_str<'a>(
@@ -945,33 +908,19 @@ fn req_arr_field<'a>(
     key: &str,
     path: &str,
 ) -> Result<&'a [JsonValue], RuleRejection> {
-    missing(obj, key, path)?.as_arr().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            path,
-            format!("{path:?} must be an array"),
-        )
-    })
+    Ok(
+        need!(missing(obj, key, path)?.as_arr() => SchemaFieldType, path, format!("{path:?} must be an array")),
+    )
 }
 
 fn parse_opt_class(obj: &JsonValue, key: &str, path: &str) -> Result<Option<Class>, RuleRejection> {
     let Some(v) = obj.get(key) else {
         return Ok(None);
     };
-    let cs = v.as_str().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            path,
-            format!("{path} must be a string"),
-        )
-    })?;
-    Class::parse(cs).map(Some).ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            path,
-            format!("invalid {path} {cs:?}"),
-        )
-    })
+    let cs = need!(v.as_str() => SchemaFieldType, path, format!("{path} must be a string"));
+    Ok(Some(
+        need!(Class::parse(cs) => SchemaFieldType, path, format!("invalid {path} {cs:?}")),
+    ))
 }
 
 fn parse_claim_structure(val: &JsonValue) -> Result<ClaimStatement, RuleRejection> {
@@ -989,24 +938,13 @@ fn parse_claim_structure(val: &JsonValue) -> Result<ClaimStatement, RuleRejectio
     )?;
     let kind = req_non_empty_str(val, "kind", "claim.kind")?.into();
     let cs = req_str(val, "class", "claim.class")?;
-    let class = Class::parse(cs).ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            "claim.class",
-            format!("invalid claim.class {cs:?} (expected Proved|Certified|Tested|Estimated)"),
-        )
-    })?;
+    let class = need!(Class::parse(cs) => SchemaFieldType, "claim.class",
+        format!("invalid claim.class {cs:?} (expected Proved|Certified|Tested|Estimated)"));
     let q_arr = req_arr_field(val, "quantifiers", "claim.quantifiers")?;
     let mut quantifiers = Vec::with_capacity(q_arr.len());
     for (i, item) in q_arr.iter().enumerate() {
         let p = format!("claim.quantifiers[{i}]");
-        let s = item.as_str().ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                &p,
-                "quantifier entry must be a string",
-            )
-        })?;
+        let s = need!(item.as_str() => SchemaFieldType, p, "quantifier entry must be a string");
         ensure!(!s.trim().is_empty() => SchemaFieldType, p, "quantifier entry must be non-empty");
         quantifiers.push(s.into());
     }
@@ -1039,23 +977,10 @@ fn parse_review_marker(
         ],
         "review",
     )?;
-    let equations_reviewed = val
-        .get("equations_reviewed")
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaMissingField,
-                "review.equations_reviewed",
-                "missing required boolean 'review.equations_reviewed'",
-            )
-        })?
-        .as_bool()
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                "review.equations_reviewed",
-                "'review.equations_reviewed' must be a boolean",
-            )
-        })?;
+    let reviewed = need!(val.get("equations_reviewed") => SchemaMissingField, "review.equations_reviewed",
+        "missing required boolean 'review.equations_reviewed'");
+    let equations_reviewed = need!(reviewed.as_bool() => SchemaFieldType, "review.equations_reviewed",
+        "'review.equations_reviewed' must be a boolean");
     if equations_reviewed {
         return Ok(Some(ReviewMarker {
             equations_reviewed: true,
@@ -1069,17 +994,12 @@ fn parse_review_marker(
         }));
     }
     let opt_str = |key: &str, path: &str| -> Result<Option<String>, RuleRejection> {
-        val.get(key)
-            .map(|v| {
-                v.as_str().map(str::to_string).ok_or_else(|| {
-                    rej(
-                        RuleId::SchemaFieldType,
-                        path,
-                        format!("{path:?} must be a string"),
-                    )
-                })
-            })
-            .transpose()
+        let Some(v) = val.get(key) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            need!(v.as_str() => SchemaFieldType, path, format!("{path:?} must be a string")).into(),
+        ))
     };
     let eq_dig = opt_str("equations_digest", "review.equations_digest")?;
     if let Some(ref s) = eq_dig {
@@ -1139,13 +1059,8 @@ fn parse_definitions(val: &JsonValue) -> Result<Definitions, RuleRejection> {
 }
 
 fn parse_assumptions(val: &JsonValue) -> Result<Vec<Assumption>, RuleRejection> {
-    let arr = val.as_arr().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            "assumptions",
-            "'assumptions' must be an array",
-        )
-    })?;
+    let arr =
+        need!(val.as_arr() => SchemaFieldType, "assumptions", "'assumptions' must be an array");
     let (mut out, mut seen) = (Vec::with_capacity(arr.len()), BTreeSet::new());
     for (i, item) in arr.iter().enumerate() {
         let pfx = format!("assumptions[{i}]");
@@ -1154,13 +1069,8 @@ fn parse_assumptions(val: &JsonValue) -> Result<Vec<Assumption>, RuleRejection> 
         ensure!(seen.insert(id.clone()) => SchemaFieldType, format!("{pfx}.id"),
             format!("duplicate assumption id {id:?}"));
         let ss = req_str(item, "survives", &format!("{pfx}.survives"))?;
-        let survives = Polarity::parse(ss).ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                format!("{pfx}.survives"),
-                format!("invalid survives polarity {ss:?} (expected grow|shrink)"),
-            )
-        })?;
+        let survives = need!(Polarity::parse(ss) => SchemaFieldType, format!("{pfx}.survives"),
+            format!("invalid survives polarity {ss:?} (expected grow|shrink)"));
         let value = match item.get("value") {
             None => None,
             Some(JsonValue::Null) => {
@@ -1200,25 +1110,14 @@ fn parse_plant(val: &JsonValue) -> Result<PlantRef, RuleRejection> {
     let model_class = parse_opt_class(val, "model_class", "plant.model_class")?;
     let mut input_classes = Vec::new();
     if let Some(inps) = val.get("inputs") {
-        let arr = inps.as_arr().ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                "plant.inputs",
-                "plant.inputs must be an array",
-            )
-        })?;
+        let arr = need!(inps.as_arr() => SchemaFieldType, "plant.inputs", "plant.inputs must be an array");
         for (i, item) in arr.iter().enumerate() {
             let pfx = format!("plant.inputs[{i}]");
             req_obj(item, &["class", "id"], &pfx)?;
             let id = req_non_empty_str(item, "id", &format!("{pfx}.id"))?.into();
             let cs = req_str(item, "class", &format!("{pfx}.class"))?;
-            let c = Class::parse(cs).ok_or_else(|| {
-                rej(
-                    RuleId::SchemaFieldType,
-                    format!("{pfx}.class"),
-                    format!("invalid input class {cs:?}"),
-                )
-            })?;
+            let c = need!(Class::parse(cs) => SchemaFieldType, format!("{pfx}.class"),
+                format!("invalid input class {cs:?}"));
             input_classes.push((id, c));
         }
     }
@@ -1263,13 +1162,8 @@ fn parse_rational_coord_list(
     path: &str,
     limits: &Limits,
 ) -> Result<Vec<Rational>, RuleRejection> {
-    let arr = val.as_arr().ok_or_else(|| {
-        rej(
-            RuleId::NumRationalForm,
-            path,
-            "expected rational pair [\"p\",\"q\"] or list of rational pairs",
-        )
-    })?;
+    let arr = need!(val.as_arr() => NumRationalForm, path,
+        "expected rational pair [\"p\",\"q\"] or list of rational pairs");
     ensure!(!arr.is_empty() => SchemaFieldType, path, "cell bound cannot be empty");
     if arr[0].as_str().is_some() {
         return Ok(vec![parse_rational_value(val, path, limits)?]);
@@ -1286,13 +1180,7 @@ fn validate_fixed_lp_domain(val: &JsonValue, path: &str) -> Result<(), RuleRejec
         .ok_or_else(|| rej(RuleId::KindOutOfScope, path, "LP domain must be an object"))?;
     check_closed_keys(entries, &["cell", "chart"], path)?;
     let cp = format!("{path}.cell");
-    let cell = val.get("cell").ok_or_else(|| {
-        rej(
-            RuleId::KindOutOfScope,
-            path,
-            "LP domain requires a fixed cell",
-        )
-    })?;
+    let cell = need!(val.get("cell") => KindOutOfScope, path, "LP domain requires a fixed cell");
     let ce = cell
         .as_obj()
         .ok_or_else(|| rej(RuleId::KindOutOfScope, &cp, "LP cell must be an object"))?;
@@ -1309,13 +1197,8 @@ fn parse_bound_interval_box_domain(
     offered: Option<&[u8]>,
     limits: &Limits,
 ) -> Result<Domain, RuleRejection> {
-    let dag = proof.equations_dag.as_ref().ok_or_else(|| {
-        rej(
-            RuleId::SideEquationsMissing,
-            "proof.equations_dag",
-            "the actual scalar-constraint DAG must travel in the bundle",
-        )
-    })?;
+    let dag = need!(proof.equations_dag.as_ref() => SideEquationsMissing, "proof.equations_dag",
+        "the actual scalar-constraint DAG must travel in the bundle");
     let query = parse_query_json(embedded, true, limits)?;
     interval_box::bind_raw_statement(&query, &proof.payload, dag, domain)?;
     if let Some(bytes) = offered {
@@ -1412,13 +1295,8 @@ fn parse_closed_ends(
     let mut out = Vec::with_capacity(dim);
     for (i, item) in arr.iter().enumerate() {
         let p = format!("{path}[{i}]");
-        let pair = item.as_arr().ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                &p,
-                "expected [lo_closed, hi_closed] booleans",
-            )
-        })?;
+        let pair =
+            need!(item.as_arr() => SchemaFieldType, &p, "expected [lo_closed, hi_closed] booleans");
         ensure!(pair.len() == 2 => SchemaFieldType, &p, "expected 2 booleans for [lo_closed, hi_closed]");
         let a = pair[0]
             .as_bool()
@@ -1433,25 +1311,13 @@ fn parse_closed_ends(
 
 fn parse_opt_str_list(opt: Option<&JsonValue>, path: &str) -> Result<Vec<String>, RuleRejection> {
     let Some(v) = opt else { return Ok(Vec::new()) };
-    let arr = v.as_arr().ok_or_else(|| {
-        rej(
-            RuleId::SchemaFieldType,
-            path,
-            format!("{path:?} must be an array of strings"),
-        )
-    })?;
-    arr.iter()
-        .enumerate()
-        .map(|(i, item)| {
-            item.as_str().map(str::to_string).ok_or_else(|| {
-                rej(
-                    RuleId::SchemaFieldType,
-                    format!("{path}[{i}]"),
-                    "entry must be a string",
-                )
-            })
-        })
-        .collect()
+    let arr =
+        need!(v.as_arr() => SchemaFieldType, path, format!("{path:?} must be an array of strings"));
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, item) in arr.iter().enumerate() {
+        out.push(need!(item.as_str() => SchemaFieldType, format!("{path}[{i}]"), "entry must be a string").into());
+    }
+    Ok(out)
 }
 
 fn parse_proof_structure(
@@ -1472,47 +1338,21 @@ fn parse_proof_structure(
         "proof",
     )?;
     let kind = req_non_empty_str(val, "kind", "proof.kind")?.into();
-    let version = val
-        .get("version")
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaMissingField,
-                "proof.version",
-                "missing required integer field 'proof.version'",
-            )
-        })?
-        .as_i64()
-        .filter(|&n| n >= 1 && n <= i64::from(u32::MAX))
-        .map(|n| n as u32)
-        .ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                "proof.version",
-                "'proof.version' must be a positive integer >= 1",
-            )
-        })?;
+    let version = need!(val.get("version") => SchemaMissingField, "proof.version",
+        "missing required integer field 'proof.version'");
+    let version = version.as_i64().and_then(|n| u32::try_from(n).ok());
+    let version = need!(version.filter(|&n| n >= 1) => SchemaFieldType, "proof.version",
+        "'proof.version' must be a positive integer >= 1");
     let raw_eqs = val.get("primitive_equations");
     let primitive_equations = parse_opt_str_list(raw_eqs, "proof.primitive_equations")?;
-    let payload = val.get("payload").ok_or_else(|| {
-        rej(
-            RuleId::SchemaMissingField,
-            "proof.payload",
-            "missing required object 'proof.payload'",
-        )
-    })?;
+    let payload = need!(val.get("payload") => SchemaMissingField, "proof.payload",
+        "missing required object 'proof.payload'");
     ensure!(payload.as_obj().is_some() => SchemaFieldType, "proof.payload", "'proof.payload' must be a JSON object");
     let side_conditions = match val.get("side_conditions") {
         None => Vec::new(),
-        Some(v) => v
-            .as_arr()
-            .ok_or_else(|| {
-                rej(
-                    RuleId::SchemaFieldType,
-                    "proof.side_conditions",
-                    "'proof.side_conditions' must be an array",
-                )
-            })?
-            .to_vec(),
+        Some(v) => need!(v.as_arr() => SchemaFieldType, "proof.side_conditions",
+            "'proof.side_conditions' must be an array")
+        .to_vec(),
     };
     let required_side_conditions = parse_opt_str_list(
         val.get("required_side_conditions"),
@@ -1579,34 +1419,16 @@ fn parse_lineage(val: &JsonValue) -> Result<Lineage, RuleRejection> {
 }
 
 fn validate_authorization_flags(opt: Option<&JsonValue>) -> Result<NoAuthorization, RuleRejection> {
-    let val = opt.ok_or_else(|| {
-        rej(
-            RuleId::FlagsMissing,
-            "authorization",
-            "missing required 'authorization' object (absence is never read as false)",
-        )
-    })?;
+    let val = need!(opt => FlagsMissing, "authorization",
+        "missing required 'authorization' object (absence is never read as false)");
     req_obj(val, AUTHORIZATION_FLAGS, "authorization")?;
     let mut parsed = [false; 3];
     for (idx, &flag) in AUTHORIZATION_FLAGS.iter().enumerate() {
         let p = format!("authorization.{flag}");
-        let b = val
-            .get(flag)
-            .ok_or_else(|| {
-                rej(
-                    RuleId::FlagsMissing,
-                    &p,
-                    format!("missing required no-authorization flag {flag:?}"),
-                )
-            })?
-            .as_bool()
-            .ok_or_else(|| {
-                rej(
-                    RuleId::SchemaFieldType,
-                    &p,
-                    format!("authorization flag {flag:?} must be boolean false"),
-                )
-            })?;
+        let v = need!(val.get(flag) => FlagsMissing, p,
+            format!("missing required no-authorization flag {flag:?}"));
+        let b = need!(v.as_bool() => SchemaFieldType, p,
+            format!("authorization flag {flag:?} must be boolean false"));
         ensure!(!b => FlagsTrue, p,
             format!("authorization flag {flag:?} is true; no code path authorizes execution or hardware"));
         parsed[idx] = b;
@@ -1635,28 +1457,12 @@ fn validate_r5_intervals_in_value(
                         .is_some_and(|p| p >= 1);
                 ensure!(ok => NumIntervalDecl, path,
                     "outward-rounded interval must declare non-empty 'impl' and positive integer 'precision' (R5)");
-                let lo = parse_rational_value(
-                    val.get("lo").ok_or_else(|| {
-                        rej(
-                            RuleId::NumIntervalDecl,
-                            format!("{path}.lo"),
-                            "interval missing 'lo' bound",
-                        )
-                    })?,
-                    &format!("{path}.lo"),
-                    limits,
-                )?;
-                let hi = parse_rational_value(
-                    val.get("hi").ok_or_else(|| {
-                        rej(
-                            RuleId::NumIntervalDecl,
-                            format!("{path}.hi"),
-                            "interval missing 'hi' bound",
-                        )
-                    })?,
-                    &format!("{path}.hi"),
-                    limits,
-                )?;
+                let bound = |key: &str| {
+                    let p = format!("{path}.{key}");
+                    let v = need!(val.get(key) => NumIntervalDecl, p, format!("interval missing '{key}' bound"));
+                    parse_rational_value(v, &p, limits)
+                };
+                let (lo, hi) = (bound("lo")?, bound("hi")?);
                 ensure!(lo <= hi => NumIntervalDecl, path, "interval lower bound exceeds upper bound");
                 return Ok(());
             }
@@ -1767,16 +1573,8 @@ fn validate_query_match(
 }
 
 fn extract_query_quantifiers(q_val: &JsonValue) -> Result<Vec<String>, RuleRejection> {
-    let arr = q_val
-        .get("quantifiers")
-        .and_then(JsonValue::as_arr)
-        .ok_or_else(|| {
-            rej(
-                RuleId::QueryPrefix,
-                "claim.quantifiers",
-                "offered query is missing 'quantifiers' array",
-            )
-        })?;
+    let arr = need!(q_val.get("quantifiers").and_then(JsonValue::as_arr) => QueryPrefix, "claim.quantifiers",
+        "offered query is missing 'quantifiers' array");
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
         if let Some(s) = item.as_str() {
@@ -1973,13 +1771,8 @@ fn validate_typed_physical_vector(
         Some(allowed_units),
         defs,
     )?;
-    let arr = val.get("value").and_then(JsonValue::as_arr).ok_or_else(|| {
-        rej(
-            RuleId::FieldType,
-            path,
-            format!("typed vector field {path:?} value must be a {expected_dim}-element rational vector"),
-        )
-    })?;
+    let arr = need!(val.get("value").and_then(JsonValue::as_arr) => FieldType, path,
+        format!("typed vector field {path:?} value must be a {expected_dim}-element rational vector"));
     ensure!(arr.len() == expected_dim => FieldType, path,
         format!("typed field {path:?} ({expected_quantity}) expects {expected_dim} components, got {}", arr.len()));
     arr.iter()
@@ -1994,13 +1787,8 @@ fn validate_cost_bounds_opt(
     limits: &Limits,
 ) -> Result<Option<CostBounds>, RuleRejection> {
     let Some(val) = opt else { return Ok(None) };
-    let entries = val.as_obj().ok_or_else(|| {
-        rej(
-            RuleId::ClaimMinimumUnbounded,
-            path,
-            "cost_bounds must be an object",
-        )
-    })?;
+    let entries =
+        need!(val.as_obj() => ClaimMinimumUnbounded, path, "cost_bounds must be an object");
     check_closed_keys(
         entries,
         &[
@@ -2016,25 +1804,13 @@ fn validate_cost_bounds_opt(
         ],
         path,
     )?;
-    let attained = val
-        .get("attained")
-        .and_then(JsonValue::as_bool)
-        .ok_or_else(|| {
-            rej(
-                RuleId::ClaimMinimumUnbounded,
-                format!("{path}.attained"),
-                "cost_bounds requires boolean 'attained' (R3)",
-            )
-        })?;
+    let attained = need!(val.get("attained").and_then(JsonValue::as_bool) => ClaimMinimumUnbounded,
+        format!("{path}.attained"), "cost_bounds requires boolean 'attained' (R3)");
     let strict = match val.get("strict") {
         None => false,
-        Some(v) => v.as_bool().ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                format!("{path}.strict"),
-                "'strict' must be boolean",
-            )
-        })?,
+        Some(v) => {
+            need!(v.as_bool() => SchemaFieldType, format!("{path}.strict"), "'strict' must be boolean")
+        }
     };
     let unit = req_non_empty_str(val, "unit", &format!("{path}.unit"))?.into();
     let req_rat = |k: &str, msg: &str| -> Result<Rational, RuleRejection> {
@@ -2113,21 +1889,11 @@ fn validate_unresolved_mass_opt(
     limits: &Limits,
 ) -> Result<Option<UnresolvedMass>, RuleRejection> {
     let Some(val) = opt else { return Ok(None) };
-    let entries = val.as_obj().ok_or_else(|| {
-        rej(
-            RuleId::ClaimMassWithoutWeighting,
-            path,
-            "unresolved_mass must be an object declaring a caller-supplied 'weighting' and 'value' (R4)",
-        )
-    })?;
+    let entries = need!(val.as_obj() => ClaimMassWithoutWeighting, path,
+        "unresolved_mass must be an object declaring a caller-supplied 'weighting' and 'value' (R4)");
     check_closed_keys(entries, &["value", "weighting"], path)?;
-    let weighting = val.get("weighting").ok_or_else(|| {
-        rej(
-            RuleId::ClaimMassWithoutWeighting,
-            format!("{path}.weighting"),
-            "unresolved_mass requires a supplied 'weighting' (R4)",
-        )
-    })?;
+    let weighting = need!(val.get("weighting") => ClaimMassWithoutWeighting, format!("{path}.weighting"),
+        "unresolved_mass requires a supplied 'weighting' (R4)");
     let w_ok = match weighting {
         JsonValue::Str(s) => !s.trim().is_empty(),
         JsonValue::Obj(m) => !m.is_empty(),
@@ -2135,13 +1901,8 @@ fn validate_unresolved_mass_opt(
     };
     ensure!(w_ok => ClaimMassWithoutWeighting, format!("{path}.weighting"),
         "unresolved_mass weighting must be a non-empty string or object (R4)");
-    let value = val.get("value").ok_or_else(|| {
-        rej(
-            RuleId::SchemaMissingField,
-            format!("{path}.value"),
-            "unresolved_mass requires 'value'",
-        )
-    })?;
+    let value = need!(val.get("value") => SchemaMissingField, format!("{path}.value"),
+        "unresolved_mass requires 'value'");
     if value.as_obj().is_some() {
         let is_iv = value.get("lo").is_some()
             && value.get("hi").is_some()

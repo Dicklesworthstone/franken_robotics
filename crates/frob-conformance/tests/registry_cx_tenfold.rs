@@ -34,15 +34,23 @@ use frob_conformance::control_runner::{
 use frob_conformance::controls::{CONTROLS_PATH, validate as validate_controls};
 use frob_conformance::counterexamples::{
     CxValidationOptions, JoinOptions, RULE_GATES_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH,
-    SeedFindings, join_tree, seed_tree, serialize_counterexamples_file, validate as validate_cx,
+    SeedFindings, SeedMap, join_tree, seed_tree, serialize_counterexamples_file,
+    validate as validate_cx,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::reasons::HarnessReason;
 use frob_conformance::tiers::Milestone;
 use frob_core::testkit::registry::{
-    COUNTEREXAMPLES_PATH, ControlKind, Controls, Counterexample, Counterexamples,
+    COUNTEREXAMPLES_PATH, Control, ControlKind, Controls, Counterexample, Counterexamples,
     KNOWN_ANSWERS_PATH, PlanCase,
 };
+
+/// The controls of a counterexample. One that already stood under a gate keeps that gate as its seed, so the seed map tells.
+fn controls_of<'a>(controls: &'a [Control], map: &SeedMap, id: &str) -> Vec<&'a Control> {
+    let mapped = map.all();
+    let of = |c: &&Control| mapped.iter().any(|e| e.seed == id && e.nc == c.id);
+    controls.iter().filter(of).collect()
+}
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -700,6 +708,7 @@ fn validate_tenfold_root(root: &Path) -> Result<(usize, BTreeMap<String, usize>,
 
     let (seeded_ctrls, _) =
         Controls::load(&tmp).map_err(|e| format!("load seeded controls: {e}"))?;
+    let (seed_map, _) = SeedMap::load(&tmp).map_err(|e| format!("load seed map: {e}"))?;
     let real_ws = real_workspace_root();
     let ctrl_findings = validate_controls(&seeded_ctrls, None, &gates, &real_ws);
     if !ctrl_findings.is_empty() {
@@ -717,11 +726,7 @@ fn validate_tenfold_root(root: &Path) -> Result<(usize, BTreeMap<String, usize>,
     let runner_cfg = ControlRunnerConfig::new(real_ws, Milestone::M0);
 
     for spec in &TENFOLD_SPECS {
-        let matched: Vec<_> = seeded_ctrls
-            .all()
-            .iter()
-            .filter(|c| c.seed == spec.id)
-            .collect();
+        let matched = controls_of(seeded_ctrls.all(), &seed_map, spec.id);
         if matched.len() != 1 {
             return Err(format!(
                 "{} expected 1 seeded control, found {}",
@@ -941,6 +946,7 @@ fn each_gate_has_control() {
     // All thirteen GATE-TENFOLD-01..13 gates have non-empty seeded control lists matching table.
     let (ctrls, _) = Controls::load(&tmp).expect("load seeded controls");
     let gates = GateRegistry::load(&tmp).expect("load gates");
+    let (seed_map, _) = SeedMap::load(&tmp).expect("load seed map");
     let ctrl_findings = validate_controls(&ctrls, None, &gates, &ws);
     assert!(
         ctrl_findings.is_empty(),
@@ -950,7 +956,7 @@ fn each_gate_has_control() {
     let mut by_gate: BTreeMap<&str, Vec<&str>> =
         TENFOLD_GATES.iter().map(|&g| (g, Vec::new())).collect();
     for spec in &TENFOLD_SPECS {
-        let matched: Vec<_> = ctrls.all().iter().filter(|c| c.seed == spec.id).collect();
+        let matched = controls_of(ctrls.all(), &seed_map, spec.id);
         assert_eq!(
             matched.len(),
             1,
@@ -984,11 +990,7 @@ fn each_gate_has_control() {
 
     // Controls whose planting bead has not landed yet report `Stale` cleanly without failing.
     let cfg = ControlRunnerConfig::new(ws, Milestone::M0);
-    let c427 = ctrls
-        .all()
-        .iter()
-        .find(|c| c.seed == "CX-427")
-        .expect("CX-427 control");
+    let c427 = controls_of(ctrls.all(), &seed_map, "CX-427")[0];
     let eval = evaluate_control_default(c427, "GATE-TENFOLD-01", &cfg);
     assert!(
         matches!(eval, ControlEval::Stale { .. }),
@@ -1014,12 +1016,11 @@ fn seven_named_controls_on_gate_03() {
     copy_registry_tree(&ws, &tmp);
     seed_tree(&tmp, None).expect("seed scratch");
     let (ctrls, _) = Controls::load(&tmp).expect("load seeded controls");
+    let (seed_map, _) = SeedMap::load(&tmp).expect("load seed map");
     for (id, slug) in SEVEN_NAMED_GATE_03 {
-        let ctrl = ctrls
-            .all()
-            .iter()
-            .find(|c| c.seed == id)
-            .unwrap_or_else(|| panic!("missing seeded control for {id} ({slug})"));
+        let [ctrl] = controls_of(ctrls.all(), &seed_map, id)[..] else {
+            panic!("missing seeded control for {id} ({slug})");
+        };
         assert!(
             ctrl.gate.iter().any(|g| g == "GATE-TENFOLD-03"),
             "seeded control {} ({id}/{slug}) must attach to GATE-TENFOLD-03",
@@ -1336,11 +1337,8 @@ fn cx_427_incumbent_pin_drift_control_bound() {
     copy_registry_tree(&ws, &tmp);
     seed_tree(&tmp, None).expect("seed scratch tree");
     let (ctrls, _) = Controls::load(&tmp).expect("load seeded controls");
-    let c427 = ctrls
-        .all()
-        .iter()
-        .find(|c| c.seed == "CX-427")
-        .expect("seeded CX-427 control");
+    let (seed_map, _) = SeedMap::load(&tmp).expect("load seed map");
+    let c427 = controls_of(ctrls.all(), &seed_map, "CX-427")[0];
     assert!(c427.gate.iter().any(|g| g == "GATE-TENFOLD-01"));
     let cfg = ControlRunnerConfig::new(ws, Milestone::M0);
     let eval = evaluate_control_default(c427, "GATE-TENFOLD-01", &cfg);

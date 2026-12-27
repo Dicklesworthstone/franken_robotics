@@ -719,7 +719,7 @@ fn query_assumption_class_is_not_discarded_by_generic_set_comparison() {
         s("Estimated"),
     );
     replace_query(&mut bundle, &changed);
-    rejects(&audit_bytes(&seal(&mut bundle)), RuleId::SchemaUnknownField);
+    rejects(&audit_bytes(&seal(&mut bundle)), RuleId::QueryAssumptions);
 }
 
 #[test]

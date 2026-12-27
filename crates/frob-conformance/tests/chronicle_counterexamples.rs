@@ -26,7 +26,8 @@ use frob_conformance::counterexamples::{
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_core::testkit::registry::{
-    COUNTEREXAMPLES_PATH, ControlKind, Controls, Counterexamples, KNOWN_ANSWERS_PATH, PlanCase,
+    COUNTEREXAMPLES_PATH, Control, ControlKind, Controls, Counterexamples, KNOWN_ANSWERS_PATH,
+    PlanCase,
 };
 
 const PLAN_CHRONICLE_IDS: [&str; 7] = [
@@ -41,6 +42,13 @@ const LATE_CHRONICLE_SLUGS: [&str; 6] = [
     "chron-numerical-failure",
     "chron-pin-after-verdict",
 ];
+
+/// The controls of a counterexample. One that already stood under a gate keeps that gate as its seed, so the seed map tells.
+fn controls_of<'a>(controls: &'a [Control], map: &SeedMap, id: &str) -> Vec<&'a Control> {
+    let mapped = map.all();
+    let of = |c: &&Control| mapped.iter().any(|e| e.seed == id && e.nc == c.id);
+    controls.iter().filter(of).collect()
+}
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -164,7 +172,7 @@ fn registry_chronicle_complete() {
     let chron_set: BTreeSet<&str> = chron_ids.iter().map(String::as_str).collect();
     let mut total_chron_controls = 0usize;
     for id in &chron_ids {
-        let matched: Vec<_> = controls.all().iter().filter(|c| &c.seed == id).collect();
+        let matched = controls_of(controls.all(), &seed_map, id);
         let expected_n = if id == &chron_ids[11] { 2 } else { 1 }; // C5 has 2 plants
         assert_eq!(
             matched.len(),

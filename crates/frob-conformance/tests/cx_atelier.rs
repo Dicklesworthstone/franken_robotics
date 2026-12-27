@@ -22,15 +22,15 @@ use frob_conformance::control_runner::history::CONTROL_HISTORY_PATH;
 use frob_conformance::controls::CONTROLS_PATH;
 use frob_conformance::counterexamples::{
     CERTIFIERS_PATH, CxValidationOptions, JoinOptions, RISKS_PATH, RULE_GATES_PATH,
-    SAFETY_CATALOGUE_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH, join_tree, seed_tree,
+    SAFETY_CATALOGUE_PATH, SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedMap, join_tree, seed_tree,
     validate_report as validate_cx,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::pilots::load_register as load_pilots;
 use frob_conformance::reasons::HarnessReason;
 use frob_core::testkit::registry::{
-    COUNTEREXAMPLES_PATH, ControlState, Counterexample, Counterexamples, KNOWN_ANSWERS_PATH,
-    PlanCase, RELATIONS_PATH,
+    COUNTEREXAMPLES_PATH, Control, ControlState, Counterexample, Counterexamples,
+    KNOWN_ANSWERS_PATH, PlanCase, RELATIONS_PATH,
 };
 
 const PLAN_ATEL_IDS: [&str; 17] = [
@@ -48,6 +48,13 @@ const EQUIV_PAIRS: [(&str, &str); 4] = [
 ];
 
 const FACT_IDS: [&str; 3] = ["CX-302", "CX-314", "CX-318"];
+
+/// The controls of a counterexample. One that already stood under a gate keeps that gate as its seed, so the seed map tells.
+fn controls_of<'a>(controls: &'a [Control], map: &SeedMap, id: &str) -> Vec<&'a Control> {
+    let mapped = map.all();
+    let of = |c: &&Control| mapped.iter().any(|e| e.seed == id && e.nc == c.id);
+    controls.iter().filter(of).collect()
+}
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -254,20 +261,16 @@ fn equivalents_have_own_controls() {
     assert!(!second.controls_changed && !second.seed_map_changed);
 
     let atel_ids: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-    let atel_ctrls: Vec<_> = first
-        .controls
+    let of = |id: &str| controls_of(&first.controls, &first.seed_map, id);
+    let atel_ctrls: BTreeSet<&str> = atel_ids
         .iter()
-        .filter(|c| atel_ids.contains(c.seed.as_str()))
+        .flat_map(|id| of(id))
+        .map(|c| c.id.as_str())
         .collect();
     assert_eq!(atel_ctrls.len(), 19);
 
     for (later, earlier) in EQUIV_PAIRS {
-        let c_lat: Vec<_> = first.controls.iter().filter(|c| c.seed == later).collect();
-        let c_ear: Vec<_> = first
-            .controls
-            .iter()
-            .filter(|c| c.seed == earlier)
-            .collect();
+        let (c_lat, c_ear) = (of(later), of(earlier));
         assert_eq!(c_lat.len(), 1, "{later} must have 1 control");
         if earlier == "CX-052" && c_ear.is_empty() {
             // CX-052 (C-19) has no gate in constructions.toml/rule_gates.toml yet, so the

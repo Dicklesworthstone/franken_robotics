@@ -48,6 +48,14 @@ use frob_core::json::{Limits, admit};
 const ROUNDTRIP_N: usize = 10_000;
 const SEED: u64 = 0x4E33_3343_2D32_3701;
 
+#[expect(
+    clippy::print_stdout,
+    reason = "ids_oracle_metrics.py reads these records from libtest --show-output"
+)]
+fn emit_metric(fields: std::fmt::Arguments<'_>) {
+    println!("frob.ids_oracle/1 {fields}");
+}
+
 struct SplitMix64(u64);
 
 impl SplitMix64 {
@@ -235,7 +243,7 @@ fn franken_kernel_text_forms_agree() {
     let t_ok = run_trace_id_roundtrip_both_ways();
     let d_ok = run_decision_id_roundtrip_both_ways();
     let p_ok = run_decision_policy_print_agrees();
-    println!("frob.ids_oracle/1 roundtrips {t_ok} {d_ok} {p_ok}");
+    emit_metric(format_args!("roundtrips {t_ok} {d_ok} {p_ok}"));
     assert_eq!(t_ok, ROUNDTRIP_N);
     assert_eq!(d_ok, ROUNDTRIP_N);
     assert_eq!(p_ok, ROUNDTRIP_N);
@@ -407,7 +415,9 @@ fn malformed_rejected_by_both() {
     }
     assert_eq!(trace_checked, trace_corpus.len());
     assert_eq!(decision_checked, decision_corpus.len());
-    println!("frob.ids_oracle/1 malformed {trace_checked} {decision_checked} {disagreements}");
+    emit_metric(format_args!(
+        "malformed {trace_checked} {decision_checked} {disagreements}"
+    ));
     assert_eq!(disagreements, 0);
 
     // Negative control (N33c-27): local strictness MUST reject uppercase hex and short < 32 hex
@@ -465,7 +475,9 @@ fn noncanonical_hex_is_rejected_locally_and_audited_upstream() {
     }
     assert_eq!(checked, inputs.len() * 2);
     let witness = first.as_deref().unwrap_or("-");
-    println!("frob.ids_oracle/1 noncanonical {checked} {disagreements} {witness}");
+    emit_metric(format_args!(
+        "noncanonical {checked} {disagreements} {witness}"
+    ));
 }
 
 #[test]

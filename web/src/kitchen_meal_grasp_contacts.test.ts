@@ -3135,6 +3135,134 @@ test.each([30, 32])("Optimus plants with a full tray before lowering to the boar
   }
 }, 90_000);
 
+test("Optimus scales its final sub-millimetre board descent instead of stalling at 0.172 mm above the board", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, cell, contacts, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, dt = 1 / 30, lot = batch.lots.produce;
+  const boardFixture = "fx_" + stations.board.fixture.replaceAll("-", "_");
+  controller.robots = [robot];
+  const dock: [number, number] = [1.895, 13.243539443235015];
+  robot.pose.t = [1.89416234938, 13.24203239482, 0];
+  robot.yaw_rad = 1.56400969841469;
+  robot.roll_rad = .0005782528016;
+  robot.pitch_rad = -.0000374702046;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [-.03194525068, -.04211100968, .867653934026];
+  robot.joints.world_settled = true;
+  robot.joints.leg_angles_rad = {"waist.pitch": -.2252874669, "waist.yaw": 0};
+  controller.setTaskPath(id, [[...dock, 0]], "Set down", {yaw: Math.PI / 2, toleranceM: .008});
+  robot.task!.holding = true;
+  cell["docks"].set(id, dock);
+  let frame = controller.snapshot();
+  cadFleet.sync(frame.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [1.58594864746, -.08303216757, -.17470917381, .03, .57542500232, -.56402844759,
+    .57247993966, -.77315673828, -.88913024902, -.9, -1.035, -.9, -1.035, -.9, -1.035,
+    -.61322753906, -.54271850586, -.65126220703];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left],
+    waistPitch: -.22620483246, waistYaw: 0, carryAttitude: [-.092970671,.144781772,-.410972434,.895263286]})).toBe(true);
+  const assign = {id: "board", worker: id, station: "board", phase: "deliver", progress: 0} as const;
+  batch.assignments.set(id, assign);
+  lot.at = "sink"; lot.holder = id;
+  localProps.update(batch);
+  localProps.accept("produce", {p: [1.69185394156, 13.92891682467, .9804938511],
+    q: [.021340748159,.020156956125,.722365327696,.690888270946]});
+  const hand = new Vector3();
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  cell["carryLocal"].set(id, cadFleet.visuals.get(id)!.container.worldToLocal(hand));
+  const up = new Vector3(-.762145127785, .645630842643, .047912620691);
+  cell["withdrawals"].set(id, {job: "board", source: "sink", stance: [2.23646,18.24979],
+    yaw: Math.PI / 2, steps: [], index: 0, cleared: true, loadUpInWrist: up});
+  contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+  expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+  try {
+    // Replay the stand rise and normal descent until within 2 mm of the board, then position the
+    // coupled robot+tray at 0.172 mm (the exact Linux delayed-board stall clearance).
+    let support = contacts.world.restingSupport("produce", null, boardFixture, .002, .88);
+    for (let i = 0; i < 450 && !support; i++) {
+      cell.beforeStep(dt, frame);
+      const rise = Math.max(0, Math.min(1, (i * dt - .4) / .85));
+      robot.joints.world_root = [-.03194525068 * (1 - rise), -.04211100968 * (1 - rise),
+        .867653934026 + (.9673 - .867653934026) * rise];
+      const next = controller.snapshot();
+      cell["accept"](frame, next);
+      frame = next;
+      cell.afterStep(frame);
+      if (cell["releasing"].has(id)) break;
+      support = contacts.world.restingSupport("produce", null, boardFixture, .002, .88);
+    }
+    expect(support).not.toBeNull();
+    // Place the tray and robot rigidly at gap = 0.000172 m above the board surface.
+    const dz = .000172 - support!.gap_m;
+    robot.joints.world_root = [robot.joints.world_root![0], robot.joints.world_root![1], robot.joints.world_root![2] + dz];
+    cell["withdrawals"].get(id)!.drainboardStance = {height: robot.joints.world_root[2], stableS: .5};
+    const trayBefore = contacts.world.committedPose("produce")!.root;
+    localProps.accept("produce", {
+      p: [trayBefore.p[0], trayBefore.p[1], trayBefore.p[2] + dz],
+      q: [...trayBefore.q],
+    });
+    const stuckFrame = controller.snapshot();
+    cadFleet.sync(stuckFrame.robots, id, null, false);
+    const stuckGrip = cadFleet.saveWorkGrip(id)!;
+    contacts.resolve(cadFleet, stuckFrame, stuckFrame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+    const atStall = contacts.world.restingSupport("produce", null, boardFixture, .002, .88)!;
+    expect(atStall.gap_m).toBeCloseTo(.000172, 5);
+    expect(localProps.nearSeat(batch, assign)).toBe(true);
+    expect(contacts.supportsPlacement("produce", id, stations.board.fixture, .0001)).toBe(false);
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+
+    // Planted negative: a fixed -0.4 mm levelWorkLoad step overshoots into fx_board_prep_1 and gets
+    // clipped before reaching 0.1 mm support.
+    cadFleet.levelWorkLoad(id, up, dt, -.0004);
+    const fixedNext = controller.snapshot();
+    contacts.resolve(cadFleet, stuckFrame, fixedNext, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+    const fixedMove = contacts.last!.agents.get(id)!;
+    expect(fixedMove.fraction).toBeLessThan(1);
+    expect(fixedMove.contacts.some(c => !c.compliant && c.a.agent === "produce" && c.b.fixture === boardFixture && c.normal[2] >= .88)).toBe(true);
+    // Restore the exact pre-stall pose (simulating the fraction === 0 refusal observed on Linux).
+    cadFleet.restoreWorkGrip(id, stuckGrip);
+    localProps.accept("produce", {
+      p: [trayBefore.p[0], trayBefore.p[1], trayBefore.p[2] + dz],
+      q: [...trayBefore.q],
+    });
+    frame = stuckFrame;
+    contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+    // Inject a synthetic board-blocked last move to verify the boardBlocked scaling path too.
+    contacts.last!.agents.get(id)!.fraction = 0;
+    contacts.last!.agents.get(id)!.contacts = fixedMove.contacts;
+    expect(contacts.supportsPlacement("produce", id, stations.board.fixture, .0001)).toBe(false);
+
+    // Positive observable: MealWorkcell scales the sub-mm descent below the live clearance and seats
+    // inside the unchanged 0.1 mm tolerance without getting refused.
+    let seated = false;
+    const trace: string[] = [];
+    for (let tick = 0; tick < 20; tick++) {
+      cell.beforeStep(dt, frame);
+      const next = controller.snapshot();
+      cell["accept"](frame, next);
+      frame = next;
+      cell.afterStep(frame);
+      const sNow = contacts.world.restingSupport("produce", null, boardFixture, .003, .88);
+      const sd = localProps.seatDelta(batch, assign, new Vector3());
+      trace.push(`t=${tick} f=${contacts.last!.agents.get(id)!.fraction.toFixed(3)} g=${sNow ? (sNow.gap_m * 1e3).toFixed(4) : "null"}mm sd=${sd ? `[${(sd.x*1e3).toFixed(1)},${(sd.y*1e3).toFixed(1)},${(sd.z*1e3).toFixed(1)}]` : "null"} near=${localProps.nearSeat(batch, assign)} sup=${contacts.supportsPlacement("produce", id, stations.board.fixture, .0001)} rdy=${cell["ready"].get(id)}`);
+      expect(contacts.last!.agents.get(id)!.fraction).toBeGreaterThan(0.5);
+      if (cell["ready"].get(id) && contacts.supportsPlacement("produce", id, stations.board.fixture, .0001)) {
+        seated = true;
+        break;
+      }
+    }
+    expect(seated, trace.join("\n")).toBe(true);
+    expect(cell["releasing"].has(id)).toBe(true);
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+  } finally {
+    cell.dispose();
+  }
+}, 90_000);
+
 for (const scenario of ["drift-within-dock-off", "never-entered-8mm", "beyond-20mm-dock-off"] as const) {
   test(`Optimus board set-down handles planted lean drift (${scenario})`, async () => {
     expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

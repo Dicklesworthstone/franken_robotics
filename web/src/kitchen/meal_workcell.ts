@@ -1643,9 +1643,11 @@ export class MealWorkcell {
           return true;
         }
         // Let the pelvis height settle out of the stand-controller rise before
-        // switching from placement to corridor walking.
+        // switching from placement to corridor walking. Because the biped starts
+        // rising 0.4 s after the last step, use the full drainboardSettleS (0.45 s)
+        // window so a brief pause at walking height cannot launch mid-rise.
         motion.sinkExitStance = observeSinkStance(motion.sinkExitStance, stance.t[2], this.stepSeconds);
-        if (motion.sinkExitStance.stableS < 0.15) return true;
+        if (motion.sinkExitStance.stableS < drainboardSettleS) return true;
         // The fleet can counterbalance the load during placement only
         // with live readback. Otherwise wait for both feet to take weight
         // before switching from the placement target to a walking command.
@@ -4319,13 +4321,25 @@ export class MealWorkcell {
           // Further lean can move the feet off the dock. Ease the arm
           // down in the same small increments as on the pasta grate, unless
           // a rigid self-contact blocks pure pitch descent and needs
-          // setWorkTarget's selfContacts projection.
+          // setWorkTarget's selfContacts projection. Within the final few
+          // millimetres above the board, scale the descent below the live
+          // clearance so a 0.4 mm step cannot overshoot and get refused at
+          // fraction 0 while still outside the 0.1 mm placement tolerance.
           const seat = this.props.seatDelta(this.batch!, a, new Vector3());
           const move = this.contacts.last?.agents.get(r.id);
           const selfBlocked = Boolean(move && move.fraction < 0.05 &&
             move.contacts.some(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id));
           if (!selfBlocked && seat && seat.y >= -.025 && Math.hypot(seat.x, seat.z) < .035) {
-            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, -.0004);
+            const boardFixture = "fx_" + this.stations.board.fixture.replaceAll("-", "_");
+            const boardBlocked = Boolean(move && move.fraction < 0.05 &&
+              move.contacts.some(c => !c.compliant && c.a.agent === "produce" && c.b.fixture === boardFixture && c.normal[2] >= 0.88));
+            const support = this.contacts.world.hasFixture(boardFixture) && this.contacts.world.hasAgent("produce")
+              ? this.contacts.world.restingSupport("produce", null, boardFixture, 0.003, 0.88)
+              : null;
+            const stepDown = support && support.gap_m > 0.0001
+              ? Math.min(0.0004, Math.max(0.00002, support.gap_m * (boardBlocked ? 0.25 : 0.5)))
+              : 0.0004;
+            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, -stepDown);
             continue;
           }
         }

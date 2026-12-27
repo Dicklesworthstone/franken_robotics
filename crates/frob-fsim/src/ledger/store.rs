@@ -997,17 +997,19 @@ impl PreOpenInspection {
     }
 
     /// True iff on-disk headers prove the database already carries the current
-    /// (WAL-mode) or newer `fs-ledger` schema with clean WAL metadata, so
-    /// `FsLedger::open` can run read-only without blocking on a live writer.
+    /// WAL-mode `fs-ledger` schema with clean WAL metadata, so `FsLedger::open`
+    /// can run read-only without blocking on a live writer.
     ///
     /// A committed WAL frame alone is NOT sufficient: `effective_user_version`
-    /// must actually be stamped (`>= ENGINE_SCHEMA_VERSION`) in the main header
-    /// or a committed WAL page-1 frame.
+    /// must actually be stamped (`== ENGINE_SCHEMA_VERSION`) in the main header
+    /// or a committed WAL page-1 frame. Negative and newer versions serialize
+    /// under the writer lock so torn headers are confirmed before refusing
+    /// without opening the engine.
     fn is_ready_for_lock_free_open(&self) -> bool {
         self.wal_findings.is_empty()
-            && self.effective_schema_state().is_some_and(|(uv, wal)| {
-                (uv == ENGINE_SCHEMA_VERSION && wal) || uv > ENGINE_SCHEMA_VERSION
-            })
+            && self
+                .effective_schema_state()
+                .is_some_and(|(uv, wal)| uv == ENGINE_SCHEMA_VERSION && wal)
     }
 
     /// True iff no `fs-ledger` schema version has been stamped on disk yet.
@@ -1062,12 +1064,38 @@ fn confirm_no_pre_open_corruption(
     Ok(())
 }
 
+/// Refuse an engine `user_version` this build cannot read before opening a
+/// FrankenSQLite connection (which would otherwise mint namespace and
+/// migration sidecars before `FsLedger::open` reads `PRAGMA user_version`).
+fn refuse_unreadable_engine_version(
+    inspection: &PreOpenInspection,
+    db_path: &Path,
+) -> Result<(), LedgerRefusal> {
+    match inspection.effective_schema_state() {
+        Some((version, _)) if version < 0 => Err(LedgerRefusal::integrity(
+            "open",
+            format!(
+                "ledger `{}` claims negative engine schema version {version}",
+                db_path.display()
+            ),
+            None,
+        )),
+        Some((version, _)) if version > ENGINE_SCHEMA_VERSION => Err(LedgerRefusal::newer_schema(
+            u32::try_from(version).unwrap_or(u32::MAX),
+            u32::try_from(ENGINE_SCHEMA_VERSION).unwrap_or(u32::MAX),
+            None,
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn validate_pre_open_under_lock(
     inspection: &PreOpenInspection,
     db_path: &Path,
     create_if_missing: bool,
 ) -> Result<(), LedgerRefusal> {
     confirm_no_pre_open_corruption(inspection, db_path)?;
+    refuse_unreadable_engine_version(inspection, db_path)?;
     if !create_if_missing && inspection.is_uninitialized() {
         return Err(LedgerRefusal::open_failed(
             "open",
@@ -1093,8 +1121,7 @@ fn validate_pre_open_under_lock(
     }
     // An export cannot establish M0 ownership until it reads the control
     // header. FsLedger::open would switch journal mode or migrate first.
-    // Leave those operations to a writable open. The engine rejects negative
-    // and future versions itself before issuing any mutating pragma.
+    // Leave those operations to a writable open.
     if !create_if_missing
         && let Some((version, wal)) = inspection.effective_schema_state()
         && (1..=ENGINE_SCHEMA_VERSION).contains(&version)
@@ -1253,7 +1280,12 @@ impl FsqliteLedger {
         schema: SchemaVersion,
         opts: OpenOptions,
     ) -> Result<Self, LedgerRefusal> {
-        Self::open_with_recovery_checkpoint(path, schema, opts, |_| Ok(()))
+        Self::open_impl(
+            path,
+            schema,
+            opts,
+            None::<fn(RecoveryReport) -> std::io::Result<()>>,
+        )
     }
 
     pub(super) fn open_with_recovery_checkpoint(
@@ -1261,6 +1293,15 @@ impl FsqliteLedger {
         schema: SchemaVersion,
         opts: OpenOptions,
         checkpoint: impl FnOnce(RecoveryReport) -> std::io::Result<()>,
+    ) -> Result<Self, LedgerRefusal> {
+        Self::open_impl(path, schema, opts, Some(checkpoint))
+    }
+
+    fn open_impl(
+        path: &Path,
+        schema: SchemaVersion,
+        opts: OpenOptions,
+        checkpoint: Option<impl FnOnce(RecoveryReport) -> std::io::Result<()>>,
     ) -> Result<Self, LedgerRefusal> {
         let path_str = path.to_str().ok_or_else(|| {
             LedgerRefusal::invalid_input("open", "ledger path must be valid UTF-8")
@@ -1320,14 +1361,15 @@ impl FsqliteLedger {
         let lock_path = writer_lock_path(&lock_key);
 
         // 1. Inspect existing on-disk header & WAL before opening (zero writes).
-        //    An already-initialized WAL database at the current (or newer)
-        //    `fs-ledger` schema with clean WAL opens lock-free so readers never
-        //    block behind a live writer. Any missing, empty, partially written,
-        //    v0, older-schema, non-WAL, or WAL-suspect state serializes under
-        //    the single-writer lock first so concurrent cold openers never race
-        //    inside `FsLedger::open` or misclassify in-flight creation bytes as
-        //    corruption, while confirmed corruption is refused as non-retryable
-        //    Integrity before opening can truncate or initialize durable data.
+        //    An already-initialized WAL database at the current `fs-ledger`
+        //    schema with clean WAL opens lock-free so readers never block
+        //    behind a live writer. Any missing, empty, partially written, v0,
+        //    older, negative, newer, non-WAL, or WAL-suspect state serializes
+        //    under the single-writer lock first so concurrent cold openers
+        //    never race inside `FsLedger::open` or misclassify in-flight
+        //    creation bytes as corruption, while confirmed corruption or
+        //    unreadable schema versions are refused before opening can write
+        //    durable data or engine sidecars.
         let mut inspection = inspect_on_disk_before_open(path, &lock_key)?;
         let mut needs_cold_lock = !inspection.is_ready_for_lock_free_open();
         if needs_cold_lock {
@@ -1352,14 +1394,34 @@ impl FsqliteLedger {
             .into_iter()
             .map(|f| f.detail)
             .collect();
-        checkpoint(recovered)
-            .map_err(|e| LedgerRefusal::io("open.recovery_checkpoint", e.to_string()))?;
+        let mut post_lock_context = "open.init";
+        if let Some(checkpoint) = checkpoint {
+            checkpoint(recovered)
+                .map_err(|e| LedgerRefusal::io("open.recovery_checkpoint", e.to_string()))?;
+
+            // Re-check lock-free opens after an actual recovery checkpoint in
+            // case a concurrent header or WAL mutation invalidated readiness
+            // while the callback paused. Ordinary `FsqliteLedger::open` passes
+            // `None` so healthy readers never pay a second full WAL scan.
+            if !needs_cold_lock {
+                let refreshed = inspect_on_disk_before_open(path, &lock_key)?;
+                if refreshed.is_ready_for_lock_free_open() {
+                    recovered = refreshed.report;
+                } else {
+                    if !refreshed.wal_findings.is_empty() {
+                        post_lock_context = "open.wal_verify";
+                    }
+                    needs_cold_lock = true;
+                }
+            }
+        }
 
         // Re-acquire the single-writer lock when this open still needs to
-        // create or migrate the underlying database, holding it across both
-        // `FsLedger::open` and M0 header publication.
+        // create, migrate, or validate a mutated header/WAL, holding it across
+        // both `FsLedger::open` and M0 header publication.
         let mut init_guard = if needs_cold_lock {
-            let guard = acquire_writer_lock_until(&lock_path, &lock_key, deadline, "open.init")?;
+            let guard =
+                acquire_writer_lock_until(&lock_path, &lock_key, deadline, post_lock_context)?;
             let refreshed = inspect_on_disk_before_open(path, &lock_key)?;
             validate_pre_open_under_lock(&refreshed, path, opts.create_if_missing)?;
             let ready = refreshed.is_ready_for_lock_free_open();
@@ -2299,6 +2361,8 @@ mod tests {
 
     #[test]
     fn wal_commit_alone_does_not_prove_initialized_user_schema() {
+        use crate::ledger::LedgerRefusalKind;
+
         const PAGE_SIZE: usize = 512;
         let salt1 = 0x1020_3040u32;
         let salt2 = 0x5060_7080u32;
@@ -2423,20 +2487,60 @@ mod tests {
         validate_pre_open_under_lock(&non_wal, path, true)
             .expect("normal opens still allow a serialized WAL upgrade");
 
-        let neg_uv = PreOpenInspection {
-            incomplete_engine_wal: false,
-            main: MainHeaderState::Valid {
+        let future_uv = ENGINE_SCHEMA_VERSION + 1;
+        let expected_newer = LedgerRefusalKind::NewerSchema {
+            found: u32::try_from(future_uv).expect("future schema fits u32"),
+            supported: u32::try_from(ENGINE_SCHEMA_VERSION).expect("current schema fits u32"),
+        };
+        for (user_version, wal_format, expected_kind) in [
+            (-1, true, &LedgerRefusalKind::Integrity),
+            (future_uv, false, &expected_newer),
+            (future_uv, true, &expected_newer),
+        ] {
+            let unreadable = PreOpenInspection {
+                incomplete_engine_wal: false,
+                main: MainHeaderState::Valid {
+                    page_size: 512,
+                    user_version,
+                    wal_format,
+                },
+                report: RecoveryReport::Clean,
+                wal_findings: Vec::new(),
+                committed_wal_page1_user_version: None,
+                committed_wal_page1_wal_format: None,
+            };
+            assert!(!unreadable.is_ready_for_lock_free_open());
+            assert!(!unreadable.is_uninitialized());
+            for create in [false, true] {
+                let err = validate_pre_open_under_lock(&unreadable, path, create)
+                    .expect_err("unreadable user_version must refuse pre-open");
+                assert_eq!(&err.kind, expected_kind);
+                assert!(!err.is_retryable());
+            }
+        }
+
+        // Committed WAL page 1 carrying a future schema overrides a current-version
+        // main header so the lock-free check never makes a stale main-only decision.
+        let page1_future =
+            test_sqlite_header_page(PAGE_SIZE, cur_uv.checked_add(1).expect("fits i32"), true);
+        let wal_future = test_wal_with_pages(PAGE_SIZE, salt1, salt2, &[(1, 1, &page1_future)]);
+        let state_wal_future = inspect_with_wal(
+            MainHeaderState::Valid {
                 page_size: 512,
-                user_version: -1,
+                user_version: ENGINE_SCHEMA_VERSION,
                 wal_format: true,
             },
-            report: RecoveryReport::Clean,
-            wal_findings: Vec::new(),
-            committed_wal_page1_user_version: None,
-            committed_wal_page1_wal_format: None,
-        };
-        assert!(!neg_uv.is_ready_for_lock_free_open());
-        assert!(!neg_uv.is_uninitialized());
+            &wal_future,
+        );
+        assert_eq!(
+            state_wal_future.effective_schema_state(),
+            Some((future_uv, true))
+        );
+        assert!(!state_wal_future.is_ready_for_lock_free_open());
+        let err = validate_pre_open_under_lock(&state_wal_future, path, false)
+            .expect_err("live WAL future user_version must refuse pre-open");
+        assert_eq!(err.kind, expected_newer);
+        assert!(!err.is_retryable());
     }
 
     #[test]

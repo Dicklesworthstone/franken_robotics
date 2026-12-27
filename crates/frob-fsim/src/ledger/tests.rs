@@ -1275,7 +1275,7 @@ fn cold_open_barrier_serializes_fresh_target_and_dangling_symlinks() {
         .map(|i| format!("cold-open-receipt-{i:02}"))
         .collect();
 
-    for idx in 0..OPENERS {
+    for (idx, expected_receipt) in expected_receipts.iter().enumerate() {
         let barrier = Arc::clone(&barrier);
         #[cfg(unix)]
         let open_path = match idx % 4 {
@@ -1285,7 +1285,7 @@ fn cold_open_barrier_serializes_fresh_target_and_dangling_symlinks() {
         };
         #[cfg(not(unix))]
         let open_path = db.clone();
-        let receipt = expected_receipts[idx].clone();
+        let receipt = expected_receipt.clone();
 
         handles.push(thread::spawn(move || {
             barrier.wait();
@@ -2108,38 +2108,243 @@ fn existing_only_refuses_delete_mode_or_older_uv_without_mutation_keeping_typed_
     assert_existing_only_open_failed_preserving_snapshot(&db_older, &db_older, timeout);
     assert!(!sidecar_file(&db_older, "-wal").exists());
 
-    // 3. Negative and newer `user_version` stay typed at `fs-ledger` with zero writes.
-    let typed_cases: [(&str, i32, LedgerRefusalKind); 2] = [
+    // 3. Negative and newer `user_version` refuse typed via public `open` before `FsLedger::open`
+    //    in both journal modes and open modes without mutating durable state or leaving sidecars,
+    //    and serialize under the writer lock when contended.
+    let newer = LedgerRefusalKind::NewerSchema {
+        found: u32::try_from(future_uv).expect("future schema fits u32"),
+        supported: u32::try_from(cur_uv).expect("current schema fits u32"),
+    };
+    for (tag, uv, wal, expected_kind, check_bounded_busy) in [
         (
-            "existing-only-negative-uv",
+            "existing-only-negative-uv-delete",
             -1,
-            LedgerRefusalKind::Integrity,
+            false,
+            &LedgerRefusalKind::Integrity,
+            true,
         ),
         (
-            "existing-only-newer-uv-delete-mode",
-            future_uv,
-            LedgerRefusalKind::NewerSchema {
-                found: u32::try_from(future_uv).expect("future schema fits u32"),
-                supported: u32::try_from(cur_uv).expect("current schema fits u32"),
-            },
+            "existing-only-negative-uv-wal",
+            -1,
+            true,
+            &LedgerRefusalKind::Integrity,
+            false,
         ),
-    ];
-    for (tag, uv, expected_kind) in typed_cases {
+        (
+            "existing-only-newer-uv-delete",
+            future_uv,
+            false,
+            &newer,
+            false,
+        ),
+        ("existing-only-newer-uv-wal", future_uv, true, &newer, true),
+    ] {
         let db = scratch_db(tag);
-        fs::write(&db, super::store::test_sqlite_header_page(4096, uv, false))
-            .expect("write typed-uv Delete-mode file");
+        fs::write(&db, super::store::test_sqlite_header_page(4096, uv, wal))
+            .expect("write typed-uv header file");
         let before = durable_snapshot(&db);
+
+        for create in [false, true] {
+            let err = FsqliteLedger::open(
+                &db,
+                SchemaVersion::M0,
+                OpenOptions::default()
+                    .with_create_if_missing(create)
+                    .with_busy_timeout(timeout),
+            )
+            .expect_err("negative/newer user_version must refuse");
+            assert_eq!(&err.kind, expected_kind, "{tag} (create={create})");
+            assert_eq!(err.context, "open", "{tag} (create={create})");
+            assert!(!err.is_retryable());
+            assert_eq!(before, durable_snapshot(&db), "{tag} (create={create})");
+            assert!(!sidecar_file(&db, "-wal").exists());
+        }
+
+        let external_lock = acquire_external_writer_flock(&db);
+        if check_bounded_busy {
+            assert_bounded_busy_preserving_snapshot(
+                &db,
+                &db,
+                OpenOptions::default()
+                    .with_create_if_missing(false)
+                    .with_busy_timeout(timeout),
+                "open.init",
+            );
+        } else {
+            let err = FsqliteLedger::open(
+                &db,
+                SchemaVersion::M0,
+                OpenOptions::default()
+                    .with_create_if_missing(true)
+                    .with_busy_timeout(Duration::ZERO),
+            )
+            .expect_err("contended unreadable user_version must return Busy");
+            assert!(err.is_busy(), "{tag}: expected Busy, got {err:?}");
+            assert!(err.is_retryable());
+            assert_eq!(err.context, "open.init");
+            assert_eq!(before, durable_snapshot(&db), "{tag}");
+        }
+        drop(external_lock);
+    }
+}
+
+#[test]
+fn unreadable_uv_live_wal_and_checkpoint_mutation_refuse_without_sidecars() {
+    let timeout = Duration::from_millis(150);
+    let cur_uv = current_engine_uv();
+    let future_uv = cur_uv
+        .checked_add(1)
+        .expect("future schema version fits i32");
+    let newer = LedgerRefusalKind::NewerSchema {
+        found: u32::try_from(future_uv).expect("future schema fits u32"),
+        supported: u32::try_from(cur_uv).expect("current schema fits u32"),
+    };
+    let valid_wal_main = super::store::test_sqlite_header_page(4096, cur_uv, true);
+
+    // 1. Live committed WAL page 1 overrides a current-version WAL-mode main header
+    //    (serializes under lock and refuses before checkpoint/engine with zero sidecars).
+    for (tag, wal_uv, expected_kind, check_bounded_busy) in [
+        ("live-wal-override-future-uv", future_uv, &newer, true),
+        (
+            "live-wal-override-neg-uv",
+            -1,
+            &LedgerRefusalKind::Integrity,
+            false,
+        ),
+    ] {
+        let db = scratch_db(tag);
+        let wal_page1 = super::store::test_sqlite_header_page(4096, wal_uv, true);
+        fs::write(&db, &valid_wal_main).expect("write current-uv WAL-mode main db");
+        fs::write(
+            sidecar_file(&db, "-wal"),
+            super::store::test_wal_with_pages(
+                4096,
+                0x2468_ACE0,
+                0x1357_9BDF,
+                &[(1, 1, &wal_page1)],
+            ),
+        )
+        .expect("write committed WAL overriding page 1 user_version");
+        let before = durable_snapshot(&db);
+
+        for create in [false, true] {
+            let mut checkpoint_called = false;
+            let err = FsqliteLedger::open_with_recovery_checkpoint(
+                &db,
+                SchemaVersion::M0,
+                OpenOptions::default()
+                    .with_create_if_missing(create)
+                    .with_busy_timeout(timeout),
+                |_| {
+                    checkpoint_called = true;
+                    Ok(())
+                },
+            )
+            .expect_err("live WAL unreadable user_version must refuse");
+            assert_eq!(&err.kind, expected_kind, "{tag} (create={create})");
+            assert_eq!(err.context, "open", "{tag} (create={create})");
+            assert!(!err.is_retryable());
+            assert!(!checkpoint_called);
+            assert_eq!(before, durable_snapshot(&db), "{tag} (create={create})");
+        }
+
+        let external_lock = acquire_external_writer_flock(&db);
+        if check_bounded_busy {
+            assert_bounded_busy_preserving_snapshot(
+                &db,
+                &db,
+                OpenOptions::default()
+                    .with_create_if_missing(false)
+                    .with_busy_timeout(timeout),
+                "open.init",
+            );
+        } else {
+            let err = FsqliteLedger::open(
+                &db,
+                SchemaVersion::M0,
+                OpenOptions::default()
+                    .with_create_if_missing(true)
+                    .with_busy_timeout(Duration::ZERO),
+            )
+            .expect_err("contended live-WAL unreadable user_version must return Busy");
+            assert!(err.is_busy(), "{tag}: expected Busy, got {err:?}");
+            assert!(err.is_retryable());
+            assert_eq!(err.context, "open.init");
+            assert_eq!(before, durable_snapshot(&db), "{tag}");
+        }
+        drop(external_lock);
+    }
+
+    // 2. An uncommitted WAL page 1 claiming cur_uv cannot mask a future main header.
+    let db_uncommitted = scratch_db("future-main-uncommitted-cur-wal");
+    fs::write(
+        &db_uncommitted,
+        super::store::test_sqlite_header_page(4096, future_uv, true),
+    )
+    .expect("write future-uv WAL-mode main db");
+    fs::write(
+        sidecar_file(&db_uncommitted, "-wal"),
+        super::store::test_wal_with_pages(
+            4096,
+            0x2468_ACE0,
+            0x1357_9BDF,
+            &[(1, 0, &valid_wal_main)],
+        ),
+    )
+    .expect("write uncommitted cur_uv page 1 WAL");
+    let before_uncommitted = durable_snapshot(&db_uncommitted);
+    for create in [false, true] {
         let err = FsqliteLedger::open(
+            &db_uncommitted,
+            SchemaVersion::M0,
+            OpenOptions::default()
+                .with_create_if_missing(create)
+                .with_busy_timeout(timeout),
+        )
+        .expect_err("uncommitted cur_uv WAL must not mask future main user_version");
+        assert_eq!(err.kind, newer, "uncommitted WAL (create={create})");
+        assert_eq!(err.context, "open");
+        assert!(!err.is_retryable());
+        assert_eq!(before_uncommitted, durable_snapshot(&db_uncommitted));
+    }
+
+    // 3. Concurrent header mutation during an actual recovery checkpoint on an initially
+    //    lock-free WAL-mode file revalidates under lock and refuses before FsLedger::open.
+    for (tag, mutated_uv, create, expected_kind) in [
+        ("checkpoint-mutate-future-uv", future_uv, false, &newer),
+        (
+            "checkpoint-mutate-neg-uv",
+            -1,
+            true,
+            &LedgerRefusalKind::Integrity,
+        ),
+    ] {
+        let db = scratch_db(tag);
+        fs::write(&db, &valid_wal_main).expect("write initial current-uv WAL header");
+        let db_for_cb = db.clone();
+        let mut snapshot_after_mutation = None;
+        let err = FsqliteLedger::open_with_recovery_checkpoint(
             &db,
             SchemaVersion::M0,
             OpenOptions::default()
-                .with_create_if_missing(false)
+                .with_create_if_missing(create)
                 .with_busy_timeout(timeout),
+            |_| {
+                fs::write(
+                    &db_for_cb,
+                    super::store::test_sqlite_header_page(4096, mutated_uv, true),
+                )?;
+                snapshot_after_mutation = Some(durable_snapshot(&db_for_cb));
+                Ok(())
+            },
         )
-        .expect_err("negative/newer user_version must refuse");
-        assert_eq!(err.kind, expected_kind);
+        .expect_err("concurrent header mutation during checkpoint must refuse");
+        let expected_snapshot =
+            snapshot_after_mutation.expect("checkpoint must have run and mutated header");
+        assert_eq!(&err.kind, expected_kind, "{tag}");
+        assert_eq!(err.context, "open", "{tag}");
         assert!(!err.is_retryable());
-        assert_eq!(before, durable_snapshot(&db));
+        assert_eq!(expected_snapshot, durable_snapshot(&db), "{tag}");
         assert!(!sidecar_file(&db, "-wal").exists());
     }
 }

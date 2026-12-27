@@ -155,7 +155,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   step(dt: number, moving?: readonly FixtureMotion[]) {
     this.requireWorker();
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
-    if (!(dt > 0) || !this.ready) return;
+    if (!Number.isFinite(dt) || !(dt > 0) || !this.ready) return;
     if (this.seq - this.acked >= MAX_IN_FLIGHT) {
       // Merge into the next step, up to MAX_MERGED_S: a world slower than the kitchen's clock must not be handed ever
       // longer steps. Beyond that, world time is given up and counted.

@@ -1821,3 +1821,83 @@ test("WorldFleet ignores non-finite step durations and base velocity commands", 
     fleet.dispose();
   }
 }, 30_000);
+
+test("WorldWorkerFleet and world_worker ignore non-finite step durations without poisoning droppedS or worldT", async () => {
+  const url = URL.createObjectURL(new Blob([`
+    const held = [];
+    onmessage = ({data: m}) => {
+      if (m.type === "init") { postMessage({type: "ready", movingBoxSupport: true}); return; }
+      if (m.type !== "tick") return;
+      if (!Number.isFinite(m.dt) || m.dt <= 0) {
+        postMessage({type: "error", generation: m.generation, seq: m.seq, message: "non-finite dt: " + m.dt});
+        return;
+      }
+      held.push(m);
+      if (held.length === 3) {
+        for (const req of held.splice(0)) {
+          postMessage({
+            type: "state", generation: req.generation, seq: req.seq, builds: 1, stepMs: 1,
+            readings: {}, joints: {}, worst: {ms: 1, dt: req.dt, diag: {contacts: 0, splits: 0, culled: 0, narrowphaseErrors: 0}},
+            firstFall: null,
+          });
+        }
+      }
+    };
+  `], { type: "text/javascript" }));
+  const world = new WorldWorkerFleet(url, "", {});
+  const waitFor = async (condition: () => boolean) => {
+    const deadline = performance.now() + 3000;
+    while (!condition() && performance.now() < deadline) await Bun.sleep(1);
+    expect(condition()).toBe(true);
+  };
+  try {
+    await waitFor(() => Number.isFinite(world.room()));
+    // Free-slot calls with non-finite or non-positive dt must be ignored before posting.
+    world.step(Number.POSITIVE_INFINITY);
+    world.step(Number.NaN);
+    world.step(0);
+    world.step(-1 / 30);
+    expect(world.room()).toBe(3);
+    expect(world.droppedS).toBe(0);
+    expect(world.mergedS).toBe(0);
+
+    // Saturate MAX_IN_FLIGHT = 3 and ensure non-finite dt does not poison droppedS/mergedS.
+    world.step(1 / 30);
+    world.step(1 / 30);
+    world.step(1 / 30);
+    world.step(Number.POSITIVE_INFINITY);
+    world.step(Number.NaN);
+    await waitFor(() => world.room() === 3);
+    expect(world.error).toBeNull();
+    expect(world.droppedS).toBe(0);
+    expect(world.mergedS).toBe(0);
+    expect(Number.isFinite(world.worst?.dt)).toBe(true);
+  } finally {
+    world.dispose();
+    URL.revokeObjectURL(url);
+  }
+
+  // Also verify world_worker.ts directly ignores a malformed non-finite dt tick without latching worst.dt or worldT.
+  const workerPath = fileURLToPath(new URL("./kitchen/world_worker.ts", import.meta.url));
+  const bindingsUrl = new URL("../static/kitchen/world/frob_kitchen_world.js", import.meta.url).href;
+  const raw = new Worker(workerPath, { type: "module" });
+  const replies: Array<{ type: string; seq?: number; worst?: { dt: number; ms: number }; readings?: Record<string, unknown> }> = [];
+  raw.onmessage = (e) => replies.push(e.data);
+  const singleRoster = [{ id: "g1", archetype: "g1", x: 4, y: 4, yaw: 0 }];
+  try {
+    raw.postMessage({ type: "init", url: bindingsUrl, models: worldRobotModels(), fixtures: null, options: {} });
+    await waitFor(() => replies.some((r) => r.type === "ready"));
+    raw.postMessage({ type: "tick", generation: 0, seq: 1, dt: Number.POSITIVE_INFINITY, roster: singleRoster, commands: [], postures: [], payloads: [], stances: [] });
+    await waitFor(() => replies.some((r) => r.type === "state" && r.seq === 1));
+    const afterInf = replies.find((r) => r.type === "state" && r.seq === 1)!;
+    expect(Number.isFinite(afterInf.worst?.dt)).toBe(true);
+    expect(afterInf.worst?.dt).toBe(0);
+    raw.postMessage({ type: "tick", generation: 0, seq: 2, dt: 1 / 30, roster: singleRoster, commands: [], postures: [], payloads: [], stances: [] });
+    await waitFor(() => replies.some((r) => r.type === "state" && r.seq === 2));
+    const afterFinite = replies.find((r) => r.type === "state" && r.seq === 2)!;
+    expect(Number.isFinite(afterFinite.worst?.dt)).toBe(true);
+    expect(afterFinite.worst?.dt).toBeCloseTo(1 / 30, 8);
+  } finally {
+    raw.terminate();
+  }
+}, 30_000);

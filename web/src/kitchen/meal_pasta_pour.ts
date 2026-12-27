@@ -537,7 +537,7 @@ export class PastaStockPour {
     if (a.id !== "pasta-in" || a.worker !== f.staff_id || !this.active) return null;
     if (!Number.isFinite(dt) || dt < 0 || dt > 0.25) throw new RangeError("Invalid dry macaroni step");
     const w = this.active;
-    if (this.complete || w.worker !== f.staff_id || f.time_s <= w.lastT || dt === 0) return this.snapshot();
+    if (this.complete || w.worker !== f.staff_id || !Number.isFinite(f.time_s) || f.time_s <= w.lastT || dt === 0) return this.snapshot();
     w.lastT = f.time_s;
     const hand = vec(f.sockets.pinch_grip_R), grip = this.grip(), at = this.target().point;
     const taken = hand.distanceTo(grip.clone().add(w.offset)) < 0.027,

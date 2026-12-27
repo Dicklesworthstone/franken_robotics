@@ -83,7 +83,7 @@ function sumSpilled(final: Line): number {
   const fields = (value: unknown): Line => value && typeof value === "object" ? value as Line : {};
   let kg = typeof final.carriedSoupSpilledKg === "number" ? final.carriedSoupSpilledKg : 0;
   for (const key of ["vegetableTransfer", "pastaTransfer", "pastaFill", "pastaDrain",
-    "soupTransfer", "broccoliFinish", "servingSoup"]) {
+    "soupTransfer", "broccoliFinish", "servingSoup", "servingPasta"]) {
     const stage = fields(final[key]);
     // Vegetable spill also reports its last increment. Drain and kettle totals
     // already include the individual ingredients and the tipped portion.

@@ -326,3 +326,140 @@ for (const [preset, setup, hz] of [
     30000,
   );
 }
+
+test("PastaDrain conserves mass when the receiving pan rises above airborne elbows and meal observers reject non-finite time_s", async () => {
+  const b = new KitchenMealService(stations, lab, "human");
+  const p = await MealProps.load(stations, (id) => load("meal/" + id + ".glb"));
+  const worker = "chef-line", dt = 1 / 30;
+  b.lots["dry-pasta"].at = "pasta";
+  b.pasta.add(0, stock.pastaWaterKg, lab.boilingC);
+  p.update(b);
+
+  const frameAt = (timeS: number, target: Vector3) => ({
+    staff_id: worker,
+    preset: "p95" as const,
+    time_s: timeS,
+    phase: "working" as const,
+    gesture: "touch" as const,
+    root: { x: 0, y: 0, yaw: 0 },
+    sockets: { pinch_grip_R: [target.x, -target.z, target.y] as [number, number, number] },
+    volumes: [],
+  }) as unknown as Parameters<typeof p.pastaDrain.observe>[2];
+
+  // 1. PastaStockPour rejects non-finite time_s without deadlocking, then pours dry macaroni into the basket.
+  const pourJob: MealAssignment = { station: "pasta", id: "pasta-in", progress: 0, phase: "collect", worker };
+  b.assignments.set(worker, pourJob);
+  const pourPlan0 = p.pastaPour.plan(b, pourJob)!;
+  expect(pourPlan0.key).toContain("pickup");
+  p.pastaPour.observe(b, pourJob, frameAt(Number.POSITIVE_INFINITY, pourPlan0.target), dt);
+  p.pastaPour.observe(b, pourJob, frameAt(Number.NaN, pourPlan0.target), dt);
+  p.pastaPour.observe(b, pourJob, frameAt(dt, pourPlan0.target), dt);
+  expect(p.pastaPour.plan(b, pourJob)!.key).toContain("lift");
+
+  let simTime = dt;
+  let hand = pourPlan0.target.clone();
+  for (let step = 0; step < 900 && !p.pastaPour.complete; step++) {
+    const plan = p.pastaPour.plan(b, pourJob)!;
+    const prevHand = hand.clone();
+    const delta = plan.target.clone().sub(hand);
+    if (delta.length() > 0.03) delta.setLength(0.03);
+    hand.add(delta);
+    const proposal = {
+      staff_id: worker,
+      dt_s: dt,
+      sockets_from: { pinch_grip_R: [prevHand.x, -prevHand.z, prevHand.y] as [number, number, number] },
+      sockets_to: { pinch_grip_R: [hand.x, -hand.z, hand.y] as [number, number, number] },
+    } as unknown as NonNullable<Parameters<typeof p.pastaPour.physical>[0]>[number];
+    for (const prop of p.pastaPour.physical([proposal])) {
+      if (prop.motion) p.pastaPour.accept(prop.id, prop.motion.to);
+    }
+    simTime += dt;
+    const res = p.pastaPour.observe(b, pourJob, frameAt(simTime, hand), dt)!;
+    b.receiveMacaroni(worker, res.receivedKg, res.spilledTotalKg);
+  }
+  expect(p.pastaPour.complete).toBe(true);
+
+  // 2. MealStirring rejects non-finite time_s without deadlocking subsequent finite frames.
+  const stirPlan0 = p.stirring.plan(b, pourJob, "p95")!;
+  expect(stirPlan0.key).toContain("pickup");
+  expect(p.stirring.observe(b, pourJob, frameAt(Number.POSITIVE_INFINITY, stirPlan0.target))).toBe(false);
+  expect(p.stirring.observe(b, pourJob, frameAt(Number.NaN, stirPlan0.target))).toBe(false);
+  p.stirring.observe(b, pourJob, frameAt(dt, stirPlan0.target));
+  expect(p.stirring.plan(b, pourJob)!.key).toContain("lift");
+
+  // 3. PastaDrain rejects non-finite time_s and conserves elbow mass when pan rises above release height during tip.
+  b.completed.add("pasta-in");
+  b.pastaHotSeconds = 15;
+  b.pastaDwellS = 480;
+  p.update(b);
+  const drainJob: MealAssignment = { station: "pasta", id: "drain", progress: 0, phase: "collect", worker };
+  b.assignments.set(worker, drainJob);
+  const drainPlan0 = p.pastaDrain.plan(b, drainJob)!;
+  expect(drainPlan0.key).toContain("grip");
+  p.pastaDrain.observe(b, drainJob, frameAt(Number.POSITIVE_INFINITY, drainPlan0.target), dt);
+  p.pastaDrain.observe(b, drainJob, frameAt(Number.NaN, drainPlan0.target), dt);
+  p.pastaDrain.observe(b, drainJob, frameAt(dt, drainPlan0.target), dt);
+  expect(p.pastaDrain.plan(b, drainJob)!.key).toContain("lift");
+
+  const passPan = p.cargo.get("pasta-pan")!;
+  let elevatedPan = false;
+  hand = drainPlan0.target.clone();
+  for (let step = 2; step < 900; step++) {
+    const plan = p.pastaDrain.plan(b, drainJob)!;
+    if (!elevatedPan && plan.key.includes("/tip/")) {
+      passPan.position.y += 0.50;
+      passPan.updateWorldMatrix(true, true);
+      elevatedPan = true;
+    }
+    const prevHand = hand.clone();
+    const delta = plan.target.clone().sub(hand);
+    const maxStep = 0.03;
+    if (delta.length() > maxStep) delta.setLength(maxStep);
+    hand.add(delta);
+    const proposal = {
+      staff_id: worker,
+      dt_s: dt,
+      sockets_from: { pinch_grip_R: [prevHand.x, -prevHand.z, prevHand.y] as [number, number, number] },
+      sockets_to: { pinch_grip_R: [hand.x, -hand.z, hand.y] as [number, number, number] },
+    } as unknown as NonNullable<Parameters<typeof p.pastaDrain.physical>[0]>[number];
+    for (const prop of p.pastaDrain.physical([proposal])) {
+      if (prop.motion) p.pastaDrain.accept(prop.id, prop.motion.to);
+    }
+    const snap = p.pastaDrain.observe(b, drainJob, frameAt(step * dt, hand), dt)!;
+    if (elevatedPan && snap.basketFoodKg === 0 && (plan.key.includes("/level/") || plan.key.endsWith("/unseat"))) {
+      // Allow airborne elbows a short settle window after the basket empties.
+      for (let settle = 1; settle <= 45; settle++) {
+        p.pastaDrain.observe(b, drainJob, frameAt((step + settle) * dt, hand), dt);
+      }
+      break;
+    }
+  }
+  expect(elevatedPan).toBe(true);
+  const finalSnap = p.pastaDrain.snapshot();
+  expect(finalSnap.basketFoodKg).toBe(0);
+  expect(finalSnap.pastaInPanKg + finalSnap.pastaSpilledKg).toBeCloseTo(stock.macaroniDryKg * 2.45, 8);
+  expect(finalSnap.pastaSpilledKg).toBeGreaterThan(0);
+
+  // 4. BroccoliFinish also rejects non-finite time_s without deadlocking.
+  const bSide = new KitchenMealService(stations, lab, "human", "soup-and-broccoli");
+  const pSide = await MealProps.load(stations, (id) => load("meal/" + id + ".glb"));
+  for (const id of ["broccoli-stock", "lemon-wash", "lemon-dressing"] as const) {
+    expect(bSide.side.pickup(id)).toBe(true);
+    expect(bSide.side.complete(id)).toBe(true);
+    bSide.completed.add(id);
+  }
+  while (!bSide.side.ready("broccoli-finish")) bSide.side.advance(1);
+  bSide.lots["broccoli-stock"].at = "in-pot";
+  bSide.lots["side-dressing"].at = "combi";
+  bSide.lots["side-dressing"].kg = bSide.side.cargoKg("side-dressing");
+  pSide.update(bSide);
+  const sideJob: MealAssignment = { station: "combi", id: "broccoli-finish", progress: 0, phase: "collect", worker };
+  bSide.assignments.set(worker, sideJob);
+  const sidePlan0 = pSide.broccoliFinish.plan(bSide, sideJob)!;
+  expect(sidePlan0).not.toBeNull();
+  pSide.broccoliFinish.observe(bSide, sideJob, frameAt(Number.POSITIVE_INFINITY, sidePlan0.target), dt);
+  pSide.broccoliFinish.observe(bSide, sideJob, frameAt(Number.NaN, sidePlan0.target), dt);
+  const snap1 = pSide.broccoliFinish.observe(bSide, sideJob, frameAt(dt, sidePlan0.target), dt)!;
+  expect(snap1).not.toBeNull();
+  expect(pSide.broccoliFinish.plan(bSide, sideJob)!.key).not.toBe(sidePlan0.key);
+}, 60_000);

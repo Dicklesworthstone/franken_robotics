@@ -317,7 +317,7 @@ export class StoveStirring {
     if (!work) return null;
     const { pot, s, h } = work;
     if (h.worker !== f.staff_id) return false;
-    if (!h.target || f.time_s <= h.at) return false;
+    if (!h.target || !Number.isFinite(f.time_s) || f.time_s <= h.at) return false;
     const elapsed = f.time_s - h.at;
     h.at = f.time_s;
     h.frame = f;

@@ -518,7 +518,7 @@ export class BroccoliFinish {
     const s = this.session;
     if (!s || a.id !== "broccoli-finish" || s.worker !== a.worker || f.staff_id !== a.worker) return null;
     if (!Number.isFinite(dt) || dt < 0 || dt > 0.25) throw new RangeError("Invalid steam pan finish step");
-    if (this.complete || f.time_s <= s.last || !dt) return this.snapshot();
+    if (this.complete || !Number.isFinite(f.time_s) || f.time_s <= s.last || !dt) return this.snapshot();
     if (s.last === -Infinity) s.originalDrain = b.side.drainableKg;
     s.last = f.time_s;
     const step = s.phase,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { Quaternion, Raycaster, Vector3, type Intersection, type Object3D } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Quaternion, Raycaster, Vector3, type Intersection, type Object3D } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
@@ -595,4 +595,40 @@ test("stopping a loaded trotting chassis preserves both accepted jaw faces throu
   expect(resumed.robots[0]!.velocity.speed_mps).toBeGreaterThan(0.05);
   expect(pads(resumed)[0]!.distanceTo(accepted[0]!)).toBeGreaterThan(0.04);
   cad.sync([], "", null, false);
+});
+
+test("MealRinse.reset hides active spray and exposure stops jets on obstructions even when the tray is hidden", () => {
+  const rinse = new MealRinse();
+  const root = new Group();
+  const sink = new Mesh(new BoxGeometry(1, 0.02, 1), new MeshBasicMaterial());
+  sink.position.set(0, -0.2, -0.3);
+  const tray = new Group();
+  const outlet = new Group();
+  outlet.name = "produce drain";
+  outlet.position.set(0, 0.05, -0.3);
+  tray.add(outlet);
+  const obstruction = new Mesh(new BoxGeometry(0.6, 0.02, 0.6), new MeshBasicMaterial());
+  obstruction.position.set(0, 0.15, -0.3);
+  root.add(rinse.equipment, sink, tray, obstruction);
+  root.updateMatrixWorld(true);
+
+  rinse.fitSink(sink);
+  // Open spray with tray visible, then reset: spray must be hidden immediately.
+  rinse.update(true, tray, 1, []);
+  expect(rinse.spray.visible).toBe(true);
+  rinse.reset();
+  expect(rinse.spray.visible).toBe(false);
+
+  // Measure jet lengths against sink floor with no obstruction and tray hidden.
+  tray.visible = false;
+  expect(rinse.exposure(tray, [])).toBe(0);
+  const unobstructedLengths = rinse.spray.children.slice(0, 7).map((jet) => jet.scale.y);
+  expect(Math.min(...unobstructedLengths)).toBeGreaterThan(0.4);
+
+  // With the same hidden tray, a solid obstruction under the head must terminate every jet above the sink floor.
+  expect(rinse.exposure(tray, [obstruction])).toBe(0);
+  const obstructedLengths = rinse.spray.children.slice(0, 7).map((jet) => jet.scale.y);
+  for (let i = 0; i < obstructedLengths.length; i++) {
+    expect(obstructedLengths[i]!).toBeLessThan(unobstructedLengths[i]! - 0.25);
+  }
 });

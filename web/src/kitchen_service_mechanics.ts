@@ -1329,6 +1329,7 @@ await writeShiftLine(
     workHours: { cooks: final.humanWorkS / 3600, robots: final.robotWorkS / 3600 },
     heatedShelfWh: final.passHeatJ / 3600,
     servingSoup: final.servingSoup,
+    servingPasta: final.servingPasta,
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
     produceCarryWrench: final.produceCarryWrench,

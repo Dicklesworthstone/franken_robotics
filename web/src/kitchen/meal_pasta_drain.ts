@@ -681,7 +681,7 @@ export class PastaDrain {
     if (a.id !== "drain" || a.worker !== f.staff_id || !this.live) return null;
     if (!Number.isFinite(dt) || dt < 0 || dt > 0.25) throw new RangeError("Invalid pasta drain step");
     const w = this.live;
-    if (w.worker !== a.worker || f.time_s <= w.last || dt === 0 || this.complete) return this.snapshot();
+    if (w.worker !== a.worker || !Number.isFinite(f.time_s) || f.time_s <= w.last || dt === 0 || this.complete) return this.snapshot();
     w.last = f.time_s;
     this.inlet.update();
     const observed = w.phase,
@@ -884,7 +884,9 @@ export class PastaDrain {
     const w = this.live!,
       q = this.basket.getWorldQuaternion(new Quaternion()),
       accel = new Vector3(0, -g, 0).applyQuaternion(q.clone().invert());
-    const top = this.panTop(), before = new Vector3();
+    const top = this.panTop(),
+      panFloorY = this.pan.localToWorld(new Vector3(0, this.vessel.floor, 0)).y,
+      before = new Vector3();
     for (const b of this.bits) {
       if (b.state === "spill" || b.state === "pan") continue;
       if (b.state === "basket") {
@@ -924,9 +926,12 @@ export class PastaDrain {
       b.p.addScaledVector(b.v, dt);
       b.p.y -= g * dt * dt / 2;
       b.v.y -= g * dt;
-      if (before.y >= top.y && b.p.y < top.y) {
-        const at = before.clone().lerp(b.p, (before.y - top.y) / (before.y - b.p.y));
-        if (this.pan.visible && this.inPan(at)) {
+      if (b.p.y < top.y) {
+        const crossedLip = before.y >= top.y;
+        const at = crossedLip
+          ? before.clone().lerp(b.p, (before.y - top.y) / (before.y - b.p.y))
+          : b.p;
+        if (this.pan.visible && (crossedLip || before.y >= panFloorY) && this.inPan(at)) {
           b.state = "pan";
           w.deposited += this.food();
           this.pan.worldToLocal(b.p);
@@ -965,7 +970,9 @@ export class PastaDrain {
       d.p.y -= g * dt * dt / 2;
       d.v.y -= g * dt;
       if (d.p.y > top.y) continue;
-      const cross = prev.lerp(d.p, (prev.y - top.y) / (prev.y - d.p.y));
+      const cross = prev.y > top.y && prev.y > d.p.y
+        ? prev.lerp(d.p, (prev.y - top.y) / (prev.y - d.p.y))
+        : d.p;
       if (this.pan.visible && this.inPan(cross) && w.deposited > 0) w.oil += d.kg;
       else w.oilLost += d.kg;
       this.drops.splice(i, 1);

@@ -75,10 +75,12 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
     for (const [id, angles] of m.postures) fleet.posture(id, angles);
     for (const [id, kg, left] of m.payloads) fleet.payload(id, kg, left);
     for (const [id, target] of m.stances) fleet.stance(id, target);
-    fleet.step(m.dt, m.moving);
-    stepped = true;
-    worldT += m.dt;
-    if (fleet.lastStepMs > worst.ms) worst = { ms: fleet.lastStepMs, dt: m.dt, diag: fleet.diagnostics() };
+    if (Number.isFinite(m.dt) && m.dt > 0) {
+      fleet.step(m.dt, m.moving);
+      stepped = true;
+      worldT += m.dt;
+      if (fleet.lastStepMs > worst.ms) worst = { ms: fleet.lastStepMs, dt: m.dt, diag: fleet.diagnostics() };
+    }
     const readings: Record<string, WorldRobotReading> = {}, joints: Record<string, string[]> = {};
     for (const r of m.roster) {
       const reading = fleet.read(r.id);

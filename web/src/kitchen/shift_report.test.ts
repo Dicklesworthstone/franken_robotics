@@ -241,6 +241,10 @@ test("soup additions count only spilled ingredient mass alongside separate servi
   const s = summarizeShift(log(transfer));
   expect(s.spilledKg).toBeCloseTo(.55, 12);
   expect(shiftReportMarkdown("spill", s)).toContain("spilled 0.5500 kg");
+
+  const withPastaServingSpill = summarizeShift(log({ ...transfer, servingPasta: { spilledKg: .15, landedKg: 1.5 } }));
+  expect(withPastaServingSpill.spilledKg).toBeCloseTo(.70, 12);
+  expect(shiftReportMarkdown("spill", withPastaServingSpill)).toContain("spilled 0.7000 kg");
 });
 
 test("a stall, an abort, a served menu and a run cut off mid-line are each told apart", () => {

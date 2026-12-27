@@ -83,7 +83,7 @@ export class MealRinse {
     return Math.min(1,seatDiameter*lift/(this.jets.length*jetRadius**2));
   }
   reset(){
-    this.requestedAngle=0;this.trigger.rotation.z=0;this.trigger.updateWorldMatrix(true,true);
+    this.requestedAngle=0;this.trigger.rotation.z=0;this.trigger.updateWorldMatrix(true,true);this.spray.visible=false;
   }
   bearing(){
     this.trigger.updateWorldMatrix(true,false);
@@ -145,7 +145,7 @@ export class MealRinse {
       this.aim(jet.offset);
       this.ray.far=this.from.distanceTo(jet.stop);
       const load=tray.visible ? this.ray.intersectObject(tray,true)[0] : undefined;
-      const steel=tray.visible ? this.ray.intersectObjects(obstructions,true)[0] : undefined;
+      const steel=obstructions.length ? this.ray.intersectObjects(obstructions,true)[0] : undefined;
       const hit=steel&&(!load||steel.distance<=load.distance)?steel:load;
       if(load && hit === load && (load.object.name === "prep-board-insert" || rawIngredient(load.object))) caught++;
       jet.water.visible=true;

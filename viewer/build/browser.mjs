@@ -279,7 +279,15 @@ export async function launch(name, options = {}) {
     }
   }
 
-  const verProbe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 8000 });
+  // The first start of a browser can take many seconds on a busy host.
+  const versionTimeoutMs = options.versionTimeoutMs ?? 30000;
+  const verProbe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: versionTimeoutMs });
+  if (verProbe.error || verProbe.status !== 0) {
+    const cause = verProbe.error?.code === 'ETIMEDOUT'
+      ? `no answer within ${versionTimeoutMs} ms`
+      : verProbe.error?.message ?? `exit ${verProbe.status ?? verProbe.signal}: ${verProbe.stderr.trim().slice(0, 300)}`;
+    throw new Error(`cannot read the version of ${name} (${platform}): ${cause}`);
+  }
   const verActual = (verProbe.stdout || '').trim();
   if (!verActual.includes(row.version)) {
     throw new Error(

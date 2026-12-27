@@ -3,6 +3,7 @@
  * Exercises Chromium (Chrome/CDP) and Gecko (Firefox/BiDi) against local file:// fixtures.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -123,6 +124,24 @@ test('launch_refuses_version_drift', async () => {
     () => launch('chromium', { lockPath: driftedLock }),
     /version drift/
   );
+});
+
+test('launch_names_the_cause_when_the_version_query_fails', async () => {
+  const lockText = fs.readFileSync(DEFAULT_LOCK_PATH, 'utf8');
+  const chrRow = parseBrowsersLock(lockText).browsers.find((b) => b.name === 'chromium' && b.platform === detectPlatform());
+  const cases = [
+    ['slow', 'exec sleep 20', 300, /cannot read the version of chromium .*: no answer within 300 ms$/],
+    ['broken', 'echo "no display" >&2\nexit 7', 20000, /cannot read the version of chromium .*: exit 7: no display$/],
+    ['silent', 'exit 0', 20000, /version drift .*observed ``$/],
+  ];
+  for (const [label, body, versionTimeoutMs, expected] of cases) {
+    const fakeBin = path.join(SCRATCH_BASE, `${label}-chrome`);
+    const script = `#!/bin/sh\n${body}\n`;
+    fs.writeFileSync(fakeBin, script, { mode: 0o755 });
+    const lockPath = path.join(SCRATCH_BASE, `${label}.lock`);
+    fs.writeFileSync(lockPath, lockText.replaceAll(chrRow.binary_sha256, createHash('sha256').update(script).digest('hex')));
+    await assert.rejects(() => launch('chromium', { lockPath, executablePathOverride: fakeBin, versionTimeoutMs }), expected, label);
+  }
 });
 
 test('open_accepts_file_urls_only', async () => {

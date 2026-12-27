@@ -35,7 +35,11 @@ for verb in estimate replay run; do
   # Registry examples in this cluster are unquoted words. Pass them literally without shell expansion.
   IFS=' ' read -r -a argv <<< "${example}"
   e2e_assert_eq "${verb}_example_path" "${argv[0]} ${argv[1]} ${argv[2]}" "frob sim ${verb}"
-  if [ "${linked}" = "true" ]; then
+  if [ "${linked}" = "true" ] && [ "${verb}" = "replay" ]; then
+    # The example names a made-up run, so it must be refused. replay_page.sh replays recorded runs.
+    e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" "${argv[@]:1}"
+    e2e_assert_json replay_example_names_no_recorded_run /refusal/pointer /run
+  elif [ "${linked}" = "true" ]; then
     # Verbatim examples select the default synchronous wait. Exit 8 needs explicit --sync-wait-ms.
     e2e_cmd --name "${verb}_example" --expect-exit 0,2 -- "${FROB_BIN}" "${argv[@]:1}"
     e2e_assert_json "${verb}_example_completed" /ok true

@@ -1390,58 +1390,88 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
     ).toBe(true);
   });
 
-  test('grip_frame.held rolls both locked hands about the horizontal normal of any station orientation', () => {
-    const at = {x: 5, y: 5, yaw: Math.PI / 2};
-    const crew = new KitchenStaffCrew(manifest);
-    const span = 0.36;
-    const mid = {x: 5, y: 5.42, z: 1.05};
-    const rightRest = {x: mid.x + span / 2, y: mid.y, z: mid.z};
-    const leftRest = {x: mid.x - span / 2, y: mid.y, z: mid.z};
-    crew.dispatch({
-      staff_id: 'cook',
-      seq: 1,
-      preset: 'p50',
-      at,
-      goal: at,
-      activity: 'prep',
-      gesture: 'touch',
-      work_point: rightRest,
-      left_work_point: leftRest,
-      left_pinch: true,
-    });
-    let rest = crew.frames()[0]!;
-    for (let k = 0; k < 45; k++) rest = crew.step(DT)[0]!;
-    const qL0 = rest.bones['hand_L']!.q;
-    const qR0 = rest.bones['hand_R']!.q;
-    const theta = Math.PI / 4; // 45 deg tilt in world XZ plane (about +Y axis)
-    const rightTilt = {x: mid.x + (span / 2) * Math.cos(theta), y: mid.y, z: mid.z - (span / 2) * Math.sin(theta)};
-    const leftTilt = {x: mid.x - (span / 2) * Math.cos(theta), y: mid.y, z: mid.z + (span / 2) * Math.sin(theta)};
-    for (const [idx, priorSpan] of ([[-span, 0, 0], [-span, -0.001, 0]] as const).entries()) {
+  test('grip_frame.held defaults to AXIS_X even for asymmetric spans and honors an explicit vessel tilt axis', () => {
+    const relativeAxisAngle = (q0: readonly [number, number, number, number], q1: readonly [number, number, number, number]) => {
+      const rx = q1[3] * -q0[0] + q1[0] * q0[3] + q1[1] * -q0[2] - q1[2] * -q0[1];
+      const ry = q1[3] * -q0[1] - q1[0] * -q0[2] + q1[1] * q0[3] + q1[2] * -q0[0];
+      const rz = q1[3] * -q0[2] + q1[0] * -q0[1] - q1[1] * -q0[0] + q1[2] * q0[3];
+      const rw = q1[3] * q0[3] - q1[0] * -q0[0] - q1[1] * -q0[1] - q1[2] * -q0[2];
+      const s = Math.hypot(rx, ry, rz);
+      return { angle: 2 * Math.atan2(s, Math.abs(rw)), axis: [rx / s, ry / s, rz / s] as const };
+    };
+
+    // Case 1: explicit axis ([0, 1, 0]) rotates cleanly about +Y even when handles have an offset along Y.
+    {
+      const at = {x: 5, y: 5, yaw: Math.PI / 2};
+      const crew = new KitchenStaffCrew(manifest);
+      const span = 0.36;
+      const mid = {x: 5, y: 5.42, z: 1.05};
+      const rightRest = {x: mid.x + span / 2, y: mid.y, z: mid.z};
+      const leftRest = {x: mid.x - span / 2, y: mid.y, z: mid.z};
       crew.dispatch({
-        staff_id: 'cook',
-        seq: idx + 2,
-        goal: at,
-        activity: 'prep',
-        gesture: 'touch',
-        work_point: rightTilt,
-        left_work_point: leftTilt,
-        left_pinch: true,
-        grip_frame: {held: {span: [...priorSpan], hand_L_q: [...qL0], hand_R_q: [...qR0]}},
+        staff_id: 'cook', seq: 1, preset: 'p50', at, goal: at, activity: 'prep', gesture: 'touch',
+        work_point: rightRest, left_work_point: leftRest, left_pinch: true,
+      });
+      let rest = crew.frames()[0]!;
+      for (let k = 0; k < 45; k++) rest = crew.step(DT)[0]!;
+      const qL0 = rest.bones['hand_L']!.q, qR0 = rest.bones['hand_R']!.q;
+      const theta = Math.PI / 4;
+      const rightTilt = {x: mid.x + (span / 2) * Math.cos(theta), y: mid.y, z: mid.z - (span / 2) * Math.sin(theta)};
+      const leftTilt = {x: mid.x - (span / 2) * Math.cos(theta), y: mid.y, z: mid.z + (span / 2) * Math.sin(theta)};
+      for (const [idx, priorSpan] of ([[-span, 0, 0], [-span, -0.04, 0]] as const).entries()) {
+        crew.dispatch({
+          staff_id: 'cook', seq: idx + 2, goal: at, activity: 'prep', gesture: 'touch',
+          work_point: rightTilt, left_work_point: leftTilt, left_pinch: true,
+          grip_frame: {held: {span: [...priorSpan], axis: [0, 1, 0], hand_L_q: [...qL0], hand_R_q: [...qR0]}},
+        });
+        let tilted = crew.frames()[0]!;
+        for (let k = 0; k < 60; k++) tilted = crew.step(DT)[0]!;
+        expect(tilted.audit.rom_violations).toEqual([]);
+        for (const [name, q0] of [['hand_L', qL0], ['hand_R', qR0]] as const) {
+          const { angle, axis } = relativeAxisAngle(q0, tilted.bones[name]!.q);
+          expect(angle).toBeCloseTo(theta, 1);
+          expect(Math.abs(axis[1])).toBeGreaterThan(0.98);
+        }
+      }
+      expect(() => crew.dispatch({
+        staff_id: 'cook', seq: 9, goal: at, activity: 'prep', gesture: 'touch',
+        work_point: rightTilt, left_work_point: leftTilt, left_pinch: true,
+        grip_frame: {held: {span: [-span, 0, 0], axis: [0, 0, 0], hand_L_q: [...qL0], hand_R_q: [...qR0]}},
+      })).toThrow(/axis must be non-zero/);
+    }
+
+    // Case 2: default (omitted axis) preserves pure AXIS_X tilt even when the two accepted handles have a fore-aft X offset
+    // (as with p95/p05 gripping the range kettle in stockpot_finish.ts).
+    {
+      const at = {x: 5, y: 5, yaw: 0};
+      const crew = new KitchenStaffCrew(manifest);
+      const span = 0.36;
+      const mid = {x: 5.42, y: 5, z: 1.05};
+      const rightRest = {x: mid.x - 0.04, y: mid.y - span / 2, z: mid.z};
+      const leftRest = {x: mid.x + 0.04, y: mid.y + span / 2, z: mid.z};
+      crew.dispatch({
+        staff_id: 'cook', seq: 1, preset: 'p50', at, goal: at, activity: 'prep', gesture: 'touch',
+        work_point: rightRest, left_work_point: leftRest, left_pinch: true,
+      });
+      let rest = crew.frames()[0]!;
+      for (let k = 0; k < 45; k++) rest = crew.step(DT)[0]!;
+      const qL0 = rest.bones['hand_L']!.q, qR0 = rest.bones['hand_R']!.q;
+      const theta = Math.PI / 5;
+      const rightTilt = {x: rightRest.x, y: mid.y - (span / 2) * Math.cos(theta), z: mid.z - (span / 2) * Math.sin(theta)};
+      const leftTilt = {x: leftRest.x, y: mid.y + (span / 2) * Math.cos(theta), z: mid.z + (span / 2) * Math.sin(theta)};
+      crew.dispatch({
+        staff_id: 'cook', seq: 2, goal: at, activity: 'prep', gesture: 'touch',
+        work_point: rightTilt, left_work_point: leftTilt, left_pinch: true,
+        grip_frame: {held: {span: [0.08, span, 0], hand_L_q: [...qL0], hand_R_q: [...qR0]}},
       });
       let tilted = crew.frames()[0]!;
       for (let k = 0; k < 60; k++) tilted = crew.step(DT)[0]!;
       expect(tilted.audit.rom_violations).toEqual([]);
       for (const [name, q0] of [['hand_L', qL0], ['hand_R', qR0]] as const) {
-        const q1 = tilted.bones[name]!.q;
-        // Relative world rotation q1 * conj(q0): expect ~45 deg about +Y ([0, 1, 0]).
-        const rx = q1[3] * -q0[0] + q1[0] * q0[3] + q1[1] * -q0[2] - q1[2] * -q0[1];
-        const ry = q1[3] * -q0[1] - q1[0] * -q0[2] + q1[1] * q0[3] + q1[2] * -q0[0];
-        const rz = q1[3] * -q0[2] + q1[0] * -q0[1] - q1[1] * -q0[0] + q1[2] * q0[3];
-        const rw = q1[3] * q0[3] - q1[0] * -q0[0] - q1[1] * -q0[1] - q1[2] * -q0[2];
-        const s = Math.hypot(rx, ry, rz);
-        const angle = 2 * Math.atan2(s, Math.abs(rw));
+        const { angle, axis } = relativeAxisAngle(q0, tilted.bones[name]!.q);
         expect(angle).toBeCloseTo(theta, 1);
-        expect(Math.abs(ry / s)).toBeGreaterThan(0.98);
+        expect(Math.abs(axis[0])).toBeGreaterThan(0.99);
+        expect(Math.abs(axis[1])).toBeLessThan(0.05);
       }
     }
   });

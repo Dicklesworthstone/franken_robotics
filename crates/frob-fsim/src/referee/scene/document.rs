@@ -5,18 +5,14 @@ mod contacts;
 pub use contacts::Inspection;
 
 use super::batch::Draw;
-use super::{
-    ImportNote, RefereeScene, SceneOptions, apply_profile, convert_keyframes, scale_friction,
-    scale_pair_friction,
-};
+use super::{ImportNote, RefereeRefusal, RefereeScene, SceneOptions, import_refusal};
 use fs_io::mjcf::parse_mjcf_str;
-use fs_io::mjcf_writer::write_mjcf_str;
 use fs_io::quarantine::import_mesh;
 use fs_io::urdf::{UrdfDocument, UrdfGeometry, parse_urdf_str};
 use fs_io::xml::{XmlElement, parse_xml_str};
 use fs_mbd_material::robot_import::{RobotImportOptions, TriangleMeshData};
 use fs_query::hull::{ConvexHull, DEFAULT_COPLANAR_ANGLE_TOL_RAD};
-use fs_runtime::robotics_import::{LoadedRoboticsScene, RoboticsImportOptions};
+use fs_runtime::robotics_import::RoboticsImportOptions;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Component, Path};
@@ -258,12 +254,14 @@ impl Source {
         }
     }
 
+    /// The scene of this document. A refusal keeps its kind, so that a caller can name a limit and
+    /// what was asked for.
     pub fn load(
         &self,
         world_supplied: bool,
         assets: &BTreeMap<String, Vec<u8>>,
         options: &SceneOptions,
-    ) -> Result<RefereeScene, String> {
+    ) -> Result<RefereeScene, RefereeRefusal> {
         self.load_inner(world_supplied, assets, options, None)
     }
 
@@ -274,7 +272,7 @@ impl Source {
         assets: &BTreeMap<String, Vec<u8>>,
         options: &SceneOptions,
         draw: Draw,
-    ) -> Result<RefereeScene, String> {
+    ) -> Result<RefereeScene, RefereeRefusal> {
         self.load_inner(world_supplied, assets, options, Some(draw))
     }
 
@@ -284,61 +282,83 @@ impl Source {
         assets: &BTreeMap<String, Vec<u8>>,
         options: &SceneOptions,
         draw: Option<Draw>,
-    ) -> Result<RefereeScene, String> {
+    ) -> Result<RefereeScene, RefereeRefusal> {
         let xml = self.xml(world_supplied);
         for mesh in &self.meshes {
             if !assets.contains_key(mesh) {
-                return Err(format!("missing mesh {mesh}"));
+                return Err(import_refusal(self.format, &format!("missing mesh {mesh}")));
             }
         }
         if let Some(doc) = &self.urdf {
             let scene = load_urdf(doc, options, assets)?;
             return match draw {
-                Some(draw) => draw.scale_urdf(scene).map_err(|e| e.to_string()),
+                Some(draw) => draw.scale_urdf(scene),
                 None => Ok(scene),
             };
         }
-        if self.meshes.is_empty() {
-            return match draw {
-                Some(draw) => draw.load(xml, true, options),
-                None => RefereeScene::from_mjcf(xml, options),
-            }
-            .map_err(|e| e.to_string());
-        }
-        // Match from_mjcf's profile override and floating-base keyframe
-        // conversion even when the mesh-aware loader takes a source string.
-        let mut doc = parse_mjcf_str(xml).map_err(|e| e.to_string())?;
-        let file_step = doc.option.timestep_s;
+        let mut doc = parse_mjcf_str(xml).map_err(|e| import_refusal("mjcf", &e))?;
         let mut notes = Vec::new();
-        apply_profile(&mut doc.option, &options.profile, &mut notes).map_err(|e| e.to_string())?;
-        let friction = draw.map_or(1.0, Draw::friction_scale);
-        let overridden = scale_pair_friction(&mut doc, friction);
-        let source = write_mjcf_str(&doc).map_err(|e| e.to_string())?;
-        let mut scene = LoadedRoboticsScene::from_mjcf_with_virtual_assets(
-            &source,
-            "",
-            &BTreeMap::new(),
-            assets,
-        )
-        .map_err(|e| e.to_string())?;
-        convert_keyframes(&mut scene, &doc.keyframes).map_err(|e| e.to_string())?;
-        if !overridden {
-            scale_friction(&mut scene, friction).map_err(|e| e.to_string())?;
+        for mesh in &mut doc.assets.meshes {
+            if let (Some(file), true) = (&mesh.resolved_path, mesh.vertices.is_empty()) {
+                let file = path("", &file.to_string_lossy())
+                    .map_err(|reason| import_refusal("mjcf", &reason))?;
+                let data = read_mesh("mjcf", &file, assets, &mut notes)?;
+                (mesh.vertices, mesh.faces) = (data.vertices, data.triangles);
+            }
         }
-        let scene = RefereeScene::finish(scene, &options.profile, file_step, notes)
-            .map_err(|e| e.to_string())?;
+        let friction = draw.map_or(1.0, Draw::friction_scale);
+        let mut scene = RefereeScene::from_scaled_doc(doc, options, friction)?;
+        scene.notes.extend(notes);
         match draw {
-            Some(draw) => draw.scale_mass(scene).map_err(|e| e.to_string()),
+            Some(draw) => draw.scale_mass(scene),
             None => Ok(scene),
         }
     }
+}
+
+/// One mesh file of a robot in the format `robot`, and a note for each kind of defect in it.
+fn read_mesh(
+    robot: &'static str,
+    path: &str,
+    assets: &BTreeMap<String, Vec<u8>>,
+    notes: &mut Vec<ImportNote>,
+) -> Result<TriangleMeshData, RefereeRefusal> {
+    let refuse = |reason: String| import_refusal(robot, &reason);
+    let bytes = assets
+        .get(path)
+        .ok_or_else(|| refuse(format!("missing mesh {path}")))?;
+    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let format = match extension.as_str() {
+        "obj" => "obj",
+        "stl" => "stl",
+        "ply" => "ply",
+        _ => {
+            return Err(refuse(format!(
+                "unsupported mesh {path}: expected OBJ, STL or PLY"
+            )));
+        }
+    };
+    let parsed = import_mesh(bytes, format).map_err(|e| refuse(format!("mesh {path}: {e}")))?;
+    for defect in &parsed.defects {
+        notes.push(ImportNote {
+            kind: "mesh-import",
+            item: path.to_owned(),
+            detail: format!("{} occurrences of {}", defect.count, defect.class),
+        });
+    }
+    let positions = parsed.raw.positions.iter();
+    Ok(TriangleMeshData {
+        vertices: positions.map(|p| [p.x, p.y, p.z]).collect(),
+        triangles: parsed.raw.triangles,
+    })
 }
 
 fn load_urdf(
     doc: &UrdfDocument,
     options: &SceneOptions,
     assets: &BTreeMap<String, Vec<u8>>,
-) -> Result<RefereeScene, String> {
+) -> Result<RefereeScene, RefereeRefusal> {
+    let refuse = |reason: String| import_refusal("urdf", &reason);
     let mut import = RobotImportOptions::default();
     let mut colliders = RoboticsImportOptions::default();
     let mut notes = Vec::new();
@@ -353,36 +373,10 @@ fn load_urdf(
         .collect();
     for mesh in &doc.meshes {
         let path = &mesh.canonical_key;
-        let bytes = assets
-            .get(path)
-            .ok_or_else(|| format!("missing mesh {path}"))?;
-        let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        let format = match extension.as_str() {
-            "obj" => "obj",
-            "stl" => "stl",
-            "ply" => "ply",
-            _ => return Err(format!("unsupported mesh {path}: expected OBJ, STL or PLY")),
-        };
-        let parsed = import_mesh(bytes, format).map_err(|e| format!("mesh {path}: {e}"))?;
-        if parsed.raw.positions.is_empty() || parsed.raw.triangles.is_empty() {
-            return Err(format!("mesh {path} has no triangles"));
+        let data = read_mesh("urdf", path, assets, &mut notes)?;
+        if data.vertices.is_empty() || data.triangles.is_empty() {
+            return Err(refuse(format!("mesh {path} has no triangles")));
         }
-        for defect in &parsed.defects {
-            notes.push(ImportNote {
-                kind: "mesh-import",
-                item: path.clone(),
-                detail: format!("{} occurrences of {}", defect.count, defect.class),
-            });
-        }
-        let data = TriangleMeshData {
-            vertices: parsed
-                .raw
-                .positions
-                .iter()
-                .map(|p| [p.x, p.y, p.z])
-                .collect(),
-            triangles: parsed.raw.triangles,
-        };
         if collisions.contains(&mesh.id) {
             // The inertia calculation applies URDF scale itself. Collision
             // support needs scaled vertices, still in the file's local frame.
@@ -394,7 +388,7 @@ fn load_urdf(
                 .collect();
             let hull =
                 ConvexHull::from_points_capped(&points, None, DEFAULT_COPLANAR_ANGLE_TOL_RAD)
-                    .map_err(|e| format!("mesh {path}: convex hull failed: {e:?}"))?;
+                    .map_err(|e| refuse(format!("mesh {path}: convex hull failed: {e:?}")))?;
             colliders.hull_geoms.insert(mesh.name.clone(), hull.into());
             notes.push(ImportNote {
                 kind: "mesh-collision",
@@ -404,8 +398,7 @@ fn load_urdf(
         }
         import.meshes.insert(mesh.name.clone(), data);
     }
-    let mut scene =
-        RefereeScene::from_urdf_doc(doc, options, import, &colliders).map_err(|e| e.to_string())?;
+    let mut scene = RefereeScene::from_urdf_doc(doc, options, import, &colliders)?;
     scene.notes.extend(notes);
     Ok(scene)
 }

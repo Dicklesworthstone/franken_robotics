@@ -372,7 +372,7 @@ fn loading_a_draw_keeps_the_urdf_mesh_and_declared_effort() {
     assert!(
         source
             .load_draw(false, &BTreeMap::new(), &opts, draw)
-            .is_err_and(|e| e.contains(name))
+            .is_err_and(|e| e.reason.contains(name))
     );
     let obj = b"v 0 0 0\nv .1 0 0\nv 0 .2 0\nv 0 0 .3\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
     let assets = BTreeMap::from([(name.to_owned(), obj.to_vec())]);

@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 
+use frob_core::addr::WorldAddr;
+use frob_fsim::referee::batch::Randomization;
+use frob_fsim::referee::scene::document::Source;
+
 use super::*;
 use crate::dispatch::{CommonArgs, InputSchema, Pipeline, Request};
 use crate::envelope::{Outcome, Schema, embedded_registry};
@@ -738,6 +742,66 @@ fn a_refusal_for_size_names_the_need_and_the_limit() {
     assert_eq!(
         (&*fields.observed, &*fields.required, &*fields.unit),
         ("70000", "at most 65536", "bodies")
+    );
+}
+
+/// One robot and `others` bodies without a joint, in the shortest MJCF that says so.
+fn crowd(others: usize) -> String {
+    let robot = r#"<body name="r" pos="0 0 1"><freejoint/><geom size="1"/></body>"#;
+    let other = r#"<body mocap="true"><geom size="1"/></body>"#.repeat(others);
+    format!("<mujoco><worldbody>{robot}{other}</worldbody></mujoco>")
+}
+
+#[test]
+fn a_robot_file_over_the_limit_is_refused_with_both_numbers_by_every_caller() {
+    let dir = scratch();
+    // The world and the robot count too, so 65,535 others are one body too many.
+    let xml = crowd(65_535);
+    fs::write(dir.join("crowd.xml"), &xml).unwrap();
+    let names_the_limit = |fault: HandlerFault| {
+        let HandlerFault::Refused { code, fields } = fault else {
+            panic!("not a refusal")
+        };
+        assert_eq!((&*code, &*fields.pointer), ("FROB-REF-802", "/design"));
+        assert_eq!(
+            (&*fields.observed, &*fields.required, &*fields.unit),
+            ("65537", "at most 65536", "bodies")
+        );
+    };
+    let solo = [("design", "crowd.xml"), ("seconds", "1")];
+    names_the_limit(try_run(&dir, &solo).err().unwrap());
+    names_the_limit(design::open(&dir, "crowd.xml", "design").err().unwrap());
+    // A run loads the opened file once more, in a batch with a draw.
+    let source = Source::resolve(&xml, |_| Err("no includes".into())).unwrap();
+    let (assets, options) = (Default::default(), SceneOptions::default());
+    let draw = Randomization::default()
+        .draw(WorldAddr::recorded(1, 1, 0))
+        .unwrap();
+    for loaded in [
+        source.load(false, &assets, &options),
+        source.load_draw(false, &assets, &options, draw),
+    ] {
+        names_the_limit(unloadable("design", &loaded.err().unwrap()));
+    }
+    // One body fewer loads.
+    let source = Source::resolve(&crowd(65_534), |_| Err("no includes".into())).unwrap();
+    assert!(source.load(false, &assets, &options).is_ok());
+}
+
+#[test]
+fn a_robot_file_that_does_not_load_for_another_reason_is_told_in_its_own_words() {
+    let kind = RefereeRefusalKind::Import { format: "mjcf" };
+    let refusal = RefereeRefusal::new(kind, "missing mesh parts/corner.obj");
+    let HandlerFault::Refused { fields, .. } = unloadable("design", &refusal) else {
+        panic!("not a refusal")
+    };
+    assert_eq!(
+        (&*fields.observed, &*fields.required, &*fields.unit),
+        (
+            "missing mesh parts/corner.obj",
+            "a robot the referee can load",
+            ""
+        )
     );
 }
 

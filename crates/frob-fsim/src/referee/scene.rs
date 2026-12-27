@@ -24,7 +24,7 @@ use fs_contact::broad_phase::MAX_SWEEP_ITEMS;
 use fs_contact::impedance::combine_contact_materials_with_policy;
 use fs_contact::primal_proximal::ContactDim;
 use fs_ga::{Quat, Se3, So3, Vec3};
-use fs_io::mjcf::{MjcfKeyframe, MjcfOption, MjcfSolRef, parse_mjcf_str};
+use fs_io::mjcf::{MjcfDocument, MjcfKeyframe, MjcfOption, MjcfSolRef, parse_mjcf_str};
 use fs_io::urdf::{UrdfDocument, UrdfJointType, parse_urdf_str};
 use fs_mbd::articulated::JointKind;
 use fs_mbd_material::robot_import::{RobotImportOptions, lower_urdf};
@@ -244,9 +244,9 @@ struct Servo {
     kd: f64,
 }
 
-/// Complete state of a scene, for an exact restart.
+/// Complete state of a scene, for an exact restart. The second part is the refusal it carried.
 #[derive(Debug, Clone)]
-pub struct SceneCheckpoint(RoboticsSceneCheckpoint);
+pub struct SceneCheckpoint(RoboticsSceneCheckpoint, Option<RefereeRefusal>);
 
 /// A loaded, steppable scene.
 pub struct RefereeScene {
@@ -278,7 +278,16 @@ impl RefereeScene {
         options: &SceneOptions,
         friction_scale: f64,
     ) -> Result<Self, RefereeRefusal> {
-        let mut doc = parse_mjcf_str(xml).map_err(|e| import_refusal("mjcf", &e))?;
+        let doc = parse_mjcf_str(xml).map_err(|e| import_refusal("mjcf", &e))?;
+        Self::from_scaled_doc(doc, options, friction_scale)
+    }
+
+    /// Every MJCF file comes through here. The vertices of its mesh files must be in `doc`.
+    fn from_scaled_doc(
+        mut doc: MjcfDocument,
+        options: &SceneOptions,
+        friction_scale: f64,
+    ) -> Result<Self, RefereeRefusal> {
         let file_step_s = doc.option.timestep_s;
         let mut notes = Vec::new();
         apply_profile(&mut doc.option, &options.profile, &mut notes)?;
@@ -741,12 +750,23 @@ impl RefereeScene {
             )
         })?;
         let before = self.scene.world.narrowphase_error_count();
-        let report = self.advance(control, h)?;
+        let report = self.advance(control, h);
+        let report = self.unless_missed(before, report)?;
+        Ok(convert_step(&report))
+    }
+
+    /// `report`, unless the engine missed a pair since it had missed `before`. Asked before the
+    /// report is looked at: an error of the engine must not hide the pair.
+    fn unless_missed(
+        &mut self,
+        before: u64,
+        report: Result<WorldStepReport, RefereeRefusal>,
+    ) -> Result<WorldStepReport, RefereeRefusal> {
         if let Some(fault) = missed_pairs(&self.scene, before) {
             self.fault = Some(fault.clone());
             return Err(fault);
         }
-        Ok(convert_step(&report))
+        report
     }
 
     fn advance(&mut self, control: &[f64], h: f64) -> Result<WorldStepReport, RefereeRefusal> {
@@ -927,13 +947,14 @@ impl RefereeScene {
 
     #[must_use]
     pub fn checkpoint(&self) -> SceneCheckpoint {
-        SceneCheckpoint(self.scene.checkpoint_full())
+        SceneCheckpoint(self.scene.checkpoint_full(), self.fault.clone())
     }
 
-    /// Return to a checkpoint of this scene. Clears a refusal that happened after it.
+    /// Return to a checkpoint of this scene. Clears a refusal that happened after it; one from
+    /// before it comes back, because that state already misses a contact.
     pub fn restore(&mut self, checkpoint: &SceneCheckpoint) -> Result<(), RefereeRefusal> {
         self.scene.restore_full(&checkpoint.0).map_err(upstream)?;
-        self.fault = None;
+        self.fault.clone_from(&checkpoint.1);
         Ok(())
     }
 
@@ -1718,6 +1739,94 @@ mod tests {
             r#"<option timestep="0.002" o_margin="-0.05"><flag override="enable"/></option>"#,
         );
         assert!(RefereeScene::from_mjcf(&active_invalid, &options).is_err());
+    }
+
+    #[test]
+    fn an_engine_error_does_not_hide_a_missed_pair() {
+        let xml = r#"<mujoco><asset>
+            <hfield name="a" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 1 0 0 0 0"/>
+          </asset><worldbody>
+            <geom type="hfield" hfield="a"/>
+            <body pos="0 0 0.3"><freejoint/>
+              <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+              <geom type="hfield" hfield="a"/>
+            </body>
+          </worldbody></mujoco>"#;
+        let mut s = RefereeScene::from_mjcf(xml, &SceneOptions::default()).unwrap();
+        let missed = (0..1000).any(|_| {
+            s.advance(&[], 0.002).unwrap();
+            s.scene.world.narrowphase_error_count() > 0
+        });
+        assert!(missed);
+        // The engine's error is made up here; the missed pair is real.
+        let count = s.scene.world.narrowphase_error_count();
+        let error = upstream("the solver gave up");
+        assert_eq!(
+            s.unless_missed(count, Err(error.clone())).unwrap_err(),
+            error
+        );
+        assert_eq!(s.fault, None);
+        let refusal = s.unless_missed(0, Err(error)).unwrap_err();
+        assert!(matches!(
+            refusal.kind,
+            RefereeRefusalKind::ContactPair { .. }
+        ));
+        assert_eq!(s.fault, Some(refusal));
+    }
+
+    /// The same robot with its mesh in the text and in a file of its own.
+    #[test]
+    fn a_mesh_file_changes_neither_settings_nor_friction_nor_motion() {
+        let options = SceneOptions {
+            profile: ContactProfile::named("round-pgs-noslip-stiff").unwrap(),
+            ..SceneOptions::default()
+        };
+        let robot = override_test_mjcf(
+            r#"<option timestep="0.002" ls_tolerance="0.02" noslip_tolerance="1e-7" o_friction="0.4 0.4 0.005 0.0001 0.0001"><flag override="enable"/></option>"#,
+        )
+        .replace(
+            "</body>",
+            r#"<geom type="mesh" mesh="toe" pos="0.2 0 -0.05" mass="1"/></body>"#,
+        );
+        let with = |toe: &str| {
+            let asset = format!(r#"<asset><mesh name="toe" scale="1 1 2" {toe}/></asset>"#);
+            robot.replace("<worldbody>", &(asset + "<worldbody>"))
+        };
+        let plain =
+            with(r#"vertex="0 0 0  0.1 0 0  0 0.2 0  0 0 0.3" face="0 2 1  0 1 3  0 3 2  1 2 3""#);
+        let meshed = with(r#"file="toe.obj""#);
+        let obj = b"v 0 0 0\nv .1 0 0\nv 0 .2 0\nv 0 0 .3\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+        let assets = BTreeMap::from([("toe.obj".to_owned(), obj.to_vec())]);
+        let source = |xml: &str| document::Source::resolve(xml, |_| Err("none".into())).unwrap();
+        let (plain, meshed) = (source(&plain), source(&meshed));
+        assert!(plain.meshes.is_empty() && meshed.meshes.contains("toe.obj"));
+        let draw = batch::Randomization {
+            friction_scale: [0.5; 2],
+            ..batch::Randomization::NOMINAL
+        }
+        .draw(frob_core::addr::WorldAddr::recorded(77, 0, 0))
+        .unwrap();
+        for (draw, friction) in [(None, 0.4), (Some(draw), 0.2)] {
+            let load = |source: &document::Source| match draw {
+                Some(draw) => source.load_draw(false, &assets, &options, draw).unwrap(),
+                None => source.load(false, &assets, &options).unwrap(),
+            };
+            let (mut a, mut b) = (load(&plain), load(&meshed));
+            let config = format!("{:?}", a.scene.world.config());
+            assert!(config.contains("noslip_iterations: 20"), "{config}");
+            assert_eq!(config, format!("{:?}", b.scene.world.config()));
+            for scene in [&a, &b] {
+                for id in 0..scene.scene.world.geom_count() {
+                    let used = scene.scene.world.geom(id).unwrap().material.unwrap();
+                    assert_eq!(used.friction[0], friction, "geom[{id}]");
+                }
+            }
+            for _ in 0..100 {
+                a.step(&[], Rational::from_raw(1, 500)).unwrap();
+                b.step(&[], Rational::from_raw(1, 500)).unwrap();
+            }
+            assert_eq!(a.state_digest(), b.state_digest());
+        }
     }
 
     #[test]

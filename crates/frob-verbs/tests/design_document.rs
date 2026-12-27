@@ -413,12 +413,13 @@ fn urdf_collisions_use_the_mesh_bytes_scale_and_file_frame() {
         .load(false, &Default::default(), &options)
         .err()
         .unwrap();
-    assert!(missing.contains(name));
+    assert!(missing.reason.contains(name));
     let mut blobs = std::collections::BTreeMap::from([(name.to_owned(), b"not an OBJ".to_vec())]);
     assert!(
         doc.load(false, &blobs, &options)
             .err()
             .unwrap()
+            .reason
             .contains(name)
     );
     let obj = b"v 0 0 0\nv .1 0 0\nv 0 .2 0\nv 0 0 .3\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
@@ -571,6 +572,7 @@ fn includes_are_portable_bounded_and_cannot_supply_a_second_world() {
         mesh.load(false, &Default::default(), &options)
             .err()
             .unwrap()
+            .reason
             .contains("leg.obj")
     );
 }

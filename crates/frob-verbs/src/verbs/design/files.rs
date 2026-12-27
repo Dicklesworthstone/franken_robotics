@@ -1,6 +1,8 @@
 //! Shared import and binding path for design.*, sim.run and the sill task.
 use super::{Design, Geometry, HandlerFault, bad, refuse};
 use crate::handlers::documents;
+#[cfg(feature = "referee")]
+use crate::handlers::sim_run::scene::fault;
 use std::path::Path;
 
 #[cfg(feature = "referee")]
@@ -10,9 +12,12 @@ use {
         DesignError,
         document::{Import, Mapping},
     },
-    frob_fsim::referee::scene::{
-        SceneOptions,
-        document::{Inspection, Source},
+    frob_fsim::referee::{
+        RefereeRefusalKind,
+        scene::{
+            SceneOptions,
+            document::{Inspection, Source},
+        },
     },
     std::collections::BTreeMap,
 };
@@ -173,7 +178,10 @@ impl External {
         // solver settings. Inspection excludes profile overrides from loss.
         let mut scene = source
             .load(false, &assets, &SceneOptions::default())
-            .map_err(|e| bad(arg, &e, "a robot the referee can load"))?;
+            .map_err(|e| match e.kind {
+                RefereeRefusalKind::Capacity { .. } => fault(arg, &e),
+                _ => bad(arg, &e.reason, "a robot the referee can load"),
+            })?;
         let inspect = source
             .inspect(&mut scene)
             .map_err(|e| bad(arg, &e, "an inspectable initial pose"))?;

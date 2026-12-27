@@ -469,9 +469,12 @@ fn a_pair_the_engine_cannot_collide_is_refused_not_skipped() {
       </worldbody></mujoco>"#;
     let mut s = load(xml, FrictionCone::Elliptic);
     let start = s.checkpoint();
-    let refusal = (0..1000)
-        .find_map(|_| s.step(&[], H).err())
-        .expect("1000 steps without a refusal");
+    let first_refusal = |s: &mut RefereeScene| {
+        (0..1000)
+            .find_map(|step| Some((step, s.step(&[], H).err()?)))
+            .expect("1000 steps without a refusal")
+    };
+    let (step, refusal) = first_refusal(&mut s);
     assert!(
         matches!(refusal.kind, RefereeRefusalKind::ContactPair { refused } if refused > 0),
         "{refusal:?}"
@@ -481,10 +484,19 @@ fn a_pair_the_engine_cannot_collide_is_refused_not_skipped() {
         refusal,
         "the scene must stay refused"
     );
+    let refused = s.checkpoint();
     s.restore(&start).unwrap();
-    s.step(&[], H).map_or_else(
-        |e| assert!(matches!(e.kind, RefereeRefusalKind::ContactPair { .. })),
-        |_| (),
+    assert_eq!(
+        first_refusal(&mut s),
+        (step, refusal.clone()),
+        "a clean checkpoint repeats the whole run"
+    );
+    s.restore(&start).unwrap();
+    s.restore(&refused).unwrap();
+    assert_eq!(
+        s.step(&[], H).unwrap_err(),
+        refusal,
+        "a checkpoint of a refused scene does not make it whole"
     );
 }
 

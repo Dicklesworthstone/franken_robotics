@@ -828,7 +828,7 @@ impl RobotInput {
                     }
                     None => file.source.load(floor.is_some(), &file.assets, options),
                 }
-                .map_err(|e| bad_input("design", &e, "a robot the referee can load"))?;
+                .map_err(|e| unloadable("design", &e))?;
                 prepare_loaded(scene, false, floor, hold, draw)
             }
         }
@@ -985,8 +985,17 @@ fn joint_values(hold: &str) -> Result<Vec<(&str, f64)>, HandlerFault> {
         })
 }
 
+/// A robot file that did not load. A limit keeps its two numbers and its unit; anything else is
+/// told in its own words.
+fn unloadable(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
+    match refusal.kind {
+        RefereeRefusalKind::Capacity { .. } => fault(argument, refusal),
+        _ => bad_input(argument, &refusal.reason, "a robot the referee can load"),
+    }
+}
+
 /// A refusal of the referee as a refusal of the argument that caused it.
-pub(super) fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
+pub(in crate::handlers) fn fault(argument: &str, refusal: &RefereeRefusal) -> HandlerFault {
     let mut fields = argument_fields(argument, &refusal.reason);
     match &refusal.kind {
         RefereeRefusalKind::Capacity {

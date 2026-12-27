@@ -979,6 +979,31 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_of_a_robot_file_over_the_limit_names_both_numbers() {
+        let trace = m0::new_trace(m0::unix_ms()).unwrap();
+        let root = std::env::temp_dir().join(format!("frob-batch-limit-{trace}"));
+        std::fs::create_dir(&root).unwrap();
+        // The world and the robot count too, so 65,535 others are one body too many.
+        let robot = r#"<body name="r" pos="0 0 1"><freejoint/><geom size="1"/></body>"#;
+        let others = r#"<body mocap="true"><geom size="1"/></body>"#.repeat(65_535);
+        let xml = format!("<mujoco><worldbody>{robot}{others}</worldbody></mujoco>");
+        std::fs::write(root.join("crowd.xml"), xml).unwrap();
+        let args = Tree::parse(
+            br#"{"tier":"batch-cpu","design":"crowd.xml","worlds":2,"seed":"1","seconds":"0.02","scene":"flat:0.5","workers":1}"#,
+        )
+        .unwrap();
+        let refused = plan(&args, &root, &root.join("test.db")).err().unwrap();
+        let HandlerFault::Refused { code, fields } = refused else {
+            panic!("not a refusal")
+        };
+        assert_eq!((&*code, &*fields.pointer), ("FROB-REF-802", "/design"));
+        assert_eq!(
+            (&*fields.observed, &*fields.required, &*fields.unit),
+            ("65537", "at most 65536", "bodies")
+        );
+    }
+
+    #[test]
     fn batch_replay_refuses_changed_tier_denominator_status_or_digest() {
         let args = object([
             ("tier", text("batch-cpu")),

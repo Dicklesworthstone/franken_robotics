@@ -37,7 +37,6 @@ fi
 e2e_init preanalyze_tables N24b-06 "$@"
 cd "$E2E_WORK_DIR" || exit 1
 rule=paired-clopper-pearson/1
-record=/result
 committed="$E2E_REPO_ROOT/registries/preanalysis/paired-clopper-pearson-1.toml"
 frob=("$FROB_BIN")
 if [[ -n "${E2E_PLANT_FAILURE:-}" ]]; then
@@ -57,7 +56,7 @@ counts() {
   local name="$1" answer
   shift
   for answer in promote inferior practical-tie inconclusive; do
-    e2e_assert_json "${name}_$answer" "$record/counts/$answer" "$1"
+    e2e_assert_json "${name}_$answer" "/result/counts/$answer" "$1"
     shift
   done
 }
@@ -65,13 +64,13 @@ counts() {
 if e2e_plant nc-2912; then
   e2e_step enumerate "Tails of half their size give 64 pairs other answers"
   ask n64 --n 64 --margin 0.05 --level 0.05
-  e2e_assert_json "the_outcomes_that_prefer_b:nc-2912" "$record/counts/promote" 521
+  e2e_assert_json "the_outcomes_that_prefer_b:nc-2912" "/result/counts/promote" 521
   exit 0
 fi
 if e2e_plant nc-2913; then
   e2e_step refuse_unreachable "The normal approximation finds a tie among 64 pairs"
   ask n64 --n 64 --margin 0.05 --level 0.05
-  e2e_assert_json "no_tie_at_64_pairs:nc-2913" "$record/counts/practical-tie" 0
+  e2e_assert_json "no_tie_at_64_pairs:nc-2913" "/result/counts/practical-tie" 0
   exit 0
 fi
 
@@ -79,7 +78,7 @@ e2e_step enumerate "Count what every outcome of 64, 86, 128 and 256 pairs leads 
 # The commands inside read the standard input, so the rows come in beside it.
 while read -r -u 3 n outcomes promote inferior tie rest; do
   ask "n$n" --n "$n" --margin 0.05 --level 0.05
-  e2e_assert_json "n${n}_outcomes" "$record/outcomes" "$outcomes"
+  e2e_assert_json "n${n}_outcomes" "/result/outcomes" "$outcomes"
   counts "n$n" "$promote" "$inferior" "$tie" "$rest"
 done 3<<'ROWS'
 64 2145 521 521 0 1103
@@ -129,7 +128,7 @@ e2e_step levels "Follow the first possible tie from level to level"
 index=0
 while read -r -u 3 level first; do
   ask "level$index" --n 64 --margin 0.05 --level "$level"
-  e2e_assert_json "level_${index}_first_tie" "$record/first_reachable/practical-tie" "$first"
+  e2e_assert_json "level_${index}_first_tie" "/result/first_reachable/practical-tie" "$first"
   index=$((index + 1))
 done 3<<'ROWS'
 0.1 72

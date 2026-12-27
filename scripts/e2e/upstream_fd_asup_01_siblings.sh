@@ -133,11 +133,9 @@ export_repo_rev() {
     return 0
   fi
   mkdir -p "${dest}"
-  if [ "$#" -gt 0 ]; then
-    git -C "${repo_dir}" archive --format=tar "${resolved}" "$@" | tar -xf - -C "${dest}"
-  else
-    git -C "${repo_dir}" archive --format=tar "${resolved}" | tar -xf - -C "${dest}"
-  fi
+  # bsdtar stops reading at the end marker while git still writes the padding behind it. Read the rest,
+  # or git dies of SIGPIPE now and then and pipefail ends the script.
+  git -C "${repo_dir}" archive --format=tar "${resolved}" "$@" | { tar -xf - -C "${dest}" && cat > /dev/null; }
   printf '%s\n' "${resolved}" > "${sentinel}"
 }
 
@@ -604,14 +602,27 @@ if grep -q 'fn constellation_asupersync_matches_cargo_lock()' "${FSIM_DIR}/xtask
 fi
 e2e_assert_eq "frankensim_xtask_test_defined" "${FSIM_TEST_PRESENT}" "1"
 
-if [ -n "${FROB_FSIM_XTASK_TEST_BIN:-}" ] && [ -x "${FROB_FSIM_XTASK_TEST_BIN}" ]; then
+# The name as libtest knows it. With --exact a wrong name selects no test and still exits 0, so the
+# test's own line and the number of passed tests are checked too.
+FSIM_TEST="tests::constellation_asupersync_matches_cargo_lock"
+FSIM_TEST_RUN=1
+if [ -n "${FROB_FSIM_XTASK_TEST_BIN:-}" ]; then
   e2e_cmd --name "fsim_xtask_constellation_test" --expect-exit 0 -- \
-    "${FROB_FSIM_XTASK_TEST_BIN}" constellation_asupersync_matches_cargo_lock --exact --nocapture
+    "${FROB_FSIM_XTASK_TEST_BIN}" "${FSIM_TEST}" --exact --color never
 elif [ "${FROB_NFP4_RUN_CARGO_TEST:-0}" = "1" ]; then
   e2e_cmd --name "fsim_xtask_constellation_test" --expect-exit 0 -- \
     env "CARGO_TARGET_DIR=${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-nfp4-fsim-xtask" \
     cargo test --manifest-path "${FSIM_DIR}/Cargo.toml" --locked --offline -p xtask \
-      constellation_asupersync_matches_cargo_lock -- --exact --nocapture
+      "${FSIM_TEST}" -- --exact --color never
+else
+  FSIM_TEST_RUN=0
+fi
+e2e_metric "frankensim_xtask_test_run" "${FSIM_TEST_RUN}" "count"
+if [ "${FSIM_TEST_RUN}" = "1" ]; then
+  e2e_assert_eq "frankensim_xtask_test_named" \
+    "$(grep -cxF "test ${FSIM_TEST} ... ok" "${E2E_LAST_STDOUT}" || true)" "1"
+  e2e_assert_eq "frankensim_xtask_test_passed" \
+    "$(grep -cF 'test result: ok. 1 passed; 0 failed;' "${E2E_LAST_STDOUT}" || true)" "1"
 fi
 
 # ---------------------------------------------------------------------------

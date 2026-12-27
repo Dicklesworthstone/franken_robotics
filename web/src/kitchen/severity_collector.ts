@@ -51,7 +51,11 @@ export class SeverityCollector {
     if (!Number.isFinite(t)) throw new RangeError("SeverityCollector.observe requires finite t");
     if (!Number.isFinite(dt) || !(dt > 0)) throw new RangeError("SeverityCollector.observe requires finite positive dt");
     const over = new Map<string, boolean>();
-    const samples: CookSample[] = cooks.map((frame) => {
+    const activeCooks = new Set<string>();
+    const samples: CookSample[] = [];
+    for (const frame of cooks) {
+      if (!this.scene.hasAgent(frame.staff_id)) continue;
+      activeCooks.add(frame.staff_id);
       const was = this.cookWas.get(frame.staff_id);
       const per = (now: Vec3, then: Vec3): Vec3 => [(now[0] - then[0]) / dt, (now[1] - then[1]) / dt, (now[2] - then[2]) / dt];
       const ends = new Map<string, readonly [Vec3, Vec3]>();
@@ -60,11 +64,17 @@ export class SeverityCollector {
         if (old) ends.set(v.capsule_id, [per(v.p0, old[0]), per(v.p1, old[1])]);
       }
       this.cookWas.set(frame.staff_id, new Map(frame.volumes.map((v) => [v.capsule_id, [[...v.p0] as Vec3, [...v.p1] as Vec3] as const])));
-      return { frame, endVelocities: ends };
-    });
+      samples.push({ frame, endVelocities: ends });
+    }
+    for (const id of [...this.cookWas.keys()]) {
+      if (!activeCooks.has(id)) this.cookWas.delete(id);
+    }
+    const activeRobots = new Set<string>();
+    const seenPairs = new Set<string>();
     for (const robot of robots) {
       const links = this.scene.committedPose(robot.id)?.links, before = this.robotWas.get(robot.id);
       if (!links) continue;
+      activeRobots.add(robot.id);
       this.robotWas.set(robot.id, links);
       if (!before) continue;
       over.set(robot.id, false);
@@ -76,7 +86,8 @@ export class SeverityCollector {
       };
       for (const cook of samples) {
         // A cook's first tick has no velocity yet.
-        if (!this.scene.hasAgent(cook.frame.staff_id) || !cook.endVelocities.size) continue;
+        if (!cook.endVelocities.size) continue;
+        seenPairs.add(`${robot.id}\u0000${cook.frame.staff_id}`);
         this.ticks.observed++;
         const points: RobotPoint[] = [];
         for (const c of this.scene.gapsBetween({ agent: robot.id }, { agent: cook.frame.staff_id }, this.monitor.exitM)) {
@@ -92,6 +103,10 @@ export class SeverityCollector {
         if (this.monitor.observePair(t, robot.id, points, cook, mass)) over.set(robot.id, true);
       }
     }
+    for (const id of [...this.robotWas.keys()]) {
+      if (!activeRobots.has(id)) this.robotWas.delete(id);
+    }
+    this.monitor.closeUnseen(seenPairs);
     return over;
   }
 

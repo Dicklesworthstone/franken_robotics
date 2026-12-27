@@ -297,8 +297,13 @@ export async function createMealWorkcell(options: WorkcellOptions) {
     MealProps.load(stations),
     initKitchenWasm(),
   ]);
-  if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
-  return new MealWorkcell(options, stations, rigs, measurements, props, view);
+  try {
+    if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
+    return new MealWorkcell(options, stations, rigs, measurements, props, view, true);
+  } catch (error) {
+    measurements.disposeRange?.();
+    throw error;
+  }
 }
 
 export class MealWorkcell {
@@ -404,6 +409,7 @@ export class MealWorkcell {
     private lab: KitchenMeasurements,
     private props: MealProps,
     private staff?: KitchenStaffView,
+    private readonly ownsLab = false,
   ) {
     this.crew = new KitchenStaffCrew(rigs);
     this.contacts = options.contacts;
@@ -599,6 +605,11 @@ export class MealWorkcell {
       this.options.cadFleet.observeWorkContacts(r.id, []);
     }
     this.batch = null;
+    this.people = [];
+    this.lastPanel = [];
+    this.traffic = undefined;
+    this.contacts.reset();
+    this.props.reset();
     this.acceptedTool.clear();
     this.blockedProduceLinks.clear();
     this.manualDispatches.clear();
@@ -6141,6 +6152,7 @@ export class MealWorkcell {
   }
   dispose() {
     this.stop();
+    if (this.ownsLab) this.lab.disposeRange?.();
     this.options.controller.setMotionAcceptance(null);
     this.releaseBoardContact();
     this.props.soupAdditions.connectBearings(null);

@@ -27,12 +27,14 @@ export class WorldWorkerFleet implements WorldPhysics {
   worst: { ms: number; dt: number; diag: WorldDiagnostics } | null = null;
   firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null = null;
   private readonly worker: Worker;
+  private disposed = false;
   private ready = false;
   movingBoxSupport = false;
   private generation = 0;
   private seq = 0;
   private acked = 0;
   private pendingDt = 0;
+  private readonly pendingMoving = new Map<FixtureMotion["id"], FixtureMotion>();
   private roster: (WorldRobotSpawn & { spawnSeq: number })[] = [];
   private boxes: readonly WorldBox[] = [];
   private boxesKey = "";
@@ -48,12 +50,15 @@ export class WorldWorkerFleet implements WorldPhysics {
     options: WorldFleetOptions = {}) {
     this.worker = new Worker(workerUrl, { type: "module", name: "frankensim-world" });
     this.worker.onerror = event => {
+      if (this.disposed) return;
       event.preventDefault();
       this.failWorker(event.message || "The world worker failed to load");
     };
-    this.worker.onmessageerror = () => this.failWorker("The world worker reply could not be read");
+    this.worker.onmessageerror = () => {
+      if (!this.disposed) this.failWorker("The world worker reply could not be read");
+    };
     this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
-      if (this.workerError !== null) return;
+      if (this.disposed || this.workerError !== null) return;
       const m = e.data;
       if (m.type !== "ready" && m.generation !== undefined && m.generation !== this.generation) return;
       if (m.type === "ready") {
@@ -94,6 +99,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   private requireWorker() {
+    if (this.disposed) throw new Error("FrankenSim world worker disposed");
     if (this.workerError !== null) throw new Error("FrankenSim world worker stopped: " + this.workerError);
   }
 
@@ -110,6 +116,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
+    if (this.disposed) return;
     const continuing = new Set<string>();
     this.roster = robots.filter(r => WORLD_ARCHETYPES.has(r.archetype)).map(r => {
       const old = this.roster.find(p => p.id === r.id && p.archetype === r.archetype);
@@ -127,18 +134,22 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   command(id: string, vx: number, vy: number, wz: number) {
+    if (this.disposed) return;
     this.commands.set(id, [vx, vy, wz]);
   }
 
   posture(id: string, angles: Readonly<Record<string, number>> | null) {
+    if (this.disposed) return;
     this.postures.set(id, angles ? { ...angles } : null);
   }
 
   payload(id: string, kg: number, left = 0) {
+    if (this.disposed) return;
     this.payloads.set(id, [kg, left]);
   }
 
   stance(id: string, target: readonly [number, number, number] | null) {
+    if (this.disposed) return;
     this.stances.set(id, target ? [target[0], target[1], target[2]] : null);
   }
 
@@ -156,6 +167,13 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.requireWorker();
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!Number.isFinite(dt) || !(dt > 0) || !this.ready) return;
+    for (const m of moving ?? []) {
+      const prev = this.pendingMoving.get(m.id);
+      this.pendingMoving.set(
+        m.id,
+        prev ? { ...m, from: prev.from, to: [...m.to] } : { ...m, from: [...m.from], to: [...m.to] },
+      );
+    }
     if (this.seq - this.acked >= MAX_IN_FLIGHT) {
       // Merge into the next step, up to MAX_MERGED_S: a world slower than the kitchen's clock must not be handed ever
       // longer steps. Beyond that, world time is given up and counted.
@@ -166,9 +184,11 @@ export class WorldWorkerFleet implements WorldPhysics {
       return;
     }
     this.pendingDt += dt;
+    const mergedMoving = this.pendingMoving.size ? [...this.pendingMoving.values()] : undefined;
+    this.pendingMoving.clear();
     const message: WorldWorkerRequest = {
       type: "tick", generation: this.generation, seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
-      moving: moving?.length ? movingBoxRows(moving) : undefined,
+      moving: mergedMoving ? movingBoxRows(mergedMoving) : undefined,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
       postures: [...this.postures],
       payloads: [...this.payloads].map(([id, [kg, left]]) => [id, kg, left] as [string, number, number]),
@@ -197,6 +217,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.sentBoxesKey = "";
     this.seq = this.acked = 0;
     this.pendingDt = this.mergedS = this.droppedS = 0;
+    this.pendingMoving.clear();
     this.lastStepMs = this.builds = 0;
     this.worst = this.firstFall = null;
     this.commands.clear();
@@ -208,7 +229,18 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   dispose() {
+    this.disposed = true;
+    this.ready = false;
     this.worker.terminate();
+    this.roster = [];
+    this.seq = this.acked = 0;
+    this.pendingDt = 0;
+    this.pendingMoving.clear();
+    this.commands.clear();
+    this.postures.clear();
+    this.payloads.clear();
+    this.stances.clear();
     this.readings.clear();
+    this.joints.clear();
   }
 }

@@ -115,7 +115,10 @@ export function initKitchenWasm(): Promise<KitchenWasmBindings | null> {
   wasmInitPromise = (async () => {
     try {
       let bindings = await loadKitchenPackage<KitchenWasmBindings>('pkg/frob_kitchen_wasm');
-      if (!bindings.WasmKitchenPhysics) return null;
+      if (!bindings.WasmKitchenPhysics) {
+        wasmInitPromise = null;
+        return null;
+      }
       if (typeof bindings.kitchen_door_exchange !== 'function') {
         // Previously distributed fleet bundles can load the same native doorway solver independently.
         try {
@@ -129,6 +132,7 @@ export function initKitchenWasm(): Promise<KitchenWasmBindings | null> {
       return cachedWasmBindings;
     } catch {
       // Fallback cleanly to synchronous TS engine if WASM binary is unavailable or blocked.
+      wasmInitPromise = null;
     }
     return null;
   })();
@@ -161,9 +165,17 @@ export class FpvWorldModel {
   private steerSmooth = 0;
   private latentHistory: number[] = [];
   private wasmKernel: InstanceType<KitchenWasmBindings['WasmBadasKernel']> | null = null;
+  private disposed = false;
 
   constructor() {
     void initKitchenWasm();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.wasmKernel?.free?.();
+    this.wasmKernel = null;
+    this.reset();
   }
 
   reset() {
@@ -192,6 +204,7 @@ export class FpvWorldModel {
     maxSteerRad = 0.52,
   ): WmPrediction {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.disposed) throw new Error('FpvWorldModel has been disposed');
     const ch = channels === 4 ? 4 : 3;
     const expected = width * height * ch;
     if (width <= 0 || height <= 0 || rgb.length < expected) {

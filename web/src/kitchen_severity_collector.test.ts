@@ -118,3 +118,66 @@ test("SeverityCollector.observe rejects non-positive or non-finite dt and non-fi
   expect(() => collector.observe(NaN, 1 / 30, [], [])).toThrow(RangeError);
   expect(() => collector.observe(Infinity, 1 / 30, [], [])).toThrow(RangeError);
 });
+
+test("SeverityCollector closes open encounters on cook departure and clears stale poses across skipped ticks", () => {
+  const id = "optimus-01", cad = new KitchenCadFleet(), scene = new SpatialContactWorld({ skin_m: .0015 });
+  const robot = new CommissaryFleetController(BUILTIN_COMMISSARY, "service").snapshot().robots.find((r) => r.id === id)!;
+  const poseRobot = (x: number) => {
+    Object.assign(robot.pose_blender_m, { x, y: 0, z: 0, yaw: Math.PI, roll: 0, pitch: 0 });
+    cad.sync([robot], id, null, false);
+    const rig = cad.visuals.get(id)!;
+    rig.container.updateWorldMatrix(true, true);
+    return {
+      def: () => articulatedRobotDef(id, rig.posed.map((p) => p.link)),
+      root: poseFromThreeMatrix(rig.modelRoot.matrixWorld),
+      links: Object.fromEntries(rig.posed.map((p) => [p.link.name, poseFromThreeMatrix(p.node.matrixWorld)])),
+    };
+  };
+  const placeCook = (x: number) => {
+    const cook = cookAt(x), at = { x, y: 0, yaw: 0 };
+    const held = staffProposal({ staff_id: "cook", from: at, to: at, volumes_from: cook.volumes, volumes_to: cook.volumes } as unknown as Parameters<typeof staffProposal>[0]);
+    scene.setAgentPose("cook", held.root.to, Object.fromEntries(Object.entries(held.links).map(([k, m]) => [k, m.to])));
+    return cook;
+  };
+  scene.registerAgent(poseRobot(1.6).def());
+  scene.registerAgent(staffAgentDef("cook", cookAt(0).volumes));
+
+  // Find an x where robot-to-cook surface gap is strictly inside enterM (0.05 m) without overlapping.
+  let nearX = 1.6;
+  const cook0 = placeCook(0);
+  for (let x = 1.2; x >= 0.35; x -= 0.02) {
+    const r = poseRobot(x);
+    scene.setAgentPose(id, r.root, r.links);
+    const gap = Math.min(Infinity, ...scene.gapsBetween({ agent: id }, { agent: "cook" }, 0.3).map((c) => c.gap_m));
+    if (gap > 0.005 && gap < 0.045) { nearX = x; break; }
+  }
+  const collector = new SeverityCollector(scene, () => mass);
+  try {
+    // 1. Open an encounter while robot is near cook, then remove cook -> encounter must close immediately before report().
+    const rNear = poseRobot(nearX);
+    scene.setAgentPose(id, rNear.root, rNear.links);
+    collector.observe(0, dt, [{ id, archetype: "optimus" }], [cook0]);
+    collector.observe(dt, dt, [{ id, archetype: "optimus" }], [cook0]);
+    expect(collector.monitor.encounters).toHaveLength(0);
+    collector.observe(2 * dt, dt, [{ id, archetype: "optimus" }], []);
+    expect(collector.monitor.encounters).toHaveLength(1);
+
+    // 2. Observe robot far away (x = 2.0), omit it for 1 tick, then respawn it stationary at nearX:
+    //    stale x = 2.0 pose must be pruned so no bogus ~40 m/s teleportation velocity exceedance occurs.
+    const rFar = poseRobot(2.0);
+    scene.setAgentPose(id, rFar.root, rFar.links);
+    collector.observe(3 * dt, dt, [{ id, archetype: "optimus" }], [cook0]);
+    collector.observe(4 * dt, dt, [], [cook0]); // robot absent for 1 tick
+    scene.setAgentPose(id, rNear.root, rNear.links);
+    const tickBack1 = collector.observe(5 * dt, dt, [{ id, archetype: "optimus" }], [cook0]);
+    expect(tickBack1.has(id)).toBe(false); // first tick back has no prior pose -> ungraded
+    const tickBack2 = collector.observe(6 * dt, dt, [{ id, archetype: "optimus" }], [cook0]);
+    expect(tickBack2.get(id)).toBe(false);
+    const report = collector.report();
+    const second = report.encounters[1]!;
+    expect(second.closingMps).toBeCloseTo(0, 9);
+    expect(second.exceeded).toBe(false);
+  } finally {
+    cad.sync([], "", null, false);
+  }
+}, 60_000);

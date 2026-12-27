@@ -73,7 +73,10 @@ export function loadPrepTwin(url = "/kitchen/prep/frob_kitchen_prep.js"): Promis
     const bindings = await import(/* @vite-ignore */ url);
     await bindings.default();
     return bindings as PrepTwinBindings;
-  })();
+  })().catch((error) => {
+    loading = null;
+    throw error;
+  });
   return loading;
 }
 

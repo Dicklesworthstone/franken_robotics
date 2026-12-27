@@ -49,7 +49,10 @@ export function loadColdTwin(url = "/kitchen/twin/frob_kitchen_cold.js"): Promis
     const bindings = await import(/* @vite-ignore */ url);
     await bindings.default();
     return bindings as ColdTwinBindings;
-  })();
+  })().catch((error) => {
+    loading = null;
+    throw error;
+  });
   return loading;
 }
 

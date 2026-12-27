@@ -1024,3 +1024,83 @@ test("MealWorkcell.start clears active robot workGrip poses, work contacts, and 
     cell.dispose();
   }
 }, 60_000);
+
+test("MealWorkcell.stop clears acceptedStaff and contact-world agents, and dispose frees an owned range twin", async () => {
+  const { Scene } = await import("three");
+  const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+  const { KitchenCadFleet } = await import("./kitchen/body_mesh");
+  const { CommissaryFleetController, manifestFromKitchenFiles } = await import("./kitchen/lie_fleet");
+  const { parseStaffManifest } = await import("./kitchen/kitchen_staff");
+  const { MealWorkcell } = await import("./kitchen/meal_workcell");
+  const { ServiceContacts } = await import("./kitchen/meal_contacts");
+  const { MealProps } = await import("./kitchen/meal_props");
+  const { mealStations } = await import("./kitchen/meal_service");
+  const { measureKitchenLab, withRangeBurners } = await import("./kitchen/meal_thermal");
+  const thermal = await import("../static/kitchen/thermal/fs_kitchen_engine.js");
+
+  const dir = new URL("../static/kitchen/", import.meta.url);
+  const read = (p: string) => Bun.file(new URL(p, dir));
+  const loader = new GLTFLoader();
+  const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
+  const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+  thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+  const baseLab = measureKitchenLab(thermal);
+  const stations = mealStations(manifest.fixtures);
+  const makeTrackedLab = () => {
+    let freeCalls = 0;
+    const fakeBindings = {
+      KitchenTwin: class {
+        add_burner() { return 0; }
+        step_burner() { return new Float64Array(9); }
+        free() { freeCalls++; }
+      },
+    } as unknown as Parameters<typeof withRangeBurners>[1];
+    const tracked = withRangeBurners(baseLab, fakeBindings);
+    return { lab: tracked, freeCalls: () => freeCalls };
+  };
+
+  const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+  const owned = makeTrackedLab();
+  const scene = new Scene();
+  const cadFleet = new KitchenCadFleet();
+  scene.add(cadFleet.group);
+  const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+  const props = await MealProps.load(
+    stations,
+    async (id) => (await loader.parseAsync(await read("meal/" + id + ".glb").arrayBuffer(), "")).scene,
+  );
+  const contacts = new ServiceContacts(scene);
+  const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, rigs, owned.lab, props, undefined, true);
+  cell.start("hybrid", "minestrone", "storage");
+  let pkt = controller.snapshot();
+  for (let i = 0; i < 2; i++) {
+    cell.beforeStep(1 / 30, pkt);
+    pkt = controller.step(1 / 30, idle);
+    cell.afterStep(pkt);
+  }
+  expect(cell.acceptedStaff.length).toBeGreaterThan(0);
+  const staffIds = cell.acceptedStaff.map((s) => s.staff_id);
+  for (const sid of staffIds) expect(contacts.world.hasAgent(sid)).toBe(true);
+  expect(contacts.world.hasAgent("produce")).toBe(true);
+
+  cell.stop();
+  expect(cell.acceptedStaff).toEqual([]);
+  for (const sid of staffIds) expect(contacts.world.hasAgent(sid)).toBe(false);
+  expect(contacts.world.hasAgent("produce")).toBe(false);
+  expect(owned.freeCalls()).toBe(0);
+
+  cell.dispose();
+  expect(owned.freeCalls()).toBe(1);
+  expect(() => owned.lab.range!["20qt"].step({ temperatureC: 22, waterKg: 1, solidsJK: 500 }, 1, 1))
+    .toThrow("finished kitchen shift");
+
+  // Caller-owned lab (default ownsLab = false) must NOT be disposed when a workcell is disposed.
+  const shared = makeTrackedLab();
+  const cellShared = new MealWorkcell({ scene: new Scene(), controller, cadFleet, contacts: new ServiceContacts(new Scene()), manifest },
+    stations, rigs, shared.lab, props);
+  cellShared.dispose();
+  expect(shared.freeCalls()).toBe(0);
+  shared.lab.disposeRange?.();
+  expect(shared.freeCalls()).toBe(1);
+}, 60_000);

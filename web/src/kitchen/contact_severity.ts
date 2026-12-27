@@ -192,6 +192,11 @@ export class ContactSeverityMonitor {
       seen.add(`${robot}\u0000${cook.frame.staff_id}`);
       this.observePair(t, robot, pts, cook, effectiveMass);
     }
+    this.closeUnseen(seen);
+  }
+
+  /** Close any open encounter whose `robot\0cook` key was not observed on this tick. */
+  closeUnseen(seen: ReadonlySet<string>) {
     for (const [key, o] of [...this.open]) {
       if (seen.has(key)) continue;
       const [robot, cook] = key.split("\u0000") as [string, string];

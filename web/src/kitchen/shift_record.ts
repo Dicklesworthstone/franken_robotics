@@ -89,8 +89,13 @@ export class DelayedWorldPhysics implements WorldPhysics {
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
     this.inner.sync(robots, boxes);
     this.checkRebuild();
-    for (const id of this.history.keys()) {
+    for (const id of [...this.history.keys()]) {
       if (!this.inner.has(id)) this.history.delete(id);
+    }
+    for (const r of robots) {
+      if (this.inner.has(r.id) && !this.history.has(r.id)) {
+        this.history.set(r.id, [this.inner.read(r.id)]);
+      }
     }
   }
   command(id: string, vx: number, vy: number, wz: number) { this.inner.command(id, vx, vy, wz); }
@@ -362,9 +367,11 @@ export class WorldShiftRecorder {
       }
       this.builds = this.world.builds;
     }
+    const present = new Set<string>();
     for (const robot of robots) {
       const r = this.world.has(robot.id) ? this.world.read(robot.id) : null;
       if (!r) continue;
+      present.add(robot.id);
       if (digest) {
         digest.text(robot.id);
         for (const x of r.t) digest.num(x);
@@ -418,6 +425,9 @@ export class WorldShiftRecorder {
       }
       q.last = failures;
       this.qp.set(robot.id, q);
+    }
+    for (const map of [this.lying, this.trails, this.legs]) {
+      for (const id of [...map.keys()]) if (!present.has(id)) map.delete(id);
     }
     const d = this.world.diagnostics();
     const now = { splits: d.splits, culled: d.culled, narrowphaseErrors: d.narrowphaseErrors };

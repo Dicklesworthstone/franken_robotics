@@ -2083,3 +2083,122 @@ test("setScenario('wet_skid') resets world physics and kinematics, isTaskDocked 
     fleet.useWorldPhysics(null);
   }
 }, 45_000);
+
+test("WorldFleet.sync rolls back cleanly on setup failure, and WorldWorkerFleet guards dispose and preserves merged moving-fixture sweeps", async () => {
+  const b = await bindings(), models = worldRobotModels();
+  // 1. WorldFleet.sync rollback on throw: frees failed KitchenWorld, clears members/key so exact retry succeeds.
+  let shouldFail = true, freedCount = 0;
+  const flakyBindings: KitchenWorldBindings = {
+    KitchenWorld: class extends b.KitchenWorld {
+      private controllers = 0;
+      override add_controller(id: string) {
+        if (shouldFail && ++this.controllers === 2) throw new Error("injected controller setup failure");
+        return super.add_controller(id);
+      }
+      override free() {
+        freedCount++;
+        return super.free();
+      }
+    },
+  };
+  const r1 = { id: "g1-01", archetype: "g1", x: 1, y: 2, yaw: 0 };
+  const r2 = { id: "optimus-01", archetype: "optimus", x: 3, y: 2, yaw: 0 };
+  const flaky = new WorldFleet(flakyBindings, models);
+  try {
+    expect(() => flaky.sync([r1, r2], [])).toThrow("injected controller setup failure");
+    expect(freedCount).toBe(1);
+    expect(flaky.has(r1.id)).toBe(false);
+    expect(flaky.has(r2.id)).toBe(false);
+    expect(flaky.read(r1.id)).toBeNull();
+    expect(() => flaky.command(r1.id, 0, 0, 0)).not.toThrow();
+
+    // Retry with the exact same arguments must rebuild cleanly instead of hitting a poisoned key cache.
+    shouldFail = false;
+    flaky.sync([r1, r2], []);
+    expect(flaky.has(r1.id)).toBe(true);
+    expect(flaky.has(r2.id)).toBe(true);
+    expect(flaky.read(r1.id)).not.toBeNull();
+    expect(flaky.read(r2.id)).not.toBeNull();
+  } finally {
+    flaky.dispose();
+  }
+
+  // 2. WorldWorkerFleet: preserve merged moving-fixture endpoints under backpressure and fail fast after dispose().
+  const posted: Array<Record<string, unknown>> = [];
+  let terminated = 0;
+  let activeStub: { onmessage: ((e: { data: unknown }) => void) | null } | null = null;
+  const origWorker = globalThis.Worker;
+  globalThis.Worker = class {
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    onerror: ((e: unknown) => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    constructor() { activeStub = this; }
+    postMessage(msg: Record<string, unknown>) { posted.push(msg); }
+    terminate() { terminated++; }
+  } as unknown as typeof Worker;
+  try {
+    const wf = new WorldWorkerFleet("worker.js", "world.js", models);
+    activeStub!.onmessage!({ data: { type: "ready", movingBoxSupport: true } });
+    wf.sync([r1], []);
+    const dt = 1 / 30;
+    const motion = (fromY: number, toY: number) => ({
+      id: "hazard-speedrack-aisle" as const,
+      from: [7.0, fromY, 0, 0] as [number, number, number, number],
+      to: [7.0, toY, 0, 0] as [number, number, number, number],
+      remaining: 5,
+      parts: [[0, 0, 0.5, 0.3, 0.4, 0.5] as const],
+    });
+    // Fill MAX_IN_FLIGHT = 3 ticks.
+    wf.step(dt);
+    wf.step(dt);
+    wf.step(dt);
+    const beforeMerged = posted.length;
+    // Two backpressured ticks merge dt and moving sweep [0 -> 0.1 -> 0.2].
+    wf.step(dt, [motion(0, 0.1)]);
+    wf.step(dt, [motion(0.1, 0.2)]);
+    expect(posted.length).toBe(beforeMerged);
+    // Ack seq 1 so the next tick flushes the merged sweep + final segment [0.2 -> 0.3].
+    activeStub!.onmessage!({
+      data: {
+        type: "state", generation: 0, seq: 1, stepMs: 2, builds: 1,
+        worst: null, firstFall: null, readings: {}, joints: { [r1.id]: ["left.knee"] },
+      },
+    });
+    wf.step(dt, [motion(0.2, 0.3)]);
+    expect(posted.length).toBe(beforeMerged + 1);
+    const flushed = posted.at(-1)!;
+    expect(flushed.dt as number).toBeCloseTo(3 * dt, 10);
+    const rows = flushed.moving as Float64Array;
+    expect(rows).toBeInstanceOf(Float64Array);
+    expect(rows[8]).toBeCloseTo(0, 10); // earliest merged `from.y`
+    expect(rows[12]).toBeCloseTo(0.3, 10); // latest `to.y`
+
+    // Also verify flushing with empty `moving` after a merged sweep still carries the merged interval.
+    wf.step(dt, [motion(1.0, 1.15)]);
+    activeStub!.onmessage!({
+      data: {
+        type: "state", generation: 0, seq: 2, stepMs: 2, builds: 1,
+        worst: null, firstFall: null, readings: {}, joints: { [r1.id]: ["left.knee"] },
+      },
+    });
+    wf.step(dt, []);
+    const flushedStop = posted.at(-1)!;
+    const stopRows = flushedStop.moving as Float64Array;
+    expect(stopRows[8]).toBeCloseTo(1.0, 10);
+    expect(stopRows[12]).toBeCloseTo(1.15, 10);
+
+    // Dispose must terminate, clear roster/joints/readings, and throw on room()/step()/reset().
+    const countBeforeDispose = posted.length;
+    wf.dispose();
+    expect(terminated).toBe(1);
+    expect(wf.has(r1.id)).toBe(false);
+    expect(wf.figureJoints(r1.id)).toEqual([]);
+    expect(wf.read(r1.id)).toBeNull();
+    expect(() => wf.room()).toThrow("disposed");
+    expect(() => wf.step(dt)).toThrow("disposed");
+    expect(() => wf.reset()).toThrow("disposed");
+    expect(posted.length).toBe(countBeforeDispose);
+  } finally {
+    globalThis.Worker = origWorker;
+  }
+}, 45_000);

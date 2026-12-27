@@ -385,3 +385,60 @@ test("the pass credits landed portions while the serving labour clock stays fixe
   expect(progressKey(1, side, { ...last, broccoli: 25 })).not.toBe(progressKey(1, side, last));
   expect(progressKey(1, side, { ...last })).toBe(progressKey(1, side, last));
 });
+
+test("DelayedWorldPhysics seeds synced robots before the first read and WorldShiftRecorder prunes departed fallen robots", () => {
+  // 1. DelayedWorldPhysics: sync() -> step() -> read() must honour full delay without a prior read().
+  const spawn = [{ id: "g1-01", archetype: "g1", x: 0, y: 0, yaw: 0 }];
+  for (const delay of [0, 1, 2, 3]) {
+    const world = new CountingWorld();
+    const late = new DelayedWorldPhysics(world, delay);
+    late.sync(spawn, []);
+    late.step(1 / 30);
+    expect(late.read("g1-01")!.t[2]).toBe(Math.max(0, 1 - delay));
+    // Multiple steps after a rebuild sync() with no intervening reads must also keep exact delay.
+    world.sync = () => { world.builds++; world.steps = 100; };
+    late.sync(spawn, []);
+    late.step(1 / 30);
+    late.step(1 / 30);
+    late.step(1 / 30);
+    expect(late.read("g1-01")!.t[2]).toBe(Math.max(100, 103 - delay));
+  }
+
+  // 2. WorldShiftRecorder: removing a fallen robot clears `lying`/`trails`/`legs` without marking false recovery.
+  const readings = new Map<string, WorldRobotReading>();
+  let builds = 1;
+  const mockWorld: RecordedWorld = {
+    get builds() { return builds; },
+    has: (id) => readings.has(id),
+    read: (id) => readings.get(id) ?? null,
+    linkPoses: () => new Map([["torso", [1, 2, 0.25, 0, 0, 0, 1]]]),
+    diagnostics: () => ({ contacts: 0, splits: 0, culled: 0, narrowphaseErrors: 0 }),
+  };
+  const rec = new WorldShiftRecorder(mockWorld);
+  const g1 = { id: "g1-01", archetype_id: "g1", mission_leg: "test" };
+  readings.set("g1-01", reading(0.8, { fallen: false }));
+  rec.observe(0, 0, [g1], () => "base");
+  readings.set("g1-01", reading(0.25, { fallen: true }));
+  rec.observe(1, 1 / 30, [g1], () => "base");
+  expect(rec.fallen).toEqual(["g1-01"]);
+  expect(rec.falls).toHaveLength(1);
+  expect(rec.falls[0]!.recoveredTick).toBeNull();
+
+  // Teardown / removal of the fallen robot clears `fallen` and `fallenAtEnd` while keeping `recoveredTick: null`.
+  readings.clear();
+  rec.observe(2, 2 / 30, [], () => null);
+  expect(rec.fallen).toEqual([]);
+  expect(rec.report().fallenAtEnd).toEqual([]);
+  expect(rec.falls[0]!.recoveredTick).toBeNull();
+
+  // Respawning an upright replacement with the same id must NOT mark the departed fall as recovered,
+  // and a subsequent fall's `before` trail must not contain pre-removal samples.
+  builds = 2;
+  readings.set("g1-01", reading(0.8, { fallen: false }));
+  rec.observe(3, 3 / 30, [g1], () => "dry");
+  expect(rec.falls[0]!.recoveredTick).toBeNull();
+  readings.set("g1-01", reading(0.25, { fallen: true }));
+  rec.observe(4, 4 / 30, [g1], () => "dry");
+  expect(rec.falls).toHaveLength(2);
+  expect(rec.falls[1]!.before.map((s) => s.tick)).toEqual([3, 4]);
+});

@@ -491,82 +491,95 @@ export class WorldFleet implements WorldPhysics {
     this.world = null;
     this.hadMovers = false;
     this.members.clear();
-    this.key = key;
-    this.fixtureKeys = fixtures;
+    this.key = "";
+    this.fixtureKeys = [];
     this.hazardZones = [];
     if (!legged.length) {
-      this.world = null;
+      this.key = key;
+      this.fixtureKeys = fixtures;
       return;
     }
     const w = new this.bindings.KitchenWorld(this.substepS, 0, 0, -GRAVITY);
-    w.add_floor(0, FLOOR_MU);
-    if (this.options.floorZones?.length) w.set_floor_zones!(floorZoneRows(this.options.floorZones));
-    if (this.options.torqueReadback || this.torqueSink) w.set_torque_readback(true);
-    if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
-    for (const b of boxes) this.addBox(w, b);
-    for (const r of legged) {
-      const m = this.models[r.archetype]!, was = previous.get(r.id);
-      const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
-      w.add_robot_urdf(r.id, m.urdf, m.hullNames.join("\n"), Uint32Array.from(m.hullCounts), Float64Array.from(m.hullPoints),
-        x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), FLOOR_MU);
-      if (this.options.drivetrains) {
-        // A continuing robot keeps its winding temperatures. A replacement starts at ambient,
-        // even when the scheduler gives it the previous robot's id.
-        const prior = previous.has(r.id) ? oldDrives.find(d => d.id === r.id) : undefined;
-        w.install_drivetrains!(r.id, r.archetype, Float64Array.from(prior?.motors.map(m => m.windingC) ?? []));
+    try {
+      w.add_floor(0, FLOOR_MU);
+      if (this.options.floorZones?.length) w.set_floor_zones!(floorZoneRows(this.options.floorZones));
+      if (this.options.torqueReadback || this.torqueSink) w.set_torque_readback(true);
+      if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
+      for (const b of boxes) this.addBox(w, b);
+      for (const r of legged) {
+        const m = this.models[r.archetype]!, was = previous.get(r.id);
+        const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
+        w.add_robot_urdf(r.id, m.urdf, m.hullNames.join("\n"), Uint32Array.from(m.hullCounts), Float64Array.from(m.hullPoints),
+          x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), FLOOR_MU);
+        if (this.options.drivetrains) {
+          // A continuing robot keeps its winding temperatures. A replacement starts at ambient,
+          // even when the scheduler gives it the previous robot's id.
+          const prior = previous.has(r.id) ? oldDrives.find(d => d.id === r.id) : undefined;
+          w.install_drivetrains!(r.id, r.archetype, Float64Array.from(prior?.motors.map(m => m.windingC) ?? []));
+        }
+        // A hand's palm and fingers do not collide with one another in the world: their hulls are coarser than the
+        // fingers (the scene's CAD check keeps the drawn fingers apart).
+        for (const side of ["left", "right"]) {
+          const hand = handLinks(m.urdf, side);
+          if (hand.length > 1) w.exclude_self_contacts(r.id, hand.join("\n"));
+        }
+        for (const group of m.selfContactExclusions ?? []) {
+          if (group.length > 1) w.exclude_self_contacts(r.id, group.join("\n"));
+        }
+        if (m.restAngles) {
+          const q = Float64Array.from(w.body_q(r.id)), joints = w.body_q_names(r.id);
+          joints.forEach((j, k) => {
+            const a = m.restAngles![figureJointName(r.archetype, j)];
+            if (a !== undefined) q[7 + k] = a * figureJointSign(r.archetype, j);
+          });
+          w.set_body_q(r.id, q);
+        }
+        w.place_on(r.id, 0, 0.001);
       }
-      // A hand's palm and fingers do not collide with one another in the world: their hulls are coarser than the
-      // fingers (the scene's CAD check keeps the drawn fingers apart).
-      for (const side of ["left", "right"]) {
-        const hand = handLinks(m.urdf, side);
-        if (hand.length > 1) w.exclude_self_contacts(r.id, hand.join("\n"));
-      }
-      for (const group of m.selfContactExclusions ?? []) {
-        if (group.length > 1) w.exclude_self_contacts(r.id, group.join("\n"));
-      }
-      if (m.restAngles) {
-        const q = Float64Array.from(w.body_q(r.id)), joints = w.body_q_names(r.id);
-        joints.forEach((j, k) => {
-          const a = m.restAngles![figureJointName(r.archetype, j)];
-          if (a !== undefined) q[7 + k] = a * figureJointSign(r.archetype, j);
+      const names = w.link_names();
+      for (const r of legged) {
+        w.add_controller(r.id);
+        // No twist box: it slowed the G1 through corners (its 15.7 m service route went from 67.7 s to past 75 s) and
+        // added falls in the paired shift ensemble. Its feet twist with their whole friction, as Optimus's do.
+        w.set_twist_box?.(r.id, false);
+        const joints = w.body_q_names(r.id);
+        const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
+        const range = w.link_range(r.id);
+        const linkNames = names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1));
+        this.members.set(r.id, {
+          id: r.id, archetype: r.archetype, spawnSeq: r.spawnSeq, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
+          standHeight: this.models[r.archetype]!.standHeight, jointOffsets: this.models[r.archetype]!.jointOffsets,
+          linkRange: [range[0]!, range[1]!],
+          linkNames, linkOfFigure: new Map(w.joint_names(r.id).map((j, k) => [k ? figureJointName(r.archetype, j) : "base", linkNames[k]!])),
+          bump: NO_BUMP, stances: [],
+          contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
         });
-        w.set_body_q(r.id, q);
       }
-      w.place_on(r.id, 0, 0.001);
-    }
-    const names = w.link_names();
-    for (const r of legged) {
-      w.add_controller(r.id);
-      // No twist box: it slowed the G1 through corners (its 15.7 m service route went from 67.7 s to past 75 s) and
-      // added falls in the paired shift ensemble. Its feet twist with their whole friction, as Optimus's do.
-      w.set_twist_box?.(r.id, false);
-      const joints = w.body_q_names(r.id);
-      const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
-      const range = w.link_range(r.id);
-      const linkNames = names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1));
-      this.members.set(r.id, {
-        id: r.id, archetype: r.archetype, spawnSeq: r.spawnSeq, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
-        standHeight: this.models[r.archetype]!.standHeight, jointOffsets: this.models[r.archetype]!.jointOffsets,
-        linkRange: [range[0]!, range[1]!],
-        linkNames, linkOfFigure: new Map(w.joint_names(r.id).map((j, k) => [k ? figureJointName(r.archetype, j) : "base", linkNames[k]!])),
-        bump: NO_BUMP, stances: [],
-        contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
-      });
-    }
-    this.world = w;
-    this.builds++;
-    w.step_controlled(WORLD_SETTLE_S);
-    // Drain the settle without counting it as a shift tick or breaking a continuing contact.
-    for (const m of this.members.values()) m.bump = this.bumperOf(m);
-    // The settle's torques are the placement's, not the shift's.
-    if (this.options.torqueReadback || this.torqueSink) for (const m of this.members.values()) {
-      w.take_torques(m.id);
-      if (this.options.torqueReadback) m.torque = {};
-    }
-    // Likewise its feet's: the readback starts with the shift.
-    if (this.readsSlip) {
-      w.set_slip_readback!(true);
-      for (const m of this.members.values()) m.slip = noSlip();
+      this.world = w;
+      w.step_controlled(WORLD_SETTLE_S);
+      // Drain the settle without counting it as a shift tick or breaking a continuing contact.
+      for (const m of this.members.values()) m.bump = this.bumperOf(m);
+      // The settle's torques are the placement's, not the shift's.
+      if (this.options.torqueReadback || this.torqueSink) for (const m of this.members.values()) {
+        w.take_torques(m.id);
+        if (this.options.torqueReadback) m.torque = {};
+      }
+      // Likewise its feet's: the readback starts with the shift.
+      if (this.readsSlip) {
+        w.set_slip_readback!(true);
+        for (const m of this.members.values()) m.slip = noSlip();
+      }
+      this.builds++;
+      this.key = key;
+      this.fixtureKeys = fixtures;
+    } catch (error) {
+      w.free();
+      this.world = null;
+      this.members.clear();
+      this.key = "";
+      this.fixtureKeys = [];
+      this.hazardZones = [];
+      throw error;
     }
   }
 

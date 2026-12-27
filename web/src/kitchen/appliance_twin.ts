@@ -105,7 +105,10 @@ export function loadKitchenTwin(url = "/kitchen/twin/frob_kitchen_twin.js"): Pro
     const bindings = await import(/* @vite-ignore */ url);
     await bindings.default();
     return bindings as KitchenTwinBindings;
-  })();
+  })().catch((error) => {
+    loading = null;
+    throw error;
+  });
   return loading;
 }
 

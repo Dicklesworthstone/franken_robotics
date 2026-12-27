@@ -123,7 +123,10 @@ export function loadKitchenWorld(url = "/kitchen/world/frob_kitchen_world.js"): 
     const bindings = await import(/* @vite-ignore */ url);
     await bindings.default();
     return bindings as KitchenWorldBindings;
-  })();
+  })().catch((error) => {
+    loading = null;
+    throw error;
+  });
   return loading;
 }
 

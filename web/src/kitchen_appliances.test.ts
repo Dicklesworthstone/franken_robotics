@@ -435,3 +435,39 @@ test("disposing appliances without an oven twin blocks post-dispose advance, and
     temperatureC: 22, waterKg: 1, solidsJK: 500,
   }, 1, 1)).toThrow("finished kitchen shift");
 });
+
+test("WASM twin/world loaders clear cached rejection on failure and FpvWorldModel.dispose frees its WASM kernel", async () => {
+  const { loadColdTwin } = await import("./kitchen/cold_twin");
+  const { loadKitchenTwin } = await import("./kitchen/appliance_twin");
+  const { loadPrepTwin } = await import("./kitchen/prep_twin");
+  const { loadKitchenWorld } = await import("./kitchen/frankensim_world");
+  const { FpvWorldModel } = await import("./kitchen/badas_edge");
+
+  const validStub = "data:text/javascript,export default async function(){};export const ok=true;";
+  for (const loader of [loadColdTwin, loadKitchenTwin, loadPrepTwin, loadKitchenWorld]) {
+    let failed = false;
+    try {
+      await loader("/nonexistent/does_not_exist_12345.js");
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    const loaded = await loader(validStub) as unknown as { ok?: boolean };
+    expect(loaded.ok).toBe(true);
+  }
+
+  // FpvWorldModel.dispose() must call wasmKernel.free() once and reject post-dispose infer().
+  const wm = new FpvWorldModel();
+  const rgb = new Uint8Array(16 * 16 * 3);
+  wm.infer(rgb, 16, 16, 1);
+  const kernel = (wm as unknown as { wasmKernel: { free?: () => void } | null }).wasmKernel;
+  expect(kernel).not.toBeNull();
+  let freeCalls = 0;
+  const origFree = kernel!.free?.bind(kernel);
+  kernel!.free = () => { freeCalls++; origFree?.(); };
+  wm.dispose();
+  wm.dispose();
+  expect(freeCalls).toBe(1);
+  expect((wm as unknown as { wasmKernel: unknown }).wasmKernel).toBeNull();
+  expect(() => wm.infer(rgb, 16, 16, 2)).toThrow("disposed");
+});

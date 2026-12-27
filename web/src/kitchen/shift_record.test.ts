@@ -386,22 +386,23 @@ test("the pass credits landed portions while the serving labour clock stays fixe
   expect(progressKey(1, side, { ...last })).toBe(progressKey(1, side, last));
 });
 
-test("DelayedWorldPhysics seeds synced robots before the first read and WorldShiftRecorder prunes departed fallen robots", () => {
-  // 1. DelayedWorldPhysics: sync() -> step() -> read() must honour full delay without a prior read().
+test("DelayedWorldPhysics records stepped poses for synced robots without pre-step seeding and WorldShiftRecorder prunes departed fallen robots", () => {
+  // 1. DelayedWorldPhysics: sync() -> step() -> read() returns the first stepped pose (matching WorldWorkerFleet
+  //    and paused body swaps), while multiple unread steps after sync()/rebuild still honour full read delay.
   const spawn = [{ id: "g1-01", archetype: "g1", x: 0, y: 0, yaw: 0 }];
   for (const delay of [0, 1, 2, 3]) {
     const world = new CountingWorld();
     const late = new DelayedWorldPhysics(world, delay);
     late.sync(spawn, []);
     late.step(1 / 30);
-    expect(late.read("g1-01")!.t[2]).toBe(Math.max(0, 1 - delay));
-    // Multiple steps after a rebuild sync() with no intervening reads must also keep exact delay.
+    expect(late.read("g1-01")!.t[2]).toBe(1);
+    // Multiple steps after a rebuild sync() with no intervening reads must keep delay from the first stepped pose.
     world.sync = () => { world.builds++; world.steps = 100; };
     late.sync(spawn, []);
     late.step(1 / 30);
     late.step(1 / 30);
     late.step(1 / 30);
-    expect(late.read("g1-01")!.t[2]).toBe(Math.max(100, 103 - delay));
+    expect(late.read("g1-01")!.t[2]).toBe(Math.max(101, 103 - delay));
   }
 
   // 2. WorldShiftRecorder: removing a fallen robot clears `lying`/`trails`/`legs` without marking false recovery.

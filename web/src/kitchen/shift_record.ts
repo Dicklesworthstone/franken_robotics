@@ -64,6 +64,7 @@ export class ShiftDigest {
  */
 export class DelayedWorldPhysics implements WorldPhysics {
   private readonly history = new Map<string, (WorldRobotReading | null)[]>();
+  private readonly tracked = new Set<string>();
   private seenBuilds: number;
 
   constructor(readonly inner: WorldPhysics, readonly delay: number) {
@@ -83,19 +84,19 @@ export class DelayedWorldPhysics implements WorldPhysics {
   has(id: string) { return this.inner.has(id); }
   retire(id: string) {
     this.history.delete(id);
+    this.tracked.delete(id);
     this.inner.retire(id);
   }
   figureJoints(id: string) { return this.inner.figureJoints(id); }
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
     this.inner.sync(robots, boxes);
     this.checkRebuild();
+    this.tracked.clear();
     for (const id of [...this.history.keys()]) {
       if (!this.inner.has(id)) this.history.delete(id);
     }
     for (const r of robots) {
-      if (this.inner.has(r.id) && !this.history.has(r.id)) {
-        this.history.set(r.id, [this.inner.read(r.id)]);
-      }
+      if (this.inner.has(r.id)) this.tracked.add(r.id);
     }
   }
   command(id: string, vx: number, vy: number, wz: number) { this.inner.command(id, vx, vy, wz); }
@@ -107,11 +108,15 @@ export class DelayedWorldPhysics implements WorldPhysics {
   step(dt: number, moving?: readonly FixtureMotion[]) {
     this.inner.step(dt, moving);
     this.checkRebuild();
-    for (const [id, h] of this.history) {
+    const ids = new Set<string>([...this.history.keys(), ...this.tracked]);
+    for (const id of ids) {
       if (!this.inner.has(id)) {
         this.history.delete(id);
+        this.tracked.delete(id);
         continue;
       }
+      let h = this.history.get(id);
+      if (!h) this.history.set(id, h = []);
       h.push(this.inner.read(id));
       if (h.length > this.delay + 1) h.shift();
     }
@@ -134,12 +139,14 @@ export class DelayedWorldPhysics implements WorldPhysics {
 
   reset() {
     this.history.clear();
+    this.tracked.clear();
     this.inner.reset();
     this.seenBuilds = this.inner.builds;
   }
 
   dispose() {
     this.history.clear();
+    this.tracked.clear();
     this.inner.dispose();
   }
 }

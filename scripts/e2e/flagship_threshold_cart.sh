@@ -144,8 +144,12 @@ e2e_assert_num swap_rows_differ:identical:weak-drive "${asym}" ">" 0
 e2e_step refusals "What cannot run is refused by the argument that caused it"
 e2e_expect_refusal FROB-REF-734 5 -- "${FROB_BIN}" eval compare ../cart-60.xml "${B}" \
   --task sill-crossing --worlds 1 --run-seed 1 --tier referee --json
-e2e_expect_refusal FROB-REF-724 5 -- "${FROB_BIN}" eval compare cart-60.urdf "${B}" \
+# A mesh is no robot file. A URDF is one, so one that is not there is refused as unreadable.
+e2e_expect_refusal FROB-REF-724 5 -- "${FROB_BIN}" eval compare cart-60.obj "${B}" \
   --task sill-crossing --worlds 1 --run-seed 1 --tier referee --json
+e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" eval compare cart-60.urdf "${B}" \
+  --task sill-crossing --worlds 1 --run-seed 1 --tier referee --json
+e2e_assert_json missing_urdf_pointer /refusal/pointer /baseline
 e2e_expect_refusal FROB-REF-802 3 -- "${FROB_BIN}" eval compare "${A}" "${B}" \
   --task sill-crossing --worlds 4 --world 4 --run-seed 1 --tier referee --json
 # A named profile that fails a lip law (the default does) is refused with the law and a profile that

@@ -183,7 +183,7 @@ impl Bounds {
 
     fn near_switch(self, x: f64) -> bool {
         let (lo, hi) = self.limits();
-        (x - lo).abs().min((x - hi).abs()) <= TOLERANCE
+        (x - lo).abs().min((x - hi).abs()) <= TOLERANCE || (x.abs() - self.cap).abs() <= TOLERANCE
     }
 
     fn signed(self, sign: i8) -> Self {

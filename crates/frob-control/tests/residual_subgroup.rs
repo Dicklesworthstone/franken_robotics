@@ -980,3 +980,73 @@ fn small_motor_discrepancies_must_also_bound_total_work() {
     assert_eq!(out[1].work, dense[1].work);
     assert!(out[1].work.value().abs() > 1e3);
 }
+
+#[test]
+fn proper_subgroup_narrow_active_bounds_do_not_hide_motor_cap_overload() {
+    let obs = robot(D2, 1, |_| {});
+    let active = Some(Interval {
+        lower: Torque::new(-1.0),
+        upper: Torque::new(1.0),
+    });
+    for (lane, interior, boundary, overloaded, active_face) in [
+        (
+            "proper-cap-pos",
+            vec![2.5, 2.0, -2.0, -3.5],
+            vec![5.0_f64.next_up(), 2.0, -2.0, -3.0],
+            vec![6.0, 2.0, -2.0, -3.0],
+            vec![1.0 + 0.25 * TOLERANCE, 2.0, -2.0, -3.0],
+        ),
+        (
+            "proper-cap-neg",
+            vec![3.5, 2.0, -2.0, -2.5],
+            vec![3.0, 2.0, -2.0, (-5.0_f64).next_down()],
+            vec![3.0, 2.0, -2.0, -6.0],
+            vec![3.0, 2.0, -2.0, -1.0 - 0.25 * TOLERANCE],
+        ),
+    ] {
+        let mut seq = Vec::with_capacity(5);
+        for (tick, torques) in [
+            (0, vec![2.0, 2.0, -2.0, -2.0]),
+            (1, interior),
+            (2, boundary),
+            (3, overloaded),
+            (4, active_face),
+        ] {
+            let mut s = sample(obs.clone(), tick);
+            s.context.mode[1].loaded = false;
+            s.context.mode[2].loaded = false;
+            for d in &mut s.drives {
+                d.active = active;
+            }
+            s.base = Ok(proposal(tick, torques));
+            seq.push(s);
+        }
+        let checked = replay(seq.clone(), BlockPolicy::Checked).unwrap();
+        let dense = replay(seq, BlockPolicy::ReferenceOnly).unwrap();
+        assert_eq!(checked[0].retained, [0, 3]);
+        assert_eq!(checked[0].generators, [3]);
+        assert_eq!(checked[0].execution, Execution::Revalidated);
+        assert_eq!(checked[0].generation, 1);
+        assert_eq!(checked[0].factor_dims, [2, 2]);
+        assert_eq!(checked[0].overload, 0);
+        assert_eq!(checked[1].retained, [0, 3]);
+        assert_eq!(checked[1].execution, Execution::Reduced);
+        assert_eq!(checked[1].generation, 1);
+        assert_eq!(checked[1].overload, 0);
+        compare(lane, &checked, &dense);
+        assert_eq!(checked[2].retained, [0, 3]);
+        assert_eq!(checked[2].execution, Execution::Revalidated);
+        assert_eq!(checked[2].generation, 2);
+        assert_eq!(checked[2].factor_dims, [2, 2]);
+        assert_eq!(checked[2].overload, 1);
+        assert_eq!(checked[3].retained, [0, 3]);
+        assert_eq!(checked[3].execution, Execution::Reduced);
+        assert_eq!(checked[3].generation, 2);
+        assert_eq!(checked[3].overload, 1);
+        assert_eq!(checked[4].retained, [0, 3]);
+        assert_eq!(checked[4].execution, Execution::Revalidated);
+        assert_eq!(checked[4].generation, 3);
+        assert_eq!(checked[4].factor_dims, [2, 2]);
+        assert_eq!(checked[4].overload, 0);
+    }
+}

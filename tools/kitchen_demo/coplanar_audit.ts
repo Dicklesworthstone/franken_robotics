@@ -27,9 +27,8 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 
 const args = process.argv.slice(2);
-const out = args.find((a) => !a.startsWith("--") && !isOptionValue(a));
-function isOptionValue(a: string) {
-  const i = args.indexOf(a);
+const out = args.find((a, i) => !a.startsWith("--") && !isOptionValue(i));
+function isOptionValue(i: number) {
   return i > 0 && ["--report", "--samples", "--interval", "--routes", "--depth", "--near-scale"].includes(args[i - 1]!);
 }
 const option = (name: string, fallback: string) => {
@@ -220,7 +219,10 @@ function sampleInPage(input: { label: string; doors: (number | null)[]; maxSepar
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
-  args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist"],
+  args: [
+    ...(process.platform === "darwin" ? ["--use-gl=angle", "--use-angle=metal"] : []),
+    "--enable-gpu", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist",
+  ],
 });
 const allSamples: any[] = [];
 const maxSeparationM = 0.004;

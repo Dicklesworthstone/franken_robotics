@@ -99,6 +99,8 @@ while (( $# > 0 )); do
       if [[ $val == */assets/kitchens/* ]]; then
         rel="${val#*/assets/kitchens/}"
         forward_args+=("$flag" "/data/projects/frankensim/assets/kitchens/$rel")
+      else
+        forward_args+=("$flag" "$val")
       fi
       ;;
     *)

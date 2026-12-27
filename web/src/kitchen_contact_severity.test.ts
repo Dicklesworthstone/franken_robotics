@@ -9,7 +9,7 @@ import {
   type RobotPoint,
   summarizeEncounters,
 } from "./kitchen/contact_severity";
-import type { StaffBonePose, StaffFrame, StaffVolume, Vec3 } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest, type StaffBonePose, type StaffFrame, type StaffVolume, type Vec3 } from "./kitchen/kitchen_staff";
 
 const manifest = await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json();
 
@@ -220,4 +220,78 @@ test("exact centerline overlap (d === 0) is graded as deep penetration instead o
   expect(e!.minGapM).toBeCloseTo(-torso.radius_m, 9);
   expect(e!.closingMps).toBeCloseTo(1.5, 9);
   expect(e!.exceeded).toBe(true);
+});
+
+test("bodyRegionAt classifies face vs skull_forehead on real KitchenStaffCrew frames across presets and activities", () => {
+  const parsed = parseStaffManifest(manifest);
+  const sub3 = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const unit3 = (v: Vec3): Vec3 => {
+    const l = Math.hypot(...v);
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  for (const preset of ["p05", "p50", "p95"] as const) {
+    for (const mode of ["idle", "walk", "carry", "prep"] as const) {
+      const crew = new KitchenStaffCrew(parsed);
+      const start = { x: 4, y: 8, yaw: 0.4 };
+      const goal = mode === "walk" || mode === "carry" ? { x: 6, y: 8.8, yaw: 0.4 } : start;
+      crew.dispatch({
+        staff_id: "chef",
+        preset,
+        seq: 1,
+        at: start,
+        goal,
+        ...(mode === "idle" || mode === "prep" ? { walk_facing_rad: 0.4 } : {}),
+        activity: mode === "prep" ? "prep" : mode === "carry" ? "carry" : "walk",
+        ...(mode === "prep" ? { work_point: { x: 4.5, y: 8.2, z: 0.92 }, gesture: "touch" as const } : {}),
+      });
+      let frame!: StaffFrame;
+      for (let i = 0; i < 20; i++) {
+        frame = crew.step(1 / 30)[0]!;
+      }
+      const head = frame.bones.head!;
+      const eye = frame.bones.gaze_target!.head;
+      const headAxis = sub3(head.tail, head.head);
+      const headUp = unit3(headAxis);
+      const eyeProj = (headAxis[0] * (eye[0] - head.head[0]) + headAxis[1] * (eye[1] - head.head[1]) +
+        headAxis[2] * (eye[2] - head.head[2])) / (headAxis[0] ** 2 + headAxis[1] ** 2 + headAxis[2] ** 2);
+      const eyeOnAxis: Vec3 = [
+        head.head[0] + eyeProj * headAxis[0],
+        head.head[1] + eyeProj * headAxis[1],
+        head.head[2] + eyeProj * headAxis[2],
+      ];
+      const headFwd = unit3(sub3(eye, eyeOnAxis));
+      const belowEyeInFront: Vec3 = [
+        eye[0] + 0.02 * headFwd[0] - 0.025 * headUp[0],
+        eye[1] + 0.02 * headFwd[1] - 0.025 * headUp[1],
+        eye[2] + 0.02 * headFwd[2] - 0.025 * headUp[2],
+      ];
+      const aboveEyeInFront: Vec3 = [
+        eye[0] + 0.02 * headFwd[0] + 0.035 * headUp[0],
+        eye[1] + 0.02 * headFwd[1] + 0.035 * headUp[1],
+        eye[2] + 0.02 * headFwd[2] + 0.035 * headUp[2],
+      ];
+      const behindHead: Vec3 = [
+        eyeOnAxis[0] - 0.08 * headFwd[0],
+        eyeOnAxis[1] - 0.08 * headFwd[1],
+        eyeOnAxis[2] - 0.08 * headFwd[2],
+      ];
+      expect(bodyRegionAt(frame, belowEyeInFront), `${preset}/${mode} face`).toBe("face");
+      expect(bodyRegionAt(frame, aboveEyeInFront), `${preset}/${mode} forehead`).toBe("skull_forehead");
+      expect(bodyRegionAt(frame, behindHead), `${preset}/${mode} occiput`).toBe("skull_forehead");
+    }
+  }
+});
+
+test("ContactSeverityMonitor.observe closes open encounters when a robot or cook is absent on a clear tick", () => {
+  const cook = p50Cook(0, 0, 0), sample: CookSample = { frame: cook, endVelocities: new Map() };
+  const r = cook.volumes.find((v) => v.capsule_id === "torso_upper")!.radius_m;
+  const near: RobotPoint = { robot: "g1", link: "base", p: [r + 0.03, 0, 1.25], v: [-0.2, 0, 0] };
+  const monitor = new ContactSeverityMonitor(0.05, 0.10);
+  monitor.observe(0, [near], [sample], () => 10);
+  // Empty points array on a clear tick must close the open encounter rather than leaving it hanging.
+  monitor.observe(0.1, [], [sample], () => 10);
+  monitor.observe(5.0, [near], [sample], () => 10);
+  const records = monitor.finish();
+  expect(records).toHaveLength(2);
+  expect(records.map((e) => [e.startS, e.endS])).toEqual([[0, 0], [5, 5]]);
 });

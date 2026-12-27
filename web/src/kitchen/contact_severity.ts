@@ -98,18 +98,28 @@ const BONE_REGION: Record<string, BodyRegion | "trunk" | "head"> = {
  * which is `assumed`: the reproduced table has no foot row.
  */
 export function bodyRegionAt(frame: Pick<StaffFrame, "bones" | "root" | "gaze_target">, p: Vec3): BodyRegion {
-  let best: { name: string; d: number; at: Vec3 } | null = null;
+  let best: { name: string; d: number; at: Vec3; bone: StaffFrame["bones"][string] } | null = null;
   for (const [name, bone] of Object.entries(frame.bones)) {
     if (!(name in BONE_REGION)) continue;
     const at = lerp(bone.head, bone.tail, nearestOnSegment(p, bone.head, bone.tail)), d = Math.hypot(...sub(p, at));
-    if (!best || d < best.d) best = { name, d, at };
+    if (!best || d < best.d) best = { name, d, at, bone };
   }
   if (!best) throw new RangeError("cook frame has no body bones");
   const r = BONE_REGION[best.name]!;
   const forward: Vec3 = [Math.cos(frame.root.yaw), Math.sin(frame.root.yaw), 0];
   const front = dot(sub(p, best.at), forward) > 0;
   if (r === "trunk") return front ? "chest" : "back_shoulders";
-  if (r === "head") return front && p[2] <= frame.gaze_target[2] ? "face" : "skull_forehead";
+  if (r === "head") {
+    const eye = frame.bones.gaze_target?.head;
+    if (eye) {
+      const headAxis = sub(best.bone.tail, best.bone.head);
+      const eyeOnAxis = lerp(best.bone.head, best.bone.tail, nearestOnSegment(eye, best.bone.head, best.bone.tail));
+      const headForward = sub(eye, eyeOnAxis);
+      const headFront = dot(headForward, headForward) > 1e-12 ? dot(sub(p, best.at), headForward) > 0 : front;
+      return headFront && dot(sub(p, eye), headAxis) <= 0 ? "face" : "skull_forehead";
+    }
+    return front && p[2] <= frame.gaze_target[2] ? "face" : "skull_forehead";
+  }
   return r;
 }
 
@@ -177,7 +187,16 @@ export class ContactSeverityMonitor {
   observe(t: number, points: readonly RobotPoint[], cooks: readonly CookSample[], effectiveMass: EffectiveMass) {
     const robots = new Map<string, RobotPoint[]>();
     for (const p of points) (robots.get(p.robot) ?? robots.set(p.robot, []).get(p.robot)!).push(p);
-    for (const [robot, pts] of robots) for (const cook of cooks) this.observePair(t, robot, pts, cook, effectiveMass);
+    const seen = new Set<string>();
+    for (const [robot, pts] of robots) for (const cook of cooks) {
+      seen.add(`${robot}\u0000${cook.frame.staff_id}`);
+      this.observePair(t, robot, pts, cook, effectiveMass);
+    }
+    for (const [key, o] of [...this.open]) {
+      if (seen.has(key)) continue;
+      const [robot, cook] = key.split("\u0000") as [string, string];
+      this.close(robot, cook, o);
+    }
   }
 
   /** One moment of one robot and one cook. Give it every tick the pair is followed: with no point near, an open

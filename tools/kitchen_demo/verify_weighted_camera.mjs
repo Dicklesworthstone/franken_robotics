@@ -153,7 +153,10 @@ const { values } = parseArgs({ options: {
 } });
 const browser = await chromium.launch({
   channel: 'chrome', headless: true,
-  args: ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
+  args: [
+    ...(process.platform === 'darwin' ? ['--use-gl=angle', '--use-angle=metal'] : []),
+    '--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist',
+  ],
 });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

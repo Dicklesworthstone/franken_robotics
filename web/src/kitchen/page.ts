@@ -1083,11 +1083,11 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
 
       <section class="card wm-panel" id="wm-panel" aria-labelledby="model-title">
         <div class="card-head">
-          <strong id="model-title">2. BADAS 3.0 · awaiting checkpoint</strong>
+          <strong id="model-title">2. BADAS 3.0 · optional</strong>
           <span class="flow-tag" id="wm-ring-fill">Clip 0/16</span>
         </div>
-        <p id="checkpoint-status" role="status">Starting the simulation. On phones, choose Load BADAS to download the model.</p>
-        <p id="model-guide">The camera preview works while BADAS is paused. After a WebGPU prediction, <strong>Applied</strong> shows which frame the controller used. <strong>Baseline</strong> means it used none.</p>
+        <p id="checkpoint-status" role="status">Starting the simulation. The kitchen runs without BADAS.</p>
+        <p id="model-guide">The camera preview works without BADAS. After a WebGPU prediction, <strong>Applied</strong> shows which frame the controller used. <strong>Baseline</strong> means it used none.</p>
         <div class="checkpoint-actions">
           <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>
           <button type="button" id="checkpoint-continue" hidden>Continue without BADAS</button>

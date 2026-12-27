@@ -137,9 +137,7 @@ let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean
 let wm: WmPrediction | null = null;
 let workerMode: 'webgpu' | null = null;
 let workerStatus = badasDeferred
-  ? (deviceProfile.isMobile
-    ? `On-device BADAS (${checkpointSize}) is paused on mobile. The kitchen runs live with FrankenSim physics and SE(3) control.`
-    : 'BADAS is paused. The kitchen runs live with FrankenSim physics and SE(3) control.')
+  ? `The kitchen runs without BADAS. To add its predictions, load the model (${checkpointSize}, kept in this browser).`
   : 'Loading BADAS on this device';
 let modelError: string | null = null;
 let checkpointBytes = 0;
@@ -1417,7 +1415,7 @@ function updateHud(now: number) {
   text('control-source-title', observeCamera ? '3. Camera observation · nominal SE(3)' :
     controlCamera ? '3. Negative control · full speed, risk ignored' : '3. BADAS → SE(3) control');
   text('model-title', workerMode ? `2. ${workerStatus}`
-    : badasDeferred ? (deviceProfile.isMobile ? '2. BADAS 3.0 · paused on mobile' : '2. BADAS 3.0 · paused')
+    : badasDeferred ? '2. BADAS 3.0 · optional'
     : '2. BADAS 3.0');
   text('checkpoint-status', workerStatus);
   $('checkpoint-status').hidden = !!workerMode;
@@ -1593,7 +1591,7 @@ function updateHud(now: number) {
     }
   }
 
-  text('world-model', wm?.model_source ?? (workerMode ? 'Collecting frames' : badasDeferred ? (deviceProfile.isMobile ? 'Paused (mobile)' : 'Paused') : workerStatus));
+  text('world-model', wm?.model_source ?? (workerMode ? 'Collecting frames' : badasDeferred ? 'Not loaded' : workerStatus));
   const engine = physicsBackend();
   text('physics-engine', engine === 'rust-wasm-delassus-frob-lie' ? 'Rust / WASM' :
     engine === 'ts-delassus-se3-fallback' ? 'TypeScript' : 'Browser');

@@ -93,6 +93,8 @@ if (values.renderer) url.searchParams.set("renderer", values.renderer);
 // This scenario checks that a lost worker stops the entire evaluation
 // until every body has reconnected. Live service uses nominal control.
 if (values.reconnect) url.searchParams.set("evaluation", "lockstep");
+// The page downloads BADAS only when asked. A lockstep evaluation always loads its own reference model.
+if (url.searchParams.get("evaluation") !== "lockstep" && !url.searchParams.has("badas")) url.searchParams.set("badas", "webgpu");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,

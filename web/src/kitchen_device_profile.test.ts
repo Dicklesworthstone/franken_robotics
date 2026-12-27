@@ -76,13 +76,13 @@ describe('kitchen device runtime profile', () => {
     }
   });
 
-  test('defaults interactive desktop Chromium to stock WebGL2 with auto-BADAS, and keeps lockstep on FrankenThreeD', () => {
+  test('defaults interactive desktop Chromium to stock WebGL2 without BADAS, and keeps lockstep on FrankenThreeD', () => {
     const profile = resolveKitchenProfile(CHROME_DESKTOP, new URLSearchParams());
     expect(profile).toEqual({
       isMobile: false,
       isWebKit: false,
       rendererRequest: 'webgl2',
-      deferBadas: false,
+      deferBadas: true,
       shadowMapSize: 2048,
       maxPixelRatio: 1.5,
       maxAnisotropy: 8,
@@ -97,14 +97,14 @@ describe('kitchen device runtime profile', () => {
     expect(explicitF3d.rendererRequest).toBe('webgl');
   });
 
-  test('honors Data Saver on desktop without changing the renderer or overriding an explicit model request', () => {
-    const desktop = {...CHROME_DESKTOP, saveData: true};
-    const paused = resolveKitchenProfile(desktop, new URLSearchParams());
-    expect(paused.deferBadas).toBe(true);
-    expect(paused.rendererRequest).toBe('webgl2');
-    expect(paused.isMobile).toBe(false);
-    for (const query of ['badas=webgpu', 'badas=fp32', 'evaluation=lockstep']) {
-      expect(resolveKitchenProfile(desktop, new URLSearchParams(query)).deferBadas).toBe(false);
+  test('never downloads BADAS unasked, on any device, and loads it when the address asks for it', () => {
+    for (const device of [CHROME_DESKTOP, MACOS_SAFARI, IPHONE_SAFARI, IPHONE_DESKTOP_MODE, ANDROID_CHROME]) {
+      for (const query of ['', 'badas=off', 'scenario=patrol', 'robot=g1&menu=minestrone', 'renderer=webgpu']) {
+        expect(resolveKitchenProfile(device, new URLSearchParams(query)).deferBadas).toBe(true);
+      }
+      for (const query of ['badas=webgpu', 'badas=fp32', 'badas=on', 'evaluation=lockstep', 'evaluation=lockstep&badas=off']) {
+        expect(resolveKitchenProfile(device, new URLSearchParams(query)).deferBadas).toBe(false);
+      }
     }
   });
 
@@ -132,7 +132,7 @@ describe('kitchen device runtime profile', () => {
     expect(profile.isMobile).toBe(false);
     expect(profile.isWebKit).toBe(true);
     expect(profile.rendererRequest).toBe('webgl2');
-    expect(profile.deferBadas).toBe(false);
+    expect(profile.deferBadas).toBe(true);
     expect(profile.shadowMapSize).toBe(2048);
     expect(profile.useEquipmentTwin).toBe(true);
     expect(profile.useDetailedStaff).toBe(true);

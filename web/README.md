@@ -27,9 +27,9 @@ With Google Chrome installed and a preview running, `bun run smoke` mounts every
 
 ## Run the kitchen with BADAS
 
-[Open the 3D kitchen](https://frankenrobotics.com/kitchen/). On phones the kitchen uses WebGL 2 and starts the simulation and robot cameras with BADAS paused. If the scene won’t load, [open the live 2D patrol](https://frankenrobotics.com/kitchen/patrol/). It runs without WebGL or WebAssembly.
+[Open the 3D kitchen](https://frankenrobotics.com/kitchen/). The simulation and the robot cameras start at once, without BADAS. On phones the kitchen uses WebGL 2. If the scene won’t load, [open the live 2D patrol](https://frankenrobotics.com/kitchen/patrol/). It runs without WebGL or WebAssembly.
 
-BADAS predictions require WebGPU. The interactive kitchen downloads about 936 MB of model data on first use (42 parts in schema `frob.badas.webgpu/3`, executed by a fused Pure-WGSL 40-layer ViT-g encoder with hardware 8×8×8 FP32 subgroup-matrix kernels and a portable WebGPU 1.0 fallback). Phones and browsers reporting Data Saver wait for **Load BADAS 3.0**. The kitchen runs during the download. **Pause BADAS** releases the worker and its GPU buffers. **Cancel download** keeps verified pieces for the next attempt. Start with `?badas=off` to run the kitchen without a model download.
+BADAS is optional. The page downloads nothing of it until you choose **Load BADAS 3.0** or open the kitchen with `?badas=webgpu`. Its predictions require WebGPU. The first load takes about 936 MB of model data (42 parts in schema `frob.badas.webgpu/3`, executed by a fused Pure-WGSL 40-layer ViT-g encoder with hardware 8×8×8 FP32 subgroup-matrix kernels and a portable WebGPU 1.0 fallback). The kitchen runs during the download. **Pause BADAS** releases the worker and its GPU buffers. **Cancel download** keeps verified pieces for the next attempt.
 
 To serve the same assets locally, install the site dependencies and run the launcher from the repository root.
 

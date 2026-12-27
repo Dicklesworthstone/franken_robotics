@@ -4,7 +4,6 @@ export interface KitchenDeviceInput {
   userAgent: string;
   platform?: string;
   maxTouchPoints?: number;
-  saveData?: boolean;
   coarsePointer?: boolean;
   viewportWidth?: number;
   viewportHeight?: number;
@@ -17,7 +16,7 @@ export interface KitchenRuntimeProfile {
   isWebKit: boolean;
   /** Renderer route to request from `createKitchenRenderer`. */
   rendererRequest: RendererRouteOption;
-  /** True when the on-device BADAS WebGPU download should wait for an explicit user tap. */
+  /** True unless the address asks for BADAS. The page then downloads the model only when the visitor chooses to. */
   deferBadas: boolean;
   /** Directional shadow map edge resolution in pixels. */
   shadowMapSize: number;
@@ -45,8 +44,8 @@ const NON_SAFARI_ENGINE = /Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i;
  * contending with the on-device BADAS WebGPU compute queue (or paying FrankenThreeD's ~1.1 GB JS heap
  * and shadow pipeline compile overhead). Desktop Chromium lockstep evaluations (`?evaluation=lockstep`)
  * retain FrankenThreeD (`webgl`) so historical evaluation harnesses stay bit-reproducible, and any
- * session can still opt into FrankenThreeD with `?renderer=webgl` or `?renderer=webgpu`. Mobile devices
- * and Data Saver browsers defer the BADAS download until the user explicitly opts in.
+ * session can still opt into FrankenThreeD with `?renderer=webgl` or `?renderer=webgpu`. BADAS is optional
+ * on every device: its download waits for the Load button, `?badas=webgpu`, `?badas=fp32` or a lockstep evaluation.
  */
 export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearchParams): KitchenRuntimeProfile {
   const ua = input.userAgent ?? '';
@@ -74,8 +73,7 @@ export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearc
 
   const badasParam = (query.get('badas') ?? '').toLowerCase();
   const forceBadasOn = evaluateLockstep || badasParam === 'webgpu' || badasParam === 'fp32' || badasParam === 'on' || badasParam === '1' || badasParam === 'true';
-  const forceBadasOff = !evaluateLockstep && (badasParam === 'off' || badasParam === 'pause' || badasParam === '0' || badasParam === 'false');
-  const deferBadas = !forceBadasOn && (forceBadasOff || isMobile || input.saveData === true);
+  const deferBadas = !forceBadasOn;
 
   const equipmentParam = (query.get('equipment') ?? '').toLowerCase();
   const useEquipmentTwin =
@@ -109,10 +107,7 @@ export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearc
 
 /** Read browser device signals safely in a window environment. */
 export function detectKitchenDevice(): KitchenDeviceInput {
-  const connection = typeof navigator !== 'undefined'
-    ? (navigator as Navigator & {connection?: {saveData?: boolean}}).connection : undefined;
   return {
-    saveData: connection?.saveData,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
     platform: typeof navigator !== 'undefined' ? navigator.platform : '',
     maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,

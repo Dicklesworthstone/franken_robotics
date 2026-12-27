@@ -338,6 +338,10 @@ try {
   await phone.close();
 
   /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */
+  const modelRequests: string[] = [];
+  page.context().on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/kitchen/badas/")) modelRequests.push(request.url());
+  });
   const kRes = await page.goto("/kitchen/");
   assert(kRes && kRes.status() < 400, `/kitchen returned ${kRes?.status()}`);
   const kitchenFailure=async(stage:string)=>{
@@ -347,11 +351,19 @@ try {
     });
     throw new Error(`${stage} at ${page.url()}: ${JSON.stringify(state)} ${errors.join(", ")}`);
   };
+  // The service has to run at once. The model is a visitor's choice.
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
     if (k?.checkpointError || k?.error) throw new Error(k.checkpointError || k.error);
-    return k?.renderReady && k.wmMode === "webgpu" && k.meal?.elapsedS > 0.3;
-  }, undefined, {timeout: 900_000}).catch(()=>kitchenFailure("Family service startup"));
+    return k?.renderReady && k.wmMode === "paused" && k.meal?.elapsedS > 3 && k.fpvFrames > 0;
+  }, undefined, {timeout: 150_000}).catch(()=>kitchenFailure("Family service startup without BADAS"));
+  assert.deepEqual(modelRequests, [], "The kitchen must not download BADAS unasked");
+  await page.locator("#checkpoint-retry").click();
+  await page.waitForFunction(() => {
+    const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
+    if (k?.checkpointError || k?.error) throw new Error(k.checkpointError || k.error);
+    return k?.wmMode === "webgpu";
+  }, undefined, {timeout: 900_000}).catch(()=>kitchenFailure("Loading BADAS on request"));
   const service = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   assert.deepEqual(service.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.deepEqual(service.meal.people.map((p: {volumes:number}) => p.volumes), [15, 15]);
@@ -379,7 +391,7 @@ try {
   }
   await page.waitForFunction(() => !document.getElementById("world-kpis")!.hidden
     && document.getElementById("world-gap")!.textContent!.endsWith(" m"));
-  await page.goto("/kitchen/?scenario=patrol");
+  await page.goto("/kitchen/?scenario=patrol&badas=webgpu");
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;

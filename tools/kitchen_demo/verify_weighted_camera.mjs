@@ -90,9 +90,8 @@ async function verifyMobileDeferral(browser, url, expectedManifest) {
   await phone.close();
 }
 
-async function verifyDataSaverAndFailure(browser, url, expectedManifest) {
+async function verifyDesktopDeferralAndFailure(browser, url, expectedManifest) {
   const page = await browser.newPage({viewport: {width: 1280, height: 800}});
-  await page.addInitScript(() => Object.defineProperty(navigator.connection, 'saveData', {value: true}));
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.context().on('request', req => {
@@ -105,7 +104,7 @@ async function verifyDataSaverAndFailure(browser, url, expectedManifest) {
   await page.waitForFunction(() => window.__KITCHEN_DEMO__?.getStats().renderReady, null, {timeout: 150000});
   const preview = await verifyPausedPreview(page, {tick: 0, fpvFrames: 0});
   assert.equal(preview.mobileOptimized, false);
-  assert.deepEqual(requests, [], 'Data Saver must defer the download on desktop');
+  assert.deepEqual(requests, [], 'The desktop kitchen must not download BADAS unasked');
 
   // Alter just one byte of the served manifest. Its JSON still parses,
   // so only the pin check can catch this before weights are requested.
@@ -133,7 +132,7 @@ async function verifyDataSaverAndFailure(browser, url, expectedManifest) {
   await page.locator('#checkpoint-continue').click();
   await verifyPausedPreview(page, live);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({dataSaverPreview: preview.fpvFrames, refused: failed.checkpointError,
+  console.log(JSON.stringify({desktopPreview: preview.fpvFrames, refused: failed.checkpointError,
     ticksAfterFailure: live.tick - failed.tick, requests}));
   await page.close();
 }
@@ -208,6 +207,13 @@ try {
   } else {
     await page.goto(url.href);
   }
+  // BADAS is optional. Unless the address asks for it, load it the way a visitor does.
+  await page.waitForFunction(() => {
+    const s = window.__KITCHEN_DEMO__?.getStats();
+    if (s?.error || s?.checkpointError) throw new Error(s.error || s.checkpointError);
+    return s?.renderReady && (s.wmMode !== 'paused' || !document.getElementById('checkpoint-retry').hidden);
+  }, undefined, {timeout: 150000});
+  if (await page.evaluate(() => window.__KITCHEN_DEMO__.getStats().wmMode) === 'paused') await page.locator('#checkpoint-retry').click();
   if (values['live-start']) {
     try {
       const request = await requested;
@@ -614,7 +620,7 @@ try {
     const current = page.url();
     await page.close();
     await verifyMobileDeferral(browser, current, new URL((await requested).url()).pathname);
-    await verifyDataSaverAndFailure(browser, current, new URL((await requested).url()).pathname);
+    await verifyDesktopDeferralAndFailure(browser, current, new URL((await requested).url()).pathname);
   }
 } finally {
   await browser.close();

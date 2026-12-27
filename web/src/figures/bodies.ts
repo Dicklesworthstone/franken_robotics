@@ -584,10 +584,10 @@ export function drive(period: number, twist: (t: number) => readonly number[], n
     // c whole periods: the sum of D's step turned by 0, θ, …, (c − 1)θ, a geometric series in e^{−iθ}.
     let px = c * D.x;
     let pz = c * D.z;
-    if (Math.abs(D.yaw) > 1e-9) {
+    const [dr, di] = [1 - Math.cos(D.yaw), Math.sin(D.yaw)];
+    const den = dr * dr + di * di;
+    if (den > 1e-18) {
       const [qr, qi] = [1 - Math.cos(c * D.yaw), Math.sin(c * D.yaw)];
-      const [dr, di] = [1 - Math.cos(D.yaw), Math.sin(D.yaw)];
-      const den = dr * dr + di * di;
       const sr = (qr * dr + qi * di) / den;
       const si = (qi * dr - qr * di) / den;
       px = sr * D.x - si * D.z;
@@ -837,7 +837,7 @@ function sprawl(
     ],
   });
   // Under the femur, inside the knee, a ball-screw actuator from a trunnion near the hip to a lever on the tibia.
-  const kneeAt = (t: number) => solve(t)[2];
+  const kneeAt = (t: number, motors?: MotorAngles) => motors?.[o.name + ".tibia"] ?? solve(t)[2];
   let [lo, hi] = [Infinity, -Infinity];
   for (let i = 0; i <= 240; i++) [lo, hi] = [Math.min(lo, kneeAt(i * 0.01 * o.gait.period * 4)), Math.max(hi, kneeAt(i * 0.01 * o.gait.period * 4))];
   // The tibia bends towards the femur's inner side; the lever sits a little down the tibia, on the femur's side of it.
@@ -1419,9 +1419,11 @@ function humanoid(idle: boolean): Body {
         ...[-1, 1].flatMap((e) =>
           actuator(
             [-0.058, -0.15, e * 0.024],
-            (t) => {
+            (t, motors) => {
               const [, , , ankle, ar] = solve(t);
-              return add([0, -0.4, 0], rot([0, 0, ankle!], rot([ar!, 0, 0], [-0.042, 0, e * 0.024])));
+              const pitch = motors?.[n + ".ankle.pitch"] ?? ankle!;
+              const roll = motors?.[n + ".ankle.roll"] ?? ar!;
+              return add([0, -0.4, 0], rot([0, 0, pitch], rot([roll, 0, 0], [-0.042, 0, e * 0.024])));
             },
             0.0085,
             g.period * 2,
@@ -1818,9 +1820,9 @@ function mecanum(idle: boolean): Body {
       ),
       ...screws([0.48, 0.03, 0.24], [0, 0.148, 0], "y", 0.012),
       ...twin((s) => [
-        seamOn([0.62, 0.1, 0.3], [0, 0.085, 0], [0.1, 0.035, s * 0.1503], [0.1, 0.135, s * 0.1503]),
-        seamOn([0.62, 0.1, 0.3], [0, 0.085, 0], [-0.1, 0.035, s * 0.1503], [-0.1, 0.135, s * 0.1503]),
-        ...vent(7, [0, 0.085, s * 0.1504], "x", "y", 0.05, 0.012, s > 0 ? "z" : "-z"),
+        seamOn([0.62, 0.1, 0.29], [0, 0.085, 0], [0.1, 0.035, s * 0.1453], [0.1, 0.135, s * 0.1453]),
+        seamOn([0.62, 0.1, 0.29], [0, 0.085, 0], [-0.1, 0.035, s * 0.1453], [-0.1, 0.135, s * 0.1453]),
+        ...vent(7, [0, 0.085, s * 0.1454], "x", "y", 0.05, 0.012, s > 0 ? "z" : "-z"),
       ]),
       ...fine([cyl(0.01, 0.006, [-0.312, 0.06, -0.08], "steel", "x"), cyl(0.0055, 0.0035, [-0.3135, 0.06, -0.08], "dark", "x")]),
     ]),
@@ -2767,13 +2769,14 @@ function snake(idle: boolean): Body {
       });
   }
   const lag = (n * len * ahead) / 2;
+  const idleOffset = ahead * crawl(0);
   return {
     links: mk.links,
     height: r,
     speed: v * ahead,
     base: (t) => {
       chain(t);
-      return { x: nose[0] - ahead * s + lag, z: nose[1] - zMean, yaw: yaws[0]! };
+      return { x: nose[0] - (idle ? idleOffset : ahead * s) + lag, z: nose[1] - zMean, yaw: yaws[0]! };
     },
     travel: idle ? undefined : (t) => ({ x: ahead * v * t, z: 0, yaw: 0 }),
     cycle: idle ? TAU / 0.7 : wave / v,

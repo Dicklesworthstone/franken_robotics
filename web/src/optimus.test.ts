@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Matrix4, Mesh, Raycaster, Vector3 } from "three";
 import { named, roster } from "./figures/archetypes";
 import { makers, type Body, type V3 } from "./figures/bodies";
-import { envelope, frames, ownPlace } from "./figures/envelope";
+import { envelope, frames, ownPlace, placed } from "./figures/envelope";
 import { optimus, optimusCard } from "./figures/optimus";
 import { solid } from "./figures/three-kit";
 import { articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
@@ -203,4 +203,25 @@ test("the physics card adds up", () => {
   expect(Math.abs(body.speed - optimusCard.nominalSpeed)).toBeLessThan(0.02);
   expect(Object.keys(optimusCard.actuators)).toHaveLength(6);
   expect(optimusCard.battery).toEqual({ kWh: 2.3, volts: 52 });
+});
+
+test("Optimus wrist ball-screw rams track live motor overrides at the hand pins", () => {
+  const out = new Matrix4();
+  for (const [side, s] of [["left", -1], ["right", 1]] as const) {
+    const forearm = idle.links[index(idle, `${side}.forearm.roll`)]!;
+    const wristPitchLink = idle.links[index(idle, `${side}.wrist.pitch`)]!;
+    const balls = forearm.parts.filter((p) => p.s === "ball" && p.span);
+    expect(balls).toHaveLength(2);
+    const pitch = -0.72, yaw = s * 0.41;
+    const motors = { [`${side}.wrist.pitch`]: pitch, [`${side}.wrist.yaw`]: yaw };
+    for (const [idx, e] of [-1, 1].entries()) {
+      placed(balls[idx]!, ownPlace(balls[idx]!), 0, out, motors);
+      const eye = new Vector3().setFromMatrixPosition(out);
+      const expected = new Vector3(e * 0.016, -0.012, -s * 0.004)
+        .applyAxisAngle(new Vector3(1, 0, 0), yaw)
+        .applyAxisAngle(new Vector3(0, 0, 1), pitch)
+        .add(new Vector3(...wristPitchLink.at));
+      expect(eye.distanceTo(expected)).toBeLessThan(1e-6);
+    }
+  }
 });

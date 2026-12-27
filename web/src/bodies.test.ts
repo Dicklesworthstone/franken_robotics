@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Matrix4, Vector3 } from "three";
 import { roster } from "./figures/archetypes";
-import { along, beltLength, makers, type Solid } from "./figures/bodies";
+import { along, beltLength, drive, makers, type Solid } from "./figures/bodies";
 import { envelope, frames, ownPlace, placed, treads } from "./figures/envelope";
 import { shapeOf } from "./figures/three-kit";
 
@@ -182,4 +182,79 @@ test("every solid has finite geometry at every level of detail", () => {
       const pos = shapeOf(s as Solid, d, q).getAttribute("position");
       expect({ s, q, ok: pos.count > 0 && Array.from(pos.array).every(Number.isFinite) }).toEqual({ s, q, ok: true });
     }
+});
+
+test("drive sums whole periods cleanly when per-period yaw is a nonzero multiple of 2pi", () => {
+  const twist = (t: number) => (t < 0.5 ? [2, 0, 0] : [0, 0, 4 * Math.PI]);
+  for (const n of [4, 1440]) {
+    const pose = drive(1, twist, n);
+    const p = pose(100);
+    expect(Math.abs(p.x - 100)).toBeLessThan(1e-6);
+    expect(Math.abs(p.z)).toBeLessThan(1e-6);
+    expect(Math.abs(p.yaw - 200 * Math.PI)).toBeLessThan(1e-6);
+  }
+});
+
+test("idle snake passive wheels roll on the floor without longitudinal slip", () => {
+  const body = makers["snake-crawler"]!(true);
+  const { pose } = frames(body);
+  const root = new Matrix4();
+  const dt = 1e-4;
+  const r = body.height;
+  for (const t of [0.5, 1.3, 2.7]) {
+    const w0 = pose(t - dt, root).map((m) => m.clone());
+    const wMid = pose(t, root).map((m) => m.clone());
+    const w1 = pose(t + dt, root).map((m) => m.clone());
+    for (const [i, link] of body.links.entries()) {
+      if (!link.name.includes(".wheel.")) continue;
+      const p0 = new Vector3().setFromMatrixPosition(w0[i]!);
+      const p1 = new Vector3().setFromMatrixPosition(w1[i]!);
+      const vel = p1.sub(p0).divideScalar(2 * dt);
+      const fwd = new Vector3().setFromMatrixColumn(wMid[link.parent]!, 0).normalize();
+      const omega = (link.turn!(t + dt) - link.turn!(t - dt)) / (2 * dt);
+      expect(Math.abs(vel.dot(fwd) + r * omega)).toBeLessThan(1e-3);
+    }
+  }
+});
+
+test("mecanum flank seams and vents sit flush on the 0.29 m shell rather than floating outside it", () => {
+  const body = makers["mecanum"]!(false);
+  const parts = body.links[0]!.parts;
+  const shell = parts.find((p) => p.s === "box" && p.m === "shell")!;
+  const halfZ = shell.d[2] / 2;
+  expect(halfZ).toBeCloseTo(0.145, 6);
+  const flankTrim = parts.filter((p) => p.fine && p.s === "box" && Math.abs(p.p[2]) > 0.14);
+  expect(flankTrim.length).toBeGreaterThanOrEqual(18);
+  for (const part of flankTrim) {
+    const gap = Math.abs(part.p[2]) - halfZ;
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(0.001);
+  }
+});
+
+test("humanoid ankle rams and hexapod knee rams follow live motor angle overrides", () => {
+  const out = new Matrix4();
+  const humanoid = makers["humanoid"]!(true);
+  const shin = humanoid.links.find((l) => l.name === "left.knee")!;
+  const balls = shin.parts.filter((p) => p.s === "ball" && p.span);
+  expect(balls).toHaveLength(2);
+  const motors = { "left.ankle.pitch": 0.42, "left.ankle.roll": -0.25 };
+  for (const [idx, e] of [-1, 1].entries()) {
+    placed(balls[idx]!, ownPlace(balls[idx]!), 0, out, motors);
+    const eye = new Vector3().setFromMatrixPosition(out);
+    // Expected clevis pin in shin frame: [0, -0.4, 0] + Rz(pitch) * Rx(roll) * [-0.042, 0, e * 0.024]
+    const expected = new Vector3(-0.042, 0, e * 0.024)
+      .applyAxisAngle(new Vector3(1, 0, 0), motors["left.ankle.roll"])
+      .applyAxisAngle(new Vector3(0, 0, 1), motors["left.ankle.pitch"])
+      .add(new Vector3(0, -0.4, 0));
+    expect(eye.distanceTo(expected)).toBeLessThan(1e-6);
+  }
+  const sprawlBody = makers["quad-sprawl"]!(true);
+  const femur = sprawlBody.links.find((l) => l.name === "fore.left.femur")!;
+  const kneeEye = femur.parts.find((p) => p.s === "ball" && p.span)!;
+  placed(kneeEye, ownPlace(kneeEye), 0, out);
+  const gaitEye = new Vector3().setFromMatrixPosition(out);
+  placed(kneeEye, ownPlace(kneeEye), 0, out, { "fore.left.tibia": 0.6 });
+  const liveEye = new Vector3().setFromMatrixPosition(out);
+  expect(liveEye.distanceTo(gaitEye)).toBeGreaterThan(0.01);
 });

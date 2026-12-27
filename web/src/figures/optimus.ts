@@ -293,7 +293,11 @@ export function optimus(idle: boolean): Body {
         ...[-1, 1].flatMap((e) =>
           actuator(
             [e * 0.013, -0.06, -s * 0.004],
-            (t) => add([0, -(FOREARM - 0.05), 0], rot([0, 0, wristPitch(t)], rot([wristYaw, 0, 0], [e * 0.016, -0.012, -s * 0.004]))),
+            (t, motors) => {
+              const pitch = motors?.[n + ".wrist.pitch"] ?? wristPitch(t);
+              const yaw = motors?.[n + ".wrist.yaw"] ?? wristYaw;
+              return add([0, -(FOREARM - 0.05), 0], rot([0, 0, pitch], rot([yaw, 0, 0], [e * 0.016, -0.012, -s * 0.004])));
+            },
             0.0055,
             g.period * 2,
           ),

@@ -363,6 +363,28 @@ _frob_unwrap_cmd0() {
   printf ''
 }
 
+# Validate a strict calendar ISO date YYYY-MM-DD (matches frob-core valid_date).
+_frob_valid_iso_date() {
+  awk -v s="$1" '
+    BEGIN {
+      if (s !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) exit 1
+      y = substr(s, 1, 4) + 0
+      m = substr(s, 6, 2) + 0
+      d = substr(s, 9, 2) + 0
+      if (m < 1 || m > 12) exit 1
+      if (m == 2) {
+        leap = ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))
+        maxd = leap ? 29 : 28
+      } else if (m == 4 || m == 6 || m == 9 || m == 11) {
+        maxd = 30
+      } else {
+        maxd = 31
+      }
+      exit !(d >= 1 && d <= maxd)
+    }
+  '
+}
+
 # Line-oriented reader for registries/compute_envelope.toml (no external TOML parser).
 # Prints KEY=VALUE lines for the requested [[request]] row and its class table.
 _frob_read_registry_row() {
@@ -411,7 +433,7 @@ _frob_read_registry_row() {
     }
     function finalize_row() {
       if (in_req && req_id == target_id) {
-        found = 1
+        found++
         found_class = req_class
         found_status = req_status
         found_approved_by = req_approved_by
@@ -744,13 +766,22 @@ EOF
       return 4
     fi
 
-    if [ "$_fer_found" != "1" ]; then
+    if [ "${_fer_found:-0}" = "0" ]; then
       _frob_emit_refusal_assert \
         "envelope:approval_not_found" \
         "$_fer_approval" \
         "existing [[request]] id" \
         "" \
         "approval row '${_fer_approval}' not found in ${_fer_registry}"
+      return 4
+    fi
+    if [ "$_fer_found" != "1" ]; then
+      _frob_emit_refusal_assert \
+        "envelope:approval_duplicate" \
+        "id=${_fer_approval},count=${_fer_found}" \
+        "unique [[request]] id" \
+        "" \
+        "approval row '${_fer_approval}' appears ${_fer_found} times in ${_fer_registry}"
       return 4
     fi
 
@@ -791,10 +822,39 @@ EOF
       return 4
     fi
 
-    # Check expiration date when expires carries an ISO YYYY-MM-DD date or literal 'expired'.
     _fer_today="${FROB_ENVELOPE_TODAY:-$(date -u +%Y-%m-%d)}"
-    case "$_fer_row_expires" in
-      expired)
+    if ! _frob_valid_iso_date "$_fer_today"; then
+      _frob_emit_refusal_assert \
+        "envelope:invalid_today" \
+        "${_fer_today:-empty}" \
+        "YYYY-MM-DD" \
+        "" \
+        "FROB_ENVELOPE_TODAY '${_fer_today:-empty}' is not a valid ISO YYYY-MM-DD date"
+      return 4
+    fi
+
+    if ! _frob_valid_iso_date "$_fer_row_date"; then
+      _frob_emit_refusal_assert \
+        "envelope:approval_date_invalid" \
+        "${_fer_row_date:-empty}" \
+        "YYYY-MM-DD" \
+        "" \
+        "approval row '${_fer_approval}' has invalid date '${_fer_row_date:-empty}'"
+      return 4
+    fi
+    if awk -v d="$_fer_row_date" -v t="$_fer_today" 'BEGIN { exit !(d > t) }'; then
+      _frob_emit_refusal_assert \
+        "envelope:approval_date_future" \
+        "$_fer_row_date" \
+        "<= ${_fer_today}" \
+        "" \
+        "approval row '${_fer_approval}' date ${_fer_row_date} is after today ${_fer_today}"
+      return 4
+    fi
+
+    # Fail closed on expired or malformed expires values (empty means no expiry, matching frob-core).
+    if [ -n "$_fer_row_expires" ]; then
+      if [ "$_fer_row_expires" = "expired" ]; then
         _frob_emit_refusal_assert \
           "envelope:approval_expired" \
           "$_fer_row_expires" \
@@ -802,20 +862,24 @@ EOF
           "" \
           "approval row '${_fer_approval}' has expired (${_fer_row_expires})"
         return 4
-        ;;
-      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*)
-        _fer_exp_date="$(printf '%s' "$_fer_row_expires" | cut -c1-10)"
-        if awk -v e="$_fer_exp_date" -v t="$_fer_today" 'BEGIN { exit !(e < t) }'; then
-          _frob_emit_refusal_assert \
-            "envelope:approval_expired" \
-            "$_fer_exp_date" \
-            ">= ${_fer_today}" \
-            "" \
-            "approval row '${_fer_approval}' expired on ${_fer_exp_date} (today ${_fer_today})"
-          return 4
-        fi
-        ;;
-    esac
+      elif ! _frob_valid_iso_date "$_fer_row_expires"; then
+        _frob_emit_refusal_assert \
+          "envelope:approval_expires_invalid" \
+          "$_fer_row_expires" \
+          "empty or YYYY-MM-DD >= ${_fer_today}" \
+          "" \
+          "approval row '${_fer_approval}' has malformed expires '${_fer_row_expires}'"
+        return 4
+      elif awk -v e="$_fer_row_expires" -v t="$_fer_today" 'BEGIN { exit !(e < t) }'; then
+        _frob_emit_refusal_assert \
+          "envelope:approval_expired" \
+          "$_fer_row_expires" \
+          ">= ${_fer_today}" \
+          "" \
+          "approval row '${_fer_approval}' expired on ${_fer_row_expires} (today ${_fer_today})"
+        return 4
+      fi
+    fi
 
     _fer_row_rank="$(_frob_class_rank "$_fer_row_class")"
     if [ "$_fer_row_rank" -lt 0 ] || [ "$_fer_row_rank" -lt "$_fer_req_rank" ]; then
@@ -994,11 +1058,12 @@ EOF
     _frob_log_emit_standalone "{\"schema\":\"frob.e2elog/1\",\"ts\":\"${_fer_ts_start}\",\"seq\":${_fer_seq_start},\"run_id\":\"${_fer_rid}\",\"script\":\"${_fer_scr}\",\"bead\":\"${_fer_bead}\",\"step\":\"envelope\",\"event\":\"start\",\"seed\":\"${_fer_seed}\",\"title\":\"envelope ${_fer_class}\",\"class\":\"${_fer_class}\",\"limits\":{\"mem_gib\":${_fer_eff_mem},\"cores\":${_fer_eff_cores},\"wall_s\":${_fer_eff_wall},\"devices\":${_fer_eff_devices}},\"approval_id\":\"${_fer_app_esc}\",\"approval_hash\":\"${_fer_hash_esc}\",\"cmdline\":\"${_fer_cmd_esc}\"}"
   fi
 
-  # Prepare a scratch result file (never deleted; kept under scratch root).
+  # Prepare a unique scratch result file (mktemp avoids subshell/same-second collisions; never deleted).
   _fer_meta_root="${E2E_META_DIR:-$(frob_scratch_dir "frob-envelope-meta")}"
   mkdir -p "$_fer_meta_root"
   _FROB_ENV_RUN_SEQ=$(( ${_FROB_ENV_RUN_SEQ:-0} + 1 ))
-  _fer_res_file="${_fer_meta_root}/run.$$.$(date -u +%s).${_FROB_ENV_RUN_SEQ}.kv"
+  _fer_now_s="$(date -u +%s)"
+  _fer_res_file="$(mktemp "${_fer_meta_root}/run.$$.${_fer_now_s}.${_FROB_ENV_RUN_SEQ}.XXXXXX")"
 
   # Run guarded command inside a new process group under python3 supervisor.
   # Start supervisor directly in background so the calling shell's INT/TERM/HUP
@@ -1059,7 +1124,13 @@ EOF
   if [ -r "$_fer_res_file" ]; then
     while IFS= read -r _fer_rl; do
       case "$_fer_rl" in
-        EXIT=*) _fer_exit="${_fer_rl#EXIT=}" ;;
+        EXIT=*)
+          _fer_parsed_exit="${_fer_rl#EXIT=}"
+          case "$_fer_parsed_exit" in
+            ''|*[!0-9]*) ;;
+            *) _fer_exit="$_fer_parsed_exit" ;;
+          esac
+          ;;
         WALL_S=*) _fer_wall_s="${_fer_rl#WALL_S=}" ;;
         WALL_MS=*) _fer_wall_ms="${_fer_rl#WALL_MS=}" ;;
         PEAK_RSS_MIB=*) _fer_peak_mib="${_fer_rl#PEAK_RSS_MIB=}" ;;

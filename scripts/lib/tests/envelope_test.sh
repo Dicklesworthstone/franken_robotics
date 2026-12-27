@@ -921,6 +921,136 @@ test_nested_envelope_guard_regressions() {
   fi
 }
 
+# Regression: concurrent subshells in the same second must not collide on .kv/.pgids
+# and mask non-zero exits, and malformed/duplicate/future approval rows must fail closed.
+test_subshell_result_file_isolation() {
+  _iso_dir="${TMP_ROOT}/subshell_iso"
+  mkdir -p "$_iso_dir"
+  _rc_a_file="${_iso_dir}/rc_a"
+  _rc_b_file="${_iso_dir}/rc_b"
+  (
+    _rc=0
+    E2E_META_DIR="$_iso_dir" FROB_ENVELOPE_LOG_FILE="${_iso_dir}/a.ndjson" \
+      frob_envelope_run --class E0 --wall-s 5 -- python3 -c "import time, sys; time.sleep(0.15); sys.exit(7)" || _rc=$?
+    printf '%s\n' "$_rc" > "$_rc_a_file"
+  ) &
+  _pid_a=$!
+  (
+    _rc=0
+    E2E_META_DIR="$_iso_dir" FROB_ENVELOPE_LOG_FILE="${_iso_dir}/b.ndjson" \
+      frob_envelope_run --class E0 --wall-s 5 -- python3 -c "import time; time.sleep(0.25)" || _rc=$?
+    printf '%s\n' "$_rc" > "$_rc_b_file"
+  ) &
+  _pid_b=$!
+  wait "$_pid_a"
+  wait "$_pid_b"
+  _rc_a="$(cat "$_rc_a_file")"
+  _rc_b="$(cat "$_rc_b_file")"
+  _kv_count="$(ls -1 "${_iso_dir}"/run.* 2>/dev/null | grep -vc '\.pgids$' || true)"
+  if [ "$_rc_a" = "7" ] && [ "$_rc_b" = "0" ] && [ "$_kv_count" -ge 2 ]; then
+    pass "subshell_result_file_isolation"
+  else
+    fail "subshell_result_file_isolation" "rc_a=${_rc_a} rc_b=${_rc_b} kv_count=${_kv_count}"
+  fi
+}
+
+test_approval_validation_fails_closed_on_malformed_future_and_duplicate() {
+  _reg="${TMP_ROOT}/reg_bad_dates.toml"
+  cat > "$_reg" <<'EOF'
+schema = "frob.compute_envelope/1"
+in_force = "E0"
+
+[class.E0]
+scope = "default"
+limits = { mem_gib = 16, cores = 8, wall_s_per_run = 3600, devices = 1 }
+state = "approved"
+
+[class.E1]
+scope = "gate"
+limits = { mem_gib = 32, cores = 16, wall_s_per_run = 7200, devices = 2, device_hours = 12 }
+state = "approved"
+
+[[request]]
+id = "R-BAD-EXP-SLASH"
+class = "E1"
+limits = { mem_gib = 24, cores = 12, wall_s_per_run = 5400, devices = 2, device_hours = 12 }
+status = "approved"
+approved_by = "owner"
+date = "2026-11-24"
+expires = "2020/01/01"
+
+[[request]]
+id = "R-BAD-EXP-CAL"
+class = "E1"
+limits = { mem_gib = 24, cores = 12, wall_s_per_run = 5400, devices = 2, device_hours = 12 }
+status = "approved"
+approved_by = "owner"
+date = "2026-11-24"
+expires = "2026-02-30"
+
+[[request]]
+id = "R-BAD-DATE-FMT"
+class = "E1"
+limits = { mem_gib = 24, cores = 12, wall_s_per_run = 5400, devices = 2, device_hours = 12 }
+status = "approved"
+approved_by = "owner"
+date = "2026-1-5"
+expires = ""
+
+[[request]]
+id = "R-FUTURE-DATE"
+class = "E1"
+limits = { mem_gib = 24, cores = 12, wall_s_per_run = 5400, devices = 2, device_hours = 12 }
+status = "approved"
+approved_by = "owner"
+date = "2099-01-01"
+expires = ""
+
+[[request]]
+id = "R-DUP"
+class = "E1"
+limits = { mem_gib = 24, cores = 12, wall_s_per_run = 5400, devices = 2, device_hours = 12 }
+status = "approved"
+approved_by = "owner"
+date = "2026-11-24"
+expires = "2099-12-31"
+
+[[request]]
+id = "R-DUP"
+class = "E1"
+limits = { mem_gib = 24, cores = 12, wall_s_per_run = 5400, devices = 2, device_hours = 12 }
+status = "approved"
+approved_by = "owner"
+date = "2026-11-24"
+expires = "2099-12-31"
+EOF
+
+  _bad_fail=""
+  for _pair in \
+    "R-BAD-EXP-SLASH:envelope:approval_expires_invalid" \
+    "R-BAD-EXP-CAL:envelope:approval_expires_invalid" \
+    "R-BAD-DATE-FMT:envelope:approval_date_invalid" \
+    "R-FUTURE-DATE:envelope:approval_date_future" \
+    "R-DUP:envelope:approval_duplicate"
+  do
+    _id="${_pair%%:*}"
+    _tag="${_pair#*:}"
+    _log="${TMP_ROOT}/bad_${_id}.ndjson"
+    _rc=0
+    FROB_ENVELOPE_LOG_FILE="$_log" FROB_ENVELOPE_TODAY="2026-12-27" \
+      frob_envelope_run --class E1 --approval "$_id" --registry "$_reg" -- true >/dev/null 2>&1 || _rc=$?
+    if [ "$_rc" -ne 4 ] || ! grep -Fq "\"${_tag}\"" "$_log"; then
+      _bad_fail="${_bad_fail} ${_id}(rc=${_rc})"
+    fi
+  done
+
+  if [ -z "$_bad_fail" ]; then
+    pass "approval_validation_fails_closed_on_malformed_future_and_duplicate"
+  else
+    fail "approval_validation_fails_closed_on_malformed_future_and_duplicate" "failed:${_bad_fail}"
+  fi
+}
+
 # Run all unit tests
 test_argv_boundaries
 test_timeout_kills
@@ -929,12 +1059,14 @@ test_memory_limit_kills
 test_process_group_is_reaped
 test_signal_to_parent_reaps_children
 test_nested_envelope_guard_regressions
+test_subshell_result_file_isolation
 
 test_class_above_default_needs_approval
 test_approval_class_mismatch_refuses
 test_approval_row_requested_refuses
 test_metered_pilot_requires_launcher
 test_approval_row_expired_refuses
+test_approval_validation_fails_closed_on_malformed_future_and_duplicate
 test_approval_class_still_proposed_refuses
 test_approved_row_runs_with_row_limits_and_hash
 test_missing_registry_means_e0

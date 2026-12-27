@@ -568,6 +568,26 @@ else
   fail "workspace_drift_escalates_dependents_and_multihop_chains" "transitive workspace drift check failed"
 fi
 
+# 10. fast_check.sh never fails open on attached -F<feat> or extra -p/--workspace after --
+FC_ATTACHED_OUT="${TMP_ROOT}/fc_attached_F.json"
+FC_EXTRA_P_OUT="${TMP_ROOT}/fc_extra_p.json"
+FC_WS_OUT="${TMP_ROOT}/fc_ws.json"
+bash "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-verbs --mode static --dry-run --json -- -Freferee > "${FC_ATTACHED_OUT}"
+bash "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-verbs --mode static --dry-run --json -- -pfrob-fsim > "${FC_EXTRA_P_OUT}"
+bash "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-verbs --mode static --dry-run --json -- --workspace > "${FC_WS_OUT}"
+if python3 - "${FC_ATTACHED_OUT}" "${FC_EXTRA_P_OUT}" "${FC_WS_OUT}" <<'PY'
+import json, sys
+for label, path in [("attached -Freferee", sys.argv[1]), ("extra -pfrob-fsim", sys.argv[2]), ("extra --workspace", sys.argv[3])]:
+    d = json.load(open(path))
+    assert d["overall_partition"] == "Airlock-Full", f"{label}: expected Airlock-Full, got {d['overall_partition']}"
+    assert "frob-airlock-" in d["target_dir"], f"{label}: expected frob-airlock target_dir, got {d['target_dir']}"
+PY
+then
+  pass "fast_check_attached_feature_and_extra_package_flags_escalate"
+else
+  fail "fast_check_attached_feature_and_extra_package_flags_escalate" "attached -F or extra -p/--workspace failed open"
+fi
+
 printf '\nclosure_partition_test.sh: passed=%s failed=%s\n' "${PASS}" "${FAIL}"
 if [ "${FAIL}" -ne 0 ]; then
   exit 1

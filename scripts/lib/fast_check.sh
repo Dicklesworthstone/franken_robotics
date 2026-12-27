@@ -61,6 +61,10 @@ while [ "$#" -gt 0 ]; do
       FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}" "${1#-F=}")
       shift
       ;;
+    -F?*)
+      FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}" "${1#-F}")
+      shift
+      ;;
     --all-features)
       ALL_FEATURES="1"
       shift
@@ -105,8 +109,10 @@ if [ "${#CRATES[@]}" -eq 0 ]; then
   exit 2
 fi
 
-# Extract any feature-selection flags passed after `--` so closure partitioning
-# classifies the exact feature set that cargo will compile (never fail-open).
+# Extract any feature-selection or package/workspace flags passed after `--` so
+# closure partitioning classifies the exact crates and features cargo will compile (never fail-open).
+PY_CRATES=("${CRATES[@]}")
+PY_WORKSPACE="0"
 PY_EXTRA_FEATURES=("${FEATURES[@]+"${FEATURES[@]}"}")
 PY_ALL_FEATURES="${ALL_FEATURES}"
 PY_NO_DEFAULT="${NO_DEFAULT_FEATURES}"
@@ -122,6 +128,24 @@ if [ "${#EXTRA_CARGO_ARGS[@]}" -gt 0 ]; then
       --no-default-features)
         PY_NO_DEFAULT="1"
         ;;
+      --workspace|--all)
+        PY_WORKSPACE="1"
+        ;;
+      --package|-p)
+        if [ $((_ei + 1)) -lt "${_en}" ]; then
+          _ei=$((_ei + 1))
+          PY_CRATES=("${PY_CRATES[@]}" "${EXTRA_CARGO_ARGS[${_ei}]}")
+        fi
+        ;;
+      --package=*)
+        PY_CRATES=("${PY_CRATES[@]}" "${_ea#--package=}")
+        ;;
+      -p=*)
+        PY_CRATES=("${PY_CRATES[@]}" "${_ea#-p=}")
+        ;;
+      -p?*)
+        PY_CRATES=("${PY_CRATES[@]}" "${_ea#-p}")
+        ;;
       --features|-F)
         if [ $((_ei + 1)) -lt "${_en}" ]; then
           _ei=$((_ei + 1))
@@ -134,6 +158,9 @@ if [ "${#EXTRA_CARGO_ARGS[@]}" -gt 0 ]; then
       -F=*)
         PY_EXTRA_FEATURES=("${PY_EXTRA_FEATURES[@]+"${PY_EXTRA_FEATURES[@]}"}" "${_ea#-F=}")
         ;;
+      -F?*)
+        PY_EXTRA_FEATURES=("${PY_EXTRA_FEATURES[@]+"${PY_EXTRA_FEATURES[@]}"}" "${_ea#-F}")
+        ;;
     esac
     _ei=$((_ei + 1))
   done
@@ -145,9 +172,11 @@ PY_ARGS=(
   "--mode" "${MODE}"
   "--json"
 )
-for c in "${CRATES[@]}"; do
-  PY_ARGS=("${PY_ARGS[@]}" "--crate" "$c")
-done
+if [ "${PY_WORKSPACE}" != "1" ]; then
+  for c in "${PY_CRATES[@]}"; do
+    PY_ARGS=("${PY_ARGS[@]}" "--crate" "$c")
+  done
+fi
 if [ "${#PY_EXTRA_FEATURES[@]}" -gt 0 ]; then
   for fspec in "${PY_EXTRA_FEATURES[@]}"; do
     PY_ARGS=("${PY_ARGS[@]}" "--features" "${fspec}")
@@ -161,9 +190,20 @@ if [ "${PY_NO_DEFAULT}" = "1" ]; then
 fi
 
 PART_JSON="$(python3 "${PY_ARGS[@]}")"
-OVERALL_PART="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["overall_partition"])' "${PART_JSON}")"
+OVERALL_PART="$(python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+if "overall_partition" in d:
+    print(d["overall_partition"])
+else:
+    print("Airlock-Full" if d.get("airlock_full_count", 0) > 0 or d.get("airlock_full_crates") else "Surface-Fast")
+' "${PART_JSON}")"
 
-LANE_KEY="$(printf '%s' "${CRATES[*]}" | tr ' ' '_' | tr -cd 'A-Za-z0-9_-')"
+if [ "${PY_WORKSPACE}" = "1" ]; then
+  LANE_KEY="workspace"
+else
+  LANE_KEY="$(printf '%s' "${PY_CRATES[*]}" | tr ' ' '_' | tr -cd 'A-Za-z0-9_-')"
+fi
 if [ "${OVERALL_PART}" = "Surface-Fast" ]; then
   TARGET_DIR="$(frob_target_dir "frob-fast-${LANE_KEY}")"
 else
@@ -195,11 +235,12 @@ if [ "${DRY_RUN}" = "1" ]; then
     python3 -c '
 import json, sys
 p = json.loads(sys.argv[1])
-p["target_dir"] = sys.argv[2]
+p.setdefault("overall_partition", sys.argv[2])
+p["target_dir"] = sys.argv[3]
 p["dry_run"] = True
-p["command"] = sys.argv[3:]
+p["command"] = sys.argv[4:]
 print(json.dumps(p, indent=2, sort_keys=True))
-' "${PART_JSON}" "${TARGET_DIR}" "${CARGO_CMD[@]}"
+' "${PART_JSON}" "${OVERALL_PART}" "${TARGET_DIR}" "${CARGO_CMD[@]}"
   else
     printf '[dry-run] partition=%s target_dir=%s cmd=%s\n' "${OVERALL_PART}" "${TARGET_DIR}" "${CARGO_CMD[*]}"
   fi

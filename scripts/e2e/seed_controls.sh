@@ -353,7 +353,8 @@ def esc(s):
 gp = root / "registries/gates.toml"
 gtxt = gp.read_text()
 for gid, cids in sorted(gate_add.items()):
-    m = re.search(rf'(?ms)(^\[\[gate\]\]\nid = "{re.escape(gid)}"\n.*?^controls = )(\[[^\]]*\])', gtxt)
+    # Within the gate's own row: a kill row has no `controls`, and the next gate's are not meant.
+    m = re.search(rf'(?ms)(^\[\[gate\]\]\nid = "{re.escape(gid)}"\n(?:(?!^\[\[gate\]\]).)*?^controls = )(\[[^\]]*\])', gtxt)
     if not m:
         continue
     cur = tomllib.loads(f"controls = {m.group(2)}")["controls"]

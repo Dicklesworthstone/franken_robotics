@@ -49,23 +49,6 @@ _make_tenfold_scratch_tree() {
   for f in \
     franken-stack.lock \
     Cargo.toml \
-    registries/gates.toml \
-    registries/risks.toml \
-    registries/decisions.toml \
-    registries/refusals.toml \
-    registries/invariants.toml \
-    crates/frob-conformance/registry/counterexamples.toml \
-    crates/frob-conformance/registry/known_answers.toml \
-    crates/frob-conformance/registry/controls.toml \
-    crates/frob-conformance/registry/allocations.toml \
-    crates/frob-conformance/registry/relations.toml \
-    crates/frob-conformance/registry/pilots.toml \
-    crates/frob-conformance/registry/constructions.toml \
-    crates/frob-conformance/registry/bets.toml \
-    crates/frob-conformance/registry/obligations.toml \
-    crates/frob-conformance/registry/rule_gates.toml \
-    crates/frob-conformance/registry/seed_map.toml \
-    crates/frob-conformance/registry/seed_findings.toml \
     docs/derivations/tenfold/tf-cx.md \
     planning/fable/beads/integration/load_state/main/idmap.json; do
     if [ -f "${repo}/${f}" ]; then
@@ -73,6 +56,9 @@ _make_tenfold_scratch_tree() {
       cp "${repo}/${f}" "${dst}/${f}"
     fi
   done
+  # Every registry, because the seeder and the join read more of them with each chapter.
+  cp "${repo}"/registries/*.toml "${dst}/registries/"
+  cp "${repo}"/crates/frob-conformance/registry/*.toml "${dst}/crates/frob-conformance/registry/"
   if [ -d "${repo}/docs/pilots" ]; then
     mkdir -p "${dst}/docs/pilots"
     cp -R "${repo}/docs/pilots/." "${dst}/docs/pilots/"
@@ -189,7 +175,6 @@ e2e_assert_eq "registry_cx_tenfold_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-TEN
 e2e_step "scratch_seed_and_join" "Run seed_controls twice (digest no-op) and seed_join on isolated scratch registry"
 _seed_tree="${E2E_WORK_DIR}/scratch_seed"
 _make_tenfold_scratch_tree "${E2E_REPO_ROOT}" "${_seed_tree}"
-_cx_digest_before="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/counterexamples.toml")"
 
 _in_workspace e2e_cmd --name seed_pass_1 -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_tree}" \
@@ -198,6 +183,8 @@ e2e_assert_eq "seed_pass_1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-TENFOLD-03"
 
 _ctrl_digest_1="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/controls.toml")"
 _map_digest_1="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/seed_map.toml")"
+# The first run may still link a row to its case and tidies the blank lines; the second changes nothing.
+_cx_digest_before="$(_file_digest "${_seed_tree}/crates/frob-conformance/registry/counterexamples.toml")"
 
 _in_workspace e2e_cmd --name seed_pass_2 -- \
   env FROB_TEST_SEED="${E2E_SEED}" FROB_SEED_ROOT="${_seed_tree}" \

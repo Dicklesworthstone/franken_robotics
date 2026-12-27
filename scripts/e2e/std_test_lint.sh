@@ -99,12 +99,13 @@ e2e_expect_caught "ignore-without-reason" --gate "GATE-GAUNT-01" -- \
   env FROB_STD_TEST_LINT_ROOT="${WS2}" \
   cargo test -p frob-conformance --test std_test_lint -- lint_workspace_clean
 
-# Plant 3: ka_/cx_/nc_/mr_ test naming an identifier absent from its registry
+# Plant 3: ka_/cx_/nc_/mr_ test naming an identifier absent from its registry (no test and no registry
+# may name the number of plants 3 and 4)
 WS3="$(_make_scratch_ws "plant3_unbound_id")"
 mkdir -p "${WS3}/crates/frob-core/tests"
 cat <<'EOF' > "${WS3}/crates/frob-core/tests/planted_unbound_id.rs"
 #[test]
-fn ka_999_planted_unknown_row() {}
+fn ka_98765_planted_unknown_row() {}
 EOF
 e2e_expect_caught "unbound-registry-test-id" --gate "GATE-GAUNT-01" -- \
   env FROB_STD_TEST_LINT_ROOT="${WS3}" \
@@ -114,9 +115,9 @@ e2e_expect_caught "unbound-registry-test-id" --gate "GATE-GAUNT-01" -- \
 WS4="$(_make_scratch_ws "plant4_due_row")"
 mkdir -p "${WS4}/crates/frob-conformance/registry"
 if [ -f "${WS4}/crates/frob-conformance/registry/known_answers.toml" ]; then
-  _minimal_ka_toml "KA-9999" "M0" | tail -n +2 >> "${WS4}/crates/frob-conformance/registry/known_answers.toml"
+  _minimal_ka_toml "KA-98765" "M0" | tail -n +2 >> "${WS4}/crates/frob-conformance/registry/known_answers.toml"
 else
-  _minimal_ka_toml "KA-9999" "M0" > "${WS4}/crates/frob-conformance/registry/known_answers.toml"
+  _minimal_ka_toml "KA-98765" "M0" > "${WS4}/crates/frob-conformance/registry/known_answers.toml"
 fi
 e2e_expect_caught "due-row-without-test" --gate "GATE-GAUNT-01" -- \
   env FROB_STD_TEST_LINT_ROOT="${WS4}" FROB_STD_TEST_LINT_MILESTONE="M0" \

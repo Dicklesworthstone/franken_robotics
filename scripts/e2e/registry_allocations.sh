@@ -6,12 +6,12 @@
 #      the SHA-256 digest of `allocations.toml`, the issued block table as `metric` lines, and
 #      unit-test assertions covering all six rules.
 #   2. Copy the workspace registries to an isolated scratch tree, append two pending requests
-#      (18 and 2 KA rows), run `--ignored issue` twice, verify `850..=867` and `868..=869`, and
-#      assert the second run is byte-for-byte idempotent.
+#      (18 and 2 KA rows), run `--ignored issue` twice, verify that they get the numbers after
+#      the last issued block and the requests already waiting, and assert the second run is byte-for-byte idempotent.
 #   3. Apply each of the three plants in isolated scratch copies and require non-zero exit with
 #      its typed `N38-REF` reason:
 #      - `overlap-block`   -> overlapping `[[block]]` 845..=860 refused (`reason=reused`)
-#      - `unallocated-row` -> `KA-850` with no block refused (`reason=unallocated-number`)
+#      - `unallocated-row` -> the next free `KA` number with no block refused (`reason=unallocated-number`)
 #      - `stale-tag`       -> `late-03` left in scratch `known_answers.toml` at owner's milestone
 #                             refused (`reason=provisional-tag-past-due`)
 #   4. Confirm the checkout's `crates/frob-conformance/registry/allocations.toml` digest is unchanged
@@ -133,15 +133,15 @@ status = "reserved"
 TOML
       ;;
     unallocated-row)
-      cat >> "${dst}/crates/frob-conformance/registry/known_answers.toml" <<'TOML'
+      cat >> "${dst}/crates/frob-conformance/registry/known_answers.toml" <<TOML
 
 [[ka]]
-id = "KA-850"
+id = "KA-${_ka_free}"
 section = "§38.17"
 owner = "GATE-GAUNT-02"
-fixture = "planted-unallocated-850"
+fixture = "planted-unallocated-row"
 same_as = ""
-case = "Planted unallocated row above KA-849"
+case = "Planted row above the last issued block"
 truth = { kind = "text", value = "exact" }
 tolerance = { kind = "exact" }
 tier = "G1"
@@ -151,16 +151,16 @@ derivation = "docs/derivations/c06-c13.md"
 label = "DESIGN"
 due = "M0"
 printed = ""
-slug = "planted-unallocated-850"
+slug = "planted-unallocated-row"
 TOML
       ;;
     stale-tag)
-      cat >> "${dst}/crates/frob-conformance/registry/allocations.toml" <<'TOML'
+      cat >> "${dst}/crates/frob-conformance/registry/allocations.toml" <<TOML
 
 [[block]]
 registry = "ka"
-first = 850
-last = 867
+first = ${_ka_free}
+last = $((_ka_free + 17))
 owner = "N25-KA"
 section = "§25.29"
 count = 18
@@ -225,6 +225,20 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
 _alloc_digest_before="$(_file_digest "${ALLOC_FILE}")"
 
+# The first free KA number, and the first one after the requests that wait in the ledger already.
+_ka_numbers="$(python3 -B - "${ALLOC_FILE}" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as f:
+    blocks = [b for b in tomllib.load(f)["block"] if b["registry"] == "ka"]
+free = max(b["last"] for b in blocks if "last" in b) + 1
+print(free, free + sum(b["count"] for b in blocks if "first" not in b))
+PY
+)"
+_ka_free="${_ka_numbers% *}"
+_ka_next="${_ka_numbers#* }"
+
 # ---------------------------------------------------------------------------
 # Step 1: Validate real registries and run full N38a-40 unit test suite
 # ---------------------------------------------------------------------------
@@ -240,12 +254,19 @@ _in_workspace e2e_cmd --name validate_live_workspace -- \
 e2e_assert_eq "validate_live_workspace_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
 
 # Log live block table as metric lines (registry, first, last, count).
-_ka_first="$(_combined_output | awk '/^ALLOC_BLOCK registry=ka / {for (i=1;i<=NF;i++) if ($i ~ /^first=/) {sub(/^first=/,"",$i); print $i; exit}}')"
-_ka_last="$(_combined_output | awk '/^ALLOC_BLOCK registry=ka / {for (i=1;i<=NF;i++) if ($i ~ /^last=/) {sub(/^last=/,"",$i); print $i; exit}}')"
-_ka_count="$(_combined_output | awk '/^ALLOC_BLOCK registry=ka / {for (i=1;i<=NF;i++) if ($i ~ /^count=/) {sub(/^count=/,"",$i); print $i; exit}}')"
-_cx_first="$(_combined_output | awk '/^ALLOC_BLOCK registry=cx / {for (i=1;i<=NF;i++) if ($i ~ /^first=/) {sub(/^first=/,"",$i); print $i; exit}}')"
-_cx_last="$(_combined_output | awk '/^ALLOC_BLOCK registry=cx / {for (i=1;i<=NF;i++) if ($i ~ /^last=/) {sub(/^last=/,"",$i); print $i; exit}}')"
-_cx_count="$(_combined_output | awk '/^ALLOC_BLOCK registry=cx / {for (i=1;i<=NF;i++) if ($i ~ /^count=/) {sub(/^count=/,"",$i); print $i; exit}}')"
+# awk reads to the end: leaving early would end the writer with a broken pipe, and with it this script.
+_first_block() {
+  _combined_output | awk -v reg="registry=$1" -v key="$2=" '
+    /^ALLOC_BLOCK / && $2 == reg && !seen++ {
+      for (i = 3; i <= NF; i++) if (index($i, key) == 1) print substr($i, length(key) + 1)
+    }'
+}
+_ka_first="$(_first_block ka first)"
+_ka_last="$(_first_block ka last)"
+_ka_count="$(_first_block ka count)"
+_cx_first="$(_first_block cx first)"
+_cx_last="$(_first_block cx last)"
+_cx_count="$(_first_block cx count)"
 
 e2e_metric "ka_block_first" "${_ka_first:-0}" "id" "==" "836" --gate "GATE-GAUNT-02"
 e2e_metric "ka_block_last" "${_ka_last:-0}" "id" "==" "849" --gate "GATE-GAUNT-02"
@@ -267,11 +288,11 @@ _in_workspace e2e_cmd --name issue_first_run -- \
 e2e_assert_eq "issue_first_run_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-02"
 
 _issued_ok=0
-if _combined_output | grep -F -- "owner=N25-KA first=850 last=867 count=18" >/dev/null \
-  && _combined_output | grep -F -- "owner=N15-KA first=868 last=869 count=2" >/dev/null; then
+if _combined_output | grep -F -- "owner=N25-KA first=${_ka_next} last=$((_ka_next + 17)) count=18" >/dev/null \
+  && _combined_output | grep -F -- "owner=N15-KA first=$((_ka_next + 18)) last=$((_ka_next + 19)) count=2" >/dev/null; then
   _issued_ok=1
 fi
-e2e_assert_eq "issue_ordered_ranges_850_869" "${_issued_ok}" "1" --gate "GATE-GAUNT-02"
+e2e_assert_eq "issue_ordered_ranges" "${_issued_ok}" "1" --gate "GATE-GAUNT-02"
 
 _scratch_digest_1="$(_file_digest "${_issue_tree}/crates/frob-conformance/registry/allocations.toml")"
 _in_workspace e2e_cmd --name issue_second_run -- \

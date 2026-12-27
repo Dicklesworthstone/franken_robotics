@@ -58,6 +58,7 @@ PLANT_NO_CTRL="${SCRATCH}/gates_removed_ctrl_sens_01.toml"
 PLANT_COPIED="${SCRATCH}/gates_copied_threshold_pass.toml"
 
 python3 - "${GATES_SRC}" "${PLANT_DUP}" "${PLANT_NO_CTRL}" "${PLANT_COPIED}" <<'PY'
+import re
 import sys
 from pathlib import Path
 
@@ -90,38 +91,12 @@ repl_ctrl = 'id = "GATE-SENS-01"\nkind = "convergence"\nclaim = "known-answer"\n
 assert needle_ctrl in src, "GATE-SENS-01 block not found"
 p_noctrl.write_text(src.replace(needle_ctrl, repl_ctrl, 1), encoding="utf-8")
 
-needle_pass = '''id = "GATE-SENS-04"
-kind = "convergence"
-claim = "known-answer"
-claim_id = "GATE-SENS-04"
-section = "20.21"
-threshold = "Clock contract: the 400/30 schedule exactly; zero drift against rational arithmetic over 10⁹ ticks; the impulse and arrival cases; identical schedules on every tier."
-milestone = "M1"
-tier = ["G0:host", "G1:host", "G1:referee", "G1:cuda", "G1:metal"]
-controls = ["NC-1487", "NC-1488", "NC-1508"]
-
-[[gate.part]]
-milestone = "M1"
-scope = "CPU"
-status = "not-run"
-measured = ""'''
-repl_pass = '''id = "GATE-SENS-04"
-kind = "convergence"
-claim = "known-answer"
-claim_id = "GATE-SENS-04"
-section = "20.21"
-threshold = "Clock contract: the 400/30 schedule exactly; zero drift against rational arithmetic over 10⁹ ticks; the impulse and arrival cases; identical schedules on every tier."
-milestone = "M1"
-tier = ["G0:host", "G1:host", "G1:referee", "G1:cuda", "G1:metal"]
-controls = ["NC-1487", "NC-1488", "NC-1508"]
-
-[[gate.part]]
-milestone = "M1"
-scope = "CPU"
-status = "pass"
-measured = "Clock contract: the 400/30 schedule exactly; zero drift against rational arithmetic over 10⁹ ticks; the impulse and arrival cases; identical schedules on every tier."'''
-assert needle_pass in src, "GATE-SENS-04 M1 part block not found"
-p_copy.write_text(src.replace(needle_pass, repl_pass, 1), encoding="utf-8")
+m = re.search(r'(?ms)^\[\[gate\]\]\nid = "GATE-SENS-04"\n.*?(?=^\[\[gate\]\]\n|\Z)', src)
+assert m, "GATE-SENS-04 block not found"
+threshold = re.search(r'(?m)^threshold = (.*)$', m[0])[1]
+planted = m[0].replace('status = "not-run"\nmeasured = ""', f'status = "pass"\nmeasured = {threshold}', 1)
+assert planted != m[0], "GATE-SENS-04 M1 part is not not-run"
+p_copy.write_text(src[:m.start()] + planted + src[m.end():], encoding="utf-8")
 PY
 
 ACTIVE_GATES="${GATES_SRC}"

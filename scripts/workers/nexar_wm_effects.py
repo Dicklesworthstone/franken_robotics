@@ -6,11 +6,11 @@ A bound is conditional on the fitted factors, training normalization and fixed
 random-control draws. Group independence and causal use are not established.
 """
 
-from functools import lru_cache
 import math
+import statistics
+from functools import lru_cache
 
 import numpy as np
-
 
 MAX_SAMPLES = 65536
 MAX_RANDOM_CONTROLS = 64
@@ -263,10 +263,19 @@ def paired_ratio_bounds(a, b):
 
 
 def _positive_mean(values, axis):
-    """Positive mean without a sum that overflows before division."""
-    scale = np.max(values, axis=axis, keepdims=True)
-    with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
-        result = np.squeeze(scale, axis=axis) * np.mean(values / scale, axis=axis)
+    """Average clips or control arms independently of their input order."""
+    # statistics.mean sums the exact ratios of Python floats before dividing.
+    # Even a finite mean can have an overflowing sum, and rounding the sum
+    # first can move the A/A lower bound across its strict cutoff.
+    if values.shape[axis] == 1:
+        result = np.squeeze(values, axis=axis)
+    elif values.ndim == 1:
+        result = statistics.mean(values.tolist())
+    else:
+        rows = np.moveaxis(values, axis, -1)
+        result = np.fromiter(
+            (statistics.mean(row.tolist()) for row in rows), dtype=np.float64, count=len(rows),
+        )
     if not np.isfinite(result).all() or np.any(result <= 0):
         raise EffectError("aggregated effects exceed finite positive bounds")
     return result

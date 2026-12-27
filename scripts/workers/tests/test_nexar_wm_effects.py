@@ -2,9 +2,10 @@
 
 import json
 import math
-from pathlib import Path
 import sys
 import unittest
+from fractions import Fraction
+from pathlib import Path
 from unittest.mock import patch
 
 WORKERS = Path(__file__).resolve().parents[1]
@@ -12,8 +13,8 @@ if str(WORKERS) not in sys.path:
     sys.path.insert(0, str(WORKERS))
 
 try:
-    import numpy as np
     import nexar_wm_effects as effects
+    import numpy as np
 except ImportError:
     np = effects = None
 
@@ -77,27 +78,22 @@ class HeadEffectTests(unittest.TestCase):
 
     def test_constant_decimal_underflow_and_overflow_variances_refuse(self):
         for data in (np.full((17, 3), .1), [[0.], [1e-200]], [[-1e200], [1e200]], [[1.]]):
-            with self.subTest(data=data):
-                with self.assertRaises(effects.EffectError):
-                    effects.train_head_variance(data)
+            with self.subTest(data=data), self.assertRaises(effects.EffectError):
+                effects.train_head_variance(data)
 
     def test_shapes_nonfinite_values_and_byte_limits_refuse(self):
         for data in ([], [[]], [True, False], [1j, 2j], [0., float("nan")], [0., float("inf")]):
-            with self.subTest(data=data):
-                with self.assertRaises(effects.EffectError):
-                    effects.train_head_variance(data)
+            with self.subTest(data=data), self.assertRaises(effects.EffectError):
+                effects.train_head_variance(data)
         with self.assertRaises(effects.EffectError):
             effects.normalized_head_effects([[1.]], [1.], variance=1)
         for value in (0., -1., float("inf"), True):
-            with self.subTest(variance=value):
-                with self.assertRaises(effects.EffectError):
-                    effects.normalized_head_effects([0.], [1.], variance=value)
-        with patch.object(effects, "MAX_ARRAY_BYTES", 8):
-            with self.assertRaises(effects.EffectError):
-                effects.train_head_variance([0., 1.])
-        with patch.object(effects, "MAX_SAMPLES", 2):
-            with self.assertRaises(effects.EffectError):
-                effects.train_head_variance([0., 1., 2.])
+            with self.subTest(variance=value), self.assertRaises(effects.EffectError):
+                effects.normalized_head_effects([0.], [1.], variance=value)
+        with patch.object(effects, "MAX_ARRAY_BYTES", 8), self.assertRaises(effects.EffectError):
+            effects.train_head_variance([0., 1.])
+        with patch.object(effects, "MAX_SAMPLES", 2), self.assertRaises(effects.EffectError):
+            effects.train_head_variance([0., 1., 2.])
 
 
 @unittest.skipUnless(np is not None, "optional NumPy is required")
@@ -217,9 +213,8 @@ class PairedBoundTests(unittest.TestCase):
             ([1.] * 10, [1.] * 11),
             ([1e308] * 10, [1e-308] * 10),
         ):
-            with self.subTest(a=a[0], b=b[0], n=len(a)):
-                with self.assertRaises(effects.EffectError):
-                    effects.paired_ratio_bounds(a, b)
+            with self.subTest(a=a[0], b=b[0], n=len(a)), self.assertRaises(effects.EffectError):
+                effects.paired_ratio_bounds(a, b)
 
     def test_student_table_exact_df_and_input_bounds(self):
         for df, expected in ((9, 1.833), (10, 1.812), (14, 1.761), (19, 1.729), (22, 1.717), (29, 1.699), (99, 1.660)):
@@ -227,9 +222,8 @@ class PairedBoundTests(unittest.TestCase):
                 self.assertLess(abs(effects.student_t95(df) - expected), .001)
         self.assertLess(effects.student_t95(22), 1.718)
         for df in (0, -1, True, 9., effects.MAX_DF + 1):
-            with self.subTest(df=df):
-                with self.assertRaises(effects.EffectError):
-                    effects.student_t95(df)
+            with self.subTest(df=df), self.assertRaises(effects.EffectError):
+                effects.student_t95(df)
 
     @unittest.skipUnless(reference_student is not None, "optional SciPy reference oracle is unavailable")
     def test_inverse_beta_quantile_is_upward_against_independent_oracle(self):
@@ -278,6 +272,49 @@ class EffectComparisonTests(unittest.TestCase):
                 for aa in (first, last):
                     self.assertAlmostEqual(aa["bounds"]["lower_bound"], expected, delta=6 * math.ulp(expected))
                     self.assertFalse(aa["clears_threshold"])
+
+    def test_multiclip_aa_decision_survives_reversing_clips_and_components(self):
+        # The exact average rounds to the first float above the A/A cutoff.
+        values = [9.18 - 2 * math.ulp(9.18)] + [.4 * math.ulp(9.18)] * 8
+        expected = float(sum(map(Fraction, values)) / len(values))
+        self.assertEqual(expected, math.nextafter(1.02, math.inf))
+        groups = [f"g{i}" for i in range(10) for _ in values]
+        sources = ["donor-" + group for group in groups]
+        primary = np.ones(len(groups))
+        arms = np.column_stack((values * 10, primary))
+        for ordering in (slice(None), slice(None, None, -1)):
+            with self.subTest(ordering=ordering):
+                grouped = self.compare(primary, arms[ordering], group_ids=groups[ordering], effect_floor=1e-20)
+                interchange = effects.compare_interchange_effects(
+                    primary, arms[ordering], base_groups=groups[ordering],
+                    source_groups=sources[ordering], effect_floor=1e-20,
+                )
+                for result in (grouped, interchange):
+                    self.assertEqual(result["aa"]["pairs"]["a"], [expected] * 10)
+                    self.assertEqual(result["aa"]["bounds"]["lower_bound"], expected)
+                    self.assertTrue(result["aa"]["clears_threshold"])
+
+    def test_reordering_remaining_arms_keeps_exact_cutoff_excluded(self):
+        selected = math.nextafter(1.02 * 1.02, math.inf)
+        rest = [9.18 - 2 * math.ulp(9.18)] + [.4 * math.ulp(9.18)] * 8
+        expected = float(sum(map(Fraction, rest)) / len(rest))
+        self.assertEqual(selected / expected, 1.02)
+        for values in (rest, rest[::-1]):
+            with self.subTest(first=values[0]):
+                result = self.compare(np.ones(10), [[selected, *values]] * 10,
+                                      pairing_unit="clip", effect_floor=1e-20)
+                self.assertEqual(result["aa"]["pairs"]["b"], [expected] * 10)
+                self.assertEqual(result["aa"]["bounds"]["lower_bound"], 1.02)
+                self.assertFalse(result["aa"]["clears_threshold"])
+
+    def test_random_mean_rounds_once_across_the_binary64_range(self):
+        tiny, largest = math.ulp(0.), sys.float_info.max
+        for row in ([largest] * 63, [largest, tiny, largest], [tiny, tiny * 2],
+                    [1., math.nextafter(1., math.inf), tiny] * 7):
+            with self.subTest(row=row):
+                expected = float(sum(map(Fraction, row)) / len(row))
+                result = self.compare([1., 1.], [row, row[::-1]], effect_floor=tiny)
+                self.assertEqual(result["floored_effects"]["random_mean"], [expected] * 2)
 
     def test_flooring_precedes_random_and_group_averaging(self):
         result = self.compare([.02], [[0., .4]], effect_floor=.1)
@@ -374,9 +411,8 @@ class EffectComparisonTests(unittest.TestCase):
             ([1.], [[1.]], {"aa_arm": True}),
         ]
         for primary, random, options in cases:
-            with self.subTest(options=options, random=random):
-                with self.assertRaises(effects.EffectError):
-                    self.compare(primary, random, **options)
+            with self.subTest(options=options, random=random), self.assertRaises(effects.EffectError):
+                self.compare(primary, random, **options)
 
 
 @unittest.skipUnless(np is not None, "optional NumPy is required")
@@ -526,21 +562,18 @@ class InterchangeComparisonTests(unittest.TestCase):
             ([], []), (["a"], []), ("a", ["b"]), (["a"], "b"),
             ([""], ["b"]), (["a"], ["b" * 129]), ([True], ["b"]), (["a"], [None]),
         ):
-            with self.subTest(base=base, source=source):
-                with self.assertRaises(effects.EffectError):
-                    effects.interchange_group_components(base, source)
+            with self.subTest(base=base, source=source), self.assertRaises(effects.EffectError):
+                effects.interchange_group_components(base, source)
         with self.assertRaises(effects.EffectError):
             self.compare([1., 2.], [[1.], [1.]], base_groups=["a"], source_groups=["b"])
         with self.assertRaises(effects.EffectError):
             self.compare([1.], [[float("nan")]])
         with self.assertRaises(effects.EffectError):
             self.compare([1.], [[1.]], pairing_unit="pair")
-        with patch.object(effects, "MAX_SAMPLES", 2):
-            with self.assertRaises(effects.EffectError):
-                effects.interchange_group_components(["a"] * 3, ["b"] * 3)
-        with patch.object(effects, "MAX_ARRAY_BYTES", 8):
-            with self.assertRaises(effects.EffectError):
-                self.compare([1., 2.], [[1.], [1.]])
+        with patch.object(effects, "MAX_SAMPLES", 2), self.assertRaises(effects.EffectError):
+            effects.interchange_group_components(["a"] * 3, ["b"] * 3)
+        with patch.object(effects, "MAX_ARRAY_BYTES", 8), self.assertRaises(effects.EffectError):
+            self.compare([1., 2.], [[1.], [1.]])
 
 
 if __name__ == "__main__":

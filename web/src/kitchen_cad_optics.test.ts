@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
-import {Mesh, Quaternion, Raycaster, Vector3, type Material, type MeshPhysicalMaterial} from 'three';
+import {Layers, Mesh, Quaternion, Raycaster, Vector3, type Material, type MeshPhysicalMaterial, type Object3D} from 'three';
 import {materials} from './figures/three-kit';
-import {KitchenCadFleet} from './kitchen/body_mesh';
+import {GUIDE_LAYER, KitchenCadFleet} from './kitchen/body_mesh';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {CommissaryFleetController} from './kitchen/lie_fleet';
 
@@ -71,3 +71,74 @@ for (const archetype of crew) {
     expect(greatestGaze).toBeGreaterThan(0.01);
   });
 }
+
+test('all robot guide overlays including twistArrow children stay off layer 0 so onboard FPV cameras stay clean', () => {
+  const controller = new CommissaryFleetController(undefined, 'service');
+  const focalId = controller.robots[0]!.id;
+  const pose = controller.robots[0]!.pose.t;
+  controller.setTaskPath(focalId, [[pose[0] + 1.5, pose[1], 0]], 'drive forward for twistArrow');
+  const idle = {collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: 'idle', frame_seq: 0, latency_ms: 0};
+  let packet = controller.snapshot();
+  for (let i = 0; i < 15; i++) packet = controller.step(1 / 30, idle);
+  const focal = packet.robots.find(r => r.id === focalId)!;
+  expect(Math.hypot(focal.velocity.linear_mps[0]!, focal.velocity.linear_mps[1]!)).toBeGreaterThan(0.03);
+
+  const cad = new KitchenCadFleet();
+  cad.sync(packet.robots, focalId, {
+    frame_seq: 1,
+    collision_risk: 0.2,
+    risk_logit: -1.4,
+    window_fill: 1,
+    window_capacity: 16,
+    steering_rad: 0,
+    accel_mps2: 0,
+    speed_mps: 0.5,
+    latency_ms: 10,
+    latent_norm: 1,
+    latent_delta: 0.1,
+    latent_summary: [0.5],
+    latent_history: [1],
+    patch_risk_16x16: [],
+    model_source: 'test',
+    candidate_trajectories: [
+      {id: '0', accel_mps2: 0, kappa_inv_m: 0, steer_rad: 0, risk: 0.1, prob: 1, chosen: true, points: [[0.5, 0], [1.0, 0]]},
+    ],
+  }, true);
+
+  const rig = cad.visuals.get(focalId)!;
+  expect(rig.twistArrow.visible).toBe(true);
+  expect(rig.twistArrow.children.length).toBeGreaterThanOrEqual(2);
+
+  const onboardLayer = new Layers();
+  onboardLayer.set(0);
+  const guideLayer = new Layers();
+  guideLayer.set(GUIDE_LAYER);
+
+  const guides: Object3D[] = [
+    rig.twistArrow,
+    rig.frustumMesh,
+    rig.selectionRing,
+    rig.tractionRing,
+    rig.desiredTriad,
+    rig.goalBeacon,
+    rig.routeRibbon,
+    rig.lidarSweep,
+    ...rig.wmArcRibbons.map(entry => entry.mesh),
+  ];
+  let checkedNodes = 0;
+  for (const root of guides) {
+    root.traverse((obj) => {
+      checkedNodes++;
+      expect(obj.layers.test(onboardLayer)).toBe(false);
+      expect(obj.layers.test(guideLayer)).toBe(true);
+    });
+  }
+  expect(checkedNodes).toBeGreaterThan(guides.length);
+
+  // Confirm the physical robot meshes themselves remain visible to Layer-0 onboard cameras.
+  let layer0RobotMeshes = 0;
+  rig.modelRoot.traverse((obj) => {
+    if (obj instanceof Mesh && obj.layers.test(onboardLayer)) layer0RobotMeshes++;
+  });
+  expect(layer0RobotMeshes).toBeGreaterThan(0);
+});

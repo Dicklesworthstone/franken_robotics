@@ -28,7 +28,7 @@ import type { WmPrediction } from './badas_edge';
 import type { RobotPacket } from './lie_fleet';
 import type { ContactPoint } from './spatial_contacts';
 
-const GUIDE_LAYER = 1;
+export const GUIDE_LAYER = 1;
 const AXIS = {
   x: new THREE.Vector3(1, 0, 0),
   y: new THREE.Vector3(0, 1, 0),
@@ -468,7 +468,7 @@ export class KitchenCadFleet {
       0.18,
       0.1,
     );
-    twistArrow.layers.set(GUIDE_LAYER);
+    twistArrow.traverse((obj) => obj.layers.set(GUIDE_LAYER));
     container.add(twistArrow);
 
     const desiredTriad = new THREE.AxesHelper(0.38);

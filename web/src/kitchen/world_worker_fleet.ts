@@ -34,7 +34,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   private seq = 0;
   private acked = 0;
   private pendingDt = 0;
-  private readonly pendingMoving = new Map<FixtureMotion["id"], FixtureMotion>();
+  private readonly pendingMoving = new Map<FixtureMotion["id"], { motion: FixtureMotion; spanS: number }>();
   private roster: (WorldRobotSpawn & { spawnSeq: number })[] = [];
   private boxes: readonly WorldBox[] = [];
   private boxesKey = "";
@@ -167,12 +167,16 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.requireWorker();
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!Number.isFinite(dt) || !(dt > 0) || !this.ready) return;
+    for (const entry of this.pendingMoving.values()) entry.spanS += dt;
     for (const m of moving ?? []) {
       const prev = this.pendingMoving.get(m.id);
-      this.pendingMoving.set(
-        m.id,
-        prev ? { ...m, from: prev.from, to: [...m.to] } : { ...m, from: [...m.from], to: [...m.to] },
-      );
+      if (prev) {
+        const prevYaw = prev.motion.to[3];
+        const nextYaw = prevYaw + Math.atan2(Math.sin(m.to[3] - prevYaw), Math.cos(m.to[3] - prevYaw));
+        prev.motion = { ...m, from: prev.motion.from, to: [m.to[0], m.to[1], m.to[2], nextYaw] };
+      } else {
+        this.pendingMoving.set(m.id, { motion: { ...m, from: [...m.from], to: [...m.to] }, spanS: dt });
+      }
     }
     if (this.seq - this.acked >= MAX_IN_FLIGHT) {
       // Merge into the next step, up to MAX_MERGED_S: a world slower than the kitchen's clock must not be handed ever
@@ -183,11 +187,34 @@ export class WorldWorkerFleet implements WorldPhysics {
       this.pendingDt += Math.min(dt, room);
       return;
     }
-    this.pendingDt += dt;
-    const mergedMoving = this.pendingMoving.size ? [...this.pendingMoving.values()] : undefined;
+    let sendDt: number;
+    if (this.pendingDt > 0) {
+      const cap = Math.max(MAX_MERGED_S, dt);
+      const room = Math.max(0, cap - this.pendingDt);
+      const kept = Math.min(dt, room);
+      this.droppedS += Math.max(0, dt - kept);
+      sendDt = this.pendingDt + kept;
+    } else {
+      sendDt = dt;
+    }
+    const mergedMoving = this.pendingMoving.size ? [...this.pendingMoving.values()].map(({ motion, spanS }) => {
+      if (!(spanS > sendDt)) return motion;
+      // Preserve true fixture velocity across dropped time by advancing `from` along `from -> to`
+      // so `(to - from) / sendDt` matches `(to - from_orig) / spanS` instead of compressing dropped travel.
+      const scale = sendDt / spanS;
+      return {
+        ...motion,
+        from: [
+          motion.to[0] - (motion.to[0] - motion.from[0]) * scale,
+          motion.to[1] - (motion.to[1] - motion.from[1]) * scale,
+          motion.to[2] - (motion.to[2] - motion.from[2]) * scale,
+          motion.to[3] - (motion.to[3] - motion.from[3]) * scale,
+        ] as FixtureMotion["from"],
+      };
+    }) : undefined;
     this.pendingMoving.clear();
     const message: WorldWorkerRequest = {
-      type: "tick", generation: this.generation, seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
+      type: "tick", generation: this.generation, seq: ++this.seq, dt: sendDt, roster: this.roster,
       moving: mergedMoving ? movingBoxRows(mergedMoving) : undefined,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
       postures: [...this.postures],

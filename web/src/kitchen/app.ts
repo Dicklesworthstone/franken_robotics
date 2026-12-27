@@ -361,6 +361,7 @@ async function sendCommand(payload: Record<string, unknown>) {
   } else if (payload.cmd === 'set_scenario') {
     meal?.stop();
     activeScenario = payload.scenario as typeof activeScenario;
+    patrolContacts?.reset();
     controller.setScenario(activeScenario);
     clearFpv(true);
     for (const b of scenarioButtons) press(b, b.dataset.scenario === activeScenario);
@@ -398,7 +399,7 @@ async function sendCommand(payload: Record<string, unknown>) {
     } else {
       // The outgoing patrol's committed links can occupy a spawn cell. Retire them
       // before the first placement query, keeping the kitchen's static solids.
-      if (controller.patrolWorld) patrolContacts?.reset();
+      patrolContacts?.reset();
       controller.reset();
       if (controller.patrolWorld) {
         setupPatrol(controller);
@@ -1346,10 +1347,10 @@ function updateHud(now: number) {
   const cameraHold = serviceCameraHold();
   $('connection').dataset.live = String(live && !cameraHold);
   const awaitingModel = Boolean(workerMode && opticalStream.waiting);
-  text('connection-text', !live ? 'Awaiting simulation' : cameraHold === 'connection' ? modelError ? 'Shift held · BADAS unavailable' : workerStatus :
+  text('connection-text', failure ? 'Simulation stopped' : !live ? 'Awaiting simulation' : cameraHold === 'connection' ? modelError ? 'Shift held · BADAS unavailable' : workerStatus :
     cameraHold === 'inference' ? 'Shift held · awaiting prediction' :
     simPaused ? 'Paused' : 'Live · SE(3)');
-  if (view && fps > 0) {
+  if (view && fps > 0 && !failure) {
     text('renderer-badge', rendererBadge(view.label, fps, simRate));
   }
   const heldImage = simPaused ? displayedExposure() : undefined;
@@ -2025,6 +2026,7 @@ function configureView() {
 function fatal(error: unknown) {
   const message = error instanceof Error && error.message ? error.message : String(error || 'Unexpected simulation error');
   failure = message;
+  cancelAnimationFrame(animation);
   text('stage-status', failure);
   $('stage-message').hidden = false;
   text('renderer-badge', 'Renderer stopped');
@@ -2039,7 +2041,7 @@ function fatal(error: unknown) {
 }
 
 async function renderFrame(now: number) {
-  if (shuttingDown) return;
+  if (shuttingDown || failure) return;
   const elapsed = latestFrame ? now - latestFrame : 16.7;
   latestFrame = now;
   // Discard long background pauses. A slow GPU can still advance the requested time in stable mechanics steps.
@@ -2051,7 +2053,7 @@ async function renderFrame(now: number) {
         nextHud = now + 200;
         updateHud(now);
       }
-      if (!shuttingDown) animation = requestAnimationFrame(renderFrame);
+      if (!shuttingDown && !failure) animation = requestAnimationFrame(renderFrame);
       return;
     }
     if (fpvReadError) {
@@ -2085,7 +2087,6 @@ async function renderFrame(now: number) {
       serviceRemainderS = budget.remainderS;
     } else serviceRemainderS = 0;
     if (controller && simDt > 1e-7) {
-      stepOnce = false;
       const crewInputs = new Map<string, WmStepInput>();
       const idle = cameraCommand(null, controller.sim_time_s);
       let substeps = fixedSteps ?? Math.ceil(simDt / (1 / 30));
@@ -2095,38 +2096,41 @@ async function renderFrame(now: number) {
       // phone the kitchen runs below real time). Handed a frame's worth of ticks at once, the world's worker merged
       // and then dropped them, and the fleet steered on readings ever further behind: Optimus wandered and fell.
       substeps = Math.min(substeps, controller.worldPhysics?.room() ?? Infinity);
-      for (let n = 0; n < substeps; n++) {
-        for (const [id, {camera}] of crewCameras.streams) {
-          const sample = controlCamera ? negativeControlCommand(camera.controlPrediction, controller.sim_time_s)
-            : cameraCommand(observeCamera ? null : camera.controlPrediction, controller.sim_time_s);
-          if (sample.source !== 'idle') crewInputs.set(id, sample);
-          else crewInputs.delete(id);
+      if (substeps > 0) {
+        stepOnce = false;
+        for (let n = 0; n < substeps; n++) {
+          for (const [id, {camera}] of crewCameras.streams) {
+            const sample = controlCamera ? negativeControlCommand(camera.controlPrediction, controller.sim_time_s)
+              : cameraCommand(observeCamera ? null : camera.controlPrediction, controller.sim_time_s);
+            if (sample.source !== 'idle') crewInputs.set(id, sample);
+            else crewInputs.delete(id);
+          }
+          if (meal) meal.beforeStep(tickS, state as FleetPacket);
+          state = controller.step(tickS, idle, crewInputs);
+          meal?.afterStep(state);
+          sampleRecordedWorld(state, tickS);
+          // A loaded stance can begin mid-draw. Stop before advancing the meal on the same support reading.
+          if (controller.worldPhysics?.room() === 0) substeps = n + 1;
+          if (cadFleet && n + 1 < substeps && (evaluateLockstep || state.robots.some(r => hasCadSoles(r.archetype_id)))) {
+            // The workcell has already restored the accepted rig. Patrol normally poses just once per draw; an evaluation
+            // poses every tick, so what its cameras see cannot depend on how many ticks a draw spans.
+            if (!meal?.running) cadFleet.sync(state.robots, focal, wm, showGuides, viewMode === 'eye', controller.sim_time_s);
+            cadFleet.sampleAcceptedSoles(state.tick);
+          }
+          for (const [id, sample] of crewInputs) {
+            const stream = crewCameras.streams.get(id)!;
+            const fusion = state.robots.find(r => r.id === id)?.wm_fusion;
+            if (!fusion?.used_wm || fusion.frame_seq !== sample.frame_seq || stream.applied?.frame_seq === sample.frame_seq) continue;
+            stream.applied = {robot_id: id, generation: stream.camera.generation, frame_seq: sample.frame_seq,
+              exposure_tick: stream.camera.latest?.exposure_tick, capture_time_s: stream.camera.latest?.capture_time_s,
+              received_tick: stream.receivedTick, tick: controller.tick, source: sample.source};
+            if (id === focal) applied = stream.applied;
+          }
         }
-        if (meal) meal.beforeStep(tickS, state as FleetPacket);
-        state = controller.step(tickS, idle, crewInputs);
-        meal?.afterStep(state);
-        sampleRecordedWorld(state, tickS);
-        // A loaded stance can begin mid-draw. Stop before advancing the meal on the same support reading.
-        if (controller.worldPhysics?.room() === 0) substeps = n + 1;
-        if (cadFleet && n + 1 < substeps && (evaluateLockstep || state.robots.some(r => hasCadSoles(r.archetype_id)))) {
-          // The workcell has already restored the accepted rig. Patrol normally poses just once per draw; an evaluation
-          // poses every tick, so what its cameras see cannot depend on how many ticks a draw spans.
-          if (!meal?.running) cadFleet.sync(state.robots, focal, wm, showGuides, viewMode === 'eye', controller.sim_time_s);
-          cadFleet.sampleAcceptedSoles(state.tick);
-        }
-        for (const [id, sample] of crewInputs) {
-          const stream = crewCameras.streams.get(id)!;
-          const fusion = state.robots.find(r => r.id === id)?.wm_fusion;
-          if (!fusion?.used_wm || fusion.frame_seq !== sample.frame_seq || stream.applied?.frame_seq === sample.frame_seq) continue;
-          stream.applied = {robot_id: id, generation: stream.camera.generation, frame_seq: sample.frame_seq,
-            exposure_tick: stream.camera.latest?.exposure_tick, capture_time_s: stream.camera.latest?.capture_time_s,
-            received_tick: stream.receivedTick, tick: controller.tick, source: sample.source};
-          if (id === focal) applied = stream.applied;
-        }
+        stateTransport = 'Local SE(3) controller';
+        receivedAt = now;
       }
       simDt = substeps * tickS;
-      stateTransport = 'Local SE(3) controller';
-      receivedAt = now;
     }
 
     const posed = state;
@@ -2145,7 +2149,7 @@ async function renderFrame(now: number) {
         nextHud = now + 90;
         updateHud(now);
       }
-      if (!shuttingDown) animation = requestAnimationFrame(renderFrame);
+      if (!shuttingDown && !failure) animation = requestAnimationFrame(renderFrame);
       return;
     }
     if (!patrolClock || sampleDue && !cameraHold && !fpvReadPending) {
@@ -2176,6 +2180,7 @@ async function renderFrame(now: number) {
         await captureFocalPreview();
       }
     }
+    if (failure) return;
     if (now >= nextHud) {
       nextHud = now + 90;
       updateHud(now);
@@ -2199,7 +2204,7 @@ async function renderFrame(now: number) {
       return;
     }
   }
-  if (!shuttingDown) animation = requestAnimationFrame(renderFrame);
+  if (!shuttingDown && !failure) animation = requestAnimationFrame(renderFrame);
 }
 
 $('goal-form').addEventListener('submit', (event) => {
@@ -2254,10 +2259,12 @@ $('reset-sim').addEventListener('click', () => {
   void report(sendCommand({cmd: 'reset'}));
 });
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement ||
+      (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   const k = e.key.toLowerCase();
-  if (k === 'o') showOverview();
-  else if (k === 't') showTopPlan();
+  if (k === 'o') { if (controls) showOverview(); }
+  else if (k === 't') { if (controls) showTopPlan(); }
   else if (k === 'f') enterFollowPreset('track');
   else if (k === 'c') enterFollowPreset('inspect');
   else if (k === 'e') $('eye-pov').click();

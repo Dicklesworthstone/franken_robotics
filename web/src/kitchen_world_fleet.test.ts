@@ -2202,3 +2202,81 @@ test("WorldFleet.sync rolls back cleanly on setup failure, and WorldWorkerFleet 
     globalThis.Worker = origWorker;
   }
 }, 45_000);
+
+test("backpressured moving-fixture flush caps step dt at MAX_MERGED_S and preserves physical linear and wrapped angular velocity", () => {
+  const origWorker = globalThis.Worker;
+  const posted: Array<Record<string, unknown>> = [];
+  let activeStub: { onmessage: ((ev: { data: unknown }) => void) | null } | null = null;
+  class StubWorker {
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: ((ev: unknown) => void) | null = null;
+    onmessageerror: ((ev: unknown) => void) | null = null;
+    constructor() { activeStub = this; }
+    postMessage(msg: Record<string, unknown>) { posted.push(msg); }
+    terminate() {}
+  }
+  globalThis.Worker = StubWorker as unknown as typeof Worker;
+  try {
+    const wf = new WorldWorkerFleet("stub-worker.js", "stub-world.js", {});
+    activeStub!.onmessage!({ data: { type: "ready", movingBoxSupport: true } });
+    wf.sync([{ id: "optimus-01", archetype: "optimus", x: 1, y: 1, yaw: 0 }], []);
+
+    const dt = 0.03;
+    // Fill MAX_IN_FLIGHT (3) slots so subsequent ticks backpressure.
+    wf.step(dt);
+    wf.step(dt);
+    wf.step(dt);
+    expect(wf.room()).toBe(0);
+
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const speedMps = 1.0;
+    const omegaRps = 0.6;
+    const yaw0 = 3.10; // crosses +pi -> -pi during the 7 backpressured+flush ticks
+    const stepMotion = (k: number) => {
+      const t0 = k * dt, t1 = (k + 1) * dt;
+      const y0 = wrap(yaw0 + omegaRps * t0);
+      const y1 = y0 + omegaRps * dt;
+      return {
+        id: "hazard-speedrack-aisle" as const,
+        from: [speedMps * t0, 0, 0, y0] as [number, number, number, number],
+        to: [speedMps * t1, 0, 0, y1] as [number, number, number, number],
+        remaining: 10,
+        parts: [[0, 0, 0.5, 0.3, 0.4, 0.5] as const],
+      };
+    };
+
+    const beforeBackpressure = posted.length;
+    // 6 backpressured ticks = 0.18 s total (0.10 s merged into pendingDt, 0.08 s dropped).
+    for (let k = 0; k < 6; k++) wf.step(dt, [stepMotion(k)]);
+    expect(posted.length).toBe(beforeBackpressure);
+    expect(wf.mergedS).toBeCloseTo(0.10, 12);
+    expect(wf.droppedS).toBeCloseTo(0.08, 12);
+
+    // Ack seq 1 to open one slot, then feed tick k=6 (0.03 s more => 0.21 s total).
+    activeStub!.onmessage!({
+      data: {
+        type: "state", generation: 0, seq: 1, stepMs: 2, builds: 1,
+        worst: null, firstFall: null, readings: {}, joints: {},
+      },
+    });
+    wf.step(dt, [stepMotion(6)]);
+    expect(posted.length).toBe(beforeBackpressure + 1);
+
+    const flushed = posted.at(-1)!;
+    const sentDt = flushed.dt as number;
+    expect(sentDt).toBeCloseTo(0.10, 12);
+    expect(sentDt + wf.droppedS).toBeCloseTo(7 * dt, 12);
+
+    const rows = flushed.moving as Float64Array;
+    expect(rows).toBeInstanceOf(Float64Array);
+    expect(rows.length).toBe(15);
+    const fromX = rows[7]!, toX = rows[11]!;
+    const fromYaw = rows[10]!, toYaw = rows[14]!;
+    expect(toX).toBeCloseTo(speedMps * 7 * dt, 12);
+    expect((toX - fromX) / sentDt).toBeCloseTo(speedMps, 9);
+    expect((toYaw - fromYaw) / sentDt).toBeCloseTo(omegaRps, 9);
+    wf.dispose();
+  } finally {
+    globalThis.Worker = origWorker;
+  }
+});

@@ -585,3 +585,65 @@ test("contact refit preserves freeClearMask so a clearing non-working hand retur
   expect(cad.saveWorkGrip(id)!.freeClearMask).toBe(0);
   cad.sync([], id, null, false);
 });
+
+test("levelLoad clamps inverted joint-stop bounds to motor rate limits and honors the 0.15 s stepS cap", () => {
+  const { id, robot, cad, sync, rotation, shoulderTarget, reach } = fixture("optimus");
+  robot.pose_blender_m.pitch = robot.pose_blender_m.roll = 0;
+  sync();
+  const target = shoulderTarget("right", 0.38, -0.19);
+  reach(target, 0.024);
+
+  const baseSnap = cad.saveWorkGrip(id)!;
+  const baseMargins = cad.workJointMargins(id)!;
+  const shoulderMeta = baseMargins.joints.find(j => j.name === "right.shoulder.pitch")!;
+  const elbowMeta = baseMargins.joints.find(j => j.name === "right.elbow")!;
+  expect(shoulderMeta).toBeDefined();
+  expect(elbowMeta).toBeDefined();
+
+  const upInWrist = new Vector3(0, 1, 0).applyQuaternion(rotation.clone().invert());
+  const dtSmall = 0.02;
+
+  // 1) Elbow starting 0.08 rad above its high stop: lifting (+liftM) decreases elbow back toward valid range,
+  // but must stay within 0.35 rad/s * dt instead of inverting MathUtils.clamp(min > max) and jumping +0.08 rad.
+  const highElbow = elbowMeta.highRad + 0.08;
+  const elbowAboveSnap = {
+    ...baseSnap,
+    angles: baseSnap.angles.map((a, i) => i === baseSnap.hand ? a.map((v, j) => j === 3 ? highElbow : v) : a),
+  };
+  expect(cad.restoreWorkGrip(id, elbowAboveSnap, 0)).toBe(true);
+  const beforeSh = cad.workJointMargins(id)!.joints.find(j => j.name === "right.shoulder.pitch")!.angleRad;
+  cad.levelWorkLoad(id, upInWrist, dtSmall, 0.5, 0);
+  const afterHigh = cad.workJointMargins(id)!.joints;
+  const afterSh = afterHigh.find(j => j.name === "right.shoulder.pitch")!.angleRad;
+  const afterEl = afterHigh.find(j => j.name === "right.elbow")!.angleRad;
+  expect(afterSh).toBeGreaterThan(beforeSh);
+  expect(afterSh - beforeSh).toBeLessThanOrEqual(0.35 * dtSmall + 1e-9);
+  expect(highElbow - afterEl).toBeCloseTo(afterSh - beforeSh, 9);
+
+  // 2) Elbow starting 0.08 rad below its low stop: lifting (+liftM) would reduce elbow angle further,
+  // so upRoom must clamp to 0 and refuse to drive the elbow deeper past its stop.
+  const lowElbow = elbowMeta.lowRad - 0.08;
+  const elbowBelowSnap = {
+    ...baseSnap,
+    angles: baseSnap.angles.map((a, i) => i === baseSnap.hand ? a.map((v, j) => j === 3 ? lowElbow : v) : a),
+  };
+  expect(cad.restoreWorkGrip(id, elbowBelowSnap, 0)).toBe(true);
+  cad.levelWorkLoad(id, upInWrist, dtSmall, 0.5, 0);
+  const afterElbowLow = cad.workJointMargins(id)!.joints.find(j => j.name === "right.elbow")!.angleRad;
+  expect(afterElbowLow).toBeCloseTo(lowElbow, 9);
+
+  // 3) Oversized dt (1.0 s) must still honor the 0.15 s stepS cap in both lift and yaw slews.
+  expect(cad.restoreWorkGrip(id, baseSnap, 0)).toBe(true);
+  const beforeLarge = cad.workJointMargins(id)!.joints;
+  const beforeShPitch = beforeLarge.find(j => j.name === "right.shoulder.pitch")!.angleRad;
+  const beforeElbow = beforeLarge.find(j => j.name === "right.elbow")!.angleRad;
+  cad.levelWorkLoad(id, upInWrist, 1.0, 0.5, 0);
+  const afterLarge = cad.workJointMargins(id)!.joints;
+  const afterShPitch = afterLarge.find(j => j.name === "right.shoulder.pitch")!.angleRad;
+  const afterElbow = afterLarge.find(j => j.name === "right.elbow")!.angleRad;
+  expect(afterShPitch - beforeShPitch).toBeGreaterThan(0);
+  expect(Math.abs(afterShPitch - beforeShPitch)).toBeLessThanOrEqual(0.35 * 0.15 + 1e-9);
+  expect(Math.abs(afterElbow - beforeElbow)).toBeLessThanOrEqual(0.35 * 0.15 + 1e-9);
+
+  cad.sync([], id, null, false);
+});

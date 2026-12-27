@@ -566,12 +566,12 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         const gain = rise(shoulder) - rise(elbow);
         if (gain > .01) {
           const step = Math.min(.35, shoulder.speed, elbow.speed) * stepS;
-          const bend = MathUtils.clamp(liftM / gain,
-            -Math.min(step, shoulder.angle - shoulder.low, elbow.high - elbow.angle),
-            Math.min(step, shoulder.high - shoulder.angle, elbow.angle - elbow.low));
+          const downRoom = Math.max(0, Math.min(step, shoulder.angle - shoulder.low, elbow.high - elbow.angle));
+          const upRoom = Math.max(0, Math.min(step, shoulder.high - shoulder.angle, elbow.angle - elbow.low));
+          const bend = MathUtils.clamp(liftM / gain, -downRoom, upRoom);
           if (bend * liftM > 0) {
-            slew(shoulder, shoulder.angle + bend, dt);
-            slew(elbow, elbow.angle - bend, dt);
+            slew(shoulder, shoulder.angle + bend, stepS);
+            slew(elbow, elbow.angle - bend, stepS);
           }
         }
       }
@@ -597,7 +597,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
             const room = rate > 0 ? d.high - d.angle : d.angle - d.low;
             yaw = Math.min(yaw, Math.min(remaining, room) / Math.abs(rate));
           }
-          if (yaw > 0) for (const [i, d] of joints.entries()) slew(d, d.angle + yaw * ratio[i]!, dt);
+          if (yaw > 0) for (const [i, d] of joints.entries()) slew(d, d.angle + yaw * ratio[i]!, stepS);
         }
       }
       hand.contact.frame(end, toolOrientation);

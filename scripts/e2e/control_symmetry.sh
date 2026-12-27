@@ -100,7 +100,9 @@ e2e_cmd --name event_tests -- cargo test --config profile.test.debug=0 -j 1 -p f
   --test symmetry_event -- --test-threads=1
 for test in saltation_bouncing_ball two_feet_exchange perturbation_routes_agree grazing_flagged \
   four_foot_landing parity_error_caught coupled_step_counter_stops_before_the_denied_step; do
-  e2e_assert_eq "event_$test" "$(awk -v t="$test" '$1=="test" && $2==t && $NF=="ok"{n++}END{print n+0}' "$E2E_LAST_STDOUT")" 1
+  # four_foot_landing prints its table, so its `ok` stands on a line of its own.
+  e2e_assert_eq "event_$test" "$(awk -v t="$test" '$1=="test"{own=($2==t)} own && $NF=="ok" &&
+    ($1=="test" || NF==1){n++; own=0} END{print n+0}' "$E2E_LAST_STDOUT")" 1
 done
 e2e_cmd --name no_trajectory_reduction -- cargo test --config profile.test.debug=0 -j 1 -p frob-control \
   --doc symmetry::event -- --test-threads=1

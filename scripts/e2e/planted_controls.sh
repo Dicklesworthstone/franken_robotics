@@ -21,40 +21,60 @@ set -euo pipefail
 # Pure build-free helpers (sourceable with FROB_E2E_LIB_ONLY=1 for self-test)
 # ---------------------------------------------------------------------------
 
-# Enumerate a converted crate's canonical defect ids and aliases from `src/planted.rs`.
-# Emits `<kind>\t<id>\t<target>` where kind is `id` or `alias`.
-_enumerate_planted_crate_catalog() {
-  local repo_root="$1" crate="$2"
-  python3 -B - "${repo_root}" "${crate}" <<'PY'
-import pathlib, re, sys
+# Both the trial runner and the product check must see the same ids and aliases.
+_planted_catalog() {
+  python3 -B - "$@" <<'PY'
+import os, pathlib, re, subprocess, sys
 
-root = pathlib.Path(sys.argv[1])
-crate = sys.argv[2]
-planted_rs = root / "crates" / crate / "src" / "planted.rs"
-if not planted_rs.is_file():
-    raise SystemExit(f"missing {planted_rs}")
-raw = planted_rs.read_text(encoding="utf-8")
-lines = []
-for line in raw.splitlines():
-    lines.append(re.sub(r"//.*", "", line))
-text = "\n".join(lines)
-# Extract quoted strings inside `Catalog::new(...)` or `Catalog { ... }`.
-m_cat = re.search(r"pub\s+const\s+CATALOG\s*:\s*Catalog\s*=(.*?);", text, re.S)
-if not m_cat:
-    raise SystemExit(f"CATALOG not found in {planted_rs}")
-body = m_cat.group(1)
-# Match tuple aliases ("a", "b")
-aliases = re.findall(r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', body)
-alias_keys = {a for a, _ in aliases}
-alias_vals = {b for _, b in aliases}
-# Extract ids slice (first `&[ ... ]`)
-m_ids = re.search(r"&\[(.*?)\]", body, re.S)
-ids = re.findall(r'"([^"]+)"', m_ids.group(1)) if m_ids else []
+crates = pathlib.Path(sys.argv[1]) / "crates"
+
+def catalog(path):
+    text = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
+    # Covers both Catalog::new(...) and frob-cert's Catalog { ... }.
+    declaration = re.search(r"pub\s+const\s+CATALOG\s*:\s*Catalog\s*=(.*?);", text, re.S)
+    if not declaration:
+        raise SystemExit(f"CATALOG not found in {path}")
+    body = declaration.group(1)
+    ids = re.search(r"&\[(.*?)\]", body, re.S)
+    if not ids:
+        raise SystemExit(f"missing ids in {path}")
+    aliases = re.findall(r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', body)
+    return re.findall(r'"([^"]+)"', ids.group(1)), aliases
+
+if sys.argv[2] == "--scan-binary":
+    binary = pathlib.Path(sys.argv[3]).resolve()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise SystemExit(f"expected an executable product binary: {binary}")
+    names = set()
+    for path in crates.glob("*/src/planted.rs"):
+        ids, aliases = catalog(path)
+        names.update(name.encode() for name in ids + [a for a, _ in aliases]
+                     if name.startswith(("nc-", "cx-")))
+    if not names:
+        raise SystemExit("no planted defect names to check")
+    # A Rust binary may store adjacent literals without delimiters. Look up
+    # complete catalog ids even in the middle of a longer strings record.
+    data = subprocess.check_output(["strings", "-a", str(binary)])
+    if not data.strip():
+        raise SystemExit(f"no strings read from {binary}")
+    hits = {name for name in names if name in data}
+    # Keep rejecting standalone numeric ids from older catalogs too.
+    hits.update(re.findall(rb"(?<![A-Za-z0-9_-])(?:nc|cx)-[0-9]{3,4}(?![A-Za-z0-9_-])", data))
+    for hit in sorted(hits):
+        print(hit.decode())
+    sys.exit(int(bool(hits)))
+
+ids, aliases = catalog(crates / sys.argv[2] / "src" / "planted.rs")
 for i in ids:
     print(f"id\t{i}\t{i}")
 for a, b in aliases:
     print(f"alias\t{a}\t{b}")
 PY
+}
+
+# Emit <kind>\t<id>\t<target> for one converted crate.
+_enumerate_planted_crate_catalog() {
+  _planted_catalog "$1" "$2"
 }
 
 # Classify one baseline+mutant process pair into RC2-43's outcome vocabulary:
@@ -74,17 +94,9 @@ _classify_planted_outcome() {
   fi
 }
 
-# Check `strings` output of a product binary for any planted `nc-<digits>` or `cx-<digits>` id.
-# Exits 0 if clean, 1 if any planted defect identifier is found.
+# A failed strings command must never be counted as a clean binary.
 _check_binary_strings_clean() {
-  local bin_path="$1"
-  local hits
-  hits="$(strings -n 6 "${bin_path}" 2>/dev/null | grep -E '(^|[^a-zA-Z0-9_-])(nc|cx)-[0-9]{3,4}([^a-zA-Z0-9_-]|$)' | head -n 5 || true)"
-  if [ -n "${hits}" ]; then
-    printf '%s\n' "${hits}"
-    return 1
-  fi
-  return 0
+  _planted_catalog "$2" --scan-binary "$1"
 }
 
 # Inspect `cargo tree -e features` text for forbidden `planted` or `conformance` features.
@@ -305,14 +317,14 @@ PY
   fi
 done
 
-if [ -n "${FROB_BIN:-}" ] && [ -x "${FROB_BIN}" ]; then
+if [ -n "${FROB_BIN:-}" ]; then
   _str_clean=1
-  if ! _check_binary_strings_clean "${FROB_BIN}" > "${E2E_WORK_DIR}/frob_bin_strings.hits"; then
+  if ! _check_binary_strings_clean "${FROB_BIN}" "${E2E_REPO_ROOT}" > "${E2E_WORK_DIR}/frob_bin_strings.hits"; then
     _str_clean=0
   fi
   e2e_assert_eq "frob_bin_strings_no_planted_ids" "${_str_clean}" "1" --gate "GATE-GAUNT-01"
 else
-  e2e_skip "frob_bin_strings" "FROB_BIN not provided or not executable; skipped binary strings scan"
+  e2e_skip "frob_bin_strings" "FROB_BIN not provided; skipped binary strings scan"
 fi
 
 # ---------------------------------------------------------------------------

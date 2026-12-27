@@ -105,6 +105,32 @@ LOGS_ROOT="${WORK}/logs"
 SCRATCH_ROOT="${WORK}/scratch"
 mkdir -p "${LOGS_ROOT}" "${SCRATCH_ROOT}"
 
+# Rust can concatenate a defect name with unrelated text on either side.
+# Exercise the scanner on bytes, including the three real registry names.
+printf 'sync-wait-ms\0nc-01oghn\0cx-placeholder\0' >"${WORK}/clean"
+chmod +x "${WORK}/clean"
+if _check_binary_strings_clean "${WORK}/clean" "${REPO_ROOT}"; then
+  ok "incidental substrings are not catalog ids"
+else
+  bad "clean bytes flagged as planted"
+fi
+for id in nc-omit-805 nc-key-in-required nc-append-990 nc-0464 cx-019; do
+  printf 'prefix%sother_text\0' "${id}" >"${WORK}/${id}"
+  chmod +x "${WORK}/${id}"
+  rc=0
+  hits="$(_check_binary_strings_clean "${WORK}/${id}" "${REPO_ROOT}")" || rc=$?
+  if [ "${rc}" = 1 ] && [ "${hits}" = "${id}" ]; then
+    ok "find embedded ${id}"
+  else
+    bad "embedded ${id} returned ${rc}, hits='${hits}'"
+  fi
+done
+if _check_binary_strings_clean "${WORK}/missing" "${REPO_ROOT}"; then
+  bad "unreadable binary declared clean"
+else
+  ok "unreadable binary fails the scan"
+fi
+
 rc=0
 E2E_LOGS_ROOT="${LOGS_ROOT}" E2E_SCRATCH_ROOT="${SCRATCH_ROOT}" \
   /bin/bash "${TARGET}" --dry-run >"${WORK}/dry.out" 2>"${WORK}/dry.err" || rc=$?

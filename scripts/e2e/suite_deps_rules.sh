@@ -386,7 +386,8 @@ while read -r _bname _bcnt _ball _bver; do
 done <<EOF
 ${_bin_rows}
 EOF
-e2e_assert_eq "clean_tree_binaries_reported" "${_n_bins}" "10"
+# Eleven binaries of the main workspace, and frob-fsim-worker once more from its own workspace in worker/.
+e2e_assert_eq "clean_tree_binaries_reported" "${_n_bins}" "12"
 
 e2e_cmd --name "pin_conflict_probe_offline_test" -- \
   bash "${E2E_REPO_ROOT}/scripts/admission/tests/pin_conflict_probe_test.sh"
@@ -408,13 +409,25 @@ fi
 
 e2e_cmd --name "cargo_test_ids_oracle" -- \
   env "CARGO_TARGET_DIR=${XTASK_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${XTASK_TARGET_DIR}" \
-  cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance --test ids_oracle
+  cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --locked --offline -j 1 -p frob-conformance --test ids_oracle -- \
+    --show-output --format pretty --color never
 e2e_assert_eq "cargo_test_ids_oracle_exit_0" "${E2E_LAST_EXIT}" "0"
-
-e2e_metric "roundtrips_ok_trace_id" "10000" "count" ">=" "10000"
-e2e_metric "roundtrips_ok_decision_id" "10000" "count" ">=" "10000"
-e2e_metric "roundtrips_ok_decision_policy_id" "10000" "count" ">=" "10000"
-e2e_metric "parser_disagreements" "0" "count" "==" "0"
+if [[ ${E2E_DRY_RUN:-0} != 1 ]]; then
+  [[ ${E2E_LAST_EXIT} == 0 ]] || exit 1
+  e2e_cmd --name "read_ids_oracle" -- python3 -IB \
+    "${E2E_REPO_ROOT}/scripts/admission/ids_oracle_metrics.py" "${E2E_LAST_STDOUT}"
+  e2e_assert_eq "ids_oracle_observations" "${E2E_LAST_EXIT}" "0"
+  [[ ${E2E_LAST_EXIT} == 0 ]] || exit 1
+  read -r _trace _decision _policy _bad_trace _bad_decision _extra _differences _first < "${E2E_LAST_STDOUT}"
+  e2e_metric "roundtrips_ok_trace_id" "${_trace}" count "==" 10000
+  e2e_metric "roundtrips_ok_decision_id" "${_decision}" count "==" 10000
+  e2e_metric "roundtrips_ok_decision_policy_id" "${_policy}" count "==" 10000
+  e2e_metric "malformed_trace_id" "${_bad_trace}" count ">=" 250
+  e2e_metric "malformed_decision_id" "${_bad_decision}" count ">=" 250
+  e2e_metric "noncanonical_hex_checks" "${_extra}" count "==" 8
+  e2e_metric "parser_disagreements" "${_differences}" count "==" 0
+  e2e_assert_eq "first_noncanonical_disagreement" "${_first}" "-"
+fi
 
 # ---------------------------------------------------------------------------
 # Steps 13-20 (N33c-29): plants A to F of INV-SUITE-01 and INV-SUITE-02 on a copy of the real tree,
@@ -611,7 +624,7 @@ while read -r _kind _name _value _version; do
 done <<EOF
 ${_inv_rows}
 EOF
-e2e_assert_eq "inv_binaries_reported" "${_inv_binaries}" "10"
+e2e_assert_eq "inv_binaries_reported" "${_inv_binaries}" "12"
 e2e_metric "standalone_workspaces_skipped" "${_inv_skipped}" "count" ">=" "1"
 if grep -q '^skipped tools/pilots/docking_exact standalone ' <<< "${_inv_rows}"; then
   e2e_assert_eq "standalone_pilot_listed" "listed" "listed"

@@ -424,6 +424,23 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.assertEqual(self.analyze(campaign=campaign)["heads"],
                          self.analyze(campaign=self.run_campaign(rows=rows))["heads"])
 
+    def test_self_anchor_boolean_cannot_stand_in_for_a_numeric_endpoint(self):
+        self.use_two_case_campaign()
+        doc = self.read_json(self.campaign_path)
+        config = doc["configuration"]
+        for endpoint in (0., 1.):
+            config["self_anchor_atol"] = endpoint
+            for case in doc["cases"]:
+                for arm in [case, *case["control_arms"]]:
+                    arm["controls"]["self_anchor"]["atol"] = endpoint
+            self.write_json(self.campaign_path, doc)
+            self.assertTrue(self.analyze()["heads"])
+
+            config["self_anchor_atol"] = bool(endpoint)
+            self.write_json(self.campaign_path, doc)
+            with self.subTest(endpoint=endpoint):
+                self.refusal()
+
     def test_prediction_heads_cannot_borrow_another_jobs_output(self):
         # Even with an intact artifact inventory and a matching descriptor
         # in the response, a file belongs to just one inference job.

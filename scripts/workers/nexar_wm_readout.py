@@ -17,12 +17,16 @@ try:
     from .nexar_wm_activation import ActivationError, _bit_equal, _tolerance
     from .nexar_wm_factors import MAX_FEATURES, MAX_TARGETS
     from .nexar_wm_fit import FitError, _manifest
-    from .nexar_wm_interventions import ExperimentError, _DIGEST, _tap_name, _validate_description
+    from .nexar_wm_interventions import (
+        ExperimentError, _DIGEST, _tap_name, _validate_description, _within_baseline_tolerance,
+    )
 except ImportError:
     from nexar_wm_activation import ActivationError, _bit_equal, _tolerance
     from nexar_wm_factors import MAX_FEATURES, MAX_TARGETS
     from nexar_wm_fit import FitError, _manifest
-    from nexar_wm_interventions import ExperimentError, _DIGEST, _tap_name, _validate_description
+    from nexar_wm_interventions import (
+        ExperimentError, _DIGEST, _tap_name, _validate_description, _within_baseline_tolerance,
+    )
 
 
 SCHEMA = "frob.wm.readout-checks/1"
@@ -251,8 +255,10 @@ def _collect(captured, readout, fitted, campaign, rows, cases, selected, observa
                 raise ReadoutError("zero-edit readout differs from baseline")
             del observed
             observed = response_tap(anchor.get("response"), "infer-edit")
-            if (anchor.get("allclose") is not True or anchor.get("atol") != atol or anchor.get("rtol") != rtol
-                    or not np.allclose(observed, baseline, atol=atol, rtol=rtol)):
+            if (anchor.get("allclose") is not True
+                    or _tolerance(anchor.get("atol"), "self-anchor atol") != atol
+                    or _tolerance(anchor.get("rtol"), "self-anchor rtol") != rtol
+                    or not _within_baseline_tolerance(observed, baseline, atol, rtol, np)):
                 raise ReadoutError("self-anchor readout differs from baseline")
             del observed
             observed = response_tap(observation.get("response"), "infer-edit")
@@ -303,12 +309,15 @@ def collect_readout_data(captured, readout, fitted, campaign, rows, cases, selec
     The caller must recheck all consumed bundle bytes and lineage before
     publication, just as it does for the original capture and campaign.
     """
-    if checkpoint is None:
-        checkpoint = lambda: None
-    if not callable(checkpoint):
+    if checkpoint is not None and not callable(checkpoint):
         raise ReadoutError("checkpoint must be callable or absent")
+
+    def check():
+        if checkpoint is not None:
+            checkpoint()
+
     try:
-        return _collect(captured, readout, fitted, campaign, rows, cases, selected, observations, split_role, checkpoint)
+        return _collect(captured, readout, fitted, campaign, rows, cases, selected, observations, split_role, check)
     except (ActivationError, FitError, ExperimentError) as error:
         raise ReadoutError(str(error)) from None
     except (KeyError, TypeError, IndexError, OverflowError, FloatingPointError, MemoryError):

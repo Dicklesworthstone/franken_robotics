@@ -9,6 +9,7 @@ authorization. It reports observations, not a scientific causal verdict.
 
 import argparse
 from copy import deepcopy
+from fractions import Fraction
 from functools import lru_cache
 import json
 import math
@@ -508,6 +509,42 @@ def _response_arrays(read_array, response, heads, read_taps, np):
     return arrays, descriptors
 
 
+def _within_baseline_tolerance(actual, baseline, atol, rtol, np):
+    """Compare in binary64 with the baseline as the relative reference."""
+    if actual.shape != baseline.shape or actual.dtype != baseline.dtype:
+        return False
+    # NumPy can round a Python tolerance to the prediction's float32 dtype.
+    # Bound the temporary arrays even for a full activation tensor.
+    chunks = np.nditer(
+        (actual, baseline), flags=["external_loop", "buffered", "zerosize_ok"],
+        op_dtypes=[np.float64, np.float64], buffersize=65536,
+    )
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for observed, reference in chunks:
+            if not (np.isfinite(observed).all() and np.isfinite(reference).all()):
+                return False
+            difference = np.abs(observed - reference)
+            limit = atol + rtol * np.abs(reference)
+            # The subtraction and the two tolerance operations each round.
+            # Allow for those roundings, including subnormals, before deciding
+            # on a float comparison. Only the boundary needs exact arithmetic.
+            gap = difference - limit
+            error = 4 * (math.ulp(1.) * np.maximum(difference, limit) + math.ulp(0.))
+            if np.any(gap > error):
+                return False
+            # Standalone tolerances can overflow even for two finite inputs.
+            # In particular, inf <= inf is not proof of agreement.
+            uncertain = (observed != reference) & ((np.abs(gap) <= error) | ~np.isfinite(gap))
+            if uncertain.any():
+                absolute, relative = Fraction(atol), Fraction(rtol)
+                for index in np.flatnonzero(uncertain):
+                    before = Fraction(float(reference[index]))
+                    after = Fraction(float(observed[index]))
+                    if abs(after - before) > absolute + relative * abs(before):
+                        return False
+    return True
+
+
 def _compare_control(baseline, observed, np, *, exact, atol, rtol):
     if baseline.keys() != observed.keys():
         raise ExperimentError("control outputs differ from baseline outputs")
@@ -518,10 +555,7 @@ def _compare_control(baseline, observed, np, *, exact, atol, rtol):
         if exact:
             agrees = expected.tobytes(order="C") == actual.tobytes(order="C")
         else:
-            with np.errstate(over="ignore", invalid="ignore"):
-                # NumPy scales rtol by the second operand. The same baseline
-                # is the reference when analysis rechecks the retained arrays.
-                agrees = bool(np.allclose(actual, expected, atol=atol, rtol=rtol))
+            agrees = _within_baseline_tolerance(actual, expected, atol, rtol, np)
         if not agrees:
             kind = "zero-edit" if exact else "self-anchor"
             raise ExperimentError(kind + " control changed the forward pass")

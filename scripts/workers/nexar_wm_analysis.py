@@ -38,6 +38,7 @@ try:
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
         MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description, _validate_frames,
+        _within_baseline_tolerance,
     )
 except ImportError:
     from nexar_wm_activation import ActivationError, collect_activation_data
@@ -57,6 +58,7 @@ except ImportError:
         CAMPAIGN_SCHEMA, MARK_SCHEMA, MAX_CAMPAIGN_ARRAYS, MAX_CAMPAIGN_FORWARDS, MAX_CASES,
         ExperimentError, _DIGEST, _FILE, _alphas, _authorization, _edit_digest, _input_descriptor,
         MAX_OUTPUT_QUOTA_BYTES, _lineage, _mark_set, _tap_name, _validate_description, _validate_frames,
+        _within_baseline_tolerance,
     )
 
 
@@ -715,9 +717,10 @@ def _controls(campaign, controls, baseline, name, declaration, config):
         raise AnalysisError("zero-edit prediction differs from baseline")
     actual = _head(campaign, anchor.get("response"), name, declaration)
     atol, rtol = anchor.get("atol"), anchor.get("rtol")
-    if any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1 for value in (atol, rtol)):
+    configured = config.get("self_anchor_atol"), config.get("self_anchor_rtol")
+    if any(type(value) not in (int, float) or not 0 <= value <= 1 for value in (atol, rtol, *configured)):
         raise AnalysisError("invalid self-anchor tolerances")
-    if atol != config.get("self_anchor_atol") or rtol != config.get("self_anchor_rtol") or actual.dtype != baseline.dtype or not np.allclose(actual, baseline, atol=atol, rtol=rtol):
+    if (atol, rtol) != configured or not _within_baseline_tolerance(actual, baseline, atol, rtol, np):
         raise AnalysisError("self-anchor prediction differs from baseline")
 
 

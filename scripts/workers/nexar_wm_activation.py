@@ -15,9 +15,9 @@ import math
 import numpy as np
 
 try:
-    from .nexar_wm_interventions import _edit_digest
+    from .nexar_wm_interventions import _edit_digest, _within_baseline_tolerance
 except ImportError:
-    from nexar_wm_interventions import _edit_digest
+    from nexar_wm_interventions import _edit_digest, _within_baseline_tolerance
 
 
 SCHEMA = "frob.wm.activation-checks/1"
@@ -37,7 +37,7 @@ def _bit_equal(left, right):
 
 
 def _tolerance(value, label):
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
+    if type(value) not in (int, float) or not 0 <= value <= 1:
         raise ActivationError(label + " must be finite and within zero and one")
     return float(value)
 
@@ -368,9 +368,10 @@ def _collect(captured, fitted, campaign, rows, cases, selected, observations,
                 raise ActivationError("zero-edit activation differs from baseline")
             self_tap, _ = response_tap(self_anchor.get("response"), "infer-edit")
             receipt(self_anchor["response"], 1., {**inputs, "anchor": baseline_descriptor})
-            if (self_anchor.get("allclose") is not True or self_anchor.get("atol") != self_atol
-                    or self_anchor.get("rtol") != self_rtol
-                    or not np.allclose(self_tap, baseline, atol=self_atol, rtol=self_rtol)):
+            if (self_anchor.get("allclose") is not True
+                    or _tolerance(self_anchor.get("atol"), "self-anchor atol") != self_atol
+                    or _tolerance(self_anchor.get("rtol"), "self-anchor rtol") != self_rtol
+                    or not _within_baseline_tolerance(self_tap, baseline, self_atol, self_rtol, np)):
                 raise ActivationError("self-anchor activation differs from baseline")
             observed, _ = response_tap(observation.get("response"), "infer-edit")
             receipt(observation["response"], alpha, inputs)

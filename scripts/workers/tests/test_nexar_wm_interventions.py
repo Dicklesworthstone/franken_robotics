@@ -724,6 +724,76 @@ class InterventionRunnerTests(unittest.TestCase):
                         self.assertTrue(self.client.instances[-1].closed)
                         self.assertEqual((args["out_dir"] / "report.json").exists(), accepted)
 
+    def test_standalone_anchor_compares_finite_values_when_both_sides_overflow(self):
+        stage = self.client.stage_array
+        for observed, accepted in ((-1e308, True), (-1.5e308, False)):
+            def vary_tap(client, name, value, anchor=observed):
+                if name in ("baseline.downstream.npy", "zero_edit.downstream.npy"):
+                    value = np.array([[1e308, 0.]])
+                elif name == "self_anchor.downstream.npy":
+                    value = np.array([[anchor, 0.]])
+                return stage(client, name, value)
+
+            args = self.kwargs(alphas=[1.], self_anchor_atol=0., self_anchor_rtol=2.)
+            with self.subTest(observed=observed), patch.object(self.client, "stage_array", vary_tap):
+                if accepted:
+                    self.assertEqual(len(experiment.run_experiment(**args)["observations"]), 1)
+                else:
+                    with self.assertRaisesRegex(experiment.ExperimentError, "self-anchor control"):
+                        experiment.run_experiment(**args)
+                    jobs = [call["job_id"] for call in self.client.instances[-1].calls]
+                    self.assertIn("self_anchor", jobs)
+                    self.assertFalse(any(job.startswith("dose_") for job in jobs))
+                self.assertTrue(self.client.instances[-1].closed)
+                self.assertEqual((args["out_dir"] / "report.json").exists(), accepted)
+
+    def test_float32_campaign_does_not_round_tolerance_to_the_prediction_dtype(self):
+        stage = self.client.stage_array
+        for base, anchor, atol, rtol, accepted in (
+            (1., 1. + 2**-23, 2**-23, 0., True),
+            (1., 1. + 2**-23, 1.19209286e-7, 0., False),
+            (2.7939677e-9, -7.2060353e-9, 1e-8, 1e-6, False),
+        ):
+            def float32_speed(client, name, value, before=base, after=anchor):
+                if not name.endswith(".head.speed.npy"):
+                    return stage(client, name, value)
+                path = client.scratch / name
+                speed = after if name == "p00_self.head.speed.npy" else before
+                with path.open("xb") as handle:
+                    np.save(handle, np.asarray(speed, dtype="<f4"), allow_pickle=False)
+                return {"name": name, "blake3": experiment.hash_file(path)}
+
+            args = self.campaign_kwargs(alphas=[1.], self_anchor_atol=atol, self_anchor_rtol=rtol)
+            with self.subTest(atol=atol), patch.object(self.client, "stage_array", float32_speed):
+                if accepted:
+                    self.assertEqual(len(experiment.run_campaign(**args)["measurements"]), 4)
+                else:
+                    with self.assertRaisesRegex(experiment.ExperimentError, "self-anchor control"):
+                        experiment.run_campaign(**args)
+                    jobs = [call["job_id"] for call in self.client.instances[-1].calls]
+                    self.assertIn("p00_self", jobs)
+                    self.assertFalse(any("_d" in job for job in jobs))
+                self.assertTrue(self.client.instances[-1].closed)
+                self.assertEqual((args["out_dir"] / "report.json").exists(), accepted)
+
+    def test_rounded_self_anchor_boundary_keeps_the_exact_inequality(self):
+        largest = np.finfo(np.float64).max
+        smallest = np.finfo(np.float64).smallest_subnormal
+        for base, at, rt, inside, outside in (
+            (largest, 0., 1., 0., -1.),
+            (smallest, 0., 1.5, 0., -smallest),
+            (smallest, .5, .5, .5, -.5),
+        ):
+            with self.subTest(base=base, atol=at, rtol=rt):
+                before = {"head": np.asarray(base)}
+                experiment._compare_control(
+                    before, {"head": np.asarray(inside)}, np, exact=False, atol=at, rtol=rt,
+                )
+                with self.assertRaisesRegex(experiment.ExperimentError, "self-anchor control"):
+                    experiment._compare_control(
+                        before, {"head": np.asarray(outside)}, np, exact=False, atol=at, rtol=rt,
+                    )
+
     def test_campaign_tolerance_bounds_precede_worker_start(self):
         for key in ("self_anchor_atol", "self_anchor_rtol"):
             for invalid in (True, -1e-8, np.nextafter(1., 2.).item(), 2., float("nan"), float("inf")):

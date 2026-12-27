@@ -412,7 +412,7 @@ function under(root, path) {
   return leaf && leaf !== '..' && !leaf.startsWith(`..${sep}`) && !isAbsolute(leaf);
 }
 
-async function serveFile(response, method, path, siteRoot) {
+export async function serveFile(response, method, path, siteRoot) {
   const urlPath = !siteRoot && path === '/' ? '/viewer/index.html' : path;
   const mount = siteRoot ? ['/', siteRoot] : [...mounts].find(([prefix]) => urlPath.startsWith(prefix));
   if (!mount) throw new RequestError(404, 'file not found');
@@ -438,7 +438,12 @@ async function serveFile(response, method, path, siteRoot) {
     'X-Content-Type-Options': 'nosniff',
   });
   if (method === 'HEAD') response.end();
-  else createReadStream(canonicalFile).on('error', () => response.destroy()).pipe(response);
+  else {
+    const stream = createReadStream(canonicalFile);
+    stream.on('error', () => response.destroy());
+    response.once('close', () => stream.destroy());
+    stream.pipe(response);
+  }
 }
 
 function readPath(request) {

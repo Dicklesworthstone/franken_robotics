@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EyeTrajectoryWindows, replayReference, selectSafetyWorld, writeCalibratedRecording } from './capture_eye_trajectory.mjs';
+import { EyeTrajectoryWindows, replayReference, selectSafetyWorld, watchRuntimeErrors, writeCalibratedRecording } from './capture_eye_trajectory.mjs';
+import { serve as serveQuantization } from './verify_badas_quantization.mjs';
 
 const frame = Buffer.alloc(256 * 256 * 3, 12).toString('base64');
 function sample(index, props = {}) {
@@ -375,4 +376,58 @@ test('world training accepts only a matching original RGB sample with a complete
     assert.throws(() => selectSafetyWorld(new URL('http://localhost/?'+query),'g1-01'), /requires/);
   }
   assert.throws(() => selectSafetyWorld(url,''), /requires/);
+});
+
+test('watchRuntimeErrors surfaces both stats.error and stats.checkpointError and respects accepting flag', async () => {
+  const seen = [];
+  const fakePage = (stats) => ({
+    async waitForFunction(fn) {
+      const prev = globalThis.window;
+      globalThis.window = { __KITCHEN_DEMO__: { getStats: () => stats } };
+      try {
+        const val = fn();
+        return { async jsonValue() { return val; } };
+      } finally {
+        if (prev === undefined) delete globalThis.window;
+        else globalThis.window = prev;
+      }
+    },
+  });
+
+  await watchRuntimeErrors(fakePage({ error: 'fatal sim error', checkpointError: null }), 1000, () => true, e => seen.push(e.message));
+  await watchRuntimeErrors(fakePage({ error: null, checkpointError: 'BADAS device lost' }), 1000, () => true, e => seen.push(e.message));
+  await watchRuntimeErrors(fakePage({ error: 'late error after stop', checkpointError: null }), 1000, () => false, e => seen.push(e.message));
+  assert.deepEqual(seen, ['fatal sim error', 'BADAS device lost']);
+});
+
+test('verify_badas_quantization serve excludes 404s from transfers and survives mid-stream errors without throwing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'badas-quant-serve-'));
+  const okPath = join(dir, 'ok.bin');
+  writeFileSync(okPath, Buffer.alloc(1024, 7));
+  const transfers = [];
+  const server = serveQuantization({ candidate: dir }, transfers);
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    const miss = await fetch(`${base}/candidate/missing.bin`);
+    assert.equal(miss.status, 404);
+    await miss.arrayBuffer();
+    assert.deepEqual(transfers, []);
+
+    const hit = await fetch(`${base}/candidate/ok.bin`);
+    assert.equal(hit.status, 200);
+    const body = new Uint8Array(await hit.arrayBuffer());
+    assert.equal(body.byteLength, 1024);
+    assert.deepEqual(transfers, [{ root: 'candidate', url: 'ok.bin', bytes: 1024 }]);
+
+    // Directory target fails on read after stream opens; must return 404 cleanly without polluting transfers.
+    mkdirSync(join(dir, 'dir_entry'));
+    const dirRes = await fetch(`${base}/candidate/dir_entry`);
+    assert.equal(dirRes.status, 404);
+    await dirRes.arrayBuffer();
+    assert.equal(transfers.length, 1);
+  } finally {
+    server.close();
+  }
 });

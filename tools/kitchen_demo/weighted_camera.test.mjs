@@ -224,3 +224,37 @@ test('research camera windows stay isolated through reselects, late frames and t
     assert.deepEqual(handedOver.prediction.latent_summary, refocused.prediction.latent_summary);
     await next.close();
   });
+
+test('serveFile destroys its ReadStream when a client aborts mid-transfer', { timeout: 15_000 }, async t => {
+  const { Writable } = await import('node:stream');
+  const { serveFile } = await import('./server.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'kitchen-serve-abort-'));
+  t.after(() => rm(dir, { recursive: true }));
+  await writeFile(join(dir, 'big.bin'), Buffer.alloc(512 * 1024, 0x5a));
+
+  let pipedStream = null;
+  let headStatus = null;
+  const fakeRes = new Writable({
+    highWaterMark: 16 * 1024,
+    write(_chunk, _enc, cb) {
+      // Hold backpressure on first chunk so the ReadStream stays open until close fires.
+      if (!fakeRes._stalled) {
+        fakeRes._stalled = true;
+        fakeRes._release = cb;
+        return;
+      }
+      cb();
+    },
+  });
+  fakeRes.writeHead = (status) => { headStatus = status; };
+  fakeRes.on('pipe', src => { pipedStream = src; });
+
+  await serveFile(fakeRes, 'GET', '/big.bin', dir);
+  assert.equal(headStatus, 200);
+  assert.ok(pipedStream, 'expected serveFile to pipe a ReadStream');
+  const closedP = once(pipedStream, 'close');
+  // Simulate early client socket abort.
+  fakeRes.emit('close');
+  await closedP;
+  assert.equal(pipedStream.destroyed, true);
+});

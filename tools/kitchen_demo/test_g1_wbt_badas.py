@@ -49,6 +49,17 @@ class WindowCutterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.cut_windows(1000, first_anchor_s=Fraction(1))  # its first input would precede the episode
 
+    def test_episode_windows_rejects_misaligned_and_negative_timestamps(self):
+        key = f"videos/{g.VIDEO}/from_timestamp"
+        for k in (0, 1, 10, 300):
+            ep = {"episode_index": 0, "length": 253, key: k / g.FPS}
+            wins = list(g.episode_windows(ep))
+            self.assertEqual(len(wins), 1)
+            self.assertEqual(wins[0]["video_frames"][0], k + wins[0]["frames"][0])
+        for bad in (0.5 / g.FPS, 1.016333, 10.1 / g.FPS, -1 / g.FPS, float("nan"), float("inf"), True):
+            with self.subTest(from_timestamp=bad), self.assertRaises(ValueError):
+                list(g.episode_windows({"episode_index": 0, "length": 253, key: bad}))
+
 
 class LabelTests(unittest.TestCase):
     def test_constant_twist_labels_are_exact_on_the_frame_grid(self):

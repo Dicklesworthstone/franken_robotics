@@ -11,6 +11,7 @@ capture, score and report refuse a plan whose bytes no longer match --plan-sha25
 
 import argparse
 import hashlib
+import itertools
 import json
 import subprocess
 import sys
@@ -110,6 +111,13 @@ def cells(plan):
     seeds = plan["selection"].get("seeds") or [None]
     return [(a["name"], robot, seed, f"{a['name']}.{robot['robot_id']}" + ("" if seed is None else f".s{seed}"))
             for a in plan["selection"]["arms"] for robot in plan["selection"]["robots"] for seed in seeds]
+
+
+def next_partial_capture(directory, stem):
+    for index in itertools.count():
+        candidate = Path(directory) / f"{stem}.capture.partial.{index}.jsonl"
+        if not candidate.exists():
+            return candidate
 
 
 def capture_command(plan, arm_name, robot, url, out, timeout_s, script=HERE / "capture_eye_trajectory.mjs", seed=None):
@@ -265,24 +273,37 @@ def main():
                 if args.robot and robot["archetype"] not in args.robot or args.arm and name not in args.arm:
                     continue
                 out = args.dir / f"{stem}.capture.jsonl"
-                if out.exists() or any(e["stem"] == stem for e in read_jsonl(exclusions_path)):
+                expected = arm(plan, name)["windows_per_robot"]
+                if any(e["stem"] == stem for e in read_jsonl(exclusions_path)):
                     print(json.dumps({"step": "capture", "stem": stem, "skipped": "already captured or excluded"}),
                           flush=True)
                     continue
-                command = capture_command(plan, name, robot, args.url, out, args.timeout_s, args.capture_script, seed)
+                if out.exists():
+                    actual = len(read_jsonl(out))
+                    require(actual == expected,
+                            f"{out} has {actual} windows, expected {expected}; incomplete capture cannot be skipped")
+                    print(json.dumps({"step": "capture", "stem": stem, "skipped": "already captured or excluded"}),
+                          flush=True)
+                    continue
+                partial = next_partial_capture(args.dir, stem)
+                command = capture_command(plan, name, robot, args.url, partial, args.timeout_s, args.capture_script, seed)
                 print(json.dumps({"step": "capture", "arm": name, "robot": robot["robot_id"], "seed": seed,
                                   "command": command, "capture_script_sha256": sha256(args.capture_script)}), flush=True)
                 result = subprocess.run(command, capture_output=True, text=True, timeout=args.timeout_s + 120)
                 sys.stdout.write(result.stdout)
                 sys.stderr.write(result.stderr)
                 if result.returncode and seed is not None and "Excluded patrol seed" in result.stderr:
-                    require(not out.exists(), f"{out} was written by an excluded start")
+                    require(not partial.exists(), f"{partial} was written by an excluded start")
                     with exclusions_path.open("a") as log:
                         log.write(json.dumps({"arm": name, "robot_id": robot["robot_id"], "seed": seed, "stem": stem,
                                               "reason": result.stderr.strip()[-400:]}) + "\n")
                     continue
                 if result.returncode:
                     raise subprocess.CalledProcessError(result.returncode, command, result.stdout, result.stderr)
+                require(partial.exists(), f"{partial} was not written by capture")
+                actual = len(read_jsonl(partial))
+                require(actual == expected, f"{partial} has {actual} windows, expected {expected}")
+                partial.rename(out)
             return
         if args.command == "score":
             for name, robot, seed, stem in cells(plan):
@@ -297,11 +318,13 @@ def main():
                     command = [args.python, str(HERE / "score_eye_trajectory.py"), "--model-dir", str(args.model_dir),
                                "--device", args.device, "--scratch-dir", str(args.dir), str(chunk)]
                     print(json.dumps({"step": "score", "chunk": str(chunk)}), flush=True)
-                    result = subprocess.run(command, check=True, capture_output=True, timeout=3600)
+                    result = subprocess.run(command, capture_output=True, timeout=3600)
+                    sys.stderr.write(result.stderr.decode(errors="replace"))
+                    if result.returncode:
+                        raise subprocess.CalledProcessError(result.returncode, command, result.stdout, result.stderr)
                     partial = out.with_suffix(".partial")
                     partial.write_bytes(result.stdout)
                     partial.rename(out)
-                    sys.stderr.write(result.stderr.decode(errors="replace"))
             return
         planned_stems: dict[str, list[str]] = {}
         for name, _robot, _seed, stem in cells(plan):

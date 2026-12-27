@@ -232,20 +232,29 @@ async function clipsFor(path, saved, patrol) {
 }
 
 // Serve only the worker code, its runtime and the two model directories.
-function serve(dirs, transfers) {
+export function serve(dirs, transfers) {
   return createServer((req, res) => {
     if (req.url === '/') return res.end('<!doctype html><link rel="icon" href="data:,"><title>BADAS numerical comparison</title>');
     const match = /^\/(worker\/badas-runtime|worker|source|candidate)\/([a-zA-Z0-9_-][a-zA-Z0-9_.-]*)$/.exec(req.url);
     if (!match || !Object.hasOwn(dirs, match[1])) return res.writeHead(404).end();
     res.setHeader('Content-Type', match[2].endsWith('.mjs') ? 'text/javascript' : 'application/octet-stream');
     const stream = createReadStream(join(dirs[match[1]], match[2]), {highWaterMark: 1024 ** 2});
+    let errored = false;
     if (match[1] === 'source' || match[1] === 'candidate') {
       // Count actual response bodies independently of worker progress. An
       // HTTP cache hit must not mask a broken Cache Storage repair.
       res.setHeader('Cache-Control', 'no-store');
-      res.on('finish', () => transfers.push({root: match[1], url: match[2], bytes: stream.bytesRead}));
+      res.on('finish', () => {
+        if (!errored && res.statusCode === 200) {
+          transfers.push({root: match[1], url: match[2], bytes: stream.bytesRead});
+        }
+      });
     }
-    stream.on('error', () => res.writeHead(404).end()).pipe(res);
+    stream.on('error', () => {
+      errored = true;
+      if (res.headersSent) res.destroy();
+      else res.writeHead(404).end();
+    }).pipe(res);
     res.on('close', () => stream.destroy());
   });
 }

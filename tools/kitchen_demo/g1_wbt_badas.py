@@ -162,7 +162,12 @@ def decode(video, frames, width=WIDTH, height=HEIGHT, fps=FPS, timeout_s=600):
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2",
                "-ss", f"{max(first - .5, 0) / fps:.6f}", "-i", str(video), "-frames:v", str(last - first + 1),
                "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-    raw = subprocess.run(command, check=True, capture_output=True, timeout=timeout_s).stdout
+    proc = subprocess.run(command, capture_output=True, timeout=timeout_s)
+    if proc.returncode:
+        if proc.stderr:
+            sys.stderr.write(proc.stderr.decode(errors="replace"))
+        raise subprocess.CalledProcessError(proc.returncode, command, proc.stdout, proc.stderr)
+    raw = proc.stdout
     size = width * height * 3
     require(len(raw) == size * (last - first + 1), f"decoded {len(raw) // size} of {last - first + 1} frames from {video}")
     span = np.frombuffer(raw, dtype=np.uint8).reshape(-1, height, width, 3)
@@ -209,11 +214,15 @@ def file_sha256(path):
 
 
 def episode_windows(episode):
-    start = Fraction(episode[f"videos/{VIDEO}/from_timestamp"]).limit_denominator(FPS)
-    require(start * FPS == int(start * FPS), "episode video start is not on a frame")
+    raw = episode[f"videos/{VIDEO}/from_timestamp"]
+    require(isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw) and raw >= 0,
+            "episode video start is not a non-negative finite timestamp")
+    frames_f = raw * FPS
+    start_frame = round(frames_f)
+    require(abs(frames_f - start_frame) < 1e-4, "episode video start is not on a frame")
     for w in cut_windows(episode["length"]):
         yield {"episode_index": episode["episode_index"], "anchor_s": w["anchor_s"], "frames": w["frames"],
-               "video_frames": [int(start * FPS) + f for f in w["frames"]]}
+               "video_frames": [start_frame + f for f in w["frames"]]}
 
 
 def make_plan(root, repo, revision, video_files, sha_of_files=True):

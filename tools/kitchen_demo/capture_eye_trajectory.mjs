@@ -336,6 +336,20 @@ export function selectSafetyWorld(url, robotId) {
   }
 }
 
+export function watchRuntimeErrors(page, timeout, isAccepting, onError) {
+  return page.waitForFunction(
+    () => {
+      const stats = window.__KITCHEN_DEMO__?.getStats();
+      return stats?.error || stats?.checkpointError || false;
+    },
+    undefined,
+    { timeout },
+  )
+    .then(handle => handle.jsonValue())
+    .then(message => { if (isAccepting()) onError(new Error(String(message))); })
+    .catch(error => { if (isAccepting()) onError(error); });
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -484,19 +498,18 @@ async function main() {
     await page.waitForFunction(
       () => {
         const stats = window.__KITCHEN_DEMO__?.getStats();
-        return stats?.error || stats?.renderReady;
+        return stats?.error || stats?.checkpointError || stats?.renderReady;
       },
       undefined,
       { timeout },
     );
-    const startupError = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats().error);
+    const startupError = await page.evaluate(() => {
+      const stats = window.__KITCHEN_DEMO__.getStats();
+      return stats.error || stats.checkpointError || null;
+    });
     if (startupError) throw new Error('Kitchen initialization failed: ' + startupError);
-    // A later loss of foot support can halt the sim with no further exposure callbacks.
-    if (speedSource === 'odometry') {
-      void page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().error, undefined, {timeout})
-        .then(handle => handle.jsonValue()).then(message => rejectDone(new Error(String(message))))
-        .catch(error => { if (accepting) rejectDone(error); });
-    }
+    // Any post-startup fatal simulation or BADAS checkpoint error stops exposures across all speed modes.
+    void watchRuntimeErrors(page, timeout, () => accepting, rejectDone);
     if (values['world-safety'] || (speedSource === 'odometry' && values['robot-id'])) {
       await page.evaluate(async ({id, safety}) => {
         const kitchen = window.__KITCHEN_DEMO__;

@@ -229,3 +229,60 @@ class SeededFamilyTests(unittest.TestCase):
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertIn("badas_baseline_batch:", proc.stderr)
                     self.assertFalse(out.exists())
+
+    def test_capture_uses_atomic_partial_and_refuses_truncated_existing_capture(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            plan_doc = plan(robots=["optimus"], arms=[("observe", 2)], seeds=[1])
+            plan_path = root / "plan.json"
+            plan_bytes = json.dumps(plan_doc).encode("utf-8")
+            plan_path.write_bytes(plan_bytes)
+            plan_sha = hashlib.sha256(plan_bytes).hexdigest()
+
+            stub = root / "stub_capture.mjs"
+            marker = root / "attempt.txt"
+            stub.write_text(
+                "import { readFileSync, writeFileSync } from 'node:fs';\n"
+                "const args = process.argv.slice(2);\n"
+                "const out = args[args.indexOf('--out') + 1];\n"
+                f"const attempt = Number(readFileSync({json.dumps(str(marker))}, 'utf8').trim());\n"
+                "if (attempt === 1) {\n"
+                "  writeFileSync(out, JSON.stringify({clip: 1}) + '\\n');\n"
+                "  process.stderr.write('simulated mid-capture timeout\\n');\n"
+                "  process.exit(1);\n"
+                "}\n"
+                "writeFileSync(out, JSON.stringify({clip: 1}) + '\\n' + JSON.stringify({clip: 2}) + '\\n');\n",
+                encoding="utf-8",
+            )
+            marker.write_text("1", encoding="utf-8")
+            cmd = [
+                sys.executable, str(Path(batch.__file__)), "capture",
+                "--plan", str(plan_path), "--plan-sha256", plan_sha,
+                "--url", "http://127.0.0.1:18911/kitchen/", "--dir", str(root),
+                "--capture-script", str(stub), "--timeout-s", "30",
+            ]
+            # Attempt 1 fails mid-capture: must NOT promote partial file to final .capture.jsonl.
+            first = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            self.assertNotEqual(first.returncode, 0)
+            self.assertIn("simulated mid-capture timeout", first.stderr)
+            final_capture = root / "observe.optimus-01.s1.capture.jsonl"
+            self.assertFalse(final_capture.exists())
+            self.assertTrue((root / "observe.optimus-01.s1.capture.partial.0.jsonl").exists())
+
+            # Attempt 2 succeeds: must not skip, writes all 2 windows via new partial, and promotes atomically.
+            marker.write_text("2", encoding="utf-8")
+            second = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            self.assertTrue(final_capture.exists())
+            self.assertEqual(len(batch.read_jsonl(final_capture)), 2)
+
+            # Attempt 3 skips cleanly when final capture has all planned windows.
+            third = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+            self.assertIn("already captured or excluded", third.stdout)
+
+            # A pre-existing truncated final capture must be refused instead of silently skipped.
+            final_capture.write_text('{"clip": 1}\n', encoding="utf-8")
+            fourth = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            self.assertNotEqual(fourth.returncode, 0)
+            self.assertIn("incomplete capture cannot be skipped", fourth.stderr)

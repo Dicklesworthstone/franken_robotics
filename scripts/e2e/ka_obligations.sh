@@ -102,59 +102,19 @@ PY
 
 _make_scratch_root() {
   local dst="$1"
-  mkdir -p \
-    "${dst}/crates/frob-conformance/registry" \
-    "${dst}/crates/frob-conformance/tests/fixtures/ka_seed" \
-    "${dst}/registries" \
-    "${dst}/target/gauntlet"
-  cp "${E2E_REPO_ROOT}/franken-stack.lock" "${dst}/franken-stack.lock"
-  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/coverage_plan_time.toml" \
-    "${dst}/crates/frob-conformance/registry/coverage_plan_time.toml"
-  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/known_answers.toml" \
-    "${dst}/crates/frob-conformance/registry/known_answers.toml"
-  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/controls.toml" \
-    "${dst}/crates/frob-conformance/registry/controls.toml"
-  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/control_obligations_plan_time.toml" \
-    "${dst}/crates/frob-conformance/registry/control_obligations_plan_time.toml"
-  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/construction_controls.toml" ]; then
-    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/construction_controls.toml" \
-      "${dst}/crates/frob-conformance/registry/construction_controls.toml"
-  fi
-  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/control_history.ndjson" ]; then
-    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/control_history.ndjson" \
-      "${dst}/crates/frob-conformance/registry/control_history.ndjson"
-  fi
-  cp "${E2E_REPO_ROOT}/registries/gates.toml" "${dst}/registries/gates.toml"
-  if [ -f "${E2E_REPO_ROOT}/registries/milestones.toml" ]; then
-    cp "${E2E_REPO_ROOT}/registries/milestones.toml" "${dst}/registries/milestones.toml"
-  fi
-  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/allocations.toml" ]; then
-    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/allocations.toml" \
-      "${dst}/crates/frob-conformance/registry/allocations.toml"
-  fi
-  if [ -f "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" ]; then
-    cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml" \
-      "${dst}/crates/frob-conformance/registry/pilots.toml"
-  fi
-  cp "${E2E_REPO_ROOT}/crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml" \
-    "${dst}/crates/frob-conformance/tests/fixtures/ka_seed/plan_time_835.toml"
-  if [ -d "${E2E_REPO_ROOT}/fixtures" ]; then
-    ln -s "${E2E_REPO_ROOT}/fixtures" "${dst}/fixtures"
-  fi
-  if [ -d "${E2E_REPO_ROOT}/docs/derivations" ]; then
-    mkdir -p "${dst}/docs"
-    ln -s "${E2E_REPO_ROOT}/docs/derivations" "${dst}/docs/derivations"
-  fi
-  if [ -d "${E2E_REPO_ROOT}/docs/pilots" ]; then
-    mkdir -p "${dst}/docs"
-    ln -s "${E2E_REPO_ROOT}/docs/pilots" "${dst}/docs/pilots"
-  fi
-  # The pilot register loader checks each result's committed receipt by hash
-  # (pilot-receipt-uncommitted otherwise), so the scratch root needs the receipts too.
-  if [ -d "${E2E_REPO_ROOT}/receipts/pilots" ]; then
-    mkdir -p "${dst}/receipts"
-    ln -s "${E2E_REPO_ROOT}/receipts/pilots" "${dst}/receipts/pilots"
-  fi
+  mkdir -p "${dst}/crates/frob-conformance" "${dst}/target/gauntlet"
+  # The checkout with registries of its own: those are copies that a plant may change, all else is a link,
+  # because the suites read sources, contracts, fixtures and receipts as well.
+  local entry name
+  for entry in "${E2E_REPO_ROOT}"/* "${E2E_REPO_ROOT}"/crates/* "${E2E_REPO_ROOT}"/crates/frob-conformance/*; do
+    name="${entry#"${E2E_REPO_ROOT}/"}"
+    if [[ "${name}" == "crates/frob-conformance" ]]; then continue; fi
+    case "${name}" in
+      target | crates) ;;
+      registries | crates/frob-conformance/registry) cp -R "${entry}" "${dst}/${name}" ;;
+      *) ln -s "${entry}" "${dst}/${name}" ;;
+    esac
+  done
 }
 
 _plant_undated_change() {

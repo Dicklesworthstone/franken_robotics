@@ -48,12 +48,19 @@ fi
 _make_scratch_registry() {
   local label="$1"
   local dst="${E2E_WORK_DIR}/ws_${label}"
-  mkdir -p "${dst}/registries" "${dst}/crates/frob-conformance/registry"
-  cp "${E2E_REPO_ROOT}/franken-stack.lock" "${dst}/franken-stack.lock"
-  cp "${E2E_REPO_ROOT}/rust-toolchain.toml" "${dst}/rust-toolchain.toml"
-  cp "${E2E_REPO_ROOT}/registries/gates.toml" "${dst}/registries/gates.toml"
-  cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/controls.toml" \
-    "${dst}/crates/frob-conformance/registry/controls.toml"
+  mkdir -p "${dst}/crates/frob-conformance"
+  # The checkout with registries of its own: those are copies that a plant may change, all else is a link,
+  # because the laws of g0 read sources, contracts, fixtures and receipts as well.
+  local entry name
+  for entry in "${E2E_REPO_ROOT}"/* "${E2E_REPO_ROOT}"/crates/* "${E2E_REPO_ROOT}"/crates/frob-conformance/*; do
+    name="${entry#"${E2E_REPO_ROOT}/"}"
+    if [[ "${name}" == "crates/frob-conformance" ]]; then continue; fi
+    case "${name}" in
+      target | crates) ;;
+      registries | crates/frob-conformance/registry) cp -R "${entry}" "${dst}/${name}" ;;
+      *) ln -s "${entry}" "${dst}/${name}" ;;
+    esac
+  done
   printf '%s' "${dst}"
 }
 

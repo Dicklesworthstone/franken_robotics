@@ -63,42 +63,34 @@ _init_scratch_repo() {
   cp "${E2E_REPO_ROOT}/crates/frob-conformance/registry/counterexamples.toml" \
     "${dir}/crates/frob-conformance/registry/counterexamples.toml"
 
-  # Self-contained refusals table with zero forward M1+ cross-references so
-  # FROB_IDS_STRICT_CITATIONS=1 passes cleanly on the base snapshot.
-  cat > "${dir}/registries/refusals.toml" <<'EOF'
-# synthetic
-schema = "frob.refusals/1"
+  # The refusal table holds every registered code and every code that the gates cite ahead of its
+  # registration, without cross-references to M1+: FROB_IDS_STRICT_CITATIONS=1 then passes on the
+  # base snapshot, and only a planted citation fails.
+  python3 - "${E2E_REPO_ROOT}/registries/refusals.toml" "${dir}/registries/refusals.toml" \
+    "${dir}/registries/gates.toml" <<'PY'
+import re
+import sys
+import tomllib
 
+with open(sys.argv[1], "rb") as f:
+    codes = [row["code"] for row in tomllib.load(f)["refusal"]]
+with open(sys.argv[3], encoding="utf-8") as f:
+    codes += sorted(set(re.findall(r"FROB-REF-[0-9]{3}", f.read())) - set(codes))
+with open(sys.argv[2], "x", encoding="utf-8") as out:
+    out.write('# synthetic\nschema = "frob.refusals/1"\n')
+    for code in codes:
+        out.write(f"""
 [[refusal]]
-code = "FROB-REF-247"
-meaning = "Determinism class not attainable on requested placement"
+code = "{code}"
+meaning = "scratch row of a registered code"
 defined_in = "§35.11"
 exit = 3
 retry = "after-change"
-repairs = ["Run on batch-cpu"]
-raised_by = ["N35-04"]
-related = []
-
-[[refusal]]
-code = "FROB-REF-790"
-meaning = "Capability or policy denied by runtime safety boundary"
-defined_in = "§35.11"
-exit = 5
-retry = "after-change"
-repairs = ["Request scope grant"]
-raised_by = ["BD-022"]
-related = []
-
-[[refusal]]
-code = "FROB-REF-802"
-meaning = "Strict JSON admission failure"
-defined_in = "§35.11"
-exit = 3
-retry = "after-change"
-repairs = ["Fix malformed JSON input"]
+repairs = ["none, a scratch row"]
 raised_by = ["BD-005"]
 related = []
-EOF
+""")
+PY
 
   # Copy member Cargo.toml manifests so workspace crate-map check inspects the real crate set.
   local cr_dir cr_name

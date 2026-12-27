@@ -192,6 +192,11 @@ def _wait_gone(pid: int, timeout: float = 5.0) -> bool:
         time.sleep(0.01)
 
 
+def _standalone_env() -> dict[str, str]:
+    """Environment for standalone start_new_session tests that must not inherit an outer envelope."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("FROB_ENVELOPE_")}
+
+
 def _stop_owned(proc: subprocess.Popen) -> None:
     """Terminate an owned session-leader Popen only while still unreaped, then reap it."""
     if proc.returncode is not None:
@@ -1026,7 +1031,7 @@ EOF
                  "--known", str(known_rows), "--jobs", "1", "--timeout", "120",
                  "--log-dir", str(self.d / "rows_term_logs"), "--summary", str(sum_rows)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, start_new_session=True,
+                text=True, start_new_session=True, env=_standalone_env(),
             )
             try:
                 pids = [int(tok) for tok in _read_fifo_line(ready_fd).split()]
@@ -1403,7 +1408,7 @@ EOF
                  "--known", str(known), "--jobs", "1", "--timeout", "120",
                  "--log-dir", str(self.d / "par_term_logs"), "--summary", str(summary_path)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, start_new_session=True,
+                text=True, start_new_session=True, env=_standalone_env(),
             )
             try:
                 pids = [int(tok) for tok in _read_fifo_line(ready_fd).split()]
@@ -2393,6 +2398,31 @@ def _drive_spawn_and_reap(cfg: dict[str, str]) -> None:
     _check(tpr._STOP == {"signal": signal.SIGTERM}, tpr._STOP)
     _check(out_r2.status == "not-run" and not out_r2.executed and "stopped by signal 15" in out_r2.reason, out_r2)
     _check(not Path(cfg["next_marker"]).exists(), "subsequent test launched after post-reap SIGTERM")
+
+    # D) Simultaneous child SIGTERM (-15) under latched SIGTERM preserves signal reason for both
+    #    --list and --exact, while an unrelated SIGKILL (-9) is never masked by latched SIGTERM.
+    class RaceTermPopen(real_popen):
+        def wait(self, timeout=None):
+            rc = super().wait(timeout=timeout)
+            if rc is not None:
+                real_kill(os.getpid(), signal.SIGTERM)
+            return rc
+
+    term_bin = program(d, "race_term", "kill -15 $$\n")
+    kill9_bin = program(d, "race_kill9", "kill -9 $$\n")
+    tpr.subprocess.Popen = RaceTermPopen
+    try:
+        tpr._STOP.clear()
+        plan_term = tpr.plan_binary(tpr.Binary("p", "0.1.0", "race_term", "test", term_bin, str(d)), {})
+        tpr._STOP.clear()
+        out_term = tpr.run_test(tpr.Binary("p", "0.1.0", "race_term", "test", term_bin, str(d)), "one", {}, 30.0, logs)
+        tpr._STOP.clear()
+        out_kill9 = tpr.run_test(tpr.Binary("p", "0.1.0", "race_kill9", "test", kill9_bin, str(d)), "one", {}, 30.0, logs)
+    finally:
+        tpr.subprocess.Popen = real_popen
+    _check(plan_term.tests == [] and plan_term.reason == "run stopped by signal 15", plan_term)
+    _check(out_term.status == "not-run" and out_term.reason == "run stopped by signal 15", out_term)
+    _check(out_kill9.status == "not-run" and out_kill9.reason == "killed by signal 9", out_kill9)
     print(json.dumps({"ok": True}))
 
 
@@ -2762,6 +2792,136 @@ def _drive_bootstrap_launch(cfg: dict[str, str]) -> None:
     print(json.dumps({"ok": True}))
 
 
+def _drive_late_signal(directory: Path) -> None:
+    """Signal arriving after --list, --exact parallel, and alone finish reconciles -15 without masking -9."""
+    list_term = program(directory, "list_term", "kill -15 $$\n")
+    list_kill9 = program(directory, "list_kill9", "kill -9 $$\n")
+    suite = program(
+        directory,
+        "suite",
+        'if [ "$1" = --list ]; then\n'
+        '  [ "$4" = --ignored ] && exit 0\n'
+        "  printf 'p_term: test\\np_kill9: test\\na_term: test\\na_kill9: test\\n'\n"
+        "  exit 0\n"
+        "fi\n"
+        'case "$2" in\n'
+        "  p_term|a_term) kill -15 $$ ;;\n"
+        "  p_kill9|a_kill9) kill -9 $$ ;;\n"
+        "  *) exit 64 ;;\n"
+        "esac\n",
+    )
+    done = json.dumps({"reason": "build-finished", "success": True})
+    mixed_art = directory / "mixed.json"
+    mixed_art.write_text("\n".join([
+        artifact("p", "a_list", "test", list_term, str(directory)),
+        artifact("p", "b_list9", "test", list_kill9, str(directory)),
+        artifact("p", "c_suite", "test", suite, str(directory)),
+        done,
+    ]) + "\n")
+    known = directory / "known"
+    known.write_text("alone p/c_suite a_term solo term\nalone p/c_suite a_kill9 solo kill9\n")
+
+    def assert_reconciled(summary_data: dict[str, object]) -> None:
+        unexp = summary_data["unexpected"]
+        _check(isinstance(unexp, list), summary_data)
+        for want in (
+            "NOT RUN p/a_list: run stopped by signal 15",
+            "NOT RUN p/b_list9: listing its tests exited -9: ",
+            "NOT RUN p/c_suite p_term: run stopped by signal 15",
+            "NOT RUN p/c_suite p_kill9: killed by signal 9",
+            "NOT RUN p/c_suite a_term: run stopped by signal 15",
+            "NOT RUN p/c_suite a_kill9: killed by signal 9",
+            "RUN STOPPED BY SIGNAL 15",
+        ):
+            _check(want in unexp, (want, unexp))
+        _check(not any("exited -15" in line or "killed by signal 15" in line for line in unexp), unexp)
+        _check("NO TESTS RAN: selection executed zero tests" not in unexp, unexp)
+
+    # 1. Late SIGTERM after all futures and alone_units complete, right before recorded_sig = _stop_signal().
+    sum1 = directory / "late_pre_eval.json"
+    real_run_guarded = tpr.run_test_guarded
+    fired1 = False
+
+    def spy_run_guarded(*args, **kwargs):
+        nonlocal fired1
+        outcome = real_run_guarded(*args, **kwargs)
+        if not fired1 and len(args) >= 2 and args[1] == "a_kill9":
+            fired1 = True
+            os.kill(os.getpid(), signal.SIGTERM)
+        return outcome
+
+    tpr.run_test_guarded = spy_run_guarded
+    try:
+        with redirect_stdout(sys.stderr):
+            rc1 = tpr.main([
+                "--root", str(directory), "--artifacts", str(mixed_art), "--known", str(known),
+                "--jobs", "2", "--log-dir", str(directory / "logs1"), "--summary", str(sum1),
+            ])
+    finally:
+        tpr.run_test_guarded = real_run_guarded
+    _check(fired1 and rc1 == 2, (fired1, rc1))
+    assert_reconciled(json.loads(sum1.read_bytes()))
+
+    # 2. Late SIGTERM at _write_summary publish reconciles --list/--exact/alone without extra writes.
+    sum2 = directory / "late_publish.json"
+    observed2: list[dict[str, object]] = []
+    fired2 = False
+    real_write = tpr._write_summary
+
+    def spy_write(path, payload, **kw):
+        nonlocal fired2
+        if not fired2 and path == sum2 and payload.get("binaries_built") == 3:
+            fired2 = True
+            os.kill(os.getpid(), signal.SIGTERM)
+        res = real_write(path, payload, **kw)
+        if path == sum2:
+            observed2.append(json.loads(sum2.read_bytes()))
+        return res
+
+    tpr._write_summary = spy_write
+    try:
+        with redirect_stdout(sys.stderr):
+            rc2 = tpr.main([
+                "--root", str(directory), "--artifacts", str(mixed_art), "--known", str(known),
+                "--jobs", "2", "--log-dir", str(directory / "logs2"), "--summary", str(sum2),
+            ])
+    finally:
+        tpr._write_summary = real_write
+    _check(fired2 and rc2 == 2, (fired2, rc2))
+    _check(len(observed2) == 2, observed2)
+    assert_reconciled(observed2[-1])
+
+    # 3. Sole --list killed by -15 with late SIGTERM at publish drops bogus NO TESTS RAN.
+    sole_art = directory / "sole.json"
+    sole_art.write_text(artifact("p", "a_list", "test", list_term, str(directory)) + "\n" + done + "\n")
+    sum3 = directory / "late_sole.json"
+    fired3 = False
+
+    def spy_write_sole(path, payload, **kw):
+        nonlocal fired3
+        if not fired3 and path == sum3 and payload.get("binaries_built") == 1:
+            fired3 = True
+            os.kill(os.getpid(), signal.SIGTERM)
+        return real_write(path, payload, **kw)
+
+    tpr._write_summary = spy_write_sole
+    try:
+        with redirect_stdout(sys.stderr):
+            rc3 = tpr.main([
+                "--root", str(directory), "--artifacts", str(sole_art), "--jobs", "1",
+                "--log-dir", str(directory / "logs3"), "--summary", str(sum3),
+            ])
+    finally:
+        tpr._write_summary = real_write
+    _check(fired3 and rc3 == 2, (fired3, rc3))
+    s3 = json.loads(sum3.read_bytes())
+    _check(
+        s3["unexpected"] == ["NOT RUN p/a_list: run stopped by signal 15", "RUN STOPPED BY SIGNAL 15"],
+        s3,
+    )
+    print(json.dumps({"ok": True}))
+
+
 def _drive_case(case: str, cfg_json: str) -> int:
     try:
         cfg = json.loads(cfg_json)
@@ -2781,6 +2941,8 @@ def _drive_case(case: str, cfg_json: str) -> int:
         _drive_list_timeout(cfg)
     elif case == "bootstrap_launch":
         _drive_bootstrap_launch(cfg)
+    elif case == "late_signal":
+        _drive_late_signal(Path(cfg["dir"]))
     else:
         raise ValueError(f"unknown driver case: {case}")
     return 0
@@ -2987,6 +3149,81 @@ class EnvelopeChildren(unittest.TestCase):
             self.assertEqual(guard.returncode, 0, (out, err))
             self.assertEqual(json.loads(out.decode().strip()), {"ok": True})
 
+    def test_outer_term_preserves_signal_reason_when_list_leader_dies_on_term(self):
+        exe = self.d / "list_term"
+        exe.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os\n"
+            f"fd = os.open({str(self.backstop)!r}, os.O_RDONLY)\n"
+            "try:\n"
+            f"    with open({str(self.ready)!r}, 'w') as fh:\n"
+            "        print(json.dumps(os.getpid()), file=fh)\n"
+            "    os.read(fd, 1)\n"
+            "finally:\n"
+            "    os.close(fd)\n"
+        )
+        exe.chmod(0o700)
+        self._artifacts(str(exe))
+        with _fifo_reader(self.ready) as ready, _liveness_guard(self.backstop), self._guard() as guard:
+            leader = json.loads(_read_fifo_line(ready, 15))
+            guard.terminate()
+            out, err = guard.communicate(timeout=20)
+            self.assertEqual(guard.returncode, 143, out + err)
+            s = json.loads(self.summary.read_text())
+            self.assertIn("NOT RUN p/probe: run stopped by signal 15", s["unexpected"], s)
+            self.assertIn("RUN STOPPED BY SIGNAL 15", s["unexpected"], s)
+            self.assertFalse(any("exited -15" in u for u in s["unexpected"]), s)
+            self.assertTrue(_wait_gone(leader), f"list leader {leader} survived SIGTERM")
+
+    def test_detached_session_inheriting_envelope_env_fails_closed(self):
+        marker = self.d / "started"
+        self._artifacts(program(self.d, "probe", f': > "{marker}"\nexit 0\n'))
+        self.command = [
+            sys.executable, "-B", "-c",
+            (
+                "import os, signal, subprocess, sys\n"
+                "p = subprocess.Popen(sys.argv[1:], start_new_session=True)\n"
+                "try:\n"
+                "    sys.exit(p.wait(timeout=15))\n"
+                "except subprocess.TimeoutExpired:\n"
+                "    os.killpg(p.pid, signal.SIGKILL)\n"
+                "    p.wait()\n"
+                "    sys.exit(124)\n"
+            ),
+            *self.command,
+        ]
+        with self._guard() as guard:
+            out, err = guard.communicate(timeout=20)
+            self.assertNotEqual(guard.returncode, 0, out + err)
+            self.assertFalse(marker.exists(), (out, err))
+            self.assertFalse(self.tree.exists() and self.tree.read_text().strip())
+            self.assertIn(b"invalid envelope owner", out + err)
+            s = json.loads(self.summary.read_text())
+            self.assertEqual((s["binaries_run"], s["tests_passed"]), (0, 0), s)
+
+    def test_nested_envelope_and_wrapper_preserve_owner_accounting(self):
+        self._artifacts(fake_libtest(self.d, "nested_ok", {"first": "ok", "second": "ok"}))
+        inner_meter = self.d / "inner_meter"
+        wrap_logs = self.d / "nested_logs"
+        self.command = [
+            sys.executable, "-B", str(LIB_DIR / "envelope_guard.py"), "30", "1",
+            str(inner_meter), str(os.getpid()),
+            "bash", str(LIB_DIR.parent / "test_product.sh"),
+            "--root", str(self.d), "--artifacts", str(self.d / "artifacts"),
+            "--known", os.devnull, "--jobs", "2", "--timeout", "90",
+            "--log-dir", str(wrap_logs),
+        ]
+        with self._guard(wall_s=45) as guard:
+            out, err = guard.communicate(timeout=35)
+            self.assertEqual(guard.returncode, 0, (out, err))
+            s = json.loads((wrap_logs / "summary.json").read_text())
+            self.assertEqual((s["binaries_run"], s["tests_passed"], s["unexpected"]), (1, 2, []), s)
+            rows = [row.split() for row in self.tree.read_text().splitlines()]
+            self.assertGreaterEqual(len(rows), 5, rows)
+            nested_rows = [tok for _, tok in rows if "," in tok]
+            self.assertGreaterEqual(len(nested_rows), 4, rows)
+            self.assertTrue(all(tok.startswith(f"{guard.pid}:") for _, tok in rows), rows)
+
 
 class SignalCancellation(unittest.TestCase):
     """Watchdog-bounded subprocess regressions for signal safety, gaps, post-reap and --list."""
@@ -3006,6 +3243,7 @@ class SignalCancellation(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=True,
+            env=_standalone_env(),
         )
         try:
             out, err = proc.communicate(timeout=timeout)
@@ -3032,6 +3270,9 @@ class SignalCancellation(unittest.TestCase):
 
     def test_near_simultaneous_signals_at_summary_publish_never_write_transient_green(self):
         self._run_driver("publish_signal", {"dir": str(self.d)}, timeout=30.0)
+
+    def test_late_signal_reconciles_list_exact_and_alone(self):
+        self._run_driver("late_signal", {"dir": str(self.d)}, timeout=30.0)
 
     def test_signal_around_spawn_and_after_reap(self):
         marker_pre = self.d / "pre_started"
@@ -3131,7 +3372,7 @@ class SignalCancellation(unittest.TestCase):
         with _liveness_guard(guard), _fifo_reader(ready) as ready_fd:
             runner = subprocess.Popen(
                 cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, start_new_session=True,
+                text=True, start_new_session=True, env=_standalone_env(),
             )
             try:
                 pids = [int(tok) for tok in _read_fifo_line(ready_fd).split()]

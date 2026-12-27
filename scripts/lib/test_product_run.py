@@ -47,7 +47,7 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -166,6 +166,45 @@ except OSError as exc:
 """
 
 
+def _load_darwin_pidinfo():
+    if sys.platform != "darwin":
+        return None
+    try:
+        import ctypes as ct
+        libc = ct.CDLL(None)
+        pidinfo = libc.proc_pidinfo
+        pidinfo.argtypes = [ct.c_int, ct.c_int, ct.c_uint64, ct.c_void_p, ct.c_int]
+        pidinfo.restype = ct.c_int
+        return ct, pidinfo
+    except (AttributeError, ImportError, OSError):
+        return None
+
+
+_DARWIN_PIDINFO = _load_darwin_pidinfo()
+
+
+def _live_ppid(pid: int) -> int | None:
+    """Return the parent PID of live non-zombie session leader `pid`, or None if unavailable."""
+    if pid == os.getpid():
+        return os.getppid()
+    if sys.platform.startswith("linux"):
+        try:
+            text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="ignore")
+            fields = text[text.rindex(")") + 2:].split()
+            if len(fields) >= 4 and fields[0] not in ("Z", "X", "x") and int(fields[3]) == pid:
+                return int(fields[1])
+        except (OSError, ValueError):
+            return None
+        return None
+    if _DARWIN_PIDINFO is not None:
+        ct, pidinfo = _DARWIN_PIDINFO
+        buf = (ct.c_uint32 * 16)()
+        # PROC_PIDT_SHORTBSDINFO (13): [0]=pid, [1]=ppid, [3]=status (SZOMB=5), [8]=flags (INEXIT=4)
+        if pidinfo(pid, 13, 0, buf, ct.sizeof(buf)) >= 36 and buf[0] == pid and buf[3] != 5 and (buf[8] & 4) == 0:
+            return int(buf[1])
+    return None
+
+
 def _spawn_group(cmd: list[str], env: dict[str, str], **kwargs) -> tuple[subprocess.Popen, int | None]:
     keys = ("FROB_ENVELOPE_TREE", "FROB_ENVELOPE_ANCESTORS", "FROB_ENVELOPE_OUTER_SID")
     if not any(k in env or k in os.environ for k in keys):
@@ -180,7 +219,9 @@ def _spawn_group(cmd: list[str], env: dict[str, str], **kwargs) -> tuple[subproc
             or any(k in os.environ and env.get(k) != os.environ[k] for k in keys)):
         raise OSError("invalid envelope registration context")
     root = chain.split(":", 1)[0]
-    if len(root) > 10 or not 1 < int(root) < 2**31 or os.getsid(int(root)) != int(outer):
+    if (len(root) > 10 or not 1 < int(root) < 2**31
+            or os.getsid(int(root)) != int(outer)
+            or _live_ppid(session) != int(root)):
         raise OSError("invalid envelope owner")
 
     errors, report = os.pipe()
@@ -288,6 +329,9 @@ def _run_process(
                         start_error=OSError(errno.EIO, f"bootstrap exited {rc} before exec", cmd[0]),
                         started=False,
                     )
+                signum = _stop_signal()
+                if signum is not None and rc == -signum:
+                    return _ProcResult(returncode=rc, stopped_by=signum, started=launched)
                 return _ProcResult(returncode=rc, started=launched)
             except subprocess.TimeoutExpired:
                 continue
@@ -329,6 +373,7 @@ class Plan:
     ignored: list[str] = field(default_factory=list)
     reason: str = ""  # set when the binary runs nothing: skipped, or its tests could not be listed
     benchmarks: int = 0
+    killed_signal: int | None = None
 
 
 @dataclass
@@ -342,6 +387,7 @@ class TestOutcome:
     log: str = ""
     known_matchable: bool = False  # True only on positive evidence that `test` itself failed
     executed: bool = False  # True only when the test actually launched and attempted execution
+    killed_signal: int | None = None
 
 
 def parse_package_id(pid: str) -> tuple[str, str]:
@@ -576,16 +622,20 @@ def _write_summary(
     *,
     protected: frozenset[tuple[int, int]] = frozenset(),
     stop_unexpected: list[str] | None = None,
+    on_stop=None,
 ) -> int | None:
-    """Write summary JSON safely via _output_fd; when stop_unexpected is given, fold any
+    """Write summary JSON safely via _output_fd; when stop_unexpected or on_stop is given, fold any
     already-latched stop signal into payload before writing so no transient green summary hits disk."""
     recorded: int | None = None
     with open(path, "w", encoding="utf-8", opener=partial(_output_fd, protected=protected)) as out:
-        if stop_unexpected is not None:
-            sig = _stop_signal()
-            if sig is not None:
-                recorded = sig
-                stop_unexpected.append(f"RUN STOPPED BY SIGNAL {sig}")
+        if stop_unexpected is not None or on_stop is not None:
+            stop_signum = _stop_signal()
+            if stop_signum is not None:
+                recorded = stop_signum
+                if on_stop is not None:
+                    on_stop(stop_signum)
+                elif stop_unexpected is not None:
+                    stop_unexpected.append(f"RUN STOPPED BY SIGNAL {stop_signum}")
         data = json.dumps(payload, indent=1) + "\n"
         out.write(data)
     return recorded
@@ -977,7 +1027,8 @@ def plan_binary(b: Binary, base_env: dict[str, str]) -> Plan:
                 err_f.seek(0)
                 stderr = err_f.read().decode("utf-8", errors="replace")
                 last = (stderr.strip().splitlines() or [""])[-1]
-                return Plan(b, reason=f"listing its tests exited {res.returncode}: {last}")
+                killed_sig = -res.returncode if res.returncode is not None and res.returncode < 0 else None
+                return Plan(b, reason=f"listing its tests exited {res.returncode}: {last}", killed_signal=killed_sig)
             out_f.seek(0)
             stdout = out_f.read().decode("utf-8", errors="replace")
             try:
@@ -1057,7 +1108,7 @@ def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log
         if parse_output(text)[3]:
             o.reason += " (its output has a result line: the tests ended, the process did not exit)"
     elif rc < 0:
-        o.status, o.reason = "not-run", f"killed by signal {-rc}"
+        o.status, o.reason, o.killed_signal = "not-run", f"killed by signal {-rc}", -rc
     elif test == "":
         if rc != 0:
             o.status, o.reason = "failed", f"exited {rc}"
@@ -1128,13 +1179,25 @@ def _failure_detail(o: TestOutcome) -> str:
     return f"{o.reason}: {detail}" if o.reason else detail
 
 
-def _report_unplanned_outcome(o: TestOutcome, label: str, unexpected: list[str]) -> None:
+def _effective_reason(reason: str, killed_signal: int | None, stop_signum: int | None) -> str:
+    if stop_signum is not None and killed_signal == stop_signum:
+        return f"run stopped by signal {stop_signum}"
+    return reason
+
+
+def _report_unplanned_outcome(
+    o: TestOutcome,
+    label: str,
+    unexpected: list[str],
+    stop_signum: int | None = None,
+) -> None:
     name = f"{o.binary.key} {o.test}" if o.test else o.binary.key
     unexpected.append(f"NOT RUN {name}: outcome reported for {label}")
     if o.status == "failed":
         unexpected.append(f"FAILED {name} ({label}): {_failure_detail(o)}")
     elif o.status == "not-run" and o.reason:
-        unexpected.append(f"NOT RUN {name} ({label}): {o.reason}")
+        reason = _effective_reason(o.reason, o.killed_signal, stop_signum)
+        unexpected.append(f"NOT RUN {name} ({label}): {reason}")
 
 
 def _evaluate_run(
@@ -1154,7 +1217,7 @@ def _evaluate_run(
     planned_keys = {p.binary.key for p in plans}
     for extra_key in sorted(by_key.keys() - planned_keys):
         for o in by_key[extra_key]:
-            _report_unplanned_outcome(o, "unplanned binary", unexpected)
+            _report_unplanned_outcome(o, "unplanned binary", unexpected, recorded_sig)
 
     status: dict[str, str] = {}
     not_run_empty: list[str] = []
@@ -1171,7 +1234,8 @@ def _evaluate_run(
             status[k] = "not-run"
             not_executed_binaries += 1
             if not p.reason.startswith("skipped"):
-                unexpected.append(f"NOT RUN {k}: {p.reason}")
+                reason = _effective_reason(p.reason, p.killed_signal, recorded_sig)
+                unexpected.append(f"NOT RUN {k}: {reason}")
             else:
                 if k in known:
                     unexpected.append(f"KNOWN LIST known names {k}, which is also skipped")
@@ -1180,7 +1244,7 @@ def _evaluate_run(
                 if k in rows:
                     unexpected.append(f"KNOWN LIST rows names {k}, which is also skipped")
             for o in raw_results:
-                _report_unplanned_outcome(o, "unrun binary", unexpected)
+                _report_unplanned_outcome(o, "unrun binary", unexpected, recorded_sig)
             continue
 
         expected = known.get(k, {})
@@ -1189,7 +1253,7 @@ def _evaluate_run(
             not_executed_binaries += 1
             not_run_empty.append(f"{k}: {_empty_plan_reason(p)}")
             for o in raw_results:
-                _report_unplanned_outcome(o, "empty binary", unexpected)
+                _report_unplanned_outcome(o, "empty binary", unexpected, recorded_sig)
         else:
             by_test: dict[str, list[TestOutcome]] = {}
             for o in raw_results:
@@ -1199,7 +1263,7 @@ def _evaluate_run(
             for extra_test in sorted(by_test.keys() - planned_set):
                 has_unplanned_test = True
                 for o in by_test[extra_test]:
-                    _report_unplanned_outcome(o, "unplanned test", unexpected)
+                    _report_unplanned_outcome(o, "unplanned test", unexpected, recorded_sig)
 
             executed_here = 0
             plan_outcomes: list[TestOutcome] = []
@@ -1212,7 +1276,12 @@ def _evaluate_run(
                 elif len(obs) == 1:
                     if obs[0].executed:
                         executed_here += 1
-                    plan_outcomes.append(obs[0])
+                    item = obs[0]
+                    if item.status == "not-run":
+                        eff = _effective_reason(item.reason, item.killed_signal, recorded_sig)
+                        if eff != item.reason:
+                            item = replace(item, reason=eff)
+                    plan_outcomes.append(item)
                 else:
                     any_executed = any(o.executed for o in obs)
                     if any_executed:
@@ -1228,7 +1297,8 @@ def _evaluate_run(
                         if o.status == "failed":
                             unexpected.append(f"FAILED {name} (duplicate outcome): {_failure_detail(o)}")
                         elif o.status == "not-run" and o.reason:
-                            unexpected.append(f"NOT RUN {name} (duplicate outcome): {o.reason}")
+                            reason = _effective_reason(o.reason, o.killed_signal, recorded_sig)
+                            unexpected.append(f"NOT RUN {name} (duplicate outcome): {reason}")
 
             executed_planned_tests += executed_here
             if executed_here == 0:
@@ -1423,15 +1493,24 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         ]
         run = partial(run_test_guarded, base_env=base_env, timeout=args.timeout, log_dir=log_dir_path,
                       protected=protected)
-        outcomes = list(pool.map(lambda unit: run(*unit), parallel_units))
+        raw_outcomes = list(pool.map(lambda unit: run(*unit), parallel_units))
     for binary, test in alone_units:
-        outcomes.append(run(binary, test))
+        raw_outcomes.append(run(binary, test))
     wall = time.monotonic() - started
 
+    base_unexpected = list(unexpected)
     recorded_sig = _stop_signal()
     status, not_run_empty, still_known, now_passing, outcomes, binaries_run = _evaluate_run(
-        plans, outcomes, known, skips, alone, rows, unexpected, recorded_sig
+        plans, raw_outcomes, known, skips, alone, rows, unexpected, recorded_sig
     )
+
+    def _apply_late_stop(stop_signum: int) -> None:
+        nonlocal recorded_sig
+        recorded_sig = stop_signum
+        recomputed = list(base_unexpected)
+        _evaluate_run(plans, raw_outcomes, known, skips, alone, rows, recomputed, stop_signum)
+        recomputed.append(f"RUN STOPPED BY SIGNAL {stop_signum}")
+        unexpected[:] = recomputed
 
     count = lambda s: sum(1 for v in status.values() if v == s)
     tests = lambda s: sum(1 for o in outcomes if o.status == s)
@@ -1446,8 +1525,10 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         if o.executed and o.binary.key in rows and not o.binary.harness
     )
     if recorded_sig is None:
-        recorded_sig = _stop_signal()
-    if recorded_sig is not None:
+        late_sig = _stop_signal()
+        if late_sig is not None:
+            _apply_late_stop(late_sig)
+    else:
         unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
     summary = {
         "schema": "frob.test-product/1",
@@ -1504,15 +1585,14 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
         return 2
     post_print_sig = _stop_signal()
     if post_print_sig is not None and recorded_sig is None:
-        recorded_sig = post_print_sig
-        unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
+        _apply_late_stop(post_print_sig)
     if summary_path is not None:
         try:
             write_sig = _write_summary(
                 summary_path,
                 summary,
                 protected=protected_inputs,
-                stop_unexpected=unexpected if recorded_sig is None else None,
+                on_stop=_apply_late_stop if recorded_sig is None else None,
             )
             if write_sig is not None:
                 recorded_sig = write_sig
@@ -1522,8 +1602,7 @@ def main(argv: list[str] | None = None, *, prepare: str | None = None) -> int:
     final_sig = _stop_signal()
     if final_sig is not None:
         if recorded_sig is None:
-            recorded_sig = final_sig
-            unexpected.append(f"RUN STOPPED BY SIGNAL {recorded_sig}")
+            _apply_late_stop(final_sig)
             if summary_path is not None:
                 try:
                     _write_summary(summary_path, summary, protected=protected_inputs)

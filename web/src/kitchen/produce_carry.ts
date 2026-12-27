@@ -9,6 +9,7 @@ import {
   type WrenchFailureReason,
   type WrenchFeasibility,
   type WrenchPadContact,
+  type WrenchSupportContact,
 } from "./pour_wrench";
 import type { SymInertia3 } from "./produce_load";
 import { kitchenLocalPoseFromThreeMatrix, type LinkMotion, type RigidPose, type Vec3 } from "./spatial_contacts";
@@ -63,6 +64,8 @@ export interface ProduceFreeCarryStepInput {
   wrists: { R?: Vec3; L?: Vec3 };
   opposedRight: boolean;
   opposedLeft: boolean;
+  /** Optional real measured unilateral rack supports (non-empty only when the carrier physically touches the rack). */
+  rackSupports?: { roller: readonly WrenchSupportContact[]; rear: readonly WrenchSupportContact[] };
   capacity?: Partial<GraspCapacityLimits>;
 }
 
@@ -238,8 +241,8 @@ export class ProduceBilateralCarry {
         angularVelKitchen: kin.angularVel,
         angularAccelKitchen: kin.angularAccel,
       },
-      rollerSupports: [],
-      rearPadSupports: [],
+      rollerSupports: input.rackSupports?.roller ?? [],
+      rearPadSupports: input.rackSupports?.rear ?? [],
       padContacts: input.padContacts,
       wrists: input.wrists,
       freeCarry: true,

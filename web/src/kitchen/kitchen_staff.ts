@@ -2940,7 +2940,13 @@ export class KitchenStaffCrew {
     const p = m.pending;
     m.pending = null;
     const f = clamp(fraction, 0, 1);
-    if (f <= 0) return;
+    if (f <= 0) {
+      if (p.dt > 0) {
+        m.state.smooth.pairVel = [0, 0, 0];
+        m.state.smooth.pairAngVel = [0, 0, 0];
+      }
+      return;
+    }
     const same =
       f >= 1 - 1e-12 &&
       Math.hypot(accepted.x - p.plan.to.x, accepted.y - p.plan.to.y) < 1e-9 &&
@@ -2971,6 +2977,12 @@ export class KitchenStaffCrew {
     const state = copyPoseState(m);
     const dispatch = p.dispatch ?? m.dispatch;
     const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch, p.bracedArm);
+    if (p.dt > 0 && fraction < 1) {
+      // Scale retained coupled-hand velocities to the real full-tick average so a contact-clipped
+      // stop does not carry phantom pre-impact hand momentum into the next tick.
+      if (state.smooth.pairVel) state.smooth.pairVel = scale(state.smooth.pairVel, fraction);
+      if (state.smooth.pairAngVel) state.smooth.pairAngVel = scale(state.smooth.pairAngVel, fraction);
+    }
     return {state, solved, plan, dt, waypoints, dispatch: p.dispatch, seatedRightPinch: p.seatedRightPinch, bracedArm: p.bracedArm};
   }
 
@@ -2998,7 +3010,13 @@ export class KitchenStaffCrew {
     const m = this.members.get(staffId);
     if (!m?.pending) return;
     checkFinite('fraction', fraction);
-    this.apply(m, this.fractionalStep(m, m.pending, clamp(fraction, 0, 1)));
+    const f = clamp(fraction, 0, 1);
+    const blockedDt = m.pending.dt;
+    this.apply(m, this.fractionalStep(m, m.pending, f));
+    if (f <= 0 && blockedDt > 0) {
+      m.state.smooth.pairVel = [0, 0, 0];
+      m.state.smooth.pairAngVel = [0, 0, 0];
+    }
   }
 
   /** propose + commit as proposed (no contacts layer). */

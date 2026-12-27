@@ -141,7 +141,7 @@ export class VegetablePour {
   private readonly fixtureFloor:number;
   private readonly rearPads:Mesh[]=[];
   private readonly rollerHalfLength=0.029;
-  private rearSeat?:{holder:string;role:MealRole;pivot:Vector3;axis:Vector3;travel:number;pinchOffset:Vector3};
+  private rearSeat?:{holder:string;role:MealRole;pivot:Vector3;axis:Vector3;travel:number;pinchOffset:Vector3;leftPinchOffset?:Vector3};
   private bearingContacts:(()=>void)[]=[];
   private bearingOwner?:{holder:string;role:MealRole};
   private supported?:{holder:string;pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;leftArm?:Vector3;carryLeftArm?:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
@@ -289,6 +289,13 @@ export class VegetablePour {
     // Approach along the exact open mouth of the left tool pinch at the lower rear-left knob
     // (-0.707, 0, -0.707), feeding the 17.5 mm sphere squarely between thumb_03_L and index_03_L.
     return new Vector3(-1,0,-1).normalize().multiplyScalar(0.065).applyQuaternion(this.upright);
+  }
+  /** Measure actual unilateral roller endpoint supports and rear pad supports at `pose`. */
+  rackSupportsAt(
+    contact: Pick<CarrierContact, "world" | "carrier" | "baseShape">,
+    pose: RigidPose,
+  ): { roller: WrenchSupportContact[]; rear: WrenchSupportContact[] } {
+    return this.measureRackSupports({ ...contact, holder: "" }, pose);
   }
   /** Measure actual unilateral roller endpoint supports and rear pad supports at `pose`. */
   private measureRackSupports(contact:CarrierContact,pose:RigidPose):{roller:WrenchSupportContact[];rear:WrenchSupportContact[]}{
@@ -459,6 +466,7 @@ export class VegetablePour {
       target=grip.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot).add(s.pinchOffset);
       if(carryLeft){
         leftTarget=carryLeft.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot);
+        if(s.leftPinchOffset)leftTarget.add(s.leftPinchOffset);
         leftPinch=true;
       }
       key="seat/rear-pad";
@@ -622,8 +630,11 @@ export class VegetablePour {
               {fixture:"vessel:soup-tipping-rest",shape:pad.shape}));
             this.bearingOwner={holder:contact.holder,role};
           }
+          const carryLeftPos=this.carryLeftHandle()?.getWorldPosition(new Vector3());
+          const leftPinchOffset=this.rearSeat?.leftPinchOffset??
+            (contact.wrench?.leftPinchWorld&&carryLeftPos?contact.wrench.leftPinchWorld.clone().sub(carryLeftPos):undefined);
           this.rearSeat={holder:contact.holder,role,pivot:rear.pivot,axis,travel:Math.atan2(seat.front,Math.abs(lever)),
-            pinchOffset:this.rearSeat?.pinchOffset??acceptedPinch.clone().sub(grip)};
+            pinchOffset:this.rearSeat?.pinchOffset??acceptedPinch.clone().sub(grip),leftPinchOffset};
         }else {
           this.rearSeat=undefined;
           if(!seat||seat.front>contact.world.skin)this.releaseGrip();

@@ -1546,4 +1546,97 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
     expect(clipped50.frame.phase).toBe('holding');
     expect(clipped50.frame.speed_m_s).toBe(0);
   });
+
+  test('clipped and blocked coupled-hand steps scale or zero pairVel so a reversed target does not coast into contact', () => {
+    const start = {x: 13.78, y: 8.14, yaw: 0};
+    const makeCrew = () => {
+      const crew = new KitchenStaffCrew(manifest);
+      crew.dispatch({
+        staff_id: 'cook', seq: 1, preset: 'p50', activity: 'prep', gesture: 'touch',
+        carry_hand: 'both', left_pinch: true,
+        at: start, goal: start,
+        work_point: {x: 14.40, y: 7.99, z: 1.48},
+        left_work_point: {x: 14.39, y: 8.40, z: 1.48},
+        load: {id: 'produce', mass_kg: 3.3, size_m: [0.30, 0.22, 0.10]},
+      });
+      // Settle both pinches on the upper hold before starting the downward acceleration ramp.
+      for (let i = 0; i < 40; i++) {
+        crew.propose(DT);
+        crew.commitFraction('cook', 1);
+      }
+      // Build downward coupled-hand velocity toward a lower target.
+      crew.dispatch({
+        staff_id: 'cook', seq: 2, preset: 'p50', activity: 'prep', gesture: 'touch',
+        carry_hand: 'both', left_pinch: true, preserve_work_grip: true,
+        goal: start,
+        work_point: {x: 14.40, y: 7.99, z: 1.40},
+        left_work_point: {x: 14.39, y: 8.40, z: 1.40},
+        max_hand_accel_m_s2: 0.75,
+        load: {id: 'produce', mass_kg: 3.3, size_m: [0.30, 0.22, 0.10]},
+      });
+      for (let i = 0; i < 12; i++) {
+        crew.propose(DT);
+        crew.commitFraction('cook', 1);
+      }
+      return crew;
+    };
+
+    // Case 1: complete block (fraction = 0) via commitFraction zeroes pairVel without advancing pose.
+    const blocked = makeCrew();
+    const beforeBlock = blocked.frames()[0]!;
+    blocked.propose(DT);
+    blocked.commitFraction('cook', 0);
+    const afterBlock = blocked.frames()[0]!;
+    expect(afterBlock.sockets.pinch_grip_R).toEqual(beforeBlock.sockets.pinch_grip_R);
+    expect(afterBlock.sockets.pinch_grip_L).toEqual(beforeBlock.sockets.pinch_grip_L);
+    // Reverse target upward+forward (simulating rear-pad seat transition): next proposal must NOT plunge down.
+    blocked.dispatch({
+      staff_id: 'cook', seq: 3, preset: 'p50', activity: 'prep', gesture: 'touch',
+      carry_hand: 'both', left_pinch: true, preserve_work_grip: true,
+      goal: start,
+      work_point: {x: beforeBlock.sockets.pinch_grip_R[0] + 0.004, y: beforeBlock.sockets.pinch_grip_R[1], z: beforeBlock.sockets.pinch_grip_R[2] + 0.004},
+      left_work_point: {x: beforeBlock.sockets.pinch_grip_L[0] + 0.004, y: beforeBlock.sockets.pinch_grip_L[1], z: beforeBlock.sockets.pinch_grip_L[2] + 0.004},
+      max_hand_accel_m_s2: 0.75,
+      load: {id: 'produce', mass_kg: 3.3, size_m: [0.30, 0.22, 0.10]},
+    });
+    const nextAfterBlock = blocked.propose(DT)[0]!;
+    expect(nextAfterBlock.sockets_to.pinch_grip_R[2]).toBeGreaterThan(beforeBlock.sockets.pinch_grip_R[2]);
+    expect(nextAfterBlock.sockets_to.pinch_grip_L[2]).toBeGreaterThan(beforeBlock.sockets.pinch_grip_L[2]);
+
+    // Case 2: partial clip (fraction = 0.1) scales pairVel down so the next step brakes instead of plunging at full pre-impact speed.
+    const clipped = makeCrew();
+    const fullProp = clipped.propose(DT)[0]!;
+    const fullDz = fullProp.sockets_to.pinch_grip_R[2] - fullProp.sockets_from.pinch_grip_R[2];
+    expect(fullDz).toBeLessThan(-0.002);
+    clipped.commitFraction('cook', 0.1);
+    const afterClip = clipped.frames()[0]!;
+    clipped.dispatch({
+      staff_id: 'cook', seq: 3, preset: 'p50', activity: 'prep', gesture: 'touch',
+      carry_hand: 'both', left_pinch: true, preserve_work_grip: true,
+      goal: start,
+      work_point: {x: afterClip.sockets.pinch_grip_R[0], y: afterClip.sockets.pinch_grip_R[1], z: afterClip.sockets.pinch_grip_R[2] + 0.004},
+      left_work_point: {x: afterClip.sockets.pinch_grip_L[0], y: afterClip.sockets.pinch_grip_L[1], z: afterClip.sockets.pinch_grip_L[2] + 0.004},
+      max_hand_accel_m_s2: 0.75,
+      load: {id: 'produce', mass_kg: 3.3, size_m: [0.30, 0.22, 0.10]},
+    });
+    const nextAfterClip = clipped.propose(DT)[0]!;
+    expect(nextAfterClip.sockets_to.pinch_grip_R[2] - afterClip.sockets.pinch_grip_R[2]).toBeGreaterThan(-0.0002);
+
+    // Case 3: commit(..., 0) also zeroes pairVel cleanly.
+    const blockedCommit = makeCrew();
+    const beforeCommitBlock = blockedCommit.frames()[0]!;
+    blockedCommit.propose(DT);
+    blockedCommit.commit('cook', start, 0);
+    blockedCommit.dispatch({
+      staff_id: 'cook', seq: 3, preset: 'p50', activity: 'prep', gesture: 'touch',
+      carry_hand: 'both', left_pinch: true, preserve_work_grip: true,
+      goal: start,
+      work_point: {x: beforeCommitBlock.sockets.pinch_grip_R[0], y: beforeCommitBlock.sockets.pinch_grip_R[1], z: beforeCommitBlock.sockets.pinch_grip_R[2] + 0.004},
+      left_work_point: {x: beforeCommitBlock.sockets.pinch_grip_L[0], y: beforeCommitBlock.sockets.pinch_grip_L[1], z: beforeCommitBlock.sockets.pinch_grip_L[2] + 0.004},
+      max_hand_accel_m_s2: 0.75,
+      load: {id: 'produce', mass_kg: 3.3, size_m: [0.30, 0.22, 0.10]},
+    });
+    const nextAfterCommitBlock = blockedCommit.propose(DT)[0]!;
+    expect(nextAfterCommitBlock.sockets_to.pinch_grip_R[2]).toBeGreaterThan(beforeCommitBlock.sockets.pinch_grip_R[2]);
+  });
 });

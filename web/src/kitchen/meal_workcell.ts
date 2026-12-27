@@ -3734,9 +3734,13 @@ export class MealWorkcell {
           bilateralLeftPinch = true;
         }
       } else if (bilateralProduce && !onFulcrum && aim) {
-        // Keep the left pinch locked to the exact rigid carry span throughout approach, seat, and dish-return set-down.
-        const rims = this.props.produceCarry.grips();
-        left = rims.left.sub(rims.right).add(aim);
+        if (pour?.key === "seat/rear-pad" && pour.leftTarget && stage.step >= 2) {
+          left = pour.leftTarget;
+        } else {
+          // Keep the left pinch locked to the exact rigid carry span throughout approach, seat, and dish-return set-down.
+          const rims = this.props.produceCarry.grips();
+          left = rims.left.sub(rims.right).add(aim);
+        }
         bilateralLeftPinch = true;
       }
       if ((holding && assignment?.id === "soup-pass" || bilateralProduce) && !aim && cook && yaw !== undefined) {
@@ -5400,13 +5404,17 @@ export class MealWorkcell {
           const proposal = this.latestStaffProposals.find(p => p.staff_id === holder);
           if (!proposal) return null;
           const proposed = this.props.produceCarry.motion(proposal);
+          if (timeScale < 1 - 1e-9) {
+            // CCD refit bisection shortens a step along the same already-gated trajectory;
+            // dividing a truncated displacement by the full tick duration fabricates a false
+            // stopping deceleration against an external contact. Preserve the full-tick gate.
+            return this.produceCarryRefusedThisTick ? { from: proposed.from, to: proposed.from } : proposed;
+          }
           const input = this.produceFreeCarryInput(holder, assignment);
           if (!input) {
             this.produceCarryRefusedThisTick = true;
             return { from: proposed.from, to: proposed.from };
           }
-          // Evaluate over the full tick duration (matching observeAccepted) so sub-millisecond
-          // contact bisection previews (timeScale << 1) do not amplify 40-micron IK residuals by 1/dt.
           const gated = this.props.produceCarry.gateMotion(proposed, this.stepSeconds, input);
           this.produceCarryRefusedThisTick = gated.refused;
           return gated.motion;
@@ -5562,7 +5570,22 @@ export class MealWorkcell {
       const input = this.produceFreeCarryInput(carrier, freeCarryAssignment);
       if (tray && input) {
         const acceptedPose = kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
-        this.props.produceCarry.observeAccepted(acceptedPose, this.stepSeconds, input, this.produceCarryRefusedThisTick);
+        // When seat descent contacts the tipping rest (gap <= 2 mm), include the actual measured
+        // unilateral rack supports so the steel rack — not mid-air finger pinch — absorbs touchdown deceleration.
+        const rackSupports = pouringWorker && this.vegetableTransfer?.phase === "seat" && !this.produceCarryRefusedThisTick
+          ? this.props.vegetablePour.rackSupportsAt(
+              { world: this.contacts.world, carrier: "produce", baseShape: this.props.produceBaseShape },
+              acceptedPose,
+            )
+          : undefined;
+        this.props.produceCarry.observeAccepted(
+          acceptedPose,
+          this.stepSeconds,
+          rackSupports && (rackSupports.roller.length || rackSupports.rear.length)
+            ? { ...input, rackSupports }
+            : input,
+          this.produceCarryRefusedThisTick,
+        );
       }
     } else {
       this.props.produceCarry.clearKinematics();

@@ -1104,3 +1104,53 @@ test("MealWorkcell.stop clears acceptedStaff and contact-world agents, and dispo
   shared.lab.disposeRange?.();
   expect(shared.freeCalls()).toBe(1);
 }, 60_000);
+
+test("kitchen_service_mechanics and kitchen_shift_divergence CLI reject empty/non-finite flags and omit blank body-models lines", async () => {
+  const { mkdtempSync, existsSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const mech = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
+  const div = new URL("./kitchen_shift_divergence.ts", import.meta.url).pathname;
+
+  const run = async (script: string, args: string[]) => {
+    const proc = Bun.spawn([process.execPath, script, ...args], { stdout: "pipe", stderr: "pipe" });
+    return await proc.exited;
+  };
+
+  // 1) Empty string flags & non-finite --stall-s must fail loudly rather than silently degrading.
+  const mechCases = [
+    ["--job", ""],
+    ["--physics", "world", "--world-module", ""],
+    ["--physics", "world", "--stance-log", ""],
+    ["--factors", ""],
+    ["--body-models", ""],
+    ["--factors", "missing.json", "--seed", ""],
+    ["--factors", "missing.json", "--seed", "   "],
+    ["--stall-s", "Infinity"],
+  ];
+  const divCases = [
+    ["a.jsonl", "b.jsonl", "--bands", ""],
+    ["a.jsonl", "b.jsonl", "--out", ""],
+    ["a.jsonl", "b.jsonl", "--labels", ""],
+  ];
+
+  // 3) Zero-robot --mode human with --body-models must not emit blank "\n" lines.
+  const dir = mkdtempSync(join(tmpdir(), "frob-body-models-"));
+  try {
+    const bm = join(dir, "body_models.jsonl");
+    const [mechExits, divExits, humanExit] = await Promise.all([
+      Promise.all(mechCases.map((args) => run(mech, args))),
+      Promise.all(divCases.map((args) => run(div, args))),
+      run(mech, ["--mode", "human", "--seconds", "0.5", "--body-models", bm]),
+    ]);
+    for (const code of mechExits) expect(code).not.toBe(0);
+    for (const code of divExits) expect(code).toBe(2);
+    expect(humanExit).toBe(0);
+    if (existsSync(bm)) {
+      const content = readFileSync(bm, "utf8");
+      expect(content).toBe("");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

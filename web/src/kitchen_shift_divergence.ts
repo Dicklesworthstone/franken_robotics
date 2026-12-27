@@ -18,7 +18,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true,
     "same-physics": { type: "boolean", default: false },
     labels: { type: "string" },
   } });
-if (positionals.length !== 2) {
+if (positionals.length !== 2 || values.bands === "" || values.out === "" || values.labels === "") {
   console.error("usage: bun src/kitchen_shift_divergence.ts <baseline.jsonl> <candidate.jsonl> [--bands bands.json] [--title T] [--out PREFIX] [--same-physics] [--labels a,b]");
   process.exit(2);
 }

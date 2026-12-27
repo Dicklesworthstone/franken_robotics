@@ -96,13 +96,15 @@ const { values } = parseArgs({
 });
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
+for (const flag of ["job", "world-module", "duty-log-dir", "stance-log", "factors", "body-models"] as const) {
+  assert(values[flag] !== "", `--${flag} needs a non-empty value`);
+}
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.physics === "planar" || values.physics === "world", "--physics is planar or world");
 assert(values["arm-dog"] === "authored" || values["arm-dog"] === "spot", "--arm-dog is authored or spot");
 const armDogBody: ArmDogBody = values["arm-dog"];
 assert(armDogBody === "authored" || values.physics === "world", "--arm-dog spot requires --physics world");
 assert(values["world-module"] === undefined || values.physics === "world", "--world-module requires --physics world");
-assert(values["duty-log-dir"] !== "", "--duty-log-dir needs a directory");
 assert(!values.drivetrains || (values.physics === "world" && armDogBody === "authored"),
   "--drivetrains requires --physics world and the authored quad-arm model");
 assert(values["cook-policy"] === "yield" || values["cook-policy"] === "keep-path", "--cook-policy is yield or keep-path");
@@ -113,6 +115,7 @@ const floorZones = values["floor-zones"] === undefined ? [] : parseFloorZones(va
 const readSlip = floorZones.length > 0 || values["stance-log"] !== undefined;
 assert(!readSlip || values.physics === "world", "--floor-zones and --stance-log require world physics");
 assert(values.factors || (values.seed === undefined && !values.at?.length), "--seed and --at need a --factors file");
+assert(values.seed === undefined || values.seed.trim() !== "", "--seed is a whole number from 0");
 const seed = values.seed === undefined ? null : Number(values.seed);
 assert(seed === null || (Number.isSafeInteger(seed) && seed >= 0), "--seed is a whole number from 0");
 const factorBytes = values.factors ? await Bun.file(values.factors).bytes() : undefined;
@@ -132,7 +135,7 @@ if (factors) {
   scaleRobotSpeedCaps(factorValue(factors, "robot-speed-cap", 1));
   if (Object.hasOwn(factors.values, "cook-walk-speed")) setScenarioWalkSpeed(factors.values["cook-walk-speed"]);
 }
-assert(stallS > 0, "--stall-s must be positive");
+assert(values["stall-s"] === undefined || (Number.isFinite(stallS) && stallS > 0), "--stall-s must be finite and positive");
 assert(!values["stop-at-fall"] || values.physics === "world", "--stop-at-fall needs world physics");
 const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
@@ -325,7 +328,7 @@ function armChestClearance(id: string) {
     return min;
   };
 }
-let readArmClearance: ReturnType<typeof armChestClearance> | undefined;
+const readArmClearances = new Map<string, ReturnType<typeof armChestClearance>>();
 const boardTrip = {worker: "", loadedKg: 0, opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
   minKnifeGapM: Infinity, minKnifeStandGapM: Infinity, peakPadCompressionM: 0,
   cook: null as null | {preset: string; torsoTicks: number; minTorsoGapM: number},
@@ -516,7 +519,7 @@ function logBodyModels(tick: number) {
       t: batch.elapsedS, frame, id: r.id, archetype: r.archetype_id, job: batch.assignments.get(r.id)?.id ?? null,
       carried, ...bodyModels(r, packet.robots, boxes, people, committedBody(contacts.world, r.id, carried), moving) }));
   }
-  appendFileSync(values["body-models"]!, lines.join("\n") + "\n");
+  if (lines.length) appendFileSync(values["body-models"]!, lines.join("\n") + "\n");
 }
 /** The floor's report at the end of the shift, the stances it cut short included. */
 function endFloor() {
@@ -852,13 +855,19 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     }
   }
   if (checkProduce && (!produceTrip.sinkSupport || values.job === "wash" && !washed.returned)) {
-    const carrier = packet.robots.find(r => r.archetype_id === "optimus");
+    const activeId = produceTrip.carrier || [...batch.assignments.values()].find(a => a.id === "produce" || a.id === "wash")?.worker;
+    const carrier = packet.robots.find(r => r.archetype_id === "optimus" && (!activeId || r.id === activeId))
+      ?? packet.robots.find(r => r.archetype_id === "optimus");
     // Lying fallen in world physics, Optimus is posed by the world, not its task: its rendered arm is not checked
     // (the fall itself is recorded; the run goes on to record any later fall or a stall).
     if (carrier && recorder?.fallen.includes(carrier.id)) recorder.suspendCheck("optimus-arm-chest");
     else if (carrier) {
-      readArmClearance ??= armChestClearance(carrier.id);
-      const gapM = readArmClearance();
+      let readArm = readArmClearances.get(carrier.id);
+      if (!readArm) {
+        readArm = armChestClearance(carrier.id);
+        readArmClearances.set(carrier.id, readArm);
+      }
+      const gapM = readArm();
       assert(gapM >= -1e-6, `Optimus arm entered its chest at tick ${packet.tick}, gap ${gapM} m`);
       produceTrip.armFrames++;
       produceTrip.minArmChestGapM = Math.min(produceTrip.minArmChestGapM, gapM);

@@ -36,10 +36,12 @@ const server = Bun.serve({
   },
 });
 const base = `http://127.0.0.1:${server.port}`;
+try {
 const browser = await chromium.launch({
   channel: "chrome",
   args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
 });
+try {
 
 /** Opens the home page with everything but one figure's canvas out of the way. */
 async function scene(w: number, h: number, scale: number, css: string) {
@@ -242,5 +244,9 @@ if (due.length || homeDue) {
 }
 const size = [...cards.map((c) => c.id), "home", "home-wide"].reduce((n, id) => n + statSync(join(dir, `${id}.jpg`)).size, 0);
 console.log(`${due.length + (homeDue ? 2 : 0)} cards drawn; ${cards.length + 2} in media/share, ${(size / 1e6).toFixed(1)} MB.`);
-await browser.close();
-server.stop(true);
+} finally {
+  await browser.close();
+}
+} finally {
+  server.stop(true);
+}

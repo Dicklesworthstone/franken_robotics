@@ -218,7 +218,7 @@ def load_clip(row):
         require(isinstance(member, dict) and (member.get("seed") is None or integer(member["seed"]) <= 2**32 - 1) and
                 isinstance(member.get("family_sha256"), str) and len(member["family_sha256"]) == 64,
                 "invalid patrol family provenance")
-        identity.update(patrol_seed=member["seed"], patrol_family_sha256=member["family_sha256"],
+        identity.update(patrol_seed=member.get("seed"), patrol_family_sha256=member["family_sha256"],
                         active_hazards=member.get("active_hazards", []))
     return Clip(pixels, speed, truth[:, :2], twist, identity, motion_profile(truth))
 

@@ -189,7 +189,8 @@ def build_report(plan, digest, arm_name, rows, exclusions=()):
     require(len(families) <= 1, "scored windows come from two patrol family definitions")
     spec, summary = arm(plan, arm_name), eye.summarize(rows)
     # The exclusion log is shared by plans that reuse a run directory: report this plan's kitchens only.
-    excluded = [e for e in exclusions if e["arm"] == arm_name and e["seed"] in (seeds or [None])]
+    excluded = [e for e in exclusions if e["arm"] == arm_name and e["robot_id"] in planned
+                and e["seed"] in (seeds or [None])]
     kitchens = len(planned) * len(seeds or [None])
     per_robot = {robot: eye.summarize([r for r in rows if r["robot_id"] == robot]) for robot in planned
                  if any(r["robot_id"] == robot for r in rows)}
@@ -233,13 +234,24 @@ def main():
     try:
         if args.command == "plan":
             require(not args.out.exists(), f"{args.out} exists; a plan is written once")
-            arms = [(a.split(":")[0], int(a.split(":")[1])) for a in args.arms.split(",")]
+            arms = []
+            for entry in args.arms.split(","):
+                arm_name, sep, count_s = entry.partition(":")
+                require(bool(sep) and ":" not in count_s, f"invalid arm specification {entry!r}")
+                arms.append((arm_name, int(count_s)))
             seeds = None
-            if args.seeds:
+            if args.seeds is not None:
                 seeds = []
                 for part in args.seeds.split(","):
-                    low, _, high = part.partition("-")
-                    seeds += list(range(int(low), int(high or low) + 1))
+                    low, sep, high = part.partition("-")
+                    if sep:
+                        require(bool(low) and bool(high) and "-" not in high, f"invalid seed range {part!r}")
+                        lo, hi = int(low), int(high)
+                        require(lo <= hi, f"descending seed range {part!r}")
+                        seeds += list(range(lo, hi + 1))
+                    else:
+                        require(bool(low), f"invalid seed {part!r}")
+                        seeds.append(int(low))
             plan = make_plan(args.robots.split(","), arms, args.future_frames, args.checkpoint_sha256,
                              args.kitchen_build_commit, args.note, seeds)
             args.out.write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n")

@@ -197,6 +197,8 @@ class EyeTrajectoryTests(unittest.TestCase):
                          (7, "c" * 64, ["wet_floor"]))
         row["source"]["patrol_world"]["seed"] = None
         self.assertIsNone(eye.load_clip(row).identity["patrol_seed"])
+        row["source"]["patrol_world"] = dict(family_sha256="c" * 64)
+        self.assertIsNone(eye.load_clip(row).identity["patrol_seed"])
         for bad in (dict(seed=-1, family_sha256="c" * 64), dict(seed=1, family_sha256="short"), "seed"):
             row["source"]["patrol_world"] = bad
             with self.subTest(bad=bad), self.assertRaises(ValueError):

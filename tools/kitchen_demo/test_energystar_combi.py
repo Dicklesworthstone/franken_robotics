@@ -82,6 +82,14 @@ class RowFilter(unittest.TestCase):
         bad_pans = es.normalize(row(20, 37.2, pans=0))
         self.assertIsNone(bad_pans["pans"])
         self.assertIn("pan_capacity_impossible", bad_pans["flags"])
+        # 37.2 kW * 0.5 h + 0.5 kWh rounding = 19.1 kWh max credible preheat energy; 25 kWh is impossible.
+        bad_kwh = es.normalize(row(20, 37.2, electric_oven_convection_mode_pre_heat_energy_kwh="25"))
+        self.assertIsNone(bad_kwh["values"]["convection_preheat_kwh"])
+        self.assertIn("convection_preheat_kwh_impossible", bad_kwh["flags"])
+        with self.assertRaises(ValueError):
+            es.rows_known_at_freeze("2026-12-11T00:00:00Z", "2026-12-10T23:59:59")
+        with self.assertRaises(ValueError):
+            es.rows_known_at_freeze("2026-12-11T00:00:00", "2026-12-10T23:59:59Z")
         with self.assertRaises(ValueError):
             es.compare(
                 {

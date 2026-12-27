@@ -208,3 +208,24 @@ class SeededFamilyTests(unittest.TestCase):
             report_doc = json.loads((root / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(report_doc["arms"]["observe"]["windows"], 1)
             self.assertEqual(report_doc["arms"]["observe"]["planned_kitchens"], 1)
+
+    def test_build_report_filters_unplanned_robot_exclusions_and_cli_rejects_malformed_args(self):
+        p = plan(robots=["optimus"], seeds=[3], arms=[("observe", 1)])
+        rows = [dict(scored("optimus-01", 64, 1.1, .7), patrol_seed=3, patrol_family_sha256="a" * 64)]
+        unplanned_robot = [dict(arm="observe", robot_id="g1-01", seed=3, stem="observe.g1-01.s3", reason="other plan")]
+        report = batch.build_report(p, "f" * 64, "observe", rows, unplanned_robot)
+        self.assertEqual(report["excluded_kitchens"], [])
+
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch) / "bad-plan.json"
+            for flag, value in (("--seeds", "1,5-2"), ("--seeds", "1-"), ("--seeds", ""),
+                                ("--arms", "observe"), ("--arms", "observe:10:99")):
+                with self.subTest(flag=flag, value=value):
+                    proc = subprocess.run(
+                        [sys.executable, str(Path(batch.__file__)), "plan", "--out", str(out),
+                         "--checkpoint-sha256", "a" * 64, "--kitchen-build-commit", "b" * 40, flag, value],
+                        capture_output=True, text=True, timeout=30, check=False,
+                    )
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn("badas_baseline_batch:", proc.stderr)
+                    self.assertFalse(out.exists())

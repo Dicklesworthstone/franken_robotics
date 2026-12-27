@@ -79,11 +79,18 @@ def normalize(row: dict) -> dict:
             flags.append(name + "_impossible")
             values[name] = None
     upper_kw = kw if kw is not None else math.inf
-    for name in ("convection_idle_kw", "steam_idle_kw", "convection_preheat_kwh"):
+    for name in ("convection_idle_kw", "steam_idle_kw"):
         v = values[name]
         if v is not None and not 0.0 < v < upper_kw:
             flags.append(name + "_impossible")
             values[name] = None
+    # Energy (kWh) over a credible preheat (<= MAX_PREHEAT_MIN = 30 min = 0.5 h) cannot exceed
+    # rated power * 0.5 h plus 0.5 kWh for ENERGY STAR's whole-kWh reporting rounding.
+    upper_kwh = kw * (MAX_PREHEAT_MIN / 60.0) + 0.5 if kw is not None else math.inf
+    v = values["convection_preheat_kwh"]
+    if v is not None and not 0.0 < v <= upper_kwh:
+        flags.append("convection_preheat_kwh_impossible")
+        values["convection_preheat_kwh"] = None
     return {
         "row_id": row.get(":id"),
         "pd_id": int(row["pd_id"]) if row.get("pd_id") is not None else None,
@@ -141,6 +148,8 @@ def predicted(prediction: dict) -> dict:
 def rows_known_at_freeze(frozen_at: str, fetched_at: str) -> bool:
     """Whether the rows were fetched before the prediction was frozen (both ISO 8601 times)."""
     frozen, fetched = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in (frozen_at, fetched_at))
+    if frozen.tzinfo is None or fetched.tzinfo is None:
+        raise ValueError("frozen_at and fetched_at must include timezone offsets")
     return fetched < frozen
 
 

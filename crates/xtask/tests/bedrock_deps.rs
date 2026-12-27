@@ -29,6 +29,7 @@ mod deps {
         use xtask::crate_map::Finding;
         use xtask::inversions::INVERSIONS;
         use xtask::metadata::{WorkspaceRoot, normalize_rel_path};
+        use xtask::stack::lifts;
 
         static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -220,6 +221,10 @@ mod deps {
             }
 
             fn generate_lockfile(&self) {
+                self.generate_lockfile_of(&self.repo);
+            }
+
+            fn generate_lockfile_of(&self, workspace: &Path) {
                 ensure_manifestless_frob_fsim_excluded(&self.repo);
                 let reg_str = normalize_rel_path(&self.reg);
                 let cfg = format!(
@@ -230,7 +235,7 @@ mod deps {
                 let out = Command::new("cargo")
                     .current_dir(&self.repo)
                     .args(["generate-lockfile", "--offline", "--manifest-path"])
-                    .arg(self.repo.join("Cargo.toml"))
+                    .arg(workspace.join("Cargo.toml"))
                     .output()
                     .expect("invoke cargo generate-lockfile --offline");
                 assert!(
@@ -447,6 +452,62 @@ crates = [\"fs-ga\", \"fs-math\", \"fs-qty\", \"fs-rand\", \"fs-blake3\", \"fs-i
                     || combined.contains("frob-fsim/contract.toml"),
                 "exit-3 error must name crates/frob-fsim/contract.toml, got:\n{combined}"
             );
+        }
+
+        /// `check-stack` looks at the manifests as well, and takes the list from the same table.
+        #[test]
+        fn check_stack_reads_the_same_bedrock_list() {
+            let env = BedrockEnv::new("one-copy-check-stack");
+            env.write_workspace(&["crates/*"]);
+            env.write_sibling_crate("fs-simd", "");
+            env.write_crate(
+                "crates/frob-lie",
+                "frob-lie",
+                1,
+                1,
+                "[dependencies]\nfs-simd = { path = \"../../../frankensim/crates/fs-simd\", default-features = false }\n",
+                "",
+            );
+            write_file(
+                &env.repo.join("registries/lifts.toml"),
+                "schema = \"frob.lifts/1\"\n",
+            );
+            // The scan looks only at foundations that code was lifted from.
+            write_file(
+                &env.repo.join("franken-stack.lock"),
+                &format!(
+                    "toolchain = \"nightly-2026-08-31\"\n\n\
+                     [[foundation]]\n\
+                     id = \"FD-FSIM\"\n\
+                     name = \"frankensim\"\n\
+                     path = \"../frankensim\"\n\
+                     git_rev = \"{SAMPLE_GIT_REV}\"\n\
+                     admission_gate = \"INT-FSIM-01\"\n\
+                     fallback = \"synthetic fallback\"\n\n\
+                     [[foundation.uses]]\n\
+                     posture = \"lift\"\n\n\
+                     [[foundation.uses]]\n\
+                     posture = \"consume-path\"\n\
+                     confined_to = [\"frob-fsim\", \"bedrock-direct\"]\n"
+                ),
+            );
+            env.copy_real_fsim_contract();
+            let ten = lifts::validate(&env.repo).expect("the ten crates");
+            assert!(ten.is_empty(), "{ten:?}");
+
+            let real = fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
+                .expect("read real contract.toml");
+            let nine = real.replace("\"fs-simd\", ", "").replace(
+                "[bedrock_direct.rules.fs-simd]\nfeatures_allowed = []\nimport_rule = \"any\"\n\n",
+                "",
+            );
+            assert_ne!(nine, real, "must strip fs-simd from scratch copy");
+            env.write_fsim_contract(&nine);
+            let without = lifts::validate(&env.repo).expect("nine crates");
+            assert_eq!(without.len(), 1, "{without:?}");
+            assert_eq!(without[0].rule, "lifts.forbidden-edge");
+            assert_eq!(without[0].file, "crates/frob-lie/Cargo.toml");
+            assert!(without[0].message.contains("fs-simd"), "{without:?}");
         }
 
         #[test]
@@ -690,6 +751,70 @@ crates = [\"fs-ga\", \"fs-math\", \"fs-qty\", \"fs-rand\", \"fs-blake3\", \"fs-i
                 "listed feature in features_allowed must pass, got {:?}",
                 out_listed.findings
             );
+        }
+
+        /// The rule is about the bedrock crate, so it holds for the apps and the annexes as for the core.
+        #[test]
+        fn bedrock_feature_rules_hold_in_apps_and_annexes() {
+            let check = |label: &str, app: bool, line: &str, features: &str| {
+                let env = BedrockEnv::new(label);
+                env.write_workspace(&["crates/*"]);
+                env.write_sibling_crate("fs-ad", "[features]\ndefault = []\ntorch-bridge = []\n");
+                env.write_crate("crates/frob-lie", "frob-lie", 1, 1, "", "");
+                env.write_stack_lock();
+                env.copy_real_fsim_contract();
+                env.generate_lockfile();
+                let body = format!(
+                    "[dependencies]\nfs-ad = {{ path = \"../../../frankensim/crates/fs-ad\"{line} }}\n\n{features}"
+                );
+                let (name, root) = if app {
+                    let apps = env.repo.join("apps");
+                    write_file(
+                        &apps.join("Cargo.toml"),
+                        "[workspace]\nresolver = \"3\"\nmembers = [\"frob\"]\n",
+                    );
+                    env.write_crate("apps/frob", "frob", 0, 0, &body, "");
+                    let root = WorkspaceRoot::link("apps", "apps", apps, vec!["frob".to_owned()]);
+                    ("frob", root)
+                } else {
+                    let (name, dir) = ("frob-gymnasium", "bindings/frob-gymnasium");
+                    env.write_crate(dir, name, 0, 0, &format!("[workspace]\n\n{body}"), "");
+                    (
+                        name,
+                        WorkspaceRoot::annex("bindings", dir, env.repo.join(dir)),
+                    )
+                };
+                env.generate_lockfile_of(&root.root_dir);
+                let found = check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo), root])
+                    .expect("check_deps")
+                    .findings;
+                (name, found)
+            };
+            const OFF: &str = ", default-features = false";
+            const NAMED: &str = ", default-features = false, features = [\"torch-bridge\"]";
+            const FORWARDED: &str = "[features]\ntorch = [\"fs-ad/torch-bridge\"]\n";
+            for (place, app) in [("app", true), ("annex", false)] {
+                let (_, none) = check(&format!("feat-{place}-off"), app, OFF, "");
+                assert!(none.is_empty(), "{place}: {none:?}");
+                for (label, line, features, observed) in [
+                    ("named", NAMED, "", "torch-bridge"),
+                    ("forwarded", OFF, FORWARDED, "torch-bridge"),
+                    ("defaults", "", "", "default-features"),
+                ] {
+                    let (name, found) =
+                        check(&format!("feat-{place}-{label}"), app, line, features);
+                    assert_eq!(
+                        rules_of(&found),
+                        vec![RULE_FSIM_BEDROCK_FEATURE],
+                        "{place} {label}: {found:?}"
+                    );
+                    assert_eq!(
+                        found[0].subject,
+                        format!("{name} -> fs-ad [{observed}]"),
+                        "{place} {label}"
+                    );
+                }
+            }
         }
 
         /// A core crate can also turn on a bedrock feature in its own `[features]` table. The

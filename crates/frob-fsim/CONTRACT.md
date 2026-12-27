@@ -307,7 +307,7 @@ fs-ad       = { path = "../../../frankensim/crates/fs-ad",       default-feature
 | `fs-simd` | `[]` | `any` | Non-default features require listing in `features_allowed`; any `frontier-*` feature (such as `frontier-sme2`) is also barred from default builds by rule `L-12` (`tier.default-on`) and must stay behind an opt-in `frontier-*` feature flag |
 | `fs-exec` | `[]` | `any` | Brings `asupersync` by path; core graph must resolve exactly one `asupersync` package (`INV-SUITE-02`) |
 | `fs-evidence` | `[]` | `any` | Quantity-typed items consumed via `frob_core::qty` aliases |
-| `fs-ad` | `[]` | `any` | `torch-bridge` (pulls FrankenTorch `ft-*` crates) is unconditionally refused in every core manifest (`fsim.bedrock-feature`) |
+| `fs-ad` | `[]` | `any` | `torch-bridge` (pulls FrankenTorch `ft-*` crates) is refused in every manifest that `check-deps` reads (`fsim.bedrock-feature`) |
 
 - **Adding an 11th crate:** requires a dedicated ADR cited in `[bedrock_direct].adr` (or
   `[bedrock_direct.rules.<crate>].adr`) stating crate size, `fs-qty` coupling, and what leaves

@@ -19,7 +19,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -425,6 +425,8 @@ fn verify_compile_fail_pair(
 }
 
 fn assert_length_plus_time_compile_fails() {
+    // Two tests call this side by side, and each needs its own files.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
     let exe = env::current_exe().expect("current_exe");
     let exe_dir = exe.parent().expect("exe parent dir");
     let (profile_dir, dep_dirs) = collect_artifact_dep_dirs(exe_dir);
@@ -433,9 +435,11 @@ fn assert_length_plus_time_compile_fails() {
         .or_else(|| env::var_os("TMPDIR"))
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir);
-    let out_dir = scratch_base
-        .join("frob-WhiteShore")
-        .join(format!("bedrock_qty_cf_{}", std::process::id()));
+    let out_dir = scratch_base.join("frob-WhiteShore").join(format!(
+        "bedrock_qty_cf_{}_{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&out_dir).expect("create compile-fail scratch dir");
 
     // 1. Direct `fs_qty` Length + Length compiles; Length + Time fails E0308.

@@ -1551,51 +1551,51 @@ fn evaluate_workspace(
                         continue;
                     }
 
-                    if from_is_core {
-                        let allowed_feats = bedrock.features_allowed(&dep.name);
-                        let mut feature_violation = false;
-                        if dep.uses_default_features {
+                    // Every manifest counts, also those of `apps/` and of the annexes: a feature that one of them
+                    // switches on is on in its whole build.
+                    let allowed_feats = bedrock.features_allowed(&dep.name);
+                    let mut feature_violation = false;
+                    if dep.uses_default_features {
+                        feature_violation = true;
+                        findings.push(Finding {
+                            rule: AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
+                            subject: format!("{} -> {} [default-features]", pkg.name, dep.name),
+                            path: pkg.rel_manifest.clone(),
+                            line: None,
+                            message: format!(
+                                "crate `{}` depends ({}) on bedrock-direct crate `{}` with default features enabled; all bedrock-direct dependencies require `default-features = false` (N33a-12)",
+                                pkg.name, dep.kind, dep.name
+                            ),
+                            repair: format!(
+                                "set `default-features = false` on `{}` in `{}`",
+                                dep.name, pkg.rel_manifest
+                            ),
+                        });
+                    }
+                    // The dependency line names features itself; the crate's own `[features]` table can
+                    // forward more of them (`fs-ga/x`, `fs-ga?/x`, by the renamed key).
+                    let forwarded = check_deps_airlock::forwarded_dep_features(pkg, dep);
+                    for feat in dep.features.iter().chain(&forwarded) {
+                        if !allowed_feats.iter().any(|allowed| allowed == feat) {
                             feature_violation = true;
                             findings.push(Finding {
                                 rule: AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
-                                subject: format!("{} -> {} [default-features]", pkg.name, dep.name),
+                                subject: format!("{} -> {} [{feat}]", pkg.name, dep.name),
                                 path: pkg.rel_manifest.clone(),
                                 line: None,
                                 message: format!(
-                                    "core crate `{}` depends ({}) on bedrock-direct crate `{}` with default features enabled; all bedrock-direct dependencies require `default-features = false` (N33a-12)",
-                                    pkg.name, dep.kind, dep.name
+                                    "crate `{}` enables disallowed feature `{feat}` on bedrock-direct crate `{}` (allowed features in `crates/frob-fsim/contract.toml`: {:?}; N33a-12)",
+                                    pkg.name, dep.name, allowed_feats
                                 ),
                                 repair: format!(
-                                    "set `default-features = false` on `{}` in `{}`",
-                                    dep.name, pkg.rel_manifest
+                                    "remove feature `{feat}` from `{}` in `{}` (features absent from `[bedrock_direct.rules.{}.features_allowed]` are forbidden)",
+                                    dep.name, pkg.rel_manifest, dep.name
                                 ),
                             });
                         }
-                        // The dependency line names features itself; the crate's own `[features]` table can
-                        // forward more of them (`fs-ga/x`, `fs-ga?/x`, by the renamed key).
-                        let forwarded = check_deps_airlock::forwarded_dep_features(pkg, dep);
-                        for feat in dep.features.iter().chain(&forwarded) {
-                            if !allowed_feats.iter().any(|allowed| allowed == feat) {
-                                feature_violation = true;
-                                findings.push(Finding {
-                                    rule: AIRLOCK_RULE_FSIM_BEDROCK_FEATURE,
-                                    subject: format!("{} -> {} [{feat}]", pkg.name, dep.name),
-                                    path: pkg.rel_manifest.clone(),
-                                    line: None,
-                                    message: format!(
-                                        "core crate `{}` enables disallowed feature `{feat}` on bedrock-direct crate `{}` (allowed features in `crates/frob-fsim/contract.toml`: {:?}; N33a-12)",
-                                        pkg.name, dep.name, allowed_feats
-                                    ),
-                                    repair: format!(
-                                        "remove feature `{feat}` from `{}` in `{}` (features absent from `[bedrock_direct.rules.{}.features_allowed]` are forbidden in core manifests)",
-                                        dep.name, pkg.rel_manifest, dep.name
-                                    ),
-                                });
-                            }
-                        }
-                        if feature_violation {
-                            continue;
-                        }
+                    }
+                    if feature_violation {
+                        continue;
                     }
                 } else if let Some(finding) =
                     volatile_edge_finding(ws, pkg, dep, stack_lock, bedrock)

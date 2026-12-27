@@ -22,17 +22,19 @@ use frob_core::registry::refusals::RefusalRegistry;
 
 use super::entry::{Kind, OwnedParamKind, OwnedVerbEntry, ParamKind, Tier, VerbEntry};
 
-#[inline]
-fn defect_active(id: &str) -> bool {
-    #[cfg(feature = "planted")]
-    {
-        crate::planted::is_active(id)
-    }
-    #[cfg(not(feature = "planted"))]
-    {
-        let _ = id;
-        false
-    }
+// Drop the literal at the call site, even in unoptimized product builds.
+// This file also compiles in build.rs, whose planted module always says no.
+macro_rules! defect_active {
+    ($id:literal) => {{
+        #[cfg(feature = "planted")]
+        {
+            crate::planted::is_active($id)
+        }
+        #[cfg(not(feature = "planted"))]
+        {
+            false
+        }
+    }};
 }
 
 /// Process-level CLI options accepted on every `frob` invocation (never an input property).
@@ -910,7 +912,7 @@ fn push_kind_refusals(
             for c in [701, 702, 703, 704, 720, 723, 724, 761, 802, 803] {
                 add(c, origin);
             }
-            if !key_optional && !defect_active("nc-omit-805") {
+            if !key_optional && !defect_active!("nc-omit-805") {
                 add(805, origin);
             }
         }
@@ -923,7 +925,7 @@ fn push_kind_refusals(
             }
         }
     }
-    if defect_active("nc-append-990") {
+    if defect_active!("nc-append-990") {
         add(990, origin);
     }
 
@@ -1203,7 +1205,7 @@ impl VerbEntry {
         derive_input_schema_json(
             &EntryView::from_static(self),
             raw_input_schema,
-            defect_active("nc-key-in-required"),
+            defect_active!("nc-key-in-required"),
         )
     }
 
@@ -1262,7 +1264,7 @@ impl OwnedVerbEntry {
         derive_input_schema_json(
             &EntryView::from_owned(self),
             raw_input_schema,
-            defect_active("nc-key-in-required"),
+            defect_active!("nc-key-in-required"),
         )
     }
 

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use frob_core::registry::toml::{self, Fields, Table, Value};
 
+use crate::check_deps_airlock::{BedrockDirectConfig, load_workspace_bedrock_direct};
 use crate::crate_map::{MultilineState, parse_package_name, strip_toml_line};
 use crate::metadata::{canonical_or_clean, normalize_rel_path, sibling_relative_path};
 
@@ -876,6 +877,7 @@ fn check_manifest_edges(
     rel: &str,
     text: &str,
     foundations: &[(LiftFoundation, Option<Foundation>)],
+    bedrock: &BedrockDirectConfig,
     findings: &mut Vec<LiftFinding>,
 ) -> Result<(), LiftError> {
     let manifest = parse_manifest_dependencies(text)?;
@@ -941,7 +943,8 @@ fn check_manifest_edges(
                                 || defaults(local) == Some(true),
                             ..DepSpec::default()
                         };
-                        if foundation_allows_edge(row, from, package.unwrap_or(key), kind, &spec) {
+                        let name = package.unwrap_or(key);
+                        if foundation_allows_edge(row, from, name, kind, &spec, bedrock) {
                             continue;
                         }
                     } else if kind.is_none()
@@ -1084,6 +1087,9 @@ fn validate_with_scan_limit(
             .map(|row| (row, None)),
     );
     let canonical_repo = canonical_or_clean(repo_root);
+    // Without the table nothing is bedrock-direct, so every edge to a lifted foundation is a finding.
+    let bedrock = load_workspace_bedrock_direct(repo_root, false)
+        .map_err(|e| LiftError::new("crates/frob-fsim/contract.toml", e))?;
 
     // Step 3 & Step 4: Walk the workspace deterministically to check for
     // unregistered `// LIFTED from` files and forbidden Cargo edges to
@@ -1153,6 +1159,7 @@ fn validate_with_scan_limit(
                     &rel,
                     text,
                     &lift_foundations,
+                    &bedrock,
                     &mut findings,
                 )
                 .map_err(|e| LiftError::new(&rel, e.message))?;

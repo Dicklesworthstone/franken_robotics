@@ -2007,6 +2007,20 @@ fn dep_alias(dep: &DeclaredDep) -> &str {
     dep.rename.as_deref().unwrap_or(dep.name.as_str())
 }
 
+/// Features of `dep` that the `[features]` table of `pkg` turns on (`<key>/<feature>` or
+/// `<key>?/<feature>`, where the key is the renamed one if there is a rename), sorted.
+/// `dep:<key>` alone only switches the dependency on and names no feature.
+#[must_use]
+pub fn forwarded_dep_features(pkg: &PackageMeta, dep: &DeclaredDep) -> BTreeSet<String> {
+    pkg.features
+        .values()
+        .flatten()
+        .filter_map(|item| split_dep_feature_ref(item))
+        .filter(|(key, _, _)| *key == dep_alias(dep))
+        .map(|(_, _, feature)| feature.to_owned())
+        .collect()
+}
+
 fn feature_item_activates_optional_dep(
     item: &str,
     alias: &str,

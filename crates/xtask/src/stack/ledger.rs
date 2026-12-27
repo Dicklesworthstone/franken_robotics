@@ -13,11 +13,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::check_deps_airlock::BedrockDirectConfig;
 use crate::crate_map::{CRATE_MAP, Layer};
 use crate::stack::lock::{Foundation, StackLock};
-use crate::stack::posture::{
-    BEDROCK_DIRECT_CRATES, DepSpec, EdgeKind, Posture, Tier, edge_allowed,
-};
+use crate::stack::posture::{DepSpec, EdgeKind, Posture, Tier, edge_allowed};
 
 /// Complete closed set of the eighteen foundation identifiers (`§33.4`, `N33a-02`),
 /// sorted canonically.
@@ -339,7 +338,8 @@ pub fn validate_ledger(lock: &StackLock) -> Result<(), Vec<LedgerError>> {
 }
 
 /// Evaluate whether any declared use of `row` permits a Cargo edge `(from -> dep_name, kind, spec)`
-/// strictly through `N33a-01`'s [`edge_allowed`].
+/// strictly through `N33a-01`'s [`edge_allowed`]. `bedrock` is the list of
+/// `crates/frob-fsim/contract.toml` (`N33a-12`).
 #[must_use]
 pub fn foundation_allows_edge(
     row: &Foundation,
@@ -347,6 +347,7 @@ pub fn foundation_allows_edge(
     dep_name: &str,
     kind: EdgeKind,
     spec: &DepSpec,
+    bedrock: &BedrockDirectConfig,
 ) -> bool {
     let mut full_spec = spec.clone();
     if full_spec.row_version.is_none()
@@ -360,7 +361,7 @@ pub fn foundation_allows_edge(
         full_spec = full_spec.with_row_path(p.as_str());
     }
 
-    let is_bedrock = row.id.as_str() == "FD-FSIM" && BEDROCK_DIRECT_CRATES.contains(&dep_name);
+    let is_bedrock = row.id.as_str() == "FD-FSIM" && bedrock.contains(dep_name);
     row.uses.iter().any(|u| {
         let effective_from = if is_bedrock && u.confined_to.iter().any(|c| c == "bedrock-direct") {
             "bedrock-direct"
@@ -381,6 +382,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::check_deps_airlock::load_workspace_bedrock_direct;
     use crate::stack::lock::{self, parse_bytes};
     use crate::stack::posture::Milestone;
 
@@ -608,6 +610,11 @@ mod tests {
     #[test]
     fn ledger_rows_refuse_forbidden_edges() {
         let lock = load_repo_lock();
+        let bedrock = load_workspace_bedrock_direct(
+            repo_lock_path().parent().expect("repository root"),
+            true,
+        )
+        .expect("[bedrock_direct] of crates/frob-fsim/contract.toml");
 
         // 1. Refuse `frob-dyn` -> `fs-mbd` (volatile FrankenSim outside frob-fsim).
         let fsim = lock.foundation("FD-FSIM").expect("FD-FSIM");
@@ -618,6 +625,7 @@ mod tests {
                 "fs-mbd",
                 EdgeKind::Normal,
                 &DepSpec::path("../frankensim/crates/fs-mbd", false),
+                &bedrock,
             ),
             "frob-dyn -> fs-mbd must be refused"
         );
@@ -629,6 +637,7 @@ mod tests {
                 "fs-ga",
                 EdgeKind::Normal,
                 &DepSpec::path("../frankensim/crates/fs-ga", false),
+                &bedrock,
             ),
             "frob-lie -> fs-ga (bedrock-direct) must be admitted"
         );
@@ -642,6 +651,7 @@ mod tests {
                 "franken-kernel",
                 EdgeKind::Normal,
                 &DepSpec::path("../asupersync/franken_kernel", false),
+                &bedrock,
             ),
             "frob-core -> franken-kernel (normal) must be refused"
         );
@@ -653,6 +663,7 @@ mod tests {
                 "franken-kernel",
                 EdgeKind::Dev,
                 &DepSpec::path("../asupersync/franken_kernel", false),
+                &bedrock,
             ),
             "frob-conformance -> franken-kernel (dev) must be admitted"
         );
@@ -671,6 +682,7 @@ mod tests {
                     "ftx-drape",
                     kind,
                     &DepSpec::registry("=0.1.0", false),
+                    &bedrock,
                 ),
                 "{crate_name} -> ftx-drape ({kind}) must be refused"
             );
@@ -689,6 +701,7 @@ mod tests {
                     "f3d-runtime",
                     kind,
                     &DepSpec::registry("=0.1.0", false),
+                    &bedrock,
                 ),
                 "{crate_name} -> f3d-runtime ({kind}) must be refused"
             );
@@ -709,6 +722,7 @@ mod tests {
                 "fsqlite",
                 EdgeKind::Normal,
                 &DepSpec::registry(pinned, false),
+                &bedrock,
             ),
             "frob-chronicle -> fsqlite ({pinned}, default-features=false) must be admitted"
         );
@@ -720,6 +734,7 @@ mod tests {
                 "fsqlite",
                 EdgeKind::Normal,
                 &DepSpec::registry("=0.0.1", false),
+                &bedrock,
             ),
             "frob-chronicle -> fsqlite (=0.0.1) differs from the pin {pinned} and must be refused"
         );

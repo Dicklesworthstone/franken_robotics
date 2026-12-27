@@ -1911,6 +1911,13 @@ mod tests {
             "schema = \"frob.lifts/1\"\n",
         )
         .expect("lifts.toml");
+        // FD-FSIM is declared below, so the list of its bedrock crates must be there.
+        fs::create_dir_all(repo.join("crates/frob-fsim")).expect("frob-fsim dir");
+        fs::write(
+            repo.join("crates/frob-fsim/contract.toml"),
+            "[bedrock_direct]\ncrates = [\"fs-ga\"]\n\n[bedrock_direct.rules.fs-ga]\nfeatures_allowed = []\nimport_rule = \"any\"\n",
+        )
+        .expect("frob-fsim contract");
         fs::write(
             repo.join("franken-stack.lock"),
             format!(

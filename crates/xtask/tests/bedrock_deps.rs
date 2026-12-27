@@ -691,5 +691,79 @@ crates = [\"fs-ga\", \"fs-math\", \"fs-qty\", \"fs-rand\", \"fs-blake3\", \"fs-i
                 out_listed.findings
             );
         }
+
+        /// A core crate can also turn on a bedrock feature in its own `[features]` table. The
+        /// dependency line then looks harmless.
+        #[test]
+        fn bedrock_features_forwarded_by_the_crate_are_refused() {
+            const PLAIN: &str = "fs-simd = { path = \"../../../frankensim/crates/fs-simd\", default-features = false }";
+            const OPTIONAL: &str = "fs-simd = { path = \"../../../frankensim/crates/fs-simd\", default-features = false, optional = true }";
+            const RENAMED: &str = "lanes = { package = \"fs-simd\", path = \"../../../frankensim/crates/fs-simd\", default-features = false, optional = true }";
+            let check = |label: &str, line: &str, items: &str, allow_wide_lanes: bool| {
+                let env = BedrockEnv::new(label);
+                env.write_workspace(&["crates/*"]);
+                env.write_sibling_crate("fs-simd", "[features]\ndefault = []\nwide-lanes = []\n");
+                env.write_crate(
+                    "crates/frob-lie",
+                    "frob-lie",
+                    1,
+                    1,
+                    &format!("[dependencies]\n{line}\n\n[features]\nfast = [{items}]\n"),
+                    "",
+                );
+                env.write_stack_lock();
+                if allow_wide_lanes {
+                    let real =
+                        fs::read_to_string(repo_root().join("crates/frob-fsim/contract.toml"))
+                            .expect("read real contract.toml");
+                    let listed = real.replace(
+                        "[bedrock_direct.rules.fs-simd]\nfeatures_allowed = []",
+                        "[bedrock_direct.rules.fs-simd]\nfeatures_allowed = [\"wide-lanes\"]",
+                    );
+                    assert_ne!(listed, real, "must update fs-simd features_allowed");
+                    env.write_fsim_contract(&listed);
+                } else {
+                    env.copy_real_fsim_contract();
+                }
+                env.generate_lockfile();
+                check_deps(&env.repo, &[WorkspaceRoot::core(&env.repo)])
+                    .expect("check_deps")
+                    .findings
+            };
+            for (label, line, items, feature) in [
+                ("fwd-plain", PLAIN, "\"fs-simd/wide-lanes\"", "wide-lanes"),
+                (
+                    "fwd-weak",
+                    OPTIONAL,
+                    "\"fs-simd?/wide-lanes\"",
+                    "wide-lanes",
+                ),
+                ("fwd-renamed", RENAMED, "\"lanes/wide-lanes\"", "wide-lanes"),
+                (
+                    "fwd-renamed-weak",
+                    RENAMED,
+                    "\"dep:lanes\", \"lanes?/wide-lanes\"",
+                    "wide-lanes",
+                ),
+                ("fwd-default", PLAIN, "\"fs-simd/default\"", "default"),
+            ] {
+                let findings = check(label, line, items, false);
+                assert_eq!(
+                    rules_of(&findings),
+                    vec![RULE_FSIM_BEDROCK_FEATURE],
+                    "{label}: {findings:?}"
+                );
+                assert_eq!(
+                    findings[0].subject,
+                    format!("frob-lie -> fs-simd [{feature}]"),
+                    "{label}"
+                );
+            }
+            // Switching the dependency itself on is no feature, and a listed feature may be forwarded.
+            let only_dep = check("fwd-dep-only", OPTIONAL, "\"dep:fs-simd\"", false);
+            assert!(only_dep.is_empty(), "{only_dep:?}");
+            let listed = check("fwd-listed", PLAIN, "\"fs-simd/wide-lanes\"", true);
+            assert!(listed.is_empty(), "{listed:?}");
+        }
     }
 }

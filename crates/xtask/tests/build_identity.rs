@@ -253,6 +253,11 @@ fn build_synthetic_pair(label: &str, sibling_salt: &str, initial_salt: &str) -> 
         &repo.join("registries/lifts.toml"),
         "schema = \"frob.lifts/1\"\n",
     );
+    // The lock declares FD-FSIM, so the table of its bedrock crates must be there.
+    write_file(
+        &repo.join("crates/frob-fsim/contract.toml"),
+        "[bedrock_direct]\ncrates = [\"fs-ga\"]\n\n[bedrock_direct.rules.fs-ga]\nfeatures_allowed = []\nimport_rule = \"any\"\n",
+    );
     write_synthetic_stack_lock(
         &repo,
         &sib_rev,

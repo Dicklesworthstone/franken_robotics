@@ -10,21 +10,6 @@ use std::str::FromStr;
 
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
-/// Bedrock-direct FrankenSim crates permitted outside `frob-fsim` under rule L-2
-/// (shared constant for `check-deps`, `BD-003`).
-pub const BEDROCK_DIRECT_CRATES: &[&str] = &[
-    "fs-ga",
-    "fs-math",
-    "fs-qty",
-    "fs-rand",
-    "fs-blake3",
-    "fs-ivl",
-    "fs-simd",
-    "fs-exec",
-    "fs-evidence",
-    "fs-ad",
-];
-
 /// Annex workspace directory prefixes permitted to carry `build-time` edges.
 pub const ANNEX_WORKSPACE_PREFIXES: &[&str] = &["derive/", "spark/", "bindings/"];
 

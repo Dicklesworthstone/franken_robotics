@@ -1571,7 +1571,10 @@ fn evaluate_workspace(
                                 ),
                             });
                         }
-                        for feat in &dep.features {
+                        // The dependency line names features itself; the crate's own `[features]` table can
+                        // forward more of them (`fs-ga/x`, `fs-ga?/x`, by the renamed key).
+                        let forwarded = check_deps_airlock::forwarded_dep_features(pkg, dep);
+                        for feat in dep.features.iter().chain(&forwarded) {
                             if !allowed_feats.iter().any(|allowed| allowed == feat) {
                                 feature_violation = true;
                                 findings.push(Finding {

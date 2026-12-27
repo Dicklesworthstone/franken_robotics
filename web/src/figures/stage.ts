@@ -26,6 +26,16 @@ import { lit, materials, merged, meshesFor, meshesReady, renderer, solid } from 
 
 const AXIS = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 
+/** Release per-body GPU resources created by stage `build()`: merged geometries and belt `InstancedMesh` buffers. */
+export function disposeStageBody(
+  posed: ReadonlyArray<{ belt?: { meshes: readonly InstancedMesh[] } }>,
+  made: BufferGeometry[],
+) {
+  for (const entry of posed) if (entry.belt) for (const mesh of entry.belt.meshes) mesh.dispose();
+  for (const geo of made) geo.dispose();
+  made.length = 0;
+}
+
 function gridTexture() {
   const c = document.createElement("canvas");
   c.width = c.height = 256;
@@ -162,8 +172,7 @@ export default function mount(root: HTMLElement) {
   const build = (selectedBody: Body) => {
     if (rootNode) scene.remove(rootNode);
     else size = selectedBody.size;
-    for (const geo of made) geo.dispose();
-    made = [];
+    disposeStageBody(posed, made);
     body = selectedBody;
     hull = envelope(body);
     posed = [];

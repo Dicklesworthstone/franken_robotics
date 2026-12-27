@@ -11,6 +11,7 @@ import {
 } from '../../web/static/kitchen/badas_webgpu_worker.mjs';
 import {
   adapterSupportsSgmF32,
+  createWgslEncoder,
   layerPackedBytes,
   prepareWgslPredictor,
 } from '../../web/static/kitchen/badas_wgsl_engine.mjs';
@@ -536,4 +537,141 @@ test('prepareWgslPredictor falls back to portable core WebGPU when subgroup_matr
     /core_device_refused/,
   );
   assert.equal(coreCalls.length, 1);
+});
+
+test('createWgslEncoder frees buffers on partial-init throw and prepareWgslPredictor destroys failed fallback GPUDevice', async () => {
+  const prevUsage = globalThis.GPUBufferUsage;
+  globalThis.GPUBufferUsage = {
+    MAP_READ: 0x0001,
+    COPY_SRC: 0x0004,
+    COPY_DST: 0x0008,
+    UNIFORM: 0x0040,
+    STORAGE: 0x0080,
+  };
+  try {
+    const makeFakeDevice = (failBindGroupAt) => {
+      let createdBuffers = 0;
+      let destroyedBuffers = 0;
+      let deviceDestroyed = 0;
+      let bindGroupCount = 0;
+      const device = {
+        limits: {
+          maxStorageBufferBindingSize: 256 * 1024 * 1024,
+          maxBufferSize: 256 * 1024 * 1024,
+        },
+        createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+        createComputePipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
+        createBuffer: ({ size, mappedAtCreation }) => {
+          createdBuffers++;
+          let destroyed = false;
+          const ab = mappedAtCreation ? new ArrayBuffer(size) : null;
+          return {
+            getMappedRange: () => ab,
+            unmap: () => {},
+            destroy: () => {
+              if (!destroyed) {
+                destroyed = true;
+                destroyedBuffers++;
+              }
+            },
+          };
+        },
+        createBindGroup: () => {
+          if (++bindGroupCount === failBindGroupAt) throw new Error('bind_group_oom');
+          return {};
+        },
+        destroy: () => { deviceDestroyed++; },
+      };
+      return {
+        device,
+        stats: () => ({ createdBuffers, destroyedBuffers, deviceDestroyed }),
+      };
+    };
+
+    // 1. Direct createWgslEncoder failure after buffer allocations must destroy every created buffer.
+    const direct = makeFakeDevice(2);
+    await assert.rejects(
+      createWgslEncoder(direct.device, { layerBits: 7, useSgmF32: false, maxBatch: 1 }),
+      /bind_group_oom/,
+    );
+    const dStats = direct.stats();
+    assert.ok(dStats.createdBuffers >= 10);
+    assert.equal(dStats.destroyedBuffers, dStats.createdBuffers);
+
+    // 2. prepareWgslPredictor fallback from rejected SGM device to core device that throws in createWgslEncoder
+    //    must destroy the fallback core GPUDevice AND all of its partially allocated buffers.
+    const fallback = makeFakeDevice(1);
+    const layerBytes = layerPackedBytes(7);
+    const validManifest = {
+      bits: 7,
+      block: 128,
+      precision: 'wgsl-q7a128-f32',
+      graphs: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`layer-${i}`, { bytes: layerBytes }])),
+    };
+    const sgmAdapter = {
+      features: new Set(['subgroups', 'chromium-experimental-subgroup-matrix']),
+      limits: {
+        maxComputeWorkgroupStorageSize: 32768,
+        maxStorageBufferBindingSize: 256 * 1024 * 1024,
+        maxBufferSize: 256 * 1024 * 1024,
+      },
+      info: {
+        subgroupMinSize: 32,
+        subgroupMaxSize: 32,
+        subgroupMatrixConfigs: [{ componentType: 'f32', resultComponentType: 'f32', M: 8, N: 8, K: 8 }],
+      },
+      async requestDevice(opts) {
+        if (opts.requiredFeatures.includes('chromium-experimental-subgroup-matrix')) {
+          throw new Error('sgm_refused');
+        }
+        return fallback.device;
+      },
+    };
+    await assert.rejects(
+      prepareWgslPredictor({}, sgmAdapter, validManifest, async () => new Uint8Array(0), () => {}, { maxBatch: 1 }),
+      /bind_group_oom/,
+    );
+    const fStats = fallback.stats();
+    assert.equal(fStats.deviceDestroyed, 1);
+    assert.ok(fStats.createdBuffers >= 10);
+    assert.equal(fStats.destroyedBuffers, fStats.createdBuffers);
+  } finally {
+    if (prevUsage === undefined) delete globalThis.GPUBufferUsage;
+    else globalThis.GPUBufferUsage = prevUsage;
+  }
+});
+
+test('createCrewScheduler closes predictBatch on inference error without masking the original error', async () => {
+  let predictCalls = 0;
+  let closeCalls = 0;
+  let failedError = null;
+  const predict = async () => {
+    predictCalls++;
+    throw new Error('gpu_inference_fault');
+  };
+  predict.close = async () => {
+    closeCalls++;
+    throw new Error('secondary_close_fault');
+  };
+  let resolveFail;
+  const failed = new Promise((r) => { resolveFail = r; });
+  const scheduler = createCrewScheduler(
+    predict,
+    () => {},
+    (err) => {
+      failedError = err;
+      resolveFail();
+    },
+  );
+  scheduler(track('a'));
+  for (let i = 1; i <= 16; i++) scheduler(frame('a', i));
+  await failed;
+  assert.equal(predictCalls, 1);
+  assert.equal(closeCalls, 1);
+  assert.equal(failedError?.message, 'gpu_inference_fault');
+  // Subsequent frames after failure are ignored and do not re-invoke predict or close.
+  for (let i = 17; i <= 32; i++) scheduler(frame('a', i));
+  await nextTurn();
+  assert.equal(predictCalls, 1);
+  assert.equal(closeCalls, 1);
 });

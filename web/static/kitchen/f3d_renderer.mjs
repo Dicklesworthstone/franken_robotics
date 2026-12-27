@@ -203,13 +203,16 @@ export async function createKitchenRenderer(
       // so WebGL2 compiles every material program once instead of recompiling the whole scene on rAF #1.
       options.onBeforeFirstRender?.(renderer, route);
       let contextLost = false;
+      let previousEye;
       handleContextLost = event => {
         event.preventDefault();
         contextLost = true;
+        previousEye = undefined;
         options.onContextLost?.();
       };
       handleContextRestored = () => {
         contextLost = false;
+        previousEye = undefined;
         options.onContextRestored?.(renderer, route);
       };
       if (route === 'webgl2') {
@@ -217,7 +220,6 @@ export async function createKitchenRenderer(
         renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
       }
       if (route === 'webgpu') shadows = prepareKitchenShadows(gpuThree, renderer, scene);
-      let previousEye;
       const renderScene = (view, reuseShadow) => shadows ? shadows.render(view, reuseShadow) : renderer.isF3DRenderer
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);

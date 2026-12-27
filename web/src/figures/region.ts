@@ -240,8 +240,9 @@ export default function mount(root: HTMLElement) {
       (entries, io) => {
         if (!entries[0]!.isIntersecting) return;
         io.disconnect();
-        const step = window.setInterval(() => {
-          if (depth >= 5 || !grow()) clearInterval(step);
+        clearInterval(auto);
+        auto = window.setInterval(() => {
+          if (depth >= 5 || !grow()) clearInterval(auto);
         }, 480);
       },
       { threshold: 0.35 },

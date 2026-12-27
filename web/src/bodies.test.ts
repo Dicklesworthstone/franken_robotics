@@ -258,3 +258,179 @@ test("humanoid ankle rams and hexapod knee rams follow live motor angle override
   const liveEye = new Vector3().setFromMatrixPosition(out);
   expect(liveEye.distanceTo(gaitEye)).toBeGreaterThan(0.01);
 });
+
+test("disposeStageBody disposes tracked-flipper belt InstancedMeshes and merged geometries without disposing shared solid cache", async () => {
+  const { BufferGeometry, InstancedMesh, MeshStandardMaterial } = await import("three");
+  const { disposeStageBody } = await import("./figures/stage");
+  const { solid } = await import("./figures/three-kit");
+  const { treads } = await import("./figures/envelope");
+
+  const body = makers["tracked-flipper"]!(true);
+  const beltLinks = body.links.filter((l) => l.belt);
+  expect(beltLinks.length).toBeGreaterThan(0);
+
+  const mat = new MeshStandardMaterial();
+  const posed: Array<{ belt?: { meshes: InstanceType<typeof InstancedMesh>[] } }> = [];
+  const sharedGeos: InstanceType<typeof BufferGeometry>[] = [];
+  let expectedMeshes = 0;
+  for (const link of beltLinks) {
+    const t = treads(link);
+    const meshes: InstanceType<typeof InstancedMesh>[] = [];
+    for (const part of link.parts) {
+      const geo = solid(part.s, part.d);
+      sharedGeos.push(geo);
+      meshes.push(new InstancedMesh(geo, mat, t.count));
+      expectedMeshes++;
+    }
+    posed.push({ belt: { meshes } });
+  }
+  const ownedMerged = new BufferGeometry();
+  const made = [ownedMerged];
+
+  let meshDisposes = 0;
+  let sharedGeoDisposes = 0;
+  let ownedGeoDisposes = 0;
+  for (const entry of posed) {
+    for (const m of entry.belt!.meshes) {
+      const orig = m.dispose.bind(m);
+      m.dispose = () => { meshDisposes++; return orig(); };
+    }
+  }
+  for (const g of new Set(sharedGeos)) {
+    const orig = g.dispose.bind(g);
+    g.dispose = () => { sharedGeoDisposes++; orig(); };
+  }
+  const origOwned = ownedMerged.dispose.bind(ownedMerged);
+  ownedMerged.dispose = () => { ownedGeoDisposes++; origOwned(); };
+
+  disposeStageBody(posed, made);
+  expect(meshDisposes).toBe(expectedMeshes);
+  expect(ownedGeoDisposes).toBe(1);
+  expect(sharedGeoDisposes).toBe(0);
+  expect(made).toHaveLength(0);
+  mat.dispose();
+});
+
+test("region intro IntersectionObserver timer is cancelled by Reset and never doubles up under Auto", async () => {
+  const { default: mountRegion } = await import("./figures/region");
+  const listeners = new Map<string, Map<string, Array<() => void>>>();
+  const makeEl = (tag: string, extra: Record<string, unknown> = {}) => {
+    const map = new Map<string, Array<() => void>>();
+    listeners.set(tag, map);
+    return {
+      ...extra,
+      style: { setProperty: () => {} },
+      textContent: "",
+      disabled: false,
+      hidden: true,
+      setAttribute: () => {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+      addEventListener: (ev: string, fn: () => void) => {
+        const arr = map.get(ev) ?? [];
+        arr.push(fn);
+        map.set(ev, arr);
+      },
+    };
+  };
+  const canvas = makeEl("canvas", {
+    width: 400,
+    height: 300,
+    clientWidth: 400,
+    clientHeight: 300,
+    getContext: () => ({}),
+  });
+  const info = makeEl("[data-info]");
+  const tip = makeEl("[data-tip]");
+  const refine = makeEl("[data-refine]");
+  const resetBtn = makeEl("[data-reset]");
+  const autoBtn = makeEl("[data-auto]");
+  const dataIn = makeEl("[data-in]");
+  const dataOut = makeEl("[data-out]");
+  const dataOpen = makeEl("[data-open]");
+  const makeRange = (val: string) => {
+    const input = makeEl(`input-${val}`, { min: "0", max: "100", value: val });
+    const output = makeEl(`output-${val}`);
+    return {
+      querySelector: (s: string) => (s === "input" ? input : s === "output" ? output : null),
+    };
+  };
+  const ranges: Record<string, ReturnType<typeof makeRange>> = {
+    '[data-range="c"]': makeRange("160"),
+    '[data-range="w"]': makeRange("400"),
+  };
+  const bySelector: Record<string, unknown> = {
+    canvas,
+    "[data-info]": info,
+    "[data-tip]": tip,
+    "[data-refine]": refine,
+    "[data-reset]": resetBtn,
+    "[data-auto]": autoBtn,
+    "[data-in]": dataIn,
+    "[data-out]": dataOut,
+    "[data-open]": dataOpen,
+    ...ranges,
+  };
+  const root = { querySelector: (s: string) => bySelector[s] ?? null } as unknown as HTMLElement;
+
+  let nextTimerId = 1;
+  const activeTimers = new Map<number, () => void>();
+  const observers: Array<{ cb: (entries: Array<{ isIntersecting: boolean }>, io: { disconnect(): void }) => void; target?: unknown }> = [];
+  const origWindow = globalThis.window;
+  const origDoc = globalThis.document;
+  const origIO = globalThis.IntersectionObserver;
+  const origRO = globalThis.ResizeObserver;
+  const origDPR = globalThis.devicePixelRatio;
+  const origClear = globalThis.clearInterval;
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      setInterval: (fn: () => void) => {
+        const id = nextTimerId++;
+        activeTimers.set(id, fn);
+        return id;
+      },
+      clearInterval: (id: number) => { activeTimers.delete(id); },
+    };
+    (globalThis as Record<string, unknown>).clearInterval = (id: number) => { activeTimers.delete(id); };
+    (globalThis as Record<string, unknown>).document = { hidden: true, addEventListener: () => {} };
+    (globalThis as Record<string, unknown>).devicePixelRatio = 1;
+    (globalThis as Record<string, unknown>).ResizeObserver = class { observe() {} disconnect() {} };
+    (globalThis as Record<string, unknown>).IntersectionObserver = class {
+      cb: (entries: Array<{ isIntersecting: boolean }>, io: { disconnect(): void }) => void;
+      constructor(cb: (entries: Array<{ isIntersecting: boolean }>, io: { disconnect(): void }) => void) { this.cb = cb; }
+      observe(target: unknown) { observers.push({ cb: this.cb, target }); }
+      disconnect() {}
+    };
+
+    mountRegion(root);
+    // `loop(canvas, ...)` registers the first observer; the intro timer observer is the second (last) one on `canvas`.
+    const intro = observers.filter((o) => o.target === canvas).at(-1)!;
+    expect(intro).toBeDefined();
+    intro.cb([{ isIntersecting: true }], { disconnect() {} });
+    expect(activeTimers.size).toBe(1);
+    const openAtDepth1 = dataOpen.textContent;
+    // Advance one intro tick so depth rises from 1 -> 2 and open area shrinks or stays bounded.
+    [...activeTimers.values()][0]!();
+    expect(activeTimers.size).toBe(1);
+    const openAtDepth2 = dataOpen.textContent;
+    expect(openAtDepth2).not.toBe("100.0%");
+
+    // Clicking Reset must clear the intro interval so zero timers remain active and depth resets to 0 (100.0% open).
+    for (const fn of listeners.get("[data-reset]")!.get("click")!) fn();
+    expect(activeTimers.size).toBe(0);
+    expect(dataOpen.textContent).toBe("100.0%");
+    expect(openAtDepth1).not.toBe("");
+
+    // Re-trigger intro, then click Auto: only ONE interval may be active (no concurrent intro + auto race).
+    intro.cb([{ isIntersecting: true }], { disconnect() {} });
+    expect(activeTimers.size).toBe(1);
+    for (const fn of listeners.get("[data-auto]")!.get("click")!) fn();
+    expect(activeTimers.size).toBe(1);
+  } finally {
+    (globalThis as Record<string, unknown>).window = origWindow;
+    (globalThis as Record<string, unknown>).document = origDoc;
+    (globalThis as Record<string, unknown>).IntersectionObserver = origIO;
+    (globalThis as Record<string, unknown>).ResizeObserver = origRO;
+    (globalThis as Record<string, unknown>).devicePixelRatio = origDPR;
+    (globalThis as Record<string, unknown>).clearInterval = origClear;
+  }
+});

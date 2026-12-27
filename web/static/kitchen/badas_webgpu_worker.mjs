@@ -642,6 +642,7 @@ export function createCrewScheduler(predictBatch, post, fail, {realtime = false,
       failed = true;
       queue.clear();
       cameras.clear();
+      await Promise.resolve(predictBatch.close?.()).catch(() => {});
       fail(error);
     } finally {
       running = false;

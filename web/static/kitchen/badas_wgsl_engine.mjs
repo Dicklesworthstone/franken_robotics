@@ -974,52 +974,58 @@ export async function createWgslEncoder(device, {layerBits = 7, useSgmF32 = fals
   const tileDiv = useSgmF32 ? 32 : 64;
 
   const rope = buildRopeTables();
-  const ropeCosBuf = mkBuf(rope.cos.byteLength, GPUBufferUsage.STORAGE, rope.cos);
-  const ropeSinBuf = mkBuf(rope.sin.byteLength, GPUBufferUsage.STORAGE, rope.sin);
-
   const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
   const maxM = maxBatch * LAYER_TOKENS;
-  const actX    = mkBuf(maxM * LAYER_DIM * 4, S);
-  const actNorm = mkBuf(maxM * LAYER_DIM * 4, S);
-  const actQkv  = mkBuf(maxM * 4224 * 4, S);
-  const actQ    = mkBuf(maxM * LAYER_DIM * 4, S);
-  const actK    = mkBuf(maxM * LAYER_DIM * 4, S);
-  const actV    = mkBuf(maxM * LAYER_DIM * 4, S);
-  const actO    = mkBuf(maxM * LAYER_DIM * 4, S);
-  const actMlp  = mkBuf(maxM * LAYER_MLP * 4, S);
-
   const uniformsByB = new Map();
-  for (let B = 1; B <= maxBatch; B++) {
-    const M = B * LAYER_TOKENS;
-    uniformsByB.set(B, {
-      ln:  mkUni(M, LAYER_DIM, 0, 0),
-      qkv: mkUni(M, 4224, LAYER_DIM, 0),
-      o:   mkUni(M, LAYER_DIM, LAYER_DIM, 2),
-      fc1: mkUni(M, LAYER_MLP, LAYER_DIM, 1),
-      fc2: mkUni(M, LAYER_DIM, LAYER_MLP, 2),
-    });
-  }
+  let ropeCosBuf, ropeSinBuf, actX, actNorm, actQkv, actQ, actK, actV, actO, actMlp, bgRope, bgAttn;
+  try {
+    ropeCosBuf = mkBuf(rope.cos.byteLength, GPUBufferUsage.STORAGE, rope.cos);
+    ropeSinBuf = mkBuf(rope.sin.byteLength, GPUBufferUsage.STORAGE, rope.sin);
 
-  const bgRope = device.createBindGroup({
-    layout: pRope.getBindGroupLayout(0),
-    entries: [
-      {binding: 0, resource: {buffer: actQkv}},
-      {binding: 1, resource: {buffer: ropeCosBuf}},
-      {binding: 2, resource: {buffer: ropeSinBuf}},
-      {binding: 3, resource: {buffer: actQ}},
-      {binding: 4, resource: {buffer: actK}},
-      {binding: 5, resource: {buffer: actV}},
-    ],
-  });
-  const bgAttn = device.createBindGroup({
-    layout: pAttn.getBindGroupLayout(0),
-    entries: [
-      {binding: 0, resource: {buffer: actQ}},
-      {binding: 1, resource: {buffer: actK}},
-      {binding: 2, resource: {buffer: actV}},
-      {binding: 3, resource: {buffer: actO}},
-    ],
-  });
+    actX    = mkBuf(maxM * LAYER_DIM * 4, S);
+    actNorm = mkBuf(maxM * LAYER_DIM * 4, S);
+    actQkv  = mkBuf(maxM * 4224 * 4, S);
+    actQ    = mkBuf(maxM * LAYER_DIM * 4, S);
+    actK    = mkBuf(maxM * LAYER_DIM * 4, S);
+    actV    = mkBuf(maxM * LAYER_DIM * 4, S);
+    actO    = mkBuf(maxM * LAYER_DIM * 4, S);
+    actMlp  = mkBuf(maxM * LAYER_MLP * 4, S);
+
+    for (let B = 1; B <= maxBatch; B++) {
+      const M = B * LAYER_TOKENS;
+      uniformsByB.set(B, {
+        ln:  mkUni(M, LAYER_DIM, 0, 0),
+        qkv: mkUni(M, 4224, LAYER_DIM, 0),
+        o:   mkUni(M, LAYER_DIM, LAYER_DIM, 2),
+        fc1: mkUni(M, LAYER_MLP, LAYER_DIM, 1),
+        fc2: mkUni(M, LAYER_DIM, LAYER_MLP, 2),
+      });
+    }
+
+    bgRope = device.createBindGroup({
+      layout: pRope.getBindGroupLayout(0),
+      entries: [
+        {binding: 0, resource: {buffer: actQkv}},
+        {binding: 1, resource: {buffer: ropeCosBuf}},
+        {binding: 2, resource: {buffer: ropeSinBuf}},
+        {binding: 3, resource: {buffer: actQ}},
+        {binding: 4, resource: {buffer: actK}},
+        {binding: 5, resource: {buffer: actV}},
+      ],
+    });
+    bgAttn = device.createBindGroup({
+      layout: pAttn.getBindGroupLayout(0),
+      entries: [
+        {binding: 0, resource: {buffer: actQ}},
+        {binding: 1, resource: {buffer: actK}},
+        {binding: 2, resource: {buffer: actV}},
+        {binding: 3, resource: {buffer: actO}},
+      ],
+    });
+  } catch (err) {
+    for (const b of buffers.splice(0)) b.destroy();
+    throw err;
+  }
 
   const layers = [];
 
@@ -1192,13 +1198,20 @@ export async function prepareWgslPredictor(
     device?.destroy();
     if (!useSgmF32) throw err;
     // Retry on portable core WebGPU 1.0 if subgroup_matrix device/pipeline setup fails.
-    ({device, useSgmF32, maxBatchSupported} = await requestOptimalWebGpuDevice(adapter, true, maxBatch));
-    encoder = await createWgslEncoder(device, {
-      layerBits: bits,
-      useSgmF32: false,
-      maxBatch: maxBatchSupported,
-      layersPerChunk: 5,
-    });
+    device = encoder = undefined;
+    try {
+      ({device, useSgmF32, maxBatchSupported} = await requestOptimalWebGpuDevice(adapter, true, maxBatch));
+      encoder = await createWgslEncoder(device, {
+        layerBits: bits,
+        useSgmF32: false,
+        maxBatch: maxBatchSupported,
+        layersPerChunk: 5,
+      });
+    } catch (fallbackErr) {
+      encoder?.destroy();
+      device?.destroy();
+      throw fallbackErr;
+    }
   }
 
   let lostError = null;

@@ -21,6 +21,13 @@ use crate::rat::{RatError, RatInterval, format_ratio, parse_ratio};
 /// Canonical schema identifier for `.fmission` documents.
 pub const MISSION_DOC_SCHEMA: &str = "frob.mission/1";
 
+/// Canonical quadrant-sign port order for the fixed rectangular four-foot stance layout:
+/// slot 0 = `(dx + a, +b)`, slot 1 = `(dx + a, -b)`, slot 2 = `(dx - a, +b)`, slot 3 = `(dx - a, -b)`.
+const CANONICAL_STANCE_PORTS: [&str; 4] = ["++", "+-", "-+", "--"];
+
+/// Maximum UTF-8 byte length of a stance port identifier (matches `lp-primal` and `StanceBundleInput`).
+const MAX_STANCE_PORT_BYTES: usize = 256;
+
 /// Supported exact mission templates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissionTemplate {
@@ -389,12 +396,7 @@ impl StanceSpec {
     pub fn default_fixture() -> Self {
         Self {
             model: "stance:rect4-normalized-load-vertex".to_owned(),
-            ports: [
-                "++".to_owned(),
-                "+-".to_owned(),
-                "-+".to_owned(),
-                "--".to_owned(),
-            ],
+            ports: CANONICAL_STANCE_PORTS.map(str::to_owned),
             half_length_m: Ratio::new(1, 3).expect("constant"),
             half_width_m: ParamRange {
                 lo: Ratio::new(1, 6).expect("constant"),
@@ -417,6 +419,35 @@ impl StanceSpec {
                 "1..=4096 non-blank UTF-8 bytes",
                 "Pass --set model=stance:rect4-normalized-load-vertex",
             ));
+        }
+        for (i, port) in self.ports.iter().enumerate() {
+            if port.trim().is_empty() || port.len() > MAX_STANCE_PORT_BYTES {
+                return Err(MissionDocError::out_of_range(
+                    format!("/stance/ports_ordered/{i}"),
+                    port.as_str(),
+                    "1..=256 non-blank UTF-8 bytes",
+                    "Use unique non-empty foot port identifiers (default [\"++\", \"+-\", \"-+\", \"--\"])",
+                ));
+            }
+            if self.ports[..i].contains(port) {
+                return Err(MissionDocError::out_of_range(
+                    format!("/stance/ports_ordered/{i}"),
+                    port.as_str(),
+                    "unique foot port identifiers",
+                    "Remove duplicate entries in stance.ports_ordered (default [\"++\", \"+-\", \"-+\", \"--\"])",
+                ));
+            }
+            let expected_sign = CANONICAL_STANCE_PORTS[i];
+            if CANONICAL_STANCE_PORTS.contains(&port.trim()) && port.as_str() != expected_sign {
+                return Err(MissionDocError::out_of_range(
+                    format!("/stance/ports_ordered/{i}"),
+                    port.as_str(),
+                    format!(
+                        "quadrant-sign port \"{expected_sign}\" at slot {i} (fixed rectangular order [\"++\", \"+-\", \"-+\", \"--\"]) or a non-sign opaque ID"
+                    ),
+                    "Order quadrant-sign ports as [\"++\", \"+-\", \"-+\", \"--\"] and order capacities_newton/force_floors_newton to match",
+                ));
+            }
         }
         if self.half_length_m <= Ratio::zero() {
             return Err(MissionDocError::out_of_range(
@@ -1277,4 +1308,302 @@ fn write_range(range: ParamRange, out: Value<'_>) -> Result<(), CanonError> {
         arr.push(|v| write_ratio(range.lo, v))?;
         arr.push(|v| write_ratio(range.hi, v))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use frob_core::proof::Ratio;
+
+    use super::{
+        CANONICAL_STANCE_PORTS, ExactMissionDoc, MAX_STANCE_PORT_BYTES, MissionBody,
+        MissionTemplate, QuantifierOrder, StanceSpec,
+    };
+    use crate::rat::{rat_add, rat_mul, rat_neg, rat_sub};
+    use crate::stance::{StanceIncludedRegion, StancePerLoadWitness, solve_stance_family};
+
+    const ASYM_POINT_OVERRIDES: [&str; 7] = [
+        "half_length=1/3",
+        "half_width=1/10",
+        "weight=400",
+        "capacity=250,50,250,50",
+        "floor=0",
+        "px=-10..10",
+        "py=20..30",
+    ];
+
+    const ASYM_REV_RANGE_OVERRIDES: [&str; 8] = [
+        "half_length=1/3",
+        "half_width=1/20..1/4",
+        "weight=400",
+        "capacity=250,50,250,50",
+        "floor=0",
+        "px=-10..10",
+        "py=20..30",
+        "quantifiers=forall-loads-exists-stance",
+    ];
+
+    fn q(n: i128, d: i128) -> Ratio {
+        Ratio::new(n, d).expect("valid rational")
+    }
+
+    fn stance_json_with_ports(overrides: &[&str], ports_json: &str) -> Vec<u8> {
+        let owned: Vec<String> = overrides.iter().map(|s| (*s).to_owned()).collect();
+        let doc = ExactMissionDoc::from_template(MissionTemplate::Stance, &owned)
+            .expect("valid base stance mission");
+        let canonical = doc
+            .to_canonical_bytes()
+            .expect("canonical mission bytes")
+            .as_str()
+            .to_owned();
+        let needle = r#""ports_ordered":["++","+-","-+","--"]"#;
+        assert_eq!(canonical.matches(needle).count(), 1);
+        let replacement = format!(r#""ports_ordered":{ports_json}"#);
+        canonical.replacen(needle, &replacement, 1).into_bytes()
+    }
+
+    fn expected_load_corners(spec: &StanceSpec) -> [[Ratio; 2]; 4] {
+        [
+            [spec.load_px[1], spec.load_py[1]],
+            [spec.load_px[1], spec.load_py[0]],
+            [spec.load_px[0], spec.load_py[1]],
+            [spec.load_px[0], spec.load_py[0]],
+        ]
+    }
+
+    fn assert_rect_equilibrium(
+        spec: &StanceSpec,
+        b: Ratio,
+        dx: Ratio,
+        corner: [Ratio; 2],
+        forces: &[Ratio; 4],
+    ) {
+        let x_hi = rat_add(dx, spec.half_length_m).expect("x_hi");
+        let x_lo = rat_sub(dx, spec.half_length_m).expect("x_lo");
+        let nb = rat_neg(b).expect("neg b");
+        let coords = [[x_hi, b], [x_hi, nb], [x_lo, b], [x_lo, nb]];
+        let mut sum_f = Ratio::zero();
+        let mut sum_px = Ratio::zero();
+        let mut sum_py = Ratio::zero();
+        for (j, (&f, &coord)) in forces.iter().zip(coords.iter()).enumerate() {
+            assert!(
+                f >= spec.force_floors_newton[j] && f <= spec.capacities_newton[j],
+                "force[{j}]={f} outside [{}, {}]",
+                spec.force_floors_newton[j],
+                spec.capacities_newton[j]
+            );
+            sum_f = rat_add(sum_f, f).expect("sum_f");
+            sum_px = rat_add(sum_px, rat_mul(coord[0], f).expect("x*f")).expect("sum_px");
+            sum_py = rat_add(sum_py, rat_mul(coord[1], f).expect("y*f")).expect("sum_py");
+        }
+        assert_eq!(sum_f, spec.weight_newton);
+        assert_eq!(sum_px, corner[0]);
+        assert_eq!(sum_py, corner[1]);
+    }
+
+    fn assert_joint_region_valid(spec: &StanceSpec, reg: &StanceIncludedRegion) {
+        let b = reg.witness_half_width_m;
+        let dx = reg.witness_center_shift_x_m;
+        assert!(b >= spec.half_width_m.lo && b <= spec.half_width_m.hi);
+        assert!(dx >= spec.center_shift_x_m.lo && dx <= spec.center_shift_x_m.hi);
+        let x_hi = rat_add(dx, spec.half_length_m).expect("x_hi");
+        let x_lo = rat_sub(dx, spec.half_length_m).expect("x_lo");
+        let nb = rat_neg(b).expect("neg b");
+        assert_eq!(
+            reg.coordinates_m,
+            [[x_hi, b], [x_hi, nb], [x_lo, b], [x_lo, nb]]
+        );
+        assert_eq!(reg.vertices.len(), 4);
+
+        let expected = expected_load_corners(spec);
+        let mut seen = [false; 4];
+        for vertex in &reg.vertices {
+            let idx = expected
+                .iter()
+                .position(|&c| c == vertex.first_moment)
+                .expect("vertex first_moment must match a load-box corner");
+            assert!(!seen[idx], "duplicate joint load-box corner");
+            seen[idx] = true;
+            assert_eq!(
+                vertex.support_torque,
+                [
+                    vertex.first_moment[1],
+                    rat_neg(vertex.first_moment[0]).expect("neg px"),
+                    Ratio::zero(),
+                ]
+            );
+            assert_rect_equilibrium(spec, b, dx, vertex.first_moment, &vertex.forces_newton);
+        }
+        assert_eq!(seen, [true; 4]);
+    }
+
+    fn assert_per_load_witnesses_valid(spec: &StanceSpec, witnesses: &[StancePerLoadWitness]) {
+        assert_eq!(witnesses.len(), 4);
+        let expected = expected_load_corners(spec);
+        let mut seen = [false; 4];
+        for w in witnesses {
+            let idx = expected
+                .iter()
+                .position(|&c| c == w.load_corner)
+                .expect("per-load witness must match a load-box corner");
+            assert!(!seen[idx], "duplicate per-load corner");
+            seen[idx] = true;
+            assert!(
+                w.chosen_half_width_m >= spec.half_width_m.lo
+                    && w.chosen_half_width_m <= spec.half_width_m.hi
+            );
+            assert!(
+                w.chosen_center_shift_x_m >= spec.center_shift_x_m.lo
+                    && w.chosen_center_shift_x_m <= spec.center_shift_x_m.hi
+            );
+            assert_rect_equilibrium(
+                spec,
+                w.chosen_half_width_m,
+                w.chosen_center_shift_x_m,
+                w.load_corner,
+                &w.forces_newton,
+            );
+        }
+        assert_eq!(seen, [true; 4]);
+    }
+
+    fn assert_valid_ports_solve_joint_and_reversed(ports_json: &str, expected: &[String; 4]) {
+        let joint_bytes = stance_json_with_ports(&ASYM_POINT_OVERRIDES, ports_json);
+        let joint_doc =
+            ExactMissionDoc::parse_json_bytes(&joint_bytes).expect("valid ports must parse");
+        let MissionBody::Stance(spec) = joint_doc.body else {
+            panic!("expected stance mission body");
+        };
+        assert_eq!(&spec.ports, expected);
+
+        let joint = solve_stance_family(spec.as_ref(), QuantifierOrder::JointForAllWorlds, None)
+            .expect("asymmetric joint stance must solve");
+        assert!(!joint.budget_exhausted);
+        assert_eq!(&joint.ports, expected);
+        assert_eq!(joint.included.len(), 1);
+        assert!(joint.excluded.is_empty());
+        assert!(joint.undecided.is_empty());
+        assert_joint_region_valid(spec.as_ref(), &joint.included[0]);
+
+        let rev_bytes = stance_json_with_ports(&ASYM_REV_RANGE_OVERRIDES, ports_json);
+        let rev_doc =
+            ExactMissionDoc::parse_json_bytes(&rev_bytes).expect("reversed mission must parse");
+        let MissionBody::Stance(rev_spec) = rev_doc.body else {
+            panic!("expected stance mission body");
+        };
+        assert_eq!(&rev_spec.ports, expected);
+
+        let rev = solve_stance_family(rev_spec.as_ref(), rev_doc.quantifiers, rev_doc.budget_steps)
+            .expect("asymmetric reversed stance must solve");
+        assert!(!rev.budget_exhausted);
+        assert_eq!(&rev.ports, expected);
+        assert_eq!(rev.included.len(), 1);
+        assert!(rev.excluded.is_empty());
+        assert!(rev.undecided.is_empty());
+        assert_per_load_witnesses_valid(rev_spec.as_ref(), &rev.per_load_witnesses);
+        assert!(
+            rev.per_load_witnesses
+                .iter()
+                .all(|w| w.chosen_half_width_m < q(1, 4))
+        );
+    }
+
+    #[test]
+    fn stance_ports_ordered_rejects_misplaced_quadrant_signs_from_parsed_json() {
+        for (bad_ports, expected_pointer) in [
+            (r#"["+-","++","-+","--"]"#, "/stance/ports_ordered/0"),
+            (r#"["++","-+","+-","--"]"#, "/stance/ports_ordered/1"),
+            (r#"["--","-+","+-","++"]"#, "/stance/ports_ordered/0"),
+            (r#"["+-","fl","rl","rr"]"#, "/stance/ports_ordered/0"),
+            (r#"[" ++ ","+-","-+","--"]"#, "/stance/ports_ordered/0"),
+        ] {
+            let bytes = stance_json_with_ports(&ASYM_POINT_OVERRIDES, bad_ports);
+            let err = ExactMissionDoc::parse_json_bytes(&bytes)
+                .expect_err("misplaced or padded quadrant-sign port must be refused");
+            assert_eq!(err.pointer, expected_pointer, "{bad_ports}: {err}");
+            assert!(
+                err.required.contains(r#"["++", "+-", "-+", "--"]"#),
+                "refusal must state canonical order: {err}"
+            );
+        }
+
+        let mut direct = StanceSpec::default_fixture();
+        direct.ports = ["+-", "++", "-+", "--"].map(str::to_owned);
+        let err = direct
+            .validate()
+            .expect_err("direct StanceSpec::validate must refuse swapped quadrant-sign ports");
+        assert_eq!(err.pointer, "/stance/ports_ordered/0");
+    }
+
+    #[test]
+    fn stance_ports_ordered_rejects_duplicate_empty_and_oversized_ports_from_parsed_json() {
+        let oversized = format!(
+            r#"["{}","+-","-+","--"]"#,
+            "p".repeat(MAX_STANCE_PORT_BYTES + 1)
+        );
+        for (bad_ports, expected_pointer) in [
+            (r#"["++","++","-+","--"]"#, "/stance/ports_ordered/1"),
+            (r#"["fl","fl","rl","rr"]"#, "/stance/ports_ordered/1"),
+            (r#"["","+-","-+","--"]"#, "/stance/ports_ordered/0"),
+            (r#"["   ","+-","-+","--"]"#, "/stance/ports_ordered/0"),
+            (oversized.as_str(), "/stance/ports_ordered/0"),
+            (r#"["++","+-","-+"]"#, "/stance/ports_ordered"),
+        ] {
+            let bytes = stance_json_with_ports(&ASYM_POINT_OVERRIDES, bad_ports);
+            let err = ExactMissionDoc::parse_json_bytes(&bytes)
+                .expect_err("duplicate, blank, oversized, or short port list must be refused");
+            assert_eq!(err.pointer, expected_pointer, "{bad_ports}: {err}");
+        }
+
+        let mut dup = StanceSpec::default_fixture();
+        dup.ports = ["++", "++", "-+", "--"].map(str::to_owned);
+        assert_eq!(
+            dup.validate()
+                .expect_err("duplicate port must fail validate")
+                .pointer,
+            "/stance/ports_ordered/1"
+        );
+
+        let mut blank = StanceSpec::default_fixture();
+        blank.ports[2] = " \t ".to_owned();
+        assert_eq!(
+            blank
+                .validate()
+                .expect_err("blank port must fail validate")
+                .pointer,
+            "/stance/ports_ordered/2"
+        );
+    }
+
+    #[test]
+    fn stance_canonical_asymmetric_parsed_mission_solves_joint_and_reversed() {
+        let expected = CANONICAL_STANCE_PORTS.map(str::to_owned);
+        assert_valid_ports_solve_joint_and_reversed(r#"["++","+-","-+","--"]"#, &expected);
+    }
+
+    #[test]
+    fn stance_opaque_and_correctly_placed_mixed_ports_solve_joint_and_reversed() {
+        let max_len_port = "f".repeat(MAX_STANCE_PORT_BYTES);
+        let max_len_json = format!(r#"["{max_len_port}","+-","rl","--"]"#);
+        for (ports_json, expected) in [
+            (
+                r#"["++","fr","rl","rr"]"#,
+                ["++", "fr", "rl", "rr"].map(str::to_owned),
+            ),
+            (
+                r#"["fl","fr","rl","rr"]"#,
+                ["fl", "fr", "rl", "rr"].map(str::to_owned),
+            ),
+            (
+                max_len_json.as_str(),
+                [
+                    max_len_port,
+                    "+-".to_owned(),
+                    "rl".to_owned(),
+                    "--".to_owned(),
+                ],
+            ),
+        ] {
+            assert_valid_ports_solve_joint_and_reversed(ports_json, &expected);
+        }
+    }
 }

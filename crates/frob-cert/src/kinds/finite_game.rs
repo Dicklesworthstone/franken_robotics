@@ -77,7 +77,7 @@ pub struct GameReplay {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DockingDomain {
     Fixed,
-    CommandBound {
+    ControlBound {
         lo: Rational,
         hi: Rational,
         lo_closed: bool,
@@ -95,7 +95,7 @@ impl DockingDomain {
     pub(super) fn interval_meta(&self) -> Option<(&'static str, &Rational, &Rational, bool, bool)> {
         match self {
             Self::Fixed => None,
-            Self::CommandBound {
+            Self::ControlBound {
                 lo,
                 hi,
                 lo_closed,
@@ -118,7 +118,7 @@ impl DockingDomain {
     ) -> Result<(), RuleRejection> {
         let (lo, hi, lo_closed, hi_closed, rep, path, msg) = match self {
             Self::Fixed => return Ok(()),
-            Self::CommandBound {
+            Self::ControlBound {
                 lo,
                 hi,
                 lo_closed,
@@ -441,7 +441,7 @@ fn bind_domain(
         COMMAND_BOUND_INTERVAL_CHART => {
             ensure!(lo < hi || (lo_closed && hi_closed) => KindOutOfScope, "domain.cell",
                 "docking command_bound interval is reversed or empty");
-            Ok(DockingDomain::CommandBound {
+            Ok(DockingDomain::ControlBound {
                 lo,
                 hi,
                 lo_closed,
@@ -817,7 +817,7 @@ fn recompute_game_on_domain(
     // For a command_bound interval `<lo, hi>` (even with `!lo_closed`), a constant policy
     // satisfies `|u_k| <= U` for every `U` in the interval iff `|u_k| <= lo`.
     let effective_bound = match domain {
-        DockingDomain::CommandBound { lo, .. } => lo,
+        DockingDomain::ControlBound { lo, .. } => lo,
         DockingDomain::Fixed | DockingDomain::ReadingError { .. } => &game.bound,
     };
     let (policy, max_policy_command) = parse_policy(
@@ -830,7 +830,7 @@ fn recompute_game_on_domain(
     // interval is closed `[-hi, +hi]` when `hi_closed`, and open `(-hi, +hi)` when `!hi_closed`.
     let (effective_error, error_open_upper) = match domain {
         DockingDomain::ReadingError { hi, hi_closed, .. } => (hi, !*hi_closed),
-        DockingDomain::Fixed | DockingDomain::CommandBound { .. } => (&game.error, false),
+        DockingDomain::Fixed | DockingDomain::ControlBound { .. } => (&game.error, false),
     };
 
     let (mut error_vertices, mut reachable_branches) =

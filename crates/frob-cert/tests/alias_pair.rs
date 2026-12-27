@@ -1353,6 +1353,8 @@ fn alias_pair_interval_domains_verify_open_endpoints_and_reject_splicing() {
 
 #[test]
 fn alias_pair_offline_interval_partition_small_margins_and_resealed_tamper() {
+    type TamperCase = (&'static str, (Vec<u8>, Vec<u8>), RuleId);
+
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1547,7 +1549,7 @@ fn alias_pair_offline_interval_partition_small_margins_and_resealed_tamper() {
     //    MUST fail offline `frob-verify` with exit code 3 and exact refusal rules.
     let mut bad_shared_at_lo = eps_rep_3_8;
     bad_shared_at_lo.shared_reading = "1";
-    let tampers: [(&str, (Vec<u8>, Vec<u8>), RuleId); 9] = [
+    let tampers: [TamperCase; 9] = [
         (
             "tamper-u-3-4-widen-1-1000",
             build_alias_bundle_with_domain(

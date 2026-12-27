@@ -222,7 +222,7 @@ fn recompute_alias_pair_on_domain(
     // primitive equations at that hardest endpoint without trusting any producer threshold.
     let (hard_bound, hard_error, empty_allow_eq) = match domain {
         DockingDomain::Fixed => (&game.bound, &game.error, false),
-        DockingDomain::CommandBound { hi, hi_closed, .. } => (hi, &game.error, !*hi_closed),
+        DockingDomain::ControlBound { hi, hi_closed, .. } => (hi, &game.error, !*hi_closed),
         DockingDomain::ReadingError { lo, .. } => (&game.bound, lo, false),
     };
 

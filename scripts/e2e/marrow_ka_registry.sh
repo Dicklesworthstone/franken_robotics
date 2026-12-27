@@ -128,7 +128,8 @@ while IFS=$'\t' read -r id due tier sites tolerance owner eligibility expected <
     e2e_step "$id" "Check $id and its $tier carriers at $FROB_MILESTONE, due $due"
     # G1 dispatches to the declared tier even for a site that has no
     # implementation. Bare filters cannot produce a receipt in that case.
-    e2e_tier g1_known_answers "ka:$id" --expect-exit 0,101
+    # Some controls are mutations of the code; a build without them reports those as missed.
+    e2e_tier g1_known_answers "ka:$id" --mutations --expect-exit 0,101
     if [[ $dry == 1 ]]; then
         printf '[dry-run milestone] %s %s\n' "$id" "$FROB_MILESTONE"
         e2e_tier "$target" "$id"

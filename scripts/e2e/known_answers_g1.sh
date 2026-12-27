@@ -60,7 +60,8 @@ if [[ $dry != 1 ]]; then
 fi
 
 e2e_step milestone "Run every registered site due through $milestone"
-e2e_tier g1_known_answers "due:$milestone"
+# Some controls are mutations of the code; a build without them reports those as missed.
+e2e_tier g1_known_answers "due:$milestone" --mutations
 if [[ $dry != 1 ]]; then
     e2e_assert_eq milestone-exit "$E2E_LAST_EXIT" 0 --gate "$gate"
     receipt="$E2E_LAST_RECEIPT"

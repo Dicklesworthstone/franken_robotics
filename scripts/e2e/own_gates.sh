@@ -82,10 +82,16 @@ gp.write_text(updated, encoding="utf-8")
 cp = root / "crates/frob-conformance/registry/controls.toml"
 ctxt = cp.read_text(encoding="utf-8")
 blocks = re.split(r'(?m)(?=^\[\[control\]\]\n)', ctxt)
-kept = [
-    b for b in blocks
-    if not (b.startswith("[[control]]\n") and 'gate = ["GATE-GAUNT-10"]' in b)
-]
+kept = []
+for b in blocks:
+    m = re.search(r'(?m)^gate = (\[[^\]]*\])$', b) if b.startswith("[[control]]\n") else None
+    gates = tomllib.loads("gate = " + m.group(1))["gate"] if m else []
+    if gates == ["GATE-GAUNT-10"]:
+        continue
+    if "GATE-GAUNT-10" in gates:  # a control of several gates stays with the others
+        rest = ", ".join(f'"{g}"' for g in gates if g != "GATE-GAUNT-10")
+        b = b[:m.start(1)] + f"[{rest}]" + b[m.end(1):]
+    kept.append(b)
 updated_c = "".join(kept)
 parsed_c = tomllib.loads(updated_c)
 assert not any(

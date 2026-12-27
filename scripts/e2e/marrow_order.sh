@@ -99,8 +99,9 @@ order_run() {
     done <<<"$rows"
     printf '%s\n' "$rows" | cut -f1,2 > "$E2E_WORK_DIR/$run.tsv"
     if [[ $run != debug ]]; then
-        e2e_assert_eq "${run}_D0" "$(cat "$E2E_WORK_DIR/$run.tsv")" "$(cat "$E2E_WORK_DIR/debug.tsv")"
-        cmp "$E2E_WORK_DIR/$run.tsv" "$E2E_WORK_DIR/debug.tsv"
+        # The table is longer than one log line may be, so cmp decides and names the first difference.
+        e2e_cmd --name "${run}_D0" -- cmp "$E2E_WORK_DIR/$run.tsv" "$E2E_WORK_DIR/debug.tsv"
+        [[ $E2E_LAST_EXIT == 0 ]] || exit 1
     fi
 }
 

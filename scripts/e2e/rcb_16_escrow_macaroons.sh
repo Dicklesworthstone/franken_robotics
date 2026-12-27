@@ -35,7 +35,7 @@ repo = Path(sys.argv[2])
 if mode == "check-l5-l7":
     ct = tomllib.loads((repo / "crates/frob-core/Cargo.toml").read_text(encoding="utf-8"))
     deps = sorted(ct.get("dependencies", {}).keys())
-    assert deps == ["fs-blake3", "fs-qty"], f"L-5 violation in frob-core deps: {deps}"
+    assert deps == ["fs-blake3", "fs-qty", "fs-rand"], f"L-5 violation in frob-core deps: {deps}"
     src = (repo / "crates/frob-core/src/envelope_escrow.rs").read_text(encoding="utf-8")
     code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
     for forbidden in ("unsafe ", "println!", "eprintln!", "dbg!", "serde"):

@@ -59,8 +59,9 @@ fn write_run_and_episodes(
     RunId::new(run_id_str).expect("run id")
 }
 
+/// The rows are written by hand above, and their manifest calls itself a referee run. No engine ran.
 #[test]
-fn real_referee_ledger_run_mints_tested_and_tampering_refuses_naming_row() {
+fn invented_referee_rows_stay_estimated_and_tampering_refuses_naming_row() {
     let path = temp_ledger_path("referee");
     let run_id = write_run_and_episodes(
         &path,
@@ -85,18 +86,13 @@ fn real_referee_ledger_run_mints_tested_and_tampering_refuses_naming_row() {
     let verdict = issue_tested_scorecard_claim(
         recorded.clone(),
         &ChronicleRunSource::new(&ledger),
+        None,
         TierMeet::Referee,
         DetClass::D0Exact,
         FlagSet::new(),
     )
-    .expect("untampered referee ledger run must mint Tested");
-    assert_eq!(verdict.claim.class(), EvidenceClass::Tested);
-    assert!(
-        !verdict
-            .claim
-            .conditions()
-            .contains(ConditionFlag::OriginSynthetic)
-    );
+    .expect("rows that agree still give a claim");
+    assert_eq!(verdict.claim.class(), EvidenceClass::Estimated);
     drop(ledger);
 
     // 1. Tamper stored verdict on world 1 -> VerdictMismatch at row 1.
@@ -119,6 +115,7 @@ fn real_referee_ledger_run_mints_tested_and_tampering_refuses_naming_row() {
         let err = issue_tested_scorecard_claim(
             recorded.clone(),
             &ChronicleRunSource::new(&ledger),
+            None,
             TierMeet::Referee,
             DetClass::D0Exact,
             FlagSet::new(),
@@ -157,6 +154,7 @@ fn real_referee_ledger_run_mints_tested_and_tampering_refuses_naming_row() {
         let err = issue_tested_scorecard_claim(
             recorded.clone(),
             &ChronicleRunSource::new(&ledger),
+            None,
             TierMeet::Referee,
             DetClass::D0Exact,
             FlagSet::new(),
@@ -199,6 +197,7 @@ fn real_referee_ledger_run_mints_tested_and_tampering_refuses_naming_row() {
         let err = issue_tested_scorecard_claim(
             recorded,
             &ChronicleRunSource::new(&ledger),
+            None,
             TierMeet::Referee,
             DetClass::D0Exact,
             FlagSet::new(),
@@ -235,6 +234,7 @@ fn two_latch_synthetic_fixture_run_is_accepted_but_capped_at_estimated() {
     let verdict = issue_tested_scorecard_claim(
         recorded,
         &ChronicleRunSource::new(&ledger),
+        None,
         TierMeet::Referee,
         DetClass::D0Exact,
         FlagSet::new(),

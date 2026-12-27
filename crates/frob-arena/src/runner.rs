@@ -5,8 +5,12 @@
 //! This module is the ONLY authorized site in `frob-arena` that may invoke `ClaimProduct::tested`
 //! (with item-level `#[allow(deprecated)]`). Every episode in a [`RecordedScorecard`] must point
 //! at a completed recorded run in a [`RunSource`] (implemented by `frob-chronicle`'s ledger) whose
-//! stored design ID, controller ID, world address, trace digest, and verdict all agree with the
+//! stored design ID, controller ID, task, world address, trace digest, and verdict all agree with the
 //! scorecard row. Any mismatch returns a typed [`DoorwayRefusal`] naming the offending row.
+//!
+//! Rows that agree show only that somebody wrote them. `Tested` says "we ran it", so an [`EpisodeExecutor`] must run
+//! every episode again and get the same trace digest and verdict. Without one the claim is at most
+//! [`EvidenceClass::Estimated`](frob_core::evidence::EvidenceClass::Estimated).
 //!
 //! Runs whose execution class is [`RunExecutionClass::Fixture`] or [`RunExecutionClass::Synthetic`]
 //! never raise the issued claim above [`EvidenceClass::Estimated`](frob_core::evidence::EvidenceClass::Estimated)
@@ -16,7 +20,7 @@
 //!
 //! Zero bare `f64` in public signatures (Rule L-6); zero `unsafe`; zero stdout/stderr (Rule L-7).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use frob_core::canon::CanonError;
@@ -37,7 +41,7 @@ use crate::study::preanalysis::PreAnalysis;
 /// and stamps `ConditionFlag::OriginSynthetic`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RunExecutionClass {
-    /// Real non-synthetic, non-fixture physics evaluation run (eligible for `Tested`).
+    /// The ledger says that the referee ran it. `Tested` also needs an [`EpisodeExecutor`] to confirm that.
     Referee,
     /// Fixture evaluation run (`frob.fixture.run/1`); capped at `Estimated`.
     Fixture,
@@ -90,6 +94,8 @@ pub struct StoredRunRecord {
     pub status: RunStatus,
     pub design_id: String,
     pub controller_id: String,
+    /// What the run's verdicts are about.
+    pub task: String,
     pub execution_class: RunExecutionClass,
 }
 
@@ -140,6 +146,27 @@ pub trait RunSource {
     ) -> Result<Option<StoredEpisodeRecord>, RunSourceError>;
 }
 
+/// What an episode gave when it was run again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecutedEpisode {
+    pub trace_digest: Blake3,
+    pub verdict: VerdictKind,
+}
+
+/// Runs recorded episodes again, for [`issue_tested_scorecard_claim`] (`RC2-06`).
+///
+/// An implementation steps the physics from the inputs of the run. One that takes the digest or the verdict from the
+/// ledger confirms nothing.
+pub trait EpisodeExecutor {
+    /// # Errors
+    /// If the episode cannot be run to its end.
+    fn execute(
+        &mut self,
+        run: &RunId,
+        world: WorldAddress,
+    ) -> Result<ExecutedEpisode, RunSourceError>;
+}
+
 /// Structured refusal codes emitted when a scorecard cannot be backed by recorded runs (`RC2-06`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DoorwayRefusalCode {
@@ -149,11 +176,15 @@ pub enum DoorwayRefusalCode {
     UnfinishedRun,
     DesignMismatch,
     ControllerMismatch,
+    TaskMismatch,
+    DuplicateEpisode,
     MissingEpisode,
     WorldAddressMismatch,
     TraceDigestMismatch,
     VerdictMismatch,
     SourceError,
+    ExecutionFailed,
+    NotReproduced,
 }
 
 impl DoorwayRefusalCode {
@@ -166,11 +197,15 @@ impl DoorwayRefusalCode {
             Self::UnfinishedRun => "unfinished-run",
             Self::DesignMismatch => "design-mismatch",
             Self::ControllerMismatch => "controller-mismatch",
+            Self::TaskMismatch => "task-mismatch",
+            Self::DuplicateEpisode => "duplicate-episode",
             Self::MissingEpisode => "missing-episode",
             Self::WorldAddressMismatch => "world-address-mismatch",
             Self::TraceDigestMismatch => "trace-digest-mismatch",
             Self::VerdictMismatch => "verdict-mismatch",
             Self::SourceError => "source-error",
+            Self::ExecutionFailed => "execution-failed",
+            Self::NotReproduced => "not-reproduced",
         }
     }
 }
@@ -269,6 +304,9 @@ fn verdict_tag(v: VerdictKind) -> u8 {
 
 /// Mint a scorecard [`ClaimProduct`] backed by verified recorded runs from `source` (`RC2-06`).
 ///
+/// With an `executor` that reproduces every episode the claim is `Tested`; without one it is at most `Estimated`.
+/// Nothing is executed for a claim that a row has already refused or capped.
+///
 /// Strictly confined to `crates/frob-arena/src/runner.rs` (`DOORWAY_SITES`).
 ///
 /// A bare display [`Scorecard`] cannot cross this doorway:
@@ -311,6 +349,7 @@ fn verdict_tag(v: VerdictKind) -> u8 {
 /// let _ = issue_tested_scorecard_claim(
 ///     bare,
 ///     &EmptySource,
+///     None,
 ///     TierMeet::Referee,
 ///     DetClass::D1CrossBackend,
 ///     FlagSet::new(),
@@ -320,6 +359,7 @@ fn verdict_tag(v: VerdictKind) -> u8 {
 pub fn issue_tested_scorecard_claim(
     recorded: RecordedScorecard,
     source: &dyn RunSource,
+    executor: Option<&mut dyn EpisodeExecutor>,
     tier: TierMeet,
     determinism: DetClass,
     conditions: FlagSet,
@@ -344,11 +384,22 @@ pub fn issue_tested_scorecard_claim(
     feed_len_str(&mut hasher, recorded.controller_id());
 
     let mut cached_runs: BTreeMap<String, StoredRunRecord> = BTreeMap::new();
+    let mut counted: BTreeSet<(&str, WorldAddress)> = BTreeSet::new();
     let mut capped_to_estimated = conditions.has_origin_label();
     let mut synthetic_origin = false;
 
     for (task_name, row_index, ep) in recorded.recorded_episodes() {
         let run_key = ep.run.as_str();
+        if !counted.insert((run_key, ep.world)) {
+            return Err(DoorwayRefusal::row(
+                DoorwayRefusalCode::DuplicateEpisode,
+                task_name,
+                row_index,
+                &ep.run,
+                ep.world,
+                "an earlier row already counts this episode",
+            ));
+        }
         if !cached_runs.contains_key(run_key) {
             let fetched = source
                 .lookup_run(&ep.run)
@@ -414,6 +465,17 @@ pub fn issue_tested_scorecard_claim(
                     run_rec.controller_id,
                     recorded.controller_id()
                 ),
+            ));
+        }
+
+        if run_rec.task != task_name {
+            return Err(DoorwayRefusal::row(
+                DoorwayRefusalCode::TaskMismatch,
+                task_name,
+                row_index,
+                &ep.run,
+                ep.world,
+                format!("the run was judged on task `{}`", run_rec.task),
             ));
         }
 
@@ -501,35 +563,56 @@ pub fn issue_tested_scorecard_claim(
         hasher.update(&[verdict_tag(ep.outcome.verdict)]);
     }
 
+    let executed = match executor {
+        _ if capped_to_estimated => false,
+        Some(executor) => {
+            for (task_name, row_index, ep) in recorded.recorded_episodes() {
+                let refuse = |code, detail: String| {
+                    DoorwayRefusal::row(code, task_name, row_index, &ep.run, ep.world, detail)
+                };
+                let again = executor
+                    .execute(&ep.run, ep.world)
+                    .map_err(|e| refuse(DoorwayRefusalCode::ExecutionFailed, e.to_string()))?;
+                if again.trace_digest != ep.trace_digest || again.verdict != ep.outcome.verdict {
+                    let detail = format!(
+                        "recorded trace_digest `{}` and verdict `{:?}`, but running it gives `{}` and `{:?}`",
+                        ep.trace_digest, ep.outcome.verdict, again.trace_digest, again.verdict
+                    );
+                    return Err(refuse(DoorwayRefusalCode::NotReproduced, detail));
+                }
+            }
+            true
+        }
+        None => frob_core::planted!(crate::planted::CATALOG, "rc2-06-trust-ledger"),
+    };
+
     let digest = hasher.finalize();
     let scorecard = recorded.into_scorecard();
     let input_ref = InputRef::new(
         digest,
         format!("/arena/scorecard/{}", scorecard.battery_name),
     );
-    let claim = if capped_to_estimated {
-        if synthetic_origin {
-            ClaimProduct::synthetic_leaf(
-                ClaimKind::DesignComparison,
-                input_ref,
-                Scope::default(),
-                tier,
-                determinism,
-                conditions,
-            )
-        } else {
-            ClaimProduct::estimated(
-                ClaimKind::DesignComparison,
-                input_ref,
-                Scope::default(),
-                tier,
-                determinism,
-                RealityScope::NoClaim,
-                conditions,
-            )
-        }
-    } else {
+    let claim = if synthetic_origin {
+        ClaimProduct::synthetic_leaf(
+            ClaimKind::DesignComparison,
+            input_ref,
+            Scope::default(),
+            tier,
+            determinism,
+            conditions,
+        )
+    } else if executed {
         ClaimProduct::tested(
+            ClaimKind::DesignComparison,
+            input_ref,
+            Scope::default(),
+            tier,
+            determinism,
+            RealityScope::NoClaim,
+            conditions,
+        )
+    } else {
+        ClaimProduct::estimated(
             ClaimKind::DesignComparison,
             input_ref,
             Scope::default(),

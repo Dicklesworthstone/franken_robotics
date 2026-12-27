@@ -65,7 +65,9 @@ for needle in \
   'rc2-06-skip-verdict-check' \
   'GravityReport' \
   'issue_tested_scorecard_claim' \
-  'claim_class /claim_class Tested' \
+  'rc2-06-trust-ledger' \
+  'record-invented' \
+  'invented_claim_class /claim_class Estimated' \
   'claim_class /claim_class Estimated'; do
   if grep -Fq "${needle}" "${TARGET}"; then
     ok "contains ${needle}"

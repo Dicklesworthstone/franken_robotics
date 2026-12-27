@@ -4,7 +4,10 @@
 //! `frob_arena::runner::issue_tested_scorecard_claim`.
 //!
 //! Covers:
-//! - accept (real completed referee runs -> `EvidenceClass::Tested`);
+//! - accept (every episode run again with the same result -> `EvidenceClass::Tested`);
+//! - rows of a ledger alone -> at most `Estimated`; rows that running does not confirm -> `NotReproduced`;
+//! - nothing is executed for a claim that is refused or capped anyway;
+//! - wrong task -> `DoorwayRefusalCode::TaskMismatch`; the same episode twice -> `DuplicateEpisode`;
 //! - missing run -> `DoorwayRefusalCode::MissingRun` naming the row;
 //! - unfinished run -> `DoorwayRefusalCode::UnfinishedRun` naming the row;
 //! - wrong design -> `DoorwayRefusalCode::DesignMismatch` naming the row;
@@ -22,9 +25,9 @@ use frob_arena::VerdictKind;
 use frob_arena::metrics::EpisodeOutcome;
 use frob_arena::registry::SplitPartition;
 use frob_arena::runner::{
-    DoorwayRefusalCode, RecordedEpisode, RecordedScorecard, RunExecutionClass, RunId, RunSource,
-    RunSourceError, RunStatus, StoredEpisodeRecord, StoredRunRecord, WorldAddress,
-    issue_tested_scorecard_claim,
+    DoorwayRefusalCode, EpisodeExecutor, ExecutedEpisode, RecordedEpisode, RecordedScorecard,
+    RunExecutionClass, RunId, RunSource, RunSourceError, RunStatus, StoredEpisodeRecord,
+    StoredRunRecord, WorldAddress, issue_tested_scorecard_claim,
 };
 use frob_core::evidence::{ConditionFlag, DetClass, EvidenceClass, FlagSet, TierMeet};
 use frob_core::id::{Blake3, hash_blob};
@@ -63,6 +66,48 @@ impl RunSource for MemoryRunSource {
     }
 }
 
+/// Something small that these tests can really run: a register that is stepped 100 times. World 2 is infeasible.
+#[derive(Default)]
+struct Machine {
+    executed: Vec<WorldAddress>,
+    breaks_in: Option<u32>,
+}
+
+impl Machine {
+    fn run(world: WorldAddress) -> ExecutedEpisode {
+        let mut state = world.run_seed ^ (u64::from(world.world) << 32);
+        let mut trace = Vec::new();
+        for _ in 0..100 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            trace.extend_from_slice(&state.to_le_bytes());
+        }
+        ExecutedEpisode {
+            trace_digest: hash_blob(&trace),
+            verdict: if world.world == 2 {
+                VerdictKind::Infeasible
+            } else {
+                VerdictKind::Pass
+            },
+        }
+    }
+}
+
+impl EpisodeExecutor for Machine {
+    fn execute(
+        &mut self,
+        _: &RunId,
+        world: WorldAddress,
+    ) -> Result<ExecutedEpisode, RunSourceError> {
+        if self.breaks_in == Some(world.world) {
+            return Err(RunSourceError::new("the machine stopped"));
+        }
+        self.executed.push(world);
+        Ok(Self::run(world))
+    }
+}
+
 fn outcome(verdict: VerdictKind) -> EpisodeOutcome {
     EpisodeOutcome {
         verdict,
@@ -89,29 +134,17 @@ fn fixture_setup(exec_class: RunExecutionClass) -> (MemoryRunSource, RecordedSco
         status: RunStatus::Completed,
         design_id: "threshold-cart-60".to_owned(),
         controller_id: "c:cart-pd-v1".to_owned(),
+        task: "lip-12mm-high-load".to_owned(),
         execution_class: exec_class,
     });
 
-    let rows = [
-        (
-            WorldAddress::recorded(7, 0, 0),
-            digest_of("trace-w0"),
-            VerdictKind::Pass,
-        ),
-        (
-            WorldAddress::recorded(7, 1, 0),
-            digest_of("trace-w1"),
-            VerdictKind::Pass,
-        ),
-        (
-            WorldAddress::recorded(7, 2, 0),
-            digest_of("trace-w2"),
-            VerdictKind::Infeasible,
-        ),
-    ];
-
     let mut episodes = Vec::new();
-    for (world, td, verdict) in rows {
+    for world in 0..3 {
+        let world = WorldAddress::recorded(7, world, 0);
+        let ExecutedEpisode {
+            trace_digest: td,
+            verdict,
+        } = Machine::run(world);
         src.insert_episode(
             &run,
             StoredEpisodeRecord {
@@ -145,16 +178,20 @@ fn fixture_setup(exec_class: RunExecutionClass) -> (MemoryRunSource, RecordedSco
 #[test]
 fn accept_verified_referee_runs_mints_tested_claim() {
     let (src, card, _) = fixture_setup(RunExecutionClass::Referee);
+    let mut machine = Machine::default();
     let issued = issue_tested_scorecard_claim(
         card,
         &src,
+        Some(&mut machine),
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
     )
-    .expect("verified referee runs must mint Tested claim");
+    .expect("episodes that run again with the same result must mint a Tested claim");
 
     assert_eq!(issued.claim.class(), EvidenceClass::Tested);
+    let worlds: Vec<u32> = machine.executed.iter().map(|w| w.world).collect();
+    assert_eq!(worlds, [0, 1, 2], "every episode is run once");
     assert!(
         !issued
             .claim
@@ -174,6 +211,247 @@ fn accept_verified_referee_runs_mints_tested_claim() {
 }
 
 #[test]
+fn rows_alone_never_give_tested() {
+    let (src, card, _) = fixture_setup(RunExecutionClass::Referee);
+    let issued = issue_tested_scorecard_claim(
+        card,
+        &src,
+        None,
+        TierMeet::Referee,
+        DetClass::D1CrossBackend,
+        FlagSet::new(),
+    )
+    .expect("rows that agree still give a claim");
+    assert_eq!(
+        issued.claim.class(),
+        EvidenceClass::Estimated,
+        "nothing was run (and fails under the rc2-06-trust-ledger negative control)"
+    );
+}
+
+/// Whoever invents a run writes ledger and scorecard alike, so only running it tells.
+#[test]
+fn invented_rows_are_refused_by_running_them_and_name_the_row() {
+    for invent_verdict in [false, true] {
+        let (mut src, card, run) = fixture_setup(RunExecutionClass::Referee);
+        let mut episodes = card.tasks()[0].episodes.clone();
+        if invent_verdict {
+            episodes[2].outcome = outcome(VerdictKind::Pass);
+        } else {
+            episodes[2].trace_digest = digest_of("referee-state:2");
+        }
+        let RecordedEpisode {
+            world,
+            trace_digest,
+            outcome,
+            ..
+        } = episodes[2];
+        let verdict = outcome.verdict;
+        src.insert_episode(
+            &run,
+            StoredEpisodeRecord {
+                world,
+                trace_digest,
+                verdict,
+            },
+        );
+        let card = RecordedScorecard::build(
+            "invented",
+            "threshold-cart-60",
+            "c:cart-pd-v1",
+            &[(
+                "lip-12mm-high-load",
+                SplitPartition::ConfirmHeldOut,
+                &episodes,
+            )],
+            false,
+        );
+        let err = issue_tested_scorecard_claim(
+            card,
+            &src,
+            Some(&mut Machine::default()),
+            TierMeet::Referee,
+            DetClass::D1CrossBackend,
+            FlagSet::new(),
+        )
+        .expect_err("a row that running does not confirm must refuse");
+        assert_eq!(err.code, DoorwayRefusalCode::NotReproduced);
+        assert_eq!(err.task_name, "lip-12mm-high-load");
+        assert_eq!(err.row_index, 2);
+        assert_eq!(err.world, Some(world));
+    }
+}
+
+#[test]
+fn an_episode_that_cannot_be_run_is_refused_and_names_row() {
+    let (src, card, _) = fixture_setup(RunExecutionClass::Referee);
+    let mut machine = Machine {
+        breaks_in: Some(1),
+        ..Machine::default()
+    };
+    let err = issue_tested_scorecard_claim(
+        card,
+        &src,
+        Some(&mut machine),
+        TierMeet::Referee,
+        DetClass::D1CrossBackend,
+        FlagSet::new(),
+    )
+    .expect_err("an episode that did not run confirms nothing");
+    assert_eq!(err.code, DoorwayRefusalCode::ExecutionFailed);
+    assert_eq!(err.row_index, 1);
+    assert!(err.detail.contains("the machine stopped"));
+}
+
+#[test]
+fn nothing_is_run_for_a_claim_that_is_capped_or_refused() {
+    for class in [RunExecutionClass::Synthetic, RunExecutionClass::Fixture] {
+        let (src, card, _) = fixture_setup(class);
+        let mut machine = Machine::default();
+        let issued = issue_tested_scorecard_claim(
+            card,
+            &src,
+            Some(&mut machine),
+            TierMeet::Referee,
+            DetClass::D0Exact,
+            FlagSet::new(),
+        )
+        .expect("a capped claim");
+        assert_eq!(issued.claim.class(), EvidenceClass::Estimated);
+        assert!(machine.executed.is_empty());
+    }
+
+    let (mut src, card, run) = fixture_setup(RunExecutionClass::Referee);
+    let last = WorldAddress::recorded(7, 2, 0);
+    src.episodes.remove(&(run.as_str().to_owned(), last));
+    let mut machine = Machine::default();
+    let err = issue_tested_scorecard_claim(
+        card,
+        &src,
+        Some(&mut machine),
+        TierMeet::Referee,
+        DetClass::D0Exact,
+        FlagSet::new(),
+    )
+    .expect_err("the last row has no episode");
+    assert_eq!(err.code, DoorwayRefusalCode::MissingEpisode);
+    assert!(machine.executed.is_empty());
+}
+
+#[test]
+fn wrong_task_is_refused_and_names_row() {
+    let (mut src, card, run) = fixture_setup(RunExecutionClass::Referee);
+    src.runs.get_mut(run.as_str()).expect("run").task = "flat-floor".to_owned();
+
+    let err = issue_tested_scorecard_claim(
+        card,
+        &src,
+        None,
+        TierMeet::Referee,
+        DetClass::D1CrossBackend,
+        FlagSet::new(),
+    )
+    .expect_err("a run of another task must refuse");
+    assert_eq!(err.code, DoorwayRefusalCode::TaskMismatch);
+    assert_eq!(err.task_name, "lip-12mm-high-load");
+    assert_eq!(err.row_index, 0);
+    assert!(err.detail.contains("flat-floor"));
+}
+
+#[test]
+fn the_same_episode_counts_once() {
+    let (src, card, run) = fixture_setup(RunExecutionClass::Referee);
+    let once = card.tasks()[0].episodes.clone();
+    let mut twice = once.clone();
+    twice.push(once[1].clone());
+    let split = SplitPartition::ConfirmHeldOut;
+    let task = "lip-12mm-high-load";
+    // Twice in one row of tasks, and once in each of two.
+    for (tasks, row) in [
+        (vec![(task, split, twice.as_slice())], 3),
+        (
+            vec![(task, split, once.as_slice()), (task, split, &once[1..2])],
+            0,
+        ),
+    ] {
+        let card =
+            RecordedScorecard::build("twice", "threshold-cart-60", "c:cart-pd-v1", &tasks, false);
+        let err = issue_tested_scorecard_claim(
+            card,
+            &src,
+            None,
+            TierMeet::Referee,
+            DetClass::D1CrossBackend,
+            FlagSet::new(),
+        )
+        .expect_err("the same episode twice must refuse");
+        assert_eq!(err.code, DoorwayRefusalCode::DuplicateEpisode);
+        assert_eq!(err.row_index, row);
+        assert_eq!(err.run_id.as_deref(), Some(run.as_str()));
+        assert_eq!(err.world, Some(WorldAddress::recorded(7, 1, 0)));
+    }
+}
+
+#[test]
+fn another_order_and_another_seed_are_no_duplicates() {
+    let (mut src, card, _) = fixture_setup(RunExecutionClass::Referee);
+    let mut episodes = card.tasks()[0].episodes.clone();
+    episodes.reverse();
+    let other = RunId::new("r:the-same-worlds-with-seed-8").expect("run id");
+    src.insert_run(StoredRunRecord {
+        run: other.clone(),
+        status: RunStatus::Completed,
+        design_id: "threshold-cart-60".to_owned(),
+        controller_id: "c:cart-pd-v1".to_owned(),
+        task: "lip-12mm-high-load".to_owned(),
+        execution_class: RunExecutionClass::Referee,
+    });
+    for world in 0..3 {
+        let world = WorldAddress::recorded(8, world, 0);
+        let ExecutedEpisode {
+            trace_digest,
+            verdict,
+        } = Machine::run(world);
+        src.insert_episode(
+            &other,
+            StoredEpisodeRecord {
+                world,
+                trace_digest,
+                verdict,
+            },
+        );
+        episodes.push(RecordedEpisode {
+            run: other.clone(),
+            world,
+            trace_digest,
+            outcome: outcome(verdict),
+        });
+    }
+    let card = RecordedScorecard::build(
+        "two-seeds",
+        "threshold-cart-60",
+        "c:cart-pd-v1",
+        &[(
+            "lip-12mm-high-load",
+            SplitPartition::ConfirmHeldOut,
+            &episodes,
+        )],
+        false,
+    );
+    let issued = issue_tested_scorecard_claim(
+        card,
+        &src,
+        Some(&mut Machine::default()),
+        TierMeet::Referee,
+        DetClass::D1CrossBackend,
+        FlagSet::new(),
+    )
+    .expect("six different episodes");
+    assert_eq!(issued.claim.class(), EvidenceClass::Tested);
+    assert_eq!(issued.scorecard.total_episodes, 6);
+}
+
+#[test]
 fn missing_run_is_refused_and_names_row() {
     let (mut src, card, run) = fixture_setup(RunExecutionClass::Referee);
     src.runs.remove(run.as_str());
@@ -181,6 +459,7 @@ fn missing_run_is_refused_and_names_row() {
     let err = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -201,6 +480,7 @@ fn unfinished_run_is_refused_and_names_row() {
     let err = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -220,6 +500,7 @@ fn wrong_design_is_refused_and_names_row() {
     let err = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -239,6 +520,7 @@ fn wrong_controller_is_refused_and_names_row() {
     let err = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -261,6 +543,7 @@ fn wrong_trace_digest_is_refused_and_names_exact_row() {
     let err = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -284,6 +567,7 @@ fn wrong_verdict_is_refused_and_names_exact_row() {
     let err = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -304,6 +588,7 @@ fn synthetic_and_fixture_runs_are_capped_at_estimated() {
         let issued = issue_tested_scorecard_claim(
             card,
             &src,
+            None,
             TierMeet::Referee,
             DetClass::D0Exact,
             FlagSet::new(),
@@ -334,6 +619,7 @@ fn mixed_referee_and_synthetic_runs_cap_whole_claim_at_estimated() {
         status: RunStatus::Completed,
         design_id: "d:cart".to_owned(),
         controller_id: "c:ctrl".to_owned(),
+        task: "mixed-task".to_owned(),
         execution_class: RunExecutionClass::Referee,
     });
     src.insert_run(StoredRunRecord {
@@ -341,6 +627,7 @@ fn mixed_referee_and_synthetic_runs_cap_whole_claim_at_estimated() {
         status: RunStatus::Completed,
         design_id: "d:cart".to_owned(),
         controller_id: "c:ctrl".to_owned(),
+        task: "mixed-task".to_owned(),
         execution_class: RunExecutionClass::Synthetic,
     });
     let w0 = WorldAddress::recorded(1, 0, 0);
@@ -388,6 +675,7 @@ fn mixed_referee_and_synthetic_runs_cap_whole_claim_at_estimated() {
     let issued = issue_tested_scorecard_claim(
         card,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -411,6 +699,7 @@ fn digest_changes_when_episode_order_or_content_changes() {
         status: RunStatus::Completed,
         design_id: "d:cart".to_owned(),
         controller_id: "c:ctrl".to_owned(),
+        task: "task".to_owned(),
         execution_class: RunExecutionClass::Referee,
     });
     let w0 = WorldAddress::recorded(1, 0, 0);
@@ -471,6 +760,7 @@ fn digest_changes_when_episode_order_or_content_changes() {
     let claim_ab = issue_tested_scorecard_claim(
         card_ab,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -479,6 +769,7 @@ fn digest_changes_when_episode_order_or_content_changes() {
     let claim_ba = issue_tested_scorecard_claim(
         card_ba,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -515,6 +806,7 @@ fn digest_changes_when_episode_order_or_content_changes() {
     let claim_alt = issue_tested_scorecard_claim(
         card_alt,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),
@@ -534,6 +826,7 @@ fn empty_scorecard_is_refused() {
     let err = issue_tested_scorecard_claim(
         empty,
         &src,
+        None,
         TierMeet::Referee,
         DetClass::D1CrossBackend,
         FlagSet::new(),

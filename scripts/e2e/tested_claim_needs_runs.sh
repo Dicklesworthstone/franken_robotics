@@ -5,13 +5,15 @@
 #
 # Exercises:
 #   1. frob-arena unit suite, bare-Scorecard compile-fail doctest, GravityReport
-#      compile-fail doctest, and the rc2-06-skip-verdict-check negative control.
+#      compile-fail doctest, and the negative controls rc2-06-skip-verdict-check
+#      and rc2-06-trust-ledger.
 #   2. Real `frob eval run two-latch` into an isolated Chronicle ledger, claiming
 #      it via ChronicleRunSource (capped at Estimated + origin_synthetic=true per
 #      Approach #4 / INV-GAUNT-04), and refusing tampered ledger copies (verdict,
 #      trace_digest, design_id) naming the exact offending row.
-#   3. Real completed non-synthetic referee ledger run minting EvidenceClass::Tested
-#      and refusing a tampered copy naming the offending row.
+#   3. Invented rows that call themselves a referee run: at most Estimated.
+# Not covered: a live Tested claim. Tested needs every episode run again, and no verb
+# records referee episodes with verdicts yet (RC2-11 brings the first).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -63,6 +65,13 @@ for case_name in \
   wrong_trace_digest_is_refused_and_names_exact_row \
   wrong_verdict_is_refused_and_names_exact_row \
   synthetic_and_fixture_runs_are_capped_at_estimated \
+  rows_alone_never_give_tested \
+  invented_rows_are_refused_by_running_them_and_name_the_row \
+  an_episode_that_cannot_be_run_is_refused_and_names_row \
+  nothing_is_run_for_a_claim_that_is_capped_or_refused \
+  wrong_task_is_refused_and_names_row \
+  the_same_episode_counts_once \
+  another_order_and_another_seed_are_no_duplicates \
   digest_changes_when_episode_order_or_content_changes; do
   assert_name="unit_${case_name}"
   if [ -n "${skip_verdict_tag}" ] && [ "${case_name}" = "wrong_verdict_is_refused_and_names_exact_row" ]; then
@@ -92,6 +101,12 @@ e2e_expect_caught negative_control_skip_verdict -- \
   cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
   --features planted --test tested_claim_doorway \
   wrong_verdict_is_refused_and_names_exact_row -- --test-threads=1
+
+e2e_expect_caught negative_control_trust_ledger -- \
+  env FROB_PLANTED=frob-arena/rc2-06-trust-ledger \
+  cargo test --config profile.test.debug=0 -j 1 -p frob-arena \
+  --features planted --test tested_claim_doorway \
+  rows_alone_never_give_tested -- --test-threads=1
 
 e2e_cmd --name chronicle_run_source_tests -- \
   cargo test --config profile.test.debug=0 -j 1 -p frob-chronicle \
@@ -173,35 +188,36 @@ e2e_assert_json tamper_design_ok /ok false
 e2e_assert_json tamper_design_code /refusal_code design-mismatch
 e2e_assert_json tamper_design_row /row_index 0
 
-e2e_step referee "Record completed non-synthetic referee run, mint Tested claim, and refuse tamper"
-REFEREE_DB="${E2E_SCRATCH_DIR}/ledger/referee.db"
-e2e_cmd --name record_referee_run -- \
-  "${claim_tool[@]}" record-referee --ledger "${REFEREE_DB}" \
+# Nothing ran here: the rows are invented and call themselves a referee run. That must never give Tested.
+e2e_step invented "Write invented referee rows, get no more than Estimated, and refuse tamper"
+INVENTED_DB="${E2E_SCRATCH_DIR}/ledger/invented.db"
+e2e_cmd --name record_invented_run -- \
+  "${claim_tool[@]}" record-invented --ledger "${INVENTED_DB}" \
   --design threshold-cart-60 --controller c:cart-referee-v1 \
   --task lip-12mm-high-load --worlds 3 --seed "${E2E_SEED}"
-referee_run="$(e2e_get /run_id)"
-referee_ep0_digest="$(e2e_get /trace_digests/0)"
+invented_run="$(e2e_get /run_id)"
+invented_ep0_digest="$(e2e_get /trace_digests/0)"
 
-e2e_cmd --name claim_referee_untampered -- \
-  "${claim_tool[@]}" claim --ledger "${REFEREE_DB}" --run "${referee_run}" --battery rc2-06-referee
-e2e_assert_json referee_claim_ok /ok true
-e2e_assert_json referee_claim_run /run_id "${referee_run}"
-e2e_assert_json referee_claim_class /claim_class Tested
-e2e_assert_json referee_origin_synthetic /origin_synthetic false
-e2e_assert_json referee_claim_episodes /episodes 3
-e2e_assert_json referee_claim_ep0_digest /trace_digests/0 "${referee_ep0_digest}"
-referee_claim_digest="$(e2e_get /claim_digest)"
-e2e_assert_eq referee_claim_digest_len "${#referee_claim_digest}" 64
-e2e_metric referee_episodes 3 count '==' 3
+e2e_cmd --name claim_invented_untampered -- \
+  "${claim_tool[@]}" claim --ledger "${INVENTED_DB}" --run "${invented_run}" --battery rc2-06-invented
+e2e_assert_json invented_claim_ok /ok true
+e2e_assert_json invented_claim_run /run_id "${invented_run}"
+e2e_assert_json invented_claim_class /claim_class Estimated
+e2e_assert_json invented_origin_synthetic /origin_synthetic false
+e2e_assert_json invented_claim_episodes /episodes 3
+e2e_assert_json invented_claim_ep0_digest /trace_digests/0 "${invented_ep0_digest}"
+invented_claim_digest="$(e2e_get /claim_digest)"
+e2e_assert_eq invented_claim_digest_len "${#invented_claim_digest}" 64
+e2e_metric invented_episodes 3 count '==' 3
 
-tamper_referee_db="${E2E_SCRATCH_DIR}/ledger/referee_tamper_verdict.db"
-e2e_cmd --name tamper_referee_verdict -- \
-  "${claim_tool[@]}" tamper --src "${REFEREE_DB}" --dst "${tamper_referee_db}" \
-  --run "${referee_run}" --mode verdict --world 1
-e2e_expect_caught refuse_tampered_referee -- \
-  "${claim_tool[@]}" claim --ledger "${REFEREE_DB}" --verify-ledger "${tamper_referee_db}" \
-  --run "${referee_run}" --battery rc2-06-referee
-e2e_assert_eq tamper_referee_exit "${E2E_LAST_EXIT}" 3
-e2e_assert_json tamper_referee_ok /ok false
-e2e_assert_json tamper_referee_code /refusal_code verdict-mismatch
-e2e_assert_json tamper_referee_row /row_index 1
+tamper_invented_db="${E2E_SCRATCH_DIR}/ledger/invented_tamper_verdict.db"
+e2e_cmd --name tamper_invented_verdict -- \
+  "${claim_tool[@]}" tamper --src "${INVENTED_DB}" --dst "${tamper_invented_db}" \
+  --run "${invented_run}" --mode verdict --world 1
+e2e_expect_caught refuse_tampered_invented -- \
+  "${claim_tool[@]}" claim --ledger "${INVENTED_DB}" --verify-ledger "${tamper_invented_db}" \
+  --run "${invented_run}" --battery rc2-06-invented
+e2e_assert_eq tamper_invented_exit "${E2E_LAST_EXIT}" 3
+e2e_assert_json tamper_invented_ok /ok false
+e2e_assert_json tamper_invented_code /refusal_code verdict-mismatch
+e2e_assert_json tamper_invented_row /row_index 1

@@ -4,10 +4,13 @@
 //! End-to-end helper exercising `frob-arena`'s `Tested`-claim doorway against a real
 //! Chronicle `FsqliteLedger` (`RC2-06`).
 //!
+//! It runs no episode again, so no claim of it is above `Estimated`.
+//!
 //! Subcommands:
 //! - `claim --ledger <path> --run <run_id> [--verify-ledger <path>] [--battery <name>]`
 //! - `tamper --src <path> --dst <path> --run <run_id> --mode <verdict|trace-digest|design-id|unfinished> [--world <n>]`
-//! - `record-referee --ledger <path> --design <name> --controller <id> --task <name> --worlds <n> --seed <u64>`
+//! - `record-invented --ledger <path> --design <name> --controller <id> --task <name> --worlds <n> --seed <u64>`:
+//!   rows as a forger would write them. They call themselves a referee run, and nothing ran.
 
 use std::env;
 use std::path::PathBuf;
@@ -101,6 +104,7 @@ fn cmd_claim(args: &[String]) -> Result<ExitCode, String> {
     match issue_tested_scorecard_claim(
         recorded,
         &source,
+        None,
         TierMeet::Referee,
         DetClass::D0Exact,
         FlagSet::new(),
@@ -288,7 +292,7 @@ fn cmd_tamper(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_record_referee(args: &[String]) -> Result<ExitCode, String> {
+fn cmd_record_invented(args: &[String]) -> Result<ExitCode, String> {
     let ledger_path = PathBuf::from(flag_val(args, "--ledger")?);
     let design = flag_val(args, "--design")?;
     let controller = flag_val(args, "--controller")?;
@@ -326,7 +330,7 @@ fn cmd_record_referee(args: &[String]) -> Result<ExitCode, String> {
 
     let mut digests = Vec::with_capacity(worlds as usize);
     for w in 0..worlds {
-        let state_digest = hash_blob(format!("referee-state:{run_id}:{w}").as_bytes()).to_hex();
+        let state_digest = hash_blob(format!("invented-state:{run_id}:{w}").as_bytes()).to_hex();
         let trace_json = format!(
             "{{\"episode\":0,\"fork\":0,\"namespace\":0,\"run_seed\":\"{seed}\",\"state_digest\":{},\"world\":{w}}}",
             json_escape(&state_digest),
@@ -360,8 +364,8 @@ fn main() -> ExitCode {
     let res = match args.first().map(String::as_str) {
         Some("claim") => cmd_claim(&args[1..]),
         Some("tamper") => cmd_tamper(&args[1..]),
-        Some("record-referee") => cmd_record_referee(&args[1..]),
-        _ => Err("usage: claim_scorecard <claim|tamper|record-referee> [flags]".to_owned()),
+        Some("record-invented") => cmd_record_invented(&args[1..]),
+        _ => Err("usage: claim_scorecard <claim|tamper|record-invented> [flags]".to_owned()),
     };
     match res {
         Ok(code) => code,

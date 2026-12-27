@@ -41,7 +41,7 @@ At the skeleton (`N24a-01`), `contract.toml` keeps `refusals = []` (each mechani
 
 ## Evidence class of outputs
 
-`Tested` for empirical scorecards, study evaluations, and qualification lane runs, and for the record of `study::preanalysis`, because it enumerates every outcome of the study in exact arithmetic (`runner::issue_tested_preanalysis_claim`); `Estimated` for other pre-run study plans; never `Certified` or `Proved` without an independent offline checker.
+`Tested` for empirical scorecards whose every episode was run again with the same result (`runner::issue_tested_scorecard_claim`; rows of a ledger alone give at most `Estimated`), for study evaluations, and qualification lane runs, and for the record of `study::preanalysis`, because it enumerates every outcome of the study in exact arithmetic (`runner::issue_tested_preanalysis_claim`); `Estimated` for other pre-run study plans; never `Certified` or `Proved` without an independent offline checker.
 
 ## Validity domain
 

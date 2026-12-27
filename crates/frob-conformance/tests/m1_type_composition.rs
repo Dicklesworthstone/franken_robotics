@@ -235,6 +235,7 @@ fn threshold_cart_60mm_vs_75mm_either_design_can_lose_and_8_stage_design_check()
     let refusal = issue_tested_scorecard_claim(
         recorded,
         &EmptyRunSource,
+        None,
         TierMeet::Static,
         DetClass::D1CrossBackend,
         FlagSet::new(),

@@ -6,6 +6,9 @@
 //! `frob_arena::runner::RunSource` here preserves strict L-1 downward layering without
 //! requiring an L-10 inversion.
 //!
+//! It says what the ledger holds, and cannot tell whether anything ran: anybody can write a row. A claim that rests on
+//! these rows alone is at most `Estimated`.
+//!
 //! Reads committed `TableId::Run` and `TableId::Episode` canonical JSON rows through
 //! `frob_core::json::admit` (zero `serde`, zero `unsafe`, zero stdout/stderr per L-5/L-7).
 
@@ -189,6 +192,7 @@ impl RunSource for ChronicleRunSource<'_> {
         let design_id = req_str(manifest, "design", &format!("{ctx}.manifest"))?.to_owned();
         let controller_id =
             req_str(manifest, "controller_id", &format!("{ctx}.manifest"))?.to_owned();
+        let task = req_str(manifest, "task", &format!("{ctx}.manifest"))?.to_owned();
         let execution_class = classify_execution(manifest, &format!("{ctx}.manifest"))?;
 
         Ok(Some(StoredRunRecord {
@@ -196,6 +200,7 @@ impl RunSource for ChronicleRunSource<'_> {
             status,
             design_id,
             controller_id,
+            task,
             execution_class,
         }))
     }
@@ -307,9 +312,7 @@ pub fn load_recorded_scorecard(
 
     let design_id = req_str(manifest, "design", &format!("{ctx}.manifest"))?.to_owned();
     let controller_id = req_str(manifest, "controller_id", &format!("{ctx}.manifest"))?.to_owned();
-    let task_name = opt_str(manifest, "task", &format!("{ctx}.manifest"))?
-        .unwrap_or(battery_name)
-        .to_owned();
+    let task_name = req_str(manifest, "task", &format!("{ctx}.manifest"))?.to_owned();
     let run_seed = req_u64_str_or_int(manifest, "run_seed", &format!("{ctx}.manifest"))?;
     let worlds = req_u32(manifest, "worlds", &format!("{ctx}.manifest"))?;
 

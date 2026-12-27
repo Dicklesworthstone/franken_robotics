@@ -1909,10 +1909,10 @@ test("retire flushes active stances and current-build motor duty before dropping
 
   // Active foot stances must reach stanceSink when a robot is retired before sync rebuilds or empties the roster.
   if (b.KitchenWorld.prototype.take_stances) {
-    const flushed: Array<{ id: string; archetype: string; durationS: number }> = [];
+    const flushed: Array<{ id: string; archetype: string; loadedS: number }> = [];
     const fleet = new WorldFleet(
       b, models, null, { slipReadback: true }, undefined,
-      (id, archetype, s) => flushed.push({ id, archetype, durationS: s.durationS }),
+      (id, archetype, s) => flushed.push({ id, archetype, loadedS: s.loadedS }),
     );
     try {
       fleet.sync([g1], []);
@@ -1952,12 +1952,12 @@ test("retire flushes active stances and current-build motor duty before dropping
     }
   } else {
     // Exercise the same retire() path against a wrapped KitchenWorld even on a legacy module without drivetrains.
-    const row = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 42.5, 43.0, 0.1, 0.2]);
+    const row = new Float64Array([1.0, 42.5, 43.0, 0.1, 0.2, 0.0]);
     const wrapped: KitchenWorldBindings = {
       KitchenWorld: class extends b.KitchenWorld {
-        install_drivetrains() {}
-        motor_names() { return "left_hip"; }
-        motor_duty() { return row; }
+        override install_drivetrains() {}
+        override motor_names() { return ["left_hip"]; }
+        override motor_duty() { return row; }
       },
     };
     const fleet = new WorldFleet(wrapped, models, null, { drivetrains: true });

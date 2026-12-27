@@ -2680,11 +2680,11 @@ describe('meal traffic decisions with a robot', () => {
   test('a goal-less idle bystander returns to movable rest after making way instead of staying permanently firm', () => {
     const map = walkMap();
     const traffic = new MealTraffic(map, room.room_width_m, room.room_depth_m);
-    const startA: FloorPoint = [7.1, 13.6];
-    const bystanderPos: FloorPoint = [6.2, 13.6];
+    const startA: FloorPoint = [11.7, 11.3];
+    const bystanderPos: FloorPoint = [11.7, 10.4];
     expect(map.clear(startA, bystanderPos)).toBe(true);
 
-    const mover1 = robotAgent('g1-01', 'g1', startA[0], startA[1], Math.PI, 'crossing');
+    const mover1 = robotAgent('g1-01', 'g1', startA[0], startA[1], -Math.PI / 2, 'crossing');
     // Never call traffic.plan() on bystander: it has no goal of its own.
     const bystander = robotAgent('optimus-01', 'optimus', bystanderPos[0], bystanderPos[1], 0, 'idle');
     traffic.observe(0, [mover1, bystander]);
@@ -2706,7 +2706,7 @@ describe('meal traffic decisions with a robot', () => {
     expect(rested?.waitFor).toBeNull();
 
     // Because bystander is no longer stuck in givingWay(), a second mover targeting its new bay can make it step aside.
-    const mover2 = robotAgent('quad-arm-01', 'quad-arm', startA[0], startA[1], Math.PI, 'crossing');
+    const mover2 = robotAgent('quad-arm-01', 'quad-arm', startA[0], startA[1], -Math.PI / 2, 'crossing');
     traffic.observe(0.2, [mover2, bystanderAtBay]);
     const secondPlan = traffic.plan(mover2.id, mover2.position, bay);
     traffic.observe(0.2, [mover2, bystanderAtBay]);

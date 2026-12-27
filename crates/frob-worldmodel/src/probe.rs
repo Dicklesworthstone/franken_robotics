@@ -314,14 +314,14 @@ fn fit_standardized_ridge(
     let n = train.len();
     let nf = n as f64;
     let mut mean = vec![0.0; d];
-    let mut y_mean = 0.0;
     for s in train {
-        y_mean += s.target;
         for (m, &val) in mean.iter_mut().zip(s.latent.iter()) {
             *m += val;
         }
     }
-    y_mean /= nf;
+    // A constant target must center to exactly zero, including a repeated 0.1.
+    let (origin, scale, offset) = centered_coordinates(train.iter().map(|s| s.target));
+    let y_mean = offset.mul_add(scale, origin);
     if !y_mean.is_finite() {
         return Err(WorldModelError::ProbeInput {
             detail: "probe target mean overflowed finite range".to_owned(),
@@ -1455,16 +1455,23 @@ pub fn select_validation_layer_and_simultaneous_ci(
         }
     }
 
-    // Compute per-layer bootstrap mean, standard deviation, and pointwise 95% intervals.
-    let mut boot_means = vec![0.0_f64; l_count];
-    let mut stds = vec![0.0_f64; l_count];
+    // Keep both deviations and their RMS in the same bounded coordinates.
+    // Even a finite score can overflow when squared in the original units.
+    let mut max_stats = vec![0.0_f64; n_boot];
+    let mut stds = Vec::with_capacity(l_count);
     let mut pw_cis = Vec::with_capacity(l_count);
-    for l_idx in 0..l_count {
-        let draws = &boot_deltas[l_idx];
-        let mean = draws.iter().sum::<f64>() / (draws.len() as f64);
-        let var = draws.iter().map(|&d| (d - mean).powi(2)).sum::<f64>() / (draws.len() as f64);
-        boot_means[l_idx] = mean;
-        stds[l_idx] = var.sqrt();
+    for draws in &boot_deltas {
+        let (origin, scale, mean) = centered_coordinates(draws.iter().copied());
+        let deviation = |d: f64| (d - origin) / scale - mean;
+        let sum_sq = draws.iter().map(|&d| deviation(d).powi(2)).sum::<f64>();
+        let sd = (sum_sq / n_boot as f64).sqrt();
+        if sd > 0.0 {
+            // Keep draw indices paired across layers until after studentization.
+            for (mx, &d) in max_stats.iter_mut().zip(draws) {
+                *mx = mx.max(deviation(d).abs() / sd);
+            }
+        }
+        stds.push(sd * scale);
         let mut sorted = draws.clone();
         sorted.sort_by(f64::total_cmp);
         pw_cis.push((
@@ -1473,33 +1480,19 @@ pub fn select_validation_layer_and_simultaneous_ci(
         ));
     }
 
-    // Studentized max-statistic bootstrap over all non-degenerate layers simultaneously.
-    let mut max_stats = Vec::with_capacity(n_boot);
-    #[allow(clippy::needless_range_loop)]
-    for b_idx in 0..n_boot {
-        let mut mx = 0.0_f64;
-        for l_idx in 0..l_count {
-            if stds[l_idx] > 1e-12 {
-                let z = (boot_deltas[l_idx][b_idx] - boot_means[l_idx]).abs() / stds[l_idx];
-                if z > mx {
-                    mx = z;
-                }
-            }
-        }
-        max_stats.push(mx);
-    }
     max_stats.sort_by(f64::total_cmp);
     let crit = quantile_sorted(&max_stats, 0.95);
 
     let mut profile = Vec::with_capacity(l_count);
     for l_idx in 0..l_count {
-        let half = if stds[l_idx] > 1e-12 {
-            crit * stds[l_idx]
-        } else {
-            0.0
-        };
+        let half = crit * stds[l_idx];
         let sim_lo = (delta_point[l_idx] - half).min(pw_cis[l_idx].0);
         let sim_hi = (delta_point[l_idx] + half).max(pw_cis[l_idx].1);
+        if !sim_lo.is_finite() || !sim_hi.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "layer selection simultaneous interval overflowed finite range".to_owned(),
+            });
+        }
         profile.push(LayerProfileEntry {
             layer_name: layer_names[l_idx].clone(),
             val_r2: val_r2_by_layer[l_idx],
@@ -1551,6 +1544,19 @@ pub struct TemporalMetamorphicReport {
     pub reading: TemporalMetamorphicReading,
 }
 
+// For a nonempty finite series, return an origin, scale, and mean in
+// coordinates (x - origin) / scale. Constants have exactly zero offset.
+fn centered_coordinates(values: impl ExactSizeIterator<Item = f64> + Clone) -> (f64, f64, f64) {
+    let n = values.len() as f64;
+    let lo = values.clone().fold(f64::INFINITY, f64::min);
+    let hi = values.clone().fold(f64::NEG_INFINITY, f64::max);
+    let origin = lo.midpoint(hi);
+    // Keep even subnormal differences visible when squaring.
+    let scale = (hi - origin).max(origin - lo).max(f64::MIN_POSITIVE);
+    let mean = values.map(|v| (v - origin) / scale).sum::<f64>() / n;
+    (origin, scale, mean)
+}
+
 // Least-squares intercept and slope on aligned finite pairs. Both the
 // temporal calibration and sensor reliability use cov(x,y) / var(x).
 // None means that x is constant, for which the two controls differ.
@@ -1559,18 +1565,8 @@ fn control_regression(
     y: &[f64],
     context: &str,
 ) -> Result<Option<(f64, f64)>, WorldModelError> {
-    let n = x.len() as f64;
-    let coordinates = |values: &[f64]| {
-        let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
-        let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let origin = lo.midpoint(hi);
-        // Keep even subnormal differences visible when squaring.
-        let scale = (hi - origin).max(origin - lo).max(f64::MIN_POSITIVE);
-        let mean = values.iter().map(|&v| (v - origin) / scale).sum::<f64>() / n;
-        (origin, scale, mean)
-    };
-    let (x0, sx, mx) = coordinates(x);
-    let (y0, sy, my) = coordinates(y);
+    let (x0, sx, mx) = centered_coordinates(x.iter().copied());
+    let (y0, sy, my) = centered_coordinates(y.iter().copied());
     let mut sxx = 0.0;
     let mut sxy = 0.0;
     for (&xi, &yi) in x.iter().zip(y) {
@@ -1666,7 +1662,7 @@ pub fn evaluate_temporal_metamorphic(
         if v > value_floor && 2.0 * v <= train_abs_max {
             let t1 = cal_a + cal_b * test_pred_w1[i];
             let t2 = cal_a + cal_b * test_pred_w2[i];
-            if t1.is_finite() && t1.abs() > 1e-9 && t2.is_finite() {
+            if t1.is_finite() && t1 != 0.0 && t2.is_finite() {
                 let ratio = t2 / t1;
                 if ratio.is_finite() {
                     ratios.push(ratio);
@@ -2490,6 +2486,28 @@ mod tests {
     }
 
     #[test]
+    fn probe_ridge_constant_target_stays_exact_in_both_controls() {
+        let samples = |clip: &str, target| {
+            [-1.0, 0.0, 1.0].map(|x| ProbeSample {
+                clip_id: clip.to_owned(),
+                latent: vec![x],
+                target,
+            })
+        };
+        let train = samples("train", 0.1);
+        for (value, score) in [(0.1, 1.0), (0.1_f64.next_up(), 0.0)] {
+            let test = samples("test", value);
+            let fit =
+                fit_clip_grouped_ridge("pool", "speed", "m/s", &train, &test, &[1.0]).unwrap();
+            assert_eq!(fit.intercept, 0.1);
+            assert_eq!(fit.weights, [0.0]);
+            assert_eq!(fit.held_out_rmse, value - 0.1);
+            assert_eq!(fit.held_out_r2, score);
+            assert_eq!(fit.shuffled_control_r2, score);
+        }
+    }
+
+    #[test]
     fn probe_report_weights_and_intercept_predict_in_raw_latent_coordinates() {
         // Non-zero-mean, non-unit-scale latents: y = 3.5 + 0.25 * z0 - 0.5 * z1.
         let mut train = Vec::new();
@@ -2877,10 +2895,75 @@ mod tests {
     }
 
     #[test]
+    fn probe_simultaneous_limits_keep_finite_extreme_deltas() {
+        let groups = ["a", "a", "b", "b"].map(str::to_owned);
+        let bases = BTreeMap::from([("zero".to_owned(), vec![0.0; 4])]);
+        // Seed 42 gives 9 aa, 23 mixed and 9 bb draws. In units of 1/u²
+        // the first layer scores -1, -2/5 and -1/4. The other layer's
+        // scores are 3/4, 9/10 and 15/16, with the same standardized offsets.
+        for u in [2.0_f64.powi(-260), 2.0_f64.powi(-510)] {
+            let selection = select_validation_layer_and_simultaneous_ci(
+                &["chosen".to_owned(), "other".to_owned()],
+                &[0.5, 0.25],
+                &groups,
+                &[u, -u, 2.0 * u, -2.0 * u],
+                &[vec![1.0; 4], vec![0.5 * u, -0.5 * u, 1.5 * u, -1.5 * u]],
+                &bases,
+                41,
+                42,
+            )
+            .unwrap();
+            assert_eq!(selection.chosen_layer, "chosen");
+            let (lo, hi) = selection.profile[0].simultaneous_ci95;
+            assert!((lo * u * u + 1.0).abs() < 1e-14);
+            assert!((hi * u * u - 83.0 / 820.0).abs() < 1e-14);
+            let (lo, hi) = selection.profile[1].simultaneous_ci95;
+            assert_eq!(lo, 0.75);
+            assert!((hi - 3363.0 / 3280.0).abs() < 1e-14);
+        }
+
+        // The same three relative deviations near a perfect fit have an
+        // RMS below 1e-12. They still contribute to the max statistic.
+        let y = [1.0, -1.0, 2.0, -2.0];
+        let shift = 2.0_f64.powi(-21);
+        let small = select_validation_layer_and_simultaneous_ci(
+            &["near".to_owned()],
+            &[0.5],
+            &groups,
+            &y,
+            &[y.map(|v| v - shift).to_vec()],
+            &bases,
+            41,
+            42,
+        )
+        .unwrap();
+        let near = &small.profile[0];
+        assert!(near.simultaneous_ci95.1 > near.pointwise_ci95.1);
+
+        // Every individual delta fits, but subtracting the simultaneous
+        // half-width from the mixed draw would be below -f64::MAX.
+        let u = 2.0_f64.powi(-512);
+        let overflow = select_validation_layer_and_simultaneous_ci(
+            &["one".to_owned()],
+            &[0.5],
+            &groups,
+            &[u, -u, u / 4.0, -u / 4.0],
+            &[vec![0.875, 0.875, 0.0, 0.0]],
+            &bases,
+            41,
+            42,
+        );
+        assert!(matches!(
+            overflow,
+            Err(WorldModelError::ProbeInput { detail }) if detail.contains("simultaneous interval")
+        ));
+    }
+
+    #[test]
     fn probe_temporal_reversed_predictions_stay_negative_across_units() {
         let val = [1.0, 2.0, 3.0, 4.0];
         let u = 2.0_f64.powi(-30);
-        for unit in [1.0, 1024.0] {
+        for unit in [u, 1.0, 1024.0] {
             let lo = unit * (1.0 - u);
             let hi = unit * (1.0 + u);
             let w1 = [hi, lo, hi, lo];
@@ -2897,11 +2980,27 @@ mod tests {
                 0.5,
             )
             .unwrap();
+            assert_eq!(report.eligible_stride_clips, 4);
             assert_eq!(report.rho_stride, 2.0);
             assert_eq!(report.r2_w1, -3.0);
             assert_eq!(report.shuffle_drop, 0.0);
             assert_eq!(report.reading, TemporalMetamorphicReading::Mixed);
         }
+        let report = evaluate_temporal_metamorphic(
+            &val,
+            &val,
+            &[u, -u],
+            &[u, 0.0],
+            &[2.0 * u, 1.0],
+            &[0.0; 2],
+            0.5 * u,
+            3.0 * u,
+            (1.5, 2.5),
+            0.5,
+        )
+        .unwrap();
+        assert_eq!(report.eligible_stride_clips, 1);
+        assert_eq!(report.rho_stride, 2.0);
     }
 
     #[test]

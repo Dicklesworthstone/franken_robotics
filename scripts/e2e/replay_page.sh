@@ -28,6 +28,9 @@ if [[ ${1:-} == --verify-plants ]]; then
 fi
 if [[ ${1:-} != --bounded ]]; then
   frob_disk_preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 2
+  # Chromium reserves more address space than the guard's Linux backstop allows and
+  # dies at its start. The guard still ends the run above 8 GiB of memory in use.
+  export FROB_ENVELOPE_NO_RLIMIT_AS=1
   frob_envelope_run --class E0 --mem-gib 8 --cores 4 --wall-s 1650 -- \
     bash "$here/replay_page.sh" --bounded "$@"
   exit 0

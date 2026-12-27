@@ -608,6 +608,15 @@ export class SoupStockAdditions {
     this.robotOffset.set(0, 0, 0);
     this.alignment = undefined;
   }
+  releaseWorker(worker: string) {
+    if (this.first.w && this.first.w.worker === worker && this.first.w.phase !== "done") {
+      this.first.w = undefined;
+      this.resetRobotApproach();
+      this.poseLever(0);
+      this.firstCharge.travelM = 0;
+      this.firstCharge.flowKgS = 0;
+    }
+  }
   prepareRobotValve(a: MealAssignment | undefined, cad: KitchenCadFleet) {
     const vis = a && cad.visuals.get(a.worker);
     const world = this.bearingWorld;
@@ -833,8 +842,15 @@ export class SoupStockAdditions {
   plan(b: KitchenMealService, a: MealAssignment, preset?: StaffFrame["preset"] | "g1") {
     if (this.explicitEmpty) return null;
     if (a.id === "soup-water") {
+      if (this.first.w && this.first.w.phase !== "done" && this.first.w.worker !== a.worker) {
+        this.resetRobotApproach();
+        this.poseLever(0);
+        this.firstCharge.travelM = 0;
+        this.firstCharge.flowKgS = 0;
+        this.first.w = operator(a.worker, "valve");
+      }
       const w = this.first.w ??= operator(a.worker, "valve");
-      if (w.worker !== a.worker || w.phase === "done") return null;
+      if (w.phase === "done") return null;
       const { point, key } = this.valveTarget(w.phase);
       return {
         key: key + "/first",

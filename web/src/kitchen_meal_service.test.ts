@@ -1250,3 +1250,73 @@ test("the washed drainboard tray waits for a supported reach while the arm-dog c
     expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
   }
 });
+
+test("receiveServingPasta credits a portion after a trailing-piece spill and refuses wrong-bowl landings", () => {
+  // 1) Trailing-piece spill after target bowl reaches its quota must still credit the ordinal.
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const target = batch.pastaScoopKg(0);
+  const firstWithdraw = target * 0.6;
+  const firstLand = target * 0.5;
+  const trailingAir = target * 0.1;
+  expect(batch.receiveServingPasta("line", {
+    ordinal: 0, withdrawnKg: firstWithdraw, heldKg: 0, airborneKg: trailingAir, spilledKg: 0,
+    settledKgByBowl: [firstLand, 0, 0, 0, 0],
+  })).toBe(true);
+  expect(batch.portionsServed("pasta")).toBe(0);
+  // Second scoop fills bowl 0 to full target while the trailing piece is still airborne.
+  const secondWithdraw = batch.pastaScoopKg(0);
+  expect(secondWithdraw).toBeCloseTo(target * 0.5, 12);
+  expect(batch.receiveServingPasta("line", {
+    ordinal: 0, withdrawnKg: firstWithdraw + secondWithdraw, heldKg: 0, airborneKg: trailingAir, spilledKg: 0,
+    settledKgByBowl: [target, 0, 0, 0, 0],
+  })).toBe(true);
+  expect(batch.portionsServed("pasta")).toBe(0);
+  // Trailing airborne piece now spills (landed === 0 on this tick): must credit ordinal 0 instead of deadlocking.
+  expect(batch.receiveServingPasta("line", {
+    ordinal: 0, withdrawnKg: firstWithdraw + secondWithdraw, heldKg: 0, airborneKg: 0, spilledKg: trailingAir,
+    settledKgByBowl: [target, 0, 0, 0, 0],
+  })).toBe(true);
+  expect(batch.portionsServed("pasta")).toBe(1);
+
+  // 2) Landing pasta only in a wrong bowl must NOT credit the assigned family even if its bowl met quota earlier.
+  const wrongBowl = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  wrongBowl.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const share = wrongBowl.pastaScoopKg(0);
+  // Two stray scoops during ordinal 0 pre-fill bowl 1 past one full share via normal receiveServingPasta calls.
+  let totalWithdrawn = share;
+  let bowl0 = 0;
+  let bowl1 = share * 0.6;
+  expect(wrongBowl.receiveServingPasta("line", {
+    ordinal: 0, withdrawnKg: totalWithdrawn, heldKg: 0, airborneKg: 0, spilledKg: share * 0.4,
+    settledKgByBowl: [0, bowl1, 0, 0, 0],
+  })).toBe(true);
+  totalWithdrawn += share;
+  bowl1 += share * 0.6;
+  expect(wrongBowl.receiveServingPasta("line", {
+    ordinal: 0, withdrawnKg: totalWithdrawn, heldKg: 0, airborneKg: 0, spilledKg: share * 0.8,
+    settledKgByBowl: [0, bowl1, 0, 0, 0],
+  })).toBe(true);
+  const spilled = share * 0.8;
+  expect(wrongBowl.portionsServed("pasta")).toBe(0);
+  // Serve ordinals 0..4 legitimately into bowl 0; then advance to ordinal 5 (bowl 1, already >= share).
+  for (let ord = 0; ord < 5; ord++) {
+    const req = wrongBowl.pastaScoopKg(ord);
+    totalWithdrawn += req;
+    bowl0 += req;
+    expect(wrongBowl.receiveServingPasta("line", {
+      ordinal: ord, withdrawnKg: totalWithdrawn, heldKg: 0, airborneKg: 0, spilledKg: spilled,
+      settledKgByBowl: [bowl0, bowl1, 0, 0, 0],
+    })).toBe(true);
+  }
+  expect(wrongBowl.portionsServed("pasta")).toBe(5);
+  expect(wrongBowl.pastaScoopKg(5)).toBe(0);
+  // A tiny residual landing in bowl 2 (wrong bowl) must NOT credit ordinal 5 for bowl 1.
+  const stray = 5e-9;
+  totalWithdrawn += stray;
+  expect(wrongBowl.receiveServingPasta("line", {
+    ordinal: 5, withdrawnKg: totalWithdrawn, heldKg: 0, airborneKg: 0, spilledKg: spilled,
+    settledKgByBowl: [bowl0, bowl1, stray, 0, 0],
+  })).toBe(true);
+  expect(wrongBowl.portionsServed("pasta")).toBe(5);
+});

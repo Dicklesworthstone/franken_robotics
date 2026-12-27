@@ -462,6 +462,7 @@ export class KitchenMealService {
   private readonly soupDraw = new PortionDraw();
   private readonly pastaDraw = new PortionDraw();
   private servingPastaKg = 0;
+  private servingPastaGuestLandedKg = 0;
   private pastaReading?: ServingPastaReading;
   servingPastaSpilledHeatJ = 0;
   servingSpilledHeatJ = 0;
@@ -819,12 +820,14 @@ export class KitchenMealService {
     this.lots["pasta-pan"].kg = this.pasta.contentsKg;
     this.pastaReading = {...r, settledKgByBowl: [...bowls]};
     const family = Math.floor(r.ordinal / 5), dish = this.familyPasta[family]!, drawnC = this.pastaDraw.temperatureC;
+    this.servingPastaGuestLandedKg += Math.max(0, caught[family]!);
     // As for soup, the gate is this share's elbows as they left the hotel, not the dish or the bowl's earlier elbows.
-    if (landed > 0 && r.heldKg <= eps && r.airborneKg <= eps && this.servingPastaKg > 0 &&
+    if (this.servingPastaGuestLandedKg > 0 && r.heldKg <= eps && r.airborneKg <= eps && this.servingPastaKg > 0 &&
       dish.contentsKg + eps >= (r.ordinal % 5 + 1) * this.servingPastaKg / 25 && drawnC >= hotHoldC) {
       this.recordPortion("pasta", r.ordinal, family, drawnC);
       this.pastaDraw.close();
       this.portionCount.pasta++;
+      this.servingPastaGuestLandedKg = 0;
     }
     return true;
   }

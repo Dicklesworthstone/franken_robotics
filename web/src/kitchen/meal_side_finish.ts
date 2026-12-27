@@ -536,10 +536,11 @@ export class BroccoliFinish {
       return item.getWorldPosition(new Vector3()).distanceTo(v(home.p)) < 0.007 &&
         q.angleTo(quat(home)) < 0.026 && (!supported || supported(this.id(), s.worker, this.dock.fixture));
     };
+    const working = f.phase === "working";
     const here = this.basin.worldToLocal(this.pan.getWorldPosition(new Vector3()));
     this.drainJets.count = 0;
     if (
-      step === "drain" && controlled && this.pan.visible && Math.abs(here.x) < 0.052 &&
+      working && step === "drain" && controlled && this.pan.visible && Math.abs(here.x) < 0.052 &&
       Math.abs(here.z) < 0.065 && here.y > 0.040 && q.angleTo(this.level) < 0.13
     ) {
       const remaining = Math.max(0, s.originalDrain - s.drained),
@@ -574,6 +575,7 @@ export class BroccoliFinish {
     const next = (go: Phase) => {
       if (at && controlled && rotationOK) s.phase = go;
     };
+    if (!working) return this.snapshot();
     switch (step) {
       case "pan-grip":
         grab("lift");

@@ -176,7 +176,8 @@ export function withRangeBurners(measured: KitchenMeasurements, bindings: Kitche
     } };
   }
   try {
-    return { ...measured, ...(loss === 1 ? {} : { potLossScale: loss }), createApplianceTwin: () => new bindings.KitchenTwin(),
+    const { potLossScale: _priorLoss, ...base } = measured;
+    return { ...base, ...(loss === 1 ? {} : { potLossScale: loss }), createApplianceTwin: () => new bindings.KitchenTwin(),
       disposeRange: () => {
         if (!disposed) {
           twin.free();
@@ -315,25 +316,34 @@ export class Stockpot {
       : 66;
     // Commercial gas ring rated 10 kW as in the source stove. A cook turns it down at the target.
     const full = setting === "pass" ? shelf!.limitW : this.lab.gasRingW * this.lab.gasEfficiency;
-    const lossW = this.lossWK * (this.temperatureC - ambientC);
-    const powerW = Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * (setting === "pass" ? 18 : 230)));
-    this.suppliedJ += powerW * dt;
-    if (setting === "pass") this.passHeatJ += powerW * dt;
-    else if (powerW > 0) {
-      this.panW = powerW;
-      this.gasW = this.lab.gasInputFor(powerW);
-      this.gasJ += this.gasW * dt;
+    const gain = setting === "pass" ? 18 : 230;
+    const maxRate = this.lossWK + gain;
+    let remaining = dt;
+    while (remaining > 0) {
+      const cap = this.capacity;
+      if (!(cap > 0)) break;
+      const step = Math.min(remaining, Math.max(1e-3, (0.25 * cap) / maxRate));
+      remaining = step >= remaining ? 0 : remaining - step;
+      const lossW = this.lossWK * (this.temperatureC - ambientC);
+      const powerW = Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * gain));
+      this.suppliedJ += powerW * step;
+      if (setting === "pass") this.passHeatJ += powerW * step;
+      else if (powerW > 0) {
+        this.panW = powerW;
+        this.gasW = this.lab.gasInputFor(powerW);
+        this.gasJ += this.gasW * step;
+      }
+      const energy = (powerW - lossW) * step;
+      const sensible = this.waterKg > 0 && energy > 0
+        ? Math.min(energy, Math.max(0, (boiling - this.temperatureC) * cap))
+        : energy;
+      this.temperatureC += sensible / cap;
+      const vapor = Math.max(0, Math.min(this.waterKg, (energy - sensible) / vaporHeatJkg));
+      this.waterKg -= vapor;
+      this.evaporatedKg += vapor;
+      const remainder = energy - sensible - vapor * vaporHeatJkg;
+      if (remainder > 0 && this.capacity > 0) this.temperatureC += remainder / this.capacity;
     }
-    const energy = (powerW - lossW) * dt;
-    const sensible = this.waterKg > 0 && energy > 0
-      ? Math.min(energy, Math.max(0, (boiling - this.temperatureC) * this.capacity))
-      : energy;
-    this.temperatureC += sensible / this.capacity;
-    const vapor = Math.max(0, Math.min(this.waterKg, (energy - sensible) / vaporHeatJkg));
-    this.waterKg -= vapor;
-    this.evaporatedKg += vapor;
-    const remainder = energy - sensible - vapor * vaporHeatJkg;
-    if (remainder > 0 && this.capacity > 0) this.temperatureC += remainder / this.capacity;
   }
 
   drainPasta(dryKg: number) {

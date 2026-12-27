@@ -417,4 +417,26 @@ test("the last whole reading survives a wall limit and a later terminal record w
   expect(aborted.torques).toEqual(terminal.torques);
   expect(aborted.floor).toEqual(terminal.floor);
   expect(summarizeShift(log(periodic, final)).floor).toBeUndefined();
+
+  // A compact trailing abortLine (e.g. post-shift finalChecks failure) must preserve final's world/physics/drivetrains metadata.
+  const drivetrains = {
+    mapping: "assumed:generic",
+    includesPlacement: false,
+    wallS: 1,
+    robots: [{ id: "g1-01", archetype: "g1", build: 1, motors: [] }],
+  };
+  const withFinalMeta = { ...final, world: terminal, drivetrains, stoppedAtFall: true };
+  const compactAbort = summarizeShift(log(withFinalMeta, {
+    aborted: { tick: 9000, t: 1500, finalChecks: true, error: "grip" },
+  }));
+  expect(compactAbort.physics).toBe("world");
+  expect(compactAbort.readDelayTicks).toBe(2);
+  expect(compactAbort.ticks).toBe(9000);
+  expect(compactAbort.digest).toBe("0123456789abcdef");
+  expect(compactAbort.qpFailures).toBe(terminal.qpFailures.total);
+  expect(compactAbort.coverage).toEqual(terminal.coverage);
+  expect(compactAbort.torques).toEqual(terminal.torques);
+  expect(compactAbort.floor).toEqual(terminal.floor);
+  expect(compactAbort.drivetrains).toEqual(drivetrains);
+  expect(compactAbort.outcome).toBe("fell");
 });

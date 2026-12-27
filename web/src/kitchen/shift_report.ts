@@ -164,23 +164,24 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
       staffedCookS: null, cookWorkS: null, robotWorkS: null, spilledKg: null,
     };
   }
-  const world = record.world as { falls: FallRecord[]; qpFailures: { total: number }; splitSubsteps: CounterRecord;
+  const world = (record.world ?? final?.world) as { falls: FallRecord[]; qpFailures: { total: number }; splitSubsteps: CounterRecord;
     contactsCulled: CounterRecord; narrowphaseErrors: CounterRecord; coverage: CoverageTally;
     torques?: ShiftTorques; torqueModels?: TorqueModels; floor?: ShiftFloor } | undefined;
   const falls = world?.falls ?? lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord);
   const aborted = (abortLine?.aborted ?? null) as ShiftSummary["aborted"];
-  const stall = (record.stall ?? null) as ShiftSummary["stall"];
+  const stall = (record.stall ?? final?.stall ?? null) as ShiftSummary["stall"];
   const finished = final && menuServed(final);
   // A completed job may still be waiting for a hand to release. Only the
   // runner can witness the requested stop, and a late check can reject it.
   const job = final?.witnessedJob;
   const witnessedJob = typeof job === "string" && history.some(row => row.id === job) ? job : undefined;
   const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" :
-    finished ? "finished" : record.stoppedAtFall ? "fell" : witnessedJob ? (aborted ? "aborted" : "milestone") : "limit";
+    finished ? "finished" : (record.stoppedAtFall ?? final?.stoppedAtFall) ? "fell" : witnessedJob ? (aborted ? "aborted" : "milestone") : "limit";
   const staffed = final?.staffedHours as { cooks: number } | undefined, work = final?.workHours as { cooks: number; robots: number } | undefined;
+  const drivetrains = (record.drivetrains ?? final?.drivetrains) as ShiftSummary["drivetrains"] | undefined;
   return {
-    physics: String(record.physics ?? "planar"),
-    readDelayTicks: Number(record.readDelayTicks ?? 0),
+    physics: String(record.physics ?? final?.physics ?? "planar"),
+    readDelayTicks: Number(record.readDelayTicks ?? final?.readDelayTicks ?? 0),
     mechanicsStepS: (record.mechanicsStepS ?? final?.mechanicsStepS) as number | undefined,
     factors: (record.factors ?? final?.factors) as ShiftSummary["factors"],
     mode: String(record.mode ?? final?.mode ?? ""),
@@ -189,8 +190,8 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
     ...(outcome === "milestone" && { witnessedJob }),
     elapsedS: Number(final?.elapsed ?? aborted?.t ?? NaN),
     ...(typeof final?.heatOnly === "number" && { heatOnlyS: final.heatOnly }),
-    ticks: Number(record.ticks ?? 0),
-    digest: String(record.digest ?? ""),
+    ticks: Number(record.ticks ?? final?.ticks ?? 0),
+    digest: String(record.digest ?? final?.digest ?? ""),
     jobs: history,
     active: activeJobs(final?.assignments ?? abortLine?.assignments),
     falls,
@@ -205,7 +206,7 @@ export function summarizeShift(text: string, stderr = ""): ShiftSummary {
     ...(world?.torques && { torques: world.torques }),
     ...(world?.torqueModels && { torqueModels: world.torqueModels }),
     ...(world?.floor && { floor: world.floor }),
-    ...(record.drivetrains !== undefined && { drivetrains: record.drivetrains as ShiftSummary["drivetrains"] }),
+    ...(drivetrains !== undefined && { drivetrains }),
     portions: (final?.portions ?? abortLine?.portions ?? null) as Record<string, number> | null,
     temperaturesC: (final?.temperaturesC ?? periodic?.temperaturesC ?? null) as Record<string, number> | null,
     probeC: ((final?.soupTransfer as { probeC?: number | null } | undefined)?.probeC ?? null),

@@ -343,3 +343,38 @@ for (
     120_000,
   );
 }
+
+test("BroccoliFinish.observe ignores grabs and phase advances while the cook is still walking or turning", async () => {
+  const b = new KitchenMealService(stations, lab, "human", "soup-and-broccoli");
+  steamBatch(b);
+  const p = await MealProps.load(stations, (id) => load("meal/" + id + ".glb"));
+  p.update(b);
+  const a: MealAssignment = {
+    worker: "chef-line",
+    id: "broccoli-finish",
+    station: "combi",
+    phase: "collect",
+    progress: 0,
+  };
+  const plan = p.broccoliFinish.plan(b, a, "p50")!;
+  expect(plan).not.toBeNull();
+  expect(p.broccoliFinish.snapshot().phase).toBe("pan-grip");
+
+  const pt = plan.target;
+  const handKitchen: [number, number, number] = [pt.x, -pt.z, pt.y];
+  const makeFrame = (phase: "walking" | "turning" | "approaching" | "working", timeS: number) => ({
+    staff_id: "chef-line",
+    preset: "p50" as const,
+    time_s: timeS,
+    phase,
+    sockets: { pinch_grip_R: handKitchen },
+  }) as unknown as Parameters<typeof p.broccoliFinish.observe>[2];
+
+  for (const [i, phase] of (["walking", "turning", "approaching"] as const).entries()) {
+    const r = p.broccoliFinish.observe(b, a, makeFrame(phase, (i + 1) / 30), 1 / 30)!;
+    expect(r.phase).toBe("pan-grip");
+  }
+
+  const working = p.broccoliFinish.observe(b, a, makeFrame("working", 4 / 30), 1 / 30)!;
+  expect(working.phase).toBe("lift");
+});

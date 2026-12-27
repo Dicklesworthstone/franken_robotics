@@ -6137,6 +6137,8 @@ export class MealWorkcell {
   }
   bodyChanged(id: string) {
     this.batch?.releaseWorker(id);
+    this.props.soupAdditions.releaseWorker(id);
+    this.props.pastaFiller.releaseWorker(id);
     this.manualDispatches.delete(id);
     this.blockedPickups.delete(id);
     this.blockedProduceLinks.delete(id);

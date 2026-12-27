@@ -557,8 +557,11 @@ export class WorldFleet implements WorldPhysics {
       }
       this.world = w;
       w.step_controlled(WORLD_SETTLE_S);
-      // Drain the settle without counting it as a shift tick or breaking a continuing contact.
-      for (const m of this.members.values()) m.bump = this.bumperOf(m);
+      // Drain the settle without counting it as a shift tick, leaking settle forces, or breaking a continuing contact.
+      for (const m of this.members.values()) {
+        w.take_bumper(m.id);
+        m.bump = NO_BUMP;
+      }
       // The settle's torques are the placement's, not the shift's.
       if (this.options.torqueReadback || this.torqueSink) for (const m of this.members.values()) {
         w.take_torques(m.id);

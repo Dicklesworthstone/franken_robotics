@@ -294,3 +294,84 @@ test("manual dispatch and robot removal clear stale work-arm, contact-relief, an
     cell.dispose();
   }
 }, 20000);
+
+test("bodyChanged and soup-water handoff reset SoupStockAdditions and PastaPotFiller without disturbing other workers", async () => {
+  const {cell, fleet, batch} = await startShift(undefined, "one-cook-supply-g1");
+  try {
+    const internals = cell as unknown as {
+      props: MealProps;
+      stations: ReturnType<typeof mealStations>;
+    };
+    const soupAdditions = internals.props.soupAdditions;
+    const pastaFiller = internals.props.pastaFiller;
+    const soupPriv = soupAdditions as unknown as {
+      first: { w?: { worker: string; phase: string } };
+      firstCharge: { drawn: number; travelM: number; flowKgS: number };
+      robotApproach: number;
+      valveStepsRemaining: number;
+    };
+    const fillerPriv = pastaFiller as unknown as {
+      approach: number;
+      operator?: unknown;
+      operatorWorker?: string;
+      mobileStage: string;
+      mobileOperator?: string;
+    };
+
+    // 1) G1 starts soup-water, progresses approach/valve state, then hands off to chef-hot.
+    const g1Job = { id: "soup-water" as const, worker: "g1-01", station: "soup" as const, phase: "collect" as const, progress: 0 };
+    expect(soupAdditions.plan(batch, g1Job, "g1")).not.toBeNull();
+    soupPriv.robotApproach = 3;
+    soupPriv.valveStepsRemaining = 1;
+    soupPriv.firstCharge.drawn = 0.05;
+    soupPriv.firstCharge.travelM = 0.002;
+    soupPriv.firstCharge.flowKgS = 0.25;
+
+    const cookJob = { ...g1Job, worker: "chef-hot" };
+    const cookPlan = soupAdditions.plan(batch, cookJob, "p50");
+    expect(cookPlan).not.toBeNull();
+    expect(soupPriv.first.w?.worker).toBe("chef-hot");
+    expect(soupPriv.robotApproach).toBe(0);
+    expect(soupPriv.valveStepsRemaining).toBe(0);
+    expect(soupPriv.firstCharge.travelM).toBe(0);
+    expect(soupPriv.firstCharge.flowKgS).toBe(0);
+    expect(soupPriv.firstCharge.drawn).toBeCloseTo(0.05, 12);
+
+    // 2) Re-assign g1-01 to soup-water, progress approach, then call bodyChanged("g1-01").
+    expect(soupAdditions.plan(batch, g1Job, "g1")).not.toBeNull();
+    soupPriv.robotApproach = 4;
+    soupPriv.firstCharge.travelM = 0.0015;
+    // Unrelated robot bodyChanged must not wipe g1-01's active soup-water progress.
+    cell.bodyChanged("optimus-01");
+    expect(soupPriv.first.w?.worker).toBe("g1-01");
+    expect(soupPriv.robotApproach).toBe(4);
+    // Releasing g1-01 itself clears first.w and resets approach/valve cleanly.
+    cell.bodyChanged("g1-01");
+    expect(soupPriv.first.w).toBeUndefined();
+    expect(soupPriv.robotApproach).toBe(0);
+    expect(soupPriv.firstCharge.travelM).toBe(0);
+    expect(soupAdditions.plan(batch, g1Job, "g1")).not.toBeNull();
+    expect(soupPriv.robotApproach).toBe(0);
+
+    // 3) PastaPotFiller mobile & g1 state reset on own bodyChanged, untouched by unrelated robots.
+    const pastaDock = internals.stations.pasta;
+    expect(pastaFiller.mobilePlan("mobile-manip-01", pastaDock).key).toBe("mobile-filler/raise");
+    fillerPriv.mobileStage = "press";
+    cell.bodyChanged("optimus-01");
+    expect(pastaFiller.mobilePlan("mobile-manip-01", pastaDock).key).toBe("mobile-filler/press");
+    cell.bodyChanged("mobile-manip-01");
+    expect(pastaFiller.mobilePlan("mobile-manip-01", pastaDock).key).toBe("mobile-filler/raise");
+
+    fillerPriv.operator = {};
+    fillerPriv.operatorWorker = "g1-01";
+    fillerPriv.approach = 3;
+    cell.bodyChanged("optimus-01");
+    expect(fillerPriv.approach).toBe(3);
+    cell.bodyChanged("g1-01");
+    expect(fillerPriv.approach).toBe(0);
+    expect(fillerPriv.operator).toBeUndefined();
+    expect(fillerPriv.operatorWorker).toBeUndefined();
+  } finally {
+    cell.dispose();
+  }
+}, 20000);

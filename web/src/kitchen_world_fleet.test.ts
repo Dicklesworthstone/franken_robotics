@@ -2280,3 +2280,21 @@ test("backpressured moving-fixture flush caps step dt at MAX_MERGED_S and preser
     globalThis.Worker = origWorker;
   }
 });
+
+test("WorldFleet.sync drains placement-settle bumper contacts to NO_BUMP instead of leaking them on pre-step read", async () => {
+  const fleet = new WorldFleet(await bindings(), worldRobotModels());
+  try {
+    // Place a static wall right next to spawn so the 0.5 s drop-settle generates real bumper contact.
+    const wall = { id: "wall-settle-probe", min_m: [0.05, -1, 0] as const, max_m: [0.25, 1, 2] as const };
+    fleet.sync([{ id: "g1", archetype: "g1", x: 0, y: 0, yaw: 0 }], [wall]);
+    const preStep = fleet.read("g1")!;
+    expect(preStep).not.toBeNull();
+    expect(preStep.bumper.forceN).toBe(0);
+    expect(preStep.bumper.impulseNs).toBe(0);
+    expect(preStep.bumper.link).toBeNull();
+    expect(preStep.bumper.with).toBeNull();
+    expect(preStep.bumper.sinceSpawn).toEqual({ ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false });
+  } finally {
+    fleet.dispose();
+  }
+});

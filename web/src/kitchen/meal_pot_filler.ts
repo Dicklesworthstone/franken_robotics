@@ -332,6 +332,7 @@ export class PastaPotFiller {
   private mobileStage: "raise" | "dock" | "press" | "release" | "back" | "fold" = "raise";
   private mobileOperator?: string;
   private operator?: Object3D;
+  private operatorWorker?: string;
   private readonly tubeEnd: Vector3;
   private readonly fillAxis = new Vector3();
   private readonly normal = new Vector3();
@@ -392,9 +393,21 @@ export class PastaPotFiller {
     this.mobileStage = "raise";
     this.mobileOperator = undefined;
     this.operator = undefined;
+    this.operatorWorker = undefined;
     this.knob.position.x = this.capX;
     this.knob.scale.x = 1;
     this.jet.visible = false;
+  }
+  releaseWorker(worker: string) {
+    if (this.operatorWorker === worker) {
+      this.approach = 0;
+      this.operator = undefined;
+      this.operatorWorker = undefined;
+    }
+    if (this.mobileOperator === worker) {
+      this.mobileStage = "raise";
+      this.mobileOperator = undefined;
+    }
   }
   snapshot(): PotFillReading {
     return { ...this.state };
@@ -449,8 +462,9 @@ export class PastaPotFiller {
     const vis = cad.visuals.get(worker), palm = new Vector3(), wrist = new Quaternion();
     const shoulder = vis?.posed.find(({link}) => link.name === "right.shoulder.pitch");
     if (vis?.archetypeId !== "g1" || !vis.meshReadySnapshot || !shoulder || !cad.readToolFrame(worker, palm, wrist)) return null;
-    if (this.operator !== vis.modelRoot) {
+    if (this.operator !== vis.modelRoot || this.operatorWorker !== worker) {
       this.operator = vis.modelRoot;
+      this.operatorWorker = worker;
       this.approach = 0;
     }
     const forward = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw));

@@ -471,3 +471,62 @@ test("WASM twin/world loaders clear cached rejection on failure and FpvWorldMode
   expect((wm as unknown as { wasmKernel: unknown }).wasmKernel).toBeNull();
   expect(() => wm.infer(rgb, 16, 16, 2)).toThrow("disposed");
 });
+
+test("Stockpot.advance substeps non-range heating and cooling without overshoot and withRangeBurners clears stale potLossScale", () => {
+  // Unpowered pass over huge dt must relax monotonically to ambient (never sub-zero).
+  const unpoweredPass = new Stockpot(lab, 1);
+  unpoweredPass.add(0, 1, 90);
+  unpoweredPass.advance(10_000, "pass", { limitW: 0, setpointC: 65 });
+  expect(unpoweredPass.temperatureC).toBeGreaterThanOrEqual(22);
+  expect(unpoweredPass.temperatureC).toBeLessThan(22.1);
+
+  // Hot pan cooling on a 65 °C heated shelf over 300 s must stay near setpoint, never sub-zero.
+  const hotPan = new Stockpot(lab, 0.65);
+  hotPan.add(0.2, 0, 95);
+  hotPan.advance(300, "pass", { limitW: 752, setpointC: 65 });
+  expect(hotPan.temperatureC).toBeGreaterThanOrEqual(64);
+  expect(hotPan.temperatureC).toBeLessThanOrEqual(95);
+
+  // Cold pan warming on a 65 °C heated shelf over 300 s must not overshoot to boiling or evaporate water.
+  const coldPan = new Stockpot(lab, 0.65);
+  coldPan.add(0, 0.2, 22);
+  coldPan.advance(300, "pass", { limitW: 752, setpointC: 65 });
+  expect(coldPan.temperatureC).toBeGreaterThan(60);
+  expect(coldPan.temperatureC).toBeLessThanOrEqual(65 + 1e-6);
+  expect(coldPan.evaporatedKg).toBe(0);
+
+  // Small-capacity vessel on simmer with dt = 2.5 s must converge monotonically without oscillating past setpoint.
+  const simmerTarget = lab.boilingC - 4;
+  const smallWarm = new Stockpot(lab, 0.2);
+  smallWarm.add(0.1, 0, simmerTarget - 4);
+  const warmStart = smallWarm.temperatureC;
+  expect(warmStart).toBeLessThan(simmerTarget);
+  smallWarm.advance(2.5, "simmer");
+  expect(smallWarm.temperatureC).toBeGreaterThan(warmStart);
+  expect(smallWarm.temperatureC).toBeLessThanOrEqual(simmerTarget + 1e-6);
+
+  const smallCool = new Stockpot(lab, 0.2);
+  smallCool.add(0.1, 0, simmerTarget + 4);
+  smallCool.temperatureC = simmerTarget + 4;
+  smallCool.advance(2.5, "simmer");
+  expect(smallCool.temperatureC).toBeLessThan(simmerTarget + 4);
+  expect(smallCool.temperatureC).toBeGreaterThanOrEqual(simmerTarget - 1e-6);
+
+  // Re-wrapping a scaled KitchenMeasurements with heatLossScale=1 or default must clear potLossScale.
+  const fakeBindings = {
+    KitchenTwin: class {
+      add_burner() { return 0; }
+      step_burner() { return new Float64Array(9); }
+      free() {}
+    },
+  } as unknown as Parameters<typeof withRangeBurners>[1];
+  const scaled = withRangeBurners(lab, fakeBindings, { heatLossScale: 2 });
+  expect(scaled.potLossScale).toBe(2);
+  const resetDefault = withRangeBurners(scaled, fakeBindings);
+  expect(resetDefault.potLossScale).toBeUndefined();
+  const resetUnity = withRangeBurners(scaled, fakeBindings, { heatLossScale: 1 });
+  expect(resetUnity.potLossScale).toBeUndefined();
+  scaled.disposeRange?.();
+  resetDefault.disposeRange?.();
+  resetUnity.disposeRange?.();
+});

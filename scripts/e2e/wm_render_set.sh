@@ -482,7 +482,7 @@ def prepare_downstream_consumers(plan_path: Path, out_dir: Path, work_dir: Path)
             {
                 "clip_id": "cruise_000",
                 "dataset_scope": "synthetic",
-                "frames_npy": str((out_dir / "clips" / "cruise_000.npy").resolve()),
+                "frames_npy": (out_dir / "clips" / "cruise_000.npy").resolve().relative_to(work_dir.resolve()).as_posix(),
                 "fps_num": 8,
                 "fps_den": 1,
             },
@@ -495,7 +495,7 @@ def prepare_downstream_consumers(plan_path: Path, out_dir: Path, work_dir: Path)
             {
                 "clip_id": "short_8f",
                 "dataset_scope": "synthetic",
-                "frames_npy": str(short_clip.resolve()),
+                "frames_npy": short_clip.name,
                 "fps_num": 8,
                 "fps_den": 1,
             },

@@ -32,7 +32,7 @@ use frob_conformance::known_answers::{
     PLAN_TIME_ROW_COUNT, PLAN_TIME_SEED_FIXTURE_PATH, PLAN_TIME_TIERS, PLAN_TIME_TO_SET,
     PRINTED_SAME_AS_PAIRS, ValidationOptions, assert_plan_time_counts, derivation_body_hash,
     diff_counts, format_row_toml, is_boundary_only, parse_and_validate, render_suite_markdown,
-    scan_second_files, select_due_keys, validate_ids_and_history, validate_rows,
+    run_cli, scan_second_files, select_due_keys, validate_ids_and_history, validate_rows,
 };
 use frob_conformance::pilots::PILOTS_PATH;
 use frob_conformance::reasons::HarnessReason;
@@ -996,6 +996,53 @@ fn plan_time_counts() {
             );
         }
     }
+}
+
+/// `scripts/e2e/known_answer_registry.sh` names the seed by its absolute path.
+#[test]
+fn cli_checks_the_plan_time_seed_by_absolute_path() {
+    let ws = workspace_root();
+    let seed = ws.join(PLAN_TIME_SEED_FIXTURE_PATH);
+    let text = fs::read_to_string(&seed).expect("read 835-row seed");
+    let scratch = scratch_dir("seed_cli");
+    write_file(&scratch, "copy.toml", &text);
+    let (head, tail) = text.split_at(text.find("id = \"KA-012\"").expect("row KA-012"));
+    write_file(
+        &scratch,
+        "renumbered.toml",
+        &format!(
+            "{head}{}",
+            tail.replacen("case = \"", "case = \"another case, once ", 1)
+        ),
+    );
+    let run = |command: &str, file: &Path, more: &[&str]| {
+        let mut args = vec![command.to_owned(), "--root".to_owned()];
+        args.push(ws.display().to_string());
+        args.push("--file".to_owned());
+        args.push(file.display().to_string());
+        args.extend(more.iter().map(|arg| (*arg).to_owned()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run_cli(&args, &mut out, &mut err);
+        (code, String::from_utf8(err).expect("UTF-8 diagnostics"))
+    };
+    let previous = seed.display().to_string();
+    let history = ["--prev", &previous, "--no-second-file-scan"];
+
+    assert_eq!(run("validate", &seed, &history), (Ok(()), String::new()));
+    assert_eq!(
+        run("counts", &seed, &["--assert-plan-time"]),
+        (Ok(()), String::new())
+    );
+    // Only the seed itself is older than the blocks issued after KA-835.
+    let (code, why) = run("validate", &scratch.join("copy.toml"), &history);
+    assert_eq!(code, Err(101));
+    assert!(why.contains("neither present nor `void`"), "{why}");
+    let (code, why) = run("validate", &scratch.join("renumbered.toml"), &history);
+    assert_eq!(code, Err(101));
+    assert!(
+        why.contains("reason=renumbered") && why.contains("KA-012"),
+        "{why}"
+    );
 }
 
 #[test]

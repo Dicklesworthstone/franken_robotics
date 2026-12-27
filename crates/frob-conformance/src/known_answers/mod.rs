@@ -440,7 +440,8 @@ fn load_rows_for_cli(
                 format!("failed reading `{}`: {e}", p.display()),
             )
         })?;
-        let label = p.display().to_string();
+        // Rules for one registry file name it relative to the workspace, however it was typed.
+        let label = p.strip_prefix(root).unwrap_or(p).display().to_string();
         let ka = KnownAnswers::parse_bytes(&bytes, &label).map_err(KaError::from_registry_error)?;
         Ok((ka, label))
     } else {

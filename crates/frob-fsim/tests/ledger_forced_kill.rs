@@ -42,7 +42,10 @@ use frob_fsim::ledger::probe::{
     GOLDEN_SEED_17_N200_K8, KillPhase, KillPoint, chain_key, chain_step, decode_chain_head,
     kill_point_for_seed, reference_chain_digest, row_key, row_value, table_for_row, zero_chain,
 };
-use frob_fsim::ledger::{FsqliteLedger, OpenOptions, RecoveryReport, SchemaVersion, TableId};
+use frob_fsim::ledger::{
+    FsqliteLedger, LedgerRefusal, LedgerRefusalKind, OpenOptions, RecoveryReport, SchemaVersion,
+    TableId,
+};
 
 const CHILD_ARGS_ENV: &str = "FROB_LEDGER_KILL_PROBE_ARGS";
 const CHILD_ARG_SEP: &str = "\x1f";
@@ -1207,7 +1210,7 @@ impl ProbeChild {
     }
 
     fn close_stdout(&mut self) -> bool {
-        let wait_budget = self.thread_join_budget();
+        let wait_budget = self.secondary_cleanup_budget();
         self.close_stdout_with_budget(wait_budget)
     }
 
@@ -1229,8 +1232,7 @@ impl ProbeChild {
                 self.cleanup_timeout.as_millis()
             )
         };
-        let secondary = self.secondary_cleanup_budget();
-        self.format_failure_with_stderr_budget(&reason, &exit_info, secondary, secondary)
+        self.format_failure_secondary(&reason, &exit_info)
     }
 
     fn poll_child_exit(&mut self, now: Instant, waiting_for: &str) -> Result<(), TrialFailure> {
@@ -1412,6 +1414,11 @@ impl ProbeChild {
         self.format_failure_with_stderr_budget(reason, exit_info, wait_budget, join_budget)
     }
 
+    fn format_failure_secondary(&mut self, reason: &str, exit_info: &str) -> TrialFailure {
+        let secondary = self.secondary_cleanup_budget();
+        self.format_failure_with_stderr_budget(reason, exit_info, secondary, secondary)
+    }
+
     fn kill_for_diag(&mut self) -> String {
         match self.kill_and_reap(self.cleanup_timeout) {
             Ok(ReapStatus::AlreadyExited(status)) => format_exit_status(status),
@@ -1482,17 +1489,17 @@ impl ProbeChild {
 
     fn diagnose_unexpected_eof(&mut self, waiting_for: &str, deadline: Instant) -> TrialFailure {
         match self.reap_after_eof(deadline) {
-            Ok(EofExit::Exited(status)) => self.format_failure(
+            Ok(EofExit::Exited(status)) => self.format_failure_secondary(
                 &format!("child exited before announcing {waiting_for}"),
                 &format_exit_status(status),
             ),
-            Ok(EofExit::TimedOutKilled { status, waited_ms }) => self.format_failure(
+            Ok(EofExit::TimedOutKilled { status, waited_ms }) => self.format_failure_secondary(
                 &format!(
                     "child closed stdout before announcing {waiting_for} while still running; killed after {waited_ms} ms wait"
                 ),
                 &format!("killed ({})", format_exit_status(status)),
             ),
-            Err(err) => self.format_failure(
+            Err(err) => self.format_failure_secondary(
                 &format!("child closed stdout before announcing {waiting_for}; wait failed: {err}"),
                 "reap-error",
             ),
@@ -1501,9 +1508,9 @@ impl ProbeChild {
 
     fn fail_after_close_stdout(&mut self, reason: &str, exit_info: &str) -> TrialFailure {
         if self.close_stdout() {
-            self.format_failure(reason, exit_info)
+            self.format_failure_secondary(reason, exit_info)
         } else {
-            self.format_failure(
+            self.format_failure_secondary(
                 &format!("{reason} (stdout reader thread still blocked)"),
                 exit_info,
             )
@@ -1552,9 +1559,10 @@ impl ProbeChild {
                     if let Some(handle) = self.stdout_thread.take()
                         && handle.join().is_err()
                     {
-                        return Err(
-                            self.format_failure("stdout reader thread panicked", &exit_desc)
-                        );
+                        return Err(self.format_failure_secondary(
+                            "stdout reader thread panicked",
+                            &exit_desc,
+                        ));
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -1570,10 +1578,7 @@ impl ProbeChild {
                             self.cleanup_timeout.as_millis()
                         )
                     };
-                    let secondary = self.secondary_cleanup_budget();
-                    return Err(self.format_failure_with_stderr_budget(
-                        &reason, &exit_desc, secondary, secondary,
-                    ));
+                    return Err(self.format_failure_secondary(&reason, &exit_desc));
                 }
             }
         }
@@ -2115,13 +2120,16 @@ fn run_done_child_with_options(
             Ok((hex, stderr_bytes))
         }
         Ok(EofExit::Exited(status)) => {
-            Err(child.format_failure("child exited non-zero", &format_exit_status(status)))
+            Err(child
+                .format_failure_secondary("child exited non-zero", &format_exit_status(status)))
         }
-        Ok(EofExit::TimedOutKilled { status, waited_ms }) => Err(child.format_failure(
+        Ok(EofExit::TimedOutKilled { status, waited_ms }) => Err(child.format_failure_secondary(
             &format!("child closed stdout while still running; killed after {waited_ms} ms wait"),
             &format!("killed ({})", format_exit_status(status)),
         )),
-        Err(err) => Err(child.format_failure(&format!("wait child failed: {err}"), "reap-error")),
+        Err(err) => {
+            Err(child.format_failure_secondary(&format!("wait child failed: {err}"), "reap-error"))
+        }
     }
 }
 
@@ -2137,6 +2145,90 @@ fn run_done_child(
         PROBE_CLEANUP_TIMEOUT,
         CustomStreams::default(),
     )
+}
+
+fn open_existing_m0(path: &Path) -> Result<FsqliteLedger, LedgerRefusal> {
+    FsqliteLedger::open(
+        path,
+        SchemaVersion::M0,
+        OpenOptions::default().with_create_if_missing(false),
+    )
+}
+
+fn verify_uninterrupted_ledger(
+    db: &Path,
+    seed: u64,
+    n_txns: u64,
+    k_rows: u32,
+    done_hex: &str,
+    plant: PlantMode,
+) -> Result<(), TrialFailure> {
+    let reopened = open_existing_m0(db).map_err(|e| {
+        TrialFailure::HarnessError(format!("reopen uninterrupted ledger failed: {e}"))
+    })?;
+    let integrity = reopened
+        .integrity_check()
+        .map_err(|e| TrialFailure::IntegrityNotClean {
+            detail: format!("uninterrupted integrity_check error: {e}"),
+        })?;
+    if !integrity.is_clean() {
+        return Err(TrialFailure::IntegrityNotClean {
+            detail: format!("uninterrupted integrity_check not clean: {integrity:?}"),
+        });
+    }
+
+    let verified_m = verify_prefix_and_chain(
+        &reopened,
+        seed,
+        n_txns,
+        k_rows,
+        n_txns,
+        KillPhase::BeforeBegin,
+        plant,
+        false,
+    )?;
+    if verified_m != n_txns {
+        return Err(TrialFailure::PrefixOutOfRange {
+            last_acked_a: n_txns,
+            recovered_m: verified_m,
+            phase: KillPhase::BeforeBegin,
+        });
+    }
+
+    let head_raw = reopened
+        .get_committed(TableId::Meta, CHAIN_HEAD_KEY)
+        .map_err(|e| TrialFailure::HarnessError(format!("read uninterrupted head: {e}")))?
+        .ok_or_else(|| TrialFailure::ChainMismatch {
+            txn_idx: n_txns,
+            detail: "missing CHAIN_HEAD_KEY in uninterrupted ledger".to_owned(),
+        })?;
+    let Some((head_idx, head_digest)) = decode_chain_head(&head_raw) else {
+        return Err(TrialFailure::ChainMismatch {
+            txn_idx: n_txns,
+            detail: "malformed CHAIN_HEAD_KEY bytes in uninterrupted ledger".to_owned(),
+        });
+    };
+    let head_hex = head_digest.to_hex();
+    if head_idx != n_txns || head_hex != done_hex {
+        return Err(TrialFailure::ChainMismatch {
+            txn_idx: n_txns,
+            detail: format!(
+                "uninterrupted CHAIN_HEAD_KEY ({head_idx}, {head_hex}) != ({n_txns}, {done_hex})"
+            ),
+        });
+    }
+
+    if plant == PlantMode::None {
+        let expected_ref = reference_chain_digest(seed, n_txns, k_rows).to_hex();
+        if done_hex != expected_ref {
+            return Err(TrialFailure::ChainMismatch {
+                txn_idx: n_txns,
+                detail: format!("uninterrupted DONE {done_hex} != reference {expected_ref}"),
+            });
+        }
+    }
+
+    Ok(())
 }
 
 struct TrialConfig<'a> {
@@ -2194,7 +2286,7 @@ fn run_single_trial_with_config(
     };
 
     // Step 4: reopen in parent and check assertions 4a, 4b, 4c.
-    let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+    let reopened = open_existing_m0(&db)
         .map_err(|e| TrialFailure::HarnessError(format!("reopen after kill failed: {e}")))?;
     let recovery_report = reopened.recovered();
     let integrity = reopened
@@ -2264,7 +2356,7 @@ fn run_single_trial_with_config(
     );
     let (final_hex, resume_stderr) = run_done_child("resume", &mut resume_cmd, cfg.timeout)?;
 
-    let final_ledger = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
+    let final_ledger = open_existing_m0(&db)
         .map_err(|e| TrialFailure::HarnessError(format!("reopen final ledger: {e}")))?;
     let final_integrity =
         final_ledger
@@ -2500,8 +2592,7 @@ mod ledger {
             .expect("write after lock release");
         assert_eq!(txn.commit().expect("commit after lock release").as_u64(), 1);
         drop(ledger);
-        let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
-            .expect("reopen through original filename");
+        let reopened = open_existing_m0(&db).expect("reopen through original filename");
         assert_eq!(
             reopened
                 .get_committed(TableId::Run, b"after-kill")
@@ -2687,6 +2778,7 @@ mod ledger {
         // Real ledger uninterrupted run uses the same bounded DONE probe protocol.
         let dir = scratch_dir("uninterrupted-seed0");
         let db = dir.join("ledger.db");
+        assert!(!db.exists(), "fresh uninterrupted trial db must not exist");
         let mut cmd = probe_mode_command(
             &db,
             0,
@@ -2700,16 +2792,246 @@ mod ledger {
             .expect("uninterrupted probe must emit single valid DONE and exit 0");
         assert_eq!(done_hex, GOLDEN_SEED_0_N200_K8);
 
-        let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
-            .expect("reopen uninterrupted ledger");
-        assert!(reopened.integrity_check().expect("integrity").is_clean());
-        let head_raw = reopened
-            .get_committed(TableId::Meta, CHAIN_HEAD_KEY)
-            .expect("read head")
-            .expect("head present");
-        let (head_idx, head_digest) = decode_chain_head(&head_raw).expect("decode head");
-        assert_eq!(head_idx, DEFAULT_TXN_COUNT);
-        assert_eq!(head_digest.to_hex(), GOLDEN_SEED_0_N200_K8);
+        verify_uninterrupted_ledger(
+            &db,
+            0,
+            DEFAULT_TXN_COUNT,
+            DEFAULT_ROWS_PER_TXN,
+            &done_hex,
+            PlantMode::None,
+        )
+        .expect("uninterrupted ledger must exist and verify every committed prefix row and chain");
+    }
+
+    #[test]
+    fn probe_reopen_rejects_missing_wrong_db_and_swapped_uninterrupted_rows() {
+        let dir = scratch_dir("probe-reopen-sound-proof");
+        let n_txns = 4;
+        let k_rows = 4;
+        let expected_ref_hex = reference_chain_digest(0, n_txns, k_rows).to_hex();
+
+        // 1. Missing DB and 0-byte uninitialized DB fail closed on reopen without creating files.
+        let missing_db = dir.join("missing.db");
+        assert!(!missing_db.exists());
+        let missing_err = open_existing_m0(&missing_db)
+            .expect_err("reopening missing ledger must fail when create_if_missing is false");
+        assert_eq!(missing_err.kind, LedgerRefusalKind::OpenFailed);
+        assert!(
+            !missing_db.exists(),
+            "failed missing-DB reopen must not create the ledger file"
+        );
+        assert!(
+            !dir.join("missing.db.frob-writer.lock").exists(),
+            "failed missing-DB reopen must not create a writer lock sidecar"
+        );
+        let missing_verify = expect_harness_error(
+            verify_uninterrupted_ledger(
+                &missing_db,
+                0,
+                n_txns,
+                k_rows,
+                &expected_ref_hex,
+                PlantMode::None,
+            ),
+            "verify missing uninterrupted ledger",
+        );
+        assert_contains_all(
+            &missing_verify,
+            &[
+                "reopen uninterrupted ledger failed",
+                "create_if_missing is false",
+            ],
+        );
+        assert!(!missing_db.exists());
+
+        let empty_file = dir.join("zero-byte.db");
+        fs::write(&empty_file, b"").expect("create 0-byte uninitialized file");
+        let empty_err = open_existing_m0(&empty_file)
+            .expect_err("reopening 0-byte uninitialized file must fail");
+        assert_eq!(empty_err.kind, LedgerRefusalKind::OpenFailed);
+        let empty_verify = expect_harness_error(
+            verify_uninterrupted_ledger(
+                &empty_file,
+                0,
+                n_txns,
+                k_rows,
+                &expected_ref_hex,
+                PlantMode::None,
+            ),
+            "verify 0-byte uninterrupted ledger",
+        );
+        assert_contains_all(
+            &empty_verify,
+            &["reopen uninterrupted ledger failed", "not initialized"],
+        );
+
+        // 2. Wrong DB (valid empty M0 ledger or another seed's ledger) is rejected.
+        let empty_m0_db = dir.join("empty-m0.db");
+        drop(
+            FsqliteLedger::open(&empty_m0_db, SchemaVersion::M0, OpenOptions::default())
+                .expect("create empty M0 ledger"),
+        );
+        let empty_m0_err = verify_uninterrupted_ledger(
+            &empty_m0_db,
+            0,
+            n_txns,
+            k_rows,
+            &expected_ref_hex,
+            PlantMode::None,
+        )
+        .expect_err("empty M0 ledger must not satisfy uninterrupted prefix verification");
+        assert!(
+            matches!(
+                empty_m0_err,
+                TrialFailure::PrefixOutOfRange {
+                    last_acked_a: 4,
+                    recovered_m: 0,
+                    phase: KillPhase::BeforeBegin,
+                }
+            ),
+            "expected PrefixOutOfRange(4, 0) on empty M0 ledger, got: {empty_m0_err:?}"
+        );
+
+        let wrong_seed_db = dir.join("wrong-seed17.db");
+        let mut wrong_seed_cmd = probe_mode_command(
+            &wrong_seed_db,
+            17,
+            n_txns,
+            k_rows,
+            "uninterrupted",
+            &[],
+            &[],
+        );
+        let (seed17_done_hex, _) = run_done_child(
+            "uninterrupted",
+            &mut wrong_seed_cmd,
+            Duration::from_secs(15),
+        )
+        .expect("seed 17 uninterrupted run must succeed");
+        assert_eq!(
+            seed17_done_hex,
+            reference_chain_digest(17, n_txns, k_rows).to_hex()
+        );
+        let wrong_seed_err = verify_uninterrupted_ledger(
+            &wrong_seed_db,
+            0,
+            n_txns,
+            k_rows,
+            &expected_ref_hex,
+            PlantMode::None,
+        )
+        .expect_err("another seed's ledger must fail seed-0 verification");
+        assert!(
+            matches!(
+                wrong_seed_err,
+                TrialFailure::PrefixOutOfRange {
+                    last_acked_a: 4,
+                    recovered_m: 0,
+                    phase: KillPhase::BeforeBegin,
+                }
+            ),
+            "expected PrefixOutOfRange(4, 0) on wrong-seed ledger, got: {wrong_seed_err:?}"
+        );
+
+        // 3. Uninterrupted --plant row-swap keeps DONE and CHAIN_HEAD_KEY equal to the
+        //    golden reference, proving HEAD-only verification was blind while full
+        //    committed prefix+chain verification catches the swapped persisted rows.
+        let swapped_db = dir.join("uninterrupted-row-swap.db");
+        let mut swap_cmd = probe_mode_command(
+            &swapped_db,
+            0,
+            n_txns,
+            k_rows,
+            "uninterrupted",
+            &["--plant", "row-swap"],
+            &[],
+        );
+        let (swap_done_hex, _) =
+            run_done_child("uninterrupted", &mut swap_cmd, Duration::from_secs(15))
+                .expect("uninterrupted --plant row-swap child must emit DONE");
+        assert_eq!(
+            swap_done_hex, expected_ref_hex,
+            "planted row-swap still emits the golden DONE digest"
+        );
+        {
+            let head_only = open_existing_m0(&swapped_db).expect("reopen swapped ledger");
+            assert!(head_only.integrity_check().expect("integrity").is_clean());
+            let head_raw = head_only
+                .get_committed(TableId::Meta, CHAIN_HEAD_KEY)
+                .expect("read swapped head")
+                .expect("swapped head present");
+            let (head_idx, head_digest) = decode_chain_head(&head_raw).expect("decode head");
+            assert_eq!(head_idx, n_txns);
+            assert_eq!(
+                head_digest.to_hex(),
+                expected_ref_hex,
+                "CHAIN_HEAD_KEY alone still matches the golden digest under --plant row-swap"
+            );
+        }
+        for plant in [PlantMode::RowSwap, PlantMode::None] {
+            let caught =
+                verify_uninterrupted_ledger(&swapped_db, 0, n_txns, k_rows, &swap_done_hex, plant)
+                    .expect_err("committed prefix+chain verification must catch swapped rows");
+            assert!(
+                matches!(caught, TrialFailure::ChainMismatch { txn_idx: 1, .. }),
+                "plant={plant:?} expected ChainMismatch on txn 1, got: {caught:?}"
+            );
+        }
+
+        // 4. Positive control: clean uninterrupted ledger verifies; swapping two persisted
+        //    rows in the final transaction afterwards while leaving CHAIN_HEAD_KEY intact
+        //    is caught on txn 4.
+        let clean_db = dir.join("uninterrupted-clean.db");
+        assert!(!clean_db.exists());
+        let mut clean_cmd =
+            probe_mode_command(&clean_db, 0, n_txns, k_rows, "uninterrupted", &[], &[]);
+        let (clean_done_hex, _) =
+            run_done_child("uninterrupted", &mut clean_cmd, Duration::from_secs(15))
+                .expect("clean uninterrupted child must succeed");
+        assert_eq!(clean_done_hex, expected_ref_hex);
+        verify_uninterrupted_ledger(
+            &clean_db,
+            0,
+            n_txns,
+            k_rows,
+            &clean_done_hex,
+            PlantMode::None,
+        )
+        .expect("clean uninterrupted ledger must pass full prefix+chain verification");
+
+        {
+            let mut tampered = open_existing_m0(&clean_db).expect("reopen clean ledger to swap");
+            let k1 = row_key(0, n_txns, 1);
+            let k2 = row_key(0, n_txns, 2);
+            let r1 = tampered
+                .get_committed(table_for_row(1), &k1)
+                .expect("read row 1")
+                .expect("row 1 present");
+            let r2 = tampered
+                .get_committed(table_for_row(2), &k2)
+                .expect("read row 2")
+                .expect("row 2 present");
+            assert_ne!(r1, r2);
+            let mut txn = tampered.begin().expect("begin tamper swap txn");
+            txn.put(table_for_row(1), &k1, &r2)
+                .expect("swap row 1 <- row 2");
+            txn.put(table_for_row(2), &k2, &r1)
+                .expect("swap row 2 <- row 1");
+            txn.commit().expect("commit swapped rows");
+        }
+        let late_swap = verify_uninterrupted_ledger(
+            &clean_db,
+            0,
+            n_txns,
+            k_rows,
+            &clean_done_hex,
+            PlantMode::RowSwap,
+        )
+        .expect_err("swapping persisted final-txn rows must fail chain verification");
+        assert!(
+            matches!(late_swap, TrialFailure::ChainMismatch { txn_idx: 4, .. }),
+            "expected ChainMismatch on txn 4 after persisted row swap, got: {late_swap:?}"
+        );
     }
 
     fn expect_harness_error<T: std::fmt::Debug>(
@@ -3691,6 +4013,7 @@ mod ledger {
     fn probe_drop_kills_real_inside_txn_writer() {
         let dir = scratch_dir("probe-drop-real-writer");
         let real_db = dir.join("ledger.db");
+        assert!(!real_db.exists(), "real writer db must not pre-exist");
         let (seed, kp) = first_inside_txn_seed();
         let mut cmd = probe_mode_command(&real_db, seed, 1, 1, "run-kill", &[], &[]);
         let (mut child, last_acked_a) = spawn_run_kill_until_latched(
@@ -3725,14 +4048,22 @@ mod ledger {
         );
         drop(child);
 
-        let reopened = FsqliteLedger::open(&real_db, SchemaVersion::M0, OpenOptions::default())
-            .expect("reopen ledger after Drop killed paused writer");
+        let reopened = open_existing_m0(&real_db)
+            .expect("reopen existing ledger initialized by paused writer before Drop");
         assert!(
             reopened
                 .integrity_check()
                 .expect("integrity_check after Drop")
                 .is_clean(),
             "ledger integrity must remain clean after Drop kills paused writer"
+        );
+        assert_eq!(
+            reopened
+                .latest_commit_seq()
+                .expect("read latest_commit_seq after Drop")
+                .as_u64(),
+            0,
+            "uncommitted paused writer must leave commit_seq at 0"
         );
         assert_eq!(
             reopened
@@ -4038,8 +4369,7 @@ mod ledger {
         .expect("real recover-kill protocol kill must succeed");
         assert_eq!(killed_report, rec_report);
 
-        let reopened = FsqliteLedger::open(&db, SchemaVersion::M0, OpenOptions::default())
-            .expect("reopen real ledger after recover-kill");
+        let reopened = open_existing_m0(&db).expect("reopen real ledger after recover-kill");
         assert!(reopened.integrity_check().expect("integrity").is_clean());
         let recovered_m = verify_prefix_and_chain(
             &reopened,
@@ -4053,12 +4383,11 @@ mod ledger {
         )
         .expect("prefix after recover-kill must verify");
         assert_eq!(recovered_m, last_acked_a);
-        assert!(matches!(
+        assert_eq!(
             reopened.recovered(),
-            RecoveryReport::Clean
-                | RecoveryReport::ReplayedLog
-                | RecoveryReport::RolledBackIncompleteTxn
-        ));
+            killed_report,
+            "parent reopen must observe the same RecoveryReport as the killed recover-kill probe"
+        );
     }
 
     #[cfg(unix)]
@@ -4124,13 +4453,14 @@ mod ledger {
     }
 
     #[cfg(unix)]
-    fn run_mode_with_grandchild_expect_error(
+    fn run_mode_with_grandchild_expect_error_with_cleanup(
         db: &Path,
         mode: &str,
         behavior: &str,
         gc_mode: &str,
+        cleanup_timeout: Duration,
         expected_needles: &[&str],
-    ) {
+    ) -> String {
         let kp1 = KillPoint {
             txn_idx: 1,
             phase: KillPhase::BeforeBegin,
@@ -4157,7 +4487,7 @@ mod ledger {
                     0,
                     kp1,
                     Duration::from_secs(15),
-                    Duration::from_millis(300),
+                    cleanup_timeout,
                     CustomStreams::default(),
                 ),
                 behavior,
@@ -4166,7 +4496,7 @@ mod ledger {
                 kill_recovery_child_with_options(
                     &mut cmd,
                     Duration::from_secs(15),
-                    Duration::from_millis(300),
+                    cleanup_timeout,
                     CustomStreams::default(),
                 ),
                 behavior,
@@ -4176,7 +4506,7 @@ mod ledger {
                     "resume",
                     &mut cmd,
                     Duration::from_secs(15),
-                    Duration::from_millis(300),
+                    cleanup_timeout,
                     CustomStreams::default(),
                 ),
                 behavior,
@@ -4197,6 +4527,25 @@ mod ledger {
             "mode={mode} gc={gc_mode} leaked reader thread: {detail}"
         );
         gate.assert_streams_closed_and_exit_eof(mode);
+        detail
+    }
+
+    #[cfg(unix)]
+    fn run_mode_with_grandchild_expect_error(
+        db: &Path,
+        mode: &str,
+        behavior: &str,
+        gc_mode: &str,
+        expected_needles: &[&str],
+    ) {
+        let _ = run_mode_with_grandchild_expect_error_with_cleanup(
+            db,
+            mode,
+            behavior,
+            gc_mode,
+            Duration::from_millis(300),
+            expected_needles,
+        );
     }
 
     #[cfg(unix)]
@@ -4393,6 +4742,62 @@ mod ledger {
             } else {
                 "normal-drop-gc"
             });
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_protocol_failure_bounds_cleanup_with_descendant_pipes() {
+        let dir = scratch_dir("probe-protocol-fail-descendant");
+        let db = dir.join("ledger.db");
+        let long_cleanup = Duration::from_secs(15);
+
+        // Protocol-failure paths (post-marker dripping descendants in kill_for_protocol,
+        // post-DONE dripping descendants in resume, and malformed-ack aborts with a
+        // silent dual-stream descendant) must cap stdout/stderr teardown at
+        // secondary_cleanup_budget (250 ms), never stalling for the full 15 s cleanup_timeout.
+        for (mode, behavior, gc_mode, needles) in [
+            (
+                "run-kill",
+                "emit-wait:B 1\nAT_KILL 1 before-begin\n",
+                "drip-newline",
+                &["unexpected post-AT_KILL stdout line", "signal 9"][..],
+            ),
+            (
+                "recover-kill",
+                "emit-wait:AT_RECOVER clean\n",
+                "drip-newline",
+                &["unexpected post-AT_RECOVER stdout line", "signal 9"][..],
+            ),
+            (
+                "resume",
+                "done-with-stderr",
+                "drip-newline",
+                &[
+                    "unexpected post-DONE stdout line",
+                    "exit code 0",
+                    "inherited-stderr-diag",
+                ][..],
+            ),
+            (
+                "run-kill",
+                "emit-wait:B 1\nC bogus\n",
+                "hold",
+                &["malformed C acknowledgement", "signal 9"][..],
+            ),
+        ] {
+            let detail = run_mode_with_grandchild_expect_error_with_cleanup(
+                &db,
+                mode,
+                behavior,
+                gc_mode,
+                long_cleanup,
+                needles,
+            );
+            assert!(
+                !detail.contains("stdin-eof-wakeup-sentinel"),
+                "mode={mode} gc={gc_mode} woke latched child before SIGKILL: {detail}"
+            );
         }
     }
 }

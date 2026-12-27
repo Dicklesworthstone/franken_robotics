@@ -136,3 +136,23 @@ test('ready, stop and retry clear old deadlines without timing idle cameras', ()
   expect(watch.check(loading * 21)).toBeNull();
   expect(watch.check(loading * 22 - 1)).toMatch(/loading/);
 });
+
+test('batch-end keeps timing remaining queued cameras until their predictions clear', () => {
+  const watch = new CheckpointWatchdog();
+  watch.ready(0);
+  watch.waiting(100);
+  watch.progress(progress('inference', 'batch-start'), 110);
+  // Camera A is cancelled mid-batch while Camera B remains queued, so batch-end
+  // arrives with no crew_prediction for A and syncWaiting(true) still active.
+  watch.syncWaiting(true, 150);
+  watch.progress(progress('inference', 'batch-end'), 200);
+  expect(watch.check(200 + inference - 1)).toBeNull();
+  expect(watch.check(200 + inference)).toMatch(/inference.*3 active minutes/);
+
+  // Normal path: batch-end precedes crew_prediction, then syncWaiting(false) disarms cleanly.
+  watch.waiting(1000);
+  watch.progress(progress('inference', 'batch-start'), 1010);
+  watch.progress(progress('inference', 'batch-end'), 1020);
+  watch.syncWaiting(false, 1021);
+  expect(watch.check(1021 + inference * 10)).toBeNull();
+});

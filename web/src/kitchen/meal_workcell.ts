@@ -6068,18 +6068,39 @@ export class MealWorkcell {
     this.batch?.releaseWorker(id);
     this.manualDispatches.delete(id);
     this.blockedPickups.delete(id);
+    this.blockedProduceLinks.delete(id);
     this.handStages.delete(id);
     this.routes.delete(id);
     this.ready.delete(id);
     this.claimedTarget.delete(id);
     this.intermediate.delete(id);
     this.docks.delete(id);
+    this.acceptedTool.delete(id);
+    this.boardParkingTurns.delete(id);
     this.releasing.delete(id);
     this.withdrawals.delete(id);
     this.carryLocal.delete(id);
     this.loadedAisles.delete(id);
     this.givingWay.delete(id);
     this.yieldBays.delete(id);
+    const ctrl = this.options.controller;
+    const robot = ctrl.robots.find(r => r.id === id);
+    if (robot) {
+      if (robot.archetype_id === "quad-arm" || robot.archetype_id === "mobile-manipulator") {
+        ctrl.setWorkArmCommand(id, undefined);
+      }
+      if (robot.archetype_id === "quad-arm" || robot.archetype_id === "optimus") {
+        ctrl.setLegContactRelief(id, undefined);
+      }
+      ctrl.setWorldCoastUnwind(id, undefined);
+    } else {
+      this.waiting.delete(id);
+    }
+    this.options.cadFleet.observeWorkContacts(id, []);
+    const visual = this.options.cadFleet.visuals.get(id);
+    if (!robot || (visual && visual.archetypeId !== robot.archetype_id)) {
+      this.options.cadFleet.setWorkTarget(id, null);
+    }
   }
   dispose() {
     this.stop();

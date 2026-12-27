@@ -19,6 +19,7 @@ export class CheckpointWatchdog {
   private visible = true;
   private loadedBytes = 0;
   private batchActive = false;
+  private camerasWaiting = false;
 
   private account(nowMs: number) {
     if (this.phase && this.visible) this.elapsedMs += Math.max(0, nowMs - this.lastMs);
@@ -32,12 +33,14 @@ export class CheckpointWatchdog {
     this.visible = visible;
     this.loadedBytes = 0;
     this.batchActive = false;
+    this.camerasWaiting = false;
   }
 
   stop() {
     this.phase = null;
     this.elapsedMs = 0;
     this.batchActive = false;
+    this.camerasWaiting = false;
   }
 
   ready(nowMs: number) {
@@ -46,6 +49,8 @@ export class CheckpointWatchdog {
   }
 
   waiting(nowMs: number) {
+    if (this.phase === 'loading') return;
+    this.camerasWaiting = true;
     // Another camera joining the batch must not extend an already-armed timer.
     if (this.phase) return;
     this.phase = 'inference';
@@ -54,6 +59,7 @@ export class CheckpointWatchdog {
   }
 
   syncWaiting(waiting: boolean, nowMs: number) {
+    this.camerasWaiting = waiting;
     if (waiting) this.waiting(nowMs);
     // Cancellation can remove every waiting camera while ORT still owns work.
     // Keep watching that work until its finally block reports batch-end.
@@ -78,12 +84,21 @@ export class CheckpointWatchdog {
     }
     if (p.type !== 'checkpoint_progress' || (p.phase !== 'loading' && p.phase !== 'inference') ||
         typeof p.stage !== 'string' || !STAGES[p.phase].has(p.stage)) return;
-    if (p.phase === 'inference' && p.stage === 'batch-start') this.waiting(nowMs);
+    if (p.phase === 'inference' && p.stage === 'batch-start' && !this.phase) {
+      this.phase = 'inference';
+      this.elapsedMs = 0;
+      this.lastMs = nowMs;
+    }
     if (p.phase !== this.phase) return;
     if (p.stage === 'batch-start') this.batchActive = true;
     if (p.stage === 'batch-end') {
-      this.stop();
-      return;
+      this.batchActive = false;
+      // Keep the inference timer armed when another camera is still queued or
+      // awaiting its crew_prediction after an earlier or cancelled batch ends.
+      if (!this.camerasWaiting) {
+        this.stop();
+        return;
+      }
     }
     this.elapsedMs = 0;
     this.lastMs = nowMs;

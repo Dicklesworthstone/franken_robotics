@@ -249,3 +249,48 @@ test("staffed time counts each physical robot through standby, dispatch, removal
     for (const shift of [ordinary, observed, human]) shift.cell.dispose();
   }
 }, 45000);
+
+test("manual dispatch and robot removal clear stale work-arm, contact-relief, and CAD contact state", async () => {
+  const {cell, fleet} = await startShift();
+  try {
+    const dog = fleet.robots.find(r => r.archetype_id === "quad-arm")!;
+    const cad = (cell as unknown as {
+      options: { cadFleet: KitchenCadFleet };
+      acceptedTool: Map<string, unknown>;
+      boardParkingTurns: Map<string, unknown>;
+      blockedProduceLinks: Map<string, string>;
+      waiting: Map<string, unknown>;
+    });
+    cad.options.cadFleet.sync(fleet.snapshot().robots, fleet.focal_robot, null, false);
+    fleet.setWorkArmCommand(dog.id, { angles: [0.1, -0.2, 0.3, 0.05, -0.1, 0.02], opening: 0.4 });
+    fleet.setLegContactRelief(dog.id, { leg: "front-left", normal: [0, 1, 0] });
+    cad.options.cadFleet.observeWorkContacts(dog.id, [{
+      a: { agent: dog.id, link: "hand", shape: 0 },
+      b: { agent: dog.id, link: "torso", shape: 0 },
+      toi: 0,
+      pass: 0,
+      point: [0, 0, 0],
+      normal: [0, 0, 1],
+      gap_m: -0.001,
+    }]);
+    cad.acceptedTool.set(dog.id, { x: 1, y: 2, z: 3 });
+    cad.boardParkingTurns.set(dog.id, { corner: [1, 2], bay: [3, 4] });
+    cad.blockedProduceLinks.set(dog.id, "hand");
+
+    expect(cell.dispatchRobot(dog.id, dog.pose.t)).toBe(true);
+    expect(dog.workArm).toBeUndefined();
+    expect(dog.legContactRelief).toBeUndefined();
+    expect(cad.acceptedTool.has(dog.id)).toBe(false);
+    expect(cad.boardParkingTurns.has(dog.id)).toBe(false);
+    expect(cad.blockedProduceLinks.has(dog.id)).toBe(false);
+    expect(cad.options.cadFleet.visuals.get(dog.id)?.selfContacts ?? []).toHaveLength(0);
+
+    const standby = cell.addStandbyRobot("mobile-manipulator");
+    cad.waiting.set(standby, [5, 5]);
+    fleet.removeRobot(standby);
+    cell.bodyChanged(standby);
+    expect(cad.waiting.has(standby)).toBe(false);
+  } finally {
+    cell.dispose();
+  }
+}, 20000);

@@ -666,6 +666,7 @@ function startCheckpoint() {
         const packet = event.data;
         if (packet.type === 'checkpoint_progress') {
           checkpointWatchdog.progress(packet, performance.now());
+          if (workerMode && packet.phase === 'inference' && packet.stage === 'batch-end') syncCheckpointWaiting();
         } else if (packet.type === 'loading') {
           checkpointWatchdog.progress(packet, performance.now());
           checkpointBytes = Number(packet.loaded_bytes) || 0;

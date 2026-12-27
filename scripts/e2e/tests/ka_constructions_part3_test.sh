@@ -73,8 +73,9 @@ print(f"KA3 verified {len(seen)} ordered selectors and 14 receipt negatives")
 # extract the actual plant-check loop from scripts/e2e/ka_constructions_part3.sh
 # and prove every declared plant exits 1, passes `frob-e2e lint`, marks
 # GATE-GAUNT-02 measured_ok=false with controls_caught>=1, and fails only its
-# plant-named assert; also prove the negative control (omitting --gate on the
-# first arm) fails `frob-e2e lint` with [no-control].
+# plant-named assert. The negative control omits --gate on the first arm: that log
+# must not call the gate measured, and `frob-e2e lint` must refuse it with
+# [no-control] once it does.
 scratch_root="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/ka3-plant-lint-$$"
 mkdir -p "$scratch_root/inputs" "$scratch_root/logs"
 loop_snippet="$scratch_root/plant_loop.sh"
@@ -150,7 +151,8 @@ PY
 done
 
 # Negative control: reproducing the pre-fix loop (to-set-eligible first, no --gate)
-# must fail `frob-e2e lint` with [no-control].
+# catches no control. A failed run calls no gate measured, so its log is clean; the
+# same log with that claim must fail `frob-e2e lint` with [no-control].
 broken_snippet="$scratch_root/broken_loop.sh"
 # shellcheck disable=SC2016
 sed 's/for plant in duplicate to-set-eligible owner-missing printed-edit;/for plant in to-set-eligible owner-missing printed-edit duplicate;/; s/ --gate "\$gate"$//' "$loop_snippet" > "$broken_snippet"
@@ -161,8 +163,22 @@ run_plant_replay "to-set-eligible" "$broken_snippet" "$neg_logs" || neg_rc=$?
 [[ $neg_rc == 1 ]] || { printf 'negative control exited %s (expected 1)\n' "$neg_rc" >&2; exit 1; }
 neg_stem="$(cat "$neg_logs/ka_constructions_part3/LATEST")"
 neg_log="$neg_logs/ka_constructions_part3/$neg_stem.ndjson"
+"$FROB_E2E_TOOL" lint "$neg_log" >/dev/null
+claimed_log="$neg_logs/claimed.ndjson"
+python3 -B - "$neg_log" "$claimed_log" <<'PY'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+summary = [i for i, line in enumerate(lines) if json.loads(line).get("event") == "summary"]
+assert len(summary) == 1, summary
+i = summary[0]
+gate = '{"id":"GATE-GAUNT-02","measured_ok":false,"controls_caught":0}'
+assert lines[i].count(gate) == 1, lines[i]
+lines[i] = lines[i].replace(gate, gate.replace("false", "true"))
+with open(sys.argv[2], "x", encoding="utf-8") as fh:
+    fh.write("\n".join(lines) + "\n")
+PY
 lint_rc=0
-lint_out="$("$FROB_E2E_TOOL" lint "$neg_log" 2>&1)" || lint_rc=$?
+lint_out="$("$FROB_E2E_TOOL" lint "$claimed_log" 2>&1)" || lint_rc=$?
 if [[ $lint_rc == 0 ]] || ! grep -Fq "no-control" <<<"$lint_out"; then
     printf 'negative control failed to trigger [no-control] lint (rc=%s): %s\n' "$lint_rc" "$lint_out" >&2
     exit 1

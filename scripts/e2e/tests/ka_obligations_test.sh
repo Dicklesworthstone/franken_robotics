@@ -76,14 +76,6 @@ for step_name in "controls-rule" "controls-boundary" "controls-ka033" "controls-
   fi
 done
 
-if grep -Fq 'receipts/pilots' "${TARGET}" \
-  && grep -Fq 'control_obligations_plan_time.toml' "${TARGET}" \
-  && grep -Fq 'registries/gates.toml' "${TARGET}"; then
-  pass "_make_scratch_root stages receipts/pilots, control_obligations_plan_time.toml, and gates.toml"
-else
-  fail "_make_scratch_root missing required staged files"
-fi
-
 # 3. Rule 2 (isolated target dir), Rule 3 (disk preflight), Rule 6 (no deletions), no self-recording
 if grep -Fq 'frob_target_dir ka-obligations' "${TARGET}"; then
   pass "exports isolated CARGO_TARGET_DIR via frob_target_dir (Rule 2)"
@@ -249,6 +241,27 @@ if [ -z "${_ch_bad}" ]; then
   pass "all 35 plan-time chapters match expected (KA, no-ctrl, to-set, CX) quads"
 else
   fail "chapter quad mismatch: ${_ch_bad}"
+fi
+
+# Test _make_scratch_root: a plant may change the registries, so they are copies; the suites also read the receipts
+_tree="${SCRATCH}/tree"
+mkdir "${_tree}"
+_make_scratch_root "${_tree}"
+_tree_bad=""
+for _dir in registries crates/frob-conformance/registry; do
+  if [ -L "${_tree}/${_dir}" ]; then _tree_bad="${_tree_bad} link:${_dir}"; fi
+done
+for _file in registries/gates.toml \
+  crates/frob-conformance/registry/known_answers.toml \
+  crates/frob-conformance/registry/coverage_plan_time.toml \
+  crates/frob-conformance/registry/control_obligations_plan_time.toml; do
+  if [ -L "${_tree}/${_file}" ] || ! cmp -s "${REPO_ROOT}/${_file}" "${_tree}/${_file}"; then _tree_bad="${_tree_bad} ${_file}"; fi
+done
+if [ ! -d "${_tree}/receipts/pilots" ]; then _tree_bad="${_tree_bad} receipts/pilots"; fi
+if [ -z "${_tree_bad}" ]; then
+  pass "_make_scratch_root copies the registries and shows receipts/pilots"
+else
+  fail "_make_scratch_root lacks or links:${_tree_bad}"
 fi
 
 # Test _plant_undated_change on scratch KA file

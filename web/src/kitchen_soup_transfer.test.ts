@@ -104,6 +104,50 @@ test("the rolled kettle lip bounds the real heel as the two loop handles rotate"
   expect(capacity).toBeLessThan(.060);
 });
 
+test("KettleFinishAction.reset restores default p50 preset and update follows f.preset", async () => {
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const batch = new KitchenMealService(st, lab, "human");
+  batch.lots.produce.kg = 0;
+  batch.lots.produce.at = "dish-return";
+  batch.completed.add("knife");
+  props.vegetablePour.stockEmpty();
+  props.update(batch);
+  const finish = props.soupTransfer["finish"];
+
+  // Advance both p50 and p95 to the open-handles stage where gripFrame wrist flex differs sharply.
+  const p50Baseline = finish.plan("p50");
+  finish.reset();
+  finish.plan("p95");
+  finish.reset();
+  const afterResetDefault = finish.plan();
+  expect(afterResetDefault.key).toBe(p50Baseline.key);
+  expect(afterResetDefault.target.distanceTo(p50Baseline.target)).toBeLessThan(1e-9);
+  expect(afterResetDefault.stancePoint.distanceTo(p50Baseline.stancePoint)).toBeLessThan(1e-9);
+
+  // Calling update() with a p95 StaffFrame after reset() must switch finish's preset to p95 rather than keeping p50.
+  const crew = new KitchenStaffCrew(rig);
+  const at = { x: p50Baseline.stancePoint.x, y: -p50Baseline.stancePoint.z, yaw: st.soup.yaw };
+  crew.dispatch({
+    staff_id: "chef-line",
+    preset: "p95",
+    seq: 1,
+    at,
+    goal: at,
+    activity: "prep",
+    gesture: "touch",
+    carry_hand: "both",
+    work_point: { x: p50Baseline.target.x, y: -p50Baseline.target.z, z: p50Baseline.target.y },
+  });
+  const p95Frame = crew.step(1 / 30)[0]!;
+  expect(p95Frame.preset).toBe("p95");
+  finish.update(p95Frame, 0, 1 / 30, 0);
+  const afterP95Update = finish.plan();
+  const freshP95 = finish.plan("p95");
+  expect(afterP95Update.target.distanceTo(freshP95.target)).toBeLessThan(1e-9);
+  expect(afterP95Update.stancePoint.distanceTo(freshP95.stancePoint)).toBeLessThan(1e-9);
+  expect(afterP95Update.gripFrame).toEqual(freshP95.gripFrame);
+});
+
 test.each(["native burner", "calibrated burner"])("the lit soup ring follows the stockpot through a blocked lift, carry and return (%s)", async (burner) => {
   let measured = lab;
   if (burner === "native burner") {

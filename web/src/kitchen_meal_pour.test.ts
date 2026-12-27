@@ -1466,3 +1466,94 @@ test("32 Hz vegetable pour with sub-millimetre seated pinchOffset lowers cleanly
   expect(lastTransfer.receivedKg).toBeCloseTo(amount,6);
   expect(lastTransfer.spilledTotalKg).toBe(0);
 },30000);
+
+test("VegetablePour.observe audits in nowPose frame and motion CCD retries do not double-count or leak lastSlipped",async()=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"human");
+  const tray=props.cargo.get("produce")!,pour=props.vegetablePour;
+  batch.completed.add("knife");batch.lots.produce.holder="chef-prep";props.update(batch);
+  const world=new SpatialContactWorld({skin_m:0.0015});
+  for(const prop of props.physical(batch).filter(p=>p.id==="stockpot-soup"||p.id==="soup-tipping-rest")){
+    world.registerAgent(vesselAgentDef(prop.id,[0,0,0],visibleSolids(prop.mesh)));
+    world.detachVessel(prop.id,kitchenLocalPoseFromThreeMatrix(prop.mesh.matrixWorld));
+  }
+  world.registerAgent(vesselAgentDef("carrier",[0,0,0],visibleSolids(tray)));
+
+  const dt=1/30,amount=batch.lots.produce.kg,park=pour.parkedPose();
+  const baseContact={world,carrier:"carrier",holder:"chef-prep",baseShape:props.produceBaseShape};
+  const makePadsAtCurrentPose=(capacity?:Partial<GraspCapacityLimits>)=>{
+    const dyn=props.produceDynamicsLocal(amount,true);
+    const rPos=tray.getObjectByName("meal_grip_cook")!.getWorldPosition(new Vector3());
+    const lPos=tray.getObjectByName("meal_grip_cook_left")!.getWorldPosition(new Vector3());
+    const rK:[number,number,number]=[rPos.x,-rPos.z,rPos.y];
+    const lK:[number,number,number]=[lPos.x,-lPos.z,lPos.y];
+    const padContacts:WrenchPadContact[]=[
+      {hand:"R",link:"thumb_03_R",point:[rK[0],rK[1],rK[2]+0.00875],normalIntoTray:[0,0,-1],gapM:-0.0005},
+      {hand:"R",link:"index_03_R",point:[rK[0],rK[1],rK[2]-0.00875],normalIntoTray:[0,0,1],gapM:-0.0005},
+      {hand:"L",link:"thumb_03_L",point:[lK[0],lK[1],lK[2]+0.00875],normalIntoTray:[0,0,-1],gapM:-0.0005},
+      {hand:"L",link:"index_03_L",point:[lK[0],lK[1],lK[2]-0.00875],normalIntoTray:[0,0,1],gapM:-0.0005},
+    ];
+    const wrists={
+      R:[rK[0]-0.07,rK[1],rK[2]-0.02] as [number,number,number],
+      L:[lK[0]-0.07,lK[1],lK[2]-0.02] as [number,number,number],
+    };
+    return {dynamics:dyn,padContacts,wrists,warmStart:true,leftPinchWorld:lPos.clone(),...(capacity?{capacity}:{})};
+  };
+
+  // Seat on the tipping rack cleanly (transition approach -> seat -> tilt).
+  // park sits at +1.5 mm above the roller nominal radius (matching world.skin), so the
+  // 24-sided roller chord ripple leaves ~1.58 mm > skin; lower by 0.5 mm to seat within skin.
+  const hover:RigidPose={q:park.q,p:[park.p[0],park.p[1],park.p[2]+0.075]};
+  const seated:RigidPose={q:park.q,p:[park.p[0],park.p[1],park.p[2]-0.0005]};
+  props.accept("produce",hover);
+  pour.observe(dt,amount,"cook",props.cargoGripWorld("produce",new Vector3(),"cook")!,baseContact);
+  expect(pour.plan("cook").phase).toBe("seat");
+  props.accept("produce",seated);
+  const seatedGrip=props.cargoGripWorld("produce",new Vector3(),"cook")!;
+  pour.observe(dt,amount,"cook",seatedGrip,{...baseContact,wrench:makePadsAtCurrentPose()});
+  expect(pour.plan("cook").phase).toBe("tilt");
+
+  // Tilt slightly to get off the rear pads (angle > 0.005 rad) so slip-branch is active on refusal.
+  const tiltPlan=pour.plan("cook");
+  const liftHand=seatedGrip.clone().lerp(tiltPlan.target,0.5);
+  const liftMotion=pour.motion({from:asPose(seatedGrip),to:asPose(liftHand)},"cook",dt,"chef-prep",{...baseContact,wrench:makePadsAtCurrentPose()})!;
+  expect(liftMotion.to).not.toBe(liftMotion.from);
+  props.accept("produce",liftMotion.to);
+  const liftedGrip=props.cargoGripWorld("produce",new Vector3(),"cook")!;
+  const afterLift=pour.observe(dt,amount,"cook",liftedGrip,{...baseContact,wrench:makePadsAtCurrentPose()});
+  const baseEval=afterLift.wrench!.evaluatedSteps;
+  const baseRefused=afterLift.wrench!.refusedSteps;
+  const baseSlipped=afterLift.wrench!.slippedSteps;
+  expect(afterLift.wrench!.lastStep!.rollerNormalN.length).toBeGreaterThan(0);
+
+  // 1. Speculative CCD retry: trial 0 fails & triggers slip, then trial 1 succeeds at shorter dt.
+  // observe() must record exactly ONE evaluated step with zero phantom refusals/slips.
+  const nextTarget=pour.plan("cook").target;
+  const badContact={...baseContact,wrench:makePadsAtCurrentPose({maxPinchN:1})};
+  const goodContact={...baseContact,wrench:makePadsAtCurrentPose()};
+  pour.motion({from:asPose(liftedGrip),to:asPose(nextTarget)},"cook",dt,"chef-prep",badContact);
+  const retryMotion=pour.motion({from:asPose(liftedGrip),to:asPose(liftedGrip.clone().lerp(nextTarget,0.25))},"cook",dt/4,"chef-prep",goodContact)!;
+  props.accept("produce",retryMotion.to);
+  const retryGrip=props.cargoGripWorld("produce",new Vector3(),"cook")!;
+  const afterRetry=pour.observe(dt,amount,"cook",retryGrip,{...baseContact,wrench:makePadsAtCurrentPose()});
+  expect(afterRetry.wrench!.evaluatedSteps).toBe(baseEval+1);
+  expect(afterRetry.wrench!.refusedSteps).toBe(baseRefused);
+  expect(afterRetry.wrench!.slippedSteps).toBe(baseSlipped);
+  expect(pour.plan("cook").key.startsWith("slip/")).toBe(false);
+
+  // 2. Speculative slip followed by dt=0 CCD freeze must clear lastSlipped and not record a phantom slip.
+  pour.motion({from:asPose(retryGrip),to:asPose(pour.plan("cook").target)},"cook",dt,"chef-prep",badContact);
+  const frozenMotion=pour.motion({from:asPose(retryGrip),to:asPose(retryGrip)},"cook",0,"chef-prep",badContact)!;
+  expect(frozenMotion.to).toBe(frozenMotion.from);
+  const afterFreeze=pour.observe(dt,amount,"cook",retryGrip,{...baseContact,wrench:makePadsAtCurrentPose()});
+  expect(afterFreeze.wrench!.evaluatedSteps).toBe(baseEval+2);
+  expect(afterFreeze.wrench!.slippedSteps).toBe(baseSlipped);
+  expect(pour.plan("cook").key.startsWith("slip/")).toBe(false);
+
+  // 3. Post-step frame consistency: lift the tray +5 mm off the roller between prior and nowPose.
+  // observe() must audit roller support at nowPose (lost roller contact), not at prior (supported).
+  const detachedPose:RigidPose={q:retryMotion.to.q,p:[retryMotion.to.p[0],retryMotion.to.p[1],retryMotion.to.p[2]+0.005]};
+  props.accept("produce",detachedPose);
+  const detachedGrip=props.cargoGripWorld("produce",new Vector3(),"cook")!;
+  const afterDetach=pour.observe(dt,amount,"cook",detachedGrip,{...baseContact,wrench:makePadsAtCurrentPose()});
+  expect(afterDetach.wrench!.lastStep!.rollerNormalN).toEqual([]);
+},30000);

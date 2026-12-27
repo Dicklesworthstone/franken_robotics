@@ -553,7 +553,8 @@ export class KettleFinishAction {
   constructor(readonly kettle: StockpotFinish, private pan: Object3D, private readonly trayRest: Vector3) {}
   reset() {
     if (this.trayInitial && this.kettle.bindings) apply(this.kettle.bindings.produce, this.trayInitial);
-    this.trayInitial = this.trayPark = this.trayAccepted = undefined;
+    this.trayInitial = this.trayPark = this.trayAccepted = this.trayOriginalGrip = undefined;
+    this.preset = "p50";
     this.roll = 0;
     this.task = "take-tray";
     this.residualBottom = this.residualLip = null;
@@ -909,7 +910,7 @@ export class KettleFinishAction {
   }
   update(f: StaffFrame, kg: number, dt: number, airborne: number, rangeSupported?: boolean, bilateralGrip = false) {
     if (rangeSupported !== undefined) this.kettle.setRangeSupport(rangeSupported);
-    const plan = this.plan();
+    const plan = this.plan(f.preset);
     const right = vector(f.sockets.pinch_grip_R);
     const left = vector(plan.leftPinch ? f.sockets.pinch_grip_L : f.sockets.grip_L);
     const result = { kg: 0, edge: new Vector3(), velocity: new Vector3() };

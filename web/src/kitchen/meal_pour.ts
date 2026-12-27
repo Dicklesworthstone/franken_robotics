@@ -150,7 +150,7 @@ export class VegetablePour {
   private carryLeftReleaseTimer=0;
   private carryLeftReleaseTarget?:Vector3;
   private lastSlipped=false;
-  private motionRefusedThisTick=false;
+  private pendingMotionAudit?:{wrench:PourWrenchContext;check:WrenchFeasibility;refused:boolean;slipped:boolean};
   private lastKinematics?:{pose:RigidPose;linearVel:Vec3;angularVel:Vec3};
   private lastWrenchContext?:CarrierContact;
   private wrenchAudit?:VegetableWrenchAudit;
@@ -219,7 +219,7 @@ export class VegetablePour {
   reset(){
     this.releaseGrip();
     this.phase="approach";this.supported=undefined;this.lastRole=undefined;this.observedStep=0;
-    this.twoHandActive=false;this.leftAcquireStage=0;this.carryLeftReleaseStage=0;this.carryLeftReleaseTimer=0;this.carryLeftReleaseTarget=undefined;this.lastSlipped=false;this.motionRefusedThisTick=false;this.lastKinematics=undefined;this.lastWrenchContext=undefined;this.wrenchAudit=undefined;
+    this.twoHandActive=false;this.leftAcquireStage=0;this.carryLeftReleaseStage=0;this.carryLeftReleaseTimer=0;this.carryLeftReleaseTarget=undefined;this.lastSlipped=false;this.pendingMotionAudit=undefined;this.lastKinematics=undefined;this.lastWrenchContext=undefined;this.wrenchAudit=undefined;
     this.received=this.spilled=this.initialKg=0;this.startedEmpty=false;
     for(const p of this.pieces){p.position.copy(p.start);p.velocity.set(0,0,0);p.state="tray";p.speed=0;}
     this.render();
@@ -367,16 +367,18 @@ export class VegetablePour {
     to:RigidPose,
     dt:number,
     includeRearPads:boolean,
+    contactFrame:"from"|"to"="from",
   ):WrenchFeasibility|null{
     const w=contact.wrench;
     if(!w)return null;
-    const {roller,rear}=this.measureRackSupports(contact,from);
+    const poseAtContacts=contactFrame==="to"?to:from;
+    const {roller,rear}=this.measureRackSupports(contact,poseAtContacts);
     const kin=rigidStepKinematics(from,to,w.dynamics.comLocalKitchen,dt,this.lastKinematics?.linearVel,this.lastKinematics?.angularVel,this.observedStep||dt);
-    const inertiaWorld=rotateInertiaWorld(w.dynamics.inertiaLocal,from.q);
+    const inertiaWorld=rotateInertiaWorld(w.dynamics.inertiaLocal,poseAtContacts.q);
     return solveGraspWrench({
       dynamics:{
         massKg:w.dynamics.kg,
-        comKitchen:kin.comFrom,
+        comKitchen:contactFrame==="to"?kin.comTo:kin.comFrom,
         inertiaWorld,
         linearAccelKitchen:kin.linearAccel,
         angularVelKitchen:kin.angularVel,
@@ -539,7 +541,11 @@ export class VegetablePour {
     if(!s)return null;
     const accepted=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
     const from=this.handle(role).getWorldPosition(new Vector3()),pinch=v(grip.from).sub(s.pinchOffset);
-    if(holder!==s.holder||role!==this.lastRole||dt<=0||this.phase==="parked"||this.phase==="release-carry-left"||this.phase==="acquire-left"||this.phase==="release-left"||pinch.distanceTo(from)>0.032)return {from:accepted,to:accepted};
+    if(holder!==s.holder||role!==this.lastRole||dt<=0||this.phase==="parked"||this.phase==="release-carry-left"||this.phase==="acquire-left"||this.phase==="release-left"||pinch.distanceTo(from)>0.032){
+      this.lastSlipped=false;
+      this.pendingMotionAudit=undefined;
+      return {from:accepted,to:accepted};
+    }
     // When the hand reaches a waypoint before the loaded carrier, its observed absolute position
     // continues to supply torque while the rate-limited, swept carrier catches up.
     const arm=v(grip.to).sub(s.pinchOffset).sub(s.pivot),a=this.currentAngle();
@@ -552,34 +558,27 @@ export class VegetablePour {
     };
     const nextPose=poseForAngle(next);
     const activeContact=contact??this.lastWrenchContext;
+    this.lastSlipped=false;
+    this.pendingMotionAudit=undefined;
     if(activeContact?.wrench){
       const lifted=a>0.005||next>0.005;
-      const check=this.evaluateStepWrench(activeContact,accepted,nextPose,dt,!lifted);
+      const check=this.evaluateStepWrench(activeContact,accepted,nextPose,dt,!lifted,"from");
       if(check&&!check.feasible){
         // Refuse to retain a fictional hinge: never advance upward against gravity without
         // a force- and moment-feasible grasp; if already lifted and static hold also fails,
         // allow gravity-driven slip back toward the rear supporting pads.
-        const holdCheck=a>0.005?this.evaluateStepWrench(activeContact,accepted,accepted,dt,false):null;
+        const holdCheck=a>0.005?this.evaluateStepWrench(activeContact,accepted,accepted,dt,false,"from"):null;
         if(a>0.005&&holdCheck&&!holdCheck.feasible){
           const slippedAngle=proposed<a-1e-4
             ?Math.max(0,Math.max(a-maxPitchRate*dt,proposed))
             :Math.max(0,a-Math.min(maxPitchRate,0.55)*dt);
           this.lastSlipped=true;
-          if(!this.motionRefusedThisTick){
-            this.motionRefusedThisTick=true;
-            this.recordAudit(activeContact.wrench,check,true,true);
-          }
+          this.pendingMotionAudit={wrench:activeContact.wrench,check,refused:true,slipped:true};
           return {from:accepted,to:poseForAngle(slippedAngle)};
         }
-        this.lastSlipped=false;
-        if(!this.motionRefusedThisTick){
-          this.motionRefusedThisTick=true;
-          this.recordAudit(activeContact.wrench,check,true,false);
-        }
+        this.pendingMotionAudit={wrench:activeContact.wrench,check,refused:true,slipped:false};
         return {from:accepted,to:accepted};
       }
-      this.lastSlipped=false;
-      this.motionRefusedThisTick=false;
     }
     return {from:accepted,to:nextPose};
   }
@@ -588,6 +587,8 @@ export class VegetablePour {
     if(!Number.isFinite(dt)||dt<0||dt>0.25||!Number.isFinite(availableKg)||availableKg<0)
       throw new RangeError("Invalid vegetable pour step");
     if(this.initialKg&&Math.abs(this.initialKg-availableKg)>1e-8)throw new Error("The initial vegetable load changed during transfer");
+    const pendingAudit=this.pendingMotionAudit;
+    this.pendingMotionAudit=undefined;
     if(dt>0)this.observedStep=dt;
     const before=this.received,loss=this.spilled;
     const grip=this.handle(role).getWorldPosition(new Vector3()),pivot=this.tray.localToWorld(pivotLocal.clone());
@@ -728,17 +729,19 @@ export class VegetablePour {
       }else{
         this.inlet.update();
         const angle=this.currentAngle();
+        if(pendingAudit){
+          this.recordAudit(pendingAudit.wrench,pendingAudit.check,pendingAudit.refused,pendingAudit.slipped);
+        }else if(contact?.wrench){
+          const prior=this.lastKinematics?.pose??nowPose;
+          const lifted=angle>0.005;
+          const check=this.evaluateStepWrench(contact,prior,nowPose,dt,!lifted,"to");
+          if(check)this.recordAudit(contact.wrench,check,!check.feasible,false);
+        }
         if(contact?.wrench){
           const prior=this.lastKinematics?.pose??nowPose;
-          if(!this.motionRefusedThisTick){
-            const lifted=angle>0.005;
-            const check=this.evaluateStepWrench(contact,prior,nowPose,dt,!lifted);
-            if(check)this.recordAudit(contact.wrench,check,!check.feasible,false);
-          }
           const kin=rigidStepKinematics(prior,nowPose,contact.wrench.dynamics.comLocalKitchen,dt,this.lastKinematics?.linearVel,this.lastKinematics?.angularVel);
           this.lastKinematics={pose:nowPose,linearVel:kin.linearVel,angularVel:kin.angularVel};
         }
-        this.motionRefusedThisTick=false;
         const heldForDrain=this.phase==="drain";
         const steps=Math.ceil(dt*120);
         for(let i=0;i<steps;i++)this.advanceFood(dt/steps,held&&xy<0.015);

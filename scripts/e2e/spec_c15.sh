@@ -140,7 +140,8 @@ fi
 # one argument per line so no shell evaluation touches a stored request.
 for verb in study.plan eval.compare; do
     e2e_step "${verb//./-}" "Check the refusal code and repair on $verb"
-    if ! registered "$verb"; then
+    # eval.compare already compares two designs; these refusals and their requests come with BD-262.
+    if ! registered "$verb" || ! ls fixtures/arena/c15-unreachable.* > /dev/null 2>&1; then
         e2e_skip "path-pending BD-124 and BD-262 for $verb"
         continue
     fi

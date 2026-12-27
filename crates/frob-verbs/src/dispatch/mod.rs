@@ -236,19 +236,11 @@ impl DispatchCx {
     /// or the admitted run's wall limit has elapsed.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        if self.cancelled.load(Ordering::SeqCst) {
-            return true;
-        }
-        if self.deadline.is_some_and(|d| Instant::now() >= d) {
-            return true;
-        }
         #[cfg(all(feature = "meter", feature = "handlers"))]
-        if let Some(admission) = &self.admission
-            && admission.observe_and_check_expired()
-        {
-            return true;
+        if let Some(admission) = &self.admission {
+            return self.caller_cancelled() || admission.observe_and_check_expired();
         }
-        false
+        self.caller_cancelled()
     }
 
     /// Optional caller deadline carried by this context.
@@ -258,13 +250,24 @@ impl DispatchCx {
     }
 
     /// Return `true` only when the caller explicitly cancelled or the caller's own deadline passed.
-    #[cfg(all(feature = "meter", feature = "handlers"))]
     #[must_use]
     pub(crate) fn caller_cancelled(&self) -> bool {
         if self.cancelled.load(Ordering::SeqCst) {
             return true;
         }
         self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    /// A caller stop cannot override a settled decision or an admitted wall timeout.
+    #[cfg(feature = "handlers")]
+    fn interrupted_before_publication(&self) -> bool {
+        #[cfg(feature = "meter")]
+        if let Some(control) = &self.admission
+            && (control.decision() != TerminalDecision::Pending || control.is_expired())
+        {
+            return false;
+        }
+        self.caller_cancelled()
     }
 
     /// Override the caller deadline in tests without sleeping on wall-clock timers.

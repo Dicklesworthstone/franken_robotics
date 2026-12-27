@@ -113,6 +113,17 @@ pub trait VerbHandler: Send + Sync {
         Ok(Preflight::Proceed)
     }
 
+    /// Like [`Self::preflight`], with the caller's cancellation signal and deadline for
+    /// handlers that may need to wait for another writer before admission.
+    fn preflight_with_cx(
+        &self,
+        _cx: &DispatchCx,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        self.preflight(req, ctx)
+    }
+
     /// Execute one resolved request, emitting zero or more progress frames to `sink` and
     /// returning the terminal [`Envelope`] (or a [`HandlerFault`]).
     fn run(
@@ -167,6 +178,44 @@ where
                 Err(fault)
             }
         }
+    }
+}
+
+/// Checked handler whose preparation can wait for a resource.
+pub(crate) struct CheckedWithCx<P>(pub P);
+
+impl<P> VerbHandler for CheckedWithCx<P>
+where
+    P: Fn(&DispatchCx, &ResolvedRequest, &HandlerContext<'_>) -> Result<Preflight, HandlerFault>
+        + Send
+        + Sync,
+{
+    fn preflight(
+        &self,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        self.preflight_with_cx(&DispatchCx::new(), req, ctx)
+    }
+
+    fn preflight_with_cx(
+        &self,
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        (self.0)(cx, req, ctx)
+    }
+
+    fn run(
+        &self,
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+        sink: &mut dyn ProgressEmit,
+    ) -> Result<Envelope, HandlerFault> {
+        CheckedHandler(|r: &ResolvedRequest, h: &HandlerContext<'_>| (self.0)(cx, r, h))
+            .run(cx, req, ctx, sink)
     }
 }
 
@@ -506,7 +555,12 @@ impl InProcess {
         let reserve_first = false;
 
         let preflight = if !reserve_first {
-            match panic::catch_unwind(AssertUnwindSafe(|| handler.preflight(resolved, &ctx))) {
+            let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                handler.preflight_with_cx(cx, resolved, &ctx)
+            }));
+            // A cancelled wait must not emit an internal fault, replay or open a ledger.
+            cx.checkpoint()?;
+            match result {
                 Ok(Ok(Preflight::Replay(env))) => {
                     let env = if env.verb() == resolved.verb {
                         *env
@@ -522,9 +576,9 @@ impl InProcess {
                 }
             }
         } else {
+            cx.checkpoint()?;
             None
         };
-        cx.checkpoint()?;
 
         #[cfg(feature = "meter")]
         let event_read =
@@ -603,6 +657,15 @@ impl InProcess {
                 #[cfg(feature = "meter")]
                 cx.record_failed();
                 fault(&panic_cause("run", &*payload))
+            }
+            Ok(Err(HandlerFault::Unmapped(_))) if cx.interrupted_before_publication() => {
+                // Admission may already have charged the run. Settle it exactly once,
+                // without manufacturing a diagnostic envelope for a stopped writer.
+                #[cfg(feature = "meter")]
+                if let Some(run) = run {
+                    run.finish_cancelled()?;
+                }
+                return Err(super::Cancelled.into());
             }
             Ok(Err(err)) => {
                 #[cfg(feature = "meter")]

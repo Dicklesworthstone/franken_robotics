@@ -26,8 +26,9 @@ use frob_core::id::{Blake3, hash_blob};
 use frob_core::proof::{OrderedPorts, PortId, Ratio};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_lemma::bundle::docking::{
-    AliasPairReason, AliasPairWitness, DockingBundleInput, DockingContext, DockingExclusionInput,
-    DockingGame, ThresholdPolicy, write_alias_pair_bundle, write_docking_bundle,
+    AliasPairReason, AliasPairWitness, DockingBundleInput, DockingContext, DockingDomain,
+    DockingExclusionInput, DockingGame, ThresholdPolicy, write_alias_pair_interval_bundle,
+    write_docking_interval_bundle,
 };
 use frob_lemma::bundle::mission::{
     AffineParameter, FarkasBundleInput, FarkasContext, FarkasRhs, ForceAuthority, ParameterUnit,
@@ -49,7 +50,7 @@ use frob_mission::stance::{
 use super::session::WriterLock;
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
-    in_process::{CheckedHandler, FnHandler},
+    in_process::{CheckedWithCx, FnHandler},
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 
@@ -60,7 +61,7 @@ pub(super) fn register(table: &mut HandlerTable) {
     table.register("mission.check", Arc::new(FnHandler(mission_check)));
     table.register(
         "mission.synthesize",
-        Arc::new(CheckedHandler(prepare_mission_synthesize)),
+        Arc::new(CheckedWithCx(prepare_mission_synthesize)),
     );
     table.register("mission.refute", Arc::new(FnHandler(mission_refute)));
     table.register("mission.show", Arc::new(FnHandler(mission_show)));
@@ -79,7 +80,7 @@ fn num(n: impl ToString) -> Tree {
     Tree::Num(n.to_string())
 }
 
-fn obj<const N: usize>(entries: [(&str, Tree); N]) -> Tree {
+fn obj<'a>(entries: impl IntoIterator<Item = (&'a str, Tree)>) -> Tree {
     Tree::Obj(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 
@@ -679,6 +680,8 @@ fn replay_claims(
         replay::check_partition(doc, stored).ok_or_else(invalid)?;
     } else if let MissionBody::Stance(spec) = &doc.body {
         replay::check_per_world_stance(spec, doc.budget_steps, stored).ok_or_else(invalid)?;
+    } else if let MissionBody::Docking(spec) = &doc.body {
+        replay::check_per_world_docking(spec, doc.budget_steps, stored).ok_or_else(invalid)?;
     }
     for (group, claim_kind) in [
         ("included", "family-inclusion"),
@@ -785,13 +788,33 @@ fn replay_synthesis(
     }
     let bytes = replay_bytes(&receipt_path)?;
     let tree = Tree::parse(&bytes).map_err(|e| refuse_replay(&receipt_path, e.message))?;
+    // A key conflict requires a real binding from save_idempotency_receipt.
+    // Never report arbitrary receipt text as another caller's request digest.
+    if tree.as_object().is_none_or(|fields| fields.len() != 4) {
+        return Err(refuse_replay(&receipt_path, "invalid receipt fields"));
+    }
     if tree.get("key").and_then(Tree::as_str) != Some(key) {
         return Err(refuse_replay(&receipt_path, "wrong idempotency key"));
     }
-    let recorded_digest = tree
-        .get("request_digest")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| refuse_replay(&receipt_path, "missing request digest"))?;
+    let digest = |name: &str| {
+        tree.get(name)
+            .and_then(Tree::as_str)
+            .filter(|s| s.len() == 2 * Blake3::LEN)
+            .and_then(|s| Blake3::from_hex(s).ok())
+            .ok_or_else(|| refuse_replay(&receipt_path, format!("invalid {name}")))
+    };
+    let recorded_digest = digest("request_digest")?.to_hex();
+    let answer_digest = digest("answer_digest")?;
+    let answer_id = synthesis_answer_id(&recorded_digest);
+    let answer_dir = store_dir.join(&answer_id);
+    let path = answer_dir.join("answer.json");
+    let path_text = path.display().to_string();
+    if tree.get("answer_path").and_then(Tree::as_str) != Some(path_text.as_str()) {
+        return Err(refuse_replay(
+            &receipt_path,
+            "wrong answer path for this request",
+        ));
+    }
     if recorded_digest != req_digest_hex {
         return Err(HandlerFault::Refused {
             code: "FROB-REF-803".to_owned(),
@@ -801,7 +824,7 @@ fn replay_synthesis(
                 ),
                 pointer: "/idempotency_key".to_owned(),
                 observed: req_digest_hex.to_owned(),
-                required: recorded_digest.to_owned(),
+                required: recorded_digest,
                 unit: String::new(),
                 detail: None,
                 affected_claims: vec![],
@@ -812,20 +835,9 @@ fn replay_synthesis(
             },
         });
     }
-    let answer_id = synthesis_answer_id(req_digest_hex);
-    let answer_dir = store_dir.join(&answer_id);
-    let path = answer_dir.join("answer.json");
-    let path_text = path.display().to_string();
-    if tree.get("answer_path").and_then(Tree::as_str) != Some(path_text.as_str()) {
-        return Err(refuse_replay(
-            &receipt_path,
-            "wrong answer path for this request",
-        ));
-    }
     let bytes = replay_bytes(&path)?;
     let stored = parse_stored_answer(&path, &bytes)?;
-    if tree.get("answer_digest").and_then(Tree::as_str) != Some(hash_blob(&bytes).to_hex().as_str())
-    {
+    if answer_digest != hash_blob(&bytes) {
         return Err(refuse_replay(
             &path,
             "missing or inconsistent answer digest",
@@ -954,18 +966,21 @@ fn try_synthesis_lock(store: &Path) -> std::io::Result<SynthesisLock> {
 
 fn wait_for_writer<T>(
     store: &Path,
-    cx: Option<&DispatchCx>,
+    cx: &DispatchCx,
     limit: Duration,
     attempt: impl Fn() -> std::io::Result<T>,
 ) -> Result<T, HandlerFault> {
     let deadline = Instant::now() + limit;
     loop {
-        if let Some(cx) = cx {
-            cx.checkpoint().map_err(unmapped)?;
-        }
+        cx.checkpoint().map_err(unmapped)?;
         match attempt() {
-            Ok(writer) => return Ok(writer),
+            Ok(writer) => {
+                cx.checkpoint().map_err(unmapped)?;
+                return Ok(writer);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                #[cfg(test)]
+                synthesis_lock_tests::on_contention();
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err(unmapped(format!(
@@ -974,7 +989,11 @@ fn wait_for_writer<T>(
                         limit.as_secs()
                     )));
                 }
-                std::thread::sleep(Duration::from_millis(5).min(remaining));
+                let mut delay = Duration::from_millis(5).min(remaining);
+                if let Some(end) = cx.deadline() {
+                    delay = delay.min(end.saturating_duration_since(Instant::now()));
+                }
+                std::thread::sleep(delay);
             }
             Err(e) => {
                 return Err(unmapped(format!(
@@ -990,14 +1009,14 @@ impl SynthesisLock {
     /// Admission succeeded. Take the new store's lock before releasing its
     /// ancestor, so sibling stores need not wait for the solver or auditor.
     fn enter(self, store: &Path, cx: &DispatchCx) -> Result<WriterLock, HandlerFault> {
+        cx.checkpoint().map_err(unmapped)?;
         match self {
             Self::Store(writer) => Ok(writer),
             Self::Ancestor(parent) => {
-                cx.checkpoint().map_err(unmapped)?;
                 fs::create_dir_all(store).map_err(|e| {
                     unmapped(format!("create mission store {}: {e}", store.display()))
                 })?;
-                let writer = wait_for_writer(store, Some(cx), WRITER_WAIT, || {
+                let writer = wait_for_writer(store, cx, WRITER_WAIT, || {
                     let file = WriterLock(fs::File::open(store)?);
                     file.0.try_lock()?;
                     Ok(file)
@@ -1010,6 +1029,7 @@ impl SynthesisLock {
 }
 
 fn prepare_mission_synthesize(
+    cx: &DispatchCx,
     req: &ResolvedRequest,
     _: &HandlerContext<'_>,
 ) -> Result<Preflight, HandlerFault> {
@@ -1090,7 +1110,7 @@ fn prepare_mission_synthesize(
 
     // Hold through admission. A rejected admission drops the prepared
     // closure and its lock without leaving a receipt or a lock file.
-    let writer = wait_for_writer(&store_dir, None, WRITER_WAIT, || {
+    let writer = wait_for_writer(&store_dir, cx, WRITER_WAIT, || {
         try_synthesis_lock(&store_dir)
     })?;
     if let Some(env) = replay_synthesis(&store_dir, &key, &req_digest_hex, &doc, &mission_digest)? {
@@ -1167,7 +1187,8 @@ fn run_mission_synthesize(
                                     reading_gt: tb.reading_gt,
                                 },
                             };
-                            let written = write_docking_bundle(&bundle_in)
+                            let domain = docking_domain(cell)?;
+                            let written = write_docking_interval_bundle(&bundle_in, &domain)
                                 .map_err(|e| unmapped(format!("write docking bundle: {e}")))?;
                             let cid = format!("{}-finite-game", cell.id);
                             let art =
@@ -1223,7 +1244,8 @@ fn run_mission_synthesize(
                                     shared_reading: refut.shared_reading,
                                 },
                             };
-                            let written = write_alias_pair_bundle(&exc_in)
+                            let domain = docking_domain(cell)?;
+                            let written = write_alias_pair_interval_bundle(&exc_in, &domain)
                                 .map_err(|e| unmapped(format!("write alias-pair bundle: {e}")))?;
                             let cid = format!("{}-alias-pair", cell.id);
                             let art =
@@ -1514,6 +1536,7 @@ fn run_mission_synthesize(
     }
 
     // All certificates passed independent `frob-cert` audit -> persist artifacts & stored answer!
+    cx.checkpoint().map_err(unmapped)?;
     let cert_records = write_verified_artifacts(&answer_dir, &verified_artifacts)?;
     let all_certs_verified = !cert_records.is_empty() && uncertified_decided_cells == 0;
     let claims: Vec<ClaimProduct> = if all_certs_verified {
@@ -1575,6 +1598,8 @@ fn run_mission_synthesize(
         &answer_path,
         hash_blob(stored_canon.as_bytes()),
     )?;
+    #[cfg(feature = "meter")]
+    cx.record_published(false);
 
     let mut response_body = answer_core;
     if let Tree::Obj(members) = &mut response_body {
@@ -1589,7 +1614,28 @@ fn run_mission_synthesize(
     )
 }
 
+/// A joint certificate covers the entire cell, including the exact endpoint flags.
+/// Point certificates keep the original fixed-design domain.
+fn docking_domain(cell: &DockingCell) -> Result<DockingDomain, HandlerFault> {
+    let iv = cell.interval;
+    if iv.is_point() {
+        return Ok(DockingDomain::Fixed);
+    }
+    let interval = RationalInterval {
+        lower: iv.lo,
+        upper: iv.hi,
+        lower_closed: iv.lo_closed,
+        upper_closed: iv.hi_closed,
+    };
+    match cell.parameter.as_str() {
+        "command_bound" => Ok(DockingDomain::CommandBound(interval)),
+        "reading_error" => Ok(DockingDomain::ReadingError(interval)),
+        name => Err(unmapped(format!("unknown docking parameter {name}"))),
+    }
+}
+
 fn docking_cell_tree(cell: &DockingCell, cert_id: Option<&str>) -> Tree {
+    let certified_range = cert_id.is_some() && !cell.interval.is_point();
     let mut entries = vec![
         ("id".to_owned(), text(&cell.id)),
         ("parameter".to_owned(), text(&cell.parameter)),
@@ -1664,6 +1710,21 @@ fn docking_cell_tree(cell: &DockingCell, cert_id: Option<&str>) -> Tree {
                     .iter()
                     .map(|&iv| interval_tree(iv))),
             ));
+            if certified_range {
+                pol.push((
+                    "uniform_separation_margin_inf".to_owned(),
+                    wit.uniform_separation_margin_inf
+                        .map_or(Tree::Null, |m| text(format_ratio(m))),
+                ));
+                pol.push((
+                    "uniform_winning_probe_intervals".to_owned(),
+                    arr(wit
+                        .uniform_winning_probe_set
+                        .pieces
+                        .iter()
+                        .map(|&iv| interval_tree(iv))),
+                ));
+            }
             pol.push((
                 "trajectories".to_owned(),
                 arr(wit.trajectories.iter().map(|t| {
@@ -1707,39 +1768,43 @@ fn docking_cell_tree(cell: &DockingCell, cert_id: Option<&str>) -> Tree {
         }
         DockingPointVerdict::Excluded(refut) => {
             entries.push(("status".to_owned(), text("excluded")));
-            entries.push((
-                "refutation".to_owned(),
-                obj([
-                    ("reason", text(refut.reason.as_str())),
-                    ("gain_a", text(format_ratio(refut.gain_a))),
-                    ("gain_b", text(format_ratio(refut.gain_b))),
-                    ("witness_probe", text(format_ratio(refut.witness_probe))),
-                    ("shared_reading", text(format_ratio(refut.shared_reading))),
-                    (
-                        "reading_interval_a",
-                        arr([
-                            text(format_ratio(refut.reading_interval_a[0])),
-                            text(format_ratio(refut.reading_interval_a[1])),
-                        ]),
-                    ),
-                    (
-                        "reading_interval_b",
-                        arr([
-                            text(format_ratio(refut.reading_interval_b[0])),
-                            text(format_ratio(refut.reading_interval_b[1])),
-                        ]),
-                    ),
-                    (
-                        "separation_residual",
-                        text(format_ratio(refut.separation_residual)),
-                    ),
-                    (
-                        "worst_case_position_error_lb_m",
-                        text(format_ratio(refut.worst_case_position_error_lb_m)),
-                    ),
-                    ("explanation", text(&refut.explanation)),
-                ]),
-            ));
+            let mut fields = vec![
+                ("reason", text(refut.reason.as_str())),
+                ("gain_a", text(format_ratio(refut.gain_a))),
+                ("gain_b", text(format_ratio(refut.gain_b))),
+                ("witness_probe", text(format_ratio(refut.witness_probe))),
+                ("shared_reading", text(format_ratio(refut.shared_reading))),
+                (
+                    "reading_interval_a",
+                    arr([
+                        text(format_ratio(refut.reading_interval_a[0])),
+                        text(format_ratio(refut.reading_interval_a[1])),
+                    ]),
+                ),
+                (
+                    "reading_interval_b",
+                    arr([
+                        text(format_ratio(refut.reading_interval_b[0])),
+                        text(format_ratio(refut.reading_interval_b[1])),
+                    ]),
+                ),
+                (
+                    "separation_residual",
+                    text(format_ratio(refut.separation_residual)),
+                ),
+                (
+                    "worst_case_position_error_lb_m",
+                    text(format_ratio(refut.worst_case_position_error_lb_m)),
+                ),
+                ("explanation", text(&refut.explanation)),
+            ];
+            if certified_range {
+                fields.push((
+                    "cell_worst_case_position_error_lb_m",
+                    text(format_ratio(refut.cell_worst_case_position_error_lb_m)),
+                ));
+            }
+            entries.push(("refutation".to_owned(), obj(fields)));
         }
         DockingPointVerdict::Undecided { reason } => {
             entries.push(("status".to_owned(), text("undecided")));
@@ -2166,7 +2231,7 @@ fn mission_separate(
     for cell in included {
         if template == "docking" {
             let policy = cell.get("policy");
-            separable_cells.push(obj([
+            let mut fields = vec![
                 ("id", field_or_null(Some(cell), "id")),
                 ("parameter", field_or_null(Some(cell), "parameter")),
                 ("interval", field_or_null(Some(cell), "interval")),
@@ -2199,7 +2264,16 @@ fn mission_separate(
                         .cloned()
                         .unwrap_or_else(|| Tree::Arr(Vec::new())),
                 ),
-            ]));
+            ];
+            for key in [
+                "uniform_separation_margin_inf",
+                "uniform_winning_probe_intervals",
+            ] {
+                if let Some(value) = policy.and_then(|p| p.get(key)) {
+                    fields.push((key, value.clone()));
+                }
+            }
+            separable_cells.push(obj(fields));
         } else {
             let mut entries = vec![
                 (
@@ -2238,7 +2312,7 @@ fn mission_separate(
     for cell in excluded {
         if template == "docking" {
             let r = cell.get("refutation");
-            blocked_cells.push(obj([
+            let mut fields = vec![
                 ("id", field_or_null(Some(cell), "id")),
                 ("parameter", field_or_null(Some(cell), "parameter")),
                 ("interval", field_or_null(Some(cell), "interval")),
@@ -2274,7 +2348,12 @@ fn mission_separate(
                     field_or_null(r, "worst_case_position_error_lb_m"),
                 ),
                 ("explanation", field_or_null(r, "explanation")),
-            ]));
+            ];
+            let key = "cell_worst_case_position_error_lb_m";
+            if let Some(value) = r.and_then(|r| r.get(key)) {
+                fields.push((key, value.clone()));
+            }
+            blocked_cells.push(obj(fields));
         } else {
             blocked_cells.push(obj([
                 ("id", cell.get("id").cloned().unwrap_or(Tree::Null)),
@@ -2343,8 +2422,24 @@ fn mission_separate(
 #[cfg(test)]
 mod synthesis_lock_tests {
     use super::*;
+    use crate::dispatch::{
+        CommonArgs, Dispatch, DispatchError, InProcess, InputSchema, Pipeline, Request,
+    };
+    use std::cell::Cell;
     use std::io::ErrorKind;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    // Only stop the caller after a real nonblocking lock attempt reports contention.
+    // Each dispatch runs synchronously on the calling test's thread.
+    thread_local! {
+        static CANCEL_ON_BUSY: Cell<Option<DispatchCx>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn on_contention() {
+        if let Some(cx) = CANCEL_ON_BUSY.take() {
+            cx.cancel();
+        }
+    }
 
     fn fresh_parent() -> PathBuf {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -2362,6 +2457,231 @@ mod synthesis_lock_tests {
             try_synthesis_lock(path).unwrap_err().kind(),
             ErrorKind::WouldBlock
         );
+    }
+
+    fn synthesis(store: &Path, ledger: &Path, table: HandlerTable) -> (InProcess, Request) {
+        let verb = "mission.synthesize";
+        let entry = crate::registry::lookup(verb).unwrap();
+        let raw = crate::registry::lookup_input_schema(verb).unwrap();
+        let refusals = crate::envelope::embedded_registry().unwrap();
+        let schema = InputSchema::compile_for(entry, raw, refusals).unwrap();
+        let schemas = [(verb.to_owned(), schema)].into();
+        let pipeline = Pipeline::new(vec![*entry], schemas, refusals.clone());
+        let app = InProcess::new(pipeline, table).with_store_path(ledger);
+        let mission = ledger.with_extension("fmission");
+        let doc = ExactMissionDoc::from_template(MissionTemplate::Stance, &[]).unwrap();
+        fs::write(&mission, doc.to_canonical_bytes().unwrap().as_bytes()).unwrap();
+        let args = obj([
+            ("mission", text(mission.display())),
+            ("out_dir", text(store.display())),
+        ]);
+        let request = Request::new(verb, args).with_common(CommonArgs {
+            idempotency_key: Some("retry-after-stop".to_owned()),
+            ..CommonArgs::default()
+        });
+        (app, request)
+    }
+
+    fn assert_stopped(app: &InProcess, request: &Request, cx: &DispatchCx) {
+        let start = Instant::now();
+        let err = app.submit(cx, request).unwrap_err();
+        assert!(matches!(err, DispatchError::Cancelled(_)), "{err}");
+        assert!(cx.is_cancelled());
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    fn cancel_on_contention(app: &InProcess, request: &Request) {
+        let cancel = DispatchCx::new();
+        CANCEL_ON_BUSY.set(Some(cancel.clone()));
+        assert_stopped(app, request, &cancel);
+        assert!(CANCEL_ON_BUSY.take().is_none());
+    }
+
+    fn assert_retry(app: &InProcess, request: &Request) {
+        for replay in [false, true] {
+            let (_, env) = app
+                .submit(&DispatchCx::new(), request)
+                .unwrap()
+                .into_parts()
+                .unwrap();
+            assert_eq!(env.tree().get("ok"), Some(&Tree::Bool(true)));
+            let result = env.tree().get("result").unwrap();
+            assert_eq!(result.get("replayed_idempotent"), Some(&Tree::Bool(replay)));
+            assert!(Path::new(result.get("answer_path").unwrap().as_str().unwrap()).is_file());
+        }
+    }
+
+    #[test]
+    fn damaged_receipt_is_neither_a_retry_nor_a_key_conflict() {
+        let parent = fresh_parent();
+        let store = parent.join("proofs");
+        let ledger = parent.join("ledger.db");
+        let (app, request) = synthesis(&store, &ledger, crate::handlers::handler_table());
+        let submit = |req: &Request| {
+            let (_, env) = app
+                .submit(&DispatchCx::new(), req)
+                .unwrap()
+                .into_parts()
+                .unwrap();
+            env.tree().clone()
+        };
+        let first = submit(&request);
+        let result = first.get("result").unwrap();
+        assert_eq!(result.get("replayed_idempotent"), Some(&Tree::Bool(false)));
+        let answer = result.get("answer_path").unwrap().as_str().unwrap();
+        let original = fs::read(answer).unwrap();
+        let mut keys = fs::read_dir(store.join("keys")).unwrap();
+        let receipt = keys.next().unwrap().unwrap().path();
+        assert!(keys.next().is_none());
+        let raw = fs::read_to_string(&receipt).unwrap();
+        let binding = Tree::parse(raw.as_bytes()).unwrap();
+        let replace = |name: &str, value: &str| {
+            let mut fields = binding.as_object().unwrap().to_vec();
+            fields.retain(|(k, _)| k != name);
+            fields.push((name.to_owned(), text(value)));
+            Tree::Obj(fields).to_canonical().unwrap()
+        };
+        let mut changed = request.clone();
+        let Tree::Obj(args) = &mut changed.args else {
+            panic!("expected mission arguments");
+        };
+        args.push(("budget_steps".to_owned(), num(0)));
+        for damage in [
+            replace("extra", "field"),
+            replace("request_digest", ""),
+            replace("request_digest", &"g".repeat(64)),
+            replace("request_digest", &hash_blob(b"unrelated").to_hex()),
+            replace("answer_path", "foreign/answer.json"),
+            replace("answer_digest", "truncated"),
+        ] {
+            let damage = damage.as_str();
+            fs::write(&receipt, damage).unwrap();
+            for req in [&request, &changed] {
+                let refused = submit(req);
+                assert_eq!(
+                    refused.get("refusal").and_then(|r| r.get("code")),
+                    Some(&text("FROB-REF-819")),
+                    "{damage}: {refused:?}"
+                );
+                assert_eq!(fs::read_to_string(&receipt).unwrap(), damage);
+                assert_eq!(fs::read(answer).unwrap(), original);
+            }
+        }
+        fs::write(&receipt, &raw).unwrap();
+        let conflict = submit(&changed);
+        let refusal = conflict.get("refusal").unwrap();
+        assert_eq!(refusal.get("code"), Some(&text("FROB-REF-803")));
+        assert_eq!(refusal.get("required"), binding.get("request_digest"));
+        assert_ne!(refusal.get("observed"), refusal.get("required"));
+        let retry = submit(&request);
+        assert_eq!(retry.get("idempotent_replay"), Some(&Tree::Bool(true)));
+        assert_eq!(fs::read_to_string(receipt).unwrap(), raw);
+        assert_eq!(fs::read(answer).unwrap(), original);
+        #[cfg(feature = "meter")]
+        {
+            let meter = crate::envelope_meter::Meter::at(&ledger);
+            assert_eq!(meter.total("adhoc").unwrap().rows, 1);
+        }
+    }
+
+    #[test]
+    fn stopped_store_and_ancestor_waits_neither_admit_nor_publish() {
+        for existing in [true, false] {
+            let parent = fresh_parent();
+            let store = parent.join("nested/proofs");
+            let ledger = parent.join("ledger.db");
+            let (app, request) = synthesis(&store, &ledger, crate::handlers::handler_table());
+            if existing {
+                fs::create_dir_all(&store).unwrap();
+            }
+            let rival = fs::File::open(if existing { &store } else { &parent }).unwrap();
+            rival.try_lock().unwrap();
+            cancel_on_contention(&app, &request);
+            let deadline = DispatchCx::with_deadline(Instant::now() + Duration::from_millis(50));
+            assert_stopped(&app, &request, &deadline);
+            assert!(!ledger.try_exists().unwrap());
+            if existing {
+                assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
+            } else {
+                assert!(!parent.join("nested").try_exists().unwrap());
+            }
+            drop(rival);
+            assert_retry(&app, &request);
+            #[cfg(feature = "meter")]
+            {
+                let meter = crate::envelope_meter::Meter::at(&ledger);
+                assert_eq!(meter.total("adhoc").unwrap().rows, 1);
+            }
+        }
+    }
+
+    // Interpose only between the real reservation and execution. A peer holding the
+    // newly created child must not be able to keep the parent locked after cancellation.
+    fn contend_at_handoff(
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        let prepared = prepare_mission_synthesize(cx, req, ctx)?;
+        if let Preflight::Prepared(work) = prepared {
+            return Ok(Preflight::Prepared(Box::new(move |cx, req, ctx, sink| {
+                let store = Path::new(req.args.get("out_dir").unwrap().as_str().unwrap());
+                if !store.exists() {
+                    fs::create_dir_all(store).unwrap();
+                    let rival = fs::File::open(store).unwrap();
+                    rival.try_lock().unwrap();
+                    return work(cx, req, ctx, sink);
+                }
+                work(cx, req, ctx, sink)
+            })));
+        }
+        Ok(prepared)
+    }
+
+    #[test]
+    fn cancelled_child_wait_releases_ancestor_and_allows_same_key_retry() {
+        let parent = fresh_parent();
+        let store = parent.join("nested/proofs");
+        let ledger = parent.join("ledger.db");
+        let mut table = HandlerTable::new();
+        table.register(
+            "mission.synthesize",
+            Arc::new(CheckedWithCx(contend_at_handoff)),
+        );
+        let (app, request) = synthesis(&store, &ledger, table);
+        cancel_on_contention(&app, &request);
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
+        fs::File::open(&parent).unwrap().try_lock().unwrap();
+        assert!(try_synthesis_lock(&store).is_ok());
+        #[cfg(feature = "meter")]
+        let meter = crate::envelope_meter::Meter::at(&ledger);
+        #[cfg(feature = "meter")]
+        assert_eq!(meter.total("adhoc").unwrap().rows, 1);
+        assert_retry(&app, &request);
+        #[cfg(feature = "meter")]
+        assert_eq!(meter.total("adhoc").unwrap().rows, 2);
+    }
+
+    #[cfg(feature = "meter")]
+    #[test]
+    fn cancelled_admission_settles_its_own_permit_as_cancelled() {
+        use crate::envelope_meter::{Meter, local};
+
+        let parent = fresh_parent();
+        let ledger = parent.join("ledger.db");
+        let (app, request) = synthesis(
+            &parent.join("proofs"),
+            &ledger,
+            crate::handlers::handler_table(),
+        );
+        let resolved = app.pipeline().prepare(&request).unwrap().unwrap();
+        let run = local::start(&resolved, None, None, None, Some(&ledger)).unwrap();
+        let id = run.admission.permit().id.clone();
+        run.finish_cancelled().unwrap();
+        let meter = Meter::at(&ledger);
+        let row = meter.row(&id).unwrap().unwrap();
+        assert_eq!(row.get("outcome"), Some(&text("cancelled")));
+        assert_eq!(meter.total("adhoc").unwrap().rows, 1);
     }
 
     #[test]
@@ -2423,13 +2743,13 @@ mod synthesis_lock_tests {
     fn cancelled_or_busy_synthesis_does_not_create_the_store() {
         let store = fresh_parent().join("pending");
         let reservation = try_synthesis_lock(&store).unwrap();
-        let busy = wait_for_writer(&store, None, Duration::ZERO, || try_synthesis_lock(&store));
+        let cx = DispatchCx::new();
+        let busy = wait_for_writer(&store, &cx, Duration::ZERO, || try_synthesis_lock(&store));
         let HandlerFault::Unmapped(reason) = busy.unwrap_err() else {
             panic!("wrong writer failure");
         };
         assert!(reason.contains(store.to_str().unwrap()));
         assert!(reason.contains("still busy") && reason.contains("same key"));
-        let cx = DispatchCx::new();
         cx.cancel();
         assert!(reservation.enter(&store, &cx).is_err());
         assert!(!store.try_exists().unwrap());

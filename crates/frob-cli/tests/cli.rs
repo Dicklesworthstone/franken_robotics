@@ -819,6 +819,158 @@ fn wired_session_sim_estimate_and_eval_rank_agreement_work_live_via_cli() {
 }
 
 #[test]
+fn docking_cli_rejects_a_midpoint_certificate_for_an_open_interval() {
+    use frob_core::id::hash_blob;
+    use std::fs;
+
+    fn string<'a>(node: &'a Tree, field: &str) -> &'a str {
+        node.get(field).and_then(Tree::as_str).expect(field)
+    }
+
+    fn alias(result: &Tree) -> &Tree {
+        result
+            .get("certificates")
+            .and_then(Tree::as_array)
+            .unwrap()
+            .iter()
+            .find(|c| string(c, "kind") == "alias-pair")
+            .expect("independently audited exclusion")
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("dock-cli-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mission = |args: &[&str], exit| {
+        let output = Command::new(env!("CARGO_BIN_EXE_frob"))
+            .env_clear()
+            .env("FROB_STORE", root.join("ledger.db"))
+            .arg("mission")
+            .args(args)
+            .args(["--json", "--no-daemon"])
+            .output()
+            .expect("run mission CLI");
+        let env = checked(&output, exit);
+        env.get(if exit == 0 { "result" } else { "refusal" })
+            .unwrap()
+            .clone()
+    };
+    let synthesize = |key: &str, exit| {
+        let input = root.join(format!("{key}.fmission"));
+        let store = root.join(key);
+        mission(
+            &[
+                "synthesize",
+                input.to_str().unwrap(),
+                "--out-dir",
+                store.to_str().unwrap(),
+                "--key",
+                key,
+            ],
+            exit,
+        )
+    };
+    for (key, bound) in [("range", "1/2..3/4"), ("midpoint", "7/12")] {
+        let input = root.join(format!("{key}.fmission"));
+        mission(
+            &[
+                "new",
+                "--template",
+                "docking",
+                "--set",
+                "gains=3/4,1",
+                "--set",
+                &format!("command_bound={bound}"),
+                "--set",
+                "reading_error=0",
+                "--out",
+                input.to_str().unwrap(),
+            ],
+            0,
+        );
+    }
+
+    let range = synthesize("range", 0);
+    let point = synthesize("midpoint", 0);
+    let answer = string(&range, "answer_path");
+    let target = alias(&range);
+    let donor = alias(&point);
+    let proof = target.get("recomputed").unwrap();
+    assert_eq!(string(proof, "domain_lo"), "1/2");
+    assert_eq!(string(proof, "domain_hi"), "2/3");
+    assert_eq!(
+        proof.get("domain_closed").and_then(Tree::as_array).unwrap(),
+        &[Tree::Bool(true), Tree::Bool(false)]
+    );
+    let point_proof = donor.get("recomputed").unwrap();
+    assert!(point_proof.get("domain_parameter").is_none());
+    assert_eq!(string(point_proof, "worst_case_position_error_lb"), "1/8");
+    let cells = mission(&["separate", answer], 0);
+    let blocked = &cells.get("blocked_cells").unwrap().as_array().unwrap()[0];
+    assert_eq!(string(blocked, "worst_case_position_error_lb_m"), "1/8");
+    assert_eq!(string(blocked, "cell_worst_case_position_error_lb_m"), "0");
+    let winning = &cells.get("separable_cells").unwrap().as_array().unwrap()[0];
+    assert_eq!(string(winning, "uniform_separation_margin_inf"), "1/6");
+    let probes = winning
+        .get("uniform_winning_probe_intervals")
+        .and_then(Tree::as_array)
+        .unwrap();
+    assert_eq!(probes.len(), 1);
+    assert_eq!(string(&probes[0], "bracket"), "[2/3, 2/3]");
+    for verb in ["show", "refute"] {
+        mission(&[verb, answer], 0);
+    }
+    assert_eq!(
+        synthesize("range", 0).get("replayed_idempotent"),
+        Some(&Tree::Bool(true))
+    );
+
+    // Keep the range cell's identity and paths. Substitute the real proof for its
+    // midpoint, including the audited fields, and bind the receipt to the new bytes.
+    for path in ["bundle_path", "query_path"] {
+        fs::copy(string(donor, path), string(target, path)).unwrap();
+    }
+    let mut fields = target.as_object().unwrap().to_vec();
+    for key in ["bundle_digest", "query_digest", "merkle_root", "recomputed"] {
+        let (_, value) = fields.iter_mut().find(|(k, _)| k == key).unwrap();
+        *value = donor.get(key).unwrap().clone();
+    }
+    let before = fs::read_to_string(answer).unwrap();
+    let old = target.to_canonical().unwrap();
+    let new = Tree::Obj(fields).to_canonical().unwrap();
+    assert_eq!(before.matches(old.as_str()).count(), 1);
+    let after = before.replacen(old.as_str(), new.as_str(), 1);
+    let mut keys = fs::read_dir(root.join("range/keys")).unwrap();
+    let receipt = keys.next().unwrap().unwrap().path();
+    assert!(keys.next().is_none());
+    let raw = fs::read_to_string(&receipt).unwrap();
+    let digest = hash_blob(before.as_bytes()).to_hex();
+    assert_eq!(raw.matches(digest.as_str()).count(), 1);
+    let sealed = raw.replacen(&digest, &hash_blob(after.as_bytes()).to_hex(), 1);
+    assert_ne!(raw, sealed);
+    fs::write(answer, &after).unwrap();
+    fs::write(&receipt, &sealed).unwrap();
+    for verb in ["show", "separate", "refute"] {
+        let refusal = mission(&[verb, answer], 3);
+        assert_eq!(string(&refusal, "code"), "FROB-REF-802");
+        assert_eq!(
+            string(&refusal, "observed"),
+            "inconsistent stored mission answer"
+        );
+    }
+    let refusal = synthesize("range", 3);
+    assert_eq!(string(&refusal, "code"), "FROB-REF-819");
+    assert_eq!(
+        string(&refusal, "observed"),
+        "audited proof does not cover the recorded mission cell"
+    );
+    assert_eq!(fs::read_to_string(answer).unwrap(), after);
+    assert_eq!(fs::read_to_string(receipt).unwrap(), sealed);
+}
+
+#[test]
 fn rank_agreement_requires_the_last_requested_finalist() {
     // A referee build records each eval run; without a store path that lands in the crate folder.
     let store = std::env::temp_dir().join(format!(

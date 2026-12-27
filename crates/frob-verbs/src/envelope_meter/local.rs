@@ -616,6 +616,17 @@ pub(crate) fn refusal(verb: &str, r: &Refusal) -> Result<Envelope, DispatchError
 }
 
 impl LocalRun {
+    fn settle(self, outcome: Outcome) -> Result<Option<Tree>, DispatchError> {
+        let (core_us, peak_memory_bytes) = process_usage().delta_since(self.initial);
+        self.admission
+            .finish(&self.meter, outcome, core_us, peak_memory_bytes)
+            .map_err(|e| DispatchError::Protocol(e.to_string()))
+    }
+
+    pub(crate) fn finish_cancelled(self) -> Result<(), DispatchError> {
+        self.settle(Outcome::Cancelled).map(|_| ())
+    }
+
     pub(crate) fn finish(
         self,
         cx: &DispatchCx,
@@ -641,14 +652,9 @@ impl LocalRun {
                 }
             }
         };
-        let usage = process_usage();
-        let (core_us, peak_memory_bytes) = usage.delta_since(self.initial);
         let description = self.admission.description();
         let invalid = self.admission.invalid_token;
-        let row = self
-            .admission
-            .finish(&self.meter, outcome, core_us, peak_memory_bytes)
-            .map_err(|e| DispatchError::Protocol(e.to_string()))?;
+        let row = self.settle(outcome)?;
         if outcome == Outcome::TimedOut {
             env = refusal(env.verb(), &wall_budget_refusal())?;
         }

@@ -125,7 +125,9 @@ for r in rows:
     assert len(own) == 1, f"{kid} expected exactly 1 dedicated control seeded by {kid}, got {own} (all={ncs})"
     for nc in ncs:
         assert nc in gaunt10["controls"], f"GATE-GAUNT-10 controls missing {nc}"
-    assert f"| {own[0]} | {kid} | GATE-GAUNT-10 |" in controls_md, f"CONTROLS.md missing {own[0]} for {kid}"
+    # A control may serve further gates too, as NC-0645 does for GATE-PROG-SCHEDULE.
+    listed = [ln.split("|")[3].split(",") for ln in controls_md.splitlines() if ln.startswith(f"| {own[0]} | {kid} |")]
+    assert [[g.strip() for g in gates].count("GATE-GAUNT-10") for gates in listed] == [1], f"CONTROLS.md missing {own[0]} for {kid}"
     ncs_bracket = "[" + ", ".join(ncs) + "]"
     ka_line = next(ln for ln in ka_md.splitlines() if ln.startswith(f"| {kid} |"))
     assert ncs_bracket in ka_line, f"known_answers.md row {kid} missing {ncs_bracket}: {ka_line}"

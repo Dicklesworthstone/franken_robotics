@@ -156,6 +156,7 @@ function supportedStop(r: WorldRobotReading) {
 }
 
 export interface LoadedHeading { stillS: number; aim?: Vec3 }
+export interface LoadedStanceReset { stillS: number; resets: number; steps?: number; docked?: boolean }
 
 /** A reaching biped can exhaust its six placements with its feet inside the
  * station but its pelvis just outside the hand's heading tolerance. After a
@@ -178,6 +179,48 @@ export function retryLoadedHeading(state: LoadedHeading, goal: Vec3, toleranceM:
   if (state.stillS + 1e-9 < 1) return goal;
   state.aim = [x, y, yaw + Math.sign(error) * miss];
   return state.aim;
+}
+
+/** While an arm works on a wet floor, turning the loaded chest can slide or twist
+ * planted soles outside the task dock while remaining inside control.rs's widened
+ * arm-on hold band (20 mm, 0.15 rad) or after exhausting its 6-step placement cap,
+ * or leave `standing` false if `yaw_left >= 0.006`. After a quiet, fully supported
+ * stop outside the task dock, pulse a single-tick stance reset so control.rs clears
+ * `dock_reached` and `dock_steps` and steps the feet directly back onto the unmodified
+ * task goal at strict (6 mm, 0.03 rad) resolution. Once a tight loaded dock (e.g. 8 mm
+ * board) has been entered, preserve the 20 mm arm-on lowering band (`boardDockHeld`)
+ * unless yaw or standing fails. Bounded to 3 resets per stance; never moves the goal. */
+export function shouldResetLoadedStance(state: LoadedStanceReset, goal: Vec3, toleranceM: number,
+    r: WorldRobotReading | null, dt: number, waitS = 1): boolean {
+  if (!r || state.resets >= 3 || r.fallen) {
+    state.stillS = 0;
+    state.steps = undefined;
+    return false;
+  }
+  const { feet, standing, stepsTaken } = r.controller;
+  const planted = feet.length === 2 && feet.every(f => f.stance && f.fz > 0 && f.plan === null) &&
+    Math.hypot(r.vxBody, r.vyBody) < .025 && Math.abs(r.yawRate) < .055;
+  const [x, y, yaw] = goal;
+  const dist = Math.hypot(x - r.station[0], y - r.station[1]);
+  const yawErr = Math.abs(wrapAngle(yaw - r.yaw));
+  if (standing && dist <= toleranceM && yawErr < TASK_DOCK_YAW_RAD) state.docked = true;
+  const allowedDistM = state.docked ? Math.max(toleranceM, 0.020) : toleranceM;
+  const outside = dist > allowedDistM || yawErr >= TASK_DOCK_YAW_RAD || !standing;
+  const recoverable = planted && outside && dist <= BIPED_STANCE_KEEP_M && yawErr <= 0.25;
+  if (!recoverable || (state.steps !== undefined && state.steps !== stepsTaken)) {
+    state.stillS = 0;
+    state.steps = planted ? stepsTaken : undefined;
+    return false;
+  }
+  state.steps = stepsTaken;
+  // When `standing` is false, wait at least 1.5 s (> control.rs's 0.4 s sink time) so an
+  // active docking step waiting to sink is never interrupted before it begins.
+  const requiredS = standing ? waitS : Math.max(waitS, 1.5);
+  state.stillS += dt;
+  if (state.stillS + 1e-9 < requiredS) return false;
+  state.stillS = 0;
+  state.resets++;
+  return true;
 }
 
 /** A placement can end with both feet planted short of the dock on a wet floor.
@@ -1438,6 +1481,7 @@ export class CommissaryFleetController {
   /** Nominal place before a loaded heading retry, in world metres and radians. */
   private worldDocking = new Map<string, Vec3>();
   private loadedHeading = new Map<string, LoadedHeading>();
+  private loadedStanceReset = new Map<string, LoadedStanceReset>();
   /** How long each empty arm-dog has stood folding its arm before setting off [s] (0 when not). */
   private worldFolding = new Map<string, number>();
   /** The arm angles a task holds on a humanoid (figure link names), from the posed work grip; null when no task
@@ -1527,7 +1571,7 @@ export class CommissaryFleetController {
 
   private clearWorldHistory(id?: string) {
     for (const map of [this.worldStill, this.worldTravel, this.worldTravelAt, this.worldTravelVel,
-      this.worldDocking, this.loadedHeading, this.worldFolding, this.worldAngles, this.worldPoses]) {
+      this.worldDocking, this.loadedHeading, this.loadedStanceReset, this.worldFolding, this.worldAngles, this.worldPoses]) {
       if (id === undefined) map.clear();
       else map.delete(id);
     }
@@ -3166,14 +3210,29 @@ export class CommissaryFleetController {
       } else this.worldDocking.delete(robot.id);
       if (!stance || !priorStance || stance.some((v, i) => v !== priorStance[i])) {
         this.loadedHeading.delete(robot.id);
+        this.loadedStanceReset.delete(robot.id);
       } else if (humanoid && robot.task) {
+        const nominalStance = stance;
+        const reading = f === 1 ? fleet.read(robot.id) : null;
         const prior = this.loadedHeading.get(robot.id);
         if (prior?.aim) stance = prior.aim;
         else if (robot.payload?.mass_kg) {
           const state = prior ?? { stillS: 0 };
-          stance = retryLoadedHeading(state, stance, robot.task.toleranceM, f === 1 ? fleet.read(robot.id) : null, dt);
+          stance = retryLoadedHeading(state, nominalStance, robot.task.toleranceM, reading, dt);
           this.loadedHeading.set(robot.id, state);
         } else this.loadedHeading.delete(robot.id);
+        if (robot.payload?.mass_kg) {
+          const resetState = this.loadedStanceReset.get(robot.id) ?? { stillS: 0, resets: 0 };
+          const waitS = this.loadedHeading.get(robot.id)?.aim || (
+            reading && Math.hypot(nominalStance[0] - reading.station[0], nominalStance[1] - reading.station[1]) <= robot.task.toleranceM &&
+            Math.abs(wrapAngle(nominalStance[2] - reading.yaw)) <= 2 * BIPED_PLACEMENT_YAW_RAD
+          ) ? 1.5 : 1;
+          if (shouldResetLoadedStance(resetState, nominalStance, robot.task.toleranceM, reading, dt, waitS)) {
+            this.loadedHeading.delete(robot.id);
+            stance = null;
+          }
+          this.loadedStanceReset.set(robot.id, resetState);
+        } else this.loadedStanceReset.delete(robot.id);
       }
       const turnToDock = robot.archetype_id === "quad-arm" && finalLeg && !dock
         ? quadTurnToDock(away, wrapAngle(robot.task!.dockYaw - robot.yaw_rad), [cmd?.cmdVx ?? 0, cmd?.cmdVy ?? 0, cmd?.cmdWz ?? 0])

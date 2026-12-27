@@ -7,7 +7,7 @@ import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, quadArmFolded, quadTurnToDock,
-  retryLoadedHeading, type LoadedHeading, type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
+  retryLoadedHeading, shouldResetLoadedStance, type LoadedHeading, type LoadedStanceReset, type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
 import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { clearDockTurn, KitchenWalkMap } from "./kitchen/meal_navigation";
@@ -621,6 +621,89 @@ test("a loaded heading retry requires continuous support, stays bounded and keep
     expect(aim[2]).toBeCloseTo(goal[2] - .017, 12);
     expect(goal[2]).toBe(Math.PI - .01);
     for (let i = 0; i < 60; i++) expect(observe({ ...r, yaw: goal[2] - .05 })).toBe(aim);
+  } finally {
+    world.dispose();
+  }
+});
+
+test("loaded wet-floor stance reset breaks widened arm-on yaw and 6-step dock deadlocks without disturbing board lowering", async () => {
+  const id = "optimus-01", dt = 1 / 30;
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  try {
+    world.sync([{ id, archetype: "optimus", x: 0, y: 0, yaw: 0 }], []);
+    for (let i = 0; i < 90; i++) world.step(dt);
+    const r = world.read(id)!;
+    const goal: Vec3 = [r.station[0], r.station[1], Math.PI / 2];
+
+    // Exact Linux D2 sink stall geometry: d = 17.2 mm <= 20 mm, yawErr = +69.2 mrad (outside
+    // TASK_DOCK_YAW_RAD = 35 mrad and retryLoadedHeading's 60 mrad cap, inside control.rs's 150 mrad hold).
+    const linuxYawStall: WorldRobotReading = {
+      ...r,
+      station: [goal[0] + 0.0168, goal[1] - 0.0036],
+      yaw: goal[2] + 0.0692,
+    };
+    const state: LoadedStanceReset = { stillS: 0, resets: 0 };
+    const liftedFeet = r.controller.feet.map((f, i) => i ? f : { ...f, fz: 0 });
+    const swingingFeet = r.controller.feet.map((f, i) => i ? f : { ...f, plan: [0, 0, 0] as [number, number, number] });
+    for (const invalid of [
+      null,
+      { ...linuxYawStall, fallen: true },
+      { ...linuxYawStall, vxBody: 0.03 },
+      { ...linuxYawStall, yawRate: 0.06 },
+      { ...linuxYawStall, controller: { ...r.controller, feet: liftedFeet } },
+      { ...linuxYawStall, controller: { ...r.controller, feet: swingingFeet } },
+      { ...linuxYawStall, station: [goal[0] + 0.26, goal[1]] as [number, number] },
+      { ...linuxYawStall, yaw: goal[2] + 0.26 },
+      { ...r, station: [goal[0], goal[1]] as [number, number], yaw: goal[2] },
+    ]) {
+      for (let i = 0; i < 29; i++) expect(shouldResetLoadedStance(state, goal, 0.020, linuxYawStall, dt)).toBe(false);
+      expect(shouldResetLoadedStance(state, goal, 0.020, invalid, dt)).toBe(false);
+      expect(state.stillS).toBe(0);
+    }
+    // Changing stepsTaken mid-wait resets the timer (robot is actively stepping).
+    const afterStep: WorldRobotReading = {
+      ...linuxYawStall,
+      controller: { ...r.controller, stepsTaken: r.controller.stepsTaken + 1 },
+    };
+    for (let i = 0; i < 20; i++) expect(shouldResetLoadedStance(state, goal, 0.020, linuxYawStall, dt)).toBe(false);
+    expect(shouldResetLoadedStance(state, goal, 0.020, afterStep, dt)).toBe(false);
+    expect(state.stillS).toBe(0);
+
+    // 1.0 s of quiet planted support at +69.2 mrad triggers reset #1 without mutating goal.
+    for (let i = 0; i < 29; i++) expect(shouldResetLoadedStance(state, goal, 0.020, afterStep, dt)).toBe(false);
+    expect(shouldResetLoadedStance(state, goal, 0.020, afterStep, dt)).toBe(true);
+    expect(state.resets).toBe(1);
+    expect(state.stillS).toBe(0);
+
+    // 28.4 mm position deadlock (after 6-step cap) triggers reset #2 after 1.0 s.
+    const posStall: WorldRobotReading = { ...afterStep, station: [goal[0] - 0.0206, goal[1] + 0.0196], yaw: goal[2] };
+    for (let i = 0; i < 29; i++) expect(shouldResetLoadedStance(state, goal, 0.020, posStall, dt)).toBe(false);
+    expect(shouldResetLoadedStance(state, goal, 0.020, posStall, dt)).toBe(true);
+    expect(state.resets).toBe(2);
+
+    // Unsettled (`standing: false`, e.g. yaw_left >= 0.006 after 6-step cap) waits full 1.5 s (> 0.4 s sink time).
+    const unsettledStall: WorldRobotReading = { ...afterStep, controller: { ...afterStep.controller, standing: false } };
+    for (let i = 0; i < 44; i++) expect(shouldResetLoadedStance(state, goal, 0.020, unsettledStall, dt)).toBe(false);
+    expect(shouldResetLoadedStance(state, goal, 0.020, unsettledStall, dt)).toBe(true);
+    expect(state.resets).toBe(3);
+
+    // Hard 3-reset cap prevents infinite retries on an obstructed dock.
+    for (let i = 0; i < 90; i++) expect(shouldResetLoadedStance(state, goal, 0.020, afterStep, dt)).toBe(false);
+
+    // Tight 8 mm board dock: once entered (`docked = true`), drifting to 12 mm with valid yaw/standing
+    // stays inside the 20 mm boardDockHeld lowering band and does NOT reset the stance.
+    const boardState: LoadedStanceReset = { stillS: 0, resets: 0 };
+    const enteredBoard: WorldRobotReading = { ...r, station: [goal[0] + 0.004, goal[1]], yaw: goal[2] };
+    expect(shouldResetLoadedStance(boardState, goal, 0.008, enteredBoard, dt)).toBe(false);
+    expect(boardState.docked).toBe(true);
+    const loweringDrift: WorldRobotReading = { ...r, station: [goal[0] + 0.012, goal[1]], yaw: goal[2] + 0.010 };
+    for (let i = 0; i < 90; i++) expect(shouldResetLoadedStance(boardState, goal, 0.008, loweringDrift, dt)).toBe(false);
+    expect(boardState.resets).toBe(0);
+    // Leaving the 20 mm band or exceeding 35 mrad yaw on the board DOES trigger a reset.
+    const boardYawSlip: WorldRobotReading = { ...loweringDrift, yaw: goal[2] + 0.050 };
+    for (let i = 0; i < 29; i++) expect(shouldResetLoadedStance(boardState, goal, 0.008, boardYawSlip, dt)).toBe(false);
+    expect(shouldResetLoadedStance(boardState, goal, 0.008, boardYawSlip, dt)).toBe(true);
+    expect(boardState.resets).toBe(1);
   } finally {
     world.dispose();
   }

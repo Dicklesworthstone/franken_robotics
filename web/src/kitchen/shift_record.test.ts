@@ -232,6 +232,35 @@ test("QP failures and the world's counters accumulate across world rebuilds", ()
   expect(r.builds).toBe(2);
 });
 
+test("world diagnostic counters survive empty-roster teardown without wiping or double-counting on respawn", () => {
+  const world = new ScriptedWorld(), rec = new WorldShiftRecorder(world);
+  world.readings.set("g1-01", reading(0.75));
+  world.counters = { splits: 4, culled: 9, narrowphaseErrors: 2 };
+  rec.observe(0, 0, robots, () => "board");
+
+  // WorldFleet.sync([], []) frees the native world without incrementing builds, resetting diagnostics to zero.
+  world.readings.clear();
+  world.counters = { splits: 0, culled: 0, narrowphaseErrors: 0 };
+  rec.observe(1, 0.1, [], () => null);
+  rec.observe(2, 0.2, [], () => null);
+  const empty = rec.report();
+  expect(empty.splitSubsteps).toEqual({ total: 4, firstTick: 0, lastTick: 0 });
+  expect(empty.contactsCulled).toEqual({ total: 9, firstTick: 0, lastTick: 0 });
+  expect(empty.narrowphaseErrors).toEqual({ total: 2, firstTick: 0, lastTick: 0 });
+  expect(empty.builds).toBe(1);
+
+  // Subsequent respawn increments builds and must add only the new build's diagnostics, never double-counting build 1.
+  world.builds = 2;
+  world.readings.set("g1-01", reading(0.75));
+  world.counters = { splits: 1, culled: 0, narrowphaseErrors: 3 };
+  rec.observe(3, 0.3, robots, () => "wash");
+  const respawned = rec.report();
+  expect(respawned.splitSubsteps).toEqual({ total: 5, firstTick: 0, lastTick: 3 });
+  expect(respawned.contactsCulled).toEqual({ total: 9, firstTick: 0, lastTick: 0 });
+  expect(respawned.narrowphaseErrors).toEqual({ total: 5, firstTick: 0, lastTick: 3 });
+  expect(respawned.builds).toBe(2);
+});
+
 function contact(a: string, b: string): ContactPoint {
   return { a: { agent: a, shape: 0 }, b: { agent: b, shape: 0 }, toi: 0.5, pass: 0, point: [0, 0, 0], normal: [0, 0, 1], gap_m: 0.001 };
 }

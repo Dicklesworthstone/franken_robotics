@@ -432,8 +432,20 @@ export class WorldFleet implements WorldPhysics {
   }
 
   retire(id: string) {
-    // The next sync must rebuild even if the same ID and model return before a tick.
-    if (this.members.delete(id)) this.key = "";
+    // Flush active stances and current-build motor duty before dropping the member,
+    // and force the next sync to rebuild even if the same ID and model return before a tick.
+    const m = this.members.get(id);
+    if (!m) return;
+    for (const s of m.stances) this.stanceSink?.(m.id, m.archetype, s);
+    m.stances = [];
+    if (this.options.drivetrains && this.world) {
+      this.completedDrives.push({
+        id: m.id, archetype: m.archetype, build: this.builds,
+        motors: decodeMotorDuty(this.world.motor_names!(m.id), this.world.motor_duty!(m.id)),
+      });
+    }
+    this.members.delete(id);
+    this.key = "";
   }
 
   /** A robot's joints, by figure link name. */

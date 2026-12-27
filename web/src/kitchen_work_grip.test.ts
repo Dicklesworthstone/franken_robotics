@@ -5,7 +5,7 @@ import { addPack, solid } from "./figures/three-kit";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
-import { bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
+import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint } from "./kitchen/spatial_contacts";
 
 function fixture(kind: string) {
   const fleet = new CommissaryFleetController(), id = fleet.robots[0]!.id;
@@ -489,4 +489,99 @@ test("rolling back an open-first release step clears the lazy letGo anchor so ba
   const clean = runCase(false);
   const afterRollback = runCase(true);
   expect(afterRollback.distanceTo(clean)).toBeLessThan(1e-6);
+});
+
+test("restoring a chest-held work grip honors both rollback to gait and accepted release", () => {
+  const { id, cad, sync, shoulderTarget } = fixture("optimus");
+  const target = shoulderTarget("left", 0.34, -0.16);
+  const before = cad.saveWorkGrip(id)!;
+  expect(before.waistYaw).toBeUndefined();
+
+  // Rolling back a holdChest proposal to a non-held snapshot must drop chestHeld and restore gait waist yaw.
+  cad.setWorkTarget(id, target, 0.024, 1 / 30, undefined, { holdChest: true, chestTurn: 0.15 });
+  const held = cad.saveWorkGrip(id)!;
+  expect(held.waistYaw).toBeDefined();
+  expect(cad.restoreWorkGrip(id, before, 0, held)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.waistYaw).toBeUndefined();
+  // A subsequent non-holdChest step must not inherit a leaked chestHeld = true.
+  sync();
+  cad.setWorkTarget(id, target, 0.024, 1 / 30);
+  expect(cad.saveWorkGrip(id)!.waistYaw).toBeUndefined();
+
+  // Accepting a release (fraction = 1, proposed.waistYaw === undefined) must clear chestHeld.
+  cad.setWorkTarget(id, null);
+  sync();
+  cad.setWorkTarget(id, target, 0.024, 1 / 30, undefined, { holdChest: true, chestTurn: 0.15 });
+  const carrying = cad.saveWorkGrip(id)!;
+  expect(carrying.waistYaw).toBeDefined();
+  cad.setWorkTarget(id, null);
+  const released = cad.saveWorkGrip(id)!;
+  expect(released.waistYaw).toBeUndefined();
+  expect(cad.restoreWorkGrip(id, carrying, 0, released)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.waistYaw).toBeDefined();
+  expect(cad.restoreWorkGrip(id, carrying, 1, released)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.waistYaw).toBeUndefined();
+  sync();
+  cad.setWorkTarget(id, target, 0.024, 1 / 30);
+  expect(cad.saveWorkGrip(id)!.waistYaw).toBeUndefined();
+  cad.sync([], id, null, false);
+});
+
+test("contact refit preserves freeClearMask so a clearing non-working hand returns to gait instead of pinning activeMask", () => {
+  const { id, cad, sync, posed, shoulderTarget, reach } = fixture("optimus");
+  const leftTarget = shoulderTarget("left", 0.34, -0.16);
+  reach(leftTarget, 0.024);
+  const before = cad.saveWorkGrip(id)!;
+  expect(before.hand).toBe(1);
+  expect(before.activeMask).toBe(2);
+  expect(before.freeClearMask).toBe(0);
+
+  // Synthesize a rigid fixture touch on the non-working right forearm so clearFreeHandContacts pulls it clear.
+  const rightPos = posed("right.forearm.roll").node.getWorldPosition(new Vector3());
+  const rightHit: ContactPoint = {
+    a: { agent: id, link: "right.forearm.roll", shape: 0 },
+    b: { fixture: "fx_counter_1", shape: 0 },
+    toi: 0,
+    pass: 0,
+    point: [rightPos.x, -rightPos.z, rightPos.y],
+    normal: [0, 0, 1],
+    gap_m: 0.001,
+  };
+  cad.clearFreeHandContacts(id, [rightHit], 1 / 30);
+  const cleared = cad.saveWorkGrip(id)!;
+  expect(cleared.activeMask).toBe(3);
+  expect(cleared.freeClearMask).toBe(1);
+  expect(cleared.angles[0]).not.toEqual(before.angles[0]);
+
+  // Contact refit replays restore(prior, 0, proposed) followed by restore(prior, 1, proposed).
+  expect(cad.restoreWorkGrip(id, before, 0, cleared)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.activeMask).toBe(2);
+  expect(cad.saveWorkGrip(id)!.freeClearMask).toBe(0);
+  expect(cad.restoreWorkGrip(id, before, 1, cleared)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.activeMask).toBe(3);
+  expect(cad.saveWorkGrip(id)!.freeClearMask).toBe(1);
+
+  // Once the fixture contact is gone, the free right arm returns to gait and drops back out of activeMask.
+  for (let i = 0; i < 40; i++) cad.clearFreeHandContacts(id, undefined, 0.15);
+  expect(cad.saveWorkGrip(id)!.activeMask).toBe(2);
+  expect(cad.saveWorkGrip(id)!.freeClearMask).toBe(0);
+
+  // Rolling back from a new working target to a free-only snapshot must not promote the free hand into workingMask.
+  cad.setWorkTarget(id, null);
+  sync();
+  cad.observeWorkContacts(id, [rightHit]);
+  cad.setWorkTarget(id, null, 0.024, 1 / 30, undefined, { returnToGait: true });
+  const freeOnly = cad.saveWorkGrip(id)!;
+  expect(freeOnly.activeMask).toBe(1);
+  expect(freeOnly.freeClearMask).toBe(1);
+  cad.observeWorkContacts(id, []);
+  cad.setWorkTarget(id, leftTarget, 0.024, 1 / 30);
+  const proposed = cad.saveWorkGrip(id)!;
+  expect(cad.restoreWorkGrip(id, freeOnly, 0, proposed)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.activeMask).toBe(1);
+  expect(cad.saveWorkGrip(id)!.freeClearMask).toBe(1);
+  for (let i = 0; i < 40; i++) cad.clearFreeHandContacts(id, undefined, 0.15);
+  expect(cad.saveWorkGrip(id)!.activeMask).toBe(0);
+  expect(cad.saveWorkGrip(id)!.freeClearMask).toBe(0);
+  cad.sync([], id, null, false);
 });

@@ -1254,7 +1254,7 @@ export class MealTraffic {
         handled.add(t.agent.id);
         handled.add(by.agent.id);
         if (this.giveWay(by, t, "yield", `${t.agent.id} cannot get clear`)) {
-          this.replan(t, `${by.agent.id} gives way`);
+          this.clearToRest(t, `${by.agent.id} gives way`);
           return;
         }
       }
@@ -1360,6 +1360,12 @@ export class MealTraffic {
     return false;
   }
 
+  private clearToRest(t: Track, reason: string, settle = true) {
+    if (!this.replan(t, reason, settle) && !t.goal) {
+      this.setPlan(t, "go", [t.agent.position], null, reason);
+    }
+  }
+
   private release(t: Track) {
     const plan = t.plan!;
     const w = plan.waitFor ? this.tracks.get(plan.waitFor) : undefined;
@@ -1370,7 +1376,7 @@ export class MealTraffic {
       const pausedForUs = w?.plan?.waitFor === t.agent.id &&
         (w.plan.state === "hold" || (w.plan.state === "queue" && w.agent.activity !== "idle"));
       if (!expired && w && (pausedForUs || (this.moving(w) && this.corridorCrosses(w, t)))) return;
-      this.replan(t, w ? `${w.agent.id} passed` : "clear");
+      this.clearToRest(t, w ? `${w.agent.id} passed` : "clear");
       return;
     }
     // Waiting on someone stepping aside or clearing a contact: until they are clear.
@@ -1386,7 +1392,7 @@ export class MealTraffic {
     }
     // Queueing: until the goal is clear to stand on.
     if (plan.state === "queue" && !expired && t.goal && !this.standable(t, t.goal, this.routeZones(t).firm)) return;
-    this.replan(t, plan.state === "queue" ? "station free" : "way clear", true);
+    this.clearToRest(t, plan.state === "queue" ? "station free" : "way clear", true);
   }
 
   /**

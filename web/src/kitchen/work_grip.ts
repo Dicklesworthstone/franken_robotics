@@ -36,6 +36,7 @@ export interface WorkGripSnapshot {
   readonly rig: symbol;
   readonly hand: number;
   readonly activeMask: number;
+  readonly freeClearMask?: number;
   readonly angles: readonly (readonly number[])[];
   readonly waistPitch?: number;
   readonly waistYaw?: number;
@@ -452,7 +453,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     active: () => activeMask !== 0,
     meets,
     save(): WorkGripSnapshot {
-      return { rig, hand: hands.indexOf(hand), activeMask, angles: hands.map(h => h.all.map(d => d.angle)),
+      return { rig, hand: hands.indexOf(hand), activeMask, freeClearMask, angles: hands.map(h => h.all.map(d => d.angle)),
         waistPitch: trunk?.angle, waistYaw: chestHeld ? chest?.angle : undefined, carryAttitude: carryAttitude?.toArray(),
         letGo: letGo ? { centre: letGo.centre.toArray(), across: letGo.across.toArray() } : undefined };
     },
@@ -460,9 +461,14 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       if (prior.rig !== rig || (proposed && proposed.rig !== rig) || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return false;
       const endMask = proposed?.activeMask ?? activeMask;
       const endHand = proposed?.hand ?? hands.indexOf(hand);
+      const priorFree = (prior.freeClearMask ?? 0) & prior.activeMask;
+      const endFree = (proposed ? (proposed.freeClearMask ?? 0) : freeClearMask) & endMask;
+      const workingPrior = prior.activeMask & ~priorFree;
+      const workingEnd = endMask & ~endFree;
       hand = hands[fraction === 0 || !endMask ? prior.hand : endHand]!;
       activeMask = fraction === 0 ? prior.activeMask : fraction === 1 ? endMask : endMask | prior.activeMask;
-      freeClearMask &= activeMask;
+      const workingNext = fraction === 0 ? workingPrior : fraction === 1 ? workingEnd : workingPrior | workingEnd;
+      freeClearMask = activeMask & ~workingNext;
       if (fraction === 0 || proposed) {
         const attitude = (fraction === 0 ? prior : proposed)?.carryAttitude;
         carryAttitude = attitude ? (carryAttitude ?? new Quaternion()).fromArray(attitude) : undefined;
@@ -479,8 +485,9 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         // A snapshot without a chest turn was taken with the chest the gait's: from or to it, the turn is the gait's.
         const gaitTurn = motorAngle(chest, chest.gait);
         const from = prior.waistYaw, to = proposed ? proposed.waistYaw : chestHeld ? chest.angle : undefined;
-        if (from === undefined && to === undefined) {
-          if (chestHeld) {
+        const hold = fraction === 0 ? from !== undefined : fraction === 1 ? to !== undefined : from !== undefined || to !== undefined;
+        if (!hold) {
+          if (chestHeld || from !== undefined || to !== undefined) {
             chest.posed.node.quaternion.copy(chest.gait);
             chest.angle = gaitTurn;
           }

@@ -422,6 +422,9 @@ export class WorldShiftRecorder {
     const d = this.world.diagnostics();
     const now = { splits: d.splits, culled: d.culled, narrowphaseErrors: d.narrowphaseErrors };
     for (const key of ["splits", "culled", "narrowphaseErrors"] as const) {
+      // Tearing down the last legged robot frees the native world without incrementing `builds`,
+      // resetting diagnostics to zero; fold the previous build's count into worldBase first.
+      if (now[key] < this.worldLast[key]) this.worldBase[key] += this.worldLast[key];
       const total = this.worldBase[key] + now[key], counter = this[key];
       if (total > counter.total) {
         counter.firstTick ??= tick;

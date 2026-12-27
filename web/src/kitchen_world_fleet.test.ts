@@ -1901,3 +1901,79 @@ test("WorldWorkerFleet and world_worker ignore non-finite step durations without
     raw.terminate();
   }
 }, 30_000);
+
+test("retire flushes active stances and current-build motor duty before dropping a member", async () => {
+  const b = await bindings();
+  const models = worldRobotModels();
+  const g1 = { id: "g", archetype: "g1", x: 1, y: 1, yaw: 0, spawnSeq: 1 };
+
+  // Active foot stances must reach stanceSink when a robot is retired before sync rebuilds or empties the roster.
+  if (b.KitchenWorld.prototype.take_stances) {
+    const flushed: Array<{ id: string; archetype: string; durationS: number }> = [];
+    const fleet = new WorldFleet(
+      b, models, null, { slipReadback: true }, undefined,
+      (id, archetype, s) => flushed.push({ id, archetype, durationS: s.durationS }),
+    );
+    try {
+      fleet.sync([g1], []);
+      fleet.step(1 / 30);
+      expect(fleet.read(g1.id)?.slip?.stances ?? 0).toBeGreaterThan(0);
+      const beforeRetire = flushed.length;
+      fleet.retire(g1.id);
+      expect(flushed.length).toBeGreaterThan(beforeRetire);
+      expect(flushed.slice(beforeRetire).every((e) => e.id === g1.id && e.archetype === "g1")).toBe(true);
+      const afterRetire = flushed.length;
+      // Retiring twice or syncing an empty roster afterwards must not flush the same stances again.
+      fleet.retire(g1.id);
+      fleet.sync([], []);
+      expect(flushed.length).toBe(afterRetire);
+    } finally {
+      fleet.dispose();
+    }
+  }
+
+  // Current-build motor duty must be preserved in completedDrives across retire() without duplication.
+  if (candidate || b.KitchenWorld.prototype.install_drivetrains) {
+    const fleet = new WorldFleet(b, models, null, { drivetrains: true });
+    try {
+      fleet.sync([g1], []);
+      fleet.command(g1.id, 0.3, 0, 0);
+      for (let i = 0; i < 6; i++) fleet.step(1 / 30);
+      const beforeRetire = fleet.motorDuty();
+      expect(beforeRetire).toHaveLength(1);
+      expect(beforeRetire[0]!.id).toBe(g1.id);
+      fleet.retire(g1.id);
+      expect(fleet.motorDuty()).toEqual(beforeRetire);
+      fleet.retire(g1.id);
+      fleet.sync([], []);
+      expect(fleet.motorDuty()).toEqual(beforeRetire);
+    } finally {
+      fleet.dispose();
+    }
+  } else {
+    // Exercise the same retire() path against a wrapped KitchenWorld even on a legacy module without drivetrains.
+    const row = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 42.5, 43.0, 0.1, 0.2]);
+    const wrapped: KitchenWorldBindings = {
+      KitchenWorld: class extends b.KitchenWorld {
+        install_drivetrains() {}
+        motor_names() { return "left_hip"; }
+        motor_duty() { return row; }
+      },
+    };
+    const fleet = new WorldFleet(wrapped, models, null, { drivetrains: true });
+    try {
+      fleet.sync([g1], []);
+      fleet.step(1 / 30);
+      const beforeRetire = fleet.motorDuty();
+      expect(beforeRetire).toHaveLength(1);
+      expect(beforeRetire[0]!.motors[0]!.windingC).toBeCloseTo(42.5, 9);
+      fleet.retire(g1.id);
+      expect(fleet.motorDuty()).toEqual(beforeRetire);
+      fleet.retire(g1.id);
+      fleet.sync([], []);
+      expect(fleet.motorDuty()).toEqual(beforeRetire);
+    } finally {
+      fleet.dispose();
+    }
+  }
+}, 30_000);

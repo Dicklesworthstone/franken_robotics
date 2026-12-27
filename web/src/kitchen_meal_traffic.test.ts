@@ -2676,4 +2676,44 @@ describe('meal traffic decisions with a robot', () => {
     expect(snap.vegetableTransfer?.spilledTotalKg).toBe(0);
     expect(snap.vegetableTransfer?.wrench?.refusedSteps).toBe(0);
   }, 420000);
+
+  test('a goal-less idle bystander returns to movable rest after making way instead of staying permanently firm', () => {
+    const map = walkMap();
+    const traffic = new MealTraffic(map, room.room_width_m, room.room_depth_m);
+    const startA: FloorPoint = [7.1, 13.6];
+    const bystanderPos: FloorPoint = [6.2, 13.6];
+    expect(map.clear(startA, bystanderPos)).toBe(true);
+
+    const mover1 = robotAgent('g1-01', 'g1', startA[0], startA[1], Math.PI, 'crossing');
+    // Never call traffic.plan() on bystander: it has no goal of its own.
+    const bystander = robotAgent('optimus-01', 'optimus', bystanderPos[0], bystanderPos[1], 0, 'idle');
+    traffic.observe(0, [mover1, bystander]);
+    traffic.plan(mover1.id, mover1.position, bystanderPos);
+    traffic.observe(0.2, [mover1, bystander]);
+
+    const initial = traffic.current(bystander.id);
+    expect(initial?.state).toBe('make-way');
+    expect(initial?.waitFor).toBe(mover1.id);
+
+    // Bystander reaches its bay and mover1 leaves the floor: release() must clear make-way back to go/rest.
+    const bay = initial!.route.at(-1)!;
+    const bystanderAtBay = robotAgent(bystander.id, 'optimus', bay[0], bay[1], initial!.facing ?? 0, 'idle');
+    traffic.forget(mover1.id);
+    traffic.observe(0.2, [bystanderAtBay]);
+
+    const rested = traffic.current(bystander.id);
+    expect(rested?.state).toBe('go');
+    expect(rested?.waitFor).toBeNull();
+
+    // Because bystander is no longer stuck in givingWay(), a second mover targeting its new bay can make it step aside.
+    const mover2 = robotAgent('quad-arm-01', 'quad-arm', startA[0], startA[1], Math.PI, 'crossing');
+    traffic.observe(0.2, [mover2, bystanderAtBay]);
+    const secondPlan = traffic.plan(mover2.id, mover2.position, bay);
+    traffic.observe(0.2, [mover2, bystanderAtBay]);
+
+    expect(secondPlan.state).not.toBe('queue');
+    const secondGiveWay = traffic.current(bystander.id);
+    expect(secondGiveWay?.state).toBe('make-way');
+    expect(secondGiveWay?.waitFor).toBe(mover2.id);
+  });
 });

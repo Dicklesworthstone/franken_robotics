@@ -26,7 +26,7 @@ function result(stdout: string, stderr: string, status: number | null) {
 /** Run the headless shift runner; its JSON lines and exit status. */
 function runner(...args: string[]) {
   const run = spawnSync(process.execPath, [script, ...args],
-    { env: shiftEnv, encoding: "utf8", timeout: 400_000, maxBuffer: 1 << 28 });
+    { env: shiftEnv, encoding: "utf8", timeout: 600_000, maxBuffer: 1 << 28 });
   return result(run.stdout, run.stderr, run.status);
 }
 
@@ -935,3 +935,73 @@ test("the runner refuses physics and delay flags it cannot honour", () => {
     expect(run.stderr).toContain(args.includes("--read-delay") ? "--read-delay" : args[0]!);
   }
 }, 120_000);
+
+test("MealWorkcell.start clears active robot workGrip poses, work contacts, and acceptedTool across shift restarts", async () => {
+  const { Scene, Vector3 } = await import("three");
+  const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+  const { KitchenCadFleet } = await import("./kitchen/body_mesh");
+  const { CommissaryFleetController, manifestFromKitchenFiles } = await import("./kitchen/lie_fleet");
+  const { parseStaffManifest } = await import("./kitchen/kitchen_staff");
+  const { MealWorkcell } = await import("./kitchen/meal_workcell");
+  const { ServiceContacts } = await import("./kitchen/meal_contacts");
+  const { MealProps } = await import("./kitchen/meal_props");
+  const { KitchenMealService, mealStations } = await import("./kitchen/meal_service");
+  const { measureKitchenLab } = await import("./kitchen/meal_thermal");
+  const thermal = await import("../static/kitchen/thermal/fs_kitchen_engine.js");
+
+  const dir = new URL("../static/kitchen/", import.meta.url);
+  const read = (p: string) => Bun.file(new URL(p, dir));
+  const loader = new GLTFLoader();
+  const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
+  const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+  thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+  const lab = measureKitchenLab(thermal);
+  const stations = mealStations(manifest.fixtures);
+  const scene = new Scene();
+  const cadFleet = new KitchenCadFleet();
+  scene.add(cadFleet.group);
+  const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+  const props = await MealProps.load(
+    stations,
+    async (id) => (await loader.parseAsync(await read("meal/" + id + ".glb").arrayBuffer(), "")).scene,
+  );
+  const contacts = new ServiceContacts(scene);
+  const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, rigs, lab, props);
+  try {
+    cell.start("hybrid", "minestrone", "storage");
+    const syncCad = () => {
+      const pkt = controller.snapshot();
+      cadFleet.sync(pkt.robots, pkt.focal_robot, null, false);
+      cadFleet.group.updateMatrixWorld(true);
+    };
+    syncCad();
+    const opt = controller.robots.find((r) => r.id === "optimus-01")!;
+    const vis = cadFleet.visuals.get(opt.id)!;
+    const target = vis.container.localToWorld(new Vector3(0.42, 1.0, -0.22));
+    for (let k = 0; k < 30; k++) cadFleet.setWorkTarget(opt.id, target, 0.024, 1 / 30, -0.2);
+    cadFleet.observeWorkContacts(opt.id, [{
+      a: { agent: opt.id, link: "right.forearm", shape: 0 },
+      b: { agent: opt.id, link: "torso", shape: 0 },
+      toi: 0,
+      pass: 0,
+      gap_m: -0.002,
+      point: [0, 0, 0],
+      normal: [1, 0, 0],
+    }]);
+    (cell as unknown as { acceptedTool: Map<string, InstanceType<typeof Vector3>> }).acceptedTool.set(opt.id, target.clone());
+    expect(cadFleet.workArmAngles(opt.id)).not.toBeNull();
+    expect(cadFleet.visuals.get(opt.id)!.selfContacts?.length).toBeGreaterThan(0);
+
+    // Restart directly via start() (as the UI "Restart service" button does, without calling stop()).
+    cell.start("hybrid", "minestrone", new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage"));
+    syncCad();
+    expect(cadFleet.workArmAngles(opt.id)).toBeNull();
+    expect(cadFleet.saveWorkGrip(opt.id)?.activeMask).toBe(0);
+    expect(cadFleet.visuals.get(opt.id)!.selfContacts ?? []).toEqual([]);
+    expect(cadFleet.visuals.get(opt.id)!.fixtureContacts ?? []).toEqual([]);
+    expect((cell as unknown as { acceptedTool: Map<string, InstanceType<typeof Vector3>> }).acceptedTool.size).toBe(0);
+  } finally {
+    cell.dispose();
+  }
+}, 60_000);

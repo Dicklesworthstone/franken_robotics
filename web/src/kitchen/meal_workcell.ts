@@ -442,6 +442,11 @@ export class MealWorkcell {
       throw new Error("The prep handoff needs a receiving-door waypoint");
     }
     this.options.controller.setMotionAcceptance(null);
+    for (const id of this.options.cadFleet.visuals.keys()) {
+      this.options.cadFleet.setWorkTarget(id, null);
+      this.options.cadFleet.observeWorkContacts(id, []);
+    }
+    this.acceptedTool.clear();
     const crew = mealCrews[mode];
     this.options.controller.startServiceShift(crew.fleet === "none" ? "human" : "hybrid");
     if (crew.fleet === "mobile") {
@@ -589,8 +594,10 @@ export class MealWorkcell {
       if (r.archetype_id === "quad-arm" || r.archetype_id === "optimus") this.options.controller.setLegContactRelief(r.id, undefined);
       this.options.controller.setWorldCoastUnwind(r.id, undefined);
       this.options.cadFleet.setWorkTarget(r.id, null);
+      this.options.cadFleet.observeWorkContacts(r.id, []);
     }
     this.batch = null;
+    this.acceptedTool.clear();
     this.blockedProduceLinks.clear();
     this.manualDispatches.clear();
     this.pending = [];
@@ -1600,7 +1607,7 @@ export class MealWorkcell {
         const from = motion.exit;
         const advanced = Math.hypot(from[0] - x, from[1] - y);
         if (advanced < sweep.radius - 1e-6) {
-          const d = Math.min(sweep.radius, advanced + .18);
+          const d = sweep.radius - advanced <= .22 ? sweep.radius : advanced + .18;
           const next: FloorPoint = [x + d * Math.cos(heading), y + d * Math.sin(heading)];
           if (!sweep.maps.some(map => map.clear(from, next))) return true;
           motion.exit = next;
@@ -1613,6 +1620,7 @@ export class MealWorkcell {
         // Undo the lifted shoulder compensation while still planted at the clear
         // placement dock so the tray does not drop during the first walking stride.
         if (motion.liftGrip) {
+          if (!motion.sinkLowered && Math.hypot(stance.vxBody, stance.vyBody) > 0.03) return true;
           motion.sinkLowered = true;
           return true;
         }
@@ -4366,7 +4374,7 @@ export class MealWorkcell {
             if (now && now.rig === lift.rig && now.hand === lift.hand) {
               // Straighten the sink-reach forward waist lean (-0.22 rad) to the upright
               // carry posture (-0.05 rad) while still planted clear of the drainboard so
-              // the loaded torso CoM sits over the feet before corridor walking begins.
+              // the loaded torso CoM sits over the feet as corridor acceleration begins.
               const targetWaist = withdraw.sinkLowered && a.id === "board" && withdraw.source === "sink"
                 ? Math.max(lift.waistPitch ?? 0, -0.05)
                 : lift.waistPitch;

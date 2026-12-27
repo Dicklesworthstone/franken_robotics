@@ -982,7 +982,7 @@ test("the loaded cook resumes the clear aisle after the G1 gives way without tur
   batch.lots.produce.kg = 0;
   props.vegetablePour.stockEmpty();
   cell["observeTraffic"](1 / 6, packet);
-  expect(cell["traffic"]!["tracks"].get(id)!.agent.carrying_kg).toBeCloseTo(2.46741348, 7);
+  expect(cell["traffic"]!["tracks"].get(id)!.agent.carrying_kg).toBeCloseTo(2.47016312, 7);
   cell.dispose();
 }, 45_000);
 

@@ -733,6 +733,65 @@ for (const slip of [false, true]) test(slip
   }
 }, 60_000);
 
+test("Optimus carries the washed tray from the wet sink to board support under 2-tick delayed readback", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  const id = "optimus-01", dt = 1 / 30, yaw = Math.PI / 2;
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  batch.assignments.set(id, {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"});
+  const floorZones = parseFloorZones("shift");
+  const world = new WorldFleet(bindings, worldRobotModels(), fixtures, {floorZones});
+  controller.useWorldPhysics(new DelayedWorldPhysics(world, 2));
+  controller.armPosture = worker => cadFleet.workArmAngles(worker);
+  cell.start(batch.mode, batch.menu, batch);
+  for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
+  const robot = controller.robots[0]!;
+  robot.pose = {t: [2.241005, 18.249083, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  robot.yaw_rad = yaw;
+  washedTrayAtSink(batch, cell, localProps, id);
+  let packet = controller.step(dt, idleCamera);
+  let heldTicks = 0, clearedDrainboard = false, minPivotYaw = Infinity;
+  try {
+    for (let tick = 0; tick < 180 * 30; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const reading = world.read(id);
+      if (!reading) throw new Error(`Missing delayed board delivery reading at tick ${packet.tick}`);
+      expect(reading.fallen).toBe(false);
+      const hit = reading.bumper;
+      if (hit.with === "static" && bumperContact(hit.forceN, hit.with)) {
+        throw new Error(`Delayed board delivery fixture strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
+      }
+      if (robot.mission_leg === "Face the board aisle") minPivotYaw = Math.min(minPivotYaw, reading.yaw);
+      const withdraw = cell["withdrawals"].get(id);
+      if (withdraw?.cleared) {
+        expect(withdraw.sinkLowered).toBe(false);
+        clearedDrainboard = true;
+      }
+      if (batch.lots.produce.holder === id) {
+        expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+        heldTicks++;
+      }
+      if (batch.completed.has("board")) break;
+    }
+    expect(clearedDrainboard).toBe(true);
+    expect(minPivotYaw).toBeGreaterThan(-0.25);
+    expect(heldTicks).toBeGreaterThan(2000);
+    expect(batch.completed.has("board")).toBe(true);
+    expect(batch.lots.produce).toMatchObject({at: "board", holder: null});
+    expect(contacts.supportsResting("produce", stations.board.fixture)).toBe(true);
+    expect(controller.worldFall).toBeNull();
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 240_000);
+
 for (const drift of [false, true]) test.each([30, 32])(
   `Optimus re-enters above the sink rim after returning to gait at %i Hz${drift ? " while recentering" : ""}`, async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");

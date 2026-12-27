@@ -114,7 +114,9 @@ interface Withdrawal {
   tuckLeft?: Vector3;
   opening?: boolean;
   sinkCorner?: FloorPoint;
+  sinkTurnedMid?: boolean;
   sinkLowered?: boolean;
+  sinkExitStance?: SinkStance;
   blockedSince?: number;
   retryAfter?: number;
   deliveryYaw?: number;
@@ -1588,24 +1590,38 @@ export class MealWorkcell {
         // Keep the feet on the withdrawal dock for the turn. The walking
         // controller drives forward even when the next aisle is side-on.
         const heading = motion.yaw - Math.PI / 2;
+        const midHeading = motion.yaw - Math.PI / 4;
         if (!motion.sinkCorner) {
           const [x, y] = motion.exit;
-          // The return aisle runs to the right of the drainboard.
+          // The return aisle runs to the right of the drainboard. Split the
+          // 90-degree loaded pivot into two 45-degree stance targets so delayed
+          // readback does not overspin into a self-collision.
           motion.sinkCorner = motion.exit;
           this.options.controller.setTaskPath(id, [[x, y, 0]], "Face the board aisle", {
-            yaw: heading, toleranceM, faceDockOnApproach: true,
+            yaw: midHeading, toleranceM, faceDockOnApproach: true,
           });
           return true;
         }
         // Walk the load clear of the corner on short placement steps
         // before accelerating into the aisle with the arm extended.
         const stance = this.options.controller.worldPhysics?.read(id);
-        if (!stance || stance.fallen || Math.cos(stance.yaw - heading) < Math.cos(.035)) return true;
+        if (!stance || stance.fallen) return true;
+        if (!motion.sinkTurnedMid) {
+          if (Math.cos(stance.yaw - midHeading) < Math.cos(.18) || Math.abs(stance.yawRate) > 0.35) return true;
+          motion.sinkTurnedMid = true;
+          const [x, y] = motion.sinkCorner;
+          this.options.controller.setTaskPath(id, [[x, y, 0]], "Face the board aisle", {
+            yaw: heading, toleranceM, faceDockOnApproach: true,
+          });
+          return true;
+        }
+        if (Math.cos(stance.yaw - heading) < Math.cos(.035)) return true;
         const sweep = this.loadedAisles.get(id);
         if (!sweep) return true;
         const [x, y] = motion.sinkCorner;
         const from = motion.exit;
         const advanced = Math.hypot(from[0] - x, from[1] - y);
+        if (advanced < 1e-6 && Math.abs(stance.yawRate) > 0.15) return true;
         if (advanced < sweep.radius - 1e-6) {
           const d = sweep.radius - advanced <= .22 ? sweep.radius : advanced + .18;
           const next: FloorPoint = [x + d * Math.cos(heading), y + d * Math.sin(heading)];
@@ -1620,10 +1636,16 @@ export class MealWorkcell {
         // Undo the lifted shoulder compensation while still planted at the clear
         // placement dock so the tray does not drop during the first walking stride.
         if (motion.liftGrip) {
-          if (!motion.sinkLowered && Math.hypot(stance.vxBody, stance.vyBody) > 0.03) return true;
+          const {feet} = stance.controller;
+          if (!motion.sinkLowered && (Math.hypot(stance.vxBody, stance.vyBody) > 0.03 ||
+              feet.length !== 2 || !feet.every(foot => foot.stance && foot.fz > 0 && foot.plan === null))) return true;
           motion.sinkLowered = true;
           return true;
         }
+        // Let the pelvis height settle out of the stand-controller rise before
+        // switching from placement to corridor walking.
+        motion.sinkExitStance = observeSinkStance(motion.sinkExitStance, stance.t[2], this.stepSeconds);
+        if (motion.sinkExitStance.stableS < 0.15) return true;
         // The fleet can counterbalance the load during placement only
         // with live readback. Otherwise wait for both feet to take weight
         // before switching from the placement target to a walking command.
@@ -1700,6 +1722,7 @@ export class MealWorkcell {
           }
         }
       }
+      motion.sinkLowered = false;
       motion.cleared = true;
       this.routes.delete(id);
       return false;
@@ -4294,9 +4317,14 @@ export class MealWorkcell {
         } else if (a.id === "board" && withdraw.loadUpInWrist) {
           // Allow the loaded stance to settle through the last 25 mm.
           // Further lean can move the feet off the dock. Ease the arm
-          // down in the same small increments as on the pasta grate.
+          // down in the same small increments as on the pasta grate, unless
+          // a rigid self-contact blocks pure pitch descent and needs
+          // setWorkTarget's selfContacts projection.
           const seat = this.props.seatDelta(this.batch!, a, new Vector3());
-          if (seat && seat.y >= -.025 && Math.hypot(seat.x, seat.z) < .035) {
+          const move = this.contacts.last?.agents.get(r.id);
+          const selfBlocked = Boolean(move && move.fraction < 0.05 &&
+            move.contacts.some(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id));
+          if (!selfBlocked && seat && seat.y >= -.025 && Math.hypot(seat.x, seat.z) < .035) {
             cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, -.0004);
             continue;
           }
@@ -4358,12 +4386,13 @@ export class MealWorkcell {
       }
       // Keep the settled pinch through the final chassis turn. Reaching for the pass
       // while still sideways can fold the loaded shoulder into the waist housing.
-      if (r.archetype_id === "optimus" && a?.phase === "deliver" && (withdraw?.cleared || withdraw?.sinkLowered) && carry &&
+      const loweringAtSink = Boolean(withdraw?.sinkLowered && !withdraw.cleared);
+      if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw && (withdraw.cleared || loweringAtSink) && carry &&
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
             a.id === "dry" && withdraw.source === "pantry" && (!withdraw.placingOnPass || withdraw.dryLifted) ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) &&
-          !(!withdraw?.sinkLowered && (this.options.controller.isTaskDocked(r.id) || boardDockHeld) && (a.id !== "dry" || separation < 0.15))) {
+          !(!loweringAtSink && (this.options.controller.isTaskDocked(r.id) || boardDockHeld) && (a.id !== "dry" || separation < 0.15))) {
         if (withdraw.loadUpInWrist) {
           // Once clear, undo the knee compensation without opening the hand.
           // Limit the whole move by its largest joint change at the loaded
@@ -4372,19 +4401,13 @@ export class MealWorkcell {
           if (lift) {
             const now = cad.saveWorkGrip(r.id);
             if (now && now.rig === lift.rig && now.hand === lift.hand) {
-              // Straighten the sink-reach forward waist lean (-0.22 rad) to the upright
-              // carry posture (-0.05 rad) while still planted clear of the drainboard so
-              // the loaded torso CoM sits over the feet as corridor acceleration begins.
-              const targetWaist = withdraw.sinkLowered && a.id === "board" && withdraw.source === "sink"
-                ? Math.max(lift.waistPitch ?? 0, -0.05)
-                : lift.waistPitch;
-              let angle = Math.abs((now.waistPitch ?? 0) - (targetWaist ?? 0));
+              let angle = Math.abs((now.waistPitch ?? 0) - (lift.waistPitch ?? 0));
               for (const [i, value] of now.angles[now.hand]!.entries()) {
                 angle = Math.max(angle, Math.abs(value - lift.angles[now.hand]![i]!));
               }
               if (angle > 1e-8) {
                 const angles = now.angles.map((v, i) => i === now.hand ? lift.angles[i]! : v);
-                const target = { ...now, angles, waistPitch: targetWaist };
+                const target = { ...now, angles, waistPitch: lift.waistPitch };
                 if (cad.restoreWorkGrip(r.id, now, Math.min(1, .35 * this.stepSeconds / angle), target)) continue;
               }
             }
@@ -5227,7 +5250,7 @@ export class MealWorkcell {
           }
         }
       }
-      const dryMove = (dryPantry || dryRange || hotelLift)
+      const dryMove = (dryPantry || dryRange || hotelLift || lowBoard)
         ? this.contacts.last?.agents.get(r.id) : undefined;
       const carrySelfContacts = dryMove && dryMove.fraction < 0.95
         ? dryMove.contacts.filter(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id)

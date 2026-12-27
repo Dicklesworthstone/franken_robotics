@@ -570,6 +570,9 @@ export class KitchenCadFleet {
 
   private disposeVisual(v: BuiltRobotVisual) {
     v.rigidInstances.dispose();
+    for (const { belt } of v.posed) {
+      if (belt) for (const mesh of belt.meshes) mesh.dispose();
+    }
     this.group.remove(v.container, v.desiredTriad, v.goalBeacon, v.routeRibbon);
     for (const g of v.disposables) g.dispose();
     v.routeRibbon.geometry.dispose();
@@ -605,6 +608,8 @@ export class KitchenCadFleet {
       if (!activeIds.has(id)) {
         this.disposeVisual(vis);
         this.visuals.delete(id);
+        this.lastSkidPos.delete(id);
+        this.lastImpactAt.delete(id);
       }
     }
 

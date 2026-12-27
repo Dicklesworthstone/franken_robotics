@@ -3460,3 +3460,114 @@ test('a dense column admits motion below the extraction hood and sees every repl
   expect(lifted.fraction).toBeLessThan(.54);
   expect(lifted.contacts.some(hit => hit.b.fixture === 'canopy' && hit.b.shape === 0)).toBe(true);
 });
+
+test('slide passes ignore internal self-contacts, preserve compliant/surface grips, and do not re-push stale wall gaps', () => {
+  const world = new SpatialContactWorld(); // default skin_m = 0.003, slideIterations = 2
+
+  // (a) Stationary two-link robot with touching links (gap = 0) must not rigidly teleport via slide pushout.
+  world.registerAgent({
+    id: 'bot',
+    kind: 'robot',
+    links: [
+      {id: 'a', shapes: [{kind: 'box', c: [0, 0, 0], half: [0.1, 0.1, 0.1]}]},
+      {id: 'b', shapes: [{kind: 'box', c: [0, 0, 0], half: [0.1, 0.1, 0.1]}]},
+    ],
+  });
+  const rootA = planarPose(0, 0, 0, 0.5), linkB = planarPose(0.2, 0, 0, 0.5);
+  world.setAgentPose('bot', rootA, {a: rootA, b: linkB});
+  const selfRes = world.resolve([{
+    id: 'bot',
+    root: {from: rootA, to: rootA},
+    links: {a: {from: rootA, to: rootA}, b: {from: linkB, to: linkB}},
+  }]).agents.get('bot')!;
+  expect(selfRes.slid).toBe(false);
+  expect(selfRes.slide).toEqual([0, 0, 0]);
+  expect(selfRes.root.p).toEqual(rootA.p);
+  world.removeAgent('bot');
+
+  // (b) Compliant pad pressed to -2 mm and surface-allowed contact at 0 mm must not be pushed off the fixture.
+  world.addFixture('handle', [{shape: {kind: 'box', c: [0.2, 0, 0.5], half: [0.1, 0.1, 0.1]}}]);
+  world.registerAgent({
+    id: 'pad',
+    kind: 'vessel',
+    planar: false,
+    links: [{id: 'tip', shapes: [{kind: 'box', c: [0, 0, 0], half: [0.1, 0.1, 0.1]}]}],
+  });
+  const unallow = world.allowCompliantContact({agent: 'pad', link: 'tip'}, {fixture: 'handle'}, 0.002);
+  const pressed = planarPose(0.002, 0, 0, 0.5); // gap = -0.002
+  world.setAgentPose('pad', pressed, {tip: pressed});
+  const compRes = world.resolve([{
+    id: 'pad',
+    root: {from: pressed, to: pressed},
+    links: {tip: {from: pressed, to: pressed}},
+  }]).agents.get('pad')!;
+  expect(compRes.slid).toBe(false);
+  expect(compRes.slide).toEqual([0, 0, 0]);
+  expect(compRes.root.p[0]).toBeCloseTo(0.002, 9);
+  unallow();
+
+  const unallowSurf = world.allowSurfaceContact({agent: 'pad', link: 'tip'}, {fixture: 'handle'});
+  const flush = planarPose(0, 0, 0, 0.5); // gap = 0
+  world.setAgentPose('pad', flush, {tip: flush});
+  const surfRes = world.resolve([{
+    id: 'pad',
+    root: {from: flush, to: flush},
+    links: {tip: {from: flush, to: flush}},
+  }]).agents.get('pad')!;
+  expect(surfRes.slid).toBe(false);
+  expect(surfRes.slide).toEqual([0, 0, 0]);
+  expect(surfRes.root.p[0]).toBeCloseTo(0, 9);
+  unallowSurf();
+  world.removeAgent('pad');
+
+  // (c) Moving box starting at gap = 0.0015 into a wall must push out once to skin (0.003), not double-push to 0.0045.
+  world.registerAgent({
+    id: 'box',
+    kind: 'robot',
+    links: [{id: 'body', shapes: [{kind: 'box', c: [0, 0, 0], half: [0.1, 0.1, 0.1]}]}],
+  });
+  const start = planarPose(-0.0015, 0, 0, 0.5); // gap to handle at x=0.1 is 0.0015 < skin (0.003)
+  const into = planarPose(0.02, 0, 0, 0.5);
+  world.setAgentPose('box', start, {body: start});
+  const wallRes = world.resolve([{
+    id: 'box',
+    root: {from: start, to: into},
+    links: {body: {from: start, to: into}},
+  }]).agents.get('box')!;
+  expect(wallRes.root.p[0]).toBeCloseTo(-0.003, 6);
+});
+
+test('registerAgent rebuilds committed poses for changed link IDs and removeAgent releases carried vessels', () => {
+  const world = new SpatialContactWorld({slideIterations: 0});
+  const box: SolidShape = {kind: 'box', c: [0, 0, 0], half: [0.15, 0.15, 0.15]};
+
+  // Re-registering an existing agent with new link IDs must neither throw on stale keys nor drop the new link.
+  world.registerAgent({id: 'a', kind: 'robot', links: [{id: 'old_link', shapes: [box]}]});
+  world.setAgentPose('a', planarPose(1, 0, 0, 0.5));
+  world.registerAgent({id: 'a', kind: 'robot', links: [{id: 'new_link', shapes: [box]}]});
+  world.registerAgent({id: 'b', kind: 'robot', links: [{id: 'body', shapes: [box]}]});
+  const bFrom = planarPose(0, 0, 0, 0.5), bTo = planarPose(2, 0, 0, 0.5);
+  const hitNew = world.resolve([{id: 'b', root: {from: bFrom, to: bTo}, links: {body: {from: bFrom, to: bTo}}}]);
+  expect(hitNew.agents.get('b')!.fraction).toBeLessThan(1);
+  expect(hitNew.agents.get('b')!.contacts.some(c => c.b.agent === 'a' && c.b.link === 'new_link')).toBe(true);
+  world.removeAgent('a');
+
+  // Removing a carrier must release its carried vessel so it stays collidable and directly proposable.
+  world.registerAgent({id: 'bot', kind: 'robot', links: [{id: 'base', shapes: [box]}]});
+  world.registerAgent({id: 'pot', kind: 'vessel', planar: false, links: [{id: 'body', shapes: [box]}]});
+  const at = planarPose(1, 0, 0, 0.5);
+  world.setAgentPose('bot', at);
+  world.setAgentPose('pot', at);
+  world.attachVessel('pot', 'bot', 'base', planarPose(0, 0, 0, 0));
+  world.removeAgent('bot');
+
+  const hitPot = world.resolve([{id: 'b', root: {from: bFrom, to: bTo}, links: {body: {from: bFrom, to: bTo}}}]);
+  expect(hitPot.agents.get('b')!.fraction).toBeLessThan(1);
+  expect(hitPot.agents.get('b')!.contacts.some(c => c.b.agent === 'pot')).toBe(true);
+  const movedPot = world.resolve([{
+    id: 'pot',
+    root: {from: at, to: planarPose(1, 0.2, 0, 0.5)},
+    links: {body: {from: at, to: planarPose(1, 0.2, 0, 0.5)}},
+  }]);
+  expect(movedPot.agents.get('pot')!.fraction).toBe(1);
+});

@@ -1475,4 +1475,75 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
       }
     }
   });
+
+  test('stale seq dispatches return false even when state-dependent facing-walk or keep_grip preconditions no longer hold', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const facingCmd = {
+      staff_id: 'cook', seq: 1, preset: 'p50' as const, activity: 'walk' as const,
+      at: {x: 0, y: 0, yaw: 0}, goal: {x: 0.5, y: 0, yaw: 0}, walk_facing_rad: 0,
+    };
+    expect(crew.dispatch(facingCmd)).toBe(true);
+    expect(crew.dispatch({staff_id: 'cook', seq: 2, activity: 'walk', goal: {x: 5, y: 0}})).toBe(true);
+    for (let k = 0; k < 180; k++) crew.step(DT);
+    expect(crew.frames()[0]!.root.x).toBeGreaterThan(2.0);
+    // Replaying seq: 1 when the cook is now > 1.2 m from {x: 0.5, y: 0} must return false instead of throwing.
+    expect(crew.dispatch(facingCmd)).toBe(false);
+
+    // Replaying a stale keep_grip command after the cook has released its load must also return false.
+    const heldCrew = new KitchenStaffCrew(manifest);
+    const holdAt = {x: 2, y: 2, yaw: 0};
+    expect(heldCrew.dispatch({
+      staff_id: 'cook', seq: 1, preset: 'p50', activity: 'prep', gesture: 'touch',
+      at: holdAt, goal: holdAt, work_point: {x: 2.38, y: 1.9, z: 1.05},
+    })).toBe(true);
+    for (let k = 0; k < 30; k++) heldCrew.step(DT);
+    const keepCmd = {
+      staff_id: 'cook', seq: 2, activity: 'carry' as const, carry_hand: 'right' as const,
+      goal: {x: 1.8, y: 2, yaw: 0}, walk_facing_rad: 0, keep_grip: true,
+      load: {id: 'pan', mass_kg: 1.5, size_m: [0.3, 0.2, 0.06] as Vec3},
+    };
+    expect(heldCrew.dispatch(keepCmd)).toBe(true);
+    expect(heldCrew.dispatch({staff_id: 'cook', seq: 3, activity: 'walk', goal: {x: 1.8, y: 2, yaw: 0}})).toBe(true);
+    for (let k = 0; k < 30; k++) heldCrew.step(DT);
+    expect(heldCrew.dispatch(keepCmd)).toBe(false);
+  });
+
+  test('clipped brake_to_stop steps drop remaining waypoints so phase reaches holding and previewFraction stays continuous', () => {
+    const runBraking = (fraction: number) => {
+      const crew = new KitchenStaffCrew(manifest);
+      const load = {id: 'tray', mass_kg: 2.0, size_m: [0.35, 0.25, 0.06] as Vec3};
+      crew.dispatch({
+        staff_id: 'cook', seq: 1, preset: 'p50', activity: 'carry',
+        at: {x: 0, y: 0, yaw: 0}, goal: {x: 4, y: 0}, max_walk_accel_m_s2: 2.0, load,
+      });
+      for (let k = 0; k < 15; k++) crew.step(DT);
+      crew.dispatch({
+        staff_id: 'cook', seq: 2, activity: 'carry',
+        goal: {x: 4, y: 0}, max_walk_accel_m_s2: 2.0, brake_to_stop: true, load,
+      });
+      // Verify previewFraction continuity as f -> 1 on the first braking tick.
+      const fullProp = crew.propose(DT)[0]!;
+      const nearProp = crew.previewFraction('cook', 0.999);
+      const footDiff = Math.max(
+        dist(fullProp.volumes_to.find(v => v.capsule_id === 'foot_L')!.p0, nearProp.volumes_to.find(v => v.capsule_id === 'foot_L')!.p0),
+        dist(fullProp.volumes_to.find(v => v.capsule_id === 'foot_R')!.p0, nearProp.volumes_to.find(v => v.capsule_id === 'foot_R')!.p0),
+      );
+      crew.commitFraction('cook', fraction);
+      const ticks = Math.ceil(60 / fraction);
+      for (let k = 0; k < ticks; k++) {
+        crew.propose(DT);
+        crew.commitFraction('cook', fraction);
+      }
+      return {frame: crew.frames()[0]!, footDiff};
+    };
+    const full = runBraking(1.0);
+    const clipped99 = runBraking(0.99);
+    const clipped50 = runBraking(0.5);
+    expect(full.frame.phase).toBe('holding');
+    expect(clipped99.footDiff).toBeLessThan(0.005);
+    expect(clipped99.frame.phase).toBe('holding');
+    expect(clipped99.frame.speed_m_s).toBe(0);
+    expect(clipped50.frame.phase).toBe('holding');
+    expect(clipped50.frame.speed_m_s).toBe(0);
+  });
 });

@@ -242,7 +242,7 @@ if (factors) {
   props.tareScale = factorValue(factors, "tare", 1);
 }
 cell.start(values.mode, values.menu, batch);
-const extraArmDog = values["extra-arm-dog"] ? controller.addRobot("quad-arm") : undefined;
+const extraArmDog = values["extra-arm-dog"] ? cell.addStandbyRobot("quad-arm") : undefined;
 const extraOptimus = values["extra-optimus"] ? cell.addStandbyRobot("optimus") : undefined;
 // The rinse's full exposure: the wash job's labour seconds (90 s as written).
 const washS = batch.jobSeconds("wash");
@@ -993,7 +993,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         assert(error !== undefined, "Both staff hands must support the soup pan throughout the transfer");
         maxSoupGripErrorM = Math.max(maxSoupGripErrorM, error);
         const [qx, qy, qz, qw] = pose.q;
-        const remaining = soupCapacity.retainedAt(soupAttitude.set(qx, qz, -qy, qw)) - witness.lots["soup-pan"].kg;
+        const remaining = soupCapacity.retainedAt(soupAttitude.set(qx, qz, -qy, qw)) - batch.lots["soup-pan"].kg;
         minSoupFreeboardKg = Math.min(minSoupFreeboardKg ?? remaining, remaining);
       }
       carriedPosition.set(x, y, z);

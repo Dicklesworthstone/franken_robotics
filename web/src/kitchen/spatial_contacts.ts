@@ -1577,6 +1577,22 @@ export class SpatialContactWorld {
       (two.bearings ??= new Set()).add(one);
     }
     const kinematic = (def.authority ?? (def.kind === 'kinematic' ? 'kinematic' : 'yield')) === 'kinematic';
+    const committedRoot = prior?.committedRoot ? clonePose(prior.committedRoot) : null;
+    let committed: Map<string, RigidPose> | null = null;
+    if (prior?.committed || committedRoot) {
+      committed = new Map();
+      for (const linkId of links.keys()) {
+        const prevPose = prior?.committed?.get(linkId);
+        if (prevPose) committed.set(linkId, clonePose(prevPose));
+        else if (committedRoot) committed.set(linkId, clonePose(committedRoot));
+      }
+      if (committed.size !== links.size) committed = null;
+    }
+    let placed = prior?.placed ?? false;
+    if (placed && !committedRoot) {
+      this.removeFixture(vesselFixtureId(def.id));
+      placed = false;
+    }
     this.agents.set(def.id, {
       def,
       kinematic,
@@ -1585,13 +1601,14 @@ export class SpatialContactWorld {
       rigidBodies,
       frameParents: new Map(def.frames?.flatMap(f => f.parent < 0 ? [] : [[f.id, def.frames![f.parent]!.id] as const])),
       reach,
-      committed: prior?.committed ?? null,
-      committedRoot: prior?.committedRoot ?? null,
+      committed,
+      committedRoot,
       carrier: prior?.carrier ?? null,
       carrierLink: prior?.carrierLink ?? null,
       carrierOffset: prior?.carrierOffset ?? null,
-      placed: prior?.placed ?? false,
+      placed,
     });
+    if (placed && committedRoot) this.detachVessel(def.id, committedRoot);
   }
 
   removeAgent(id: string) {
@@ -1599,6 +1616,15 @@ export class SpatialContactWorld {
     if (!a) return;
     if (a.placed) this.removeFixture(vesselFixtureId(id));
     this.agents.delete(id);
+    for (const v of this.agents.values()) {
+      if (v.carrier !== id) continue;
+      v.carrier = null;
+      v.carrierLink = null;
+      v.carrierOffset = null;
+      if (v.committedRoot && !v.committed) {
+        v.committed = new Map([...v.links.keys()].map(linkId => [linkId, clonePose(v.committedRoot!)]));
+      }
+    }
   }
 
   hasAgent(id: string) {
@@ -1707,6 +1733,23 @@ export class SpatialContactWorld {
       if ((selects(a, x) && selects(b, y)) || (selects(a, y) && selects(b, x))) give = Math.max(give ?? 0, depth);
     }
     return give;
+  }
+
+  /** Whether this contact permits touching at zero navigation skin (compliant or hard surface-allowed). */
+  private allowsZeroSkin(c: ContactPoint): boolean {
+    if (c.compliant) return true;
+    if (!this.compliance.length) return false;
+    const match = (sel: PairSelector, s: ContactSide) => {
+      const agent = s.agent ?? (s.fixture?.startsWith('vessel:') ? s.fixture.slice(7) : undefined);
+      return (sel.agent === undefined || sel.agent === agent) &&
+        (sel.link === undefined || sel.link === s.link) &&
+        (sel.fixture === undefined || sel.fixture === s.fixture) &&
+        (sel.node === undefined || sel.node === s.node) &&
+        (sel.shape === undefined || (typeof sel.shape === 'number' ? sel.shape === s.shape : sel.shape.includes(s.shape))) &&
+        (sel.mount === undefined || sel.mount === s.mount);
+    };
+    return this.compliance.some(({a, b}) =>
+      (match(a, c.a) && match(b, c.b)) || (match(a, c.b) && match(b, c.a)));
   }
 
   /** An agent's solids as registered, each in its link's frame, with the index selectors and contacts use. */
@@ -2142,19 +2185,25 @@ export class SpatialContactWorld {
     }
 
     // Slide passes: the clipped yielding agents translate along their contact normals.
+    const sameGroup = (groupId: string, c: ContactPoint) => {
+      const ownerOf = (s: ContactSide) => (s.agent ? (this.agents.get(s.agent)?.carrier ?? s.agent) : null);
+      const oa = ownerOf(c.a), ob = ownerOf(c.b);
+      return oa !== null && ob !== null && oa === ob && oa === groupId;
+    };
     const slide = new Map<string, Vec3>();
     for (let iteration = 1; iteration <= this.slideIterations; iteration++) {
       const sliding = new Map<string, Vec3>();
       for (const [id, m] of motions) {
         const a = this.agents.get(id)!;
         if (a.kinematic || !byId.has(id)) continue;
-        const cs = contacts.get(id) ?? [];
+        const cs = (contacts.get(id) ?? []).filter(c => !sameGroup(id, c));
         if (!cs.length) continue;
         const acc = accepted.get(id)!;
         const remaining: Vec3 = [
           m.root.to.p[0] - acc.root.p[0], m.root.to.p[1] - acc.root.p[1], m.root.to.p[2] - acc.root.p[2],
         ];
-        const r = slideTranslation(remaining, cs, this.skin, a.planar);
+        const skipPush = new Set<ContactPoint>(cs.filter(c => this.allowsZeroSkin(c)));
+        const r = slideTranslation(remaining, cs, this.skin, a.planar, iteration - 1, skipPush);
         if (Math.hypot(...r) < 1e-6) continue;
         sliding.set(id, r);
       }
@@ -3314,9 +3363,17 @@ function vesselFixtureId(id: string) {
  * The remaining translation after first contact, with the parts that run into the contact normals removed, plus a
  * push back out to the skin where a contact sits closer than that.
  */
-function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: number, planar: boolean): Vec3 {
+function slideTranslation(
+  remaining: Vec3,
+  contacts: ContactPoint[],
+  skin: number,
+  planar: boolean,
+  pushPass = 0,
+  skipPush?: ReadonlySet<ContactPoint>,
+): Vec3 {
   const r: Vec3 = [...remaining];
   // A starting overlap holds the slide off its exit direction too, but is not pushed out (that is the caller's).
+  // Only freshly observed non-compliant/non-surface contacts from the prior pass contribute skin pushout.
   const normals = contacts.map((c) => {
     const n: Vec3 = [...c.normal];
     if (planar) {
@@ -3325,8 +3382,12 @@ function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: numbe
       if (l < 1e-9) return null;
       n[0] /= l; n[1] /= l;
     }
-    return {n, gap: c.gap_m, penetrating: c.penetrating === true};
-  }).filter((x): x is {n: Vec3; gap: number; penetrating: boolean} => x !== null);
+    return {
+      n,
+      gap: c.gap_m,
+      canPush: c.penetrating !== true && c.pass === pushPass && !skipPush?.has(c),
+    };
+  }).filter((x): x is {n: Vec3; gap: number; canPush: boolean} => x !== null);
   for (let sweep = 0; sweep < 3; sweep++) {
     for (const {n} of normals) {
       const d = r[0] * n[0] + r[1] * n[1] + r[2] * n[2];
@@ -3340,8 +3401,8 @@ function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: numbe
     if (r[0] * n[0] + r[1] * n[1] + r[2] * n[2] < -1e-9) return [0, 0, 0];
   }
   let push: Vec3 = [0, 0, 0];
-  for (const {n, gap, penetrating} of normals) {
-    if (penetrating) continue;
+  for (const {n, gap, canPush} of normals) {
+    if (!canPush) continue;
     const lack = skin - gap;
     if (lack > 0) push = [push[0] + n[0] * lack, push[1] + n[1] * lack, push[2] + n[2] * lack];
   }

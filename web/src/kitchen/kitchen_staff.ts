@@ -2526,6 +2526,7 @@ export class KitchenStaffCrew {
       throw new Error(`staff dispatch: a one-handed carry holds less than ${HEAVY_DUAL_HAND_THRESHOLD_KG} kg, not ${cmd.load.mass_kg} kg`);
     }
     const existing = this.members.get(cmd.staff_id);
+    if (existing && cmd.seq <= existing.dispatch.seq) return false;
     if (cmd.torso_yaw_rad !== undefined) {
       checkFinite('torso_yaw_rad', cmd.torso_yaw_rad);
       const [lo, hi] = (existing?.rig ?? this.rig(cmd.preset ?? 'p50')).rom.torso_yaw;
@@ -2641,7 +2642,6 @@ export class KitchenStaffCrew {
       }
     }
     if (existing) {
-      if (cmd.seq <= existing.dispatch.seq) return false;
       existing.pending = null; // proposed under the previous command
       // keep_grip: the hands as accepted on the last committed frame (kept as they were across re-sent dispatches).
       if (!cmd.keep_grip && !cmd.preserve_work_grip) existing.state.kept = null;
@@ -2957,9 +2957,13 @@ export class KitchenStaffCrew {
     const from = m.state.root;
     const moved = Math.hypot(accepted.x - from.x, accepted.y - from.y);
     const moveDir: [number, number] = moved > 1e-9 ? [(accepted.x - from.x) / moved, (accepted.y - from.y) / moved] : p.plan.moveDir;
-    // Only the vias the accepted root actually reached are consumed.
+    // Only the vias the accepted root actually reached are consumed; braking to a stop drops remaining waypoints.
     const waypoints = [...m.waypoints];
-    while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
+    if (m.dispatch.max_walk_accel_m_s2 !== undefined && m.dispatch.brake_to_stop) {
+      waypoints.splice(0, waypoints.length, {x: accepted.x, y: accepted.y});
+    } else {
+      while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
+    }
     const velDt = m.dispatch.max_walk_accel_m_s2 !== undefined ? p.dt : dt;
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, velDt > 0 ? moved / velDt : 0, moveDir);
     plan.vel = velDt > 0 ? [(accepted.x - from.x) / velDt, (accepted.y - from.y) / velDt] : [0, 0];

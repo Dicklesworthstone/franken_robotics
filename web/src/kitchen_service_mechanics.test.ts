@@ -51,6 +51,16 @@ test("the fourth arm-dog joins the hybrid roster before the first tick and count
     expect(ids.includes("quad-arm-02")).toBe(extra);
     expect(run.final.extraArmDog).toEqual(extra ? {id: "quad-arm-02", jobs: []} : undefined);
     expect(run.final.staffedHours.robots * 3600).toBeCloseTo(ids.length * run.final.elapsed, 8);
+    if (extra) {
+      // --extra-arm-dog must stage quad-arm-02 via cell.addStandbyRobot (stationary at spawn, not patrolling).
+      const sample = JSON.parse(run.lines[0]!);
+      const quadPose = sample.robots.find(([id]: [string, unknown]) => id === "quad-arm-02")?.[1] as { x: number; y: number };
+      const quadDrive = sample.drives.find((d: { id: string }) => d.id === "quad-arm-02") as { subgoal?: { x: number; y: number } };
+      expect(quadPose).toBeDefined();
+      if (quadDrive?.subgoal) {
+        expect(Math.hypot(quadDrive.subgoal.x - quadPose.x, quadDrive.subgoal.y - quadPose.y)).toBeLessThan(0.05);
+      }
+    }
   }
   const invalid = runner(...args, "--mode", "human", "--extra-arm-dog");
   expect(invalid.status).not.toBe(0);
@@ -1001,6 +1011,15 @@ test("MealWorkcell.start clears active robot workGrip poses, work contacts, and 
     expect(cadFleet.visuals.get(opt.id)!.selfContacts ?? []).toEqual([]);
     expect(cadFleet.visuals.get(opt.id)!.fixtureContacts ?? []).toEqual([]);
     expect((cell as unknown as { acceptedTool: Map<string, InstanceType<typeof Vector3>> }).acceptedTool.size).toBe(0);
+
+    // Adding an extra quad-arm via addStandbyRobot stages it in Service staging and registers its waiting bay.
+    const extraId = cell.addStandbyRobot("quad-arm");
+    const extraRobot = controller.snapshot().robots.find((r) => r.id === extraId)!;
+    expect(extraRobot.mission_leg).toBe("Service staging");
+    expect(extraRobot.planned_path_m).toHaveLength(1);
+    expect(extraRobot.planned_path_m[0]![0]).toBeCloseTo(extraRobot.pose_blender_m.x, 6);
+    expect(extraRobot.planned_path_m[0]![1]).toBeCloseTo(extraRobot.pose_blender_m.y, 6);
+    expect((cell as unknown as { waiting: Map<string, [number, number]> }).waiting.has(extraId)).toBe(true);
   } finally {
     cell.dispose();
   }

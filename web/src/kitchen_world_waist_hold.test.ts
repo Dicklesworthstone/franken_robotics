@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Quaternion, Vector3 } from "three";
+import { InstancedMesh, Quaternion, Vector3 } from "three";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
 import { WorldFleet } from "./kitchen/world_fleet";
@@ -105,4 +105,39 @@ test("KitchenCadFleet.workArmAngles reports all seven active quad-arm joints", (
   const cmd = cad.readWorkArmCommand(id)!;
   for (let i = 0; i < 6; i++) expect(angles![expected[i]!]).toBeCloseTo(cmd.angles[i]!, 6);
   expect(angles!["arm.jaw"]).toBeCloseTo(cmd.opening * Math.PI / 2, 6);
+});
+
+test("KitchenCadFleet disposes tracked-flipper belt InstancedMeshes and clears per-robot skid/impact state on removal", () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const id = fleet.robots[0]!.id;
+  fleet.setRobotArchetype(id, "tracked-flipper");
+  const robot = fleet.snapshot().robots.find((r) => r.id === id)!;
+  const cad = new KitchenCadFleet();
+  cad.sync([robot], id, null, false, false, 1.0);
+  const vis = cad.visuals.get(id)!;
+  const beltMeshes = vis.posed.flatMap((p) => p.belt?.meshes ?? []);
+  expect(beltMeshes).toHaveLength(18);
+
+  const internals = cad as unknown as {
+    lastSkidPos: Map<string, [number, number]>;
+    lastImpactAt: Map<string, number>;
+  };
+  internals.lastSkidPos.set(id, [1, 2]);
+  internals.lastImpactAt.set(id, 1.0);
+
+  const disposed = new Set<InstancedMesh>();
+  const origDispose = InstancedMesh.prototype.dispose;
+  InstancedMesh.prototype.dispose = function (this: InstancedMesh) {
+    disposed.add(this);
+    return origDispose.call(this);
+  };
+  try {
+    cad.sync([], id, null, false, false, 2.0);
+  } finally {
+    InstancedMesh.prototype.dispose = origDispose;
+  }
+
+  for (const mesh of beltMeshes) expect(disposed.has(mesh)).toBe(true);
+  expect(internals.lastSkidPos.has(id)).toBe(false);
+  expect(internals.lastImpactAt.has(id)).toBe(false);
 });

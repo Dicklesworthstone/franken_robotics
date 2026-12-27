@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 
 use super::common::{
-    MISSION_QUANTIFIERS, closed, ensure, is_fixed_singleton_cell, is_fixed_singleton_domain,
-    rational_slash_json, rej, rejected, req_key_arr, required, same_canon, str_at, strings_eq,
+    MISSION_QUANTIFIERS, QUERY_KEYS, Recompute, arith_err, arr_at, closed, embedded_query, ensure,
+    is_fixed_singleton_cell, is_fixed_singleton_domain, need, obj, only_equations, plain_claim,
+    rational_slash_json, rational_slashes_json, rej, req_key_arr, required, same_canon, str_at,
+    strings_eq, within_bits,
 };
 use crate::bigint::{ArithError, BigInt};
-use crate::json::{JsonValue, parse_canonical};
-use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
+use crate::json::JsonValue;
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
@@ -45,64 +46,33 @@ pub struct Separation {
 pub(crate) struct LpFarkasChecker;
 pub(crate) static CHECKER: LpFarkasChecker = LpFarkasChecker;
 
-impl Checker for LpFarkasChecker {
-    fn kind(&self) -> &'static str {
-        "lp-farkas"
+impl Recompute for LpFarkasChecker {
+    const KIND: &'static str = "lp-farkas";
+    fn payload(payload: &JsonValue) -> Result<(), RuleRejection> {
+        ensure!(payload.get("profile").is_none() => KindOutOfScope, "proof.payload.profile",
+            "a tagged interval profile requires the complete bound domain");
+        recompute_separation(payload, &COMPILED_LIMITS).map(drop)
     }
-    fn version(&self) -> u32 {
-        1
-    }
-
-    fn check(&self, payload: &JsonValue) -> CheckVerdict {
-        if payload.get("profile").is_some() {
-            return rejected(rej(
-                RuleId::KindOutOfScope,
-                "proof.payload.profile",
-                "a tagged interval profile requires the complete bound domain",
-            ))
-            .verdict;
-        }
-        match recompute_separation(payload, &COMPILED_LIMITS) {
-            Ok(_) => CheckVerdict::Accept,
-            Err(e) => rejected(e).verdict,
-        }
-    }
-
-    fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
+    fn bundle(bundle: &Bundle, limits: &Limits) -> Result<JsonValue, RuleRejection> {
         if let Some(profile) = bundle.proof.payload.get("profile") {
-            if profile.as_str() != Some(super::lp_farkas_interval::PROFILE) {
-                return rejected(rej(
-                    RuleId::KindOutOfScope,
-                    "proof.payload.profile",
-                    "unknown lp-farkas profile",
-                ));
-            }
-            return super::lp_farkas_interval::check_bundle(bundle, limits);
+            ensure!(profile.as_str() == Some(super::lp_farkas_interval::PROFILE) => KindOutOfScope,
+                "proof.payload.profile", "unknown lp-farkas profile");
+            return super::lp_farkas_interval::recompute_bundle(bundle, limits);
         }
-        let res = bind_profile(
+        bind_profile(
             bundle,
             limits,
             STATEMENT_KEYS,
             PRIMITIVE_EQUATIONS,
             bind_fixed_domain,
-        )
-        .and_then(|_| recompute_separation(&bundle.proof.payload, limits));
-        match res {
-            Ok(v) => CheckOutcome {
-                verdict: CheckVerdict::Accept,
-                path: "proof.payload".into(),
-                recomputed_values: Some(JsonValue::Obj(vec![
-                    (
-                        "z".into(),
-                        JsonValue::Arr(v.z.iter().map(rational_slash_json).collect()),
-                    ),
-                    ("beta".into(), rational_slash_json(&v.beta)),
-                    ("y_tw".into(), rational_slash_json(&v.y_tw)),
-                    ("gap".into(), rational_slash_json(&v.gap)),
-                ])),
-            },
-            Err(e) => rejected(e),
-        }
+        )?;
+        let v = recompute_separation(&bundle.proof.payload, limits)?;
+        Ok(obj([
+            ("z", rational_slashes_json(&v.z)),
+            ("beta", rational_slash_json(&v.beta)),
+            ("y_tw", rational_slash_json(&v.y_tw)),
+            ("gap", rational_slash_json(&v.gap)),
+        ]))
     }
 }
 
@@ -121,43 +91,12 @@ pub(super) fn bind_profile(
     primitive_equations: &[&str],
     validate_domain: impl FnOnce(&Bundle, &JsonValue) -> Result<(), RuleRejection>,
 ) -> Result<JsonValue, RuleRejection> {
-    ensure!(
-        bundle.claim.kind == "family-exclusion"
-            && bundle.claim.horizon == "static"
-            && bundle.claim.quantifiers.iter().map(String::as_str).eq(QUANTIFIERS.iter().copied())
-            && bundle.claim.cost_bounds.is_none()
-            && bundle.claim.unresolved_mass.is_none()
-            && bundle.lineage.alpha_spend.is_empty()
-        => KindOutOfScope, "claim",
-        "lp-farkas v1 requires static family-exclusion with the mission quantifiers and no cost, unresolved mass or alpha spending"
-    );
-    ensure!(
-        bundle.proof.side_conditions.is_empty()
-            && bundle.proof.required_side_conditions.is_empty()
-            && bundle.proof.primitive_equations.iter().map(String::as_str).eq(primitive_equations.iter().copied())
-        => SideConditionRejected, "proof.primitive_equations",
-        "only the profile's linear equalities and independent force box are checked; auxiliary conditions are not admitted"
-    );
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits).map_err(|e| {
-        rej(
-            RuleId::QueryMismatch,
-            "query.bytes",
-            format!("query must be canonical: {e}"),
-        )
-    })?;
-    closed_object(
-        &query,
-        &[
-            "assumptions",
-            "domain",
-            "model",
-            "policy_class",
-            "quantifiers",
-            "schema",
-            "statement",
-        ],
-        "query.bytes",
-    )?;
+    ensure!(plain_claim(bundle, "family-exclusion", "static", QUANTIFIERS) => KindOutOfScope, "claim",
+        "lp-farkas v1 requires static family-exclusion with the mission quantifiers and no cost, unresolved mass or alpha spending");
+    ensure!(only_equations(bundle, primitive_equations) => SideConditionRejected, "proof.primitive_equations",
+        "only the profile's linear equalities and independent force box are checked; auxiliary conditions are not admitted");
+    let query = embedded_query(bundle, limits, "query must be canonical: ")?;
+    closed_object(&query, QUERY_KEYS, "query.bytes")?;
     ensure!(
         str_at(&query, "schema") == Some("frob.mission.query/1")
             && str_at(&query, "model") == Some(bundle.plant.model.as_str())
@@ -203,11 +142,7 @@ pub(super) fn bind_profile(
     };
     ensure!(auth_ok && assump_ok && q_auth_ok => LpFarkasAuthority, "proof.payload.authority",
         "the query, policy and sole authority assumption must declare independent-normal-force with survives=grow");
-    let ports = req_key_arr(
-        &bundle.proof.payload,
-        "ports_ordered",
-        "proof.payload.ports_ordered",
-    )?;
+    let ports = arr_at(&bundle.proof.payload, "ports_ordered", "proof.payload")?;
     ensure!(
         bundle.definitions.units == "SI"
             && bundle.definitions.frame == FRAME
@@ -250,14 +185,6 @@ fn bind_fixed_domain(bundle: &Bundle, domain: &JsonValue) -> Result<(), RuleReje
     Ok(())
 }
 
-fn arith_err(e: ArithError, path: &str) -> RuleRejection {
-    rej(
-        RuleId::parse(e.rule()).unwrap_or(RuleId::NumRationalForm),
-        path,
-        e.to_string(),
-    )
-}
-
 pub(super) struct ExactWork {
     remaining: usize,
     bits: usize,
@@ -274,13 +201,8 @@ impl ExactWork {
     fn charge(&mut self, words: usize, path: &str) -> Result<(), RuleRejection> {
         let w = words.max(1);
         let cost = w.saturating_mul(w).saturating_mul(w).saturating_mul(16);
-        self.remaining = self.remaining.checked_sub(cost).ok_or_else(|| {
-            rej(
-                RuleId::LimitsExceeded,
-                path,
-                "lp-farkas exact arithmetic work budget exceeded",
-            )
-        })?;
+        self.remaining = need!(self.remaining.checked_sub(cost) => LimitsExceeded, path,
+            "lp-farkas exact arithmetic work budget exceeded");
         Ok(())
     }
 
@@ -290,35 +212,12 @@ impl ExactWork {
         self.charge(ab.saturating_add(bb).div_ceil(32), path)
     }
 
-    fn checked(
-        &self,
-        value: Result<Rational, ArithError>,
-        path: &str,
-    ) -> Result<Rational, RuleRejection> {
-        let value = value.map_err(|e| arith_err(e, path))?;
-        value
-            .num()
-            .check_limit(self.bits)
-            .map_err(|e| arith_err(e, path))?;
-        value
-            .den()
-            .check_limit(self.bits)
-            .map_err(|e| arith_err(e, path))?;
-        Ok(value)
-    }
-
     pub(super) fn parse(
         &mut self,
         value: &JsonValue,
         path: &str,
     ) -> Result<Rational, RuleRejection> {
-        let text = value.as_str().ok_or_else(|| {
-            rej(
-                RuleId::NumRationalForm,
-                path,
-                "expected a strict rational slash string",
-            )
-        })?;
+        let text = need!(value.as_str() => NumRationalForm, path, "expected a strict rational slash string");
         self.charge(text.len().saturating_mul(4).div_ceil(32), path)?;
         let (num_s, den_s, frac) = match text.split_once('/') {
             Some((n, d)) => (n, d, true),
@@ -334,7 +233,7 @@ impl ExactWork {
         ensure!(den.is_positive() && !(frac && den.is_one()) && num.gcd(&den).map_err(|e| arith_err(e, path))?.is_one() =>
             NumRationalForm, path,
             "rational must be reduced with a positive denominator, and whole numbers must omit /1");
-        self.checked(Rational::new(num, den), path)
+        within_bits(Rational::new(num, den), self.bits, path)
     }
 
     pub(super) fn add(
@@ -356,7 +255,7 @@ impl ExactWork {
                 ad.mul_with_limit(b.den(), self.bits)?,
             )
         })();
-        self.checked(res, path)
+        within_bits(res, self.bits, path)
     }
 
     pub(super) fn mul(
@@ -375,7 +274,7 @@ impl ExactWork {
                 ad.mul_with_limit(&bd, self.bits)?,
             )
         })();
-        self.checked(res, path)
+        within_bits(res, self.bits, path)
     }
 
     pub(super) fn sub(
@@ -430,13 +329,8 @@ pub(super) fn parse_matrix_and_support(
     let mut matrix = Vec::with_capacity(rows.len());
     for (i, row) in rows.iter().enumerate() {
         let path = format!("proof.payload.matrix[{i}]");
-        let vals = row.as_arr().filter(|r| r.len() == n).ok_or_else(|| {
-            rej(
-                RuleId::SchemaFieldType,
-                &path,
-                "matrix column count must match the ports",
-            )
-        })?;
+        let vals = need!(row.as_arr().filter(|r| r.len() == n) => SchemaFieldType, &path,
+            "matrix column count must match the ports");
         matrix.push(work.vector(vals, &path)?);
     }
     for i in 0..n {
@@ -468,20 +362,8 @@ pub fn recompute_separation(
     payload: &JsonValue,
     limits: &Limits,
 ) -> Result<Separation, RuleRejection> {
-    closed_object(
-        payload,
-        &[
-            "schema",
-            "ports_ordered",
-            "matrix",
-            "rhs_newton",
-            "capacities_newton",
-            "force_floors_newton",
-            "authority",
-            "multipliers",
-        ],
-        "proof.payload",
-    )?;
+    let keys = [STATEMENT_KEYS, &["authority", "multipliers"]].concat();
+    closed_object(payload, &keys, "proof.payload")?;
     ensure!(required(payload, "schema", "proof.payload.schema")?.as_str() == Some(PAYLOAD_SCHEMA) =>
         SchemaUnknown, "proof.payload.schema", "unknown lp-farkas payload schema");
     ensure!(required(payload, "authority", "proof.payload.authority")?.as_str() == Some(AUTHORITY) =>

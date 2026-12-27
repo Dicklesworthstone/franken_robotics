@@ -2,7 +2,7 @@
 //! Every operation goes through the offline auditor's rational and work
 //! limits. No in-tree classifier or producer arithmetic is linked here.
 
-use super::{Budget, Check, P, Rational as Q, Screw, fail};
+use super::{Budget, Check, P, Rational as Q, Screw, ensure, fail};
 
 impl Budget<'_> {
     fn combine(
@@ -64,16 +64,9 @@ impl Budget<'_> {
                 let term = self.product(coefficient, &screw[axis])?;
                 sum = self.combine(&sum, &term, Q::add)?;
             }
-            if &sum != actual {
-                return Err(fail(
-                    "proof.payload.constants",
-                    format!(
-                        "bracket[{i},{j}][{axis}] = {}, structure constants give {}",
-                        actual.to_slash_string(),
-                        sum.to_slash_string()
-                    ),
-                ));
-            }
+            ensure!(&sum == actual => PolyIdentityCheckFailed, "proof.payload.constants",
+                format!("bracket[{i},{j}][{axis}] = {}, structure constants give {}",
+                    actual.to_slash_string(), sum.to_slash_string()));
         }
         Ok(())
     }
@@ -115,19 +108,11 @@ impl Budget<'_> {
         pitch: &Q,
     ) -> Check<&'static str> {
         let d = basis.len();
-        if self.rank(basis.to_vec(), 6)? != d {
-            return Err(fail(
-                "proof.payload.screws",
-                "dependent basis or redundant extension",
-            ));
-        }
+        ensure!(self.rank(basis.to_vec(), 6)? == d => PolyIdentityCheckFailed, "proof.payload.screws",
+            "dependent basis or redundant extension");
         let r = self.rank(basis.to_vec(), 3)?;
-        if r != rotations {
-            return Err(fail(
-                "proof.payload.angular_rows",
-                "angular witness does not span all angular components",
-            ));
-        }
+        ensure!(r == rotations => PolyIdentityCheckFailed, "proof.payload.angular_rows",
+            "angular witness does not span all angular components");
         let name = match (d, r) {
             (0, 0) => "identity",
             (1, 0) => "line-translation",
@@ -148,40 +133,20 @@ impl Budget<'_> {
                 ));
             }
         };
-        if !matches!((d, r), (1 | 3, 1)) && !pitch.is_zero() {
-            return Err(fail(
-                "proof.payload.pitch",
-                "this class has no pitch parameter",
-            ));
-        }
+        ensure!(matches!((d, r), (1 | 3, 1)) || pitch.is_zero() => PolyIdentityCheckFailed,
+            "proof.payload.pitch", "this class has no pitch parameter");
         let zero = |x: &[Q]| x.iter().all(Q::is_zero);
         let needs_axis = r == 1 || (r == 0 && matches!(d, 1 | 2));
-        if needs_axis == zero(direction) {
-            return Err(fail(
-                "proof.payload.direction",
-                "missing or extraneous axis witness",
-            ));
-        }
-        if !matches!((d, r), (1 | 2, 1) | (3, 3)) && !zero(point) {
-            return Err(fail(
-                "proof.payload.point",
-                "point is outside this normal form",
-            ));
-        }
-        if !self.dot(direction, point)?.is_zero() {
-            return Err(fail(
-                "proof.payload.point",
-                "axis representative is not closest to the origin",
-            ));
-        }
+        ensure!(needs_axis != zero(direction) => PolyIdentityCheckFailed, "proof.payload.direction",
+            "missing or extraneous axis witness");
+        ensure!(matches!((d, r), (1 | 2, 1) | (3, 3)) || zero(point) => PolyIdentityCheckFailed,
+            "proof.payload.point", "point is outside this normal form");
+        ensure!(self.dot(direction, point)?.is_zero() => PolyIdentityCheckFailed, "proof.payload.point",
+            "axis representative is not closest to the origin");
         for (index, s) in basis.iter().enumerate() {
             let (w, v) = s.split_at(3);
-            if r == 1 && !zero(&self.cross(direction, w)?) {
-                return Err(fail(
-                    "proof.payload.direction",
-                    format!("axis does not contain angular part of screw {index}"),
-                ));
-            }
+            ensure!(r != 1 || zero(&self.cross(direction, w)?) => PolyIdentityCheckFailed,
+                "proof.payload.direction", format!("axis does not contain angular part of screw {index}"));
             let agrees = match (d, r) {
                 (1, 0) => zero(&self.cross(direction, v)?),
                 (2, 0) => self.dot(direction, v)?.is_zero(),
@@ -210,12 +175,8 @@ impl Budget<'_> {
                 }
                 _ => true,
             };
-            if !agrees {
-                return Err(fail(
-                    P,
-                    format!("screw {index} contradicts the proposed {name} normal form"),
-                ));
-            }
+            ensure!(agrees => PolyIdentityCheckFailed, P,
+                format!("screw {index} contradicts the proposed {name} normal form"));
         }
         Ok(name)
     }

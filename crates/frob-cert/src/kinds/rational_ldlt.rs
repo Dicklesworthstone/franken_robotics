@@ -1,12 +1,11 @@
 //! Independent exact positive-definiteness checker (BD-027).
 
 use super::common::{
-    closed, ensure, rational_slash_json, rej, rejected, req_arr, required, same_canon, str_at,
+    QUERY_KEYS, Recompute, arr_at, closed as closed_with, embedded_query, ensure, obj,
+    only_equations, plain_claim, rational_slashes_json, req_arr, required, same_canon, str_at,
+    within_bits,
 };
-use crate::bigint::ArithError;
-use crate::json::{JsonValue, parse_canonical};
-use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
-use crate::kinds::rules::RuleId;
+use crate::json::JsonValue;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
 use crate::schema::{Bundle, RuleRejection};
@@ -26,77 +25,29 @@ const UNKNOWN_MSG: &str = "field is not part of the rational-ldlt fixed-instance
 pub(crate) struct RationalLdltChecker;
 pub(crate) static CHECKER: RationalLdltChecker = RationalLdltChecker;
 
-impl Checker for RationalLdltChecker {
-    fn kind(&self) -> &'static str {
-        "rational-ldlt"
+impl Recompute for RationalLdltChecker {
+    const KIND: &'static str = "rational-ldlt";
+    fn payload(payload: &JsonValue) -> Result<(), RuleRejection> {
+        recompute_pivots(payload, &COMPILED_LIMITS).map(drop)
     }
-    fn version(&self) -> u32 {
-        1
-    }
-
-    fn check(&self, payload: &JsonValue) -> CheckVerdict {
-        match recompute_pivots(payload, &COMPILED_LIMITS) {
-            Ok(_) => CheckVerdict::Accept,
-            Err(e) => rejected(e).verdict,
-        }
-    }
-
-    fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-        match bind_statement(bundle, limits)
-            .and_then(|()| recompute_pivots(&bundle.proof.payload, limits))
-        {
-            Ok(pivots) => CheckOutcome {
-                verdict: CheckVerdict::Accept,
-                path: "proof.payload".into(),
-                recomputed_values: Some(JsonValue::Obj(vec![(
-                    "pivots".into(),
-                    JsonValue::Arr(pivots.iter().map(rational_slash_json).collect()),
-                )])),
-            },
-            Err(e) => rejected(e),
-        }
+    fn bundle(bundle: &Bundle, limits: &Limits) -> Result<JsonValue, RuleRejection> {
+        bind_statement(bundle, limits)?;
+        let pivots = recompute_pivots(&bundle.proof.payload, limits)?;
+        Ok(obj([("pivots", rational_slashes_json(&pivots))]))
     }
 }
 
+fn closed(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), RuleRejection> {
+    closed_with(value, keys, path, UNKNOWN_MSG)
+}
+
 fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
-    ensure!(
-        bundle.claim.kind == "kernel-identity"
-            && bundle.claim.quantifiers.is_empty()
-            && bundle.claim.horizon == "none"
-            && bundle.claim.cost_bounds.is_none()
-            && bundle.claim.unresolved_mass.is_none()
-            && bundle.lineage.alpha_spend.is_empty()
-        => KindOutOfScope, "claim",
-        "rational-ldlt v1 requires kernel-identity, no quantifiers, cost, mass or alpha spending, and horizon 'none'"
-    );
-    ensure!(
-        bundle.proof.side_conditions.is_empty()
-            && bundle.proof.required_side_conditions.is_empty()
-            && bundle.proof.primitive_equations.iter().map(String::as_str).eq(PRIMITIVE_EQUATIONS.iter().copied())
-        => SideConditionRejected, "proof.primitive_equations",
-        "expected the fixed LDL transpose relations, without auxiliary side-condition proofs"
-    );
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits).map_err(|e| {
-        rej(
-            RuleId::QueryMismatch,
-            "query.bytes",
-            format!("query must be canonical: {e}"),
-        )
-    })?;
-    closed(
-        &query,
-        &[
-            "assumptions",
-            "domain",
-            "model",
-            "policy_class",
-            "quantifiers",
-            "schema",
-            "statement",
-        ],
-        "query.bytes",
-        UNKNOWN_MSG,
-    )?;
+    ensure!(plain_claim(bundle, "kernel-identity", "none", &[]) => KindOutOfScope, "claim",
+        "rational-ldlt v1 requires kernel-identity, no quantifiers, cost, mass or alpha spending, and horizon 'none'");
+    ensure!(only_equations(bundle, PRIMITIVE_EQUATIONS) => SideConditionRejected, "proof.primitive_equations",
+        "expected the fixed LDL transpose relations, without auxiliary side-condition proofs");
+    let query = embedded_query(bundle, limits, "query must be canonical: ")?;
+    closed(&query, QUERY_KEYS, "query.bytes")?;
     ensure!(str_at(&query, "schema") == Some("frob.kernel.query/1") && str_at(&query, "model") == Some(bundle.plant.model.as_str()) =>
         QueryMismatch, "query.bytes", "expected a frob.kernel.query/1 statement for the declared plant.model");
     let statement = required(&query, "statement", "query.bytes.statement")?;
@@ -104,7 +55,6 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
         statement,
         &["claim", "matrix", "schema"],
         "query.bytes.statement",
-        UNKNOWN_MSG,
     )?;
     ensure!(str_at(statement, "schema") == Some(PAYLOAD_SCHEMA) => QueryMismatch,
         "query.bytes.statement.schema", "query statement must name the rational-ldlt payload schema");
@@ -117,43 +67,16 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
     Ok(())
 }
 
-fn arith_err(e: ArithError, path: &str) -> RuleRejection {
-    rej(
-        RuleId::parse(e.rule()).unwrap_or(RuleId::NumRationalForm),
-        path,
-        e.to_string(),
-    )
-}
-
-fn checked(
-    v: Result<Rational, ArithError>,
-    limits: &Limits,
-    path: &str,
-) -> Result<Rational, RuleRejection> {
-    let v = v.map_err(|e| arith_err(e, path))?;
-    let limit = limits.max_bigint_bits.min(COMPILED_LIMITS.max_bigint_bits);
-    v.num().check_limit(limit).map_err(|e| arith_err(e, path))?;
-    v.den().check_limit(limit).map_err(|e| arith_err(e, path))?;
-    Ok(v)
-}
-
 /// Independently recompute the positive pivots. Supplied pivots are annotations only.
 pub fn recompute_pivots(
     payload: &JsonValue,
     limits: &Limits,
 ) -> Result<Vec<Rational>, RuleRejection> {
-    closed(
-        payload,
-        &["claim", "matrix", "pivots"],
-        "proof.payload",
-        UNKNOWN_MSG,
-    )?;
+    closed(payload, &["claim", "matrix", "pivots"], "proof.payload")?;
     ensure!(required(payload, "claim", "proof.payload.claim")?.as_str() == Some(CLAIM) =>
         RationalLdltCheckFailed, "proof.payload.claim", "only 'symmetric with positive pivots' is supported");
-    let rows = req_arr(
-        required(payload, "matrix", "proof.payload.matrix")?,
-        "proof.payload.matrix",
-    )?;
+    let bits = limits.max_bigint_bits.min(COMPILED_LIMITS.max_bigint_bits);
+    let rows = arr_at(payload, "matrix", "proof.payload")?;
     let n = rows.len();
     ensure!(n > 0 => RationalLdltCheckFailed, "proof.payload.matrix", "matrix must be nonempty");
     ensure!(n <= MAX_MATRIX_DIMENSION => LimitsExceeded, "proof.payload.matrix",
@@ -172,11 +95,8 @@ pub fn recompute_pivots(
         ensure!(entries.len() == n => RationalLdltCheckFailed, path, "matrix must be square");
         let mut parsed = Vec::with_capacity(n);
         for (j, entry) in entries.iter().enumerate() {
-            parsed.push(checked(
-                entry.parse_rational_slash(),
-                limits,
-                &format!("{path}[{j}]"),
-            )?);
+            let path = format!("{path}[{j}]");
+            parsed.push(within_bits(entry.parse_rational_slash(), bits, &path)?);
         }
         matrix.push(parsed);
     }
@@ -184,11 +104,8 @@ pub fn recompute_pivots(
         ensure!(pivots.len() == n => SchemaFieldType, "proof.payload.pivots",
             "annotated pivot count must equal matrix dimension");
         for (i, pivot) in pivots.iter().enumerate() {
-            checked(
-                pivot.parse_rational_slash(),
-                limits,
-                &format!("proof.payload.pivots[{i}]"),
-            )?;
+            let path = format!("proof.payload.pivots[{i}]");
+            within_bits(pivot.parse_rational_slash(), bits, &path)?;
         }
     }
     for i in 0..n {
@@ -203,12 +120,9 @@ pub fn recompute_pivots(
         let path = format!("proof.payload.matrix[{k}][{k}]");
         let mut pivot = matrix[k][k].clone();
         for (j, d) in pivots.iter().enumerate() {
-            let sq = checked(matrix[k][j].mul(&matrix[k][j]), limits, &path)?;
-            pivot = checked(
-                pivot.sub(&checked(sq.mul(d), limits, &path)?),
-                limits,
-                &path,
-            )?;
+            let sq = within_bits(matrix[k][j].mul(&matrix[k][j]), bits, &path)?;
+            let term = within_bits(sq.mul(d), bits, &path)?;
+            pivot = within_bits(pivot.sub(&term), bits, &path)?;
         }
         ensure!(pivot.is_positive() => RationalLdltCheckFailed, path,
             format!("pivot {k} is {pivot}; strictly positive pivots are required"));
@@ -216,14 +130,11 @@ pub fn recompute_pivots(
             let path = format!("proof.payload.matrix[{i}][{k}]");
             let mut num = matrix[i][k].clone();
             for (j, d) in pivots.iter().enumerate() {
-                let prod = checked(matrix[i][j].mul(&matrix[k][j]), limits, &path)?;
-                num = checked(
-                    num.sub(&checked(prod.mul(d), limits, &path)?),
-                    limits,
-                    &path,
-                )?;
+                let prod = within_bits(matrix[i][j].mul(&matrix[k][j]), bits, &path)?;
+                let term = within_bits(prod.mul(d), bits, &path)?;
+                num = within_bits(num.sub(&term), bits, &path)?;
             }
-            matrix[i][k] = checked(num.div(&pivot), limits, &path)?;
+            matrix[i][k] = within_bits(num.div(&pivot), bits, &path)?;
         }
         pivots.push(pivot);
     }

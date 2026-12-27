@@ -5,11 +5,11 @@ mod herve;
 use std::collections::BTreeMap;
 
 use super::common::{
-    closed as closed_with, ensure, rej, rejected, required_named, same_canon, str_at,
+    QUERY_KEYS, Recompute, closed as closed_with, count, embedded_query, ensure, obj, plain_claim,
+    rej, required_named, same_canon, str_at, within_bits,
 };
 use crate::bigint::ArithError;
-use crate::json::{JsonValue, parse_canonical};
-use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
+use crate::json::JsonValue;
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
@@ -38,54 +38,28 @@ pub struct IdentitySummary {
 pub(crate) struct PolyIdentityChecker;
 pub(crate) static CHECKER: PolyIdentityChecker = PolyIdentityChecker;
 
-impl Checker for PolyIdentityChecker {
-    fn kind(&self) -> &'static str {
-        "poly-identity"
+impl Recompute for PolyIdentityChecker {
+    const KIND: &'static str = "poly-identity";
+    fn payload(payload: &JsonValue) -> Result<(), RuleRejection> {
+        recompute(payload, &COMPILED_LIMITS).map(drop)
     }
-    fn version(&self) -> u32 {
-        1
+    fn bundle(bundle: &Bundle, limits: &Limits) -> Result<JsonValue, RuleRejection> {
+        bind_statement(bundle, limits)?;
+        recompute(&bundle.proof.payload, limits)
     }
+}
 
-    fn check(&self, payload: &JsonValue) -> CheckVerdict {
-        let res = if herve::selected(payload) {
-            herve::verify(payload, &COMPILED_LIMITS).map(|_| ())
-        } else {
-            verify_identity(payload, &COMPILED_LIMITS).map(|_| ())
-        };
-        match res {
-            Ok(()) => CheckVerdict::Accept,
-            Err(e) => rejected(e).verdict,
-        }
+fn recompute(payload: &JsonValue, limits: &Limits) -> Result<JsonValue, RuleRejection> {
+    if herve::selected(payload) {
+        return herve::verify(payload, limits);
     }
-
-    fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-        if let Err(e) = bind_statement(bundle, limits) {
-            return rejected(e);
-        }
-        let values = if herve::selected(&bundle.proof.payload) {
-            herve::verify(&bundle.proof.payload, limits)
-        } else {
-            verify_identity(&bundle.proof.payload, limits).map(|s| {
-                JsonValue::Obj(vec![
-                    (
-                        "normal_form_terms".into(),
-                        JsonValue::Int(s.normal_form_terms as i64),
-                    ),
-                    ("residual_terms".into(), JsonValue::Int(0)),
-                    ("variables".into(), JsonValue::Int(s.variables as i64)),
-                    ("work".into(), JsonValue::Int(s.work as i64)),
-                ])
-            })
-        };
-        match values {
-            Ok(v) => CheckOutcome {
-                verdict: CheckVerdict::Accept,
-                path: "proof.payload".into(),
-                recomputed_values: Some(v),
-            },
-            Err(e) => rejected(e),
-        }
-    }
+    let summary = verify_identity(payload, limits)?;
+    Ok(obj([
+        ("normal_form_terms", count(summary.normal_form_terms)),
+        ("residual_terms", count(0)),
+        ("variables", count(summary.variables)),
+        ("work", count(summary.work)),
+    ]))
 }
 
 fn fail(path: &str, msg: impl Into<String>) -> RuleRejection {
@@ -100,13 +74,8 @@ fn closed(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), RuleReject
 
 fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
     ensure!(
-        bundle.claim.kind == "kernel-identity"
-            && bundle.claim.quantifiers.is_empty()
-            && bundle.claim.horizon == "none"
-            && bundle.claim.cost_bounds.is_none()
-            && bundle.claim.unresolved_mass.is_none()
+        plain_claim(bundle, "kernel-identity", "none", &[])
             && bundle.assumptions.is_empty()
-            && bundle.lineage.alpha_spend.is_empty()
             && bundle.proof.side_conditions.is_empty()
             && bundle.proof.required_side_conditions.is_empty()
         => KindOutOfScope, "claim",
@@ -115,21 +84,8 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
     ensure!(bundle.proof.primitive_equations.len() == 1 && bundle.proof.primitive_equations[0] == PRIMITIVE_EQUATION =>
         SideConditionRejected, "proof.primitive_equations",
         "expected the single primitive equation 'lhs = rhs over Q'");
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits)
-        .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
-    closed(
-        &query,
-        &[
-            "assumptions",
-            "domain",
-            "model",
-            "policy_class",
-            "quantifiers",
-            "schema",
-            "statement",
-        ],
-        "query.bytes",
-    )?;
+    let query = embedded_query(bundle, limits, "")?;
+    closed(&query, QUERY_KEYS, "query.bytes")?;
     ensure!(str_at(&query, "schema") == Some("frob.kernel.query/1") && str_at(&query, "model") == Some(bundle.plant.model.as_str()) =>
         QueryMismatch, "query.bytes", "expected a frob.kernel.query/1 statement for the declared plant.model");
     let statement = required_named(&query, "statement", "query.bytes.statement")?;
@@ -216,21 +172,8 @@ impl<'a> Budget<'a> {
         value: Result<Rational, ArithError>,
         path: &str,
     ) -> Result<Rational, RuleRejection> {
-        let conv = |e: ArithError| {
-            rej(
-                RuleId::parse(e.rule()).unwrap_or(RuleId::NumRationalForm),
-                path,
-                e.to_string(),
-            )
-        };
-        let v = value.map_err(conv)?;
-        let bits = self
-            .limits
-            .max_bigint_bits
-            .min(COMPILED_LIMITS.max_bigint_bits);
-        v.num().check_limit(bits).map_err(conv)?;
-        v.den().check_limit(bits).map_err(conv)?;
-        Ok(v)
+        let bits = self.limits.max_bigint_bits;
+        within_bits(value, bits.min(COMPILED_LIMITS.max_bigint_bits), path)
     }
 
     fn literal(&mut self, value: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
@@ -535,18 +478,12 @@ fn verify_with_work_limit(
             "proof.payload.variables", "variable names must be nonempty and unique");
     }
     let mut budget = Budget::new(limits, work_limit);
-    let lhs = parse_dag(
-        required_named(payload, "lhs", "proof.payload.lhs")?,
-        &names,
-        &mut budget,
-        "proof.payload.lhs",
-    )?;
-    let rhs = parse_dag(
-        required_named(payload, "rhs", "proof.payload.rhs")?,
-        &names,
-        &mut budget,
-        "proof.payload.rhs",
-    )?;
+    let mut side = |key: &str, path: &str| {
+        let dag = required_named(payload, key, path)?;
+        parse_dag(dag, &names, &mut budget, path)
+    };
+    let lhs = side("lhs", "proof.payload.lhs")?;
+    let rhs = side("rhs", "proof.payload.rhs")?;
     let lhs = normalize(&lhs, vars.len(), &mut budget, "proof.payload.lhs")?;
     let rhs = normalize(&rhs, vars.len(), &mut budget, "proof.payload.rhs")?;
     budget.charge(copy_work(&lhs) + copy_work(&rhs), "proof.payload")?;

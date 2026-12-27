@@ -1,13 +1,13 @@
 //! Independent exact static-stance witness checker (BD-132).
 
 use super::common::{
-    MISSION_QUANTIFIERS, closed as closed_with, ensure, err, is_fixed_singleton_cell,
-    is_fixed_singleton_domain, rational_slash_json, rej, rejected, req_arr, required, same_canon,
+    MISSION_QUANTIFIERS, QUERY_KEYS, Recompute, arr_at, at, closed as closed_with, embedded_query,
+    ensure, err, is_fixed_singleton_cell, is_fixed_singleton_domain, need, obj, only_equations,
+    plain_claim, rational_slash_json, rational_slashes_json, rej, req_arr, required, same_canon,
     str_at, strings_eq,
 };
 use super::lp_farkas::ExactWork;
-use crate::json::{JsonValue, parse_canonical};
-use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
+use crate::json::JsonValue;
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
@@ -28,6 +28,7 @@ pub const PRIMITIVE_EQUATIONS: &[&str] = &[
 ];
 
 const UNKNOWN_MSG: &str = "field is outside the fixed-stance profile";
+const P: &str = "proof.payload";
 const STATEMENT_KEYS: &[&str] = &[
     "schema",
     "ports_ordered",
@@ -41,32 +42,14 @@ const STATEMENT_KEYS: &[&str] = &[
 pub(crate) struct LpPrimalChecker;
 pub(crate) static CHECKER: LpPrimalChecker = LpPrimalChecker;
 
-impl Checker for LpPrimalChecker {
-    fn kind(&self) -> &'static str {
-        "lp-primal"
+impl Recompute for LpPrimalChecker {
+    const KIND: &'static str = "lp-primal";
+    fn payload(payload: &JsonValue) -> Result<(), RuleRejection> {
+        recompute_stance(payload, &COMPILED_LIMITS).map(drop)
     }
-    fn version(&self) -> u32 {
-        1
-    }
-
-    fn check(&self, payload: &JsonValue) -> CheckVerdict {
-        match recompute_stance(payload, &COMPILED_LIMITS) {
-            Ok(_) => CheckVerdict::Accept,
-            Err(e) => rejected(e).verdict,
-        }
-    }
-
-    fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-        match bind_statement(bundle, limits)
-            .and_then(|()| recompute_stance(&bundle.proof.payload, limits))
-        {
-            Ok(values) => CheckOutcome {
-                verdict: CheckVerdict::Accept,
-                path: "proof.payload".into(),
-                recomputed_values: Some(values),
-            },
-            Err(e) => rejected(e),
-        }
+    fn bundle(bundle: &Bundle, limits: &Limits) -> Result<JsonValue, RuleRejection> {
+        bind_statement(bundle, limits)?;
+        recompute_stance(&bundle.proof.payload, limits)
     }
 }
 
@@ -75,25 +58,12 @@ fn closed(value: &JsonValue, keys: &[&str], path: &str) -> Result<(), RuleReject
 }
 
 fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection> {
-    ensure!(
-        bundle.claim.kind == "family-inclusion"
-            && bundle.claim.horizon == "static"
-            && bundle.claim.quantifiers.iter().map(String::as_str).eq(QUANTIFIERS.iter().copied())
-            && bundle.claim.cost_bounds.is_none()
-            && bundle.claim.unresolved_mass.is_none()
-            && bundle.lineage.alpha_spend.is_empty()
-        => KindOutOfScope, "claim",
-        "lp-primal fixed stance requires static inclusion with the causal-policy prefix and no cost, mass or alpha-spending claim"
-    );
+    ensure!(plain_claim(bundle, "family-inclusion", "static", QUANTIFIERS) => KindOutOfScope, "claim",
+        "lp-primal fixed stance requires static inclusion with the causal-policy prefix and no cost, mass or alpha-spending claim");
     ensure!(is_fixed_singleton_domain(&bundle.domain, DOMAIN_CHART) => KindOutOfScope, "domain",
         "this profile certifies exactly one fixed stance design, indexed by the closed singleton zero");
-    ensure!(
-        bundle.proof.side_conditions.is_empty()
-            && bundle.proof.required_side_conditions.is_empty()
-            && bundle.proof.primitive_equations.iter().map(String::as_str).eq(PRIMITIVE_EQUATIONS.iter().copied())
-        => SideConditionRejected, "proof.primitive_equations",
-        "expected exactly the fixed-stance balance, moments and complete force-bound relations"
-    );
+    ensure!(only_equations(bundle, PRIMITIVE_EQUATIONS) => SideConditionRejected, "proof.primitive_equations",
+        "expected exactly the fixed-stance balance, moments and complete force-bound relations");
     ensure!(bundle.definitions.units == "SI" && bundle.definitions.frame == FRAME && bundle.definitions.clocks.is_empty() =>
         FieldType, "definitions", "fixed stance uses SI, the footprint-centre +z-up frame and no dynamic clocks");
     ensure!(
@@ -106,30 +76,14 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
         => LpPrimalAuthority, "assumptions",
         "only the explicit independent-normal-force authority assumption is admitted"
     );
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits)
-        .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
-    closed(
-        &query,
-        &[
-            "schema",
-            "assumptions",
-            "domain",
-            "model",
-            "policy_class",
-            "quantifiers",
-            "statement",
-            "observation_contract",
-        ],
-        "query.bytes",
-    )?;
+    let query = embedded_query(bundle, limits, "")?;
+    let query_keys = [QUERY_KEYS, &["observation_contract"]].concat();
+    closed(&query, &query_keys, "query.bytes")?;
     ensure!(str_at(&query, "schema") == Some("frob.mission.query/1") && str_at(&query, "model") == Some(bundle.plant.model.as_str()) =>
         QueryMismatch, "query.bytes", "expected the fixed-stance mission query for plant.model");
     ensure!(query.get("quantifiers").is_some_and(|v| strings_eq(v, QUANTIFIERS)) => QueryPrefix,
         "query.bytes.quantifiers", "fixed stance admits only the exact declared string quantifier prefix");
-    let assumptions = req_arr(
-        required(&query, "assumptions", "query.bytes.assumptions")?,
-        "query.bytes.assumptions",
-    )?;
+    let assumptions = arr_at(&query, "assumptions", "query.bytes")?;
     ensure!(assumptions.len() == 1 => LpPrimalAuthority, "query.bytes.assumptions",
         "exactly the independent-normal-force authority assumption is required");
     closed(
@@ -170,11 +124,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             );
         }
     }
-    let ports = required(
-        &bundle.proof.payload,
-        "ports_ordered",
-        "proof.payload.ports_ordered",
-    )?;
+    let ports = at(&bundle.proof.payload, "ports_ordered", P)?;
     ensure!(
         ports.as_arr().is_some_and(|items| items.len() == bundle.definitions.ports_ordered.len()
             && items.iter().zip(&bundle.definitions.ports_ordered).all(|(a, b)| a.as_str() == Some(b.as_str())))
@@ -195,11 +145,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
             && policy.get("law") == bundle.proof.payload.get("law_class")
         => LawClassKind, "query.bytes.policy_class", "only a deterministic causal adjustable law is admitted"
     );
-    let obs = required(
-        &query,
-        "observation_contract",
-        "query.bytes.observation_contract",
-    )?;
+    let obs = at(&query, "observation_contract", "query.bytes")?;
     closed(
         obs,
         &["clock", "observed_before_decision"],
@@ -270,13 +216,28 @@ impl Budget {
             .collect()
     }
 
-    fn typed_vector(
+    /// The vector in the field `key` of the object at `path`.
+    fn vector_at(
         &mut self,
-        value: &JsonValue,
+        object: &JsonValue,
+        key: &str,
+        size: usize,
+        path: &str,
+    ) -> Result<Vec<Rational>, RuleRejection> {
+        let path = format!("{path}.{key}");
+        self.vector(required(object, key, &path)?, size, &path)
+    }
+
+    fn typed_vector_at(
+        &mut self,
+        object: &JsonValue,
+        key: &str,
         quantity: &str,
         size: usize,
         path: &str,
     ) -> Result<Vec<Rational>, RuleRejection> {
+        let path = &format!("{path}.{key}");
+        let value = required(object, key, path)?;
         closed(
             value,
             &["frame", "origin", "quantity", "sign", "unit", "value"],
@@ -292,63 +253,36 @@ impl Budget {
             ensure!(str_at(value, key) == Some(expected) => FieldType, format!("{path}.{key}"),
                 format!("expected {expected:?}"));
         }
-        self.vector(
-            required(value, "value", &format!("{path}.value"))?,
-            size,
-            &format!("{path}.value"),
-        )
+        self.vector_at(value, "value", size, path)
     }
 }
 
 pub fn recompute_stance(payload: &JsonValue, limits: &Limits) -> Result<JsonValue, RuleRejection> {
-    closed(
-        payload,
-        &[
-            "schema",
-            "ports_ordered",
-            "coordinates_m",
-            "capacities_newton",
-            "force_floors_newton",
-            "weight_newton",
-            "load_box",
-            "authority",
-            "law_class",
-            "observed_before_decision",
-            "law",
-            "vertices",
-        ],
-        "proof.payload",
-    )?;
+    let law_keys = &[
+        "authority",
+        "law_class",
+        "observed_before_decision",
+        "law",
+        "vertices",
+    ];
+    closed(payload, &[STATEMENT_KEYS, law_keys].concat(), P)?;
     ensure!(str_at(payload, "schema") == Some(PAYLOAD_SCHEMA) => SchemaUnknown,
         "proof.payload.schema", "expected the lp-primal v1 payload schema");
-    let ports = req_arr(
-        required(payload, "ports_ordered", "proof.payload.ports_ordered")?,
-        "proof.payload.ports_ordered",
-    )?;
+    let ports = arr_at(payload, "ports_ordered", P)?;
     let n = ports.len();
     ensure!(n > 0 && n <= MAX_PORTS => LimitsExceeded, "proof.payload.ports_ordered",
         "fixed stance requires one to 64 ports");
     for (i, port) in ports.iter().enumerate() {
-        let name = port.as_str().ok_or_else(|| {
-            rej(
-                RuleId::FieldPortOrder,
-                "proof.payload.ports_ordered",
-                "port names must be strings",
-            )
-        })?;
+        let name = need!(port.as_str() => FieldPortOrder, "proof.payload.ports_ordered",
+            "port names must be strings");
         ensure!(!name.trim().is_empty() && name.len() <= 256 && !ports[..i].iter().any(|o| o.as_str() == Some(name)) =>
             FieldPortOrder, format!("proof.payload.ports_ordered[{i}]"),
             "port names must be unique, nonempty and at most 256 bytes");
     }
     ensure!(str_at(payload, "authority") == Some("independent-normal-force") => LpPrimalAuthority,
         "proof.payload.authority", "only independent normal forces are admitted");
-    let law = payload.get("law").ok_or_else(|| {
-        rej(
-            RuleId::LawPresent,
-            "proof.payload.law",
-            "a load-box inclusion requires an explicit law",
-        )
-    })?;
+    let law = need!(payload.get("law") => LawPresent, "proof.payload.law",
+        "a load-box inclusion requires an explicit law");
     closed(
         law,
         &["kind", "arguments", "box", "convexity"],
@@ -369,108 +303,53 @@ pub fn recompute_stance(payload: &JsonValue, limits: &Limits) -> Result<JsonValu
     ensure!(law.get("box").is_some_and(|b| same_canon(b, load_box)) => LawMultilinear,
         "proof.payload.law.box", "law box must equal the declared load hull");
     let mut budget = Budget::new(limits);
-    let px = budget.vector(
-        required(load_box, "P_x", "proof.payload.load_box.P_x")?,
-        2,
-        "proof.payload.load_box.P_x",
-    )?;
-    let py = budget.vector(
-        required(load_box, "P_y", "proof.payload.load_box.P_y")?,
-        2,
-        "proof.payload.load_box.P_y",
-    )?;
+    let px = budget.vector_at(load_box, "P_x", 2, "proof.payload.load_box")?;
+    let py = budget.vector_at(load_box, "P_y", 2, "proof.payload.load_box")?;
     let law_box = required(law, "box", "proof.payload.law.box")?;
     for name in ["P_x", "P_y"] {
-        let p = format!("proof.payload.law.box.{name}");
-        let _ = budget.vector(required(law_box, name, &p)?, 2, &p)?;
+        budget.vector_at(law_box, name, 2, "proof.payload.law.box")?;
     }
     for (name, ends) in [("P_x", &px), ("P_y", &py)] {
         ensure!(budget.sub(&ends[1], &ends[0], "proof.payload.load_box")?.is_positive() => LawMultilinear,
             format!("proof.payload.load_box.{name}"), "each load range must have positive width");
     }
-    let coords = req_arr(
-        required(payload, "coordinates_m", "proof.payload.coordinates_m")?,
-        "proof.payload.coordinates_m",
-    )?;
+    let coords = arr_at(payload, "coordinates_m", P)?;
     ensure!(coords.len() == n => FieldPortOrder, "proof.payload.coordinates_m", "coordinate count differs from port count");
     let coordinates = coords
         .iter()
         .enumerate()
         .map(|(i, v)| budget.vector(v, 2, &format!("proof.payload.coordinates_m[{i}]")))
         .collect::<Result<Vec<_>, _>>()?;
-    let capacities = budget.vector(
-        required(
-            payload,
-            "capacities_newton",
-            "proof.payload.capacities_newton",
-        )?,
-        n,
-        "proof.payload.capacities_newton",
-    )?;
-    let floors = budget.vector(
-        required(
-            payload,
-            "force_floors_newton",
-            "proof.payload.force_floors_newton",
-        )?,
-        n,
-        "proof.payload.force_floors_newton",
-    )?;
+    let capacities = budget.vector_at(payload, "capacities_newton", n, P)?;
+    let floors = budget.vector_at(payload, "force_floors_newton", n, P)?;
     for i in 0..n {
         ensure!(!floors[i].is_negative() && !budget.sub(&capacities[i], &floors[i], "proof.payload.force_floors_newton")?.is_negative() =>
             LpPrimalForceBounds, format!("proof.payload.force_floors_newton[{i}]"), "require 0 <= force floor <= capacity");
     }
-    let weight = budget.rational(
-        required(payload, "weight_newton", "proof.payload.weight_newton")?,
-        "proof.payload.weight_newton",
-    )?;
+    let weight = at(payload, "weight_newton", P)?;
+    let weight = budget.rational(weight, "proof.payload.weight_newton")?;
     ensure!(weight.is_positive() => LpPrimalBalance, "proof.payload.weight_newton", "weight must be strictly positive");
-    let vertices = req_arr(
-        required(payload, "vertices", "proof.payload.vertices")?,
-        "proof.payload.vertices",
-    )?;
+    let vertices = arr_at(payload, "vertices", P)?;
     ensure!(vertices.len() == 4 => LawMultilinear, "proof.payload.vertices",
         "exactly four distinct load-box vertices are required");
     let (mut seen, mut values) = ([false; 4], Vec::with_capacity(4));
     for (idx, vertex) in vertices.iter().enumerate() {
         let path = format!("proof.payload.vertices[{idx}]");
         closed(vertex, &["first_moment", "forces_newton", "torque"], &path)?;
-        let moment = budget.typed_vector(
-            required(vertex, "first_moment", &format!("{path}.first_moment"))?,
-            "first-moment",
-            2,
-            &format!("{path}.first_moment"),
-        )?;
-        let corner = match (
-            px.iter().position(|e| e == &moment[0]),
-            py.iter().position(|e| e == &moment[1]),
-        ) {
-            (Some(x), Some(y)) => 2 * x + y,
-            _ => {
-                return err(
-                    RuleId::LawMultilinear,
-                    format!("{path}.first_moment"),
-                    "load is not a corner of the declared rectangle",
-                );
-            }
-        };
+        let moment = budget.typed_vector_at(vertex, "first_moment", "first-moment", 2, &path)?;
+        let x = px.iter().position(|e| e == &moment[0]);
+        let y = py.iter().position(|e| e == &moment[1]);
+        let (x, y) = need!(x.zip(y) => LawMultilinear, format!("{path}.first_moment"),
+            "load is not a corner of the declared rectangle");
+        let corner = 2 * x + y;
         ensure!(!seen[corner] => LawMultilinear, format!("{path}.first_moment"),
             "duplicate corner leaves part of the load hull unproved");
         seen[corner] = true;
-        let torque = budget.typed_vector(
-            required(vertex, "torque", &format!("{path}.torque"))?,
-            "torque",
-            3,
-            &format!("{path}.torque"),
-        )?;
+        let torque = budget.typed_vector_at(vertex, "torque", "torque", 3, &path)?;
         let support_torque = [moment[1].clone(), moment[0].negate(), Rational::zero()];
         ensure!(torque.as_slice() == support_torque.as_slice() => FieldType, format!("{path}.torque"),
             "support torque must equal (P_y, -P_x, 0), not the first-moment pair");
-        let forces = budget.vector(
-            required(vertex, "forces_newton", &format!("{path}.forces_newton"))?,
-            n,
-            &format!("{path}.forces_newton"),
-        )?;
+        let forces = budget.vector_at(vertex, "forces_newton", n, &path)?;
         let mut sums = [Rational::zero(), Rational::zero(), Rational::zero()];
         for i in 0..n {
             let fp = format!("{path}.forces_newton[{i}]");
@@ -495,26 +374,17 @@ pub fn recompute_stance(payload: &JsonValue, limits: &Limits) -> Result<JsonValu
                 );
             }
         }
-        values.push(JsonValue::Obj(vec![
-            ("sum_force_newton".into(), rational_slash_json(&sums[0])),
+        values.push(obj([
+            ("sum_force_newton", rational_slash_json(&sums[0])),
+            ("first_moment_x_newton_meter", rational_slash_json(&sums[1])),
+            ("first_moment_y_newton_meter", rational_slash_json(&sums[2])),
             (
-                "first_moment_x_newton_meter".into(),
-                rational_slash_json(&sums[1]),
-            ),
-            (
-                "first_moment_y_newton_meter".into(),
-                rational_slash_json(&sums[2]),
-            ),
-            (
-                "support_torque_newton_meter".into(),
-                JsonValue::Arr(support_torque.iter().map(rational_slash_json).collect()),
+                "support_torque_newton_meter",
+                rational_slashes_json(&support_torque),
             ),
         ]));
     }
-    Ok(JsonValue::Obj(vec![(
-        "vertices".into(),
-        JsonValue::Arr(values),
-    )]))
+    Ok(obj([("vertices", JsonValue::Arr(values))]))
 }
 
 #[cfg(test)]

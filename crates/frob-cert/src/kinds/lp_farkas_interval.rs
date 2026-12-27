@@ -1,12 +1,13 @@
 //! Exact affine-RHS interval exclusion with a single, constant box-separating dual.
 
-use super::common::{ensure, rational_slash_json, rej, rejected, req_key_arr, required, str_at};
+use super::common::{
+    ensure, obj, rational_slash_json, rational_slashes_json, rej, req_key_arr, required, str_at,
+};
 use super::lp_farkas::{
     AUTHORITY, ExactWork, MAX_DIMENSION, PAYLOAD_SCHEMA, bind_profile, bind_raw_statement_fields,
     closed_object, parse_matrix_and_support, validate_ports,
 };
 use crate::json::JsonValue;
-use crate::kinds::registry::{CheckOutcome, CheckVerdict};
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
@@ -47,47 +48,34 @@ pub struct IntervalSeparation {
 impl IntervalSeparation {
     fn into_json(self) -> JsonValue {
         let ends = self.endpoints.iter().map(|e| {
-            JsonValue::Obj(vec![
-                ("parameter".into(), rational_slash_json(&e.parameter)),
-                ("y_tw".into(), rational_slash_json(&e.y_tw)),
-                ("gap".into(), rational_slash_json(&e.gap)),
-                ("closed".into(), JsonValue::Bool(e.closed)),
+            obj([
+                ("parameter", rational_slash_json(&e.parameter)),
+                ("y_tw", rational_slash_json(&e.y_tw)),
+                ("gap", rational_slash_json(&e.gap)),
+                ("closed", JsonValue::Bool(e.closed)),
             ])
         });
-        JsonValue::Obj(vec![
-            (
-                "z".into(),
-                JsonValue::Arr(self.z.iter().map(rational_slash_json).collect()),
-            ),
-            ("beta".into(), rational_slash_json(&self.beta)),
-            ("endpoints".into(), JsonValue::Arr(ends.collect())),
+        obj([
+            ("z", rational_slashes_json(&self.z)),
+            ("beta", rational_slash_json(&self.beta)),
+            ("endpoints", JsonValue::Arr(ends.collect())),
         ])
     }
 }
 
-pub(crate) fn check_bundle(bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-    let res = bind_profile(
+pub(crate) fn recompute_bundle(
+    bundle: &Bundle,
+    limits: &Limits,
+) -> Result<JsonValue, RuleRejection> {
+    let query = bind_profile(
         bundle,
         limits,
         STATEMENT_KEYS,
         PRIMITIVE_EQUATIONS,
         bind_domain,
-    )
-    .and_then(|q| {
-        recompute_interval(
-            &bundle.proof.payload,
-            required(&q, "domain", "query.bytes.domain")?,
-            limits,
-        )
-    });
-    match res {
-        Ok(v) => CheckOutcome {
-            verdict: CheckVerdict::Accept,
-            path: "proof.payload".into(),
-            recomputed_values: Some(v.into_json()),
-        },
-        Err(e) => rejected(e),
-    }
+    )?;
+    let domain = required(&query, "domain", "query.bytes.domain")?;
+    recompute_interval(&bundle.proof.payload, domain, limits).map(IntervalSeparation::into_json)
 }
 
 pub(crate) fn bind_raw_statement(
@@ -235,22 +223,8 @@ pub fn recompute_interval(
     domain: &JsonValue,
     limits: &Limits,
 ) -> Result<IntervalSeparation, RuleRejection> {
-    closed_object(
-        payload,
-        &[
-            "schema",
-            "profile",
-            "parameter",
-            "ports_ordered",
-            "matrix",
-            "rhs_affine",
-            "capacities_newton",
-            "force_floors_newton",
-            "authority",
-            "multipliers",
-        ],
-        "proof.payload",
-    )?;
+    let keys = [STATEMENT_KEYS, &["authority", "multipliers"]].concat();
+    closed_object(payload, &keys, "proof.payload")?;
     ensure!(required(payload, "schema", "proof.payload.schema")?.as_str() == Some(PAYLOAD_SCHEMA) =>
         SchemaUnknown, "proof.payload.schema", "unknown lp-farkas payload schema");
     ensure!(required(payload, "profile", "proof.payload.profile")?.as_str() == Some(PROFILE) =>

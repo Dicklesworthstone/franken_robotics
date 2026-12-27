@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use super::common::{
-    MISSION_QUANTIFIERS, closed as closed_with, ensure, rej, rejected, req_arr, required_named,
+    MISSION_QUANTIFIERS, QUERY_KEYS, Recompute, closed as closed_with, count, embedded_query,
+    ensure, err, named_arr, need, obj, only_equations, plain_claim, rej, req_arr, required_named,
     same_canon, str_at,
 };
 use crate::bigint::{ArithError, BigInt};
 use crate::blake3;
 use crate::interval::{INTERVAL_IMPL_ID, Interval};
-use crate::json::{JsonValue, parse_canonical, serialize_canonical};
-use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
+use crate::json::{JsonValue, serialize_canonical};
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
@@ -30,7 +30,8 @@ pub const MAX_EXPONENT: u32 = 32;
 pub const MAX_EXACT_WORK: usize = 8_000_000;
 
 const UNKNOWN_MSG: &str = "field is outside the single-constraint interval profile";
-const STATEMENT_KEYS: &[&str] = &[
+/// The fields that the statement and the payload share, in the order in which they are compared.
+const SHARED_KEYS: &[&str] = &[
     "schema",
     "profile",
     "variables",
@@ -39,19 +40,6 @@ const STATEMENT_KEYS: &[&str] = &[
     "comparator",
     "dag_blake3",
     "precision",
-    "dag",
-];
-const PAYLOAD_KEYS: &[&str] = &[
-    "schema",
-    "profile",
-    "variables",
-    "split_set",
-    "box",
-    "comparator",
-    "dag_blake3",
-    "precision",
-    "assertion",
-    "enclosure",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,32 +55,21 @@ pub struct EnclosureSummary {
 
 impl EnclosureSummary {
     pub fn into_json(self) -> JsonValue {
-        let iv = JsonValue::Obj(vec![
-            (
-                "hi_grid".into(),
-                JsonValue::Str(self.enclosure.hi_grid().to_string()),
-            ),
-            ("impl".into(), JsonValue::Str(INTERVAL_IMPL_ID.into())),
-            (
-                "lo_grid".into(),
-                JsonValue::Str(self.enclosure.lo_grid().to_string()),
-            ),
-            (
-                "precision".into(),
-                JsonValue::Int(i64::from(self.enclosure.prec())),
-            ),
+        let grid = |end: &BigInt| JsonValue::Str(end.to_string());
+        let enclosure = obj([
+            ("hi_grid", grid(self.enclosure.hi_grid())),
+            ("impl", JsonValue::Str(INTERVAL_IMPL_ID.into())),
+            ("lo_grid", grid(self.enclosure.lo_grid())),
+            ("precision", count(self.enclosure.prec() as usize)),
         ]);
-        JsonValue::Obj(vec![
-            ("assertion".into(), JsonValue::Str(self.assertion.into())),
-            ("dag_blake3".into(), JsonValue::Str(self.dag_blake3)),
-            ("enclosure".into(), iv),
-            ("nodes".into(), JsonValue::Int(self.nodes as i64)),
-            (
-                "split_parameters".into(),
-                JsonValue::Int(self.split_parameters as i64),
-            ),
-            ("variables".into(), JsonValue::Int(self.variables as i64)),
-            ("work".into(), JsonValue::Int(self.work as i64)),
+        obj([
+            ("assertion", JsonValue::Str(self.assertion.into())),
+            ("dag_blake3", JsonValue::Str(self.dag_blake3)),
+            ("enclosure", enclosure),
+            ("nodes", count(self.nodes)),
+            ("split_parameters", count(self.split_parameters)),
+            ("variables", count(self.variables)),
+            ("work", count(self.work)),
         ])
     }
 }
@@ -100,34 +77,18 @@ impl EnclosureSummary {
 pub(crate) struct IntervalBoxChecker;
 pub(crate) static CHECKER: IntervalBoxChecker = IntervalBoxChecker;
 
-impl Checker for IntervalBoxChecker {
-    fn kind(&self) -> &'static str {
-        "interval-box"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-
-    fn check(&self, _payload: &JsonValue) -> CheckVerdict {
-        rejected(rej(
+impl Recompute for IntervalBoxChecker {
+    const KIND: &'static str = "interval-box";
+    fn payload(_payload: &JsonValue) -> Result<(), RuleRejection> {
+        err(
             RuleId::SideEquationsMissing,
             "proof.equations_dag",
             "interval-box requires the actual primitive DAG in a complete bundle",
-        ))
-        .verdict
+        )
     }
-
-    fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-        match bind_statement(bundle, limits)
-            .and_then(|dag| recompute_enclosure(&bundle.proof.payload, dag, limits))
-        {
-            Ok(summary) => CheckOutcome {
-                verdict: CheckVerdict::Accept,
-                path: "proof.payload".into(),
-                recomputed_values: Some(summary.into_json()),
-            },
-            Err(e) => rejected(e),
-        }
+    fn bundle(bundle: &Bundle, limits: &Limits) -> Result<JsonValue, RuleRejection> {
+        let dag = bind_statement(bundle, limits)?;
+        recompute_enclosure(&bundle.proof.payload, dag, limits).map(EnclosureSummary::into_json)
     }
 }
 
@@ -151,7 +112,8 @@ fn arithmetic(e: ArithError, path: &str) -> RuleRejection {
 }
 
 fn payload_shape(payload: &JsonValue) -> Result<(), RuleRejection> {
-    closed(payload, PAYLOAD_KEYS, "proof.payload")?;
+    let keys = [SHARED_KEYS, &["assertion", "enclosure"]].concat();
+    closed(payload, &keys, "proof.payload")?;
     ensure!(str_at(payload, "schema") == Some(PAYLOAD_SCHEMA) => SchemaUnknown,
         "proof.payload.schema", "expected the interval-box payload schema");
     ensure!(str_at(payload, "profile") == Some(PROFILE) && str_at(payload, "comparator") == Some("<=") =>
@@ -166,28 +128,13 @@ pub(crate) fn bind_raw_statement(
     domain: &JsonValue,
 ) -> Result<(), RuleRejection> {
     payload_shape(payload)?;
-    closed(
-        query,
-        &[
-            "schema",
-            "model",
-            "assumptions",
-            "domain",
-            "policy_class",
-            "quantifiers",
-            "statement",
-        ],
-        "query.bytes",
-    )?;
+    closed(query, QUERY_KEYS, "query.bytes")?;
     ensure!(str_at(query, "schema") == Some("frob.mission.query/1") => QueryMismatch,
         "query.bytes.schema", "expected a mission query for one explicitly declared scalar constraint");
-    let quantifiers = req_arr(
-        required_named(query, "quantifiers", "query.quantifiers")?,
-        "query.quantifiers",
-    )?;
+    let quantifiers = named_arr(query, "quantifiers", "query.quantifiers")?;
     ensure!(
         quantifiers.iter().map(JsonValue::as_str).eq(QUANTIFIERS.iter().copied().map(Some))
-            && req_arr(required_named(query, "assumptions", "query.assumptions")?, "query.assumptions")?.is_empty()
+            && named_arr(query, "assumptions", "query.assumptions")?.is_empty()
         => KindOutOfScope, "query.bytes",
         "the single-constraint query requires the exact mission prefix and no extra assumptions"
     );
@@ -196,8 +143,9 @@ pub(crate) fn bind_raw_statement(
     ensure!(str_at(policy, "kind") == Some("static-single-constraint") && str_at(policy, "randomization") == Some("none") =>
         KindOutOfScope, "query.policy_class", "only the explicit static single-constraint policy is checked");
     let statement = required_named(query, "statement", "query.bytes.statement")?;
-    closed(statement, STATEMENT_KEYS, "query.bytes.statement")?;
-    for key in STATEMENT_KEYS.iter().copied().filter(|k| *k != "dag") {
+    let keys = [SHARED_KEYS, &["dag"]].concat();
+    closed(statement, &keys, "query.bytes.statement")?;
+    for key in SHARED_KEYS {
         let actual = required_named(payload, key, &format!("proof.payload.{key}"))?;
         let expected = required_named(statement, key, &format!("query.bytes.statement.{key}"))?;
         ensure!(same_canon(actual, expected) => QueryMismatch, format!("proof.payload.{key}"),
@@ -238,24 +186,12 @@ fn bind_statement<'a>(bundle: &'a Bundle, limits: &Limits) -> Result<&'a JsonVal
         _ => return Err(scope("proof.payload.assertion", "expected holds or fails")),
     };
     ensure!(
-        bundle.claim.kind == expected_claim
-            && bundle.claim.horizon == "static"
-            && bundle.claim.quantifiers.iter().map(String::as_str).eq(QUANTIFIERS.iter().copied())
-            && bundle.claim.cost_bounds.is_none()
-            && bundle.claim.unresolved_mass.is_none()
-            && bundle.lineage.alpha_spend.is_empty()
-            && bundle.assumptions.is_empty()
+        plain_claim(bundle, expected_claim, "static", QUANTIFIERS) && bundle.assumptions.is_empty()
         => KindOutOfScope, "claim",
         "this profile proves only the declared static scalar inequality, with no additional assertions or assumptions"
     );
-    ensure!(
-        bundle.proof.side_conditions.is_empty()
-            && bundle.proof.required_side_conditions.is_empty()
-            && bundle.proof.primitive_equations.len() == 1
-            && bundle.proof.primitive_equations[0] == PRIMITIVE_EQUATION
-        => SideConditionRejected, "proof.primitive_equations",
-        "the sole primitive assertion must be expression <= 0; auxiliary conditions are not admitted"
-    );
+    ensure!(only_equations(bundle, &[PRIMITIVE_EQUATION]) => SideConditionRejected, "proof.primitive_equations",
+        "the sole primitive assertion must be expression <= 0; auxiliary conditions are not admitted");
     ensure!(
         bundle.definitions.units == "SI"
             && bundle.definitions.frame == FRAME
@@ -264,15 +200,9 @@ fn bind_statement<'a>(bundle: &'a Bundle, limits: &Limits) -> Result<&'a JsonVal
         => FieldType, "definitions",
         "expected dimensionless scalar parameter space with no clocks or physical ports"
     );
-    let dag = bundle.proof.equations_dag.as_ref().ok_or_else(|| {
-        rej(
-            RuleId::SideEquationsMissing,
-            "proof.equations_dag",
-            "the actual primitive expression DAG must travel in the bundle",
-        )
-    })?;
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits)
-        .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
+    let dag = need!(bundle.proof.equations_dag.as_ref() => SideEquationsMissing, "proof.equations_dag",
+        "the actual primitive expression DAG must travel in the bundle");
+    let query = embedded_query(bundle, limits, "")?;
     bind_raw_statement(
         &query,
         &bundle.proof.payload,
@@ -281,7 +211,7 @@ fn bind_statement<'a>(bundle: &'a Bundle, limits: &Limits) -> Result<&'a JsonVal
     )?;
     ensure!(
         str_at(&query, "model") == Some(bundle.plant.model.as_str())
-            && req_arr(required_named(&query, "assumptions", "query.assumptions")?, "query.assumptions")?.is_empty()
+            && named_arr(&query, "assumptions", "query.assumptions")?.is_empty()
         => QueryMismatch, "query.bytes", "the explicit model and empty assumption list must match the query"
     );
     Ok(dag)
@@ -296,9 +226,9 @@ pub(crate) fn validate_domain_shape(
         "expected the dimensionless parameter box chart");
     let cell = required_named(domain, "cell", path)?;
     closed(cell, &["lo", "hi", "closed"], &format!("{path}.cell"))?;
-    let lo = req_arr(required_named(cell, "lo", path)?, path)?;
-    let hi = req_arr(required_named(cell, "hi", path)?, path)?;
-    let markers = req_arr(required_named(cell, "closed", path)?, path)?;
+    let lo = named_arr(cell, "lo", path)?;
+    let hi = named_arr(cell, "hi", path)?;
+    let markers = named_arr(cell, "closed", path)?;
     ensure!(!lo.is_empty() && lo.len() <= MAX_VARIABLES => LimitsExceeded, path,
         "box must have between 1 and 64 coordinates");
     ensure!(lo.len() == hi.len() && lo.len() == markers.len() => IntervalBoxCheckFailed, path,
@@ -331,9 +261,9 @@ fn parse_domain_with_work(
 ) -> Result<Domain, RuleRejection> {
     let dims = validate_domain_shape(domain, path)?;
     let cell = required_named(domain, "cell", path)?;
-    let lo_v = req_arr(required_named(cell, "lo", path)?, path)?;
-    let hi_v = req_arr(required_named(cell, "hi", path)?, path)?;
-    let markers = req_arr(required_named(cell, "closed", path)?, path)?;
+    let lo_v = named_arr(cell, "lo", path)?;
+    let hi_v = named_arr(cell, "hi", path)?;
+    let markers = named_arr(cell, "closed", path)?;
     let (mut lo, mut hi, mut ends) = (
         Vec::with_capacity(dims),
         Vec::with_capacity(dims),
@@ -434,23 +364,13 @@ impl Work {
     fn pair(&mut self, value: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
         let p = req_arr(value, path)?;
         ensure!(p.len() == 2 => NumRationalForm, path, "expected an integer pair");
-        let n = p[0]
-            .as_str()
-            .ok_or_else(|| rej(RuleId::NumRationalForm, path, "expected an integer string"))?;
-        let d = p[1]
-            .as_str()
-            .ok_or_else(|| rej(RuleId::NumRationalForm, path, "expected an integer string"))?;
+        let n = need!(p[0].as_str() => NumRationalForm, path, "expected an integer string");
+        let d = need!(p[1].as_str() => NumRationalForm, path, "expected an integer string");
         self.rational_parts(n, d, false, path)
     }
 
     fn rational(&mut self, value: &JsonValue, path: &str) -> Result<Rational, RuleRejection> {
-        let text = value.as_str().ok_or_else(|| {
-            rej(
-                RuleId::NumRationalForm,
-                path,
-                "expected a reduced rational slash string",
-            )
-        })?;
+        let text = need!(value.as_str() => NumRationalForm, path, "expected a reduced rational slash string");
         match text.split_once('/') {
             Some((n, d)) => self.rational_parts(n, d, true, path),
             None => self.rational_parts(text, "1", false, path),
@@ -469,14 +389,11 @@ impl Work {
             .saturating_add(b.den().bit_len())
             .max(b.num().bit_len().saturating_add(a.den().bit_len()));
         self.charge(bits, 2, path)?;
-        let l = a
-            .num()
-            .mul_with_limit(b.den(), self.bits)
-            .map_err(|e| arithmetic(e, path))?;
-        let r = b
-            .num()
-            .mul_with_limit(a.den(), self.bits)
-            .map_err(|e| arithmetic(e, path))?;
+        let refuse = |e| arithmetic(e, path);
+        let l = a.num().mul_with_limit(b.den(), self.bits);
+        let l = l.map_err(refuse)?;
+        let r = b.num().mul_with_limit(a.den(), self.bits);
+        let r = r.map_err(refuse)?;
         Ok(l.cmp(&r))
     }
 
@@ -498,16 +415,11 @@ impl Work {
             4,
             path,
         )?;
-        let slo = lo
-            .num()
-            .shl_bits_with_limit(prec as usize, self.bits)
-            .map_err(|e| arithmetic(e, path))?;
-        let shi = hi
-            .num()
-            .shl_bits_with_limit(prec as usize, self.bits)
-            .map_err(|e| arithmetic(e, path))?;
-        let l = slo.div_floor(lo.den()).map_err(|e| arithmetic(e, path))?;
-        let u = shi.div_ceil(hi.den()).map_err(|e| arithmetic(e, path))?;
+        let refuse = |e| arithmetic(e, path);
+        let scaled = |v: &Rational| v.num().shl_bits_with_limit(prec as usize, self.bits);
+        let (slo, shi) = (scaled(lo).map_err(refuse)?, scaled(hi).map_err(refuse)?);
+        let l = slo.div_floor(lo.den()).map_err(refuse)?;
+        let u = shi.div_ceil(hi.den()).map_err(refuse)?;
         self.checked(Interval::from_dyadic(l, u, prec), path)
     }
 
@@ -517,12 +429,10 @@ impl Work {
         path: &str,
     ) -> Result<Interval, RuleRejection> {
         let iv = res.map_err(|e| arithmetic(e, path))?;
-        iv.lo_grid()
-            .check_limit(self.bits)
-            .map_err(|e| arithmetic(e, path))?;
-        iv.hi_grid()
-            .check_limit(self.bits)
-            .map_err(|e| arithmetic(e, path))?;
+        for end in [iv.lo_grid(), iv.hi_grid()] {
+            end.check_limit(self.bits)
+                .map_err(|e| arithmetic(e, path))?;
+        }
         Ok(iv)
     }
 
@@ -606,8 +516,8 @@ fn endpoint_bits(v: &Interval) -> usize {
     v.lo_grid().bit_len().max(v.hi_grid().bit_len())
 }
 
-fn variable_names(value: &JsonValue) -> Result<BTreeMap<&str, usize>, RuleRejection> {
-    let entries = req_arr(value, "proof.payload.variables")?;
+fn variable_names(payload: &JsonValue) -> Result<BTreeMap<&str, usize>, RuleRejection> {
+    let entries = named_arr(payload, "variables", "proof.payload.variables")?;
     ensure!(!entries.is_empty() && entries.len() <= MAX_VARIABLES => LimitsExceeded,
         "proof.payload.variables", "expected between 1 and 64 variables");
     let mut vars = BTreeMap::new();
@@ -635,29 +545,14 @@ pub fn recompute_enclosure(
 ) -> Result<EnclosureSummary, RuleRejection> {
     payload_shape(payload)?;
     let dag_blake3 = check_dag_digest(payload, dag)?;
-    let vars = variable_names(required_named(
-        payload,
-        "variables",
-        "proof.payload.variables",
-    )?)?;
-    let split = req_arr(
-        required_named(payload, "split_set", "proof.payload.split_set")?,
-        "proof.payload.split_set",
-    )?;
+    let vars = variable_names(payload)?;
+    let split = named_arr(payload, "split_set", "proof.payload.split_set")?;
     ensure!(split.len() <= MAX_SPLIT_PARAMETERS => KindOutOfScope, "proof.payload.split_set",
         "at most six parameters may be split");
     let mut split_idx = Vec::with_capacity(split.len());
     for name in split {
-        let idx = name
-            .as_str()
-            .and_then(|n| vars.get(n))
-            .copied()
-            .ok_or_else(|| {
-                fail(
-                    "proof.payload.split_set",
-                    "split parameter is not a declared variable",
-                )
-            })?;
+        let idx = need!(name.as_str().and_then(|n| vars.get(n)).copied() => IntervalBoxCheckFailed,
+            "proof.payload.split_set", "split parameter is not a declared variable");
         ensure!(!split_idx.contains(&idx) => IntervalBoxCheckFailed, "proof.payload.split_set",
             "split parameters must be unique");
         split_idx.push(idx);
@@ -669,17 +564,10 @@ pub fn recompute_enclosure(
     };
     let mut work = Work::new(limits);
     work.number("proof.payload.precision")?;
-    let prec = required_named(payload, "precision", "proof.payload.precision")?
-        .as_i64()
-        .and_then(|v| u32::try_from(v).ok())
-        .filter(|p| *p >= 1)
-        .ok_or_else(|| {
-            rej(
-                RuleId::NumIntervalDecl,
-                "proof.payload.precision",
-                "precision must be a positive integer",
-            )
-        })?;
+    let prec = required_named(payload, "precision", "proof.payload.precision")?.as_i64();
+    let prec = prec.and_then(|v| u32::try_from(v).ok());
+    let prec = need!(prec.filter(|p| *p >= 1) => NumIntervalDecl, "proof.payload.precision",
+        "precision must be a positive integer");
     work.require_bits((prec as usize).saturating_add(1), "proof.payload.precision")?;
     let raw_box = required_named(payload, "box", "proof.payload.box")?;
     ensure!(validate_domain_shape(raw_box, "proof.payload.box")? == vars.len() => IntervalBoxCheckFailed,
@@ -698,15 +586,8 @@ pub fn recompute_enclosure(
     let mut ends = Vec::with_capacity(2);
     for field in ["lo_grid", "hi_grid"] {
         let p = format!("proof.payload.enclosure.{field}");
-        let t = required_named(claimed, field, &p)?
-            .as_str()
-            .ok_or_else(|| {
-                rej(
-                    RuleId::NumRationalForm,
-                    &p,
-                    "expected an integer grid endpoint",
-                )
-            })?;
+        let t = need!(required_named(claimed, field, &p)?.as_str() => NumRationalForm, &p,
+            "expected an integer grid endpoint");
         ends.push(work.integer_text(t, &p)?);
     }
     ensure!(ends[0] <= ends[1] => IntervalBoxCheckFailed, "proof.payload.enclosure", "claimed enclosure is reversed");
@@ -715,10 +596,7 @@ pub fn recompute_enclosure(
         box_vals.push(work.enclose(lo, hi, prec, &format!("proof.payload.box[{i}]"))?);
     }
     closed(dag, &["nodes", "root"], "proof.equations_dag")?;
-    let nodes = req_arr(
-        required_named(dag, "nodes", "proof.equations_dag.nodes")?,
-        "proof.equations_dag.nodes",
-    )?;
+    let nodes = named_arr(dag, "nodes", "proof.equations_dag.nodes")?;
     ensure!(!nodes.is_empty() && nodes.len() <= MAX_NODES => LimitsExceeded, "proof.equations_dag.nodes",
         "expected between 1 and 4096 DAG nodes");
     let root = work.index(
@@ -749,7 +627,7 @@ pub fn recompute_enclosure(
             }
             "sum" | "product" => {
                 closed(node, &["op", "args"], &p)?;
-                let args = req_arr(required_named(node, "args", &p)?, &p)?;
+                let args = named_arr(node, "args", &p)?;
                 ensure!(!args.is_empty() => IntervalBoxCheckFailed, &p, "sum and product need at least one argument");
                 ensure!(args.len() <= MAX_EDGES.saturating_sub(work.edges) => LimitsExceeded, &p, "expression edge limit exceeded");
                 let first = work.edge(&args[0], idx, &p)?;

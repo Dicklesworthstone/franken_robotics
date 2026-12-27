@@ -3,14 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::common::{
-    closed as closed_with, ensure, rational_pair_json, rej, rejected, req_arr, req_bool, req_int,
-    req_str, required_named, str_at,
+    Recompute, closed as closed_with, count, embedded_query, ensure, named_arr, need, obj,
+    rational_pair_json, rej, req_bool, req_int, req_str, required_named, str_at,
 };
 use crate::bigint::{ArithError, BigInt};
 use crate::blake3;
 use crate::interval::Interval;
-use crate::json::{JsonValue, parse_canonical};
-use crate::kinds::registry::{CheckOutcome, CheckVerdict, Checker};
+use crate::json::JsonValue;
 use crate::kinds::rules::RuleId;
 use crate::limits::{COMPILED_LIMITS, Limits};
 use crate::rational::Rational;
@@ -100,62 +99,24 @@ pub struct AuditSummary {
 pub(crate) struct WeightPatchAuditChecker;
 pub(crate) static CHECKER: WeightPatchAuditChecker = WeightPatchAuditChecker;
 
-impl Checker for WeightPatchAuditChecker {
-    fn kind(&self) -> &'static str {
-        "weight-patch-audit"
+impl Recompute for WeightPatchAuditChecker {
+    const KIND: &'static str = "weight-patch-audit";
+    fn payload(payload: &JsonValue) -> Result<(), RuleRejection> {
+        verify_payload(payload, &COMPILED_LIMITS).map(drop)
     }
-    fn version(&self) -> u32 {
-        1
-    }
-
-    fn check(&self, payload: &JsonValue) -> CheckVerdict {
-        match verify_payload(payload, &COMPILED_LIMITS) {
-            Ok(_) => CheckVerdict::Accept,
-            Err(e) => rejected(e).verdict,
-        }
-    }
-
-    fn check_bundle(&self, bundle: &Bundle, limits: &Limits) -> CheckOutcome {
-        match bind_statement(bundle, limits)
-            .and_then(|()| verify_payload(&bundle.proof.payload, limits))
-        {
-            Ok(s) => CheckOutcome {
-                verdict: CheckVerdict::Accept,
-                path: "proof.payload".into(),
-                recomputed_values: Some(JsonValue::Obj(vec![
-                    ("e_final".into(), rational_pair_json(&s.e_final)),
-                    (
-                        "edit_dof_ratio".into(),
-                        rational_pair_json(&s.edit_dof_ratio),
-                    ),
-                    (
-                        "eval_receipt_digest".into(),
-                        JsonValue::Str(s.eval_receipt_digest),
-                    ),
-                    (
-                        "interim_stages".into(),
-                        JsonValue::Int(s.interim_stages as i64),
-                    ),
-                    (
-                        "lineage_merkle_root".into(),
-                        JsonValue::Str(s.lineage_merkle_root),
-                    ),
-                    (
-                        "passed_stages".into(),
-                        JsonValue::Int(s.passed_stages as i64),
-                    ),
-                    (
-                        "steps_checked".into(),
-                        JsonValue::Int(s.steps_checked as i64),
-                    ),
-                    (
-                        "thresholds_digest".into(),
-                        JsonValue::Str(s.thresholds_digest),
-                    ),
-                ])),
-            },
-            Err(e) => rejected(e),
-        }
+    fn bundle(bundle: &Bundle, limits: &Limits) -> Result<JsonValue, RuleRejection> {
+        bind_statement(bundle, limits)?;
+        let s = verify_payload(&bundle.proof.payload, limits)?;
+        Ok(obj([
+            ("e_final", rational_pair_json(&s.e_final)),
+            ("edit_dof_ratio", rational_pair_json(&s.edit_dof_ratio)),
+            ("eval_receipt_digest", JsonValue::Str(s.eval_receipt_digest)),
+            ("interim_stages", count(s.interim_stages)),
+            ("lineage_merkle_root", JsonValue::Str(s.lineage_merkle_root)),
+            ("passed_stages", count(s.passed_stages)),
+            ("steps_checked", count(s.steps_checked)),
+            ("thresholds_digest", JsonValue::Str(s.thresholds_digest)),
+        ]))
     }
 }
 
@@ -334,12 +295,9 @@ fn map_arith_eval_err(e: ArithError, path: &str, ctx: &str) -> RuleRejection {
 }
 
 fn check_rational_bits(r: &Rational, max_bits: usize, path: &str) -> Result<(), RuleRejection> {
-    r.num()
-        .check_limit(max_bits)
-        .map_err(|e| map_arith_eval_err(e, path, "arithmetic limit"))?;
-    r.den()
-        .check_limit(max_bits)
-        .map_err(|e| map_arith_eval_err(e, path, "arithmetic limit"))
+    let both = r.num().check_limit(max_bits);
+    let both = both.and_then(|()| r.den().check_limit(max_bits));
+    both.map_err(|e| map_arith_eval_err(e, path, "arithmetic limit"))
 }
 
 fn req_rational(
@@ -349,20 +307,11 @@ fn req_rational(
     max_bits: usize,
 ) -> Result<Rational, RuleRejection> {
     let fp = format!("{path}.{key}");
-    let items = required_named(value, key, &fp)?.as_arr().ok_or_else(|| {
-        rej(
-            RuleId::NumRationalForm,
-            &fp,
-            "rational must be a 2-element [\"p\", \"q\"] array",
-        )
-    })?;
+    let items = need!(required_named(value, key, &fp)?.as_arr() => NumRationalForm, &fp,
+        "rational must be a 2-element [\"p\", \"q\"] array");
     ensure!(items.len() == 2 => NumRationalForm, &fp, "rational array must have exactly 2 elements");
-    let ps = items[0]
-        .as_str()
-        .ok_or_else(|| rej(RuleId::NumRationalForm, &fp, "numerator must be a string"))?;
-    let qs = items[1]
-        .as_str()
-        .ok_or_else(|| rej(RuleId::NumRationalForm, &fp, "denominator must be a string"))?;
+    let ps = need!(items[0].as_str() => NumRationalForm, &fp, "numerator must be a string");
+    let qs = need!(items[1].as_str() => NumRationalForm, &fp, "denominator must be a string");
     let p =
         BigInt::parse_strict_with_limit(ps, max_bits).map_err(|e| map_arith_parse_err(e, &fp))?;
     let q =
@@ -417,8 +366,7 @@ fn bind_statement(bundle: &Bundle, limits: &Limits) -> Result<(), RuleRejection>
     ensure!(bundle.proof.primitive_equations.len() == 1 && bundle.proof.primitive_equations[0] == PRIMITIVE_EQUATION =>
         SideConditionRejected, "proof.primitive_equations",
         format!("expected the single primitive equation '{PRIMITIVE_EQUATION}'"));
-    let query = parse_canonical(bundle.query.bytes.as_bytes(), limits)
-        .map_err(|e| rej(RuleId::QueryMismatch, "query.bytes", e.to_string()))?;
+    let query = embedded_query(bundle, limits, "")?;
     let payload = &bundle.proof.payload;
     let payload_interim = payload
         .get("claim_carries_interim")
@@ -542,10 +490,7 @@ pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSumma
     ensure!(alpha > Rational::zero() && alpha <= one => WeightPatchAuditCheckFailed,
         "proof.payload.alpha", "alpha must lie in (0, 1]");
     let declared_e_final = req_rational(payload, "declared_e_final", path, max_bits)?;
-    let steps = req_arr(
-        required_named(payload, "e_process_steps", "proof.payload.e_process_steps")?,
-        "proof.payload.e_process_steps",
-    )?;
+    let steps = named_arr(payload, "e_process_steps", "proof.payload.e_process_steps")?;
     ensure!(!steps.is_empty() => WeightPatchAuditCheckFailed, "proof.payload.e_process_steps",
         "e_process_steps must be non-empty");
     ensure!(steps.len() <= MAX_E_PROCESS_STEPS => LimitsExceeded, "proof.payload.e_process_steps",
@@ -638,27 +583,16 @@ pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSumma
         "proof.payload.e_process_transcript_digest",
         format!("e_process_transcript_digest mismatch: declared {declared_transcript}, expected {expected_transcript}"));
 
-    let deferred_arr = req_arr(
-        required_named(
-            payload,
-            "deferred_bd_267_flags",
-            "proof.payload.deferred_bd_267_flags",
-        )?,
-        "proof.payload.deferred_bd_267_flags",
-    )?;
-    let deferred_flags = deferred_arr
+    let deferred_path = "proof.payload.deferred_bd_267_flags";
+    let mut deferred_flags = Vec::with_capacity(BD_267_DEFERRED_DETECTORS.len());
+    for (idx, item) in named_arr(payload, "deferred_bd_267_flags", deferred_path)?
         .iter()
         .enumerate()
-        .map(|(idx, item)| {
-            item.as_str().map(str::to_owned).ok_or_else(|| {
-                rej(
-                    RuleId::SchemaFieldType,
-                    format!("proof.payload.deferred_bd_267_flags[{idx}]"),
-                    "deferred_bd_267_flags entry must be a string",
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    {
+        let flag = need!(item.as_str() => SchemaFieldType, format!("{deferred_path}[{idx}]"),
+            "deferred_bd_267_flags entry must be a string");
+        deferred_flags.push(flag.to_owned());
+    }
     ensure!(deferred_flags == canonical_deferred_bd_267_flags() => WeightPatchAuditCheckFailed,
         "proof.payload.deferred_bd_267_flags",
         "deferred_bd_267_flags must preserve all 10 canonical BD-267 not_evaluated flags");
@@ -667,53 +601,27 @@ pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSumma
     let run_hdr = format!(
         "{parent_id}|{patched_id}|{patch_id}|{suite}|{sealed_held_out_digest}|{expected_thresholds}"
     );
-    let expected_stage_receipt = |n: i64| -> String {
-        match n {
-            1 => compute_stage_interim_receipt(
-                1,
-                "BD-124",
-                true,
-                &format!(
-                    "{run_hdr}|paired={paired_inputs_digest}|transcript={expected_transcript}"
-                ),
+    let sym = rat_slash(&symmetry_defect);
+    let expected_stage_receipt = |n: i64, owner: &str| -> String {
+        let measured = match n {
+            1 => format!("paired={paired_inputs_digest}|transcript={expected_transcript}"),
+            2 => format!(
+                "detectors={detector_inputs_digest}|replay_measured={replay_measured}|replay={replay_evidence_digest}|leak={}|ulp={}|sym={sym}|deferred={deferred_digest}",
+                rat_slash(&anchor_leakage),
+                rat_slash(&ulp_ratio),
             ),
-            2 => compute_stage_interim_receipt(
-                2,
-                "BD-267",
-                true,
-                &format!(
-                    "{run_hdr}|detectors={detector_inputs_digest}|replay_measured={replay_measured}|replay={replay_evidence_digest}|leak={}|ulp={}|sym={}|deferred={deferred_digest}",
-                    rat_slash(&anchor_leakage),
-                    rat_slash(&ulp_ratio),
-                    rat_slash(&symmetry_defect),
-                ),
+            3 => format!(
+                "paired={paired_inputs_digest}|sym={sym}|dof={edit_dof}/{params_total}|appended={params_appended}"
             ),
-            3 => compute_stage_interim_receipt(
-                3,
-                "BD-263",
-                true,
-                &format!(
-                    "{run_hdr}|paired={paired_inputs_digest}|sym={}|dof={edit_dof}/{params_total}|appended={params_appended}",
-                    rat_slash(&symmetry_defect)
-                ),
+            _ => format!(
+                "held_out={held_out_inputs_digest}|reg={}",
+                rat_slash(&held_out_reg)
             ),
-            4 => compute_stage_interim_receipt(
-                4,
-                "BD-259",
-                true,
-                &format!(
-                    "{run_hdr}|held_out={held_out_inputs_digest}|reg={}",
-                    rat_slash(&held_out_reg)
-                ),
-            ),
-            _ => String::new(),
-        }
+        };
+        compute_stage_interim_receipt(n, owner, true, &format!("{run_hdr}|{measured}"))
     };
 
-    let stages = req_arr(
-        required_named(payload, "stages", "proof.payload.stages")?,
-        "proof.payload.stages",
-    )?;
+    let stages = named_arr(payload, "stages", "proof.payload.stages")?;
     ensure!(stages.len() == EXPECTED_STAGES => WeightPatchAuditCheckFailed, "proof.payload.stages",
         format!("expected exactly {EXPECTED_STAGES} stages, got {}", stages.len()));
     let (mut seen_stages, mut stage_tokens_map) = (BTreeSet::new(), BTreeMap::new());
@@ -744,7 +652,7 @@ pub fn verify_payload(payload: &JsonValue, limits: &Limits) -> Result<AuditSumma
                 format!("stage 5 receipt_digest ({receipt_digest}) disagrees with anchor_bank_digest ({anchor_bank_digest})"));
             continue;
         }
-        let expected_interim = expected_stage_receipt(stage_num);
+        let expected_interim = expected_stage_receipt(stage_num, owner_bead);
         if implementation == "interim" {
             ensure!(receipt_digest == expected_interim => WeightPatchAuditCheckFailed, format!("{sp}.receipt_digest"),
                 format!("stage {stage_num} receipt_digest mismatch: declared {receipt_digest}, expected {expected_interim}"));

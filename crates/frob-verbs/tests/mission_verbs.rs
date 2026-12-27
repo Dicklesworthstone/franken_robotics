@@ -1825,8 +1825,14 @@ fn replay_per_world_stance_exclusion_verifies_farkas_and_rejects_tampering() {
                     ("hi_closed", Tree::Bool(true)),
                 ]),
             );
+            let third_field = set_field(
+                exc_cell,
+                "gap",
+                insert_field(exc_cell.get("gap").unwrap(), "at_middle_v", s("1")),
+            );
             edits.extend([
                 replace_once(&original, exc_cell, &bad_gap),
+                replace_once(&original, exc_cell, &third_field),
                 replace_once(&original, exc_cell, &bad_v),
                 replace_once(
                     &original,
@@ -2552,6 +2558,15 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
         exc_cell,
         &set_field(exc_cell, "gap", set_field(exc_gap, "at_lower_v", bumped_lo)),
     );
+    let third_gap_field = replace_once(
+        &exc_orig,
+        exc_cell,
+        &set_field(
+            exc_cell,
+            "gap",
+            insert_field(exc_gap, "at_middle_v", s("1")),
+        ),
+    );
     let bad_exc_corner = replace_once(
         &exc_orig,
         exc_cell,
@@ -2577,6 +2592,7 @@ fn show_and_separate_verify_resealed_per_world_stance_self_consistency() {
     ));
     for bad in [
         bad_exc_gap,
+        third_gap_field,
         bad_exc_corner,
         zero_exc_multipliers,
         forged_exc_cert,

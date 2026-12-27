@@ -2289,7 +2289,7 @@ pub(super) fn check_per_world_stance(
                 let g_hi = gap_at(dx, v_iv.hi)?;
                 let gap = cell.get("gap")?;
                 if gap.as_object()?.len() != 2 {
-                    return Some(false);
+                    return None;
                 }
                 (g_lo > zero
                     && g_hi > zero

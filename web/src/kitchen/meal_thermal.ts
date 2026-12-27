@@ -232,8 +232,10 @@ export class Stockpot {
     if (!this.head || this.pendingS === 0) return;
     const targetC = this.setting === "boil" ? this.lab.boilingC + 1 : this.setting === "simmer" ? this.lab.boilingC - 4 : 66;
     const demandW = Math.max(0, this.lastLossW + 230 * (targetC - this.temperatureC));
+    const usefulMax = this.lab.gasRingW * this.lab.gasEfficiency;
+    const gasNeedW = demandW <= usefulMax ? this.lab.gasInputFor(demandW) : demandW / this.lab.gasEfficiency;
     const knob = this.setting === "carried" ? undefined
-      : this.setting === "off" || !this.contentsKg ? 0 : this.lab.gasInputFor(demandW) / this.lab.gasRingW;
+      : this.setting === "off" || !this.contentsKg ? 0 : Math.min(1, gasNeedW / this.head.fullInputW);
     const q = this.head.step({ temperatureC: this.temperatureC, waterKg: this.waterKg,
       solidsJK: this.steelKg * 500 + this.foodKg * 3600 }, knob, this.pendingS);
     this.temperatureC = q.temperatureC;
@@ -290,9 +292,9 @@ export class Stockpot {
     this.panW = 0;
     if (setting === "carried") this.gasJ += this.gasW * dt;
     else this.gasW = 0;
-    if (this.contentsKg === 0) {
-      // An empty kettle's steel still exchanges heat with the room.
-      if (this.steelKg > 0) {
+    if (this.contentsKg === 0 || setting === "off" || setting === "carried") {
+      // Unpowered vessels (empty or off-range) cool exponentially toward room temperature without Euler overshoot.
+      if (this.capacity > 0) {
         this.temperatureC += (ambientC - this.temperatureC) * -Math.expm1(-this.lossWK * dt / this.capacity);
       }
       return;
@@ -314,9 +316,7 @@ export class Stockpot {
     // Commercial gas ring rated 10 kW as in the source stove. A cook turns it down at the target.
     const full = setting === "pass" ? shelf!.limitW : this.lab.gasRingW * this.lab.gasEfficiency;
     const lossW = this.lossWK * (this.temperatureC - ambientC);
-    const powerW = setting === "off" || setting === "carried"
-      ? 0
-      : Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * (setting === "pass" ? 18 : 230)));
+    const powerW = Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * (setting === "pass" ? 18 : 230)));
     this.suppliedJ += powerW * dt;
     if (setting === "pass") this.passHeatJ += powerW * dt;
     else if (powerW > 0) {
@@ -375,6 +375,7 @@ export class Stockpot {
   }
 
   transferFraction(fraction: number) {
+    if (!Number.isFinite(fraction)) throw new RangeError("Invalid transfer fraction");
     this.flushRange();
     const part = Math.max(0, Math.min(1, fraction));
     const mass = this.contentsKg * part;

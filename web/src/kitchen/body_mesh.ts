@@ -1038,14 +1038,14 @@ export class KitchenCadFleet {
     const vis = this.visuals.get(robotId);
     const snap = vis?.workGrip?.save();
     if (!vis || !snap?.activeMask) return null;
-    const sides = vis.archetypeId === 'quad-arm' ? ['right'] : ['right', 'left'];
+    const sides = vis.archetypeId === 'quad-arm' ? ['arm'] : ['right', 'left'];
     const held = sides.filter((_, i) => (snap.activeMask & (1 << i)) !== 0);
     const out: Record<string, number> = {};
     const local = new THREE.Quaternion();
     for (const { link, node, set } of vis.posed) {
       if (link.joint !== 'x' && link.joint !== 'y' && link.joint !== 'z') continue;
       const name = link.name;
-      const arm = held.some(s => name.startsWith(s + '.')) && /shoulder|elbow|forearm|wrist|hand/.test(name);
+      const arm = held.some(s => name.startsWith(s + '.')) && /shoulder|elbow|forearm|wrist|hand|jaw/.test(name);
       const waist = name === 'waist.pitch' ? snap.waistPitch : name === 'waist.yaw' ? snap.waistYaw : undefined;
       if (!arm && waist === undefined) continue;
       // The turn about the joint axis that takes the link's set rotation to its posed one.

@@ -163,6 +163,23 @@ function set(id: string, value: string, title?: string, tone?: "warn" | "hit") {
   el.style.color = tone === "hit" ? "#ff695d" : tone === "warn" ? "#f2c37f" : "";
 }
 
+/** Low physical fixtures and perimeter walls seen by the focal robot's world-view footprint estimator. */
+export function worldViewFloorBoxes(
+  controller: Pick<CommissaryFleetController, "activeObstacles" | "map" | "movingFixtures">,
+): FloorBox[] {
+  const boxes: FloorBox[] = physicalFixtures(controller.activeObstacles(), controller.movingFixtures !== undefined)
+    .filter((o) => o.min_m[2] < 1)
+    .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
+  const w = controller.map.room_width_m, d = controller.map.room_depth_m;
+  boxes.push(
+    { id: "wall-south", min: [0, 0], max: [w, 0] },
+    { id: "wall-north", min: [0, d], max: [w, d] },
+    { id: "wall-west", min: [0, 0], max: [0, d] },
+    { id: "wall-east", min: [w, 0], max: [w, d] },
+  );
+  return boxes;
+}
+
 /**
  * Each frame: every world robot's contacts and close calls counted, and the focal robot's shown (its world contact
  * also as the shield's HIT, which otherwise reads the planar model's bumper).
@@ -186,8 +203,7 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   const step = document.getElementById("physics-step");
   if (step) step.textContent = readings.size ? ` · ${world.lastStepMs.toFixed(0)} ms` : "";
   const moving = controller.movingFixtures;
-  const boxes: FloorBox[] = physicalFixtures(controller.activeObstacles(), moving !== undefined).filter((o) => o.min_m[2] < 1)
-    .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
+  const boxes = worldViewFloorBoxes(controller);
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id) ?? ""]?.collision_radius_m ?? 0.3;
   let shown: { sample: SafetySample; counts: Tally; reading: WorldRobotReading } | undefined;
   for (const robot of controller.robots) {

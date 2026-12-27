@@ -360,6 +360,45 @@ test("the gas meter follows the measured valve curve and unloading a pan stops m
   expect(() => pot.advance(NaN, "boil")).toThrow();
   expect(() => lab.gasInputFor(NaN)).toThrow();
   expect(() => pot.drainPasta(-1)).toThrow();
+  expect(() => pot.transferFraction(Number.NaN)).toThrow(RangeError);
+  expect(() => pot.transferFraction(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+  const cooling = new Stockpot(lab, 1);
+  cooling.add(0, 1, 90);
+  cooling.advance(10_000, "off");
+  expect(cooling.temperatureC).toBeGreaterThanOrEqual(22);
+  expect(cooling.temperatureC).toBeLessThan(22.1);
+});
+
+test("Stockpot.flushRange normalizes knob demand against head.fullInputW across burnerPowerScale", async () => {
+  const bindings = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
+  bindings.initSync({ module: await Bun.file(new URL("../static/kitchen/twin/frob_kitchen_twin_bg.wasm", import.meta.url)).arrayBuffer() });
+  const lowLab = withRangeBurners(lab, bindings, { burnerPowerScale: 0.25 });
+  const highLab = withRangeBurners(lab, bindings, { burnerPowerScale: 4 });
+  try {
+    const lowPot = new Stockpot(lowLab, 2.2, "20qt");
+    const highPot = new Stockpot(highLab, 2.2, "20qt");
+    lowPot.add(1, 3, 90);
+    highPot.add(1, 3, 90);
+    lowPot.advance(1, "simmer");
+    highPot.advance(1, "simmer");
+    // At 0.25x (2562.5 W full input), demand (~6550 W gas) must saturate knob to 100%, not starve at 65.5%.
+    expect(lowPot.burner().firing).toBeCloseTo(1, 6);
+    expect(lowPot.burner().gasW).toBeCloseTo(lowLab.range!["20qt"].fullInputW, 3);
+    // At 4x (41 kW full input), the same demand (~6550 W gas) fires ~16%, not 65.5% (26.8 kW).
+    expect(highPot.burner().firing).toBeLessThan(0.25);
+    expect(highPot.burner().gasW).toBeGreaterThan(5000);
+    expect(highPot.burner().gasW).toBeLessThan(8500);
+    for (let s = 0; s < 180; s++) {
+      lowPot.advance(1, "simmer");
+      highPot.advance(1, "simmer");
+    }
+    const targetC = lab.boilingC - 4;
+    expect(Math.abs(lowPot.temperatureC - targetC)).toBeLessThan(1.5);
+    expect(Math.abs(highPot.temperatureC - targetC)).toBeLessThan(0.5);
+  } finally {
+    lowLab.disposeRange?.();
+    highLab.disposeRange?.();
+  }
 });
 
 test("disposing appliances without an oven twin blocks post-dispose advance, and disposeRange frees the range twin once", () => {

@@ -463,3 +463,30 @@ test("swept work restores the original grasp, accepts only the admitted joint fr
     cad.sync([], id, null, false);
   }
 });
+
+test("rolling back an open-first release step clears the lazy letGo anchor so base motion never drags the hand back", () => {
+  const runCase = (rollbackFirst: boolean) => {
+    const { id, robot, cad, sync, position, rotation, shoulderTarget, reach } = fixture("optimus");
+    reach(shoulderTarget("right", 0.35, -0.18), 0.015);
+    const snap = cad.saveWorkGrip(id)!;
+    expect(snap.letGo).toBeUndefined();
+    if (rollbackFirst) {
+      cad.readToolFrame(id, position, rotation);
+      cad.setWorkTarget(id, position.clone().add(new Vector3(-0.08, 0.05, 0)), 0.055, 0.02);
+      expect(cad.saveWorkGrip(id)!.letGo).toBeDefined();
+      expect(cad.restoreWorkGrip(id, snap, 0)).toBe(true);
+      expect(cad.saveWorkGrip(id)!.letGo).toBeUndefined();
+    }
+    robot.pose_blender_m.x += 0.5;
+    sync();
+    cad.readToolFrame(id, position, rotation);
+    cad.setWorkTarget(id, position.clone().add(new Vector3(-0.08, 0.05, 0)), 0.055, 0.02);
+    cad.readToolFrame(id, position, rotation);
+    const out = position.clone();
+    cad.sync([], id, null, false);
+    return out;
+  };
+  const clean = runCase(false);
+  const afterRollback = runCase(true);
+  expect(afterRollback.distanceTo(clean)).toBeLessThan(1e-6);
+});

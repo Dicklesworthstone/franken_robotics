@@ -1910,9 +1910,18 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const workRight = cookLocalToWorld(root, sm.handR);
     const next = sub(workLeft, workRight);
     const prior = heldFrame.span;
-    const roll = Math.atan2(prior[1] * next[2] - prior[2] * next[1], prior[1] * next[1] + prior[2] * next[2]);
+    const horiz = Math.hypot(prior[0], prior[1]);
+    let roll = 0;
+    let tiltAxis: Vec3 = AXIS_X;
+    if (horiz > 1e-9) {
+      const ux = prior[0] / horiz, uy = prior[1] / horiz;
+      const pU = prior[0] * ux + prior[1] * uy, pZ = prior[2];
+      const nU = next[0] * ux + next[1] * uy, nZ = next[2];
+      roll = Math.atan2(pU * nZ - pZ * nU, pU * nU + pZ * nZ);
+      tiltAxis = [uy, -ux, 0];
+    }
     heldRoll = Math.abs(roll);
-    const pitch = qAxis(AXIS_X, roll);
+    const pitch = qAxis(tiltAxis, roll);
     holdOrientation = {
       L: qNormalize(qMul(pitch, heldFrame.hand_L_q)),
       R: qNormalize(qMul(pitch, heldFrame.hand_R_q)),

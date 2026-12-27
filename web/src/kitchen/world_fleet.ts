@@ -572,7 +572,7 @@ export class WorldFleet implements WorldPhysics {
 
   /** Base twist command in the robot's heading frame: forward and lateral [m/s], yaw rate [rad/s]. */
   command(id: string, vx: number, vy: number, wz: number) {
-    if (!this.members.has(id)) return;
+    if (!this.members.has(id) || ![vx, vy, wz].every(Number.isFinite)) return;
     this.world!.set_base_command(id, vx, vy, wz);
   }
 
@@ -628,7 +628,7 @@ export class WorldFleet implements WorldPhysics {
 
   /** Advance the fixtures over the exact same control periods as the robots. */
   step(dt: number, moving: readonly FixtureMotion[] | Float64Array = []) {
-    if (!this.world || dt <= 0) return;
+    if (!this.world || !Number.isFinite(dt) || dt <= 0) return;
     const start = performance.now();
     if (moving.length || this.hadMovers) {
       if (!this.world.set_moving_boxes) throw new Error("The loaded kitchen world cannot step moving fixtures");

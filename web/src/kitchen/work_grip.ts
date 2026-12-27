@@ -40,6 +40,7 @@ export interface WorkGripSnapshot {
   readonly waistPitch?: number;
   readonly waistYaw?: number;
   readonly carryAttitude?: readonly [number, number, number, number];
+  readonly letGo?: { readonly centre: readonly [number, number, number]; readonly across: readonly [number, number, number] };
 }
 export interface WorkJointMargin {
   readonly name: string;
@@ -452,7 +453,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     meets,
     save(): WorkGripSnapshot {
       return { rig, hand: hands.indexOf(hand), activeMask, angles: hands.map(h => h.all.map(d => d.angle)),
-        waistPitch: trunk?.angle, waistYaw: chestHeld ? chest?.angle : undefined, carryAttitude: carryAttitude?.toArray() };
+        waistPitch: trunk?.angle, waistYaw: chestHeld ? chest?.angle : undefined, carryAttitude: carryAttitude?.toArray(),
+        letGo: letGo ? { centre: letGo.centre.toArray(), across: letGo.across.toArray() } : undefined };
     },
     restore(prior: WorkGripSnapshot, fraction: number, proposed?: WorkGripSnapshot) {
       if (prior.rig !== rig || (proposed && proposed.rig !== rig) || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return false;
@@ -464,6 +466,10 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       if (fraction === 0 || proposed) {
         const attitude = (fraction === 0 ? prior : proposed)?.carryAttitude;
         carryAttitude = attitude ? (carryAttitude ?? new Quaternion()).fromArray(attitude) : undefined;
+        const release = (fraction === 0 ? prior : proposed)?.letGo;
+        letGo = release ? { centre: new Vector3(...release.centre), across: new Vector3(...release.across) } : null;
+      } else if (fraction < 1) {
+        letGo = prior.letGo ? { centre: new Vector3(...prior.letGo.centre), across: new Vector3(...prior.letGo.across) } : null;
       }
       if (trunk && prior.waistPitch !== undefined) {
         trunk.angle = MathUtils.lerp(prior.waistPitch, proposed?.waistPitch ?? trunk.angle, fraction);

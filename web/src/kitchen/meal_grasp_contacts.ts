@@ -562,6 +562,7 @@ export class GraspContacts {
     for (const stop of this.sweeps.values()) stop();
     this.rules.clear();
     this.sweeps.clear();
+    this.handles.clear();
     this.trayHandles.clear();
     this.pairs = [];
     this.audit.clear();

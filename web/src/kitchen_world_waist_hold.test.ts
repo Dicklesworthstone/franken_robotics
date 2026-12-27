@@ -87,3 +87,22 @@ test("a work grip holds Optimus's chest square to its pelvis, and stopping with 
   expect(free).toBeGreaterThan(0.08);
   expect(held).toBeLessThan(0.02);
 }, 300_000);
+
+test("KitchenCadFleet.workArmAngles reports all seven active quad-arm joints", () => {
+  const packet = new CommissaryFleetController(undefined, "service").snapshot();
+  const cad = new KitchenCadFleet();
+  cad.sync(packet.robots, packet.focal_robot, null, false);
+  cad.group.updateMatrixWorld(true);
+  const id = "quad-arm-01", r = packet.robots.find((x) => x.id === id)!;
+  const yaw = r.pose_blender_m.yaw, base = new Vector3(r.pose_blender_m.x, 0, -r.pose_blender_m.y);
+  const forward = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const target = base.clone().addScaledVector(forward, 0.55).setY(0.55);
+  for (let k = 0; k < 60; k++) cad.setWorkTarget(id, target, 0.024, 1 / 30);
+  const angles = cad.workArmAngles(id);
+  expect(angles).not.toBeNull();
+  const expected = ["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.elbow.roll", "arm.wrist.pitch", "arm.wrist.roll", "arm.jaw"];
+  expect(Object.keys(angles!).sort()).toEqual([...expected].sort());
+  const cmd = cad.readWorkArmCommand(id)!;
+  for (let i = 0; i < 6; i++) expect(angles![expected[i]!]).toBeCloseTo(cmd.angles[i]!, 6);
+  expect(angles!["arm.jaw"]).toBeCloseTo(cmd.opening * Math.PI / 2, 6);
+});

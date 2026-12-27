@@ -1389,4 +1389,60 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
       }),
     ).toBe(true);
   });
+
+  test('grip_frame.held rolls both locked hands about the horizontal normal of any station orientation', () => {
+    const at = {x: 5, y: 5, yaw: Math.PI / 2};
+    const crew = new KitchenStaffCrew(manifest);
+    const span = 0.36;
+    const mid = {x: 5, y: 5.42, z: 1.05};
+    const rightRest = {x: mid.x + span / 2, y: mid.y, z: mid.z};
+    const leftRest = {x: mid.x - span / 2, y: mid.y, z: mid.z};
+    crew.dispatch({
+      staff_id: 'cook',
+      seq: 1,
+      preset: 'p50',
+      at,
+      goal: at,
+      activity: 'prep',
+      gesture: 'touch',
+      work_point: rightRest,
+      left_work_point: leftRest,
+      left_pinch: true,
+    });
+    let rest = crew.frames()[0]!;
+    for (let k = 0; k < 45; k++) rest = crew.step(DT)[0]!;
+    const qL0 = rest.bones['hand_L']!.q;
+    const qR0 = rest.bones['hand_R']!.q;
+    const theta = Math.PI / 4; // 45 deg tilt in world XZ plane (about +Y axis)
+    const rightTilt = {x: mid.x + (span / 2) * Math.cos(theta), y: mid.y, z: mid.z - (span / 2) * Math.sin(theta)};
+    const leftTilt = {x: mid.x - (span / 2) * Math.cos(theta), y: mid.y, z: mid.z + (span / 2) * Math.sin(theta)};
+    for (const [idx, priorSpan] of ([[-span, 0, 0], [-span, -0.001, 0]] as const).entries()) {
+      crew.dispatch({
+        staff_id: 'cook',
+        seq: idx + 2,
+        goal: at,
+        activity: 'prep',
+        gesture: 'touch',
+        work_point: rightTilt,
+        left_work_point: leftTilt,
+        left_pinch: true,
+        grip_frame: {held: {span: [...priorSpan], hand_L_q: [...qL0], hand_R_q: [...qR0]}},
+      });
+      let tilted = crew.frames()[0]!;
+      for (let k = 0; k < 60; k++) tilted = crew.step(DT)[0]!;
+      expect(tilted.audit.rom_violations).toEqual([]);
+      for (const [name, q0] of [['hand_L', qL0], ['hand_R', qR0]] as const) {
+        const q1 = tilted.bones[name]!.q;
+        // Relative world rotation q1 * conj(q0): expect ~45 deg about +Y ([0, 1, 0]).
+        const rx = q1[3] * -q0[0] + q1[0] * q0[3] + q1[1] * -q0[2] - q1[2] * -q0[1];
+        const ry = q1[3] * -q0[1] - q1[0] * -q0[2] + q1[1] * q0[3] + q1[2] * -q0[0];
+        const rz = q1[3] * -q0[2] + q1[0] * -q0[1] - q1[1] * -q0[0] + q1[2] * q0[3];
+        const rw = q1[3] * q0[3] - q1[0] * -q0[0] - q1[1] * -q0[1] - q1[2] * -q0[2];
+        const s = Math.hypot(rx, ry, rz);
+        const angle = 2 * Math.atan2(s, Math.abs(rw));
+        expect(angle).toBeCloseTo(theta, 1);
+        expect(Math.abs(ry / s)).toBeGreaterThan(0.98);
+      }
+    }
+  });
 });

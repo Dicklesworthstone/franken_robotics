@@ -1718,3 +1718,23 @@ test("a point of a robot's figure link weighs what the world's own link weighs t
     fleet.dispose();
   }
 }, 60_000);
+
+test("WorldFleet ignores non-finite step durations and base velocity commands", async () => {
+  const fleet = new WorldFleet(await bindings(), worldRobotModels());
+  try {
+    fleet.sync([{ id: "g1", archetype: "g1", x: 4, y: 4, yaw: 0 }], []);
+    fleet.step(1 / 30);
+    const before = fleet.read("g1")!;
+    fleet.command("g1", Number.NaN, 0, 0);
+    fleet.command("g1", 0, Number.POSITIVE_INFINITY, 0);
+    fleet.step(Number.NaN);
+    fleet.step(Number.POSITIVE_INFINITY);
+    fleet.step(-1);
+    const after = fleet.read("g1")!;
+    expect(after.station).toEqual(before.station);
+    expect(after.fallen).toBe(false);
+    expect(after.station.every(Number.isFinite)).toBe(true);
+  } finally {
+    fleet.dispose();
+  }
+}, 30_000);

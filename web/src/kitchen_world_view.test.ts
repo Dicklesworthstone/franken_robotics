@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import type { SafetySample } from "./kitchen/safety_labels";
-import { physicsHref, sampleEvents, tally, useWorldPhysics } from "./kitchen/world_view";
+import { sampleFromWorld, type SafetySample } from "./kitchen/safety_labels";
+import { physicsHref, sampleEvents, tally, useWorldPhysics, worldViewFloorBoxes } from "./kitchen/world_view";
+import type { WorldRobotReading } from "./kitchen/world_fleet";
 
 test("the physics switch keeps the page's address and only turns world physics on or off", () => {
   const on = physicsHref("https://frankenrobotics.com/kitchen/?meal=minestrone&robot=g1", true);
@@ -62,4 +63,29 @@ test("a clear redraw retains strikes between frames and a held contact never cou
   expect(tally(first, hit, current)).toEqual(first);
   expect(first.contacts).toBe(4);
   expect(tally(first, sample({}), { ...history, contacts: 0, ticks: 1 }).contacts).toBe(0);
+});
+
+test("worldViewFloorBoxes includes all four perimeter room walls for TTC and clearance", () => {
+  const boxes = worldViewFloorBoxes({
+    activeObstacles: () => [],
+    movingFixtures: undefined,
+    map: { room_width_m: 16, room_depth_m: 20 } as never,
+  });
+  expect(boxes.map((b) => b.id)).toEqual(["wall-south", "wall-north", "wall-west", "wall-east"]);
+  const readings = new Map<string, WorldRobotReading>([[
+    "g1-01",
+    {
+      station: [15.1, 10],
+      yaw: 0,
+      vxBody: 0.5,
+      vyBody: 0,
+      yawRate: 0,
+      fallen: false,
+      bumper: { forceN: 0, peakN: 0, with: "none", link: "", impulseNs: 0, substepS: 0.004, sinceSpawn: { contacts: 0, ticks: 1, touching: false, peakN: 0, impulseNs: 0 } },
+    } as unknown as WorldRobotReading,
+  ]]);
+  const s = sampleFromWorld(1, "g1-01", readings, () => 0.3, boxes);
+  expect(s.ttc_with).toBe("wall-east");
+  expect(s.ttc_s).toBeCloseTo((16 - 15.1 - 0.3) / 0.5, 6);
+  expect(s.clearance_m).toBeCloseTo(0.6, 6);
 });

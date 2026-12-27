@@ -1557,3 +1557,64 @@ test("VegetablePour.observe audits in nowPose frame and motion CCD retries do no
   const afterDetach=pour.observe(dt,amount,"cook",detachedGrip,{...baseContact,wrench:makePadsAtCurrentPose()});
   expect(afterDetach.wrench!.lastStep!.rollerNormalN).toEqual([]);
 },30000);
+
+test("VegetablePour.observe releases rear-pad surface contact rules if seating aborts before fulcrum alignment",async()=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"hybrid");
+  const tray=props.cargo.get("produce")!,pour=props.vegetablePour;
+  batch.completed.add("knife");batch.lots.produce.holder="cook";props.update(batch);
+  const world=new SpatialContactWorld({skin_m:0.0015});
+  let deckY=0;
+  for(const prop of props.physical(batch).filter(p=>p.id==="stockpot-soup"||p.id==="soup-tipping-rest")){
+    if(prop.id==="stockpot-soup")deckY=stockpotOpening(prop.mesh,"20qt").fixtureFloor;
+    world.registerAgent(vesselAgentDef(prop.id,[0,0,0],visibleSolids(prop.mesh)));
+    world.detachVessel(prop.id,kitchenLocalPoseFromThreeMatrix(prop.mesh.matrixWorld));
+  }
+  const source=visibleSolids(tray),park=pour.parkedPose();
+  world.registerAgent(vesselAgentDef("carrier",[0,0,0],source));
+  const hover:RigidPose={q:park.q,p:[park.p[0],park.p[1],park.p[2]+0.075]};
+  const contact={world,carrier:"carrier",holder:"cook",baseShape:props.produceBaseShape};
+  const dt=1/30,amount=batch.lots.produce.kg;
+  props.accept("produce",hover);
+  pour.observe(dt,amount,"cook",props.cargoGripWorld("produce",new Vector3(),"cook")!,contact);
+  expect(pour.plan("cook").phase).toBe("seat");
+
+  // Step 1: engage rear pads while front gap exceeds world.skin so bearingContacts is populated.
+  const rearPose:RigidPose={
+    p:[14.374134958822772,8.193026580616992,deckY+0.3393460231650062],
+    q:[.0004311103012375708,-.004347030636870311,.0000018739650195775948,.999990458687001],
+  };
+  props.accept("produce",rearPose);
+  pour.observe(dt,amount,"cook",props.cargoGripWorld("produce",new Vector3(),"cook")!,contact);
+  expect(pour["bearingContacts"].length).toBeGreaterThan(0);
+  expect(pour["rearSeat"]).toBeDefined();
+  const baseCompliance=world["compliance"].length;
+  expect(baseCompliance).toBeGreaterThan(0);
+
+  // Step 2: touch front roller within skin while staying >= 1.9 mm above fulcrum so rearSeat clears
+  // without engaging `supported`.
+  const highFrontPose:RigidPose={p:[park.p[0],park.p[1],park.p[2]+0.0022],q:park.q};
+  const roller=world.fixtureSolids("vessel:soup-tipping-rest")[0]!;
+  const frontGapAtHigh=solidGap(source[props.produceBaseShape]!,highFrontPose,roller.solid,null).gap;
+  // Adjust z so frontGap is just inside world.skin (<= 0.0015) while |pivot.y - fulcrum.y| >= 0.0019.
+  const tunedPose:RigidPose={
+    p:[park.p[0],park.p[1],park.p[2]+Math.max(0.0020,0.0022-(frontGapAtHigh-0.0010))],
+    q:park.q,
+  };
+  const tunedGap=solidGap(source[props.produceBaseShape]!,tunedPose,roller.solid,null).gap;
+  if(tunedGap<=world.skin){
+    props.accept("produce",tunedPose);
+    pour.observe(dt,amount,"cook",props.cargoGripWorld("produce",new Vector3(),"cook")!,contact);
+    expect(pour["rearSeat"]).toBeUndefined();
+    expect(pour["supported"]).toBeUndefined();
+    expect(pour["bearingContacts"].length).toBeGreaterThan(0);
+  }else{
+    // Simulate the exact intermediate state directly if geometry pins frontGap > skin at +2.0 mm.
+    pour["rearSeat"]=undefined;
+  }
+
+  // Step 3: lose grip while !supported and rearSeat === undefined; bearingContacts must still be released.
+  const detachedPinch=props.cargoGripWorld("produce",new Vector3(),"cook")!.clone().add(new Vector3(0,0.15,0));
+  pour.observe(dt,amount,"cook",detachedPinch,contact);
+  expect(pour["bearingContacts"]).toHaveLength(0);
+  expect(world["compliance"].length).toBe(0);
+},30000);

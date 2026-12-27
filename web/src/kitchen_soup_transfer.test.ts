@@ -1199,3 +1199,51 @@ test("unverified or lost bilateral crossbar contact refuses stockpot-soup mount,
   expect(physFrozen.motion!.to.q).toEqual(beforePose.q);
   finish.kettle.release();
 });
+
+test("StockpotFinish.reset restores displaced rim racks after release and SoupPanTransfer.reset refreshes inlet opening", async () => {
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const transfer = props.soupTransfer;
+  const finish = transfer["finish"];
+  const kettle = finish.kettle;
+  const bindings = kettle.bindings!;
+  const vegParent = bindings.vegetableRack.parent!;
+  const ingParent = bindings.ingredientRack.parent!;
+  const vegHome = bindings.vegetableRack.getWorldPosition(new Vector3());
+  const ingHome = bindings.ingredientRack.getWorldPosition(new Vector3());
+  const mouthHome = transfer["opening"].mouth.clone();
+  const floorHome = transfer["opening"].fixtureFloor;
+
+  // Case 1: reseat within 6 mm tolerance followed by release() (as reseat-kettle does) and then reset().
+  kettle.mount();
+  const tilted = kettle.over(kettle.opening.mouth.clone(), 0.75);
+  kettle.accept(tilted);
+  transfer["inlet"].update();
+  expect(transfer["opening"].mouth.distanceTo(mouthHome)).toBeGreaterThan(0.05);
+  const shifted: RigidPose = {
+    p: [kettle.initial.p[0] + 0.004, kettle.initial.p[1] - 0.003, kettle.initial.p[2] + 0.002],
+    q: kettle.initial.q,
+  };
+  kettle.accept(shifted);
+  kettle.release();
+  expect(kettle.assembly).toBe(false);
+  expect(bindings.vegetableRack.getWorldPosition(new Vector3()).distanceTo(vegHome)).toBeGreaterThan(0.004);
+  expect(bindings.ingredientRack.getWorldPosition(new Vector3()).distanceTo(ingHome)).toBeGreaterThan(0.004);
+
+  transfer.reset();
+  expect(bindings.vegetableRack.parent).toBe(vegParent);
+  expect(bindings.ingredientRack.parent).toBe(ingParent);
+  expect(bindings.vegetableRack.getWorldPosition(new Vector3()).distanceTo(vegHome)).toBeLessThan(1e-9);
+  expect(bindings.ingredientRack.getWorldPosition(new Vector3()).distanceTo(ingHome)).toBeLessThan(1e-9);
+  expect(transfer["opening"].mouth.distanceTo(mouthHome)).toBeLessThan(1e-9);
+  expect(Math.abs(transfer["opening"].fixtureFloor - floorHome)).toBeLessThan(1e-9);
+
+  // Case 2: mid-carry abort while racks are still mounted on the displaced pot.
+  kettle.mount();
+  kettle.accept({ p: [kettle.initial.p[0] - 0.05, kettle.initial.p[1], kettle.initial.p[2] + 0.04], q: kettle.initial.q });
+  kettle.reset();
+  expect(kettle.assembly).toBe(false);
+  expect(bindings.vegetableRack.parent).toBe(vegParent);
+  expect(bindings.ingredientRack.parent).toBe(ingParent);
+  expect(bindings.vegetableRack.getWorldPosition(new Vector3()).distanceTo(vegHome)).toBeLessThan(1e-9);
+  expect(bindings.ingredientRack.getWorldPosition(new Vector3()).distanceTo(ingHome)).toBeLessThan(1e-9);
+});

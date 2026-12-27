@@ -314,6 +314,7 @@ export class SoupPanTransfer {
   }
   reset() {
     this.finish.reset();
+    this.inlet.update();
     this.needsFinish = false;
     this.tipped = this.tippedReceived = this.tippedLost = 0;
     this.active = undefined;

@@ -1977,3 +1977,109 @@ test("retire flushes active stances and current-build motor duty before dropping
     }
   }
 }, 30_000);
+
+test("setScenario('wet_skid') resets world physics and kinematics, isTaskDocked handles non-world retry, and lifecycle helpers clean stale state", async () => {
+  const b = await bindings(), models = worldRobotModels(), dt = 1 / 30;
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const world = new WorldFleet(b, models);
+  fleet.useWorldPhysics(world);
+  try {
+    // 1. Step world robots so worldFleet holds live bodies far from the wet_skid lane, then switch scenario.
+    for (let i = 0; i < 15; i++) fleet.step(dt, IDLE);
+    fleet.setScenario("wet_skid");
+    const afterTeleport = new Map(fleet.robots.map((r) => [r.id, [...r.pose.t] as Vec3]));
+    for (const r of fleet.robots) {
+      expect(r.linear_vel_mps).toEqual([0, 0, 0]);
+      expect(r.angular_vel_rps).toEqual([0, 0, 0]);
+      expect(r.roll_rad).toBe(0);
+      expect(r.pitch_rad).toBe(0);
+      expect(r.joints.physics).toBeUndefined();
+    }
+    // Stepping after setScenario('wet_skid') must keep world robots at the new lane instead of snapping back.
+    fleet.step(dt, IDLE);
+    for (const r of fleet.robots) {
+      const start = afterTeleport.get(r.id)!;
+      expect(Math.hypot(r.pose.t[0] - start[0], r.pose.t[1] - start[1])).toBeLessThan(0.15);
+    }
+
+    // 2. stepWorld removes worldDocking, loadedStanceReset, and worldFolding for ids absent from worldFleet.
+    fleet["worldDocking"].set("ghost-bot", [1, 2, 0]);
+    fleet["loadedStanceReset"].set("ghost-bot", { stillS: 0.5, resets: 1 });
+    fleet["worldFolding"].set("ghost-bot", 0.4);
+    fleet.step(dt, IDLE);
+    expect(fleet["worldDocking"].has("ghost-bot")).toBe(false);
+    expect(fleet["loadedStanceReset"].has("ghost-bot")).toBe(false);
+    expect(fleet["worldFolding"].has("ghost-bot")).toBe(false);
+
+    // 3. isTaskDocked: active world empty biped still requires centredForReach; loaded or planar must not deadlock.
+    const g1 = fleet.robots.find((r) => r.id === "g1-01")!;
+    const goal: Vec3 = [g1.pose.t[0], g1.pose.t[1], 0];
+    fleet.setTaskPath("g1-01", [goal], "soup-water", { yaw: g1.yaw_rad, toleranceM: 0.05, retryEmptyStance: true });
+    g1.task!.holding = true;
+    g1.linear_vel_mps = [0, 0, 0];
+    g1.angular_vel_rps = [0, 0, 0];
+    g1.joints.world_settled = true;
+    // Planted negative: empty g1 in worldFleet with centredS=0 is NOT docked yet.
+    expect(fleet.isTaskDocked("g1-01")).toBe(false);
+    // Loaded g1 does not run correctMissedStance, so isTaskDocked must not deadlock.
+    fleet.setPayload("g1-01", 1.5);
+    expect(fleet.isTaskDocked("g1-01")).toBe(true);
+    fleet.setPayload("g1-01", 0);
+    expect(fleet.isTaskDocked("g1-01")).toBe(false);
+    // Switching to planar mode (useWorldPhysics(null)) clears worldCoastUnwind and allows planar docking.
+    fleet.setWorldCoastUnwind("optimus-01", [-0.1, 0]);
+    expect(fleet.robots.find((r) => r.id === "optimus-01")!.worldCoastUnwind).toEqual([-0.1, 0]);
+    fleet.useWorldPhysics(null);
+    expect(fleet.robots.find((r) => r.id === "optimus-01")!.worldCoastUnwind).toBeUndefined();
+    expect(fleet.isTaskDocked("g1-01")).toBe(true);
+
+    // 4. Optimus legContactRelief is cleared by setPayload(kg > 0) and by attaching a world fleet.
+    const opt = fleet.robots.find((r) => r.id === "optimus-01")!;
+    fleet.setLegContactRelief("optimus-01", { leg: "left", normal: [0, 0, 1] });
+    expect(opt.legContactRelief).toBeDefined();
+    fleet.setPayload("optimus-01", 2.0);
+    expect(opt.legContactRelief).toBeUndefined();
+    fleet.setPayload("optimus-01", 0);
+    fleet.setLegContactRelief("optimus-01", { leg: "right", normal: [0, 0, 1] });
+    expect(opt.legContactRelief).toBeDefined();
+    const world2 = new WorldFleet(b, models);
+    fleet.useWorldPhysics(world2);
+    expect(opt.legContactRelief).toBeUndefined();
+    fleet.useWorldPhysics(null);
+
+    // 5. setRobotArchetype sanitizes incompatible task flags while preserving goal & path.
+    const swapFleet = new CommissaryFleetController();
+    const swapId = swapFleet.robots[0]!.id;
+    const swapRobot = swapFleet.robots[0]!;
+    swapFleet.setRobotArchetype(swapId, "optimus");
+    swapFleet.setTaskPath(swapId, [[6.2, 5.0, 0]], "prep", {
+      yaw: 0,
+      toleranceM: 0.05,
+      faceDockOnApproach: true,
+      retryEmptyStance: true,
+      balanceReach: true,
+    });
+    swapFleet.setRobotArchetype(swapId, "ackermann");
+    expect(swapRobot.task?.faceDockOnApproach).toBe(false);
+    expect(swapRobot.task?.retry).toBeUndefined();
+    expect(swapRobot.task?.balanceReach).toBeUndefined();
+    expect(swapRobot.task?.holding).toBe(false);
+    expect(swapRobot.goal_pos_m).toEqual([6.2, 5.0, 0]);
+
+    swapFleet.setTaskPath(swapId, [[6.2, 5.0, 0]], "back-in", {
+      yaw: Math.PI,
+      toleranceM: 0.05,
+      reverseApproach: true,
+    });
+    expect(swapRobot.task?.reverseWaypoint).toBe(0);
+    swapFleet.setRobotArchetype(swapId, "mecanum");
+    expect(swapRobot.task?.reverseWaypoint).toBeUndefined();
+
+    // 6. Patrol scenario switches immediately refresh wm_fusion.min_clearance_m.
+    const patrol = new CommissaryFleetController(undefined, "patrol");
+    patrol.setScenario("squeeze");
+    for (const r of patrol.robots) expect(Number.isFinite(r.wm_fusion.min_clearance_m)).toBe(true);
+  } finally {
+    fleet.useWorldPhysics(null);
+  }
+}, 45_000);

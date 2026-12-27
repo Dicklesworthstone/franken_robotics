@@ -199,7 +199,7 @@ export class GraspContacts {
   }
 
   handleOf(prop: string, kind?: string): readonly number[] {
-    if ((isCookPinchTray(prop) || isCookBilateralVessel(prop)) && kind && (kind === "staff" || kind === "optimus" || prop === "produce")) {
+    if ((isCookPinchTray(prop) || isCookBilateralVessel(prop)) && kind) {
       return this.trayHandles.get(prop)?.[kind === "staff" ? "staff" : "robot"] ?? [];
     }
     return this.handles.get(prop) ?? [];
@@ -385,7 +385,10 @@ export class GraspContacts {
           (isCookPinchTray(prop) || prop === "dry-pasta" || prop === "deep-stockpot-ladle" || prop === "stockpot-soup")) sweep.add(worker);
       if (enforced) {
         const leftHandles = hand.kind === "staff" ? this.handleOfLeft(prop) : [];
-        const key = ["give", worker, prop, hand.side ?? "", handles.join(","), leftHandles.join(",")].join("|");
+        const selectorKey = hand.selectors.map((s) =>
+          [s.link ?? "", s.node ?? "", s.mount ?? "", Array.isArray(s.shape) ? s.shape.join(".") : s.shape ?? ""].join(":")
+        ).join(";");
+        const key = ["give", worker, prop, hand.kind, hand.side ?? "", selectorKey, handles.join(","), leftHandles.join(",")].join("|");
         keep.add(key);
         if (!this.rules.has(key)) {
           const bar = { agent: prop, shape: handles };

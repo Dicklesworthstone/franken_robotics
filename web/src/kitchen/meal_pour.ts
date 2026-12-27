@@ -143,6 +143,7 @@ export class VegetablePour {
   private readonly rollerHalfLength=0.029;
   private rearSeat?:{holder:string;role:MealRole;pivot:Vector3;axis:Vector3;travel:number;pinchOffset:Vector3};
   private bearingContacts:(()=>void)[]=[];
+  private bearingOwner?:{holder:string;role:MealRole};
   private supported?:{holder:string;pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;leftArm?:Vector3;carryLeftArm?:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
   private twoHandActive=false;
   private leftAcquireStage:0|1=0;
@@ -442,6 +443,7 @@ export class VegetablePour {
   }
   releaseGrip(){
     this.rearSeat=undefined;
+    this.bearingOwner=undefined;
     for(const release of this.bearingContacts)release();
     this.bearingContacts.length=0;
   }
@@ -596,7 +598,10 @@ export class VegetablePour {
       (!this.supported||this.supported.holder===contact?.holder);
     const xy=Math.hypot(pivot.x-this.fulcrum.x,pivot.z-this.fulcrum.z);
     const aligned=xy<0.010&&q.angleTo(this.upright)<0.15;
-    if(this.rearSeat&&(!held||!aligned||this.rearSeat.holder!==contact?.holder||role!==this.rearSeat.role)){
+    const bearingOwner=this.rearSeat??this.bearingOwner;
+    if(!this.supported&&(this.rearSeat||this.bearingContacts.length)&&
+      (!held||!aligned||!contact||this.phase!=="seat"||
+        (bearingOwner!==undefined&&(bearingOwner.holder!==contact.holder||role!==bearingOwner.role)))){
       this.releaseGrip();
     }
     if(!this.startedEmpty&&held&&dt>0&&availableKg>0){
@@ -615,6 +620,7 @@ export class VegetablePour {
             this.bearingContacts=seat.rear.map(pad=>contact.world.allowSurfaceContact(
               {agent:contact.carrier,link:"body",shape:contact.baseShape},
               {fixture:"vessel:soup-tipping-rest",shape:pad.shape}));
+            this.bearingOwner={holder:contact.holder,role};
           }
           this.rearSeat={holder:contact.holder,role,pivot:rear.pivot,axis,travel:Math.atan2(seat.front,Math.abs(lever)),
             pinchOffset:this.rearSeat?.pinchOffset??acceptedPinch.clone().sub(grip)};

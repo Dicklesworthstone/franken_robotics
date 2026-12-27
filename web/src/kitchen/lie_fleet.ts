@@ -1499,7 +1499,11 @@ export class CommissaryFleetController {
       // A new world (or none) starts the robots' travel afresh: kept, a world attached again later read the jump from
       // where its robots last stood as travel. So does who it holds on a place to stand.
       this.clearWorldHistory();
-      for (const robot of this.robots) this.clearWorldPose(robot);
+      for (const robot of this.robots) {
+        this.clearWorldPose(robot);
+        robot.worldCoastUnwind = undefined;
+        if (fleet && robot.archetype_id === "optimus") robot.legContactRelief = undefined;
+      }
     }
     this.worldFleet = fleet;
   }
@@ -1569,9 +1573,13 @@ export class CommissaryFleetController {
     robot.joints.leg_angles_rad = undefined;
   }
 
+  private worldHistoryMaps() {
+    return [this.worldStill, this.worldTravel, this.worldTravelAt, this.worldTravelVel,
+      this.worldDocking, this.loadedHeading, this.loadedStanceReset, this.worldFolding, this.worldAngles, this.worldPoses];
+  }
+
   private clearWorldHistory(id?: string) {
-    for (const map of [this.worldStill, this.worldTravel, this.worldTravelAt, this.worldTravelVel,
-      this.worldDocking, this.loadedHeading, this.loadedStanceReset, this.worldFolding, this.worldAngles, this.worldPoses]) {
+    for (const map of this.worldHistoryMaps()) {
       if (id === undefined) map.clear();
       else map.delete(id);
     }
@@ -1756,6 +1764,20 @@ export class CommissaryFleetController {
     robot.legContactRelief = undefined;
     robot.worldCoastUnwind = undefined;
     robot.payload = undefined;
+    if (robot.task) {
+      const canFace = spec.motionClass === "legged" || spec.motionClass === "holonomic";
+      const canReverse = spec.motionClass === "ackermann" || spec.motionClass === "diff";
+      const humanoid = spec.id === "g1" || spec.id === "optimus";
+      robot.task = {
+        dockYaw: robot.task.dockYaw,
+        toleranceM: robot.task.toleranceM,
+        precision: robot.task.precision,
+        holding: false,
+        faceDockOnApproach: canFace ? robot.task.faceDockOnApproach : false,
+        ...(canReverse && robot.task.reverseWaypoint !== undefined ? { reverseWaypoint: robot.task.reverseWaypoint } : {}),
+        ...(humanoid && robot.task.balanceReach ? { balanceReach: true } : {}),
+      };
+    }
     this.applyArmDogVariant(robot);
     syncMobileArm(robot);
   }
@@ -1835,6 +1857,7 @@ export class CommissaryFleetController {
       this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
       const defaults = ["spine_mid_junction", "walkin_cooler_apron", "combi_staging_north_entry", "carrier_packout_apron"];
       this.robots.forEach((r, idx) => this.setGoalWaypoint(r.id, defaults[idx % defaults.length]!));
+      this.refreshPatrolClearances();
       return;
     }
     if (scenario === "squeeze") {
@@ -1844,11 +1867,14 @@ export class CommissaryFleetController {
         const target = tightNodes[idx % tightNodes.length]!;
         this.setGoalWaypoint(r.id, target);
       });
+      this.refreshPatrolClearances();
       return;
     }
     if (scenario === "wet_skid") {
       this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: true };
       const obs = this.activeObstacles();
+      this.worldFleet?.reset();
+      this.clearWorldHistory();
       this.robots.forEach((r, idx) => {
         const fromSouth = idx % 2 === 0;
         const laneX = 7.18 + (idx % 2) * 0.36;
@@ -1856,16 +1882,43 @@ export class CommissaryFleetController {
         const pos: Vec3 = [laneX, startY, 0];
         const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
         pushOutOfAabbs(pos, spec.collision_radius_m + 0.08, obs);
-        r.pose = { q: quatFromRpy(0, 0, fromSouth ? Math.PI / 2 : -Math.PI / 2), t: pos };
-        r.yaw_rad = fromSouth ? Math.PI / 2 : -Math.PI / 2;
+        const yaw = fromSouth ? Math.PI / 2 : -Math.PI / 2;
+        this.clearWorldPose(r);
+        r.nativeBodyId = undefined;
+        r.pose = { q: quatFromRpy(0, 0, yaw), t: pos };
+        r.yaw_rad = yaw;
+        r.roll_rad = 0;
+        r.pitch_rad = 0;
+        r.roll_rate_rps = 0;
+        r.pitch_rate_rps = 0;
+        r.linear_vel_mps = [0, 0, 0];
+        r.angular_vel_rps = [0, 0, 0];
+        Object.assign(r, initialBodyControl(pos, yaw));
+        r.mechanics = initialMechanics(spec, pos, yaw, true, this.shiftMode ? undefined : this.patrolWorld?.wetCenterM);
+        r.legContactRelief = undefined;
+        r.worldCoastUnwind = undefined;
+        r.workArm = undefined;
+        r.joints.gait_blend = undefined;
+        r.joints.impact_brace = undefined;
+        r.joints.waist_yaw_rad = undefined;
+        r.joints.mecanum_side_rad = undefined;
+        r.joints.arm_control = undefined;
+        r.joints.leg_angles_rad = undefined;
+        r.joints.arm_joints_rad = [];
+        this.applyArmDogVariant(r);
+        syncMobileArm(r);
         this.setGoalPosition(r.id, [laneX, fromSouth ? 11.4 : 6.1, 0]);
       });
+      this.wasmPhysics?.clear_state();
+      this.lastObsKey = "";
+      this.refreshPatrolClearances();
       return;
     }
     if (scenario === "blocked_aisle") {
       this.hazards = { speedrack_aisle: true, combi_door: true, walkin_door: true, wet_floor: true };
       const nodes = ["combi_rollin_1_dock", "walkin_cooler_apron", "blast_chiller_dock", "spine_mid_junction"];
       this.robots.forEach((r, idx) => this.setGoalWaypoint(r.id, nodes[idx % nodes.length]!));
+      this.refreshPatrolClearances();
     }
   }
 
@@ -1982,8 +2035,13 @@ export class CommissaryFleetController {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     const task = robot.task;
+    const retryActive = Boolean(
+      task?.retry && this.worldFleet?.has(robot.id) &&
+      (robot.archetype_id === "g1" || robot.archetype_id === "optimus") &&
+      !(robot.payload?.mass_kg ?? 0),
+    );
     return !!task && (task.sidestep ? task.sidestep.status().complete : task.holding) &&
-      robot.joints.world_settled !== false && (!task.retry || centredForReach(task.retry))
+      robot.joints.world_settled !== false && (!retryActive || centredForReach(task.retry!))
       && Math.hypot(robot.pose.t[0] - robot.goal_pos_m[0], robot.pose.t[1] - robot.goal_pos_m[1]) <= task.toleranceM
       && ((!task.sidestep && ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann") ||
         Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < TASK_DOCK_YAW_RAD)
@@ -2037,6 +2095,7 @@ export class CommissaryFleetController {
       throw new Error("payload requires a nonnegative mass and three finite body coordinates");
     }
     robot.payload = kg > 0 ? { mass_kg: kg, offset_body_m: [...bodyOffset], ...(counterbalance && {counterbalance}) } : undefined;
+    if (kg > 0 && robot.archetype_id === "optimus") robot.legContactRelief = undefined;
   }
 
   /** The scene may limit each proposed body motion to its continuous, collision-free fraction. */
@@ -3340,13 +3399,9 @@ export class CommissaryFleetController {
         payload: r.payload?.mass_kg ?? 0 };
     }) });
     if (this.worldTrail.length > 60) this.worldTrail.shift();
-    for (const id of [...this.worldAngles.keys()]) if (!fleet.has(id)) this.worldAngles.delete(id);
-    for (const id of [...this.worldStill.keys()]) if (!fleet.has(id)) this.worldStill.delete(id);
-    for (const id of this.loadedHeading.keys()) if (!fleet.has(id)) this.loadedHeading.delete(id);
-    for (const id of [...this.worldTravel.keys()]) if (!fleet.has(id)) this.worldTravel.delete(id);
-    for (const id of [...this.worldTravelAt.keys()]) if (!fleet.has(id)) this.worldTravelAt.delete(id);
-    for (const id of [...this.worldTravelVel.keys()]) if (!fleet.has(id)) this.worldTravelVel.delete(id);
-    for (const id of [...this.worldPoses.keys()]) if (!fleet.has(id)) this.worldPoses.delete(id);
+    for (const map of this.worldHistoryMaps()) {
+      for (const id of [...map.keys()]) if (!fleet.has(id)) map.delete(id);
+    }
     return moved;
   }
 

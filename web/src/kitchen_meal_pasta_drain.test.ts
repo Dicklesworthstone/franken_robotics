@@ -463,3 +463,40 @@ test("PastaDrain conserves mass when the receiving pan rises above airborne elbo
   expect(snap1).not.toBeNull();
   expect(pSide.broccoliFinish.plan(bSide, sideJob)!.key).not.toBe(sidePlan0.key);
 }, 60_000);
+
+test("advanceOil spills airborne oil droplets falling underneath an elevated receiving hotel pan", async () => {
+  const b = new KitchenMealService(stations, lab, "human");
+  const p = await MealProps.load(stations, (id) => load("meal/" + id + ".glb"));
+  b.lots["dry-pasta"].at = "pasta";
+  b.pasta.add(0, stock.pastaWaterKg, lab.boilingC);
+  p.update(b);
+
+  const drain = p.pastaDrain as unknown as {
+    pan: { position: Vector3; updateMatrixWorld(force?: boolean): void; localToWorld(v: Vector3): Vector3; visible: boolean };
+    vessel: { floor: number };
+    panTop(): Vector3;
+    live: { phase: string; deposited: number; oil: number; oilLost: number; oilLeft: number } | undefined;
+    drops: Array<{ p: Vector3; v: Vector3; kg: number }>;
+    advanceOil(dt: number, controlled: boolean): void;
+  };
+  // Elevate the receiving hotel pan so drops can either cross the open top lip or pass below its bottom.
+  drain.pan.position.y += 0.30;
+  drain.pan.updateMatrixWorld(true);
+  const top = drain.panTop();
+  const panFloorY = drain.pan.localToWorld(new Vector3(0, drain.vessel.floor, 0)).y;
+  expect(top.y).toBeGreaterThan(panFloorY + 0.05);
+
+  drain.live = { phase: "oil-pour", deposited: 1.0, oil: 0, oilLost: 0, oilLeft: 0 };
+
+  // Positive control: droplet starts above the top rim and crosses downward into the open pan.
+  drain.drops.push({ p: new Vector3(top.x, top.y + 0.005, top.z), v: new Vector3(0, -1.0, 0), kg: 0.01 });
+  drain.advanceOil(1 / 30, false);
+  expect(drain.live.oil).toBeCloseTo(0.01, 9);
+  expect(drain.live.oilLost).toBe(0);
+
+  // Planted negative: droplet starts beneath the raised pan floor inside its XZ footprint and falls downward.
+  drain.drops.push({ p: new Vector3(top.x, panFloorY - 0.05, top.z), v: new Vector3(0, -1.0, 0), kg: 0.02 });
+  drain.advanceOil(1 / 30, false);
+  expect(drain.live.oil).toBeCloseTo(0.01, 9);
+  expect(drain.live.oilLost).toBeCloseTo(0.02, 9);
+});

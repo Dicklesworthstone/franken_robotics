@@ -742,3 +742,67 @@ for (const [menu, size, hz] of [["pasta","8qt",30],["soup","20qt",32]] as const)
     expect(world.agentSolids(potId).length).toBe(potShapes+visibleSolids(lid).length);
   }, 18000);
 }
+
+test("ServiceContacts.supportsPlacement guards absent fixtures and reset purges tracked robot/staff agents", async () => {
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const packet = controller.snapshot();
+  packet.robots = packet.robots.filter((r) => r.id === id);
+  const cad = new KitchenCadFleet();
+  const shelf = new Mesh(new BoxGeometry(1.0, 0.04, 1.0));
+  shelf.name = "fx_test_shelf";
+  shelf.position.set(1.0, 0.80, -2.0);
+  shelf.updateMatrixWorld(true);
+  const room = new Group();
+  room.add(shelf);
+  const contacts = new ServiceContacts(room);
+  const propMesh = new Mesh(new BoxGeometry(0.20, 0.10, 0.20));
+  propMesh.name = "test-tray";
+  propMesh.position.set(1.0, 0.8705, -2.0);
+  propMesh.updateMatrixWorld(true);
+  const rigSpec = parseStaffManifest(
+    await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json(),
+  );
+  const crew = new (await import("./kitchen/kitchen_staff")).KitchenStaffCrew(rigSpec);
+  crew.dispatch({
+    staff_id: "chef-reset",
+    preset: "p50",
+    seq: 1,
+    at: { x: 4.0, y: 4.0, yaw: 0 },
+    goal: { x: 4.0, y: 4.0, yaw: 0 },
+    activity: "prep",
+  });
+  const staffProposals = crew.propose(1 / 30);
+
+  contacts.resolve(
+    cad,
+    packet,
+    packet,
+    staffProposals,
+    () => cad.sync(packet.robots, id, null, false),
+    [{ id: "test-tray", mesh: propMesh, holder: id }],
+    new Map([[id, "test-tray"]]),
+    1 / 30,
+    [],
+  );
+
+  // Positive control: resting within 2 mm of the registered shelf returns true.
+  expect(contacts.supportsPlacement("test-tray", id, "test-shelf", 0.002)).toBe(true);
+  // Missing fixture names must return false cleanly instead of throwing "unknown fixture".
+  expect(contacts.supportsPlacement("test-tray", id, "vessel:absent-vessel", 0.002)).toBe(false);
+  expect(contacts.supportsPlacement("test-tray", id, "nonexistent-counter", 0.002)).toBe(false);
+  expect(contacts.world.hasAgent(id)).toBe(true);
+  expect(contacts.world.hasAgent("chef-reset")).toBe(true);
+  expect(contacts["staffPresets"].has("chef-reset")).toBe(true);
+  expect(contacts["nextGrips"].size).toBeGreaterThan(0);
+
+  // Even if `last` was cleared (or did not contain every tracked agent), reset() must remove all of them.
+  contacts.last = null;
+  contacts.reset();
+  expect(contacts.world.hasAgent(id)).toBe(false);
+  expect(contacts.world.hasAgent("chef-reset")).toBe(false);
+  expect(contacts.world.hasAgent("test-tray")).toBe(false);
+  expect(contacts["bodyIdentity"].size).toBe(0);
+  expect(contacts["staffPresets"].size).toBe(0);
+  expect(contacts["nextGrips"].size).toBe(0);
+});

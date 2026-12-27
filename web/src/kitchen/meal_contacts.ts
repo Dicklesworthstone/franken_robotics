@@ -311,7 +311,7 @@ export class ServiceContacts {
   supportsPlacement(cargo: string, worker: string, fixture: string, toleranceM = .002) {
     const name = fixture.startsWith("vessel:") ? fixture : "fx_" + fixture.replaceAll("-", "_");
     const load = this.placed.get(cargo);
-    if (!load || load.holder !== worker) return false;
+    if (!load || load.holder !== worker || !this.world.hasFixture(name)) return false;
     // Rejected sweeps can record a collision on the shelf while the accepted
     // hand is still above it. Only the carried object's final pose bears weight.
     return this.world.restingSupport(cargo, load.pose, name, toleranceM, 0.88) !== null;
@@ -362,13 +362,20 @@ export class ServiceContacts {
   reset() {
     this.setCuttingPair(null);
     for (const [id, p] of this.placed) { p.releaseBearing?.(); this.world.removeAgent(id); }
-    for (const id of this.last?.agents.keys() ?? []) {
+    const agents = new Set<string>([
+      ...this.last?.agents.keys() ?? [],
+      ...this.bodyIdentity.keys(),
+      ...this.staffPresets.keys(),
+    ]);
+    for (const id of agents) {
       if (!this.moving?.doors.some((h) => h.door.name === id)) this.world.removeAgent(id);
     }
     this.grasp.reset();
     this.placed.clear();
     this.restingCache.clear();
     this.bodyIdentity.clear();
+    this.staffPresets.clear();
+    this.nextGrips.clear();
     this.last = null;
   }
   private fixtures(state: FleetPacket, dt: number, openDoors: string[], proposals: AgentProposal[]) {

@@ -146,6 +146,7 @@ export class StockpotFinish {
   private readonly footprint: Vector3[] = [];
   private readonly steelCentre: Vector3;
   private hardware?: RimHardware;
+  private hardwareHome?: { node: Object3D; parent: Object3D; pose: RigidPose }[];
   private mounted?: { node: Object3D; parent: Object3D }[];
   private hardwareKg = 0;
   private steelAndHardware: Vector3;
@@ -214,6 +215,10 @@ export class StockpotFinish {
   }
   bind(hardware: RimHardware) {
     this.hardware = hardware;
+    const nodes = [hardware.vegetableRack, hardware.ingredientRack];
+    this.hardwareHome = nodes.every((node) => node.parent)
+      ? nodes.map((node) => ({ node, parent: node.parent!, pose: current(node) }))
+      : undefined;
   }
   get bindings() {
     return this.hardware;
@@ -224,6 +229,12 @@ export class StockpotFinish {
   mount() {
     if (this.mounted) return;
     if (!this.hardware) throw new Error("Kettle rim hardware was not registered");
+    if (!this.hardwareHome) {
+      this.hardwareHome = [this.hardware.vegetableRack, this.hardware.ingredientRack].map((node) => {
+        if (!node.parent) throw new Error("Kettle rim hardware has no installed parent");
+        return { node, parent: node.parent, pose: current(node) };
+      });
+    }
     this.mounted = [];
     let weight = 2.2;
     this.steelAndHardware.copy(this.steelCentre).multiplyScalar(weight);
@@ -262,6 +273,10 @@ export class StockpotFinish {
     apply(this.pot, this.initial);
     this.rangeSupported = null;
     this.release();
+    for (const row of this.hardwareHome ?? []) {
+      if (row.node.parent !== row.parent) row.parent.attach(row.node);
+      apply(row.node, row.pose);
+    }
   }
   setRangeSupport(supported: boolean | null) {
     this.rangeSupported = supported;

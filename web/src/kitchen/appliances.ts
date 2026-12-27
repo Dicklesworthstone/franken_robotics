@@ -379,6 +379,9 @@ export class KitchenAppliances {
   }
   /** Condition the tray on the drainboard for exactly the part of the step the sprayer ran. */
   advanceSinkTray(dt: number, kg: number, sprayS: number) {
+    if (this.coldReleased || this.combi.disposed || this.holding.disposed) {
+      throw new Error("The oven belongs to a finished kitchen shift");
+    }
     if (![dt, kg, sprayS].every(Number.isFinite) || dt <= 0 || dt > 2.5 || kg < 0 || sprayS < 0 || sprayS > dt) {
       throw new RangeError("Invalid sink tray exposure");
     }

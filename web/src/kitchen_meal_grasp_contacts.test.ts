@@ -5682,3 +5682,96 @@ test("mobile-manipulator 1 mm compliant-give cap is enforced consistently in cla
   expect(grasp.pastaPalmContact("mm-01")).toBeUndefined();
   expect(grasp.faults()).toHaveLength(1);
 });
+
+test("GraspContacts isolates robot handles on beans and stockpot-soup and invalidates cached rules across archetype/selector swaps", () => {
+  const world = new SpatialContactWorld({ skin_m: .0015 });
+  const grasp = new GraspContacts(world, SERVICE_GRASP);
+  const at = (x: number): RigidPose => ({ p: [x, 0, 0], q: [0, 0, 0, 1] });
+
+  // Bug 3: beans and stockpot-soup must isolate robot vs staff handles for every robot archetype (including quad-arm).
+  world.registerAgent(vesselAgentDef("beans", [0, 0, 0], [
+    { kind: "sphere", c: [0, 0, 0], r: .012 },
+    { kind: "sphere", c: [.10, 0, 0], r: .012 },
+  ]));
+  world.detachVessel("beans", at(0));
+  const beansMesh = new Group(), robotAnchor = new Group(), cookAnchor = new Group();
+  robotAnchor.name = "meal_grip";
+  cookAnchor.name = "meal_grip_cook";
+  cookAnchor.position.set(.10, 0, 0);
+  beansMesh.add(robotAnchor, cookAnchor);
+  grasp.measure("beans", beansMesh);
+  expect(grasp.handleOf("beans", "optimus")).toEqual([0]);
+  expect(grasp.handleOf("beans", "quad-arm")).toEqual([0]);
+  expect(grasp.handleOf("beans", "staff")).toEqual([1]);
+
+  world.registerAgent(vesselAgentDef("stockpot-soup", [0, 0, 0], [
+    { kind: "sphere", c: [0, -.15, 0], r: .012 },
+    { kind: "sphere", c: [0, .15, 0], r: .012 },
+  ]));
+  world.detachVessel("stockpot-soup", at(0));
+  const potMesh = new Group(), gripR = new Group(), gripL = new Group();
+  gripR.name = "stockpot_manifest_grip_R";
+  gripR.position.set(0, 0, .15); // kitchen y = -z = -0.15 -> right staff handle
+  gripL.name = "stockpot_manifest_grip_L";
+  gripL.position.set(0, 0, -.15); // kitchen y = -z = +0.15 -> left staff handle
+  potMesh.add(gripR, gripL);
+  grasp.measure("stockpot-soup", potMesh);
+  expect(grasp.handleOf("stockpot-soup", "staff")).toEqual([0]);
+  expect(grasp.handleOfLeft("stockpot-soup")).toEqual([1]);
+  expect(grasp.handleOf("stockpot-soup", "quad-arm")).toEqual([]);
+  expect(grasp.handleOf("stockpot-soup", "optimus")).toEqual([]);
+
+  // Bug 4: swapping archetype on the same worker/prop/handles must invalidate cached compliant rules.
+  const world2 = new SpatialContactWorld({ skin_m: .0015 });
+  const quadPadName = "arm.pad.fixed";
+  const quadPad: Link = {
+    name: quadPadName, parent: -1, joint: "fixed", at: [0, 0, 0],
+    parts: [{ s: "ball", d: [.010, .010, .010], p: [0, 0, 0], m: "rubber" }],
+  };
+  const jawName = MOBILE_JAWS[0].finger;
+  const jaw: Link = {
+    name: jawName, parent: -1, joint: "fixed", at: [0, 0, 0],
+    parts: [{ s: "ball", d: [.010, .010, .010], p: [0, 0, 0], m: "rubber" }],
+  };
+  world2.registerAgent(vesselAgentDef("pasta-filler", [0, 0, 0], [{ kind: "sphere", c: [0, 0, 0], r: .012 }]));
+  world2.detachVessel("pasta-filler", at(0));
+  const knob = new Group(), anchorNode = new Group();
+  anchorNode.name = "control_touch";
+  knob.add(anchorNode);
+
+  const visuals = new Map<string, { archetypeId: string; posed: Array<{ link: Link }> }>();
+  const fleet = { visuals, saveWorkGrip: () => ({ hand: 0, activeMask: 1 }) };
+  const enforceAll = new GraspContacts(world2, { enforce: () => true });
+  expect(enforceAll.measure("pasta-filler", knob)).toEqual([0]);
+
+  // Start worker "bot-1" as quad-arm (2 mm give on arm.pad.fixed).
+  visuals.set("bot-1", { archetypeId: "quad-arm", posed: [{ link: quadPad }] });
+  world2.registerAgent({ id: "bot-1", kind: "robot", links: [{ id: quadPadName, shapes: bodyLinkShapes(quadPad) }] });
+  enforceAll.update(new Map([["bot-1", "pasta-filler"]]), new Map(), fleet);
+  // 1.5 mm penetration is allowed for quad-arm (2 mm give).
+  const quadStep = world2.resolve([{
+    id: "bot-1",
+    root: { from: at(0), to: at(0) },
+    links: { [quadPadName]: { from: at(.024), to: at(.0205) } },
+  }]).agents.get("bot-1")!;
+  expect(quadStep.fraction).toBe(1);
+
+  // Swap "bot-1" in place to mobile-manipulator (1 mm give on MOBILE_JAWS[0].finger); same worker, prop, handles, side=undefined.
+  visuals.set("bot-1", { archetypeId: "mobile-manipulator", posed: [{ link: jaw }] });
+  world2.registerAgent({ id: "bot-1", kind: "robot", links: [{ id: jawName, shapes: bodyLinkShapes(jaw) }] });
+  enforceAll.update(new Map([["bot-1", "pasta-filler"]]), new Map(), fleet);
+  // 0.5 mm penetration is allowed under mobile-manipulator's 1 mm cap...
+  const mmAllowed = world2.resolve([{
+    id: "bot-1",
+    root: { from: at(0), to: at(0) },
+    links: { [jawName]: { from: at(.024), to: at(.0215) } },
+  }]).agents.get("bot-1")!;
+  expect(mmAllowed.fraction).toBe(1);
+  // ...but 1.5 mm penetration MUST now be blocked by the 1 mm mobile-manipulator cap (not left at quad-arm's 2 mm).
+  const mmBlocked = world2.resolve([{
+    id: "bot-1",
+    root: { from: at(0), to: at(0) },
+    links: { [jawName]: { from: at(.024), to: at(.0205) } },
+  }]).agents.get("bot-1")!;
+  expect(mmBlocked.fraction).toBeLessThan(1);
+});

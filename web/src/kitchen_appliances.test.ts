@@ -404,8 +404,14 @@ test("Stockpot.flushRange normalizes knob demand against head.fullInputW across 
 test("disposing appliances without an oven twin blocks post-dispose advance, and disposeRange frees the range twin once", () => {
   const withoutOven = { ...lab, createApplianceTwin: undefined };
   const plant = new KitchenAppliances(withoutOven, () => closed);
+  const chilledC = plant["produceC"];
+  plant.advanceSinkTray(0.25, 1.0, 0.1);
+  const warmedC = plant["produceC"];
+  expect(warmedC).toBeGreaterThan(chilledC);
   plant.dispose();
   expect(() => plant.advance(1, undefined, 0)).toThrow("finished kitchen shift");
+  expect(() => plant.advanceSinkTray(0.25, 1.0, 0.1)).toThrow("finished kitchen shift");
+  expect(plant["produceC"]).toBe(warmedC);
 
   let freeCalls = 0;
   const fakeTwin = {

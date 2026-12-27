@@ -804,7 +804,8 @@ export class MealTraffic {
     const g = r.length ? r[r.length - 1]! : t.agent.position;
     const facingStep = t.plan!.facing !== undefined && this.givingWay(t) &&
       (t.agent.kind === "robot" || Boolean(t.plan!.waitFor?.startsWith("fx_")));
-    const staffSeparation = t.plan!.facing !== undefined && t.plan!.state === "make-way" && t.agent.kind === "person";
+    const staffSeparation = t.plan!.facing !== undefined &&
+      (t.plan!.state === "make-way" || t.plan!.state === "yield") && t.agent.kind === "person";
     const tolerance = facingStep
       ? Math.min(SEPARATION_DOCK_M, stopRadius(t.agent))
       : staffSeparation
@@ -1220,7 +1221,8 @@ export class MealTraffic {
     }
     const fixture = blocked?.bodyFixture, prior = t.plan!;
     if (!by && blocked && blocked.fraction < .02 && fixture?.toe && prior.state === "yield" &&
-        prior.waitFor === fixture.id && prior.facing === t.agent.yaw && prior.route.length === 1 &&
+        prior.waitFor === fixture.id && prior.facing !== undefined &&
+        !prior.reason.startsWith("turn toe clear of ") && prior.route.length === 1 &&
         this.turnToeClear(t, fixture, prior.route[0]!)) return;
     const wall = blocked?.cargoFixture;
     if (!by && wall && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
@@ -1245,15 +1247,17 @@ export class MealTraffic {
       }
       if (this.givingWayTo(by, t) && !this.moving(by) && !handled.has(by.agent.id)) {
         // It parked in our way after all: it steps off our corridor as it now runs.
-        handled.add(t.agent.id);
-        handled.add(by.agent.id);
-        if (this.giveWay(by, t, by.plan!.state === "make-way" ? "make-way" : "yield", `still in ${t.agent.id}'s way`)) return;
+        if (this.giveWay(by, t, by.plan!.state === "make-way" ? "make-way" : "yield", `still in ${t.agent.id}'s way`)) {
+          handled.add(t.agent.id);
+          handled.add(by.agent.id);
+          return;
+        }
       }
       if (this.givingWayTo(t, by) && this.moving(by) && !handled.has(by.agent.id)) {
         // Its way out is shut by the one it gives way to: they swap.
-        handled.add(t.agent.id);
-        handled.add(by.agent.id);
         if (this.giveWay(by, t, "yield", `${t.agent.id} cannot get clear`)) {
+          handled.add(t.agent.id);
+          handled.add(by.agent.id);
           this.clearToRest(t, `${by.agent.id} gives way`);
           return;
         }
@@ -1719,8 +1723,12 @@ export class MealTraffic {
     if (waitFor && this.keepsPath(t, this.tracks.get(waitFor))) return;
     const prev = t.plan;
     // Standing in place is the same plan however the body sways.
-    const tolerance = state === "hold" || state === "blocked" ? 0.05 : 1e-9;
-    const same = prev && prev.state === state && prev.waitFor === waitFor && prev.facing === facing && prev.braceArm === braceArm && prev.route.length === route.length &&
+    const standing = state === "hold" || state === "blocked";
+    const tolerance = standing ? 0.05 : 1e-9;
+    const sameFacing = prev?.facing === facing ||
+      (standing && prev?.facing !== undefined && facing !== undefined &&
+        Math.abs(Math.atan2(Math.sin(prev.facing - facing), Math.cos(prev.facing - facing))) < 0.05);
+    const same = prev && prev.state === state && prev.waitFor === waitFor && sameFacing && prev.braceArm === braceArm && prev.route.length === route.length &&
       prev.route.every((p, i) => Math.hypot(p[0] - route[i]![0], p[1] - route[i]![1]) < tolerance);
     if (same) return;
     t.revision++;
@@ -1793,10 +1801,12 @@ export class MealTraffic {
   }
   private occupant(t: Track, p: FloorPoint, hard: Zone[]) {
     const moved = this.movedFootprint(t, p);
+    const hull = convexHull(moved);
     let best: string | null = null;
     let worst = 0;
     for (const z of hard) {
-      const c = Math.min(clearance(p, z), ...moved.map(q => clearance(q, z)));
+      let c = Math.min(clearance(p, z), ...moved.map(q => clearance(q, z)));
+      if (z.hull) for (const q of z.hull) c = Math.min(c, hullDistance(q, hull) - z.inflate);
       if (c < worst) { worst = c; best = z.owner; }
     }
     return best;
@@ -1833,7 +1843,7 @@ export class MealTraffic {
     const ends = new Set<number>();
     const g = this.index(goal);
     if (g < 0 || !this.walk.clear(goal, goal)) return ends;
-    if (this.open[g]) return ends.add(g);
+    if (this.open[g] && this.walk.clear(this.center(g), goal)) return ends.add(g);
     const c0 = g % this.cols, r0 = Math.floor(g / this.cols), k = Math.ceil(GOAL_APRON_M / this.cell);
     for (let dr = -k; dr <= k; dr++) for (let dc = -k; dc <= k; dc++) {
       const c = c0 + dc, r = r0 + dr;
@@ -1879,7 +1889,9 @@ export class MealTraffic {
       return this.pull(t.agent.position, reach.pathTo(best.i).map(i => this.center(i)), hard, [], r);
     }
     const here = this.index(t.agent.position);
-    if (here >= 0 && !(offNarrow && this.narrow[here]) && minClearance(t.agent.position, rootAvoid, 0) >= 0 &&
+    if (here >= 0 && !(offNarrow && this.narrow[here]) &&
+      (!turn || this.walk.clear(t.agent.position, t.agent.position, turn)) &&
+      minClearance(t.agent.position, avoid, 0) >= 0 && minClearance(t.agent.position, rootAvoid, 0) >= 0 &&
       this.standable(t, t.agent.position, hard) && this.footprintClear(t, t.agent.position, avoid)) {
       return [t.agent.position];
     }
@@ -1913,7 +1925,7 @@ export class MealTraffic {
     };
     let s = this.index(start);
     if (s < 0) return null;
-    if (isBlocked(s)) {
+    if (isBlocked(s) || !this.walk.clear(start, this.center(s))) {
       // Start from the nearest open cell in reach.
       let best = -1, bestD = Infinity;
       const c0 = s % this.cols, r0 = Math.floor(s / this.cols);

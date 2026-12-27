@@ -2716,4 +2716,172 @@ describe('meal traffic decisions with a robot', () => {
     expect(secondGiveWay?.state).toBe('make-way');
     expect(secondGiveWay?.waitFor).toBe(mover2.id);
   });
+
+  test('stalled() falls through to resolve() when giveWay() fails instead of pre-marking the blocker handled', () => {
+    // Open room with cooksKeepPath: cook ("by") parked in yield for robot ("t") refuses giveWay(),
+    // so stalled() must leave "by" unhandled for resolve() to hold/step back "t".
+    const openWalk = new KitchenWalkMap(6, 6, [], 0.30, 1.85);
+    const traffic = new MealTraffic(openWalk, 6, 6, {cooksKeepPath: true});
+    const mover = robotAgent('optimus-01', 'optimus', 2.0, 3.0, 0, 'crossing');
+    const cook: TrafficAgent = {
+      id: 'chef-line', kind: 'person', activity: 'idle', position: [2.75, 3.0], yaw: Math.PI,
+      footprint: [[2.55, 2.8], [2.95, 2.8], [2.95, 3.2], [2.55, 3.2]],
+    };
+    traffic.observe(0, [mover, cook]);
+    traffic.plan(mover.id, mover.position, [4.5, 3.0]);
+    const cookTrack = traffic['tracks'].get(cook.id)!;
+    // Seed cook as parked (arrived) in a yield waiting for mover.
+    cookTrack.plan = {
+      id: cook.id, state: 'yield', route: [cook.position], goal: cook.position,
+      waitFor: mover.id, reason: 'parked yield', revision: 1,
+    };
+    const revBefore = traffic.current(mover.id)!.revision;
+    const blockers = new Map<string, TrafficBlocker>([[mover.id, {fraction: 0, agents: [cook.id], away: {[cook.id]: [-1, 0]}}]]);
+    traffic.observe(TRAFFIC_STALL_S + 0.1, [mover, cook], blockers);
+    const after = traffic.current(mover.id)!;
+    expect(after.revision).toBeGreaterThan(revBefore);
+    expect(after.state === 'yield' || after.state === 'hold' || after.state === 'detour').toBe(true);
+  });
+
+  test('arrived() enforces STAFF_SEPARATION_ARRIVE_M (6 cm) on facing-held person yield retreats', () => {
+    const openWalk = new KitchenWalkMap(6, 6, [], 0.30, 1.85);
+    const traffic = new MealTraffic(openWalk, 6, 6);
+    const person = (x: number): TrafficAgent => ({
+      id: 'chef-prep', kind: 'person', activity: 'crossing', position: [x, 3.0], yaw: 0,
+      footprint: [[x - 0.18, 2.8], [x + 0.18, 2.8], [x + 0.18, 3.2], [x - 0.18, 3.2]],
+    });
+    const peer = robotAgent('optimus-01', 'optimus', 2.0, 3.0, 0, 'crossing');
+    traffic.observe(0, [person(3.0), peer]);
+    const track = traffic['tracks'].get('chef-prep')!;
+    // 10 cm facing-held yield retreat (between 6 cm STAFF_SEPARATION_ARRIVE_M and 12 cm ARRIVE_M).
+    track.plan = {
+      id: 'chef-prep', state: 'yield', route: [[3.10, 3.0]], goal: [4.5, 3.0],
+      waitFor: peer.id, facing: 0, reason: 'step off peer', revision: 1,
+    };
+    expect((traffic as unknown as {arrived(t: unknown): boolean}).arrived(track)).toBe(false);
+    expect((traffic as unknown as {moving(t: unknown): boolean}).moving(track)).toBe(true);
+    // Once within 6 cm of target (5 cm left), arrived() becomes true.
+    track.agent = person(3.05);
+    expect((traffic as unknown as {arrived(t: unknown): boolean}).arrived(track)).toBe(true);
+  });
+
+  test('goalCells() and dijkstra() require clear segment from grid cell center to endpoint around intruding corners', () => {
+    // Box [1.32, 2.0] x [1.36, 2.0] inflated by 0.30 becomes [1.02, 2.30] x [1.06, 2.30]:
+    // cell (1.05, 1.05) and endpoint (1.01, 1.09) are both open, but the segment between them crosses the corner.
+    const box = {id: 'corner', min_m: [1.32, 1.36, 0] as [number, number, number], max_m: [2.0, 2.0, 1.5] as [number, number, number]};
+    const walk = new KitchenWalkMap(4, 4, [box], 0.30, 1.85);
+    const pt: FloorPoint = [1.01, 1.09];
+    expect(walk.clear([1.05, 1.05], [1.05, 1.05])).toBe(true);
+    expect(walk.clear(pt, pt)).toBe(true);
+    expect(walk.clear([1.05, 1.05], pt)).toBe(false);
+
+    const traffic = new MealTraffic(walk, 4, 4);
+    const toCorner = robotAgent('g1-01', 'g1', 0.5, 0.5, 0, 'crossing');
+    traffic.observe(0, [toCorner]);
+    const planTo = traffic.plan(toCorner.id, toCorner.position, pt);
+    expect(planTo.state).toBe('go');
+    const legsTo = [toCorner.position, ...planTo.route];
+    for (let i = 0; i + 1 < legsTo.length; i++) {
+      expect(walk.clear(legsTo[i]!, legsTo[i + 1]!)).toBe(true);
+    }
+
+    const fromCorner = robotAgent('g1-02', 'g1', pt[0], pt[1], 0, 'crossing');
+    traffic.observe(0, [fromCorner]);
+    const planFrom = traffic.plan(fromCorner.id, fromCorner.position, [0.5, 0.5]);
+    expect(planFrom.state).toBe('go');
+    const legsFrom = [fromCorner.position, ...planFrom.route];
+    for (let i = 0; i + 1 < legsFrom.length; i++) {
+      expect(walk.clear(legsFrom[i]!, legsFrom[i + 1]!)).toBe(true);
+    }
+  });
+
+  test('stalled() escalates toe-pin recovery to turnToeClear() even after whole-body yaw sway', () => {
+    const openWalk = new KitchenWalkMap(6, 6, [], 0.30, 1.85);
+    const traffic = new MealTraffic(openWalk, 6, 6);
+    const bot0 = robotAgent('optimus-01', 'optimus', 3.0, 3.0, 0, 'crossing');
+    traffic.observe(0, [bot0]);
+    traffic.plan(bot0.id, bot0.position, [5.0, 3.0]);
+    const track = traffic['tracks'].get(bot0.id)!;
+    track.plan = {
+      id: bot0.id, state: 'yield', route: [[3.0, 3.30]], goal: [5.0, 3.0],
+      waitFor: 'fx_post', facing: 0, reason: 'step off fx_post', revision: 2,
+    };
+    track.progressAt = 0;
+    // Introduce realistic 0.002 rad whole-body yaw sway so prior.facing !== t.agent.yaw.
+    const swayed = robotAgent('optimus-01', 'optimus', 3.0, 3.0, 0.002, 'crossing');
+    const blockers = new Map<string, TrafficBlocker>([[bot0.id, {
+      fraction: 0,
+      agents: [],
+      bodyFixture: {id: 'fx_post', away: [0, 1], toe: [3.14, 2.95]},
+    }]]);
+    traffic.observe(0.1, [swayed], blockers);
+    traffic.observe(0.1 + TRAFFIC_STALL_S + 0.1, [swayed], blockers);
+    expect(traffic.current(bot0.id)?.reason).toBe('turn toe clear of fx_post');
+  });
+
+  test('setPlan() absorbs small yaw sway on standing hold plans without revision churn or timer resets', () => {
+    const openWalk = new KitchenWalkMap(6, 6, [], 0.30, 1.85);
+    const traffic = new MealTraffic(openWalk, 6, 6);
+    const bot = robotAgent('optimus-01', 'optimus', 3.0, 3.0, 0, 'crossing');
+    traffic.observe(0, [bot]);
+    const track = traffic['tracks'].get(bot.id)!;
+    const setPlan = (traffic as unknown as {
+      setPlan(t: unknown, s: string, r: FloorPoint[], w: string | null, reason: string, facing?: number): void;
+    }).setPlan.bind(traffic);
+    setPlan(track, 'hold', [[3.0, 3.0]], 'chef-line', 'chef-line stepping clear', 0);
+    const rev0 = track.revision, since0 = track.since, events0 = traffic.snapshot().events;
+    (traffic as unknown as {time: number}).time = 0.5;
+    setPlan(track, 'hold', [[3.005, 3.002]], 'chef-line', 'chef-line stepping clear', 0.006);
+    expect(track.revision).toBe(rev0);
+    expect(track.since).toBe(since0);
+    expect(traffic.snapshot().events).toBe(events0);
+    // A genuine large heading turn (> 0.05 rad) still updates the plan.
+    setPlan(track, 'hold', [[3.0, 3.0]], 'chef-line', 'chef-line stepping clear', 0.25);
+    expect(track.revision).toBe(rev0 + 1);
+  });
+
+  test('occupant() detects an enclosed smaller zone consistently with standable()', () => {
+    const openWalk = new KitchenWalkMap(6, 6, [], 0.30, 1.85);
+    const traffic = new MealTraffic(openWalk, 6, 6);
+    const big: TrafficAgent = {
+      id: 'big-carrier', kind: 'robot', activity: 'crossing', position: [3.0, 3.0], yaw: 0,
+      footprint: [[2.2, 2.2], [3.8, 2.2], [3.8, 3.8], [2.2, 3.8]],
+    };
+    const small: TrafficAgent = {
+      id: 'small-peer', kind: 'person', activity: 'working', position: [3.0, 3.0], yaw: 0,
+      footprint: [[2.95, 2.95], [3.05, 2.95], [3.05, 3.05], [2.95, 3.05]],
+    };
+    traffic.observe(0, [big, small]);
+    const bigTrack = traffic['tracks'].get(big.id)!;
+    const priv = traffic as unknown as {
+      zonesFor(t: unknown): unknown[];
+      standable(t: unknown, p: FloorPoint, hard: unknown[]): boolean;
+      occupant(t: unknown, p: FloorPoint, hard: unknown[]): string | null;
+    };
+    const hard = priv.zonesFor(bigTrack);
+    expect(priv.standable(bigTrack, [3.0, 3.0], hard)).toBe(false);
+    expect(priv.occupant(bigTrack, [3.0, 3.0], hard)).toBe(small.id);
+  });
+
+  test('escape() does not short-circuit in place when a yielding robot lacks pivot turn clearance at a wall', () => {
+    // Wall at x = 0..1.0; with 0.30 m walk radius, x = 1.32 is walk-clear at body radius
+    // but lacks robot turn clearance (turnRadius + SEPARATION_DOCK_M > 0.32 m).
+    const wall = {id: 'wall', min_m: [0, 0, 0] as [number, number, number], max_m: [1.0, 6.0, 2.0] as [number, number, number]};
+    const walk = new KitchenWalkMap(6, 6, [wall], 0.30, 1.85);
+    const traffic = new MealTraffic(walk, 6, 6);
+    const bot = robotAgent('optimus-01', 'optimus', 1.32, 3.0, 0, 'idle');
+    const peer = robotAgent('g1-01', 'g1', 3.5, 3.0, Math.PI, 'crossing');
+    traffic.observe(0, [bot, peer]);
+    const botTrack = traffic['tracks'].get(bot.id)!;
+    const peerTrack = traffic['tracks'].get(peer.id)!;
+    const priv = traffic as unknown as {
+      bodyZones(t: unknown): unknown[];
+      escape(t: unknown, avoid: unknown[], hard: unknown[]): FloorPoint[] | null;
+    };
+    const bay = priv.escape(botTrack, priv.bodyZones(peerTrack), []);
+    expect(bay).not.toBeNull();
+    const dest = bay!.at(-1)!;
+    // Must move off x = 1.32 into a bay with full pivot turn clearance from the wall.
+    expect(dest[0]).toBeGreaterThan(1.40);
+  });
 });

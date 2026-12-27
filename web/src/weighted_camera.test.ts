@@ -30,6 +30,23 @@ test('interactive views use the compact model and historical lockstep runs retai
   expect(BADAS_COMPACT.download).toBeLessThan(model('badas=fp32').download * 0.3);
 });
 
+// A warm site cache can hide a packer change that breaks every cold install.
+// Repack the real reference without keeping a second copy of the weights.
+const referenceDir = process.env.KITCHEN_COMPACT_TEST_SOURCE;
+test.skipIf(!referenceDir)('a fresh FP32 export packs to the interactive browser pin', async () => {
+  const packer = new URL('../../tools/kitchen_demo/quantize_browser_badas.mjs', import.meta.url);
+  const {quantizeCheckpoint} = await import(packer.href);
+  let written = 0;
+  const packed = await quantizeCheckpoint(referenceDir, '', {
+    ...BADAS_COMPACT,
+    write(_path: string, bytes: Uint8Array) { written += bytes.byteLength; },
+  });
+  expect(packed.manifestSha256).toBe(BADAS_COMPACT.digest);
+  expect(packed.precision).toBe(BADAS_COMPACT.precision);
+  expect(packed.bytes).toBe(BADAS_COMPACT.download);
+  expect(written).toBe(BADAS_COMPACT.bytes);
+}, 900_000);
+
 test('the kitchen requires the released checkpoint on this device and a native solver at tick zero', async () => {
   const ready = {type:'ready', mode:'nexar-hf', model_source:'badas3-webgpu', checkpoint_sha256:BADAS_CHECKPOINT_SHA256,
     model_id:'empiricearth/badas-3.0@3.10.0', precision:BADAS_COMPACT.precision, manifest_sha256:BADAS_COMPACT.digest,

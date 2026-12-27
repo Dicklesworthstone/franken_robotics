@@ -9,7 +9,7 @@ export const BADAS_CHECKPOINT_SHA256 = 'ef0e12517cbea460e644e8aa6153f52923306b1c
 export const BADAS_COMPACT = {
   schema: 'frob.badas.webgpu/3',
   bits: 7, block: 128, bytes: 935_772_293, download: 935_740_312,
-  digest: '5890b031a0a536750b1068a6d7728e5c491af0486b471dd15ea87b50faaac44e',
+  digest: 'a17eb56717ca5ee08eaebe2bb8e0753c968cf46de77e6e7efa89f60a89a9cdb8',
   precision: 'wgsl-q7a128-f32',
 } as const;
 const BADAS_REFERENCE = {

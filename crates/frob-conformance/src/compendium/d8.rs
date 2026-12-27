@@ -11,7 +11,7 @@
 //! Zero `unsafe`; zero `.unwrap()` / `.expect()` in library code; determinism class D0.
 
 use std::cmp::Ordering;
-use std::f64::consts::{FRAC_2_SQRT_PI, PI, SQRT_2};
+use std::f64::consts::{FRAC_2_SQRT_PI, LN_2, PI, SQRT_2};
 use std::fmt;
 
 use crate::compendium::rat::{Rat, r, ri};
@@ -799,21 +799,52 @@ pub fn paired_lower_bound(pairs: &[(f64, f64)]) -> Result<PairedLowerBound, D8Er
     paired_log_bound(pairs.iter().copied(), 10)
 }
 
-// Neumaier summation keeps small terms when large positive and negative
-// log ratios cancel, including after grouping all of one sign together.
-fn compensated_sum(values: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0_f64;
-    let mut correction = 0.0;
-    for x in values {
-        let next = sum + x;
-        correction += if sum.abs() >= x.abs() {
-            (sum - next) + x
-        } else {
-            (x - next) + sum
-        };
-        sum = next;
+// Exact Shewchuk expansion summation with IEEE-754 half-ULP tie-breaking:
+// bit-exact and order-invariant across arbitrary scales and signed cancellation.
+fn exact_sum(values: impl Iterator<Item = f64>) -> f64 {
+    let mut partials: Vec<f64> = Vec::new();
+    for mut x in values {
+        partials.retain_mut(|slot| {
+            let mut y = *slot;
+            if x.abs() < y.abs() {
+                std::mem::swap(&mut x, &mut y);
+            }
+            let hi = x + y;
+            let lo = y - (hi - x);
+            x = hi;
+            if lo != 0.0 {
+                *slot = lo;
+                true
+            } else {
+                false
+            }
+        });
+        if x != 0.0 {
+            partials.push(x);
+        }
     }
-    sum + correction
+    let Some(mut hi) = partials.pop() else {
+        return 0.0;
+    };
+    while let Some(y) = partials.pop() {
+        let x = hi;
+        hi = x + y;
+        let lo = y - (hi - x);
+        if lo != 0.0 {
+            if partials
+                .last()
+                .is_some_and(|&prev| lo.is_sign_positive() == prev.is_sign_positive())
+            {
+                let y2 = lo * 2.0;
+                let x2 = hi + y2;
+                if y2 == x2 - hi {
+                    hi = x2;
+                }
+            }
+            break;
+        }
+    }
+    hi
 }
 
 /// The A/A control uses the same arithmetic, with B as the numerator
@@ -857,15 +888,30 @@ pub(crate) fn paired_log_bound(
         });
     }
     let t_95 = student_t_95(n - 1)?;
-    let (mean, s, geom, admitted) = if let Some((r, _)) = constant {
+    let (mean, s, geom, admitted) = if let Some((r, key)) = constant {
         // exp(ln(r)) need not round back to r, even for ordinary ratios.
-        (logs[0], 0.0, r, r)
+        // Lift subnormal ratios via the already-normalized key so the log
+        // does not depend on which pair's scale appeared first.
+        let mean = if r.is_subnormal() {
+            key.ln() - 53.0 * LN_2
+        } else {
+            r.ln()
+        };
+        (mean, 0.0, r, r)
     } else {
         let nf = n as f64;
-        let mean = compensated_sum(logs.iter().copied()) / nf;
-        let ss = compensated_sum(logs.iter().map(|&l| (l - mean).powi(2)));
+        let mean = exact_sum(logs.iter().copied()) / nf;
+        // Center residuals around the rounded mean so adjacent large logs do
+        // not inflate sample_std by sqrt(2) when the mean rounds to an endpoint.
+        let offset_mean = exact_sum(logs.iter().map(|&l| l - mean)) / nf;
+        let ss = exact_sum(logs.iter().map(|&l| ((l - mean) - offset_mean).powi(2)));
         let s = (ss / (n - 1) as f64).sqrt();
-        (mean, s, mean.exp(), (mean - t_95 * s / nf.sqrt()).exp())
+        (
+            mean,
+            s,
+            mean.exp(),
+            (mean + (offset_mean - t_95 * s / nf.sqrt())).exp(),
+        )
     };
     if !geom.is_finite() || geom <= 0.0 || !admitted.is_finite() || admitted <= 0.0 {
         return Err(D8Error::InvalidParameter(

@@ -26,10 +26,10 @@
 //!     serializes canonically as the single text string `"<name>@v<u32>"`).
 //! - Parser strictness observation (carried into `FD-FKER-01`):
 //!   `franken_kernel::{TraceId, DecisionId}::from_str` uses `u128::from_str_radix(s, 16)`, which accepts
-//!   short (`< 32` chars) and upper-case hex strings, whereas `frob_core::graph_id::{TraceId, DecisionId}::parse`
+//!   short, upper-case, plus-prefixed and zero-padded overlong hex strings. The local parser
 //!   enforces strictly 32 lower-case hex digits. Every canonical printed form round-trips byte-identically in both
 //!   directions, and every non-hex / prefixed / hyphenated / whitespace / overflow / control-char mutation is
-//!   rejected by BOTH parsers with zero disagreements.
+//!   rejected by both parsers. The E2E parity check includes the noncanonical inputs as well.
 
 #![deny(warnings)]
 #![deny(clippy::all)]
@@ -102,6 +102,7 @@ fn assert_printable_shell_safe(kind: &str, text: &str) {
 
 fn run_trace_id_roundtrip_both_ways() -> usize {
     let mut rng = SplitMix64::new(SEED ^ 0x1111);
+    let mut checked = 0;
     for idx in 0..ROUNDTRIP_N {
         let raw = rng.next_u128();
         let local = LocalTraceId::from_raw(raw);
@@ -138,12 +139,14 @@ fn run_trace_id_roundtrip_both_ways() -> usize {
         assert_eq!(local_parsed.as_u128(), raw);
         assert_eq!(local.to_bytes(), kernel.to_bytes());
         assert_eq!(local.timestamp_ms(), kernel.timestamp_ms());
+        checked += 1;
     }
-    ROUNDTRIP_N
+    checked
 }
 
 fn run_decision_id_roundtrip_both_ways() -> usize {
     let mut rng = SplitMix64::new(SEED ^ 0x2222);
+    let mut checked = 0;
     for idx in 0..ROUNDTRIP_N {
         let raw = rng.next_u128();
         let local = LocalDecisionId::from_raw(raw);
@@ -179,12 +182,14 @@ fn run_decision_id_roundtrip_both_ways() -> usize {
         );
         assert_eq!(local_parsed.as_u128(), raw);
         assert_eq!(local.to_bytes(), kernel.to_bytes());
+        checked += 1;
     }
-    ROUNDTRIP_N
+    checked
 }
 
 fn run_decision_policy_print_agrees() -> usize {
     let mut rng = SplitMix64::new(SEED ^ 0x3333);
+    let mut checked = 0;
     for idx in 0..ROUNDTRIP_N {
         let name = gen_dotted_name(&mut rng);
         let version = match idx {
@@ -220,8 +225,9 @@ fn run_decision_policy_print_agrees() -> usize {
         // Never prints malformed empty segments or whitespace.
         assert!(!kernel_text.contains(".."));
         assert!(!kernel_text.chars().any(char::is_whitespace));
+        checked += 1;
     }
-    ROUNDTRIP_N
+    checked
 }
 
 #[test]
@@ -229,6 +235,7 @@ fn franken_kernel_text_forms_agree() {
     let t_ok = run_trace_id_roundtrip_both_ways();
     let d_ok = run_decision_id_roundtrip_both_ways();
     let p_ok = run_decision_policy_print_agrees();
+    println!("frob.ids_oracle/1 roundtrips {t_ok} {d_ok} {p_ok}");
     assert_eq!(t_ok, ROUNDTRIP_N);
     assert_eq!(d_ok, ROUNDTRIP_N);
     assert_eq!(p_ok, ROUNDTRIP_N);
@@ -375,29 +382,32 @@ fn malformed_rejected_by_both() {
     assert!(trace_corpus.len() >= 250);
     assert!(decision_corpus.len() >= 250);
 
+    let mut trace_checked = 0usize;
+    let mut decision_checked = 0usize;
     let mut disagreements = 0usize;
     for bad in &trace_corpus {
         let l = LocalTraceId::from_str(bad);
         let k = franken_kernel::TraceId::from_str(bad);
-        if l.is_ok() != k.is_ok() || l.is_ok() {
-            disagreements += 1;
-            assert!(
-                l.is_err() && k.is_err(),
-                "TraceId rejection disagreement on `{bad:?}`: local={l:?}, kernel={k:?}"
-            );
-        }
+        trace_checked += 1;
+        disagreements += usize::from(l.is_ok() != k.is_ok());
+        assert!(
+            l.is_err() && k.is_err(),
+            "TraceId malformed input {bad:?}: local={l:?}, kernel={k:?}"
+        );
     }
     for bad in &decision_corpus {
         let l = LocalDecisionId::from_str(bad);
         let k = franken_kernel::DecisionId::from_str(bad);
-        if l.is_ok() != k.is_ok() || l.is_ok() {
-            disagreements += 1;
-            assert!(
-                l.is_err() && k.is_err(),
-                "DecisionId rejection disagreement on `{bad:?}`: local={l:?}, kernel={k:?}"
-            );
-        }
+        decision_checked += 1;
+        disagreements += usize::from(l.is_ok() != k.is_ok());
+        assert!(
+            l.is_err() && k.is_err(),
+            "DecisionId malformed input {bad:?}: local={l:?}, kernel={k:?}"
+        );
     }
+    assert_eq!(trace_checked, trace_corpus.len());
+    assert_eq!(decision_checked, decision_corpus.len());
+    println!("frob.ids_oracle/1 malformed {trace_checked} {decision_checked} {disagreements}");
     assert_eq!(disagreements, 0);
 
     // Negative control (N33c-27): local strictness MUST reject uppercase hex and short < 32 hex
@@ -413,6 +423,49 @@ fn malformed_rejected_by_both() {
     assert!(LocalTraceId::from_str("abcd").is_err());
     assert!(LocalDecisionId::from_str(&planted_upper).is_err());
     assert!(LocalDecisionId::from_str("abcd").is_err());
+}
+
+/// The sibling accepts some strings outside the wire grammar. Measure this separately
+/// so the E2E zero-disagreement threshold cannot pass on the shared corpus alone.
+#[test]
+fn noncanonical_hex_is_rejected_locally_and_audited_upstream() {
+    let canonical = format!("{:032x}", 0xabcd_u128);
+    let inputs = [
+        canonical[1..].to_owned(),
+        canonical.to_ascii_uppercase(),
+        format!("+{canonical}"),
+        format!("0{canonical}"),
+    ];
+    let mut checked = 0usize;
+    let mut disagreements = 0usize;
+    let mut first = None;
+    for text in &inputs {
+        assert!(LocalTraceId::from_str(text).is_err(), "TraceId {text:?}");
+        assert!(
+            LocalDecisionId::from_str(text).is_err(),
+            "DecisionId {text:?}"
+        );
+        for (kind, parsed) in [
+            (
+                "TraceId",
+                franken_kernel::TraceId::from_str(text).map(|id| id.to_string()),
+            ),
+            (
+                "DecisionId",
+                franken_kernel::DecisionId::from_str(text).map(|id| id.to_string()),
+            ),
+        ] {
+            checked += 1;
+            if let Ok(printed) = parsed {
+                assert_eq!(printed, canonical, "{kind} reprinted {text:?} incorrectly");
+                disagreements += 1;
+                first.get_or_insert_with(|| format!("{kind}={text}"));
+            }
+        }
+    }
+    assert_eq!(checked, inputs.len() * 2);
+    let witness = first.as_deref().unwrap_or("-");
+    println!("frob.ids_oracle/1 noncanonical {checked} {disagreements} {witness}");
 }
 
 #[test]

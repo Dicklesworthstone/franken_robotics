@@ -33,6 +33,7 @@ use frob_conformance::compendium::d8::{
     zero_failure_min_episodes_exact, zero_failure_upper_bounds,
 };
 use frob_conformance::compendium::rat::{Rat, r, ri};
+use frob_conformance::control_runner::{evaluate_aa_campaign, paired_lower_bound_95};
 
 // ============================================================================
 // Row 1: Ville's inequality
@@ -349,6 +350,115 @@ fn d8_paired_lower_bound_refuses_unrepresentable_results() {
         paired_lower_bound(&pairs),
         Err(D8Error::InvalidParameter(_))
     ));
+}
+
+#[test]
+fn d8_paired_lower_bound_order_and_rounded_mean_precision() {
+    // 1) 16-pair reversal invariance and non-dropped tiny squared deviations:
+    // Neumaier drops the ten small residuals in forward order (ss = 262144.0)
+    // and retains them in reversed order, flipping the A/A decision at the
+    // truncated bound. Use platform-computed bounds rather than transcendental
+    // last-bit goldens.
+    let mut pairs = [
+        (2.238_025_234_900_057_5e136_f64, 1.0),
+        (9.796_935_406_473_272e-87_f64, 1.0),
+    ]
+    .repeat(2);
+    pairs.extend([
+        (1.480_741_569_130_244_2e25_f64, 1.0),
+        (1.480_730_272_011_709_6e25_f64, 1.0),
+    ]);
+    pairs.extend(
+        [
+            (1.480_735_920_560_234_6e25_f64, 1.0),
+            (1.480_735_920_560_171_5e25_f64, 1.0),
+        ]
+        .repeat(5),
+    );
+    let reversed: Vec<_> = pairs.iter().copied().rev().collect();
+    let fwd = paired_lower_bound(&pairs).expect("forward 16-pair witness");
+    let bwd = paired_lower_bound(&reversed).expect("reversed 16-pair witness");
+    assert_eq!(fwd, bwd);
+    let truncated_sd = (262_144.0_f64 / 15.0).sqrt();
+    assert!(
+        fwd.sample_std > truncated_sd,
+        "small squared deviations must not be dropped into 262144.0 (got {})",
+        fwd.sample_std
+    );
+    let truncated_lb = (fwd.mean_log_ratio - fwd.t_95 * truncated_sd / 4.0).exp();
+    let arm_a = [1.0_f64; 16];
+    let arm_b: Vec<f64> = pairs.iter().map(|&(b, _)| b).collect();
+    let arm_b_rev: Vec<f64> = arm_b.iter().copied().rev().collect();
+    assert_eq!(
+        paired_lower_bound_95(&arm_a, &arm_b),
+        paired_lower_bound_95(&arm_a, &arm_b_rev)
+    );
+    assert_eq!(
+        evaluate_aa_campaign(&arm_a, &arm_b, 1.02),
+        evaluate_aa_campaign(&arm_a, &arm_b_rev, 1.02)
+    );
+    assert!(evaluate_aa_campaign(&arm_a, &arm_b, truncated_lb).is_ok());
+    assert!(evaluate_aa_campaign(&arm_a, &arm_b_rev, truncated_lb).is_ok());
+
+    // 2) Adjacent binary logs spread (normal branch): the two logs differ by
+    // 1 ULP while their rounded mean collapses to an endpoint; centering
+    // residuals prevents sqrt(2)x sample_std inflation.
+    let b0 = 2.0_f64.powi(865);
+    let b1 = b0 * (1.0 + 2.0_f64.powi(-43));
+    let log_step = b1.ln() - b0.ln();
+    assert!(log_step > 0.0);
+    let tight = [(b0, 1.0), (b1, 1.0)].repeat(5);
+    let tight_rev: Vec<_> = tight.iter().copied().rev().collect();
+    let tight_fwd = paired_lower_bound(&tight).expect("adjacent binary logs");
+    let tight_bwd = paired_lower_bound(&tight_rev).expect("reversed adjacent binary logs");
+    assert_eq!(tight_fwd, tight_bwd);
+    let expected_sd = 0.5 * log_step * (10.0_f64 / 9.0).sqrt();
+    assert!(
+        (tight_fwd.sample_std - expected_sd).abs() <= 1e-12 * expected_sd,
+        "rounded-mean spread inflation: got {} vs expected {}",
+        tight_fwd.sample_std,
+        expected_sd
+    );
+    assert!(tight_fwd.admitted_ratio <= tight_fwd.geometric_mean_ratio);
+
+    // 3) Adjacent binary logs in the subnormal log-difference branch.
+    let denom = 2.0_f64.powi(500);
+    let num0 = 2.0_f64.powi(-540);
+    let num1 = num0 * (1.0 + 2.0_f64.powi(-43));
+    let sub_step = (num1.ln() - denom.ln()) - (num0.ln() - denom.ln());
+    assert!(sub_step > 0.0);
+    let sub_tight = [(num0, denom), (num1, denom)].repeat(5);
+    let sub_tight_bound = paired_lower_bound(&sub_tight).expect("subnormal adjacent logs");
+    let expected_sub_sd = 0.5 * sub_step * (10.0_f64 / 9.0).sqrt();
+    assert!(
+        (sub_tight_bound.sample_std - expected_sub_sd).abs() <= 1e-12 * expected_sub_sd,
+        "subnormal rounded-mean spread inflation: got {} vs expected {}",
+        sub_tight_bound.sample_std,
+        expected_sub_sd
+    );
+
+    // 4) Constant subnormal mixed-scale reversal invariance on mean_log_ratio.
+    let tiny = f64::from_bits(1);
+    let sub_const = [(tiny, 1.0), (3.0 * tiny, 3.0)].repeat(5);
+    let sub_const_rev: Vec<_> = sub_const.iter().copied().rev().collect();
+    assert_eq!(
+        paired_lower_bound(&sub_const).expect("constant subnormal fwd"),
+        paired_lower_bound(&sub_const_rev).expect("constant subnormal rev")
+    );
+
+    // 5) Real Student-t(11) A/A control decision remains invariant and
+    // distinguishable from a crossing arm.
+    let arm_a_12 = [1.0_f64; 12];
+    let arm_b_12 = [0.965_379_745_808_236_4, 1.227_238_181_596_214_1].repeat(6);
+    let arm_b_12_rev: Vec<f64> = arm_b_12.iter().copied().rev().collect();
+    assert_eq!(
+        paired_lower_bound_95(&arm_a_12, &arm_b_12),
+        paired_lower_bound_95(&arm_a_12, &arm_b_12_rev)
+    );
+    assert!(evaluate_aa_campaign(&arm_a_12, &arm_b_12, 1.02).is_ok());
+    assert!(evaluate_aa_campaign(&arm_a_12, &arm_b_12_rev, 1.02).is_ok());
+    let crossing: Vec<f64> = arm_b_12.iter().map(|x| x * 1.001).collect();
+    assert!(evaluate_aa_campaign(&arm_a_12, &crossing, 1.02).is_err());
 }
 
 #[test]

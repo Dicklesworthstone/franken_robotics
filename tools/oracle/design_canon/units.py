@@ -125,8 +125,8 @@ UNIT_TABLE: Dict[str, UnitSpec] = {
 
 ISO_CURRENCIES = frozenset({"USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY"})
 
-_DECIMAL_RE = re.compile(r"^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$")
-_RATIO_RE = re.compile(r"^([+-]?)(\d+)/(\d+)$")
+_DECIMAL_RE = re.compile(r"\A([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?\Z")
+_RATIO_RE = re.compile(r"\A([+-]?)(\d+)/(\d+)\Z")
 
 
 def parse_exact_magnitude(text: str) -> Fraction:

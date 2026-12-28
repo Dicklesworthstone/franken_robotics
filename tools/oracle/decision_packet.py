@@ -154,10 +154,11 @@ def _extract_cycle(adj: Mapping[str, List[str]], subset: Set[str]) -> List[str]:
 
 def kahn_toposort(nodes: Iterable[str], edges: Iterable[Tuple[str, str]]) -> List[str]:
     node_set = set(nodes)
-    for u, v in edges:
+    edge_list = list(edges)
+    for u, v in edge_list:
         if u in node_set and u == v:
             raise CycleError([u, u])
-    adj = build_adjacency(node_set, edges)
+    adj = build_adjacency(node_set, edge_list)
     indeg: Dict[str, int] = {u: 0 for u in node_set}
     for u, nbrs in adj.items():
         for v in nbrs:
@@ -371,18 +372,25 @@ def open_readonly_db(db_path: Path, max_wait_s: float = 3.0) -> sqlite3.Connecti
     deadline = time.monotonic() + max_wait_s
     attempt = 0
     while True:
+        conn: Optional[sqlite3.Connection] = None
         try:
             conn = sqlite3.connect(uri, uri=True, timeout=0.5)
             conn.row_factory = sqlite3.Row
             conn.execute("SELECT 1 FROM issues LIMIT 1").fetchone()
             return conn
         except sqlite3.OperationalError as exc:
+            if conn is not None:
+                conn.close()
             attempt += 1
             if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
                 raise
             if time.monotonic() >= deadline:
                 raise
             time.sleep(min(0.25, 0.05 * attempt) + random.uniform(0.0, 0.05))
+        except Exception:
+            if conn is not None:
+                conn.close()
+            raise
 
 
 def load_graph_from_db(
@@ -785,7 +793,10 @@ def bv_fallback_packet(repo_root: Path, top_k: int) -> Dict[str, object]:
     recs = raw.get("triage", {}).get("recommendations", []) or raw.get("recommendations", [])
     limit = max(0, top_k)
     batch = []
+    cum_utility = 0.0
     for idx, rec in enumerate(recs[:limit], 1):
+        score = float(rec.get("score", 0.0))
+        cum_utility += score
         batch.append(
             {
                 "rank": idx,
@@ -798,8 +809,8 @@ def bv_fallback_packet(repo_root: Path, top_k: int) -> Dict[str, object]:
                 "open_blockers": 0,
                 "raw_downstream_count": int(rec.get("unblocks_count", 0)),
                 "marginal_unlock_count": int(rec.get("unblocks_count", 0)),
-                "marginal_utility": float(rec.get("score", 0.0)),
-                "cumulative_utility": float(rec.get("score", 0.0)),
+                "marginal_utility": round(score, 6),
+                "cumulative_utility": round(cum_utility, 6),
                 "in_m0_cone": False,
                 "in_m1_cone": False,
                 "m0_dom_subtree": 0,
@@ -817,7 +828,7 @@ def bv_fallback_packet(repo_root: Path, top_k: int) -> Dict[str, object]:
         "total_open_decisions": len(batch),
         "active_product_decisions": len(batch),
         "quarantined_kitchen_count": 0,
-        "celf_total_utility": 0.0,
+        "celf_total_utility": round(cum_utility, 6),
         "celf_unique_beads_covered": 0,
         "celf_evaluations_saved": 0,
         "celf_batch": batch,
@@ -831,7 +842,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Lengauer-Tarjan Dominator & CELF Submodular Owner-Decision Compiler (RCB-02)."
     )
-    parser.add_argument("--db", type=Path, default=Path(".beads/beads.db"))
+    parser.add_argument("--db", type=Path, default=None)
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     parser.add_argument("--top-k", type=int, default=15)
     parser.add_argument("--m0-sink", default="BD-044")
@@ -842,11 +853,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     repo_root = args.repo_root.resolve()
+    db_path = args.db if args.db is not None else (repo_root / ".beads/beads.db")
     if args.bv_fallback_only:
         payload = bv_fallback_packet(repo_root, args.top_k)
     else:
         try:
-            beads, edges = load_graph_from_db(args.db)
+            beads, edges = load_graph_from_db(db_path)
             payload = compile_decision_packet_from_graph(
                 beads,
                 edges,

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tomllib
@@ -149,14 +150,18 @@ def gate_milestones_from_toml(gate_row: dict[str, Any]) -> list[str]:
 def run_coherence_checks(
     repo_root: Path,
     *,
+    defs_root_override: Path | None = None,
     gates_toml_override: Path | None = None,
     n40_10_override: Path | None = None,
 ) -> dict[str, Any]:
     """Run deterministic coherence checks over all 66 mechanisms and return structured report."""
-    defs_root = repo_root / "planning/fable/beads/defs"
+    defs_root = defs_root_override or (repo_root / "planning/fable/beads/defs")
     bead_text: dict[str, str] = {}
-    for p in defs_root.rglob("*.md"):
-        bead_text[p.stem] = p.read_text(encoding="utf-8")
+    for dirpath, _dirnames, filenames in os.walk(defs_root, followlinks=True):
+        for fname in filenames:
+            if fname.endswith(".md"):
+                p = Path(dirpath) / fname
+                bead_text[p.stem] = p.read_text(encoding="utf-8")
 
     n00_32_path = defs_root / "U00/N00-32.md"
     mechs = parse_n00_32_mechanisms(n00_32_path)

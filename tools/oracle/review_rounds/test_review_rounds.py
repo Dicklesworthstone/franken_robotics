@@ -417,6 +417,91 @@ unit = "U00"
             )
             self.assertFalse(rep_bool["ok"])
 
+            # Direct CLI execution must work without ImportError.
+            import subprocess
+            import sys
+
+            cli = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "tools/oracle/review_rounds/validate.py"), "--help"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+
+            # Negative control mismatch (caught_count=3 but plants all caught=false) must NOT set negative_control_passed=True.
+            forged_nc = ext_src.replace("caught = true", "caught = false")
+            forged_nc_path = Path(tmp) / "forged_nc.toml"
+            forged_nc_path.write_text(forged_nc, encoding="utf-8")
+            rep_forged_nc = validate_external_review(
+                REPO_ROOT, external_review_toml=forged_nc_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_forged_nc["ok"])
+            self.assertFalse(rep_forged_nc["negative_control_passed"])
+
+            # Bool-as-int in round.counts must be refused.
+            bool_counts = ext_src.replace("critical = 0", "critical = false", 1)
+            if bool_counts == ext_src:
+                bool_counts = ext_src.replace("minor = 0", "minor = false", 1)
+            bool_counts_path = Path(tmp) / "bool_counts.toml"
+            bool_counts_path.write_text(bool_counts, encoding="utf-8")
+            rep_bool_counts = validate_external_review(
+                REPO_ROOT, external_review_toml=bool_counts_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_bool_counts["ok"])
+
+            # Digit-bounded tally check rejects "1X critical" matching "X critical".
+            rl_src = (REPO_ROOT / "docs/provenance/review_log.toml").read_text(encoding="utf-8")
+            bad_rl = Path(tmp) / "bad_review_log.toml"
+            import re as _re
+            bad_rl.write_text(_re.sub(r"(\d+) critical, (\d+) major, (\d+) minor", r"1\1 critical, \2 major, \3 minor", rl_src), encoding="utf-8")
+            rep_bad_rl = validate_external_review(
+                REPO_ROOT, review_log_toml=bad_rl, check_digests=False, check_review_log=True
+            )
+            self.assertFalse(rep_bad_rl["ok"])
+            self.assertTrue(any("missing exact tally" in e for e in rep_bad_rl["errors"]), rep_bad_rl["errors"])
+
+            # Valid repeated Round A with changed material digest against reviewed_commit must pass with check_digests=True.
+            import hashlib
+            from tools.oracle.review_rounds.validate import _batch_read_files_at_commit
+            import tomllib as _tomllib
+
+            ext_doc = _tomllib.loads(ext_src)
+            rcommit = ext_doc["reviewed_commit"]
+            blob = _batch_read_files_at_commit(REPO_ROOT, rcommit, ["planning/fable/beads/defs/U00/EPIC-PROGRAM.md"])[
+                "planning/fable/beads/defs/U00/EPIC-PROGRAM.md"
+            ]
+            self.assertIsNotNone(blob)
+            real_sha = hashlib.sha256(blob).hexdigest()
+            prior_sha = "0" * 64 if real_sha != "0" * 64 else "1" * 64
+            prior_round = ext_src.replace(f'sha256 = "{real_sha}"', f'sha256 = "{prior_sha}"', 1)
+            repeat_block = f'''
+[[round]]
+code = "A"
+review_log_round = 99
+date = "2026-12-23"
+title = "Round A (repeat)"
+reviewer_role = "External reviewer"
+independence_statement = "Text was authored by Claude; reviewer did not write it."
+charter = ["Q1"]
+counts = {{ critical = 0, major = 0, minor = 0 }}
+stop_rule_met = true
+
+[[round.material]]
+key = "EPIC-PROGRAM"
+path = "planning/fable/beads/defs/U00/EPIC-PROGRAM.md"
+sha256 = "{real_sha}"
+milestone = "M0"
+unit = "U00"
+'''
+            rep_path = Path(tmp) / "repeat_check_digests.toml"
+            rep_path.write_text(prior_round + repeat_block, encoding="utf-8")
+            rep_repeat_digests = validate_external_review(
+                REPO_ROOT, external_review_toml=rep_path, check_digests=True, check_review_log=False
+            )
+            self.assertTrue(rep_repeat_digests["ok"], rep_repeat_digests["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -137,6 +137,75 @@ class LateReviewOracleTests(unittest.TestCase):
                 f"expected GATE-WS-05 milestone disagreement in errors, got {report['errors']}",
             )
 
+    def test_cli_direct_execution_defs_root_coherence_ready_map_and_tally_bounds(self) -> None:
+        import json
+        import subprocess
+        from tools.oracle.late_review.validate import _load_bead_ready_map
+
+        # 1. Direct CLI invocation must work without ImportError.
+        cli = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tools/oracle/late_review/validate.py"), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+
+        # 2. defs_root override propagates to coherence checks (including symlinked unit dirs).
+        with tempfile.TemporaryDirectory(prefix="n00_32_defs_coh_") as td:
+            scratch_defs = Path(td) / "defs"
+            _symlink_defs_with_mutated_file(
+                REPO_ROOT / "planning/fable/beads/defs",
+                scratch_defs,
+                "U40",
+                "N40-10.md",
+                "| GATE-WS-05 | M0: whole |",
+                "| GATE-WS-05 | M0, M1: whole |",
+            )
+            c_mut = run_coherence_checks(REPO_ROOT, defs_root_override=scratch_defs)
+            ws05 = [
+                c
+                for c in c_mut["checks"]
+                if c.get("subject") == "GATE-WS-05" and c.get("kind") == "gate_milestones_n40_10_vs_toml"
+            ]
+            self.assertTrue(ws05 and not ws05[0]["pass"], f"defs_root mutation was ignored: {ws05}")
+
+        # 3. _load_bead_ready_map fails closed on missing issues.jsonl, ignores cancelled blockers,
+        #    and never lets a later tombstone shadow an active ready bead.
+        with tempfile.TemporaryDirectory(prefix="n00_32_beads_") as td:
+            fake_root = Path(td)
+            ready_empty, present_empty = _load_bead_ready_map(fake_root)
+            self.assertFalse(present_empty)
+            self.assertEqual(ready_empty, {})
+
+            (fake_root / ".beads").mkdir()
+            rows = [
+                {"id": "frob-blk", "status": "cancelled", "title": "[X-1] Cancelled blocker", "labels": [], "dependencies": []},
+                {"id": "frob-live", "status": "open", "title": "[N99-01] Active", "labels": [], "dependencies": [{"type": "blocks", "depends_on_id": "frob-blk"}]},
+                {"id": "frob-dead", "status": "tombstone", "title": "[N99-01] Tombstone", "labels": [], "dependencies": []},
+            ]
+            (fake_root / ".beads/issues.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+            )
+            ready_map, present = _load_bead_ready_map(fake_root)
+            self.assertTrue(present)
+            self.assertTrue(ready_map["N99-01"]["is_ready"])
+            self.assertEqual(ready_map["N99-01"]["id"], "frob-live")
+
+        # 4. Exact digit-bounded tally check refuses "12 critical, ..." matching "2 critical, ...".
+        with tempfile.TemporaryDirectory(prefix="n00_32_tally_") as td:
+            rl_src = (REPO_ROOT / "docs/provenance/review_log.toml").read_text(encoding="utf-8")
+            mutated_rl = rl_src.replace("2 critical, 19 major, 23 minor", "12 critical, 19 major, 23 minor", 1)
+            self.assertNotEqual(mutated_rl, rl_src)
+            bad_rl = Path(td) / "review_log.toml"
+            bad_rl.write_text(mutated_rl, encoding="utf-8")
+            rep = validate_late_review(REPO_ROOT, review_log_toml=bad_rl)
+            self.assertTrue(
+                any("review_log.toml round 19 findings missing exact tally" in e for e in rep["errors"]),
+                rep["errors"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

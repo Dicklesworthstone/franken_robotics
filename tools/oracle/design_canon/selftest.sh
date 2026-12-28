@@ -273,5 +273,24 @@ for missing_blocks in (
         reply_missing,
     )
 
+# Trailing newlines in hashes/numbers/ratios must be refused (no `$` regex bypass).
+for bad_nl_doc in (
+    {"schema": "frob.design/1", "name": "nl-hash", "root": {"visual": "b3:" + "a" * 64 + "\n"}},
+    {"schema": "frob.design/1", "name": "nl-qty", "root": {"region": {"sphere": "1\n m"}}},
+    {"schema": "frob.design/1", "name": "nl-axis", "root": {"ports": {"p0": {"rot": {"axis": ["1\n", 0, 0], "angle": "0 turn"}}}}},
+    {"schema": "frob.design/1", "name": "nl-ratio", "transmissions": [{"id": "t0", "kind": "gear", "matrix": [["1/2\n"]]}]},
+):
+    try:
+        canon.canonicalize_bytes(json.dumps(bad_nl_doc).encode("utf-8"), mode="ref")
+        raise AssertionError(f"trailing newline must be refused: {bad_nl_doc}")
+    except canon.CanonRefusal:
+        pass
+
+# Bare dimensionless numeric/ratio bindings must match annotated designed bindings (Rule 2).
+b_bare = design(limbs={"use": {"module": "leg-v1", "bind": {"k": "0.50", "r": "2/4", "tag": "qdd-l"}}})
+b_ann = design(limbs={"use": {"module": "leg-v1", "bind": {"k": {"value": "0.50", "provenance": "designed"}, "r": {"value": "1/2", "provenance": "designed"}, "tag": "qdd-l"}}})
+assert b_bare == b_ann, (b_bare, b_ann)
+assert json.loads(b_bare[0])["limbs"]["use"]["bind"] == {"k": "0.5", "r": "0.5", "tag": "qdd-l"}
+
 print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON and key order)")
 PY

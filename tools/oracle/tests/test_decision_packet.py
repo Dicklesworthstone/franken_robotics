@@ -210,6 +210,83 @@ class DecisionPacketUnitTests(unittest.TestCase):
         self.assertEqual([c for c, _, _ in selected], ["B", "A", "Z"])
         self.assertAlmostEqual(total_u, 40.0)
 
+    def test_kahn_iterator_edges_open_db_close_bv_cum_utility_and_repo_root_default_db(self) -> None:
+        from decision_packet import open_readonly_db
+
+        # 1. Exhaustible iterator passed to kahn_toposort must still detect cycles and enforce order.
+        with self.assertRaises(CycleError):
+            kahn_toposort(["a", "b"], iter([("a", "b"), ("b", "a")]))
+        self.assertEqual(kahn_toposort(["b", "a"], iter([("a", "b")])), ["a", "b"])
+
+        # 2. open_readonly_db closes connections on OperationalError retries and fatal errors.
+        closed_count = 0
+
+        class FakeConn:
+            def __init__(self) -> None:
+                self.row_factory = None
+                self.closed = False
+
+            def execute(self, _sql: str):
+                raise sqlite3.OperationalError("database is locked")
+
+            def close(self) -> None:
+                nonlocal closed_count
+                self.closed = True
+                closed_count += 1
+
+        opened = 0
+
+        def fake_connect(*_a, **_kw):
+            nonlocal opened
+            opened += 1
+            return FakeConn()
+
+        with (
+            patch("decision_packet.sqlite3.connect", side_effect=fake_connect),
+            patch("decision_packet.time.sleep", return_value=None),
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                open_readonly_db(Path("/tmp/nonexistent-locked.db"), max_wait_s=0.01)
+        self.assertGreaterEqual(opened, 1)
+        self.assertEqual(closed_count, opened)
+
+        # 3. bv_fallback_packet accumulates cumulative_utility and celf_total_utility.
+        fake_bv = json.dumps(
+            {
+                "triage": {
+                    "recommendations": [
+                        {"id": "frob-d1", "title": "[N37-31] decision", "priority": 0, "score": 0.9, "unblocks_count": 10},
+                        {"id": "frob-d2", "title": "[N13-09] decision", "priority": 0, "score": 0.8, "unblocks_count": 5},
+                    ]
+                }
+            }
+        )
+        fake_proc = subprocess.CompletedProcess(args=["bv", "--robot-triage"], returncode=0, stdout=fake_bv, stderr="")
+        with patch("decision_packet.subprocess.run", return_value=fake_proc):
+            fb = bv_fallback_packet(REPO_ROOT, 5)
+        self.assertAlmostEqual(fb["celf_batch"][0]["cumulative_utility"], 0.9, places=6)
+        self.assertAlmostEqual(fb["celf_batch"][1]["cumulative_utility"], 1.7, places=6)
+        self.assertAlmostEqual(fb["celf_total_utility"], 1.7, places=6)
+
+        # 4. --repo-root resolves default --db relative to repo_root regardless of CWD.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            (fake_repo / ".beads").mkdir(parents=True)
+            b1 = BeadNode("frob-bd-044", "[BD-044] M0 exit", "open", 0, "task", "", ("m0",))
+            b2 = BeadNode("frob-n37-31", "[N37-31] Decision A", "open", 0, "task", "", ("m0", "owner-decision"))
+            _write_db(fake_repo / ".beads/beads.db", [b1, b2], [("frob-n37-31", "frob-bd-044")])
+            res = subprocess.run(
+                [sys.executable, str(ORACLE_DIR / "decision_packet.py"), "--repo-root", str(fake_repo), "--json"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            parsed = json.loads(res.stdout)
+            self.assertEqual([r["id"] for r in parsed["celf_batch"]], ["frob-n37-31"])
+
 
 if __name__ == "__main__":
     unittest.main()

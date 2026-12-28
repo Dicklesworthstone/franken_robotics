@@ -136,6 +136,72 @@ class ShadowAuditTests(unittest.TestCase):
         self.assertEqual(bad_res["gates_pass"], 0)
         self.assertTrue(any("zero-passing-gates" in e for e in bad_res["errors"]))
 
+    def test_scan_live_stubs_handles_comments_strings_and_all_delimiters(self) -> None:
+        # Line comment containing `/*`, string containing `/*` or `//`, and brace/bracket stub forms.
+        cases = [
+            ("line_comment_slash_star.rs", '// src/*\npub fn f() { todo!() }\n', ["line_comment_slash_star.rs:2"]),
+            ("string_slash_star.rs", 'pub const S: &str = "src/*";\npub fn f() { todo!() }\n', ["string_slash_star.rs:2"]),
+            ("string_double_slash.rs", 'pub fn f() { let _ = "https://example.com"; todo!() }\n', ["string_double_slash.rs:1"]),
+            ("brace_stub.rs", 'pub fn f() { todo!{} }\n', ["brace_stub.rs:1"]),
+            ("bracket_stub.rs", 'pub fn f() { unimplemented![] }\n', ["bracket_stub.rs:1"]),
+            ("nested_block_comment.rs", '/* outer /* inner */ todo!() */\npub fn f() { unimplemented!{} }\n', ["nested_block_comment.rs:2"]),
+            ("raw_string_clean.rs", 'pub const R: &str = r#"/* todo!() // unimplemented!{} "#;\npub fn ok() {}\n', []),
+        ]
+        for fname, content, expected in cases:
+            p = self.tmp / fname
+            p.write_text(content, encoding="utf-8")
+            self.assertEqual(shadow_audit.scan_live_stubs(p), expected, fname)
+
+    def test_shadow_audit_bead_lookup_anchor_cancelled_blockers_and_m0_part_fail(self) -> None:
+        import sqlite3
+
+        db = self.tmp / "shadow.db"
+        con = sqlite3.connect(str(db))
+        con.executescript(
+            """
+            CREATE TABLE issues (id TEXT PRIMARY KEY, status TEXT, title TEXT);
+            CREATE TABLE dependencies (issue_id TEXT, depends_on_id TEXT, type TEXT);
+            CREATE TABLE labels (issue_id TEXT, label TEXT);
+            """
+        )
+        # Unrelated bead mentioning [BD-004] inserted first; real [BD-004] bead inserted second;
+        # plus a cancelled blocker that must not count as open.
+        con.execute("INSERT INTO issues VALUES ('frob-unrelated-1', 'open', '[X-1] Follow-up to [BD-004]')")
+        con.execute("INSERT INTO issues VALUES ('frob-bd-004-real', 'open', '[BD-004] Real shadow bead')")
+        con.execute("INSERT INTO issues VALUES ('frob-blk-cancelled', 'cancelled', '[X-2] Cancelled blocker')")
+        con.execute("INSERT INTO dependencies VALUES ('frob-bd-004-real', 'frob-blk-cancelled', 'blocks')")
+        con.commit()
+        con.close()
+
+        nonempty_ch = self.tmp / "ch.ndjson"
+        nonempty_ch.write_text('{"control":"NC-0001","outcome":"caught"}\n', encoding="utf-8")
+        # M0 failed while M2 passed must FAIL require_certified_m0!
+        m0_fail_m2_pass = self.tmp / "gates_m0_fail.toml"
+        m0_fail_m2_pass.write_text(
+            '[[gate]]\n'
+            'id = "GATE-TEST-02"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "fail"\n'
+            '[[gate.part]]\n'
+            'milestone = "M2"\n'
+            'status = "pass"\n',
+            encoding="utf-8",
+        )
+        res = shadow_audit.run_shadow_audit(
+            self.repo_root,
+            db_path=db,
+            control_history_path=nonempty_ch,
+            gates_toml_path=m0_fail_m2_pass,
+            require_certified_m0=True,
+        )
+        bd004 = next(row for row in res["beads"] if row["key"] == "BD-004")
+        self.assertEqual(bd004["bead_id"], "frob-bd-004-real")
+        self.assertEqual(bd004["open_blockers"], 0)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["gates_pass"], 0)
+        self.assertTrue(any("failing-m0-gates" in e for e in res["errors"]), res["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

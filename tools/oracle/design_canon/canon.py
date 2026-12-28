@@ -27,6 +27,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from blake3_ref import design_id as compute_design_id
 from units import (
     UnitError,
+    _DECIMAL_RE,
+    _RATIO_RE,
     canonicalize_quantity_string,
     parse_exact_magnitude,
     resolve_unit,
@@ -50,7 +52,7 @@ VALID_CONTACT_LAWS = frozenset(
 VALID_MIRROR_PLANES = frozenset({"xy", "xz", "yz"})
 VALID_RADIAL_AXES = frozenset({"x", "y", "z"})
 
-HEX64_RE = re.compile(r"^b3:[0-9a-f]{64}$")
+HEX64_RE = re.compile(r"\Ab3:[0-9a-f]{64}\Z")
 INT_LEXEME_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
 
 # Explicit table of the five written-out non-physics defaults (step 4, N14a-26 / BD-054 / BD-055).
@@ -1061,9 +1063,13 @@ def _canon_bind_val(val: Any, ctx: str, mode: str) -> Any:
     if isinstance(val, dict):
         return _canon_qty(val, ctx, None, allow_dimensionless=True, mode=mode)
     s = _expect_str(val, ctx)
-    # Try quantity if it contains a space (e.g. "210 mm"); otherwise keep identifier string (e.g. "qdd-l").
+    # Try quantity if it contains a space (e.g. "210 mm") or is a dimensionless numeric/ratio literal
+    # (e.g. "0.50", "1/2") so bare and annotated bindings produce identical canonical JSON and DesignId;
+    # otherwise keep identifier string (e.g. "qdd-l").
     if " " in s:
         return _canon_qty(s, ctx, None, allow_dimensionless=False, mode=mode)
+    if _DECIMAL_RE.fullmatch(s) or _RATIO_RE.fullmatch(s):
+        return _canon_qty(s, ctx, None, allow_dimensionless=True, mode=mode)
     return s
 
 

@@ -21,8 +21,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from .coherence import parse_n00_32_mechanisms, run_coherence_checks
-from .recompute import run_recomputations
+if __package__ in (None, ""):
+    _repo_root_hint = str(Path(__file__).resolve().parents[3])
+    if _repo_root_hint not in sys.path:
+        sys.path.insert(0, _repo_root_hint)
+    from tools.oracle.late_review.coherence import parse_n00_32_mechanisms, run_coherence_checks
+    from tools.oracle.late_review.recompute import run_recomputations
+else:
+    from .coherence import parse_n00_32_mechanisms, run_coherence_checks
+    from .recompute import run_recomputations
 
 EXPECTED_SCHEMA = "frob.late_review/1"
 VALID_PASSES = {"math", "coherence"}
@@ -44,10 +51,13 @@ def _check_no_floats(obj: Any, path: str, errors: list[str]) -> None:
             _check_no_floats(item, f"{path}[{idx}]", errors)
 
 
-def _load_bead_ready_map(repo_root: Path) -> dict[str, dict[str, Any]]:
+TERMINAL_BEAD_STATUSES = {"closed", "cancelled", "tombstone"}
+
+
+def _load_bead_ready_map(repo_root: Path) -> tuple[dict[str, dict[str, Any]], bool]:
     path = repo_root / ".beads/issues.jsonl"
     if not path.is_file():
-        return {}
+        return {}, False
     raw: list[dict[str, Any]] = []
     status_by_id: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -60,14 +70,14 @@ def _load_bead_ready_map(repo_root: Path) -> dict[str, dict[str, Any]]:
 
     out: dict[str, dict[str, Any]] = {}
     for obj in raw:
+        status = obj.get("status", "")
         unmet = 0
         for dep in obj.get("dependencies", []):
             if dep.get("type") == "blocks":
                 dep_st = status_by_id.get(dep.get("depends_on_id", ""))
-                if dep_st != "closed":
+                if dep_st not in TERMINAL_BEAD_STATUSES:
                     unmet += 1
         labels = set(obj.get("labels", []))
-        status = obj.get("status", "")
         is_ready = (
             status in ACTIVE_BEAD_STATUSES
             and unmet == 0
@@ -80,15 +90,20 @@ def _load_bead_ready_map(repo_root: Path) -> dict[str, dict[str, Any]]:
             "labels": sorted(labels),
             "is_ready": is_ready,
         }
-        keys = [obj["id"]]
+        out[obj["id"]] = rec
+        if status in {"cancelled", "tombstone"}:
+            continue
+        alias_keys: list[str] = []
         if obj.get("external_ref"):
-            keys.append(obj["external_ref"])
+            alias_keys.append(obj["external_ref"])
         m = re.match(r"^\[([A-Za-z0-9_-]+)\]", obj.get("title", ""))
         if m:
-            keys.append(m.group(1))
-        for k in keys:
-            out[k] = rec
-    return out
+            alias_keys.append(m.group(1))
+        for k in alias_keys:
+            existing = out.get(k)
+            if existing is None or (rec["is_ready"] and not existing["is_ready"]) or existing["status"] not in ACTIVE_BEAD_STATUSES:
+                out[k] = rec
+    return out, True
 
 
 def validate_late_review(
@@ -117,7 +132,7 @@ def validate_late_review(
     if not isinstance(math_round, int) or not isinstance(coh_round, int) or coh_round <= math_round:
         errors.append(f"invalid round numbers math_round={math_round!r}, coherence_round={coh_round!r}")
 
-    canonical = parse_n00_32_mechanisms(repo_root / "planning/fable/beads/defs/U00/N00-32.md")
+    canonical = parse_n00_32_mechanisms(defs_dir / "U00/N00-32.md")
     canon_by_name = {m["mechanism"]: m for m in canonical}
     if len(canon_by_name) != 66:
         errors.append(f"expected 66 canonical mechanisms in N00-32.md, got {len(canon_by_name)}")
@@ -126,6 +141,7 @@ def validate_late_review(
     recomp = run_recomputations(defs_dir)
     coher = run_coherence_checks(
         repo_root,
+        defs_root_override=defs_dir,
         gates_toml_override=gates_toml,
         n40_10_override=n40_10,
     )
@@ -137,7 +153,9 @@ def validate_late_review(
     records = lr_doc.get("record", [])
     seen_pairs: set[tuple[str, str]] = set()
     seen_finding_ids: set[str] = set()
-    beads_ready = _load_bead_ready_map(repo_root)
+    beads_ready, beads_present = _load_bead_ready_map(repo_root)
+    if not beads_present:
+        errors.append(f"missing .beads/issues.jsonl at {repo_root / '.beads/issues.jsonl'}: cannot verify ready-bead gate")
 
     sev_counts: dict[str, dict[str, int]] = {
         "math": {"critical": 0, "major": 0, "minor": 0, "open": 0, "open_critical": 0},
@@ -351,7 +369,7 @@ def validate_late_review(
                 continue
             sc = sev_counts[pass_name]
             expected_tally = f"{sc['critical']} critical, {sc['major']} major, {sc['minor']} minor"
-            if expected_tally not in r.get("findings", ""):
+            if not re.search(rf"(?<!\d){re.escape(expected_tally)}\b", r.get("findings", "")):
                 errors.append(
                     f"review_log.toml round {rn} findings missing exact tally `{expected_tally}`"
                 )

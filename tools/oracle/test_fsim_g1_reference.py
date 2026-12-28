@@ -281,6 +281,48 @@ class ProjectionTests(unittest.TestCase):
             run.call_args_list[0].args[0], ["rch", "jobs", "cancel", wrapper]
         )
 
+    def test_timeout_kills_stubborn_child_and_still_runs_rch_jobs_recover(self):
+        # If the local rch child ignores SIGTERM, cancel_own_job must escalate to
+        # SIGKILL and still run `rch jobs recover <wrapper>` so the remote lease cannot leak.
+        wrapper = "rchw-99999999-5317-4800-bc92-3ec50b9d34c1"
+        lease = {
+            "wrapper_pid": 29,
+            "identity": {"local_wrapper_id": wrapper, "remote_build_id": 456},
+            "recovery": {"project_root": str(self.scratch)},
+        }
+        entry = {"wrapper_alive": True, "owner_presence": "live", "lease": lease}
+        printed = {
+            "api_version": "1.0",
+            "command": "jobs",
+            "success": True,
+            "data": {"complete": True, "jobs": [entry]},
+        }
+        proc = mock.Mock(pid=29)
+        proc.poll.return_value = None
+        proc.wait.side_effect = [
+            ref.subprocess.TimeoutExpired(["rch"], 10),
+            ref.subprocess.TimeoutExpired(["rch"], 5),
+            -9,
+        ]
+        with (
+            mock.patch.object(
+                ref.subprocess,
+                "check_output",
+                return_value=json.dumps(printed).encode(),
+            ),
+            mock.patch.object(ref.subprocess, "run") as run,
+        ):
+            ref.cancel_own_job(self.scratch, proc)
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+        self.assertEqual(
+            [c.args[0] for c in run.call_args_list],
+            [
+                ["rch", "jobs", "cancel", wrapper],
+                ["rch", "jobs", "recover", wrapper, "--timeout-secs", "25"],
+            ],
+        )
+
     def test_timeout_can_cancel_before_worker_admission(self):
         # A queued wrapper has neither a build ID nor a recovery journal.
         wrapper = "rchw-a5dba755-3320-4fee-a16c-f1696039d4a8"

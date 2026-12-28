@@ -22,14 +22,20 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .recompute import run_all as run_recompute
+if __package__ in (None, ""):
+    _repo_root_hint = str(Path(__file__).resolve().parents[3])
+    if _repo_root_hint not in sys.path:
+        sys.path.insert(0, _repo_root_hint)
+    from tools.oracle.review_rounds.recompute import run_all as run_recompute
+else:
+    from .recompute import run_all as run_recompute
 
 EXPECTED_SCHEMA = "frob.external_review/1"
 REQUIRED_ROUNDS = ("A", "B", "C")
 VALID_SEVERITIES = ("critical", "major", "minor")
 VALID_DISPOSITIONS = ("applied", "rejected", "deferred")
 VALID_STATUSES = ("open", "closed")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
 def _check_no_floats(obj: Any, path: str, errors: list[str]) -> None:
@@ -179,16 +185,22 @@ def validate_external_review(
             effective_min = max(2, req_min)
             if caught_count < effective_min or req_min < 2 or not (nc.get("passed") is True):
                 errors.append(f"pre-Round-B negative control failed: caught {caught_count} < required {effective_min}")
-            else:
+            elif actual_caught == caught_count and len(plants) == planted_count and planted_count >= 3:
                 nc_passed = True
 
     rounds = doc.get("round", [])
+    last_idx_by_code: dict[str, int] = {}
+    for idx, rnd in enumerate(rounds):
+        if isinstance(rnd, dict):
+            code_val = str(rnd.get("code", "")).strip()
+            if code_val:
+                last_idx_by_code[code_val] = idx
     prefetched_blobs: dict[str, bytes | None] = {}
     if check_digests and reviewed_commit:
         all_mat_paths = [
             str(mat.get("path", "")).strip()
-            for rnd in rounds
-            if isinstance(rnd, dict)
+            for idx, rnd in enumerate(rounds)
+            if isinstance(rnd, dict) and idx == last_idx_by_code.get(str(rnd.get("code", "")).strip())
             for mat in (rnd.get("material") or [])
             if isinstance(mat, dict) and str(mat.get("path", "")).strip()
         ]
@@ -257,6 +269,7 @@ def validate_external_review(
                 )
             last_materials_by_code[code] = set(mat_entries)
 
+        is_latest_for_code = idx == last_idx_by_code.get(code)
         for m_idx, mat in enumerate(materials):
             total_materials += 1
             m_path = str(mat.get("path", "")).strip()
@@ -264,7 +277,7 @@ def validate_external_review(
             if not m_path or not SHA256_RE.match(m_sha):
                 errors.append(f"round[{code}].material[{m_idx}]: invalid path or sha256 digest")
                 continue
-            if check_digests and reviewed_commit:
+            if check_digests and reviewed_commit and is_latest_for_code:
                 raw_bytes = prefetched_blobs.get(m_path)
                 if raw_bytes is None:
                     errors.append(f"round[{code}].material[{m_idx}]: unable to read `{m_path}` at {reviewed_commit}")
@@ -323,9 +336,10 @@ def validate_external_review(
 
         rec_counts = rnd.get("counts", {})
         for sev in VALID_SEVERITIES:
-            if rec_counts.get(sev) != sev_counts[sev]:
+            rec_val = rec_counts.get(sev)
+            if type(rec_val) is not int or rec_val != sev_counts[sev]:
                 errors.append(
-                    f"round[{code}]: counts.{sev} ({rec_counts.get(sev)}) != actual ({sev_counts[sev]})"
+                    f"round[{code}]: counts.{sev} ({rec_val}) != actual ({sev_counts[sev]})"
                 )
 
         expected_stop = (sev_counts["critical"] <= stop_max_crit and sev_counts["major"] <= stop_max_maj)
@@ -368,7 +382,7 @@ def validate_external_review(
                         f"{rs['by_severity']['major']} major, "
                         f"{rs['by_severity']['minor']} minor"
                     )
-                    if want not in rtxt:
+                    if not re.search(rf"(?<!\d){re.escape(want)}\b", rtxt):
                         errors.append(f"review_log.toml round {rn} findings text missing exact tally `{want}`")
             limits_by_id = {l.get("id"): l for l in rl_doc.get("limits", [])}
             for lid in ("LIM-04", "LIM-05"):

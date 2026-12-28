@@ -195,7 +195,123 @@ SHADOW_SPECS: List[Dict[str, object]] = [
     },
 ]
 
-STUB_MACRO_RE = re.compile(r"\b(?:todo|unimplemented)!\s*\(")
+STUB_MACRO_RE = re.compile(r"\b(?:todo|unimplemented)!\s*[\(\[\{]")
+
+
+def _strip_rust_comments_and_strings(src: str) -> List[Tuple[int, str]]:
+    """Strip Rust comments (including nested `/* ... */`) and string/char literals, keeping line numbers."""
+    lines: List[Tuple[int, str]] = []
+    buf: List[str] = []
+    lineno = 1
+    i = 0
+    n = len(src)
+    block_depth = 0
+    in_line_comment = False
+    in_string = False
+    raw_hashes: Optional[int] = None
+
+    while i < n:
+        ch = src[i]
+        if ch == "\n":
+            lines.append((lineno, "".join(buf)))
+            buf = []
+            lineno += 1
+            in_line_comment = False
+            i += 1
+            continue
+
+        if in_line_comment:
+            i += 1
+            continue
+
+        if block_depth > 0:
+            if src[i : i + 2] == "/*":
+                block_depth += 1
+                i += 2
+            elif src[i : i + 2] == "*/":
+                block_depth -= 1
+                buf.append(" ")
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if raw_hashes is not None:
+            if ch == '"' and src[i + 1 : i + 1 + raw_hashes] == "#" * raw_hashes:
+                i += 1 + raw_hashes
+                raw_hashes = None
+                buf.append(" ")
+            else:
+                i += 1
+            continue
+
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                if src[i + 1] == "\n":
+                    lines.append((lineno, "".join(buf)))
+                    buf = []
+                    lineno += 1
+                i += 2
+            elif ch == '"':
+                in_string = False
+                buf.append(" ")
+                i += 1
+            else:
+                i += 1
+            continue
+
+        # Normal Rust code state
+        if src[i : i + 2] == "//":
+            in_line_comment = True
+            i += 2
+            continue
+        if src[i : i + 2] == "/*":
+            block_depth = 1
+            i += 2
+            continue
+
+        # Raw string literal: r"...", r#"..."#, br"...", br#"..."#, cr"..."
+        if ch in ("r", "b", "c") and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+            j = i
+            if ch in ("b", "c") and j + 1 < n and src[j + 1] == "r":
+                j += 1
+            if src[j] == "r":
+                k = j + 1
+                while k < n and src[k] == "#":
+                    k += 1
+                if k < n and src[k] == '"':
+                    raw_hashes = k - (j + 1)
+                    i = k + 1
+                    continue
+            elif ch in ("b", "c") and i + 1 < n and src[i + 1] == '"':
+                in_string = True
+                i += 2
+                continue
+
+        if ch == '"':
+            in_string = True
+            i += 1
+            continue
+
+        # Character literal (e.g. 'a', '\'', '\x7f', '\u{1f600}') without confusing lifetimes ('a, 'static)
+        if ch == "'" and i + 1 < n:
+            if src[i + 1] == "\\":
+                end = src.find("'", i + 2)
+                if end != -1 and "\n" not in src[i + 1 : end]:
+                    buf.append(" ")
+                    i = end + 1
+                    continue
+            elif i + 2 < n and src[i + 2] == "'" and src[i + 1] != "\n":
+                buf.append(" ")
+                i += 3
+                continue
+
+        buf.append(ch)
+        i += 1
+
+    if buf or not lines:
+        lines.append((lineno, "".join(buf)))
+    return lines
 
 
 def scan_live_stubs(rs_path: Path) -> List[str]:
@@ -203,26 +319,8 @@ def scan_live_stubs(rs_path: Path) -> List[str]:
     hits: List[str] = []
     if not rs_path.is_file():
         return hits
-    in_block_comment = False
-    for lineno, raw_line in enumerate(rs_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-        line = raw_line
-        if in_block_comment:
-            end = line.find("*/")
-            if end < 0:
-                continue
-            line = line[end + 2 :]
-            in_block_comment = False
-        while "/*" in line:
-            s = line.find("/*")
-            e = line.find("*/", s + 2)
-            if e < 0:
-                line = line[:s]
-                in_block_comment = True
-                break
-            line = line[:s] + " " + line[e + 2 :]
-        # Strip line comments and simple double-quoted string literals
-        code = line.split("//", 1)[0]
-        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', code)
+    src = rs_path.read_text(encoding="utf-8", errors="replace")
+    for lineno, code in _strip_rust_comments_and_strings(src):
         if STUB_MACRO_RE.search(code):
             hits.append(f"{rs_path.name}:{lineno}")
     return hits
@@ -306,8 +404,13 @@ def run_shadow_audit(
             for spec in SHADOW_SPECS:
                 key = str(spec["key"])
                 row = cur.execute(
-                    "SELECT id, status, title FROM issues WHERE title LIKE ? LIMIT 1",
-                    (f"%[{key}]%",),
+                    """
+                    SELECT id, status, title FROM issues
+                    WHERE title LIKE ? AND status NOT IN ('cancelled', 'tombstone')
+                    ORDER BY CASE WHEN status IN ('open', 'ready', 'in_progress', 'rework') THEN 0 ELSE 1 END, id ASC
+                    LIMIT 1
+                    """,
+                    (f"[{key}]%",),
                 ).fetchone()
                 if row:
                     bid, st, title = row
@@ -315,7 +418,8 @@ def run_shadow_audit(
                         """
                         SELECT COUNT(*) FROM dependencies d
                         JOIN issues i ON i.id = d.depends_on_id
-                        WHERE d.issue_id = ? AND d.type = 'blocks' AND i.status != 'closed'
+                        WHERE d.issue_id = ? AND d.type = 'blocks'
+                          AND i.status NOT IN ('closed', 'cancelled', 'tombstone')
                         """,
                         (bid,),
                     ).fetchone()[0]
@@ -396,6 +500,8 @@ def run_shadow_audit(
         ch_lines = sum(1 for ln in ch_file.read_text(encoding="utf-8").splitlines() if ln.strip())
 
     gate_pass_count = 0
+    m0_gate_pass_count = 0
+    m0_gate_fail_count = 0
     gate_total = 0
     if gates_file.is_file():
         gdoc = tomllib.loads(gates_file.read_text(encoding="utf-8"))
@@ -403,10 +509,25 @@ def run_shadow_audit(
             gate_total += 1
             parts = g.get("part")
             if isinstance(parts, list) and parts:
-                if any(isinstance(p, dict) and p.get("status") == "pass" for p in parts):
+                part_dicts = [p for p in parts if isinstance(p, dict)]
+                m0_parts = [p for p in part_dicts if p.get("milestone") == "M0"]
+                if m0_parts:
+                    if any(p.get("status") == "fail" for p in m0_parts):
+                        m0_gate_fail_count += 1
+                    elif all(p.get("status") == "pass" for p in m0_parts):
+                        gate_pass_count += 1
+                        m0_gate_pass_count += 1
+                elif part_dicts and all(p.get("status") == "pass" for p in part_dicts):
                     gate_pass_count += 1
-            elif g.get("status") == "pass":
-                gate_pass_count += 1
+            else:
+                st = g.get("status")
+                ms = g.get("milestone", "M0")
+                if st == "pass":
+                    gate_pass_count += 1
+                    if ms == "M0":
+                        m0_gate_pass_count += 1
+                elif st == "fail" and ms == "M0":
+                    m0_gate_fail_count += 1
 
     errors: List[str] = []
     if not owners_ok:
@@ -416,7 +537,9 @@ def run_shadow_audit(
     if require_certified_m0:
         if ch_lines == 0:
             errors.append("empty-control-history: control_history.ndjson has 0 records")
-        if gate_pass_count == 0:
+        if m0_gate_fail_count > 0:
+            errors.append(f"failing-m0-gates: registries/gates.toml has {m0_gate_fail_count} failing M0 gate(s)")
+        if m0_gate_pass_count == 0:
             errors.append("zero-passing-gates: registries/gates.toml has 0 pass verdicts")
 
     digest_input = json.dumps(dossier, sort_keys=True, separators=(",", ":")).encode("utf-8")

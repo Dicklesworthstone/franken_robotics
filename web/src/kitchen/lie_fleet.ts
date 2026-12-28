@@ -1543,7 +1543,8 @@ export class CommissaryFleetController {
       width: this.map.room_width_m, depth: this.map.room_depth_m, boxes: obstacles,
       key: obstacles.map(o => `${o.id}:${o.min_m[0].toFixed(3)},${o.min_m[1].toFixed(3)}`).join(";"),
     }, this.robots.filter(r => !r.task).map(r => {
-      const spec = loadedSpec(r, this.sceneSweepsArticulatedRobots), rect = chassisRect(r.pose.t, r.yaw_rad, spec);
+      // The whole robot, even where the scene checks its links one by one: a base alone could turn where its arm cannot.
+      const spec = loadedSpec(r), rect = chassisRect(r.pose.t, r.yaw_rad, spec);
       return {id: r.id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad, height: spec.height_m,
         // An arm reaches past the base that the floor contact knows about.
         length: Math.max(rect.length, spec.hull_half_len_m), width: Math.max(rect.width, spec.hull_half_wid_m),
@@ -2387,7 +2388,9 @@ export class CommissaryFleetController {
         const s = Math.sin(robot.yaw_rad);
         const repBx = c * rx + s * ry;
         const repBy = -s * rx + c * ry;
-        cmdVx += (repBx / normR) * 0.24;
+        const push = (repBx / normR) * 0.24;
+        // A timed route already keeps its distance. The push may slow a robot on its way, not hold it where the two cancel out.
+        cmdVx += steered && !steered.wait && minClear >= 0.12 && push * cmdVx < 0 ? push * Math.min(1, 0.6 * Math.abs(cmdVx / push)) : push;
         if (spec.motionClass === "holonomic" || spec.motionClass === "legged") cmdVy += (repBy / normR) * 0.22;
         cmdWz += (repBy / normR) * 0.55;
         shieldActive = true;

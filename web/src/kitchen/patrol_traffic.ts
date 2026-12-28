@@ -30,6 +30,8 @@ const SHIELD = 0.24;
 /** How long a robot that chooses first leaves the others to make room before it counts on their having done so. */
 const ROOM_S = 3;
 const SEARCH = 2000, STALL_S = 4, PROMOTED_S = 9;
+/** A robot has at most twelve moves, so a search never meets more states than this. The hash table stays under half full. */
+const STATES = 12 * SEARCH + 1, SLOTS = 1 << 16;
 const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
 /** Steps spent turning on the spot by 0, 45, 90, 135 and 180 degrees before setting off. */
 const TURN: Partial<Record<MotionClass, readonly number[]>> = {holonomic: [0, 1, 3, 4, 6]};
@@ -120,11 +122,15 @@ export class PatrolTraffic {
   private roomKey = "";
   private nx = 0;
   private ny = 0;
-  private mark = new Uint32Array(0);
-  private parent = new Int32Array(0);
-  private facing = new Uint8Array(0);
-  private cost = new Float64Array(0);
-  private closed = new Uint32Array(0);
+  /** The states a search has met: a cell and a step of the horizon, with the heading of the cheapest way there. Once moves have been
+   * planned from a state its heading no longer changes. `slots` finds a state by its hash, and `used` names the search that filled
+   * the slot. */
+  private readonly states = new Int32Array(STATES);
+  private readonly parent = new Int32Array(STATES);
+  private readonly cost = new Float64Array(STATES);
+  private readonly closed = new Uint8Array(STATES);
+  private readonly slots = new Int32Array(SLOTS);
+  private readonly used = new Uint32Array(SLOTS);
   private stamp = 0;
 
   reset() {
@@ -143,16 +149,6 @@ export class PatrolTraffic {
       this.fields.clear();
       this.fits.clear();
       this.plans.clear();
-      const states = this.nx * this.ny * HORIZON;
-      // A door or a rack that moved leaves the grid as it was.
-      if (states !== this.mark.length) {
-        this.mark = new Uint32Array(states);
-        this.closed = new Uint32Array(states);
-        this.parent = new Int32Array(states);
-        this.facing = new Uint8Array(states);
-        this.cost = new Float64Array(states);
-        this.stamp = 0;
-      }
     }
     for (const id of this.plans.keys()) if (!movers.some(m => m.id === id)) this.plans.delete(id);
     for (const m of movers) {
@@ -319,7 +315,14 @@ export class PatrolTraffic {
     const floor = this.floor(room, m.height), field = this.field(room, m, floor), stop = field.indexOf(0);
     const fit = this.fitting(room, m);
     const pinch = (gap: number) => gap < WALL_GAP ? Infinity : gap < SHIELD ? 0.6 * (SHIELD - gap) / (SHIELD - WALL_GAP) : 0;
-    const {nx, ny, mark, closed, parent, facing, cost} = this, cells = nx * ny;
+    const {nx, ny, states, closed, parent, cost, slots, used} = this, cells = nx * ny;
+    let met = 0;
+    const find = (state: number) => {
+      let h = Math.imul(state >> 3, 0x9e3779b1) >>> 16;
+      for (; used[h] === stamp; h = (h + 1) % SLOTS) if (states[slots[h]!]! >> 3 === state >> 3) return slots[h]!;
+      used[h] = stamp; slots[h] = met; states[met] = state; cost[met] = Infinity; closed[met] = 0;
+      return met++;
+    };
     const mine = order.indexOf(m), stamp = ++this.stamp;
     // One that has stood too long stops being polite, or two of them wait for each other.
     const roomS = (this.promoted.get(m.id) ?? -Infinity) > now ? 1 : ROOM_S;
@@ -340,7 +343,7 @@ export class PatrolTraffic {
     });
     const body: FloorRect = {x: 0, y: 0, c: 1, s: 0, length: m.length, width: m.width};
     // Seconds of penalty for standing there at step k. Infinity: it would run into somebody.
-    const meet = (x: number, y: number, yaw: number, k: number) => {
+    const meet = (x: number, y: number, yaw: number, k: number, resting = false) => {
       let penalty = 0;
       for (const o of others) {
         const box = o.boxes[Math.min(k, HORIZON - 1)]!;
@@ -348,30 +351,44 @@ export class PatrolTraffic {
         body.x = x; body.y = y; body.c = Math.cos(yaw); body.s = Math.sin(yaw);
         const gap = floorRectGap(body, box).gap;
         if (gap >= PEER_EASY) continue;
-        if (gap < (k * STEP_S < 1.5 ? o.least : PEER_GAP) && (o.first || k * STEP_S < roomS)) return Infinity;
+        // Standing on where it already stands is fine for as long as nobody comes any nearer.
+        if (gap < (resting || k * STEP_S < 1.5 ? o.least : PEER_GAP) && (o.first || k * STEP_S < roomS)) return Infinity;
         penalty += (o.first ? 0.12 : 0.05) * (1 - Math.max(0, gap) / PEER_EASY);
       }
       return penalty;
     };
     const si = Math.max(0, Math.min(nx - 1, Math.floor(m.x / CELL))), sj = Math.max(0, Math.min(ny - 1, Math.floor(m.y / CELL)));
-    const startCell = sj * nx + si, startDir = ((Math.round(m.yaw / (Math.PI / 4)) % 8) + 8) % 8;
+    const startDir = ((Math.round(m.yaw / (Math.PI / 4)) % 8) + 8) % 8;
+    // Beside a table a robot may have room where it stands and none in the middle of its cell. It would count as wedged there and
+    // stay for good, so begin in the nearest cell it fits in.
+    let startCell = sj * nx + si, off = Infinity;
+    if (fit(startCell, startDir) < WALL_GAP) {
+      for (let b = Math.max(0, sj - 1); b <= Math.min(ny - 1, sj + 1); b++) for (let a = Math.max(0, si - 1); a <= Math.min(nx - 1, si + 1); a++) {
+        const d = Math.hypot((a + 0.5) * CELL - m.x, (b + 0.5) * CELL - m.y);
+        if (d < off && d < CELL && fit(b * nx + a, startDir) >= WALL_GAP) { off = d; startCell = b * nx + a; }
+      }
+    }
+    // Until it moves, the robot is where it really stands. Moved to the middle of its cell it might touch a neighbour, and then
+    // not even waiting would be allowed.
+    const atStart = (cell: number, heading: number) => cell === startCell && heading === startDir;
     const heap = new Heap();
-    mark[startCell] = stamp; parent[startCell] = -1; facing[startCell] = startDir; cost[startCell] = 0;
-    heap.push(0, startCell);
-    let end = startCell, endScore = Infinity, longest = startCell, expanded = 0, through = false;
+    const start = find(startCell * 8 + startDir);
+    parent[start] = -1; cost[start] = 0;
+    heap.push(0, start);
+    let end = start, endScore = Infinity, longest = start, expanded = 0, through = false;
     while (heap.size && expanded < SEARCH) {
       const s = heap.pop();
-      if (closed[s] === stamp) continue;
-      closed[s] = stamp;
+      if (closed[s]) continue;
+      closed[s] = 1;
       expanded++;
-      const c = s % cells, k = (s - c) / cells, i = c % nx, j = (c - i) / nx, dir = facing[s]!;
+      const state = states[s]!, dir = state & 7, c = (state >> 3) % cells, k = ((state >> 3) - c) / cells, i = c % nx, j = (c - i) / nx;
       const left = field[c]!;
       // Best so far: closest to the goal, and still standing safely the longest.
       const score = (left === Infinity ? 1e3 : left) - 0.02 * k;
       if (score < endScore) { endScore = score; end = s; }
-      if (s > longest) longest = s;
+      if (state > states[longest]!) longest = s;
       if (left <= arrived || k >= HORIZON - 4) { through = true; break; }
-      const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL, here = fit(c, dir);
+      const home = atStart(c, dir), x = home ? m.x : (i + 0.5) * CELL, y = home ? m.y : (j + 0.5) * CELL, here = fit(c, dir);
       for (const {i: di, j: dj, heading, turning, n, extra: price} of moves[dir]!) {
         const a = i + di, b = j + dj, still = !di && !dj;
         if (a < 0 || b < 0 || a >= nx || b >= ny) continue;
@@ -379,7 +396,10 @@ export class PatrolTraffic {
         if (at >= HORIZON) continue;
         // The tightest it gets: at the end, on every eighth of a turn on the spot, and half way along an arc.
         let gap = fit(next, heading);
-        if (turning) for (let h = dir; h !== heading; h = (h + ((heading - dir + 8) % 8 > 4 ? 7 : 1)) % 8) gap = Math.min(gap, fit(c, h));
+        if (turning) for (let h = dir; h !== heading;) {
+          h = (h + ((heading - dir + 8) % 8 > 4 ? 7 : 1)) % 8;
+          gap = Math.min(gap, fit(c, h));
+        }
         else if (Math.abs(di) + Math.abs(dj) > 2) gap = Math.min(gap, fit(Math.round(j + dj * 0.6) * nx + Math.round(i + di * 0.6), heading),
           fit(Math.round(j + dj * 0.4) * nx + Math.round(i + di * 0.4), dir));
         const tight = pinch(gap);
@@ -389,43 +409,48 @@ export class PatrolTraffic {
         if (tight === Infinity && !still && (here >= WALL_GAP || Math.min(bend, 8 - bend) > 1 || fit(next, heading) <= here)) continue;
         const yaw = heading * Math.PI / 4, swing = (((heading - dir + 12) % 8) - 4) * Math.PI / 4;
         let extra = price + (tight === Infinity ? 1 : still ? 0 : tight);
+        // The others can only make it dearer, so ask about them last.
+        const to = find((at * cells + next) * 8 + heading), least = cost[s]! + (turning + n) * STEP_S;
+        if (closed[to] || cost[to]! <= least + extra) continue;
         // The corners swing out while it turns, so the floor has to be clear half way round and at the end of the turn.
         if (turning) {
           extra += turning / 2 * (meet(x, y, yaw - swing / 2, k + (turning >> 1)) + meet(x, y, yaw, k + turning));
         }
+        const stay = atStart(next, heading), dx = (stay ? m.x : (a + 0.5) * CELL) - x, dy = (stay ? m.y : (b + 0.5) * CELL) - y;
         // The end of the move and, for a longer one, its middle. A body covers far more floor than one step does.
         for (let q = n; q > 0 && extra < Infinity; q -= 2) {
-          extra += Math.min(2, n) * meet(x + di * CELL * q / n, y + dj * CELL * q / n, turning ? yaw : yaw - swing * (1 - q / n), k + turning + q);
+          const facing = home && stay ? m.yaw : turning ? yaw : yaw - swing * (1 - q / n);
+          extra += Math.min(2, n) * meet(x + dx * q / n, y + dy * q / n, facing, k + turning + q, home && stay);
         }
         if (extra === Infinity) continue;
-        const to = at * cells + next, total = cost[s]! + (turning + n) * STEP_S + extra;
-        if (mark[to] === stamp && cost[to]! <= total) continue;
-        mark[to] = stamp; parent[to] = s; facing[to] = heading; cost[to] = total;
+        const total = least + extra;
+        if (cost[to]! <= total) continue;
+        parent[to] = s; cost[to] = total; states[to] = (at * cells + next) * 8 + heading;
         heap.push(total + LEAN * (field[next] === Infinity ? 1e3 : field[next]!), to);
       }
     }
     // Boxed in: every way ends in somebody's path. Take the one that stays clear of them longest.
     if (!through && !heap.size) end = longest;
     const chain: number[] = [];
-    for (let s = end; s >= 0; s = parent[s]!) chain.push(s);
+    for (let s = end; s >= 0; s = parent[s]!) chain.push(states[s]!);
     chain.reverse();
-    const count = Math.floor(end / cells) + 1;
+    const last = states[end]! >> 3, count = Math.floor(last / cells) + 1;
     const plan: Timed = {x: new Float64Array(count), y: new Float64Array(count), yaw: new Float64Array(count), count, from: now, goal: m.goal.join(),
-      stop: stop < 0 ? [m.x, m.y] : [(stop % nx + 0.5) * CELL, (Math.floor(stop / nx) + 0.5) * CELL], ends: field[end % cells]! <= arrived};
+      stop: stop < 0 ? [m.x, m.y] : [(stop % nx + 0.5) * CELL, (Math.floor(stop / nx) + 0.5) * CELL], ends: field[last % cells]! <= arrived};
     chain.forEach((s, n) => {
-      const c = s % cells, k = (s - c) / cells;
-      const x = n ? (c % nx + 0.5) * CELL : m.x, y = n ? (Math.floor(c / nx) + 0.5) * CELL : m.y;
-      const before = n ? Math.floor(chain[n - 1]! / cells) : 0, was = n ? chain[n - 1]! % cells : c;
+      const c = (s >> 3) % cells, k = ((s >> 3) - c) / cells, heading = s & 7, prior = n ? chain[n - 1]! : s;
+      const home = atStart(c, heading), x = home ? m.x : (c % nx + 0.5) * CELL, y = home ? m.y : (Math.floor(c / nx) + 0.5) * CELL;
+      const before = n ? Math.floor((prior >> 3) / cells) : 0, was = (prior >> 3) % cells;
       // It turns first, then drives.
-      const from = n ? facing[chain[n - 1]!]! : 0, di = c % nx - was % nx, dj = Math.floor(c / nx) - Math.floor(was / nx);
-      const move = n ? moves[from]!.find(v => v.i === di && v.j === dj && v.heading === facing[s] && v.turning + v.n === k - before) : undefined;
-      const off = before + (move?.turning ?? 0), swing = (((facing[s]! - from + 12) % 8) - 4) * Math.PI / 4;
+      const from = prior & 7, di = c % nx - was % nx, dj = Math.floor(c / nx) - Math.floor(was / nx);
+      const move = n ? moves[from]!.find(v => v.i === di && v.j === dj && v.heading === heading && v.turning + v.n === k - before) : undefined;
+      const off = before + (move?.turning ?? 0), swing = (((heading - from + 12) % 8) - 4) * Math.PI / 4;
       for (let q = before; q <= k; q++) {
         const f = k > off ? Math.max(0, q - off) / (k - off) : 1, x0 = plan.x[before]!, y0 = plan.y[before]!;
         if (q === before && n) continue;
         plan.x[q] = n ? x0 + (x - x0) * f : x;
         plan.y[q] = n ? y0 + (y - y0) * f : y;
-        plan.yaw[q] = n ? facing[s]! * Math.PI / 4 - (move?.turning ? 0 : swing * (1 - f)) : m.yaw;
+        plan.yaw[q] = home ? m.yaw : heading * Math.PI / 4 - (move?.turning ? 0 : swing * (1 - f));
       }
     });
     return plan;

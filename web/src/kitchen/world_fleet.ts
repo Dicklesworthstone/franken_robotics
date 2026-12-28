@@ -241,8 +241,9 @@ export interface WorldPhysics {
   posture(id: string, angles: Readonly<Record<string, number>> | null): void;
   /** A load the task layer has put in the robot's hands [kg] (0 when empty), its centre `left` [m] of the robot's middle. */
   payload(id: string, kg: number, left?: number): void;
-  /** A place to stand: the middle of the feet and a heading, for a quadruped's final dock; null clears it. */
-  stance(id: string, target: readonly [number, number, number] | null): void;
+  /** A place to stand: the middle of the feet and a heading, for a quadruped's final dock; null clears it.
+   * When `holdFresh` is true on a loaded robot, workers keep 1-tick fresh readback even while `target` is null. */
+  stance(id: string, target: readonly [number, number, number] | null, holdFresh?: boolean): void;
   step(dt: number, moving?: readonly FixtureMotion[]): void;
   /** How many more kitchen ticks the world can take now without merging them or losing their time (unbounded for a
    * world stepped in place). The page ticks no more than this, so a world slower than the clock slows the clock. */
@@ -647,7 +648,7 @@ export class WorldFleet implements WorldPhysics {
     });
   }
 
-  stance(id: string, target: readonly [number, number, number] | null) {
+  stance(id: string, target: readonly [number, number, number] | null, _holdFresh = false) {
     if (!this.members.has(id)) return;
     this.world!.set_stance_target(id, target?.[0] ?? 0, target?.[1] ?? 0, target?.[2] ?? 0, target !== null);
   }

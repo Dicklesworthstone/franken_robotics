@@ -43,6 +43,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   private readonly postures = new Map<string, Record<string, number> | null>();
   private readonly payloads = new Map<string, [number, number]>();
   private readonly stances = new Map<string, [number, number, number] | null>();
+  private readonly stanceFresh = new Set<string>();
   private readonly readings = new Map<string, WorldRobotReading>();
   private readonly joints = new Map<string, string[]>();
 
@@ -126,6 +127,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     for (const map of [this.readings, this.joints, this.commands, this.postures, this.payloads, this.stances] as const) {
       for (const id of map.keys()) if (!continuing.has(id)) map.delete(id);
     }
+    for (const id of this.stanceFresh) if (!continuing.has(id)) this.stanceFresh.delete(id);
     const key = boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
     if (key !== this.boxesKey) {
       this.boxesKey = key;
@@ -148,18 +150,22 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.payloads.set(id, [kg, left]);
   }
 
-  stance(id: string, target: readonly [number, number, number] | null) {
+  stance(id: string, target: readonly [number, number, number] | null, holdFresh = false) {
     if (this.disposed) return;
     this.stances.set(id, target ? [target[0], target[1], target[2]] : null);
+    if (holdFresh) this.stanceFresh.add(id);
+    else this.stanceFresh.delete(id);
   }
 
   room(): number {
     this.requireWorker();
     // Before the world is loaded the robots are on the planar mechanics, which keep any pace.
     if (!this.ready) return Infinity;
-    // A loaded stance needs a new measurement of foot support before the next arm correction.
+    // A loaded stance (including a one-tick dock-reset pulse or near-dock precision recovery)
+    // needs a new measurement of foot support before the next arm correction or step.
     // Several ticks in one draw would all see the same pose, even on a fast worker.
-    const placing = this.roster.some(({ id }) => this.stances.get(id) && (this.payloads.get(id)?.[0] ?? 0) > 0);
+    const placing = this.roster.some(({ id }) =>
+      (this.stances.get(id) || this.stanceFresh.has(id)) && (this.payloads.get(id)?.[0] ?? 0) > 0);
     return Math.max(0, (placing ? 1 : MAX_IN_FLIGHT) - (this.seq - this.acked));
   }
 
@@ -251,6 +257,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.postures.clear();
     this.payloads.clear();
     this.stances.clear();
+    this.stanceFresh.clear();
     this.readings.clear();
     this.joints.clear();
   }
@@ -267,6 +274,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.postures.clear();
     this.payloads.clear();
     this.stances.clear();
+    this.stanceFresh.clear();
     this.readings.clear();
     this.joints.clear();
   }

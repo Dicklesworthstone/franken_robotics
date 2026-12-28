@@ -504,6 +504,7 @@ test("the actual Optimus index lifts the registered rinse paddle against its spr
 });
 
 async function fittedWorkcell(cooler: boolean | "cold-start" = false) {
+  await initKitchenWasm();
   thermal.initSync({module: await asset("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
   let lab = measureKitchenLab(thermal);
   const stations = mealStations(scene.fixtures);

@@ -126,6 +126,7 @@ export function optimusDockPosture(work: Record<string, number> | null, loadKg: 
  * own foothold beside the dock instead [m, rad]; once stepping, it keeps to the dock within the larger reach. */
 const BIPED_STANCE_REACH_M = 0.15;
 const BIPED_STANCE_KEEP_M = 0.25;
+const LOADED_PRECISION_FRESH_M = 0.65;
 const BIPED_STANCE_YAW_RAD = 0.3;
 export const BIPED_PLACEMENT_RESOLUTION_M = .006;
 const BIPED_PLACEMENT_YAW_RAD = .03;
@@ -3282,6 +3283,7 @@ export class CommissaryFleetController {
         : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
           : inReach && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
       let stance: Vec3 | null = null;
+      let stanceReset = false;
       if (dock) {
         const [x, y] = robot.goal_pos_m, {dockYaw, toleranceM, retry} = robot.task!;
         // A lift starts at the measured station, a few mm from the commanded pickup pose.
@@ -3322,6 +3324,7 @@ export class CommissaryFleetController {
           if (shouldResetLoadedStance(resetState, nominalStance, robot.task.toleranceM, reading, dt, waitS)) {
             this.loadedHeading.delete(robot.id);
             stance = null;
+            stanceReset = true;
           }
           this.loadedStanceReset.set(robot.id, resetState);
         } else this.loadedStanceReset.delete(robot.id);
@@ -3359,7 +3362,9 @@ export class CommissaryFleetController {
         }
       }
       const unwind = f < 0.02 && !dock && !foldingInPlace ? robot.worldCoastUnwind : undefined;
-      fleet.stance(robot.id, foldingInPlace || holdFeetForArm ? null : stance);
+      const holdFresh = stanceReset ||
+        (humanoid && finalLeg && (robot.payload?.mass_kg ?? 0) > 0 && away < LOADED_PRECISION_FRESH_M);
+      fleet.stance(robot.id, foldingInPlace || holdFeetForArm ? null : stance, holdFresh);
       if (dock || foldingInPlace) fleet.command(robot.id, 0, 0, 0);
       else if (unwind) fleet.command(robot.id, unwind[0], unwind[1], 0);
       // Scaled, as the route's command is, by the share of its motion the scene accepted: refused (a held load already

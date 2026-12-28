@@ -15,6 +15,7 @@ import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "
 import { contactKpi, worldContactStats, worldOptionsFrom, worldSlipStats, worldTorqueStats } from "./kitchen/world_view";
 import { addStance, noSlip, parseFloorZones, SLIP_M, type FloorZone, type SlipTotals } from "./kitchen/floor_zones";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
+import { nextDrainboardStepM } from "./kitchen/meal_workcell";
 import { fixedMechanicsSteps, FRAME_PERIOD_S, OPTICAL_STEP_S } from "./kitchen/weighted_camera";
 import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/shift_record";
 import { worldRobotModels } from "./kitchen/world_models";
@@ -2298,3 +2299,66 @@ test("WorldFleet.sync drains placement-settle bumper contacts to NO_BUMP instead
     fleet.dispose();
   }
 });
+
+test("Clear the drainboard steps stay inside BIPED_STANCE_KEEP_M and loaded precision reset/recovery holds fresh worker readback", () =>
+  withWorldWorker(async (world, drain) => {
+    // 1. Drainboard clearance step bound: from the trailing edge of the 55 mm arrival circle,
+    //    every step (including the final step for sweep.radius = 0.9287 m) stays strictly below 0.25 m.
+    const arrivalM = 0.055;
+    const bipedStanceKeepM = 0.25;
+    for (const radius of [0.30, 0.54, 0.72, 0.9287, 1.10, 1.38]) {
+      let advanced = 0;
+      let steps = 0;
+      while (advanced < radius - 1e-6) {
+        const next = nextDrainboardStepM(advanced, radius);
+        const jump = next - advanced;
+        expect(jump).toBeGreaterThan(0);
+        expect(jump + arrivalM).toBeLessThan(bipedStanceKeepM);
+        advanced = next;
+        steps++;
+        expect(steps).toBeLessThan(20);
+      }
+      expect(advanced).toBeCloseTo(radius, 9);
+    }
+
+    // 2. Loaded precision recovery just outside BIPED_STANCE_KEEP_M (0.27 m) and 1-tick stance-reset
+    //    pulses keep WorldWorkerFleet.room() === 0 until the worker acknowledges, whereas corridor travel
+    //    and unloading restore MAX_IN_FLIGHT = 3 pipelining.
+    const fleet = new CommissaryFleetController(undefined, "service");
+    fleet.useWorldPhysics(world);
+    const id = "optimus-01";
+    const robot = fleet.robots.find(r => r.id === id)!;
+    fleet.setPayload(id, 2.2173869, [.32, .14, 0], true);
+
+    // 2a. Loaded precision dock perturbed 0.27 m past goal (> 0.25 m keep band, < 0.65 m fresh band):
+    //     stance target is null (recovering), yet holdFresh keeps room() === 0 so 2x draws cannot pipeline 3 stale ticks.
+    fleet.setTaskPath(id, [[robot.pose.t[0] + 0.27, robot.pose.t[1], 0]], "Clear the drainboard", {
+      yaw: robot.yaw_rad, toleranceM: .02, faceDockOnApproach: true,
+    });
+    fleet.step(OPTICAL_STEP_S, IDLE);
+    expect(world.room()).toBe(0);
+    await drain(1);
+
+    // 2b. Explicit 1-tick loaded stance reset pulse (stance(id, null, true)) also holds room() === 0.
+    world.stance(id, null, true);
+    world.step(OPTICAL_STEP_S);
+    expect(world.room()).toBe(0);
+    await drain(1);
+
+    // 2c. Leaving precision docking for corridor travel restores pipelining (room() === 2 after 1 step).
+    fleet.setTaskPath(id, [[robot.pose.t[0] + 1.0, robot.pose.t[1], 0]], "travel");
+    fleet.step(OPTICAL_STEP_S, IDLE);
+    expect(world.room()).toBe(2);
+    await drain();
+
+    // 2d. Unloading even during a precision approach restores pipelining (room() === 2 after 1 step).
+    fleet.setPayload(id, 0, [0, 0, 0], false);
+    fleet.setTaskPath(id, [[robot.pose.t[0] + 0.27, robot.pose.t[1], 0]], "Clear the drainboard", {
+      yaw: robot.yaw_rad, toleranceM: .02, faceDockOnApproach: true,
+    });
+    fleet.step(OPTICAL_STEP_S, IDLE);
+    expect(world.room()).toBe(2);
+    await drain();
+    expect(world.error).toBeNull();
+    expect(world.mergedS + world.droppedS).toBe(0);
+  }));

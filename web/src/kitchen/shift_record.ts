@@ -102,7 +102,7 @@ export class DelayedWorldPhysics implements WorldPhysics {
   command(id: string, vx: number, vy: number, wz: number) { this.inner.command(id, vx, vy, wz); }
   posture(id: string, angles: Readonly<Record<string, number>> | null) { this.inner.posture(id, angles); }
   payload(id: string, kg: number, left?: number) { this.inner.payload(id, kg, left); }
-  stance(id: string, target: readonly [number, number, number] | null) { this.inner.stance(id, target); }
+  stance(id: string, target: readonly [number, number, number] | null, holdFresh?: boolean) { this.inner.stance(id, target, holdFresh); }
   room() { return this.inner.room(); }
 
   step(dt: number, moving?: readonly FixtureMotion[]) {

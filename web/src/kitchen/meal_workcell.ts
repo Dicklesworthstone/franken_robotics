@@ -132,6 +132,12 @@ interface Withdrawal {
 // The biped begins rising 0.4 s after the last step. A pause at walking
 // height is shorter than this window even at the coarser service clock.
 const drainboardSettleS = .45;
+/** Advance a loaded drainboard clearance step without exceeding BIPED_STANCE_KEEP_M (0.25 m)
+ * from the trailing edge of the 55 mm arrival band (0.16 + 0.055 = 0.215 m < 0.25 m). */
+const DRAINBOARD_STANCE_STEP_M = .16;
+export function nextDrainboardStepM(advancedM: number, sweepRadiusM: number): number {
+  return Math.min(sweepRadiusM, advancedM + DRAINBOARD_STANCE_STEP_M);
+}
 // control.rs dock_off holds planted feet within 20 mm while an arm works.
 const sinkStanceToleranceM = .020;
 const rinseApproachM = .22;
@@ -1634,7 +1640,7 @@ export class MealWorkcell {
         const advanced = Math.hypot(from[0] - x, from[1] - y);
         if (advanced < 1e-6 && Math.abs(stance.yawRate) > 0.15) return true;
         if (advanced < sweep.radius - 1e-6) {
-          const d = sweep.radius - advanced <= .22 ? sweep.radius : advanced + .18;
+          const d = nextDrainboardStepM(advanced, sweep.radius);
           const next: FloorPoint = [x + d * Math.cos(heading), y + d * Math.sin(heading)];
           if (!sweep.maps.some(map => map.clear(from, next))) return true;
           motion.exit = next;

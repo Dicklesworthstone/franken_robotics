@@ -633,6 +633,47 @@ class StackSolverTests(unittest.TestCase):
         self.assertTrue(plan["depgraph_salt_outside_repo"])
         self.assertFalse(str(probe.admission_scratch_dir()).startswith(str(_REPO_ROOT.resolve())))
 
+    def test_module_layouts_handles_brackets_inside_attribute_strings_and_symlink_pins(self) -> None:
+        rust_src = (
+            '#[doc = "array [0]"]\n'
+            'pub mod missing_secret_module;\n'
+            '#[doc = "mod fake_inside_string; [1]"]\n'
+            'pub mod visible_module;\n'
+        )
+        layouts = list(probe._module_layouts(rust_src, "src/"))
+        self.assertEqual(
+            layouts,
+            [
+                ("src/missing_secret_module.rs", "src/missing_secret_module/mod.rs"),
+                ("src/visible_module.rs", "src/visible_module/mod.rs"),
+            ],
+        )
+
+        # Symlinked repo root must resolve sibling_pins cleanly without false missing-sibling-pin-dir
+        with tempfile.TemporaryDirectory(dir=probe.admission_scratch_dir()) as td:
+            base = Path(td).resolve()
+            real_ws = base / "real_ws"
+            sib = real_ws / "sibling_pkg"
+            sib.mkdir(parents=True)
+            subprocess.run(["git", "-C", str(sib), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(sib), "config", "user.email", "t@t"], check=True)
+            subprocess.run(["git", "-C", str(sib), "config", "user.name", "t"], check=True)
+            (sib / "Cargo.toml").write_text('[package]\nname = "sibling_pkg"\nversion = "0.1.0"\n', encoding="utf-8")
+            subprocess.run(["git", "-C", str(sib), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(sib), "commit", "-q", "-m", "init"], check=True)
+            pin = subprocess.check_output(["git", "-C", str(sib), "rev-parse", "HEAD"], text=True).strip()
+            consumer_real = real_ws / "consumer"
+            consumer_real.mkdir()
+            link_ws = base / "link_ws"
+            link_ws.symlink_to(real_ws)
+            cargo_txt = '[package]\nname = "c"\nversion = "0.1.0"\n[dependencies]\nsib = { path = "../sibling_pkg" }\n'
+            missing = probe._extract_missing_sibling_paths(
+                cargo_txt,
+                link_ws / "consumer",
+                {sib.resolve(): pin},
+            )
+            self.assertEqual(missing, ())
+
 
 if __name__ == "__main__":
     unittest.main()

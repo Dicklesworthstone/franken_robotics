@@ -561,9 +561,15 @@ def protected(root=ROOT):
 # Consume literals before looking for braces or declarations in their contents.
 _RUST_ITEM = re.compile(
     r'//[^\n]*|/\*|\b(?:b|c)?r(?P<hashes>#{0,255})".*?"(?P=hashes)'
-    r'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)\''
-    r'|#\s*\[(?P<attr>[^\]]*)\]'
+    r'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))\''
+    r'|(?P<attr_open>#\s*(?:!\s*)?\[)'
     r'|\bmod\s+(?:r#)?(?P<name>[^\W\d]\w*)\s*(?P<body>[;{])|[{};]',
+    re.DOTALL,
+)
+_RUST_ATTR_TOKEN = re.compile(
+    r'//[^\n]*|/\*|\b(?:b|c)?r(?P<hashes>#{0,255})".*?"(?P=hashes)'
+    r'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))\''
+    r'|[\[\]]',
     re.DOTALL,
 )
 _BLOCK_COMMENT = re.compile(r"/\*|\*/")
@@ -627,12 +633,34 @@ def _module_layouts(text: str, src_dir: str):
                 pos = comment.end()
                 depth += 1 if comment[0] == "/*" else -1
             continue
-        if match["attr"] is not None:
-            attr = match["attr"].strip()
-            if re.fullmatch(r"cfg\s*\(\s*test\s*\)", attr):
-                test_only = True
-            elif explicit := re.fullmatch(r'path\s*=\s*"([^"]+)"', attr):
-                path = explicit[1]
+        if match["attr_open"] is not None:
+            inner_attr = "!" in match["attr_open"]
+            attr_start = pos
+            depth = 1
+            while depth:
+                at = _RUST_ATTR_TOKEN.search(text, pos)
+                if not at:
+                    raise ValueError("unterminated Rust attribute")
+                pos = at.end()
+                atok = at[0]
+                if atok == "/*":
+                    cdepth = 1
+                    while cdepth:
+                        comment = _BLOCK_COMMENT.search(text, pos)
+                        if not comment:
+                            raise ValueError("unterminated Rust block comment")
+                        pos = comment.end()
+                        cdepth += 1 if comment[0] == "/*" else -1
+                elif atok == "[":
+                    depth += 1
+                elif atok == "]":
+                    depth -= 1
+            if not inner_attr:
+                attr = text[attr_start : pos - 1].strip()
+                if re.fullmatch(r"cfg\s*\(\s*test\s*\)", attr):
+                    test_only = True
+                elif explicit := re.fullmatch(r'path\s*=\s*"([^"]+)"', attr):
+                    path = explicit[1]
             continue
         parent = directories[-1]
         if name := match["name"]:
@@ -723,6 +751,8 @@ def _extract_missing_sibling_paths(
 ) -> tuple[str, ...]:
     """Detect absent external sibling path dependencies (e.g., FD-FSYM ../franken_numpy-pin)."""
     missing: set[str] = set()
+    resolved_repo = repo_dir.resolve()
+    resolved_pins = {p.resolve(): rev for p, rev in (sibling_pins or {}).items()}
     tables = [tomllib.loads(cargo_toml_text)]
     while tables:
         table = tables.pop()
@@ -730,10 +760,10 @@ def _extract_missing_sibling_paths(
         rel = table.get("path")
         if not isinstance(rel, str) or not rel.startswith("../"):
             continue
-        target = Path(os.path.abspath(repo_dir / rel))
-        owner = next((p for p in sibling_pins or () if target.is_relative_to(p)), None)
+        target = (resolved_repo / rel).resolve()
+        owner = next((p for p in resolved_pins if target.is_relative_to(p)), None)
         if owner is None or _read_git_file_optional(
-            owner, sibling_pins[owner], str(target.relative_to(owner) / "Cargo.toml")
+            owner, resolved_pins[owner], str(target.relative_to(owner) / "Cargo.toml")
         ) is None:
             missing.add(rel)
     return tuple(sorted(missing))
@@ -1215,6 +1245,7 @@ def solve_live_stack(
     force_topo_bisect: bool = False,
 ) -> dict[str, object]:
     """Read all 18 foundations from franken-stack.lock and run MaxSAT / H1 solver read-only."""
+    root = root.resolve()
     before = protected(root)
     core = git(root, "rev-parse", "HEAD").decode().strip()
     stack_data = tomllib.loads(git(root, "show", core + ":franken-stack.lock").decode())
@@ -1258,7 +1289,7 @@ def solve_live_stack(
         name = str(row["name"])
         pin_rev = str(row.get("git_rev", "external"))
         rel_path = row.get("path")
-        repo_dir = (root / str(rel_path)).resolve() if rel_path else (root.parent / name)
+        repo_dir = (root / str(rel_path)).resolve() if rel_path else (root.parent / name).resolve()
         revs = [pin_rev]
         if heads.get(repo_dir, pin_rev) != pin_rev:
             revs.append(heads[repo_dir])

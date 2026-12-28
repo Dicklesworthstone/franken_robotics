@@ -1229,6 +1229,64 @@ EOF
   pass "$t"
 }
 
+# ---------------------------------------------------------------------------
+# Test 18: impossible_date_unicode_date_and_nested_manifest_traversal_rejected
+# ---------------------------------------------------------------------------
+test_impossible_date_unicode_date_and_nested_manifest_traversal_rejected() {
+  local t="impossible_date_unicode_date_and_nested_manifest_traversal_rejected"
+  local base="$SCRATCH/$t"
+  local repo="$base/repo"
+  local sib="$base/sib_ok"
+  mkdir -p "$repo" "$base/out"
+  init_git_fixture "$sib"
+  printf '[toolchain]\nchannel = "nightly-2026-08-31"\n' >"$sib/rust-toolchain.toml"
+  commit_all "$sib" "init"
+
+  cat >"$base/siblings.toml" <<'EOF'
+schema = "frob.siblings/1"
+
+[[sibling]]
+name = "sib_ok"
+path = "../sib_ok"
+survey = true
+toolchain_file = "rust-toolchain.toml"
+asupersync_manifest = "Cargo.toml"
+asupersync_key = ""
+watched = {}
+EOF
+  printf '{"rows":[],"schema":"frob.suite-survey/1"}\n' >"$base/empty_baseline.json"
+
+  local bad_date rc
+  for bad_date in "2026-99-99T99:99:99Z" "2026-02-30T00:00:00Z" "٢٠٢٦-٠١-٠١T٠٠:٠٠:٠٠Z"; do
+    rc=0
+    "$SURVEY_SH" --repo-root "$repo" --register "$base/siblings.toml" --out-dir "$base/out" \
+      --baseline "$base/empty_baseline.json" --stack-lock "$base/missing.lock" --date "$bad_date" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 2 ]; then
+      fail "$t" "invalid --date $bad_date expected exit 2, got $rc"
+      return
+    fi
+  done
+
+  cat >"$base/escape_tc.toml" <<'EOF'
+schema = "frob.siblings/1"
+
+[[sibling]]
+name = "sib_ok"
+path = "../sib_ok"
+survey = true
+toolchain_file = "../outside.toml"
+EOF
+  rc=0
+  "$SURVEY_SH" --repo-root "$repo" --register "$base/escape_tc.toml" --out-dir "$base/out" \
+    --baseline "$base/empty_baseline.json" --stack-lock "$base/missing.lock" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    fail "$t" "escaping toolchain_file expected exit 2, got $rc"
+    return
+  fi
+
+  pass "$t"
+}
+
 test_reads_channel_and_requirement
 test_path_requirement
 test_counts_modified_paths
@@ -1246,6 +1304,7 @@ test_path_traversal_and_date_validation
 test_asupersync_0_5_semver_edge_cases
 test_same_second_sequence_and_bare_dotdot_rejected
 test_workspace_inherited_asupersync_and_malformed_toolchain_toml
+test_impossible_date_unicode_date_and_nested_manifest_traversal_rejected
 
 printf '\nSUMMARY: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

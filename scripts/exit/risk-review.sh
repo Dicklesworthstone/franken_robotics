@@ -23,4 +23,7 @@ if [ -n "${FROB_RISKS_BIN:-}" ] && [ -x "${FROB_RISKS_BIN}" ]; then
     exec "${FROB_RISKS_BIN}" review "$@"
 fi
 
-exec cargo run --quiet --offline -p frob-conformance --example risks -- review "$@"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
+
+exec cargo run --manifest-path "${REPO_ROOT}/Cargo.toml" --quiet --offline -p frob-conformance --example risks -- review "$@"

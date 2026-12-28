@@ -62,7 +62,7 @@ REPORTED = {
 }
 
 M1_GROUP_NAMES = ("referee", "geometry", "ledger")
-HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX40_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 SMALL_REPO_FILE_THRESHOLD = 2000
 
 
@@ -211,52 +211,57 @@ def compute_tree_hash(repo: Path) -> str:
         raise RuntimeError(f"git ls-files -z failed: {ls_proc.stderr!r}")
     raw_paths = sorted(set(p for p in ls_proc.stdout.split(b"\x00") if p))
 
-    proc = subprocess.Popen(
+    with subprocess.Popen(
         ["b3sum", "--no-names"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-    )
-    assert proc.stdin is not None
-    try:
-        proc.stdin.write(b"frob.tree/1")
-        for rel_b in raw_paths:
-            proc.stdin.write(struct.pack("<Q", len(rel_b)))
-            proc.stdin.write(rel_b)
-            rel_s = os.fsdecode(rel_b)
-            full = repo / rel_s
-            try:
-                st = os.lstat(full)
-            except FileNotFoundError:
-                proc.stdin.write(b"\xff")
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                target_b = os.fsencode(os.readlink(full))
-                proc.stdin.write(b"\x00")
-                proc.stdin.write(struct.pack("<Q", len(target_b)))
-                proc.stdin.write(target_b)
-            elif stat.S_ISDIR(st.st_mode):
-                stage = git_capture(repo, ["ls-files", "--stage", "-z", "--", rel_s], text=False)
-                oid = b""
-                if stage.returncode == 0 and stage.stdout:
-                    first = stage.stdout.split(b"\x00")[0].split(b"\t")[0].split(b" ")
-                    if len(first) >= 2:
-                        oid = first[1]
-                proc.stdin.write(b"\x00")
-                proc.stdin.write(struct.pack("<Q", len(oid)))
-                proc.stdin.write(oid)
-            else:
-                exec_byte = b"\x01" if (st.st_mode & 0o111) else b"\x00"
-                content = full.read_bytes()
-                proc.stdin.write(exec_byte)
-                proc.stdin.write(struct.pack("<Q", len(content)))
-                proc.stdin.write(content)
-    finally:
-        proc.stdin.close()
-    stdout, stderr = proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(f"b3sum failed: {stderr.decode('utf-8', errors='replace')}")
-    return stdout.decode("ascii").strip()
+    ) as proc:
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(b"frob.tree/1")
+            for rel_b in raw_paths:
+                proc.stdin.write(struct.pack("<Q", len(rel_b)))
+                proc.stdin.write(rel_b)
+                rel_s = os.fsdecode(rel_b)
+                full = repo / rel_s
+                try:
+                    st = os.lstat(full)
+                except FileNotFoundError:
+                    proc.stdin.write(b"\xff")
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    target_b = os.fsencode(os.readlink(full))
+                    proc.stdin.write(b"\x00")
+                    proc.stdin.write(struct.pack("<Q", len(target_b)))
+                    proc.stdin.write(target_b)
+                elif stat.S_ISDIR(st.st_mode):
+                    stage = git_capture(repo, ["ls-files", "--stage", "-z", "--", rel_s], text=False)
+                    oid = b""
+                    if stage.returncode == 0 and stage.stdout:
+                        first = stage.stdout.split(b"\x00")[0].split(b"\t")[0].split(b" ")
+                        if len(first) >= 2:
+                            oid = first[1]
+                    proc.stdin.write(b"\x00")
+                    proc.stdin.write(struct.pack("<Q", len(oid)))
+                    proc.stdin.write(oid)
+                else:
+                    exec_byte = b"\x01" if (st.st_mode & 0o111) else b"\x00"
+                    content = full.read_bytes()
+                    proc.stdin.write(exec_byte)
+                    proc.stdin.write(struct.pack("<Q", len(content)))
+                    proc.stdin.write(content)
+        except Exception:
+            proc.stdin.close()
+            proc.terminate()
+            proc.wait()
+            raise
+        else:
+            proc.stdin.close()
+        stdout, stderr = proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"b3sum failed: {stderr.decode('utf-8', errors='replace')}")
+        return stdout.decode("ascii").strip()
 
 
 def make_scratch_dir(utc_tag: str) -> Path:

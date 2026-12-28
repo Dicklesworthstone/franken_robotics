@@ -233,5 +233,53 @@ fi
 assert_py "missing_offline_version" "${OUT6}" \
   'doc["record"]["probes"][0]["outcome"] == "error" and "1.0.2" in doc["record"]["probes"][0]["resolver_error"]'
 
+# Test 7: invalid --date exits 2; [dev-dependencies] ignored and [features] line not misattributed
+rc_date=0
+bash "${PROBE}" \
+  --package synth_json --repo-root "${REPO_ROOT}" --cargo-config "${CARGO_CFG}" \
+  --skip-watched --no-write --date "not-a-date" --json \
+  --probe-pair "exact_conflict|${BASE}/crate_a_exact|${BASE}/crate_b_exact" >/dev/null 2>&1 || rc_date=$?
+if [ "${rc_date}" -eq 2 ]; then
+  printf 'PASS  invalid_date_rejected\n'
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  invalid_date_rejected expected exit 2, got %s\n' "${rc_date}" >&2
+  FAIL=$((FAIL + 1))
+fi
+
+mkdir -p "${BASE}/sib_dev/crates/feat_crate/src" "${BASE}/sib_dev/crates/dev_only/src"
+cat > "${BASE}/sib_dev/crates/feat_crate/Cargo.toml" <<'EOF'
+[package]
+name = "feat-crate"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+synth_json = ["dep:synth_json"]
+
+[dependencies]
+synth_json = { version = "=1.0.0", optional = true }
+EOF
+printf 'pub fn f() {}\n' > "${BASE}/sib_dev/crates/feat_crate/src/lib.rs"
+cat > "${BASE}/sib_dev/crates/dev_only/Cargo.toml" <<'EOF'
+[package]
+name = "dev-only"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+synth_json = "=1.0.1"
+EOF
+printf 'pub fn d() {}\n' > "${BASE}/sib_dev/crates/dev_only/src/lib.rs"
+mkdir -p "${BASE}/sibs_root"
+ln -snf "${BASE}/sib_dev" "${BASE}/sibs_root/frankensim"
+OUT7="${BASE}/t7.json"
+bash "${PROBE}" \
+  --package synth_json --repo-root "${REPO_ROOT}" --siblings-root "${BASE}/sibs_root" \
+  --cargo-config "${CARGO_CFG}" --no-write --date "2026-12-02T00:00:00Z" --json \
+  --probe-pair "relaxed_ok|${BASE}/crate_a_relaxed|${BASE}/crate_b_exact" > "${OUT7}"
+assert_py "section_aware_line_and_dev_deps_ignored" "${OUT7}" \
+  '[s["crate_overrides"] for s in doc["record"]["watched_siblings"] if s["sibling"] == "frankensim"] == [[{"default_features": True, "features": [], "line": 10, "manifest_path": "../frankensim/crates/feat_crate/Cargo.toml", "requirement": "=1.0.0"}]]'
+
 printf 'pin_conflict_probe_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

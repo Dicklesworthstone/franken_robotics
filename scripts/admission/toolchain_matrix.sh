@@ -142,6 +142,8 @@ def main() -> int:
     os.makedirs(os.path.dirname(os.path.abspath(meta_out)), exist_ok=True)
 
     t0 = time.monotonic()
+    out_lock = threading.Lock()
+    out_closed = False
     with open(output_out, "wb") as out_f:
         proc = subprocess.Popen(
             cmd,
@@ -153,12 +155,23 @@ def main() -> int:
 
         def drain() -> None:
             assert proc.stdout is not None
-            while True:
-                chunk = proc.stdout.read(65536)
-                if not chunk:
-                    break
-                out_f.write(chunk)
-                out_f.flush()
+            try:
+                while True:
+                    chunk = proc.stdout.read(65536)
+                    if not chunk:
+                        break
+                    with out_lock:
+                        if out_closed:
+                            break
+                        out_f.write(chunk)
+                        out_f.flush()
+            except (OSError, ValueError):
+                pass
+            finally:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
 
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
@@ -204,13 +217,20 @@ def main() -> int:
             try:
                 _, raw_status, rusage = os.wait4(proc.pid, 0)
             except ChildProcessError:
-                raw_status = 0
+                raw_status = None
+                sys.stderr.write(f"toolchain_matrix.sh: child {proc.pid} could not be reaped (ChildProcessError)\n")
 
-        # Ensure any lingering members of the process group are stopped.
-        if timed_out or oom_killed:
-            kill_pgroup(pgid)
+        # Always stop any lingering members of the process group (Rule 4) before joining output drain.
+        kill_pgroup(pgid)
 
         reader.join(timeout=5.0)
+        with out_lock:
+            out_closed = True
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
         elapsed_total = max(0.0, time.monotonic() - t0)
 
     wait4_rss_bytes = 0
@@ -386,15 +406,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-# Validate numeric flags early.
+# Validate numeric flags early (reject leading zeros to prevent octal/00 bypasses).
 case "$TIMEOUT_S" in
-  ''|*[!0-9]*|0)
+  ''|0*|*[!0-9]*)
     printf 'toolchain_matrix.sh: --timeout-s must be a positive integer, got: %s\n' "$TIMEOUT_S" >&2
     exit 2
     ;;
 esac
 case "$JOBS" in
-  ''|*[!0-9]*|0)
+  ''|0*|*[!0-9]*)
     printf 'toolchain_matrix.sh: --jobs must be an integer in 1..8, got: %s\n' "$JOBS" >&2
     exit 2
     ;;
@@ -404,13 +424,13 @@ if [ "$JOBS" -gt 8 ]; then
   exit 2
 fi
 case "$MEM_LIMIT_GIB" in
-  ''|*[!0-9]*|0)
+  ''|0*|*[!0-9]*)
     printf 'toolchain_matrix.sh: --mem-limit-gib must be a positive integer, got: %s\n' "$MEM_LIMIT_GIB" >&2
     exit 2
     ;;
 esac
 case "$MIN_FREE_GIB" in
-  ''|*[!0-9]*)
+  ''|0[0-9]*|*[!0-9]*)
     printf 'toolchain_matrix.sh: --min-free-gib must be a non-negative integer, got: %s\n' "$MIN_FREE_GIB" >&2
     exit 2
     ;;
@@ -559,8 +579,8 @@ import unicodedata
 ) = sys.argv[1:15]
 set_dir_overrides_raw = sys.argv[15:]
 
-HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX40_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 DRIFT_REASON_ORDER = ("dirty", "retreated", "diverged", "unknown-pin")
 
 DEFAULT_CHANNELS = [c for c in default_channels_csv.split(",") if c]
@@ -1035,20 +1055,28 @@ for sid in selected_set_ids:
                 )
             continue
 
+        run_tests = bool(test_channel and ch == test_channel and sid in (3, 4, 5, 6))
         if not FORCE and key in prior_done:
-            cells.append(
-                {
-                    "action": "resume",
-                    "channel": ch,
-                    "missing_bead": None,
-                    "prior_record": prior_done[key],
-                    "run_tests": False,
-                    "set": sid,
-                    "set_name": sdef["name"],
-                    "ws_dir": ws_dir,
-                }
+            prior_rec = prior_done[key]
+            prior_covers = (
+                (not run_tests)
+                or (prior_rec.get("status") == "fail")
+                or bool(prior_rec.get("test_argv"))
             )
-            continue
+            if prior_covers:
+                cells.append(
+                    {
+                        "action": "resume",
+                        "channel": ch,
+                        "missing_bead": None,
+                        "prior_record": prior_rec,
+                        "run_tests": False,
+                        "set": sid,
+                        "set_name": sdef["name"],
+                        "ws_dir": ws_dir,
+                    }
+                )
+                continue
 
         if not target_exists:
             cells.append(
@@ -1066,7 +1094,6 @@ for sid in selected_set_ids:
             continue
 
         need_cargo_exec = True
-        run_tests = bool(test_channel and ch == test_channel and sid in (3, 4, 5, 6))
         cells.append(
             {
                 "action": "run",
@@ -1180,7 +1207,7 @@ import unicodedata
 TIMEOUT_S = int(timeout_s_str)
 CELL_IDX = int(cell_idx_str)
 INT53_MAX = (1 << 53) - 1
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -1518,7 +1545,6 @@ def classify_failure(output_text: str, meta: dict, ws_dir: str, pkg_dirs: list, 
 
         if err_crate == "fs-qty" and (
             "generic_const_exprs" in block_text
-            or "generic_const_exprs" in clean
             or err_code in ("E0635", "E0557")
             or "incomplete_features" in block_text
         ):
@@ -1884,6 +1910,9 @@ summary_obj = {
 }
 raw = canon_json(summary_obj).encode("utf-8")
 os.makedirs(plan["out_dir"], exist_ok=True)
+if not os.path.exists(plan["ndjson_path"]):
+    with open(plan["ndjson_path"], "ab"):
+        pass
 fd, tmp_path = tempfile.mkstemp(prefix=".summary-", suffix=".tmp", dir=plan["out_dir"])
 with os.fdopen(fd, "wb") as tf:
     tf.write(raw)

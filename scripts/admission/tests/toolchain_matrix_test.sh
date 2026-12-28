@@ -479,14 +479,16 @@ EOF
     --receipt "$SYNTH_RECEIPT" \
     --min-free-gib 0)"
 
-  local s1 s2 calls1 calls2
+  local s1 s2 n2 calls1 calls2
   s1="$(extract_kv "$out1" "summary")"
   s2="$(extract_kv "$out2" "summary")"
+  n2="$(extract_kv "$out2" "ndjson")"
   calls1="$(wc -l < "$log1" | tr -d ' ')"
   calls2="$(wc -l < "$log2" | tr -d ' ')"
 
   [ "$calls1" -ge 1 ] || { printf 'FAIL: run 1 executed 0 cargo commands\n' >&2; return 1; }
   [ "$calls2" -eq 0 ] || { printf 'FAIL: run 2 executed %s cargo commands (expected 0)\n' "$calls2" >&2; cat "$log2" >&2; return 1; }
+  [ -f "$n2" ] || { printf 'FAIL: full-resume ndjson path does not exist: %s\n' "$n2" >&2; return 1; }
   cmp -s "$s1" "$s2" || { printf 'FAIL: summary JSON differed between run 1 and run 2\n' >&2; diff -u "$s1" "$s2" >&2; return 1; }
 }
 
@@ -1163,6 +1165,19 @@ error: could not compile `fs-qty` (lib) due to 1 previous error
 """
 k, e = classify(qty_out, {"timed_out": False, "oom_killed": False, "exit": 101}, "/tmp/x", [("/p/frankensim/crates/fs-qty", "fs-qty")], "probe")
 assert k == "feature-regressed" and e["crate"] == "fs-qty" and e["code"] == "E0635", (k, e)
+
+# 7b. unrelated E0308 in fs-qty alongside incomplete_features warning must classify as "other"
+qty_other = """    Checking fs-qty v0.0.1 (/p/frankensim/crates/fs-qty)
+warning: the feature `generic_const_exprs` is incomplete and may not be safe to use and/or cause compiler crashes
+ --> /p/frankensim/crates/fs-qty/src/lib.rs:1:12
+error[E0308]: mismatched types
+ --> /p/frankensim/crates/fs-qty/src/lib.rs:42:5
+  |
+42 |     let x: u32 = "bad";
+error: could not compile `fs-qty` (lib) due to 1 previous error
+"""
+k, e = classify(qty_other, {"timed_out": False, "oom_killed": False, "exit": 101}, "/tmp/x", [("/p/frankensim/crates/fs-qty", "fs-qty")], "probe")
+assert k == "other" and e["crate"] == "fs-qty" and e["code"] == "E0308", (k, e)
 
 # 8. 400-byte UTF-8 boundary truncation (multi-byte chars must stay valid UTF-8 <= 400 bytes)
 long_err = "error[E0308]: " + ("é" * 300) + "\n --> src/lib.rs:1:1\nerror: could not compile `synthetic` (lib) due to 1 previous error\n"

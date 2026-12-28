@@ -142,6 +142,98 @@ class CanaryDriftTests(unittest.TestCase):
         self.assertTrue(any("asupersync" in x for x in h1))
         self.assertEqual(res["recommended_action"], "open-upstream-fd-bead")
 
+    def test_diverged_and_unreachable_pin_never_classify_as_fast_forward(self) -> None:
+        # Unreachable pin rev
+        repo_unreach = self.root / "sib_unreach"
+        _init_git_repo(repo_unreach, self._base_files(), "init")
+        res_u = canary_drift.classify_sibling(
+            fid="FD-TEST-UNREACH",
+            name="demo-sib",
+            repo_path=repo_unreach,
+            pin_rev="0" * 40,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={"asupersync": "=0.6.0"},
+            scratch_root=self.scratch,
+        )
+        self.assertEqual(res_u["git_drift_class"], "diverged")
+        self.assertNotEqual(res_u["compat_class"], "fast-forward-compatible")
+        self.assertNotEqual(res_u["recommended_action"], "safe-advance")
+        self.assertTrue(any("pin-unreachable" in x for x in res_u["h1_obstructions"]))
+
+        # Retreated HEAD (HEAD is ancestor of pin_rev)
+        repo_retreat = self.root / "sib_retreat"
+        base_rev = _init_git_repo(repo_retreat, self._base_files(), "base")
+        later_pin = _commit_files(
+            repo_retreat,
+            {"src/core_api.rs": "pub fn val() -> u32 { 44 }\n"},
+            "later-pin",
+        )
+        subprocess.run(
+            ["git", "-C", str(repo_retreat), "update-ref", "--no-deref", "HEAD", base_rev],
+            check=True,
+            timeout=30,
+        )
+        res_r = canary_drift.classify_sibling(
+            fid="FD-TEST-RETREAT",
+            name="demo-sib",
+            repo_path=repo_retreat,
+            pin_rev=later_pin,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={"asupersync": "=0.6.0"},
+            scratch_root=self.scratch,
+        )
+        self.assertEqual(res_r["git_drift_class"], "diverged")
+        self.assertEqual(res_r["compat_class"], "diverged")
+        self.assertEqual(res_r["recommended_action"], "open-upstream-fd-bead")
+
+    def test_corrupt_toml_split_dep_versions_and_absolute_external_path_caught(self) -> None:
+        # 1. Corrupt rust-toolchain.toml must fail closed as lock-conflicting
+        repo_bad_tc = self.root / "sib_bad_tc"
+        pin_tc = _init_git_repo(repo_bad_tc, self._base_files(), "pin")
+        _commit_files(repo_bad_tc, {"rust-toolchain.toml": "[toolchain\nbroken"}, "corrupt-tc")
+        res_tc = canary_drift.classify_sibling(
+            fid="FD-TEST-BAD-TC",
+            name="demo-sib",
+            repo_path=repo_bad_tc,
+            pin_rev=pin_tc,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={"asupersync": "=0.6.0"},
+            scratch_root=self.scratch,
+        )
+        self.assertEqual(res_tc["compat_class"], "lock-conflicting")
+        self.assertTrue(any("invalid-toml: rust-toolchain.toml" in x for x in res_tc["h1_obstructions"]))
+
+        # 2. Split dep versions across crates: crate a conflicts (=0.5.0), crate b matches (=0.6.0)
+        repo_split = self.root / "sib_split_deps"
+        files = self._base_files()
+        files["crates/a/Cargo.toml"] = (
+            '[package]\nname = "a"\nversion = "0.1.0"\n[dependencies]\nasupersync = "=0.5.0"\n'
+        )
+        files["crates/a/src/lib.rs"] = "pub fn a() {}\n"
+        files["crates/b/Cargo.toml"] = (
+            '[package]\nname = "b"\nversion = "0.1.0"\n[dependencies]\nasupersync = "=0.6.0"\n'
+        )
+        files["crates/b/src/lib.rs"] = "pub fn b() {}\n"
+        files["crates/c/Cargo.toml"] = (
+            '[package]\nname = "c"\nversion = "0.1.0"\n'
+            '[dependencies]\next = { path = "/nonexistent/frob_abs_crate" }\n'
+        )
+        files["crates/c/src/lib.rs"] = "pub fn c() {}\n"
+        pin_sp = _init_git_repo(repo_split, files, "pin")
+        res_sp = canary_drift.classify_sibling(
+            fid="FD-TEST-SPLIT",
+            name="demo-sib",
+            repo_path=repo_split,
+            pin_rev=pin_sp,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={"asupersync": "=0.6.0"},
+            scratch_root=self.scratch,
+            external_projects_root=self.root,
+        )
+        self.assertEqual(res_sp["compat_class"], "lock-conflicting")
+        self.assertTrue(any("asupersync head==0.5.0" in x for x in res_sp["h1_obstructions"]))
+        self.assertTrue(any("missing-external-path: /nonexistent/frob_abs_crate" in x for x in res_sp["h1_obstructions"]))
+
 
 if __name__ == "__main__":
     unittest.main()

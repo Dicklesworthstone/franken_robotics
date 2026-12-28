@@ -210,12 +210,15 @@ def read_capture(path, kind, model, row, model_digest, config_digest, count, ver
         if len(line) > 1024*1024 or not line.endswith(b"\n"):
             raise ValueError(f"invalid {kind} header")
         head = json.loads(line)
+        if not isinstance(head, dict):
+            raise ValueError(f"invalid {kind} header: expected JSON object")
         payload = f.read(size + 1)
     expected = dict(schema="frob.oracle.fixture/1", kind="oracle", oracle="mujoco-c-f64",
                     pin=version, native_sha256=binary_digest, fixture_kind=kind, robot=row["name"],
                     model_commit=row["commit"], count=count, units="SI")
     for key, value in expected.items():
-        if head.get(key) != value:
+        actual = head.get(key)
+        if isinstance(actual, bool) != isinstance(value, bool) or actual != value:
             raise ValueError(f"{kind} capture has inconsistent {key}")
     layout, conventions = (fk_layout if kind == "fk" else fd_layout)(model)
     if head.get("layout") != layout or head.get("conventions") != conventions:

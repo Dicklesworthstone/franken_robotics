@@ -20,6 +20,13 @@ if [ $# -lt 1 ]; then
   exit 2
 fi
 
+case "$1" in
+  -h|--help)
+    printf 'usage: scripts/exit/review.sh <M0..M8> [--root <dir>] [--reviewer <session>] [--implementers <csv>] [--checks <path>] [--out-dir <dir>] [--json] [--fast-check]\n'
+    exit 0
+    ;;
+esac
+
 MILESTONE="$1"
 shift
 
@@ -105,18 +112,36 @@ fi
 mkdir -p "${OUT_DIR}"
 
 # Step 1: Fresh-context reviewer refusal (RC-03, INV-GAUNT-05).
+REVIEWER="$(printf '%s' "${REVIEWER}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+if [ -z "${REVIEWER}" ]; then
+  printf 'review.sh: empty reviewer session (RC-03)\n' >&2
+  exit 3
+fi
+REVIEWER_NORM="${REVIEWER#session:}"
+if [ -z "${REVIEWER_NORM}" ]; then
+  printf 'review.sh: empty reviewer session %s (RC-03)\n' "${REVIEWER}" >&2
+  exit 3
+fi
 if [ -n "${IMPLEMENTERS}" ]; then
   OLD_IFS="${IFS}"
+  GLOB_WAS_OFF=0
+  case "$-" in
+    *f*) GLOB_WAS_OFF=1 ;;
+  esac
+  set -f
   IFS=','
   for imp in ${IMPLEMENTERS}; do
     trimmed="$(printf '%s' "${imp}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    if [ -n "${trimmed}" ] && [ "${trimmed}" = "${REVIEWER}" ]; then
+    trimmed_norm="${trimmed#session:}"
+    if [ -n "${trimmed_norm}" ] && [ "${trimmed_norm}" = "${REVIEWER_NORM}" ]; then
       IFS="${OLD_IFS}"
+      [ "${GLOB_WAS_OFF}" = "0" ] && set +f
       printf 'review.sh: self-certified: reviewer session %s appears in implementers (RC-03)\n' "${REVIEWER}" >&2
       exit 3
     fi
   done
   IFS="${OLD_IFS}"
+  [ "${GLOB_WAS_OFF}" = "0" ] && set +f
 fi
 
 # Direct Python evaluator for `--fast-check` (build-free execution of attached check table).
@@ -135,21 +160,69 @@ checks_path = Path(checks_s)
 out_dir = Path(out_s)
 json_mode = json_mode_s == "1"
 
-def ms_num(m: str) -> int:
-    if not m.startswith("M") or not m[1:].isdigit():
-        raise ValueError(f"invalid milestone `{m}`")
-    return int(m[1:])
+VALID_MILESTONES = {f"M{i}": i for i in range(9)}
 
-target_m = ms_num(milestone)
-raw_doc = tomllib.loads(checks_path.read_text(encoding="utf-8"))
+def ms_num(m) -> int:
+    if not isinstance(m, str) or m not in VALID_MILESTONES:
+        raise ValueError(f"invalid milestone `{m}`")
+    return VALID_MILESTONES[m]
+
+try:
+    target_m = ms_num(milestone)
+except ValueError as exc:
+    sys.stderr.write(f"review.sh: {exc}\n")
+    sys.exit(3)
+
+if not reviewer.strip() or not reviewer.strip().removeprefix("session:"):
+    sys.stderr.write("review.sh: empty reviewer session (RC-03)\n")
+    sys.exit(3)
+
+try:
+    raw_doc = tomllib.loads(checks_path.read_text(encoding="utf-8"))
+except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    sys.stderr.write(f"review.sh: failed to load checks table `{checks_path}`: {exc}\n")
+    sys.exit(3)
+
 if raw_doc.get("schema") != "frob.exitchecks/1":
     sys.stderr.write(f"review.sh: unexpected checks.toml schema {raw_doc.get('schema')!r}\n")
     sys.exit(3)
 
 raw_checks = raw_doc.get("check", [])
+if not isinstance(raw_checks, list):
+    sys.stderr.write("review.sh: `check` must be an array of tables\n")
+    sys.exit(3)
+
 by_id = {}
-for c in raw_checks:
-    cid = c["id"]
+for idx, c in enumerate(raw_checks):
+    if not isinstance(c, dict):
+        sys.stderr.write(f"review.sh: check[{idx}] must be a table\n")
+        sys.exit(3)
+    cid = c.get("id")
+    owner = c.get("owner")
+    command = c.get("command")
+    step = c.get("step")
+    since = c.get("since")
+    after_val = c.get("after", "")
+    if not isinstance(cid, str) or not cid.strip():
+        sys.stderr.write(f"review.sh: check[{idx}] missing non-empty string `id`\n")
+        sys.exit(3)
+    if not isinstance(owner, str) or not owner.strip():
+        sys.stderr.write(f"review.sh: check `{cid}` missing non-empty string `owner`\n")
+        sys.exit(3)
+    if not isinstance(command, str) or not command.strip():
+        sys.stderr.write(f"review.sh: check `{cid}` missing non-empty string `command`\n")
+        sys.exit(3)
+    if type(step) is not int or not (1 <= step <= 12):
+        sys.stderr.write(f"review.sh: check `{cid}` invalid `step = {step!r}` (expected integer 1..=12)\n")
+        sys.exit(3)
+    try:
+        ms_num(since)
+    except ValueError as exc:
+        sys.stderr.write(f"review.sh: check `{cid}` {exc}\n")
+        sys.exit(3)
+    if after_val is not None and not isinstance(after_val, str):
+        sys.stderr.write(f"review.sh: check `{cid}` `after` must be a string\n")
+        sys.exit(3)
     if cid in by_id:
         sys.stderr.write(f"review.sh: duplicate check id `{cid}`\n")
         sys.exit(3)
@@ -164,8 +237,8 @@ for cid, c in by_id.items():
 
 # Deterministic topological order: step asc, after constraint, id asc.
 ordered = []
-for step in sorted({int(c["step"]) for c in by_id.values()}):
-    step_items = {cid: c for cid, c in by_id.items() if int(c["step"]) == step}
+for step in sorted({c["step"] for c in by_id.values()}):
+    step_items = {cid: c for cid, c in by_id.items() if c["step"] == step}
     indeg = {cid: (1 if (c.get("after") or "").strip() else 0) for cid, c in step_items.items()}
     deps = {cid: [] for cid in step_items}
     for cid, c in step_items.items():
@@ -205,8 +278,14 @@ sections = []
 for c in due_checks:
     cid = c["id"]
     owner = c["owner"]
-    cmd_parts = shlex.split(c["command"])
     checks_run.append(cid)
+    try:
+        cmd_parts = shlex.split(c["command"])
+    except ValueError as exc:
+        msg = f"attached-check-not-run: invalid command syntax ({exc})"
+        blocks.append({"check": cid, "owner": owner, "id": cid, "reason": msg})
+        sections.append((cid, owner, c["step"], f"NOT RUN: {msg}"))
+        continue
     if not cmd_parts:
         blocks.append({"check": cid, "owner": owner, "id": cid, "reason": "attached-check-not-run: empty command"})
         sections.append((cid, owner, c["step"], "NOT RUN (`attached-check-not-run`): empty command"))
@@ -221,7 +300,7 @@ for c in due_checks:
         continue
     argv = [str(prog)] + cmd_parts[1:] + [milestone, "--root", str(root), "--json"]
     try:
-        proc = subprocess.run(argv, cwd=str(root), capture_output=True, text=True)
+        proc = subprocess.run(argv, cwd=str(root), capture_output=True, text=False)
     except OSError as exc:
         msg = f"attached-check-not-run: spawn failed ({exc})"
         (out_dir / f"{cid}.stdout").write_text("", encoding="utf-8")
@@ -229,17 +308,21 @@ for c in due_checks:
         blocks.append({"check": cid, "owner": owner, "id": cid, "reason": msg})
         sections.append((cid, owner, c["step"], f"NOT RUN: {msg}"))
         continue
-    (out_dir / f"{cid}.stdout").write_text(proc.stdout, encoding="utf-8")
-    (out_dir / f"{cid}.stderr").write_text(proc.stderr, encoding="utf-8")
+    (out_dir / f"{cid}.stdout").write_bytes(proc.stdout)
+    (out_dir / f"{cid}.stderr").write_bytes(proc.stderr)
     if proc.returncode != 0:
         msg = f"attached-check-not-run: exited {proc.returncode}"
         blocks.append({"check": cid, "owner": owner, "id": cid, "reason": msg})
         sections.append((cid, owner, c["step"], f"NOT RUN: {msg}"))
         continue
     try:
-        payload = json.loads(proc.stdout)
+        stdout_text = proc.stdout.decode("utf-8")
+        payload = json.loads(stdout_text)
         if not isinstance(payload, dict) or not isinstance(payload.get("blocks"), list):
             raise ValueError("missing `blocks` array")
+        raw_warnings = payload.get("warnings", [])
+        if not isinstance(raw_warnings, list):
+            raise ValueError("`warnings` must be an array")
     except Exception as exc:
         msg = f"attached-check-not-run: invalid JSON ({exc})"
         blocks.append({"check": cid, "owner": owner, "id": cid, "reason": msg})
@@ -256,7 +339,7 @@ for c in due_checks:
             })
         else:
             blocks.append({"check": cid, "owner": owner, "id": f"{cid}-{i}", "reason": str(b)})
-    for i, w in enumerate(payload.get("warnings", [])):
+    for i, w in enumerate(raw_warnings):
         if isinstance(w, dict):
             warnings.append({
                 "check": cid,

@@ -37,7 +37,8 @@ phase() {
     printf 'phase %s:' "$name"
     printf ' %q' "$@"
     printf '\n'
-    "$@" > "$out/$name.out" 2> >(tee "$out/$name.stderr" >&2) || rc=$?
+    "$@" > "$out/$name.out" 2> "$out/$name.stderr" || rc=$?
+    cat "$out/$name.stderr" >&2
     printf '%s\t%s\t%s\n' "$name" "$rc" "$((SECONDS-began))" | tee -a "$out/phases.tsv"
     return "$rc"
 }
@@ -82,4 +83,4 @@ probe() {
 
 export out
 export -f phase probe
-frob_envelope_run --class E0 --cores 4 --mem-gib 15 --wall-s 2800 -- bash -ec probe
+frob_envelope_run --class E0 --cores 4 --mem-gib 15 --wall-s 2800 -- bash -eo pipefail -c probe

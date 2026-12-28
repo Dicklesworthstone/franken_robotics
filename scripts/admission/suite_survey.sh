@@ -180,8 +180,8 @@ ALLOWED_ROW_KEYS = frozenset({
     "reason",
     "fallback",
 })
-HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
-UTC_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+HEX40_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+UTC_ISO_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 CARGO_WILD_RE = re.compile(r"^(?:(\*|[xX])|(\d+)\.(\*|[xX])|(\d+)\.(\d+)\.(\*|[xX]))$")
 CARGO_COMP_RE = re.compile(
     r"^(>=|<=|!=|=|>|<|\^|~)?\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
@@ -266,20 +266,34 @@ def load_siblings_register(path: str) -> list[dict]:
         if not isinstance(survey, bool):
             raise ValueError(f"{path}: sibling {name!r}: 'survey' must be a boolean")
 
+        def _validate_in_sibling_rel(field_label: str, sub_path: str) -> None:
+            if not sub_path:
+                return
+            parts = [p for p in sub_path.replace("\\", "/").split("/") if p and p != "."]
+            if sub_path.startswith("/") or sub_path.startswith("~") or ".." in parts:
+                raise ValueError(
+                    f"{path}: sibling {name!r}: {field_label} must stay inside sibling directory, got {sub_path!r}"
+                )
+
         toolchain_file = row.get("toolchain_file", "rust-toolchain.toml")
         if not isinstance(toolchain_file, str):
             raise ValueError(f"{path}: sibling {name!r}: 'toolchain_file' must be a string")
+        _validate_in_sibling_rel("'toolchain_file'", toolchain_file)
 
         asup_manifest = row.get("asupersync_manifest", "Cargo.toml")
         asup_key = row.get("asupersync_key", "")
         if not isinstance(asup_manifest, str) or not isinstance(asup_key, str):
             raise ValueError(f"{path}: sibling {name!r}: asupersync_manifest/asupersync_key must be strings")
+        _validate_in_sibling_rel("'asupersync_manifest'", asup_manifest)
 
         watched = row.get("watched", {})
         if not isinstance(watched, dict) or not all(
             isinstance(k, str) and isinstance(v, str) for k, v in watched.items()
         ):
             raise ValueError(f"{path}: sibling {name!r}: 'watched' must be a table of string -> string")
+        for wk, wspec in watched.items():
+            wfile = wspec.split(":", 1)[0]
+            _validate_in_sibling_rel(f"watched[{wk!r}]", wfile)
 
         # Validate policy columns when populated; empty/omitted is accepted (owned by N33c-09)
         posture = row.get("posture", [])
@@ -920,6 +934,11 @@ def main() -> int:
     if date_override:
         if not UTC_ISO_RE.match(date_override):
             print(f"suite_survey: invalid --date (expected YYYY-MM-DDTHH:MM:SSZ): {date_override!r}", file=sys.stderr)
+            return 2
+        try:
+            datetime.datetime.strptime(date_override, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError as exc:
+            print(f"suite_survey: invalid --date calendar value {date_override!r}: {exc}", file=sys.stderr)
             return 2
         date_iso = date_override
         utc_stem = re.sub(r"[-:]", "", date_iso)

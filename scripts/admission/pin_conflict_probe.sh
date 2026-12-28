@@ -147,7 +147,7 @@ SCRATCH_BASE="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-admission"
 
 python3 - "${PACKAGE}" "${REPO_ROOT}" "${SIBLINGS_ROOT}" "${OUT_DIR}" "${UTC_ISO}" "${UTC_STAMP}" \
   "${SCRATCH_BASE}" "${CARGO_CONFIG}" "${NO_WRITE}" "${JSON_STDOUT}" "${SKIP_WATCHED}" "${PROBE_SPECS}" <<'PY'
-import hashlib
+import datetime
 import json
 import os
 import re
@@ -172,6 +172,17 @@ from pathlib import Path
     skip_watched_s,
     probe_specs_s,
 ) = sys.argv[1:13]
+
+UTC_ISO_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+if not UTC_ISO_RE.match(utc_iso):
+    sys.stderr.write(f"pin_conflict_probe: invalid --date (expected YYYY-MM-DDTHH:MM:SSZ): {utc_iso!r}\n")
+    sys.exit(2)
+try:
+    datetime.datetime.strptime(utc_iso, "%Y-%m-%dT%H:%M:%SZ")
+except ValueError as exc:
+    sys.stderr.write(f"pin_conflict_probe: invalid --date calendar value {utc_iso!r}: {exc}\n")
+    sys.exit(2)
+utc_stamp = re.sub(r"[-:]", "", utc_iso)
 
 repo_root = Path(repo_root_s)
 siblings_root = Path(siblings_root_s)
@@ -224,10 +235,13 @@ def git_status_porcelain(repo: Path):
 
 def blake3_hex(data: bytes) -> str:
     b3 = shutil.which("b3sum")
-    if b3:
-        proc = subprocess.run([b3, "--no-names"], input=data, capture_output=True, check=True)
-        return proc.stdout.decode("utf-8").strip()
-    return hashlib.sha256(data).hexdigest()
+    if not b3 and os.path.isfile("/opt/homebrew/bin/b3sum") and os.access("/opt/homebrew/bin/b3sum", os.X_OK):
+        b3 = "/opt/homebrew/bin/b3sum"
+    if not b3:
+        sys.stderr.write("pin_conflict_probe: b3sum not found on PATH or at /opt/homebrew/bin/b3sum\n")
+        sys.exit(2)
+    proc = subprocess.run([b3, "--no-names"], input=data, capture_output=True, check=True)
+    return proc.stdout.decode("utf-8").strip()
 
 
 def parse_manifest_dep(manifest: Path, pkg: str):
@@ -237,14 +251,15 @@ def parse_manifest_dep(manifest: Path, pkg: str):
     raw = manifest.read_text(encoding="utf-8", errors="replace")
     doc = tomllib.loads(raw)
     tables = [
-        doc.get("workspace", {}).get("dependencies", {}),
-        doc.get("dependencies", {}),
-        doc.get("dev-dependencies", {}),
+        ("workspace.dependencies", doc.get("workspace", {}).get("dependencies", {})),
+        ("dependencies", doc.get("dependencies", {})),
     ]
     entry = None
-    for tbl in tables:
+    matched_section = None
+    for sec_name, tbl in tables:
         if isinstance(tbl, dict) and pkg in tbl:
             entry = tbl[pkg]
+            matched_section = sec_name
             break
     if entry is None:
         return None
@@ -262,11 +277,20 @@ def parse_manifest_dep(manifest: Path, pkg: str):
             features = sorted(str(f) for f in entry["features"])
 
     line_no = None
+    current_section = ""
+    sec_header_re = re.compile(r"^\[([^\[\]]+)\]\s*(?:#.*)?$")
     for idx, line in enumerate(raw.splitlines(), 1):
         stripped = line.strip()
-        if stripped.startswith("#"):
+        if not stripped or stripped.startswith("#"):
             continue
-        if re.match(rf"^{re.escape(pkg)}\s*=", stripped):
+        sm = sec_header_re.match(stripped)
+        if sm:
+            current_section = sm.group(1).strip()
+            if current_section == f"{matched_section}.{pkg}":
+                line_no = idx
+                break
+            continue
+        if current_section == matched_section and re.match(rf"^{re.escape(pkg)}\s*=", stripped):
             line_no = idx
             break
     return {

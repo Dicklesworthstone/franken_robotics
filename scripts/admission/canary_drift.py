@@ -90,7 +90,8 @@ def _read_archived_files(repo: Path, rev: str, rel_paths: List[str]) -> Tuple[bo
                     if member.isfile():
                         fobj = tf.extractfile(member)
                         if fobj is not None:
-                            out[member.name.lstrip("./")] = fobj.read()
+                            norm_name = re.sub(r"^(?:\./)+", "", member.name)
+                            out[norm_name] = fobj.read()
         except tarfile.TarError as exc:
             return False, {}, str(exc)
     return True, out, ""
@@ -101,11 +102,11 @@ def _inspect_rev(
     rev: str,
     *,
     check_all_rs_mods: bool = True,
-) -> Tuple[bool, str, Dict[str, List[str]], Optional[str], Dict[str, str], List[str], List[str]]:
+) -> Tuple[bool, str, Dict[str, List[str]], Optional[str], Dict[str, Set[str]], List[str], List[str], List[str]]:
     """Inspect an immutable commit revision via git ls-tree + streaming git archive."""
     ok_ls, all_files, err_ls = _list_tree_files(repo, rev)
     if not ok_ls:
-        return False, err_ls, {}, None, {}, [], []
+        return False, err_ls, {}, None, {}, [], [], []
 
     cargo_paths = sorted(p for p in all_files if p == "Cargo.toml" or p.endswith("/Cargo.toml"))
     tc_paths = [p for p in ("rust-toolchain.toml",) if p in all_files]
@@ -128,20 +129,23 @@ def _inspect_rev(
     want = sorted(set(cargo_paths + tc_paths + lib_paths + rs_paths))
     ok_ar, blobs, err_ar = _read_archived_files(repo, rev, want)
     if not ok_ar:
-        return False, err_ar, {}, None, {}, [], []
+        return False, err_ar, {}, None, {}, [], [], []
 
+    toml_errors: List[str] = []
     toolchain: Optional[str] = None
     if "rust-toolchain.toml" in blobs:
         try:
             tc_doc = tomllib.loads(blobs["rust-toolchain.toml"].decode("utf-8", errors="replace"))
             ch = tc_doc.get("toolchain", {}).get("channel")
-            if isinstance(ch, str):
+            if isinstance(ch, str) and ch.strip():
                 toolchain = ch
-        except Exception:
-            pass
+            else:
+                toml_errors.append("invalid-toml: rust-toolchain.toml missing string toolchain.channel")
+        except Exception as exc:
+            toml_errors.append(f"invalid-toml: rust-toolchain.toml: {exc}")
 
     pkgs: Dict[str, List[str]] = {}
-    dep_versions: Dict[str, str] = {}
+    dep_versions: Dict[str, Set[str]] = {}
     external_paths: List[str] = []
 
     for cp in cargo_paths:
@@ -150,7 +154,8 @@ def _inspect_rev(
             continue
         try:
             doc = tomllib.loads(raw.decode("utf-8", errors="replace"))
-        except Exception:
+        except Exception as exc:
+            toml_errors.append(f"invalid-toml: {cp}: {exc}")
             continue
         parent = str(Path(cp).parent)
         prefix = "" if parent == "." else f"{parent}/"
@@ -169,15 +174,18 @@ def _inspect_rev(
                 continue
             for dep_name, spec in sec.items():
                 if isinstance(spec, str):
-                    dep_versions[dep_name] = spec
+                    dep_versions.setdefault(dep_name, set()).add(spec)
                 elif isinstance(spec, dict):
                     if isinstance(spec.get("version"), str):
-                        dep_versions[dep_name] = spec["version"]
+                        dep_versions.setdefault(dep_name, set()).add(spec["version"])
                     if isinstance(spec.get("path"), str):
                         rel = spec["path"]
-                        norm = os.path.normpath(os.path.join(parent, rel))
-                        if norm.startswith(".."):
-                            external_paths.append(norm)
+                        if os.path.isabs(rel):
+                            external_paths.append(rel)
+                        else:
+                            norm = os.path.normpath(os.path.join(parent, rel))
+                            if norm == ".." or norm.startswith("../"):
+                                external_paths.append(norm)
 
     missing_mods: List[str] = []
     if check_all_rs_mods:
@@ -213,7 +221,7 @@ def _inspect_rev(
                 if not found:
                     missing_mods.append(f"{rp}: missing module `{mod_name}`")
 
-    return True, "", pkgs, toolchain, dep_versions, sorted(set(external_paths)), missing_mods
+    return True, "", pkgs, toolchain, dep_versions, sorted(set(external_paths)), missing_mods, toml_errors
 
 
 def classify_sibling(
@@ -281,7 +289,7 @@ def classify_sibling(
     result["commits_ahead"] = ahead
     result["commits_behind"] = behind
 
-    ok_h, err_h, head_surface, head_tc, head_deps, head_ext_paths, head_missing_mods = _inspect_rev(
+    ok_h, err_h, head_surface, head_tc, head_deps, head_ext_paths, head_missing_mods, head_toml_errors = _inspect_rev(
         repo_path, head_rev, check_all_rs_mods=True
     )
     if not ok_h:
@@ -292,8 +300,10 @@ def classify_sibling(
 
     removed_crates: List[str] = []
     removed_pub_mods: List[str] = []
+    ok_p = True
+    err_p = ""
     if pin_reachable and head_rev != full_pin:
-        ok_p, _, pin_surface, _, _, _, _ = _inspect_rev(repo_path, full_pin, check_all_rs_mods=False)
+        ok_p, err_p, pin_surface, _, _, _, _, _ = _inspect_rev(repo_path, full_pin, check_all_rs_mods=False)
         if ok_p:
             for crate_name, pin_mods in sorted(pin_surface.items()):
                 if crate_name not in head_surface:
@@ -304,20 +314,26 @@ def classify_sibling(
                         if pm not in head_mod_set:
                             removed_pub_mods.append(f"{crate_name}::{pm}")
 
-    h1: List[str] = []
+    h1: List[str] = list(head_toml_errors)
     if expected_toolchain and head_tc and head_tc != expected_toolchain:
         h1.append(f"toolchain-mismatch: head={head_tc} != target={expected_toolchain}")
     for dep, ref_ver in sorted(reference_deps.items()):
         if dep in head_deps:
-            v_head = head_deps[dep].lstrip("=^~")
             v_ref = ref_ver.lstrip("=^~")
-            if v_head != v_ref:
-                h1.append(f"dep-version-conflict: {dep} head={head_deps[dep]} != stack={ref_ver}")
+            for raw_ver in sorted(head_deps[dep]):
+                v_head = raw_ver.lstrip("=^~")
+                if v_head != v_ref:
+                    h1.append(f"dep-version-conflict: {dep} head={raw_ver} != stack={ref_ver}")
     if external_projects_root is not None:
         for rel_ext in head_ext_paths:
-            cand = (repo_path / rel_ext).resolve()
+            cand = Path(rel_ext) if os.path.isabs(rel_ext) else (repo_path / rel_ext).resolve()
             if not cand.exists():
                 h1.append(f"missing-external-path: {rel_ext}")
+
+    if not pin_reachable:
+        h1.append(f"pin-unreachable: {pin_rev}")
+    elif not ok_p:
+        h1.append(f"pin-inspect-failed: {err_p}")
 
     result["ast_missing_mods"] = head_missing_mods
     result["api_removed_crates"] = removed_crates
@@ -333,9 +349,12 @@ def classify_sibling(
     elif git_drift == "on-pin":
         result["compat_class"] = "on-pin-clean"
         result["recommended_action"] = "keep-pin"
-    else:
+    elif git_drift == "fast-forward" and pin_reachable and ok_p:
         result["compat_class"] = "fast-forward-compatible"
         result["recommended_action"] = "safe-advance"
+    else:
+        result["compat_class"] = "diverged"
+        result["recommended_action"] = "route-via-worker" if fid == "FD-FSIM" else "open-upstream-fd-bead"
 
     return result
 
@@ -366,6 +385,7 @@ def scan_lockfile(repo_root: Path, scratch_root: Path) -> Dict[str, object]:
         "fast-forward-compatible": 0,
         "api-breaking": 0,
         "lock-conflicting": 0,
+        "diverged": 0,
         "missing": 0,
     }
     for row in lock_doc.get("foundation", []):
@@ -431,7 +451,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(
             f"canary_drift ({report['sibling_count']} siblings, target={report['target_toolchain']}): "
             f"on-pin={c['on-pin-clean']} ff-ok={c['fast-forward-compatible']} "
-            f"api-breaking={c['api-breaking']} lock-conflicting={c['lock-conflicting']} missing={c['missing']}"
+            f"api-breaking={c['api-breaking']} lock-conflicting={c['lock-conflicting']} "
+            f"diverged={c['diverged']} missing={c['missing']}"
         )
     return 0
 

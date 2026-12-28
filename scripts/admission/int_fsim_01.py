@@ -60,7 +60,11 @@ def crate_of(pid):
         return "?"
     if not argv:
         return "?"
-    return argv[argv.index("--crate-name") + 1] if "--crate-name" in argv else Path(argv[0]).name
+    if "--crate-name" in argv:
+        idx = argv.index("--crate-name")
+        if idx + 1 < len(argv):
+            return argv[idx + 1]
+    return Path(argv[0]).name
 
 
 def tree_rss_darwin(group):
@@ -125,6 +129,7 @@ class Worker:
             child = subprocess.Popen(
                 argv, cwd=cwd or self.core, env=full, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True
             )
+            killed = False
             while True:
                 pid, status, usage = os.wait4(child.pid, os.WNOHANG)
                 if pid:
@@ -133,8 +138,12 @@ class Worker:
                 peak = max(peak, total)
                 if largest > top:
                     top, top_crate = largest, crate_of(owner)
-                if time.monotonic() - began > timeout:
-                    os.killpg(child.pid, 9)
+                if not killed and time.monotonic() - began > timeout:
+                    killed = True
+                    try:
+                        os.killpg(child.pid, 9)
+                    except ProcessLookupError:
+                        pass
                 time.sleep(0.2)
         child.returncode = os.waitstatus_to_exitcode(status)
         largest = usage.ru_maxrss * (1 if DARWIN else 1024)  # bytes on macOS, KiB on Linux
@@ -182,6 +191,8 @@ class Worker:
 
 def closure(meta, roots):
     """FrankenSim packages reachable from `roots` over normal and build edges, as frob-fsim's test counts them."""
+    if meta is None:
+        return []
     packages = {p["id"]: p for p in meta["packages"]}
     edges = {
         n["id"]: [d["pkg"] for d in n["deps"] if any(k["kind"] in (None, "build") for k in d["dep_kinds"])]
@@ -197,9 +208,14 @@ def closure(meta, roots):
     return [packages[i] for i in seen if "/frankensim/crates/" in packages[i]["manifest_path"]]
 
 
+def _count_file_lines(path: Path) -> int:
+    with path.open("rb") as fh:
+        return sum(1 for _ in fh)
+
+
 def library_lines(packages):
     return sum(
-        sum(1 for _ in path.open("rb"))
+        _count_file_lines(path)
         for p in packages
         for path in (Path(p["manifest_path"]).parent / "src").rglob("*.rs")
     )
@@ -216,7 +232,8 @@ def worker_checks(w):
     os.utime(w.core / "crates/frob-fsim/src/lib.rs")
     w.step("touch", CHECK)
     meta = w.metadata("metadata", w.core, "--locked", "--offline")
-    admitted, default = closure(meta, ADMITTED), closure(meta, ("frob-fsim",))
+    admitted = closure(meta, ADMITTED) if meta is not None else None
+    default = closure(meta, ("frob-fsim",)) if meta is not None else None
     lock = tomllib.loads((w.core / "Cargo.lock").read_text())["package"]
     fsim = tomllib.loads((w.top / "frankensim/Cargo.lock").read_text())["package"]
     capacity = re.search(
@@ -225,10 +242,11 @@ def worker_checks(w):
     )
     w.save(
         counts={
-            "admitted_closure_crates": len(admitted),
-            "admitted_closure_lines": library_lines(admitted),
-            "default_closure_crates": len(default),
-            "default_closure_lines": library_lines(default),
+            "metadata_ok": meta is not None,
+            "admitted_closure_crates": len(admitted) if admitted is not None else None,
+            "admitted_closure_lines": library_lines(admitted) if admitted is not None else None,
+            "default_closure_crates": len(default) if default is not None else None,
+            "default_closure_lines": library_lines(default) if default is not None else None,
             "lock_packages": len(lock),
             "lock_registry": sum("source" in p for p in lock),
             "fsim_lock_packages": len(fsim),

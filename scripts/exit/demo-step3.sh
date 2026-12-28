@@ -29,6 +29,9 @@ if not args:
     sys.stderr.write("demo-step3: missing milestone\n")
     sys.exit(2)
 milestone = args[0]
+if milestone not in {f"M{n}" for n in range(9)}:
+    sys.stderr.write(f"demo-step3: invalid milestone {milestone!r} (expected M0..M8)\n")
+    sys.exit(2)
 root = Path(".")
 runs_path = None
 i = 1
@@ -70,8 +73,27 @@ if not verbs_path.is_file():
     sys.stderr.write(f"check-demo-step3: missing `{verbs_path}`\n")
     sys.exit(3)
 
-verbs_doc = tomllib.loads(verbs_path.read_text(encoding="utf-8"))
-verbs = {v["name"] for v in verbs_doc.get("verb", []) if isinstance(v, dict) and "name" in v}
+try:
+    verbs_doc = tomllib.loads(verbs_path.read_text(encoding="utf-8"))
+except Exception as exc:
+    sys.stderr.write(f"check-demo-step3: invalid TOML in `{verbs_path}`: {exc}\n")
+    sys.exit(3)
+
+if verbs_doc.get("schema") != "frob.verbs/1":
+    sys.stderr.write(
+        f"check-demo-step3: unexpected schema in `{verbs_path}`: {verbs_doc.get('schema')!r}\n"
+    )
+    sys.exit(3)
+raw_verbs = verbs_doc.get("verb")
+if not isinstance(raw_verbs, list) or not raw_verbs:
+    sys.stderr.write(f"check-demo-step3: `{verbs_path}` must declare at least one [[verb]] entry\n")
+    sys.exit(3)
+verbs = set()
+for v_idx, v in enumerate(raw_verbs):
+    if not isinstance(v, dict) or not isinstance(v.get("name"), str) or not v["name"].strip():
+        sys.stderr.write(f"check-demo-step3: `{verbs_path}` verb[{v_idx}] missing valid string `name`\n")
+        sys.exit(3)
+    verbs.add(v["name"].strip())
 
 def extract_verb(command: str):
     toks = command.split()
@@ -96,13 +118,24 @@ for idx, item in enumerate(items):
     if not isinstance(item, dict):
         sys.stderr.write(f"check-demo-step3: runs[{idx}] must be an object\n")
         sys.exit(3)
-    demo_id = str(item.get("demo_id", "")).strip()
-    command = str(item.get("command", "")).strip()
+    raw_demo_id = item.get("demo_id")
+    raw_command = item.get("command")
     cli_passed = item.get("cli_passed")
     mcp_reachable = item.get("mcp_reachable")
-    if not demo_id or not command or not isinstance(cli_passed, bool) or not isinstance(mcp_reachable, bool):
-        sys.stderr.write(f"check-demo-step3: runs[{idx}] missing required fields\n")
+    raw_mcp_error = item.get("mcp_error")
+    if (
+        not isinstance(raw_demo_id, str)
+        or not raw_demo_id.strip()
+        or not isinstance(raw_command, str)
+        or not raw_command.strip()
+        or not isinstance(cli_passed, bool)
+        or not isinstance(mcp_reachable, bool)
+        or (raw_mcp_error is not None and not isinstance(raw_mcp_error, str))
+    ):
+        sys.stderr.write(f"check-demo-step3: runs[{idx}] missing or invalid required fields\n")
         sys.exit(3)
+    demo_id = raw_demo_id.strip()
+    command = raw_command.strip()
     verb = extract_verb(command)
     mcp_tool = verb.replace(".", "_").replace("-", "_") if verb else ""
     if not cli_passed:
@@ -111,7 +144,7 @@ for idx, item in enumerate(items):
         blocks.append({"id": item_id, "reason": reason})
         lines.append(f"- BLOCK `{item_id}`: {reason}")
     elif verb and not mcp_reachable:
-        err_txt = str(item.get("mcp_error") or "").strip()
+        err_txt = (raw_mcp_error or "").strip()
         suffix = f" ({err_txt})" if err_txt else ""
         reason = (
             f"demo-mcp-unreachable: demonstration `{demo_id}` command `{command}` passed CLI "

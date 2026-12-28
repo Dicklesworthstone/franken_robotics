@@ -120,6 +120,9 @@ const MOBILE_FPV_PREVIEW_INTERVAL_MS = 250;
 let nextPreviewAt = 0;
 let fpvPreviewFailed = false;
 let webglContextLost = false;
+// A browser short of graphics memory may never hand a lost context back; a fresh canvas gets its own.
+const CONTEXT_RESTORE_MS = 2_000;
+let contextRebuildAt = 0, contextRebuildWaitMs = CONTEXT_RESTORE_MS;
 
 const emptyCamera = new WeightedCamera();
 const crewCameras = new CrewCameras();
@@ -1343,9 +1346,9 @@ function updateHud(now: number) {
   const robot = state.robots.find((entry) => entry.id === focal);
   const wmFresh = now - fpvSentAt < 1600 && fpvRobot === focal;
   const cameraHold = serviceCameraHold();
-  $('connection').dataset.live = String(live && !cameraHold);
+  $('connection').dataset.live = String(live && !cameraHold && !webglContextLost);
   const awaitingModel = Boolean(workerMode && opticalStream.waiting);
-  text('connection-text', failure ? 'Simulation stopped' : !live ? 'Awaiting simulation' : cameraHold === 'connection' ? modelError ? 'Shift held · BADAS unavailable' : workerStatus :
+  text('connection-text', failure ? 'Simulation stopped' : webglContextLost ? 'Restoring graphics' : !live ? 'Awaiting simulation' : cameraHold === 'connection' ? modelError ? 'Shift held · BADAS unavailable' : workerStatus :
     cameraHold === 'inference' ? 'Shift held · awaiting prediction' :
     simPaused ? 'Paused' : 'Live · SE(3)');
   if (view && fps > 0 && !failure) {
@@ -1976,11 +1979,15 @@ function rendererOptions() {
     },
     onContextLost: () => {
       webglContextLost = true;
+      contextRebuildAt = performance.now() + contextRebuildWaitMs;
+      fps = sampleRenders = sampleWallMs = sampleSimS = 0;
+      text('renderer-badge', 'Restoring graphics…');
       text('stage-status', 'Graphics context paused — restoring kitchen view…');
       $('stage-message').hidden = false;
     },
     onContextRestored: (renderer: unknown, route: string) => {
       webglContextLost = false;
+      contextRebuildWaitMs = CONTEXT_RESTORE_MS;
       fpvPreviewFailed = false;
       nextPreviewAt = 0;
       envRenderer = null;
@@ -2021,6 +2028,32 @@ function configureView() {
   $('renderer-badge').title = view.attempts.join('\n') || `Three.js r${THREE.REVISION}`;
 }
 
+/** Draw on a new canvas, from the same camera, when the browser has not restored the lost context. Failing that, try again later. */
+async function replaceLostRenderer() {
+  const position = camera.position.clone(), look = controls?.target.clone();
+  try {
+    view.dispose();
+    view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, 'webgl2', view.attempts, prepareFixtureMaterials, rendererOptions());
+    webglContextLost = false;
+    fpvReadError = null;
+    fpvPreviewFailed = false;
+    nextPreviewAt = 0;
+    needsResize = true;
+    configureView();
+    camera.position.copy(position);
+    if (look) controls?.target.copy(look);
+    controls?.update();
+    contextRebuildWaitMs = CONTEXT_RESTORE_MS;
+    $('stage-message').hidden = true;
+  } catch (error) {
+    // Chrome may refuse this page every new canvas for a while after a loss it blames on the page.
+    console.warn('Kitchen renderer could not be rebuilt yet:', error);
+    text('stage-status', 'Your browser paused 3D graphics. Retry 3D, or open the live 2D patrol.');
+    contextRebuildWaitMs = Math.min(30_000, contextRebuildWaitMs * 2);
+    contextRebuildAt = performance.now() + contextRebuildWaitMs;
+  }
+}
+
 function fatal(error: unknown) {
   const message = error instanceof Error && error.message ? error.message : String(error || 'Unexpected simulation error');
   failure = message;
@@ -2047,6 +2080,7 @@ async function renderFrame(now: number) {
 
   try {
     if (webglContextLost) {
+      if (performance.now() >= contextRebuildAt) await replaceLostRenderer();
       if (now >= nextHud) {
         nextHud = now + 200;
         updateHud(now);

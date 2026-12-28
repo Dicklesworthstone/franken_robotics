@@ -417,6 +417,15 @@ try {
     }
     return demo.getStats().tick >= from + 40 && robots.every((r: any) => driven.get(r.id).metres > 1);
   }, kStats0.tick, { timeout: 150_000, polling: 100 }).catch(() => kitchenFailure("Patrol: a robot is stuck"));
+  // A browser short of graphics memory may take the canvas's context and never give it back. The patrol goes on with a new one.
+  const tickAtLoss = await page.evaluate(() => {
+    document.querySelector<HTMLCanvasElement>("#viewport canvas")!.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext();
+    return (window as any).__KITCHEN_DEMO__.getStats().tick;
+  });
+  await page.waitForFunction((tick) => document.getElementById("stage-message")!.hidden
+    && !document.querySelector<HTMLCanvasElement>("#viewport canvas")!.getContext("webgl2")!.isContextLost()
+    && (window as any).__KITCHEN_DEMO__.getStats().tick > tick + 40, tickAtLoss, { timeout: 90_000, polling: 100 })
+    .catch(() => kitchenFailure("Patrol: the kitchen did not come back after a lost graphics context"));
   const kState1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   assert.equal(kState1.robots.length, 4);
   for (let i = 0; i < 4; i++) {

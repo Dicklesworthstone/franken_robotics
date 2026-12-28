@@ -129,7 +129,7 @@ def validate_late_review(
 
     math_round = lr_doc.get("math_round")
     coh_round = lr_doc.get("coherence_round")
-    if not isinstance(math_round, int) or not isinstance(coh_round, int) or coh_round <= math_round:
+    if type(math_round) is not int or type(coh_round) is not int or coh_round <= math_round:
         errors.append(f"invalid round numbers math_round={math_round!r}, coherence_round={coh_round!r}")
 
     canonical = parse_n00_32_mechanisms(defs_dir / "U00/N00-32.md")
@@ -184,8 +184,8 @@ def validate_late_review(
         seen_pairs.add(pair)
 
         expected_round = math_round if pass_name == "math" else coh_round
-        if round_n != expected_round:
-            errors.append(f"record[{idx}] ({mname}): round {round_n} != {expected_round}")
+        if type(round_n) is not int or round_n != expected_round:
+            errors.append(f"record[{idx}] ({mname}): round {round_n!r} != {expected_round!r}")
 
         cm = canon_by_name.get(mname)
         if cm is None:
@@ -200,7 +200,11 @@ def validate_late_review(
         if not str(rec.get("reviewer_independence", "")).strip():
             errors.append(f"record[{idx}] ({mname}): empty reviewer_independence")
 
-        if not isinstance(vr, dict) or not isinstance(vr.get("count"), int) or not isinstance(vr.get("mismatches"), int):
+        if (
+            not isinstance(vr, dict)
+            or type(vr.get("count")) is not int
+            or type(vr.get("mismatches")) is not int
+        ):
             errors.append(f"record[{idx}] ({mname}): invalid values_recomputed {vr!r}")
             continue
         rec_count = vr["count"]
@@ -299,10 +303,20 @@ def validate_late_review(
                 sev_counts[pass_name]["open"] += 1
                 if sev == "critical":
                     sev_counts[pass_name]["open_critical"] += 1
-                    targets = {f.get("bead", "")} | set(cm["beads"])
+                    raw_f_bead = f.get("bead", "")
+                    f_bead = raw_f_bead.strip() if isinstance(raw_f_bead, str) else ""
+                    if not f_bead:
+                        errors.append(
+                            f"open critical finding {fid}: missing non-empty `bead` reference"
+                        )
+                    targets = ({f_bead} if f_bead else set()) | set(cm["beads"])
                     for bk in sorted(targets):
                         bst = beads_ready.get(bk)
-                        if bst and bst["is_ready"]:
+                        if bst is None:
+                            errors.append(
+                                f"open critical finding {fid}: target bead `{bk}` not found in .beads/issues.jsonl"
+                            )
+                        elif bst["is_ready"]:
                             errors.append(
                                 f"open critical finding {fid} on ready bead `{bk}` "
                                 f"(status={bst['status']}, missing blocked-by-review)"

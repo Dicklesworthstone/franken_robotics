@@ -13,7 +13,6 @@ import unittest
 import numpy as np
 
 from export_mujoco_poses import export
-from contact_conditioning import read_groups
 
 
 ARM = """<mujoco><worldbody><body name="upper">
@@ -70,6 +69,7 @@ class PoseExportTests(unittest.TestCase):
         self.recipe["stiffness_N_per_m"]["tip"][0] = 101
         other = self.root / "other"
         self.run_export(other)
+        from contact_conditioning import read_groups
         groups = read_groups(files + sorted(other.glob("*.json")))
         self.assertEqual(len(groups), 2)
         self.assertEqual(len({key[1] for key in groups}), 1)  # identical compiled model

@@ -502,6 +502,122 @@ unit = "U00"
             )
             self.assertTrue(rep_repeat_digests["ok"], rep_repeat_digests["errors"])
 
+    def test_yaml_deps_variants_non_repo_cwd_bool_stop_rule_and_malformed_tables(self) -> None:
+        import subprocess
+        import sys
+
+        # 1. Single-quoted flow deps, block-list YAML deps, and missing frontmatter/clause in SPEC-C-01.md.
+        src_defs = REPO_ROOT / "planning/fable/beads/defs"
+        with tempfile.TemporaryDirectory(prefix="n00_30_c01_") as tmp:
+            tmp_root = Path(tmp)
+            for tag, old_s, new_s in (
+                (
+                    "single_quote",
+                    'deps: ["BD-025", "N10a-01", "STD-E2E", "STD-TEST"]',
+                    "deps: ['BD-010', 'BD-025', 'N10a-01', 'STD-E2E', 'STD-TEST']",
+                ),
+                (
+                    "block_list",
+                    'deps: ["BD-025", "N10a-01", "STD-E2E", "STD-TEST"]',
+                    "deps:\n  - BD-010\n  - BD-025\n  - N10a-01",
+                ),
+                (
+                    "missing_frontmatter",
+                    "---\n",
+                    "no-frontmatter\n",
+                ),
+            ):
+                dst_defs = tmp_root / tag
+                dst_defs.mkdir()
+                for entry in sorted(src_defs.iterdir()):
+                    if entry.name == "U10a":
+                        u_dst = dst_defs / "U10a"
+                        u_dst.mkdir()
+                        for f in sorted(entry.iterdir()):
+                            if f.name == "SPEC-C-01.md":
+                                orig = f.read_text(encoding="utf-8")
+                                mut = orig.replace(old_s, new_s, 1)
+                                self.assertNotEqual(mut, orig, tag)
+                                (u_dst / f.name).write_text(mut, encoding="utf-8")
+                            else:
+                                os.symlink(f, u_dst / f.name)
+                    else:
+                        os.symlink(entry, dst_defs / entry.name)
+                hits = check_planted_process_controls(dst_defs)
+                self.assertTrue(
+                    any(h["plant"] == "contradicted-dependency" for h in hits),
+                    f"{tag} must fail closed: {hits}",
+                )
+
+            # 2. CLI invocation from an unrelated working directory resolves repo defaults cleanly.
+            rec_cli = subprocess.run(
+                [sys.executable, "-B", str(REPO_ROOT / "tools/oracle/review_rounds/recompute.py")],
+                cwd=tmp_root,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(rec_cli.returncode, 0, rec_cli.stderr)
+            val_cli = subprocess.run(
+                [sys.executable, "-B", str(REPO_ROOT / "tools/oracle/review_rounds/validate.py"), "--skip-review-log"],
+                cwd=tmp_root,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(val_cli.returncode, 0, val_cli.stderr)
+
+            # 3. Integer stop_rule_met (0/1), wrong executed_before_round, and non-dict TOML entries fail cleanly.
+            ext_src = (REPO_ROOT / "docs/provenance/external_review.toml").read_text(encoding="utf-8")
+
+            int_stop_path = tmp_root / "int_stop.toml"
+            int_stop_path.write_text(
+                ext_src.replace("stop_rule_met = false", "stop_rule_met = 0", 1),
+                encoding="utf-8",
+            )
+            rep_int_stop = validate_external_review(
+                REPO_ROOT, external_review_toml=int_stop_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_int_stop["ok"])
+            self.assertTrue(any("stop_rule_met" in e for e in rep_int_stop["errors"]), rep_int_stop["errors"])
+
+            bad_before_path = tmp_root / "bad_before.toml"
+            bad_before_path.write_text(
+                ext_src.replace('executed_before_round = "B"', 'executed_before_round = "C"', 1),
+                encoding="utf-8",
+            )
+            rep_bad_before = validate_external_review(
+                REPO_ROOT, external_review_toml=bad_before_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_bad_before["ok"])
+            self.assertFalse(rep_bad_before["negative_control_passed"])
+
+            malformed_path = tmp_root / "malformed.toml"
+            malformed_path.write_text(
+                'schema = "frob.external_review/1"\n'
+                'reviewed_commit = "abc"\n'
+                'stop_rule_max_critical = 0\n'
+                'stop_rule_max_major = 3\n'
+                'round = ["not-a-table"]\n'
+                '[negative_control]\n'
+                'executed_before_round = "B"\n'
+                'independence_statement = "authored by X; wrote none"\n'
+                'planted_count = 3\n'
+                'caught_count = 3\n'
+                'required_min_caught = 2\n'
+                'passed = true\n'
+                'plant = ["bad"]\n',
+                encoding="utf-8",
+            )
+            rep_malformed = validate_external_review(
+                REPO_ROOT, external_review_toml=malformed_path, check_digests=False, check_review_log=False
+            )
+            self.assertFalse(rep_malformed["ok"])
+            self.assertFalse(rep_malformed["negative_control_passed"])
+            self.assertTrue(any("entry must be a table" in e for e in rep_malformed["errors"]), rep_malformed["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

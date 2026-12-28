@@ -102,6 +102,7 @@ class ShadowAuditTests(unittest.TestCase):
             '[[gate.part]]\n'
             'milestone = "M0"\n'
             'status = "pass"\n'
+            'recorded = { date = "2026-12-28", session = "sess-audit-99", implemented_by = "sess-impl-42" }\n'
             '[[gate.part]]\n'
             'milestone = "M2"\n'
             'status = "not-run"\n',
@@ -202,6 +203,112 @@ class ShadowAuditTests(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertEqual(res["gates_pass"], 0)
         self.assertTrue(any("failing-m0-gates" in e for e in res["errors"]), res["errors"])
+
+    def test_m0_certified_rejects_incomplete_and_self_certified_gates(self) -> None:
+        nonempty_ch = self.tmp / "ch2.ndjson"
+        nonempty_ch.write_text('{"control":"NC-0001","outcome":"caught"}\n', encoding="utf-8")
+
+        # 1 passing + 1 not-run M0 gate MUST fail require_certified_m0.
+        partial = self.tmp / "gates_partial.toml"
+        partial.write_text(
+            '[[gate]]\n'
+            'id = "GATE-OK"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "pass"\n'
+            'recorded = { date = "2026-12-28", session = "sess-audit", implemented_by = "sess-impl" }\n'
+            '[[gate]]\n'
+            'id = "GATE-PENDING"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "not-run"\n',
+            encoding="utf-8",
+        )
+        res_partial = shadow_audit.run_shadow_audit(
+            self.repo_root,
+            control_history_path=nonempty_ch,
+            gates_toml_path=partial,
+            require_certified_m0=True,
+        )
+        self.assertFalse(res_partial["ok"])
+        self.assertEqual(res_partial["m0_gates_total"], 2)
+        self.assertEqual(res_partial["m0_gates_unpassed"], 1)
+        self.assertTrue(any("incomplete-m0-gates" in e for e in res_partial["errors"]), res_partial["errors"])
+
+        # Self-certified passing M0 gate (session == implemented_by) MUST fail require_certified_m0.
+        self_cert = self.tmp / "gates_self_cert.toml"
+        self_cert.write_text(
+            '[[gate]]\n'
+            'id = "GATE-SELF"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "pass"\n'
+            'recorded = { date = "2026-12-28", session = "sess-same", implemented_by = "sess-same" }\n',
+            encoding="utf-8",
+        )
+        res_self = shadow_audit.run_shadow_audit(
+            self.repo_root,
+            control_history_path=nonempty_ch,
+            gates_toml_path=self_cert,
+            require_certified_m0=True,
+        )
+        self.assertFalse(res_self["ok"])
+        self.assertTrue(any("self-certified-m0-gates" in e for e in res_self["errors"]), res_self["errors"])
+
+        # Missing recorded metadata on a passing M0 gate MUST also fail require_certified_m0.
+        missing_rec = self.tmp / "gates_missing_rec.toml"
+        missing_rec.write_text(
+            '[[gate]]\n'
+            'id = "GATE-UNREC"\n'
+            '[[gate.part]]\n'
+            'milestone = "M0"\n'
+            'status = "pass"\n',
+            encoding="utf-8",
+        )
+        res_unrec = shadow_audit.run_shadow_audit(
+            self.repo_root,
+            control_history_path=nonempty_ch,
+            gates_toml_path=missing_rec,
+            require_certified_m0=True,
+        )
+        self.assertFalse(res_unrec["ok"])
+        self.assertTrue(any("self-certified-m0-gates" in e for e in res_unrec["errors"]), res_unrec["errors"])
+
+    def test_check_owners_catches_arbitrary_name_and_stubs_catch_spaced_multiline_macros(self) -> None:
+        asm = (self.repo_root / "crates/xtask/src/assembly.rs").read_text(encoding="utf-8")
+        mutated = asm.replace(
+            '("check-stack", stack::verify::OWNED_RULES),',
+            '("check-stack", stack::verify::OWNED_RULES),\n    ("extra_owner", &[]),',
+            1,
+        )
+        bad_asm = self.tmp / "assembly_nonprefix.rs"
+        bad_asm.write_text(mutated, encoding="utf-8")
+        ok, owners = shadow_audit.check_exact_six_owners(bad_asm)
+        self.assertFalse(ok)
+        self.assertIn("extra_owner", owners)
+
+        # Commented-out 7th entry and a char literal `'"'` before CHECK_OWNERS must NOT cause false positives.
+        commented = (
+            "const _QUOTE: char = '\"';\n"
+            + asm.replace(
+                '("check-stack", stack::verify::OWNED_RULES),',
+                '("check-stack", stack::verify::OWNED_RULES),\n    // ("check-fake", &[]),',
+                1,
+            )
+        )
+        ok_asm = self.tmp / "assembly_commented.rs"
+        ok_asm.write_text(commented, encoding="utf-8")
+        ok2, owners2 = shadow_audit.check_exact_six_owners(ok_asm)
+        self.assertTrue(ok2, owners2)
+
+        for fname, content, expected in (
+            ("spaced_bang.rs", "pub fn f() {\n    todo ! ()\n}\n", ["spaced_bang.rs:2"]),
+            ("comment_bang.rs", "pub fn f() {\n    todo/**/!()\n}\n", ["comment_bang.rs:2"]),
+            ("multiline_bang.rs", "pub fn f() {\n    unimplemented!\n    ()\n}\n", ["multiline_bang.rs:2"]),
+        ):
+            p = self.tmp / fname
+            p.write_text(content, encoding="utf-8")
+            self.assertEqual(shadow_audit.scan_live_stubs(p), expected, fname)
 
 
 if __name__ == "__main__":

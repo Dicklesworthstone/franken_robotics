@@ -376,11 +376,49 @@ def check_planted_process_controls(defs_root: Path) -> list[dict[str, Any]]:
         })
     else:
         txt = c01_path.read_text(encoding="utf-8")
-        fm = re.match(r"^---\n(.*?)\n---\n", txt, re.S)
-        if fm:
-            deps_m = re.search(r"^deps:\s*\[([^\]]*)\]", fm.group(1), re.M)
-            deps = [x.strip().strip('"') for x in deps_m.group(1).split(",") if x.strip()] if deps_m else []
-            if "BD-010" in deps and "does not depend on BD-010" in txt:
+        fm = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", txt, re.S)
+        if not fm:
+            hits.append({
+                "plant": "contradicted-dependency",
+                "file": "U10a/SPEC-C-01.md",
+                "detail": "YAML frontmatter missing in SPEC-C-01.md",
+            })
+        else:
+            fm_body = fm.group(1)
+            deps: list[str] | None = None
+            deps_flow = re.search(r"^deps:\s*\[([^\]]*)\]", fm_body, re.M)
+            if deps_flow:
+                deps = [
+                    x.strip().strip('"').strip("'")
+                    for x in deps_flow.group(1).split(",")
+                    if x.strip()
+                ]
+            else:
+                deps_block = re.search(
+                    r"^deps:\s*(?:#[^\n]*)?\n((?:[ \t]+-[ \t]+[^\n]+\n?)*)",
+                    fm_body,
+                    re.M,
+                )
+                if deps_block:
+                    deps = []
+                    for line in deps_block.group(1).splitlines():
+                        item = re.sub(r"^[ \t]+-[ \t]+", "", line)
+                        item = re.sub(r"\s+#.*$", "", item).strip().strip('"').strip("'")
+                        if item:
+                            deps.append(item)
+            if deps is None:
+                hits.append({
+                    "plant": "contradicted-dependency",
+                    "file": "U10a/SPEC-C-01.md",
+                    "detail": "frontmatter `deps` field missing or unreadable in SPEC-C-01.md",
+                })
+            elif "does not depend on BD-010" not in txt:
+                hits.append({
+                    "plant": "contradicted-dependency",
+                    "file": "U10a/SPEC-C-01.md",
+                    "detail": "Scope non-dependency clause `does not depend on BD-010` missing",
+                })
+            elif "BD-010" in deps:
                 hits.append({
                     "plant": "contradicted-dependency",
                     "file": "U10a/SPEC-C-01.md",
@@ -412,7 +450,11 @@ def run_all(defs_root: Path) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="N00-30 deterministic recomputation oracle")
-    ap.add_argument("--defs-root", type=Path, default=Path("planning/fable/beads/defs"))
+    ap.add_argument(
+        "--defs-root",
+        type=Path,
+        default=Path(__file__).resolve().parents[3] / "planning/fable/beads/defs",
+    )
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     report = run_all(args.defs_root)

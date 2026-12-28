@@ -287,6 +287,55 @@ class DecisionPacketUnitTests(unittest.TestCase):
             parsed = json.loads(res.stdout)
             self.assertEqual([r["id"] for r in parsed["celf_batch"]], ["frob-n37-31"])
 
+    def test_envelope_and_c14_audit_negative_controls(self) -> None:
+        base_env = (
+            'schema = "frob.compute_envelope/1"\n'
+            'in_force = "E0"\n'
+            '[class.E0]\nstate = "approved"\n'
+            '[class.E3]\nstate = "proposed"\n'
+        )
+        valid_ref = (
+            '[[refusal]]\ncode = "FROB-REF-701"\n'
+            '[[refusal]]\ncode = "FROB-REF-704"\nrelated = ["FROB-REF-761"]\n'
+            '[[refusal]]\ncode = "FROB-REF-761"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reg = root / "registries"
+            reg.mkdir()
+
+            # 1. Missing [[refusal]] FROB-REF-761 even when mentioned in related=[] must fail.
+            (reg / "compute_envelope.toml").write_text(base_env, encoding="utf-8")
+            (reg / "refusals.toml").write_text(
+                '[[refusal]]\ncode = "FROB-REF-701"\n'
+                '[[refusal]]\ncode = "FROB-REF-704"\nrelated = ["FROB-REF-761"]\n',
+                encoding="utf-8",
+            )
+            a1 = audit_compute_envelope_and_c14(root)
+            self.assertFalse(a1["ok"])
+            self.assertTrue(any("FROB-REF-761" in f for f in a1["findings"]), a1["findings"])
+
+            # 2. status="amended" with empty approved_by must fail.
+            (reg / "refusals.toml").write_text(valid_ref, encoding="utf-8")
+            (reg / "compute_envelope.toml").write_text(
+                base_env
+                + '[[request]]\nid = "R15"\nclass = "E1"\nstatus = "amended"\n'
+                'approved_by = ""\nnot_approved_fallback = "hold"\n',
+                encoding="utf-8",
+            )
+            a2 = audit_compute_envelope_and_c14(root)
+            self.assertFalse(a2["ok"])
+            self.assertTrue(any("amended without approved_by" in f for f in a2["findings"]), a2["findings"])
+
+            # 3. in_force="E3" while [class.E3] is proposed must fail.
+            (reg / "compute_envelope.toml").write_text(
+                base_env.replace('in_force = "E0"', 'in_force = "E3"'),
+                encoding="utf-8",
+            )
+            a3 = audit_compute_envelope_and_c14(root)
+            self.assertFalse(a3["ok"])
+            self.assertTrue(any("is not approved" in f for f in a3["findings"]), a3["findings"])
+
 
 if __name__ == "__main__":
     unittest.main()

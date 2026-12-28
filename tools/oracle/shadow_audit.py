@@ -195,7 +195,7 @@ SHADOW_SPECS: List[Dict[str, object]] = [
     },
 ]
 
-STUB_MACRO_RE = re.compile(r"\b(?:todo|unimplemented)!\s*[\(\[\{]")
+STUB_MACRO_RE = re.compile(r"\b(?:todo|unimplemented)\s*!\s*[\(\[\{]")
 
 
 def _strip_rust_comments_and_strings(src: str) -> List[Tuple[int, str]]:
@@ -314,14 +314,117 @@ def _strip_rust_comments_and_strings(src: str) -> List[Tuple[int, str]]:
     return lines
 
 
+def _strip_rust_comments_only(src: str) -> str:
+    """Strip Rust line and nested block comments while keeping string/char literals intact."""
+    out: List[str] = []
+    i = 0
+    n = len(src)
+    block_depth = 0
+    in_line_comment = False
+    in_string = False
+    raw_hashes: Optional[int] = None
+
+    while i < n:
+        ch = src[i]
+        if ch == "\n":
+            out.append("\n")
+            in_line_comment = False
+            i += 1
+            continue
+        if in_line_comment:
+            i += 1
+            continue
+        if block_depth > 0:
+            if src[i : i + 2] == "/*":
+                block_depth += 1
+                i += 2
+            elif src[i : i + 2] == "*/":
+                block_depth -= 1
+                out.append(" ")
+                i += 2
+            else:
+                i += 1
+            continue
+        if raw_hashes is not None:
+            out.append(ch)
+            if ch == '"' and src[i + 1 : i + 1 + raw_hashes] == "#" * raw_hashes:
+                out.append("#" * raw_hashes)
+                i += 1 + raw_hashes
+                raw_hashes = None
+            else:
+                i += 1
+            continue
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                out.append(src[i : i + 2])
+                i += 2
+            elif ch == '"':
+                out.append(ch)
+                in_string = False
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+            continue
+        if src[i : i + 2] == "//":
+            in_line_comment = True
+            i += 2
+            continue
+        if src[i : i + 2] == "/*":
+            block_depth = 1
+            i += 2
+            continue
+        if ch in ("r", "b", "c") and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+            j = i
+            if ch in ("b", "c") and j + 1 < n and src[j + 1] == "r":
+                j += 1
+            if src[j] == "r":
+                k = j + 1
+                while k < n and src[k] == "#":
+                    k += 1
+                if k < n and src[k] == '"':
+                    raw_hashes = k - (j + 1)
+                    out.append(src[i : k + 1])
+                    i = k + 1
+                    continue
+            elif ch in ("b", "c") and i + 1 < n and src[i + 1] == '"':
+                in_string = True
+                out.append(src[i : i + 2])
+                i += 2
+                continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "'" and i + 1 < n:
+            if src[i + 1] == "\\":
+                end = src.find("'", i + 3)
+                if end != -1 and "\n" not in src[i + 1 : end]:
+                    out.append(src[i : end + 1])
+                    i = end + 1
+                    continue
+            elif i + 2 < n and src[i + 2] == "'" and src[i + 1] != "\n":
+                out.append(src[i : i + 3])
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def scan_live_stubs(rs_path: Path) -> List[str]:
     """Scan a Rust source file for real `todo!()` / `unimplemented!()` outside comments and quotes."""
     hits: List[str] = []
     if not rs_path.is_file():
         return hits
     src = rs_path.read_text(encoding="utf-8", errors="replace")
-    for lineno, code in _strip_rust_comments_and_strings(src):
-        if STUB_MACRO_RE.search(code):
+    cleaned = "\n".join(code for _, code in _strip_rust_comments_and_strings(src))
+    seen_lines = set()
+    for match in STUB_MACRO_RE.finditer(cleaned):
+        lineno = cleaned.count("\n", 0, match.start()) + 1
+        if lineno not in seen_lines:
+            seen_lines.add(lineno)
             hits.append(f"{rs_path.name}:{lineno}")
     return hits
 
@@ -329,11 +432,11 @@ def scan_live_stubs(rs_path: Path) -> List[str]:
 def check_exact_six_owners(assembly_rs: Path) -> Tuple[bool, List[str]]:
     if not assembly_rs.is_file():
         return False, []
-    src = assembly_rs.read_text(encoding="utf-8")
+    src = _strip_rust_comments_only(assembly_rs.read_text(encoding="utf-8"))
     m = re.search(r"pub const CHECK_OWNERS:.*?=\s*&\[(.*?)\];", src, re.S)
     if not m:
         return False, []
-    names = re.findall(r'\("(check-[a-z-]+)",', m.group(1))
+    names = re.findall(r'\(\s*"([^"]+)"\s*,', m.group(1))
     expected = [
         "check-layers",
         "check-deps",
@@ -499,35 +602,72 @@ def run_shadow_audit(
     if ch_file.is_file() and ch_bytes > 0:
         ch_lines = sum(1 for ln in ch_file.read_text(encoding="utf-8").splitlines() if ln.strip())
 
+    def _check_recorded_independence(gate_id: str, entry: Dict[str, object]) -> Optional[str]:
+        rec = entry.get("recorded")
+        if not isinstance(rec, dict):
+            return f"{gate_id}: missing recorded metadata (Convention 18)"
+        sess = str(rec.get("session") or "").strip()
+        impl_raw = rec.get("implemented_by")
+        if isinstance(impl_raw, list):
+            impls = [str(x).strip() for x in impl_raw if str(x).strip()]
+        else:
+            s = str(impl_raw or "").strip()
+            impls = [s] if s else []
+        if not impls:
+            return f"{gate_id}: self-certified-gate-refused: empty implemented_by"
+        ok_rec, msg_rec = verify_independent_gate_record(sess, impls)
+        if not ok_rec:
+            return f"{gate_id}: {msg_rec}"
+        return None
+
     gate_pass_count = 0
+    m0_gate_total = 0
     m0_gate_pass_count = 0
     m0_gate_fail_count = 0
+    m0_gate_unpassed_count = 0
+    m0_self_cert_violations: List[str] = []
     gate_total = 0
     if gates_file.is_file():
         gdoc = tomllib.loads(gates_file.read_text(encoding="utf-8"))
         for g in gdoc.get("gate", []):
             gate_total += 1
+            gid = str(g.get("id", f"gate#{gate_total}"))
             parts = g.get("part")
             if isinstance(parts, list) and parts:
                 part_dicts = [p for p in parts if isinstance(p, dict)]
                 m0_parts = [p for p in part_dicts if p.get("milestone") == "M0"]
                 if m0_parts:
+                    m0_gate_total += 1
                     if any(p.get("status") == "fail" for p in m0_parts):
                         m0_gate_fail_count += 1
                     elif all(p.get("status") == "pass" for p in m0_parts):
                         gate_pass_count += 1
                         m0_gate_pass_count += 1
+                        for p in m0_parts:
+                            vio = _check_recorded_independence(gid, p)
+                            if vio is not None:
+                                m0_self_cert_violations.append(vio)
+                    else:
+                        m0_gate_unpassed_count += 1
                 elif part_dicts and all(p.get("status") == "pass" for p in part_dicts):
                     gate_pass_count += 1
             else:
                 st = g.get("status")
                 ms = g.get("milestone", "M0")
-                if st == "pass":
-                    gate_pass_count += 1
-                    if ms == "M0":
+                if ms == "M0":
+                    m0_gate_total += 1
+                    if st == "pass":
+                        gate_pass_count += 1
                         m0_gate_pass_count += 1
-                elif st == "fail" and ms == "M0":
-                    m0_gate_fail_count += 1
+                        vio = _check_recorded_independence(gid, g)
+                        if vio is not None:
+                            m0_self_cert_violations.append(vio)
+                    elif st == "fail":
+                        m0_gate_fail_count += 1
+                    else:
+                        m0_gate_unpassed_count += 1
+                elif st == "pass":
+                    gate_pass_count += 1
 
     errors: List[str] = []
     if not owners_ok:
@@ -541,6 +681,12 @@ def run_shadow_audit(
             errors.append(f"failing-m0-gates: registries/gates.toml has {m0_gate_fail_count} failing M0 gate(s)")
         if m0_gate_pass_count == 0:
             errors.append("zero-passing-gates: registries/gates.toml has 0 pass verdicts")
+        if m0_gate_unpassed_count > 0:
+            errors.append(
+                f"incomplete-m0-gates: registries/gates.toml has {m0_gate_unpassed_count}/{m0_gate_total} non-passing M0 gate(s)"
+            )
+        if m0_self_cert_violations:
+            errors.append(f"self-certified-m0-gates: {m0_self_cert_violations}")
 
     digest_input = json.dumps(dossier, sort_keys=True, separators=(",", ":")).encode("utf-8")
     dossier_sha256 = hashlib.sha256(digest_input).hexdigest()
@@ -559,6 +705,10 @@ def run_shadow_audit(
         "control_history_records": ch_lines,
         "gates_total": gate_total,
         "gates_pass": gate_pass_count,
+        "m0_gates_total": m0_gate_total,
+        "m0_gates_pass": m0_gate_pass_count,
+        "m0_gates_fail": m0_gate_fail_count,
+        "m0_gates_unpassed": m0_gate_unpassed_count,
         "dossier_sha256": dossier_sha256,
         "beads": dossier,
     }

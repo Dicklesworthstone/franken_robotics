@@ -206,6 +206,50 @@ class LateReviewOracleTests(unittest.TestCase):
                 rep["errors"],
             )
 
+    def test_bool_as_int_and_unknown_or_empty_open_critical_bead_fail_closed(self) -> None:
+        lr_src = (REPO_ROOT / "docs/provenance/late_review.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="n00_32_strict_") as td:
+            tmp_root = Path(td)
+
+            # 1. Booleans masquerading as integers in math_round or values_recomputed must be rejected.
+            bool_round = lr_src.replace("math_round = 19", "math_round = true", 1)
+            self.assertNotEqual(bool_round, lr_src)
+            p1 = tmp_root / "bool_round.toml"
+            p1.write_text(bool_round, encoding="utf-8")
+            rep1 = validate_late_review(REPO_ROOT, late_review_toml=p1)
+            self.assertFalse(rep1["ok"])
+            self.assertTrue(any("invalid round numbers" in e for e in rep1["errors"]), rep1["errors"])
+
+            bool_vr = lr_src.replace("mismatches = 0", "mismatches = false", 1)
+            self.assertNotEqual(bool_vr, lr_src)
+            p2 = tmp_root / "bool_vr.toml"
+            p2.write_text(bool_vr, encoding="utf-8")
+            rep2 = validate_late_review(REPO_ROOT, late_review_toml=p2)
+            self.assertFalse(rep2["ok"])
+            self.assertTrue(any("invalid values_recomputed" in e for e in rep2["errors"]), rep2["errors"])
+
+            # 2. Open critical finding with unknown or empty `bead` must fail closed instead of skipping check.
+            unknown_bead = lr_src.replace('bead = "N29b-20"', 'bead = "N99-DOES-NOT-EXIST"', 1)
+            self.assertNotEqual(unknown_bead, lr_src)
+            p3 = tmp_root / "unknown_bead.toml"
+            p3.write_text(unknown_bead, encoding="utf-8")
+            rep3 = validate_late_review(REPO_ROOT, late_review_toml=p3)
+            self.assertFalse(rep3["ok"])
+            self.assertTrue(
+                any("not found in .beads/issues.jsonl" in e and "N99-DOES-NOT-EXIST" in e for e in rep3["errors"]),
+                rep3["errors"],
+            )
+
+            empty_bead = lr_src.replace('bead = "N29b-20"', 'bead = ""', 1)
+            p4 = tmp_root / "empty_bead.toml"
+            p4.write_text(empty_bead, encoding="utf-8")
+            rep4 = validate_late_review(REPO_ROOT, late_review_toml=p4)
+            self.assertFalse(rep4["ok"])
+            self.assertTrue(
+                any("missing non-empty `bead` reference" in e for e in rep4["errors"]),
+                rep4["errors"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

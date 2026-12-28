@@ -324,6 +324,79 @@ class ClaimAuditArithmeticTests(unittest.TestCase):
             self.assertEqual(round_n, 42)
             self.assertEqual(errs, [])
 
+    def test_review_log_prefers_by_attribution_word_boundary_int_n_and_non_dict_survey(self) -> None:
+        from tools.oracle.audit_claims.validate import (
+            _extract_within_factor_10,
+            validate_review_log_round,
+        )
+
+        # 1. Later round that only mentions N00-31 in `examined` must not hijack the `by = "... N00-31 ..."` round.
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = {
+                "confirmed": 10,
+                "partially-supported": 3,
+                "hypothesis-grade": 3,
+                "rejected": 1,
+                "non-material": 1,
+            }
+            rl = Path(tmp) / "review_log.toml"
+            rl.write_text(
+                '[[round]]\n'
+                'n = 17\n'
+                'by = "independent audit (N00-31)"\n'
+                'examined = "18 MOR claims"\n'
+                'findings = "10 confirmed, 3 partially-supported, 3 hypothesis-grade, 1 rejected, 1 non-material"\n'
+                '[[round]]\n'
+                'n = 99\n'
+                'by = "later meta-review"\n'
+                'examined = "cross-check of N00-31 and N00-32"\n'
+                'findings = "0 critical, 0 major, 0 minor"\n',
+                encoding="utf-8",
+            )
+            round_n, errs = validate_review_log_round(rl, expected)
+            self.assertEqual(round_n, 17)
+            self.assertEqual(errs, [])
+
+            # 2. Trailing word boundary prevents "10 confirmedly" from matching "confirmed".
+            rl_word = Path(tmp) / "review_log_word.toml"
+            rl_word.write_text(
+                '[[round]]\n'
+                'n = 17\n'
+                'by = "N00-31"\n'
+                'findings = "10 confirmedly, 3 partially-supported, 3 hypothesis-grade, 1 rejected, 1 non-material"\n',
+                encoding="utf-8",
+            )
+            _, errs_word = validate_review_log_round(rl_word, expected)
+            self.assertTrue(any("confirmed" in e for e in errs_word), errs_word)
+
+            # 3. Non-integer `n` (boolean or string) fails cleanly without ValueError/KeyError.
+            rl_bad_n = Path(tmp) / "review_log_bad_n.toml"
+            rl_bad_n.write_text(
+                '[[round]]\n'
+                'n = true\n'
+                'by = "N00-31"\n'
+                'findings = "10 confirmed, 3 partially-supported, 3 hypothesis-grade, 1 rejected, 1 non-material"\n',
+                encoding="utf-8",
+            )
+            bad_n, errs_bad_n = validate_review_log_round(rl_bad_n, expected)
+            self.assertIsNone(bad_n)
+            self.assertTrue(any("non-integer" in e for e in errs_bad_n), errs_bad_n)
+
+        # 4. Non-dict `survey["raw"]` must not crash `_extract_within_factor_10`.
+        self.assertIsNone(
+            _extract_within_factor_10({"surveys": [{"raw": "not-a-dict", "scaled": []}]})
+        )
+        self.assertIs(
+            _extract_within_factor_10(
+                {
+                    "surveys": [
+                        {"raw": "not-a-dict", "scaled": {"row20_comparison": {"within_factor_10": True}}}
+                    ]
+                }
+            ),
+            True,
+        )
+
 
 # Direct aliases matching the exact unit test names cited in N00-31's test plan.
 c053_scene_bytes = ClaimAuditArithmeticTests.test_c053_scene_bytes

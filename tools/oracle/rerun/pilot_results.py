@@ -155,8 +155,9 @@ def main():
     else:
         data = archive_row(args.row, source, args.seed, args.power_log)
     doc = result(args.row, args.seed, data, args.commands, args.registry, site)
-    with args.out.open("x") as stream:
-        json.dump(doc, stream, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    payload = json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    with args.out.open("x", encoding="utf-8") as stream:
+        stream.write(payload)
     print(args.row, digest(args.out), json.dumps(doc["values"]))
 
 

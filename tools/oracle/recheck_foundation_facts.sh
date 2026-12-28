@@ -9,6 +9,25 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 
+abs_path() {
+  local p="$1"
+  case "$p" in
+    ""|/*) printf '%s' "$p"; return 0 ;;
+  esac
+  if [ -d "$p" ]; then
+    (cd "$p" && pwd -P)
+  else
+    local d b
+    d="$(dirname "$p")"
+    b="$(basename "$p")"
+    if [ -d "$d" ]; then
+      printf '%s/%s' "$(cd "$d" && pwd -P)" "$b"
+    else
+      printf '%s/%s' "$(pwd -P)" "$p"
+    fi
+  fi
+}
+
 LOCK_PATH="${REPO_ROOT}/franken-stack.lock"
 REGISTRY_PATH=""
 RECEIPT_PATH=""
@@ -67,11 +86,19 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+LOCK_PATH="$(abs_path "${LOCK_PATH}")"
+[ -z "${REGISTRY_PATH}" ] || REGISTRY_PATH="$(abs_path "${REGISTRY_PATH}")"
+[ -z "${RECEIPT_PATH}" ] || RECEIPT_PATH="$(abs_path "${RECEIPT_PATH}")"
+[ -z "${ADMISSIONS_DIR}" ] || ADMISSIONS_DIR="$(abs_path "${ADMISSIONS_DIR}")"
+
 COMMIT_TAG="$(git --no-optional-locks -C "${REPO_ROOT}" rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')"
 if [ -z "${OUT_PATH}" ]; then
   OUT_PATH="${REPO_ROOT}/target/foundation_facts/${COMMIT_TAG}.json"
+else
+  OUT_PATH="$(abs_path "${OUT_PATH}")"
 fi
-mkdir -p "$(dirname "${OUT_PATH}")"
+OUT_DIR="$(dirname "${OUT_PATH}")"
+mkdir -p "${OUT_DIR}"
 
 PROBE_ARGS=(report --sheet "${SHEET}" --lock "${LOCK_PATH}")
 if [ -n "${REGISTRY_PATH}" ]; then
@@ -84,11 +111,19 @@ if [ -n "${ADMISSIONS_DIR}" ]; then
   PROBE_ARGS=("${PROBE_ARGS[@]}" --admissions-dir "${ADMISSIONS_DIR}")
 fi
 
+TMP_OUT="$(mktemp "${TMPDIR:-/tmp}/recheck_foundation_facts.XXXXXXXX")"
 if [ -n "${FROB_SIBLING_FACTS_BIN:-}" ]; then
-  "${FROB_SIBLING_FACTS_BIN}" "${PROBE_ARGS[@]}" > "${OUT_PATH}"
+  PROBE_BIN="${FROB_SIBLING_FACTS_BIN}"
+  case "${PROBE_BIN}" in
+    */*) PROBE_BIN="$(abs_path "${PROBE_BIN}")" ;;
+  esac
+  "${PROBE_BIN}" "${PROBE_ARGS[@]}" > "${TMP_OUT}"
 else
-  (cd "${REPO_ROOT}" && cargo run -q -p frob-conformance --example sibling_facts -- "${PROBE_ARGS[@]}") > "${OUT_PATH}"
+  (cd "${REPO_ROOT}" && cargo run -q -p frob-conformance --example sibling_facts -- "${PROBE_ARGS[@]}") > "${TMP_OUT}"
 fi
+STAGE_OUT="${OUT_DIR}/.$(basename "${OUT_PATH}").tmp.$$"
+cp "${TMP_OUT}" "${STAGE_OUT}"
+mv "${STAGE_OUT}" "${OUT_PATH}"
 
 if [ "${JSON_ONLY}" = "1" ]; then
   cat "${OUT_PATH}"

@@ -349,8 +349,9 @@ def main():
     folder = unpack(data, args.revision, args.target)
     report = DRIVERS[args.driver](folder)
     report.update(archive_revision=args.revision, archive_digest="sha256:" + REVISIONS[args.revision][1])
-    with args.out.open("x") as stream:
-        json.dump(report, stream, sort_keys=True, allow_nan=False)
+    payload = json.dumps(report, sort_keys=True, allow_nan=False)
+    with args.out.open("x", encoding="utf-8") as stream:
+        stream.write(payload)
     print(args.revision, report["archive_digest"], args.driver, report.get("values", {}))
 
 

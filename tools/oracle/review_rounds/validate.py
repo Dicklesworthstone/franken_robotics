@@ -164,11 +164,15 @@ def validate_external_review(
         caught_count = nc.get("caught_count", 0)
         req_min = nc.get("required_min_caught", 2)
         plants = nc.get("plant", [])
-        if nc.get("executed_before_round") != "B":
+        nc_before_ok = nc.get("executed_before_round") == "B"
+        if not nc_before_ok:
             errors.append("negative_control.executed_before_round must be 'B'")
-        if not _independence_ok(str(nc.get("independence_statement", ""))):
+        nc_indep_ok = _independence_ok(str(nc.get("independence_statement", "")))
+        if not nc_indep_ok:
             errors.append("negative_control.independence_statement missing author or non-authorship clause")
-        if (
+        if not isinstance(plants, list) or not all(isinstance(p, dict) for p in plants):
+            errors.append("negative_control.plant must be a list of tables")
+        elif (
             type(planted_count) is not int
             or type(caught_count) is not int
             or type(req_min) is not int
@@ -185,10 +189,21 @@ def validate_external_review(
             effective_min = max(2, req_min)
             if caught_count < effective_min or req_min < 2 or not (nc.get("passed") is True):
                 errors.append(f"pre-Round-B negative control failed: caught {caught_count} < required {effective_min}")
-            elif actual_caught == caught_count and len(plants) == planted_count and planted_count >= 3:
+            elif (
+                nc_before_ok
+                and nc_indep_ok
+                and actual_caught == caught_count
+                and len(plants) == planted_count
+                and planted_count >= 3
+            ):
                 nc_passed = True
 
-    rounds = doc.get("round", [])
+    rounds_raw = doc.get("round", [])
+    if not isinstance(rounds_raw, list):
+        errors.append("`round` must be a list of tables")
+        rounds: list[Any] = []
+    else:
+        rounds = rounds_raw
     last_idx_by_code: dict[str, int] = {}
     for idx, rnd in enumerate(rounds):
         if isinstance(rnd, dict):
@@ -200,8 +215,10 @@ def validate_external_review(
         all_mat_paths = [
             str(mat.get("path", "")).strip()
             for idx, rnd in enumerate(rounds)
-            if isinstance(rnd, dict) and idx == last_idx_by_code.get(str(rnd.get("code", "")).strip())
-            for mat in (rnd.get("material") or [])
+            if isinstance(rnd, dict)
+            and idx == last_idx_by_code.get(str(rnd.get("code", "")).strip())
+            and isinstance(rnd.get("material"), list)
+            for mat in rnd.get("material", [])
             if isinstance(mat, dict) and str(mat.get("path", "")).strip()
         ]
         prefetched_blobs = _batch_read_files_at_commit(repo_root, reviewed_commit, all_mat_paths)
@@ -218,6 +235,9 @@ def validate_external_review(
     total_findings = 0
 
     for idx, rnd in enumerate(rounds):
+        if not isinstance(rnd, dict):
+            errors.append(f"round[{idx}]: entry must be a table")
+            continue
         code = str(rnd.get("code", "")).strip()
         if not code:
             errors.append(f"round[{idx}]: missing code")
@@ -245,10 +265,12 @@ def validate_external_review(
         if not isinstance(charter, list) or not charter or not all(isinstance(q, str) and q.strip() for q in charter):
             errors.append(f"round[{code}]: charter must be a non-empty list of strings")
 
-        materials = rnd.get("material", [])
-        if not isinstance(materials, list) or not materials:
+        materials_raw = rnd.get("material", [])
+        if not isinstance(materials_raw, list) or not materials_raw:
             errors.append(f"round[{code}]: material digest list must not be empty")
+            materials: list[Any] = []
         else:
+            materials = materials_raw
             # A round is repeated because its text was corrected (step 7 of N00-30);
             # mirrors RULE_ROUND_LINK_INVALID in crates/frob-conformance/src/external_review.rs.
             mat_entries = [
@@ -272,6 +294,9 @@ def validate_external_review(
         is_latest_for_code = idx == last_idx_by_code.get(code)
         for m_idx, mat in enumerate(materials):
             total_materials += 1
+            if not isinstance(mat, dict):
+                errors.append(f"round[{code}].material[{m_idx}]: entry must be a table")
+                continue
             m_path = str(mat.get("path", "")).strip()
             m_sha = str(mat.get("sha256", "")).strip()
             if not m_path or not SHA256_RE.match(m_sha):
@@ -296,9 +321,17 @@ def validate_external_review(
         open_count = 0
         open_crit = 0
 
-        findings = rnd.get("finding", [])
+        findings_raw = rnd.get("finding", [])
+        if not isinstance(findings_raw, list):
+            errors.append(f"round[{code}]: `finding` must be a list of tables")
+            findings: list[Any] = []
+        else:
+            findings = findings_raw
         for f_idx, fnd in enumerate(findings):
             total_findings += 1
+            if not isinstance(fnd, dict):
+                errors.append(f"round[{code}].finding[{f_idx}]: entry must be a table")
+                continue
             fid = str(fnd.get("id", "")).strip()
             if not fid:
                 errors.append(f"round[{code}].finding[{f_idx}]: missing id")
@@ -335,6 +368,9 @@ def validate_external_review(
                     total_open_critical += 1
 
         rec_counts = rnd.get("counts", {})
+        if not isinstance(rec_counts, dict):
+            errors.append(f"round[{code}]: counts must be a table")
+            rec_counts = {}
         for sev in VALID_SEVERITIES:
             rec_val = rec_counts.get(sev)
             if type(rec_val) is not int or rec_val != sev_counts[sev]:
@@ -343,9 +379,10 @@ def validate_external_review(
                 )
 
         expected_stop = (sev_counts["critical"] <= stop_max_crit and sev_counts["major"] <= stop_max_maj)
-        if rnd.get("stop_rule_met") != expected_stop:
+        stop_val = rnd.get("stop_rule_met")
+        if type(stop_val) is not bool or stop_val != expected_stop:
             errors.append(
-                f"round[{code}]: stop_rule_met ({rnd.get('stop_rule_met')}) != expected ({expected_stop})"
+                f"round[{code}]: stop_rule_met ({stop_val!r}) != expected ({expected_stop!r})"
             )
 
         round_summaries.append({
@@ -357,7 +394,7 @@ def validate_external_review(
             "by_disposition": disp_counts,
             "open_findings": open_count,
             "open_critical": open_crit,
-            "stop_rule_met": bool(rnd.get("stop_rule_met")),
+            "stop_rule_met": stop_val is True,
         })
 
     for req_code in REQUIRED_ROUNDS:
@@ -370,7 +407,12 @@ def validate_external_review(
             errors.append(f"review_log.toml missing: {rl_path}")
         else:
             rl_doc = tomllib.loads(rl_path.read_text(encoding="utf-8"))
-            rl_rounds_by_n = {r.get("n"): r for r in rl_doc.get("round", [])}
+            rl_rounds_raw = rl_doc.get("round", [])
+            rl_rounds_by_n = (
+                {r.get("n"): r for r in rl_rounds_raw if isinstance(r, dict)}
+                if isinstance(rl_rounds_raw, list)
+                else {}
+            )
             for rs in round_summaries:
                 rn = rs["review_log_round"]
                 if rn not in rl_rounds_by_n:
@@ -384,7 +426,12 @@ def validate_external_review(
                     )
                     if not re.search(rf"(?<!\d){re.escape(want)}\b", rtxt):
                         errors.append(f"review_log.toml round {rn} findings text missing exact tally `{want}`")
-            limits_by_id = {l.get("id"): l for l in rl_doc.get("limits", [])}
+            rl_limits_raw = rl_doc.get("limits", [])
+            limits_by_id = (
+                {l.get("id"): l for l in rl_limits_raw if isinstance(l, dict)}
+                if isinstance(rl_limits_raw, list)
+                else {}
+            )
             for lid in ("LIM-04", "LIM-05"):
                 lim = limits_by_id.get(lid)
                 if not lim or lim.get("discharging_bead") != "standing" or lim.get("discharged_by") is not None:
@@ -404,7 +451,7 @@ def validate_external_review(
     for rs in round_summaries:
         rn = rs.get("review_log_round")
         prev = latest_by_code.get(rs["code"])
-        if prev is None or (isinstance(rn, int) and isinstance(prev.get("review_log_round"), int) and rn > prev["review_log_round"]):
+        if prev is None or (type(rn) is int and type(prev.get("review_log_round")) is int and rn > prev["review_log_round"]):
             latest_by_code[rs["code"]] = rs
     core_rounds_meet_stop = all(
         c in latest_by_code and latest_by_code[c]["stop_rule_met"] for c in REQUIRED_ROUNDS
@@ -466,7 +513,7 @@ def _print_table(rep: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Validate N00-30 external review records")
-    ap.add_argument("--repo-root", type=Path, default=Path("."))
+    ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[3])
     ap.add_argument("--external-review-toml", type=Path, default=None)
     ap.add_argument("--review-log-toml", type=Path, default=None)
     ap.add_argument("--defs-root", type=Path, default=None)

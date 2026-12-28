@@ -472,6 +472,10 @@ def audit_compute_envelope_and_c14(repo_root: Path) -> Dict[str, object]:
                 classes[cname] = str(ctable.get("state", "unknown"))
         if classes.get("E0") != "approved":
             findings.append("class.E0 must remain state='approved'")
+        if in_force in ("E0", "E1", "E2", "E3") and classes.get(in_force) != "approved":
+            findings.append(
+                f"in_force class {in_force!r} is not approved (state={classes.get(in_force)!r})"
+            )
         for req in env_data.get("request", []):
             if not isinstance(req, dict):
                 continue
@@ -482,8 +486,8 @@ def audit_compute_envelope_and_c14(repo_root: Path) -> Dict[str, object]:
             rapproved_by = str(req.get("approved_by", ""))
             if not rfallback:
                 findings.append(f"request {rid} missing not_approved_fallback")
-            if rstat == "approved" and not rapproved_by:
-                findings.append(f"request {rid} approved without approved_by")
+            if rstat in ("approved", "amended") and not rapproved_by:
+                findings.append(f"request {rid} {rstat} without approved_by")
             requests_summary.append(
                 {
                     "id": rid,
@@ -495,12 +499,21 @@ def audit_compute_envelope_and_c14(repo_root: Path) -> Dict[str, object]:
     else:
         findings.append("missing registries/compute_envelope.toml")
 
-    # Verify Convention 14 refusal codes exist in registries/refusals.toml in precedence order.
+    # Verify Convention 14 refusal codes exist as real [[refusal]] rows in registries/refusals.toml.
     c14_present: List[str] = []
     if ref_path.is_file():
-        ref_txt = ref_path.read_text(encoding="utf-8", errors="ignore")
+        try:
+            ref_data = tomllib.loads(ref_path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            findings.append(f"invalid TOML in registries/refusals.toml: {exc}")
+            ref_data = {}
+        defined_codes = {
+            str(row.get("code", ""))
+            for row in ref_data.get("refusal", [])
+            if isinstance(row, dict)
+        }
         for code in C14_EXPECTED_ORDER:
-            if code in ref_txt:
+            if code in defined_codes:
                 c14_present.append(code)
             else:
                 findings.append(f"Convention 14 refusal {code} missing from registries/refusals.toml")

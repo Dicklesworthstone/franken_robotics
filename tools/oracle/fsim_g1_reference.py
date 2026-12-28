@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests/fixtures/oracle/fsim"
 PROBE = ROOT / "crates/frob-fsim/intree-probe"
 ENVELOPE = ROOT / "scripts/lib/envelope.sh"
+ENVELOPE_GUARD = ROOT / "scripts/lib/envelope_guard.py"
 WINDOWS, STEPS, JOINTS = 8, 250, 29
 PARTITION = struct.Struct("<QQQ")
 MASK = (1 << 64) - 1
@@ -344,6 +345,9 @@ def export(root, revisions, info):
         (root / "frankensim/Cargo.lock", "Cargo.lock"),
     ):
         (probe / name).write_bytes(source.read_bytes())
+    (root / "scripts/lib").mkdir(parents=True, exist_ok=True)
+    (root / "scripts/lib/envelope.sh").write_bytes(ENVELOPE.read_bytes())
+    (root / "scripts/lib/envelope_guard.py").write_bytes(ENVELOPE_GUARD.read_bytes())
     (root / "envelope.sh").write_bytes(ENVELOPE.read_bytes())
     (root / "run.sh").write_text(RUNNER)
     return probe
@@ -353,7 +357,8 @@ def export(root, revisions, info):
 RUNNER = r"""#!/usr/bin/env bash
 set -eo pipefail
 unset RUSTUP_TOOLCHAIN FRANKENSIM_DEPGRAPH_SALT FRANKENSIM_DEPGRAPH_RECEIPT
-source ./envelope.sh
+export FROB_REPO_ROOT="$PWD"
+source ./scripts/lib/envelope.sh
 mkdir results
 out="$PWD/results"
 for name in manifest.tsv properties.tsv; do

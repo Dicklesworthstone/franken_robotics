@@ -50,9 +50,11 @@ fi
 mkdir -p "${OUT_DIR}"
 
 python3 - "${SCRIPT_DIR}" "${CORPUS_DIR}" "${OUT_DIR}" <<'PY'
+import os
 from pathlib import Path
-import re
 import sys
+import tempfile
+import tomllib
 
 script_dir = Path(sys.argv[1])
 corpus_dir = Path(sys.argv[2])
@@ -78,25 +80,65 @@ def compute_oracle_blake3() -> str:
 
 
 def read_existing_metadata(manifest_path: Path):
-    """Read (group, purpose, expect, reason, same_id_as) per case id from existing manifest.toml."""
+    """Read case metadata from existing manifest.toml using tomllib."""
     if not manifest_path.is_file():
         raise SystemExit(f"error: base manifest metadata not found at {manifest_path}")
-    text = manifest_path.read_text(encoding="utf-8")
+    try:
+        doc = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"error: invalid manifest TOML at {manifest_path}: {exc}") from None
+    raw_cases = doc.get("case")
+    if not isinstance(raw_cases, list) or not raw_cases:
+        raise SystemExit(f"error: manifest {manifest_path} contains no [[case]] tables")
     cases = []
-    blocks = text.split("[[case]]")[1:]
-    for blk in blocks:
-        row = {}
-        for m in re.finditer(r'^\s*([a-z_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', blk, flags=re.M):
-            k = m.group(1)
-            v = m.group(2).replace('\\"', '"').replace("\\\\", "\\")
-            row[k] = v
-        if row:
-            cases.append(row)
+    seen_ids = set()
+    for idx, row in enumerate(raw_cases):
+        if not isinstance(row, dict):
+            raise SystemExit(f"error: manifest case[{idx}] is not a table")
+        for req in ("id", "group", "input", "purpose", "expect"):
+            val = row.get(req)
+            if not isinstance(val, str) or not val:
+                raise SystemExit(f"error: manifest case[{idx}] missing non-empty string `{req}`")
+        for opt in ("reason", "same_id_as"):
+            val = row.get(opt, "")
+            if not isinstance(val, str):
+                raise SystemExit(f"error: manifest case[{idx}] `{opt}` must be a string")
+        cid = row["id"]
+        if cid in seen_ids:
+            raise SystemExit(f"error: duplicate case id `{cid}` in {manifest_path}")
+        seen_ids.add(cid)
+        cases.append(row)
     return cases
 
 
 def toml_escape(s: str) -> str:
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+    return (
+        s.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
+def atomic_write_bytes(dest: Path, data: bytes) -> None:
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+            tf.write(data)
+            tf.flush()
+        os.replace(tmp_path, dest)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
 
 
 oracle_hash = compute_oracle_blake3()
@@ -124,6 +166,9 @@ lines = [
 
 accepted_count = 0
 refused_count = 0
+pending_canon: list[tuple[str, bytes]] = []
+design_ids_by_id: dict[str, str] = {}
+same_id_checks: list[tuple[str, str]] = []
 
 for row in meta_rows:
     cid = row["id"]
@@ -143,12 +188,19 @@ for row in meta_rows:
         if canon_bytes != canon_bytes_2 or did != did_2:
             raise SystemExit(f"error: reference not idempotent on {inp_name}")
         canon_name = inp_name[:-len(".fbot")] + ".canon"
-        (out_dir / canon_name).write_bytes(canon_bytes)
+        pending_canon.append((canon_name, canon_bytes))
+        design_ids_by_id[cid] = did
+        if same_id_as:
+            same_id_checks.append((cid, same_id_as))
         canon_hash = blake3_ref.hash_hex(canon_bytes)
         reason = ""
         accepted_count += 1
     elif expect == "refuse":
-        expected_reason = row["reason"]
+        if same_id_as:
+            raise SystemExit(f"error: refusal case `{cid}` must not declare same_id_as={same_id_as!r}")
+        expected_reason = row.get("reason", "")
+        if not expected_reason:
+            raise SystemExit(f"error: refusal case `{cid}` missing non-empty `reason`")
         try:
             canon.canonicalize_bytes(inp_bytes, mode="ref")
         except canon.CanonRefusal as ref:
@@ -184,6 +236,15 @@ for row in meta_rows:
         ]
     )
 
+for cid, target_id in same_id_checks:
+    target_did = design_ids_by_id.get(target_id)
+    if target_did is None:
+        raise SystemExit(f"error: case `{cid}` references unknown/non-accepted same_id_as `{target_id}`")
+    if design_ids_by_id[cid] != target_did:
+        raise SystemExit(
+            f"error: case `{cid}` design_id ({design_ids_by_id[cid]}) != same_id_as `{target_id}` ({target_did})"
+        )
+
 template = "\n".join(lines) + "\n"
 manifest_digest = blake3_ref.hash_hex(template.encode("utf-8"))
 final_manifest = template.replace(
@@ -191,7 +252,10 @@ final_manifest = template.replace(
     f'manifest_blake3 = "{manifest_digest}"',
     1,
 )
-(out_dir / "manifest.toml").write_text(final_manifest, encoding="utf-8", newline="\n")
+
+for canon_name, canon_bytes in pending_canon:
+    atomic_write_bytes(out_dir / canon_name, canon_bytes)
+atomic_write_bytes(out_dir / "manifest.toml", final_manifest.encode("utf-8"))
 print(
     f"regenerate: wrote {accepted_count} .canon files + manifest.toml "
     f"(total={accepted_count + refused_count}, accepted={accepted_count}, refused={refused_count}, "

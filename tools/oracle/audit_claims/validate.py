@@ -158,7 +158,10 @@ def _extract_within_factor_10(obj: Any) -> bool | None:
                 if not isinstance(survey, dict):
                     continue
                 for kind in ("raw", "scaled"):
-                    comp = (survey.get(kind) or {}).get("row20_comparison")
+                    section = survey.get(kind)
+                    if not isinstance(section, dict):
+                        continue
+                    comp = section.get("row20_comparison")
                     if isinstance(comp, dict) and isinstance(comp.get("within_factor_10"), bool):
                         flags.append(comp["within_factor_10"])
             if flags:
@@ -282,7 +285,7 @@ def _check_arithmetic_consistency(
 
 
 def _extract_count_before(text: str, label: str) -> int | None:
-    pattern = re.compile(rf"\b(\d+)\s+{re.escape(label)}", re.IGNORECASE)
+    pattern = re.compile(rf"\b(\d+)\s+{re.escape(label)}\b", re.IGNORECASE)
     match = pattern.search(text)
     return int(match.group(1)) if match else None
 
@@ -297,12 +300,19 @@ def validate_review_log_round(
         return None, [f"review_log missing: {review_log_path}"]
     data = tomllib.loads(review_log_path.read_text(encoding="utf-8"))
     rounds = data.get("round", [])
-    n0031_rounds = [
-        r for r in rounds if "N00-31" in str(r.get("by", "")) or "N00-31" in str(r.get("examined", ""))
+    if not isinstance(rounds, list):
+        return None, ["review_log.toml `round` must be a list of tables"]
+    by_rounds = [r for r in rounds if isinstance(r, dict) and "N00-31" in str(r.get("by", ""))]
+    n0031_rounds = by_rounds or [
+        r for r in rounds if isinstance(r, dict) and "N00-31" in str(r.get("examined", ""))
     ]
     if not n0031_rounds:
         return None, ["review_log.toml has no round attributed to N00-31"]
     rec = n0031_rounds[-1]
+    rec_n = rec.get("n")
+    if type(rec_n) is not int:
+        errors.append(f"review_log N00-31 round has non-integer `n`: {rec_n!r}")
+        rec_n = None
     findings = str(rec.get("findings", ""))
     ps_hyphen = _extract_count_before(findings, "partially-supported")
     parsed = {
@@ -328,7 +338,7 @@ def validate_review_log_round(
             errors.append(
                 f"review_log round {rec.get('n')}: outcome counts sum to {total}, expected {ROUND2_CLAIM_COUNT}"
             )
-    return int(rec["n"]), errors
+    return rec_n, errors
 
 
 def validate_all(

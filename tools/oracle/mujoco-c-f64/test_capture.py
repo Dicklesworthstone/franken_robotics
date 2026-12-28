@@ -100,6 +100,13 @@ redistribution = "allowed"
             call("capture_fd", refused, "--configs", configs, ok=False)
             self.assertFalse(refused.exists())
 
+            non_dict_cfg = root / "non_dict_configs.bin"
+            non_dict_cfg.write_bytes(b"[]\n")
+            res_non_dict = call("capture_fd", refused, "--configs", non_dict_cfg, ok=False)
+            self.assertEqual(res_non_dict.returncode, 2, res_non_dict.stderr)
+            self.assertIn("invalid configuration header", res_non_dict.stderr)
+            self.assertFalse(refused.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

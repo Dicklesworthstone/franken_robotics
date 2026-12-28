@@ -1,5 +1,7 @@
 """Guards for the genuine archived inputs used by N38a-11, run at the repo root."""
 import io
+import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -86,6 +88,62 @@ class ArchiveTests(unittest.TestCase):
                     verify_archive(archive_bytes(archive_rev), archive_rev)
             finally:
                 os.chdir(orig_cwd)
+
+    def test_serialization_error_leaves_no_partial_output_file(self):
+        import archive_pilots
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "nan_report.json"
+            target = Path(tmp) / "unpacked"
+            with (
+                mock.patch.object(archive_pilots, "archive_bytes", return_value=b""),
+                mock.patch.object(archive_pilots, "unpack", return_value=target),
+                mock.patch.dict(
+                    archive_pilots.DRIVERS,
+                    {"fixed": lambda _d: {"values": {"bad": float("nan")}}},
+                ),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "archive_pilots.py",
+                        "fixed",
+                        "--target",
+                        str(target),
+                        "--revision",
+                        next(iter(REVISIONS)),
+                        "--out",
+                        str(out),
+                    ],
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    archive_pilots.main()
+            self.assertFalse(out.exists(), "partial output file must not be created on serialization error")
+
+            import pilot_results
+            out_pilot = Path(tmp) / "nan_pilot.json"
+            with (
+                mock.patch.object(pilot_results, "archive_row", return_value={"values": {"bad": float("nan")}}),
+                mock.patch.object(pilot_results, "result", return_value={"values": {"bad": float("nan")}}),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "pilot_results.py",
+                        "--row",
+                        "22",
+                        "--seed",
+                        "0",
+                        "--out",
+                        str(out_pilot),
+                    ],
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    pilot_results.main()
+            self.assertFalse(out_pilot.exists(), "pilot_results must not leave partial file on NaN")
 
 
 if __name__ == "__main__":

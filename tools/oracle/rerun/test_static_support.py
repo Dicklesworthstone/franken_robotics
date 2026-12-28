@@ -153,3 +153,22 @@ class SupportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "FL.*support plane"):
             export(xml, survey, self.root / "partly-airborne", support_plane_z=0, payload_site="counterbalance")
         self.assertFalse((self.root / "partly-airborne").exists())
+
+    def test_zero_headroom_boundary_clamps_solver_negative_zero(self):
+        # Exact boundary pose (peak_utilization == 1.0) rotated in XY where HiGHS can
+        # return mass ~ -8.5e-15 within primal tolerance; must not crash or emit negative mass.
+        import math
+        caps = dict.fromkeys(("FL", "FR", "RL", "RR"), 160)
+        for theta in (0.3, 1.70):
+            c, s = math.cos(theta / 2), math.sin(theta / 2)
+            xml, survey = self.inputs(tray(3 / 14), caps)
+            doc = json.loads(survey.read_text())
+            doc["poses"][0]["qpos"] = [0, 0, 0, c, 0, 0, s]
+            survey.write_text(json.dumps(doc))
+            out = self.root / f"zero-headroom-{theta}"
+            export(xml, survey, out, payload_site="FL")
+            loaded = json.loads((out / "pose-0.json").read_text())["static_support"]["payload_capacity"]
+            self.assertEqual(loaded["status"], "bounded")
+            self.assertGreaterEqual(loaded["max_additional_mass_kg"], 0.0)
+            self.assertGreaterEqual(loaded["dual_upper_bound_kg"], 0.0)
+            self.assertLess(loaded["max_additional_mass_kg"], 1e-6)

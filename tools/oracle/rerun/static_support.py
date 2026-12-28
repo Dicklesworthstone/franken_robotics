@@ -138,8 +138,10 @@ def solve_static_support(mj, model, data, stance, caps, positions, bodies, jacob
     if projected <= 0:
         raise ValueError("payload solver returned no upper bound")
     upper_mass = float((y @ target - np.minimum(weights*lower, weights*upper).sum()) / projected)
-    if not np.isclose(upper_mass, mass, rtol=1e-8, atol=1e-7) or mass < 0:
+    if not np.isclose(upper_mass, mass, rtol=1e-8, atol=1e-7) or mass < -1e-8:
         raise ValueError("payload witness and dual upper bound disagree")
+    mass = max(0.0, mass)
+    upper_mass = max(mass, upper_mass)
     payload.update(status="bounded", max_additional_mass_kg=mass, dual_upper_bound_kg=upper_mass,
                    **replay(maximum.x[:-1], 1, mass))
     return report

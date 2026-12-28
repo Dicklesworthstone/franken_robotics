@@ -111,8 +111,9 @@ def holding_capacity(mj, model, data, stance, caps, positions, bodies, jacobian,
     motor_weights = y @ transmission
     minimum += np.minimum(motor_weights*limits[:, 0], motor_weights*limits[:, 1]).sum()
     upper = float((y @ target - minimum) / projected)
-    lower = float(attained.x[-1])
-    if not np.isfinite(upper) or upper < lower - 1e-7*max(1.0, abs(lower)):
+    lower_raw = float(attained.x[-1])
+    if not np.isfinite(upper) or upper < lower_raw - 1e-7*max(1.0, abs(lower_raw)):
         raise ValueError("Coulomb upper bound disagrees with the holding witness")
+    lower = max(0.0, lower_raw)
     return dict(report, status="bracketed", attainable_load_N=lower, upper_bound_N=max(lower, upper),
                 upper_bound_generalized_multiplier=(y / projected).tolist())

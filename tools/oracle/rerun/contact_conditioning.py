@@ -120,21 +120,24 @@ def refinement(matrix, rhs):
 
             x = solve(rhs)
             initial = norm(rhs - matrix @ x)
-            best = initial
+            if not np.isfinite(initial):
+                return True, True
             converged_by_five = False
             norm_h = norm(matrix)
             norm_b = norm(rhs)
+            residual_norm = initial
             for step in range(11):
                 residual = rhs - matrix @ x
                 residual_norm = norm(residual)
-                best = min(best, residual_norm)
+                if not np.isfinite(residual_norm):
+                    return True, True
                 if step <= 5 and residual_norm <= UNIT_ROUNDOFF["single"] * (norm_h * norm(x) + norm_b):
                     converged_by_five = True
                 if residual_norm == 0:
                     break
                 if step < 10:
                     x += solve(residual)
-            return (not converged_by_five) and initial != 0 and best >= initial, not converged_by_five
+            return (not converged_by_five) and initial != 0 and residual_norm >= initial, not converged_by_five
     except (np.linalg.LinAlgError, FloatingPointError):
         return True, True
 

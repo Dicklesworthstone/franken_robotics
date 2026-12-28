@@ -203,6 +203,27 @@ class ConditioningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid stack receipt"):
                 read_groups([p])
 
+    def test_diverging_after_step1_dip_and_nonfinite_overflow_report_fails_outright(self):
+        # 8x8 SPD scaled Hessian (kappa ~ 8228) where step 1 dips below step 0 before
+        # blowing up >6000x by step 10; must report fails_outright=True.
+        rng = np.random.default_rng(7)
+        h_div = None
+        rhs_div = None
+        for idx in range(26):
+            a = rng.standard_normal((8, 8))
+            m = a.T @ a + 3e-4 * np.eye(8)
+            d = np.sqrt(np.diag(m))
+            h = m / np.outer(d, d)
+            rhs = rng.choice([-1.0, 1.0], 8)
+            if idx == 25:
+                h_div, rhs_div = h, rhs
+        self.assertEqual(refinement(h_div, rhs_div), (True, True))
+
+        # Overflowing RHS causing non-finite residual in BLAS matmul must also report (True, True).
+        h_big = np.array([[1.0, 0.999], [0.999, 1.0]], dtype=np.float64)
+        rhs_big = np.array([1e38, -1e38], dtype=np.float64)
+        self.assertEqual(refinement(h_big, rhs_big), (True, True))
+
 
 if __name__ == "__main__":
     unittest.main()

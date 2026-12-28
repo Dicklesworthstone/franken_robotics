@@ -507,6 +507,72 @@ class ProjectionTests(unittest.TestCase):
                     ref.validate_probe(results, self.payload, controls)
                 path.write_text(original)
 
+    def test_exported_envelope_supervisor_works_from_nested_probe_dir(self):
+        self.assertTrue(ref.ENVELOPE_GUARD.is_file())
+        self.assertIn('export FROB_REPO_ROOT="$PWD"', ref.RUNNER)
+        self.assertIn("source ./scripts/lib/envelope.sh", ref.RUNNER)
+
+        stage = self.scratch / "envelope_bundle"
+        (stage / "scripts/lib").mkdir(parents=True)
+        (stage / "scripts/lib/envelope.sh").write_bytes(ref.ENVELOPE.read_bytes())
+        (stage / "scripts/lib/envelope_guard.py").write_bytes(
+            ref.ENVELOPE_GUARD.read_bytes()
+        )
+        nested = stage / "frankensim/apps/frob-digest-probe"
+        nested.mkdir(parents=True)
+
+        env = dict(os.environ, FROB_ENVELOPE_LOG_FILE=str(stage / "env_ok.ndjson"))
+        env.pop("FROB_REPO_ROOT", None)
+        env.pop("E2E_REPO_ROOT", None)
+        ok = subprocess.run(
+            [
+                "/bin/bash",
+                "-c",
+                'set -eo pipefail; export FROB_REPO_ROOT="$1"; '
+                'source "$1/scripts/lib/envelope.sh"; cd "$2"; '
+                "frob_envelope_run --cores 1 --wall-s 30 -- true",
+                "_",
+                str(stage),
+                str(nested),
+            ],
+            cwd=stage,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+        # Negative control: envelope.sh alone without envelope_guard.py must fail closed (exit 4).
+        broken = self.scratch / "envelope_broken"
+        broken_nested = broken / "frankensim/apps/frob-digest-probe"
+        broken_nested.mkdir(parents=True)
+        (broken / "envelope.sh").write_bytes(ref.ENVELOPE.read_bytes())
+        env_bad = dict(
+            os.environ, FROB_ENVELOPE_LOG_FILE=str(broken / "env_bad.ndjson")
+        )
+        env_bad.pop("FROB_REPO_ROOT", None)
+        env_bad.pop("E2E_REPO_ROOT", None)
+        bad = subprocess.run(
+            [
+                "/bin/bash",
+                "-c",
+                'set -eo pipefail; source "$1/envelope.sh"; cd "$2"; '
+                "frob_envelope_run --cores 1 --wall-s 30 -- true",
+                "_",
+                str(broken),
+                str(broken_nested),
+            ],
+            cwd=broken,
+            env=env_bad,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(bad.returncode, 4, bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

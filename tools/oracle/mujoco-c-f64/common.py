@@ -157,6 +157,8 @@ def load_states(path, model, row):
         if len(header) > 65536 or not header.endswith(b"\n"):
             raise ValueError("invalid configuration header")
         meta = json.loads(header)
+        if not isinstance(meta, dict):
+            raise ValueError("invalid configuration header")
         if (meta.get("schema") != "frob.oracle.configs/1" or meta.get("model") != model_key(row)
                 or (meta.get("nq"), meta.get("nv")) != (model.nq, model.nv)):
             raise ValueError("configurations belong to a different model or layout")
@@ -224,6 +226,6 @@ def capture(args, script, fixture_kind, layout, evaluate):
 def run(main):
     try:
         main()
-    except (ValueError, KeyError, OSError, subprocess.CalledProcessError, mujoco.FatalError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, mujoco.FatalError) as exc:
         print(f"capture failed: {exc}", file=sys.stderr)
         raise SystemExit(2) from None

@@ -292,5 +292,76 @@ b_ann = design(limbs={"use": {"module": "leg-v1", "bind": {"k": {"value": "0.50"
 assert b_bare == b_ann, (b_bare, b_ann)
 assert json.loads(b_bare[0])["limbs"]["use"]["bind"] == {"k": "0.5", "r": "0.5", "tag": "qdd-l"}
 
-print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON and key order)")
+# regenerate.sh: tomllib parsing (comments/inline [[case]]), same_id_as enforcement, and no partial writes on failure.
+from pathlib import Path
+import tempfile
+
+regen_sh = Path(sys.argv[1]) / "regenerate.sh"
+with tempfile.TemporaryDirectory(prefix="design_canon_regen_") as td:
+    tmp_root = Path(td)
+    corpus = tmp_root / "corpus"
+    out = tmp_root / "out"
+    corpus.mkdir()
+    out.mkdir()
+    (corpus / "01_a.fbot").write_text('{"name":"pair","schema":"frob.design/1"}\n', encoding="utf-8")
+    (corpus / "02_b.fbot").write_text('{"schema":"frob.design/1","name":"pair"}\n', encoding="utf-8")
+    (corpus / "manifest.toml").write_text(
+        '# comment mentioning [[case]] must not confuse tomllib\n'
+        'schema = "frob.design.golden-manifest/1"\n\n'
+        '[[case]]\n'
+        'id = "01_a"\n'
+        'group = "key_order"\n'
+        'input = "01_a.fbot"\n'
+        'purpose = "pair a # inline"\n'
+        'expect = "accept"\n'
+        'same_id_as = "02_b"\n\n'
+        '[[case]]\n'
+        'id = "02_b"\n'
+        'group = "key_order"\n'
+        'input = "02_b.fbot"\n'
+        'purpose = "pair b"\n'
+        'expect = "accept"\n'
+        'same_id_as = ""\n',
+        encoding="utf-8",
+    )
+    ok_res = subprocess.run(
+        ["/bin/bash", str(regen_sh), "--corpus-dir", str(corpus), "--out-dir", str(out)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert ok_res.returncode == 0, ok_res.stderr
+    orig_a = (out / "01_a.canon").read_bytes()
+    orig_manifest = (out / "manifest.toml").read_bytes()
+
+    # Mutate 01_a so its canonical output would change, and break 02_b so regeneration fails late:
+    # 01_a.canon and manifest.toml in out must remain completely untouched (atomic buffering).
+    (corpus / "01_a.fbot").write_text('{"name":"changed","schema":"frob.design/1"}\n', encoding="utf-8")
+    (corpus / "02_b.fbot").write_text('{"a":1,"a":2}\n', encoding="utf-8")
+    fail_late = subprocess.run(
+        ["/bin/bash", str(regen_sh), "--corpus-dir", str(corpus), "--out-dir", str(out)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert fail_late.returncode != 0, "broken 02_b must fail regeneration"
+    assert (out / "01_a.canon").read_bytes() == orig_a, "partial .canon write leaked on failure"
+    assert (out / "manifest.toml").read_bytes() == orig_manifest, "manifest.toml altered on failure"
+
+    # Both inputs valid, but same_id_as mismatch must fail closed without writing any outputs.
+    (corpus / "02_b.fbot").write_text('{"name":"different","schema":"frob.design/1"}\n', encoding="utf-8")
+    fail_same = subprocess.run(
+        ["/bin/bash", str(regen_sh), "--corpus-dir", str(corpus), "--out-dir", str(out)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert fail_same.returncode != 0 and "same_id_as" in fail_same.stderr, (fail_same.returncode, fail_same.stderr)
+    assert (out / "01_a.canon").read_bytes() == orig_a, "partial .canon write leaked on same_id_as mismatch"
+    assert (out / "manifest.toml").read_bytes() == orig_manifest
+
+print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON, key order, and atomic regenerate)")
 PY

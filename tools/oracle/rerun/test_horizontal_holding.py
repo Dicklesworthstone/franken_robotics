@@ -106,3 +106,11 @@ class HoldingTests(unittest.TestCase):
             self.solve(model, {"pad": 1}, direction=(0, 0))
         with self.assertRaisesRegex(ValueError, "nonnegative"):
             self.solve(model, {"pad": -1})
+
+    def test_zero_friction_boundary_emits_nonnegative_capacity(self):
+        mu = dict.fromkeys(FEET, 0.0)
+        holding = self.solve(deck("0 0 -10"), mu)["horizontal_holding_capacity"]
+        self.assertEqual(holding["status"], "bracketed")
+        self.assertGreaterEqual(holding["attainable_load_N"], 0.0)
+        self.assertGreaterEqual(holding["upper_bound_N"], 0.0)
+        self.assertLess(holding["upper_bound_N"], 1e-6)

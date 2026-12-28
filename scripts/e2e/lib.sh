@@ -40,22 +40,156 @@ _e2e_is_heavy_cmd() {
   case "$w0" in
     cargo|*/cargo) return 0 ;;
     frob|*/frob)
-      local tok="" seen_frob=0
+      local tok="" seen_frob=0 skip_next=0 after_dd=0
       for tok in "$@"; do
         if [ "$seen_frob" -eq 0 ]; then
           [ "$tok" = "$w0" ] && seen_frob=1
           continue
         fi
+        if [ "$skip_next" -eq 1 ]; then
+          skip_next=0
+          continue
+        fi
+        if [ "$after_dd" -eq 0 ]; then
+          case "$tok" in
+            --) after_dd=1; continue ;;
+            --help|-h|--version|-V) return 1 ;;
+            --json|--quiet|-q|--verbose|-v|--no-color|--*=*) continue ;;
+            -*) skip_next=1; continue ;;
+          esac
+        fi
         case "$tok" in
-          -*) continue ;;
           doctor|capabilities|version|help|status|list|show|inspect|session|schema) return 1 ;;
           *) return 0 ;;
         esac
       done
-      return 1
+      # Fail closed if `frob` was inside an opaque wrapper (e.g. `env -S "frob train"`)
+      # or if no recognized light subcommand appeared.
+      return 0
       ;;
   esac
   return 1
+}
+
+_e2e_check_no_abs_cargo() {
+  local w0=""
+  if command -v _frob_unwrap_cmd0 >/dev/null 2>&1; then
+    w0="$(_frob_unwrap_cmd0 "$@")"
+  else
+    w0="${1:-}"
+  fi
+  case "$w0" in
+    /*/cargo|/cargo)
+      if command -v _frob_emit_refusal_assert >/dev/null 2>&1; then
+        local env_log="${E2E_META_DIR:-${TMPDIR:-/tmp}}/envelope_abscargo_${E2E_LAST_CMD_SEQ:-0}_$$.ndjson"
+        FROB_ENVELOPE_LOG_FILE="${env_log}" _frob_emit_refusal_assert \
+          "envelope:absolute_cargo" \
+          "$w0" \
+          "cargo (via PATH offload shim)" \
+          "" \
+          "cargo must not be invoked by absolute path: $w0"
+      fi
+      _e2e_harness_error "cargo must not be invoked by absolute path: $w0"
+      ;;
+  esac
+}
+
+_e2e_abs_path() {
+  local p="$1"
+  case "$p" in
+    ""|/*) printf '%s' "$p"; return 0 ;;
+  esac
+  if [ -d "$p" ]; then
+    (cd "$p" && pwd -P)
+  else
+    local d b
+    d="$(dirname "$p")"
+    b="$(basename "$p")"
+    if [ -d "$d" ]; then
+      printf '%s/%s' "$(cd "$d" && pwd -P)" "$b"
+    else
+      printf '%s/%s' "$(pwd -P)" "$p"
+    fi
+  fi
+}
+
+_e2e_abs_cmd_path() {
+  local p="$1"
+  case "$p" in
+    ""|/*) printf '%s' "$p"; return 0 ;;
+    */*) _e2e_abs_path "$p"; return 0 ;;
+  esac
+  local resolved=""
+  resolved="$(command -v "$p" 2>/dev/null || true)"
+  case "$resolved" in
+    /*) printf '%s' "$resolved" ;;
+    */*) _e2e_abs_path "$resolved" ;;
+    *) printf '%s' "$p" ;;
+  esac
+}
+
+_e2e_run_wrapped_cmd() {
+  local env_tag="$1"
+  shift
+  local run_args=()
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--" ]; then
+      shift
+      break
+    fi
+    run_args=(${run_args[@]+"${run_args[@]}"} "$1")
+    shift
+  done
+  _e2e_check_no_abs_cargo "$@"
+  _E2E_WRAP_OUT=""
+  _E2E_WRAP_RC=0
+  if command -v frob_envelope_run >/dev/null 2>&1 && _e2e_is_heavy_cmd "$@"; then
+    local env_log="${E2E_META_DIR}/envelope_${env_tag}_${E2E_LAST_CMD_SEQ:-0}_$$.ndjson"
+    local env_args=(--class "${E2E_ENVELOPE_CLASS:-E0}")
+    if [ -n "${E2E_ENVELOPE_APPROVAL:-}" ]; then
+      env_args=("${env_args[@]}" --approval "${E2E_ENVELOPE_APPROVAL}")
+    fi
+    _E2E_WRAP_OUT="$(FROB_ENVELOPE_LOG_FILE="${env_log}" frob_envelope_run "${env_args[@]}" -- "${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || _E2E_WRAP_RC=$?
+  else
+    _E2E_WRAP_OUT="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || _E2E_WRAP_RC=$?
+  fi
+}
+
+_e2e_cmp_num_or_rational() {
+  local val="$1" op="$2" thr="$3"
+  case "${val}${thr}" in
+    */*)
+      if command -v python3 >/dev/null 2>&1; then
+        local rc=0
+        python3 -B - "$val" "$op" "$thr" <<'PY' >/dev/null 2>&1 || rc=$?
+from fractions import Fraction
+import sys
+
+v_s, op, t_s = sys.argv[1:4]
+try:
+    v = Fraction(v_s.strip())
+    t = Fraction(t_s.strip())
+except Exception:
+    sys.exit(2)
+ops = {
+    "<": v < t,
+    "<=": v <= t,
+    ">": v > t,
+    ">=": v >= t,
+    "==": v == t,
+    "!=": v != t,
+}
+if op not in ops:
+    sys.exit(2)
+sys.exit(0 if ops[op] else 1)
+PY
+        return "$rc"
+      fi
+      ;;
+  esac
+  local rc=0
+  "${FROB_E2E_TOOL}" cmp num "$val" "$op" "$thr" >/dev/null 2>&1 || rc=$?
+  return "$rc"
 }
 
 # Global harness state (initialized by e2e_init; preserve caller E2E_SEED if set)
@@ -92,13 +226,17 @@ _e2e_harness_error() {
 
 _e2e_ensure_tool() {
   if [ -n "${FROB_E2E_TOOL:-}" ] && [ -x "${FROB_E2E_TOOL}" ]; then
+    FROB_E2E_TOOL="$(_e2e_abs_cmd_path "${FROB_E2E_TOOL}")"
+    export FROB_E2E_TOOL
     return 0
   fi
 
   local tbase="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-e2e"
   local cand
   if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-    for cand in "${CARGO_TARGET_DIR}/debug/frob-e2e" "${CARGO_TARGET_DIR}/release/frob-e2e"; do
+    local abs_ctd
+    abs_ctd="$(_e2e_abs_path "${CARGO_TARGET_DIR}")"
+    for cand in "${abs_ctd}/debug/frob-e2e" "${abs_ctd}/release/frob-e2e"; do
       if [ -x "$cand" ]; then
         FROB_E2E_TOOL="$cand"
         export FROB_E2E_TOOL
@@ -112,7 +250,7 @@ _e2e_ensure_tool() {
     "${tbase}/debug/frob-e2e" \
     "${tbase}/release/frob-e2e"; do
     if [ -x "$cand" ]; then
-      FROB_E2E_TOOL="$cand"
+      FROB_E2E_TOOL="$(_e2e_abs_path "$cand")"
       export FROB_E2E_TOOL
       return 0
     fi
@@ -123,6 +261,7 @@ _e2e_ensure_tool() {
     _e2e_harness_error "cargo not found on PATH and FROB_E2E_TOOL is unset"
   fi
   mkdir -p "$tbase"
+  tbase="$(_e2e_abs_path "$tbase")"
   if command -v frob_envelope_run >/dev/null 2>&1; then
     if ! FROB_ENVELOPE_LOG_FILE="${tbase}/ensure_tool_envelope.ndjson" \
       frob_envelope_run --class E0 -- env "CARGO_TARGET_DIR=$tbase" cargo build -p frob-conformance --bin frob-e2e --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" >&2; then
@@ -285,15 +424,20 @@ _e2e_finish() {
   fi
 
   local force_exit=""
-  if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
-    force_exit="77"
-  elif [ -n "$harness_rc" ]; then
+  if [ -n "$harness_rc" ]; then
     force_exit="$harness_rc"
   elif [ "$raw_rc" -eq 2 ] || [ "$raw_rc" -eq 77 ]; then
     force_exit="$raw_rc"
-  elif [ "$raw_rc" -eq 124 ] || [ "$raw_rc" -ge 128 ]; then
-    # A timeout or signal after a planted assertion is a harness failure.
+  elif [ "$raw_rc" -eq 124 ] || [ "$raw_rc" -eq 126 ] || [ "$raw_rc" -eq 127 ] || [ "$raw_rc" -ge 128 ]; then
+    # A timeout, missing/unexecutable command, or signal is a harness failure (exit 2),
+    # never a caught planted assertion (exit 1).
     force_exit="2"
+  elif [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+    if [ "$raw_rc" -ne 0 ]; then
+      force_exit="$raw_rc"
+    else
+      force_exit="77"
+    fi
   elif [ "$raw_rc" -ne 0 ]; then
     force_exit="1"
   fi
@@ -375,7 +519,7 @@ e2e_init() {
 
   _e2e_ensure_tool
 
-  # Resolve product binaries
+  # Resolve product binaries and env-overridable paths to absolute paths before cd into E2E_WORK_DIR
   if [ -z "${FROB_BIN:-}" ]; then
     if command -v frob >/dev/null 2>&1; then
       FROB_BIN="$(command -v frob)"
@@ -384,10 +528,37 @@ e2e_init() {
     else
       FROB_BIN="${E2E_REPO_ROOT}/target/debug/frob"
     fi
+  else
+    FROB_BIN="$(_e2e_abs_cmd_path "${FROB_BIN}")"
   fi
-  FROBD_BIN="${FROBD_BIN:-$(command -v frobd 2>/dev/null || echo "${E2E_REPO_ROOT}/target/release/frobd")}"
-  FROB_MCP_BIN="${FROB_MCP_BIN:-$(command -v frob-mcp 2>/dev/null || echo "${E2E_REPO_ROOT}/target/release/frob-mcp")}"
+  if [ -n "${FROBD_BIN:-}" ]; then
+    FROBD_BIN="$(_e2e_abs_cmd_path "${FROBD_BIN}")"
+  else
+    FROBD_BIN="$(command -v frobd 2>/dev/null || echo "${E2E_REPO_ROOT}/target/release/frobd")"
+  fi
+  if [ -n "${FROB_MCP_BIN:-}" ]; then
+    FROB_MCP_BIN="$(_e2e_abs_cmd_path "${FROB_MCP_BIN}")"
+  else
+    FROB_MCP_BIN="$(command -v frob-mcp 2>/dev/null || echo "${E2E_REPO_ROOT}/target/release/frob-mcp")"
+  fi
   export FROB_BIN FROBD_BIN FROB_MCP_BIN
+
+  if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    CARGO_TARGET_DIR="$(_e2e_abs_path "${CARGO_TARGET_DIR}")"
+    export CARGO_TARGET_DIR
+  fi
+  if [ -n "${E2E_FIXTURES:-}" ]; then
+    E2E_FIXTURES="$(_e2e_abs_path "${E2E_FIXTURES}")"
+    export E2E_FIXTURES
+  fi
+  if [ -n "${FROB_GAUNTLET_RECEIPTS_DIR:-}" ]; then
+    FROB_GAUNTLET_RECEIPTS_DIR="$(_e2e_abs_path "${FROB_GAUNTLET_RECEIPTS_DIR}")"
+    export FROB_GAUNTLET_RECEIPTS_DIR
+  fi
+  if [ -n "${FROB_PRIVATE_ROOT:-}" ]; then
+    FROB_PRIVATE_ROOT="$(_e2e_abs_path "${FROB_PRIVATE_ROOT}")"
+    export FROB_PRIVATE_ROOT
+  fi
 
   # Determine seed: FROB_E2E_SEED -> E2E_SEED -> header seed -> 0
   local hdr_seed=""
@@ -411,6 +582,7 @@ e2e_init() {
   mkdir -p "${logs_root}/${E2E_SCRIPT}"
   local script_log_dir
   script_log_dir="$(cd "${logs_root}/${E2E_SCRIPT}" && pwd -P)"
+  [ -w "${script_log_dir}" ] || _e2e_harness_error "log directory is not writable: ${script_log_dir}"
 
   local utc_base utc_stamp suffix=0
   utc_base="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -421,6 +593,9 @@ e2e_init() {
     utc_stamp="${utc_base}-$$"
     while ! mkdir "${script_log_dir}/${utc_stamp}.artifacts" 2>/dev/null; do
       suffix=$((suffix + 1))
+      if [ "$suffix" -ge 1000 ]; then
+        _e2e_harness_error "failed to reserve unique artifacts directory under ${script_log_dir}"
+      fi
       utc_stamp="${utc_base}-$$-${suffix}"
     done
   fi
@@ -631,21 +806,11 @@ e2e_cmd() {
     run_args=("${run_args[@]}" --private-root "${FROB_PRIVATE_ROOT}")
   fi
 
-  local kv_out rc=0
-  if command -v frob_envelope_run >/dev/null 2>&1 && _e2e_is_heavy_cmd "$@"; then
-    local env_log="${E2E_META_DIR}/envelope_cmd_${E2E_LAST_CMD_SEQ:-0}_$$.ndjson"
-    local env_args=(--class "${E2E_ENVELOPE_CLASS:-E0}")
-    if [ -n "${E2E_ENVELOPE_APPROVAL:-}" ]; then
-      env_args=("${env_args[@]}" --approval "${E2E_ENVELOPE_APPROVAL}")
-    fi
-    kv_out="$(FROB_ENVELOPE_LOG_FILE="${env_log}" frob_envelope_run "${env_args[@]}" -- "${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
-  else
-    kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
+  _e2e_run_wrapped_cmd "cmd" "${run_args[@]}" -- "$@"
+  if [ "${_E2E_WRAP_RC}" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for step $E2E_CURRENT_STEP (exit ${_E2E_WRAP_RC})"
   fi
-  if [ "$rc" -ne 0 ]; then
-    _e2e_harness_error "frob-e2e run failed for step $E2E_CURRENT_STEP (exit $rc)"
-  fi
-  _e2e_parse_run_result "$kv_out" "$expect_exit"
+  _e2e_parse_run_result "${_E2E_WRAP_OUT}" "$expect_exit"
 }
 
 # ---------------------------------------------------------------------------
@@ -703,7 +868,7 @@ e2e_assert_eq() {
   local name="$1" obs="$2" exp="$3"
   shift 3
   _e2e_extract_tags "$@"
-  if "${FROB_E2E_TOOL}" cmp eq "$obs" "$exp" >/dev/null 2>&1; then
+  if [ "$obs" = "$exp" ]; then
     _e2e_emit_assert "$name" "eq" "pass" --observed "$obs" --expected "$exp" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
   else
     _e2e_emit_assert "$name" "eq" "fail" --observed "$obs" --expected "$exp" \
@@ -760,11 +925,15 @@ e2e_assert_num() {
   if [ -n "$unit" ]; then
     extra=("${extra[@]}" --unit "$unit")
   fi
-  if "${FROB_E2E_TOOL}" cmp num "$obs" "$op" "$thr" >/dev/null 2>&1; then
+  local cmp_rc=0
+  "${FROB_E2E_TOOL}" cmp num "$obs" "$op" "$thr" >/dev/null 2>&1 || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
     _e2e_emit_assert "$name" "num" "pass" "${extra[@]}" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
-  else
+  elif [ "$cmp_rc" -eq 1 ]; then
     _e2e_emit_assert "$name" "num" "fail" "${extra[@]}" \
       --diff-path "$name" --diff-observed "$obs" --diff-expected "${op} ${thr}" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
+  else
+    _e2e_harness_error "e2e_assert_num '${name}': invalid comparison '${obs} ${op} ${thr}' (exit ${cmp_rc})"
   fi
 }
 
@@ -783,11 +952,15 @@ e2e_assert_close() {
   if [ -n "$unit" ]; then
     extra=("${extra[@]}" --unit "$unit")
   fi
-  if "${FROB_E2E_TOOL}" cmp close "$obs" "$exp" "$mode" "$tol" >/dev/null 2>&1; then
+  local cmp_rc=0
+  "${FROB_E2E_TOOL}" cmp close "$obs" "$exp" "$mode" "$tol" >/dev/null 2>&1 || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
     _e2e_emit_assert "$name" "close" "pass" "${extra[@]}" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
-  else
+  elif [ "$cmp_rc" -eq 1 ]; then
     _e2e_emit_assert "$name" "close" "fail" "${extra[@]}" \
       --diff-path "$name" --diff-observed "$obs" --diff-expected "$exp" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
+  else
+    _e2e_harness_error "e2e_assert_close '${name}': invalid close check '${obs}' vs '${exp}' (${mode} ${tol}, exit ${cmp_rc})"
   fi
 }
 
@@ -796,11 +969,15 @@ e2e_assert_rational() {
   local name="$1" obs="$2" exp="$3"
   shift 3
   _e2e_extract_tags "$@"
-  if "${FROB_E2E_TOOL}" cmp rational "$obs" "$exp" >/dev/null 2>&1; then
+  local cmp_rc=0
+  "${FROB_E2E_TOOL}" cmp rational "$obs" "$exp" >/dev/null 2>&1 || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
     _e2e_emit_assert "$name" "rational" "pass" --observed "$obs" --expected "$exp" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
-  else
+  elif [ "$cmp_rc" -eq 1 ]; then
     _e2e_emit_assert "$name" "rational" "fail" --observed "$obs" --expected "$exp" \
       --diff-path "$name" --diff-observed "$obs" --diff-expected "$exp" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
+  else
+    _e2e_harness_error "e2e_assert_rational '${name}': invalid rational '${obs}' vs '${exp}' (exit ${cmp_rc})"
   fi
 }
 
@@ -809,11 +986,15 @@ e2e_assert_digest_eq() {
   local name="$1" a="$2" b="$3"
   shift 3
   _e2e_extract_tags "$@"
-  if "${FROB_E2E_TOOL}" cmp digest "$a" "$b" >/dev/null 2>&1; then
+  local cmp_rc=0
+  "${FROB_E2E_TOOL}" cmp digest "$a" "$b" >/dev/null 2>&1 || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
     _e2e_emit_assert "$name" "digest" "pass" --observed "$a" --expected "$b" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
-  else
+  elif [ "$cmp_rc" -eq 1 ]; then
     _e2e_emit_assert "$name" "digest" "fail" --observed "$a" --expected "$b" \
       --diff-path "$name" --diff-observed "$a" --diff-expected "$b" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
+  else
+    _e2e_harness_error "e2e_assert_digest_eq '${name}': invalid digest comparison (exit ${cmp_rc})"
   fi
 }
 
@@ -828,7 +1009,7 @@ e2e_assert_json() {
   else
     rc=1
   fi
-  if [ "$rc" -eq 0 ] && "${FROB_E2E_TOOL}" cmp eq "$obs" "$exp" >/dev/null 2>&1; then
+  if [ "$rc" -eq 0 ] && [ "$obs" = "$exp" ]; then
     _e2e_emit_assert "$name" "json" "pass" --observed "$obs" --expected "$exp" ${_E2E_TAG_ARGS[@]+"${_E2E_TAG_ARGS[@]}"}
   else
     [ "$rc" -eq 0 ] || obs="<missing:${ptr}>"
@@ -911,12 +1092,11 @@ e2e_expect_refusal() {
     run_args=("${run_args[@]}" --private-root "${FROB_PRIVATE_ROOT}")
   fi
 
-  local kv_out rc=0
-  kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    _e2e_harness_error "frob-e2e run failed for e2e_expect_refusal $code (exit $rc)"
+  _e2e_run_wrapped_cmd "refusal" "${run_args[@]}" -- "$@"
+  if [ "${_E2E_WRAP_RC}" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for e2e_expect_refusal $code (exit ${_E2E_WRAP_RC})"
   fi
-  _e2e_parse_run_result "$kv_out" "$exp_exit"
+  _e2e_parse_run_result "${_E2E_WRAP_OUT}" "$exp_exit"
 }
 
 # ---------------------------------------------------------------------------
@@ -974,12 +1154,11 @@ e2e_expect_caught() {
     run_args=("${run_args[@]}" --private-root "${FROB_PRIVATE_ROOT}")
   fi
 
-  local kv_out rc=0
-  kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "$@")" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    _e2e_harness_error "frob-e2e run failed for e2e_expect_caught $control (exit $rc)"
+  _e2e_run_wrapped_cmd "caught" "${run_args[@]}" -- "$@"
+  if [ "${_E2E_WRAP_RC}" -ne 0 ]; then
+    _e2e_harness_error "frob-e2e run failed for e2e_expect_caught $control (exit ${_E2E_WRAP_RC})"
   fi
-  _e2e_parse_run_result "$kv_out"
+  _e2e_parse_run_result "${_E2E_WRAP_OUT}"
 }
 
 # ---------------------------------------------------------------------------
@@ -996,7 +1175,7 @@ e2e_metric() {
   local op="" thr="" observe="0" gate="" iv_lo="" iv_hi="" n_cnt=""
   if [ "$#" -ge 2 ]; then
     case "$1" in
-      "<"|"<="|">"|">="|"==")
+      "<"|"<="|">"|">="|"=="|"!=")
         op="$1"
         thr="$2"
         shift 2
@@ -1054,8 +1233,12 @@ e2e_metric() {
       # frob-e2e emit computes the exact rational/decimal verdict when --observe is set.
       m_args=("${m_args[@]}" --observe)
     else
-      if "${FROB_E2E_TOOL}" cmp num "$val" "$op" "$thr" >/dev/null 2>&1; then
+      local cmp_rc=0
+      _e2e_cmp_num_or_rational "$val" "$op" "$thr" || cmp_rc=$?
+      if [ "$cmp_rc" -eq 0 ]; then
         cmp_ok="1"
+      elif [ "$cmp_rc" -ne 1 ]; then
+        _e2e_harness_error "e2e_metric '${name}': invalid threshold comparison '${val} ${op} ${thr}' (exit ${cmp_rc})"
       fi
     fi
   elif [ "$observe" = "1" ]; then
@@ -1136,11 +1319,11 @@ e2e_key() {
   fi
   [ "$#" -eq 0 ] || _e2e_harness_error "e2e_key: unexpected extra arguments: $*"
 
-  # Validate label grammar: [a-z0-9][a-z0-9-]*
+  # Validate label grammar: ASCII [a-z0-9][a-z0-9-]* (locale-independent)
   case "$label" in
-    [a-z0-9]*)
+    [abcdefghijklmnopqrstuvwxyz0123456789]*)
       case "$label" in
-        *[!a-z0-9-]*)
+        *[!abcdefghijklmnopqrstuvwxyz0123456789-]*)
           _e2e_harness_error "e2e_key: invalid label '${label}'"
           ;;
       esac
@@ -1204,28 +1387,36 @@ e2e_fixture() {
         ;;
     esac
   fi
-  local IFS_SAVED="$IFS" seg
+  local IFS_SAVED="$IFS" seg glob_was_off=0
+  case "$-" in
+    *f*) glob_was_off=1 ;;
+  esac
+  set -f
   IFS="/"
   for seg in $stripped; do
     IFS="$IFS_SAVED"
     if [ -z "$seg" ] || [ "$seg" = "." ] || [ "$seg" = ".." ]; then
+      [ "$glob_was_off" -eq 1 ] || set +f
       _e2e_harness_error "e2e_fixture: invalid segment in fixture name '${name}'"
     fi
     case "$seg" in
-      [a-z0-9]*)
+      [abcdefghijklmnopqrstuvwxyz0123456789]*)
         case "$seg" in
-          *[!a-z0-9._-]*)
+          *[!abcdefghijklmnopqrstuvwxyz0123456789._-]*)
+            [ "$glob_was_off" -eq 1 ] || set +f
             _e2e_harness_error "e2e_fixture: invalid characters in fixture name '${name}'"
             ;;
         esac
         ;;
       *)
+        [ "$glob_was_off" -eq 1 ] || set +f
         _e2e_harness_error "e2e_fixture: segment must start with [a-z0-9] in '${name}'"
         ;;
     esac
     IFS="/"
   done
   IFS="$IFS_SAVED"
+  [ "$glob_was_off" -eq 1 ] || set +f
 
   local fixtures_root="${E2E_FIXTURES:-${E2E_REPO_ROOT}/fixtures}"
   local target="${fixtures_root}/${stripped}"
@@ -1245,18 +1436,17 @@ e2e_fixture() {
 
   if [ "$copy" = "1" ]; then
     local dest="${E2E_WORK_DIR}/fixtures/${stripped}"
+    if [ -n "$file" ]; then
+      dest="${dest}/${file}"
+    fi
     if [ -d "$target" ]; then
       mkdir -p "$dest"
       cp -R "${target}/." "${dest}/"
       printf '%s\n' "$dest"
     else
-      local dest_file="${dest}"
-      if [ -n "$file" ]; then
-        dest_file="${dest}/${file}"
-      fi
-      mkdir -p "$(dirname "$dest_file")"
-      cp "$target" "$dest_file"
-      printf '%s\n' "$dest_file"
+      mkdir -p "$(dirname "$dest")"
+      cp "$target" "$dest"
+      printf '%s\n' "$dest"
     fi
   else
     printf '%s\n' "$target"
@@ -1416,6 +1606,9 @@ e2e_check() {
   local chk_file="${E2E_META_DIR}/check_${name}_$$.json"
   local rc=0
   "${FROB_E2E_TOOL}" check "$name" "$@" > "$chk_file" 2>&1 || rc=$?
+  if [ "$rc" -ge 2 ]; then
+    _e2e_harness_error "e2e_check '${name}' failed with harness error (exit ${rc}): $(cat "$chk_file")"
+  fi
   local obs exp dpath dobs dexp
   obs="$("${FROB_E2E_TOOL}" get --file "$chk_file" /observed 2>/dev/null || cat "$chk_file")"
   exp="$("${FROB_E2E_TOOL}" get --file "$chk_file" /expected 2>/dev/null || echo ok)"
@@ -1492,8 +1685,12 @@ e2e_session() {
       done
       [ -n "$scopes" ] || _e2e_harness_error "e2e_session grant requires --scopes"
 
-      # Format comma-separated scopes as TOML array of basic strings
-      local scopes_toml="" item first=1 IFS_SAVED="$IFS"
+      # Format comma-separated scopes as TOML array of basic strings (without globbing wildcards)
+      local scopes_toml="" item first=1 IFS_SAVED="$IFS" glob_was_off=0
+      case "$-" in
+        *f*) glob_was_off=1 ;;
+      esac
+      set -f
       IFS=","
       for item in $scopes; do
         IFS="$IFS_SAVED"
@@ -1506,6 +1703,7 @@ e2e_session() {
         IFS=","
       done
       IFS="$IFS_SAVED"
+      [ "$glob_was_off" -eq 1 ] || set +f
 
       (
         umask 077
@@ -1589,13 +1787,15 @@ e2e_session() {
       fi
       _e2e_parse_run_result "$kv_out"
 
-      if [ "${E2E_LAST_SECRET_WRITTEN}" = "1" ] && [ -f "$tok_file" ]; then
+      if [ "${E2E_LAST_EXIT}" = "0" ] && [ "${E2E_LAST_SECRET_WRITTEN}" = "1" ] && [ -f "$tok_file" ]; then
         chmod 0600 "$tok_file"
         FROB_SESSION_TOKEN="$(cat "$tok_file")"
         export FROB_SESSION_TOKEN
-      elif [ "${E2E_LAST_EXIT}" = "0" ]; then
+      else
         unset FROB_SESSION_TOKEN 2>/dev/null || true
-        e2e_skip "missing /result/token"
+        if [ "${E2E_LAST_EXIT}" = "0" ]; then
+          e2e_skip "missing /result/token"
+        fi
       fi
       ;;
 
@@ -1666,6 +1866,9 @@ e2e_session() {
         chmod 0600 "$tok_file"
         FROB_SESSION_TOKEN="$(cat "$tok_file")"
         export FROB_SESSION_TOKEN
+      elif [ "${E2E_LAST_EXIT}" = "0" ]; then
+        unset FROB_SESSION_TOKEN 2>/dev/null || true
+        e2e_skip "missing /result/token"
       fi
       ;;
 

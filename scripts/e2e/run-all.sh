@@ -19,6 +19,71 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 
+if [ -f "${REPO_ROOT}/scripts/lib/envelope.sh" ]; then
+  FROB_REPO_ROOT="${REPO_ROOT}"
+  export FROB_REPO_ROOT
+  # shellcheck source=scripts/lib/envelope.sh
+  source "${REPO_ROOT}/scripts/lib/envelope.sh"
+fi
+
+abs_path() {
+  local p="$1"
+  case "$p" in
+    ""|/*) printf '%s' "$p"; return 0 ;;
+  esac
+  if [ -d "$p" ]; then
+    (cd "$p" && pwd -P)
+  else
+    local d b
+    d="$(dirname "$p")"
+    b="$(basename "$p")"
+    if [ -d "$d" ]; then
+      printf '%s/%s' "$(cd "$d" && pwd -P)" "$b"
+    else
+      printf '%s/%s' "$(pwd -P)" "$p"
+    fi
+  fi
+}
+
+abs_cmd_path() {
+  local p="$1"
+  case "$p" in
+    ""|/*) printf '%s' "$p"; return 0 ;;
+    */*) abs_path "$p"; return 0 ;;
+  esac
+  local resolved=""
+  resolved="$(command -v "$p" 2>/dev/null || true)"
+  case "$resolved" in
+    /*) printf '%s' "$resolved" ;;
+    */*) abs_path "$resolved" ;;
+    *) printf '%s' "$p" ;;
+  esac
+}
+
+json_escape_str() {
+  if command -v _frob_json_escape >/dev/null 2>&1; then
+    _frob_json_escape "$1"
+    return 0
+  fi
+  FROB_JSON_IN="$1" awk '
+    BEGIN {
+      s = ENVIRON["FROB_JSON_IN"]
+      out = ""
+      n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\"") out = out "\\\""
+        else if (c == "\n") out = out "\\n"
+        else if (c == "\r") out = out "\\r"
+        else if (c == "\t") out = out "\\t"
+        else out = out c
+      }
+      printf "%s", out
+    }
+  '
+}
+
 SCRIPTS_DIR="${SCRIPT_DIR}"
 LOGS_DIR="${E2E_LOGS_ROOT:-${REPO_ROOT}/target/e2e-logs}"
 MILESTONE=""
@@ -78,8 +143,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+SCRIPTS_DIR="$(abs_path "${SCRIPTS_DIR}")"
+LOGS_DIR="$(abs_path "${LOGS_DIR}")"
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  CARGO_TARGET_DIR="$(abs_path "${CARGO_TARGET_DIR}")"
+  export CARGO_TARGET_DIR
+fi
+
 ensure_tool() {
   if [ -n "${FROB_E2E_TOOL:-}" ] && [ -x "${FROB_E2E_TOOL}" ]; then
+    FROB_E2E_TOOL="$(abs_cmd_path "${FROB_E2E_TOOL}")"
+    export FROB_E2E_TOOL
     return 0
   fi
   local tbase="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/frob-e2e"
@@ -87,7 +161,7 @@ ensure_tool() {
   if [ -n "${CARGO_TARGET_DIR:-}" ]; then
     for cand in "${CARGO_TARGET_DIR}/debug/frob-e2e" "${CARGO_TARGET_DIR}/release/frob-e2e"; do
       if [ -x "$cand" ]; then
-        FROB_E2E_TOOL="$cand"
+        FROB_E2E_TOOL="$(abs_path "$cand")"
         export FROB_E2E_TOOL
         return 0
       fi
@@ -99,7 +173,7 @@ ensure_tool() {
     "${tbase}/debug/frob-e2e" \
     "${tbase}/release/frob-e2e"; do
     if [ -x "$cand" ]; then
-      FROB_E2E_TOOL="$cand"
+      FROB_E2E_TOOL="$(abs_path "$cand")"
       export FROB_E2E_TOOL
       return 0
     fi
@@ -109,7 +183,13 @@ ensure_tool() {
     exit 2
   fi
   mkdir -p "$tbase"
-  CARGO_TARGET_DIR="$tbase" cargo build -p frob-conformance --bin frob-e2e --manifest-path "${REPO_ROOT}/Cargo.toml" >&2 || exit 2
+  tbase="$(abs_path "$tbase")"
+  if command -v frob_envelope_run >/dev/null 2>&1; then
+    FROB_ENVELOPE_LOG_FILE="${tbase}/ensure_tool_envelope.ndjson" \
+      frob_envelope_run --class E0 -- env "CARGO_TARGET_DIR=$tbase" cargo build -p frob-conformance --bin frob-e2e --manifest-path "${REPO_ROOT}/Cargo.toml" >&2 || exit 2
+  else
+    CARGO_TARGET_DIR="$tbase" cargo build -p frob-conformance --bin frob-e2e --manifest-path "${REPO_ROOT}/Cargo.toml" >&2 || exit 2
+  fi
   FROB_E2E_TOOL="${tbase}/debug/frob-e2e"
   export FROB_E2E_TOOL
   [ -x "$FROB_E2E_TOOL" ] || exit 2
@@ -143,6 +223,23 @@ if [ -z "$SELECTED" ]; then
   exit 2
 fi
 
+CURRENT_RUNNER_PID=""
+RUN_ALL_INTERRUPTED=0
+
+_run_all_on_signal() {
+  local sig_exit="$1"
+  RUN_ALL_INTERRUPTED=1
+  if [ -n "${CURRENT_RUNNER_PID}" ]; then
+    kill -TERM "${CURRENT_RUNNER_PID}" 2>/dev/null || true
+    wait "${CURRENT_RUNNER_PID}" 2>/dev/null || true
+    CURRENT_RUNNER_PID=""
+  fi
+  exit "${sig_exit}"
+}
+
+trap '_run_all_on_signal 130' INT
+trap '_run_all_on_signal 143' TERM HUP
+
 # Run a single script in its own process group with a wall-clock timeout and
 # clean SIGINT/SIGTERM process-group teardown. Sets RUN_RC.
 run_with_timeout() {
@@ -150,24 +247,34 @@ run_with_timeout() {
   shift
   RUN_RC=0
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$timeout_s" "$@" <<'PY' || RUN_RC=$?
+    python3 -B -c '
 import os, signal, subprocess, sys
 timeout_s = float(sys.argv[1])
 cmd = sys.argv[2:]
-proc = subprocess.Popen(cmd, start_new_session=True)
+proc = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL)
 
-def _terminate_pg(signum, _frame):
+def _kill_process_group():
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     try:
         proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        pass
+    # Always send SIGKILL to the process group after waiting for graceful leader
+    # exit so grandchildren ignoring SIGTERM cannot survive as orphans (Rule 4).
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+def _terminate_pg(signum, _frame):
+    _kill_process_group()
     sys.exit(128 + signum)
 
 signal.signal(signal.SIGINT, _terminate_pg)
@@ -175,35 +282,51 @@ signal.signal(signal.SIGTERM, _terminate_pg)
 
 try:
     rc = proc.wait(timeout=timeout_s)
+    if rc < 0:
+        sys.exit(128 + (-rc))
     sys.exit(rc)
 except subprocess.TimeoutExpired:
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        proc.wait(timeout=2.0)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    _kill_process_group()
     sys.exit(124)
-PY
+' "$timeout_s" "$@" </dev/null &
+    CURRENT_RUNNER_PID=$!
+    wait "${CURRENT_RUNNER_PID}" || RUN_RC=$?
+    CURRENT_RUNNER_PID=""
+  elif command -v timeout >/dev/null 2>&1; then
+    timeout -k 2 "${timeout_s}" "$@" </dev/null &
+    CURRENT_RUNNER_PID=$!
+    wait "${CURRENT_RUNNER_PID}" || RUN_RC=$?
+    CURRENT_RUNNER_PID=""
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout -k 2 "${timeout_s}" "$@" </dev/null &
+    CURRENT_RUNNER_PID=$!
+    wait "${CURRENT_RUNNER_PID}" || RUN_RC=$?
+    CURRENT_RUNNER_PID=""
   else
-    "$@" || RUN_RC=$?
+    "$@" </dev/null &
+    CURRENT_RUNNER_PID=$!
+    wait "${CURRENT_RUNNER_PID}" || RUN_RC=$?
+    CURRENT_RUNNER_PID=""
   fi
 }
 
 RUN_UTC="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNS_DIR="${LOGS_DIR}/_runs"
 mkdir -p "$RUNS_DIR"
+if [ ! -w "$RUNS_DIR" ]; then
+  printf 'run-all.sh: runs directory is not writable: %s\n' "$RUNS_DIR" >&2
+  exit 2
+fi
 RUN_INDEX="${RUNS_DIR}/${RUN_UTC}.run.ndjson"
 if ! (set -C; : > "$RUN_INDEX") 2>/dev/null; then
   RUN_INDEX="${RUNS_DIR}/${RUN_UTC}-$$.run.ndjson"
   run_idx_n=0
   while ! (set -C; : > "$RUN_INDEX") 2>/dev/null; do
     run_idx_n=$((run_idx_n + 1))
+    if [ "$run_idx_n" -ge 1000 ]; then
+      printf 'run-all.sh: failed to create unique run index under %s\n' "$RUNS_DIR" >&2
+      exit 2
+    fi
     RUN_INDEX="${RUNS_DIR}/${RUN_UTC}-$$-${run_idx_n}.run.ndjson"
   done
 fi
@@ -256,8 +379,33 @@ PY
       if printf '%s\n' "$line" | grep -Eq '"event"[[:space:]]*:[[:space:]]*"assert"' \
         && printf '%s\n' "$line" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"fail"'; then
         PLANT_FAILED_ASSERTS=$((PLANT_FAILED_ASSERTS + 1))
-        name_part="$(printf '%s\n' "$line" | sed -nE 's/.*"name"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')"
-        if [ -z "$name_part" ] || ! printf '%s\n' "$name_part" | grep -Fq "$plant"; then
+        name_part="$(FROB_LINE="$line" awk '
+          BEGIN {
+            s = ENVIRON["FROB_LINE"]
+            if (match(s, /"name"[[:space:]]*:[[:space:]]*"/)) {
+              i = RSTART + RLENGTH
+              n = length(s)
+              out = ""
+              esc = 0
+              while (i <= n) {
+                ch = substr(s, i, 1)
+                if (esc) {
+                  out = out ch
+                  esc = 0
+                } else if (ch == "\\") {
+                  esc = 1
+                } else if (ch == "\"") {
+                  print out
+                  exit 0
+                } else {
+                  out = out ch
+                }
+                i++
+              }
+            }
+          }
+        ')"
+        if [ -z "$name_part" ] || ! printf '%s\n' "$name_part" | grep -Fq -- "$plant"; then
           PLANT_UNRELATED_FAILS=$((PLANT_UNRELATED_FAILS + 1))
         fi
       fi
@@ -268,7 +416,13 @@ PY
 append_index_line() {
   local sname="$1" sbead="$2" plant="$3" rc="$4" lint_rc="$5" log_path="$6"
   printf '{"ts":"%s","script":"%s","bead":"%s","plant":"%s","exit":%s,"lint_exit":%s,"log":"%s"}\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sname" "$sbead" "$plant" "$rc" "$lint_rc" "$log_path" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$(json_escape_str "$sname")" \
+    "$(json_escape_str "$sbead")" \
+    "$(json_escape_str "$plant")" \
+    "$rc" \
+    "$lint_rc" \
+    "$(json_escape_str "$log_path")" \
     >> "$RUN_INDEX"
 }
 
@@ -283,6 +437,21 @@ run_one_invocation() {
     printf 'ERROR %-32s timeout_s=%s > 3600 without --approved-envelope\n' "$sname" "$timeout_s" >&2
     exit 2
   fi
+  if [ -n "${APPROVED_ENVELOPE}" ]; then
+    if ! command -v frob_envelope_run >/dev/null 2>&1; then
+      printf 'ERROR %-32s envelope guard unavailable to validate --approved-envelope %s\n' "$sname" "$APPROVED_ENVELOPE" >&2
+      exit 2
+    fi
+    local appr_log="${RUNS_DIR}/${RUN_UTC}_approval_$$.ndjson"
+    local appr_rc=0
+    FROB_ENVELOPE_LOG_FILE="${appr_log}" \
+      frob_envelope_run --class E0 --wall-s "${timeout_s:-600}" --approval "${APPROVED_ENVELOPE}" -- true >/dev/null 2>&1 || appr_rc=$?
+    if [ "$appr_rc" -ne 0 ]; then
+      printf 'ERROR %-32s --approved-envelope %s rejected for timeout_s=%s (exit %s)\n' \
+        "$sname" "$APPROVED_ENVELOPE" "${timeout_s:-600}" "$appr_rc" >&2
+      exit 2
+    fi
+  fi
 
   # Options (-u) must precede NAME=VALUE pairs for GNU env compatibility on Linux.
   local env_cmd=(env)
@@ -294,6 +463,9 @@ run_one_invocation() {
   fi
   if [ -z "$MILESTONE" ]; then
     env_cmd=("${env_cmd[@]}" -u E2E_MILESTONE)
+  fi
+  if [ -z "$APPROVED_ENVELOPE" ]; then
+    env_cmd=("${env_cmd[@]}" -u E2E_ENVELOPE_APPROVAL)
   fi
   env_cmd=("${env_cmd[@]}" "E2E_LOGS_ROOT=${LOGS_DIR}" "FROB_E2E_TOOL=${FROB_E2E_TOOL}")
   if [ "$SMALL_MODE" = "1" ]; then
@@ -307,6 +479,9 @@ run_one_invocation() {
   fi
   if [ -n "$MILESTONE" ]; then
     env_cmd=("${env_cmd[@]}" "E2E_MILESTONE=${MILESTONE}")
+  fi
+  if [ -n "$APPROVED_ENVELOPE" ]; then
+    env_cmd=("${env_cmd[@]}" "E2E_ENVELOPE_APPROVAL=${APPROVED_ENVELOPE}")
   fi
   if [ -n "$plant" ]; then
     env_cmd=("${env_cmd[@]}" "E2E_PLANT_FAILURE=${plant}")
@@ -344,6 +519,11 @@ run_one_invocation() {
   fi
 
   append_index_line "$sname" "$sbead" "$plant" "$rc" "$lint_rc" "$log_path"
+
+  if [ "${RUN_ALL_INTERRUPTED}" -eq 1 ] || [ "$rc" -eq 130 ]; then
+    printf 'INTERRUPTED %-26s exit=%s\n' "$sname" "$rc" >&2
+    exit "$rc"
+  fi
 
   if [ -n "$plant" ]; then
     PLANTS_RUN=$((PLANTS_RUN + 1))

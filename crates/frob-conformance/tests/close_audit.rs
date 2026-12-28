@@ -3,8 +3,9 @@
 //! Close audit unit tests and CLI runner (`N38b-03`, `GATE-GAUNT-01`, `CX-002`).
 //!
 //! All unit tests operate on fixtures explicitly labelled `synthetic` with pure D0
-//! determinism. The `#[ignore = "..."]` `audit` entrypoint drives `scripts/e2e/close_audit.sh`
-//! and `scripts/exit/close-audit.sh` (`N40-05` §5a attached exit check).
+//! determinism. The `#[ignore = "..."]` `audit` entrypoint drives `scripts/e2e/close_audit.sh`;
+//! the standalone CLI driver for `scripts/exit/close-audit.sh` (`N40-05` §5a attached exit
+//! check) is `examples/close_audit.rs` -> `frob_conformance::exit::close_audit::run_cli`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -14,8 +15,9 @@ use frob_conformance::e2e::json;
 use frob_conformance::exit::close_audit::{
     BeadLogEntry, CLOSE_AUDIT_SCHEMA, CloseAuditOptions, CloseAuditReport, DEFAULT_EXPORT_PATH,
     DEFAULT_REPORT_PATH, ReceiptControlOutcome, ReceiptRecord, TestCatalog, audit_export_file,
-    audit_export_str, normalize_close_reason, write_close_audit_report,
+    audit_export_str, normalize_close_reason, run_cli, write_close_audit_report,
 };
+use frob_conformance::exit::review::AttachedCheckPayload;
 use frob_conformance::reasons::HarnessReason;
 
 fn repo_root() -> PathBuf {
@@ -1413,4 +1415,271 @@ fn clean_export_and_attached_exit_check_json() {
     let rep_bad_c =
         audit_export_str(&export, "synthetic:bad_commit", &opts_bad_commit).expect("parse");
     assert_eq!(rep_bad_c.count(HarnessReason::NoOutput), 2);
+}
+
+#[test]
+fn run_cli_emits_pure_attached_json_without_libtest_framing_and_handles_errors() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_nanos();
+    let scratch = env::temp_dir().join(format!(
+        "frob-close-audit-cli-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(scratch.join("scripts/e2e")).expect("create scripts/e2e");
+    fs::create_dir_all(scratch.join("receipts/gates")).expect("create receipts/gates");
+    fs::create_dir_all(scratch.join("docs/delivery/logs")).expect("create logs");
+
+    fs::write(
+        scratch.join("scripts/e2e/syn_cli_alpha.sh"),
+        "#!/usr/bin/env bash\n# bead=BD-SYN-CLI-1 milestone=M0\n",
+    )
+    .expect("write synthetic e2e");
+    fs::write(
+        scratch.join("receipts/gates/1111aaaa.json"),
+        concat!(
+            "{\"schema\":\"frob.gauntlet.receipt/1\",\"receipt_hash\":\"1111aaaa\",",
+            "\"beads\":[\"BD-SYN-CLI-1\"],\"commit\":\"aaaa1111\",\"verdict\":\"pass\",",
+            "\"recorded_by\":\"session:reviewer-a\",",
+            "\"controls\":[{\"id\":\"NC-SYN-01\",\"caught\":true}]}\n"
+        ),
+    )
+    .expect("write clean receipt");
+
+    let clean_export = scratch.join("clean.jsonl");
+    fs::write(
+        &clean_export,
+        format!(
+            "{}\n",
+            synth_bead_json(
+                "BD-SYN-CLI-1",
+                "pass: scripts/e2e/syn_cli_alpha.sh; receipt 1111aaaa",
+                "2026-03-02T10:00:00Z",
+                Some("session:reviewer-a"),
+                Some("session:author-a"),
+                "scripts/e2e/syn_cli_alpha.sh",
+                None,
+            )
+        ),
+    )
+    .expect("write clean export");
+
+    let out_report = scratch.join("target/gauntlet/close_audit.json");
+    let args = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+
+    // 1. Clean export with --json emits pure single-object JSON parseable by exit::review.
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let res = run_cli(
+        &args(&[
+            "M0",
+            "--root",
+            scratch.to_str().unwrap(),
+            "--export",
+            clean_export.to_str().unwrap(),
+            "--out",
+            out_report.to_str().unwrap(),
+            "--json",
+        ]),
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(res, Ok(()), "stderr: {}", String::from_utf8_lossy(&err));
+    assert!(
+        err.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
+    let stdout_s = String::from_utf8(out).expect("utf8 stdout");
+    let parsed = json::parse_strict(&stdout_s).expect("stdout must be pure valid JSON");
+    assert_eq!(
+        parsed.get("check").and_then(json::JsonValue::as_str),
+        Some("close-audit")
+    );
+    assert_eq!(
+        parsed.get("milestone").and_then(json::JsonValue::as_str),
+        Some("M0")
+    );
+    assert_eq!(
+        parsed.get("report_path").and_then(json::JsonValue::as_str),
+        Some("target/gauntlet/close_audit.json")
+    );
+    let payload = AttachedCheckPayload::parse_json(&stdout_s, "close-audit")
+        .expect("exit::review parser must accept close_audit --json stdout");
+    assert!(
+        payload.blocks.is_empty(),
+        "clean export should have 0 blocks"
+    );
+    assert!(payload.warnings.is_empty());
+    assert!(out_report.is_file(), "report JSON must be written to --out");
+
+    // 2. Without --json emits Markdown section.
+    let mut md_out = Vec::new();
+    let mut md_err = Vec::new();
+    assert_eq!(
+        run_cli(
+            &args(&[
+                "M0",
+                "--root",
+                scratch.to_str().unwrap(),
+                "--export",
+                clean_export.to_str().unwrap(),
+                "--out",
+                out_report.to_str().unwrap(),
+            ]),
+            &mut md_out,
+            &mut md_err,
+        ),
+        Ok(())
+    );
+    assert!(
+        String::from_utf8(md_out)
+            .expect("utf8 md")
+            .starts_with("## Close Audit (M0)\n")
+    );
+
+    // 3. Export with planted self-closed finding: exits Ok(()) in attached mode with block in blocks[],
+    //    and exits Err(1) when --fail-on-findings is also set.
+    fs::write(
+        scratch.join("receipts/gates/5555eeee.json"),
+        concat!(
+            "{\"schema\":\"frob.gauntlet.receipt/1\",\"receipt_hash\":\"5555eeee\",",
+            "\"beads\":[\"BD-SYN-SELF\"],\"commit\":\"aaaa1111\",\"verdict\":\"pass\",",
+            "\"recorded_by\":\"session:solo-agent\",",
+            "\"controls\":[{\"id\":\"NC-SYN-01\",\"caught\":true}]}\n"
+        ),
+    )
+    .expect("write self-close receipt");
+    fs::write(
+        scratch.join("scripts/e2e/syn_cli_self.sh"),
+        "#!/usr/bin/env bash\n# bead=BD-SYN-SELF milestone=M0\n",
+    )
+    .expect("write self-close e2e");
+    let self_export = scratch.join("self_close.jsonl");
+    fs::write(
+        &self_export,
+        format!(
+            "{}\n",
+            synth_bead_json(
+                "BD-SYN-SELF",
+                "pass: scripts/e2e/syn_cli_self.sh; receipt 5555eeee",
+                "2026-03-02T10:00:00Z",
+                Some("session:solo-agent"),
+                Some("session:solo-agent"),
+                "scripts/e2e/syn_cli_self.sh",
+                None,
+            )
+        ),
+    )
+    .expect("write self-close export");
+
+    let mut blk_out = Vec::new();
+    let mut blk_err = Vec::new();
+    assert_eq!(
+        run_cli(
+            &args(&[
+                "M1",
+                "--root",
+                scratch.to_str().unwrap(),
+                "--export",
+                self_export.to_str().unwrap(),
+                "--out",
+                out_report.to_str().unwrap(),
+                "--json",
+            ]),
+            &mut blk_out,
+            &mut blk_err,
+        ),
+        Ok(())
+    );
+    let blk_payload =
+        AttachedCheckPayload::parse_json(&String::from_utf8(blk_out).unwrap(), "close-audit")
+            .expect("finding JSON parses");
+    assert_eq!(blk_payload.milestone, "M1");
+    assert_eq!(blk_payload.blocks.len(), 1);
+    assert_eq!(blk_payload.blocks[0].id, "BD-SYN-SELF");
+    assert_eq!(blk_payload.blocks[0].reason, "self-closed");
+
+    let mut strict_out = Vec::new();
+    let mut strict_err = Vec::new();
+    assert_eq!(
+        run_cli(
+            &args(&[
+                "M1",
+                "--root",
+                scratch.to_str().unwrap(),
+                "--export",
+                self_export.to_str().unwrap(),
+                "--out",
+                out_report.to_str().unwrap(),
+                "--json",
+                "--fail-on-findings",
+            ]),
+            &mut strict_out,
+            &mut strict_err,
+        ),
+        Err(1)
+    );
+    assert!(json::parse_strict(&String::from_utf8(strict_out).unwrap()).is_ok());
+
+    // 4. Unreadable/malformed export exits Err(1), leaves stdout empty, names export-format-unreadable on stderr.
+    let bad_export = scratch.join("malformed.jsonl");
+    fs::write(&bad_export, "{\"id\":\"BD-BAD\"}\n").expect("write malformed export");
+    let mut bad_out = Vec::new();
+    let mut bad_err = Vec::new();
+    assert_eq!(
+        run_cli(
+            &args(&[
+                "M0",
+                "--root",
+                scratch.to_str().unwrap(),
+                "--export",
+                bad_export.to_str().unwrap(),
+                "--out",
+                out_report.to_str().unwrap(),
+                "--json",
+            ]),
+            &mut bad_out,
+            &mut bad_err,
+        ),
+        Err(1)
+    );
+    assert!(bad_out.is_empty(), "error path must not pollute stdout");
+    assert!(
+        String::from_utf8_lossy(&bad_err).contains("export-format-unreadable"),
+        "stderr should report export-format-unreadable: {}",
+        String::from_utf8_lossy(&bad_err)
+    );
+
+    // 5. Usage and argument validation.
+    let mut help_out = Vec::new();
+    let mut help_err = Vec::new();
+    assert_eq!(
+        run_cli(&args(&["--help"]), &mut help_out, &mut help_err),
+        Ok(())
+    );
+    assert!(String::from_utf8_lossy(&help_out).contains("usage: close_audit"));
+
+    for bad_args in [
+        args(&[]),
+        args(&["M9"]),
+        args(&["M0", "M1"]),
+        args(&["M0", "--root"]),
+        args(&["M0", "--root", ""]),
+        args(&["M0", "--bogus"]),
+        args(&["--json"]),
+    ] {
+        let mut u_out = Vec::new();
+        let mut u_err = Vec::new();
+        assert_eq!(
+            run_cli(&bad_args, &mut u_out, &mut u_err),
+            Err(2),
+            "expected Err(2) for {bad_args:?}"
+        );
+        assert!(u_out.is_empty(), "usage error must not write to stdout");
+    }
 }

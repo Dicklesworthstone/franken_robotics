@@ -56,6 +56,10 @@ name = "bets"
 path = "examples/bets.rs"
 
 [[example]]
+name = "close_audit"
+path = "examples/close_audit.rs"
+
+[[example]]
 name = "evidence_ledger"
 path = "examples/evidence_ledger.rs"
 

@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::e2e::json::{self, JsonValue};
@@ -788,7 +789,7 @@ impl CloseAuditReport {
 
 /// Write a [`CloseAuditReport`] as canonical D0 JSON to `dest`, creating parent directories.
 pub fn write_close_audit_report(dest: &Path, report: &CloseAuditReport) -> Result<(), String> {
-    if let Some(parent) = dest.parent() {
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("create report directory `{}`: {e}", parent.display()))?;
     }
@@ -2841,4 +2842,189 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+// ============================================================================
+// Attached exit-review CLI driver (`examples/close_audit.rs`, `scripts/exit/close-audit.sh`)
+// ============================================================================
+
+fn is_valid_milestone(s: &str) -> bool {
+    matches!(
+        s,
+        "M0" | "M1" | "M2" | "M3" | "M4" | "M5" | "M6" | "M7" | "M8"
+    )
+}
+
+fn print_cli_usage<W: Write>(out: &mut W) {
+    let _ = writeln!(
+        out,
+        "usage: close_audit <M0..M8> [--root <dir>] [--export <path>] [--logs <dir>] [--receipts <dir>] [--out <path>] [--json] [--fail-on-findings]"
+    );
+}
+
+/// Dispatch the `close_audit` example CLI (`crates/frob-conformance/examples/close_audit.rs`,
+/// wrapped by `scripts/exit/close-audit.sh`, `N38b-03` / `N40-05` §5a).
+///
+/// Writes `target/gauntlet/close_audit.json` (or `--out`) and emits pure canonical `N40-05` §5a
+/// attached-check JSON (`{blocks, check, milestone, report_path, section, warnings}`) when given
+/// `--json` (or the Markdown section without `--json`), with zero libtest framing.
+///
+/// Exit codes:
+/// - `Ok(())` (0): audit completed (blocking findings are reported in `blocks[]`, unless
+///   `--fail-on-findings` is also passed).
+/// - `Err(1)`: unreadable/malformed export (`export-format-unreadable`), I/O error, or findings
+///   present with `--fail-on-findings`.
+/// - `Err(2)`: usage or argument error.
+pub fn run_cli<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    if args.is_empty() {
+        print_cli_usage(stderr);
+        return Err(2);
+    }
+
+    let mut milestone: Option<String> = None;
+    let mut root: Option<PathBuf> = None;
+    let mut export_path: Option<PathBuf> = None;
+    let mut logs_dir: Option<PathBuf> = None;
+    let mut receipts_dir: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut json_mode = false;
+    let mut fail_on_findings = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print_cli_usage(stdout);
+                return Ok(());
+            }
+            "--root" => {
+                i += 1;
+                let Some(val) = args.get(i).filter(|s| !s.is_empty()) else {
+                    let _ = writeln!(stderr, "close-audit: --root requires a non-empty path");
+                    print_cli_usage(stderr);
+                    return Err(2);
+                };
+                root = Some(PathBuf::from(val));
+            }
+            "--export" => {
+                i += 1;
+                let Some(val) = args.get(i).filter(|s| !s.is_empty()) else {
+                    let _ = writeln!(stderr, "close-audit: --export requires a non-empty path");
+                    print_cli_usage(stderr);
+                    return Err(2);
+                };
+                export_path = Some(PathBuf::from(val));
+            }
+            "--logs" => {
+                i += 1;
+                let Some(val) = args.get(i).filter(|s| !s.is_empty()) else {
+                    let _ = writeln!(stderr, "close-audit: --logs requires a non-empty directory");
+                    print_cli_usage(stderr);
+                    return Err(2);
+                };
+                logs_dir = Some(PathBuf::from(val));
+            }
+            "--receipts" => {
+                i += 1;
+                let Some(val) = args.get(i).filter(|s| !s.is_empty()) else {
+                    let _ = writeln!(
+                        stderr,
+                        "close-audit: --receipts requires a non-empty directory"
+                    );
+                    print_cli_usage(stderr);
+                    return Err(2);
+                };
+                receipts_dir = Some(PathBuf::from(val));
+            }
+            "--out" => {
+                i += 1;
+                let Some(val) = args.get(i).filter(|s| !s.is_empty()) else {
+                    let _ = writeln!(stderr, "close-audit: --out requires a non-empty path");
+                    print_cli_usage(stderr);
+                    return Err(2);
+                };
+                out_path = Some(PathBuf::from(val));
+            }
+            "--json" => json_mode = true,
+            "--fail-on-findings" => fail_on_findings = true,
+            tok if tok.starts_with('-') => {
+                let _ = writeln!(stderr, "close-audit: unknown argument '{tok}'");
+                print_cli_usage(stderr);
+                return Err(2);
+            }
+            tok => {
+                if !is_valid_milestone(tok) {
+                    let _ = writeln!(
+                        stderr,
+                        "close-audit: invalid milestone '{tok}' (expected M0..M8)"
+                    );
+                    print_cli_usage(stderr);
+                    return Err(2);
+                }
+                if milestone.is_some() {
+                    let _ = writeln!(stderr, "close-audit: duplicate milestone argument '{tok}'");
+                    print_cli_usage(stderr);
+                    return Err(2);
+                }
+                milestone = Some(tok.to_owned());
+            }
+        }
+        i += 1;
+    }
+
+    let Some(milestone) = milestone else {
+        let _ = writeln!(stderr, "close-audit: missing milestone (expected M0..M8)");
+        print_cli_usage(stderr);
+        return Err(2);
+    };
+
+    let root_dir =
+        root.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let export_file = export_path.unwrap_or_else(|| root_dir.join(DEFAULT_EXPORT_PATH));
+    let report_file = out_path.unwrap_or_else(|| root_dir.join(DEFAULT_REPORT_PATH));
+
+    let opts = CloseAuditOptions {
+        root: Some(&root_dir),
+        logs_dir: logs_dir.as_deref(),
+        receipts_dir: receipts_dir.as_deref(),
+        ..CloseAuditOptions::default()
+    };
+
+    let report = match audit_export_file(&export_file, &opts) {
+        Ok(r) => r,
+        Err(err) => {
+            let _ = writeln!(stderr, "close-audit: {err}");
+            return Err(1);
+        }
+    };
+
+    if let Err(err) = write_close_audit_report(&report_file, &report) {
+        let _ = writeln!(stderr, "close-audit: {err}");
+        return Err(1);
+    }
+
+    let rel = report_file
+        .strip_prefix(&root_dir)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| report_file.display().to_string());
+
+    let output = if json_mode {
+        report.to_attached_exit_check_json(&milestone, &rel)
+    } else {
+        report.render_exit_section(&milestone, &rel)
+    };
+    if let Err(err) = stdout.write_all(output.as_bytes()) {
+        let _ = writeln!(stderr, "close-audit: write stdout: {err}");
+        return Err(1);
+    }
+
+    if fail_on_findings && !report.is_ok() {
+        Err(1)
+    } else {
+        Ok(())
+    }
 }

@@ -1350,6 +1350,87 @@ for (const retry of [false, true]) test.each([30, 32])(
   cell.dispose();
 });
 
+test.each([30, 32])("after a refused stride Optimus steps back to its accepted stance and frees its hand from the washed tray at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  for (const step of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(step);
+  batch.lots.produce.at = "sink";
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  controller.robots = [robot];
+  const {id} = robot, dt = 1 / hz, yaw = 1.570795952;
+  // Supply shift with six ticks of readback delay, 282.6 s. The hand met the tray in the middle of a stride. The feet
+  // settled 37 mm past the last pose that the contact sweep had accepted, and the pelvis rose from the stride. The
+  // accepted pelvis still leaned by 2 mrad: without that lean the fingers miss the rim on the way.
+  const accepted: Vec3 = [2.218090541, 18.22807925, .900288652], settled: Vec3 = [2.237487298, 18.259447539, .967165028];
+  const goal: [number, number] = [2.233079111, 18.254539443], acceptedPitch = -.002040646;
+  const stand = ([x, y, z]: Vec3, pitch = 0) => {
+    const s = Math.sin(yaw / 2), c = Math.cos(yaw / 2), t = Math.sin(pitch / 2), u = Math.cos(pitch / 2);
+    robot.pose = {t: [x, y, 0], q: [-s * t, c * t, s * u, c * u]};
+    robot.pitch_rad = pitch;
+    robot.yaw_rad = yaw;
+    robot.joints.physics = "frankensim-world";
+    robot.joints.world_root = [0, 0, z];
+    robot.joints.world_settled = true;
+  };
+  const hand = (): AgentResolution => contacts.last!.agents.get(id)!;
+  const tray = new Matrix4().fromArray([
+    -.000581012055, -.001256130211, -.99999904228, 0, .000218332098, .999999187074, -.001256257246, 0,
+    .999999807378, -.00021906179, -.000580737329, 0, 2.093050291236, .926451020969, -18.915431982335, 1,
+  ]);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(tray)});
+  localProps.update(batch);
+  stand(accepted, acceptedPitch);
+  let packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  cadFleet.setWorkTarget(id, new Vector3(2.009, 1.09, -18.938), .036, dt);
+  const fitted = cadFleet.saveWorkGrip(id);
+  if (!fitted) throw new Error("Missing fitted Optimus grip at the sink");
+  expect(cadFleet.restoreWorkGrip(id, {...fitted, hand: 1, activeMask: 2, freeClearMask: 0, waistPitch: -.22, waistYaw: 0, angles: [
+    [.049136573, -.089421086, .040047193, .211624753, .00001139, .050772752, .049926475, .205439763, .236993623,
+      .256638636, .296186322, .256745059, .296231795, .257064815, .296368359, .477557842, .219248159, .262728557],
+    [1.082583849, .024063099, -.007672675, .420762832, .510812862, -.080129257, .18295469, -.612316895, -.704164429,
+      -.9, -1.035, -.9, -1.035, -.9, -1.035, -.539360352, -.432513427, -.519016113],
+  ]})).toBe(true);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+  expect(hand().fraction).toBe(1);
+
+  stand(settled);
+  batch.assignments.set(id, {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"});
+  controller.setTaskPath(id, [[...goal, 0]], "Collect washed tray", {yaw, toleranceM: .008});
+  robot.task!.holding = true;
+  cell["docks"].set(id, goal);
+  cell["handStages"].set(id, {key: "board/collect/sink/", step: 4});
+  cell["claimedTarget"].set(id, new Vector3(2.093079111, 1.058450914, -18.915597808));
+  packet = controller.snapshot();
+  const crew = cell["workers"](packet), wrist = new Vector3(), stopped = new Vector3();
+  cell["accept"](packet, packet);
+  expect(hand().fraction).toBeLessThan(.02);
+  for (let tick = 0; tick < 9 * hz && !batch.pickupHandoffs.length; tick++) {
+    cell["clearBlockedPickups"](batch, crew, packet, dt);
+  }
+  expect(batch.pickupHandoffs).toEqual([expect.objectContaining({job: "board", worker: id, fixture: "vessel:produce"})]);
+  expect(cadFleet.readToolFrame(id, stopped, new Quaternion())).toBe(true);
+  expect(Math.hypot(robot.goal_pos_m[0] - accepted[0], robot.goal_pos_m[1] - accepted[1])).toBeLessThan(.001);
+
+  // The feet walk to the commanded stance at the slowest unwinding speed while the hand withdraws.
+  let freed = false;
+  for (let tick = 0; tick < 3 * hz && !freed; tick++) {
+    const before = controller.snapshot(), [x, y] = robot.pose.t;
+    const dx = robot.goal_pos_m[0] - x, dy = robot.goal_pos_m[1] - y;
+    const step = Math.min(1, .08 * dt / Math.max(1e-9, Math.hypot(dx, dy)));
+    stand([x + step * dx, y + step * dy, settled[2]]);
+    cell["accept"](before, controller.snapshot());
+    freed = !contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .048).length;
+  }
+  expect(freed).toBe(true);
+  expect(cadFleet.readToolFrame(id, wrist, new Quaternion())).toBe(true);
+  expect(wrist.distanceTo(stopped)).toBeGreaterThan(.03);
+  expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+  expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+  cell.dispose();
+}, 60_000);
+
 test("the free shoulder clears the measured index and hip without overwriting a working joint (2ufwz)", async () => {
   const map = manifestFromKitchenFiles(await asset("assets/commissary_catering_3200.site_metadata.json").json(), scene);
   const fleet = new CommissaryFleetController(map, "service"), cad = new KitchenCadFleet();

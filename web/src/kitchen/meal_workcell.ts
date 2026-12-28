@@ -143,6 +143,8 @@ const sinkStanceToleranceM = .020;
 const rinseApproachM = .22;
 const rinseHoverM = .13;
 const precisionDockM = .008;
+/** How far a refused last stride can carry a biped's pelvis past its accepted pose [m]. */
+const refusedStrideM = .05;
 const walkInLeaves = {
   cooler: "fx_walkin_cooler_14x16_cam_door",
   freezer: "fx_walkin_freezer_10x14_cam_door",
@@ -4119,6 +4121,13 @@ export class MealWorkcell {
       const member = members.find(w => w.id === id);
       if (member) member.available = false;
       const retract = this.at.clone().add(offset);
+      // A refused step can leave the feet a few centimetres past the last accepted pose. Every sweep from that pose to
+      // where the robot stands then crosses the vessel again and the hand cannot move. Step back to the accepted place.
+      const root = robot.joints.world_root;
+      const held = root && resolved.fraction < .02 ? this.contacts.world.committedPose(id)?.root.p : undefined;
+      const past = root && held ? [pose.x + root[0] - held[0], pose.y + root[1] - held[1]] as const : [0, 0] as const;
+      const slid = Math.hypot(...past), stepBack = slid > this.contacts.world.skin && slid < refusedStrideM;
+      const stance: FloorPoint = stepBack ? [pose.x - past[0], pose.y - past[1]] : [pose.x, pose.y];
       // Traffic protects the floor between this hand and its current target.
       // Replace the old source reach as soon as the hand begins withdrawing.
       this.claimedTarget.set(id, retract);
@@ -4135,13 +4144,13 @@ export class MealWorkcell {
         waistPitch: this.options.cadFleet.saveWorkGrip(id)?.waistPitch,
         clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
           this.docks.get(id), operator, offset.length()),
-        stance: [pose.x, pose.y],
+        stance,
         yaw: pose.yaw,
         target: retract,
       });
-      this.options.controller.setTaskPath(id, [[pose.x, pose.y, 0]], "Withdraw from blocked pickup", {
+      this.options.controller.setTaskPath(id, [[...stance, 0]], "Withdraw from blocked pickup", {
         yaw: pose.yaw,
-        toleranceM: 0.035,
+        toleranceM: stepBack ? precisionDockM : 0.035,
       });
       this.blockedPickups.delete(id);
     }

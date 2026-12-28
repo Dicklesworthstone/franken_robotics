@@ -804,7 +804,12 @@ export class MealWorkcell {
       turning: Math.abs(now - turn) > .01,
     };
   }
-  private path(from: FloorPoint, to: FloorPoint, worker: MealWorker) {
+  private path(from: FloorPoint, to: FloorPoint, worker: MealWorker): FloorPoint[] {
+    // Braking for a colleague can end inside a fixture's margin, from where no leg is clear.
+    if (from[0] === worker.position[0] && from[1] === worker.position[1] && this.traffic?.mayLeaveMargin(worker.id) &&
+        !this.walkMap.clear(from, from)) {
+      return this.walkMap.routeOffMargin(from, start => this.path(start, to, worker));
+    }
     const tall = this.people.some((p) => p.staff_id === worker.id && p.preset === "p95");
     const loaded = this.loadedAisles.get(worker.id);
     if (loaded) {

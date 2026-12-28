@@ -327,6 +327,11 @@ interface Block {
   hiY: number;
 }
 
+/** Someone inside a fixture's margin steps back onto open floor from no closer to the fixture than this [m]. */
+const MARGIN_STAND_M = 0.20;
+/** ... and at most this far. */
+const MARGIN_STEP_M = 0.30;
+
 /** Route a standing worker to an actual fixture socket; an unreachable socket has no path. */
 export class KitchenWalkMap {
   private readonly blocks: Block[];
@@ -455,6 +460,37 @@ export class KitchenWalkMap {
       }
     }
     return best;
+  }
+  /**
+   * The route of someone who stands inside the margin of a fixture or wall: braking for a colleague can end a few centimetres
+   * past the open floor, and from there no leg is clear, so every search would refuse for as long as they stand
+   * there. `onward` plans from the nearest open floor they can step to without getting closer to any fixture than
+   * they are. Empty on open floor, and when they stand too close to a fixture for that step.
+   */
+  routeOffMargin(from: FloorPoint, onward: (start: FloorPoint) => FloorPoint[]): FloorPoint[] {
+    let gap = Math.min(from[0], this.width - from[0], from[1], this.depth - from[1]);
+    for (const b of this.blocks) {
+      gap = Math.min(gap, Math.max(b.loX - from[0], from[0] - b.hiX, b.loY - from[1], from[1] - b.hiY));
+    }
+    if (!(gap >= MARGIN_STAND_M && gap <= this.radius)) return [];
+    const held = {halfX: gap - 1e-6, halfY: gap - 1e-6};
+    const step = (dx: number, dy: number, d: number): FloorPoint => [from[0] + d * dx, from[1] + d * dy];
+    const opens = (p: FloorPoint, next: FloorPoint) => this.clear(p, next) && this.clear(from, p, held);
+    for (let d = 0.02; d <= MARGIN_STEP_M; d += 0.02) {
+      for (let i = 0; i < 16; i++) {
+        const q = step(Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8), d);
+        if (!opens(q, q)) continue;
+        const rest = onward(q);
+        if (!rest.length) return [];
+        // Walk straight on, without a first small step, when that leg leaves the margin just as well.
+        const [x, y] = rest[0]!, length = Math.hypot(x - from[0], y - from[1]);
+        for (let s = 0.02; s <= Math.min(length, MARGIN_STEP_M); s += 0.02) {
+          if (opens(step((x - from[0]) / length, (y - from[1]) / length, s), rest[0]!)) return rest;
+        }
+        return [q, ...rest];
+      }
+    }
+    return [];
   }
   private nearby(p: FloorPoint) {
     const baseX = Math.floor(p[0] / this.size), baseY = Math.floor(p[1] / this.size);

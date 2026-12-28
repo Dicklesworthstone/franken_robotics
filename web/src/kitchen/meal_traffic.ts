@@ -493,6 +493,8 @@ interface Track {
   cursor: number;
   /** Continuous duration [s] this unladen person has been pinned at ~0 fraction against a rigid fixture. */
   fixturePinS: number;
+  /** How long they have stood in a fixture's margin without touching a fixture [s]. */
+  marginS: number;
 }
 
 const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing" || a.activity === "manual";
@@ -644,7 +646,7 @@ export class MealTraffic {
   }
 
   private track(agent: TrafficAgent): Track {
-    return {agent, velocity: [0, 0], speed: 0, goal: null, plan: null, revision: 0, debt: 0, since: this.time, checked: -Infinity, progressAt: this.time, progressLeft: Infinity, fixedUntil: -Infinity, cursor: 0, fixturePinS: 0};
+    return {agent, velocity: [0, 0], speed: 0, goal: null, plan: null, revision: 0, debt: 0, since: this.time, checked: -Infinity, progressAt: this.time, progressLeft: Infinity, fixedUntil: -Infinity, cursor: 0, fixturePinS: 0, marginS: 0};
   }
 
   /**
@@ -741,6 +743,7 @@ export class MealTraffic {
       if (!t.plan || handled.has(t.agent.id)) continue;
       this.progress(t);
       const blocked = blockers.get(t.agent.id);
+      t.marginS = blocked?.bodyFixture || this.walk.clear(t.agent.position, t.agent.position) ? 0 : t.marginS + dt;
       if (this.options.cooksKeepPath && t.agent.kind === "person" && this.moving(t)) this.sendRobotAside(t, blocked, handled);
       const fixturePinned = Boolean(
         !isProtected(t.agent) && (t.agent.kind === "person" || t.agent.activity === "crossing") && !(t.agent.carrying_kg ?? 0) &&
@@ -783,6 +786,15 @@ export class MealTraffic {
       const other = this.conflict(t, blocked);
       if (other) this.resolve(t, other, handled, blocked, blockers);
     }
+  }
+
+  /**
+   * Has this agent stood in a fixture's margin long enough, touching no fixture? Braking for a colleague can end there,
+   * and no leg from there is clear. Someone who touches the fixture steps off it along the contact first
+   * (`backOffFixture`).
+   */
+  mayLeaveMargin(id: string) {
+    return (this.tracks.get(id)?.marginS ?? 0) >= TRAFFIC_STALL_S;
   }
 
   /** Per-agent state, for receipts. */
@@ -1817,21 +1829,28 @@ export class MealTraffic {
   /**
    * A* on the grid from `t`'s position to `goal`, with `t`'s half-width clear of `hard` zones; cells inside `soft`
    * zones cost CORRIDOR_COST times their length. The result is string-pulled with the walk map's clearance and never
-   * shortcuts into a soft zone. `t` may walk out of a zone it already stands in.
+   * shortcuts into a soft zone. `t` may walk out of a zone it already stands in, and out of a fixture's margin once
+   * `mayLeaveMargin` says so.
    */
   private search(t: Track, goal: FloorPoint, hard: Zone[], soft: Zone[]) {
-    const start = t.agent.position;
+    const at = t.agent.position;
+    const route = this.mayLeaveMargin(t.agent.id) && !this.walk.clear(at, at) ? this.walk.routeOffMargin(at, q => this.searchFrom(q, t, goal, hard, soft) ?? [])
+      : this.searchFrom(at, t, goal, hard, soft);
+    if (!route?.length) return null;
+    const r = turnRadius(t.agent);
+    let inCorridor = 0;
+    if (soft.length) for (const {p} of samples([at, ...route], this.cell, Infinity)) if (minClearance(p, soft, r) < 0) inCorridor += this.cell;
+    return {route, length: pathLength([at, ...route]), inCorridor};
+  }
+
+  private searchFrom(start: FloorPoint, t: Track, goal: FloorPoint, hard: Zone[], soft: Zone[]) {
     const ends = this.goalCells(goal);
     if (!ends.size) return null;
     const r = turnRadius(t.agent);
     const result = this.dijkstra(start, hard, soft, r, i => ends.has(i), i => Math.hypot(this.center(i)[0] - goal[0], this.center(i)[1] - goal[1]), Infinity);
     if (!result || result.found < 0) return null;
     const raw: FloorPoint[] = [...result.pathTo(result.found).map(i => this.center(i)), goal];
-    const route = this.pull(start, raw, hard, soft, r);
-    if (!route) return null;
-    let inCorridor = 0;
-    if (soft.length) for (const {p} of samples([start, ...route], this.cell, Infinity)) if (minClearance(p, soft, r) < 0) inCorridor += this.cell;
-    return {route, length: pathLength([start, ...route]), inCorridor};
+    return this.pull(start, raw, hard, soft, r);
   }
 
   /**

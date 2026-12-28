@@ -831,7 +831,7 @@ function sprawl(
       cyl(0.05 * k, 0.08 * k, [0, 0, 0], "dark"),
       cyl(0.041 * k, 0.012, [0, 0.044 * k, 0], "steel"),
       ring(0.05 * k, 0.0045 * k, [0, 0.042 * k, 0], "glow"),
-      slab([0.02 * k, 0, 0], [o.coxa, 0, 0], 0.05 * k, 0.056 * k, "shell"),
+      slab([0.03 * k, 0, 0], [o.coxa, 0, 0], 0.05 * k, 0.056 * k, "shell"),
       bolts(0.03 * k, 0.0024 * k, 8, [0, 0.044 * k + 0.006 + 0.0013 * k, 0], "y"),
       bolts(0.038 * k, 0.0024 * k, 6, [0, -0.04 * k - 0.0013 * k, 0], "-y"),
     ],
@@ -854,7 +854,7 @@ function sprawl(
       cyl(0.045 * k, 0.074 * k, [0, 0, 0], "steel", "z"),
       ring(0.044 * k, 0.004 * k, [0, 0, 0.04 * k], "glow", "z"),
       ring(0.044 * k, 0.004 * k, [0, 0, -0.04 * k], "glow", "z"),
-      slab([0, -0.015 * k, 0], [0, -o.l1 * 0.92, 0], 0.05 * k, 0.044 * k, "shell"),
+      slab([0, -0.03 * k, 0], [0, -o.l1 * 0.92, 0], 0.05 * k, 0.044 * k, "shell"),
       ...twin((s2) => [bolts(0.032 * k, 0.0022 * k, 8, [0, 0, s2 * (0.037 * k + 0.0012 * k)], s2 > 0 ? "z" : "-z")]),
       ...ram([inner * 0.045 * k, -0.075 * k, 0], [0, -o.l1, 0], lever, kneeAt, 0.0085 * k, o.gait.period * 4),
       ...fine([box([0.03 * k, 0.018 * k, 0.03 * k], [inner * 0.032 * k, -0.075 * k, 0], "dark")]),
@@ -1167,7 +1167,7 @@ function biped(idle: boolean): Body {
   mk.add(
     trunk([
       box([0.22, 0.15, 0.24], [0, 0.1, 0], "shell"),
-      box([0.16, 0.06, 0.3], [0, 0.005, 0], "dark"),
+      box([0.16, 0.06, 0.28], [0, 0.005, 0], "dark"),
       box([0.08, 0.07, 0.17], [0.1, 0.205, 0], "dark"),
       ...twin((s) => eye(0.018, [0.14, 0.212, s * 0.04])),
       box([0.008, 0.012, 0.11], [0.141, 0.182, 0], "glow"),
@@ -1393,7 +1393,7 @@ function humanoid(idle: boolean): Body {
       joint: "y",
       turn: (t) => solve(t)[5]!,
       parts: [
-        cap(0.056, 0.22, [0, -0.2, 0], "shell"),
+        cap(0.056, 0.185, [0, -0.2175, 0], "shell"),
         box([0.03, 0.2, 0.07], [0.05, -0.2, 0], "dark"),
         ...twin((e) => [seam([-0.02, -0.12, e * 0.0526], [-0.02, -0.29, e * 0.0526])]),
         // The knee's power and signal run down the back of the thigh in a harness.
@@ -2358,7 +2358,7 @@ function triwheel(idle: boolean): Body {
       parts: [
         cyl(0.05, 0.05, [0, 0, 0], "dark", "z"),
         ring(0.05, 0.005, [0, 0, side * 0.026], "glow", "z"),
-        ...[0, 1, 2].map((i) => slab([0, 0, 0], [Math.cos((i / 3) * TAU) * R, Math.sin((i / 3) * TAU) * R, 0], 0.045, 0.03, "steel", Math.PI / 2)),
+        ...[0, 1, 2].map((i) => slab([0, 0, 0], [Math.cos((i / 3) * TAU) * R, Math.sin((i / 3) * TAU) * R, 0], 0.03, 0.03, "steel", Math.PI / 2)),
       ],
     });
     // The wheels are geared together: each turns by the distance travelled, less the cluster's own angle.
@@ -2372,7 +2372,7 @@ function triwheel(idle: boolean): Body {
      * by the motor in the chassis; an idler of 12 out along each arm; and a gear of 20 on each wheel's shaft. Through
      * the idler a wheel turns the same way as the sun, 24/20 as far, so the motor turns all three wheels together.
      */
-    // Clear of the arms (|z| ≤ 0.0225) and the hub (|z| ≤ 0.025).
+    // Clear of the arms (|z| ≤ 0.015) and the hub (|z| ≤ 0.025).
     const zg = -side * 0.029;
     const face = 0.006;
     const wheelGear = { s: "gear", d: [0.05, face, 20], p: [R, 0, zg], m: "steel", r: lay("z"), fine: true } satisfies Part;

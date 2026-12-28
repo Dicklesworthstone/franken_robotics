@@ -71,6 +71,12 @@ let prepareFixtureMaterials: ReturnType<typeof fixtureMaterialSetup> | undefined
 
 const hazardButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-hazard]')];
 const scenarioButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-scenario]')];
+// While it loads, the kitchen paints some sixty textures on 2D canvases. Painted on the GPU, they took Chrome's graphics process to about
+// 2 GB and doubled the start time; painted on the CPU, it stays near 1 GB. When that memory runs out, Chrome refuses the whole site WebGL.
+HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+  apply: (target, canvas, [kind, options]) =>
+    Reflect.apply(target, canvas, [kind, kind === '2d' ? {willReadFrequently: true, ...options} : options]),
+});
 const fpvCanvas = $('fpv-canvas') as HTMLCanvasElement;
 const fpvContext = fpvCanvas.getContext('2d', {alpha: false})!;
 const fpvImage = fpvContext.createImageData(FPV_SIZE, FPV_SIZE);

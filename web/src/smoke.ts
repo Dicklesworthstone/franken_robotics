@@ -408,6 +408,8 @@ try {
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
   }, undefined, { timeout: 240_000 }).catch(()=>kitchenFailure("Patrol camera startup"));
   assert.equal(await page.evaluate(() => (window as any).refusedWebGl), true);
+  // Textures painted on the GPU can use up its memory before the 3D view exists.
+  assert.equal(await page.evaluate(() => document.createElement("canvas").getContext("2d")!.getContextAttributes().willReadFrequently), true);
   const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   const kPixels = await page.evaluate(async () => {
     const img = await (window as any).__KITCHEN_DEMO__.getMainCanvasPixels();

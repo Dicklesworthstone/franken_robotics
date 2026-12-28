@@ -11,7 +11,7 @@ import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenCadFleet} from './kitchen/body_mesh';
 import {KitchenStaffCrew, parseStaffManifest, type StaffDispatch, type StaffRoot} from './kitchen/kitchen_staff';
-import {CommissaryFleetController, manifestFromKitchenFiles, type RobotPacket} from './kitchen/lie_fleet';
+import {BUILTIN_COMMISSARY, CommissaryFleetController, manifestFromKitchenFiles, type RobotPacket} from './kitchen/lie_fleet';
 import {handModel} from './kitchen/staff_hand_contacts';
 import {fittedStaffRetreatClear, ServiceContacts, visibleSolids} from './kitchen/meal_contacts';
 import {KitchenWalkMap} from './kitchen/meal_navigation';
@@ -2396,6 +2396,36 @@ test('the tug tie rod mates the far steering arm only at its seated ball joint, 
   const hit = sweepRobot(def, rest, slid);
   expect(hit.fraction).toBeLessThan(1);
   expect(hit.contacts.some(c => [c.a.link, c.b.link].includes('tie.rod') && [c.a.link, c.b.link].includes(into!.link))).toBe(true);
+});
+
+test('the kitchen keeps the tug tie rod in both steering arms at every steer, so it never catches on a kingpin', () => {
+  const id = 'ackermann-tug-01', cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const start = new CommissaryFleetController(BUILTIN_COMMISSARY, 'patrol', undefined, false).snapshot();
+  start.robots = start.robots.filter(r => r.id === id);
+  const steered = (rad: number) => {
+    const packet = structuredClone(start);
+    packet.robots[0]!.joints.steer_rad = rad;
+    return packet;
+  };
+  // The far ball of the rod, as the right arm sees it, is one fixed point of that arm.
+  const seat = (rad: number) => {
+    const packet = steered(rad);
+    cad.sync(packet.robots, packet.focal_robot, null, false);
+    cad.group.updateMatrixWorld(true);
+    const posed = cad.visuals.get(id)!.posed, node = (name: string) => posed.find(p => p.link.name === name)!;
+    const rod = node('tie.rod'), ball = rod.link.parts.filter(p => p.s === 'ball').at(-1)!;
+    return node('front.right.knuckle').node.worldToLocal(rod.node.localToWorld(new Vector3(...ball.p!)));
+  };
+  const straight = seat(0);
+  for (let deg = -35; deg <= 35; deg += 5) expect(seat(deg * Math.PI / 180).distanceTo(straight), `${deg} degrees`).toBeLessThan(1e-6);
+  // Lock to lock through the contact check the page runs: nothing on the tug may stop it.
+  let from = steered(0);
+  for (const deg of [5, 10, 15, 25, 35, 20, 5, -10, -25, -35, -15, 0]) {
+    const to = steered(deg * Math.PI / 180);
+    contacts.patrol(cad, from, to);
+    expect(contacts.last!.agents.get(id)!.fraction, `${deg} degrees`).toBe(1);
+    from = to;
+  }
 });
 
 test('the courier mecanum rollers run clear of the shell through a whole turn, and a wheel pushed into it is stopped', () => {

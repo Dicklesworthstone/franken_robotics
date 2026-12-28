@@ -6,6 +6,7 @@ import { cameraCommand } from "./weighted_camera";
 
 const map = manifestFromKitchenFiles(metadata, scene);
 const fleet = new CommissaryFleetController(map, "patrol", undefined, false);
+fleet.routePatrolTraffic();
 const floor = document.querySelector<SVGSVGElement>("#floor")!;
 const follow = document.querySelector<HTMLSelectElement>("#follow")!;
 const telemetry = document.getElementById("telemetry")!;

@@ -2381,6 +2381,7 @@ async function start() {
     ({min_m, max_m, oriented}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
       new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id)), oriented), true, 'fixed-map', member,
     speedInput.source === 'odometry');
+  if (!evaluateLockstep) controller.routePatrolTraffic();
   if (!controller.initializeNativeMechanics()) throw new Error('FrankenSim could not initialize its native mechanics solver.');
   focal = controller.focal_robot;
   state = controller.snapshot();

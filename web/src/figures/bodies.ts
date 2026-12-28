@@ -1542,6 +1542,42 @@ function diffDrive(idle: boolean): Body {
   };
 }
 
+/** The car's wheelbase, the offset of its kingpins and the length of its steering arms. */
+const CAR = { L: 0.5, kz: 0.14, arm: 0.08 };
+/** Steering arms point at the middle of the rear axle, the classic Ackermann trapezoid. */
+const carArm = (s: number): [number, number] => {
+  const beta = Math.atan2(CAR.kz, CAR.L);
+  return [-CAR.arm * Math.cos(beta), -s * CAR.arm * Math.sin(beta)];
+};
+/** Where that arm's ball joint is, seen from above, with its knuckle turned by d. */
+const carArmEnd = (s: number, d: number): [number, number] => {
+  const [ax, az] = turnBy(d, ...carArm(s));
+  return [CAR.L / 2 + ax, s * CAR.kz + az];
+};
+const CAR_ROD = Math.hypot(carArmEnd(1, 0)[0] - carArmEnd(-1, 0)[0], carArmEnd(1, 0)[1] - carArmEnd(-1, 0)[1]);
+
+/**
+ * The car's front linkage at a commanded steer. The left knuckle takes the angle that puts its wheel on the turning
+ * circle, the right one the angle that closes the linkage. The tie rod hangs from the left arm and is measured from it.
+ */
+export function carSteering(steer: number): { left: number; right: number; rod: number } {
+  const tan = Math.tan(steer);
+  const left = Math.atan2(CAR.L * tan, CAR.L - CAR.kz * tan);
+  const e = carArmEnd(-1, left);
+  const p: [number, number] = [CAR.L / 2, CAR.kz];
+  const dx = p[0] - e[0];
+  const dz = p[1] - e[1];
+  const d = Math.hypot(dx, dz);
+  const a = (d * d + CAR_ROD * CAR_ROD - CAR.arm * CAR.arm) / (2 * d);
+  const h = Math.sqrt(Math.max(0, CAR_ROD * CAR_ROD - a * a));
+  const c1: [number, number] = [e[0] + (a * dx - h * dz) / d, e[1] + (a * dz + h * dx) / d];
+  const c2: [number, number] = [e[0] + (a * dx + h * dz) / d, e[1] + (a * dz - h * dx) / d];
+  const pick = c1[0] < c2[0] ? c1 : c2;
+  const right = heading(pick[0] - p[0], pick[1] - p[1]) - heading(...carArm(1));
+  const b = carArmEnd(1, right);
+  return { left, right, rod: Math.atan2(b[0] - e[0], b[1] - e[1]) - left };
+}
+
 /**
  * A car: rear-wheel drive, front wheels on kingpins joined by a tie rod. The left knuckle is steered; the linkage
  * decides the right one, so the inner wheel turns further than the outer, as near to Ackermann as a trapezoid gets.
@@ -1549,49 +1585,24 @@ function diffDrive(idle: boolean): Body {
 function ackermann(idle: boolean): Body {
   const mk = new Maker();
   const r = 0.1;
-  const L = 0.5;
-  const kz = 0.14;
+  const { L, kz } = CAR;
   const wz = 0.19;
-  const arm = 0.08;
   const P = 9;
   const v = idle ? 0 : 0.6;
-  // Steering arms point at the middle of the rear axle, the classic Ackermann trapezoid.
-  const beta = Math.atan2(kz, L);
-  const armAt = (s: number): [number, number] => [-arm * Math.cos(beta), -s * arm * Math.sin(beta)];
-  const end = (s: number, d: number): [number, number] => {
-    const [ax, az] = turnBy(d, ...armAt(s));
-    return [L / 2 + ax, s * kz + az];
-  };
-  const rod = Math.hypot(end(1, 0)[0] - end(-1, 0)[0], end(1, 0)[1] - end(-1, 0)[1]);
-  /** The right knuckle's angle that closes the linkage for a given left one. */
-  const close = (dl: number) => {
-    const e = end(-1, dl);
-    const p: [number, number] = [L / 2, kz];
-    const dx = p[0] - e[0];
-    const dz = p[1] - e[1];
-    const d = Math.hypot(dx, dz);
-    const a = (d * d + rod * rod - arm * arm) / (2 * d);
-    const h = Math.sqrt(Math.max(0, rod * rod - a * a));
-    const c1: [number, number] = [e[0] + (a * dx - h * dz) / d, e[1] + (a * dz + h * dx) / d];
-    const c2: [number, number] = [e[0] + (a * dx + h * dz) / d, e[1] + (a * dz - h * dx) / d];
-    const pick = c1[0] < c2[0] ? c1 : c2;
-    return heading(pick[0] - p[0], pick[1] - p[1]) - heading(...armAt(1));
-  };
+  const armAt = carArm;
+  const rod = CAR_ROD;
   const steer = (t: number) => (idle ? 0.36 * Math.sin(0.8 * t) : 0.3 * Math.sin((TAU * t) / P));
-  // The left knuckle takes the angle that puts its wheel on the turning circle of the commanded steer.
-  const left = (t: number) => {
-    const tan = Math.tan(steer(t));
-    return Math.atan2(L * tan, L - kz * tan);
-  };
   let memo = NaN;
-  let right = 0;
-  const closed = (t: number) => {
+  let solved = carSteering(0);
+  const linkage = (t: number) => {
     if (t !== memo) {
       memo = t;
-      right = close(left(t));
+      solved = carSteering(steer(t));
     }
-    return right;
+    return solved;
   };
+  const left = (t: number) => linkage(t).left;
+  const closed = (t: number) => linkage(t).right;
   // The body turns about a point on the rear axle line: yaw rate v·tan δ / L.
   const twist = (t: number) => {
     const w = (v * Math.tan(steer(t))) / L;
@@ -1605,12 +1616,12 @@ function ackermann(idle: boolean): Body {
       const [hx, hz] = pointVelocity(tw, L / 2 + ox, s * kz + oz);
       return -(hx * Math.cos(d) - hz * Math.sin(d)) / r;
     };
-    return [-pointVelocity(tw, -L / 2, -wz)[0] / r, -pointVelocity(tw, -L / 2, wz)[0] / r, front(-1, left(t)), front(1, close(left(t)))];
+    return [-pointVelocity(tw, -L / 2, -wz)[0] / r, -pointVelocity(tw, -L / 2, wz)[0] / r, front(-1, left(t)), front(1, closed(t))];
   });
   // Steering alone rolls a front wheel too: its contact patch swings along the wheel's own heading, |wz − kz| from the
   // kingpin, by as much as the knuckle turns.
   const left0 = left(0);
-  const right0 = close(left0);
+  const right0 = closed(0);
   const scrub = (s: number, d: number, d0: number) => (s * (wz - kz) * (d - d0)) / r;
   /*
    * The steering servo hangs under a crossmember in the nose, ahead of the tie rod. Its horn turns about y; a drag link
@@ -1755,11 +1766,7 @@ function ackermann(idle: boolean): Body {
     at: [armAt(-1)[0], -0.02, armAt(-1)[1]],
     joint: "y",
     passive: true,
-    turn: (t) => {
-      const a = end(-1, left(t));
-      const b = end(1, closed(t));
-      return Math.atan2(b[0] - a[0], b[1] - a[1]) - left(t);
-    },
+    turn: (t) => linkage(t).rod,
     parts: [cyl(0.008, rod, [0, 0, rod / 2], "steel", "z"), ball(0.012, [0, 0, 0], "dark"), ball(0.012, [0, 0, rod], "dark")],
   });
   const kr = knuckle(1, closed, true);

@@ -397,7 +397,6 @@ try {
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
   }, undefined, { timeout: 240_000 }).catch(()=>kitchenFailure("Patrol camera startup"));
   const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
-  const kState0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   const kPixels = await page.evaluate(async () => {
     const img = await (window as any).__KITCHEN_DEMO__.getMainCanvasPixels();
     let nonBlack = 0;
@@ -407,18 +406,21 @@ try {
     return { width: img.width, height: img.height, nonBlack };
   });
   assert(kPixels.width > 100 && kPixels.nonBlack > 100, `Kitchen 3D canvas blank: ${JSON.stringify(kPixels)}`);
-  await page.waitForFunction(
-    (targetTick) => ((window as any).__KITCHEN_DEMO__?.getStats?.()?.tick ?? 0) >= targetTick,
-    kStats0.tick + 40,
-    { timeout: 150_000 },
-  );
+  // Robots give way to each other, so one may stand for a moment. Each still has to drive a metre: a jammed patrol cannot.
+  await page.waitForFunction((from) => {
+    const demo = (window as any).__KITCHEN_DEMO__, w = window as any;
+    const driven = w.patrolDriven ??= new Map<string, { x: number; y: number; metres: number }>();
+    const robots = demo.getLatestState().robots;
+    for (const { id, pose_blender_m: { x, y } } of robots) {
+      const r = driven.get(id) ?? { x, y, metres: 0 };
+      driven.set(id, { x, y, metres: r.metres + Math.hypot(x - r.x, y - r.y) });
+    }
+    return demo.getStats().tick >= from + 40 && robots.every((r: any) => driven.get(r.id).metres > 1);
+  }, kStats0.tick, { timeout: 150_000, polling: 100 }).catch(() => kitchenFailure("Patrol: a robot is stuck"));
   const kState1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   assert.equal(kState1.robots.length, 4);
   for (let i = 0; i < 4; i++) {
-    const r0 = kState0.robots[i];
     const r1 = kState1.robots[i];
-    const moved = Math.hypot(r1.pose_blender_m.x - r0.pose_blender_m.x, r1.pose_blender_m.y - r0.pose_blender_m.y);
-    assert(moved > 0.15, `${r1.id} barely moved (${moved}m)`);
     assert.equal(r1.lie_control.cayley_admitted, true);
     assert(Number.isFinite(r1.lie_control.log_error_norm));
     assert(r1.mechanics.actuators.length >= 2, `${r1.id} has no actuators`);

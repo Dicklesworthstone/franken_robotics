@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three';
-import type { Body, Link, Mat, Part } from '../figures/bodies';
+import { carSteering, type Body, type Link, type Mat, type Part } from '../figures/bodies';
 import { kitchenRobotBody } from './contact_footprints';
 import { mobileArmLinkAngle, mobileJawAngle } from '../figures/mobile-arm';
 import { quadArmLinkAngle } from '../figures/quad-arm';
@@ -654,15 +654,9 @@ export class KitchenCadFleet {
       const impactBrace = inWorld ? 0 : r.joints.impact_brace ?? Math.min(0.28, contactImpact / 650);
       const hasNeckJoints = vis.posed.some((pl) => pl.link.name === 'neck.yaw' || pl.link.name === 'neck.pitch');
 
-      // Exact inner/outer Ackermann steering trapezoid when steering is active
       const spec = ARCHETYPE_CATALOG[arch] ?? ARCHETYPE_CATALOG.ackermann!;
-      const ackWheelbase = Math.max(0.25, spec.wheelbase_m);
-      const ackTrack = Math.max(0.2, spec.track_width_m);
-      const tanD = Math.tan(steer);
-      const innerSteer = Math.abs(tanD) > 1e-4 ? Math.atan2(ackWheelbase * tanD, Math.max(0.18, ackWheelbase - 0.5 * ackTrack * Math.abs(tanD))) : steer;
-      const outerSteer = Math.abs(tanD) > 1e-4 ? Math.atan2(ackWheelbase * tanD, ackWheelbase + 0.5 * ackTrack * Math.abs(tanD)) : steer;
-      const leftSteer = steer >= 0 ? innerSteer : outerSteer;
-      const rightSteer = steer >= 0 ? outerSteer : innerSteer;
+      // The tie rod joins both steering arms, so the three angles come from one closed linkage.
+      const linkage = arch === 'ackermann' && !inWorld ? carSteering(steer) : undefined;
 
       // Mecanum wheel angles from the admitted longitudinal, lateral and yaw travel.
       const sideways = r.joints.mecanum_side_rad ?? 0;
@@ -736,13 +730,13 @@ export class KitchenCadFleet {
           // The arm-dog's arm and jaw are the world's too.
         } else if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
           angle = quadArmLinkAngle(link.name, r.joints.arm_joints_rad, r.joints.gripper_open) ?? angle;
-        } else if (arch === 'ackermann') {
+        } else if (linkage) {
           if (link.name === 'front.left.knuckle') {
-            angle = leftSteer;
+            angle = linkage.left;
           } else if (link.name === 'front.right.knuckle') {
-            angle = rightSteer;
+            angle = linkage.right;
           } else if (link.name === 'tie.rod') {
-            angle = steer * 0.25;
+            angle = linkage.rod;
           } else if (link.name.includes('wheel')) {
             angle = -wheelRot;
           }

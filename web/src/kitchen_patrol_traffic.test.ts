@@ -1,0 +1,170 @@
+import {beforeAll, expect, test} from "bun:test";
+import {Scene} from "three";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import metadata from "../static/kitchen/assets/commissary_catering_3200.site_metadata.json";
+import scene from "../static/kitchen/assets/commissary_catering_3200.scene3d.v1.json";
+import {initKitchenWasm} from "./kitchen/badas_edge";
+import {KitchenCadFleet} from "./kitchen/body_mesh";
+import {ARCHETYPE_CATALOG} from "./kitchen/frankensim_physics";
+import {CommissaryFleetController, manifestFromKitchenFiles} from "./kitchen/lie_fleet";
+import {ServiceContacts} from "./kitchen/meal_contacts";
+import {floorRectGap} from "./kitchen/patrol_footprint";
+import {patrolWorld} from "./kitchen/patrol_world_family";
+import {PatrolTraffic, type PatrolMover} from "./kitchen/patrol_traffic";
+import {cameraCommand} from "./kitchen/weighted_camera";
+
+const map = manifestFromKitchenFiles(metadata, scene);
+
+beforeAll(async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+});
+
+/** Drive the page's own patrol and note how far each robot gets, its longest stand and the closest two chassis come. */
+function drive(fleet: CommissaryFleetController, seconds: number) {
+  const robots = new Map<string, {x: number; y: number; metres: number; legs: number; goal: string; still: number; longest: number}>();
+  let closest = Infinity;
+  for (let i = 0; i < seconds * 30; i++) {
+    const state = fleet.step(1 / 30, cameraCommand(null, fleet.sim_time_s));
+    const bodies = state.robots.map(r => {
+      const spec = ARCHETYPE_CATALOG[r.archetype_id]!, {x, y, yaw} = r.pose_blender_m;
+      return {x, y, c: Math.cos(yaw), s: Math.sin(yaw), length: spec.chassisHull?.halfLen ?? spec.hull_half_len_m,
+        width: spec.chassisHull?.halfWid ?? spec.hull_half_wid_m};
+    });
+    bodies.forEach((a, n) => bodies.slice(0, n).forEach(b => { closest = Math.min(closest, floorRectGap(a, b).gap); }));
+    for (const r of state.robots) {
+      const {x, y} = r.pose_blender_m;
+      const row = robots.get(r.id) ?? {x, y, metres: 0, legs: 0, goal: r.goal_waypoint, still: 0, longest: 0};
+      const moved = Math.hypot(x - row.x, y - row.y);
+      row.metres += moved;
+      row.still = moved * 30 < 0.03 ? row.still + 1 / 30 : 0;
+      row.longest = Math.max(row.longest, row.still);
+      if (r.goal_waypoint !== row.goal) { row.legs++; row.goal = r.goal_waypoint; }
+      row.x = x; row.y = y;
+      robots.set(r.id, row);
+    }
+  }
+  return {robots: [...robots].map(([id, r]) => ({id, ...r})), closest};
+}
+
+test("every patrol robot keeps getting to its stops, and none runs into another", () => {
+  for (const native of [true, false]) {
+    const fleet = new CommissaryFleetController(map, "patrol", undefined, native);
+    fleet.routePatrolTraffic();
+    const {robots, closest} = drive(fleet, 90);
+    expect(robots).toHaveLength(4);
+    for (const r of robots) {
+      expect(r.legs, `${r.id} ${JSON.stringify(r)}`).toBeGreaterThanOrEqual(3);
+      expect(r.longest, `${r.id} ${JSON.stringify(r)}`).toBeLessThan(20);
+    }
+    expect(closest).toBeGreaterThan(0);
+  }
+}, 120_000);
+
+test("the patrol keeps moving when the scene's exact contacts have the last word", async () => {
+  const at = (path: string) => new URL(`../static/kitchen/${path}`, import.meta.url), loader = new GLTFLoader();
+  const glb = async (path: string) => (await loader.parseAsync(await Bun.file(at(path)).arrayBuffer(), "")).scene;
+  const room = structuredClone(scene), model = await glb("assets/commissary_catering_3200.glb");
+  const {installEquipmentContacts} = await import(at("equipment.mjs").href);
+  installEquipmentContacts(model, room, await glb("fixtures/equipment_contacts.glb"));
+  const {createKitchenMovers, addRichKitchenProps} = await import(at("kitchen_scene.mjs").href);
+  const {width_m, depth_m, ceiling_height_m} = room.room_shell;
+  const contacts = new ServiceContacts(model, createKitchenMovers(model, room),
+    addRichKitchenProps(new Scene(), width_m, depth_m, ceiling_height_m), room.fixtures);
+  const fleet = new CommissaryFleetController(manifestFromKitchenFiles(metadata, room), "patrol"), cad = new KitchenCadFleet();
+  fleet.routePatrolTraffic();
+  fleet.setMotionAcceptance((a, b) => contacts.patrol(cad, a, b), {coldRoomDoors: false, articulatedRobots: true, movingFixtures: true});
+  // The tug's steering linkage used to catch on its own kingpin and hold it for good within ten seconds.
+  for (const r of drive(fleet, 40).robots) {
+    expect(r.legs, `${r.id} ${JSON.stringify(r)}`).toBeGreaterThanOrEqual(1);
+    expect(r.longest, `${r.id} ${JSON.stringify(r)}`).toBeLessThan(20);
+  }
+}, 300_000);
+
+test("without timed routes the tug and the courier stop nose to nose for good", () => {
+  const {robots} = drive(new CommissaryFleetController(map, "patrol", undefined, false), 60);
+  for (const id of ["ackermann-tug-01", "omni-courier-01"]) {
+    const r = robots.find(r => r.id === id)!;
+    expect(r.legs).toBe(0);
+    expect(r.longest).toBeGreaterThan(30);
+  }
+}, 60_000);
+
+test("service shifts and seeded worlds keep their own routes", () => {
+  const run = (make: () => CommissaryFleetController, route: boolean) => {
+    const fleet = make();
+    if (route) fleet.routePatrolTraffic();
+    for (let i = 0; i < 90; i++) fleet.step(1 / 30, cameraCommand(null, fleet.sim_time_s));
+    return fleet.snapshot().robots.map(r => [r.id, r.pose_blender_m, r.planned_path_m]);
+  };
+  for (const make of [() => new CommissaryFleetController(map, "service", undefined, false),
+    () => new CommissaryFleetController(map, "patrol", undefined, false, "fixed-map", patrolWorld(3))]) {
+    expect(run(make, true)).toEqual(run(make, false));
+  }
+});
+
+/** A corridor 1.5 m wide between two walls, opening into a hall at each end. */
+const corridor = {width: 6, depth: 14, key: "corridor", boxes: [
+  {min_m: [0, 4, 0], max_m: [2.25, 10, 2]}, {min_m: [3.75, 4, 0], max_m: [6, 10, 2]}]};
+const mover = (id: string, motion: PatrolMover["motion"], y: number, goalY: number, extra: Partial<PatrolMover> = {}): PatrolMover =>
+  ({id, motion, x: 3, y, yaw: goalY > y ? Math.PI / 2 : -Math.PI / 2, length: 0.45, width: 0.29, height: 0.5, speed: 1, goal: [3, goalY], ...extra});
+
+/** Follow the routes exactly, as a robot with perfect control would. */
+function follow(movers: PatrolMover[], seconds: number, check: (now: number) => void = () => {}) {
+  const traffic = new PatrolTraffic();
+  const reached = new Map<string, number>();
+  for (let i = 0; i < seconds * 30; i++) {
+    const now = i / 30;
+    traffic.update(now, corridor, movers);
+    for (const m of movers) {
+      const to = traffic.steer(m, now);
+      if (!to) continue;
+      const dx = to.x - m.x, dy = to.y - m.y, d = Math.hypot(dx, dy);
+      const pace = (to.back ? 0.22 : 0.9 * m.speed) / 30;
+      if (to.wait || d < 0.01) continue;
+      const want = Math.atan2(dy, dx) + (to.back ? Math.PI : 0), bend = Math.atan2(Math.sin(want - m.yaw), Math.cos(want - m.yaw));
+      m.yaw += Math.max(-1.9 / 30, Math.min(1.9 / 30, bend));
+      const along = Math.min(1, pace / d) * Math.max(0, Math.cos(bend));
+      m.x += dx * along; m.y += dy * along;
+      if (!reached.has(m.id) && Math.hypot(m.goal[0] - m.x, m.goal[1] - m.y) < 0.48) reached.set(m.id, now);
+    }
+    check(now);
+  }
+  return reached;
+}
+
+test("two robots nose to nose in a corridor too narrow to pass both get through", () => {
+  // The second one is caught inside and has to back out: there is no room to turn round.
+  const movers = [mover("a-cart", "tracked", 6, 12.5), mover("b-dog", "legged", 8, 1.5, {length: 0.8})];
+  let closest = Infinity;
+  const reached = follow(movers, 60, () => {
+    const [a, b] = movers.map(m => ({x: m.x, y: m.y, c: Math.cos(m.yaw), s: Math.sin(m.yaw), length: m.length, width: m.width}));
+    closest = Math.min(closest, floorRectGap(a!, b!).gap);
+  });
+  expect([...reached.keys()].sort()).toEqual(["a-cart", "b-dog"]);
+  expect(closest).toBeGreaterThan(0);
+});
+
+test("a long robot wedged across a narrow aisle straightens up and backs out instead of swinging round", () => {
+  // 1.8 m from tail to gripper in a corridor 1.5 m wide.
+  const arm = mover("arm", "diff", 7, 1.5, {yaw: 130 * Math.PI / 180, length: 0.9, width: 0.44});
+  const traffic = new PatrolTraffic();
+  traffic.update(0, corridor, [arm]);
+  const inside = traffic.timed("arm").slice(1).filter(p => p.y > 4.5 && p.y < 9.5);
+  expect(inside.length).toBeGreaterThan(10);
+  expect(inside.at(-1)!.y).toBeLessThan(5);
+  for (const p of inside) expect(Math.sin(p.yaw)).toBeGreaterThan(0.99);
+});
+
+test("a car-like robot that has to go back the way it came drives a turn instead of spinning", () => {
+  const tug = mover("tug", "ackermann", 11.8, 1.5, {yaw: Math.PI / 2});
+  const traffic = new PatrolTraffic();
+  traffic.update(0, corridor, [tug]);
+  const route = traffic.timed("tug");
+  expect(route.length).toBeGreaterThan(20);
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1]!, b = route[i]!, turn = Math.abs(Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)));
+    // A 0.9 m turning radius: no more than about 1.1 rad for each metre driven.
+    expect(turn).toBeLessThanOrEqual(1.35 * Math.hypot(b.x - a.x, b.y - a.y) + 0.02);
+  }
+  expect(route.at(-1)!.y).toBeLessThan(2.2);
+});

@@ -37,6 +37,7 @@ import { dockedChassisFootprint } from "./meal_navigation";
 import {floorRectGap, type FloorRect} from "./patrol_footprint";
 import {SidestepRun, type SidestepIntent, type SweepScene} from "./sidestep";
 import {PATROL_FAMILY, patrolRobot, type PatrolWorld} from "./patrol_world_family";
+import {PatrolTraffic} from "./patrol_traffic";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
 /** The walking and turning a FrankenSim whole-body controller follows (`control.rs` `Controller::envelope`). */
@@ -1528,6 +1529,28 @@ export class CommissaryFleetController {
     syncArmDog(robot);
   }
 
+  /** Give the patrol timed routes around each other. For the visitor's patrol only: recorded studies, seeded worlds and
+   * replays keep the corridor routes they were made with. */
+  private traffic: PatrolTraffic | undefined;
+  routePatrolTraffic() {
+    if (this.preset === "patrol" && !this.patrolWorld) this.traffic = new PatrolTraffic();
+  }
+
+  /** Plan for the robots the planar patrol drives. A service shift has its own traffic. */
+  private planPatrolTraffic(obstacles: KitchenAabb[]) {
+    if (!this.traffic || this.shiftMode) return;
+    this.traffic.update(this.sim_time_s, {
+      width: this.map.room_width_m, depth: this.map.room_depth_m, boxes: obstacles,
+      key: obstacles.map(o => `${o.id}:${o.min_m[0].toFixed(3)},${o.min_m[1].toFixed(3)}`).join(";"),
+    }, this.robots.filter(r => !r.task).map(r => {
+      const spec = loadedSpec(r, this.sceneSweepsArticulatedRobots), rect = chassisRect(r.pose.t, r.yaw_rad, spec);
+      return {id: r.id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad, height: spec.height_m,
+        // An arm reaches past the base that the floor contact knows about.
+        length: Math.max(rect.length, spec.hull_half_len_m), width: Math.max(rect.width, spec.hull_half_wid_m),
+        speed: spec.max_speed_mps, motion: spec.motionClass, goal: [r.goal_pos_m[0], r.goal_pos_m[1]] as const};
+    }));
+  }
+
   constructor(
     map: CommissaryManifest = BUILTIN_COMMISSARY,
     readonly preset: "patrol" | "service" = "patrol",
@@ -1591,6 +1614,7 @@ export class CommissaryFleetController {
 
   reset() {
     this.worldFleet?.reset();
+    this.traffic?.reset();
     this.movingFixtures = undefined;
     this.clearWorldHistory();
     this.tick = 0;
@@ -2150,6 +2174,7 @@ export class CommissaryFleetController {
     const peers = clearancePeers(this.robots, !this.shiftMode && this.sceneSweepsArticulatedRobots);
     if (this.robots.some(r => r.task?.sidestep)) this.initializeNativeMechanics();
     const nextTime = this.sim_time_s + dt;
+    this.planPatrolTraffic(obstacles);
     for (const robot of this.robots) {
       const spec = loadedSpec(robot, this.sceneSweepsArticulatedRobots);
       const curPos = robot.pose.t;
@@ -2165,7 +2190,8 @@ export class CommissaryFleetController {
         robot.active_path_idx++;
       } else if (!robot.task) {
         const distGoal = Math.hypot(robot.goal_pos_m[0] - curPos[0], robot.goal_pos_m[1] - curPos[1]);
-        if (distGoal < 0.48) {
+        if (distGoal < 0.48 || !this.shiftMode && this.traffic?.besideGoal({id: robot.id, x: curPos[0], y: curPos[1],
+          goal: [robot.goal_pos_m[0], robot.goal_pos_m[1]]})) {
           robot.route_cursor = (robot.route_cursor + 1) % robot.patrol_route.length;
           const nextName = robot.patrol_route[robot.route_cursor]!;
           const nextPos = this.map.waypoints.find((w) => w.node === nextName)?.pos_m ?? robot.goal_pos_m;
@@ -2177,7 +2203,9 @@ export class CommissaryFleetController {
         }
       }
 
-      const activeSub = robot.active_path[robot.active_path_idx] ?? robot.goal_pos_m;
+      const steered = this.shiftMode || robot.task ? undefined
+        : this.traffic?.steer({id: robot.id, x: curPos[0], y: curPos[1], yaw: robot.yaw_rad}, nextTime);
+      const activeSub: Vec3 = steered ? [steered.x, steered.y, 0] : robot.active_path[robot.active_path_idx] ?? robot.goal_pos_m;
       const dx = activeSub[0] - curPos[0];
       const dy = activeSub[1] - curPos[1];
       const subDist = Math.hypot(dx, dy);
@@ -2215,7 +2243,7 @@ export class CommissaryFleetController {
         // A legged carrier can back out of an aisle too narrow for its corners to pivot.
         robot.task.reverseWaypoint = robot.active_path_idx;
       }
-      const reverse = !directedDock && robot.task?.reverseWaypoint === robot.active_path_idx;
+      const reverse = !directedDock && (robot.task ? robot.task.reverseWaypoint === robot.active_path_idx : steered?.back ?? false);
       // Near the goal, the retained heading is already the chassis heading.
       const backingDrive = reverse && (spec.motionClass === "ackermann" || spec.motionClass === "diff");
       // Slide past the fixture end before swinging toward the dock when a full pivot would jam.
@@ -2261,7 +2289,7 @@ export class CommissaryFleetController {
       const nxLat = -Math.sin(robot.yaw_rad);
       const nyLat = Math.cos(robot.yaw_rad);
       // A route cleared for this task still has to make forward progress toward a nearby waypoint.
-      const repulsionScale = robot.task ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(route.rx, route.ry))) : 0.65;
+      const repulsionScale = robot.task || steered ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(route.rx, route.ry))) : 0.65;
       const holdStation = Boolean(precisionDock || robot.task?.holding);
       const roomLimit = (v: number, extent: number) => Math.max(0.45, Math.min(extent - 0.45, v));
       const width = this.map.room_width_m, depth = this.map.room_depth_m;
@@ -2417,6 +2445,8 @@ export class CommissaryFleetController {
       if (!this.shiftMode && this.sim_time_s < (robot.patrolStartDelayS ?? 0)) {
         cmdVx = cmdVy = cmdWz = 0;
       }
+      // Its route has it wait for somebody. The shield above may still move it out of the way.
+      if (steered?.wait && minClear >= 0.12) cmdVx = cmdVy = cmdWz = 0;
       if (inWorld) {
         // A walking robot steps for any command at all: below these it stands where it is, as a real one holds a
         // station within its own repeatability rather than shuffling on the spot.
@@ -3501,7 +3531,8 @@ export class CommissaryFleetController {
           desired_pose_blender_m: { ...r.desired_pose_blender_m },
           raw_subgoal_blender_m: { ...r.raw_subgoal_blender_m },
           contact_point_world_m: r.contact_point_world_m ? ([...r.contact_point_world_m] as [number, number]) : null,
-          planned_path_m: r.active_path.slice(r.active_path_idx).map((p) => [...p] as Vec3),
+          planned_path_m: this.traffic && !this.shiftMode && !r.task ? this.traffic.route(r.id, this.sim_time_s)
+            : r.active_path.slice(r.active_path_idx).map((p) => [...p] as Vec3),
           mission_leg: r.mission_leg,
           joints: {
             ...r.joints,

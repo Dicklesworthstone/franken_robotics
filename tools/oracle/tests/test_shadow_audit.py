@@ -145,6 +145,7 @@ class ShadowAuditTests(unittest.TestCase):
             ("brace_stub.rs", 'pub fn f() { todo!{} }\n', ["brace_stub.rs:1"]),
             ("bracket_stub.rs", 'pub fn f() { unimplemented![] }\n', ["bracket_stub.rs:1"]),
             ("nested_block_comment.rs", '/* outer /* inner */ todo!() */\npub fn f() { unimplemented!{} }\n', ["nested_block_comment.rs:2"]),
+            ("escaped_quote_tuple.rs", "pub fn f() { let _ = ('\\'', '\"'); todo!() }\n", ["escaped_quote_tuple.rs:1"]),
             ("raw_string_clean.rs", 'pub const R: &str = r#"/* todo!() // unimplemented!{} "#;\npub fn ok() {}\n', []),
         ]
         for fname, content, expected in cases:

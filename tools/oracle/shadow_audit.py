@@ -296,7 +296,7 @@ def _strip_rust_comments_and_strings(src: str) -> List[Tuple[int, str]]:
         # Character literal (e.g. 'a', '\'', '\x7f', '\u{1f600}') without confusing lifetimes ('a, 'static)
         if ch == "'" and i + 1 < n:
             if src[i + 1] == "\\":
-                end = src.find("'", i + 2)
+                end = src.find("'", i + 3)
                 if end != -1 and "\n" not in src[i + 1 : end]:
                     buf.append(" ")
                     i = end + 1

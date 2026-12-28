@@ -447,7 +447,7 @@ def _props_finite(props: Any) -> bool:
         return False
     if not _is_finite_number(props.get("mass_kg")):
         return False
-    if "volume_m3" in props and not _is_finite_number(props.get("volume_m3")):
+    if not _is_finite_number(props.get("volume_m3")):
         return False
     com = props.get("com_m")
     inertia = props.get("inertia_kgm2")
@@ -483,15 +483,18 @@ def compare_props(ref: dict[str, Any], cand: dict[str, Any], length_ref: float) 
         or not _is_finite_number(length_ref)
         or length_ref <= 0.0
         or abs(ref["mass_kg"]) == 0.0
+        or abs(ref["volume_m3"]) == 0.0
         or any(abs(ref["inertia_kgm2"][i]) == 0.0 for i in range(3))
     ):
         return {
+            "volume_rel_diff": math.inf,
             "mass_rel_diff": math.inf,
             "com_abs_diff_m": math.inf,
             "com_rel_diff": math.inf,
             "inertia_rel_diff": math.inf,
             "max_rel_diff": math.inf,
         }
+    volume_rel = abs(cand["volume_m3"] - ref["volume_m3"]) / abs(ref["volume_m3"])
     mass_rel = abs(cand["mass_kg"] - ref["mass_kg"]) / abs(ref["mass_kg"])
     com_abs = math.sqrt(sum((a - b) ** 2 for a, b in zip(cand["com_m"], ref["com_m"])))
     ref_com_norm = math.sqrt(sum(v * v for v in ref["com_m"]))
@@ -505,8 +508,9 @@ def compare_props(ref: dict[str, Any], cand: dict[str, Any], length_ref: float) 
     for i in range(3, 6):
         term = abs(cand["inertia_kgm2"][i] - ref["inertia_kgm2"][i]) / off_scale
         inertia_rel = _max_rel(inertia_rel, term)
-    max_rel = _max_rel(_max_rel(mass_rel, com_rel), inertia_rel)
+    max_rel = _max_rel(_max_rel(_max_rel(mass_rel, volume_rel), com_rel), inertia_rel)
     return {
+        "volume_rel_diff": volume_rel,
         "mass_rel_diff": mass_rel,
         "com_abs_diff_m": com_abs,
         "com_rel_diff": com_rel,
@@ -664,9 +668,23 @@ def verify_packet(packet_dir: pathlib.Path, cards_dir: pathlib.Path, threshold: 
     purchased = parts.get("purchased_parts", [])
     if len(purchased) != 1:
         errors.append(f"parts.json: expected 1 purchased part, found {len(purchased)}")
+    cards_root = cards_dir.resolve()
+    packet_root = packet_dir.resolve()
     for p in purchased:
         card_ref = p.get("card_ref", "")
-        card_path = cards_dir / f"{card_ref}.fcard"
+        if (
+            not isinstance(card_ref, str)
+            or not card_ref
+            or "/" in card_ref
+            or "\\" in card_ref
+            or ".." in pathlib.PurePosixPath(card_ref).parts
+        ):
+            errors.append(f"parts.json: invalid card_ref {card_ref!r}")
+            continue
+        card_path = (cards_dir / f"{card_ref}.fcard").resolve()
+        if not card_path.is_relative_to(cards_root):
+            errors.append(f"parts.json: card_ref escapes cards_dir ({card_ref!r})")
+            continue
         if p.get("quantity") != 1:
             errors.append(f"parts.json: purchased part {p.get('id')} quantity != 1")
         if not card_path.is_file():
@@ -766,26 +784,43 @@ def verify_packet(packet_dir: pathlib.Path, cards_dir: pathlib.Path, threshold: 
     format_results: dict[str, dict[str, Any]] = {}
     for fmt in ("stl", "3mf", "glb", "step"):
         rel = geom_map.get(fmt)
-        if not rel:
+        if not isinstance(rel, str) or not rel:
             errors.append(f"parts.json: missing geometry entry for {fmt}")
             continue
-        fpath = packet_dir / rel
+        if rel.startswith("/") or "\\" in rel or ".." in pathlib.PurePosixPath(rel).parts:
+            errors.append(f"parts.json: geometry path not normalized for {fmt} ({rel!r})")
+            record_mismatch(rel, "path_not_normalized", rel, "normalized packet-relative path", [str(packet_dir / "parts.json")])
+            continue
+        if rel not in file_digests:
+            errors.append(f"{rel}: geometry file not listed in manifest.json")
+            record_mismatch(rel, "unmanifested_geometry", rel, "listed in manifest.json", [str(packet_dir / "manifest.json"), str(packet_dir / "parts.json")])
+            continue
+        fpath = (packet_dir / rel).resolve()
+        if not fpath.is_relative_to(packet_root):
+            errors.append(f"{rel}: geometry path escapes packet directory")
+            record_mismatch(rel, "path_escapes_packet", str(fpath), str(packet_root), [str(packet_dir / "parts.json")])
+            continue
         if not fpath.is_file():
             errors.append(f"{rel}: geometry file missing")
             continue
         raw = fpath.read_bytes()
         step_instances: int | None = None
         unit_attr: str | None = None
-        if fmt == "stl":
-            verts, tris = parse_binary_stl(raw)
-        elif fmt == "3mf":
-            verts, tris, unit_attr = parse_3mf_to_si(raw)
-        elif fmt == "glb":
-            verts, tris = parse_glb(raw)
-        elif fmt == "step":
-            verts, tris, step_instances = parse_faceted_step(raw)
-        else:
-            raise AssertionError(fmt)
+        try:
+            if fmt == "stl":
+                verts, tris = parse_binary_stl(raw)
+            elif fmt == "3mf":
+                verts, tris, unit_attr = parse_3mf_to_si(raw)
+            elif fmt == "glb":
+                verts, tris = parse_glb(raw)
+            elif fmt == "step":
+                verts, tris, step_instances = parse_faceted_step(raw)
+            else:
+                raise AssertionError(fmt)
+        except (ValueError, TypeError, KeyError, IndexError, struct.error, zipfile.BadZipFile, ET.ParseError, OSError) as exc:
+            errors.append(f"{rel}: failed to parse {fmt} geometry ({exc})")
+            record_mismatch(rel, f"{fmt}_parse_error", str(exc), f"valid {fmt} geometry", [str(fpath)])
+            continue
 
         props = polyhedral_mass_props(verts, tris, density)
         vol_ratio = props["volume_m3"] / vol_fac
@@ -848,7 +883,7 @@ def verify_packet(packet_dir: pathlib.Path, cards_dir: pathlib.Path, threshold: 
 
         format_results[fmt] = {
             "path": rel,
-            "blake3": file_digests.get(rel, blake3_hex(raw)),
+            "blake3": file_digests[rel],
             "bytes": len(raw),
             "vertices": len(verts),
             "triangles": len(tris),

@@ -1122,9 +1122,10 @@ def _dec_pi() -> Decimal:
         while True:
             term = -term * x2
             add = term / (2 * k + 1)
-            if add == 0:
+            new_total = total + add
+            if new_total == total:
                 break
-            total += add
+            total = new_total
             k += 1
         return total
 

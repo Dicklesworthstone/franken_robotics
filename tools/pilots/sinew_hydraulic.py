@@ -180,12 +180,14 @@ def orifice_flow_turbulent(dp: float, C_d: float, A_o: float, rho0: float) -> fl
     return mag if dp > 0.0 else -mag
 
 
-def orifice_flow_laminar(dp: float, C_d: float, A_o: float, rho0: float, dp_ref: float = 5.0e6) -> float:
-    """Planted laminar orifice defect: linear conductance calibrated at low delta-p (10 kPa),
+def orifice_flow_laminar(dp: float, C_d: float, A_o: float, rho0: float, dp_ref: float = 1.0e4) -> float:
+    """Planted laminar orifice defect: linear conductance calibrated at reference drop dp_ref (default 10 kPa),
     grossly mispredicting steady flow at MPa pressures."""
-    # Linearized conductance at small reference drop dp_lam = 1e4 Pa:
+    # Linearized conductance at reference drop dp_lam = dp_ref:
     # Q_lam = (C_d * A_o * sqrt(2 / (rho0 * dp_lam))) * dp
-    dp_lam = 1.0e4
+    dp_lam = float(dp_ref)
+    if not math.isfinite(dp_lam) or dp_lam <= 0.0:
+        raise ValueError(f"dp_ref must be positive, got {dp_ref!r}")
     g_lam = C_d * A_o * math.sqrt(2.0 / (rho0 * dp_lam))
     return g_lam * dp
 

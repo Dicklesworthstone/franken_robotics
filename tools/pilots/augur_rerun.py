@@ -579,9 +579,11 @@ def append_check(args: argparse.Namespace) -> int:
     if line == "reproduced" or line.startswith("reproduced ("):
         print(f"not caught: {args.record} reads {line}")
         return CLEAN
-    if line.startswith("differs (") and f"{args.field} (" in line:
-        print(f"caught: {args.record} {line}")
-        return CAUGHT
+    if line.startswith("differs (") and line.endswith(")"):
+        body = line[len("differs (") : -1]
+        if any(part.startswith(f"{args.field} (") for part in body.split("; ")):
+            print(f"caught: {args.record} {line}")
+            return CAUGHT
     print(f"harness error: unexpected append-result output {line!r}")
     return HARNESS
 

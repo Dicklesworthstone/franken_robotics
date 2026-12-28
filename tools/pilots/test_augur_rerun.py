@@ -89,6 +89,28 @@ class AppendCheck(unittest.TestCase):
         out = self.check(self.appender("differs (total_cases (exact): expected `901`, observed `900`)"))
         self.assertEqual(out.returncode, HARNESS, out.stdout)
 
+    def test_suffix_colliding_field_name_is_a_harness_error_not_caught(self) -> None:
+        pilots = self.appender(
+            "differs (late_packet_cells_excluded (exact): expected `10`, observed `9`)"
+        )
+        out = run(
+            "append-check",
+            "--pilots",
+            str(pilots),
+            "--registry",
+            str(self.base / "pilots.toml"),
+            "--root",
+            str(self.base),
+            "--record",
+            "PILOT-PT-06",
+            "--result",
+            str(self.base / "PILOT-PT-06.json"),
+            "--field",
+            "cells_excluded",
+        )
+        self.assertEqual(out.returncode, HARNESS, out.stdout)
+        self.assertNotIn("caught:", out.stdout)
+
     def test_missing_appender_is_a_harness_error(self) -> None:
         out = self.check(self.base / "absent-pilots")
         self.assertEqual(out.returncode, HARNESS, out.stdout)

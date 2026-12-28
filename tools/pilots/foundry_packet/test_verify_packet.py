@@ -94,6 +94,94 @@ class VerifyPacketTests(unittest.TestCase):
         encoded = json.dumps(verify_packet._json_safe(diff_mass), sort_keys=True, allow_nan=False)
         self.assertIn('"max_rel_diff": null', encoded)
 
+    def test_volume_mismatch_unmanifested_escape_and_corrupt_geometry_fail_closed(self) -> None:
+        import json
+        import math
+        import tempfile
+
+        ref = {
+            "volume_m3": 1.0e-3,
+            "mass_kg": 2.7,
+            "com_m": [0.0, 0.0, 0.0],
+            "inertia_kgm2": [1.0e-3, 1.0e-3, 2.0e-3, 0.0, 0.0, 0.0],
+        }
+        # Corrupted or missing volume_m3 must never compare as 0.0 rel diff
+        bad_vol = dict(ref, volume_m3=-999.0)
+        self.assertGreater(verify_packet.compare_props(ref, bad_vol, 0.1)["max_rel_diff"], 1.0)
+        missing_vol = {k: v for k, v in ref.items() if k != "volume_m3"}
+        self.assertFalse(math.isfinite(verify_packet.compare_props(ref, missing_vol, 0.1)["max_rel_diff"]))
+
+        # End-to-end verify_packet: unmanifested traversal path & corrupt geometry both return structured ok=False
+        cards_dir = pathlib.Path(__file__).resolve().parent / "cards"
+        flags = {
+            "execution_authorized": False,
+            "hardware_safety_signoff": False,
+            "sim_to_real_certified": False,
+            "fabrication_released": False,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            pkt = root / "pkt"
+            pkt.mkdir()
+            (root / "escape.stl").write_bytes(b"not-valid-stl")
+
+            def write_sec(name: str, obj: dict) -> dict:
+                raw = json.dumps(obj, sort_keys=True).encode("utf-8")
+                (pkt / name).write_bytes(raw)
+                return {"path": name, "size": len(raw), "blake3": verify_packet.blake3_hex(raw)}
+
+            (pkt / "bad.stl").write_bytes(b"short")
+            bad_stl_bytes = (pkt / "bad.stl").read_bytes()
+            files_entries = [
+                write_sec(
+                    "parts.json",
+                    {
+                        "authorization": flags,
+                        "purchased_parts": [{"id": "act-1", "card_ref": "CARD-ACT-PILOT-01", "quantity": 1}],
+                        "made_parts": [
+                            {
+                                "id": "tube",
+                                "r_outer_m": 0.05,
+                                "r_inner_m": 0.04,
+                                "length_m": 0.20,
+                                "sides": 16,
+                                "density_kg_m3": 2700.0,
+                                "triangles": 64,
+                                "geometry": {
+                                    "stl": "bad.stl",
+                                    "3mf": "../escape.stl",
+                                    "glb": "missing_unlisted.glb",
+                                    "step": "missing_unlisted.step",
+                                },
+                            }
+                        ],
+                    },
+                ),
+                write_sec("mass.json", {"authorization": flags, "model_mass": ref, "formats": {}}),
+                write_sec("tolerances.json", {"authorization": flags, "features": [{"id": "f1"}]}),
+                write_sec("harness.json", {"authorization": flags, "nets": [{"ends": ["a", "b"]}]}),
+                write_sec("schedule.json", {"authorization": flags, "joints": [{"actuator_card": "CARD-ACT-PILOT-01", "quantity": 1}]}),
+                write_sec("fab.json", {"authorization": flags, "feasible": True}),
+                {"path": "bad.stl", "size": len(bad_stl_bytes), "blake3": verify_packet.blake3_hex(bad_stl_bytes)},
+            ]
+            manifest = {
+                "schema": "frob.build/1",
+                "units": "SI",
+                "reality": "no-claim",
+                "review": "no-claim",
+                "exploratory": False,
+                "pilot_artifact": True,
+                "authorization": flags,
+                "files": files_entries,
+            }
+            (pkt / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            res = verify_packet.verify_packet(pkt, cards_dir, 1e-6)
+            self.assertFalse(res["ok"])
+            self.assertTrue(any("failed to parse stl geometry" in e for e in res["errors"]), res["errors"])
+            self.assertTrue(any("geometry path not normalized for 3mf" in e for e in res["errors"]), res["errors"])
+            self.assertTrue(any("not listed in manifest.json" in e for e in res["errors"]), res["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

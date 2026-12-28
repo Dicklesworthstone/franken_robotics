@@ -518,6 +518,39 @@ class ClearancePilotTests(unittest.TestCase):
         # Zero band -> 0.0.
         self.assertEqual(near_fit_exact_share(0.0), 0.0)
 
+    def test_non_integer_bounds_cover_domain_and_anisotropic_witness_checks_dy(self) -> None:
+        from clearance_pilot import _pose_to_indices, build_clearance_grid, verify_witness_exact_collision_free
+
+        # Non-integer span / delta_m = 1.0 / 0.30 = 3.333... must allocate 4 cells so 0.99 stays <= delta/2 from center
+        bounds = (0.0, 0.0, 1.0, 1.0)
+        xs, ys, _psis, _c = build_clearance_grid(bounds, 0.30, 4, 0.2, 0.2, [])
+        self.assertEqual(len(xs), 4)
+        self.assertEqual(len(ys), 4)
+        [(ix, iy, _ik)] = _pose_to_indices(bounds, 0.30, 4, (0.99, 0.99, 0.0))
+        self.assertLessEqual(abs(0.99 - float(xs[ix])), 0.15 + 1e-12)
+        self.assertLessEqual(abs(0.99 - float(ys[iy])), 0.15 + 1e-12)
+
+        # 1-column grid (nx=1, ny=3, delta_y=0.20) with obstacle intruding into cell (0, 2)'s y-extent must flag witness
+        xs1 = np.array([0.0], dtype=np.float64)
+        ys3 = np.array([0.1, 0.3, 0.5], dtype=np.float64)
+        psis1 = np.array([0.0], dtype=np.float64)
+        inner = np.ones((1, 3, 1), dtype=bool)
+        false_w, bad_cfg = verify_witness_exact_collision_free(
+            {
+                "xs": xs1,
+                "ys": ys3,
+                "psis": psis1,
+                "inner": inner,
+                "starts": [(0, 0, 0)],
+                "goals": [(0, 2, 0)],
+            },
+            length_m=0.04,
+            width_m=0.04,
+            obstacles=[(-0.5, 0.55, 0.5, 0.70)],
+        )
+        self.assertGreater(false_w, 0)
+        self.assertIsNotNone(bad_cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

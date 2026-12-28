@@ -332,6 +332,19 @@ class FreePeriodPilotTests(unittest.TestCase):
         self.assertFalse(sol_blowup.success)
         self.assertLess(float(sol_blowup.t[-1]), 1.1)
 
+    def test_dec_pi_converges_fast_and_accurately(self) -> None:
+        import decimal
+        import time
+        from free_period_pilot import _dec_pi
+
+        with decimal.localcontext() as ctx:
+            ctx.prec = 48
+            t0 = time.monotonic()
+            pi_val = _dec_pi()
+            dt_s = time.monotonic() - t0
+        self.assertTrue(str(pi_val).startswith("3.141592653589793238462643383279502884197169399"))
+        self.assertLess(dt_s, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

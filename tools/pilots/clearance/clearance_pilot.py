@@ -459,6 +459,11 @@ def _closest_index(arr: np.ndarray, val: float) -> int:
     return int(np.argmin(np.abs(arr - val)))
 
 
+def _grid_count(span: float, delta_m: float) -> int:
+    """Grid cell count covering [min, max] so every in-bounds point lies within delta_m/2 of a cell center."""
+    return max(1, int(math.ceil(span / delta_m - 1e-12)))
+
+
 def _pose_to_indices(
     bounds: tuple[float, float, float, float],
     delta_m: float,
@@ -466,8 +471,8 @@ def _pose_to_indices(
     pose: tuple[float, float, float | None],
 ) -> list[tuple[int, int, int]]:
     xmin, ymin, xmax, ymax = bounds
-    nx = max(1, int(round((xmax - xmin) / delta_m)))
-    ny = max(1, int(round((ymax - ymin) / delta_m)))
+    nx = _grid_count(xmax - xmin, delta_m)
+    ny = _grid_count(ymax - ymin, delta_m)
     ix = max(0, min(nx - 1, int(math.floor((pose[0] - xmin) / delta_m))))
     iy = max(0, min(ny - 1, int(math.floor((pose[1] - ymin) / delta_m))))
     if pose[2] is None:
@@ -487,8 +492,8 @@ def build_clearance_grid(
     obstacles: list[tuple[float, float, float, float]],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     xmin, ymin, xmax, ymax = bounds
-    nx = max(1, int(round((xmax - xmin) / delta_m)))
-    ny = max(1, int(round((ymax - ymin) / delta_m)))
+    nx = _grid_count(xmax - xmin, delta_m)
+    ny = _grid_count(ymax - ymin, delta_m)
     xs = xmin + (np.arange(nx, dtype=np.float64) + 0.5) * delta_m
     ys = ymin + (np.arange(ny, dtype=np.float64) + 0.5) * delta_m
     dpsi = (2.0 * math.pi) / float(headings)
@@ -898,8 +903,8 @@ def lazy_brute_force_4x(
     bf_delta = delta_m / float(factor)
     bf_headings = headings * factor
     xmin, ymin, xmax, ymax = bounds
-    nx = max(1, int(round((xmax - xmin) / bf_delta)))
-    ny = max(1, int(round((ymax - ymin) / bf_delta)))
+    nx = _grid_count(xmax - xmin, bf_delta)
+    ny = _grid_count(ymax - ymin, bf_delta)
     xs = xmin + (np.arange(nx, dtype=np.float64) + 0.5) * bf_delta
     ys = ymin + (np.arange(ny, dtype=np.float64) + 0.5) * bf_delta
     dpsi = (2.0 * math.pi) / float(bf_headings)
@@ -1200,8 +1205,10 @@ def verify_witness_exact_collision_free(
     false_witnesses = 0
     bad_cfg = None
     delta_x = float(xs[1] - xs[0]) if len(xs) > 1 else 0.0
+    delta_y = float(ys[1] - ys[0]) if len(ys) > 1 else 0.0
     delta_psi = (2.0 * math.pi) / float(nh)
     hx = 0.49 * delta_x
+    hy = 0.49 * delta_y
     hp = 0.49 * delta_psi
     cur: tuple[int, int, int] | None = found
     while cur is not None:
@@ -1210,14 +1217,14 @@ def verify_witness_exact_collision_free(
         # Verify both cell center AND cell boundary extremes (all configurations inside cell must be free).
         sample_offsets = (
             (0.0, 0.0, 0.0),
-            (-hx, -hx, -hp),
-            (hx, -hx, -hp),
-            (-hx, hx, -hp),
-            (hx, hx, -hp),
-            (-hx, -hx, hp),
-            (hx, -hx, hp),
-            (-hx, hx, hp),
-            (hx, hx, hp),
+            (-hx, -hy, -hp),
+            (hx, -hy, -hp),
+            (-hx, hy, -hp),
+            (hx, hy, -hp),
+            (-hx, -hy, hp),
+            (hx, -hy, hp),
+            (-hx, hy, hp),
+            (hx, hy, hp),
         )
         for dx, dy, dp in sample_offsets:
             poly = rectangle_vertices(cx0 + dx, cy0 + dy, psi0 + dp, length_m, width_m)

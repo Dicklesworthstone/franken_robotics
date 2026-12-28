@@ -97,6 +97,15 @@ class SinewHydraulicPilotTests(unittest.TestCase):
         b = json.dumps(sh.run_pilot(), indent=2, sort_keys=True)
         self.assertEqual(a, b)
 
+    def test_orifice_flow_laminar_honors_dp_ref(self) -> None:
+        q_default = sh.orifice_flow_laminar(1.0e6, 0.62, 2.0e-6, 850.0)
+        q_10k = sh.orifice_flow_laminar(1.0e6, 0.62, 2.0e-6, 850.0, dp_ref=1.0e4)
+        q_5m = sh.orifice_flow_laminar(1.0e6, 0.62, 2.0e-6, 850.0, dp_ref=5.0e6)
+        self.assertAlmostEqual(q_default, q_10k, places=15)
+        self.assertAlmostEqual(q_10k / q_5m, math.sqrt(500.0), places=12)
+        with self.assertRaises(ValueError):
+            sh.orifice_flow_laminar(1.0e6, 0.62, 2.0e-6, 850.0, dp_ref=0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

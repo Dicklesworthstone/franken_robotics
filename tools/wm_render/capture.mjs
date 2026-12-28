@@ -229,11 +229,19 @@ export async function runCapture({
   const root = replayOnly ? workDir || path.dirname(planPath) : workDir;
   if (!replayOnly && fs.existsSync(path.join(framesDir, 'capture_manifest.json')))
     throw new Error('Refusing to overwrite a published capture');
+  if (replayOnly) {
+    checkSceneState(sample[0].frame, sample[0].clip.factors === undefined ? {} : sample[0].clip.factors);
+  } else {
+    for (const clip of plan.clips) {
+      const factors = clip.factors === undefined ? {} : clip.factors;
+      for (const fr of clip.frames) checkSceneState(fr, factors);
+    }
+  }
+  const html = buildSceneHtml(plan);
   const assets = replayOnly ? [] : parseAssetsToml(fs.readFileSync(assetsTomlPath, 'utf8'));
   fs.mkdirSync(root, { recursive: true });
   const directory = replayOnly ? fs.mkdtempSync(path.join(root, 'rerender-')) : root;
   const htmlPath = path.join(directory, 'scene.html');
-  fs.writeFileSync(htmlPath, buildSceneHtml(plan), 'utf8');
 
   async function render(sess, clip, frame) {
     await sess.evaluate(
@@ -258,10 +266,16 @@ export async function runCapture({
   }
 
   if (replayOnly) {
-    const { clip, frame } = sample[0];
-    const { result, meta } = await inBrowser(sess => render(sess, clip, frame));
-    return { digest: frameDigest(result), meta };
+    try {
+      fs.writeFileSync(htmlPath, html, 'utf8');
+      const { clip, frame } = sample[0];
+      const { result, meta } = await inBrowser(sess => render(sess, clip, frame));
+      return { digest: frameDigest(result), meta };
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   }
+  fs.writeFileSync(htmlPath, html, 'utf8');
 
   const seed = renderU64(plan.seed, 'seed');
   const clipsOut = plan.clips.map(clip => ({
@@ -358,9 +372,7 @@ function checkSceneFields(obj, label, numbers, strings = []) {
   }
 }
 
-function checkGymTick(pose, factors, featDim, includeRgba) {
-  checkFeatureCount(featDim);
-  if (typeof includeRgba !== 'boolean') throw new TypeError('include_rgba must be a boolean');
+function checkSceneState(pose, factors) {
   checkSceneFields(pose, 'pose', ['x_m', 'y_m', 'yaw_rad']);
   if (Object.hasOwn(pose, 'actors')) {
     if (!Array.isArray(pose.actors)) throw new TypeError('pose.actors must be an array');
@@ -368,6 +380,12 @@ function checkGymTick(pose, factors, featDim, includeRgba) {
       checkSceneFields(actor, 'pose.actors[]', ['x_m', 'y_m', 'radius_m'], ['kind']);
   }
   checkSceneFields(factors, 'factors', ['sun_elevation', 'fog_density'], ['surface_look', 'actor_skin']);
+}
+
+function checkGymTick(pose, factors, featDim, includeRgba) {
+  checkFeatureCount(featDim);
+  if (typeof includeRgba !== 'boolean') throw new TypeError('include_rgba must be a boolean');
+  checkSceneState(pose, factors);
 }
 
 export async function runServeGym({
@@ -660,7 +678,7 @@ export async function captureSet({ plan, three, binary, sha256, out }) {
 const pairsUsage = 'node tools/wm_render/capture.mjs --plan pairs.json --three three/build --binary chromium --sha256 <binary hash> --out <new directory>';
 const renderSetUsage = 'usage: capture.mjs <capture-plain <plan.json> <assets.toml> <frames_dir> <work_dir> [browser] | rerender-base <plan.json> [work_dir] [browser] | serve-gym [browser] [width] [height]>';
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2);
   const cmd = args[0];
   if (cmd === 'capture-plain' || cmd === 'rerender-base' || cmd === 'serve-gym') {

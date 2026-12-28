@@ -87,11 +87,22 @@ export function shaderHash() {
 }
 
 export function buildSceneHtml(plan) {
-  const cam = plan.camera || {};
-  const width = Number(cam.width || 256);
-  const height = Number(cam.height || 144);
-  const fovDeg = Number(cam.fov_deg || 70.0);
-  const mount = Array.isArray(cam.mount_pose_m) ? cam.mount_pose_m.map(Number) : [1.2, 0.0, 1.35];
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan))
+    throw new TypeError('scene plan must be an object');
+  if (plan.camera !== undefined && (!plan.camera || typeof plan.camera !== 'object' || Array.isArray(plan.camera)))
+    throw new TypeError('plan.camera must be an object');
+  const cam = plan.camera ?? {};
+  const width = cam.width === undefined ? 256 : cam.width;
+  const height = cam.height === undefined ? 144 : cam.height;
+  const fovDeg = cam.fov_deg === undefined ? 70.0 : cam.fov_deg;
+  const mount = cam.mount_pose_m === undefined ? [1.2, 0.0, 1.35] : cam.mount_pose_m;
+  if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0)
+    throw new RangeError('camera width and height must be positive safe integers');
+  if (typeof fovDeg !== 'number' || !Number.isFinite(fovDeg) || fovDeg <= 0 || fovDeg >= 180)
+    throw new RangeError('camera fov_deg must be finite in (0, 180)');
+  if (!Array.isArray(mount) || mount.length !== 3 ||
+      !mount.every(v => typeof v === 'number' && Number.isFinite(v) && Number.isFinite(Math.fround(v))))
+    throw new TypeError('camera mount_pose_m must be three finite WebGL numbers');
   const shHash = shaderHash();
 
   return `<!doctype html>
@@ -430,19 +441,27 @@ export function mountScene(THREE, renderer, clip) {
   };
 }
 
-if (inNode && process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href) {
+if (inNode && process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
   const fs = await import('node:fs');
   const path = await import('node:path');
   const args = process.argv.slice(2);
-  const idxPlan = args.indexOf('--plan');
-  const idxOut = args.indexOf('--out');
-  if (idxPlan < 0 || idxOut < 0) {
+  let planPath, outPath;
+  const usage = () => {
     console.error('usage: scene.mjs --plan <plan.json> --out <scene.html>');
     process.exit(2);
+  };
+  if (args.length !== 4) usage();
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i], val = args[i + 1];
+    if (!val || val.startsWith('--')) usage();
+    if (flag === '--plan' && planPath === undefined) planPath = val;
+    else if (flag === '--out' && outPath === undefined) outPath = val;
+    else usage();
   }
-  const plan = JSON.parse(fs.readFileSync(args[idxPlan + 1], 'utf8'));
+  if (!planPath || !outPath) usage();
+  const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
   const html = buildSceneHtml(plan);
-  fs.mkdirSync(path.dirname(args[idxOut + 1]), { recursive: true });
-  fs.writeFileSync(args[idxOut + 1], html, 'utf8');
-  console.log(JSON.stringify({ schema: 'frob.wm.scene/1', shader_hash: shaderHash(), out: args[idxOut + 1] }));
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, html, 'utf8');
+  console.log(JSON.stringify({ schema: 'frob.wm.scene/1', shader_hash: shaderHash(), out: outPath }));
 }

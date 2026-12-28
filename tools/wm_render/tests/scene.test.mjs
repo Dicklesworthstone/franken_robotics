@@ -205,3 +205,44 @@ test("plain preview renders offline, replays exact pixels and shows a crossing a
   assert.deepEqual(failed, ["Browser could not encode the rendered PNG", "3", false]);
   assert.deepEqual(remoteRequests, []);
 });
+
+test("buildSceneHtml validates camera dimensions, fov_deg, and mount_pose_m and scene CLI rejects malformed flags", async t => {
+  const { buildSceneHtml } = await import("../scene.mjs");
+  const { spawnSync } = await import("node:child_process");
+  const validHtml = buildSceneHtml({ camera: { width: 128, height: 72, fov_deg: 65, mount_pose_m: [1.1, 0, 1.3] } });
+  assert.match(validHtml, /width="128" height="72"/);
+  assert.match(buildSceneHtml({}), /width="256" height="144"/);
+
+  for (const badCamera of [
+    { width: 0, height: 144 },
+    { width: -16, height: 144 },
+    { width: "128", height: 72 },
+    { width: 128, height: NaN },
+    { fov_deg: 0 },
+    { fov_deg: -70 },
+    { fov_deg: 180 },
+    { fov_deg: "bad" },
+    { mount_pose_m: [1.2, 0] },
+    { mount_pose_m: [1.2, 0, "bad"] },
+    { mount_pose_m: [1.2, 0, 1e100] },
+  ]) {
+    assert.throws(() => buildSceneHtml({ camera: badCamera }), /RangeError|TypeError/);
+  }
+
+  const sceneCli = fileURLToPath(new URL("../scene.mjs", import.meta.url));
+  const work = await mkdtemp(join(tmpdir(), "frob-scene-cli-"));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const planFile = join(work, "plan.json");
+  await writeFile(planFile, JSON.stringify({ camera: { width: 64, height: 36 } }));
+
+  for (const cliArgs of [
+    ["--out", "--plan", planFile],
+    ["--plan", planFile, "--out"],
+    ["--plan", planFile, "--out", join(work, "out.html"), "--extra", "1"],
+  ]) {
+    const res = spawnSync(process.execPath, [sceneCli, ...cliArgs], { cwd: work, encoding: "utf8" });
+    assert.equal(res.status, 2);
+  }
+  const ok = spawnSync(process.execPath, [sceneCli, "--plan", planFile, "--out", join(work, "scene.html")], { cwd: work, encoding: "utf8" });
+  assert.equal(ok.status, 0);
+});

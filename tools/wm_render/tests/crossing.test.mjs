@@ -78,6 +78,15 @@ test("oblique crossings work in both axes and coordinates must be numbers", () =
   assert.throws(() => verifyTtcPair(base, wrongType), /nonlinear/);
 });
 
+test("crossingMotion requires integer strictly increasing timestamp_ms values", () => {
+  for (const bad of ["500", 500.4, null, 0]) {
+    const clip = structuredClone(early);
+    clip.frames[1].timestamp_ms = bad;
+    if (bad === 0) clip.frames[1].time_s = 0.0004;
+    assert.throws(() => verifyTtcPair(base, clip), /frame time/);
+  }
+});
+
 test("capture records a two-second to one-second TTC intervention with known crossing poses", {
   skip: !(process.env.RENDERSET_CHROMIUM && process.env.THREE_R186_DIR) && "set RENDERSET_CHROMIUM and THREE_R186_DIR",
   timeout: 90000,

@@ -380,3 +380,59 @@ test("CLI records both pairs and replays every base frame in a new browser", {
   await assert.rejects(promisify(execFile)(process.execPath, args), /EEXIST/);
   assert.ok((await stat(join(out, "base.tar"))).isFile());
 });
+
+test("runCapture validates pose/actor/factor fields before browser launch and rerender-base cleans up temp dir on failure", async t => {
+  const { runCapture } = await import("../capture.mjs");
+  const { cp } = await import("node:fs/promises");
+  const work = await mkdtemp(join(tmpdir(), "frob-capture-guard-"));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const assets = join(work, "assets.toml");
+  await writeFile(assets, "");
+
+  // 1) Invalid pose/factor/actor inputs must fail BEFORE touching disk or launching Chromium.
+  for (const [label, mut] of [
+    ["string x_m", p => { p.clips[0].frames[0].x_m = "10"; }],
+    ["non-numeric factor", p => { p.clips[0].factors = { sun_elevation: "high" }; }],
+    ["float32 overflow", p => { p.clips[0].frames[0].y_m = 1e100; }],
+    ["bad actor radius", p => { p.clips[0].frames[0].actors = [{ x_m: 20, y_m: 0, radius_m: "bad" }]; }],
+  ]) {
+    const p = {
+      seed: 1,
+      camera: { width: 64, height: 36, fov_deg: 70, mount_pose_m: [1.2, 0, 1.35] },
+      clips: [{ clip_id: "c0", factors: { sun_elevation: 0.5 }, frames: [{ frame_index: 0, timestamp_ms: 0, x_m: 0, y_m: 0, yaw_rad: 0 }] }],
+    };
+    mut(p);
+    const planPath = join(work, `bad-${label.replace(/\s+/g, "_")}.json`);
+    await writeFile(planPath, JSON.stringify(p));
+    await assert.rejects(
+      runCapture({ cmd: "rerender-base", planPath, workDir: work, browserName: "nonexistent-browser" }),
+      TypeError,
+      `expected TypeError for ${label}`,
+    );
+  }
+  assert.deepEqual((await readdir(work)).filter(n => n.startsWith("rerender-")), []);
+
+  // 2) rerender-base cleans up its rerender-XXXXXX temp dir even when launch fails.
+  const validPlan = join(work, "valid.json");
+  await writeFile(validPlan, JSON.stringify({
+    seed: 1,
+    camera: { width: 64, height: 36, fov_deg: 70, mount_pose_m: [1.2, 0, 1.35] },
+    clips: [{ clip_id: "c0", factors: { sun_elevation: 0.5 }, frames: [{ frame_index: 0, timestamp_ms: 0, x_m: 0, y_m: 0, yaw_rad: 0 }] }],
+  }));
+  await assert.rejects(
+    runCapture({ cmd: "rerender-base", planPath: validPlan, workDir: work, browserName: "nonexistent-browser" }),
+  );
+  assert.deepEqual((await readdir(work)).filter(n => n.startsWith("rerender-")), []);
+
+  // 3) CLI entrypoint runs properly when invoked from a path containing spaces (percent-encoded URL check).
+  const spaceDir = join(work, "tools", "dir with spaces");
+  await symlink(fileURLToPath(new URL("../../../viewer", import.meta.url)), join(work, "viewer"));
+  await cp(fileURLToPath(new URL("..", import.meta.url)), spaceDir, {
+    recursive: true,
+    filter: src => !src.includes("/tests") && !src.includes("node_modules"),
+  });
+  await assert.rejects(
+    promisify(execFile)(process.execPath, [join(spaceDir, "capture.mjs"), "--unknown-flag"], { timeout: 15000 }),
+    error => error.code !== 0 && /Unknown option/.test(error.stderr),
+  );
+});

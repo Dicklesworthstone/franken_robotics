@@ -22,7 +22,9 @@ function crossingMotion(clip) {
   const first = frames[0], last = frames.at(-1);
   requireMatch(first.timestamp_ms === 0 && frames.every(f => f.actors?.length === 1), "one crossing actor at time zero");
   // Use the plan's exact time when supplied. Integer millisecond stamps are the transport clock.
-  const time = f => f.time_s ?? f.timestamp_ms / 1000;
+  const time = f => Object.hasOwn(f, "time_s")
+    ? (typeof f.time_s === "number" ? f.time_s : NaN)
+    : (Number.isSafeInteger(f.timestamp_ms) ? f.timestamp_ms / 1000 : NaN);
   const duration = time(last);
   requireMatch(time(first) === 0 && Number.isFinite(duration) && duration > 0, "invalid sampling interval");
   const velocity = (start, end) => [(end.x_m - start.x_m) / duration, (end.y_m - start.y_m) / duration];
@@ -37,12 +39,14 @@ function crossingMotion(clip) {
     requireMatch(displacementMatches(first.pose[coord], actor0.pose[coord], closingDistance),
       "ego and actor do not meet at declared TTC");
   }
-  let previousTime = -1;
+  let previousTime = -1, previousMs = -1;
   for (const [k, f] of frames.entries()) {
     const t = time(f), remaining = clip.factors.ttc - t;
-    requireMatch(Number.isFinite(t) && t > previousTime && f.frame_index === k &&
+    requireMatch(Number.isSafeInteger(f.timestamp_ms) && f.timestamp_ms > previousMs &&
+      Number.isFinite(t) && t > previousTime && f.frame_index === k &&
       Math.abs(1000 * t - f.timestamp_ms) <= 0.500001, "frame time");
     previousTime = t;
+    previousMs = f.timestamp_ms;
     const validTtc = remaining < 0 ? f.ttc_s === null
       : remaining === 0 ? f.ttc_s === 0 : f.ttc_s > 0 && near(f.ttc_s, remaining);
     requireMatch(near(f.speed_mps, speed) && validTtc, "per-frame speed or TTC label");

@@ -415,6 +415,23 @@ class FittedCampaignTests(unittest.TestCase):
                 experiment.main(args + ["--u", "manual.npy"])
         self.assertEqual(refused.exception.code, 2)
 
+    def test_dot_control_arm_name_in_fitted_manifest_is_refused(self):
+        doc = self.document()
+        ctrl_path = self.bundle.parent / doc["control_arms"]["name"]
+        ctrl_doc = json.loads(ctrl_path.read_text())
+        ctrl_doc["arms"][0]["name"] = "."
+        raw = json.dumps(ctrl_doc).encode("utf-8")
+        ctrl_path.write_bytes(raw)
+        digest = experiment.hash_bytes(raw)
+        doc["control_arms"]["bytes"] = len(raw)
+        doc["control_arms"]["blake3"] = digest
+        doc["artifacts"][ctrl_path.name]["bytes"] = len(raw)
+        doc["artifacts"][ctrl_path.name]["blake3"] = digest
+        self.rewrite(doc)
+        with self.assertRaisesRegex(experiment.ExperimentError, "control-arm name"):
+            self.run_campaign()
+        self.assert_no_report()
+
 
 if __name__ == "__main__":
     unittest.main()

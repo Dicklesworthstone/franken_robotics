@@ -489,6 +489,161 @@ class WorkerProtocolTests(unittest.TestCase):
             with self.assertRaises(mod.WorkerError):
                 mod._validate_nexar_outputs(["a"], {"a": [1.0]}, bad_speed, bad_risk)
 
+    def test_badas3_describe_includes_invocations_and_honors_config_taps(self):
+        from types import SimpleNamespace
+
+        spec = importlib.util.spec_from_file_location("nexar_wm_worker_badas_caps", WORKER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def make_stub_badas3(extra_cfg: dict | None = None):
+            cfg_dict = {"model_type": "badas3", "backbone": {"num_hidden_layers": 2}}
+            if extra_cfg:
+                cfg_dict.update(extra_cfg)
+            cfg = SimpleNamespace(
+                model_type="badas3",
+                backbone={"num_hidden_layers": 2},
+                num_frames=4,
+                fps=8.0,
+                image_size=32,
+                feature_dim=64,
+                pose={"steps": 5},
+                trajectory={"num_modes": 6, "horizon_steps": 8},
+                dt=0.1,
+                to_dict=lambda: dict(cfg_dict),
+            )
+            modules = {
+                "": object(),
+                "encoder": object(),
+                "encoder.layer.0": object(),
+                "encoder.layer.1": object(),
+                "pool": object(),
+                "extra": object(),
+            }
+            return SimpleNamespace(config=cfg, named_modules=lambda: modules.items())
+
+        # Default BADAS3: read, write, and invocations all agree between describe and _model_tap_capabilities.
+        default_model = make_stub_badas3()
+        desc = mod._describe_badas3(default_model)
+        caps = mod._model_tap_capabilities(default_model)
+        self.assertEqual(desc["taps"]["read"], ["encoder.layer.0", "encoder.layer.1", "pool"])
+        self.assertEqual(desc["taps"]["write"], ["encoder.layer.0", "encoder.layer.1", "pool"])
+        self.assertEqual(
+            desc["taps"]["invocations"],
+            {"encoder.layer.0": 0, "encoder.layer.1": 0, "pool": 0},
+        )
+        self.assertEqual({k: v for k, v in desc["taps"].items() if k != "token_layout"}, caps)
+
+        # Explicit config.taps: describe and _model_tap_capabilities must stay synchronized.
+        explicit_taps = {
+            "read": ["encoder.layer.1"],
+            "write": ["encoder.layer.1"],
+            "invocations": {"encoder.layer.1": 0},
+        }
+        custom_model = make_stub_badas3({"taps": explicit_taps})
+        custom_desc = mod._describe_badas3(custom_model)
+        custom_caps = mod._model_tap_capabilities(custom_model)
+        self.assertEqual(custom_desc["taps"]["read"], ["encoder.layer.1"])
+        self.assertEqual(custom_desc["taps"]["write"], ["encoder.layer.1"])
+        self.assertEqual(custom_desc["taps"]["invocations"], {"encoder.layer.1": 0})
+        self.assertEqual({k: v for k, v in custom_desc["taps"].items() if k != "token_layout"}, custom_caps)
+
+    def test_load_numeric_npy_bounds_crafted_headers_and_rank1_edit_handles_huge_ints(self):
+        import io
+        import tracemalloc
+
+        spec = importlib.util.spec_from_file_location("nexar_wm_worker_npy_rank1", WORKER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Rank-1 spec must refuse huge JSON integers cleanly as invalid-request (never uncaught OverflowError).
+        ok_spec = mod.WorkerSession._rank1_edit_spec(
+            {"tap": "pool", "mode": "add", "direction": [1.0], "scale": 2, "bias": -0.5}
+        )
+        self.assertEqual(ok_spec, {"tap": "pool", "mode": "add", "scale": 2.0, "bias": -0.5})
+        for bad_edit in (
+            {"tap": "pool", "mode": "add", "direction": [1.0], "scale": 10**400},
+            {"tap": "pool", "mode": "add", "direction": [1.0], "bias": 10**400},
+            {"tap": "pool", "mode": "add", "direction": [1.0], "scale": True},
+            {"tap": "pool", "mode": "add", "direction": [1.0], "bias": float("nan")},
+        ):
+            with self.subTest(bad_edit=bad_edit):
+                with self.assertRaises(mod.WorkerError) as cm:
+                    mod.WorkerSession._rank1_edit_spec(bad_edit)
+                self.assertEqual(cm.exception.status, "invalid-request")
+        with self.assertRaises(mod.WorkerError) as cm_dir:
+            mod._finite_float(10**400, "direction")
+        self.assertEqual(cm_dir.exception.status, "invalid-request")
+
+        try:
+            import numpy as np
+        except ImportError:
+            return
+
+        # Positive observable: bounded uint8 and float32 NPY arrays load cleanly.
+        rgb = np.arange(2 * 4 * 4 * 3, dtype=np.uint8).reshape((2, 4, 4, 3))
+        buf = io.BytesIO()
+        np.save(buf, rgb, allow_pickle=False)
+        loaded = mod._load_numeric_npy(io.BytesIO(buf.getvalue()))
+        np.testing.assert_array_equal(loaded, rgb)
+
+        def crafted_npy(descr: str, shape: tuple[int, ...]) -> bytes:
+            hdr = f"{{'descr': {descr!r}, 'fortran_order': False, 'shape': {shape!r}, }}\n".encode("latin1")
+            return b"\x93NUMPY\x01\x00" + struct.pack("<H", len(hdr)) + hdr
+
+        # Planted negatives: crafted 80-byte headers claiming 400 MiB or 6.94 EiB must fail
+        # immediately as invalid-input without pre-allocating memory or leaking MemoryError.
+        for label, payload in (
+            ("400mb_eof", crafted_npy("<f8", (10000, 5000))),
+            ("exabyte_oom", crafted_npy("<f8", (10**9, 10**9))),
+            ("empty_array", crafted_npy("|u1", (0, 3))),
+            ("string_dtype", crafted_npy("<U4", (1,)) + b"a\x00\x00\x00" * 4),
+        ):
+            with self.subTest(case=label):
+                tracemalloc.start()
+                try:
+                    with self.assertRaises(mod.WorkerError) as cm_npy:
+                        mod._load_numeric_npy(io.BytesIO(payload))
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+                self.assertEqual(cm_npy.exception.status, "invalid-input")
+                self.assertLess(peak, 1024 * 1024, f"{label}: unexpected peak allocation {peak}")
+
+    def test_rank1_edit_fn_preserves_float64_and_refuses_overflow_or_bad_tensors(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("requires PyTorch")
+
+        spec = importlib.util.spec_from_file_location("nexar_wm_worker_rank1_torch", WORKER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Positive observable: zero add edit on float64 preserves full 53-bit mantissa precision.
+        x64 = torch.tensor([[1.0 + 1e-12, -2.0 + 3e-13]], dtype=torch.float64)
+        noop = mod._rank1_edit_fn({"mode": "add", "scale": 0.0, "bias": 0.0}, [1.0, 0.0])
+        out64 = noop(x64)
+        self.assertEqual(out64.dtype, torch.float64)
+        self.assertTrue(torch.equal(out64, x64))
+
+        # Planted negatives: float32 overflow, non-floating tensor, 0-D tensor, and NaN tap all refuse as invalid-edit.
+        huge_add = mod._rank1_edit_fn({"mode": "add", "scale": 1e39, "bias": 0.0}, [1.0])
+        with self.assertRaises(mod.WorkerError) as cm_ov:
+            huge_add(torch.tensor([[1.0]], dtype=torch.float32))
+        self.assertEqual(cm_ov.exception.status, "invalid-edit")
+
+        valid_add = mod._rank1_edit_fn({"mode": "add", "scale": 1.0, "bias": 0.0}, [1.0])
+        for bad_tensor in (
+            torch.tensor([[1]], dtype=torch.int64),
+            torch.tensor(1.0, dtype=torch.float32),
+            torch.tensor([[float("nan")]], dtype=torch.float32),
+        ):
+            with self.subTest(bad_tensor=bad_tensor):
+                with self.assertRaises(mod.WorkerError) as cm_bad:
+                    valid_add(bad_tensor)
+                self.assertEqual(cm_bad.exception.status, "invalid-edit")
+
 
 if __name__ == "__main__":
     unittest.main()

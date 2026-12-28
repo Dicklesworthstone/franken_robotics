@@ -1260,6 +1260,68 @@ class CampaignAnalysisTests(unittest.TestCase):
         self.assertEqual(report["token_reprobe"]["status"], "inconclusive")
         self.assertIsNone(report["token_reprobe"]["sampled_erasure_passed"])
 
+    def test_default_leace_analysis_verifies_zero_factor_baseline_tap_and_sidecar_lineage(self):
+        # 1. Propagate private/licence lineage placed on zero_u.npy and baseline tap sidecars
+        #    even when activation_atol/activation_rtol are omitted (default LEACE mode).
+        zero_path = self.campaign_path.parent / "zero_u.npy"
+        doc = self.read_json(self.campaign_path)
+        tap_name = doc["cases"][0]["baseline"]["job_id"] + "." + doc["configuration"]["tap"].replace("/", "_") + ".npy"
+        base_tap_path = self.campaign_path.parent / tap_name
+        zero_mark = Path(str(zero_path) + ".mark.json")
+        tap_mark = Path(str(base_tap_path) + ".mark.json")
+        orig_zero_mark = zero_mark.read_bytes() if zero_mark.exists() else None
+        orig_tap_mark = tap_mark.read_bytes() if tap_mark.exists() else None
+        try:
+            zero_mark.write_text(json.dumps({
+                "schema": analysis.MARK_SCHEMA, "private_namespaces": ["zero-ns"], "licences": ["Zero-Lic"],
+            }), encoding="utf-8")
+            tap_mark.write_text(json.dumps({
+                "schema": analysis.MARK_SCHEMA, "private_namespaces": ["tap-ns"], "licences": ["Tap-Lic"],
+            }), encoding="utf-8")
+            marked = self.analyze()
+            self.assertIn("zero-ns", marked["mark"]["private_namespaces"])
+            self.assertIn("tap-ns", marked["mark"]["private_namespaces"])
+            self.assertIn("Zero-Lic", marked["mark"]["licences"])
+            self.assertIn("Tap-Lic", marked["mark"]["licences"])
+        finally:
+            if orig_zero_mark is not None:
+                zero_mark.write_bytes(orig_zero_mark)
+            elif zero_mark.exists():
+                zero_mark.unlink()
+            if orig_tap_mark is not None:
+                tap_mark.write_bytes(orig_tap_mark)
+            elif tap_mark.exists():
+                tap_mark.unlink()
+
+        # 2. Tampering with zero_u.npy (non-zero matrix even with matching digest in report.json)
+        #    or corrupting the baseline tap on disk must refuse in default LEACE mode.
+        orig_zero = zero_path.read_bytes()
+        orig_tap = base_tap_path.read_bytes()
+        orig_doc = self.campaign_path.read_bytes()
+        try:
+            arr = np.load(zero_path, allow_pickle=False)
+            nonzero = np.ones_like(arr)
+            np.save(zero_path, nonzero, allow_pickle=False)
+            raw_nz = zero_path.read_bytes()
+            tampered = copy.deepcopy(doc)
+            nz_b3 = analysis.hash_bytes(raw_nz)
+            for item in tampered["artifacts"]:
+                if item["name"] == "zero_u.npy":
+                    item["bytes"] = len(raw_nz)
+                    item["blake3"] = nz_b3
+            tampered["usage"]["retained_array_bytes"] = sum(v["bytes"] for v in tampered["artifacts"])
+            self.write_json(self.campaign_path, tampered)
+            self.refusal()
+        finally:
+            zero_path.write_bytes(orig_zero)
+            self.campaign_path.write_bytes(orig_doc)
+
+        try:
+            base_tap_path.write_bytes(b"corrupt")
+            self.refusal()
+        finally:
+            base_tap_path.write_bytes(orig_tap)
+
 
 @unittest.skipUnless(np is not None, "optional NumPy is required")
 class CheckpointAnalysisTests(unittest.TestCase):
@@ -1310,6 +1372,11 @@ class CheckpointAnalysisTests(unittest.TestCase):
         clean = analysis.analyze_campaign(**args, out_dir=root / "clean")
         self.assertEqual(set(clean["heads"]), {"speed_mps", "risk_prob", "pose_xy", "trajectory_xy"})
         self.assertFalse(any(clean["authorization"].values()))
+        # BADAS3 default describe emits explicit tap invocations, enabling end-to-end activation diagnostics.
+        act_clean = analysis.analyze_campaign(
+            **args, activation_atol=1e-6, activation_rtol=1e-6, out_dir=root / "clean-act",
+        )
+        self.assertTrue(act_clean["checks"]["edited_checkpoint_taps_verified"])
         original = json.loads(path.read_bytes())
         self.assertEqual(original["description"]["description"]["device"], "cpu")
         for defect in ("source", "sensor", "disable", "support", "missing"):

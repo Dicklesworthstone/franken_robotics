@@ -152,7 +152,7 @@ class FittedBundle:
                 if not isinstance(arm, dict) or set(arm) != {"name", "kind", "u", "v"} or arm["kind"] != "random":
                     raise ExperimentError("fitted controls must be random factor pairs")
                 name = arm["name"]
-                if not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name or len(name) > 64 or name.casefold() in names:
+                if not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name or name == "." or len(name) > 64 or name.casefold() in names:
                     raise ExperimentError("invalid fitted control-arm name")
                 names.add(name.casefold())
                 resolved = {"name": name, "kind": "random"}

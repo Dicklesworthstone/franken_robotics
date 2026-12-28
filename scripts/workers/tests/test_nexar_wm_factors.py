@@ -386,6 +386,40 @@ class InterventionFactorTests(unittest.TestCase):
             )
             np.testing.assert_allclose(fitted["u"] @ fitted["v"].T, [[1.0, 0.0], [0.0, 0.0]], atol=1e-13)
 
+    def test_per_target_scaling_blocks_null_space_bypass_and_preserves_multi_unit_rank(self):
+        # Planted negative: a large-scale target 0 must not hide an illegal null-space component on target 1.
+        cov_singular = np.diag([1.0, 1.0, 0.0])
+        cross_illegal = np.array([[1e8, 0.0], [0.0, 1.0], [0.0, 1.0]])
+        for ridge in (0.0, 0.1):
+            for method in ("leace", "interchange"):
+                with self.subTest(ridge=ridge, method=method):
+                    with self.assertRaisesRegex(factors.FactorError, "input covariance support"):
+                        self.fit_moments(cov_singular, cross_illegal, method=method, ridge_alpha=ridge)
+
+        # Positive observable: noiseless orthogonal multi-unit targets (1e11 scale ratio) keep full rank 2.
+        x_orth = np.array([[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]])
+        y_multi = np.column_stack((x_orth[:, 0], 1e-11 * x_orth[:, 1]))
+        for method in ("leace", "interchange"):
+            with self.subTest(case="orthogonal_multi_unit", method=method):
+                fitted = factors.fit_intervention_factors(x_orth, y_multi, method=method, ridge_alpha=0.0, random_controls=0)
+                self.assertEqual(fitted["rank"], 2)
+                np.testing.assert_allclose(fitted["filters"], [[1.0, 0.0], [0.0, 1e-11]], rtol=1e-12, atol=0.0)
+                np.testing.assert_allclose(fitted["v"].T @ fitted["u"], np.eye(2), atol=1e-12)
+
+        # Positive observable: correlated multi-unit targets at 1e8 scale ratio keep full projector & readout
+        # precision in both modes (and at 1e11 ratio in LEACE without false rank collapse).
+        cov_corr = np.array([[1.0, 0.3], [0.3, 1.0]])
+        cross_corr_8 = np.array([[1.0, 0.0], [0.0, 1e-8]])
+        for method in ("leace", "interchange"):
+            fitted = self.fit_moments(cov_corr, cross_corr_8, method=method, ridge_alpha=0.0)
+            self.assertEqual(fitted["rank"], 2)
+            np.testing.assert_allclose(fitted["u"] @ fitted["v"].T, np.eye(2), atol=1e-14)
+            np.testing.assert_allclose(fitted["v"].T @ fitted["u"], np.eye(2), atol=1e-7)
+        fitted_leace_11 = self.fit_moments(cov_corr, np.array([[1.0, 0.0], [0.0, 1e-11]]), method="leace", ridge_alpha=0.0)
+        self.assertEqual(fitted_leace_11["rank"], 2)
+        np.testing.assert_allclose(fitted_leace_11["u"] @ fitted_leace_11["v"].T, np.eye(2), atol=1e-14)
+        np.testing.assert_allclose(fitted_leace_11["v"].T @ fitted_leace_11["u"], np.eye(2), atol=1e-12)
+
 
 if __name__ == "__main__":
     unittest.main()

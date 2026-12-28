@@ -600,7 +600,19 @@ def _observation(arm, alpha, check, frames, factors, zero, baseline):
 def _campaign_observations(run, fitted, cases, alpha, budget):
     """Bind factor data and selected-dose receipts before numerical summaries."""
     check = _prediction_checker(run, fitted)
-    zero = _input_descriptor(run.inventory["zero_u.npy"])
+    zero_desc = run.inventory.get("zero_u.npy")
+    if zero_desc is None:
+        raise AnalysisError("campaign zero-edit factor is missing")
+    zero_factor = run.array(zero_desc)
+    expected_u_shape = fitted.array(fitted.root / fitted.primary["u"]["name"]).shape
+    if (
+        zero_factor.dtype.kind != "f"
+        or zero_factor.shape != expected_u_shape
+        or not np.isfinite(zero_factor).all()
+        or np.any(zero_factor != 0)
+    ):
+        raise AnalysisError("campaign zero-edit factor is not a matched zero matrix")
+    zero = _input_descriptor(zero_desc)
     observations = []
     for case in cases:
         budget.checkpoint()
@@ -615,7 +627,18 @@ def _campaign_observations(run, fitted, cases, alpha, budget):
         if fitted.method == "interchange":
             check(case["source"], case["inputs"]["source_frames"])
         tap_name = case["baseline"]["job_id"] + "." + fitted.tap.replace("/", "_") + ".npy"
-        baseline = _input_descriptor(run.inventory[tap_name])
+        baseline_desc = run.inventory.get(tap_name)
+        if baseline_desc is None:
+            raise AnalysisError("campaign baseline tap is missing")
+        baseline_arr = run.array(baseline_desc)
+        if (
+            baseline_arr.dtype.kind != "f"
+            or baseline_arr.ndim < 1
+            or baseline_arr.shape[-1] != expected_u_shape[0]
+            or not np.isfinite(baseline_arr).all()
+        ):
+            raise AnalysisError("campaign baseline tap is invalid or incompatible with fitted factors")
+        baseline = _input_descriptor(baseline_desc)
         factors = {role: case["inputs"][role] for role in ("u", "v", "anchor")}
         primary = _observation(case, alpha, check, frames, factors, zero, baseline)
         arms = case.get("control_arms")

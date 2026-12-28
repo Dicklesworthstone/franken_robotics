@@ -341,9 +341,21 @@ def _badas3_tap_names(model) -> list[str]:
     return taps
 
 
+def _finite_float(val, msg: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise WorkerError("invalid-request", msg)
+    try:
+        out = float(val)
+    except OverflowError:
+        raise WorkerError("invalid-request", msg) from None
+    if not math.isfinite(out):
+        raise WorkerError("invalid-request", msg)
+    return out
+
+
 def _describe_badas3(model) -> dict:
     cfg = model.config
-    taps = _badas3_tap_names(model)
+    taps = {**_model_tap_capabilities(model), "token_layout": "t h w"}
     pose_cfg = getattr(cfg, "pose", None) or {}
     traj_cfg = getattr(cfg, "trajectory", None) or {}
     pose_steps = int(pose_cfg.get("steps", 19))
@@ -406,7 +418,7 @@ def _describe_badas3(model) -> dict:
             },
         ],
         "decoder": {"has_video_decoder": False},
-        "taps": {"read": taps, "write": taps, "token_layout": "t h w"},
+        "taps": taps,
         "latent_dim": int(cfg.feature_dim),
         "supports_random_init": True,
     }
@@ -533,12 +545,13 @@ def _rank1_edit_fn(edit: dict, direction_vec):
     import torch
 
     mode = edit["mode"]
-    scale = float(edit.get("scale", 1.0))
-    bias = float(edit.get("bias", 0.0))
-    if not (math.isfinite(scale) and math.isfinite(bias)):
-        raise WorkerError("invalid-request", "edit scale and bias must be finite")
-    u_base = torch.tensor(direction_vec, dtype=torch.float32).reshape(-1)
-    if u_base.numel() == 0 or not torch.isfinite(u_base).all():
+    scale = _finite_float(edit.get("scale", 1.0), "edit scale and bias must be finite")
+    bias = _finite_float(edit.get("bias", 0.0), "edit scale and bias must be finite")
+    try:
+        u_base = torch.tensor(direction_vec, dtype=torch.float64).reshape(-1)
+    except (TypeError, ValueError, OverflowError):
+        raise WorkerError("invalid-request", "edit direction must be non-empty and finite") from None
+    if u_base.numel() == 0 or not torch.isfinite(u_base).all().item():
         raise WorkerError("invalid-request", "edit direction must be non-empty and finite")
     if mode == "erase":
         norm = float(torch.linalg.vector_norm(u_base).item())
@@ -547,25 +560,35 @@ def _rank1_edit_fn(edit: dict, direction_vec):
         u_base = u_base / norm
 
     def _apply(tensor):
+        if not torch.is_tensor(tensor) or not tensor.is_floating_point() or not 1 <= tensor.ndim <= 6:
+            raise WorkerError("invalid-edit", "write tap must produce a floating activation")
         if tensor.shape[-1] != u_base.numel():
             raise WorkerError("invalid-request", "edit direction width does not match tap dimension")
+        if not torch.isfinite(tensor).all().item():
+            raise WorkerError("invalid-edit", "write tap contains non-finite values")
         orig_dtype = tensor.dtype
-        # Perform projection/affine math in float32 so bfloat16 autocast on CUDA/MPS does not
-        # degrade dot-product erasure accuracy over high-dimensional token spaces.
-        t32 = tensor.to(dtype=torch.float32)
-        u = u_base.to(device=tensor.device, dtype=torch.float32)
-        view_shape = [1] * (t32.ndim - 1) + [u.numel()]
+        # Preserve float64 precision for float64 taps while promoting float16/bfloat16
+        # to float32 so CUDA/MPS autocast does not degrade dot-product erasure accuracy.
+        work_dtype = torch.float64 if orig_dtype == torch.float64 else torch.float32
+        t_work = tensor.to(dtype=work_dtype)
+        u = u_base.to(device=tensor.device, dtype=work_dtype)
+        view_shape = [1] * (t_work.ndim - 1) + [u.numel()]
         u_view = u.view(*view_shape)
         if mode == "add":
-            out = t32 + (scale * u_view)
+            out = t_work + (scale * u_view)
         elif mode == "erase":
-            proj = (t32 * u_view).sum(dim=-1, keepdim=True)
-            out = t32 - proj * u_view + (bias * u_view)
+            proj = (t_work * u_view).sum(dim=-1, keepdim=True)
+            out = t_work - proj * u_view + (bias * u_view)
         elif mode == "affine":
-            out = (scale * t32) + (bias * u_view)
+            out = (scale * t_work) + (bias * u_view)
         else:
             raise WorkerError("invalid-request", "unsupported edit mode")
-        return out.to(dtype=orig_dtype)
+        if not torch.isfinite(out).all().item():
+            raise WorkerError("invalid-edit", "edit produced non-finite values")
+        result = out.to(dtype=orig_dtype)
+        if not torch.isfinite(result).all().item():
+            raise WorkerError("invalid-edit", "edit overflows the activation dtype")
+        return result
 
     return _apply
 
@@ -598,27 +621,23 @@ def _nexar_scalar(outputs, name: str) -> float:
 
 
 def _load_numeric_npy(path) -> "np.ndarray":
-    import numpy as np
-
+    """Read a bounded numeric NPY v1/v2 array (int/uint/float) without pre-allocating from untrusted headers."""
     try:
-        loaded = np.load(path, allow_pickle=False)
-    except (ValueError, EOFError, OSError):
+        if isinstance(path, (bytes, bytearray, memoryview)):
+            payload = bytes(path)
+        elif hasattr(path, "read"):
+            payload = path.read(MAX_ARRAY_BYTES + 1)
+        else:
+            with open(path, "rb") as handle:
+                payload = handle.read(MAX_ARRAY_BYTES + 1)
+    except OSError:
         raise WorkerError("invalid-input", "malformed or unsupported .npy input") from None
-    if not isinstance(loaded, np.ndarray):
-        close = getattr(loaded, "close", None)
-        if callable(close):
-            close()
-        raise WorkerError("invalid-input", "expected a single .npy ndarray, not an archive")
-    if not (np.issubdtype(loaded.dtype, np.floating) or np.issubdtype(loaded.dtype, np.integer)):
-        raise WorkerError("invalid-input", "input .npy array must have numeric dtype")
-    if loaded.size == 0:
-        raise WorkerError("invalid-input", "input .npy array cannot be empty")
-    if np.issubdtype(loaded.dtype, np.floating) and not np.isfinite(loaded).all():
-        raise WorkerError("invalid-input", "input .npy array contains non-finite values")
-    return loaded
+    if not isinstance(payload, bytes):
+        raise WorkerError("invalid-input", "malformed or unsupported .npy input")
+    return _read_npy_bytes(payload, allow_integer=True).copy()
 
 
-def _read_npy_bytes(payload: bytes):
+def _read_npy_bytes(payload: bytes, *, allow_integer: bool = False):
     """Read only bounded numeric NPY v1/v2 bytes; never reopen an authenticated path."""
     import numpy as np
 
@@ -647,28 +666,44 @@ def _read_npy_bytes(payload: bytes):
     except (ValueError, TypeError, SyntaxError, RecursionError):
         raise WorkerError("invalid-input", "invalid NPY header") from None
     dtype, shape = header["descr"], header["shape"]
-    if dtype not in ("<f4", "<f8") or type(header["fortran_order"]) is not bool:
+    if type(header["fortran_order"]) is not bool:
         raise WorkerError("invalid-input", "unsupported NPY dtype or layout")
+    if allow_integer:
+        if not isinstance(dtype, str):
+            raise WorkerError("invalid-input", "unsupported NPY dtype or layout")
+        try:
+            dt = np.dtype(dtype)
+        except (TypeError, ValueError):
+            raise WorkerError("invalid-input", "unsupported NPY dtype or layout") from None
+        if dt.hasobject or dt.fields is not None or dt.kind not in ("i", "u", "f") or dt.itemsize not in (1, 2, 4, 8):
+            raise WorkerError("invalid-input", "input .npy array must have numeric dtype")
+        itemsize = dt.itemsize
+    else:
+        if dtype not in ("<f4", "<f8"):
+            raise WorkerError("invalid-input", "unsupported NPY dtype or layout")
+        dt = np.dtype(dtype)
+        itemsize = 4 if dtype == "<f4" else 8
     if not isinstance(shape, tuple) or len(shape) > 6:
         raise WorkerError("invalid-input", "NPY rank exceeds bounds")
     elements = 1
-    itemsize = 4 if dtype == "<f4" else 8
     for dimension in shape:
         if type(dimension) is not int or not 0 <= dimension <= 2**31:
             raise WorkerError("invalid-input", "NPY dimension exceeds bounds")
         elements *= dimension
         if elements > MAX_ARRAY_BYTES // itemsize:
             raise WorkerError("invalid-input", "NPY shape exceeds byte limit")
+    if allow_integer and elements == 0:
+        raise WorkerError("invalid-input", "input .npy array cannot be empty")
     offset = prefix + header_size
     if offset + elements * itemsize != len(payload):
         raise WorkerError("invalid-input", "NPY data length does not match its shape")
     try:
-        array = np.frombuffer(payload, dtype=dtype, count=elements, offset=offset).reshape(
+        array = np.frombuffer(payload, dtype=dt, count=elements, offset=offset).reshape(
             shape, order="F" if header["fortran_order"] else "C",
         )
     except (ValueError, OverflowError):
         raise WorkerError("invalid-input", "NPY shape cannot be represented") from None
-    if not np.isfinite(array).all():
+    if dt.kind == "f" and not np.isfinite(array).all():
         raise WorkerError("invalid-input", "array contains non-finite values")
     return array
 
@@ -1002,11 +1037,17 @@ def _apply_activation_edit(tensor, edit):
 def _model_tap_capabilities(model):
     """Declared tap capabilities, with BADAS 3.0's encoder layers and pool writable by default."""
     configuration = model.config.to_dict()
-    capabilities = _tap_capabilities(configuration, dict(model.named_modules()))
+    if not isinstance(configuration, dict):
+        raise WorkerError("invalid-configuration", "invalid model configuration")
+    named = dict(model.named_modules())
     if _is_badas3_model(model) and "taps" not in configuration:
-        readable = set(capabilities["read"])
-        capabilities["write"] = [name for name in _badas3_tap_names(model) if name in readable]
-    return capabilities
+        taps = _badas3_tap_names(model)
+        return {
+            "read": list(taps),
+            "write": list(taps),
+            "invocations": {name: 0 for name in taps},
+        }
+    return _tap_capabilities(configuration, named)
 
 
 def run_nexar_hf(
@@ -1097,8 +1138,6 @@ def run_nexar_hf(
         if edit["tap"] not in named:
             raise WorkerError("worker-error", "requested write tap layer is unavailable")
         if rank1:
-            if is_badas3 and edit["tap"] not in _badas3_tap_names(model):
-                raise WorkerError("invalid-request", "requested tap is not a declared BADAS3 write tap")
             rank1_apply = _rank1_edit_fn(edit, edit_direction)
         if edit["tap"] not in hook_layers:
             hook_layers.append(edit["tap"])
@@ -1462,18 +1501,9 @@ class WorkerSession:
             raise WorkerError("invalid-request", "unsupported edit mode")
         if ("direction" in raw_edit) == ("direction_input" in raw_edit):
             raise WorkerError("invalid-request", "edit requires exactly one of direction or direction_input")
-        scale_val = raw_edit.get("scale", 1.0)
-        bias_val = raw_edit.get("bias", 0.0)
-        if (
-            isinstance(scale_val, bool)
-            or not isinstance(scale_val, (int, float))
-            or not math.isfinite(float(scale_val))
-            or isinstance(bias_val, bool)
-            or not isinstance(bias_val, (int, float))
-            or not math.isfinite(float(bias_val))
-        ):
-            raise WorkerError("invalid-request", "edit scale and bias must be finite numbers")
-        return {"tap": tap_name, "mode": edit_mode, "scale": float(scale_val), "bias": float(bias_val)}
+        scale = _finite_float(raw_edit.get("scale", 1.0), "edit scale and bias must be finite numbers")
+        bias = _finite_float(raw_edit.get("bias", 0.0), "edit scale and bias must be finite numbers")
+        return {"tap": tap_name, "mode": edit_mode, "scale": scale, "bias": bias}
 
     def handle(self, request: dict) -> dict:
         allowed = {"schema", "job", "job_id", "inputs", "params", "output_quota_bytes"}
@@ -1594,12 +1624,10 @@ class WorkerSession:
                     direction_vals = params["edit"]["direction"]
                     if not isinstance(direction_vals, list) or not direction_vals:
                         raise WorkerError("invalid-request", "edit direction must be a non-empty list of numbers")
-                    if any(
-                        isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v))
+                    edit_direction = [
+                        _finite_float(v, "edit direction entries must be finite numbers")
                         for v in direction_vals
-                    ):
-                        raise WorkerError("invalid-request", "edit direction entries must be finite numbers")
-                    edit_direction = [float(v) for v in direction_vals]
+                    ]
         legacy_request = {
             "frames_npy": str(self.scratch_dir / input_name),
             "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,

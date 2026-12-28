@@ -1133,6 +1133,23 @@ class InterventionRunnerTests(unittest.TestCase):
                 self.assertFalse(args["out_dir"].exists())
         self.assertEqual(self.client.instances, [])
 
+    def test_dot_boundary_tap_case_and_control_identifiers_are_refused(self):
+        self.assertEqual(experiment._tap_name("encoder.layer.1"), "encoder.layer.1")
+        self.assertEqual(experiment._tap_name("a/b"), "a/b")
+        for bad_tap in (".", ".a", "a.", "./a", "a/.", "a..b"):
+            with self.subTest(tap=bad_tap):
+                with self.assertRaises(experiment.ExperimentError):
+                    experiment._tap_name(bad_tap)
+        for bad_case in (
+            {"name": ".", "group_id": "g1", "frames_npy": str(self.paths["frames"]), "anchor": str(self.paths["source"])},
+            {"name": "c1", "group_id": ".", "frames_npy": str(self.paths["frames"]), "anchor": str(self.paths["source"])},
+        ):
+            with self.subTest(case=bad_case):
+                with self.assertRaises(experiment.ExperimentError):
+                    experiment._case_specs([bad_case])
+        with self.assertRaises(experiment.ExperimentError):
+            experiment._control_specs([{"name": ".", "kind": "random", "u": str(self.paths["u"]), "v": str(self.paths["v"])}])
+
 
 if __name__ == "__main__":
     unittest.main()

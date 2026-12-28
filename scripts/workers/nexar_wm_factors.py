@@ -89,6 +89,15 @@ def _relative_error(residual, reference):
     return numerator / denominator
 
 
+def _column_relative_error(residual, reference):
+    worst = 0.0
+    for column in range(reference.shape[1]):
+        err = _relative_error(residual[:, column], reference[:, column])
+        if err > worst:
+            worst = err
+    return worst
+
+
 def _column_mean(array):
     # Shift each column into power-of-two units so large sums never overflow
     # and subnormal columns never underflow before division.
@@ -145,7 +154,7 @@ def _factorize(
     # rescued by ridge and must not reject weak but informative directions.
     empirical_basis = eigenvectors[:, eigenvalues > 0]
     empirical_cross = empirical_basis @ (empirical_basis.T @ cross_covariance)
-    empirical_support_error = _relative_error(cross_covariance - empirical_cross, cross_covariance)
+    empirical_support_error = _column_relative_error(cross_covariance - empirical_cross, cross_covariance)
     if training_correlation is None and empirical_support_error > _INVARIANT_TOLERANCE:
         raise FactorError("target covariance leaves the input covariance support")
     unregularized_rank = _rank(eigenvalues[::-1], rank_rtol)
@@ -160,12 +169,20 @@ def _factorize(
             f"covariance has rank {support_rank}; {targets} independent targets are required"
         )
     supported_cross = basis @ (basis.T @ cross_covariance)
-    support_error = _relative_error(cross_covariance - supported_cross, cross_covariance)
+    support_error = _column_relative_error(cross_covariance - supported_cross, cross_covariance)
     if training_correlation is None and support_error > _INVARIANT_TOLERANCE:
         raise FactorError("target covariance leaves the retained covariance support")
+    # Balance each target column by an exact power of two so multi-unit targets
+    # neither collapse SVD rank nor amplify rounding error in the concept subspace.
+    col_max = np.max(np.abs(cross_covariance), axis=0)
+    if not np.isfinite(col_max).all():
+        raise FactorError("factor arithmetic exceeded finite bounds")
+    _, col_exps = np.frexp(col_max)
+    col_exps = np.where(col_max > 0.0, col_exps, 0)
+    norm_cross = np.ldexp(cross_covariance, -col_exps)
     roots = np.sqrt(values)
     sqrt_basis, inverse_sqrt_basis = basis * roots, basis / roots
-    whitened_cross = inverse_sqrt_basis.T @ cross_covariance
+    whitened_cross = inverse_sqrt_basis.T @ norm_cross
     left, singular, right = np.linalg.svd(whitened_cross, full_matrices=False)
     if not np.isfinite(singular).all():
         raise FactorError("concept decomposition exceeded finite bounds")
@@ -209,29 +226,38 @@ def _factorize(
             right[column, :] *= -1
     leace_u = sqrt_basis @ left
     leace_v = inverse_sqrt_basis @ left
-    # W = C_reg^+ Cov(Z,Y). Computing A through the SVD avoids forming and
-    # inverting W.T C_reg W, which would square the conditioning of the fit.
-    filters = (leace_v * singular) @ right
-    patterns = (leace_u / singular) @ right
-    filter_rank = _rank(np.linalg.svd(filters, compute_uv=False), rank_rtol)
+    # W = C_reg^+ Cov(Z,Y). Computing A through the SVD in unit-balanced target
+    # coordinates avoids both squaring the conditioning and unit-ratio collapse.
+    scaled_filters = (leace_v * singular) @ right
+    scaled_patterns = (leace_u / singular) @ right
+    filter_rank = _rank(np.linalg.svd(scaled_filters, compute_uv=False), rank_rtol)
     if filter_rank != targets:
         raise FactorError(
             f"ridge filters have rank {filter_rank}; {targets} independent readouts are required"
         )
-    readout_error = _max_abs(filters.T @ patterns - np.eye(rank))
+    scaled_readout_error = _max_abs(scaled_filters.T @ scaled_patterns - np.eye(rank))
+    if scaled_readout_error > _INVARIANT_TOLERANCE:
+        raise FactorError("interchange readout identity is numerically unresolved")
+    filters = np.ldexp(scaled_filters, col_exps)
+    patterns = np.ldexp(scaled_patterns, -col_exps)
+    if not np.isfinite(filters).all() or (method == "interchange" and not np.isfinite(patterns).all()):
+        raise FactorError("factor arithmetic exceeded finite bounds")
+    readout_error = (
+        _max_abs(filters.T @ patterns - np.eye(rank))
+        if method == "interchange"
+        else scaled_readout_error
+    )
     if readout_error > _INVARIANT_TOLERANCE:
         raise FactorError("interchange readout identity is numerically unresolved")
     u, v = (leace_u, leace_v) if method == "leace" else (patterns, filters)
     identity_error = _max_abs(v.T @ u - np.eye(rank))
-    cross_mag = _max_abs(cross_covariance)
-    _, cross_exp = math.frexp(cross_mag) if cross_mag > 0.0 else (0.0, 0)
-    # Only rescale tiny cross-covariances upward so v.T @ cross cannot underflow;
-    # keep large cross-covariances unscaled so genuine overflow still refuses.
-    cross_shift = min(0, cross_exp)
-    scaled_cross = np.ldexp(cross_covariance, -cross_shift)
+    # Only rescale tiny columns upward so v.T @ cross cannot underflow;
+    # keep large columns unscaled so genuine overflow still refuses.
+    col_shifts = np.minimum(0, col_exps)
+    scaled_cross = np.ldexp(cross_covariance, -col_shifts)
     erased_scaled = scaled_cross - u @ (v.T @ scaled_cross)
-    erasure_error = _relative_error(erased_scaled, scaled_cross)
-    erased_max_abs = math.ldexp(_max_abs(erased_scaled), cross_shift)
+    erasure_error = _column_relative_error(erased_scaled, scaled_cross)
+    erased_max_abs = _max_abs(np.ldexp(erased_scaled, col_shifts))
     if max(identity_error, erasure_error) > _INVARIANT_TOLERANCE:
         raise FactorError("factor projection is numerically unresolved")
 

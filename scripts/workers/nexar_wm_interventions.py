@@ -92,7 +92,7 @@ def _tap_name(value):
     if not isinstance(value, str) or not value or len(value) > 128:
         raise ExperimentError("invalid tap name")
     leaf = value.replace("/", "_")
-    if ".." in leaf or not _FILE.fullmatch(leaf):
+    if ".." in leaf or leaf.startswith(".") or leaf.endswith(".") or not _FILE.fullmatch(leaf):
         raise ExperimentError("invalid tap name")
     # Prefixes and the .npy suffix also have to fit the worker's filename cap.
     if len("self_anchor." + leaf + ".npy") > 128:
@@ -251,7 +251,7 @@ def _control_specs(control_arms):
             raise ExperimentError("each control arm requires exactly name, kind, u and v")
         name, kind = arm["name"], arm["kind"]
         if (
-            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name
+            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name or name == "."
             or len(name) > 64 or name.casefold() in names
             or not isinstance(kind, str) or kind not in ("random", "nuisance")
         ):
@@ -298,8 +298,9 @@ def _case_specs(cases):
             raise ExperimentError("each case requires name, group_id, frames_npy and exactly one source or anchor")
         name, group = case["name"], case["group_id"]
         if (
-            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name or len(name) > 64
-            or name.casefold() in names or not isinstance(group, str) or not _FILE.fullmatch(group) or ".." in group
+            not isinstance(name, str) or not _FILE.fullmatch(name) or ".." in name or name == "." or len(name) > 64
+            or name.casefold() in names or not isinstance(group, str) or not _FILE.fullmatch(group)
+            or ".." in group or group == "."
         ):
             raise ExperimentError("invalid or duplicate case name or group identifier")
         names.add(name.casefold())

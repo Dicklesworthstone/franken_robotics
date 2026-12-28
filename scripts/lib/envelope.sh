@@ -111,15 +111,29 @@ _frob_is_positive_int() {
 }
 
 _frob_json_escape() {
-  printf '%s' "$1" | awk '
-    BEGIN { ORS="" }
-    {
-      if (NR > 1) printf "\\n"
-      gsub(/\\/, "\\\\")
-      gsub(/"/, "\\\"")
-      gsub(/\r/, "\\r")
-      gsub(/\t/, "\\t")
-      printf "%s", $0
+  case "$1" in
+    '') return 0 ;;
+    *[![:alnum:]_.:/@+=-]*) ;;
+    *) printf '%s' "$1"; return 0 ;;
+  esac
+  # Read verbatim via ENVIRON (avoids awk -v backslash unescaping and POSIX awk gsub differences).
+  FROB_JSON_IN="$1" awk '
+    BEGIN {
+      s = ENVIRON["FROB_JSON_IN"]
+      n = length(s)
+      out = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\"") out = out "\\\""
+        else if (c == "\n") out = out "\\n"
+        else if (c == "\r") out = out "\\r"
+        else if (c == "\t") out = out "\\t"
+        else if (c == "\b") out = out "\\b"
+        else if (c == "\f") out = out "\\f"
+        else out = out c
+      }
+      printf "%s", out
     }
   '
 }
@@ -313,27 +327,66 @@ _frob_hash_text() {
   fi
 }
 
-# Resolve effective first executable word, unwrapping leading `env` options/assignments.
+# Resolve effective first executable word, unwrapping leading `env` / `command` wrappers.
 _frob_unwrap_cmd0() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      env)
+      env|*/env)
         shift
         while [ "$#" -gt 0 ]; do
           case "$1" in
-            -i|-0|--ignore-environment|--null)
+            -i|-0|-v|--ignore-environment|--null|--debug)
               shift
               ;;
-            -u|--unset)
+            -u|--unset|-C|--chdir|-P)
               shift
               [ "$#" -gt 0 ] && shift
               ;;
-            -u*)
-              shift
+            -S|--split-string|-S*|--split-string=*)
+              case "$1" in
+                -S|--split-string)
+                  shift
+                  [ "$#" -gt 0 ] || break
+                  _fuc_s="$1"
+                  shift
+                  ;;
+                -S*)
+                  _fuc_s="${1#-S}"
+                  shift
+                  ;;
+                --split-string=*)
+                  _fuc_s="${1#--split-string=}"
+                  shift
+                  ;;
+              esac
+              _fuc_w="$(FROB_SPLIT="$_fuc_s" awk '
+                BEGIN {
+                  n = split(ENVIRON["FROB_SPLIT"], a, /[[:space:]]+/)
+                  i = 1
+                  while (i <= n) {
+                    w = a[i]
+                    if (w == "" || w == "--") {
+                      if (w == "--" && i + 1 <= n) { print a[i + 1]; exit }
+                      i++; continue
+                    }
+                    if (w == "-u" || w == "--unset" || w == "-C" || w == "--chdir" || w == "-P") {
+                      i += 2; continue
+                    }
+                    if (substr(w, 1, 1) == "-" || index(w, "=") > 1) {
+                      i++; continue
+                    }
+                    print w; exit
+                  }
+                }
+              ')"
+              if [ -n "$_fuc_w" ]; then
+                printf '%s' "$_fuc_w"
+                return 0
+              fi
+              break
               ;;
-            -C|--chdir)
+            -u*|-P*)
               shift
-              [ "$#" -gt 0 ] && shift
               ;;
             --)
               shift
@@ -350,6 +403,22 @@ _frob_unwrap_cmd0() {
               ;;
           esac
         done
+        ;;
+      command|*/command)
+        shift
+        _fuc_probe=0
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --) shift; break ;;
+            -*v*|-*V*) _fuc_probe=1; shift ;;
+            -*) shift ;;
+            *) break ;;
+          esac
+        done
+        if [ "$_fuc_probe" -eq 1 ]; then
+          printf 'command'
+          return 0
+        fi
         ;;
       *=*)
         shift
@@ -648,7 +717,7 @@ frob_envelope_run() {
   # Rule 1: refuse any absolute-path /cargo before starting anything.
   _fer_cmd0="$(_frob_unwrap_cmd0 "$@")"
   case "$_fer_cmd0" in
-    /*/cargo)
+    /*/cargo|/cargo)
       _frob_emit_refusal_assert \
         "envelope:absolute_cargo" \
         "$_fer_cmd0" \
@@ -1070,7 +1139,7 @@ EOF
   # trap fires immediately and forwards SIGTERM ONLY to the supervisor we started,
   # while leaving caller's EXIT trap untouched.
   _fer_rc=0
-  if command -v python3 >/dev/null 2>&1; then
+  if command -v python3 >/dev/null 2>&1 && [ -r "$_fer_repo_root/scripts/lib/envelope_guard.py" ]; then
     env \
       "CARGO_BUILD_JOBS=$_fer_eff_cores" \
       "RUST_TEST_THREADS=$_fer_eff_cores" \
@@ -1109,8 +1178,13 @@ EOF
       trap - INT TERM HUP
     fi
   else
-    "$@" || _fer_rc=$?
-    printf 'EXIT=%s\nWALL_S=0.000\nWALL_MS=0\nPEAK_RSS_MIB=0.000\nBREACH_KIND=\nBREACH_OBS=\nBREACH_THR=\nBREACH_UNIT=\n' "$_fer_rc" > "$_fer_res_file"
+    _frob_emit_refusal_assert \
+      "envelope:supervisor_missing" \
+      "missing python3 or envelope_guard.py" \
+      "python3 + scripts/lib/envelope_guard.py" \
+      "" \
+      "refusing to run unguarded command without python3 envelope supervisor"
+    return 4
   fi
 
   _fer_exit="$_fer_rc"
@@ -1347,7 +1421,13 @@ GUARD_WRAPPERS = {
 ALLOWED_ABOVE_E0_OR_PILOT = {"frob", "frob-launch", "cargo"}
 
 def is_shared_helper(word):
-    return word.startswith("e2e_") or word.startswith("frob_")
+    w = word.strip("\"'")
+    return (
+        w.startswith("e2e_")
+        or w.startswith("frob_")
+        or w in ("$FROB_E2E_TOOL", "${FROB_E2E_TOOL}")
+        or w.endswith("/frob-e2e")
+    )
 
 def is_frob_bin(word):
     w = word.strip("\"'")
@@ -1415,9 +1495,28 @@ def find_heredoc_delim(buf):
                 stack.append("arith")
                 j += 3
                 continue
+            if ch == "(":
+                stack.append("aparen")
+                j += 1
+                continue
             if buf[j:j + 2] == "))":
                 stack.pop()
                 j += 2
+                continue
+            j += 1
+            continue
+        if state == "aparen":
+            if buf[j:j + 3] == "$((":
+                stack.append("arith")
+                j += 3
+                continue
+            if ch == "(":
+                stack.append("aparen")
+                j += 1
+                continue
+            if ch == ")":
+                stack.pop()
+                j += 1
                 continue
             j += 1
             continue
@@ -1630,6 +1729,139 @@ def frob_subverb(tokens):
 
 findings = []
 
+def extract_cmd_substitutions(stmt):
+    """Extract inner command strings from unquoted/double-quoted `$(...)` and backticks."""
+    subs = []
+    i = 0
+    n = len(stmt)
+    in_sq = False
+    in_dq = False
+    esc = False
+    while i < n:
+        ch = stmt[i]
+        if esc:
+            esc = False
+            i += 1
+            continue
+        if in_sq:
+            if ch == "'":
+                in_sq = False
+            i += 1
+            continue
+        if ch == "\\":
+            esc = True
+            i += 1
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = True
+            i += 1
+            continue
+        if ch == '"':
+            in_dq = not in_dq
+            i += 1
+            continue
+        if ch == "#" and not in_dq:
+            break
+        if stmt[i:i + 3] == "$((":
+            # Skip arithmetic expansion
+            depth = 1
+            i += 3
+            while i < n and depth > 0:
+                if stmt[i:i + 3] == "$((":
+                    depth += 1
+                    i += 3
+                elif stmt[i:i + 2] == "))":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+        if stmt[i:i + 2] == "$(":
+            i += 2
+            start = i
+            depth = 1
+            sub_sq = False
+            sub_dq = False
+            sub_esc = False
+            while i < n and depth > 0:
+                sc = stmt[i]
+                if sub_esc:
+                    sub_esc = False
+                elif sub_sq:
+                    if sc == "'":
+                        sub_sq = False
+                elif sc == "\\":
+                    sub_esc = True
+                elif sc == "'" and not sub_dq:
+                    sub_sq = True
+                elif sc == '"':
+                    sub_dq = not sub_dq
+                elif not sub_dq:
+                    if sc == "(":
+                        depth += 1
+                    elif sc == ")":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                i += 1
+            inner = stmt[start:i].strip()
+            if inner:
+                subs.append(inner)
+                subs.extend(extract_cmd_substitutions(inner))
+            i += 1
+            continue
+        if ch == "`":
+            i += 1
+            start = i
+            while i < n and stmt[i] != "`":
+                if stmt[i] == "\\" and i + 1 < n:
+                    i += 2
+                else:
+                    i += 1
+            if i < n and stmt[i] == "`":
+                inner = stmt[start:i].strip()
+                if inner:
+                    subs.append(inner)
+            i += 1
+            continue
+        i += 1
+    return subs
+
+def unwrap_command_and_exec(ut):
+    """Unwrap `command` (non-probe) and `exec` wrappers; returns (is_probe, tokens)."""
+    while ut:
+        w = ut[0]
+        if w == "command":
+            k = 1
+            is_probe = False
+            while k < len(ut) and ut[k].startswith("-"):
+                if ut[k] == "--":
+                    k += 1
+                    break
+                if "v" in ut[k][1:] or "V" in ut[k][1:]:
+                    is_probe = True
+                k += 1
+            if is_probe:
+                return True, []
+            ut = strip_leading_env_and_assigns(ut[k:])
+            continue
+        if w == "exec":
+            k = 1
+            while k < len(ut) and ut[k].startswith("-"):
+                if ut[k] == "--":
+                    k += 1
+                    break
+                if ut[k] == "-a" and k + 1 < len(ut):
+                    k += 2
+                    continue
+                k += 1
+            if k >= len(ut) or re.match(r"^[0-9]*[<>]", ut[k]):
+                return True, []
+            ut = strip_leading_env_and_assigns(ut[k:])
+            continue
+        break
+    return False, ut
+
 def scan_file(path, is_e2e_script):
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -1642,8 +1874,10 @@ def scan_file(path, is_e2e_script):
     is_harness_infra = base in ("lib.sh", "run-all.sh", "selftest.sh", "envelope.sh")
 
     for lineno, logical in join_logical_lines(lines):
-        # Skip case branch patterns like `foo) ...` by stripping leading `pattern)`
-        for raw_cmd in split_commands(logical):
+        # Scan both top-level commands and commands nested inside $(...) / backticks.
+        all_stmts = [logical] + extract_cmd_substitutions(logical)
+        for stmt in all_stmts:
+          for raw_cmd in split_commands(stmt):
             cmd = raw_cmd.strip()
             if not cmd or cmd.startswith("#"):
                 continue
@@ -1661,68 +1895,75 @@ def scan_file(path, is_e2e_script):
             if not tokens:
                 continue
 
-            # Rule 6: deleting commands in scripts/
-            if not skip_delete and base != "envelope.sh":
-                ut = strip_leading_env_and_assigns(tokens)
-                if ut:
-                    w0 = ut[0]
-                    if w0 in ("rm", "rmdir", "unlink") or (w0 == "git" and len(ut) > 1 and ut[1] == "clean"):
-                        findings.append((path, lineno, "delete-command-forbidden", f"deleting command '{w0}'"))
-
             ut = strip_leading_env_and_assigns(tokens)
             if not ut:
                 continue
-            w0 = ut[0]
-
-            # Ignore pure `command -v cargo` / `command -v frob` existence probes.
-            if w0 == "command":
+            is_probe, ut = unwrap_command_and_exec(ut)
+            if is_probe or not ut:
                 continue
+            w0 = ut[0]
+            w0_base = os.path.basename(w0)
 
-            # Check B1: above-E0 frob_envelope_run (class E1..E3, --approval, or limits > E0)
-            # with non-allowed inner command.
+            # Rule 6: deleting commands in scripts/
+            if not skip_delete and base != "envelope.sh":
+                if w0_base in ("rm", "rmdir", "unlink") or (w0_base == "git" and len(ut) > 1 and ut[1] == "clean"):
+                    findings.append((path, lineno, "delete-command-forbidden", f"deleting command '{w0}'"))
+
+            # Check B1: above-E0 frob_envelope_run or `sh ...envelope.sh run`
+            # (class E1..E3, --approval, or limits > E0) with non-allowed inner command.
+            env_args = None
             if w0 == "frob_envelope_run":
+                env_args = ut[1:]
+            elif len(ut) >= 3 and w0_base in ("sh", "bash") and ut[1].endswith("envelope.sh") and ut[2] == "run":
+                env_args = ut[3:]
+            if env_args is not None:
                 cls = "E0"
                 has_approval = False
                 above_e0_override = False
                 inner = []
-                k = 1
-                while k < len(ut):
-                    if ut[k] == "--class" and k + 1 < len(ut):
-                        cls = ut[k + 1]
+                k = 0
+                while k < len(env_args):
+                    if env_args[k] == "--class" and k + 1 < len(env_args):
+                        cls = env_args[k + 1]
                         k += 2
                         continue
-                    if ut[k] == "--approval" and k + 1 < len(ut):
+                    if env_args[k] == "--approval" and k + 1 < len(env_args):
                         has_approval = True
                         k += 2
                         continue
-                    if ut[k] == "--mem-gib" and k + 1 < len(ut):
+                    if env_args[k] == "--mem-gib" and k + 1 < len(env_args):
                         try:
-                            if float(ut[k + 1]) > 16.0:
+                            if float(env_args[k + 1]) > 16.0:
                                 above_e0_override = True
                         except ValueError:
                             above_e0_override = True
                         k += 2
                         continue
-                    if ut[k] == "--cores" and k + 1 < len(ut):
+                    if env_args[k] == "--cores" and k + 1 < len(env_args):
                         try:
-                            if int(ut[k + 1]) > 8:
+                            if int(env_args[k + 1]) > 8:
                                 above_e0_override = True
                         except ValueError:
                             above_e0_override = True
                         k += 2
                         continue
-                    if ut[k] == "--wall-s" and k + 1 < len(ut):
+                    if env_args[k] == "--wall-s" and k + 1 < len(env_args):
                         try:
-                            if float(ut[k + 1]) > 3600.0:
+                            if float(env_args[k + 1]) > 3600.0:
                                 above_e0_override = True
                         except ValueError:
                             above_e0_override = True
                         k += 2
                         continue
-                    if ut[k] == "--":
-                        inner = strip_leading_env_and_assigns(ut[k + 1:])
+                    if env_args[k] == "--":
+                        inner = strip_leading_env_and_assigns(env_args[k + 1:])
+                        _, inner = unwrap_command_and_exec(inner)
                         break
                     k += 1
+                if not skip_delete and base != "envelope.sh" and inner:
+                    iw0_base = os.path.basename(inner[0])
+                    if iw0_base in ("rm", "rmdir", "unlink") or (iw0_base == "git" and len(inner) > 1 and inner[1] == "clean"):
+                        findings.append((path, lineno, "delete-command-forbidden", f"deleting command '{inner[0]}'"))
                 if (cls in ("E1", "E2", "E3") or has_approval or above_e0_override) and inner:
                     iw0 = inner[0]
                     if not (
@@ -1823,7 +2064,7 @@ if e2e_dir and os.path.isdir(e2e_dir):
             seen.add(ap)
             scan_file(p, True)
 
-for path, lineno, rule, detail in sorted(findings):
+for path, lineno, rule, detail in sorted(set(findings)):
     print(f"{path}:{lineno}: {rule}: {detail}")
 
 sys.exit(1 if findings else 0)
@@ -1852,7 +2093,7 @@ _frob_envelope_cli() {
 
 case "$0" in
   */e2e/envelope.sh|e2e/envelope.sh) ;;
-  */lib/envelope.sh|./envelope.sh|envelope.sh)
+  */lib/envelope.sh|lib/envelope.sh|./envelope.sh|envelope.sh)
     _frob_envelope_cli "$@"
     exit $?
     ;;

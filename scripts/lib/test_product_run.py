@@ -1070,9 +1070,25 @@ def safe_name(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:-]", "_", s) or "main"
 
 
+def _unique_log_component(raw: str, rendered: str, *, ambiguous: bool = False) -> str:
+    """Keep simple ASCII names readable while guaranteeing collision-free, length-bounded filenames."""
+    base = safe_name(rendered)
+    needs_digest = ambiguous or (base != rendered) or len(base) > 180 or base in (".", "..")
+    if not needs_digest:
+        return base
+    import hashlib
+
+    digest = hashlib.sha256(raw.encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
+    return f"{base[:120]}__{digest}"
+
+
 def run_test(b: Binary, test: str, base_env: dict[str, str], timeout: float, log_dir: Path,
              protected: frozenset[tuple[int, int]] = frozenset()) -> TestOutcome:
-    log = log_dir / safe_name(b.key.replace("/", "__")) / (safe_name(test) + ".log")
+    key_parts = b.key.split("/")
+    key_ambiguous = len(key_parts) != 2 or any("__" in p for p in key_parts)
+    bin_dir = _unique_log_component(b.key, b.key.replace("/", "__"), ambiguous=key_ambiguous)
+    test_stem = _unique_log_component(test, test) if test else "main"
+    log = log_dir / bin_dir / (test_stem + ".log")
     sig = _stop_signal()
     if sig is not None:
         return TestOutcome(b, test, "not-run", f"run stopped by signal {sig}", log=str(log), executed=False)

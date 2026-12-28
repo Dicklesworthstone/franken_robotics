@@ -231,39 +231,52 @@ def expand_feature_closure(
     active_opt_keys: Set[str] = set()
     strong_dep_feats: Dict[str, Set[str]] = defaultdict(set)
     weak_dep_feats: Dict[str, Set[str]] = defaultdict(set)
+
+    def _apply_dep_token(item: str) -> bool:
+        """Handle dep:..., dep/feat, and dep?/feat tokens. Returns True if consumed as dep syntax."""
+        if item.startswith("dep:"):
+            dep_part = item[4:]
+            if "/" in dep_part:
+                dep_key, f_part = dep_part.split("/", 1)
+                if dep_key in opt_set:
+                    active_opt_keys.add(dep_key)
+                if f_part:
+                    strong_dep_feats[dep_key].add(f_part)
+            else:
+                if dep_part in opt_set:
+                    active_opt_keys.add(dep_part)
+            return True
+        if "/" in item:
+            d_part, f_part = item.split("/", 1)
+            if d_part.endswith("?"):
+                d_clean = d_part[:-1]
+                if f_part:
+                    weak_dep_feats[d_clean].add(f_part)
+            else:
+                if d_part in opt_set:
+                    active_opt_keys.add(d_part)
+                if f_part:
+                    strong_dep_feats[d_part].add(f_part)
+            return True
+        return False
+
     queue = list(seeds)
     while queue:
         f = queue.pop()
         if not f or f in active_features:
             continue
         active_features.add(f)
+        if _apply_dep_token(f):
+            continue
         if f in opt_set and f not in dep_prefixed_keys:
             active_opt_keys.add(f)
         for item in features_map.get(f, ()):
-            if item.startswith("dep:"):
-                dep_part = item[4:]
-                if "/" in dep_part:
-                    dep_key, f_part = dep_part.split("/", 1)
-                    if dep_key in opt_set:
-                        active_opt_keys.add(dep_key)
-                    strong_dep_feats[dep_key].add(f_part)
-                else:
-                    if dep_part in opt_set:
-                        active_opt_keys.add(dep_part)
-            elif "/" in item:
-                d_part, f_part = item.split("/", 1)
-                if d_part.endswith("?"):
-                    d_clean = d_part[:-1]
-                    weak_dep_feats[d_clean].add(f_part)
-                else:
-                    if d_part in opt_set:
-                        active_opt_keys.add(d_part)
-                    strong_dep_feats[d_part].add(f_part)
-            else:
-                if item in opt_set and item not in dep_prefixed_keys:
-                    active_opt_keys.add(item)
-                if item in features_map and item not in active_features:
-                    queue.append(item)
+            if _apply_dep_token(item):
+                continue
+            if item in opt_set and item not in dep_prefixed_keys:
+                active_opt_keys.add(item)
+            if item in features_map and item not in active_features:
+                queue.append(item)
     return active_features, active_opt_keys, strong_dep_feats, weak_dep_feats
 
 
@@ -453,15 +466,18 @@ def resolve_closure_for_root(
 
 
 def try_load_cargo_metadata(repo_root: Path) -> Optional[Dict[str, List[str]]]:
-    """Attempt strictly locked offline cargo metadata; returns None if Cargo.lock drifted."""
-    res = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--offline"],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    """Attempt strictly locked offline cargo metadata; returns None if Cargo.lock drifted or cargo unavailable."""
+    try:
+        res = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--locked", "--offline"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
     if res.returncode != 0:
         return None
     try:
@@ -583,11 +599,26 @@ def compute_partitions(
     *,
     no_default_features_crates: Optional[Set[str]] = None,
     all_features_crates: Optional[Set[str]] = None,
+    global_extra_features: Sequence[str] = (),
+    apply_no_default_all: bool = False,
+    apply_all_features_all: bool = False,
 ) -> Dict[str, object]:
     t0 = time.monotonic()
     crates = load_static_workspace(repo_root)
     toolchain = read_toolchain_channel(repo_root)
-    extra_feats = extra_features_by_crate or {}
+    extra_feats: Dict[str, List[str]] = {
+        k: list(v) for k, v in (extra_features_by_crate or {}).items()
+    }
+    if global_extra_features:
+        for cname in crates:
+            cur = extra_feats.setdefault(cname, [])
+            for tok in global_extra_features:
+                if tok not in cur:
+                    cur.append(tok)
+    if apply_no_default_all:
+        no_default_features_crates = set(no_default_features_crates or ()) | set(crates.keys())
+    if apply_all_features_all:
+        all_features_crates = set(all_features_crates or ()) | set(crates.keys())
 
     meta_adj: Optional[Dict[str, List[str]]] = None
     resolution_source = "static-manifest"
@@ -618,9 +649,13 @@ def compute_partitions(
         if node not in scc_adj:
             scc_adj[node] = sorted(meta_adj.get(node, [])) if meta_adj else []
 
-    # Tarjan SCC audit (detect any crate-level cycle > 1 node).
+    # Tarjan SCC audit (detect any crate-level cycle, including 1-node self-loops).
     sccs = tarjan_scc(all_nodes, scc_adj)
-    cycles = [comp for comp in sccs if len(comp) > 1]
+    cycles = [
+        comp
+        for comp in sccs
+        if len(comp) > 1 or (len(comp) == 1 and comp[0] in scc_adj.get(comp[0], ()))
+    ]
     if cycles:
         raise RuntimeError(f"crate dependency cycle detected by Tarjan SCC: {cycles}")
 
@@ -844,6 +879,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             include_dev_deps=not args.lib_only,
             no_default_features_crates=no_default_crates,
             all_features_crates=all_features_crates,
+            global_extra_features=flist if not args.crate else (),
+            apply_no_default_all=bool(args.no_default_features and not args.crate),
+            apply_all_features_all=bool(args.all_features and not args.crate),
         )
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"schema": SCHEMA_ID, "error": str(exc)}), file=sys.stderr)

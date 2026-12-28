@@ -27,6 +27,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from urllib.parse import quote
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -179,10 +180,11 @@ def extract_lock_scopes(bead: BeadRecord) -> Set[str]:
 
 def open_readonly_db(db_path: Path, max_wait_s: float = 3.0) -> sqlite3.Connection:
     """Open SQLite tracker strictly read-only with jittered SQLITE_BUSY retry."""
-    uri = f"file:{db_path.resolve()}?mode=ro"
+    uri = f"file:{quote(str(db_path.resolve()), safe='/')}?mode=ro"
     deadline = time.monotonic() + max_wait_s
     attempt = 0
     while True:
+        conn: Optional[sqlite3.Connection] = None
         try:
             conn = sqlite3.connect(uri, uri=True, timeout=0.5)
             conn.row_factory = sqlite3.Row
@@ -190,12 +192,18 @@ def open_readonly_db(db_path: Path, max_wait_s: float = 3.0) -> sqlite3.Connecti
             conn.execute("SELECT 1 FROM issues LIMIT 1").fetchone()
             return conn
         except sqlite3.OperationalError as exc:
+            if conn is not None:
+                conn.close()
             attempt += 1
             if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
                 raise
             if time.monotonic() >= deadline:
                 raise
             time.sleep(min(0.25, 0.05 * attempt) + random.uniform(0.0, 0.05))
+        except BaseException:
+            if conn is not None:
+                conn.close()
+            raise
 
 
 def load_graph_from_db(
@@ -328,17 +336,20 @@ def compute_frontier_from_graph(
         for v in fwd_adj[u]:
             r_u.update(reach[v])
 
-    # 5. Ready candidates (status == 'open', 0 open blockers, non-epic) with positive product weight.
+    # 5. Ready candidates (status == 'open', unassigned, 0 open blockers, non-epic) with positive product weight.
     all_ready = [
         bid
         for bid in node_ids
         if beads[bid].status == "open"
+        and not beads[bid].assignee
         and beads[bid].issue_type != "epic"
         and len(blockers_of.get(bid, ())) == 0
     ]
     positive_ready = [bid for bid in all_ready if weights[bid] > 0.0]
 
     # Select top batch via Minoux CELF monotone submodular maximization.
+    # If lock-scope collisions prevent filling all `n_agents` slots from the initial window,
+    # expand CELF over the full `positive_ready` pool so disjoint candidates are never starved.
     celf_k = min(len(positive_ready), max(n_agents * 4, 24))
     celf_ranked, total_util, evals_saved = celf_submodular_select(
         positive_ready, reach, weights, celf_k
@@ -349,6 +360,14 @@ def compute_frontier_from_graph(
     lock_map = {cid: extract_lock_scopes(beads[cid]) for cid in ranked_ids}
 
     assigned_ids, lock_skipped = greedy_lock_disjoint_assign(ranked_ids, lock_map, n_agents)
+    if len(assigned_ids) < n_agents and celf_k < len(positive_ready):
+        celf_ranked, total_util, evals_saved = celf_submodular_select(
+            positive_ready, reach, weights, len(positive_ready)
+        )
+        ranked_ids = [cid for cid, _, _ in celf_ranked]
+        marginal_map = {cid: gain for cid, gain, _ in celf_ranked}
+        lock_map = {cid: extract_lock_scopes(beads[cid]) for cid in ranked_ids}
+        assigned_ids, lock_skipped = greedy_lock_disjoint_assign(ranked_ids, lock_map, n_agents)
 
     assignments = []
     for slot, cid in enumerate(assigned_ids, 1):
@@ -479,7 +498,16 @@ def bv_fallback_frontier(repo_root: Path, n_agents: int) -> Dict[str, Any]:
         raw = json.loads(res.stdout)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"bv --robot-triage returned invalid JSON: {exc}") from exc
-    recs = raw.get("triage", {}).get("recommendations", []) or raw.get("recommendations", [])
+    if not isinstance(raw, dict):
+        raise RuntimeError("bv --robot-triage returned non-object JSON")
+    triage_obj = raw.get("triage")
+    recs = (
+        (triage_obj.get("recommendations") if isinstance(triage_obj, dict) else None)
+        or raw.get("recommendations")
+        or []
+    )
+    if not isinstance(recs, list):
+        raise RuntimeError("bv --robot-triage returned non-list recommendations")
     limit = max(0, n_agents)
     assignments = []
     for idx, rec in enumerate(recs[:limit], 1):
@@ -559,9 +587,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    repo_root = Path.cwd()
+    db_resolved = args.db.resolve()
+    repo_root = db_resolved.parent.parent if db_resolved.parent.name == ".beads" else Path.cwd()
     if args.bv_fallback_only:
-        payload = bv_fallback_frontier(repo_root, args.agents)
+        try:
+            payload = bv_fallback_frontier(repo_root, args.agents)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            print(f"swarm_frontier: bv fallback error: {exc}", file=sys.stderr)
+            return 3
     else:
         try:
             beads, edges = load_graph_from_db(args.db)
@@ -584,7 +617,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
-                payload = bv_fallback_frontier(repo_root, args.agents)
+                try:
+                    payload = bv_fallback_frontier(repo_root, args.agents)
+                except (OSError, subprocess.SubprocessError, RuntimeError) as fb_exc:
+                    print(f"swarm_frontier: bv fallback error: {fb_exc}", file=sys.stderr)
+                    return 3
             else:
                 print(f"swarm_frontier: database error: {exc}", file=sys.stderr)
                 return 3

@@ -588,6 +588,150 @@ else
   fail "fast_check_attached_feature_and_extra_package_flags_escalate" "attached -F or extra -p/--workspace failed open"
 fi
 
+# 11. Dep-qualified CLI features (`dep/feat`), global `--all-features` without `--crate`,
+#     1-node self-loop cycle detection, and `--mode auto` fallback when `cargo` is unavailable.
+CLI_DEP_FEAT_OUT="${TMP_ROOT}/cli_dep_feat.json"
+bash "${REPO_ROOT}/scripts/lib/fast_check.sh" -p frob-cli --features frob-verbs/referee --mode static --dry-run --json > "${CLI_DEP_FEAT_OUT}"
+
+SINGLE_WS="${TMP_ROOT}/single_allf_ws"
+mkdir -p "${SINGLE_WS}/crates/solo/src" "${SINGLE_WS}/crates/frob-fsim/src"
+cat > "${SINGLE_WS}/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+EOF
+cat > "${SINGLE_WS}/rust-toolchain.toml" <<'EOF'
+[toolchain]
+channel = "nightly-2026-08-31"
+EOF
+cat > "${SINGLE_WS}/crates/frob-fsim/Cargo.toml" <<'EOF'
+[package]
+name = "frob-fsim"
+version = "0.0.1"
+edition = "2024"
+EOF
+printf 'pub fn sim() {}\n' > "${SINGLE_WS}/crates/frob-fsim/src/lib.rs"
+cat > "${SINGLE_WS}/crates/solo/Cargo.toml" <<'EOF'
+[package]
+name = "solo"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+frob-fsim = { path = "../frob-fsim", optional = true }
+
+[features]
+default = []
+sim = ["dep:frob-fsim"]
+EOF
+printf 'pub fn solo() {}\n' > "${SINGLE_WS}/crates/solo/src/lib.rs"
+
+SINGLE_DEF="${TMP_ROOT}/single_def.json"
+SINGLE_ALLF="${TMP_ROOT}/single_allf.json"
+SINGLE_AUTO_NOCARGO="${TMP_ROOT}/single_auto_nocargo.json"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SINGLE_WS}" --mode static --json > "${SINGLE_DEF}"
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SINGLE_WS}" --mode static --all-features --json > "${SINGLE_ALLF}"
+PY_BIN="$(command -v python3)"
+PATH="" "${PY_BIN}" "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SINGLE_WS}" --mode auto --json > "${SINGLE_AUTO_NOCARGO}"
+
+SELF_WS="${TMP_ROOT}/self_loop_ws"
+mkdir -p "${SELF_WS}/crates/selfloop/src"
+cat > "${SELF_WS}/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+EOF
+cat > "${SELF_WS}/rust-toolchain.toml" <<'EOF'
+[toolchain]
+channel = "nightly-2026-08-31"
+EOF
+cat > "${SELF_WS}/crates/selfloop/Cargo.toml" <<'EOF'
+[package]
+name = "selfloop"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+selfloop = { path = "." }
+EOF
+printf 'pub fn selfloop() {}\n' > "${SELF_WS}/crates/selfloop/src/lib.rs"
+SELF_ERR="${TMP_ROOT}/self_loop.err"
+SELF_RC=0
+python3 "${REPO_ROOT}/scripts/lib/closure_partition.py" --repo-root "${SELF_WS}" --mode static --json >/dev/null 2>"${SELF_ERR}" || SELF_RC=$?
+
+if [ "${SELF_RC}" -ne 0 ] && grep -qi "cycle" "${SELF_ERR}" \
+  && python3 - "${CLI_DEP_FEAT_OUT}" "${SINGLE_DEF}" "${SINGLE_ALLF}" "${SINGLE_AUTO_NOCARGO}" <<'PY'
+import json, sys
+cli_dep, s_def, s_allf, s_auto = [json.load(open(p)) for p in sys.argv[1:5]]
+assert cli_dep["overall_partition"] == "Airlock-Full", cli_dep
+assert "frob-fsim" in cli_dep["crates"]["frob-cli"]["airlock_boundary_hits"], cli_dep
+assert s_def["crates"]["solo"]["partition"] == "Surface-Fast", s_def
+assert s_allf["crates"]["solo"]["partition"] == "Airlock-Full", s_allf
+assert "frob-fsim" in s_allf["crates"]["solo"]["airlock_boundary_hits"], s_allf
+assert s_auto["resolution_source"] == "static-manifest", s_auto
+assert s_auto["crates"]["solo"]["partition"] == "Surface-Fast", s_auto
+PY
+then
+  pass "dep_qualified_features_global_all_features_self_loop_and_missing_cargo"
+else
+  fail "dep_qualified_features_global_all_features_self_loop_and_missing_cargo" "self_rc=${SELF_RC} err=$(cat "${SELF_ERR}")"
+fi
+
+# 12. verify_shard.sh argument validation and srpt_verify_sched.py strict bounds/JSON validation
+VS_EMPTY_RC=0
+"${BASH_BIN}" "${REPO_ROOT}/scripts/lib/verify_shard.sh" --crates "," --plan-only >/dev/null 2>&1 || VS_EMPTY_RC=$?
+VS_BLANK_RC=0
+"${BASH_BIN}" "${REPO_ROOT}/scripts/lib/verify_shard.sh" --crates "" --plan-only >/dev/null 2>&1 || VS_BLANK_RC=$?
+VS_ZERO_LANES_RC=0
+"${BASH_BIN}" "${REPO_ROOT}/scripts/lib/verify_shard.sh" --lanes 0 --plan-only >/dev/null 2>&1 || VS_ZERO_LANES_RC=$?
+VS_NEG_RET_RC=0
+"${BASH_BIN}" "${REPO_ROOT}/scripts/lib/verify_shard.sh" --max-retries -1 --plan-only >/dev/null 2>&1 || VS_NEG_RET_RC=$?
+VS_ZERO_RET_RC=0
+"${BASH_BIN}" "${REPO_ROOT}/scripts/lib/verify_shard.sh" --crates frob-cert --max-retries 0 --plan-only --json >/dev/null 2>&1 || VS_ZERO_RET_RC=$?
+
+if [ "${VS_EMPTY_RC}" -eq 2 ] && [ "${VS_BLANK_RC}" -eq 2 ] && [ "${VS_ZERO_LANES_RC}" -eq 2 ] && [ "${VS_NEG_RET_RC}" -eq 2 ] && [ "${VS_ZERO_RET_RC}" -eq 0 ] \
+  && python3 - "${REPO_ROOT}/scripts/lib" "${TMP_ROOT}" <<'PY'
+import math, pathlib, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from srpt_verify_sched import service_curve_delay_bound_s
+
+assert math.isinf(service_curve_delay_bound_s(10.0, [0.0, 1.0, 2.0]))
+assert math.isinf(service_curve_delay_bound_s(1.0, []))
+assert service_curve_delay_bound_s(0.0, []) == 0.0
+for bad_demand, bad_curve in (
+    (math.nan, [0.0, 1.0]),
+    (math.inf, [0.0, 1.0]),
+    (True, [0.0, 1.0]),
+    (1.0, [0.0, math.nan]),
+    (1.0, [0.0, True]),
+):
+    try:
+        service_curve_delay_bound_s(bad_demand, bad_curve)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"expected ValueError for ({bad_demand!r}, {bad_curve!r})")
+
+tmp = pathlib.Path(sys.argv[2])
+script = pathlib.Path(sys.argv[1]) / "srpt_verify_sched.py"
+for name, body in (
+    ("list_root", "[]"),
+    ("null_root", "null"),
+    ("bool_sync", '{"jobs": [{"sync_s": true}]}'),
+    ("null_compile", '{"jobs": [{"compile_s": null}]}'),
+):
+    p = tmp / f"srpt_bad_{name}.json"
+    p.write_text(body, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(script), "--jobs-json", str(p), "--json"], capture_output=True, text=True, check=False)
+    assert r.returncode == 2, f"{name}: expected rc=2, got {r.returncode} stderr={r.stderr!r}"
+    assert "Traceback" not in r.stderr, f"{name}: unexpected traceback in stderr: {r.stderr!r}"
+PY
+then
+  pass "verify_shard_and_srpt_strict_validation"
+else
+  fail "verify_shard_and_srpt_strict_validation" "empty=${VS_EMPTY_RC} blank=${VS_BLANK_RC} lanes=${VS_ZERO_LANES_RC} neg=${VS_NEG_RET_RC} zero=${VS_ZERO_RET_RC}"
+fi
+
 printf '\nclosure_partition_test.sh: passed=%s failed=%s\n' "${PASS}" "${FAIL}"
 if [ "${FAIL}" -ne 0 ]; then
   exit 1

@@ -84,12 +84,17 @@ def service_curve_delay_bound_s(
     composed_curve: Sequence[float],
 ) -> float:
     """Horizontal distance h(demand, beta): earliest time t where beta(t) >= demand_work."""
+    if isinstance(demand_work, bool) or not isinstance(demand_work, (int, float)) or not math.isfinite(demand_work):
+        raise ValueError(f"demand_work must be a finite number, got {demand_work!r}")
+    for t, cap in enumerate(composed_curve):
+        if isinstance(cap, bool) or not isinstance(cap, (int, float)) or math.isnan(cap):
+            raise ValueError(f"composed_curve[{t}] must be a non-NaN number, got {cap!r}")
     if demand_work <= 0.0:
         return 0.0
     for t, cap in enumerate(composed_curve):
         if cap + 1e-12 >= demand_work:
             return float(t)
-    return float(len(composed_curve))
+    return math.inf
 
 
 def pipeline_p99_envelope_s(
@@ -269,7 +274,19 @@ def schedule_fifo_fallback(jobs: Sequence[VerifyJob], num_lanes: int = 4) -> Dic
     }
 
 
-def _jobs_from_json(raw: Mapping[str, object]) -> List[VerifyJob]:
+def _require_nonneg_float(item: Mapping[str, object], key: str, default: float, idx: int) -> float:
+    raw_val = item.get(key, default)
+    if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+        raise ValueError(f"job entry {idx} has non-numeric {key}: {raw_val!r}")
+    val = float(raw_val)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"job entry {idx} has invalid {key}: {val}")
+    return val
+
+
+def _jobs_from_json(raw: object) -> List[VerifyJob]:
+    if not isinstance(raw, Mapping):
+        raise ValueError("input JSON root must be an object containing a 'jobs' list")
     items = raw.get("jobs", [])
     if not isinstance(items, list):
         raise ValueError("input JSON must contain a 'jobs' list")
@@ -281,18 +298,10 @@ def _jobs_from_json(raw: Mapping[str, object]) -> List[VerifyJob]:
         default_sync = 8.0 if part == "Surface-Fast" else 148.0
         default_comp = 5.0 if part == "Surface-Fast" else 45.0
         default_test = 2.0 if part == "Surface-Fast" else 60.0
-        sync_s = float(it.get("sync_s", default_sync))
-        compile_s = float(it.get("compile_s", default_comp))
-        test_s = float(it.get("test_s", default_test))
-        arrival_s = float(it.get("arrival_s", 0.0))
-        for field_name, val in (
-            ("sync_s", sync_s),
-            ("compile_s", compile_s),
-            ("test_s", test_s),
-            ("arrival_s", arrival_s),
-        ):
-            if not math.isfinite(val) or val < 0.0:
-                raise ValueError(f"job entry {idx} has invalid {field_name}: {val}")
+        sync_s = _require_nonneg_float(it, "sync_s", default_sync, idx)
+        compile_s = _require_nonneg_float(it, "compile_s", default_comp, idx)
+        test_s = _require_nonneg_float(it, "test_s", default_test, idx)
+        arrival_s = _require_nonneg_float(it, "arrival_s", 0.0, idx)
         jobs.append(
             VerifyJob(
                 job_id=str(it.get("job_id", f"job-{idx+1}")),

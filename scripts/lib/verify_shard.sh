@@ -25,6 +25,7 @@ source "${SCRIPT_DIR}/envelope.sh"
 
 LANES="4"
 CRATES_CSV=""
+CRATES_GIVEN="0"
 PLAN_ONLY="0"
 JSON_OUT="0"
 MAX_RETRIES="2"
@@ -46,6 +47,7 @@ while [ "$#" -gt 0 ]; do
     --crates)
       [ "$#" -ge 2 ] || { usage >&2; exit 2; }
       CRATES_CSV="$2"
+      CRATES_GIVEN="1"
       shift 2
       ;;
     --max-retries)
@@ -73,12 +75,25 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+case "${LANES}" in
+  ''|0*|*[!0-9]*)
+    printf 'verify_shard.sh: --lanes must be a positive integer, got: %s\n' "${LANES}" >&2
+    exit 2
+    ;;
+esac
+case "${MAX_RETRIES}" in
+  ''|0[0-9]*|*[!0-9]*)
+    printf 'verify_shard.sh: --max-retries must be a non-negative integer, got: %s\n' "${MAX_RETRIES}" >&2
+    exit 2
+    ;;
+esac
+
 SCRATCH_DIR="$(frob_scratch_dir "verify-shard-$$-$(date -u +%s)")"
 mkdir -p "${SCRATCH_DIR}"
 JOBS_JSON="${SCRATCH_DIR}/jobs.json"
 PLAN_JSON="${SCRATCH_DIR}/plan.json"
 
-python3 - "${REPO_ROOT}" "${SCRIPT_DIR}" "${CRATES_CSV}" "${JOBS_JSON}" <<'PY'
+python3 - "${REPO_ROOT}" "${SCRIPT_DIR}" "${CRATES_CSV}" "${CRATES_GIVEN}" "${JOBS_JSON}" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -86,15 +101,19 @@ from pathlib import Path
 repo_root = Path(sys.argv[1])
 lib_dir = Path(sys.argv[2])
 crates_csv = sys.argv[3]
-out_path = Path(sys.argv[4])
+crates_given = sys.argv[4] == "1"
+out_path = Path(sys.argv[5])
 
 sys.path.insert(0, str(lib_dir))
 from closure_partition import compute_partitions  # noqa: E402
 
 part = compute_partitions(repo_root, mode="auto")
 crates_map = part["crates"]
-if crates_csv.strip():
+if crates_given:
     selected = [c.strip() for c in crates_csv.split(",") if c.strip()]
+    if not selected:
+        sys.stderr.write(f"verify_shard.sh: --crates specified no valid crate names: {crates_csv!r}\n")
+        sys.exit(2)
 else:
     selected = sorted(crates_map.keys())
 
@@ -130,7 +149,8 @@ if [ "${PLAN_ONLY}" = "1" ]; then
   else
     python3 - "${PLAN_JSON}" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1]))
+with open(sys.argv[1], encoding="utf-8") as fh:
+    d = json.load(fh)
 print(
     f"Sharded Verify Plan ({d['scheduler_mode']}, lanes={d['num_lanes']}, "
     f"jobs={d['job_count']}, makespan={d['makespan_s']}s, "
@@ -150,7 +170,8 @@ fi
 ORDER_LIST="${SCRATCH_DIR}/order.tsv"
 python3 - "${PLAN_JSON}" > "${ORDER_LIST}" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1]))
+with open(sys.argv[1], encoding="utf-8") as fh:
+    d = json.load(fh)
 for r in d["schedule"]:
     print(f"{r['lane']}\t{r['crate']}\t{r['partition']}")
 PY

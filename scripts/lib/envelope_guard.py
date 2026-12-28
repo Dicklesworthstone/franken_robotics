@@ -973,8 +973,16 @@ try:
         exit_code = 143
     else:
         cmd_argv = command_argv(sys.argv[5:])
-        if parent_tree and parent_ancestors and parent_outer_sid and str(my_sid) != parent_outer_sid:
-            if any(ch.isspace() for ch in parent_ancestors):
+        env_keys = ("FROB_ENVELOPE_TREE", "FROB_ENVELOPE_ANCESTORS", "FROB_ENVELOPE_OUTER_SID")
+        any_parent_env = any(k in os.environ for k in env_keys)
+        if any_parent_env and parent_outer_sid != str(my_sid):
+            if not (parent_tree and parent_ancestors and parent_outer_sid):
+                raise ValueError("cannot register nested command: incomplete FROB_ENVELOPE_* context")
+            if not parent_outer_sid.isdigit():
+                raise ValueError("cannot register nested command: malformed FROB_ENVELOPE_OUTER_SID")
+            if any(ch.isspace() for ch in parent_ancestors) or any(
+                not part for part in parent_ancestors.split(",")
+            ):
                 raise ValueError("cannot register nested command: malformed ancestor chain")
             try:
                 tree_fd = open_tree(parent_tree, os.O_WRONLY | os.O_CREAT | os.O_APPEND)

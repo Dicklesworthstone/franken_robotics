@@ -1051,6 +1051,115 @@ EOF
   fi
 }
 
+test_supervisor_missing_cli_dispatch_json_escape_unwrap_and_selftest_hardening() {
+  # 1) Missing python3 supervisor must fail closed (exit 4, never run command).
+  _nopy_bin="${TMP_ROOT}/no_py_bin"
+  mkdir -p "$_nopy_bin"
+  for _u in sh awk date dirname wc tr mkdir mktemp cat df sysctl touch; do
+    _up="$(command -v "$_u" 2>/dev/null || true)"
+    if [ -n "$_up" ] && [ -x "$_up" ]; then
+      ln -sf "$_up" "${_nopy_bin}/${_u}"
+    fi
+  done
+  _nopy_sent="${TMP_ROOT}/nopy_should_not_exist"
+  _nopy_log="${TMP_ROOT}/nopy.ndjson"
+  _nopy_rc=0
+  PATH="${_nopy_bin}" FROB_ENVELOPE_LOG_FILE="${_nopy_log}" \
+    sh "${ENVELOPE_SH}" run --wall-s 1 -- touch "${_nopy_sent}" >/dev/null 2>&1 || _nopy_rc=$?
+  if [ "$_nopy_rc" -ne 4 ] || [ -e "$_nopy_sent" ] || ! grep -Fq "envelope:supervisor_missing" "$_nopy_log"; then
+    fail "envelope_supervisor_missing_fails_closed" "rc=${_nopy_rc} sent=$([ -e "$_nopy_sent" ] && echo yes || echo no)"
+    return
+  fi
+
+  # 2) Relative `sh lib/envelope.sh run` dispatch must execute subcommand (not exit 0 silently).
+  _cli_rc=0
+  (cd "${REPO_ROOT}/scripts" && FROB_ENVELOPE_LOG_FILE="${TMP_ROOT}/cli_rel.ndjson" sh lib/envelope.sh run --wall-s 5 -- false) >/dev/null 2>&1 || _cli_rc=$?
+  if [ "$_cli_rc" -ne 1 ]; then
+    fail "envelope_relative_cli_dispatch" "expected exit 1 from lib/envelope.sh run -- false, got ${_cli_rc}"
+    return
+  fi
+
+  # 3) Rule 1 absolute-cargo unwrapping across /usr/bin/env, -P, -S, command, and /cargo.
+  _unwrap_bad=""
+  for _case in \
+    "abs_env:/usr/bin/env /usr/bin/cargo --version" \
+    "env_P:env -P /usr/bin /usr/bin/cargo --version" \
+    "env_S:env -S 'FOO=1 /usr/bin/cargo --version'" \
+    "root_cargo:/cargo --version" \
+    "command_wrap:command /usr/bin/cargo --version"
+  do
+    _cname="${_case%%:*}"
+    _ulog="${TMP_ROOT}/unwrap_${_cname}.ndjson"
+    _urc=0
+    case "$_cname" in
+      abs_env) FROB_ENVELOPE_LOG_FILE="$_ulog" frob_envelope_run -- /usr/bin/env /usr/bin/cargo --version 2>/dev/null || _urc=$? ;;
+      env_P) FROB_ENVELOPE_LOG_FILE="$_ulog" frob_envelope_run -- env -P /usr/bin /usr/bin/cargo --version 2>/dev/null || _urc=$? ;;
+      env_S) FROB_ENVELOPE_LOG_FILE="$_ulog" frob_envelope_run -- env -S "FOO=1 /usr/bin/cargo --version" 2>/dev/null || _urc=$? ;;
+      root_cargo) FROB_ENVELOPE_LOG_FILE="$_ulog" frob_envelope_run -- /cargo --version 2>/dev/null || _urc=$? ;;
+      command_wrap) FROB_ENVELOPE_LOG_FILE="$_ulog" frob_envelope_run -- command /usr/bin/cargo --version 2>/dev/null || _urc=$? ;;
+    esac
+    if [ "$_urc" -ne 4 ] || ! grep -Fq "envelope:absolute_cargo" "$_ulog"; then
+      _unwrap_bad="${_unwrap_bad} ${_cname}(rc=${_urc})"
+    fi
+  done
+  if [ -n "$_unwrap_bad" ]; then
+    fail "envelope_absolute_cargo_unwrap_hardening" "failed:${_unwrap_bad}"
+    return
+  fi
+
+  # 4) _frob_json_escape preserves literal backslashes, quotes, tabs, and newlines as valid JSON.
+  _raw_bs='a\nb\.\c "q"'
+  _esc_bs="$(_frob_json_escape "$_raw_bs")"
+  _raw_nl="$(printf 'line1\t"x"\\y\nline2')"
+  _esc_nl="$(_frob_json_escape "$_raw_nl")"
+  if ! python3 - "$_esc_bs" "$_raw_bs" "$_esc_nl" "$_raw_nl" <<'PY'
+import json, sys
+assert json.loads('"' + sys.argv[1] + '"') == sys.argv[2], (sys.argv[1], sys.argv[2])
+assert json.loads('"' + sys.argv[3] + '"') == sys.argv[4], (sys.argv[3], sys.argv[4])
+PY
+  then
+    fail "envelope_json_escape_verbatim" "escaped='${_esc_bs}' / '${_esc_nl}'"
+    return
+  fi
+
+  # 5) Selftest closes command/exec wrappers, $(...) & backticks, `sh ...envelope.sh run`,
+  #    /bin/rm & wrapped rm, and nested parens inside $((...)).
+  _hdir="${TMP_ROOT}/selftest_hardening"
+  mkdir -p "${_hdir}/e2e"
+  cat > "${_hdir}/e2e/bypass_wrappers.sh" <<'EOF'
+#!/usr/bin/env bash
+# e2e: bead=TEST milestone=M0 labels=m0 seed=0 needs=cpu
+set -euo pipefail
+command -v cargo >/dev/null 2>&1 || true
+command cargo test -p frob-core
+out="$(cargo test -p frob-core)"
+x=$(( (1 + (2)) << SHIFT ))
+cargo test -p frob-core
+EOF
+  cat > "${_hdir}/bypass_shell_env_and_rm.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+sh scripts/lib/envelope.sh run --class E2 --approval R1 -- python3 train.py
+/bin/rm -f /tmp/nope
+frob_envelope_run -- rm -f /tmp/nope2
+EOF
+  _hout="${TMP_ROOT}/selftest_hardening.txt"
+  _hrc=0
+  frob_envelope_selftest --scripts-dir "${_hdir}" --e2e-dir "${_hdir}/e2e" >"$_hout" 2>&1 || _hrc=$?
+  if [ "$_hrc" -eq 1 ] &&
+     ! grep -Fq "/bypass_wrappers.sh:4:" "$_hout" &&
+     grep -Fq "/bypass_wrappers.sh:5:" "$_hout" &&
+     grep -Fq "/bypass_wrappers.sh:6:" "$_hout" &&
+     grep -Fq "/bypass_wrappers.sh:8:" "$_hout" &&
+     grep -Fq "/bypass_shell_env_and_rm.sh:3:" "$_hout" &&
+     grep -Fq "/bypass_shell_env_and_rm.sh:4:" "$_hout" &&
+     grep -Fq "/bypass_shell_env_and_rm.sh:5:" "$_hout"; then
+    pass "supervisor_missing_cli_dispatch_json_escape_unwrap_and_selftest_hardening"
+  else
+    fail "supervisor_missing_cli_dispatch_json_escape_unwrap_and_selftest_hardening" "rc=${_hrc} out=$(cat "$_hout")"
+  fi
+}
+
 # Run all unit tests
 test_argv_boundaries
 test_timeout_kills
@@ -1082,6 +1191,7 @@ test_precommit_none_elsewhere_does_not_pass
 test_precommit_covers_surface_crates
 test_device_lane_outside_launcher_is_flagged
 test_e0_override_does_not_silently_escalate_other_dims_and_selftest_bypasses_closed
+test_supervisor_missing_cli_dispatch_json_escape_unwrap_and_selftest_hardening
 
 printf '\nenvelope_test.sh: passed=%d failed=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -39,8 +39,14 @@ _META_FEATURES = frozenset(
     }
 )
 
-_SHORTCUT_TARGET_PREFIX = "frob-conformance::fixtures::shortcuts::shortcut_"
-_SHORTCUT_FIXTURE_DIR = pathlib.Path("crates/frob-conformance/tests/fixtures/mission/shortcuts")
+_SHORTCUT_TARGET_PREFIXES = (
+    "frob_conformance::fixtures::shortcuts::shortcut_",
+    "frob-conformance::fixtures::shortcuts::shortcut_",
+)
+_SHORTCUT_FIXTURE_DIRS = (
+    pathlib.Path("tests/fixtures/mission/shortcuts"),
+    pathlib.Path("crates/frob-conformance/tests/fixtures/mission/shortcuts"),
+)
 
 _LAW_PATH_RE = re.compile(r"^crates/([^/]+)/tests/(laws_c\d+)\.rs(?:::(.+))?$")
 _LAW_MOD_RE = re.compile(r"^([a-zA-Z0-9_-]+)::tests::(laws_c\d+)(?:::(.+))?$")
@@ -66,30 +72,84 @@ class PlantedCrateCatalog:
         return self.resolve(defect_id) is not None
 
 
-def _strip_line_comments(raw: str) -> str:
-    cleaned_lines: list[str] = []
-    for line in raw.splitlines():
-        in_str = False
-        esc = False
-        end = len(line)
-        i = 0
-        while i < len(line):
-            ch = line[i]
-            if esc:
-                esc = False
-            elif in_str:
-                if ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-            elif ch == '"':
-                in_str = True
-            elif ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
-                end = i
+def _strip_rust_comments(raw: str) -> str:
+    """Strip Rust `//` line comments and nested `/* ... */` block comments while preserving literals."""
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        # Line comment
+        if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            nl = raw.find("\n", i + 2)
+            if nl < 0:
                 break
-            i += 1
-        cleaned_lines.append(line[:end])
-    return "\n".join(cleaned_lines)
+            out.append("\n")
+            i = nl + 1
+            continue
+        # Nested block comment
+        if ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if raw[i] == "/" and i + 1 < n and raw[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif raw[i] == "*" and i + 1 < n and raw[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if raw[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+            continue
+        # Raw string literal: r#"..."#, br#"..."#, cr#"..."#
+        if ch in ("r", "b", "c") and (i == 0 or not (raw[i - 1].isalnum() or raw[i - 1] == "_")):
+            j = i + 1 if ch == "r" else (i + 2 if i + 1 < n and raw[i + 1] == "r" else -1)
+            if j != -1:
+                hashes = 0
+                while j < n and raw[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and raw[j] == '"':
+                    end_delim = '"' + ("#" * hashes)
+                    end = raw.find(end_delim, j + 1)
+                    if end < 0:
+                        out.append(raw[i:])
+                        break
+                    out.append(raw[i : end + len(end_delim)])
+                    i = end + len(end_delim)
+                    continue
+        # Regular string literal
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if raw[j] == "\\" and j + 1 < n:
+                    j += 2
+                elif raw[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            out.append(raw[i:j])
+            i = j
+            continue
+        # Char literal (distinguished from lifetimes `'a`)
+        if ch == "'" and i + 2 < n:
+            if raw[i + 1] == "\\":
+                end = raw.find("'", i + 3)
+                if end != -1 and end - i <= 12:
+                    out.append(raw[i : end + 1])
+                    i = end + 1
+                    continue
+            elif raw[i + 2] == "'":
+                out.append(raw[i : i + 3])
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _extract_bracket_slices(src: str) -> list[str]:
@@ -98,6 +158,7 @@ def _extract_bracket_slices(src: str) -> list[str]:
     esc = False
     depth = 0
     start: int | None = None
+    prev_non_ws = ""
     for i, ch in enumerate(src):
         if esc:
             esc = False
@@ -109,7 +170,7 @@ def _extract_bracket_slices(src: str) -> list[str]:
         elif ch == '"':
             in_str = True
         elif ch == "[":
-            if depth == 0 and i > 0 and src[i - 1] == "&":
+            if depth == 0 and prev_non_ws == "&":
                 start = i + 1
             depth += 1
         elif ch == "]":
@@ -119,6 +180,8 @@ def _extract_bracket_slices(src: str) -> list[str]:
                 start = None
         elif ch == ";" and depth == 0 and slices:
             break
+        if not ch.isspace():
+            prev_non_ws = ch
     return slices
 
 
@@ -149,7 +212,7 @@ def _extract_quoted_strings(slice_text: str) -> list[str]:
 
 def parse_planted_catalog_rs(raw: str, crate_name: str) -> PlantedCrateCatalog:
     """Parse `pub const CATALOG` from a crate's `src/planted.rs` source text."""
-    cleaned = _strip_line_comments(raw)
+    cleaned = _strip_rust_comments(raw)
     cat_pos = cleaned.find("pub const CATALOG")
     if cat_pos < 0:
         raise ValueError(f"{crate_name}: missing `pub const CATALOG` declaration")
@@ -320,36 +383,48 @@ class PlantedCatalogIndex:
             return False
         return cat.contains(defect_id)
 
+    def _shortcut_number(self, target: str) -> str | None:
+        for pfx in _SHORTCUT_TARGET_PREFIXES:
+            if target.startswith(pfx):
+                return target[len(pfx) :]
+        return None
+
     def _shortcut_file_exists(self, target: str) -> bool:
-        if not target.startswith(_SHORTCUT_TARGET_PREFIX):
+        number = self._shortcut_number(target)
+        if number is None:
             return False
-        number = target[len(_SHORTCUT_TARGET_PREFIX) :]
         if self._shortcut_files is None:
             mapping: dict[str, pathlib.Path] = {}
-            sdir = self.root / _SHORTCUT_FIXTURE_DIR
-            if sdir.is_dir():
-                for p in sorted(sdir.glob("*.json")):
-                    stem = p.stem
-                    prefix = stem.split("-", 1)[0]
-                    mapping.setdefault(prefix, p)
+            for rel_dir in _SHORTCUT_FIXTURE_DIRS:
+                sdir = self.root / rel_dir
+                if sdir.is_dir():
+                    for p in sorted(sdir.glob("*.json")):
+                        stem = p.stem
+                        prefix = stem.split("-", 1)[0]
+                        mapping.setdefault(prefix, p)
             self._shortcut_files = mapping
         path = self._shortcut_files.get(number)
         return path is not None and path.is_file()
 
     def _fixture_file_exists(self, fx: str) -> bool:
         trimmed = fx.strip()
-        if not trimmed:
+        if not trimmed or trimmed.startswith("/") or "\\" in trimmed:
             return False
-        return (self.root / trimmed).is_file() or (
-            self.root / "crates/frob-conformance" / trimmed
-        ).is_file()
+        if ".." in pathlib.PurePosixPath(trimmed).parts:
+            return False
+        root_res = self.root.resolve()
+        for base in (self.root, self.root / "crates/frob-conformance"):
+            cand = (base / trimmed).resolve()
+            if cand.is_relative_to(root_res) and cand.is_file():
+                return True
+        return False
 
     def is_non_mutation_plantable(self, ctrl: Mapping[str, object]) -> bool:
         """Mirror `seeder.rs::control_is_plantable_in_workspace` for non-mutation controls."""
         target = str(ctrl.get("target") or "").strip()
         if detect_annex_workspace(target) is not None:
             return True
-        if target.startswith(_SHORTCUT_TARGET_PREFIX):
+        if self._shortcut_number(target) is not None:
             return self._shortcut_file_exists(target)
         fixture = str(ctrl.get("fixture") or "").strip()
         return self._fixture_file_exists(fixture)

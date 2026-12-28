@@ -402,6 +402,132 @@ class SwarmFrontierAdversarialTests(unittest.TestCase):
                 self.assertEqual(out["positive_weight_ready"], 0)
                 self.assertEqual(out["agent_assignments"], [])
 
+    def test_open_readonly_db_special_chars_and_closes_on_busy(self) -> None:
+        from unittest.mock import patch
+        from swarm_frontier import open_readonly_db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            special_dir = Path(tmp) / "dir#1?x=2%20test"
+            special_dir.mkdir()
+            db = special_dir / "beads#main.db"
+            _create_test_db(
+                db,
+                [BeadRecord("frob-bd-001", "[BD-001] Core", "open", 0, "task", "", "", ("m0",), 0)],
+                [],
+            )
+            conn = open_readonly_db(db)
+            try:
+                row = conn.execute("SELECT id FROM issues").fetchone()
+                self.assertEqual(row["id"], "frob-bd-001")
+                # Must be strictly read-only.
+                with self.assertRaises(sqlite3.OperationalError):
+                    conn.execute("DELETE FROM issues")
+            finally:
+                conn.close()
+            # Must NOT have created a stray truncated file before `#` or `?`.
+            self.assertFalse((Path(tmp) / "dir").exists())
+            self.assertFalse((special_dir / "beads").exists())
+
+            # Busy probe failure must close every opened connection before retrying/raising.
+            closed_count = 0
+
+            class FakeConn:
+                row_factory = None
+
+                def execute(self, _sql):
+                    raise sqlite3.OperationalError("database is locked")
+
+                def close(self):
+                    nonlocal closed_count
+                    closed_count += 1
+
+            with patch("swarm_frontier.sqlite3.connect", return_value=FakeConn()):
+                with self.assertRaises(sqlite3.OperationalError):
+                    open_readonly_db(db, max_wait_s=0.01)
+            self.assertGreaterEqual(closed_count, 1)
+
+    def test_assigned_open_bead_excluded_and_celf_expands_under_lock_collisions(self) -> None:
+        beads = {
+            "frob-bd-044": BeadRecord(
+                "frob-bd-044", "[BD-044] M0 exit", "open", 0, "task", "", "M0 exit", ("m0", "m0-exit"), 0
+            ),
+            "frob-assigned": BeadRecord(
+                "frob-assigned",
+                "[BD-001] Already claimed",
+                "open",
+                0,
+                "task",
+                "AmberForest",
+                "crates/frob-core/src/lib.rs",
+                ("m0",),
+                0,
+            ),
+        }
+        edges = [("frob-assigned", "frob-bd-044")]
+        # 28 high-fanout ready beads all contending on frob-core (exceeds initial CELF window 24).
+        for i in range(1, 29):
+            bid = f"frob-core-hot-{i:02d}"
+            beads[bid] = BeadRecord(
+                bid,
+                f"[BD-1{i:02d}] Hot core {i}",
+                "open",
+                0,
+                "task",
+                "",
+                "crates/frob-core/src/lib.rs",
+                ("m0",),
+                0,
+            )
+            edges.append((bid, "frob-bd-044"))
+            for j in range(1, 4):
+                leaf = f"frob-core-leaf-{i:02d}-{j}"
+                beads[leaf] = BeadRecord(leaf, f"Leaf {i}-{j}", "open", 1, "task", "", "", ("m0",), 0)
+                edges.append((bid, leaf))
+
+        # 3 disjoint-crate ready beads with lower marginal cone than the 28 frob-core beads.
+        disjoint = [
+            ("frob-disj-cert", "crates/frob-cert/src/lib.rs"),
+            ("frob-disj-cli", "crates/frob-cli/src/lib.rs"),
+            ("frob-disj-arena", "crates/frob-arena/src/lib.rs"),
+        ]
+        for bid, path_desc in disjoint:
+            beads[bid] = BeadRecord(bid, f"[BD-900] {bid}", "open", 1, "task", "", path_desc, ("m0",), 0)
+            edges.append((bid, "frob-bd-044"))
+
+        out = compute_frontier_from_graph(beads, edges, n_agents=4, m0_sink_token="BD-044")
+        assigned_ids = [a["id"] for a in out["agent_assignments"]]
+        self.assertNotIn("frob-assigned", assigned_ids)
+        self.assertEqual(len(assigned_ids), 4, f"expected 4 disjoint slots filled, got {assigned_ids}")
+        for bid, _ in disjoint:
+            self.assertIn(bid, assigned_ids)
+
+    def test_bv_fallback_handles_null_triage_and_bad_json_cleanly(self) -> None:
+        from unittest.mock import patch
+        from swarm_frontier import bv_fallback_frontier, main as sf_main
+
+        null_triage = json.dumps(
+            {
+                "triage": None,
+                "recommendations": [
+                    {"id": "frob-x", "title": "[BD-007] Fallback", "priority": 0, "score": 0.9, "unblocks_count": 2}
+                ],
+            }
+        )
+        ok_proc = subprocess.CompletedProcess(args=["bv"], returncode=0, stdout=null_triage, stderr="")
+        with patch("swarm_frontier.subprocess.run", return_value=ok_proc):
+            out = bv_fallback_frontier(Path.cwd(), 2)
+        self.assertEqual([a["id"] for a in out["agent_assignments"]], ["frob-x"])
+
+        for bad_stdout in ("[]", '{"triage": null, "recommendations": "bad"}'):
+            bad_proc = subprocess.CompletedProcess(args=["bv"], returncode=0, stdout=bad_stdout, stderr="")
+            with patch("swarm_frontier.subprocess.run", return_value=bad_proc):
+                with self.assertRaises(RuntimeError):
+                    bv_fallback_frontier(Path.cwd(), 2)
+
+        with patch("swarm_frontier.bv_fallback_frontier", side_effect=RuntimeError("bv unavailable")):
+            rc = sf_main(["--bv-fallback-only", "--json"])
+        self.assertEqual(rc, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -272,6 +272,88 @@ class TestPlantedCatalog(unittest.TestCase):
             ctrl_run = dict(ctrl_obl, state="runnable")
             self.assertEqual(idx.check_control_state(ctrl_run), (False, "runnable", "obligation"))
 
+    def test_shortcut_targets_resolve_both_prefixes_and_fixture_dirs(self) -> None:
+        # Live workspace shortcuts live under tests/fixtures/mission/shortcuts/ and controls.toml
+        # spells targets with `frob_conformance::` (underscore); both prefixes must resolve.
+        for n in range(1, 13):
+            num = f"{n:02d}"
+            for pfx in ("frob_conformance", "frob-conformance"):
+                ctrl = {
+                    "kind": "shortcut",
+                    "target": f"{pfx}::fixtures::shortcuts::shortcut_{num}",
+                }
+                self.assertTrue(
+                    self.index.is_non_mutation_plantable(ctrl),
+                    f"expected live shortcut {pfx} shortcut_{num} to resolve",
+                )
+        missing = {
+            "kind": "shortcut",
+            "target": "frob_conformance::fixtures::shortcuts::shortcut_99",
+        }
+        self.assertFalse(self.index.is_non_mutation_plantable(missing))
+
+        # Fallback crate-local shortcut directory must also resolve in synthetic workspaces.
+        with tempfile.TemporaryDirectory() as td:
+            scratch = pathlib.Path(td)
+            sdir = scratch / "crates/frob-conformance/tests/fixtures/mission/shortcuts"
+            sdir.mkdir(parents=True)
+            (sdir / "77-demo.json").write_text("{}", encoding="utf-8")
+            idx = pc.PlantedCatalogIndex.load(scratch)
+            self.assertTrue(
+                idx.is_non_mutation_plantable(
+                    {"kind": "shortcut", "target": "frob_conformance::fixtures::shortcuts::shortcut_77"}
+                )
+            )
+
+    def test_rust_block_comments_raw_strings_and_spaced_slices(self) -> None:
+        src = (
+            'const DOC: &str = r#"/* not a comment */"#;\n'
+            'pub const CATALOG: PlantedCatalog = PlantedCatalog {\n'
+            '    crate_name: "frob-demo",\n'
+            '    ids: & [\n'
+            '        // "line-commented-id",\n'
+            '        /* outer /* "nested-commented-id" */ "block-commented-id" */\n'
+            '        "real-id",\n'
+            '    ],\n'
+            '    aliases: & [\n'
+            '        /* ("commented-alias", "real-id"), */\n'
+            '        ("real-alias", "real-id"),\n'
+            '    ],\n'
+            '};\n'
+        )
+        cat = pc.parse_planted_catalog_rs(src, "frob-demo")
+        self.assertEqual(cat.ids, frozenset({"real-id"}))
+        self.assertEqual(cat.aliases, {"real-alias": "real-id"})
+        self.assertFalse(cat.contains("nested-commented-id"))
+        self.assertFalse(cat.contains("block-commented-id"))
+        self.assertFalse(cat.contains("line-commented-id"))
+
+    def test_fixture_paths_confined_to_workspace_root(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td) / "ws"
+            outside = pathlib.Path(td) / "secret.json"
+            outside.write_text("{}", encoding="utf-8")
+            (root / "tests").mkdir(parents=True)
+            inside = root / "tests" / "ok.json"
+            inside.write_text("{}", encoding="utf-8")
+            escaped_link = root / "tests" / "escape.json"
+            escaped_link.symlink_to(outside)
+
+            idx = pc.PlantedCatalogIndex.load(root)
+            self.assertTrue(idx.is_non_mutation_plantable({"kind": "fixture", "fixture": "tests/ok.json"}))
+            for bad in (
+                str(outside),
+                "/etc/hosts",
+                "../secret.json",
+                "tests/../../secret.json",
+                "tests\\ok.json",
+                "tests/escape.json",
+            ):
+                self.assertFalse(
+                    idx.is_non_mutation_plantable({"kind": "fixture", "fixture": bad}),
+                    f"fixture path {bad!r} must be rejected",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

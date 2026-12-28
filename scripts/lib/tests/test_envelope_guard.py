@@ -2466,6 +2466,31 @@ with open(sys.argv[1]) as guard:
             self.assertEqual(kv.get("EXIT"), "143", kv)
             self.assertEqual(kv.get("CANCELLED"), "1", kv)
 
+        # Subtest E: partial or empty FROB_ENVELOPE_* env in a nested invocation must fail closed (exit 126)
+        # rather than silently detaching into a new standalone session.
+        for label, bad_env in (
+            ("missing_ancestors", {"FROB_ENVELOPE_TREE": str(self.d / "t.pgids"), "FROB_ENVELOPE_ANCESTORS": "", "FROB_ENVELOPE_OUTER_SID": "1"}),
+            ("only_tree_set", {"FROB_ENVELOPE_TREE": str(self.d / "t2.pgids")}),
+            ("non_numeric_sid", {"FROB_ENVELOPE_TREE": str(self.d / "t3.pgids"), "FROB_ENVELOPE_ANCESTORS": "1:1", "FROB_ENVELOPE_OUTER_SID": "not-a-sid"}),
+            ("empty_ancestor_segment", {"FROB_ENVELOPE_TREE": str(self.d / "t4.pgids"), "FROB_ENVELOPE_ANCESTORS": "1:1,,2:2", "FROB_ENVELOPE_OUTER_SID": "1"}),
+        ):
+            with self.subTest(case=f"partial_env_{label}"):
+                scratch = self.d / f"partial_{label}"
+                scratch.mkdir()
+                marker = scratch / "must_not_run"
+                res_kv = scratch / "guard.kv"
+                leaf = _write_script(scratch / "leaf.sh", f'printf ran > "{marker}"\n')
+                env = _clean_env(scratch, scratch / "unused.ndjson")
+                env.update(bad_env)
+                with _managed_popen(
+                    [sys.executable, "-I", "-B", str(GUARD_PY), "5", "1", str(res_kv), str(os.getpid()), leaf],
+                    env=env,
+                ) as proc:
+                    out, err = proc.communicate(timeout=10.0)
+                self.assertEqual(proc.returncode, 126, out + err)
+                self.assertFalse(marker.exists(), f"{label}: command ran despite malformed FROB_ENVELOPE_* env")
+                self.assertIn("nested", err)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

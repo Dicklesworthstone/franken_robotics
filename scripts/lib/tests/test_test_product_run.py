@@ -657,6 +657,76 @@ class Classification(unittest.TestCase):
                 self.assertEqual(p.tests, [])
                 self.assertIn(needle, p.reason)
 
+    def test_colliding_and_long_log_names_use_distinct_paths_and_keep_simple_names_readable(self):
+        long_name = "long_test_" + ("x" * 260)
+        simple_exe = fake_libtest(self.d, "good", {"one": "ok"})
+        simple_bin = tpr.Binary("p", "0.1.0", "good", "test", simple_exe, str(self.d))
+        simple_out = tpr.run_test(simple_bin, "one", {}, 10.0, self.logs)
+        self.assertEqual(simple_out.status, "passed")
+        self.assertEqual(Path(simple_out.log), self.logs / "p__good" / "one.log")
+
+        # Colliding safe_name test names (`case[1]` vs `case(1)`) and >255-byte test name.
+        special_tests = ["case[1]", "case(1)", long_name]
+        listing = "".join(f"{t}: test\n" for t in special_tests)
+        special_exe = program(
+            self.d,
+            "special_bin",
+            'if [ "$1" = --list ]; then\n'
+            '  [ "$4" = --ignored ] && exit 0\n'
+            f"  cat <<'EOF'\n{listing}EOF\n"
+            "  exit 0\nfi\n"
+            '[ "$1" = --exact ] || exit 64\n'
+            'printf "\\nrunning 1 test\\ntest %s ... ok\\n\\n'
+            'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\\n\\n" "$2"\n',
+        )
+        # Distinct binaries whose naive `key.replace("/", "__")` both equal `p__a__b`.
+        smoke_a = fake_libtest(self.d, "smoke_a", {"smoke": "ok"})
+        smoke_b = fake_libtest(self.d, "smoke_b", {"smoke": "ok"})
+        artifacts = self.d / "collide_artifacts.json"
+        artifacts.write_text(
+            "\n".join(
+                [
+                    artifact("p", "special", "test", special_exe, str(self.d)),
+                    artifact("p", "a__b", "test", smoke_a, str(self.d)),
+                    artifact("p__a", "b", "test", smoke_b, str(self.d)),
+                    json.dumps({"reason": "build-finished", "success": True}),
+                ]
+            )
+            + "\n"
+        )
+        collide_logs = self.d / "collide_logs"
+        summary_path = self.d / "collide_summary.json"
+        res = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(RUNNER),
+                "--artifacts",
+                str(artifacts),
+                "--root",
+                str(self.d),
+                "--jobs",
+                "2",
+                "--timeout",
+                "20",
+                "--log-dir",
+                str(collide_logs),
+                "--summary",
+                str(summary_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        s = json.loads(summary_path.read_text())
+        self.assertEqual((s["binaries_run"], s["tests_passed"], s["tests_failed"], s["tests_not_run"]), (3, 5, 0, 0), s)
+        log_files = sorted(p for p in collide_logs.rglob("*.log") if p.is_file())
+        self.assertEqual(len(log_files), 5, f"expected 5 distinct log files, got {log_files}")
+        for lf in log_files:
+            self.assertLessEqual(len(lf.name), 200, lf)
+
 
 class EndToEnd(unittest.TestCase):
     """The runner's exit status over a whole artifact list, with a known list."""

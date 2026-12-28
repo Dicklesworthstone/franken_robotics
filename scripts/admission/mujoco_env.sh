@@ -459,6 +459,8 @@ if out_path_arg:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(encoded + "\n", encoding="utf-8")
 print(encoded)
+if not cmp_res["passed"]:
+    raise SystemExit(1)
 PY
 }
 

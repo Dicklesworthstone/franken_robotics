@@ -190,6 +190,36 @@ else
   fail "recheck_foundation_facts.sh direct check failed (rc=${WRAP_RC})"
 fi
 
+# Relative paths from a non-repo CWD must resolve before cd REPO_ROOT and write valid output
+REL_RC=0
+REL_TABLE="$(cd "${WORK}" && FROB_SIBLING_FACTS_BIN="./fake_sibling_facts.py" bash "${WRAPPER}" --lock "./syn.lock" --registry "./syn.toml" --out "./rel_out/report.json" 2>&1)" || REL_RC=$?
+if [ "${REL_RC}" -eq 0 ] \
+  && [ -s "${WORK}/rel_out/report.json" ] \
+  && printf '%s\n' "${REL_TABLE}" | grep -q "SF-FSIM-007"; then
+  pass "recheck_foundation_facts.sh resolves relative --lock/--registry/--out from non-repo CWD"
+else
+  fail "recheck_foundation_facts.sh failed with relative paths from non-repo CWD (rc=${REL_RC})"
+fi
+
+# Failing probe must NEVER truncate an existing --out file
+FAIL_STUB="${WORK}/fail_stub.py"
+cat > "${FAIL_STUB}" <<'PY'
+#!/usr/bin/env python3
+import sys
+sys.stderr.write("simulated probe failure\n")
+sys.exit(3)
+PY
+chmod +x "${FAIL_STUB}"
+EXISTING_OUT="${WORK}/keep_existing.json"
+printf '{"sentinel":"do-not-truncate"}\n' > "${EXISTING_OUT}"
+FAIL_RC=0
+FROB_SIBLING_FACTS_BIN="${FAIL_STUB}" bash "${WRAPPER}" --lock "${SYN_LOCK}" --registry "${SYN_REG}" --out "${EXISTING_OUT}" >/dev/null 2>&1 || FAIL_RC=$?
+if [ "${FAIL_RC}" -ne 0 ] && [ "$(cat "${EXISTING_OUT}")" = '{"sentinel":"do-not-truncate"}' ]; then
+  pass "recheck_foundation_facts.sh preserves existing --out file when probe fails"
+else
+  fail "recheck_foundation_facts.sh truncated or mishandled --out on failure (rc=${FAIL_RC}, content=$(cat "${EXISTING_OUT}"))"
+fi
+
 # Verify full normal-mode run of foundation_facts.sh with stub when local siblings exist
 if [ -d "${REPO_ROOT}/../frankensim/.git" ] && [ -d "${REPO_ROOT}/../frankentorch/.git" ] \
   && [ -d "${REPO_ROOT}/../fastmcp_rust/.git" ] && [ -d "${REPO_ROOT}/../franken_lean/.git" ] \

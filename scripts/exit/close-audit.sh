@@ -3,22 +3,34 @@
 #
 # Contract:
 #   scripts/exit/close-audit.sh <M0..M8> [--root <dir>] [--export <path>] \
-#     [--logs <dir>] [--receipts <dir>] [--out <path>] [--json]
+#     [--logs <dir>] [--receipts <dir>] [--out <path>] [--json] [--fail-on-findings]
 #
+# Thin wrapper over `cargo run -p frob-conformance --example close_audit -- ...`
+# (or a prebuilt binary pointed to by FROB_CLOSE_AUDIT_BIN for fast scratch-root tests).
 # Runs `frob-conformance`'s close audit over the tracker's exported issue file and
 # per-bead logs, writes `target/gauntlet/close_audit.json` (or `--out`), and prints
-# the N40-05 §5a attached-check JSON (`{blocks, check, milestone, report_path, section,
-# warnings}`). Exits 0 whenever the check ran (blocks are reported in `blocks[]`;
-# non-zero exit means `export-format-unreadable`, I/O error, or invocation error).
+# pure canonical N40-05 §5a attached-check JSON (`{blocks, check, milestone, report_path,
+# section, warnings}`) when given `--json` (or the Markdown section without `--json`).
+# Exits 0 whenever the check ran (blocks are reported in `blocks[]`; non-zero exit
+# means `export-format-unreadable`, I/O error, or invocation error).
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
 set -euo pipefail
 
+USAGE="usage: scripts/exit/close-audit.sh <M0..M8> [--root <dir>] [--export <path>] [--logs <dir>] [--receipts <dir>] [--out <path>] [--json] [--fail-on-findings]"
+
 if [ $# -lt 1 ]; then
-  echo "usage: scripts/exit/close-audit.sh <M0..M8> [--root <dir>] [--export <path>] [--logs <dir>] [--receipts <dir>] [--out <path>] [--json]" >&2
+  echo "${USAGE}" >&2
   exit 2
 fi
+
+case "$1" in
+  -h|--help)
+    echo "${USAGE}"
+    exit 0
+    ;;
+esac
 
 MILESTONE="$1"
 shift
@@ -34,40 +46,51 @@ esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 
-ROOT="${REPO_ROOT}"
-EXPORT_PATH=""
-LOGS_DIR=""
-RECEIPTS_DIR=""
-OUT_PATH=""
+ROOT="${FROB_CLOSE_AUDIT_ROOT:-${REPO_ROOT}}"
+EXPORT_PATH="${FROB_CLOSE_AUDIT_EXPORT:-}"
+LOGS_DIR="${FROB_CLOSE_AUDIT_LOGS:-}"
+RECEIPTS_DIR="${FROB_CLOSE_AUDIT_RECEIPTS:-}"
+OUT_PATH="${FROB_CLOSE_AUDIT_OUT:-}"
+JSON_MODE=0
+FAIL_ON_FINDINGS=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    -h|--help)
+      echo "${USAGE}"
+      exit 0
+      ;;
     --root)
-      [ $# -ge 2 ] || { echo "close-audit: --root requires a path" >&2; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "close-audit: --root requires a path" >&2; exit 2; }
       ROOT="$2"
       shift 2
       ;;
     --export)
-      [ $# -ge 2 ] || { echo "close-audit: --export requires a path" >&2; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "close-audit: --export requires a path" >&2; exit 2; }
       EXPORT_PATH="$2"
       shift 2
       ;;
     --logs)
-      [ $# -ge 2 ] || { echo "close-audit: --logs requires a directory" >&2; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "close-audit: --logs requires a directory" >&2; exit 2; }
       LOGS_DIR="$2"
       shift 2
       ;;
     --receipts)
-      [ $# -ge 2 ] || { echo "close-audit: --receipts requires a directory" >&2; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "close-audit: --receipts requires a directory" >&2; exit 2; }
       RECEIPTS_DIR="$2"
       shift 2
       ;;
     --out)
-      [ $# -ge 2 ] || { echo "close-audit: --out requires a path" >&2; exit 2; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "close-audit: --out requires a path" >&2; exit 2; }
       OUT_PATH="$2"
       shift 2
       ;;
     --json)
+      JSON_MODE=1
+      shift
+      ;;
+    --fail-on-findings)
+      FAIL_ON_FINDINGS=1
       shift
       ;;
     *)
@@ -77,13 +100,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-export FROB_CLOSE_AUDIT_ROOT="${ROOT}"
-export FROB_CLOSE_AUDIT_ATTACHED_MILESTONE="${MILESTONE}"
-export FROB_CLOSE_AUDIT_FAIL_ON_FINDINGS=0
-[ -n "${EXPORT_PATH}" ] && export FROB_CLOSE_AUDIT_EXPORT="${EXPORT_PATH}"
-[ -n "${LOGS_DIR}" ] && export FROB_CLOSE_AUDIT_LOGS="${LOGS_DIR}"
-[ -n "${RECEIPTS_DIR}" ] && export FROB_CLOSE_AUDIT_RECEIPTS="${RECEIPTS_DIR}"
-[ -n "${OUT_PATH}" ] && export FROB_CLOSE_AUDIT_OUT="${OUT_PATH}"
+ARGS=("${MILESTONE}" --root "${ROOT}")
+[ -n "${EXPORT_PATH}" ] && ARGS+=(--export "${EXPORT_PATH}")
+[ -n "${LOGS_DIR}" ] && ARGS+=(--logs "${LOGS_DIR}")
+[ -n "${RECEIPTS_DIR}" ] && ARGS+=(--receipts "${RECEIPTS_DIR}")
+[ -n "${OUT_PATH}" ] && ARGS+=(--out "${OUT_PATH}")
+[ "${JSON_MODE}" -eq 1 ] && ARGS+=(--json)
+[ "${FAIL_ON_FINDINGS}" -eq 1 ] && ARGS+=(--fail-on-findings)
 
-exec cargo test --manifest-path "${REPO_ROOT}/Cargo.toml" --quiet --offline \
-  -p frob-conformance --test close_audit -- --ignored audit --exact --nocapture
+if [ -n "${FROB_CLOSE_AUDIT_BIN:-}" ] && [ -x "${FROB_CLOSE_AUDIT_BIN}" ]; then
+  exec "${FROB_CLOSE_AUDIT_BIN}" "${ARGS[@]}"
+fi
+
+exec cargo run --manifest-path "${REPO_ROOT}/Cargo.toml" --quiet --offline \
+  -p frob-conformance --example close_audit -- "${ARGS[@]}"

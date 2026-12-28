@@ -910,6 +910,56 @@ EOF
   fi
 }
 
+# Regression: relative --target-dir must resolve against caller CWD (not inside $ROOT),
+# and indented Cargo/rustc warnings before Subcommands: must not be parsed as xtask checks.
+test_precommit_relative_target_dir_and_cargo_warning_isolation() {
+  _usage="${TMP_ROOT}/warn_usage.txt"
+  cat > "$_usage" <<'USAGE'
+warning: virtual workspace defaulting to resolver = "1"
+  to keep the current resolver, specify workspace.resolver = "1"
+  for more information see https://doc.rust-lang.org/cargo/
+error: missing subcommand
+usage: cargo xtask <check> [--root <dir>] [--json]
+
+Subcommands: check-alpha, check-beta
+Exit codes: 0 clean, 2 findings, 3 usage error.
+USAGE
+  run_precommit_with_usage pc_warn "$_usage"
+  if [ "$_rc" -eq 0 ] && [ "$_ran" = "xtask:check-alpha,xtask:check-beta" ]; then
+    pass "precommit_ignores_indented_cargo_warnings_in_step5"
+  else
+    fail "precommit_ignores_indented_cargo_warnings_in_step5" "rc=${_rc} xtask_ran='${_ran}' out=$(tail -n 10 "$_out")"
+  fi
+
+  _repo="${TMP_ROOT}/pc_reltarget"
+  make_scratch_precommit_repo "$_repo" 0
+  printf 'pub fn ok() -> i32 { 2 }\n' > "${_repo}/src/lib.rs"
+  _caller="${TMP_ROOT}/pc_reltarget_caller"
+  mkdir -p "$_caller"
+  _trace="${TMP_ROOT}/pc_reltarget.trace"
+  _xtrace="${TMP_ROOT}/pc_reltarget.xtask"
+  _out="${TMP_ROOT}/pc_reltarget.out"
+  : > "$_trace"
+  : > "$_xtrace"
+  _rc=0
+  (
+    cd "$_caller" || exit 2
+    PATH="${_repo}/bin:${PATH}" \
+    PRECOMMIT_TRACE="$_trace" \
+    PRECOMMIT_XTASK_TRACE="$_xtrace" \
+    FROB_ENVELOPE_LOG_FILE="${TMP_ROOT}/pc_reltarget.env.ndjson" \
+      sh "${PRECOMMIT_SH}" --root "$_repo" --target-dir ./my_rel_target >"$_out" 2>&1
+  ) || _rc=$?
+  _want_td="${_caller}/my_rel_target"
+  if [ "$_rc" -eq 0 ] &&
+     grep -Fq -- "CARGO_TARGET_DIR=${_want_td}" "$_out" &&
+     ! grep -Fq -- "CARGO_TARGET_DIR=./my_rel_target" "$_out"; then
+    pass "precommit_absolutizes_relative_target_dir"
+  else
+    fail "precommit_absolutizes_relative_target_dir" "rc=${_rc} want=${_want_td} out=$(tail -n 15 "$_out")"
+  fi
+}
+
 test_nested_envelope_guard_regressions() {
   _neg_out="${TMP_ROOT}/nested_guard.out"
   _neg_rc=0
@@ -1189,6 +1239,7 @@ test_precommit_refuses_unparseable_xtask_usage
 test_precommit_passes_when_xtask_lists_none
 test_precommit_none_elsewhere_does_not_pass
 test_precommit_covers_surface_crates
+test_precommit_relative_target_dir_and_cargo_warning_isolation
 test_device_lane_outside_launcher_is_flagged
 test_e0_override_does_not_silently_escalate_other_dims_and_selftest_bypasses_closed
 test_supervisor_missing_cli_dispatch_json_escape_unwrap_and_selftest_hardening

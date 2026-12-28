@@ -13,6 +13,27 @@
 
 set -euo pipefail
 
+_TM_SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+
+# Run a large embedded Python payload directly from $_TM_SELF_PATH rather than an
+# active >16 KiB heredoc, avoiding GNU bash 5.3's macOS heredoc_write() pipe deadlock.
+_tm_run_embedded_py() {
+  local marker="$1"
+  shift
+  python3 -B -c '
+import sys
+p, marker = sys.argv[1], sys.argv[2]
+with open(p, "r", encoding="utf-8") as fh:
+    raw = fh.read()
+start = "\n: <<\x27" + marker + "\x27\n"
+end = "\n" + marker + "\n"
+head, rest = raw.split(start, 1)
+code = "\n" * (head.count("\n") + 2) + rest.split(end, 1)[0]
+sys.argv = [p, *sys.argv[3:]]
+exec(compile(code, p, "exec"), {"__name__": "__main__", "__file__": p})
+' "$_TM_SELF_PATH" "$marker" "$@"
+}
+
 # ===========================================================================
 # Matrix channel table (ordered left-to-right).
 # Update this table after a toolchain train (NF-02); summary.json names them.
@@ -80,7 +101,7 @@ def group_rss_bytes(pgid: int) -> int:
     """Return sum of RSS in bytes for all processes in process group `pgid`."""
     try:
         proc = subprocess.run(
-            ["ps", "-o", "pgid=,rss=", "-ax"],
+            ["ps", "-A", "-o", "pgid=,rss="],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -103,13 +124,25 @@ def group_rss_bytes(pgid: int) -> int:
         return 0
 
 
-def kill_pgroup(pgid: int) -> None:
+def _signal_pgroup(pgid: int, sig: int) -> bool:
     try:
-        os.killpg(pgid, signal.SIGTERM)
+        os.killpg(pgid, sig)
+        return True
     except ProcessLookupError:
-        return
+        return False
+    except PermissionError:
+        try:
+            os.kill(pgid, sig)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
     except Exception:
-        pass
+        return False
+
+
+def kill_pgroup(pgid: int) -> None:
+    if not _signal_pgroup(pgid, signal.SIGTERM):
+        return
     deadline = time.monotonic() + 1.5
     while time.monotonic() < deadline:
         try:
@@ -119,10 +152,7 @@ def kill_pgroup(pgid: int) -> None:
         except Exception:
             break
         time.sleep(0.05)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except Exception:
-        pass
+    _signal_pgroup(pgid, signal.SIGKILL)
 
 
 def waitstatus_to_code(status: int) -> int:
@@ -144,6 +174,23 @@ def main() -> int:
     t0 = time.monotonic()
     out_lock = threading.Lock()
     out_closed = False
+    interrupted_sig = []
+
+    def _on_signal(signum, _frame) -> None:
+        if not interrupted_sig:
+            interrupted_sig.append(signum)
+
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(_sig, _on_signal)
+        except (OSError, ValueError):
+            pass
+
+    timed_out = False
+    oom_killed = False
+    peak_group_rss = 0
+    raw_status = None
+    rusage = None
     with open(output_out, "wb") as out_f:
         proc = subprocess.Popen(
             cmd,
@@ -176,62 +223,62 @@ def main() -> int:
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
 
-        timed_out = False
-        oom_killed = False
-        peak_group_rss = 0
         last_rss_check = 0.0
-        raw_status = None
-        rusage = None
+        try:
+            while True:
+                try:
+                    wpid, wstatus, wrusage = os.wait4(proc.pid, os.WNOHANG)
+                except ChildProcessError:
+                    break
+                if wpid == proc.pid:
+                    raw_status = wstatus
+                    rusage = wrusage
+                    break
 
-        while True:
-            try:
-                wpid, wstatus, wrusage = os.wait4(proc.pid, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if wpid == proc.pid:
-                raw_status = wstatus
-                rusage = wrusage
-                break
-
-            now = time.monotonic()
-            elapsed = now - t0
-
-            if now - last_rss_check >= 0.25:
-                last_rss_check = now
-                cur_rss = group_rss_bytes(pgid)
-                if cur_rss > peak_group_rss:
-                    peak_group_rss = cur_rss
-                if mem_limit_bytes > 0 and cur_rss > mem_limit_bytes:
-                    oom_killed = True
+                if interrupted_sig:
                     kill_pgroup(pgid)
                     break
 
-            if timeout_s > 0 and elapsed >= timeout_s:
-                timed_out = True
-                kill_pgroup(pgid)
-                break
+                now = time.monotonic()
+                elapsed = now - t0
 
-            time.sleep(0.05)
+                if now - last_rss_check >= 0.25:
+                    last_rss_check = now
+                    cur_rss = group_rss_bytes(pgid)
+                    if cur_rss > peak_group_rss:
+                        peak_group_rss = cur_rss
+                    if mem_limit_bytes > 0 and cur_rss > mem_limit_bytes:
+                        oom_killed = True
+                        kill_pgroup(pgid)
+                        break
 
-        if raw_status is None:
-            try:
-                _, raw_status, rusage = os.wait4(proc.pid, 0)
-            except ChildProcessError:
-                raw_status = None
-                sys.stderr.write(f"toolchain_matrix.sh: child {proc.pid} could not be reaped (ChildProcessError)\n")
+                if timeout_s > 0 and elapsed >= timeout_s:
+                    timed_out = True
+                    kill_pgroup(pgid)
+                    break
 
-        # Always stop any lingering members of the process group (Rule 4) before joining output drain.
-        kill_pgroup(pgid)
-
-        reader.join(timeout=5.0)
-        with out_lock:
-            out_closed = True
-        if proc.stdout is not None:
-            try:
-                proc.stdout.close()
-            except OSError:
-                pass
+                time.sleep(0.05)
+        finally:
+            # Always stop any lingering members of the process group (Rule 4) before joining output drain.
+            kill_pgroup(pgid)
+            if raw_status is None:
+                try:
+                    _, raw_status, rusage = os.wait4(proc.pid, 0)
+                except ChildProcessError:
+                    raw_status = None
+                    sys.stderr.write(f"toolchain_matrix.sh: child {proc.pid} could not be reaped (ChildProcessError)\n")
+            reader.join(timeout=5.0)
+            with out_lock:
+                out_closed = True
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
         elapsed_total = max(0.0, time.monotonic() - t0)
+
+    if interrupted_sig:
+        return 128 + interrupted_sig[0]
 
     wait4_rss_bytes = 0
     if rusage is not None:
@@ -532,7 +579,7 @@ e2e_step "preflight" "Stack check, toolchain versions, resumption scan, and disk
 PLAN_JSON="${E2E_META_DIR}/matrix_plan.json"
 RUN_STATE_JSON="${E2E_META_DIR}/matrix_state.json"
 
-python3 - \
+_tm_run_embedded_py "PY_PLAN" \
   "$PLAN_JSON" \
   "$ROOT_DIR" \
   "$OUT_DIR" \
@@ -547,7 +594,10 @@ python3 - \
   "$DATE_OVERRIDE" \
   "$B3SUM_BIN" \
   "$FIRST_RECEIPT_SCRIPT" \
-  ${ABS_SET_DIR_OVERRIDES[@]+"${ABS_SET_DIR_OVERRIDES[@]}"} <<'PY_PLAN'
+  ${ABS_SET_DIR_OVERRIDES[@]+"${ABS_SET_DIR_OVERRIDES[@]}"}
+
+if false; then
+: <<'PY_PLAN'
 import datetime
 import json
 import os
@@ -967,10 +1017,27 @@ receipt_hash, siblings_dirty, sibling_drift, receipt_source = compute_stack_stat
 
 # Scan existing receipts/matrix/*.ndjson for resumption keyed by (set, channel, receipt).
 # `pass`, `fail`, and `not-applicable` are resumable; `not-run` is ALWAYS retried.
+def _ndjson_sort_key(fn: str):
+    stem = fn[:-7]
+    m = re.match(r"^(.*)-(\d+)$", stem)
+    return (m.group(1), int(m.group(2))) if m else (stem, 0)
+
+
+if date_override:
+    if not re.match(r"\A[0-9]{8}T[0-9]{6}Z\Z", date_override):
+        fail(f"invalid --date (expected YYYYMMDDTHHMMSSZ): {date_override!r}", 2)
+    try:
+        datetime.datetime.strptime(date_override, "%Y%m%dT%H%M%SZ")
+    except ValueError:
+        fail(f"invalid calendar timestamp for --date: {date_override!r}", 2)
+
 prior_done = {}
 prior_na = {}
 if os.path.isdir(out_dir):
-    ndjson_files = sorted(fn for fn in os.listdir(out_dir) if fn.endswith(".ndjson"))
+    ndjson_files = sorted(
+        (fn for fn in os.listdir(out_dir) if fn.endswith(".ndjson")),
+        key=_ndjson_sort_key,
+    )
     for fn in ndjson_files:
         fpath = os.path.join(out_dir, fn)
         if not os.path.isfile(fpath):
@@ -1153,6 +1220,7 @@ with open(plan_json_path, "w", encoding="utf-8") as pf:
     json.dump(plan, pf, sort_keys=True)
     pf.write("\n")
 PY_PLAN
+fi
 
 # Read cell count & plan metadata and emit TSV rows to loop cleanly in bash 3.2.
 PLAN_ROWS_FILE="${E2E_META_DIR}/matrix_plan_rows.tsv"
@@ -1174,14 +1242,18 @@ RUN_STAMP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["st
 
 # Helper: run python record builder/appender for one cell and return key=value metrics.
 record_cell() {
-  python3 - \
+  _tm_run_embedded_py "PY_RECORD" \
     "$PLAN_JSON" \
     "$RUN_STATE_JSON" \
     "$B3SUM_BIN" \
     "$FIRST_RECEIPT_SCRIPT" \
     "$RECEIPT_OVERRIDE" \
     "$TIMEOUT_S" \
-    "$@" <<'PY_RECORD'
+    "$@"
+}
+
+if false; then
+: <<'PY_RECORD'
 import json
 import math
 import os
@@ -1729,7 +1801,7 @@ print(f"STATUS={status}")
 print(f"PEAK_RSS={peak_rss}")
 print(f"PACKAGES={packages_count if packages_count is not None else 0}")
 PY_RECORD
-}
+fi
 
 # ===========================================================================
 # Step 2: Execute planned cells one at a time (resuming finished cells).

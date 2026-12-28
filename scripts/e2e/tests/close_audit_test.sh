@@ -99,15 +99,34 @@ grep -F 'e2e_expect_caught "shared-reason" --gate "GATE-GAUNT-01"' "${SCRIPT}" >
 grep -F 'e2e_expect_caught "self-close" --gate "GATE-GAUNT-01"' "${SCRIPT}" >/dev/null || fail "missing self-close e2e_expect_caught"
 ok "e2e_metric comparators and GATE-GAUNT-01 e2e_expect_caught plants verified"
 
-# 6. Attached exit-review check script argument validation
+# 6. Attached exit-review check script argument validation & non-libtest dispatch
 set +e
 bash "${EXIT_SCRIPT}" >/dev/null 2>&1
 rc_empty=$?
 bash "${EXIT_SCRIPT}" M9 >/dev/null 2>&1
 rc_bad_ms=$?
+bash "${EXIT_SCRIPT}" M0 --root >/dev/null 2>&1
+rc_missing_root=$?
+bash "${EXIT_SCRIPT}" --help >"${SCRATCH_BASE}/help.out" 2>&1
+rc_help=$?
 set -e
 [ "${rc_empty}" -eq 2 ] || fail "scripts/exit/close-audit.sh with no args should exit 2, got ${rc_empty}"
 [ "${rc_bad_ms}" -eq 2 ] || fail "scripts/exit/close-audit.sh with M9 should exit 2, got ${rc_bad_ms}"
-ok "scripts/exit/close-audit.sh validates milestone arguments"
+[ "${rc_missing_root}" -eq 2 ] || fail "scripts/exit/close-audit.sh with dangling --root should exit 2, got ${rc_missing_root}"
+[ "${rc_help}" -eq 0 ] || fail "scripts/exit/close-audit.sh --help should exit 0, got ${rc_help}"
+if grep -E 'exec[[:space:]]+cargo[[:space:]]+test' "${EXIT_SCRIPT}" >/dev/null; then
+  fail "scripts/exit/close-audit.sh must invoke --example close_audit, not cargo test (libtest framing breaks JSON)"
+fi
+grep -F -- '--example close_audit' "${EXIT_SCRIPT}" >/dev/null || fail "scripts/exit/close-audit.sh missing --example close_audit dispatch"
+FAKE_BIN="${SCRATCH_BASE}/fake_close_audit"
+cat > "${FAKE_BIN}" <<'SH'
+#!/usr/bin/env bash
+printf '{"blocks":[],"check":"close-audit","milestone":"%s","report_path":"target/gauntlet/close_audit.json","section":"ok","warnings":[]}\n' "$1"
+SH
+chmod +x "${FAKE_BIN}"
+fake_json="$(FROB_CLOSE_AUDIT_BIN="${FAKE_BIN}" bash "${EXIT_SCRIPT}" M0 --root "${SCRATCH_BASE}" --json)"
+python3 -B -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["check"] == "close-audit" and d["milestone"] == "M0" and d["blocks"] == []' "${fake_json}" \
+  || fail "FROB_CLOSE_AUDIT_BIN dispatch did not yield clean JSON: ${fake_json}"
+ok "scripts/exit/close-audit.sh validates arguments and dispatches cleanly without cargo test framing"
 
 printf 'ALL %d CHECKS PASSED\n' "${pass_count}"

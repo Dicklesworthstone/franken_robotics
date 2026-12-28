@@ -72,6 +72,21 @@ fi
 
 if [ -z "$TARGET_DIR" ]; then
   TARGET_DIR="$(frob_target_dir "frob-precommit")"
+else
+  case "$TARGET_DIR" in
+    /*) ;;
+    *)
+      _td_rel="$TARGET_DIR"
+      while [ "${_td_rel#./}" != "$_td_rel" ]; do
+        _td_rel="${_td_rel#./}"
+      done
+      if [ -z "$_td_rel" ] || [ "$_td_rel" = "." ]; then
+        TARGET_DIR="$(pwd)"
+      else
+        TARGET_DIR="$(pwd)/${_td_rel}"
+      fi
+      ;;
+  esac
 fi
 
 SCRATCH_DIR="$(frob_scratch_dir "frob-precommit-$$-$(date -u +%s)")"
@@ -330,16 +345,12 @@ awk '
   function is_ident(tok) {
     return (tok ~ /^[a-z][a-z0-9_-]*$/) && tok != "usage" && tok != "no" && tok != "exit"
   }
-  /^[[:space:]]{2,}[a-z][a-z0-9_-]*([[:space:]]|$)/ {
-    line = $0
-    sub(/^[[:space:]]+/, "", line)
-    split(line, f, /[[:space:]]+/)
-    if (is_ident(f[1])) {
-      print f[1]
-    }
+  tolower($0) ~ /^[[:space:]]*(checks|subcommands|commands|available checks)[[:space:]]*:[[:space:]]*$/ {
+    in_list = 1
     next
   }
   tolower($0) ~ /^[[:space:]]*(checks|subcommands|commands|available checks)[[:space:]]*:[[:space:]]*[^[:space:]]/ {
+    in_list = 0
     low = tolower($0)
     sub(/^[[:space:]]*(checks|subcommands|commands|available checks)[[:space:]]*:[[:space:]]*/, "", low)
     gsub(/,/, " ", low)
@@ -348,6 +359,18 @@ awk '
       if (is_ident(f[i])) print f[i]
     }
     next
+  }
+  in_list && /^[[:space:]]{2,}[a-z][a-z0-9_-]*([[:space:]]|$)/ {
+    line = $0
+    sub(/^[[:space:]]+/, "", line)
+    split(line, f, /[[:space:]]+/)
+    if (is_ident(f[1])) {
+      print f[1]
+    }
+    next
+  }
+  /^[^[:space:]]/ {
+    in_list = 0
   }
 ' "$XTASK_USAGE_OUT" | awk '!seen[$0]++' > "$XTASK_CHECKS"
 

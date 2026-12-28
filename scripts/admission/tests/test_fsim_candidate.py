@@ -674,6 +674,105 @@ class StackSolverTests(unittest.TestCase):
             )
             self.assertEqual(missing, ())
 
+    def test_dispatch_stages_envelope_guard_and_preserves_single_cargo_job(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="dispatch_stage_", dir=probe.admission_scratch_dir()) as td:
+            stage = Path(td)
+            (stage / "sample.txt").write_text("payload\n", encoding="utf-8")
+
+            captured = {}
+
+            def fake_remote(root, channel, eligible, deadline):
+                captured["root"] = root
+                return root / "results", 0
+
+            with patch.object(probe.pinned, "remote", side_effect=fake_remote):
+                probe.dispatch(stage, "nightly-2026-08-31", "w1", 9999999999.0)
+
+            self.assertTrue((stage / "scripts/lib/envelope.sh").is_file())
+            self.assertTrue((stage / "scripts/lib/envelope_guard.py").is_file())
+            manifest_text = (stage / "inputs.sha256").read_text(encoding="utf-8")
+            self.assertIn("scripts/lib/envelope.sh", manifest_text)
+            self.assertIn("scripts/lib/envelope_guard.py", manifest_text)
+            for line in manifest_text.splitlines():
+                digest, rel = line.split("  ", 1)
+                self.assertEqual(probe.pinned.sha((stage / rel).read_bytes()), digest, rel)
+
+            # Verify staged envelope runs cleanly and env CARGO_BUILD_JOBS=1 overrides --cores 4.
+            env = dict(os.environ, FROB_ENVELOPE_LOG_FILE=str(stage / "env.ndjson"))
+            env.pop("FROB_REPO_ROOT", None)
+            env.pop("E2E_REPO_ROOT", None)
+            res = subprocess.run(
+                [
+                    "/bin/bash",
+                    "-c",
+                    'set -eo pipefail; export FROB_REPO_ROOT="$1"; '
+                    'source "$1/scripts/lib/envelope.sh"; '
+                    'frob_envelope_run --class E0 --cores 4 --mem-gib 15 --wall-s 30 '
+                    '-- env CARGO_BUILD_JOBS=1 bash -eo pipefail -c \'printf "%s" "$CARGO_BUILD_JOBS"\'',
+                    "_",
+                    str(stage),
+                ],
+                cwd=stage,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout, "1")
+
+        sh_text = (_REPO_ROOT / "scripts/admission/fsim_candidate.sh").read_text(encoding="utf-8")
+        self.assertIn('export FROB_REPO_ROOT="$PWD"', sh_text)
+        self.assertIn("source ./scripts/lib/envelope.sh", sh_text)
+        self.assertIn("env CARGO_BUILD_JOBS=1 bash -eo pipefail -c probe", sh_text)
+
+    def test_int_fsim_01_step_reaps_children_on_sigterm_and_enforces_mem_limit(self) -> None:
+        from scripts.admission import int_fsim_01
+        import signal
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="int_fsim_01_", dir=probe.admission_scratch_dir()) as td:
+            root = Path(td)
+            # 1. Verify SIGTERM to supervisor reaps detached grandchild process group (Rule 4).
+            wdir = root / "int_fsim_sigterm"
+            wdir.mkdir()
+            pid_file = wdir / "child.pid"
+            pid_tmp = wdir / "child.pid.tmp"
+            runner = (
+                "import sys, pathlib; "
+                f"sys.path.insert(0, {str(_REPO_ROOT)!r}); "
+                "from scripts.admission import int_fsim_01; "
+                f"w = int_fsim_01.Worker(pathlib.Path({str(wdir)!r})); "
+                f"w.step('hold', ['/bin/sh', '-c', 'printf \"%s\\n\" \"$$\" > {pid_tmp} && mv {pid_tmp} {pid_file}; sleep 60'], cwd=pathlib.Path({str(wdir)!r}), timeout=60)"
+            )
+            with subprocess.Popen([sys.executable, "-B", "-c", runner], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+                deadline = time.monotonic() + 30.0
+                while not pid_file.is_file() and time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        _, err_out = proc.communicate(timeout=5)
+                        self.fail(f"supervisor exited early rc={proc.returncode}: {err_out}")
+                    time.sleep(0.05)
+                if not pid_file.is_file():
+                    proc.kill()
+                    _, err_out = proc.communicate(timeout=5)
+                    self.fail(f"child did not write PID file within 30s (stderr={err_out!r})")
+                child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                proc.send_signal(signal.SIGTERM)
+                rc = proc.wait(timeout=15)
+            self.assertEqual(rc, 128 + signal.SIGTERM)
+            time.sleep(0.2)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child_pid, 0)
+
+            # 2. Verify mem_limit_bytes enforcement kills process exceeding cap with exit 137.
+            wdir2 = root / "int_fsim_oom"
+            wdir2.mkdir()
+            w2 = int_fsim_01.Worker(wdir2)
+            with patch.object(int_fsim_01, "tree_rss", return_value=(20 << 30, 20 << 30, "1")):
+                w2.step("oom", ["/bin/sh", "-c", "sleep 30"], cwd=wdir2, timeout=30, mem_limit_bytes=16 << 30)
+            self.assertEqual(w2.steps["oom"]["exit"], 137)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -485,4 +485,129 @@ if printf '%s\n' "${R8_OUT}" | grep -q "Traceback"; then
   fail_test "--verify crashed with Python traceback on non-object JSON receipt: ${R8_OUT}"
 fi
 
+# ---------------------------------------------------------------------------
+# Regression 9: Checkout prefix collision (repo `dup` beside `dup_v1`/`dup_v2`)
+#               must not mangle `dup_v1` into `._v1`, and must match renamed repo.
+# ---------------------------------------------------------------------------
+build_dup_workspace "${TMP}/dup_prefix_hit" "dup"
+"${FIRST_RECEIPT}" --stdout --root "${TMP}/dup_prefix_hit/dup" > "${TMP}/dup_prefix.json"
+python3 - "${TMP}/dup_prefix.json" "${TMP}/dup_b.json" <<'PYEOF'
+import json, sys
+ra = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+rb = json.load(open(sys.argv[2], "r", encoding="utf-8"))
+assert ra["commands"] == rb["commands"], (
+    f"prefix collision mangled cargo tree output hash: {ra['commands']} vs {rb['commands']}"
+)
+PYEOF
+
+# ---------------------------------------------------------------------------
+# Regression 10: CARGO_TERM_COLOR=always must not corrupt cargo tree -d output
+#                or drop duplicates.
+# ---------------------------------------------------------------------------
+CARGO_TERM_COLOR=always "${FIRST_RECEIPT}" --stdout --root "${TMP}/dup_loc_two/nested/repo_beta" > "${TMP}/dup_color.json"
+if ! cmp -s "${TMP}/dup_b.json" "${TMP}/dup_color.json"; then
+  fail_test "CARGO_TERM_COLOR=always changed receipt bytes"
+fi
+
+# ---------------------------------------------------------------------------
+# Regression 11: Tracked regular file replaced by a directory on disk must
+#                fail closed in --tree-hash (never silently hash empty OID).
+# ---------------------------------------------------------------------------
+R11_REPO="${TMP}/dir_replaces_file"
+init_git_repo "${R11_REPO}"
+printf 'tracked\n' > "${R11_REPO}/item"
+git_commit_all "${R11_REPO}" "add tracked file item" >/dev/null
+mv "${R11_REPO}/item" "${R11_REPO}/item.moved"
+mkdir -p "${R11_REPO}/item"
+set +e
+R11_OUT="$("${FIRST_RECEIPT}" --tree-hash "${R11_REPO}" 2>&1)"
+R11_RC=$?
+set -e
+assert_eq "non-gitlink dir replacing tracked file exits 2" "${R11_RC}" "2"
+if ! printf '%s\n' "${R11_OUT}" | grep -q "not a gitlink"; then
+  fail_test "expected non-gitlink error, got: ${R11_OUT}"
+fi
+
+# ---------------------------------------------------------------------------
+# Regression 12: 3-component sibling path (`../dep_sub/subcrate`) in sibling
+#                franken-stack.lock must resolve `dep_sub` and pass.
+# ---------------------------------------------------------------------------
+R12_BASE="${TMP}/sib_subpath"
+mkdir -p "${R12_BASE}"
+REV_R12_DEP="$(create_synthetic_sibling "${R12_BASE}/dep_sub" "dep-sub")"
+REV_R12_SIB="$(create_synthetic_sibling "${R12_BASE}/sib_with_subpath" "sib-with-subpath")"
+cat > "${R12_BASE}/sib_with_subpath/franken-stack.lock" <<EOF
+toolchain = "nightly-2026-08-31"
+
+[[foundation]]
+id = "FD-SUB"
+name = "dep-sub"
+path = "../dep_sub/subcrate"
+git_rev = "${REV_R12_DEP}"
+EOF
+REV_R12_SIB="$(git_commit_all "${R12_BASE}/sib_with_subpath" "add 3-component sibling path")"
+LOCK_R12="$(cat <<EOF
+toolchain = "nightly-2026-08-31"
+
+[[foundation]]
+id = "FD-SIB-SUB"
+name = "sib-with-subpath"
+posture = "consume-path"
+path = "../sib_with_subpath"
+git_rev = "${REV_R12_SIB}"
+toolchain = "nightly-2026-08-31"
+admission_gate = "INT-R12"
+receipt = ""
+fallback = "fb"
+EOF
+)"
+create_synthetic_workspace "${R12_BASE}/repo" "${LOCK_R12}" "nightly-2026-08-31" "" >/dev/null
+"${FIRST_RECEIPT}" --stdout --root "${R12_BASE}/repo" > "${TMP}/r12_receipt.json"
+python3 - "${TMP}/r12_receipt.json" <<'PYEOF'
+import json, sys
+r = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+ol = r["siblings"][0]["own_lock"]
+assert ol["class"] == "on-pin" and ol["agrees"] is True, f"3-component sibling path failed: {ol}"
+PYEOF
+
+# ---------------------------------------------------------------------------
+# Regression 13: TOML booleans in profile_overrides / build_env serialize as
+#                lowercase `true`/`false` (matching Rust xtask).
+# ---------------------------------------------------------------------------
+R13_BASE="${TMP}/toml_bools"
+mkdir -p "${R13_BASE}"
+REV_R13="$(create_synthetic_sibling "${R13_BASE}/sib_b" "sib-b")"
+LOCK_R13="$(cat <<EOF
+toolchain = "nightly-2026-08-31"
+
+[[foundation]]
+id = "FD-B"
+name = "sib-b"
+posture = "consume-path"
+path = "../sib_b"
+git_rev = "${REV_R13}"
+toolchain = "nightly-2026-08-31"
+admission_gate = "INT-R13"
+receipt = ""
+fallback = "fb"
+EOF
+)"
+create_synthetic_workspace "${R13_BASE}/repo" "${LOCK_R13}" "nightly-2026-08-31" "" >/dev/null
+cat >> "${R13_BASE}/repo/Cargo.toml" <<'EOF'
+
+[profile.dev.package.sib-b]
+debug-assertions = false
+overflow-checks = true
+EOF
+git_commit_all "${R13_BASE}/repo" "add boolean profile overrides" >/dev/null
+"${FIRST_RECEIPT}" --stdout --root "${R13_BASE}/repo" > "${TMP}/r13_receipt.json"
+python3 - "${TMP}/r13_receipt.json" <<'PYEOF'
+import json, sys
+r = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+ov = r["profile_overrides"]
+assert "sib-b: debug-assertions false" in ov, f"lowercase false missing: {ov}"
+assert "sib-b: overflow-checks true" in ov, f"lowercase true missing: {ov}"
+assert not any("True" in x or "False" in x for x in ov), f"Python bool leaked: {ov}"
+PYEOF
+
 pass_test

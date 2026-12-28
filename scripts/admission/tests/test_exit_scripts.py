@@ -308,6 +308,153 @@ class ExitReviewScriptTests(unittest.TestCase):
         text = (EXIT_DIR / "risk-review.sh").read_text(encoding="utf-8")
         self.assertIn('--manifest-path "${REPO_ROOT}/Cargo.toml"', text)
 
+    def test_close_audit_wrapper_uses_example_cli_and_integrates_with_review_sh(self) -> None:
+        close_audit_sh = EXIT_DIR / "close-audit.sh"
+        text = close_audit_sh.read_text(encoding="utf-8")
+        self.assertNotIn("exec cargo test", text)
+        self.assertIn('--manifest-path "${REPO_ROOT}/Cargo.toml"', text)
+        self.assertIn("--example close_audit", text)
+
+        # Arg validation without touching cargo
+        p_help = subprocess.run(
+            ["bash", str(close_audit_sh), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(p_help.returncode, 0, p_help.stderr)
+        self.assertIn("usage: scripts/exit/close-audit.sh", p_help.stdout)
+
+        for bad_args in ([], ["M9"], ["M0", "--root"], ["M0", "--root", ""], ["M0", "--bogus"]):
+            p_bad = subprocess.run(
+                ["bash", str(close_audit_sh), *bad_args],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(p_bad.returncode, 2, f"{bad_args}: {p_bad.stdout} {p_bad.stderr}")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = _make_clean_exit_scratch(
+                Path(td),
+                extra_check_line="""
+[[check]]
+id = "close-audit"
+owner = "N38b-03"
+step = 6
+command = "scripts/exit/close-audit.sh"
+since = "M0"
+after = ""
+""",
+            )
+            # Copy the real close-audit.sh wrapper into the scratch root so review.sh executes it.
+            scratch_close_audit = root / "scripts/exit/close-audit.sh"
+            _write_exec(scratch_close_audit, text)
+
+            # Fake binary recording exact forwarded argv and emitting pure N40-05 JSON.
+            args_log = root / "forwarded_args.json"
+            fake_bin = root / "fake_close_audit_bin"
+            _write_exec(
+                fake_bin,
+                f"""#!/usr/bin/env python3
+import json, os, sys
+with open({str(args_log)!r}, "w", encoding="utf-8") as fh:
+    json.dump(sys.argv[1:], fh)
+mode = os.environ.get("FAKE_MODE", "clean")
+blocks = [] if mode == "clean" else [{{"detail": "planted self-close", "id": "BD-SYN-SELF", "reason": "self-closed"}}]
+print(json.dumps({{
+    "blocks": blocks,
+    "check": "close-audit",
+    "milestone": sys.argv[1],
+    "report_path": "target/gauntlet/close_audit.json",
+    "section": "## Close Audit (" + sys.argv[1] + ")\\n",
+    "warnings": [],
+}}, separators=(",", ":"), sort_keys=True))
+""",
+            )
+
+            # 1. Direct wrapper invocation forwards CLI flags cleanly and emits pure JSON.
+            env_clean = dict(os.environ, FROB_CLOSE_AUDIT_BIN=str(fake_bin), FAKE_MODE="clean")
+            for k in ("FROB_CLOSE_AUDIT_ROOT", "FROB_CLOSE_AUDIT_EXPORT", "FROB_CLOSE_AUDIT_LOGS", "FROB_CLOSE_AUDIT_RECEIPTS", "FROB_CLOSE_AUDIT_OUT"):
+                env_clean.pop(k, None)
+            p_direct = subprocess.run(
+                [
+                    "bash",
+                    str(close_audit_sh),
+                    "M2",
+                    "--root",
+                    str(root),
+                    "--export",
+                    str(root / "issues.jsonl"),
+                    "--out",
+                    str(root / "out.json"),
+                    "--json",
+                ],
+                env=env_clean,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(p_direct.returncode, 0, p_direct.stderr)
+            self.assertEqual(json.loads(p_direct.stdout)["milestone"], "M2")
+            self.assertEqual(
+                json.loads(args_log.read_text(encoding="utf-8")),
+                ["M2", "--root", str(root), "--export", str(root / "issues.jsonl"), "--out", str(root / "out.json"), "--json"],
+            )
+
+            # 2. Full review.sh --fast-check integration: clean close-audit -> exited (0).
+            p_rev_ok = subprocess.run(
+                [
+                    "bash",
+                    str(EXIT_DIR / "review.sh"),
+                    "M0",
+                    "--root",
+                    str(root),
+                    "--reviewer",
+                    "bob",
+                    "--out-dir",
+                    str(root / "out_rev_ok"),
+                    "--fast-check",
+                    "--json",
+                ],
+                env=env_clean,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(p_rev_ok.returncode, 0, f"{p_rev_ok.stdout}\n{p_rev_ok.stderr}")
+            rec_ok = json.loads(p_rev_ok.stdout)
+            self.assertEqual(rec_ok["verdict"], "exited")
+            self.assertIn("close-audit", rec_ok["checks_run"])
+
+            # 3. Full review.sh --fast-check integration: finding in blocks[] -> not exited (3) with real reason (not attached-check-not-run).
+            env_blk = dict(env_clean, FAKE_MODE="blocked")
+            p_rev_blk = subprocess.run(
+                [
+                    "bash",
+                    str(EXIT_DIR / "review.sh"),
+                    "M0",
+                    "--root",
+                    str(root),
+                    "--reviewer",
+                    "bob",
+                    "--out-dir",
+                    str(root / "out_rev_blk"),
+                    "--fast-check",
+                    "--json",
+                ],
+                env=env_blk,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(p_rev_blk.returncode, 3, f"{p_rev_blk.stdout}\n{p_rev_blk.stderr}")
+            rec_blk = json.loads(p_rev_blk.stdout)
+            self.assertEqual(len(rec_blk["blocks"]), 1)
+            self.assertEqual(rec_blk["blocks"][0]["check"], "close-audit")
+            self.assertEqual(rec_blk["blocks"][0]["id"], "BD-SYN-SELF")
+            self.assertEqual(rec_blk["blocks"][0]["reason"], "self-closed")
+
 
 class AdmissionHelperTests(unittest.TestCase):
     def test_int_fsim_01_guards(self) -> None:

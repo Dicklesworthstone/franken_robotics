@@ -281,5 +281,22 @@ bash "${PROBE}" \
 assert_py "section_aware_line_and_dev_deps_ignored" "${OUT7}" \
   '[s["crate_overrides"] for s in doc["record"]["watched_siblings"] if s["sibling"] == "frankensim"] == [[{"default_features": True, "features": [], "line": 10, "manifest_path": "../frankensim/crates/feat_crate/Cargo.toml", "requirement": "=1.0.0"}]]'
 
+# Test 8: git status failure on a watched sibling repo must fail closed (exit 2), never silently pass None == None
+mkdir -p "${BASE}/broken_sib/.git"
+mkdir -p "${BASE}/broken_sibs_root"
+ln -snf "${BASE}/broken_sib" "${BASE}/broken_sibs_root/frankensim"
+rc_broken=0
+bash "${PROBE}" \
+  --package synth_json --repo-root "${REPO_ROOT}" --siblings-root "${BASE}/broken_sibs_root" \
+  --cargo-config "${CARGO_CFG}" --no-write --date "2026-12-02T00:00:00Z" --json \
+  --probe-pair "relaxed_ok|${BASE}/crate_a_relaxed|${BASE}/crate_b_exact" >/dev/null 2>&1 || rc_broken=$?
+if [ "${rc_broken}" -eq 2 ]; then
+  printf 'PASS  broken_sibling_git_status_fails_closed\n'
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  broken_sibling_git_status_fails_closed expected exit 2, got %s\n' "${rc_broken}" >&2
+  FAIL=$((FAIL + 1))
+fi
+
 printf 'pin_conflict_probe_test: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

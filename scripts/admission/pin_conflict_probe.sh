@@ -144,9 +144,26 @@ fi
 UTC_STAMP="$(printf '%s' "${UTC_ISO}" | tr -cd '0-9TZ')"
 
 SCRATCH_BASE="${BIG_SCRATCH:-${TMPDIR:-/tmp}}/frob-admission"
+SELF_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
 
-python3 - "${PACKAGE}" "${REPO_ROOT}" "${SIBLINGS_ROOT}" "${OUT_DIR}" "${UTC_ISO}" "${UTC_STAMP}" \
-  "${SCRATCH_BASE}" "${CARGO_CONFIG}" "${NO_WRITE}" "${JSON_STDOUT}" "${SKIP_WATCHED}" "${PROBE_SPECS}" <<'PY'
+# Execute embedded Python directly from this file rather than an active >16 KiB
+# heredoc so GNU bash 5.3 on macOS cannot deadlock in heredoc_write().
+python3 -B -c '
+import sys
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8") as fh:
+    raw = fh.read()
+marker = "\n: <<\x27PY\x27\n"
+head, rest = raw.split(marker, 1)
+code = "\n" * (head.count("\n") + 2) + rest.rsplit("\nPY", 1)[0]
+sys.argv = [p, *sys.argv[2:]]
+exec(compile(code, p, "exec"), {"__name__": "__main__", "__file__": p})
+' "${SELF_PATH}" "${PACKAGE}" "${REPO_ROOT}" "${SIBLINGS_ROOT}" "${OUT_DIR}" "${UTC_ISO}" "${UTC_STAMP}" \
+  "${SCRATCH_BASE}" "${CARGO_CONFIG}" "${NO_WRITE}" "${JSON_STDOUT}" "${SKIP_WATCHED}" "${PROBE_SPECS}"
+exit $?
+
+if false; then
+: <<'PY'
 import datetime
 import json
 import os
@@ -213,7 +230,7 @@ def git_head(repo: Path):
     if not (repo / ".git").exists():
         return None
     proc = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        ["git", "--no-optional-locks", "-C", str(repo), "rev-parse", "HEAD"],
         capture_output=True,
         text=True,
         check=False,
@@ -225,12 +242,17 @@ def git_status_porcelain(repo: Path):
     if not (repo / ".git").exists():
         return None
     proc = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain"],
+        ["git", "--no-optional-locks", "-C", str(repo), "status", "--porcelain"],
         capture_output=True,
         text=True,
         check=False,
     )
-    return proc.stdout if proc.returncode == 0 else None
+    if proc.returncode != 0:
+        sys.stderr.write(
+            f"pin_conflict_probe: git status failed in {repo.name}: {proc.stderr.strip()}\n"
+        )
+        sys.exit(2)
+    return proc.stdout
 
 
 def blake3_hex(data: bytes) -> str:
@@ -729,3 +751,4 @@ else:
         print(f"record_path={record_path}")
     print(f"record_blake3={digest}")
 PY
+fi

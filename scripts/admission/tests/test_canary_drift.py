@@ -234,6 +234,79 @@ class CanaryDriftTests(unittest.TestCase):
         self.assertTrue(any("asupersync head==0.5.0" in x for x in res_sp["h1_obstructions"]))
         self.assertTrue(any("missing-external-path: /nonexistent/frob_abs_crate" in x for x in res_sp["h1_obstructions"]))
 
+    def test_lexical_mod_check_catches_missing_after_cfg_and_ignores_comments_strings_inline(self) -> None:
+        # 1. Missing mod immediately following #[cfg(feature = ...)] (<180 bytes) MUST be caught.
+        repo_fail = self.root / "sib_cfg_failopen"
+        files = self._base_files()
+        files["src/extra.rs"] = "pub fn x() {}\n"
+        files["src/lib.rs"] = (
+            '#[cfg(feature = "extra")]\n'
+            "pub mod extra;\n"
+            "pub mod core_api;\n"
+            "pub mod broken_missing_mod;\n"
+        )
+        pin = _init_git_repo(repo_fail, files, "pin")
+        res = canary_drift.classify_sibling(
+            fid="FD-TEST-CFG",
+            name="demo-sib",
+            repo_path=repo_fail,
+            pin_rev=pin,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={"asupersync": "=0.6.0"},
+            scratch_root=self.scratch,
+        )
+        self.assertEqual(res["compat_class"], "api-breaking")
+        self.assertTrue(any("broken_missing_mod" in m for m in res["ast_missing_mods"]), res["ast_missing_mods"])
+
+        # 2. Inline mod { mod inner; }, block comments, and raw strings must NOT false-positive.
+        repo_ok = self.root / "sib_inline_clean"
+        files_ok = self._base_files()
+        files_ok["src/outer/inner.rs"] = "pub fn inner() {}\n"
+        files_ok["src/lib.rs"] = (
+            "pub mod core_api;\n"
+            "/* nested /* comment */\n"
+            "mod fake_commented;\n"
+            "*/\n"
+            'pub const DOC: &str = r#"\nmod fake_in_raw_string;\n"#;\n'
+            "pub mod outer { pub mod inner; }\n"
+        )
+        pin_ok = _init_git_repo(repo_ok, files_ok, "pin")
+        res_ok = canary_drift.classify_sibling(
+            fid="FD-TEST-INLINE",
+            name="demo-sib",
+            repo_path=repo_ok,
+            pin_rev=pin_ok,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={"asupersync": "=0.6.0"},
+            scratch_root=self.scratch,
+        )
+        self.assertEqual(res_ok["compat_class"], "on-pin-clean", res_ok)
+        self.assertEqual(res_ok["ast_missing_mods"], [])
+
+    def test_nested_foundation_crate_inside_enclosing_git_repo_is_classified_not_missing(self) -> None:
+        # Analogous to FD-FKER at ../asupersync/franken_kernel
+        parent_repo = self.root / "asupersync_like"
+        files = {
+            "rust-toolchain.toml": '[toolchain]\nchannel = "nightly-2026-08-31"\n',
+            "Cargo.toml": '[workspace]\nmembers = ["franken_kernel"]\n',
+            "franken_kernel/Cargo.toml": '[package]\nname = "franken-kernel"\nversion = "0.1.0"\nedition = "2024"\n',
+            "franken_kernel/src/lib.rs": "pub mod ids;\n",
+            "franken_kernel/src/ids.rs": "pub struct TraceId;\n",
+        }
+        pin = _init_git_repo(parent_repo, files, "pin")
+        res = canary_drift.classify_sibling(
+            fid="FD-FKER",
+            name="franken-kernel",
+            repo_path=parent_repo / "franken_kernel",
+            pin_rev=pin,
+            expected_toolchain="nightly-2026-08-31",
+            reference_deps={},
+            scratch_root=self.scratch,
+        )
+        self.assertEqual(res["git_drift_class"], "on-pin", res)
+        self.assertEqual(res["compat_class"], "on-pin-clean", res)
+        self.assertEqual(res["ast_missing_mods"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -345,12 +345,18 @@ def workers(channel):
 
 def dispatch(root, channel, eligible, deadline):
     (root / "run.sh").write_bytes(Path(__file__).with_suffix(".sh").read_bytes())
+    (root / "scripts/lib").mkdir(parents=True, exist_ok=True)
+    (root / "scripts/lib/envelope.sh").write_bytes(pinned.ENVELOPE.read_bytes())
+    (root / "scripts/lib/envelope_guard.py").write_bytes(
+        pinned.ENVELOPE_GUARD.read_bytes()
+    )
     (root / "envelope.sh").write_bytes(pinned.ENVELOPE.read_bytes())
     hashes = []
-    for path in sorted(root.iterdir()):
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        rel = path.relative_to(root).as_posix()
         with path.open("rb") as stream:
             hashes.append(
-                f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {path.name}\n"
+                f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {rel}\n"
             )
     (root / "inputs.sha256").write_text("".join(hashes))
     print(

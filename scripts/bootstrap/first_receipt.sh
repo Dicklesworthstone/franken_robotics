@@ -119,7 +119,24 @@ if [ "$MODE" != "tree-hash" ]; then
   fi
 fi
 
-exec python3 - "$MODE" "$B3SUM_BIN" "$ROOT_DIR" "$LOCK_PATH" "$OUT_DIR" "$VERIFY_FILE" "$VERIFY_EXACT" "$TREE_HASH_DIR" <<'PYEOF'
+# Execute the embedded Python payload directly from this file rather than via an
+# active heredoc (`<<'PYEOF'`), because GNU bash 5.3 on macOS writes heredocs
+# smaller than 64 KiB into a 16 KiB kernel pipe before exec, deadlocking once
+# the embedded script exceeds 16 KiB.
+exec python3 -B -c '
+import sys
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8") as fh:
+    raw = fh.read()
+marker = "\n: <<\x27PYEOF\x27\n"
+head, rest = raw.split(marker, 1)
+code = "\n" * (head.count("\n") + 2) + rest.rsplit("\nPYEOF", 1)[0]
+sys.argv = [p, *sys.argv[2:]]
+exec(compile(code, p, "exec"), {"__name__": "__main__", "__file__": p})
+' "${BASH_SOURCE[0]}" "$MODE" "$B3SUM_BIN" "$ROOT_DIR" "$LOCK_PATH" "$OUT_DIR" "$VERIFY_FILE" "$VERIFY_EXACT" "$TREE_HASH_DIR"
+
+if false; then
+: <<'PYEOF'
 import json
 import os
 import re
@@ -298,7 +315,7 @@ def compute_tree_hash(repo_dir: str) -> str:
                 b3.stdin.write(struct.pack("<Q", len(target_b)))
                 b3.stdin.write(target_b)
             elif stat.S_ISDIR(st.st_mode):
-                # Gitlink/submodule entry: hash its staged commit OID if present.
+                # Gitlink/submodule entry: verify staged mode 160000 and hash its staged commit OID.
                 stage = git_ro(
                     repo_dir,
                     "ls-files",
@@ -309,10 +326,17 @@ def compute_tree_hash(repo_dir: str) -> str:
                     check=False,
                 )
                 oid = b""
+                is_gitlink = False
                 if stage.returncode == 0 and stage.stdout:
                     first = stage.stdout.split(b"\x00")[0].split(b"\t")[0].split(b" ")
-                    if len(first) >= 2:
+                    if len(first) >= 2 and first[0] == b"160000":
                         oid = first[1]
+                        is_gitlink = True
+                if not is_gitlink:
+                    fail(
+                        f"tracked path is a directory on disk but not a gitlink (mode 160000): "
+                        f"{os.fsdecode(rel_b)}"
+                    )
                 b3.stdin.write(b"\x00")
                 b3.stdin.write(struct.pack("<Q", len(oid)))
                 b3.stdin.write(oid)
@@ -462,7 +486,7 @@ def parse_own_lock_entries(sib_dir: str):
             if isinstance(rel, str) and rel:
                 validated = validate_rel_path(f"{os.path.basename(sib_dir)}/franken-stack.lock", rel)
                 rel_parts = [p for p in validated.split("/") if p]
-                if len(rel_parts) == 2 and rel_parts[0] == "..":
+                if len(rel_parts) >= 2 and rel_parts[0] == "..":
                     dep_name = rel_parts[1]
                 elif len(rel_parts) == 1:
                     dep_name = rel_parts[0]
@@ -557,6 +581,12 @@ def parse_patches(cargo_toml: dict):
     return patches_list, patch_paths_by_crate
 
 
+def _toml_scalar_str(val) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    return str(val)
+
+
 def parse_profile_overrides(cargo_toml: dict):
     overrides = []
     profiles = cargo_toml.get("profile", {})
@@ -583,7 +613,7 @@ def parse_profile_overrides(cargo_toml: dict):
                 fsqlite_dev_opt1 = True
                 continue
             for k in sorted(pkg_cfg.keys()):
-                v = pkg_cfg[k]
+                v = _toml_scalar_str(pkg_cfg[k])
                 if prof_name == "dev":
                     overrides.append(f"{pkg_name}: {k} {v}")
                 else:
@@ -606,9 +636,9 @@ def parse_build_env(root_dir: str) -> dict:
     for k in sorted(env_tbl.keys()):
         v = env_tbl[k]
         if isinstance(v, dict):
-            out[k] = str(v.get("value", ""))
+            out[k] = _toml_scalar_str(v.get("value", ""))
         else:
-            out[k] = str(v)
+            out[k] = _toml_scalar_str(v)
     return out
 
 
@@ -712,7 +742,10 @@ def build_receipt(root_dir: str, lock_path: str):
                 fail(f"annex workspace {ws_name} ({ws_rel}/Cargo.toml) is missing Cargo.lock")
 
         # Verify lockfile integrity via cargo metadata --locked --offline --format-version 1 (read-only).
-        meta_proc = run_cargo_ro(ws_dir, ["cargo", "metadata", "--locked", "--offline", "--format-version", "1"])
+        meta_proc = run_cargo_ro(
+            ws_dir,
+            ["cargo", "metadata", "--locked", "--offline", "--color", "never", "--format-version", "1"],
+        )
         if meta_proc.returncode != 0:
             fail(
                 f"cargo metadata --locked failed in workspace {ws_name}: "
@@ -729,37 +762,54 @@ def build_receipt(root_dir: str, lock_path: str):
             }
         )
 
-        # Run cargo tree -d strictly locked & offline to record duplicate packages.
-        tree_argv = ["cargo", "tree", "-d"]
-        tree_proc = run_cargo_ro(ws_dir, ["cargo", "tree", "--locked", "--offline", "-d"])
+        # Run cargo tree -d strictly locked, offline, color-free, and target-complete.
+        tree_argv = ["cargo", "tree", "-d", "--target", "all"]
+        tree_proc = run_cargo_ro(
+            ws_dir,
+            ["cargo", "tree", "--locked", "--offline", "--color", "never", "-d", "--target", "all"],
+        )
         if tree_proc.returncode != 0:
             fail(
                 f"cargo tree -d failed in workspace {ws_name}: "
                 f"{tree_proc.stderr.decode('utf-8', 'replace').strip()}"
             )
         # Strip checkout root and parent prefixes (both realpath and abspath,
-        # longest first) so symlinked roots (/var -> /private/var) and renamed
-        # checkout directories produce identical command output hashes.
+        # longest first, boundary-aware) so symlinked roots (/var -> /private/var),
+        # renamed checkout directories, and sibling prefix overlaps (e.g. franken
+        # beside frankensim) produce identical command output hashes.
+        # Order matters: strip root/ and bare root (at token boundary) BEFORE parent/
+        # so root packages `(/parent/repo)` normalize to `(.)`, not `(../repo)`, while
+        # siblings `(/parent/repo_sib)` normalize to `(../repo_sib)`, not `(._sib)`.
         stdout_norm = tree_proc.stdout
         root_variants = {os.path.abspath(root_dir), os.path.realpath(root_dir)}
         parent_variants = {os.path.dirname(p) for p in root_variants}
-        replacements = []
+        root_dir_prefixes = []
+        bare_root_prefixes = []
+        parent_dir_prefixes = []
         for rp in root_variants:
             rp_clean = rp.rstrip(os.sep)
             if rp_clean:
-                replacements.append((os.fsencode(rp_clean + os.sep), b"./"))
-                replacements.append((os.fsencode(rp_clean), b"."))
+                root_dir_prefixes.append(os.fsencode(rp_clean + os.sep))
+                bare_root_prefixes.append(os.fsencode(rp_clean))
         for pp in parent_variants:
             pp_clean = pp.rstrip(os.sep)
             if pp_clean:
-                replacements.append((os.fsencode(pp_clean + os.sep), b"../"))
-        replacements.sort(key=lambda pair: len(pair[0]), reverse=True)
-        for prefix, repl in replacements:
+                parent_dir_prefixes.append(os.fsencode(pp_clean + os.sep))
+        root_dir_prefixes.sort(key=len, reverse=True)
+        for prefix in root_dir_prefixes:
             if prefix in stdout_norm:
-                stdout_norm = stdout_norm.replace(prefix, repl)
+                stdout_norm = stdout_norm.replace(prefix, b"./")
+        bare_root_prefixes.sort(key=len, reverse=True)
+        for rp_b in bare_root_prefixes:
+            if rp_b in stdout_norm:
+                stdout_norm = re.sub(re.escape(rp_b) + rb"(?=$|[\s),:])", b".", stdout_norm)
+        parent_dir_prefixes.sort(key=len, reverse=True)
+        for prefix in parent_dir_prefixes:
+            if prefix in stdout_norm:
+                stdout_norm = stdout_norm.replace(prefix, b"../")
         commands.append(
             {
-                "argv": tree_argv if ws_name == "core" else ["cargo", "tree", "-d", "--manifest-path", f"{ws_rel}/Cargo.toml"],
+                "argv": tree_argv if ws_name == "core" else ["cargo", "tree", "-d", "--target", "all", "--manifest-path", f"{ws_rel}/Cargo.toml"],
                 "exit": tree_proc.returncode,
                 "output_hash": b3sum_bytes(stdout_norm),
             }
@@ -955,3 +1005,4 @@ elif MODE == "write":
 else:
     fail(f"unknown mode: {MODE}", code=3)
 PYEOF
+fi

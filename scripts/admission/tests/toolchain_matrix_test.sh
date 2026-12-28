@@ -1187,6 +1187,88 @@ PY
 }
 
 # ===========================================================================
+# Test 17: resume_suffix_sort_date_validation_and_sigterm_reap (build-free)
+# ===========================================================================
+test_resume_suffix_sort_date_validation_and_sigterm_reap() {
+  local tdir="${SCRATCH_ROOT}/t_resume_sort_date_sigterm"
+  local out_dir="${tdir}/out"
+  mkdir -p "$out_dir"
+
+  # 1. Invalid --date values (traversal or ISO colons) must be rejected with exit 2.
+  local bad_date rc_bad
+  for bad_date in "../../escape" "2026-12-28T00:00:00Z" "20261399T000000Z"; do
+    rc_bad=0
+    "$HARNESS" \
+      --sets 1 \
+      --channels nightly-2026-08-31 \
+      --root "$tdir" \
+      --out-dir "$out_dir" \
+      --receipt "$SYNTH_RECEIPT" \
+      --date "$bad_date" \
+      --min-free-gib 0 >/dev/null 2>&1 || rc_bad=$?
+    if [ "$rc_bad" -ne 2 ]; then
+      printf 'FAIL: expected exit 2 for --date %s, got %s\n' "$bad_date" "$rc_bad" >&2
+      return 1
+    fi
+  done
+
+  # 2. Numeric suffix ordering: <stamp>-01.ndjson (newer fail) MUST supersede <stamp>.ndjson (older pass).
+  cat > "${out_dir}/20261228T000000Z.ndjson" <<EOF
+{"argv":["cargo"],"channel":"nightly-2026-08-31","exit":0,"failure_kind":null,"first_error":null,"output_file":"a.log","output_hash":"${SYNTH_RECEIPT}","packages":1,"peak_rss_bytes":100,"receipt":"${SYNTH_RECEIPT}","rustc_version":"rustc 1.99","schema":"frob.toolchain-matrix/1","set":1,"set_name":"fs-qty","status":"pass","test_argv":null,"wall_s":0.1}
+EOF
+  cat > "${out_dir}/20261228T000000Z-01.ndjson" <<EOF
+{"argv":["cargo"],"channel":"nightly-2026-08-31","exit":101,"failure_kind":"other","first_error":{"code":"E0001","crate":"fs-qty","line":"boom"},"output_file":"b.log","output_hash":"${SYNTH_RECEIPT}","packages":1,"peak_rss_bytes":100,"receipt":"${SYNTH_RECEIPT}","rustc_version":"rustc 1.99","schema":"frob.toolchain-matrix/1","set":1,"set_name":"fs-qty","status":"fail","test_argv":null,"wall_s":0.2}
+EOF
+  local out_res summary_res
+  out_res="$("$HARNESS" \
+    --sets 1 \
+    --channels nightly-2026-08-31 \
+    --root "$tdir" \
+    --out-dir "$out_dir" \
+    --receipt "$SYNTH_RECEIPT" \
+    --date 20261228T000001Z \
+    --min-free-gib 0)"
+  summary_res="$(extract_kv "$out_res" "summary")"
+  python3 -B -c '
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["counts"]["fail"] == 1 and s["counts"]["pass"] == 0, s
+' "$summary_res"
+
+  # 3. SIGTERM sent to --_exec-cell must reap its detached process group (Rule 4).
+  local pid_file="${tdir}/child.pid"
+  local meta_out="${tdir}/sigterm.meta.json"
+  local log_out="${tdir}/sigterm.log"
+  "$HARNESS" --_exec-cell \
+    --timeout-s 60 \
+    --mem-limit-bytes 0 \
+    --meta-out "$meta_out" \
+    --output-out "$log_out" \
+    -- /bin/sh -c "echo \$\$ > '${pid_file}'; sleep 60" >/dev/null 2>&1 &
+  local sup_pid=$!
+  local waited=0
+  while [ ! -s "$pid_file" ] && [ "$waited" -lt 100 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  if [ ! -s "$pid_file" ]; then
+    kill -9 "$sup_pid" 2>/dev/null || true
+    printf 'FAIL: child did not write PID file\n' >&2
+    return 1
+  fi
+  local cpid
+  cpid="$(cat "$pid_file")"
+  kill -TERM "$sup_pid" 2>/dev/null || true
+  wait "$sup_pid" 2>/dev/null || true
+  sleep 0.2
+  if kill -0 "$cpid" 2>/dev/null; then
+    kill -9 "$cpid" 2>/dev/null || true
+    printf 'FAIL: detached child PID %s survived SIGTERM to --_exec-cell\n' "$cpid" >&2
+    return 1
+  fi
+}
+
+# ===========================================================================
 # Runner
 # ===========================================================================
 ALL_TESTS=(
@@ -1206,6 +1288,7 @@ ALL_TESTS=(
   test_channel_runs_tests_on_sets_3_to_6
   exec_cell_timeout_and_limits
   classifier_unit_all_7_kinds
+  resume_suffix_sort_date_validation_and_sigterm_reap
 )
 
 for tname in "${ALL_TESTS[@]}"; do

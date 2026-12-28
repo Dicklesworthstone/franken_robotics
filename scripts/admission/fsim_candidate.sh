@@ -18,8 +18,9 @@ fi
 [[ $2 == frob-first-* && $1 == nightly-????-??-?? ]]
 mkdir results
 sha256sum -c inputs.sha256
+export FROB_REPO_ROOT="$PWD"
 # shellcheck source=scripts/lib/envelope.sh
-source ./envelope.sh
+source ./scripts/lib/envelope.sh
 target=$(frob_target_dir frob-first.XXXXXXXX)
 frob_disk_preflight "$target" 12
 frob_disk_preflight "$PWD" 6
@@ -83,4 +84,6 @@ probe() {
 
 export out
 export -f phase probe
-frob_envelope_run --class E0 --cores 4 --mem-gib 15 --wall-s 2800 -- bash -eo pipefail -c probe
+# Re-assert CARGO_BUILD_JOBS=1 inside the envelope because frob_envelope_run sets
+# CARGO_BUILD_JOBS=--cores (4), which would overlap rustc jobs past the 15 GiB cap.
+frob_envelope_run --class E0 --cores 4 --mem-gib 15 --wall-s 2800 -- env CARGO_BUILD_JOBS=1 bash -eo pipefail -c probe

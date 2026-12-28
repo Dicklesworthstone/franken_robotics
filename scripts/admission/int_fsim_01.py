@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,19 @@ def tree_rss_darwin(group):
     return total, largest, pid
 
 
+def _kill_pgroup(pgid, sig):
+    """Send `sig` to process group `pgid`, handling macOS EPERM on zombie groups."""
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            os.kill(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def tree_rss(session):
     """Resident bytes of every process in `session`, which holds the whole cargo process tree, and the largest one."""
     if DARWIN:
@@ -90,13 +104,15 @@ def tree_rss(session):
     for stat in Path("/proc").glob("[0-9]*/stat"):
         try:
             fields = stat.read_text().rpartition(")")[2].split()
-        except OSError:
+            if len(fields) < 22:
+                continue
+            if int(fields[3]) == session:
+                rss = int(fields[21]) * page
+                total += rss
+                if rss > largest:
+                    largest, pid = rss, stat.parent.name
+        except (OSError, ValueError):
             continue
-        if int(fields[3]) == session:
-            rss = int(fields[21]) * page
-            total += rss
-            if rss > largest:
-                largest, pid = rss, stat.parent.name
     return total, largest, pid
 
 
@@ -116,7 +132,7 @@ class Worker:
             subprocess.run(["tar", "-xzf", archive, "-C", dest], check=True)
         self.core = top / "franken_robotics"
 
-    def step(self, name, argv, cwd=None, target="cold", timeout=3000, env=None):
+    def step(self, name, argv, cwd=None, target="cold", timeout=3000, env=None, mem_limit_bytes=16 << 30):
         """Run one command, record exit code, wall time and peak memory, and keep its full log."""
         full = dict(os.environ, CARGO_TARGET_DIR=str(self.target / target), CARGO_TERM_COLOR="never")
         for key in ("FRANKENSIM_DEPGRAPH_SALT", "FRANKENSIM_DEPGRAPH_RECEIPT"):
@@ -125,28 +141,85 @@ class Worker:
         log = self.out / f"{name}.log"
         print("step", name, " ".join(argv), flush=True)
         began, peak, top, top_crate = time.monotonic(), 0, 0, None
-        with log.open("wb") as stream:
-            child = subprocess.Popen(
-                argv, cwd=cwd or self.core, env=full, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True
-            )
-            killed = False
-            while True:
-                pid, status, usage = os.wait4(child.pid, os.WNOHANG)
-                if pid:
-                    break
-                total, largest, owner = tree_rss(child.pid)
-                peak = max(peak, total)
-                if largest > top:
-                    top, top_crate = largest, crate_of(owner)
-                if not killed and time.monotonic() - began > timeout:
-                    killed = True
+        interrupted_sig = []
+        oom_killed = False
+        timed_out = False
+
+        def _on_signal(signum, _frame):
+            if not interrupted_sig:
+                interrupted_sig.append(signum)
+
+        prev_handlers = {}
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            try:
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _on_signal)
+            except (OSError, ValueError):
+                pass
+
+        status = None
+        usage = None
+        child = None
+        try:
+            with log.open("wb") as stream:
+                child = subprocess.Popen(
+                    argv, cwd=cwd or self.core, env=full, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True
+                )
+                killed = False
+                while True:
+                    pid, st, ruse = os.wait4(child.pid, os.WNOHANG)
+                    if pid:
+                        status, usage = st, ruse
+                        break
+                    total, largest, owner = tree_rss(child.pid)
+                    peak = max(peak, total)
+                    if largest > top:
+                        top, top_crate = largest, crate_of(owner)
+                    if not killed and interrupted_sig:
+                        killed = True
+                        _kill_pgroup(child.pid, signal.SIGTERM)
+                        deadline = time.monotonic() + 1.5
+                        while time.monotonic() < deadline:
+                            pid2, st2, ruse2 = os.wait4(child.pid, os.WNOHANG)
+                            if pid2:
+                                status, usage = st2, ruse2
+                                break
+                            time.sleep(0.05)
+                        _kill_pgroup(child.pid, signal.SIGKILL)
+                        if status is not None:
+                            break
+                    elif not killed and mem_limit_bytes and total > mem_limit_bytes:
+                        killed = True
+                        oom_killed = True
+                        _kill_pgroup(child.pid, signal.SIGKILL)
+                    elif not killed and time.monotonic() - began > timeout:
+                        killed = True
+                        timed_out = True
+                        _kill_pgroup(child.pid, signal.SIGKILL)
+                    time.sleep(0.2)
+        finally:
+            if child is not None:
+                _kill_pgroup(child.pid, signal.SIGKILL)
+                if status is None:
                     try:
-                        os.killpg(child.pid, 9)
-                    except ProcessLookupError:
+                        _, status, usage = os.wait4(child.pid, 0)
+                    except ChildProcessError:
                         pass
-                time.sleep(0.2)
-        child.returncode = os.waitstatus_to_exitcode(status)
-        largest = usage.ru_maxrss * (1 if DARWIN else 1024)  # bytes on macOS, KiB on Linux
+            for sig, handler in prev_handlers.items():
+                try:
+                    signal.signal(sig, handler)
+                except (OSError, ValueError):
+                    pass
+
+        if interrupted_sig:
+            raise SystemExit(128 + interrupted_sig[0])
+
+        child.returncode = os.waitstatus_to_exitcode(status) if status is not None else -9
+        if oom_killed:
+            child.returncode = 137
+        elif timed_out:
+            child.returncode = 124
+        largest = (usage.ru_maxrss * (1 if DARWIN else 1024)) if usage is not None else 0  # bytes on macOS, KiB on Linux
         self.steps[name] = {
             "argv": argv,
             "exit": child.returncode,

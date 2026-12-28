@@ -52,7 +52,7 @@ def _scratch_root(explicit: Optional[Path] = None) -> Path:
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "--no-optional-locks", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         timeout=60,
@@ -77,7 +77,7 @@ def _read_archived_files(repo: Path, rev: str, rel_paths: List[str]) -> Tuple[bo
     for i in range(0, len(rel_paths), chunk_size):
         batch = rel_paths[i : i + chunk_size]
         proc = subprocess.run(
-            ["git", "-C", str(repo), "archive", "--format=tar", rev, "--", *batch],
+            ["git", "--no-optional-locks", "-C", str(repo), "archive", "--format=tar", rev, "--", *batch],
             capture_output=True,
             timeout=120,
             check=False,
@@ -102,20 +102,27 @@ def _inspect_rev(
     rev: str,
     *,
     check_all_rs_mods: bool = True,
+    sub_prefix: str = "",
 ) -> Tuple[bool, str, Dict[str, List[str]], Optional[str], Dict[str, Set[str]], List[str], List[str], List[str]]:
     """Inspect an immutable commit revision via git ls-tree + streaming git archive."""
     ok_ls, all_files, err_ls = _list_tree_files(repo, rev)
     if not ok_ls:
         return False, err_ls, {}, None, {}, [], [], []
 
-    cargo_paths = sorted(p for p in all_files if p == "Cargo.toml" or p.endswith("/Cargo.toml"))
-    tc_paths = [p for p in ("rust-toolchain.toml",) if p in all_files]
+    scope_prefix = f"{sub_prefix.strip('/')}/" if sub_prefix.strip("/") else ""
+    scoped_files = (
+        {p for p in all_files if p.startswith(scope_prefix)} if scope_prefix else all_files
+    )
+
+    cargo_paths = sorted(p for p in scoped_files if p == "Cargo.toml" or p.endswith("/Cargo.toml"))
+    tc_candidates = [f"{scope_prefix}rust-toolchain.toml", "rust-toolchain.toml"] if scope_prefix else ["rust-toolchain.toml"]
+    tc_paths = [p for p in tc_candidates if p in all_files]
     lib_paths = sorted(
-        p for p in all_files if p == "src/lib.rs" or p.endswith("/src/lib.rs") or p.endswith("/mod.rs")
+        p for p in scoped_files if p == "src/lib.rs" or p.endswith("/src/lib.rs") or p.endswith("/mod.rs")
     )
     if check_all_rs_mods:
         rs_paths = sorted(
-            p for p in all_files
+            p for p in scoped_files
             if p.endswith(".rs")
             and "/src/" in f"/{p}"
             and "/tests/" not in f"/{p}"
@@ -133,16 +140,17 @@ def _inspect_rev(
 
     toml_errors: List[str] = []
     toolchain: Optional[str] = None
-    if "rust-toolchain.toml" in blobs:
+    tc_key = next((p for p in tc_paths if p in blobs), None)
+    if tc_key is not None:
         try:
-            tc_doc = tomllib.loads(blobs["rust-toolchain.toml"].decode("utf-8", errors="replace"))
+            tc_doc = tomllib.loads(blobs[tc_key].decode("utf-8", errors="replace"))
             ch = tc_doc.get("toolchain", {}).get("channel")
             if isinstance(ch, str) and ch.strip():
                 toolchain = ch
             else:
-                toml_errors.append("invalid-toml: rust-toolchain.toml missing string toolchain.channel")
+                toml_errors.append(f"invalid-toml: {tc_key} missing string toolchain.channel")
         except Exception as exc:
-            toml_errors.append(f"invalid-toml: rust-toolchain.toml: {exc}")
+            toml_errors.append(f"invalid-toml: {tc_key}: {exc}")
 
     pkgs: Dict[str, List[str]] = {}
     dep_versions: Dict[str, Set[str]] = {}
@@ -198,30 +206,45 @@ def _inspect_rev(
             stem = p_obj.stem
             parent_dir = "" if str(p_obj.parent) == "." else str(p_obj.parent)
             if stem in ("lib", "main", "mod"):
-                search_prefixes = [parent_dir]
+                base_dir = f"{parent_dir}/" if parent_dir else ""
+                fallback_dir = None
             else:
                 sub = f"{parent_dir}/{stem}" if parent_dir else stem
-                search_prefixes = [sub, parent_dir]
-            for m in MOD_DECL_RE.finditer(text):
-                mod_name = m.group(1)
-                line_start = text.rfind("\n", 0, m.start()) + 1
-                prefix_txt = text[line_start : m.start()].strip()
-                if prefix_txt.startswith("//") or prefix_txt.startswith("*"):
-                    continue
-                preceding = text[max(0, line_start - 180) : line_start]
-                if "#[path" in preceding or "#[cfg(" in preceding:
-                    continue
-                found = False
-                for sp in search_prefixes:
-                    cand_rs = f"{sp}/{mod_name}.rs" if sp else f"{mod_name}.rs"
-                    cand_mod = f"{sp}/{mod_name}/mod.rs" if sp else f"{mod_name}/mod.rs"
-                    if cand_rs in all_files or cand_mod in all_files:
-                        found = True
-                        break
-                if not found:
-                    missing_mods.append(f"{rp}: missing module `{mod_name}`")
+                base_dir = f"{sub}/"
+                fallback_dir = f"{parent_dir}/" if parent_dir else ""
+            try:
+                primary_layouts = list(fsim_candidate._module_layouts(text, base_dir))
+                fallback_layouts = (
+                    list(fsim_candidate._module_layouts(text, fallback_dir))
+                    if fallback_dir is not None
+                    else [() for _ in primary_layouts]
+                )
+            except ValueError as exc:
+                missing_mods.append(f"{rp}: lexical-error: {exc}")
+                continue
+            for layouts, fb_layouts in zip(primary_layouts, fallback_layouts):
+                cands = tuple(dict.fromkeys((*layouts, *fb_layouts)))
+                if not any(c in all_files for c in cands):
+                    missing_mods.append(f"{rp}: missing module ({' or '.join(layouts)})")
 
     return True, "", pkgs, toolchain, dep_versions, sorted(set(external_paths)), missing_mods, toml_errors
+
+
+def _resolve_git_repo(repo_path: Path) -> Tuple[Optional[Path], str]:
+    """Return (git_root, sub_prefix) for a standalone repo or a nested crate inside an enclosing repo."""
+    if (repo_path / ".git").exists():
+        return repo_path.resolve(), ""
+    if not repo_path.is_dir():
+        return None, ""
+    top = _git(repo_path, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return None, ""
+    git_root = Path(top.stdout.strip()).resolve()
+    resolved = repo_path.resolve()
+    if not resolved.is_relative_to(git_root):
+        return None, ""
+    rel = resolved.relative_to(git_root).as_posix()
+    return git_root, ("" if rel == "." else rel)
 
 
 def classify_sibling(
@@ -255,19 +278,20 @@ def classify_sibling(
         "h1_obstructions": [],
         "recommended_action": "investigate-missing-sibling",
     }
-    if not (repo_path / ".git").exists():
+    git_repo, sub_prefix = _resolve_git_repo(repo_path)
+    if git_repo is None:
         return result
 
-    head_proc = _git(repo_path, "rev-parse", "HEAD")
+    head_proc = _git(git_repo, "rev-parse", "HEAD")
     if head_proc.returncode != 0:
         return result
     head_rev = head_proc.stdout.strip()
     result["head_rev"] = head_rev
 
-    st = _git(repo_path, "status", "--porcelain")
+    st = _git(git_repo, "status", "--porcelain")
     result["dirty_worktree_detected"] = bool(st.stdout.strip())
 
-    pin_proc = _git(repo_path, "rev-parse", "--verify", f"{pin_rev}^{{commit}}")
+    pin_proc = _git(git_repo, "rev-parse", "--verify", f"{pin_rev}^{{commit}}")
     pin_reachable = pin_proc.returncode == 0
     full_pin = pin_proc.stdout.strip() if pin_reachable else pin_rev
 
@@ -275,9 +299,9 @@ def classify_sibling(
         git_drift = "on-pin"
         ahead, behind = 0, 0
     elif pin_reachable:
-        anc = _git(repo_path, "merge-base", "--is-ancestor", full_pin, head_rev)
-        cnt_a = _git(repo_path, "rev-list", "--count", f"{full_pin}..{head_rev}")
-        cnt_b = _git(repo_path, "rev-list", "--count", f"{head_rev}..{full_pin}")
+        anc = _git(git_repo, "merge-base", "--is-ancestor", full_pin, head_rev)
+        cnt_a = _git(git_repo, "rev-list", "--count", f"{full_pin}..{head_rev}")
+        cnt_b = _git(git_repo, "rev-list", "--count", f"{head_rev}..{full_pin}")
         ahead = int(cnt_a.stdout.strip() or "0") if cnt_a.returncode == 0 else 0
         behind = int(cnt_b.stdout.strip() or "0") if cnt_b.returncode == 0 else 0
         git_drift = "fast-forward" if anc.returncode == 0 else "diverged"
@@ -290,7 +314,7 @@ def classify_sibling(
     result["commits_behind"] = behind
 
     ok_h, err_h, head_surface, head_tc, head_deps, head_ext_paths, head_missing_mods, head_toml_errors = _inspect_rev(
-        repo_path, head_rev, check_all_rs_mods=True
+        git_repo, head_rev, check_all_rs_mods=True, sub_prefix=sub_prefix
     )
     if not ok_h:
         result["compat_class"] = "api-breaking"
@@ -303,7 +327,9 @@ def classify_sibling(
     ok_p = True
     err_p = ""
     if pin_reachable and head_rev != full_pin:
-        ok_p, err_p, pin_surface, _, _, _, _, _ = _inspect_rev(repo_path, full_pin, check_all_rs_mods=False)
+        ok_p, err_p, pin_surface, _, _, _, _, _ = _inspect_rev(
+            git_repo, full_pin, check_all_rs_mods=False, sub_prefix=sub_prefix
+        )
         if ok_p:
             for crate_name, pin_mods in sorted(pin_surface.items()):
                 if crate_name not in head_surface:
@@ -326,7 +352,7 @@ def classify_sibling(
                     h1.append(f"dep-version-conflict: {dep} head={raw_ver} != stack={ref_ver}")
     if external_projects_root is not None:
         for rel_ext in head_ext_paths:
-            cand = Path(rel_ext) if os.path.isabs(rel_ext) else (repo_path / rel_ext).resolve()
+            cand = Path(rel_ext) if os.path.isabs(rel_ext) else (git_repo / rel_ext).resolve()
             if not cand.exists():
                 h1.append(f"missing-external-path: {rel_ext}")
 

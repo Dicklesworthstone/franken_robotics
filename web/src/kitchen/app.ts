@@ -2499,7 +2499,17 @@ async function start() {
   await Promise.all(controller.robots.map(robot => meshesFor(kitchenRobotBody(robot.archetype_id))));
   if (shuttingDown) return;
   cadFleet.sync(state.robots, focal, wm, showGuides, false);
-  view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest, [], prepareFixtureMaterials, rendererOptions());
+  // Chrome may refuse a page its first WebGL context while the graphics process is busy, and grant one a moment later.
+  for (let tries = 1; ; tries++) {
+    try {
+      view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest, [], prepareFixtureMaterials, rendererOptions());
+      break;
+    } catch (error) {
+      if (tries === 4) throw error;
+      await new Promise(done => setTimeout(done, 500 * tries));
+      if (shuttingDown) return;
+    }
+  }
   if (shuttingDown) {
     view.dispose();
     return;

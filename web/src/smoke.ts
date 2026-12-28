@@ -391,11 +391,23 @@ try {
   }
   await page.waitForFunction(() => !document.getElementById("world-kpis")!.hidden
     && document.getElementById("world-gap")!.textContent!.endsWith(" m"));
+  // Chrome may refuse a page its first WebGL context while the graphics process is busy. The kitchen has to ask again.
+  await page.addInitScript(() => {
+    if (!location.search.includes("scenario=patrol")) return;
+    HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+      apply(target, canvas, args) {
+        // three.js asks for its own attributes first, then for any context at all to word its error.
+        if (args[0] === "webgl2" && args[1] && !(window as any).refusedWebGl) { (window as any).refusedWebGl = true; return null; }
+        return Reflect.apply(target, canvas, args);
+      },
+    });
+  });
   await page.goto("/kitchen/?scenario=patrol&badas=webgpu");
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
   }, undefined, { timeout: 240_000 }).catch(()=>kitchenFailure("Patrol camera startup"));
+  assert.equal(await page.evaluate(() => (window as any).refusedWebGl), true);
   const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   const kPixels = await page.evaluate(async () => {
     const img = await (window as any).__KITCHEN_DEMO__.getMainCanvasPixels();

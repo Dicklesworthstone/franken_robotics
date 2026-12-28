@@ -995,6 +995,32 @@ describe('meal traffic decisions with a robot', () => {
     expect(traffic.current(robot.id)).toMatchObject({state: 'go', goal, waitFor: null});
   });
 
+  test('a loaded carrier gets its route as soon as the cook who stepped aside stands in a bay that shuts it out', () => {
+    // Washed tray with two ticks of readback delay, 125 s after the pickup starts. The cook stood in the bay until the
+    // carrier had passed, the carrier found no route past the bay, and only the 20 s limit parted them.
+    const robot: TrafficAgent = {id: 'optimus-01', kind: 'robot', position: [6.268251, 13.121808], yaw: -3.0919,
+      activity: 'crossing', carrying_kg: 2.217387,
+      footprint: [[5.437, 12.711], [5.659, 12.711], [6.755, 12.803], [6.721, 13.488], [5.781, 13.441], [5.437, 13.141]]};
+    const cook: TrafficAgent = {id: 'chef-prep', kind: 'person', position: [.773543, 12.950752], yaw: -3.109655,
+      activity: 'idle', carrying_kg: 0, footprint: [
+        [0.52, 13.041], [0.547, 12.849], [0.563, 12.809], [0.684, 12.678], [0.714, 12.666], [0.84, 12.676], [0.88, 12.692], [0.93, 12.794],
+        [0.995, 12.951], [0.93, 13.108], [0.866, 13.213], [0.826, 13.23], [0.699, 13.232], [0.668, 13.219], [0.537, 13.081]]};
+    const goal: FloorPoint = [1.895, 13.243539], home: FloorPoint = [3.88, 13.05];
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    traffic.observe(0, [robot, cook]);
+    traffic.plan(cook.id, cook.position, home);
+    traffic.plan(robot.id, robot.position, goal, Math.PI / 2);
+    traffic['setPlan'](plannedTrack(traffic, robot.id), 'hold', [robot.position], cook.id, 'chef-prep making way');
+    traffic['setPlan'](plannedTrack(traffic, cook.id), 'make-way', [cook.position], robot.id, "clear optimus-01's way");
+    const carrier = plannedTrack(traffic, robot.id), {firm, movable} = traffic['routeZones'](carrier);
+    expect(firm.map(z => z.owner)).toEqual([cook.id]);
+    expect(traffic['search'](carrier, goal, firm, movable)).toBeNull();
+    let waited = 0;
+    for (; waited < 25 && traffic.current(robot.id)!.state !== 'go'; waited += .1) traffic.observe(.1, [robot, cook]);
+    expect(waited).toBeLessThan(1);
+    expect(traffic.current(robot.id)).toMatchObject({state: 'go', goal, waitFor: null});
+  });
+
   async function macaroniCarton() {
     const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
     const loader = new GLTFLoader(), props = await MealProps.load(mealStations(manifest.fixtures), async id => {

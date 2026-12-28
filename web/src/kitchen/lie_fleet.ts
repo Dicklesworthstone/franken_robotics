@@ -134,6 +134,14 @@ const TASK_DOCK_YAW_RAD = .035;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
 const TASK_WAYPOINT_RADIUS_M = 0.24;
+/** How near its apron a walker must stop to turn to the dock and walk in [m, rad]. */
+const APRON_RADIUS_M = 0.035;
+const APRON_YAW_RAD = 0.045;
+/** The speed asked of a walker shrinks with the way left, and below some speed its gait only marks time: under a load
+ * Optimus can stay 5 cm short of its apron for good. Turned to the dock, this near the apron [m] and no further than
+ * the apron's own radius beside the line from there to the dock, it walks in after this long [s]. */
+const APRON_STALL_REACH_M = 0.10;
+const APRON_STALL_S = 3;
 
 /** Hold the dock heading for the final approach, from the apron, or through every leg of a sidestep. */
 type DockFacing = boolean | "at-apron" | "throughout";
@@ -996,7 +1004,9 @@ interface InternalRobot {
     retry?: StanceRetry;
     balanceReach?: boolean;
     /** A docked robot in FrankenSim's world is stepping back toward the centre of its station. */
-    recentring?: boolean } | null;
+    recentring?: boolean;
+    /** How long a walker in FrankenSim's world has marked time just short of its apron [s]. */
+    apronStallS?: number } | null;
   workArm: { angles: number[]; opening: number } | undefined;
   legContactRelief: LegContactRelief | undefined;
   /** Body-frame [vx, vy] unwind when a world robot coasted past its contact-accepted pose and is commanded to retreat. */
@@ -1518,6 +1528,20 @@ export class CommissaryFleetController {
   setArmDogBody(variant: "authored" | "spot") {
     this.armDogVariant = variant;
     for (const robot of this.robots) this.applyArmDogVariant(robot);
+  }
+
+  /** Whether a robot turning at the last waypoint before its dock may walk in: turned to the dock and on the apron, or
+   * a walker in FrankenSim's world that has marked time just short of it, on a line to the dock as good as the apron's. */
+  private atApron(robot: InternalRobot, apron: Vec3, away: number, dt: number): boolean {
+    const task = robot.task!, turned = Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < APRON_YAW_RAD;
+    if (turned && away < APRON_RADIUS_M) return true;
+    const [x, y] = robot.pose.t, [gx, gy] = robot.goal_pos_m;
+    const dx = gx - apron[0], dy = gy - apron[1], length = Math.hypot(dx, dy);
+    const beside = length > 0 ? Math.abs((x - apron[0]) * dy - (y - apron[1]) * dx) / length : Infinity;
+    const near = turned && away < APRON_STALL_REACH_M && beside < APRON_RADIUS_M &&
+      ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "legged" && !!this.worldFleet?.has(robot.id);
+    task.apronStallS = near ? (task.apronStallS ?? 0) + dt : 0;
+    return task.apronStallS >= APRON_STALL_S;
   }
 
   private applyArmDogVariant(robot: InternalRobot) {
@@ -2186,8 +2210,7 @@ export class CommissaryFleetController {
       const approachApron = robot.task?.faceDockOnApproach && robot.active_path_idx + 2 === robot.active_path.length;
       if (robot.task && lastWaypoint) {
         robot.task.holding = (!robot.task.sidestep || robot.task.sidestep.status().complete) && distSub <= robot.task.toleranceM;
-      } else if (!lastWaypoint && (approachApron
-        ? distSub < 0.035 && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < 0.045
+      } else if (!lastWaypoint && (approachApron ? this.atApron(robot, subgoal, distSub, dt)
         : distSub < (robot.task ? TASK_WAYPOINT_RADIUS_M : 0.42))) {
         robot.active_path_idx++;
       } else if (!robot.task) {

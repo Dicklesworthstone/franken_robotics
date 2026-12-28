@@ -495,6 +495,8 @@ interface Track {
   fixturePinS: number;
   /** How long they have stood in a fixture's margin without touching a fixture [s]. */
   marginS: number;
+  /** The hold it stands in: its last route search found nothing. */
+  noRoute?: boolean;
 }
 
 const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing" || a.activity === "manual";
@@ -1389,7 +1391,10 @@ export class MealTraffic {
     if (plan.state === "yield" || plan.state === "make-way") {
       // Until the one given way to has passed or stopped (not merely paused to let this one clear).
       // An idle worker queueing on this spot needs this agent to leave rather than remain parked beside it.
-      const pausedForUs = w?.plan?.waitFor === t.agent.id &&
+      // One who still finds no route once this agent stands in its bay is kept out by the bay itself: staying there
+      // until they have passed would hold both to the time limit.
+      const shutOut = w?.plan?.state === "hold" && w.noRoute && !this.moving(t);
+      const pausedForUs = w?.plan?.waitFor === t.agent.id && !shutOut &&
         (w.plan.state === "hold" || (w.plan.state === "queue" && w.agent.activity !== "idle"));
       if (!expired && w && (pausedForUs || (this.moving(w) && this.corridorCrosses(w, t)))) return;
       this.clearToRest(t, w ? `${w.agent.id} passed` : "clear");
@@ -1702,6 +1707,7 @@ export class MealTraffic {
       if (!settle) return false;
       const keep = t.plan?.waitFor && this.tracks.has(t.plan.waitFor) ? t.plan.waitFor : null;
       this.setPlan(t, "hold", [t.agent.position], keep, "no route");
+      t.noRoute = true;
       return true;
     }
     this.setPlan(t, "go", found.route, null, reason);
@@ -1743,6 +1749,7 @@ export class MealTraffic {
     const same = prev && prev.state === state && prev.waitFor === waitFor && sameFacing && prev.braceArm === braceArm && prev.route.length === route.length &&
       prev.route.every((p, i) => Math.hypot(p[0] - route[i]![0], p[1] - route[i]![1]) < tolerance);
     if (same) return;
+    t.noRoute = false;
     t.revision++;
     t.since = this.time;
     t.checked = this.time;

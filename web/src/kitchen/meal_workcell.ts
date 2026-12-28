@@ -132,9 +132,11 @@ interface Withdrawal {
 // The biped begins rising 0.4 s after the last step. A pause at walking
 // height is shorter than this window even at the coarser service clock.
 const drainboardSettleS = .45;
-/** Advance a loaded drainboard clearance step without exceeding BIPED_STANCE_KEEP_M (0.25 m)
- * from the trailing edge of the 55 mm arrival band (0.16 + 0.055 = 0.215 m < 0.25 m). */
-const DRAINBOARD_STANCE_STEP_M = .16;
+/** One target of the loaded walk clear of the drainboard [m]. A biped is asked for 0.9 1/s times the distance left, and the
+ * tray holds its centre of mass 6 to 9 cm ahead of its feet: with 0.16 m between targets it set off at 0.18 m/s from rest,
+ * tipped onto its toes, caught itself with strides of 12, 21 and 30 cm and fell on the wet floor. Even from the trailing edge
+ * of the 55 mm arrival band it stays within BIPED_STANCE_KEEP_M (0.10 + 0.055 = 0.155 m < 0.25 m). */
+const DRAINBOARD_STANCE_STEP_M = .1;
 export function nextDrainboardStepM(advancedM: number, sweepRadiusM: number): number {
   return Math.min(sweepRadiusM, advancedM + DRAINBOARD_STANCE_STEP_M);
 }

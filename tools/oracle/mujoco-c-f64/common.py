@@ -78,7 +78,7 @@ def load_robot(args):
                 for member in tar:
                     if not (member.isdir() or member.isreg()):
                         raise ValueError("model archive contains a non-regular entry")
-                    tar.extract(member, root, filter="data")
+                    tar.extract(member, root, filter="data")  # ubs:ignore — PEP 706 filter="data" + regular/dir guard blocks path traversal
         model_file = root / entry
         licence = (root / "LICENSE").read_bytes()
         if digest(licence) != row["text_sha256"]:

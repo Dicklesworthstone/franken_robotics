@@ -204,19 +204,19 @@ class ConditioningTests(unittest.TestCase):
                 read_groups([p])
 
     def test_diverging_after_step1_dip_and_nonfinite_overflow_report_fails_outright(self):
-        # 8x8 SPD scaled Hessian (kappa ~ 8228) where step 1 dips below step 0 before
-        # blowing up >6000x by step 10; must report fails_outright=True.
-        rng = np.random.default_rng(7)
-        h_div = None
-        rhs_div = None
-        for idx in range(26):
-            a = rng.standard_normal((8, 8))
-            m = a.T @ a + 3e-4 * np.eye(8)
-            d = np.sqrt(np.diag(m))
-            h = m / np.outer(d, d)
-            rhs = rng.choice([-1.0, 1.0], 8)
-            if idx == 25:
-                h_div, rhs_div = h, rhs
+        # 5x5 block-diagonal SPD matrix combining a well-conditioned 2x2 block
+        # (large initial residual that contracts on step 1) with an ill-conditioned
+        # 3x3 block (half_cholesky spectral radius ~1.32) whose residual blows up by
+        # step 10: min(residuals) < initial, yet final residual > initial, so
+        # fails_outright must be True.
+        h_div = np.zeros((5, 5), dtype=np.float64)
+        h_div[:2, :2] = [[1.0, 0.3], [0.3, 1.0]]
+        h_div[2:, 2:] = [
+            [1.0, 0.7041, -0.0993],
+            [0.7041, 1.0, -0.7757],
+            [-0.0993, -0.7757, 1.0],
+        ]
+        rhs_div = np.array([10.0, -10.0, 1e-3, -1e-3, 1e-3], dtype=np.float64)
         self.assertEqual(refinement(h_div, rhs_div), (True, True))
 
         # Overflowing RHS causing non-finite residual in BLAS matmul must also report (True, True).

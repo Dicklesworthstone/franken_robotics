@@ -729,6 +729,7 @@ class StackSolverTests(unittest.TestCase):
 
     def test_int_fsim_01_step_reaps_children_on_sigterm_and_enforces_mem_limit(self) -> None:
         from scripts.admission import int_fsim_01
+        import shutil
         import signal
         import time
 
@@ -740,9 +741,12 @@ class StackSolverTests(unittest.TestCase):
             pid_file = wdir / "child.pid"
             pid_tmp = wdir / "child.pid.tmp"
             runner = (
-                "import sys, pathlib; "
+                "import sys, pathlib, shutil; "
+                "from unittest import mock; "
                 f"sys.path.insert(0, {str(_REPO_ROOT)!r}); "
                 "from scripts.admission import int_fsim_01; "
+                "fake_usage = shutil._ntuple_diskusage(100 << 30, 10 << 30, 90 << 30); "
+                "mock.patch.object(int_fsim_01.shutil, 'disk_usage', return_value=fake_usage).start(); "
                 f"w = int_fsim_01.Worker(pathlib.Path({str(wdir)!r})); "
                 f"w.step('hold', ['/bin/sh', '-c', 'printf \"%s\\n\" \"$$\" > {pid_tmp} && mv {pid_tmp} {pid_file}; sleep 60'], cwd=pathlib.Path({str(wdir)!r}), timeout=60)"
             )
@@ -768,8 +772,12 @@ class StackSolverTests(unittest.TestCase):
             # 2. Verify mem_limit_bytes enforcement kills process exceeding cap with exit 137.
             wdir2 = root / "int_fsim_oom"
             wdir2.mkdir()
-            w2 = int_fsim_01.Worker(wdir2)
-            with patch.object(int_fsim_01, "tree_rss", return_value=(20 << 30, 20 << 30, "1")):
+            fake_usage = shutil.disk_usage(root)._replace(free=90 << 30)
+            with (
+                patch.object(int_fsim_01.shutil, "disk_usage", return_value=fake_usage),
+                patch.object(int_fsim_01, "tree_rss", return_value=(20 << 30, 20 << 30, "1")),
+            ):
+                w2 = int_fsim_01.Worker(wdir2)
                 w2.step("oom", ["/bin/sh", "-c", "sleep 30"], cwd=wdir2, timeout=30, mem_limit_bytes=16 << 30)
             self.assertEqual(w2.steps["oom"]["exit"], 137)
 

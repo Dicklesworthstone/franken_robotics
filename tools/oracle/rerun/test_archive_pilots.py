@@ -123,6 +123,8 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(out.exists(), "partial output file must not be created on serialization error")
 
             import pilot_results
+            in_pilot = Path(tmp) / "in_pilot.json"
+            in_pilot.write_text("{}", encoding="utf-8")
             out_pilot = Path(tmp) / "nan_pilot.json"
             with (
                 mock.patch.object(pilot_results, "archive_row", return_value={"values": {"bad": float("nan")}}),
@@ -133,9 +135,13 @@ class ArchiveTests(unittest.TestCase):
                     [
                         "pilot_results.py",
                         "--row",
-                        "22",
+                        "13",
                         "--seed",
                         "0",
+                        "--input",
+                        str(in_pilot),
+                        "--command",
+                        "noop",
                         "--out",
                         str(out_pilot),
                     ],

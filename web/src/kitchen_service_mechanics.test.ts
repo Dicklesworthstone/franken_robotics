@@ -311,9 +311,9 @@ for (const clock of ["service", "camera"]) {
     expect(beans.received.waterKg + beans.received.pasteKg + beans.received.seasoningKg).toBe(0);
   }, 600_000);
 
-  test(`the P05 cook probes the soup and returns the stockpot to its grate on the ${clock} clock`, () => {
+  test.each(clock === "camera" ? ["P05", "P50"] : ["P05"])(`the %s cook probes the soup and returns the stockpot to its grate on the ${clock} clock`, (preset) => {
     const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
-      "--prep-preset", "p05", "--clock", clock, "--job", "probe", "--seconds", "6200",
+      "--prep-preset", preset.toLowerCase(), "--clock", clock, "--job", "probe", "--seconds", "6200",
       "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
     expect(run.status, run.stderr).toBe(0);
     const { jobs, soupTransfer: soup } = run.final;

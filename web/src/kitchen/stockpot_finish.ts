@@ -523,7 +523,7 @@ interface CrossbarGripSpec {
 const KETTLE_CROSSBAR_GRIPS: Record<StaffFrame["preset"], CrossbarGripSpec> = {
   p50: {
     L: { localKitchen: [-0.01481, 0.18185, 0.20654], wristFlexRad: 0.85, elbowSwivelRad: 0.0, fingerFlex: [0.65, 0.57] },
-    R: { localKitchen: [-0.02124, -0.18265, 0.21000], wristFlexRad: 0.85, elbowSwivelRad: -0.3, fingerFlex: [0.60, 0.56] },
+    R: { localKitchen: [-0.01481, -0.18265, 0.21000], wristFlexRad: 0.85, elbowSwivelRad: -0.3, fingerFlex: [0.60, 0.56] },
     openFlex: { L: [0, 0], R: [0, 0] },
     beside: { x: -0.100, y: 0.110 },
     outside: { y: 0.110, leftZ: -0.022, rightZ: 0.055 },
@@ -875,6 +875,7 @@ export class KettleFinishAction {
       held: this.carriesTray() || this.carriesPot(),
       preserveGripDuringWalk: this.carriesTray() || this.carriesPot(),
       rightElbowSwivelRad,
+      exactStance: pouring,
       toolId: this.trayStage() ? "produce" : this.kettle.id,
     };
   }

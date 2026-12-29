@@ -559,6 +559,8 @@ export class SoupPanTransfer {
     preserveGripDuringWalk?: boolean;
     torsoYawRad?: number;
     rightElbowSwivelRad?: number;
+    /** The cook's feet follow every step, however small. */
+    exactStance?: boolean;
   } | null {
     if (!this.ownership(b, a)) return null;
     const h = this.active!;

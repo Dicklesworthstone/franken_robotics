@@ -410,7 +410,7 @@ for (
       obstacleUp = false;
     let slide = 0, moveReceiver = false, firstStrokeKg = 0, maxCarriedKg = 0;
     let kettleBlocked = 0, shelfUp = false, torsoStops = 0;
-    let nearTraySamples = 0, closestTrayGapM = .10;
+    let nearTraySamples = 0, closestTrayGapM = .10, closestCornerM = .01;
     let lowHandStops = 0, forearmStops = 0, droopGripStops = 0, pourBarUp = false, pourBarStops = 0;
     const checkedLinks = ["torso_upper", "torso_lower"];
     if (displaced === "turn with ladle") checkedLinks.push("forearm_L", "forearm_R");
@@ -575,6 +575,16 @@ for (
       const kettleSupported = contacts.supportsResting("stockpot-soup", st.soup.fixture);
       const bilateralKettleGrip = Boolean(contacts.grasp.stockpotGrips(worker.id));
       const r = transfer.observe(b, a, frame, dt, kettleSupported, bilateralKettleGrip)!;
+      if (!displaced && (bilateralKettleGrip || plan.key.startsWith("soup-kettle/reach-kettle/"))) {
+        // Only the straight bar of each handle gives under the pads. At a corner of the loop the same thumb is stopped.
+        const bars = [...contacts.grasp.handleOf("stockpot-soup", "staff"), ...contacts.grasp.handleOfLeft("stockpot-soup")];
+        expect(bars.length).toBe(2);
+        for (const link of ["thumb_02_R", "thumb_03_R", "index_02_R", "index_03_R", "thumb_02_L", "thumb_03_L", "index_02_L", "index_03_L"]) {
+          for (const g of contacts.world.gapsBetween({agent: worker.id, link}, {agent: "stockpot-soup"}, .01)) {
+            if (!bars.includes(g.b.shape)) closestCornerM = Math.min(closestCornerM, g.gap_m);
+          }
+        }
+      }
       if (!displaced && plan.key.startsWith("soup-kettle/reseat-kettle/")) {
         // The last loaded pose must already bear on the grate before the hands let go.
         expect(plan.held).toBe(true);
@@ -790,6 +800,8 @@ for (
       expect(r.strokes).toBeGreaterThanOrEqual(7);
       expect(r.kettleGripSamples).toBeGreaterThan(100);
       expect(r.kettleBilateralGripSamples).toBe(r.kettleGripSamples);
+      // Half a millimetre to spare: a stance off by a tenth of one must not decide whether the hand closes.
+      expect(closestCornerM).toBeGreaterThan(contacts.world.skin + .0005);
       expect(r.kettleLostGripSteps).toBe(0);
       expect(contacts.grasp.faults().filter((a) => a.enforced || a.prop === "stockpot-soup")).toHaveLength(0);
       expect(r.peakKettleGripErrorM).toBeLessThan(.022);
@@ -1027,7 +1039,7 @@ test("unverified or lost bilateral crossbar contact refuses stockpot-soup mount,
   const potPose = kitchenLocalPoseFromThreeMatrix(stripped.potMesh.matrixWorld);
   const root = { x: 14.05747, y: 8.14973, yaw: 0 };
   const seatL = { x: potPose.p[0] - 0.01481, y: potPose.p[1] + 0.18185, z: potPose.p[2] + 0.20654 };
-  const seatR = { x: potPose.p[0] - 0.02124, y: potPose.p[1] - 0.18265, z: potPose.p[2] + 0.21000 };
+  const seatR = { x: potPose.p[0] - 0.01481, y: potPose.p[1] - 0.18265, z: potPose.p[2] + 0.21000 };
   const crewStripped = new KitchenStaffCrew(rig);
   crewStripped.dispatch({
     staff_id: "chef-prep",

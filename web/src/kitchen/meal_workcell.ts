@@ -3184,7 +3184,9 @@ export class MealWorkcell {
           yaw = dock.yaw - Math.PI / 2;
         }
       }
-      if (tool && near && priorDock && clearsLadle(priorDock) && Math.hypot(priorDock[0] - point[0], priorDock[1] - point[1]) < 0.04) {
+      // The soup pot clears the forearm by a centimetre at full tilt, with the feet where that step of the tilt wants them.
+      const exact = tool && "exactStance" in tool && tool.exactStance;
+      if (tool && near && priorDock && !exact && clearsLadle(priorDock) && Math.hypot(priorDock[0] - point[0], priorDock[1] - point[1]) < 0.04) {
         point = priorDock;
       }
     }

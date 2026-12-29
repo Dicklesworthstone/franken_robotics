@@ -6,7 +6,15 @@ set -euo pipefail
 # derivation, stored stack origins, trace/run linkages, and before/after
 # refusal store snapshots. Exposed via FROB_SIM_RUN_G1_LIB_ONLY=1 so tests
 # exercise this exact code without duplicating assertions.
-read -r -d '' LEDGER_VERIFY_PY <<'PY' || true
+# Extract from file instead of piping a >16 KiB heredoc (avoids macOS Homebrew
+# GNU bash 5.3 heredoc_write pipe deadlock).
+LEDGER_VERIFY_PY="$(python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27LEDGER_VERIFY_EMBED_PY\x27\n", 1)[1].split("\nLEDGER_VERIFY_EMBED_PY\n", 1)[0] + "\n"
+sys.stdout.write(body)
+' "${BASH_SOURCE[0]}")"
+if false; then : <<'LEDGER_VERIFY_EMBED_PY'
 import hashlib
 import json
 import pathlib
@@ -678,7 +686,8 @@ COMMANDS = {
 if __name__ == "__main__":
     cmd = sys.argv[1]
     COMMANDS[cmd](sys.argv[2:])
-PY
+LEDGER_VERIFY_EMBED_PY
+fi
 
 log_call_record() {
   local label="$1" build_class="$2" mode="$3" file="$4" code="$5"

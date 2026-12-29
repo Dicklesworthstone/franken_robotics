@@ -68,7 +68,16 @@ EXPECTED_RECEIPT="sr:$(tr -d '[:space:]' < "${REPO_ROOT}/receipts/HEAD")"
 EXPECTED_LOCK="sl:$(tr -d '[:space:]' < "${REPO_ROOT}/receipts/LOCK_DIGEST")"
 
 # 3. Direct unit & negative-control tests on the unmodified verifier.
-python3 - "${VERIFIER_FILE}" "${SCRATCH}" "${EXPECTED_RECEIPT}" "${EXPECTED_LOCK}" <<'PY'
+# Extract from file instead of piping a >16 KiB heredoc (avoids macOS Homebrew
+# GNU bash 5.3 heredoc_write pipe deadlock).
+python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27SIM_G1_UNIT_PY\x27\n", 1)[1].split("\nSIM_G1_UNIT_PY\n", 1)[0] + "\n"
+sys.argv = [sys.argv[1], *sys.argv[2:]]
+exec(compile(body, sys.argv[0], "exec"), {"__name__": "__main__", "__file__": sys.argv[0]})
+' "${BASH_SOURCE[0]}" "${VERIFIER_FILE}" "${SCRATCH}" "${EXPECTED_RECEIPT}" "${EXPECTED_LOCK}"
+if false; then : <<'SIM_G1_UNIT_PY'
 import importlib.util
 import json
 import pathlib
@@ -540,7 +549,8 @@ diff_m = run_v("diff-snapshots", str(snap_m1), str(snap_m2))
 assert diff_m["unchanged"] is False, diff_m
 assert diff_m["before_meter_rows"] == 2 and diff_m["after_meter_rows"] == 3, diff_m
 print("PY_UNIT_CHECKS_OK")
-PY
+SIM_G1_UNIT_PY
+fi
 pass "isolated_verifier_and_negative_controls"
 
 # 4. Full end-to-end synthetic harness replay of scripts/e2e/sim_run_referee_g1.sh
@@ -548,7 +558,13 @@ pass "isolated_verifier_and_negative_controls"
 #    before/after refusal snapshots, request-key checks, and real frob-e2e lint).
 SYN_BIN_DIR="${SCRATCH}/syn_bins"
 mkdir -p "${SYN_BIN_DIR}"
-cat > "${SYN_BIN_DIR}/syn_frob.py" <<'PY'
+python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27SIM_G1_SYN_FROB_PY\x27\n", 1)[1].split("\nSIM_G1_SYN_FROB_PY\n", 1)[0] + "\n"
+pathlib.Path(sys.argv[2]).write_text(body, encoding="utf-8")
+' "${BASH_SOURCE[0]}" "${SYN_BIN_DIR}/syn_frob.py"
+if false; then : <<'SIM_G1_SYN_FROB_PY'
 #!/usr/bin/env python3
 import importlib.util
 import json
@@ -844,7 +860,8 @@ put_row(db, "meta", "envelope_meter/1/worlds_stepped", seq * 960)
 db.commit()
 db.close()
 emit({"ok": True, "evidence": dict(ev_base), "result": result}, 2 if perturbed else 0)
-PY
+SIM_G1_SYN_FROB_PY
+fi
 chmod +x "${SYN_BIN_DIR}/syn_frob.py"
 
 # Preserve env vars through `env -i FROB_STORE=...` inside sim_run_referee_g1.sh by baking constants into wrappers.

@@ -13,7 +13,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
-python3 - "${SCRIPT_DIR}" <<'PY'
+# Invoke embedded Python via file read instead of a >16 KiB heredoc pipe
+# (avoids macOS Homebrew GNU bash 5.3 heredoc_write pipe deadlock).
+python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27DESIGN_CANON_SELFTEST_PY\x27\n", 1)[1].split("\nDESIGN_CANON_SELFTEST_PY\n", 1)[0] + "\n"
+sys.argv = [sys.argv[1], *sys.argv[2:]]
+exec(compile(body, sys.argv[0], "exec"), {"__name__": "__main__", "__file__": sys.argv[0]})
+' "${BASH_SOURCE[0]}" "${SCRIPT_DIR}"
+exit $?
+if false; then : <<'DESIGN_CANON_SELFTEST_PY'
 from fractions import Fraction
 import json
 import sys
@@ -364,4 +374,5 @@ with tempfile.TemporaryDirectory(prefix="design_canon_regen_") as td:
     assert (out / "manifest.toml").read_bytes() == orig_manifest
 
 print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON, key order, and atomic regenerate)")
-PY
+DESIGN_CANON_SELFTEST_PY
+fi

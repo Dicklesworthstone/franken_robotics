@@ -1379,7 +1379,26 @@ frob_envelope_selftest() {
     fi
   fi
 
-  python3 - "$_fes_scripts_dir" "$_fes_e2e_dir" "$_fes_skip_delete" <<'PY'
+  _fes_self="${_fes_repo_root}/scripts/lib/envelope.sh"
+  if [ ! -f "$_fes_self" ] && [ -f "$0" ]; then
+    _fes_self="$0"
+  fi
+  if [ ! -f "$_fes_self" ]; then
+    printf 'frob_envelope_selftest: cannot locate scripts/lib/envelope.sh under %s\n' "$_fes_repo_root" >&2
+    return 2
+  fi
+
+  # Extract embedded Python from file instead of piping a >16 KiB heredoc
+  # (avoids macOS Homebrew GNU bash 5.3 heredoc_write pipe deadlock).
+  python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27FROB_ENVELOPE_SELFTEST_PY\x27\n", 1)[1].split("\nFROB_ENVELOPE_SELFTEST_PY\n", 1)[0] + "\n"
+sys.argv = [sys.argv[1], *sys.argv[2:]]
+exec(compile(body, sys.argv[0], "exec"), {"__name__": "__main__", "__file__": sys.argv[0]})
+' "$_fes_self" "$_fes_scripts_dir" "$_fes_e2e_dir" "$_fes_skip_delete"
+  return $?
+  if false; then : <<'FROB_ENVELOPE_SELFTEST_PY'
 import os
 import re
 import shlex
@@ -2068,7 +2087,8 @@ for path, lineno, rule, detail in sorted(set(findings)):
     print(f"{path}:{lineno}: {rule}: {detail}")
 
 sys.exit(1 if findings else 0)
-PY
+FROB_ENVELOPE_SELFTEST_PY
+  fi
 }
 
 _frob_envelope_cli() {

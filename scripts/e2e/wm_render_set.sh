@@ -72,7 +72,15 @@ mkdir -p "${WORK}" "${PLAN_DIR_A}" "${PLAN_DIR_B}" "${FRAMES_DIR}" "${OUT_DIR}"
 # Pure-stdlib Python helper written to scratch (zero third-party deps, zero deletes)
 # ---------------------------------------------------------------------------
 HELPER_PY="${E2E_WORK_DIR}/wm12_helper.py"
-cat > "${HELPER_PY}" <<'PY'
+# Extract embedded Python from file instead of piping a >16 KiB heredoc
+# (avoids macOS Homebrew GNU bash 5.3 heredoc_write pipe deadlock).
+python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27WM12_HELPER_PY\x27\n", 1)[1].split("\nWM12_HELPER_PY\n", 1)[0] + "\n"
+pathlib.Path(sys.argv[2]).write_text(body, encoding="utf-8")
+' "${BASH_SOURCE[0]}" "${HELPER_PY}"
+if false; then : <<'WM12_HELPER_PY'
 import json
 import math
 import os
@@ -826,7 +834,8 @@ elif cmd == "prepare-consumers":
     prepare_downstream_consumers(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
 else:
     raise SystemExit(f"unknown helper command: {cmd}")
-PY
+WM12_HELPER_PY
+fi
 
 # ---------------------------------------------------------------------------
 # Step 1: plan (always run first so planted lanes also have real plan.json + capture dirs)

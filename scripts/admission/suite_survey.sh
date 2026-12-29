@@ -140,7 +140,16 @@ export FROB_SURVEY_BASELINE_EXPLICIT="$BASELINE_EXPLICIT"
 export FROB_SURVEY_DATE="$DATE_OVERRIDE"
 export FROB_SURVEY_DERIVE_ONLY="$DERIVE_CHECK"
 
-python3 - <<'PY'
+# Extract embedded Python from file instead of piping a >16 KiB heredoc
+# (avoids macOS Homebrew GNU bash 5.3 heredoc_write pipe deadlock).
+exec python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27SUITE_SURVEY_PY\x27\n", 1)[1].split("\nSUITE_SURVEY_PY\n", 1)[0] + "\n"
+sys.argv = [sys.argv[1]]
+exec(compile(body, sys.argv[0], "exec"), {"__name__": "__main__", "__file__": sys.argv[0]})
+' "${BASH_SOURCE[0]}"
+if false; then : <<'SUITE_SURVEY_PY'
 import datetime
 import glob
 import json
@@ -985,4 +994,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-PY
+SUITE_SURVEY_PY
+fi

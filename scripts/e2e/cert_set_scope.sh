@@ -30,7 +30,15 @@ source "${SCRIPT_DIR}/lib.sh"
 
 _write_helper_py() {
   local dest="$1"
-  cat > "${dest}" <<'PY'
+  # Extract embedded Python from file instead of piping a >16 KiB heredoc
+  # (avoids macOS Homebrew GNU bash 5.3 heredoc_write pipe deadlock).
+  python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27CERT_SET_SCOPE_HELPER_PY\x27\n", 1)[1].split("\nCERT_SET_SCOPE_HELPER_PY\n", 1)[0] + "\n"
+pathlib.Path(sys.argv[2]).write_text(body, encoding="utf-8")
+' "${BASH_SOURCE[0]}" "${dest}"
+  if false; then : <<'CERT_SET_SCOPE_HELPER_PY'
 #!/usr/bin/env python3
 """Stdlib-only independent BLAKE3 oracle, fixture generator, and CLI matrix runner
 for frob-cert-set-scope-24ghi (N12-03 / N12-04)."""
@@ -651,7 +659,8 @@ if __name__ == "__main__":
     else:
         print(f"unknown action {action!r}", file=sys.stderr)
         sys.exit(2)
-PY
+CERT_SET_SCOPE_HELPER_PY
+  fi
 }
 
 _resolve_verify_bin() {

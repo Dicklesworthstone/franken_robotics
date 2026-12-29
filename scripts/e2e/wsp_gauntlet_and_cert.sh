@@ -89,7 +89,15 @@ e2e_assert_file "frob_verify_bin_exists" "${VERIFY_BIN}"
 # offline transcript bundles.
 # ---------------------------------------------------------------------------
 HELPER_PY="${E2E_WORK_DIR}/wsp04_helper.py"
-cat > "${HELPER_PY}" <<'PY'
+# Extract embedded Python from file instead of piping a >16 KiB heredoc
+# (avoids macOS Homebrew GNU bash 5.3 heredoc_write pipe deadlock).
+python3 -B -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+body = src.split(": <<\x27WSP04_HELPER_PY\x27\n", 1)[1].split("\nWSP04_HELPER_PY\n", 1)[0] + "\n"
+pathlib.Path(sys.argv[2]).write_text(body, encoding="utf-8")
+' "${BASH_SOURCE[0]}" "${HELPER_PY}"
+if false; then : <<'WSP04_HELPER_PY'
 import json, struct, sys
 from pathlib import Path
 
@@ -618,7 +626,8 @@ elif cmd == "durable_suite":
     )
 else:
     raise SystemExit(f"unknown helper command: {cmd}")
-PY
+WSP04_HELPER_PY
+fi
 
 python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" setup "${WORK}"
 

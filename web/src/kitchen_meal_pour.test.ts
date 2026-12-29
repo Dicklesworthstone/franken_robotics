@@ -663,6 +663,32 @@ test("P50 tick-8 frictionless benchmark, 48-ray squeeze bounds, and finite soft-
   expect(pastGive.reason).toBe("past-give");
 });
 
+test("a carried tray's equilibrium closes to rounding, not to the nanonewton a long solve collects",()=>{
+  // One step of the G1's two-hand tray carry at 32 Hz (seed 9). The tableau's own rounding left 1.15 nN of its 33 N
+  // unbalanced, more than the shift's audit accepts of a balanced load.
+  const padContacts:WrenchPadContact[]=[
+    {hand:"R",link:"index_02_R",point:[9.753040685639395,12.870086061291572,1.1532512012926752],normalIntoTray:[-0.55824720694853,0.534492717885653,0.6345688224782028],gapM:-0.00021628610699302774},
+    {hand:"R",link:"index_03_R",point:[9.751156964153287,12.870942295046078,1.1524541706142943],normalIntoTray:[-0.3445413657056973,0.4442435863563526,0.8270059753707338],gapM:-0.0014425513173258301},
+    {hand:"R",link:"thumb_02_R",point:[9.74453554678852,12.878478697716787,1.1648479041758257],normalIntoTray:[0.43052053620772385,-0.4661386899439909,-0.7728950702655011],gapM:-0.0014122212072315444},
+    {hand:"R",link:"thumb_03_R",point:[9.745856706240884,12.87879136286103,1.1654049740106023],normalIntoTray:[0.3905966150130405,-0.5036884364502573,-0.7705402282338345],gapM:-0.001268715963625946},
+    {hand:"L",link:"index_02_L",point:[9.731461677042411,13.291945003537815,1.1559983331950416],normalIntoTray:[-0.8395344285115223,-0.35366392634444405,0.4124363836356626],gapM:-0.00021204344197805385},
+    {hand:"L",link:"index_03_L",point:[9.729058519423607,13.291251950841367,1.1535569459892554],normalIntoTray:[-0.6108154763269082,-0.47366798113200376,0.6344628417250802],gapM:-0.0013906493831546476},
+    {hand:"L",link:"thumb_02_L",point:[9.718607930897608,13.284468232467697,1.1634105931423138],normalIntoTray:[0.7326281766173018,0.4918211876132062,-0.4704974752760561],gapM:-0.0014065214312113323},
+    {hand:"L",link:"thumb_03_L",point:[9.719441648577362,13.28377061691322,1.1639350443167582],normalIntoTray:[0.6130805876631552,0.4754220344229061,-0.6309564820300885],gapM:-0.0012601741426793987},
+  ];
+  const carry=solveGraspWrench({
+    dynamics:{massKg:3.3348235712155527,comKitchen:[9.73480658936224,13.080774174956794,1.0512839149356732],
+      inertiaWorld:[0.027485183916850696,0.008963506275100806,0.030677684906055207,0.000496333892438756,-0.0006542074228080021,0.0010614714915638589],
+      linearAccelKitchen:[7.275957614183426e-12,1.8189894035458565e-12,0],angularVelKitchen:[0,0,0],angularAccelKitchen:[0,0,0]},
+    rollerSupports:[],rearPadSupports:[],padContacts,
+    wrists:{R:[9.642060488995789,12.859182774059624,1.1242496720142874],L:[9.640011797471848,13.354909412637987,1.1252991427237575]},freeCarry:true,
+  });
+  expect(carry.feasible).toBe(true);
+  expect(carry.mode).toBe("two-hand");
+  expect(carry.forceResidualN).toBeLessThan(1e-12);
+  expect(carry.momentResidualNm).toBeLessThan(1e-12);
+});
+
 test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves mass with zero faults at %i Hz (frob-de1sr)",
   hz=>checkCookPour("p50",hz),25000);
 test.each([30,32] as const)("P05 warm-start two-hand wrench-gated pour conserves mass with zero faults at %i Hz",

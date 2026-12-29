@@ -574,11 +574,19 @@ export function solveLinearProgram(
   }
   if (!runSimplex(artStart, 4000)) return null;
 
+  const values = new Float64Array(m);
+  for (let i = 0; i < m; i++) values[i] = T[i * width + rhsCol]!;
+  // Every pivot adds its rounding to the tableau, and a long solve can miss the equilibrium by a nanonewton. Correct
+  // such a basis once against the rows as they were given.
+  const drift = aEq.reduce((worst, row, i) => Math.max(worst, Math.abs(bEq[i]! -
+    basis.reduce((sum, col, k) => col < n ? sum + row[col]! * values[k]! : sum, 0))), 0);
+  if (drift > REFINE_ABOVE && basis.every(col => col < artStart)) refineBasis(values, basis, n, aEq, bEq, aLe, bLe);
+
   const x = new Float64Array(n);
   for (let i = 0; i < m; i++) {
     const bCol = basis[i]!;
     if (bCol < n) {
-      const val = T[i * width + rhsCol]!;
+      const val = values[i]!;
       if (!Number.isFinite(val)) return null;
       x[bCol] = Math.max(0, val);
     }
@@ -600,6 +608,54 @@ export function solveLinearProgram(
   for (let j = 0; j < n; j++) objective += c[j]! * x[j]!;
   if (!Number.isFinite(objective)) return null;
   return { x, objective };
+}
+
+/** Largest miss in an equality row a linear program is returned with uncorrected [the row's unit]. */
+const REFINE_ABOVE = 1e-11;
+
+/** One Newton step on `B x = b` for the simplex's final basis, whose columns are the given ones and the inequalities'
+ * slacks. A slack has one entry, in its own row, so only the rows without a basic slack are solved, for the given columns
+ * of the basis; each basic slack then takes up what its row is short of. A basis too close to singular, or a step that
+ * would leave the feasible set, changes nothing. */
+function refineBasis(x: Float64Array, basis: Int32Array, n: number, aEq: readonly (readonly number[])[], bEq: readonly number[],
+  aLe: readonly (readonly number[])[], bLe: readonly number[]) {
+  const given: number[] = [], slackOf = new Map<number, number>();
+  basis.forEach((col, k) => { if (col < n) given.push(k); else slackOf.set(col - n, k); });
+  /** What inequality `le` (an equality below 0) is short of its right-hand side. */
+  const short = (le: number) => {
+    const row = le < 0 ? aEq[le + aEq.length]! : aLe[le]!, slack = slackOf.get(le);
+    let left = le < 0 ? bEq[le + aEq.length]! : bLe[le]!;
+    for (const k of given) left -= row[basis[k]!]! * x[k]!;
+    return slack === undefined ? left : left - x[slack]!;
+  };
+  const tight: number[] = [];
+  for (let le = -aEq.length; le < aLe.length; le++) if (!slackOf.has(le)) tight.push(le);
+  const m = tight.length, w = m + 1, M = new Float64Array(m * w);
+  if (m !== given.length) return;
+  tight.forEach((le, r) => {
+    const row = le < 0 ? aEq[le + aEq.length]! : aLe[le]!;
+    given.forEach((k, c) => { M[r * w + c] = row[basis[k]!]!; });
+    M[r * w + m] = short(le);
+  });
+  for (let k = 0; k < m; k++) {
+    let pivot = k;
+    for (let i = k + 1; i < m; i++) if (Math.abs(M[i * w + k]!) > Math.abs(M[pivot * w + k]!)) pivot = i;
+    if (Math.abs(M[pivot * w + k]!) < 1e-9) return;
+    if (pivot !== k) for (let j = k; j < w; j++) [M[k * w + j], M[pivot * w + j]] = [M[pivot * w + j]!, M[k * w + j]!];
+    for (let i = k + 1; i < m; i++) {
+      const f = M[i * w + k]! / M[k * w + k]!;
+      if (f !== 0) for (let j = k; j < w; j++) M[i * w + j]! -= f * M[k * w + j]!;
+    }
+  }
+  const step = new Float64Array(x.length);
+  for (let r = m - 1; r >= 0; r--) {
+    let v = M[r * w + m]!;
+    for (let c = r + 1; c < m; c++) v -= M[r * w + c]! * step[given[c]!]!;
+    step[given[r]!] = v / M[r * w + r]!;
+  }
+  for (const [le, slack] of slackOf) step[slack] = given.reduce((left, k) => left - aLe[le]![basis[k]!]! * step[k]!, short(le));
+  if (step.some((v, k) => !(x[k]! + v >= -1e-12))) return;
+  for (let k = 0; k < x.length; k++) x[k]! += step[k]!;
 }
 
 /* ---------- Polyhedral Cone & Grasp Wrench Solver ---------- */

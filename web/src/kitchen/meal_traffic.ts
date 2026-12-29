@@ -23,7 +23,8 @@ import {transformPoint, type FrameResolution, type RigidPose, type SolidShape, t
  * every motion still goes through the contacts layer.
  */
 
-export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing" | "manual";
+/** `down`: lying on the floor, a fallen robot or what it dropped. */
+export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing" | "manual" | "down";
 export type TrafficState = "go" | "detour" | "yield" | "make-way" | "queue" | "hold" | "blocked";
 
 export interface TrafficAgent {
@@ -499,7 +500,7 @@ interface Track {
   noRoute?: boolean;
 }
 
-const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing" || a.activity === "manual";
+const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing" || a.activity === "manual" || a.activity === "down";
 const workingCook = (a: TrafficAgent) => a.kind === "person" && a.activity === "working";
 const loadClass = (a: TrafficAgent) => ((a.carrying_kg ?? 0) >= HEAVY_DUAL_HAND_THRESHOLD_KG ? 2 : (a.carrying_kg ?? 0) > 0 ? 1 : 0);
 
@@ -897,7 +898,7 @@ export class MealTraffic {
 
   /** Is `t` a cook who keeps their path past the robot `o` (`cooksKeepPath`)? */
   private keepsPath(t: Track, o: Track | undefined) {
-    return Boolean(this.options.cooksKeepPath) && t.agent.kind === "person" && o?.agent.kind === "robot";
+    return Boolean(this.options.cooksKeepPath) && t.agent.kind === "person" && o?.agent.kind === "robot" && o.agent.activity !== "down";
   }
 
   /** The nearest robot in the way of a cook who keeps their path steps aside, off the measured contact if they touch.
@@ -1113,7 +1114,8 @@ export class MealTraffic {
         // When the pan would swing into steel, ask the idle peer to move
         // off the fitted aisle before attempting a turn around them.
         const radius = t.agent.loadedTurnM;
-        const fits = !radius || around?.route.every((p, i, route) =>
+        // Nobody can ask what lies on the floor to move: with a load the tight way round has to do.
+        const fits = !radius || other.agent.activity === "down" || around?.route.every((p, i, route) =>
           this.walk.clear(route[i - 1] ?? t.agent.position, p, {halfX: radius, halfY: radius}));
         if (around && fits && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
           // A peer can occupy the workcell's wide aisle while the original
@@ -1126,6 +1128,7 @@ export class MealTraffic {
           const detour = Boolean(t.dispatchedRoute) ||
             t.plan?.state === "detour" ||
             (Boolean(t.agent.loadedTurnM) && hasBend) ||
+            other.agent.activity === "down" && hasBend ||
             other.agent.activity === "idle" &&
             (t.agent.kind === "person" && other.agent.kind === "robot" && hasBend ||
               t.agent.kind === "robot" && (other.agent.kind === "person" ||

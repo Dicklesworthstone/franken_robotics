@@ -205,6 +205,20 @@ function atSoupPot(a: MealAssignment | undefined) {
 function isBilateralProduce(a: MealAssignment | undefined) {
   return a?.id === "load-veg" || a?.id === "return-veg-tray";
 }
+/** How high the arm-dog raises a load it walks with in FrankenSim's world [m]. There its body rides at 0.36-0.37 m,
+ * 8 cm lower than it stands at the shelf, and at 0.36 m out its arm ends 0.95 m above it. Raised to 1.35 m, the vegetable
+ * tray was out of the arm's reach from the first steps on: the arm froze there and never lowered it into the sink. */
+const DOG_CARRY_MAX_M = 1.25;
+/** How far from the middle of the vegetable tray the arm-dog stands in FrankenSim's world to lift and to set it down [m].
+ * At 0.81 m, where its other loads are taken, the tray's 2.2 kg held its shoulder at its 30 N·m limit from the first
+ * moment of the lift, the arm sank and the tray stayed against its shelf; at 0.66 m its hand strikes the tray as it
+ * reaches in. */
+const DOG_TRAY_REACH_M = .70;
+/** A robot that has lain on the floor this long without a break counts as down, and the crew takes over its job [s]. */
+const DOWN_AFTER_S = 5;
+/** How far the crew keeps off the drawn body of a robot that lies on the floor [m]. The drawn arm trails the physical
+ * one, whose hand has lain 7 cm outside the drawing's outline. */
+const LYING_MARGIN_M = .1;
 const PRODUCE_CARRY_WALK_ACCEL_M_S2 = 0.50;
 // Physically bounded stop-step deceleration for a 3.3 kg tray suspended ~99 mm below two
 // 17.5 mm pinch knobs: stays well below the static+dynamic friction-couple ceiling.
@@ -363,6 +377,11 @@ export class MealWorkcell {
   private at = new Vector3();
   private readonly toolAttitude = new Quaternion();
   private producePinch?: {worker: string; hand: number; inTray: Quaternion};
+  /** How long each robot has lain on the floor without a break [s]. */
+  private readonly fallenS = new Map<string, number>();
+  /** Robots on the floor that somebody found no way round: the crew passes them without the usual margin. */
+  private readonly passedClose = new Set<string>();
+  private readonly outlines = new Map<string, {atS: number; points: FloorPoint[]}>();
   private produceExit?: {worker: string; attitude: Quaternion; pitch?: number; cap?: Vector3; retreat?: Vector3};
   private blade = { belly: new Vector3(), heel: new Vector3(), tip: new Vector3() };
   private cuttingWorker?: string;
@@ -499,6 +518,9 @@ export class MealWorkcell {
     this.givingWay.clear();
     this.withdrawals.clear();
     this.releasing.clear();
+    this.fallenS.clear();
+    this.passedClose.clear();
+    this.outlines.clear();
     this.blockedPickups.clear();
     this.crew = new KitchenStaffCrew(this.rigs);
     this.batch = typeof opening === "string" ? new KitchenMealService(this.stations, this.lab, mode, menu, opening) : opening;
@@ -687,7 +709,7 @@ export class MealWorkcell {
           id: robot.id,
           role,
           archetype: robot.archetype_id,
-          available: !this.releasing.has(robot.id),
+          available: !this.releasing.has(robot.id) && !this.batch?.down.has(robot.id),
           tool: role === "mobile-arm" ? "button-pad" : workToolForArchetype(robot.archetype_id),
           supportedDelivery: release && this.ready.get(robot.id) && release.object === this.batch?.cargo(release.job)
             ? release.job : undefined,
@@ -710,6 +732,7 @@ export class MealWorkcell {
     this.trafficSeconds += dt;
     if (!this.traffic || this.trafficSeconds < 0.16) return;
     const activity = (id: string, point: FloorPoint): TrafficActivity => {
+      if (this.fallenS.has(id)) return "down";
       if (this.manualDispatches.has(id)) return "manual";
       const withdrawal = this.withdrawals.get(id);
       if (this.releasing.get(id)?.target || withdrawal && !withdrawal.cleared) return "withdrawing";
@@ -759,6 +782,11 @@ export class MealWorkcell {
       const spec = ARCHETYPE_CATALOG[robot.archetype_id];
       if (!spec) continue;
       const { x, y, yaw } = robot.pose_blender_m, cs = Math.cos(yaw), sn = Math.sin(yaw);
+      const lying = this.fallenS.has(robot.id) ? this.outline(robot.id, () => this.lyingFootprint(robot.id)) : [];
+      if (lying.length) {
+        agents.push(addWork({id: robot.id, kind: "robot", position: [x, y], yaw, footprint: lying, activity: "down"}));
+        continue;
+      }
       const footprint: FloorPoint[] = [];
       for (const f of [-spec.hull_half_len_m, spec.hull_half_len_m]) {
         for (const l of [-spec.hull_half_wid_m, spec.hull_half_wid_m]) {
@@ -781,8 +809,78 @@ export class MealWorkcell {
         }),
       );
     }
+    // The tray a robot fell with lies in the way as well, unless it came to rest on a counter.
+    const footprint = this.outline("produce-spoiled", () => {
+      const solids = this.contacts.world.fixtureSolids("vessel:produce-spoiled");
+      return Math.min(...solids.map(s => s.aabb[2]!)) < .3 ? solidsFootprint(solids.map(s => ({shape: s.solid, pose: null}))) : [];
+    });
+    if (footprint.length) {
+      const [x, y] = footprint.reduce(([sx, sy], [px, py]) => [sx + px / footprint.length, sy + py / footprint.length], [0, 0]);
+      agents.push({id: "produce-spoiled", kind: "robot", position: [x!, y!], yaw: 0, footprint, activity: "down"});
+    }
     this.traffic.observe(this.trafficSeconds, agents, trafficBlockers(this.contacts.last, this.contacts.doorIds));
+    b.blockedBy.clear();
+    const [lying] = this.fallenS.keys();
+    for (const {id, waitFor, reason} of lying === undefined ? [] : this.traffic.snapshot().agents) {
+      const by = waitFor ?? (reason === "no route" ? lying : undefined);
+      if (by !== undefined && b.assignments.has(id) && (this.fallenS.has(by) || by === "produce-spoiled")) {
+        b.blockedBy.set(id, by);
+        this.passedClose.add(by);
+      }
+    }
     this.trafficSeconds = 0;
+  }
+  /** What lies on the floor hardly moves: its outline is measured once a second. */
+  private outline(id: string, measure: () => FloorPoint[]) {
+    const now = this.batch!.elapsedS, last = this.outlines.get(id);
+    if (last && now >= last.atS && now - last.atS < 1) return last.points;
+    const points = convexHull(measure());
+    this.outlines.set(id, {atS: now, points});
+    return points;
+  }
+  /** The floor under a robot that lies there: every solid of its posed body, not the outline it has when it stands. */
+  private lyingFootprint(id: string): FloorPoint[] {
+    const world = this.contacts.world, pose = world.committedPose(id);
+    if (!pose) return [];
+    const margin = this.passedClose.has(id) ? 0 : LYING_MARGIN_M;
+    return solidsFootprint(world.agentSolids(id).map(({solid, link}) => ({shape: solid, pose: pose.links[link] ?? pose.root})))
+      .flatMap(([x, y]) => [-margin, margin].flatMap(dx => [-margin, margin].map((dy): FloorPoint => [x + dx, y + dy])));
+  }
+  /** The top of the highest fixture under a point, or the floor. */
+  private supportBelow(x: number, y: number, z: number) {
+    const world = this.contacts.world;
+    let top = 0;
+    for (const id of world.fixtureIds()) {
+      if (id.startsWith("vessel:produce")) continue;
+      for (const {aabb} of world.fixtureSolids(id)) {
+        if (x >= aabb[0]! && x <= aabb[3]! && y >= aabb[1]! && y <= aabb[4]! && aabb[5]! <= z) top = Math.max(top, aabb[5]!);
+      }
+    }
+    return top;
+  }
+  /** Hand the job of a robot that is down to the rest of the crew. Nobody lifts it: it stays an obstacle where it lies,
+   * and it may work again once it stands. */
+  private relieveFallen(b: KitchenMealService, dt: number, packet: FleetPacket) {
+    const world = this.options.controller.worldPhysics;
+    if (!world) return;
+    for (const {id} of packet.robots) {
+      if (!world.read(id)?.fallen) {
+        this.fallenS.delete(id);
+        this.passedClose.delete(id);
+        b.down.delete(id);
+        continue;
+      }
+      const lying = (this.fallenS.get(id) ?? 0) + dt;
+      this.fallenS.set(id, lying);
+      if (lying < DOWN_AFTER_S) continue;
+      // A hand that was letting go of something is on the floor now. The next worker may use that station.
+      const release = this.releasing.get(id);
+      if (release) release.clearOfStation = true;
+      const taken = b.takeOver(id);
+      if (!taken) continue;
+      if (taken.lost === "produce") this.props.spoilProduce((x, y, z) => this.supportBelow(x, y, z));
+      this.bodyChanged(id);
+    }
   }
   private sinkPickup(a: MealAssignment | undefined) {
     return a?.station === "sink" && a.phase === "collect" && Boolean(this.batch?.cargo(a.id));
@@ -1323,6 +1421,7 @@ export class MealWorkcell {
       // Back out on the same rail before raising the pan under the next shelf.
       if (cargo !== "side-pan" || lot.at !== "combi" && lot.at !== "warmer") {
         carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
+        if (worker.role === "arm-dog" && this.options.controller.worldPhysics) carry.y = Math.min(carry.y, DOG_CARRY_MAX_M);
       }
       // The P05 cook's tucked left hand sits below the cooler tray's final lift.
       // Back out with the shelf grip, as at the sink, before bringing the tray in.
@@ -3008,6 +3107,8 @@ export class MealWorkcell {
         ? 0.50
         : alignDry && assignment.phase === "collect"
         ? 0.45
+        : worker.role === "arm-dog" && assignment.id === "produce" && ctrl.worldPhysics
+        ? DOG_TRAY_REACH_M + armDogShoulderDelta
         : worker.role === "arm-dog"
         ? (hotLine && assignment.phase === "deliver" ? 0.84 : hotLine ? 0.65 : 0.81) + armDogShoulderDelta
         : worker.role === "cook"
@@ -3387,6 +3488,14 @@ export class MealWorkcell {
         trafficVia = [];
       }
     }
+    // A cook's next command replaces her whole walk, so a corner she has already turned would send her back to it.
+    const walk = cook && trafficVia.length ? this.crew.walkAhead(worker.id) : undefined;
+    if (walk && Math.hypot(walk.goal.x - point[0], walk.goal.y - point[1]) < 1e-4 &&
+        this.routes.get(worker.id)?.endsWith("/" + (traffic?.revision ?? 0))) {
+      const next = walk.ahead[0], from = next ? trafficVia.findIndex(p => Math.hypot(next.x - p[0], next.y - p[1]) < 1e-5) : -1;
+      if (from >= 0) trafficVia = trafficVia.slice(from);
+      else if (walk.ahead.length <= 1) trafficVia = [];
+    }
     let passApproach: FloorPoint[] | undefined;
     if (passTurn) {
       // Turn between the two table rows before advancing toward the pass. Allow the apron
@@ -3541,8 +3650,11 @@ export class MealWorkcell {
       this.claimedTarget.set(worker.id, target);
       // A replacement cook reaches past the same paddle even if the
       // previous carrier never gripped the tray or recorded an exit pose.
+      // The arm-dog seats the tray a few mm off its place too, and in two of eight shifts the ring finger met the paddle.
+      const seatedByRobot = ctrl.worldPhysics && (this.produceExit?.retreat ||
+        ctrl.robots.some(r => r.archetype_id === "quad-arm" && b.history.some(h => h.id === "produce" && h.worker === r.id)));
       const aroundPaddle = washedPanPickup && cook?.preset === "p50" &&
-        (b.pickupHandoffs.some(h => h.job === "board") || (this.produceExit?.retreat && ctrl.worldPhysics));
+        (b.pickupHandoffs.some(h => h.job === "board") || seatedByRobot);
       if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) &&
           !takesRaisedCaddyBail(worker.archetype, assignment) &&
           stage.step < (priorExit ? 7 : washedTray ? 4 : 3)) {
@@ -3605,7 +3717,7 @@ export class MealWorkcell {
         // descent drives a finger into the steel before the thumb can seat.
         const id = b.cargo(assignment.id)!;
         const tray = this.props.cargo.get(id)!;
-        // The P95 thumb needs a level approach. When Optimus seated the tray
+        // The P95 thumb needs a level approach. When a robot seated the tray
         // at the jets, keep the P50 rising stroke but pass the ring finger
         // about 10 mm farther from the paddle at the last 32 mm waypoint.
         // Once past the paddle, straighten the P50 approach between the
@@ -4228,6 +4340,7 @@ export class MealWorkcell {
         this.traffic?.forget(cook.staff_id);
       }
     }
+    this.relieveFallen(b, dt, packet);
     const members = this.workers(packet);
     this.observeTraffic(dt, packet);
     this.clearBlockedPickups(b, members, packet, dt);
@@ -4903,7 +5016,10 @@ export class MealWorkcell {
           const stance = withdraw.drainboardStance;
           if (stance && stance.recenter === undefined) stance.recenter = Math.hypot(delta.x, delta.z) > .008;
           const sinkTray = stance?.recenter;
-          const overhead = caddyEntry ? 0.030 : a.station === "board" || a.station === "sink" ? 0.16 :
+          // In the world the arm-dog's arm ends 13 cm above the tray's seat in the sink: 10 cm clears the 5 cm rim
+          // within its reach.
+          const overhead = caddyEntry ? 0.030 : r.archetype_id === "quad-arm" && a.station === "sink" && this.options.controller.worldPhysics ? 0.10 :
+            a.station === "board" || a.station === "sink" ? 0.16 :
             r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta"
               ? (!withdraw?.dryLifted && r.joints.world_root ? 0.16 : 0.060)
               : 0.085;
@@ -6088,6 +6204,8 @@ export class MealWorkcell {
       robotOnShiftS: b.robotOnShiftS,
       history: b.history,
       pickupHandoffs: b.pickupHandoffs,
+      takeovers: b.takeovers,
+      down: [...b.down],
     };
   }
   get running() {

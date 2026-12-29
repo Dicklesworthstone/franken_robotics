@@ -512,6 +512,14 @@ export class KitchenMealService {
   private interrupted = new Map<JobId, number>();
   private blockedCarriers = new Map<JobId, Set<string>>();
   readonly pickupHandoffs: { job: JobId; worker: string; fixture: string; atS: number }[] = [];
+  /** Workers that are down: they get no job until they stand again. */
+  readonly down = new Set<string>();
+  /** Workers that cannot go on with their job because of what lies on the floor, and what that is. */
+  readonly blockedBy = new Map<string, string>();
+  /** Jobs the crew took over from a worker that was down, and the food that went to the floor with it. */
+  readonly takeovers: { job: JobId; worker: string; atS: number; lost?: Cargo; lostKg: number }[] = [];
+  /** Trays of raw vegetables behind the first one on the cooler's gravity-flow shelf. */
+  spareProduceTrays: number;
   readonly lots: Record<Cargo, MealLot>;
   readonly dishes: ServedDish[] = [];
   private portionCount = { soup: 0, pasta: 0 };
@@ -557,6 +565,7 @@ export class KitchenMealService {
     /** The family bowls: the rendered porcelain dish at room temperature unless a pre-warm is declared. */
     readonly bowlSpec: FamilyBowlSpec = familyBowl(),
   ) {
+    this.spareProduceTrays = startAt === "pass" ? 0 : 1;
     this.side = new LemonBroccoliSide(lab);
     this.cutting = lab.createCarrotCutting();
     this.jobs = menu === "soup-and-broccoli" ? [...soupJobs, ...lemonBroccoliJobs] : soupJobs;
@@ -1315,7 +1324,7 @@ export class KitchenMealService {
       ) continue;
       const [x, y] = this.stations[job.from].approach;
       const refused = this.blockedCarriers.get(id);
-      const eligible = crew.filter((w) => this.eligible(w, job));
+      const eligible = crew.filter((w) => this.eligible(w, job) && !this.down.has(w.id));
       const unblocked = refused && eligible.filter((w) => !refused.has(w.id));
       const capable = unblocked?.length ? unblocked : eligible;
       const since = this.waitingSince.get(id) ?? this.elapsedS;
@@ -1389,6 +1398,33 @@ export class KitchenMealService {
     this.pickupHandoffs.push({ job: assignment.id, worker, fixture, atS: this.elapsedS });
     this.assignments.delete(worker);
     return true;
+  }
+  /** The crew takes over the job of a worker that is down. Vegetables it carried are on the floor: they count as
+   * waste, and the tray behind them in the cooler is fetched, washed and brought to the board instead. Any other load
+   * exists once, so the job stays with the worker, which may still get up with it. */
+  takeOver(id: string) {
+    this.down.add(id);
+    const a = this.assignments.get(id);
+    if (!a) return undefined;
+    const cargo = this.spec(a.id).cargo, lost = cargo && this.lots[cargo].holder === id ? cargo : undefined;
+    if (lost && (lost !== "produce" || this.completed.has("knife") || !this.spareProduceTrays)) return undefined;
+    const taken = { job: a.id, worker: id, atS: this.elapsedS, lost, lostKg: lost ? this.lots[lost].kg : 0 };
+    this.takeovers.push(taken);
+    this.assignments.delete(id);
+    if (!lost) {
+      this.interrupted.set(a.id, a.progress);
+      return taken;
+    }
+    this.spareProduceTrays--;
+    this.lots.produce = { at: "cooler", kg: produceKg, holder: null };
+    this.appliances?.restockProduce();
+    for (const redo of ["produce", "wash", "board"] as const) {
+      this.completed.delete(redo);
+      this.interrupted.delete(redo);
+      this.blockedCarriers.delete(redo);
+      this.waitingSince.delete(redo);
+    }
+    return taken;
   }
   /** Return an unfinished, unheld job to the crew when its worker's body is changed. */
   releaseWorker(id: string) {

@@ -353,12 +353,12 @@ export class ServicePanel {
       : ["soup", "pasta", "broccoli"] as const;
     const served = components.reduce((total, component) => total + batch.portionsServed(component), 0);
     this.progress.max = atPass ? components.length * 25 : batch.jobCount;
-    this.progress.value = atPass ? served : batch.history.length;
+    this.progress.value = atPass ? served : batch.completed.size;
     this.progress.setAttribute("aria-label", atPass ? "Portions served" : "Completed recipe steps");
     const startLabel = atPass ? "From cooked pans" : "From raw storage";
     const counts = atPass
       ? `${served}/${this.progress.max} portions`
-      : `${batch.history.length}/${batch.jobCount} steps`;
+      : `${batch.completed.size}/${batch.jobCount} steps`;
     this.status.textContent = batch.finished
       ? `${startLabel} · Served 25 guests · ${elapsed(batch.elapsedS)}`
       : `${startLabel} · ${counts} · ${elapsed(batch.elapsedS)}`;
@@ -371,7 +371,14 @@ export class ServicePanel {
     }
     for (const w of crew) {
       const a = batch.assignments.get(w.id);
-      if (a) metric(w.id, `${batch.label(a.id)} · ${batch.action(w)}`);
+      if (batch.down.has(w.id)) metric(w.id, a ? `Down with its load · ${batch.label(a.id)}` : "Down · the crew took over");
+      else if (a) {
+        const lies = batch.blockedBy.get(w.id);
+        metric(w.id, `${batch.label(a.id)} · ${lies ? `waits: ${lies === "produce-spoiled" ? "the lost tray" : lies} lies in the way` : batch.action(w)}`);
+      }
+    }
+    for (const t of batch.takeovers) {
+      if (t.lost) metric("Vegetables on the floor", `${t.lostKg.toFixed(2)} kg · second tray from the cooler`);
     }
     if (batch.appliances) {
       const plant = batch.appliances.snapshot(batch);

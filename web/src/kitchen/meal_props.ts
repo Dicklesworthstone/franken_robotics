@@ -37,6 +37,9 @@ const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,rou
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
 const ivory=material(0xe9d5a8), yellow=material(0xe7be65), harvest=material(0xe67a27), celery=material(0x9abe68);
 const brushKnobRadiusM=0.025, brushPinchOffsetM=0.053;
+/** The cooler's shelf holds two vegetable trays one behind the other and rolls the rear one forward. They stand 15 cm
+ * apart: with 18 mm between them Optimus could not draw the first one out. */
+const trayPitchM=0.36,shelfRollMS=0.1;
 const passAlongM={"soup-pan":-0.502,"pasta-pan":-0.150,"side-pan":0.257};
 function part(parent: Object3D, geometry: Mesh["geometry"], mat: MeshStandardMaterial, x:number,y:number,z:number) {
   const mesh=new Mesh(geometry,mat); mesh.position.set(x,y,z); parent.add(mesh); return mesh;
@@ -296,6 +299,9 @@ export class MealProps {
   private fixed:PhysicalProp[]=[];
   private readonly kettleLids=new Map<string,StockpotLid>();
   private deposited=new Map<string,{at:Station;pose:RigidPose}>();
+  private readonly spareTray=new Group();
+  private readonly spoiledTray=new Group();
+  private frontGapM=0;
   private held=new Map<string,RigidPose>();
   private static async vessel(id:string,load:(id:string)=>Promise<Object3D>){
     const asset=await load(id);
@@ -337,10 +343,10 @@ export class MealProps {
     for(const [id,dock] of [["cooler",stations.cooler],["freezer",stations.freezer]] as const){
       const shelf=new Group();
       const halfSpan=id==="cooler"?0.425:0.35;
-      const extension=id==="cooler"?0.060:0;
-      box(shelf,[0.31+extension,0.018,2*halfSpan],bowlSteel,-extension/2,-0.009,0);
+      const extension=id==="cooler"?0.060:0,back=id==="cooler"?0.18:0;
+      box(shelf,[0.31+extension+back,0.018,2*halfSpan],bowlSteel,(back-extension)/2,-0.009,0);
       const shelfHeight=dock.work[2]-(id==="cooler"?0.050:0);
-      for(const x of [-0.12-extension,0.12])for(const z of [-halfSpan+0.04,halfSpan-0.04])
+      for(const x of [-0.12-extension,0.12+back])for(const z of [-halfSpan+0.04,halfSpan-0.04])
         box(shelf,[0.022,shelfHeight,0.022],bowlSteel,x,-shelfHeight/2-0.018,z);
       this.place(shelf,dock,id==="cooler"?-0.09:0,id==="cooler"?-0.035:0.10);
       if(id==="cooler")shelf.position.y-=0.050;
@@ -384,6 +390,11 @@ export class MealProps {
     }
     this.root.add(this.broccoliFinish.root);
     for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
+    for(const [id,mesh] of [["produce-spare",this.spareTray],["produce-spoiled",this.spoiledTray]] as const){
+      mesh.name=id;mesh.visible=false;
+      for(const part of veg.children)if(part!==this.diced)mesh.add(part.clone(true));
+      this.root.add(mesh);this.fixed.push({id,mesh,holder:null});
+    }
     for(const [pot,dock] of [[soupPot,stations.soup],[pastaPot,stations.pasta]] as const){
       this.place(pot,dock,0,0);
       // Each stockpot's origin is its steel base. The general placement clearance would leave it above the grate.
@@ -584,6 +595,24 @@ export class MealProps {
     });
     this.root.add(this.tools.soup.root,this.tools.pasta.root);
   }
+  /** The vegetables a robot fell with drop where it went down, and the next tray takes their place in the recipe. `supportM`
+   * gives the height of what stands under a point (x, y, z of the floor plan). */
+  spoilProduce(supportM:(x:number,y:number,z:number)=>number){
+    const tray=this.cargo.get("produce")!,lost=this.spoiledTray;
+    lost.position.copy(tray.position);lost.quaternion.copy(tray.quaternion);lost.updateMatrixWorld(true);
+    // The hand that held it may have stayed up. Nobody holds it now: it falls flat on what is below its middle.
+    const at=new Box3().setFromObject(lost).getCenter(new Vector3());
+    const side=new Vector3(1,0,0).applyQuaternion(tray.quaternion),end=new Vector3(0,0,1).applyQuaternion(tray.quaternion);
+    lost.rotation.set(0,Math.hypot(side.x,side.z)>.5?Math.atan2(-side.z,side.x):Math.atan2(end.x,end.z),0);
+    lost.position.set(at.x,supportM(at.x,-at.z,at.y)+.004,at.z);
+    lost.visible=true;lost.updateMatrixWorld(true);
+    this.held.delete("produce");this.deposited.delete("produce");
+  }
+  /** How far the rear tray still has to roll to the front of the cooler's shelf. It starts once the first is out of the room. */
+  private shelfGapM(batch:KitchenMealService){
+    const gone=batch.history.find(j=>j.id==="produce")?.atS??batch.takeovers.find(t=>t.lost==="produce")?.atS;
+    return gone===undefined?trayPitchM:Math.max(0,trayPitchM-shelfRollMS*(batch.elapsedS-gone));
+  }
   private place(node:Object3D,dock:MealDock,along:number,across:number){
     const [x,y,z]=dock.work;
     const c=Math.cos(dock.yaw),s=Math.sin(dock.yaw);
@@ -591,6 +620,7 @@ export class MealProps {
     node.rotation.set(0,dock.yaw,0);
   }
   reset(){
+    this.spoiledTray.visible=false;this.frontGapM=0;
     this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.produceCarry.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.rinse.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();
     for(const lid of this.kettleLids.values())lid.reset();
   }
@@ -653,7 +683,7 @@ export class MealProps {
     const cold=at==="cooler"||at==="freezer";
     if(at==="cooler"){
       // Leave a hand's width alongside the GN's rear grip for the whole pull through the door.
-      this.place(node,this.stations.cooler,id==="side-lemons"?-0.440:0,id==="produce"?-0.174:0);
+      this.place(node,this.stations.cooler,id==="side-lemons"?-0.440:0,id==="produce"?this.frontGapM-0.174:0);
       node.position.y-=0.050;return;
     }
     if(at==="soup"||at==="pasta"){
@@ -690,6 +720,10 @@ export class MealProps {
       this.pastaDrain.portion(batch.pastaAtPass?batch.pasta.contentsKg/batch.initialPastaAtPassKg:1-batch.portionsServed("pasta")/25);
     }
     this.whole.visible=!batch.completed.has("knife");this.diced.visible=!this.whole.visible;
+    const gap=this.shelfGapM(batch);
+    this.spareTray.visible=batch.spareProduceTrays>0;
+    this.place(this.spareTray,this.stations.cooler,0,gap-0.174);this.spareTray.position.y-=0.050;
+    this.frontGapM=batch.takeovers.some(t=>t.lost==="produce")?gap:0;
     const load=this.tools.portion(),inSpoon=load?.component,remaining=25-batch.portionsServed("broccoli");
     setBroccoliPanPortions(this.cargo.get("side-pan")!,remaining-(inSpoon==="broccoli"?1:0));
     const greens=Math.round(105*remaining/25)-Math.round(105*(remaining-1)/25);

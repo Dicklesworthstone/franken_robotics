@@ -6,7 +6,7 @@ import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
-import { BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, quadArmFolded, quadTurnToDock,
+import { BIPED_PLACEMENT_RESOLUTION_M, BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, manifestFromKitchenFiles, quadArmFolded, quadTurnToDock,
   retryLoadedHeading, shouldResetLoadedStance, type LoadedHeading, type LoadedStanceReset, type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
 import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
@@ -829,7 +829,7 @@ test("a wet board correction respects the true dock and stops sampling once the 
     for (let i = 0; i < 45; i++) sample(.004374);
     expect(spent.centredS).toBe(0);
     expect(spent.attempts).toBe(2);
-    for (let i = 0; i < 45; i++) sample(.0061);
+    for (let i = 0; i < 30; i++) sample(.0061);
     expect(spent.centredS).toBe(0);
     expect(spent.attempts).toBe(3);
     // Even with all corrections spent, a fresh reach cannot start just
@@ -847,6 +847,9 @@ test("a wet board correction respects the true dock and stops sampling once the 
     // docking, but only a sustained one should start another placement.
     const placed = spent.stance;
     if (!placed) throw new Error("Expected a third corrective placement at the board");
+    // The world takes an aim within 6 mm of the reached stance for the same place. A shift at four ticks of delay stopped
+    // 6.6 mm off, was told to aim 4 mm past the centre, never stepped and never got its reach.
+    expect(Math.hypot(placed[0] - aim[0], placed[1] - aim[1])).toBeGreaterThan(BIPED_PLACEMENT_RESOLUTION_M);
     for (let i = 0; i < 90; i++) sample(.0079);
     expect(spent.stillS).toBe(0);
     for (let i = 0; i < 59; i++) sample(.0081);
@@ -1208,6 +1211,45 @@ test.each([0, 1, 2, 3])("the empty arm-dog backs away from the pasta counter wit
   expect(turned).toBe(true);
   expect(read().station[1]).toBeLessThanOrEqual(8.50);
 }, 30000);
+
+test("the arm-dog with the vegetable tray gets its dock at the sink, whose worktop the planar sweep holds its hull out of", async () => {
+  // Its place 0.70 m from the middle of the tray's spot in the sink, from the last stop of its route. In the shift it
+  // stood 23 mm short of it and marked time: the planar proposal was put back 0.34 m from the dock on every step.
+  const id = "quad-arm-01", x = 2.089, y = 18.22, kg = 2.22;
+  const kitchen = (name: string) => JSON.parse(readFileSync(new URL("../static/kitchen/" + name, import.meta.url), "utf-8"));
+  const site = "assets/commissary_catering_3200.";
+  const fleet = new CommissaryFleetController(manifestFromKitchenFiles(kitchen(site + "site_metadata.json"), kitchen(site + "scene3d.v1.json")), "service");
+  const dog = fleet.robots.find(r => r.id === id)!;
+  fleet.robots = [dog];
+  dog.pose.t = [x, y - .65, 0];
+  dog.yaw_rad = Math.PI / 2;
+  const world = new WorldFleet(await bindings(), worldRobotModels(), kitchen("world/fixture_twins.json"));
+  fleet.useWorldPhysics(world);
+  // The page's scene sweeps every link itself, and the planar drive then carries the whole hull, neck and stowed arm too.
+  fleet.setMotionAcceptance(start => new Map(start.robots.map(r => [r.id, 1])), {coldRoomDoors: true, articulatedRobots: true});
+  fleet.setPayload(id, kg, [0, -.07, 1.23]);
+  fleet.setTaskPath(id, [[x, y - .65, 0], [x, y, 0]], "Vegetables to the sink", {yaw: Math.PI / 2, toleranceM: .012, faceDockOnApproach: true});
+  let docked = 0, ticks = 0, proposedM = 0;
+  const stance = world.stance.bind(world);
+  world.stance = (who, target, fresh) => {
+    const station = world.read(id)?.station;
+    if (station) proposedM = Math.max(proposedM, Math.hypot(station[0] - dog.pose.t[0], station[1] - dog.pose.t[1]));
+    stance(who, target, fresh);
+  };
+  for (; ticks < 30 * 30 && docked < 30; ticks++) {
+    fleet.step(1 / 30, IDLE as never);
+    const r = world.read(id)!;
+    expect(r.fallen).toBe(false);
+    expect(r.bumper.forceN).toBe(0);
+    docked = fleet.isTaskDocked(id) ? docked + 1 : 0;
+  }
+  const at = world.read(id)!.station;
+  console.log(`arm-dog at the sink after ${(ticks / 30).toFixed(1)} s: ${(Math.hypot(at[0] - x, at[1] - y) * 1000).toFixed(1)} mm from its place, ` +
+    `docked ${docked} ticks; the planar proposal was up to ${(proposedM * 1000).toFixed(0)} mm from its feet`);
+  expect(docked).toBe(30);
+  // The planar proposal still stands clear of the worktop, beyond the reach the dock is given within.
+  expect(proposedM).toBeGreaterThan(.25);
+}, 120000);
 
 test("the arm-dog crawls onto a dock 25 cm off with its empty arm folded, and works the arm once there", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");

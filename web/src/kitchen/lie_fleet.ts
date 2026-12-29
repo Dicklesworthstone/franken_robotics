@@ -274,7 +274,7 @@ export function correctMissedStance(retry: StanceRetry, goal: Vec3, toleranceM: 
   if (retry.attempts < 3 && retry.stillS >= 2 && error > 0) {
     // Alternate a measured correction with the original centre. Aiming
     // at the very edge of the dock leaves no room for the next foot slip.
-    const distinct = tight && retry.attempts === 2 && error > toleranceM;
+    const distinct = tight && retry.attempts === 2 && error > BIPED_PLACEMENT_RESOLUTION_M;
     const step = .5 * (toleranceM + (distinct ? BIPED_PLACEMENT_RESOLUTION_M : 0)) / error;
     retry.stance = retry.stance ? undefined : [x + dx * step, y + dy * step, yaw];
     retry.centredS = 0;
@@ -3135,6 +3135,8 @@ export class CommissaryFleetController {
         robot.joints.gait_blend = atTarget ? undefined : next.gaitBlend;
         robot.joints.impact_brace = atTarget ? undefined : next.impactBrace;
       }
+      const held = this.worldAngles.get(robot.id), posed = this.worldPoses.get(robot.id);
+      const inWorld = held && posed && robot.joints.physics;
       const oldLeg = oldLegs[i];
       if (oldLeg) {
         const dt = nextTime - this.sim_time_s;
@@ -3146,7 +3148,9 @@ export class CommissaryFleetController {
         const blendSide = spec.id === "optimus" ? 0 : robot.linear_vel_mps[1];
         const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2], blendSide), dt, spec.gait_period_s!);
         robot.joints.gait_blend = blend === Math.min(1, speed / 0.14) && robot.joints.impact_brace === undefined ? undefined : blend;
-        robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id), robot.legContactRelief);
+        // The world's own leg angles replace these below. Working them out for a robot on the floor, its legs pressed
+        // together, took three quarters of the kitchen's time.
+        if (!inWorld) robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id), robot.legContactRelief);
       }
       syncArmDog(robot);
       syncMobileArm(robot);
@@ -3154,8 +3158,7 @@ export class CommissaryFleetController {
       // joint, and the pelvis's roll, pitch and heading, as they are): the scene checks that straight sweep, and any
       // arm a task moves. The planar gait's animated legs are not its legs, and sweeping the difference between the
       // two, or the pelvis's sway turning every link, through the full CAD each tick cost most of a frame.
-      const held = this.worldAngles.get(robot.id), posed = this.worldPoses.get(robot.id);
-      if (held && posed && robot.joints.physics) {
+      if (inWorld) {
         robot.joints.leg_angles_rad = { ...held };
         robot.pose = { q: posed.q, t: [robot.pose.t[0], robot.pose.t[1], 0] };
         robot.yaw_rad = posed.yaw;
@@ -3276,8 +3279,13 @@ export class CommissaryFleetController {
       // Walking cannot steer to a meal dock's few millimetres (a humanoid stops wherever its last step lands, 1-2 cm
       // off; the arm-dog's trot is coarser still): within reach of a precise dock the robot is given the place to
       // stand, and steps its feet onto it.
-      const away = Math.hypot(robot.goal_pos_m[0] - robot.pose.t[0], robot.goal_pos_m[1] - robot.pose.t[1]);
       const finalLeg = !!robot.task?.precision && robot.active_path_idx >= robot.active_path.length - 1;
+      // The planar sweep holds the arm-dog's whole hull clear of a worktop its body reaches over, up to 0.34 m from its
+      // feet at the sink. Judged by that pose, it never got its dock there and marked time with the vegetable tray for
+      // the rest of the shift; and backing out, it was sent the whole 0.46 m in one crawl and fell off a 41 cm step.
+      // How near a dock it is, its feet tell.
+      const at = finalLeg && robot.archetype_id === "quad-arm" && fleet.read(robot.id)?.station || robot.pose.t;
+      const away = Math.hypot(robot.goal_pos_m[0] - at[0]!, robot.goal_pos_m[1] - at[1]!);
       const humanoid = robot.archetype_id === "g1" || robot.archetype_id === "optimus";
       const priorStance = this.worldDocking.get(robot.id);
       const wasDocking = priorStance !== undefined;
@@ -3317,7 +3325,7 @@ export class CommissaryFleetController {
           Math.hypot(x - priorStance[0], y - priorStance[1]) <= Math.min(toleranceM, BIPED_PLACEMENT_RESOLUTION_M) &&
           Math.abs(wrapAngle(dockYaw - priorStance[2])) <= BIPED_PLACEMENT_YAW_RAD
           ? priorStance : [x, y, dockYaw];
-        if (backing) stance = [(x + robot.pose.t[0]) / 2, (y + robot.pose.t[1]) / 2, dockYaw];
+        if (backing) stance = [(x + at[0]!) / 2, (y + at[1]!) / 2, dockYaw];
         // The planar proposal already contains the next walking command.
         // Only the world's reading tells us whether the feet have stopped.
         if (retry && humanoid && !robot.payload?.mass_kg) {

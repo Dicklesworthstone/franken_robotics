@@ -369,6 +369,10 @@ export class KitchenAppliances {
       this.coldReleased = true;
     }
   }
+  /** The next tray of raw vegetables has stood in the cooler since the shift began. */
+  restockProduce() {
+    this.produceC = this.cooler.setpointC;
+  }
   private conditionProduce(kg: number, seconds: number, sourceC: number, filmWm2K: number) {
     // Wetted area of the exposed tray, 0.30 × 0.22 m. Positive heat enters the produce.
     if (kg === 0 || seconds === 0) return 0;

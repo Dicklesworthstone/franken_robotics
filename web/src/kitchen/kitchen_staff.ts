@@ -2488,6 +2488,12 @@ export class KitchenStaffCrew {
     return this.members.get(staffId)?.dispatch.seq ?? 0;
   }
 
+  /** Where `staffId` was last sent and the points still ahead, the goal last (undefined if unknown). */
+  walkAhead(staffId: string): {goal: {x: number; y: number}; ahead: readonly {x: number; y: number}[]} | undefined {
+    const m = this.members.get(staffId);
+    return m && {goal: m.dispatch.goal, ahead: m.waypoints};
+  }
+
   /** Isolated single-member clone sharing prepared rigs, for non-mutating motion previews. */
   cloneMember(staffId: string): KitchenStaffCrew | null {
     const m = this.members.get(staffId);

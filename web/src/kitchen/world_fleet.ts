@@ -35,6 +35,11 @@ export const WORLD_SUBSTEP_S = 0.004;
 const COUPLED_SUBSTEP_S = 0.0005;
 /** Standing settle after a robot is placed and given its controller [s]. */
 export const WORLD_SETTLE_S = 0.5;
+/** Continuous simulated seconds a robot must read `fallen` before its whole-body controller is removed and its joints
+ * switch to zero stiffness with passive viscous damping (`effort / velocity` from its URDF limits). Long enough to
+ * ignore a brief stumble, short enough that a fallen robot stops pushing itself across the kitchen well before the
+ * 5 s crew takeover. */
+export const WORLD_FALLEN_DAMP_S = 0.5;
 const GRAVITY = 9.80665;
 /** Dry quarry tile against shoe rubber, as the planar mechanics use (`frankensim_physics.DRY_FLOOR_MU`, where the
  * sources are). Chang et al. 2004 (Applied Ergonomics 35:401-408) measured fast-food quarry tile with a slipmeter at
@@ -307,6 +312,50 @@ export function figureEuler(q: readonly [number, number, number, number]) {
   return { yaw: Math.atan2(-m(2, 0), m(0, 0)), roll, pitch: 0 };
 }
 
+/** Base below 60 % of its standing height, or its up axis (URDF z) tipped past 0.7 rad (~40 deg) from vertical. */
+function isFallenPose(q: ArrayLike<number>, standHeight: number): boolean {
+  const qx = q[4]!, qy = q[5]!, r22 = 1 - 2 * (qx * qx + qy * qy);
+  return q[2]! < 0.6 * standHeight || Math.acos(Math.max(-1, Math.min(1, r22))) > 0.7;
+}
+
+/**
+ * Per-dof viscous damping `[N·m·s/rad]` for a fallen robot's joints, in local dof order (6 zero root dofs, then one
+ * per scalar joint in `joints`). Each joint's damping comes from its own URDF data: `effort / velocity` from
+ * `<limit>` (the passive viscous slope that stays within rated effort up to rated speed), or `<dynamics damping>`
+ * when a URDF supplies explicit damping without limits.
+ */
+export function urdfJointDamping(urdf: string, joints: readonly string[]): Float64Array {
+  const byJoint = new Map<string, number>();
+  for (const match of urdf.matchAll(/<joint\b([^>]*)>([\s\S]*?)<\/joint>/g)) {
+    const attrs = match[1]!, body = match[2]!;
+    const name = attrs.match(/\bname=["']([^"']+)["']/)?.[1];
+    if (!name) continue;
+    const lim = body.match(/<limit\b([^>]*)\/?>/)?.[1];
+    if (lim) {
+      const effort = Number(lim.match(/\beffort=["']([^"']+)["']/)?.[1]);
+      const velocity = Number(lim.match(/\bvelocity=["']([^"']+)["']/)?.[1]);
+      if (Number.isFinite(effort) && effort > 0 && Number.isFinite(velocity) && velocity > 0) {
+        byJoint.set(name, effort / velocity);
+        continue;
+      }
+    }
+    const dyn = body.match(/<dynamics\b([^>]*)\/?>/)?.[1];
+    if (dyn) {
+      const damping = Number(dyn.match(/\bdamping=["']([^"']+)["']/)?.[1]);
+      if (Number.isFinite(damping) && damping > 0) byJoint.set(name, damping);
+    }
+  }
+  const kd = new Float64Array(6 + joints.length);
+  for (let k = 0; k < joints.length; k++) {
+    const d = byJoint.get(joints[k]!);
+    if (d === undefined) {
+      throw new Error(`URDF joint ${joints[k]} is missing positive effort/velocity limits or dynamics damping`);
+    }
+    kd[6 + k] = d;
+  }
+  return kd;
+}
+
 export type BumperTick = Omit<WorldRobotReading["bumper"], "sinceSpawn">;
 
 interface Member {
@@ -336,6 +385,14 @@ interface Member {
   /** With the slip readback on: its ended stances since the build, and the ones its feet are in now. */
   slip?: SlipTotals;
   stances: StanceReading[];
+  /** Native world time when this member first read `fallen` without interruption; null while upright. */
+  fallenSinceS: number | null;
+  /** True once its controller has been removed after a sustained fall and its joints switched to passive damping. */
+  damped: boolean;
+  /** Monotonic controller counters and foot count snapshotted right before removing the controller. */
+  lastController: { stepsTaken: number; qpFailures: number; footCount: number } | null;
+  /** Hand link names by side, snapshotted right before removing the controller so payload updates clear link loads. */
+  handLinks: string[];
 }
 
 function addFixture(w: KitchenWorldHandle, b: WorldBox) {
@@ -430,6 +487,11 @@ export class WorldFleet implements WorldPhysics {
 
   has(id: string): boolean {
     return this.members.has(id);
+  }
+
+  /** Whether a fallen member's controller has been removed and its joints switched to passive damping. */
+  isDamped(id: string): boolean {
+    return this.members.get(id)?.damped ?? false;
   }
 
   retire(id: string) {
@@ -554,6 +616,7 @@ export class WorldFleet implements WorldPhysics {
           linkNames, linkOfFigure: new Map(w.joint_names(r.id).map((j, k) => [k ? figureJointName(r.archetype, j) : "base", linkNames[k]!])),
           bump: NO_BUMP, stances: [],
           contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
+          fallenSinceS: null, damped: false, lastController: null, handLinks: [],
         });
       }
       this.world = w;
@@ -601,7 +664,8 @@ export class WorldFleet implements WorldPhysics {
 
   /** Base twist command in the robot's heading frame: forward and lateral [m/s], yaw rate [rad/s]. */
   command(id: string, vx: number, vy: number, wz: number) {
-    if (!this.members.has(id) || ![vx, vy, wz].every(Number.isFinite)) return;
+    const m = this.members.get(id);
+    if (!m || m.damped || ![vx, vy, wz].every(Number.isFinite)) return;
     this.world!.set_base_command(id, vx, vy, wz);
   }
 
@@ -611,7 +675,7 @@ export class WorldFleet implements WorldPhysics {
    */
   posture(id: string, angles: Readonly<Record<string, number>> | null) {
     const m = this.members.get(id);
-    if (!m) return;
+    if (!m || m.damped) return;
     const names: string[] = [], q: number[] = [];
     const next = new Set<string>();
     for (const [fig, angle] of Object.entries(angles ?? {})) {
@@ -642,6 +706,13 @@ export class WorldFleet implements WorldPhysics {
     if (Math.abs(m.payloadKg - mass) < 1e-9 && m.payloadLeft === shares[0]) return;
     m.payloadKg = mass;
     m.payloadLeft = shares[0]!;
+    if (m.damped) {
+      shares.forEach((s, side) => {
+        const link = m.handLinks[side];
+        if (link) this.world!.set_link_load(id, link, 0, 0, 0, mass * s);
+      });
+      return;
+    }
     shares.forEach((s, side) => {
       this.world!.set_link_load(id, this.world!.hand_link(id, side), 0, 0, 0, mass * s);
       this.world!.set_payload(id, side, mass * s);
@@ -649,7 +720,8 @@ export class WorldFleet implements WorldPhysics {
   }
 
   stance(id: string, target: readonly [number, number, number] | null, _holdFresh = false) {
-    if (!this.members.has(id)) return;
+    const m = this.members.get(id);
+    if (!m || m.damped) return;
     this.world!.set_stance_target(id, target?.[0] ?? 0, target?.[1] ?? 0, target?.[2] ?? 0, target !== null);
   }
 
@@ -681,11 +753,59 @@ export class WorldFleet implements WorldPhysics {
     }
     if (this.options.torqueReadback || this.torqueSink) this.takeTorques();
     if (this.readsSlip) this.takeStances();
+    const nowS = this.world.time();
+    for (const m of this.members.values()) {
+      if (m.damped) continue;
+      const q = this.world.body_q(m.id);
+      if (isFallenPose(q, m.standHeight)) {
+        if (m.fallenSinceS === null) m.fallenSinceS = nowS;
+        else if (nowS - m.fallenSinceS + 1e-9 >= WORLD_FALLEN_DAMP_S) this.dampMember(m, q);
+      } else {
+        m.fallenSinceS = null;
+      }
+    }
+  }
+
+  /**
+   * Cut a robot's whole-body controller after a sustained fall and switch its joints to zero stiffness with passive
+   * viscous damping derived from its own URDF joint data (`urdfJointDamping`), zeroing residual feedforward torque.
+   */
+  private dampMember(m: Member, q: Float64Array) {
+    const w = this.world!;
+    const kd = urdfJointDamping(this.models[m.archetype]!.urdf, m.joints);
+    const prev = readControllerState(w, m.id);
+    const handCount = m.archetype === "quad-arm" ? 1 : 2;
+    const handLinks: string[] = [];
+    for (let side = 0; side < handCount; side++) {
+      try {
+        handLinks.push(w.hand_link(m.id, side));
+      } catch {
+        break;
+      }
+    }
+    for (const s of m.stances) {
+      if (m.slip) addStance(m.slip, s);
+      this.stanceSink?.(m.id, m.archetype, s);
+    }
+    m.stances = [];
+    m.lastController = {
+      stepsTaken: prev.stepsTaken,
+      qpFailures: prev.qpFailures,
+      footCount: prev.feet.length,
+    };
+    m.handLinks = handLinks;
+    w.remove_controller(m.id);
+    const zeros = new Float64Array(6 + m.joints.length);
+    w.set_feedforward(m.id, zeros);
+    w.set_joint_targets(m.id, q, zeros, kd);
+    m.damped = true;
+    m.held.clear();
   }
 
   /** Each robot's stances that ended in the step just taken, added to its totals, and the ones it is in now. */
   private takeStances() {
     for (const m of this.members.values()) {
+      if (m.damped) continue;
       m.stances = [];
       for (const s of readStances(this.world!, m.id)) {
         if (!s.ended) {
@@ -733,16 +853,41 @@ export class WorldFleet implements WorldPhysics {
     const wz = rot[6]! * v[3]! + rot[7]! * v[4]! + rot[8]! * v[5]!;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const tz = q[2]!;
-    const controller = readControllerState(this.world, id);
-    // Where the robot stands: where its body rests over its feet (a humanoid's pelvis rests some 3.5 cm behind the
-    // middle of its feet), as a figure's root stands at its dock; the controller places its feet so for a stance target.
-    const station: [number, number] = Number.isFinite(controller.station[0]) && Number.isFinite(controller.station[1])
-      ? [controller.station[0], controller.station[1]] : [q[0]!, q[1]!];
-    // Walking, the body's travel is its centre of mass's (the pelvis sways over the feet by several cm/s as it
-    // balances). Standing, every foot planted, the place it stands on (`station`) is still: the centre of mass moving
-    // over the feet as an arm works, or as the body leans, is no travel.
-    const still = controller.standing && controller.feet.every((f) => f.stance);
-    const vx = still ? 0 : controller.comVel[0], vy = still ? 0 : controller.comVel[1];
+    let controller: ControllerState;
+    let station: [number, number];
+    let vx: number, vy: number;
+    if (m.damped) {
+      const prev = m.lastController!;
+      station = [q[0]!, q[1]!];
+      vx = v[0]!;
+      vy = v[1]!;
+      controller = {
+        com: [q[0]!, q[1]!, q[2]!],
+        comVel: [v[0]!, v[1]!, v[2]!],
+        dcm: [q[0]!, q[1]!],
+        dcmRef: [q[0]!, q[1]!],
+        vrp: [q[0]!, q[1]!],
+        standing: false,
+        stepsTaken: prev.stepsTaken,
+        qpFailures: prev.qpFailures,
+        feet: Array.from({ length: prev.footCount }, () => ({
+          stance: false, fz: 0, plan: null, at: [q[0]!, q[1]!] as [number, number],
+        })),
+        station: [q[0]!, q[1]!],
+      };
+    } else {
+      controller = readControllerState(this.world, id);
+      // Where the robot stands: where its body rests over its feet (a humanoid's pelvis rests some 3.5 cm behind the
+      // middle of its feet), as a figure's root stands at its dock; the controller places its feet so for a stance target.
+      station = Number.isFinite(controller.station[0]) && Number.isFinite(controller.station[1])
+        ? [controller.station[0], controller.station[1]] : [q[0]!, q[1]!];
+      // Walking, the body's travel is its centre of mass's (the pelvis sways over the feet by several cm/s as it
+      // balances). Standing, every foot planted, the place it stands on (`station`) is still: the centre of mass moving
+      // over the feet as an arm works, or as the body leans, is no travel.
+      const still = controller.standing && controller.feet.every((f) => f.stance);
+      vx = still ? 0 : controller.comVel[0];
+      vy = still ? 0 : controller.comVel[1];
+    }
     return {
       t: [q[0]!, q[1]!, q[2]!], q: quat, yaw, roll, pitch, heave: tz - m.standHeight,
       vxBody: c * vx + s * vy, vyBody: -s * vx + c * vy,
@@ -750,8 +895,7 @@ export class WorldFleet implements WorldPhysics {
       // Figure roll is about the forward axis (URDF x), figure pitch about its right axis (URDF −y).
       rollRate: v[3]!, pitchRate: -v[4]!,
       angles, station, controller,
-      // Tilt: the angle of the base's up axis (URDF z) from vertical.
-      fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
+      fallen: isFallenPose(q, m.standHeight),
       bumper: { ...m.bump, sinceSpawn: { ...m.contactHistory } },
       ...(m.torque && { torque: structuredClone(m.torque) }),
       ...(this.options.slipReadback && m.slip && { slip: m.stances.reduce(addStance, { ...m.slip }) }),

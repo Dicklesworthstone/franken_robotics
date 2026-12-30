@@ -1222,6 +1222,33 @@ for (const hz of [30, 32]) test(`the P95 cook carries the full stockpot straight
   cell.dispose();
 }, 120_000);
 
+for (const hz of [30, 32]) test(`the prep cook clocks out at the receiving doors although a finger touches the wall beside them at ${hz} Hz`, async () => {
+  const {cell, fleet} = await storageWorkcell(), id = "chef-prep", dt = 1 / hz;
+  const input = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0} as const;
+  // The last metre and the heading of a recorded whole meal. Each start meets the wall in another phase of the arm swing.
+  const yaw = -2.3261, late: number[] = [];
+  for (let k = 0; k < 10; k++) {
+    cell.start("prep-relief-supply", "minestrone");
+    const batch = cell["batch"]!, crew = cell["crew"], far = 1.08 + .035 * k;
+    for (const done of ["board-setup", "produce", "wash", "board", "knife", "load-veg", "return-veg-tray"] as const) batch.completed.add(done);
+    for (const who of crew.ids()) crew.release(who);
+    const at = {x: 7.387 - far * Math.cos(yaw), y: .4264 - far * Math.sin(yaw), yaw};
+    crew.dispatch({staff_id: id, preset: "p50", seq: ++cell["commandSeq"], at, goal: at, activity: "walk"});
+    cell["people"] = crew.frames();
+    let packet = fleet.snapshot();
+    for (let i = 0; i < 6 * hz && !batch.prepClockOut; i++) {
+      cell.beforeStep(dt, packet);
+      packet = fleet.step(dt, input);
+      cell.afterStep(packet);
+    }
+    const out = batch.prepClockOut;
+    if (!out) late.push(+far.toFixed(3));
+    else expect(Math.hypot(out.position[0] - 7.362, out.position[1] - .4)).toBeLessThanOrEqual(.05);
+  }
+  expect(late).toEqual([]);
+  cell.dispose();
+}, 120_000);
+
 test("the loaded pasta pan turns past the parked oil bottle before entering the cabinet aisle", async () => {
   const {cell, props} = await storageWorkcell();
   const crew = cell["crew"], world = cell["contacts"].world;

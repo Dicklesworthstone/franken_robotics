@@ -4408,10 +4408,11 @@ export class MealWorkcell {
     this.props.update(b);
     if (b.prepHandoffDue && this.prepExit && !b.assignments.has("chef-prep") && !this.releasing.has("chef-prep")) {
       const cook = this.people.find(f => f.staff_id === "chef-prep");
-      // Clock out at the inside of the authored receiving doors, using the last swept, accepted pose.
+      // Clock out at the inside of the authored receiving doors, using the last swept, accepted pose. A finger at the wall beside
+      // the doors can refuse the last centimetres; the cook then stands there although the gait still asks for a step.
       if (cook && !cook.carried &&
           Math.hypot(cook.root.x - this.prepExit[0], cook.root.y - this.prepExit[1]) <= .05 &&
-          cook.speed_m_s < .02 && !this.contacts.world.hasCarriedVessel(cook.staff_id) &&
+          cook.speed_m_s * (this.contacts.last?.agents.get(cook.staff_id)?.fraction ?? 1) < .02 && !this.contacts.world.hasCarriedVessel(cook.staff_id) &&
           !this.props.loadFor(b, cook.staff_id) && this.crew.release(cook.staff_id)) {
         b.prepClockOut = {atS: b.elapsedS, position: [cook.root.x, cook.root.y]};
         this.people = this.crew.frames();

@@ -33,6 +33,7 @@ pub mod fallback_exits;
 pub mod firewall;
 pub mod open;
 pub mod owner_input;
+pub mod premortem;
 pub mod query;
 pub mod report;
 pub mod review;

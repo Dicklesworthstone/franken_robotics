@@ -1,0 +1,326 @@
+# The two pre-mortems, read at every milestone exit beside the risk register (N41-PM, §41.1, §41.2).
+#
+# Table 1, [[story]]: it is late 2029 and the program failed. Why? A story is a causal chain and a row of
+# registries/risks.toml is one link of it; `risks` names the rows that carry its mitigation. `signal` is
+# the earliest quantity on record that moves while the failure is still cheap, and `residual` is what
+# remains after the countermeasure works as designed.
+#
+# Table 2, [[outcome_reason]]: every gate passed and the claim still failed. The reasons are ranked by how
+# early their signal is available. `first_readable` is the first exit that reads a reason.
+#   read = "record"    the signal is that a measurement is missing. The reason is adverse until one of the
+#                      gates in `gates` has a record.
+#   read = "reviewer"  the exit reviewer compares the measured value with the signal and writes the reading.
+#   waits_for          while that reason is adverse there is nothing to read here.
+# Readings and written answers stand in docs/delivery/exits/<Mn>/premortem-readings.toml. A readable
+# reason that is adverse, or has no reading, blocks the exit until it is answered there in writing.
+#
+# No row is a result: a threshold is a target repeated from its gate, and an incumbent's figure is a fact
+# to be read again at its source. New stories get the next number. None is renumbered or deleted; one that
+# can no longer happen gets `retired` with the reason.
+
+schema = "frob.premortem/1"
+
+[clusters]
+thesis = "Stories 16 to 20 are the thesis failing lever by lever; no single lever delivers the result, and what the design adds is that each lever has its own early experiment and a fallback that ships under its own name."
+evidence = "Stories 22 to 24 are the evidence failing, and they share a remedy: the party that proposes a result never checks it."
+program = "Stories 21 and 25 to 27 are the program failing under its own weight, and their remedy is structural: M1 is small, the upper tiers are off by default, and progress is delegated to beads and registries."
+
+[[story]]
+n = 1
+cluster = "carried"
+story = "The mathematics became the product: elegant algebra crates grew and no robot walked"
+signal = "Layer-1 crates grow while the M1 exit slips; a construction with no verb or no failing test"
+countermeasure = "Doctrine rules D-2 and D-6; milestone exits are robots moving and answers accepted; a construction missing any of its four obligations (type, verb, failing-when-wrong test, measured payoff) moves to the killed-idea register"
+residual = "The temptation is constant"
+risks = ["RISK-33", "RISK-18"]
+
+[[story]]
+n = 2
+cluster = "carried"
+story = "FrankenSim moved weekly and adapter churn consumed the effort"
+signal = "Upstream breakage above 20% of working days in a four-week window (FACT context: 409 commits touched `fs-mbd` in thirty days)"
+countermeasure = "Pinned commit, the airlock, the compatibility train; KILL-FSIM with the worker process first and the lift second"
+residual = "The lift is priced against a closure of about 1.5 million lines, not against two crates"
+risks = ["RISK-01", "RISK-22"]
+
+[[story]]
+n = 3
+cluster = "carried"
+story = "GPU kernels passed tests and diverged in the field, so nobody trusted fast results"
+signal = "Divergence-ledger entries without explanations; a world whose digest depends on the batch it ran in"
+countermeasure = "The CPU-versus-device check on every driver or compiler change; the fingerprint gate; teleport of a world to the CPU; batch-composition invariance (GATE-SPARK-15); decision-level equivalence (GATE-SPARK-16); the promotion rule"
+residual = "Class D3 comparisons are statistical"
+risks = ["RISK-04", "RISK-48"]
+
+[[story]]
+n = 4
+cluster = "carried"
+story = "Throughput landed far under the parity band and agents stopped waiting"
+signal = "The M2 profile; a paired lower bound under 0.67 of the incumbent measured on `trj`"
+countermeasure = "Profile first; KILL-PARITY; KILL-KIR; the ladder reduces how many steps a decision needs"
+residual = "Every figure is a TARGET until M2"
+risks = ["RISK-30", "RISK-06"]
+
+[[story]]
+n = 5
+cluster = "carried"
+story = "Policies exploited contact compliance and promotions kept failing"
+signal = "Promotion failure rate; `energy-created` flags; the share of finalists typed `model-conditional`"
+countermeasure = "The trust ladder, the energy audit and the model-form rank check; the exploitation detectors; KILL-CONTACT with the second compliant law"
+residual = "Convex compliant models have real artifacts"
+risks = ["RISK-05", "RISK-47"]
+
+[[story]]
+n = 6
+cluster = "carried"
+story = "Baseline controllers failed on new morphologies, so every design needed training after all"
+signal = "The trend of GATE-REFLEX-02 on the corpus; the share of designs reported `not-synthesizable`"
+countermeasure = "Three-outcome reporting; KILL-BASELINE; the sampling controller as fallback (BET-27); behaviour-cloning warm starts"
+residual = "Novel bodies are hard"
+risks = ["RISK-17"]
+
+[[story]]
+n = 7
+cluster = "carried"
+story = "The agent surface was too large and agents got lost"
+signal = "Failures of GATE-TETHER-01 and GATE-TETHER-13; serial turns per accepted answer"
+countermeasure = "Clusters of at most seven tools; `session.focus`; `next_actions`; `robot-docs`; the surface A/B of BET-10"
+residual = "The registry is large even in clusters"
+risks = ["RISK-49", "RISK-33"]
+
+[[story]]
+n = 8
+cluster = "carried"
+story = "The swarm closed beads that proved plumbing"
+signal = "Shared close reasons; a gate without a caught negative control; a PASS recorded by the session that implemented the capability"
+countermeasure = "The rules against false progress; GATE-GAUNT-01 at every exit; typed close reasons"
+residual = "Needs discipline at every exit review"
+risks = ["RISK-54"]
+
+[[story]]
+n = 9
+cluster = "carried"
+story = "Interiors were toy boxes and results did not transfer to real places"
+signal = "Reviewer inspection of generated scenes; the share of dimensions labelled `assumed`"
+countermeasure = "Cited norms (OPEN-HAB-1); hazard registries; scene acceptance; real-place ingestion"
+residual = "Realism is unbounded work"
+risks = ["RISK-41"]
+
+[[story]]
+n = 10
+cluster = "carried"
+story = "Sim-to-real was never tested and claims overreached"
+signal = "Any report without a `reality:` line"
+countermeasure = "The seven claims kept apart; GATE-GROUND-01 at every exit; `reality: no-claim`; card provenance; the no-authorization flags"
+residual = "No hardware is in scope"
+risks = ["RISK-32", "RISK-43"]
+
+[[story]]
+n = 11
+cluster = "carried"
+story = "\"Certified\" became a marketing word while the proof tools stayed immature"
+signal = "Certificates without replay hashes; the word \"verified\" in any output"
+countermeasure = "The wording rule; `frob-verify`; KILL-LEMMA; the record of whether a certificate changed a decision"
+residual = "Depends on the proof siblings maturing, which is upstream work of this program"
+risks = ["RISK-35", "RISK-07", "RISK-16"]
+
+[[story]]
+n = 12
+cluster = "carried"
+story = "Single precision failed in large scenes and long runs"
+signal = "GATE-SPARK-05; the share of worlds marked `Degraded: ill-conditioned`; the guarded-predicate fallback rate"
+countermeasure = "Anchored positions, diagonal scaling, guarded predicates with an exact fallback; half precision is not built"
+residual = "Near-rigid cards stay outside `f32`"
+risks = ["RISK-04", "RISK-40"]
+
+[[story]]
+n = 13
+cluster = "carried"
+story = "The GPU mandate and the suite's no-FFI doctrine were never reconciled, and work stalled on policy"
+signal = "OPEN-SPARK-1 still open at M2"
+countermeasure = "The annex design; the question is put to the owner at M0; M2 has a variant with no GPU"
+residual = "Owner decision"
+risks = ["RISK-53", "RISK-10"]
+
+[[story]]
+n = 14
+cluster = "carried"
+story = "The Metal gateway's limits throttled the Mac tier"
+signal = "Step-plan launch counts and blocked host time on Metal; GATE-SPARK-04"
+countermeasure = "Packed slabs and one batch per chunk; upstream work item FD-FT-01; KILL-METAL, after which the Mac keeps the world bank, proof, replay and `batch-cpu` roles"
+residual = "A Metal binding of our own needs an owner decision (OPEN-SPARK-5)"
+risks = ["RISK-08"]
+
+[[story]]
+n = 15
+cluster = "carried"
+story = "The plan itself became the delivery log and stopped being readable"
+signal = "The plan file growing after conversion to beads"
+countermeasure = "The hygiene rule that the delivery log lives in `docs/delivery/`"
+residual = "See story 27"
+risks = ["RISK-54"]
+
+[[story]]
+n = 16
+cluster = "thesis"
+story = "The ten-fold claim failed on quadruped missions because incumbents already train in minutes"
+signal = "The M0 phase ledger: time to threshold near the published 410 s on one RTX 4090; a ceiling under ten for the class"
+countermeasure = "Ceilings stated before anything is built; the class is given a range of 3 to 10; GATE-SPARK-21 measures the denominator first; BET-13 fixes the wording for a ratio under 3 and for a ratio between 3 and 10; the partial gate at M3"
+residual = "The quadruped ceiling cannot be engineered away, and the class may leave the claim"
+risks = ["RISK-25"]
+
+[[story]]
+n = 17
+cluster = "thesis"
+story = "A composed incumbent layer tied"
+signal = "Ties already on record from the plan-time pilots (a lifted linear program, a dependency graph); the composed arm within a factor of 1.5 at the M3 partial gate"
+countermeasure = "BET-14; doctrine rule D-17; KILL-AUGUR-TIE; KILL-FAMILYCERT; the layer ships over that engine for the stratum, and engine work continues only for gaps internal to an engine"
+residual = "The engine's share of the product shrinks"
+risks = ["RISK-26"]
+
+[[story]]
+n = 18
+cluster = "thesis"
+story = "Rank agreement between rungs was low, so most designs were trained anyway"
+signal = "Verdict flips after finalist training; top-weighted τ under 0.5 in the pilot on incumbent tools"
+countermeasure = "The rank-agreement experiment runs first; GATE-REFLEX-04, GATE-CORTEX-12, GATE-ATEL-07; `discard-only` mode; the audit lane and the planted winner; KILL-RANK; training at parity (GATE-CORTEX-05)"
+residual = "With most designs trained, the compute ratio is near 1"
+risks = ["RISK-27", "RISK-37"]
+
+[[story]]
+n = 19
+cluster = "thesis"
+story = "Family policies did not transfer"
+signal = "The pre-funding pilot; return with no adaptation under 70% of specialists; OPEN-CORTEX-1 at its default when M4 opens"
+countermeasure = "KILL-FAMILY; inheritance for parameter edits; the baseline and sampling rungs; the variant of M4 with no family policy"
+residual = "The class is decided by specialists, and the humanoid range narrows"
+risks = ["RISK-28"]
+
+[[story]]
+n = 20
+cluster = "thesis"
+story = "Mixed batches lost to per-family templates"
+signal = "The M1 pilot of padding overhead and bucket count; the template arm expressing at least 95% of the mutation corpus"
+countermeasure = "The head-to-head with outcomes declared in advance; KILL-PHYLUM and KILL-BUCKET; parameter variants within a topology are Solid and unaffected"
+residual = "Two performance differentiators are withdrawn"
+risks = ["RISK-29"]
+
+[[story]]
+n = 21
+cluster = "program"
+story = "The plan's breadth starved the spine: forty-three crates, nine milestones and more than four hundred gates spread a swarm thin"
+signal = "Crates that hold only Frontier or Moonshot content gain lines while an M1 or M2 exit slips; more than four Moonshot items active; a work package funded without its pilot"
+countermeasure = "A tier on every mechanism; features that select a tier are off by default; rule D-6 and the cap of four; pilots before funding; M1 needs three foundations; the program gate; exits defined by demonstrations and not by gate counts"
+residual = "Breadth is the brief, and the cap is enforced by people"
+risks = ["RISK-33"]
+
+[[story]]
+n = 22
+cluster = "evidence"
+story = "Qualification was gamed"
+signal = "A campaign with many requests and no close; a receipt field outside the listed set; a denominator that shrank"
+countermeasure = "The blinded lane: sealed clusters, pre-committed requests, α_i = α/[i·(i + 1)]; GATE-QUAL-01 under 500 adaptive retries; the firewall gates GATE-QUAL-02 and GATE-SAFE-03; scorecard accounting (GATE-ARENA-07)"
+residual = "Whoever holds `qual:admin` (the qualification administrator scope) is trusted"
+risks = ["RISK-34", "RISK-15", "RISK-44"]
+
+[[story]]
+n = 23
+cluster = "evidence"
+story = "Certificates were issued for the wrong statement"
+signal = "A bundle whose embedded statement differs from the query; a changed quantifier accepted with consistent hashes"
+countermeasure = "Rule D-12; the bundle embeds the canonical bytes of the statement; the mission identity changes with any quantifier; the mutation suites of GATE-LEMMA-03 and GATE-AUGUR-01, -06; KILL-AUGUR-FALSECERT; one false certificate disqualifies an arm of the ten-fold test"
+residual = "A true certificate of an uninteresting statement still reads as evidence (OPEN-AUGUR-8)"
+risks = ["RISK-35", "RISK-36"]
+
+[[story]]
+n = 24
+cluster = "evidence"
+story = "A foundation defect surfaced late"
+signal = "A known answer or a baseline that cites a module before its admission test has passed"
+countermeasure = "Four reported defects recorded as facts to recheck; the admission gates INT-FSIM-05, -06, -07 and INT-FNP-02; an admission is never inherited; the file-by-file tests run at M0"
+residual = "Unreported defects exist"
+risks = ["RISK-24", "RISK-58"]
+
+[[story]]
+n = 25
+cluster = "program"
+story = "The toolchain train stalled: the siblings could not be brought onto one toolchain, and a merge was blocked"
+signal = "A failing cell in the matrix of INT-TOOLCHAIN-01; two asupersync packages in `cargo tree -d`"
+countermeasure = "One toolchain T chosen at INT-TOOLCHAIN-01, with candidate (b) in reserve; FD-FMCP-01 and FD-ASUP-01 done at M0; KILL-MCP's fallbacks; the `frob-units` escape hatch; `check-deps`"
+residual = "Four nightlies and one stable release are the starting state (FACT)"
+risks = ["RISK-02", "RISK-03", "RISK-21", "RISK-57"]
+
+[[story]]
+n = 26
+cluster = "program"
+story = "Calibration data never arrived"
+signal = "No dataset admitted when M5 opens; OPEN-GROUND-1 and OPEN-GROUND-2 at their defaults"
+countermeasure = "Reality is an import lane: a synthetic rehearsal, frozen predictions, a published-anchor comparison at M3, bench packages that may be sourced from M0; the resting state is `no-claim` and blocks nothing"
+residual = "The Reality claim stays empty"
+risks = ["RISK-43"]
+
+[[story]]
+n = 27
+cluster = "program"
+story = "The document itself became unreadable"
+signal = "A threshold stated two ways; an identifier defined twice; a reader who cannot tell the spine from the frontier"
+countermeasure = "Reading paths; tier tags; the gate register as the only authority for a threshold; registries generated from tables; the plan stops growing at conversion to beads"
+residual = "The plan is long by design"
+risks = ["RISK-54"]
+
+[[outcome_reason]]
+rank = 1
+reason = "Nothing confirmable existed: no metric, no incumbent arm, no neutral check"
+signal = "No incumbent phase measurement on record at the M0 exit"
+answer = "The metric is defined before anything is built; the ten-fold test defines the arms and the adjudicator; GATE-SPARK-21 is an M0 exit condition"
+first_readable = "M0"
+read = "record"
+gates = ["GATE-SPARK-21"]
+
+[[outcome_reason]]
+rank = 2
+reason = "Amdahl: incumbent training takes minutes, and the agent's latency is common to both arms"
+signal = "Training under about 90% of a measured incumbent cycle in the M0 ledger"
+answer = "Ceilings per mission class; many designs per turn; the phase ledger of the ten-fold test"
+first_readable = "M0"
+read = "reviewer"
+gates = ["GATE-SPARK-21"]
+waits_for = 1
+
+[[outcome_reason]]
+rank = 3
+reason = "The cheap rung reorders designs, so most are trained after all, on a training rung that is only at parity; worst on stairs, rubble and bipeds, where the multiplier would be largest"
+signal = "Verdict flips after finalist training; the trained fraction above about 1%"
+answer = "BET-17; the rank-agreement gates; `discard-only`; classes expected to be hard are sampled on purpose"
+first_readable = "M3"
+note = "M3 with the pilot on incumbent tools; M1 if the rank-agreement experiment is approved then"
+read = "reviewer"
+gates = ["GATE-REFLEX-04", "GATE-CORTEX-12", "GATE-ATEL-07"]
+
+[[outcome_reason]]
+rank = 4
+reason = "The referee could not run interior or tracked scenarios, so results stayed `provisional`"
+signal = "The share of standard-battery scenarios the referee completes at M2 (GATE-FID-03)"
+answer = "The transactional step with witness migration; the `strict` profile as adjudicator; BET-34"
+first_readable = "M2"
+read = "reviewer"
+gates = ["GATE-FID-03"]
+
+[[outcome_reason]]
+rank = 5
+reason = "Common-mode error: every tier shared `generic` and `assumed` cards, so tiers agreed with each other and accepted decisions failed neutral adjudication"
+signal = "The share of card fields that are `assumed` or `generic` in benchmark designs"
+answer = "Card provenance on every report; the published-anchor comparison at M3; an evaluator neither arm trained in"
+first_readable = "M3"
+note = "M3, when the benchmark corpus exists; per design from M1"
+read = "reviewer"
+gates = []
+
+[[outcome_reason]]
+rank = 6
+reason = "Structure helped agents only slightly"
+signal = "The ratio of restricted mean times in the surface A/B (GATE-ATEL-03), which needs an effect size and not merely a win"
+answer = "The threshold of 1.5 on at least ten briefs (BET-10); the verbs that showed no effect lose their speed claim"
+first_readable = "M4"
+read = "reviewer"
+gates = ["GATE-ATEL-03"]

@@ -68,6 +68,14 @@ since = "M0"
 after = "risk-review"
 
 [[check]]
+id = "premortem"
+owner = "N41-PM"
+step = 9
+command = "scripts/exit/premortem.sh"
+since = "M0"
+after = "risk-review"
+
+[[check]]
 id = "owner-calendar"
 owner = "N40-35"
 step = 10

@@ -2390,7 +2390,12 @@ export class MealWorkcell {
       this.contacts.world.committedPose(release.object) &&
       !this.contacts.world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length);
     if (release.liftingOffTray && !unheldClear) return true;
-    if ((!opened && (!unheldClear || release.unopposedPad)) || release.clearFinger) return true;
+    // Beside an unheld tray at the sink it is enough that the whole robot can go straight back, with room for the
+    // hand to give a little as the knees bend.
+    const [backX, backY] = [-.3 * Math.cos(release.yaw), -.3 * Math.sin(release.yaw)], give = .015;
+    const wayBack = this.leavesTrayAtSink(release, this.options.controller.robots.find(r => r.id === worker.id)) &&
+      this.contacts.world.translationClear(worker.id, [[0, 0, -give], [0, 0, give], [backX, backY, -give], [backX, backY, give]]);
+    if (!wayBack && ((!opened && (!unheldClear || release.unopposedPad)) || release.clearFinger)) return true;
     // The pads can clear the bar while the wrist is still below the raised
     // rim. Finish the lift before the knees bend on the first backward step.
     // The retreat servo can make up the last half jaw of vertical travel.
@@ -2411,7 +2416,7 @@ export class MealWorkcell {
           c.a.agent === worker.id && c.b.agent === worker.id && isArmLegPair(c.a.link, c.b.link)));
         if ((cleared < 0.05 || touchingLeg) && this.batch!.elapsedS < release.armBodyClear.deadlineS) return true;
       }
-    } else if (unheldClear) {
+    } else if (unheldClear || wayBack) {
       // Every solid already clears the unheld vessel; step straight back out of the bay.
     } else if (paddle) {
       // The fingers already have their open working aperture. Unload the spring,
@@ -2603,6 +2608,29 @@ export class MealWorkcell {
     this.releasing.delete(worker.id);
     this.routes.delete(worker.id);
     return false;
+  }
+  /** Optimus in the world gave back the washed tray at the sink and its empty hand is still at the bar. */
+  private leavesTrayAtSink(release: {unheld?: boolean; station?: MealAssignment["station"]; object?: string; blockedByOwnArm?: boolean},
+    robot?: {archetype_id: string; joints: {world_root?: unknown}}) {
+    return Boolean(release.unheld && release.station === "sink" && release.object === "produce" && !release.blockedByOwnArm &&
+      robot?.archetype_id === "optimus" && robot.joints.world_root);
+  }
+  /** Moves that hand straight back towards the robot, without a turn and off all the steel around it at once. A way over
+   * a point above the bar, or a turn of the wrist on it, can press one finger into the bar while another leaves it. */
+  private backOffTheTray(id: string, release: {object: string; yaw: number; waistPitch?: number}) {
+    const {world} = this.contacts, dt = this.stepSeconds, room = 2 * world.skin, push = .18 * dt;
+    const steel = world.gapsBetween({agent: id}, {agent: release.object}, .03).filter(c => c.a.link?.includes(".hand."))
+      .map(c => ({off: new Vector3(c.normal[0], c.normal[2], -c.normal[1]), least: Math.min(room - c.gap_m, push)}));
+    const step = new Vector3(-Math.cos(release.yaw), 0, Math.sin(release.yaw)).multiplyScalar(.28 * dt);
+    for (let pass = 0; pass < 16; pass++) for (const {off, least} of steel) {
+      step.addScaledVector(off, Math.max(0, least - step.dot(off)));
+    }
+    // With the bar between finger and thumb there may be no such step. The hand then opens about the bar first.
+    const pinched = steel.some(({off, least}) => step.dot(off) < least - .0002);
+    const selfContacts = this.contacts.last?.agents.get(id)?.contacts.filter(c => c.a.agent === id && c.b.agent === id);
+    this.options.cadFleet.setWorkTarget(id, this.at.clone().add(step.clampLength(0, .28 * dt)), .055, dt, release.waistPitch,
+      pinched ? {precision: "approach", selfContacts} :
+        {precision: "carry", attitude: this.toolAttitude, shortStep: true, selfContacts});
   }
   private approachHoldingRack(worker: MealWorker, cook: StaffFrame, assignment: MealAssignment, motion: Withdrawal) {
     const [x, y] = worker.position;
@@ -4688,15 +4716,22 @@ export class MealWorkcell {
           // the first step back can pin the other glove to a rack. Let the
           // arm motors withdraw along the measured fixture normal.
           cad.setWorkTarget(r.id, null, .048, this.stepSeconds, undefined, { returnToGait: true });
-        } else if (releasing.unheld && releasing.blockedOnVessel && r.archetype_id === "optimus" && r.joints.world_root &&
+        } else if (releasing.unheld && r.archetype_id === "optimus" && r.joints.world_root &&
+            (releasing.blockedOnVessel || this.leavesTrayAtSink(releasing, r)) &&
             cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
           // The first step back bends the knees and lowers the body by ten centimetres. An arm that kept its
           // angles would put the open hand down on the tray, so the hand keeps its height in the room.
           releasing.exitHandHeightM ??= this.at.y;
-          const rise = Math.max(0, Math.min(.28 * this.stepSeconds, releasing.exitHandHeightM - this.at.y));
+          const atSink = this.leavesTrayAtSink(releasing, r) && releasing.retreatLocal && vis;
+          const keep = atSink ? vis.container.localToWorld(releasing.retreatLocal!.clone()) : this.at.clone();
+          keep.setY(atSink ? releasing.exitHandHeightM : Math.max(this.at.y, releasing.exitHandHeightM));
+          keep.sub(this.at).clampLength(0, .28 * this.stepSeconds).add(this.at);
           const selfContacts = move?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
-          cad.setWorkTarget(r.id, this.at.clone().setY(this.at.y + rise), .055, this.stepSeconds,
-            releasing.waistPitch, { precision: "carry", selfContacts });
+          if (!atSink) cad.setWorkTarget(r.id, keep, .055, this.stepSeconds, releasing.waistPitch, { precision: "carry", selfContacts });
+          else if (this.contacts.world.gapsBetween({agent: r.id}, {agent: releasing.object}, .04).length) {
+            cad.setWorkTarget(r.id, keep, .055, this.stepSeconds, releasing.waistPitch,
+              { precision: "carry", shortStep: true, keepRoll: true, selfContacts });
+          }
         }
         continue;
       }
@@ -4708,6 +4743,10 @@ export class MealWorkcell {
       // to yield to its own forearm while tracking that first step.
       if (release && steppingFromSink && releasing?.exit && vis) release.y += .055 / 2;
       if (release && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+        if (releasing && this.leavesTrayAtSink(releasing, r)) {
+          this.backOffTheTray(r.id, releasing);
+          continue;
+        }
         if ((releasing?.object === "pasta-pan" || releasing?.object === "produce" || releasing?.object === "side-dressing" ||
             releasing?.object === "dry-pasta" && !releasing.liftingPastEnd) && r.archetype_id === "optimus") {
           // Retain the wrist attitude that placed the vessel on the shelf while the

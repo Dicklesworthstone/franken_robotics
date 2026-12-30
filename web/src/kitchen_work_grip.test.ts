@@ -430,6 +430,38 @@ test("Optimus carries a rigid pinch at its accepted finger angles and can align 
   expect(cad.workContactReached(id, away, 0.055, seatedAttitude)).toBe(true);
 });
 
+test("a short step takes a nearly stretched arm straight where it is told, without a turn, and can keep the shoulder's roll", () => {
+  const { id, robot, vis, cad, sync, position, rotation } = fixture("optimus");
+  // The arm as it stood beside the washed tray in a shift, its elbow almost straight. From there the joints turned one after
+  // another take the hand more than a millimetre off the line in a single tick.
+  robot.pose_blender_m = {...robot.pose_blender_m, roll: 0, pitch: 0};
+  sync();
+  const hand = 1, prior = cad.saveWorkGrip(id)!, attitude = new Quaternion();
+  const beside = [1.1557037, -.1167307, -.1255052, .2620142, .445437, -.4301699, .4763915, -.6123169, -.7041644, -.9, -1.035, -.9, -1.035,
+    -.9, -1.035, -.5393604, -.4325134, -.5190161];
+  const back = new Vector3(-1, 0, 0).applyQuaternion(vis.container.quaternion);
+  for (const keepRoll of [false, true]) {
+    let went = 0;
+    expect(cad.restoreWorkGrip(id, {...prior, hand, activeMask: 2, waistPitch: -.22, waistYaw: 0, angles: [prior.angles[0]!, beside]})).toBe(true);
+    const roll = cad.saveWorkGrip(id)!.angles[hand]![1]!, turned = attitude.clone();
+    for (let tick = 0; tick < 6; tick++) {
+      sync();
+      const from = new Vector3();
+      cad.readToolFrame(id, from, turned);
+      cad.setWorkTarget(id, from.clone().addScaledVector(back, .0093), .055, 1 / 30, undefined,
+        {precision: "carry", attitude: turned.clone(), shortStep: true, keepRoll});
+      cad.readToolFrame(id, position, rotation);
+      const moved = position.clone().sub(from), along = moved.dot(back);
+      expect(along).toBeGreaterThan(.002);
+      expect(moved.addScaledVector(back, -along).length()).toBeLessThan(.001);
+      expect(rotation.angleTo(turned)).toBeLessThan(.004);
+      went += along;
+    }
+    expect(went).toBeGreaterThan(.02);
+    if (keepRoll) expect(cad.saveWorkGrip(id)!.angles[hand]![1]).toBeCloseTo(roll, 9);
+  }
+});
+
 test("swept work restores the original grasp, accepts only the admitted joint fraction and redraws without drift", () => {
   for (const kind of ["quad-arm", "optimus"]) {
     const { id, cad, vis, sync, position, rotation, shoulderTarget } = fixture(kind);

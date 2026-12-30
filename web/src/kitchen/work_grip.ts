@@ -1,5 +1,6 @@
 import { MathUtils, Object3D, Quaternion, Vector3 } from "three";
 import type { Axis, Body, Link, Part } from "../figures/bodies";
+import { solve6 } from "../figures/g1";
 import { G1_JOINTS } from "../figures/g1_model";
 import { QUAD_ARM, QUAD_ARM_JOINTS, quadArmOpeningForHandle, quadArmReach } from "../figures/quad-arm";
 import { meshesReady, solid } from "../figures/three-kit";
@@ -18,6 +19,10 @@ export interface WorkGripOptions {
   positionToleranceM?: number;
   /** Desired wrist tool orientation in the Three.js world frame. */
   attitude?: Quaternion;
+  /** The target is at most a few centimetres away and the hand has to go straight there: solve the arm's joints together. */
+  shortStep?: boolean;
+  /** The shoulder keeps its roll, so that the upper arm does not swing into the trunk. */
+  keepRoll?: boolean;
   /** Measured contacts between two links of this robot at the last accepted step. */
   selfContacts?: readonly ContactPoint[];
   /** Measured rigid fixture contacts on links of this robot at the last accepted step. */
@@ -292,6 +297,40 @@ function solveArm(arm: Drive[], grip: Contact, target: Vector3, within = 0.002, 
     }
   }
   return angles;
+}
+
+/** The arm's joints solved together, as `reach` in stance_drive.ts does for a leg, for a step of a few centimetres at most. Turning
+ * one joint after another, `solveArm` can end more than 5 mm beside a target 9 mm away: the hand goes down where it was to go back. */
+function solveShortStep(arm: Drive[], grip: Contact, target: Vector3, attitude: Quaternion, held?: Set<Drive>) {
+  // The turn counts as motion at the end of the same 20 cm lever.
+  const lever = 0.20, q = arm.map(d => d.angle);
+  const dot = (a: number[], b: number[]) => a.reduce((sum, v, i) => sum + v * b[i]!, 0);
+  for (let pass = 0; pass < 8; pass++) {
+    grip.frame(end, toolOrientation);
+    aim.subVectors(target, end);
+    angularError.copy(toolOrientation).invert().premultiply(attitude);
+    const turn = (angularError.w < 0 ? -2 : 2) * lever;
+    const e = [aim.x, aim.y, aim.z, turn * angularError.x, turn * angularError.y, turn * angularError.z];
+    if (Math.hypot(...e) < 1e-5) break;
+    const j = arm.map(({posed, axis: local}) => {
+      axis.copy(local).applyQuaternion(posed.node.getWorldQuaternion(rotation));
+      cross.crossVectors(axis, toEnd.subVectors(end, posed.node.getWorldPosition(origin)));
+      return [cross.x, cross.y, cross.z, axis.x * lever, axis.y * lever, axis.z * lever];
+    });
+    let free = arm.map((_, i) => i).filter(i => !held?.has(arm[i]!)), step: number[] = [];
+    while (free.length) {
+      step = solve6(free.map(i => free.map(k => dot(j[i]!, j[k]!) + (i === k ? 0.000025 : 0))), free.map(i => dot(j[i]!, e)));
+      const inward = free.filter((i, k) => !(q[i]! <= arm[i]!.low + 1e-8 && step[k]! < 0) &&
+        !(q[i]! >= arm[i]!.high - 1e-8 && step[k]! > 0));
+      if (inward.length === free.length) break;
+      free = inward;
+    }
+    for (const [k, i] of free.entries()) {
+      q[i] = MathUtils.clamp(q[i]! + MathUtils.clamp(step[k]!, -0.24, 0.24), arm[i]!.low, arm[i]!.high);
+      apply(arm[i]!, q[i]!);
+    }
+  }
+  return q;
 }
 
 export function workToolForArchetype(kind: string): WorkToolKind | null {
@@ -647,7 +686,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       }
       // An elbow or wrist on its own hard stop can still move the pan using
       // the upstream arm. Re-solve the tool pose on those free motor axes.
-      const held = new Set<Drive>();
+      const held = new Set<Drive>(options?.keepRoll && !dog ? [hand.arm[1]!] : []);
       if (carrying) for (const contact of options?.selfContacts ?? []) {
         const a = nodes.get(contact.a.link ?? '')?.node, b = nodes.get(contact.b.link ?? '')?.node;
         if (!a || !b || !below(a, hand.arm[0]!.posed.node) || !below(b, hand.arm[0]!.posed.node)) continue;
@@ -760,7 +799,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       let desired: number[] | undefined;
       if (dog) {
         desired = quadArmReach(root.worldToLocal(aim.copy(target)).toArray(), quadArmOpeningForHandle(openingM), dogShoulder)?.angles;
-      } else desired = solveArm(hand.arm, hand.contact, target, positionToleranceM, attitude ?? (carrying ? targetAttitude : undefined), held);
+      } else if (options?.shortStep && (attitude || carrying)) desired = solveShortStep(hand.arm, hand.contact, target, attitude ?? targetAttitude, held);
+      else desired = solveArm(hand.arm, hand.contact, target, positionToleranceM, attitude ?? (carrying ? targetAttitude : undefined), held);
       if (!desired) {
         for (const d of hand.all) apply(d, d.angle);
         return false;

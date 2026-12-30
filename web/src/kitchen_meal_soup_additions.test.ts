@@ -337,6 +337,8 @@ async function transfer(
       [],
     );
     const r = contacts.last!.agents.get(worker.id)!;
+    // A cut step can end in one that is refused for good: in three meals the cook held the empty tin over its tray to the end.
+    if (receipt.phase === "park") expect(r.fraction).toBe(1);
     if (fault === "tray-on-rack" && r.fraction === 0 && r.contacts.some(c =>
       c.a.link === "ring_02_L" && c.b.fixture === "vessel:produce" && c.gap_m >= 0 && c.gap_m < .0015)) {
       expect(contacts.world.restingSupport("produce", null, "vessel:soup-tipping-rest", .002, .88)).not.toBeNull();

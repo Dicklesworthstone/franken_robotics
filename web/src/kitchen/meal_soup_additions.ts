@@ -271,6 +271,10 @@ type Vessel = {
   can: Group;
   grip: Vector3;
   shellBearing: Vector3;
+  // Set down 1.75 mm over its tray. The contact margin stops the vessel at 1.5 mm: aimed lower, its last steps are cut
+  // ever shorter and can be refused for good. Above 2 mm it no longer counts as standing there. It is picked up from
+  // 0.95 mm (beans) and 0.67 mm (broth).
+  parkLift: number;
   axleShape: number;
   padShapes: number[];
   cups: Cup[];
@@ -553,6 +557,7 @@ export class SoupStockAdditions {
         can,
         grip: grip.sub(shellBearing),
         shellBearing,
+        parkLift: beans ? 0.0008 : 0.0011,
         axleShape,
         padShapes: [] as number[],
         cups,
@@ -793,6 +798,7 @@ export class SoupStockAdditions {
         v.pin.clone().sub(v.can.getWorldPosition(new Vector3())),
       ).y -= 0.001;
     }
+    if (p === "park") point.y += v.parkLift;
     if (p === "clear" || p === "done") {
       // A straight lift catches the short cook's fingers on the parked tin.
       if (!base && w.preset === "p05") {

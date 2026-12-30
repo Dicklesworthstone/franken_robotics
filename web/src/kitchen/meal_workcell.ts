@@ -1490,7 +1490,13 @@ export class MealWorkcell {
     }
     const goal = motion.steps[motion.index];
     const bilateralLift = worker.role === "cook" && cargo === "produce" && isBilateralProduce(assignment);
-    if (goal && this.palm(id, this.at) && this.at.distanceTo(goal) < (bilateralLift ? 0.010 : 0.025) &&
+    // Taking the washed tray's weight, Optimus may set its feet once more. Its body then sways by several centimetres and the
+    // hand with it. To leave, the tray has to be high enough. Waiting for the exact point let the robot stand up again where it
+    // was, the thumb below the rinse supply.
+    const outOfSink = goal && worker.archetype === "optimus" && cargo === "produce" && motion.source === "sink" &&
+      this.options.controller.worldPhysics?.has(id) && this.palm(id, this.at) && Math.abs(this.at.y - goal.y) < .025 &&
+      Math.hypot(this.at.x - goal.x, this.at.z - goal.z) < .035;
+    if (goal && this.palm(id, this.at) && (outOfSink || this.at.distanceTo(goal) < (bilateralLift ? 0.010 : 0.025)) &&
         (!bilateralLift || this.props.produceCarry.lastSpeedMps() < 0.04)) {
       motion.index++;
       if (motion.index === motion.steps.length) {

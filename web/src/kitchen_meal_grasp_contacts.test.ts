@@ -2951,6 +2951,89 @@ test("the cooler pickup rolls both linings onto the steel without driving the ri
   cell.dispose();
 }, 45_000);
 
+test.each([30, 32])("Optimus leaves the sink with the washed tray although its body sways while it takes the weight at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  try {
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage"), dt = 1 / hz;
+    cell.start(batch.mode, batch.menu, batch);
+    for (const step of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(step);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot, lot = batch.lots.produce;
+    controller.robots = [robot];
+    // The default crew's shift in the world, readings seven ticks late, from t = 298.7. Taking the tray's weight Optimus sets its
+    // feet twice more, sinks by ten centimetres and stands up again. The hand never came closer than 29 mm to the point it lifts to,
+    // so the robot stayed, and standing up it pressed its thumb below the rinse supply for the rest of the shift.
+    // Time [s], place, height, roll, pitch, yaw, then hip, knee and ankle, left and right, and whether the controller says it stands.
+    const body = [
+      [0, 2.2353, 18.255, .9672, 0, 0, 1.5708, .336, -.652, .315, .338, -.652, .313, 1],
+      [.2, 2.2353, 18.255, .9672, 0, 0, 1.5708, .336, -.652, .315, .338, -.652, .313, 1],
+      [.4, 2.2355, 18.2528, .9596, 0, 0, 1.571, .367, -.708, .338, .37, -.71, .336, 0],
+      [.6, 2.2362, 18.232, .9327, 0, -.0006, 1.5708, .473, -.868, .396, .477, -.869, .393, 0],
+      [.8, 2.2415, 18.2232, .8994, .0002, -.0018, 1.569, .575, -1.038, .463, .578, -1.038, .462, 0],
+      [1, 2.2661, 18.2199, .8801, .0002, -.0022, 1.5691, .675, -1.206, .529, .625, -1.12, .493, 0],
+      [1.2, 2.2774, 18.2164, .872, -.0005, -.0058, 1.5696, .796, -1.42, .634, .648, -1.15, .507, 0],
+      [1.4, 2.2681, 18.2227, .8675, -.0003, .0003, 1.5759, .65, -1.178, .528, .645, -1.175, .526, 0],
+      [1.6, 2.253, 18.2229, .8692, 0, .0013, 1.5731, .646, -1.174, .526, .642, -1.171, .525, 0],
+      [1.8, 2.2159, 18.2188, .869, -.0006, .0017, 1.5729, .652, -1.174, .517, .686, -1.235, .542, 0],
+      [2, 2.1891, 18.2138, .869, -.0004, -.0034, 1.5731, .662, -1.166, .508, .806, -1.44, .64, 0],
+      [2.2, 2.1904, 18.2191, .8648, .0002, .0007, 1.5672, .66, -1.187, .523, .659, -1.187, .527, 0],
+      [2.4, 2.202, 18.2258, .8671, 0, .0004, 1.57, .647, -1.181, .533, .647, -1.181, .534, 1],
+      [2.6, 2.2221, 18.2449, .8679, 0, -.0001, 1.5708, .621, -1.183, .561, .621, -1.183, .561, 1],
+      [2.8, 2.2319, 18.2563, .874, 0, -.001, 1.5707, .595, -1.162, .563, .594, -1.159, .562, 1],
+      [3, 2.2323, 18.2582, .9016, -.0001, -.0016, 1.5709, .529, -1.036, .505, .529, -1.034, .503, 1],
+      [3.2, 2.2326, 18.2554, .935, 0, -.0001, 1.5707, .441, -.86, .417, .442, -.86, .416, 1],
+    ];
+    const pose = (t: number) => {
+      const k = Math.min(body.length - 2, body.findLastIndex(row => row[0]! <= t)), [a, b] = [body[k]!, body[k + 1]!];
+      const u = Math.min(1, (t - a[0]!) / (b[0]! - a[0]!)), [, x, y, z, roll, pitch, yaw, ...legs] = a.map((v, i) => v + (b[i]! - v) * u);
+      robot.pose.t = [x!, y!, 0];
+      robot.roll_rad = roll!; robot.pitch_rad = pitch!; robot.yaw_rad = yaw!;
+      robot.joints.world_root = [0, 0, z!];
+      robot.joints.leg_angles_rad = {"waist.yaw": 0, "waist.pitch": -.22, ...Object.fromEntries(["left", "right"].flatMap((side, s) =>
+        [".hip.pitch", ".knee", ".ankle.pitch"].map((joint, j) => [side + joint, legs[3 * s + j]!])))};
+      return a.at(-1) === 1;
+    };
+    let standing = pose(0);
+    robot.joints.physics = "frankensim-world";
+    // What the world's controller read in that shift. The body follows the recording, not the orders.
+    Object.defineProperty(controller, "worldPhysics", {value: {has: (who: string) => who === id, synchronousReadback: false,
+      read: () => ({fallen: false, controller: {standing}})}});
+    lot.at = "sink"; lot.holder = id;
+    batch.assignments.set(id, {id: "board", worker: id, station: "board", phase: "deliver", progress: 0});
+    let before = controller.snapshot();
+    cadFleet.sync(before.robots, id, null, false);
+    const prior = cadFleet.saveWorkGrip(id)!;
+    expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, waistPitch: -.22, waistYaw: 0, angles: [prior.angles[0]!,
+      [1.16204, -.09577, -.17844, .24496, .5068, -.3822, .46919, -.77316, -.88913, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.61323, -.54272, -.65126]]})).toBe(true);
+    localProps.update(batch);
+    // The tray in its recorded place in the hand.
+    const vis = cadFleet.visuals.get(id)!;
+    vis.modelRoot.updateWorldMatrix(true, true);
+    const pelvis: RigidPose = {p: [2.23525, 18.255021, .968155], q: [.50002722, .49997627, .50001967, .49997684]}, tray: RigidPose = {p: [2.093129, 18.915638, .926442], q: [-.00042129, .00057588, .70731944, .7068937]};
+    localProps.accept("produce", composePose(poseFromThreeMatrix(vis.modelRoot.matrixWorld), composePose(invertPose(pelvis), tray)));
+    contacts.resolve(cadFleet, before, before, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+    cell["stepSeconds"] = dt;
+    const lifted = contacts.world.committedPose("produce")!.root.p[2];
+    let left: number | undefined;
+    for (let tick = 1; tick * dt < body.at(-1)![0]! && left === undefined; tick++) {
+      cell["withdrawing"](cell["workers"](before).find(w => w.id === id)!, batch.assignments.get(id));
+      if (cell["withdrawals"].get(id)?.exit) left = tick * dt;
+      standing = pose(tick * dt);
+      const now = controller.snapshot();
+      cell["accept"](before, now);
+      before = now;
+    }
+    // It is told to back out with the tray high enough, before it stands up straight again.
+    expect(left).toBeDefined();
+    expect(left!).toBeLessThan(2.27);
+    expect(contacts.world.committedPose("produce")!.root.p[2] - lifted).toBeGreaterThan(.08);
+    expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+    expect(lot).toMatchObject({at: "sink", holder: id});
+  } finally {
+    cell.dispose();
+  }
+});
+
 async function fittedWashedTray(hz: number, boardDistanceM?: number) {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");

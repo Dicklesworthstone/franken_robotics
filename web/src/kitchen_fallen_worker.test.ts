@@ -364,6 +364,42 @@ test("the arm-dog standing nine millimetres off its place at the cooler takes th
   }
 }, 600000);
 
+// Its arm lags behind the last side steps. The tray came in 35 to 43 mm out of line and hung by the end of its handle on the rinse pipe.
+test.each([[3, 18, 5], [2.23, 18.01, 1]])("the arm-dog that comes to the sink by the east, over (%f, %f), sets the tray down, its readings %i ticks late", async (x, y, delay) => {
+  const { cell, controller, world, measured } = await workcell(false);
+  const batch = new KitchenMealService(stations, measured, "one-cook-dog", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  try {
+    const { id } = controller.robots.find(r => r.archetype_id === "quad-arm")!, dt = 1 / 30;
+    const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
+    controller.useWorldPhysics(new DelayedWorldPhysics(world, delay));
+    let packet = controller.snapshot(), detour = 0, docked = 0, placed = 0;
+    for (let i = 1; i <= 200 * 30 && !placed && !(docked && i > docked + 15 * 30); i++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idle);
+      cell.afterStep(packet);
+      expect(world.read(id)!.fallen).toBe(false);
+      if (batch.completed.has("produce")) placed = i;
+      if (batch.lots.produce.holder !== id || batch.assignments.get(id)?.phase !== "deliver") continue;
+      const now = controller.robots.find(r => r.id === id)!;
+      if (!detour && world.read(id)!.station[1] > 15) {
+        // The way it took round the Optimus that lay in the aisle.
+        now.active_path = [[6, 17.65, 0], [x, y, 0], [...now.goal_pos_m]];
+        now.active_path_idx = 0;
+        detour = i;
+      }
+      if (detour && !docked && controller.isTaskDocked(id)) docked = i;
+    }
+    expect(detour * dt).toBeGreaterThan(0);
+    expect(docked * dt).toBeGreaterThan(detour * dt);
+    expect(placed * dt).toBeGreaterThan(docked * dt);
+    expect(batch.lots.produce).toMatchObject({ at: "sink", holder: null, kg: rawKg });
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 600000);
+
 test.each([1, 7])("the arm-dog leaves the range one stand at a time and on its feet, its readings %i ticks late", async (delay) => {
   const { cell, controller, world, measured } = await workcell(false);
   const batch = new KitchenMealService(stations, measured, "prep-relief-supply", "minestrone", "storage");

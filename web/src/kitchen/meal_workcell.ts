@@ -5177,6 +5177,13 @@ export class MealWorkcell {
             if (sinkTray && docked && a.id === "produce" && this.sinkChestTurn(r.id, Boolean(r.joints.world_root))?.turning) {
               delta.y = Math.max(delta.y, 0);
             }
+            // The arm lags when the dog steps sideways onto its dock, and the tray then comes in from one side: 35 mm
+            // off, the end of its handle meets the rinse pipe 10 cm short of the seat. Centre it before it passes the pipe.
+            if (r.archetype_id === "quad-arm" && a.id === "produce" && a.station === "sink" && this.options.controller.worldPhysics) {
+              const inward = new Vector3(Math.cos(this.stations.sink.yaw), 0, -Math.sin(this.stations.sink.yaw));
+              const aside = Math.abs(delta.dot(new Vector3(-inward.z, 0, inward.x)));
+              delta.addScaledVector(inward, -.16 * Math.min(1, Math.max(0, (aside - .010) / .015)));
+            }
             // Clear the leading ends of the rails before feeding the broadside
             // dog's pan into the oven. A diagonal from below catches the drawn steel.
             if (r.archetype_id === "quad-arm" && a.id === "broccoli-stock" &&

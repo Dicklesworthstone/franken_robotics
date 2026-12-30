@@ -12,6 +12,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
+import { DelayedWorldPhysics } from "./kitchen/shift_record";
 import { WorldFleet } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -357,6 +358,42 @@ test("the arm-dog standing nine millimetres off its place at the cooler takes th
     expect(offAtMove).toBeGreaterThan(.008);
     expect(offAtMove).toBeLessThan(.0125);
     expect(lifted * dt).toBeGreaterThan(moved * dt);
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 600000);
+
+test.each([1, 7])("the arm-dog leaves the range one stand at a time and on its feet, its readings %i ticks late", async (delay) => {
+  const { cell, controller, world, measured } = await workcell(false);
+  const batch = new KitchenMealService(stations, measured, "prep-relief-supply", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  try {
+    const robot = controller.robots.find(r => r.archetype_id === "quad-arm")!, { id } = robot, dt = 1 / 30;
+    controller.robots = [robot];
+    // At the range as in the default crew's shift, the macaroni set down: first straight back, then sideways until it can turn.
+    robot.pose.t = [13.5444, 9.5308, 0];
+    robot.pose.q = [0, 0, 0, 1];
+    robot.yaw_rad = 0;
+    controller.useWorldPhysics(new DelayedWorldPhysics(world, delay));
+    const exit: FloorPoint = [13.2537, 9.5334];
+    cell["releasing"].set(id, { job: "dry", station: "pasta", object: "dry-pasta", stance: [13.5444, 9.5308], yaw: 0, exit });
+    controller.setTaskPath(id, [[...exit, 0]], "Back from the range", { yaw: 0, toleranceM: .035, faceDockOnApproach: true });
+    let place = "", steps = 0;
+    for (let i = 0; i < 60 * 30 && cell["releasing"].has(id); i++) {
+      const packet = controller.step(dt, { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 });
+      expect(world.read(id)!.fallen).toBe(false);
+      const read = controller.worldPhysics!.read(id)!;
+      cell["releasingHandle"](cell["workers"](packet).find(w => w.id === id)!);
+      const next = cell["releasing"].get(id)?.exit?.join();
+      if (next && next !== place) {
+        // Told to go on, it stands: no foot in the air, its body over all four.
+        if (place) { steps++; expect(read.controller.standing, "step " + steps).toBe(true); }
+        place = next;
+      }
+    }
+    expect(steps).toBeGreaterThan(1);
+    expect(cell["releasing"].has(id)).toBe(false);
   } finally {
     controller.useWorldPhysics(null);
     cell.dispose();

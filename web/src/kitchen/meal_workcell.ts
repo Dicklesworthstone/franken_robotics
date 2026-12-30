@@ -2143,6 +2143,9 @@ export class MealWorkcell {
         const step = clearDockTurn(worker.position, release.yaw, ARCHETYPE_CATALOG["quad-arm"]!, this.walkMap, tolerance);
         if (step === null) return true;
         if (step) {
+          // The middle of its feet is on the place as soon as the last foot lands, while the body still leans over the
+          // other three. Sent on then, it lifted a foot that carried weight and fell. So one step from each stand.
+          if (!this.options.controller.worldPhysics.read(worker.id)?.controller.standing) return true;
           release.exit = step;
           this.options.controller.setTaskPath(worker.id, [[step[0], step[1], 0]], "Clear the range before turning", {
             yaw: release.yaw, toleranceM: .035, faceDockOnApproach: true,

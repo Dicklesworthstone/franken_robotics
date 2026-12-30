@@ -1,5 +1,5 @@
 import {beforeAll, expect, test} from "bun:test";
-import {Box3, BoxGeometry, InstancedMesh, Matrix4, Mesh, Scene, TorusGeometry, Vector3} from "three";
+import {Box3, BoxGeometry, Group, InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, Object3D, Quaternion, Scene, TorusGeometry, Vector2, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
@@ -7,7 +7,10 @@ import {CommissaryFleetController, manifestFromKitchenFiles} from "./kitchen/lie
 import {parseStaffManifest} from "./kitchen/kitchen_staff";
 import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations} from "./kitchen/meal_service";
-import {pastaContactsSupportWeight, pastaPairSupportsWeight} from "./kitchen/serving_pasta";
+import {familyBowlProfile} from "./kitchen/family_bowl";
+import {cupProfile, type MealUtensil} from "./kitchen/meal_utensils";
+import {bowlAperture} from "./kitchen/serving_ladle";
+import {pastaContactsSupportWeight, pastaContactsSupportWrench, pastaPairSupportsWeight, pastaPourRoll, ServingPasta} from "./kitchen/serving_pasta";
 import {ServiceContacts, type MovingFixtures} from "./kitchen/meal_contacts";
 import {kitchenLocalPoseFromThreeMatrix, type RigidPose} from "./kitchen/spatial_contacts";
 import {measureKitchenLab, withColdChain} from "./kitchen/meal_thermal";
@@ -64,6 +67,130 @@ test("a shared pasta contact must transmit equal and opposite forces", () => {
   expect(pastaContactsSupportWeight([b,joint.clone().negate()])).toBe(true);
   expect(pastaPairSupportsWeight([a],[b],[joint],1,1)).toBe(false);
 });
+
+test("6D wrench equilibrium rejects cantilevered single-point contacts and accepts balanced or clamped support", () => {
+  const up = new Vector3(0, 1, 0);
+  const scaleL = 0.011, patch = 0.00225;
+  expect(pastaContactsSupportWrench([], scaleL, patch)).toBe(false);
+  // Single cantilevered horizontal contact 5 mm from COM passes force-only balance, but fails torque balance.
+  expect(pastaContactsSupportWeight([up])).toBe(true);
+  expect(pastaContactsSupportWrench([{r: new Vector3(0.005, -0.003, 0), n: up}], scaleL, patch)).toBe(false);
+  // Single centered contact within the tube patch radius balances both force and torque.
+  expect(pastaContactsSupportWrench([{r: new Vector3(0.0015, -0.003, 0), n: up}], scaleL, patch)).toBe(true);
+  // Two contacts straddling COM balance even with a zero contact patch radius.
+  expect(pastaContactsSupportWrench([
+    {r: new Vector3(-0.005, -0.003, 0), n: up},
+    {r: new Vector3(0.005, -0.003, 0), n: up},
+  ], scaleL, 0)).toBe(true);
+  // Clamped cantilever: upper downward contact + lower upward contact create a counter-torque couple.
+  expect(pastaContactsSupportWrench([
+    {r: new Vector3(0.0029, -0.0038, 0.0043), n: new Vector3(0.1, 0.9, 0.4).normalize()},
+    {r: new Vector3(0.0041, -0.0008, 0.0062), n: new Vector3(-0.1, -0.9, -0.4).normalize()},
+  ], scaleL, patch)).toBe(true);
+  // Single sloped face obeys the Coulomb friction boundary (0.319 supported, 0.321 rejected).
+  expect(pastaContactsSupportWrench([{r: new Vector3(0, -0.003, 0), n: new Vector3(0.319, 1, 0).normalize()}], scaleL, patch)).toBe(true);
+  expect(pastaContactsSupportWrench([{r: new Vector3(0, -0.003, 0), n: new Vector3(0.321, 1, 0).normalize()}], scaleL, patch)).toBe(false);
+});
+
+test("an off-center elbow tips off a settled macaroni tube and never derives support from interior back-faces", () => {
+  const ceramic = new LatheGeometry(familyBowlProfile.map(([r, h]) => new Vector2(r, h)), 32);
+  const mat = new MeshBasicMaterial();
+  const bowls = Array.from({length: 5}, (_, i) => {
+    const dish = new Group();
+    dish.add(new Mesh(ceramic, mat));
+    dish.position.set(i * 0.3, 0.915, 0);
+    dish.updateMatrixWorld(true);
+    return dish;
+  });
+  const cookedGeo = new TorusGeometry(0.007, 0.003, 6, 9, Math.PI * 1.17);
+  const toolMesh = new Group();
+  const rim = new Object3D(); rim.name = "pour_target"; toolMesh.add(rim);
+  const lane = new ServingPasta({mesh: toolMesh} as unknown as MealUtensil, () => ({source: toolMesh, bowls, obstructions: []}), new InstancedMesh(cookedGeo, mat, 768));
+  let time = 10;
+  expect(lane.scoop(time, 1.7904 / 25, 1.7904)).toBe(true);
+  const [base, top] = lane["pieces"].splice(0, 2);
+  lane["pieces"].length = 0;
+  const shell0 = bowls[0]!.children[0] as Mesh<LatheGeometry>;
+  // Place a stationary horizontal base elbow on the bowl floor, then drop a cantilevered elbow onto its outer tip.
+  base!.p.set(0, 0.915 + 0.015, 0);
+  base!.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+  lane["pieces"].push(base!);
+  lane["settle"](base!, {at: 0, n: new Vector3(0, 1, 0), depth: 0, bowl: 0, interior: true, frame: shell0});
+
+  // A probe placed strictly inside the settled tube centerline faces only back-facing
+  // interior triangles of that tube and must derive zero support normals from it.
+  top!.p.copy(base!.p);
+  top!.q.copy(base!.q);
+  top!.state = "air";
+  top!.probes = [{offset: new Vector3(0.007, 0, 0), radius: 0.0031}];
+  expect(lane["supportNormals"](top!, 0)).toHaveLength(0);
+
+  // Drop top elbow gently so only its edge grazes the base elbow ~6 mm off-center.
+  top!.p.set(0.014, 0.915 + 0.024, 0);
+  top!.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+  const initialQ = top!.q.clone();
+  top!.v.set(0, -0.02, 0);
+  top!.w.set(0, 0, 0);
+  top!.recent.length = 0;
+  top!.probes = lane["bands"].map(b => ({offset: b.offset.clone().applyQuaternion(top!.q), radius: b.radius}));
+  lane["pieces"].push(top!);
+  for (let i = 0; i < 60 && lane["pieces"][1]?.state === "air"; i++) lane.observe(time += 1 / 30);
+  expect(lane["pieces"][1]?.state).toBe("dish");
+  // The cantilevered elbow must tip off the base elbow rather than freezing perched on top at y = 0.021+ m.
+  expect(top!.q.angleTo(initialQ)).toBeGreaterThan(0.05);
+  expect(shell0.worldToLocal(top!.p.clone()).y).toBeLessThan(0.018);
+});
+
+test("five scooped macaroni portions settle in a family bowl below the ceramic lip across perturbations", () => {
+  const ceramic = new LatheGeometry(familyBowlProfile.map(([r, h]) => new Vector2(r, h)), 32);
+  const mat = new MeshBasicMaterial();
+  const cookedGeo = new TorusGeometry(0.007, 0.003, 6, 9, Math.PI * 1.17);
+  cookedGeo.computeBoundingSphere();
+  const elbowR = cookedGeo.boundingSphere!.radius;
+  const lip = Math.max(...familyBowlProfile.map(([, h]) => h));
+  const rimRadius = cupProfile[cupProfile.length - 1]![0];
+  const totalKg = 1.7904, portionKg = totalKg / 25;
+
+  for (const eps of [0, 1e-7, -1e-4, 1e-3]) {
+    const bowls = Array.from({length: 5}, (_, i) => {
+      const dish = new Group();
+      dish.add(new Mesh(ceramic, mat));
+      dish.position.set(i * 0.3, 0.915, 0);
+      dish.updateMatrixWorld(true);
+      return dish;
+    });
+    const shell0 = bowls[0]!.children[0] as Mesh<LatheGeometry>;
+    const ap0 = bowlAperture(bowls[0]!);
+    const pastaSpread = Math.max(0, ap0.radius * Math.cos(Math.PI / ap0.segments) - rimRadius - 0.01);
+    const toolMesh = new Group();
+    const rim = new Object3D(); rim.name = "pour_target"; toolMesh.add(rim);
+    const lane = new ServingPasta({mesh: toolMesh} as unknown as MealUtensil, () => ({source: toolMesh, bowls, obstructions: []}), new InstancedMesh(cookedGeo, mat, 768));
+    let time = 100;
+    for (let ord = 0; ord < 5; ord++) {
+      toolMesh.position.set(eps, 0.915 + 0.16, 0);
+      toolMesh.quaternion.identity();
+      toolMesh.updateMatrixWorld(true);
+      expect(lane.scoop(time, portionKg, totalKg - ord * portionKg)).toBe(true);
+      for (let step = 1; step <= 110; step++) {
+        const f = Math.min(1, step / 36);
+        const off = lane.servingOffset(ord, pastaSpread, f);
+        toolMesh.quaternion.setFromAxisAngle(new Vector3(0, 0, 1), f * pastaPourRoll);
+        toolMesh.position.set(off.x + eps, 0.915 + lip + 0.085, off.z);
+        toolMesh.updateMatrixWorld(true);
+        lane.observe(time += 1 / 30);
+      }
+    }
+    const read = lane.reading(4);
+    expect(read.airborneKg).toBe(0);
+    expect(read.heldKg).toBe(0);
+    expect(read.spilledKg).toBe(0);
+    const dishPieces = lane["pieces"].filter(p => p.state === "dish" && p.bowl === 0);
+    expect(dishPieces.length).toBe(154);
+    const maxY = Math.max(...dishPieces.map(p => shell0.worldToLocal(p.p.clone()).y));
+    expect(maxY).toBeLessThan(lip + 2 * elbowR);
+    expect(maxY).toBeLessThan(lip);
+  }
+}, 60_000);
 
 test("ServingPasta.scoop() and observe() reject non-finite inputs without hanging or poisoning state", async () => {
   const {batch, props} = await openServingPass(), lane = props.tools.pasta;

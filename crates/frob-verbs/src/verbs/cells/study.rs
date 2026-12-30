@@ -90,6 +90,7 @@ pub(super) fn prepare_at(
         }
         None => 0..count,
     };
+    let longest_step_s = lab.longest_step_s(&names)?;
     let mut each = Vec::with_capacity(names.len());
     for name in &names {
         let asked = Asked {
@@ -101,6 +102,7 @@ pub(super) fn prepare_at(
             hold: own("hold"),
             mission: own("mission"),
             contact_profile: own("contact_profile"),
+            longest_step_s,
             ..Asked::of(name, run_seed, 0..1)
         };
         each.extend(lab.add(&asked)?);
@@ -122,7 +124,7 @@ pub(super) fn prepare_at(
             ("run_seed", text(run_seed)),
             (
                 "contact_profile",
-                profile_tree(super::profile(&first.profile)?, laws),
+                profile_tree(super::profile(&first.profile)?, super::step(first)?.0, laws),
             ),
             ("designs", designs(ran, &names)),
             ("rows", rows(ran, alone)),

@@ -13,8 +13,10 @@ use std::fmt;
 use frob_core::canon::{ExactDecimal, write_json};
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::{Json, Limits, Member, admit};
-use frob_core::motor::{AMBIENT_K, Battery, Drivetrain, MotorSet, MotorStart, ZERO_CELSIUS_K};
-use frob_core::qty::Current;
+use frob_core::motor::{
+    AMBIENT_K, Battery, Drivetrain, MotorSet, MotorStart, ZERO_CELSIUS_K, longest_step_s,
+};
+use frob_core::qty::{Current, Time};
 
 use super::FCARD_SCHEMA;
 use crate::convention::{CurrentConvention, normalize_to_power_invariant_iq};
@@ -889,6 +891,22 @@ impl Cards {
             bound.joints.push(named);
         }
         Ok(bound)
+    }
+
+    /// The longest step that a run of a robot with these motors may have.
+    ///
+    /// # Errors
+    /// Names the parameter of the design whose card is not a gear.
+    pub fn longest_step(&self) -> Result<Time> {
+        let gear = self.gear()?;
+        let with_motors = self.motors.iter().filter_map(|(_, i)| *i);
+        let motors: Vec<_> = with_motors
+            .filter_map(|i| match &self.cards[i].part {
+                Part::Motor(motor, _) => Some(gear.map_or(**motor, |gear| gear.on(**motor))),
+                _ => None,
+            })
+            .collect();
+        Ok(Time::new(longest_step_s(&motors)))
     }
 
     #[must_use]

@@ -74,6 +74,9 @@ pub(in crate::handlers) struct Asked {
     pub episode: u64,
     pub contact_profile: Option<String>,
     pub half_step: bool,
+    /// The longest step in seconds that the other robots of the same answer allow ([`Lab::longest_step_s`]). Robots that
+    /// are compared run in the same steps and under the same contact profile.
+    pub longest_step_s: f64,
 }
 
 impl Asked {
@@ -93,6 +96,7 @@ impl Asked {
             episode: 0,
             contact_profile: None,
             half_step: false,
+            longest_step_s: f64::INFINITY,
         }
     }
 
@@ -169,6 +173,7 @@ impl Asked {
                     .as_bool()
                     .ok_or_else(|| bad_input("cells", "half_step", "true or false"))?,
             },
+            longest_step_s: f64::INFINITY,
         })
     }
 }
@@ -392,16 +397,23 @@ impl Lab {
         let last = asked.worlds.end.saturating_sub(1);
         recorded(&WorldAddr::new(asked.run_seed, last, asked.episode))?;
         let sill = asked.task.as_deref() == Some(eval_compare::TASK);
-        let laws: &[&str] = if let Some(path) = &asked.mission {
-            let id = self.mission(path)?.run_id;
-            &self.missions[&id].laws
+        let mission = match &asked.mission {
+            Some(path) => Some(self.mission(path)?.run_id),
+            None => None,
+        };
+        let design = self.design(sill && mission.is_none(), &asked.design)?;
+        let own = self.robots.get(&design);
+        let own = own.map_or(Ok(f64::INFINITY), |robot| robot.longest_step_s())?;
+        let longest_s = own.min(asked.longest_step_s);
+        let laws: &[&str] = if let Some(id) = &mission {
+            &self.missions[id].laws
         } else if sill {
             &LAWS
         } else {
             &[]
         };
-        let row = eval_compare::profile_for(asked.contact_profile.as_deref(), laws)?;
-        let whole = row.profile.step;
+        let row = eval_compare::profile_for(asked.contact_profile.as_deref(), laws, longest_s)?;
+        let whole = row.profile.step_within(longest_s);
         let halves = if asked.half_step { 2 } else { 1 };
         let step = (whole.num(), whole.den() * halves);
         if let Some(path) = &asked.mission {
@@ -427,7 +439,6 @@ impl Lab {
             })?;
         let digest = Blake3::from_hex(&row.profile.digest()).map_err(unmapped)?;
         let first = WorldAddr::new(asked.run_seed, asked.worlds.start, asked.episode);
-        let design = self.design(sill, &asked.design)?;
         let mut cell = Cell::new(
             design,
             NONE,
@@ -442,6 +453,16 @@ impl Lab {
             self.on_a_floor(asked, &mut cell)?;
         }
         Ok(in_each_world(&cell, &asked.worlds))
+    }
+
+    /// The longest step in seconds that the motors of all these robots allow.
+    pub fn longest_step_s(&mut self, names: &[String]) -> Result<f64, HandlerFault> {
+        let mut longest_s = f64::INFINITY;
+        for name in names {
+            let id = self.design(false, name)?;
+            longest_s = longest_s.min(self.robots[&id].longest_step_s()?);
+        }
+        Ok(longest_s)
     }
 
     /// Reads a mission file, once.

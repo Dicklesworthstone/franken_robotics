@@ -105,6 +105,12 @@ j() {
   jq --arg line "$2" '.result.account.lines_j[$line]' "$1.json"
 }
 
+# at_ms NAME KIND: when a run had its first event of a kind.
+at_ms() {
+  jq --argjson step "$(jq -c .result.scene.step_s "$1.run")" --arg kind "$2" \
+    '[.result.account.events[]|select(.kind == $kind).tick][0] * 1000 * $step[0] / $step[1]' "$1.json"
+}
+
 # run NAME DESIGN SECONDS [option]...: one run that starts and holds as the file's keyframe says.
 run() {
   local name="$1" design="$2" seconds="$3"
@@ -266,15 +272,13 @@ if [[ "$parts" == *" robots "* ]]; then
   cp "$E2E_LAST_STDOUT" trot.run
   e2e_assert_json trot_stands /result/scene/drive/fell false
   e2e_metric trot_gone "$(e2e_get /result/scene/drive/gone_m)" m --observe
-  # The light legs turn round within a step, which makes energy. That stands in its own line, and where it is too much of
-  # the whole the answer says that the energy is not known.
-  exits=0,2
+  # The light legs turn round fast. With the whole step of the contact profile the rotors rang against the body and made
+  # up to 59 % of the energy; with motors it is cut into parts, and the energy is known.
+  e2e_assert_eq trot_step "$(jq -c .result.scene.step_s trot.run)" "[1,2000]"
   ledger trot "$(jq -r .result.run trot.run)"
-  exits=0
   closes trot
-  e2e_metric trot_made_by_the_step "$(jq .result.account.integration trot.json)" share --observe
-  e2e_assert_eq trot_says_what_it_knows "$(jq '[.result.findings[]?.code]|index("energy-not-known") != null' trot.json)" \
-    "$(jq '(.result.account.integration|fabs) > 0.02' trot.json)"
+  e2e_assert_num trot_made_by_the_step "$(jq '.result.account.integration|fabs' trot.json)" "<=" 0.02 share
+  e2e_assert_eq trot_findings "$(jq '.result.findings|length' trot.json)" 0
   e2e_assert_num trot_joints "$(jq '.result.account.joints|length' trot.json)" == 12 joints
   e2e_metric trot_cost_of_transport "$(jq --argjson gone "$(jq .result.scene.drive.gone_m trot.run)" '.result.account.drawn_j / $gone' trot.json)" J/m --observe
 
@@ -321,7 +325,7 @@ PYTHON
   power push push motor_card=thin.fcard
   run push push.fbot 10
   read -r _ limit < <(python3 warm.py 37 10)
-  e2e_assert_close push_derated_at "$(jq '[.result.account.events[]|select(.kind == "derated").tick][0] * 0.002' push.json)" "$limit" rel 0.02 s
+  e2e_assert_close push_derated_at "$(at_ms push derated | jq '. / 1000')" "$limit" rel 0.02 s
   # Less current is allowed between 120 and 155 degC, so the winding stops short of its limit.
   e2e_assert_num push_warmer "$(jq .result.account.hottest.c push.json)" ">" 120 degC
   e2e_assert_num push_kept "$(jq .result.account.hottest.c push.json)" "<" 155 degC
@@ -351,7 +355,7 @@ PYTHON
   power alone alone motor_card=arm.fcard battery=weak.fcard
   run together together.fbot 0.04
   e2e_assert_eq together_gives_up "$(jq -c '[.result.account.events[]|select(.kind == "brownout").bus.why]' together.json)" '["current-limit"]'
-  e2e_assert_num together_at_once "$(jq '[.result.account.events[]|select(.kind == "brownout").tick][0]' together.json)" "<=" 5 steps
+  e2e_assert_num together_at_once "$(at_ms together brownout)" "<=" 10 ms
   closes together
   # In the first step the current still rises in the windings. From then on the battery gives all it may: what it loses
   # between two runs, over its open voltage of 29.4 V.

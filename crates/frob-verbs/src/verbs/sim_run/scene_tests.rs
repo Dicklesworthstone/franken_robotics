@@ -1819,6 +1819,38 @@ fn a_run_with_motor_cards_says_later_where_its_energy_went() {
     let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
     schema.validate(driven).unwrap();
 
+    // The motors cut each step of the contact profile into four, and nothing else of the run is another one.
+    let ideal = drive(&dir, frob_design::Family::Cart, &FOUR_DRIVEN, &seconds).expect("a cart");
+    let ideal = result(&ideal);
+    let step = |of: &Tree| (at(of, "scene/step_s").clone(), number(of, "steps"));
+    let of = |den: u32| Tree::Arr(vec![num(1), num(den)]);
+    assert_eq!(step(ideal), (of(500), 750.));
+    assert_eq!(step(driven), (of(2000), 3000.));
+    for same in [
+        "contact_profile/name",
+        "contact_profile/digest",
+        "controller/class",
+        "controller/course",
+        "controller/speed_m_s",
+        "controller/terrain",
+        "controller/timing",
+    ] {
+        let same = format!("scene/{same}");
+        assert_eq!(at(driven, &same), at(ideal, &same), "{same}");
+    }
+    // A controller is named after the robot file that it was made for, and the cards are a part of that file.
+    let id = |of: &Tree| string(of, "scene/controller/id").to_owned();
+    assert_ne!(id(driven), id(ideal));
+    let row = ContactProfiles::builtin().default_row();
+    let fine = row.fine_failing_laws.as_ref().expect("measured");
+    assert_ne!(fine, &row.failing_laws);
+    for (of, laws) in [(ideal, &row.failing_laws), (driven, fine)] {
+        assert_eq!(at(of, "scene/contact_profile/failing_laws"), &strings(laws));
+    }
+    let replay = replay_retained_scene(&dir, string(driven, "run"), "replay-motors");
+    assert_eq!(string(&replay, "result/result"), "Bitwise");
+    assert_eq!(at(&replay, "result/to"), at(driven, "steps"));
+
     let asked = energy_of(&dir, string(driven, "run"), &[]).expect("its account");
     let told = result(&asked);
     let schema = lookup_schema("frob.telemetry.energy.out/1").unwrap();

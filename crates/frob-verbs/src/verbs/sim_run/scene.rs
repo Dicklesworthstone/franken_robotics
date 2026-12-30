@@ -27,13 +27,12 @@ use frob_control::baseline::Timing;
 use frob_core::canon::CanonicalBytes;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
+use frob_core::motor::step_parts;
 use frob_core::stack::BUILT_UNDER;
 use frob_design::Design;
 use frob_fsim::motor::MotorStart;
 use frob_fsim::referee::batch::{BatchControl, Draw};
-#[cfg(test)]
-use frob_fsim::referee::profile::ContactProfile;
-use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
+use frob_fsim::referee::profile::{ContactProfile, ContactProfiles, ProfileRow};
 use frob_fsim::referee::scene::{
     FLOOR_PRIORITY, FrictionSource, GroundFriction, LinkMotion, RefereeScene, SERVO_DAMPING_TIME_S,
     SERVO_FULL_EFFORT_AT, SceneFacts, SceneOptions, SceneRobot,
@@ -129,6 +128,7 @@ struct CheckedScene {
     world: Option<Placed>,
     servos: bool,
     powered: Option<motors::Powered>,
+    profile: &'static ProfileRow,
     facts: SceneFacts,
     num_s: i64,
     den_s: i64,
@@ -204,10 +204,7 @@ fn prepare_at(
     // A baseline controller is made for a robot on a level floor.
     let floor = floor.or(auto.then_some(Floor::Level(FLOOR_FRICTION)));
     let floor = floor.as_ref();
-    let options = SceneOptions {
-        profile: contact_profile(string("contact_profile"))?.profile.clone(),
-        ..SceneOptions::default()
-    };
+    let profile = contact_profile(string("contact_profile"))?;
     let (input, document) = match robot {
         Some(robot) => (RobotInput::catalog(robot)?, Tree::Null),
         None => {
@@ -216,8 +213,10 @@ fn prepare_at(
             (RobotInput::document(opened, floor.is_some())?, document)
         }
     };
+    let parts = step_parts(profile.profile.step_s(), input.longest_step_s()?);
+    let options = cut(&profile.profile, parts)?;
     let baseline = match floor {
-        Some(floor) if auto => Some(Baseline::new(&input, floor, &options)?),
+        Some(floor) if auto => Some(input.baseline(floor, &profile.profile, parts)?),
         _ => None,
     };
     let Prepared {
@@ -240,10 +239,10 @@ fn prepare_at(
     } = input;
 
     let facts = scene.facts().clone();
-    // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
-    // note saying so.
+    // The contact profile fixes the step (RC2-12), and motors may cut it into parts; a file that asks for another one
+    // gets an import note saying so.
     let (num_s, den_s, h) = step_length(facts.step_s)?;
-    let profile_digest = scene.profile().digest();
+    let profile_digest = profile.profile.digest();
     let seconds = string("seconds").unwrap_or("2");
     let steps = steps_of(seconds, (num_s as u128, den_s as u128)).ok_or_else(|| {
         bad_input(
@@ -276,7 +275,7 @@ fn prepare_at(
         steps,
         seed,
         cone: facts.cone.as_str(),
-        contact_profile: (&scene.profile().name, &profile_digest),
+        contact_profile: (&profile.profile.name, &profile_digest),
         ground,
         world: recipe(world.as_ref()),
         start_digest: &start_digest,
@@ -312,6 +311,7 @@ fn prepare_at(
         world,
         servos,
         powered,
+        profile,
         facts,
         num_s,
         den_s,
@@ -357,6 +357,7 @@ fn finish_scene_inner(
         world,
         servos,
         powered,
+        profile: profile_row,
         facts,
         num_s,
         den_s,
@@ -371,8 +372,8 @@ fn finish_scene_inner(
         start,
         ledger,
     } = checked;
-    let (profile_name, profile_digest) = (scene.profile().name.clone(), scene.profile().digest());
-    let profile_row = registry_row(&profile_name, &profile_digest)?;
+    let (profile_name, profile_digest) = (&profile_row.profile.name, profile_row.profile.digest());
+    let (failing_laws, defects) = profile_row.known_at(h);
     let manifest = SceneManifest {
         design: &name,
         model_id: &model_id,
@@ -381,7 +382,7 @@ fn finish_scene_inner(
         steps,
         seed,
         cone: facts.cone.as_str(),
-        contact_profile: (&profile_name, &profile_digest),
+        contact_profile: (profile_name, &profile_digest),
         ground,
         world: recipe(world.as_ref()),
         start_digest: &start_digest,
@@ -489,10 +490,10 @@ fn finish_scene_inner(
         (
             "contact_profile",
             object([
-                ("name", text(&profile_name)),
+                ("name", text(profile_name)),
                 ("digest", text(&profile_digest)),
-                ("failing_laws", strings(&profile_row.failing_laws)),
-                ("defects", strings(&profile_row.defects)),
+                ("failing_laws", strings(failing_laws)),
+                ("defects", strings(&defects)),
             ]),
         ),
         (
@@ -723,6 +724,18 @@ pub(in crate::handlers) fn contact_profile(
         })
 }
 
+/// A contact profile whose step is cut into `parts`. Nothing else of it changes.
+pub(super) fn cut(profile: &ContactProfile, parts: u32) -> Result<SceneOptions, HandlerFault> {
+    let step = Rational::new(profile.step.num(), profile.step.den() * u64::from(parts));
+    Ok(SceneOptions {
+        profile: ContactProfile {
+            step: step.ok_or_else(|| unmapped("a step of zero"))?,
+            ..profile.clone()
+        },
+        ..SceneOptions::default()
+    })
+}
+
 /// The registry row of the profile a run was solved with, so that the answer can print the laws it
 /// fails (RC2-12). A run's profile always comes from the registry; one that does not is a fault.
 fn registry_row(name: &str, digest: &str) -> Result<&'static ProfileRow, HandlerFault> {
@@ -947,6 +960,31 @@ impl RobotInput {
             },
             cards: cards.flatten(),
         }))
+    }
+
+    /// The longest step in seconds that the motors of this robot allow. Ideal drives allow any.
+    pub(in crate::handlers) fn longest_step_s(&self) -> Result<f64, HandlerFault> {
+        let Some(cards) = &self.motors else {
+            return Ok(f64::INFINITY);
+        };
+        let longest = cards.longest_step().map_err(|f| motors::refuse(&f))?;
+        Ok(longest.value())
+    }
+
+    /// The baseline controller of this robot for a run whose steps are cut into `parts`. It is made for ideal drives at
+    /// the step of the profile, and so its gains do not depend on the motors.
+    pub(super) fn baseline(
+        &self,
+        floor: &Floor,
+        profile: &ContactProfile,
+        parts: u32,
+    ) -> Result<Arc<Baseline>, HandlerFault> {
+        let made = Baseline::new(self, floor, &cut(profile, 1)?)?;
+        if parts == 1 {
+            return Ok(made);
+        }
+        let step_s = cut(profile, parts)?.profile.step_s();
+        Ok(made.told(floor, self.foot_radius_m, step_s))
     }
 
     /// Gives the robot its motors, once its scene stands as the run starts and before a controller reads its limits. A

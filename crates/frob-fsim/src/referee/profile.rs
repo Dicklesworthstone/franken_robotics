@@ -15,6 +15,7 @@
 use std::fmt;
 use std::sync::OnceLock;
 
+use frob_core::motor::step_parts;
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 
 use super::{Rational, digest};
@@ -25,6 +26,8 @@ pub const REGISTRY: &str = include_str!("../../../../registries/contact_profiles
 pub const REGISTRY_PATH: &str = "registries/contact_profiles.toml";
 /// Schema of [`REGISTRY`].
 pub const SCHEMA: &str = "frob.contact-profiles/1";
+/// Step of [`ProfileRow::fine_failing_laws`].
+pub const FINE_STEP: Rational = Rational::from_raw(1, 2000);
 /// Domain tag of [`ContactProfile::digest`].
 pub const DIGEST_TAG: &[u8] = b"frob.contact-profile/1\0";
 
@@ -137,6 +140,13 @@ impl ContactProfile {
         self.step.num() as f64 / self.step.den() as f64
     }
 
+    /// The step of a run that allows none longer than `longest_s`: that of this profile, cut into equal parts (RC2-16).
+    #[must_use]
+    pub fn step_within(&self, longest_s: f64) -> Rational {
+        let parts = step_parts(self.step_s(), longest_s);
+        Rational::from_raw(self.step.num(), self.step.den() * u64::from(parts))
+    }
+
     /// BLAKE3 of every field, as 64 hex digits. Decimals enter as their bits, the step as a reduced
     /// fraction, so two spellings of one setting give one digest.
     #[must_use]
@@ -233,6 +243,8 @@ pub struct ProfileRow {
     pub profile: ContactProfile,
     /// Laws of the battery this profile fails at its own step.
     pub failing_laws: Vec<String>,
+    /// Laws it fails at [`FINE_STEP`], where a robot with motors runs (RC2-16). `None` when nobody measured them.
+    pub fine_failing_laws: Option<Vec<String>>,
     /// Open defects of the profile that no law of the battery fails on, each naming its Bead. A verb
     /// that runs under the profile prints them in its answer.
     pub defects: Vec<String>,
@@ -241,13 +253,46 @@ pub struct ProfileRow {
 }
 
 impl ProfileRow {
-    /// The first of `needs` that this profile fails, in the order of `needs`.
+    /// The laws that this profile fails in steps of `step`, and the step at which they were measured.
+    fn laws_at(&self, step: Rational) -> (&[String], Rational) {
+        let own = self.profile.step;
+        let at = |s: Rational| u128::from(s.num()) * u128::from(FINE_STEP.den());
+        let fine = at(step) <= u128::from(FINE_STEP.num()) * u128::from(step.den());
+        match &self.fine_failing_laws {
+            Some(laws) if step != own && fine => (laws, FINE_STEP),
+            _ => (&self.failing_laws, own),
+        }
+    }
+
+    /// What an answer has to say about a run with steps of `step`: the laws that the profile fails there, and its open
+    /// defects. Where the laws were not measured at this step, the last defect says so.
+    #[must_use]
+    pub fn known_at(&self, step: Rational) -> (&[String], Vec<String>) {
+        let (laws, measured) = self.laws_at(step);
+        let mut defects = self.defects.clone();
+        if step != measured {
+            let [measured, step] = [measured, step].map(|s| format!("{}/{} s", s.num(), s.den()));
+            defects.push(format!(
+                "the laws were measured with steps of {measured}, and this run has steps of {step}"
+            ));
+        }
+        (laws, defects)
+    }
+
+    /// The first of `needs` that this profile fails at its own step, in the order of `needs`.
     #[must_use]
     pub fn first_failed<'a>(&self, needs: &[&'a str]) -> Option<&'a str> {
+        self.first_failed_at(self.profile.step, needs)
+    }
+
+    /// The same for a run with steps of `step`.
+    #[must_use]
+    pub fn first_failed_at<'a>(&self, step: Rational, needs: &[&'a str]) -> Option<&'a str> {
+        let (failing, _) = self.laws_at(step);
         needs
             .iter()
             .copied()
-            .find(|law| self.failing_laws.iter().any(|f| f == law))
+            .find(|law| failing.iter().any(|f| f == law))
     }
 }
 
@@ -356,6 +401,10 @@ impl ContactProfiles {
     /// none: the default for no laws, else the first profile of [`Self::order`] that fails none of
     /// them.
     pub fn choose(&self, needs: &[&str]) -> Result<&ProfileRow, NoProfile> {
+        self.choose_within(needs, f64::INFINITY)
+    }
+
+    fn choose_within(&self, needs: &[&str], longest_s: f64) -> Result<&ProfileRow, NoProfile> {
         self.known_laws(needs)?;
         if needs.is_empty() {
             return Ok(self.default_row());
@@ -363,7 +412,10 @@ impl ContactProfiles {
         self.order
             .iter()
             .filter_map(|name| self.get(name))
-            .find(|row| row.first_failed(needs).is_none())
+            .find(|row| {
+                let step = row.profile.step_within(longest_s);
+                row.first_failed_at(step, needs).is_none()
+            })
             .ok_or_else(|| NoProfile::NonePasses {
                 needs: needs.iter().map(|l| (*l).to_owned()).collect(),
             })
@@ -372,16 +424,28 @@ impl ContactProfiles {
     /// The profile `name`, refused when it fails one of `needs`; the refusal names the law and the
     /// profile [`Self::choose`] would take instead.
     pub fn require(&self, name: &str, needs: &[&str]) -> Result<&ProfileRow, NoProfile> {
+        self.require_within(name, needs, f64::INFINITY)
+    }
+
+    fn require_within(
+        &self,
+        name: &str,
+        needs: &[&str],
+        longest_s: f64,
+    ) -> Result<&ProfileRow, NoProfile> {
         self.known_laws(needs)?;
         let row = self
             .get(name)
             .ok_or_else(|| NoProfile::UnknownProfile(name.to_owned()))?;
-        match row.first_failed(needs) {
+        match row.first_failed_at(row.profile.step_within(longest_s), needs) {
             None => Ok(row),
             Some(law) => Err(NoProfile::FailsLaw {
                 profile: name.to_owned(),
                 law: law.to_owned(),
-                passing: self.choose(needs).ok().map(|r| r.profile.name.clone()),
+                passing: self
+                    .choose_within(needs, longest_s)
+                    .ok()
+                    .map(|r| r.profile.name.clone()),
             }),
         }
     }
@@ -389,9 +453,20 @@ impl ContactProfiles {
     /// The profile of a request: [`Self::require`] for the one the caller named (`--contact-profile`),
     /// else [`Self::choose`].
     pub fn resolve(&self, named: Option<&str>, needs: &[&str]) -> Result<&ProfileRow, NoProfile> {
+        self.resolve_within(named, needs, f64::INFINITY)
+    }
+
+    /// The same for a run that allows no step longer than `longest_s`. A profile may pass a law at its own step and fail it
+    /// at the step of such a run.
+    pub fn resolve_within(
+        &self,
+        named: Option<&str>,
+        needs: &[&str],
+        longest_s: f64,
+    ) -> Result<&ProfileRow, NoProfile> {
         match named {
-            Some(name) => self.require(name, needs),
-            None => self.choose(needs),
+            Some(name) => self.require_within(name, needs, longest_s),
+            None => self.choose_within(needs, longest_s),
         }
     }
 
@@ -439,7 +514,11 @@ impl ContactProfiles {
             if !names.insert(row.profile.name.as_str()) {
                 return Err(format!("profile `{}` is named twice", row.profile.name));
             }
-            if let Some(law) = row.failing_laws.iter().find(|l| self.law(l).is_none()) {
+            let mut failing = row
+                .failing_laws
+                .iter()
+                .chain(row.fine_failing_laws.iter().flatten());
+            if let Some(law) = failing.find(|l| self.law(l).is_none()) {
                 return Err(format!(
                     "profile `{}` fails `{law}`, which is not a law of the registry",
                     row.profile.name
@@ -526,18 +605,18 @@ fn count(fields: &mut Fields, key: &str) -> Result<u32, String> {
 }
 
 fn strings(fields: &mut Fields, key: &str) -> Result<Vec<String>, String> {
-    fields
-        .opt_array(key)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default()
-        .iter()
-        .map(|v| {
-            v.value
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("{key} holds strings only"))
-        })
-        .collect()
+    Ok(some_strings(fields, key)?.unwrap_or_default())
+}
+
+fn some_strings(fields: &mut Fields, key: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(array) = fields.opt_array(key).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let strings = array.iter().map(|v| {
+        let text = v.value.as_str().map(str::to_owned);
+        text.ok_or_else(|| format!("{key} holds strings only"))
+    });
+    strings.collect::<Result<_, _>>().map(Some)
 }
 
 /// `"1/500"` or `"0.002"` is not accepted: the step is an exact fraction.
@@ -573,6 +652,7 @@ fn profile_fields(f: &mut Fields) -> Result<ProfileRow, String> {
         name: name.clone(),
     };
     let failing_laws = strings(f, "failing_laws").map_err(within)?;
+    let fine_failing_laws = some_strings(f, "fine_failing_laws").map_err(within)?;
     let defects = strings(f, "defects").map_err(within)?;
     let note = f
         .opt_str("note")
@@ -581,6 +661,7 @@ fn profile_fields(f: &mut Fields) -> Result<ProfileRow, String> {
     Ok(ProfileRow {
         profile,
         failing_laws,
+        fine_failing_laws,
         defects,
         note,
     })
@@ -757,6 +838,63 @@ mod tests {
             ok.replace("default = \"p\"", "default = \"p\"\norder = [\"p\", \"p\"]"),
             "twice",
         );
+    }
+
+    #[test]
+    fn an_answer_names_the_laws_of_the_step_it_ran_at() {
+        let step = |den| Rational::new(1, den).unwrap();
+        let law = "allowance = \"0.5\"\nunit = \"%\"";
+        let read = |more: &str| {
+            let r = ContactProfiles::parse(registry(more, law).as_bytes()).unwrap();
+            r.default_row().clone()
+        };
+        let both =
+            read("failing_laws = []\nfine_failing_laws = [\"free-fall\"]\ndefects = [\"d\"]");
+        assert_eq!(both.known_at(step(500)), (&[][..], vec!["d".into()]));
+        let fine = &["free-fall".to_owned()][..];
+        assert_eq!(both.known_at(step(2000)), (fine, vec!["d".into()]));
+        let (laws, defects) = both.known_at(step(4000));
+        assert_eq!((laws, defects.len()), (fine, 2));
+        assert!(defects[1].contains("1/2000 s, and this run has steps of 1/4000 s"));
+
+        let one = read("failing_laws = [\"free-fall\"]");
+        let (laws, defects) = one.known_at(step(2000));
+        assert_eq!(laws, fine);
+        assert!(defects[0].contains("1/500 s, and"), "{defects:?}");
+        let e = ContactProfiles::parse(registry("fine_failing_laws = [\"x\"]", law).as_bytes());
+        assert!(e.unwrap_err().contains("`x`"));
+        for row in &ContactProfiles::builtin().profiles {
+            assert!(row.fine_failing_laws.is_some(), "{}", row.profile.name);
+        }
+    }
+
+    #[test]
+    fn a_profile_has_to_pass_at_the_step_of_the_run() {
+        let r = ContactProfiles::builtin();
+        let lips = ["lip.front-0.4", "lip.front-0.7", "lip.front-1.0"];
+        let named = |name: Option<&str>, longest_s: f64| {
+            let row = r.resolve_within(name, &lips, longest_s);
+            row.map(|row| row.profile.name.as_str())
+        };
+        let (soft, stiff) = ("round-pgs-noslip", "round-pgs-noslip-stiff");
+        assert_eq!(named(None, f64::INFINITY), Ok(stiff));
+        assert_eq!(named(None, 0.002), Ok(stiff), "its own step");
+        assert_eq!(named(None, 0.0005), Ok(soft));
+        assert_eq!(named(Some(soft), 0.0005), Ok(soft));
+        assert_eq!(
+            named(Some(stiff), 0.0005),
+            Err(NoProfile::FailsLaw {
+                profile: stiff.into(),
+                law: "lip.front-1.0".into(),
+                passing: Some(soft.into()),
+            })
+        );
+        let row = r.get(stiff).unwrap();
+        assert_eq!(row.profile.step_within(0.0005), FINE_STEP);
+        // Between its own step and the fine one the list of its own step holds, and the answer says so.
+        let (laws, defects) = row.known_at(Rational::new(1, 1000).unwrap());
+        assert!(laws.is_empty());
+        assert!(defects.last().unwrap().contains("1/500 s, and this run"));
     }
 
     /// p (the default) fails a, q fails b, r fails c, and s fails nothing but is not in the order.

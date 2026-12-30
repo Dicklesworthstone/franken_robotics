@@ -2,7 +2,7 @@
 //! wheels hold it and their windings warm up. A robot with four legs stands on the floor, and its knees carry it.
 use super::{
     super::{
-        Asked,
+        Asked, profile,
         tests::{folder, mission},
     },
     *,
@@ -114,6 +114,13 @@ fn a_cell_without_a_mission_starts_full_and_cold_unless_its_address_says_more() 
         ..Asked::of("cart.fbot", 1, 0..1)
     };
     let cell = lab.add(&asked).unwrap().pop().unwrap();
+    assert_eq!((cell.step, cell.ticks), ((1, 2000), 40));
+    let half = Asked {
+        half_step: true,
+        ..asked.clone()
+    };
+    let half = lab.add(&half).unwrap().pop().unwrap();
+    assert_eq!((half.step, half.ticks), ((1, 4000), 80));
     assert_eq!((&*cell.battery, &*cell.winding), ("charge:1", "cold"));
     let cold = run(&mut lab, &cell);
     let warm = Cell {
@@ -148,6 +155,37 @@ fn a_cell_without_a_mission_starts_full_and_cold_unless_its_address_says_more() 
     ] {
         assert!(lab.check_motors(&wrong).is_err(), "{wrong:?}");
     }
+}
+
+#[test]
+fn robots_that_are_compared_run_in_the_same_steps_under_one_profile_that_passes_there() {
+    let dir = with_cart("hub-motor", "li-ion-24v");
+    let ideal = Design::new(Family::Cart).unwrap();
+    let ideal = ideal.canonical_bytes().unwrap();
+    fs::write(dir.join("ideal.fbot"), ideal.as_bytes()).unwrap();
+    let world = r#""family":"lip","lip":"5mm","friction":"0.8""#;
+    let (mut lab, cell) = left_alone(&dir, "cart.fbot", world);
+    let names = |cell: &Cell| profile(&cell.profile).unwrap().profile.name.clone();
+    assert_eq!((cell.step, &*names(&cell)), ((1, 2000), "round-pgs-noslip"));
+
+    let mut ideal = |longest_step_s| {
+        let asked = Asked {
+            mission: Some("m.ftask".into()),
+            controller: Some("none".into()),
+            longest_step_s,
+            ..Asked::of("ideal.fbot", 1, 0..1)
+        };
+        lab.add(&asked).unwrap().pop().unwrap()
+    };
+    let alone = ideal(f64::INFINITY);
+    assert_eq!(
+        (alone.step, &*names(&alone)),
+        ((1, 500), "round-pgs-noslip-stiff")
+    );
+    let robots = ["ideal.fbot", "cart.fbot"].map(str::to_owned);
+    let longest_s = Lab::new(&dir).longest_step_s(&robots).unwrap();
+    let beside = ideal(longest_s);
+    assert_eq!((beside.step, beside.profile), (cell.step, cell.profile));
 }
 
 #[test]

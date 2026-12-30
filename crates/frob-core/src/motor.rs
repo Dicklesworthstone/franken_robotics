@@ -13,6 +13,35 @@ pub const AMBIENT_K: f64 = 298.15;
 pub const MOST_MISSING: f64 = 0.01;
 /// The same for what the time step of the simulation takes or makes. A free fall of 0.3 m at 2 ms has 0.8 %.
 pub const MOST_STEPPED: f64 = 0.02;
+/// A robot with motors is solved in steps of at most this length.
+pub const LONGEST_STEP_S: f64 = 0.0005;
+/// Nor may a step be longer than the time in which the vibration of a rotor on its gear goes on by this angle in radians.
+/// A whole vibration then takes about eight steps.
+pub const MOST_GEAR_PHASE: f64 = 0.8;
+/// A step is cut into no more parts than this. A run whose gears vibrate faster still says that its energy is not known.
+pub const MOST_PARTS: u32 = 64;
+
+/// The longest step in seconds that a run with these motors may have.
+///
+/// Eight quadrupeds of 5 to 8 kg trotted for 4 s with three motors at four steps (RC2-16). At 2 ms the motors and the body
+/// rang against each other: with qdd-m the step made up to 59 % of the energy, and one robot fell that stands at every
+/// shorter step. At 1 ms qdd-l was still off by up to 3.7 %. At 0.5 ms no error was above 1.1 %.
+#[must_use]
+pub fn longest_step_s<'a>(motors: impl IntoIterator<Item = &'a Drivetrain>) -> f64 {
+    let motors = motors.into_iter().map(Drivetrain::gear_rad_s);
+    motors.fold(LONGEST_STEP_S, |s, fast| s.min(MOST_GEAR_PHASE / fast))
+}
+
+/// Into how many parts a step of `step_s` is cut so that none is longer than `longest_s`. It is a power of two, and at most
+/// [`MOST_PARTS`].
+#[must_use]
+pub fn step_parts(step_s: f64, longest_s: f64) -> u32 {
+    let mut parts = 1;
+    while step_s > longest_s * f64::from(parts) && parts < MOST_PARTS {
+        parts *= 2;
+    }
+    parts
+}
 
 /// A motor with its gear. The torque of the motor is `torque_constant * current`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,6 +104,12 @@ impl Drivetrain {
         self.peak_current_a = self.peak_current_a.min(most);
         self.continuous_current_a = self.continuous_current_a.min(self.peak_current_a);
         self
+    }
+
+    /// Angular frequency at which the rotor vibrates on its gear while the joint stands still.
+    #[must_use]
+    pub fn gear_rad_s(&self) -> f64 {
+        (self.stiffness_nm_rad / self.rotor_inertia_kg_m2).sqrt() / self.ratio
     }
 
     /// Largest torque at the joint, without any loss.
@@ -442,6 +477,32 @@ mod tests {
         assert!((cut.peak_current_a - 10.).abs() < 1e-12);
         assert!((cut.continuous_current_a - 10.).abs() < 1e-12);
         assert_eq!(m.limited_to(100.), m);
+    }
+
+    #[test]
+    fn a_step_is_short_enough_for_every_gear() {
+        // sqrt(10000 / 1e-4) / 9 = 1111 rad/s: 0.72 ms go by for 0.8 rad, and the general limit of 0.5 ms is shorter.
+        let slow = motor();
+        assert!((slow.gear_rad_s() - 1e4 / 9.).abs() < 1e-9);
+        let parts = |motors: &[&Drivetrain], step_s| {
+            step_parts(step_s, longest_step_s(motors.iter().copied()))
+        };
+        assert_eq!(parts(&[&slow], 0.002), 4);
+        assert_eq!(parts(&[&slow], 0.0005), 1);
+        assert_eq!(parts(&[&slow], 0.0006), 2);
+        // Four times as fast: 0.18 ms, and the next power of two gives 0.125 ms.
+        let fast = Drivetrain {
+            stiffness_nm_rad: 160_000.,
+            ..motor()
+        };
+        assert_eq!(parts(&[&fast], 0.002), 16);
+        assert_eq!(parts(&[&slow, &fast], 0.002), 16, "the fastest decides");
+        let rigid = Drivetrain {
+            stiffness_nm_rad: 1e12,
+            ..motor()
+        };
+        assert_eq!(parts(&[&rigid], 0.002), MOST_PARTS);
+        assert_eq!(step_parts(0.002, f64::INFINITY), 1);
     }
 
     #[test]

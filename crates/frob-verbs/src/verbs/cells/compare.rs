@@ -99,6 +99,10 @@ pub(super) fn prepare_at(
     }
 
     let own = |name| string(name).map(str::to_owned);
+    let longest_step_s = match &meet {
+        Meet::Sill(_) => f64::INFINITY,
+        Meet::Mission(_) => lab.longest_step_s(&names)?,
+    };
     let mut each = Vec::with_capacity(names.len());
     for name in &names {
         let first = match &meet {
@@ -113,6 +117,7 @@ pub(super) fn prepare_at(
         each.extend(lab.add(&Asked {
             controller: own("controller"),
             contact_profile: own("contact_profile"),
+            longest_step_s,
             ..first
         })?);
     }
@@ -196,7 +201,10 @@ impl Question {
             ("tier", text("referee")),
             ("run_seed", text(self.run_seed)),
             ("worlds", num(self.worlds)),
-            ("contact_profile", profile_tree(profile, laws)),
+            (
+                "contact_profile",
+                profile_tree(profile, super::step(&ran.cells[0])?.0, laws),
+            ),
             ("designs", self.designs(ran)?),
             ("ranking", self.ranking(&ranking)),
             ("rows", self.rows(ran)),

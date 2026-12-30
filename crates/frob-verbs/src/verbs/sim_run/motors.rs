@@ -24,7 +24,7 @@ pub(in crate::handlers) type Files = BTreeMap<String, Vec<u8>>;
 
 const CURRENTS: &str = "of the direct-current motor that draws the same power, which is 0.87 times the peak of a phase";
 
-fn refuse(fault: &CardFault) -> HandlerFault {
+pub(super) fn refuse(fault: &CardFault) -> HandlerFault {
     let observed = format!("{}: {}", fault.field, fault.observed);
     bad_input("design", &observed, &fault.required)
 }

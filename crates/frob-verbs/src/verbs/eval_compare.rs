@@ -220,13 +220,14 @@ fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFa
 }
 
 /// The profile that runs depending on these laws are solved with: the one that is named, else the first of the registry's
-/// order that passes them all.
+/// order that passes them all, at the step of a run that allows none longer than `longest_s`.
 pub(super) fn profile_for(
     named: Option<&str>,
     laws: &[&str],
+    longest_s: f64,
 ) -> Result<&'static ProfileRow, HandlerFault> {
     ContactProfiles::builtin()
-        .resolve(named, laws)
+        .resolve_within(named, laws, longest_s)
         .map_err(|e| match (named, e) {
             (Some(name), e @ (NoProfile::FailsLaw { .. } | NoProfile::UnknownProfile(_))) => {
                 profile_refused(name, laws, &e)
@@ -235,13 +236,15 @@ pub(super) fn profile_for(
         })
 }
 
-pub(super) fn profile_tree(row: &ProfileRow, laws: &[&str]) -> Tree {
+/// The profile that runs with steps of `step` were solved with, and what it is known to get wrong at that step.
+pub(super) fn profile_tree(row: &ProfileRow, step: Rational, laws: &[&str]) -> Tree {
+    let (failing_laws, defects) = row.known_at(step);
     object([
         ("name", text(&row.profile.name)),
         ("digest", text(row.profile.digest())),
         ("needs", strings(laws)),
-        ("failing_laws", strings(&row.failing_laws)),
-        ("defects", strings(&row.defects)),
+        ("failing_laws", strings(failing_laws)),
+        ("defects", strings(&defects)),
     ])
 }
 
@@ -297,7 +300,7 @@ fn check(req: &ResolvedRequest, root: &Path) -> Result<Checked, HandlerFault> {
     };
     let baseline = arm(req, "baseline", root)?;
     let candidate = arm(req, "candidate", root)?;
-    let profile = profile_for(string("contact_profile"), &sill::LAWS)?;
+    let profile = profile_for(string("contact_profile"), &sill::LAWS, f64::INFINITY)?;
     let half = Rational::new(profile.profile.step.num(), 2 * profile.profile.step.den())
         .ok_or_else(|| unmapped("the contact profile's step has no half"))?;
     Ok(Checked {
@@ -716,7 +719,10 @@ fn finish(cx: &DispatchCx, req: &ResolvedRequest, c: &Checked) -> Result<Envelop
             "outcome",
             text(if cancelled { "cancelled" } else { "completed" }),
         ),
-        ("contact_profile", profile_tree(c.profile, &sill::LAWS)),
+        (
+            "contact_profile",
+            profile_tree(c.profile, c.profile.profile.step, &sill::LAWS),
+        ),
         ("steps", Tree::Arr(steps)),
         ("horizon_s", num(frob_fsim::referee::sill::HORIZON_S)),
         ("baseline", arm_tree(&c.baseline, &rows, |r| &r.baseline)),

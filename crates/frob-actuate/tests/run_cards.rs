@@ -1,7 +1,7 @@
 //! Cards that a run reads, and the names in a design that stand for them (RC2-16).
 
 use frob_actuate::card::run::{Bound, CATALOGUE, Card, CardFault, Cards, IDEAL, Names, Part};
-use frob_core::motor::{Battery, Drivetrain};
+use frob_core::motor::{Battery, Drivetrain, step_parts};
 
 fn catalogue(name: &str) -> &'static str {
     CATALOGUE.iter().find(|c| c.0 == name).expect("in it").1
@@ -463,6 +463,29 @@ fn the_names_in_a_design_find_their_joints() {
         Some("qdd-m"),
         "the gear card has this name"
     );
+}
+
+#[test]
+fn the_motors_and_their_gears_say_how_short_a_step_has_to_be() {
+    let parts = |motor: &str, gear: &str, battery: &str| {
+        let cards = cards(motor, gear, battery).expect("cards");
+        let cards = cards.expect("a card");
+        step_parts(0.002, cards.longest_step().expect("a gear").value())
+    };
+    for motor in [
+        "qdd-s",
+        "qdd-m",
+        "qdd-l",
+        "hub-motor",
+        "hip:qdd-s,knee:qdd-l",
+    ] {
+        assert_eq!(parts(motor, IDEAL, "li-ion-24v"), 4, "{motor}");
+    }
+    // Behind a gear of 6 instead of 9 the same teeth are 1.5 times as stiff to the rotor: 1768 rad/s, 0.45 ms.
+    assert_eq!(parts("mine.fcard", IDEAL, IDEAL), 8);
+    assert_eq!(parts("hip:qdd-m,knee:mine.fcard", IDEAL, IDEAL), 8);
+    // A gear card replaces the gear of the motor, and behind this one the rotor is slow.
+    assert_eq!(parts("mine.fcard", "gear.fcard", IDEAL), 4);
 }
 
 #[test]

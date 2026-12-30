@@ -3,6 +3,7 @@
 
 use frob_chronicle::m0::{FsqliteLedger, TableId};
 use frob_chronicle::replay::{self, Clock, Signals};
+use frob_core::motor::MOST_PARTS;
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_fsim::referee::batch::BatchControl;
 use frob_fsim::referee::scene::SceneContact;
@@ -410,6 +411,24 @@ impl RecordedScene<'_> {
     }
 }
 
+/// Into how many parts a run cut the step of its contact profile. The whole manifest is compared afterwards.
+fn recorded_parts(manifest: &Tree, profile: &ContactProfile) -> Result<u32, HandlerFault> {
+    let step = required(manifest, "h")?.as_array().unwrap_or_default();
+    let [num, den] = step else {
+        return Err(mismatch("invalid step", "a numerator and a denominator"));
+    };
+    let of = |t: &Tree| t.as_int53().and_then(|n| u64::try_from(n).ok());
+    let whole = profile.step;
+    let parts = of(den)
+        .filter(|den| of(num) == Some(whole.num()) && den % whole.den() == 0)
+        .and_then(|den| u32::try_from(den / whole.den()).ok())
+        .filter(|parts| (1..=MOST_PARTS).contains(parts));
+    parts.ok_or_else(|| {
+        let required = format!("a part of {}/{} s", whole.num(), whole.den());
+        mismatch("invalid step", required)
+    })
+}
+
 /// Older ledgers have the starting-state digest and named actuator settings
 /// but no original hold argument. Only accept a reconstruction whose ENTIRE
 /// manifest, including the initial state, agrees with the run id.
@@ -445,10 +464,8 @@ fn restore(
     };
     let floor = floor.as_ref();
     let pin = foundation_pin()?;
-    let options = SceneOptions {
-        profile: profile_row.profile.clone(),
-        ..SceneOptions::default()
-    };
+    let parts = recorded_parts(manifest, &profile_row.profile)?;
+    let options = cut(&profile_row.profile, parts)?;
     let auto = manifest.get("controller").is_some();
     let mut holds = vec![source.hold];
     if source.legacy {
@@ -459,8 +476,15 @@ fn restore(
     }
     for hold in holds {
         let floor_or_none = || mismatch("no floor", "a controller on its floor");
+        let robot = &source.robot;
         let baseline = auto
-            .then(|| Baseline::new(&source.robot, floor.ok_or_else(floor_or_none)?, &options))
+            .then(|| {
+                robot.baseline(
+                    floor.ok_or_else(floor_or_none)?,
+                    &profile_row.profile,
+                    parts,
+                )
+            })
             .transpose()?;
         let prepared = match baseline {
             Some(_) => source.robot.standing(floor, &options, None),
@@ -488,7 +512,7 @@ fn restore(
             .ok_or_else(|| mismatch("empty", "one moving body"))?;
         scene.link_motion(base).map_err(|r| fault("run", &r))?;
         let (n, d, h) = step_length(facts.step_s)?;
-        let profile = scene.profile();
+        let profile = &profile_row.profile;
         let profile_digest = profile.digest();
         let start_digest = scene.state_digest();
         let restored = SceneManifest {
@@ -901,6 +925,7 @@ pub(in crate::handlers) fn replay_for_export(
     // Preserve the limitations shown by sim.run. The manifest pins the
     // name/digest, and the matched registry row supplies its known defects.
     let profile = required(manifest, "contact_profile")?;
+    let (failing_laws, defects) = restored.profile.known_at(restored.h);
     let header = object([
         ("run", text(run)),
         ("design", text(design)),
@@ -911,8 +936,8 @@ pub(in crate::handlers) fn replay_for_export(
             object([
                 ("name", required(profile, "name")?.clone()),
                 ("digest", required(profile, "digest")?.clone()),
-                ("failing_laws", strings(&restored.profile.failing_laws)),
-                ("defects", strings(&restored.profile.defects)),
+                ("failing_laws", strings(failing_laws)),
+                ("defects", strings(&defects)),
             ]),
         ),
         ("evidence_class", text("Estimated")),
@@ -1021,6 +1046,46 @@ mod tests {
         let prepared = prepare_with_options(file, mjcf, false, None, Some("home"), &options)
             .expect("prepare recorded scene");
         assert_eq!(prepared.scene.profile(), &row.profile);
+        let step = |num_s: i64, den_s: i64| {
+            // The row that `sim.run` stores, so that a field of another name shows here.
+            let run = SceneManifest {
+                design: "quadruped-12",
+                model_id: "original model",
+                foundation_pin: "",
+                step: (num_s, den_s),
+                steps: 1,
+                seed: 0,
+                cone: "",
+                contact_profile: ("", ""),
+                ground: None,
+                world: None,
+                start_digest: "",
+                control: &[],
+                controller: None,
+                servo: None,
+                motors: None,
+                stack: BUILT_UNDER,
+            };
+            let row = run.run_row("r:0", "completed").expect("a stored run");
+            let row = Tree::parse(row.as_bytes()).expect("a JSON object");
+            recorded_parts(required(&row, "manifest")?, &pinned.profile)
+        };
+        let whole = i64::try_from(pinned.profile.step.den()).unwrap();
+        for parts in [1, 4, MOST_PARTS] {
+            assert_eq!(step(1, whole * i64::from(parts)).unwrap(), parts);
+        }
+        for (num_s, den_s) in [
+            (2, whole),
+            (1, whole + 1),
+            (1, 0),
+            (1, whole * i64::from(MOST_PARTS) * 2),
+        ] {
+            assert_eq!(
+                refusal(step(num_s, den_s)),
+                "FROB-REF-802",
+                "{num_s}/{den_s}"
+            );
+        }
         let changed = input(&registry.default_row().profile.digest());
         assert_eq!(
             refusal(reconstruct_scene_kernel(&changed, "original model")),

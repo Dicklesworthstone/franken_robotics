@@ -12,6 +12,7 @@ use frob_chronicle::m0;
 use frob_core::addr::WorldAddr;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
+use frob_core::motor::step_parts;
 use frob_core::stack::BUILT_UNDER;
 use frob_fsim::motor::MotorStart;
 use frob_fsim::referee::batch::{
@@ -68,26 +69,18 @@ impl Model {
         })
     }
 
-    fn options(profile: &ProfileRow) -> SceneOptions {
-        SceneOptions {
-            profile: profile.profile.clone(),
-            ..SceneOptions::default()
-        }
-    }
-
     fn load(
         &self,
         floor: Option<&Floor>,
         hold: Option<&str>,
         draw: Draw,
-        profile: &ProfileRow,
+        options: &SceneOptions,
     ) -> Result<scene::Prepared, HandlerFault> {
-        let options = Self::options(profile);
         let mut prepared = match self.baseline {
-            Some(_) => self.body.standing(floor, &options, Some(draw))?,
+            Some(_) => self.body.standing(floor, options, Some(draw))?,
             None => {
                 let body = &self.body;
-                body.prepare_draw(floor, hold, &options, Some(draw))?
+                body.prepare_draw(floor, hold, options, Some(draw))?
             }
         };
         self.body
@@ -197,6 +190,8 @@ struct Plan {
     hold: Option<String>,
     ranges: Randomization,
     profile: &'static ProfileRow,
+    /// The profile with the step of this batch.
+    options: SceneOptions,
     h: Rational,
     ticks: u64,
     ledger: PathBuf,
@@ -302,25 +297,6 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
         .map_err(|_| bad_input("seed", seed, "a decimal u64 string"))?;
     let selected = scene::contact_profile(string("contact_profile"))?;
     let profile = &selected.profile;
-    let seconds = string("seconds").unwrap_or("2");
-    let h = profile.step;
-    let ticks = steps_of(seconds, (u128::from(h.num()), u128::from(h.den())))
-        .filter(|n| *n > 0)
-        .ok_or_else(|| {
-            bad_input(
-                "seconds",
-                seconds,
-                &format!("whole {}/{} s steps", h.num(), h.den()),
-            )
-        })? as u64;
-    let total = u64::from(per).saturating_mul(names.len() as u64);
-    if total.saturating_mul(ticks) > INT53_MAX as u64 {
-        return Err(bad_input(
-            field,
-            &total.to_string(),
-            "a batch with at most int53 world steps",
-        ));
-    }
     let workers = checked_batch_workers(args, !ledger.exists())
         .map_err(|r| super::refused("FROB-REF-761", RefusalFields::of(&r)))?;
     let floor = string("scene")
@@ -339,8 +315,37 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
     let initial = ranges
         .draw(WorldAddr::recorded(seed, first, 0))
         .map_err(unmapped)?;
-    for name in names {
-        let mut model = Model::read(root, name, floor.is_some())?;
+    let bodies = names
+        .iter()
+        .map(|name| Model::read(root, name, floor.is_some()))
+        .collect::<Result<Vec<_>, _>>()?;
+    // One batch has one step, the shortest that the motors of any of its robots need.
+    let mut longest_s = f64::INFINITY;
+    for model in &bodies {
+        longest_s = longest_s.min(model.body.longest_step_s()?);
+    }
+    let parts = step_parts(profile.step_s(), longest_s);
+    let options = scene::cut(profile, parts)?;
+    let seconds = string("seconds").unwrap_or("2");
+    let h = options.profile.step;
+    let ticks = steps_of(seconds, (u128::from(h.num()), u128::from(h.den())))
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            bad_input(
+                "seconds",
+                seconds,
+                &format!("whole {}/{} s steps", h.num(), h.den()),
+            )
+        })? as u64;
+    let total = u64::from(per).saturating_mul(names.len() as u64);
+    if total.saturating_mul(ticks) > INT53_MAX as u64 {
+        return Err(bad_input(
+            field,
+            &total.to_string(),
+            "a batch with at most int53 world steps",
+        ));
+    }
+    for (name, mut model) in names.iter().zip(bodies) {
         if !ids.insert(model.id.clone()) {
             return Err(bad_input(
                 "designs",
@@ -349,15 +354,14 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
             ));
         }
         if auto && let Some(floor) = &floor {
-            let options = Model::options(selected);
-            model.baseline = Some(Baseline::new(&model.body, floor, &options)?);
+            model.baseline = Some(model.body.baseline(floor, profile, parts)?);
         }
-        let prepared = model.load(floor.as_ref(), hold.as_deref(), initial, selected)?;
+        let prepared = model.load(floor.as_ref(), hold.as_deref(), initial, &options)?;
         model.priority = prepared.ground.map(|(_, _, priority)| priority);
         if prepared.scene.facts().links == 0 {
             return Err(bad_input("design", name, "a robot with a moving link"));
         }
-        if prepared.scene.profile().digest() != profile.digest() {
+        if prepared.scene.profile().digest() != options.profile.digest() {
             return Err(unmapped(
                 "batch scene disagrees with the selected contact profile",
             ));
@@ -450,6 +454,7 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
         hold,
         ranges,
         profile: selected,
+        options,
         h,
         ticks,
         ledger: ledger.to_path_buf(),
@@ -523,7 +528,7 @@ fn load_input(
 ) -> Result<BatchInput<Control>, HandlerFault> {
     let model = &plan.models[index / plan.per as usize];
     let floor = plan.floor.as_ref();
-    let mut prepared = model.load(floor, plan.hold.as_deref(), draw, plan.profile)?;
+    let mut prepared = model.load(floor, plan.hold.as_deref(), draw, &plan.options)?;
     let mut control = Control::new(
         &mut prepared.scene,
         prepared.control,
@@ -919,6 +924,7 @@ fn finish_with_guard(
     .unwrap_or((0, 1));
     let final_digest = digest(&Tree::Arr(chunks.clone()))?.to_hex();
     let profile = plan.profile;
+    let (failing_laws, defects) = profile.known_at(plan.h);
     let designs = plan
         .models
         .iter()
@@ -969,8 +975,8 @@ fn finish_with_guard(
             object([
                 ("name", text(&profile.profile.name)),
                 ("digest", text(profile.profile.digest())),
-                ("failing_laws", scene::strings(&profile.failing_laws)),
-                ("defects", scene::strings(&profile.defects)),
+                ("failing_laws", scene::strings(failing_laws)),
+                ("defects", scene::strings(&defects)),
             ]),
         ),
         ("rows", Tree::Arr(answers)),
@@ -1084,7 +1090,7 @@ mod tests {
         for (row, (_, draw)) in rows.iter().zip(draws) {
             assert_eq!(row.design_id, original.id);
             let mut solo = original
-                .load(first.floor.as_ref(), None, draw, first.profile)
+                .load(first.floor.as_ref(), None, draw, &first.options)
                 .unwrap();
             assert_eq!(row.initial_digest, solo.scene.state_digest());
             for _ in 0..first.ticks {
@@ -1214,6 +1220,7 @@ mod tests {
         let request = resolved(Tree::parse(args.as_bytes()).unwrap(), None);
         let ledger = root.join("test.db");
         let plan = plan(&request.args, &root, &ledger).unwrap();
+        assert_eq!((plan.h, plan.ticks), (Rational::new(1, 2000).unwrap(), 600));
         let answer = finish(&DispatchCx::new(), &request, &plan).unwrap();
         let schema = |name| {
             let schema = lookup_schema(name).unwrap();
@@ -1302,7 +1309,7 @@ mod tests {
                 .expect("the box lies on the ground");
             assert!((friction - 0.8 * draw.friction_scale()).abs() < 1e-12);
             let mut solo = planned.models[0]
-                .load(planned.floor.as_ref(), None, draw, planned.profile)
+                .load(planned.floor.as_ref(), None, draw, &planned.options)
                 .unwrap();
             for _ in 0..planned.ticks {
                 solo.scene.step(&solo.control, planned.h).unwrap();

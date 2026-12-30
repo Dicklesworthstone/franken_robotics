@@ -7,9 +7,10 @@
 //! - `cargo test -p frob-fsim --test engine_truth` runs every law under the registry's default
 //!   profile at its step, and checks that profile's `failing_laws` both ways.
 //! - With `FROB_ENGINE_TRUTH_PROFILES=1` each law also runs under every profile at that profile's
-//!   step, and every profile's `failing_laws` is checked.
+//!   step and at the 0.5 ms of robots with motors, and every profile's `failing_laws` and
+//!   `fine_failing_laws` are checked.
 //! - With `FROB_ENGINE_TRUTH_FULL=1` each law also runs under every profile at 2, 1, 0.5 and
-//!   0.25 ms, and every profile's `failing_laws` is checked at its own step.
+//!   0.25 ms, and every profile's two lists are checked.
 //! - Every run prints one `engine-truth` line per law, profile and step.
 //! - `control_*` tests plant a known defect (the pyramidal cone, a sharp edge, gravity 9.0, friction
 //!   reported 10 % low) and require a law to catch it.
@@ -25,7 +26,7 @@
 use std::fmt::Write as _;
 
 use frob_fsim::referee::Rational;
-use frob_fsim::referee::profile::{ContactProfile, ContactProfiles, LawRow};
+use frob_fsim::referee::profile::{ContactProfile, ContactProfiles, FINE_STEP, LawRow};
 use frob_fsim::referee::scene::{FrictionCone, RefereeScene, SceneOptions};
 
 const G: f64 = 9.81;
@@ -179,17 +180,17 @@ fn switched_on(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
 }
 
-/// Run one family under the default profile, and under every profile at its own step
+/// Run one family under the default profile, and under every profile at its own step and the fine one
 /// (`FROB_ENGINE_TRUTH_PROFILES=1`) or at every step (`FROB_ENGINE_TRUTH_FULL=1`). Each profile's
-/// `failing_laws` must be exactly the laws of this family it fails at its own step.
+/// `failing_laws` must be exactly the laws of this family it fails at its own step, and its
+/// `fine_failing_laws` those at the fine step.
 fn check_family(name: &str) {
     let (_, law, ids) = FAMILIES
         .iter()
         .find(|(n, ..)| *n == name)
         .unwrap_or_else(|| panic!("no family `{name}`"));
     let registry = ContactProfiles::builtin();
-    let mut runs: Vec<(ContactProfile, bool)> =
-        vec![(registry.default_row().profile.clone(), true)];
+    let mut runs = vec![registry.default_row().profile.clone()];
     let (full, profiles) = (
         switched_on("FROB_ENGINE_TRUTH_FULL"),
         switched_on("FROB_ENGINE_TRUTH_PROFILES"),
@@ -199,34 +200,39 @@ fn check_family(name: &str) {
             let steps = if full {
                 STEPS.to_vec()
             } else {
-                vec![row.profile.step]
+                vec![row.profile.step, FINE_STEP]
             };
             for step in steps {
-                let own = step == row.profile.step;
-                if own && row.profile.name == registry.default {
+                if step == row.profile.step && row.profile.name == registry.default {
                     continue;
                 }
                 let profile = ContactProfile {
                     step,
                     ..row.profile.clone()
                 };
-                runs.push((profile, own));
+                runs.push(profile);
             }
         }
     }
     let mut wrong = String::new();
-    for (profile, own_step) in runs {
+    for profile in runs {
         let measures = law(&Setup::true_to(profile.clone()));
         let produced: Vec<_> = measures.iter().map(|m| m.law).collect();
         assert_eq!(&produced, ids, "family `{name}` produced other laws");
-        let listed = &registry
-            .get(&profile.name)
-            .expect("profiles come from the registry")
-            .failing_laws;
+        let row = registry.get(&profile.name);
+        let row = row.expect("profiles come from the registry");
+        let listed = if profile.step == row.profile.step {
+            Some(&row.failing_laws)
+        } else if profile.step == FINE_STEP {
+            row.fine_failing_laws.as_ref()
+        } else {
+            None
+        };
         for m in &measures {
             eprintln!("{}", m.line(&profile));
+            let Some(listed) = listed else { continue };
             let expected_to_fail = listed.iter().any(|l| l == m.law);
-            if own_step && m.passes() == expected_to_fail {
+            if m.passes() == expected_to_fail {
                 let _ = writeln!(
                     wrong,
                     "{}: the registry says it {} under `{}`",

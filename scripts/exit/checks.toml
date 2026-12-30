@@ -44,6 +44,14 @@ since = "M0"
 after = ""
 
 [[check]]
+id = "principles"
+owner = "N00-21"
+step = 6
+command = "cargo run -p frob-conformance --example principles -- check --exit"
+since = "M0"
+after = ""
+
+[[check]]
 id = "risk-review"
 owner = "N41-01"
 step = 9

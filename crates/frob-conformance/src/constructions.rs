@@ -1883,7 +1883,8 @@ fn check_rust_type_in_tree(root: &Path, rust_type: &str) -> Result<(), String> {
     ))
 }
 
-fn check_test_exists_in_tree(root: &Path, test_path: &str) -> Result<(), String> {
+/// Look up `<crate>::<target or module>::<fn>` among the `#[test]` functions of the tree at `root`.
+pub(crate) fn check_test_exists_in_tree(root: &Path, test_path: &str) -> Result<(), String> {
     if !is_valid_test_path(test_path) {
         return Err(format!(
             "`failing_test.test` `{test_path}` is not a valid `<crate>::<target>::<fn>` path"

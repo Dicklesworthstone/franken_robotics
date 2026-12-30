@@ -98,6 +98,8 @@ fn build_scratch_repo(tag: &str) -> PathBuf {
         "docs/decisions/ev-matrix.md",
         "docs/adr/spark-routes-not-taken.md",
         "docs/SCOPE.md",
+        "docs/PRINCIPLES.md",
+        "docs/principles.toml",
     ] {
         copy_file(&real.join(rel), &dst.join(rel));
     }

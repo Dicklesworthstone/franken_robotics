@@ -152,6 +152,7 @@ pub mod perf;
 pub mod pilots;
 #[cfg(feature = "planted")]
 pub mod planted;
+pub mod principles;
 pub mod reasons;
 pub mod reflex_fixtures;
 pub mod register;

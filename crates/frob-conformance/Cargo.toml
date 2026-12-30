@@ -100,6 +100,10 @@ name = "pilot_shared_nuisance"
 path = "pilots/shared_nuisance/main.rs"
 
 [[example]]
+name = "principles"
+path = "examples/principles.rs"
+
+[[example]]
 name = "record_gate"
 path = "examples/record_gate.rs"
 

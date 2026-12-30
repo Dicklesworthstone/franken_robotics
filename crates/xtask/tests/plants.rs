@@ -1235,6 +1235,8 @@ fn build_real_tree_scratch_copy(label: &str) -> PathBuf {
         "docs/SOURCES.md",
         "docs/decisions/ev-matrix.md",
         "docs/SCOPE.md",
+        "docs/PRINCIPLES.md",
+        "docs/principles.toml",
     ] {
         let src = real.join(file);
         if src.is_file() {

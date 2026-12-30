@@ -390,6 +390,19 @@ pub const BUILTIN_GENERATORS: &[GeneratorRow] = &[
         mode: GeneratorMode::Regenerate,
         run: run_scope_doc,
     },
+    GeneratorRow {
+        name: "principles-page",
+        input_globs: &[
+            crate::conformance_principles::PRINCIPLES_PATH,
+            crate::conformance_principles::GATES_PATH,
+            crate::conformance_principles::CONTROLS_PATH,
+            crate::conformance_principles::HISTORY_PATH,
+            crate::conformance_principles::MILESTONES_PATH,
+        ],
+        output_globs: &[crate::conformance_principles::PAGE_PATH],
+        mode: GeneratorMode::Regenerate,
+        run: run_principles_page,
+    },
 ];
 
 // ============================================================================
@@ -2186,5 +2199,42 @@ fn run_scope_doc(repo_root: &Path, _inputs: &[PathBuf]) -> Result<GeneratorOutpu
         kind: OutputKind::WholeFile,
         marker: ExpectedMarker::LinePrefix(nongoals::SCOPE_DOC_MARKER),
         bytes: md.into_bytes(),
+    }]))
+}
+
+/// The twelve principles with their live status (`N00-21`): `docs/PRINCIPLES.md`.
+fn run_principles_page(
+    repo_root: &Path,
+    _inputs: &[PathBuf],
+) -> Result<GeneratorOutput, GeneratorError> {
+    use crate::conformance_principles as principles;
+    let error = |rule, path: &str, message: String| GeneratorError {
+        rule,
+        subject: "principles-page".to_owned(),
+        path: path.to_owned(),
+        message,
+        repair: format!("fix {path} and re-run `cargo xtask check-generated --generator principles-page --write`"),
+    };
+    if !repo_root.join(principles::PRINCIPLES_PATH).is_file()
+        && !repo_root.join(principles::PAGE_PATH).exists()
+    {
+        return Ok(GeneratorOutput::Regenerated(Vec::new()));
+    }
+    let read = |rel: &str| {
+        fs::read(repo_root.join(rel)).map_err(|e| error(RULE_MISSING, rel, format!("read: {e}")))
+    };
+    let page = principles::page_from_bytes(
+        &read(principles::PRINCIPLES_PATH)?,
+        &read(principles::GATES_PATH)?,
+        &read(principles::CONTROLS_PATH)?,
+        &read(principles::HISTORY_PATH)?,
+        &read(principles::MILESTONES_PATH)?,
+    )
+    .map_err(|e| error(RULE_DIFFERS, &e.file, e.message.clone()))?;
+    Ok(GeneratorOutput::Regenerated(vec![GeneratedFile {
+        rel_path: principles::PAGE_PATH.to_owned(),
+        kind: OutputKind::WholeFile,
+        marker: ExpectedMarker::LinePrefix(principles::PAGE_MARKER),
+        bytes: page.into_bytes(),
     }]))
 }

@@ -1,0 +1,139 @@
+# The twelve principles and the checks that fail when each one is violated (N00-21, §3).
+#
+# `by` is one of
+#   gate:<id>                              a gate of registries/gates.toml; its milestone and its controls are read there
+#   control:<NC-n or CX-n>                 a negative control, or the controls seeded from a counterexample
+#   test:<crate>::<target or module>::<fn> a test in the workspace
+#   refusal:<FROB-REF-n>                   a code of registries/refusals.toml
+#   check:<subcommand>                     one of the six workspace checks of `cargo xtask`
+# `from` is the milestone from which the enforcer exists. `control` names the negative control that shows
+# that a test, a refusal or a workspace check can fail. A Bead that builds a stronger check adds it here;
+# the last enforcer of a principle is never removed.
+# docs/PRINCIPLES.md is generated from this file.
+
+schema = "frob.principles/1"
+
+[[principle]]
+n = 1
+title = "Algebra first, numbers last, and no ornamental mathematics"
+commitment = "State is stored as elements of Lie groups and advanced by maps that stay on the group. Every hot kernel is the image of an algebraic object under a derivation that can be replayed, with a content hash. A construction stays only if it owns a type, a verb an agent can call, a test that fails when the mathematics is wrong, and a measured payoff or a kill date."
+enforcers = [
+  { by = "gate:GATE-MARROW-01" },
+  { by = "gate:GATE-SPARK-05" },
+  { by = "control:NC-0449", from = "M0" },
+]
+
+[[principle]]
+n = 2
+title = "One model, three tiers, one ledger of disagreement; the CPU reference is permanent"
+commitment = "The referee tier, the CPU batch tier and the GPU tier run the same model, and their differences are measured and stored, never assumed away. GPUs propose and the referee disposes: a fast-tier result is provisional until promoted, and any world can be re-run alone on the CPU from its address."
+enforcers = [
+  { by = "gate:GATE-FID-01" },
+  { by = "gate:GATE-FID-02" },
+  { by = "gate:GATE-CHRON-01" },
+  { by = "gate:GATE-CHRON-02" },
+]
+
+[[principle]]
+n = 3
+title = "Compose, don't enumerate; a body is data"
+commitment = "A robot is a composition of modules over typed ports. Because a design lowers to tables and not to code, many different robots run in one batch, a new design recompiles nothing, and the unit of dispatch is a family."
+enforcers = [
+  { by = "gate:GATE-SPARK-10" },
+  { by = "gate:GATE-PHYLUM-02" },
+]
+
+[[principle]]
+n = 4
+title = "Consume the suite, never fork it, behind one airlock"
+commitment = "FrankenSim is taken by path dependency and pinned by commit; one crate names its volatile types. Every sibling is the owner's, so what is missing or wrong in one is changed there, in its own repository and under its own rules, as an upstream work item with a failing fixture, an interim posture and a switch-over rule. Fallbacks are named in order before they are needed."
+enforcers = [
+  { by = "check:check-layers", from = "M0", control = "NC-2766" },
+  { by = "check:check-deps", from = "M0", control = "NC-2768" },
+  { by = "check:check-stack", from = "M0", control = "NC-2806" },
+  { by = "test:xtask::stack::posture::tests::posture_unknown_is_error", from = "M0" },
+  { by = "gate:INT-FSIM-01" },
+  { by = "gate:INT-TOOLCHAIN-01" },
+]
+
+[[principle]]
+n = 5
+title = "Check before you simulate, simulate before you train, train before you claim; every design stands on day one"
+commitment = "Static analyses return in seconds with typed repairs. A baseline estimator and controller are synthesized from the model, so no design waits for a learned policy before it gets feedback. Each rung of the ladder is trusted only as far as its measured rank agreement with the rung above."
+enforcers = [
+  { by = "gate:GATE-ATEL-02" },
+  { by = "gate:GATE-REFLEX-02" },
+  { by = "gate:GATE-CORTEX-12" },
+]
+
+[[principle]]
+n = 6
+title = "The unit of work is a decision over a family of designs, not a score for one design"
+commitment = "A mission names the design family, the worlds, what the controller may observe and when, and the quantifiers that relate them. The answer is an inner set, an outer set, witnesses and the next experiment. The body, a sensor, the timing of a packet and the building are all design variables."
+enforcers = [
+  { by = "gate:GATE-AUGUR-02" },
+  { by = "gate:GATE-AUGUR-03" },
+  { by = "control:NC-2762", from = "M1" },
+]
+
+[[principle]]
+n = 7
+title = "Counterexamples are an output"
+commitment = "The system searches for the world that breaks a design, shrinks it to the fewest edits that still break it, and ships it as a regression. Every rule travels with the smallest hand-checkable case that defeats a plausible shortcut, and every gate has a negative control it must catch."
+enforcers = [
+  { by = "gate:GATE-GAUNT-01" },
+  { by = "gate:GATE-NEMESIS-03" },
+  { by = "test:frob-conformance::registry_cx_suite::fixtures_catch_controls", from = "M0" },
+]
+
+[[principle]]
+n = 8
+title = "An edit invalidates evidence"
+commitment = "A hash identifies an artifact; only an implication licenses skipping a recheck. After any edit the system says which verdicts survive, which are withdrawn and what it would cost to restore them. One false reused verdict kills the reuse rule that produced it."
+enforcers = [
+  { by = "gate:GATE-ATEL-11" },
+  { by = "gate:GATE-AUGUR-12" },
+  { by = "control:NC-1903", from = "M1" },
+]
+
+[[principle]]
+n = 9
+title = "Discovery cannot read confirmation worlds"
+commitment = "Search, tuning and training run in an open lane. Qualification runs on fresh sealed world clusters with pre-committed requests and an error budget that shrinks with each submission, so the error rate holds across an agent's adaptive retries. Anytime-valid and fixed-n studies are both offered and never mixed inside one study."
+enforcers = [
+  { by = "gate:GATE-QUAL-01" },
+  { by = "gate:GATE-QUAL-02" },
+  { by = "refusal:FROB-REF-552", from = "M1", control = "NC-0518" },
+]
+
+[[principle]]
+n = 10
+title = "A proof is what a checker accepted; the weakest input wins and nothing is laundered into a proof"
+commitment = "Every result carries a claim product whose class is set by its weakest input, by construction of the type. A certificate about a family travels in a bundle that an offline auditor re-checks. The word \"verified\" is not used, and every exported artifact says in machine-readable form that it authorizes nothing."
+enforcers = [
+  { by = "gate:GATE-LEMMA-06" },
+  { by = "gate:GATE-SAFE-08" },
+  { by = "gate:GATE-SAFE-01" },
+  { by = "test:frob-conformance::ka_part0_8::ka_028_claim_product_api_has_no_forgery_paths", from = "M0" },
+  { by = "test:frob-conformance::hypotheses::banned_wording_flagged", from = "M0" },
+]
+
+[[principle]]
+n = 11
+title = "Refuse by name, never approximate in silence; `unknown` is an answer"
+commitment = "A request outside a validity domain gets a typed refusal with ranked repairs or a separating witness. A solver that fails leaves the verdict unknown; it does not become a failure of the design. Under load the system sheds presentation or refuses; it never lowers the physics tier of a running world."
+enforcers = [
+  { by = "gate:GATE-TETHER-03" },
+  { by = "gate:GATE-SKEL-04" },
+]
+
+[[principle]]
+n = 12
+title = "Engine speed is parity, not the thesis; a number is a target until a gate records it"
+commitment = "Throughput must match the incumbents and is not where the gain is sought. A recorded number names its world count, time step, substeps, solver iterations and contact count; a ratio against a rival names the rival's frozen configuration and every cost in the denominator; and a speed test is run only after its ceiling has been computed."
+enforcers = [
+  { by = "gate:GATE-TENFOLD-09" },
+  { by = "refusal:FROB-REF-866", from = "M1", control = "CX-001" },
+  { by = "test:frob-conformance::hypotheses::active_claim_number_needs_hypothesis_label", from = "M0" },
+  { by = "control:NC-0557", from = "M0" },
+]

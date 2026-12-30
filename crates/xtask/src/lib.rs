@@ -36,6 +36,8 @@ pub mod bets;
 pub mod conformance_catalogue;
 #[path = "../../frob-conformance/src/controls_print.rs"]
 pub mod conformance_controls_print;
+#[path = "../../frob-conformance/src/principles/register.rs"]
+pub mod conformance_principles;
 #[path = "../../frob-conformance/src/register/print.rs"]
 mod conformance_register_print;
 #[path = "../../frob-conformance/src/e2e/json.rs"]

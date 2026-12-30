@@ -3073,7 +3073,9 @@ test.each([30, 32])("Optimus leaves the sink with the washed tray although its b
     contacts.resolve(cadFleet, before, before, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), dt, []);
     expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
     cell["stepSeconds"] = dt;
-    const lifted = contacts.world.committedPose("produce")!.root.p[2];
+    // Backing straight out with the tray still down on its place, the robot pulls it against the edge of the sink.
+    const wayOut = () => contacts.world.translationClear(id, [[0, -.6, 0]]);
+    expect(wayOut()).toBe(false);
     let left: number | undefined;
     for (let tick = 1; tick * dt < body.at(-1)![0]! && left === undefined; tick++) {
       cell["withdrawing"](cell["workers"](before).find(w => w.id === id)!, batch.assignments.get(id));
@@ -3083,10 +3085,10 @@ test.each([30, 32])("Optimus leaves the sink with the washed tray although its b
       cell["accept"](before, now);
       before = now;
     }
-    // It is told to back out with the tray high enough, before it stands up straight again.
+    // It is told to back out with the tray over that edge, before it stands up straight again.
     expect(left).toBeDefined();
     expect(left!).toBeLessThan(2.27);
-    expect(contacts.world.committedPose("produce")!.root.p[2] - lifted).toBeGreaterThan(.08);
+    expect(wayOut()).toBe(true);
     expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
     expect(lot).toMatchObject({at: "sink", holder: id});
   } finally {

@@ -14,6 +14,8 @@
 //!
 //! Determinism: D0. Prints nothing (rule L-7). Zero `unsafe`.
 
+mod step2;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
@@ -24,6 +26,8 @@ use frob_core::id::{Blake3, hash_blob};
 
 use crate::e2e::json::{self, JsonValue};
 use crate::reasons::HarnessReason;
+
+pub use step2::{ADMISSION_DIR, G1_FIXTURE_REL, Step2Observation};
 
 /// Canonical schema identifier for first-session step records.
 pub const SESSION_STEP_SCHEMA: &str = "frob.sessionstep/1";
@@ -225,6 +229,7 @@ pub struct Step7Observation {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionObservation {
     Step1(Step1Observation),
+    Step2(Box<Step2Observation>),
     Step7(Box<Step7Observation>),
 }
 
@@ -233,7 +238,7 @@ impl SessionObservation {
     pub fn as_step1(&self) -> Option<&Step1Observation> {
         match self {
             Self::Step1(obs) => Some(obs),
-            Self::Step7(_) => None,
+            Self::Step2(_) | Self::Step7(_) => None,
         }
     }
 
@@ -241,7 +246,15 @@ impl SessionObservation {
     pub fn as_step7(&self) -> Option<&Step7Observation> {
         match self {
             Self::Step7(obs) => Some(obs.as_ref()),
-            Self::Step1(_) => None,
+            Self::Step1(_) | Self::Step2(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_step2(&self) -> Option<&Step2Observation> {
+        match self {
+            Self::Step2(obs) => Some(obs.as_ref()),
+            Self::Step1(_) | Self::Step7(_) => None,
         }
     }
 }
@@ -797,15 +810,23 @@ pub fn parse_and_validate_bytes(bytes: &[u8]) -> Result<SessionStepRecord, Sessi
         });
     }
 
+    let verdict_raw = require_str(&root, "verdict", "verdict")?;
+    let verdict = SessionVerdict::parse(verdict_raw).ok_or_else(|| {
+        SessionValidationError::invalid(
+            "verdict",
+            format!("expected `pass`, `fail`, or `recorded`, got `{verdict_raw}`"),
+        )
+    })?;
+
     let obs_val = root.get("observation").ok_or_else(|| {
         SessionValidationError::invalid("observation", "missing observation object")
     })?;
     let _ = require_obj(obs_val, "observation")?;
 
-    let observation = if step == 7 {
-        SessionObservation::Step7(Box::new(parse_step7_observation(obs_val)?))
-    } else {
-        SessionObservation::Step1(parse_step1_observation(obs_val, step)?)
+    let observation = match step {
+        2 => SessionObservation::Step2(Box::new(Step2Observation::parse(obs_val, verdict)?)),
+        7 => SessionObservation::Step7(Box::new(parse_step7_observation(obs_val)?)),
+        _ => SessionObservation::Step1(parse_step1_observation(obs_val, step)?),
     };
 
     let decides_arr = root
@@ -833,14 +854,6 @@ pub fn parse_and_validate_bytes(bytes: &[u8]) -> Result<SessionStepRecord, Sessi
         }
         decides.push(s.to_owned());
     }
-
-    let verdict_raw = require_str(&root, "verdict", "verdict")?;
-    let verdict = SessionVerdict::parse(verdict_raw).ok_or_else(|| {
-        SessionValidationError::invalid(
-            "verdict",
-            format!("expected `pass`, `fail`, or `recorded`, got `{verdict_raw}`"),
-        )
-    })?;
 
     let prior_failed_attempt_change = match root.get("prior_failed_attempt_change") {
         None | Some(JsonValue::Null) => None,
@@ -1141,6 +1154,7 @@ pub fn validate_against_repo(
     repo_root: &Path,
 ) -> Result<(), SessionValidationError> {
     match &record.observation {
+        SessionObservation::Step2(obs) => obs.validate_against_repo(record, repo_root),
         SessionObservation::Step7(obs) => {
             let constants_path = repo_root.join(DOCKING_FIXTURE_CONSTANTS_REL);
             validate_step7_constants_file(record, &constants_path)?;
@@ -1286,6 +1300,28 @@ pub fn load_and_validate_file(
     Ok(record)
 }
 
+/// Write one of the two sibling snapshots of a step.
+fn write_sibling_snapshots(
+    ob: &mut canon::Object<'_>,
+    key: &str,
+    snapshots: &[SiblingSnapshot],
+) -> Result<(), canon::CanonError> {
+    ob.array(key, |a| {
+        for s in snapshots {
+            a.push_object(|so| {
+                so.str("fd", &s.fd)?;
+                so.str("rev", &s.rev)?;
+                match &s.tree_hash {
+                    Some(h) => so.str("tree_hash", h)?,
+                    None => so.null("tree_hash")?,
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
+}
+
 impl Canonical for SessionStepRecord {
     fn write(&self, w: canon::Value<'_>) -> Result<(), canon::CanonError> {
         w.object(|o| {
@@ -1352,38 +1388,13 @@ impl Canonical for SessionStepRecord {
                         )?;
                         Ok(())
                     })?;
-                    ob.array("siblings_after", |a| {
-                        for s in &obs.siblings_after {
-                            a.push_object(|so| {
-                                so.str("fd", &s.fd)?;
-                                so.str("rev", &s.rev)?;
-                                match &s.tree_hash {
-                                    Some(h) => so.str("tree_hash", h)?,
-                                    None => so.null("tree_hash")?,
-                                }
-                                Ok(())
-                            })?;
-                        }
-                        Ok(())
-                    })?;
-                    ob.array("siblings_before", |a| {
-                        for s in &obs.siblings_before {
-                            a.push_object(|so| {
-                                so.str("fd", &s.fd)?;
-                                so.str("rev", &s.rev)?;
-                                match &s.tree_hash {
-                                    Some(h) => so.str("tree_hash", h)?,
-                                    None => so.null("tree_hash")?,
-                                }
-                                Ok(())
-                            })?;
-                        }
-                        Ok(())
-                    })?;
+                    write_sibling_snapshots(ob, "siblings_after", &obs.siblings_after)?;
+                    write_sibling_snapshots(ob, "siblings_before", &obs.siblings_before)?;
                     ob.f64_shortest("wall_seconds", obs.wall_seconds)?;
                     ob.bool("within_default_envelope", obs.within_default_envelope)?;
                     Ok(())
                 }
+                SessionObservation::Step2(obs) => obs.write(ob),
                 SessionObservation::Step7(obs) => {
                     let to_i64 = |v: u64| {
                         i64::try_from(v)

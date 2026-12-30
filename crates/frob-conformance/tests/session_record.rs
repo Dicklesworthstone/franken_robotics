@@ -596,3 +596,196 @@ fn committed_step_7_record_validates() {
     assert_eq!(obs.fixture_rows.friction_demand_b, "0.6459");
     assert!(obs.within_default_envelope);
 }
+
+// ============================================================================
+// Step 2 (`N41-19`): FrankenSim consumed once from outside its tree
+// ============================================================================
+
+const FD: &str = "44ffc5a7eac0a66cd51d8b6ab3d6181cc772425d82e2068f2ec7e7848a91da6a";
+const ROLLOUT: &str = "9d813886041d95bfd232c67a4af1768add923b713e64c33368491b63edaf6ead";
+const OTHER: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+const STEP2_COMMIT: &str = "9e8eb6164345afe6fa223077b98de214dfe4ba1f";
+
+/// A passing step-2 record; `changes` replaces the value of an observation key by other JSON.
+fn step2_record(verdict: &str, admission: &str, changes: &[(&str, &str)]) -> String {
+    let quoted = |s: &str| format!("\"{s}\"");
+    let mut keys = vec![
+        ("admission_record", quoted(admission)),
+        ("cold_check_seconds", "449.811".to_owned()),
+        ("digest_frankensim", quoted(FD)),
+        ("digest_here", quoted(FD)),
+        ("digests_equal", "true".to_owned()),
+        ("fail_closed_without_setting", "true".to_owned()),
+        ("first_difference", "null".to_owned()),
+        ("packages", "405".to_owned()),
+        ("peak_memory_gib", "9.75".to_owned()),
+        ("peak_process_gib", "9.5".to_owned()),
+        ("perturbed_digest_differs", "true".to_owned()),
+        ("rollout_digest", quoted(ROLLOUT)),
+        ("rollout_digest_frankensim", quoted(ROLLOUT)),
+        ("rollout_matches_frankensim", "true".to_owned()),
+        ("rollout_repeat_equal", "true".to_owned()),
+        ("rollout_steps", "960".to_owned()),
+        ("warm_check_seconds", "5.636".to_owned()),
+    ];
+    for (key, value) in changes {
+        let slot = keys.iter_mut().find(|(k, _)| k == key).expect(key);
+        slot.1 = (*value).to_owned();
+    }
+    let observation: String = keys
+        .iter()
+        .map(|(k, v)| format!("\"{k}\": {v}, "))
+        .collect();
+    let sibling =
+        format!("[{{\"fd\": \"FD-FSIM\", \"rev\": \"{STEP2_COMMIT}\", \"tree_hash\": null}}]");
+    let digest = "1".repeat(64);
+    format!(
+        r#"{{"schema": "frob.sessionstep/1", "step": 2, "commit": "{STEP2_COMMIT}", "host": "vmi1264463",
+  "date": "2026-12-24T04:00:00Z", "toolchain": "nightly-2026-08-31", "stack_lock_digest": "{digest}",
+  "commands": [{{"name": "checks", "cmdline": "int_fsim_01.py checks", "exit": 0, "wall_ms": 1,
+    "stdout_digest": "{digest}", "stderr_digest": "{digest}"}}],
+  "observation": {{{observation}"siblings_before": {sibling}, "siblings_after": {sibling}}},
+  "decides": ["INT-FSIM-01"], "verdict": "{verdict}"}}"#
+    )
+}
+
+fn step2_refused(record: &str, field: &str) {
+    let err = parse_and_validate_bytes(record.as_bytes()).expect_err(field);
+    assert_eq!(err.reason, HarnessReason::SessionRecordInvalid);
+    assert_eq!(err.field, format!("observation.{field}"), "{err}");
+}
+
+#[test]
+fn digests_equal_requires_both_digests() {
+    parse_and_validate_bytes(step2_record("pass", OTHER, &[]).as_bytes()).expect("a passing step");
+    for verdict in ["pass", "fail", "recorded"] {
+        for key in ["digest_here", "digest_frankensim"] {
+            let one = step2_record(verdict, OTHER, &[(key, "null")]);
+            step2_refused(&one, "digests_equal");
+        }
+        // The flag says what the digests say, in both directions.
+        let quoted = format!("\"{OTHER}\"");
+        let unequal = step2_record(verdict, OTHER, &[("digest_here", &quoted)]);
+        step2_refused(&unequal, "digests_equal");
+        let denied = step2_record(verdict, OTHER, &[("digests_equal", "false")]);
+        step2_refused(&denied, "digests_equal");
+        let rollout = step2_record(verdict, OTHER, &[("rollout_digest", "null")]);
+        step2_refused(&rollout, "rollout_matches_frankensim");
+    }
+}
+
+#[test]
+fn verdict_fail_keeps_all_observations() {
+    let quoted = format!("\"{OTHER}\"");
+    let mut changes = vec![
+        ("digest_here", quoted.as_str()),
+        ("digests_equal", "false"),
+        ("perturbed_digest_differs", "null"),
+        ("rollout_digest", "null"),
+        ("rollout_matches_frankensim", "false"),
+        ("rollout_steps", "null"),
+        ("admission_record", "null"),
+    ];
+    // Two digests that differ come with the first intermediate that does.
+    step2_refused(&step2_record("fail", OTHER, &changes), "first_difference");
+    changes.push(("first_difference", "\"link 7, spatial acceleration\""));
+    let fail = step2_record("fail", OTHER, &changes);
+    let record =
+        parse_and_validate_bytes(fail.as_bytes()).expect("a failing step is a valid record");
+    let obs = record.observation.as_step2().expect("step 2");
+    assert_eq!(obs.digest_here.as_deref(), Some(OTHER));
+    assert_eq!(obs.digest_frankensim.as_deref(), Some(FD));
+    assert_eq!(obs.cold_check_seconds, Some(449.811));
+    assert_eq!(obs.perturbed_digest_differs, None);
+    let canonical = to_canonical_json(&record).expect("canonical");
+    let again = parse_and_validate_bytes(canonical.as_bytes()).expect("reparse");
+    assert_eq!(again, record);
+    // A key that is left out is not the same as a value that was not taken.
+    let missing = fail.replace("\"rollout_steps\": null, ", "");
+    step2_refused(&missing, "rollout_steps");
+}
+
+#[test]
+fn step_2_passes_only_with_every_observation() {
+    for (key, value) in [
+        ("perturbed_digest_differs", "false"),
+        ("cold_check_seconds", "3600.5"),
+        ("warm_check_seconds", "null"),
+        ("peak_memory_gib", "16.5"),
+        ("peak_process_gib", "null"),
+        ("packages", "null"),
+        ("fail_closed_without_setting", "false"),
+        ("rollout_steps", "959"),
+        ("rollout_repeat_equal", "false"),
+        ("admission_record", "null"),
+    ] {
+        step2_refused(&step2_record("pass", OTHER, &[(key, value)]), key);
+        let kept = step2_record("fail", OTHER, &[(key, value)]);
+        parse_and_validate_bytes(kept.as_bytes()).expect("the same step, recorded as failing");
+    }
+    // A rollout that is not FrankenSim's own is a finding and not a clause of INT-FSIM-01.
+    let quoted = format!("\"{OTHER}\"");
+    let finding = [
+        ("rollout_digest", quoted.as_str()),
+        ("rollout_matches_frankensim", "false"),
+    ];
+    parse_and_validate_bytes(step2_record("pass", OTHER, &finding).as_bytes()).expect("recorded");
+}
+
+#[test]
+fn step_2_figures_are_those_of_the_cited_admission_record() {
+    let root = scratch_dir("step-2");
+    let fixture = "tests/fixtures/oracle/fsim/g1_fd_digest.toml";
+    let receipts = root.join("receipts/admissions/INT-FSIM-01");
+    fs::create_dir_all(root.join(fixture).parent().expect("parent")).expect("create");
+    fs::create_dir_all(&receipts).expect("create");
+    fs::copy(workspace_root().join(fixture), root.join(fixture)).expect("copy the fixture");
+    let cite = |commit: &str| -> String {
+        let measured = [
+            ("cold_check_s", "449.811"),
+            ("warm_check_s", "5.636"),
+            ("peak_rss_bytes", "10468982784"),
+            ("max_single_process_rss_bytes", "10200547328"),
+            ("lockfile_packages_total", "405"),
+        ]
+        .map(|(name, value)| format!(r#"{{"name":"{name}","value":{value}}}"#))
+        .join(",");
+        let text = format!(
+            r#"{{"gate":"INT-FSIM-01","measured":[{measured}],"repo_rev":"{commit}","schema":"frob.admission/1"}}"#
+        );
+        let hash = hash_blob(text.as_bytes()).to_hex();
+        fs::write(receipts.join(format!("{hash}.json")), text).expect("write the admission record");
+        hash
+    };
+    let hash = cite(STEP2_COMMIT);
+    let check = |hash: &str, changes: &[(&str, &str)]| {
+        let text = step2_record("pass", hash, changes);
+        let record = parse_and_validate_bytes(text.as_bytes()).expect("valid on its own");
+        validate_against_repo(&record, &root).map_err(|e| e.field)
+    };
+    assert_eq!(check(&hash, &[]), Ok(()));
+    for (key, value) in [
+        ("cold_check_seconds", "449.812"),
+        ("warm_check_seconds", "5.637"),
+        ("peak_memory_gib", "9.76"),
+        ("peak_process_gib", "9.51"),
+        ("packages", "404"),
+    ] {
+        let refused = Err(format!("observation.{key}"));
+        assert_eq!(check(&hash, &[(key, value)]), refused);
+    }
+    // Digests that agree with each other but are not the oracle's.
+    let quoted = format!("\"{OTHER}\"");
+    let both = [
+        ("digest_here", quoted.as_str()),
+        ("digest_frankensim", quoted.as_str()),
+    ];
+    assert_eq!(
+        check(&hash, &both),
+        Err("observation.digest_frankensim".to_owned())
+    );
+    // An admission record of another commit, and one that is not there.
+    let refused = Err("observation.admission_record".to_owned());
+    assert_eq!(check(&cite(&"a".repeat(40)), &[]), refused);
+    assert_eq!(check(OTHER, &[]), refused);
+}

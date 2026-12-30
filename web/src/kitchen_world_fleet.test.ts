@@ -4,11 +4,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
-import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
+import type { KitchenWorldBindings, KitchenWorldHandle, StanceReading } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { BIPED_PLACEMENT_RESOLUTION_M, BUILTIN_COMMISSARY, CommissaryFleetController, correctMissedStance, manifestFromKitchenFiles, quadArmFolded, quadTurnToDock,
   retryLoadedHeading, shouldResetLoadedStance, type LoadedHeading, type LoadedStanceReset, type StanceRetry, type Vec3 } from "./kitchen/lie_fleet";
-import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
+import { addJointTorques, figureJointName, loadShares, urdfJointDamping, WORLD_FALLEN_DAMP_S, WORLD_SUBSTEP_S, WorldFleet, type FixtureTwinAsset, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { clearDockTurn, KitchenWalkMap } from "./kitchen/meal_navigation";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
@@ -18,7 +18,7 @@ import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
 import { nextDrainboardStepM } from "./kitchen/meal_workcell";
 import { fixedMechanicsSteps, FRAME_PERIOD_S, OPTICAL_STEP_S } from "./kitchen/weighted_camera";
 import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/shift_record";
-import { worldRobotModels } from "./kitchen/world_models";
+import { spotWorldModel, worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
 // The worker and its synchronous comparison must exercise the same solver.
@@ -2439,3 +2439,184 @@ test("Clear the drainboard steps stay inside BIPED_STANCE_KEEP_M and loaded prec
     expect(world.error).toBeNull();
     expect(world.mergedS + world.droppedS).toBe(0);
   }));
+
+test("urdfJointDamping derives viscous damping from each robot's own URDF limits and refuses missing data", () => {
+  const base = worldRobotModels(), spot = spotWorldModel();
+  for (const [name, model] of Object.entries({ ...base, spot })) {
+    const jointNames = [...model.urdf.matchAll(/<joint\b[^>]*name="([^"]+)"[^>]*type="revolute"/g)].map((m) => m[1]!);
+    expect(jointNames.length, name).toBeGreaterThan(10);
+    const kd = urdfJointDamping(model.urdf, jointNames);
+    expect(kd.length).toBe(6 + jointNames.length);
+    for (let i = 0; i < 6; i++) expect(kd[i]).toBe(0);
+    for (let k = 0; k < jointNames.length; k++) {
+      expect(Number.isFinite(kd[6 + k])).toBe(true);
+      expect(kd[6 + k]).toBeGreaterThan(0);
+    }
+  }
+  // Exact spot-checks against Unitree G1's knee (139 N·m / 20 rad/s) and Spot's hip (44.88 N·m / 12 rad/s).
+  expect(urdfJointDamping(base.g1!.urdf, ["left_knee_joint"])[6]).toBeCloseTo(139 / 20, 9);
+  expect(urdfJointDamping(spot.urdf, ["fore.left.hip"])[6]).toBeCloseTo(44.88 / 12, 9);
+  const dynUrdf = `<robot name='t'><joint name='j1' type='revolute'><dynamics damping='3.25'/></joint></robot>`;
+  expect(urdfJointDamping(dynUrdf, ["j1"])[6]).toBeCloseTo(3.25, 12);
+  const emptyUrdf = `<robot name="t"><joint name="j1" type="revolute"></joint></robot>`;
+  expect(() => urdfJointDamping(emptyUrdf, ["j1"])).toThrow("missing positive effort/velocity limits or dynamics damping");
+});
+
+test("archetype change restores controller after a fall, and brief interrupted falls do not remove the controller", async () => {
+  const b = await bindings();
+  const fleet = new WorldFleet(b, worldRobotModels(), null, {
+    floorZones: [{ id: "oil", bounds: [-4, -4, 4, 4], mu: 0.05, outer: 0.1, width: 0.1, smooth: false }],
+  });
+  try {
+    const dt = 1 / 30;
+    fleet.sync([{ id: "worker-1", archetype: "g1", x: 10, y: 0, yaw: 0 }], []);
+    const rawWorld = (fleet as unknown as { world: { body_q: (id: string) => Float64Array } }).world;
+    const realBodyQ = rawWorld.body_q.bind(rawWorld);
+    let forceFallen = true;
+    rawWorld.body_q = (id: string) => {
+      const q = Float64Array.from(realBodyQ(id));
+      if (forceFallen && id === "worker-1") q[2] = 0.1;
+      return q;
+    };
+    // 0.40 s fallen, 1 upright tick, 0.40 s fallen => 0.80 s cumulative, never 0.50 s continuous.
+    for (let i = 0; i < 12; i++) fleet.step(dt);
+    expect(fleet.isDamped("worker-1")).toBe(false);
+    forceFallen = false;
+    fleet.step(dt);
+    expect(fleet.isDamped("worker-1")).toBe(false);
+    forceFallen = true;
+    for (let i = 0; i < 12; i++) fleet.step(dt);
+    expect(fleet.isDamped("worker-1")).toBe(false);
+    for (let i = 0; i < 6; i++) fleet.step(dt);
+    expect(fleet.isDamped("worker-1")).toBe(true);
+    rawWorld.body_q = realBodyQ;
+
+    // Swapping archetype at the same id restores a fresh controller that stands and walks.
+    fleet.sync([{ id: "worker-1", archetype: "quad-arm", x: 10, y: 0, yaw: 0 }], []);
+    expect(fleet.isDamped("worker-1")).toBe(false);
+    const s0 = fleet.read("worker-1")!;
+    expect(s0.fallen).toBe(false);
+    fleet.command("worker-1", 0.3, 0, 0);
+    for (let i = 0; i < 60; i++) fleet.step(dt);
+    const s1 = fleet.read("worker-1")!;
+    expect(s1.fallen).toBe(false);
+    expect(fleet.isDamped("worker-1")).toBe(false);
+    expect(Math.hypot(s1.station[0] - s0.station[0], s1.station[1] - s0.station[1])).toBeGreaterThan(0.2);
+  } finally {
+    fleet.dispose();
+  }
+}, 90_000);
+
+test.each(["optimus", "g1", "quad-arm"] as const)(
+  "fallen %s switches to damped joints, lies within 5 cm over 20 s, tolerates post-cutout calls, and walks again after crew restart",
+  async (archetype) => {
+    const b = await bindings();
+    const stances: StanceReading[] = [];
+    const fleet = new WorldFleet(
+      b,
+      worldRobotModels(),
+      null,
+      {
+        floorZones: [{ id: "oil", bounds: [-4, -4, 4, 4], mu: 0.05, outer: 0.1, width: 0.1, smooth: false }],
+        torqueReadback: true,
+        slipReadback: true,
+      },
+      undefined,
+      (_id, _arch, s) => stances.push(s),
+    );
+    try {
+      fleet.sync([{ id: archetype, archetype, x: 0, y: 0, yaw: 0 }], []);
+      const dt = 1 / 30;
+      let fellAtS = -1, dampedAtS = -1;
+      for (let i = 0; i < 360; i++) {
+        fleet.command(archetype, i % 60 < 30 ? 1.0 : -1.0, 0, i % 40 < 20 ? 0.8 : -0.8);
+        fleet.step(dt);
+        const r = fleet.read(archetype)!;
+        if (fellAtS < 0 && r.fallen) fellAtS = i * dt;
+        if (fleet.isDamped(archetype)) { dampedAtS = i * dt; break; }
+      }
+      expect(fellAtS).toBeGreaterThanOrEqual(0);
+      expect(fleet.isDamped(archetype)).toBe(true);
+      expect(dampedAtS - fellAtS).toBeGreaterThanOrEqual(WORLD_FALLEN_DAMP_S - dt);
+
+      // Post-cutout calls must not call into the removed controller or throw, while read still carries pose, angles, bumper and fallen.
+      const beforeCalls = fleet.read(archetype)!;
+      expect(beforeCalls.fallen).toBe(true);
+      expect(beforeCalls.controller.standing).toBe(false);
+      expect(beforeCalls.controller.feet.every((f) => !f.stance && f.fz === 0 && f.plan === null)).toBe(true);
+      expect(Object.keys(beforeCalls.angles).length).toBeGreaterThan(10);
+      fleet.command(archetype, 0.8, 0.2, 0.5);
+      fleet.posture(archetype, { "left.shoulder.pitch": 0.6, "arm.shoulder.pitch": 0.6 });
+      fleet.stance(archetype, [1, 1, 0]);
+      fleet.payload(archetype, 2.0, 0.1);
+      fleet.payload(archetype, 0, 0);
+      expect(fleet.diagnostics().robots?.[0]?.[3]).toBe(true);
+
+      // Within 5 s of the switch, the fallen robot lies still: < 5 cm of travel over the next 20 s even under an active walk command.
+      for (let i = 0; i < Math.round(5 / dt); i++) fleet.step(dt);
+      const r0 = fleet.read(archetype)!;
+      expect(r0.fallen).toBe(true);
+      let maxDispM = 0;
+      for (let i = 0; i < Math.round(20 / dt); i++) {
+        fleet.command(archetype, 0.5, 0, 0);
+        fleet.step(dt);
+        const r = fleet.read(archetype)!;
+        maxDispM = Math.max(maxDispM, Math.hypot(r.t[0] - r0.t[0], r.t[1] - r0.t[1]));
+      }
+      const r1 = fleet.read(archetype)!;
+      expect(r1.fallen).toBe(true);
+      expect(r1.controller.qpFailures).toBe(beforeCalls.controller.qpFailures);
+      expect(r1.controller.stepsTaken).toBe(beforeCalls.controller.stepsTaken);
+      expect(stances.length).toBeGreaterThan(0);
+      expect(maxDispM).toBeLessThan(0.05);
+
+      // After a crew restart (outside the oil zone), the same robot gets its controller back and stands and walks again.
+      fleet.reset();
+      fleet.sync([{ id: archetype, archetype, x: 10, y: 0, yaw: 0 }], []);
+      expect(fleet.isDamped(archetype)).toBe(false);
+      const s0 = fleet.read(archetype)!;
+      expect(s0.fallen).toBe(false);
+      fleet.command(archetype, 0.3, 0, 0);
+      for (let i = 0; i < Math.round(3 / dt); i++) fleet.step(dt);
+      const s1 = fleet.read(archetype)!;
+      expect(s1.fallen).toBe(false);
+      expect(fleet.isDamped(archetype)).toBe(false);
+      expect(Math.hypot(s1.station[0] - s0.station[0], s1.station[1] - s0.station[1])).toBeGreaterThan(0.35);
+    } finally {
+      fleet.dispose();
+    }
+  },
+  180_000,
+);
+
+test("Optimus falling next to the kitchen sink worktop with fixture twins settles within 5 cm over 20 s", async () => {
+  const b = await bindings();
+  const fixtures: FixtureTwinAsset = JSON.parse(
+    readFileSync(new URL("../static/kitchen/world/fixture_twins.json", import.meta.url), "utf8"),
+  );
+  const fleet = new WorldFleet(b, worldRobotModels(), fixtures, {
+    floorZones: [{ id: "oil", bounds: [1, 14, 6, 19.5], mu: 0.05, outer: 0.1, width: 0.1, smooth: false }],
+  });
+  try {
+    fleet.sync([{ id: "optimus-01", archetype: "optimus", x: 3.2, y: 16.9, yaw: Math.PI }], []);
+    const dt = 1 / 30;
+    for (let i = 0; i < 360 && !fleet.isDamped("optimus-01"); i++) {
+      fleet.command("optimus-01", i % 60 < 30 ? 1.0 : -1.0, 0, i % 40 < 20 ? 0.6 : -0.6);
+      fleet.step(dt);
+    }
+    expect(fleet.isDamped("optimus-01")).toBe(true);
+    for (let i = 0; i < Math.round(5 / dt); i++) fleet.step(dt);
+    const r0 = fleet.read("optimus-01")!;
+    let maxDispM = 0;
+    for (let i = 0; i < Math.round(20 / dt); i++) {
+      fleet.command("optimus-01", 0.5, 0, 0);
+      fleet.step(dt);
+      const r = fleet.read("optimus-01")!;
+      maxDispM = Math.max(maxDispM, Math.hypot(r.t[0] - r0.t[0], r.t[1] - r0.t[1]));
+    }
+    expect(fleet.read("optimus-01")!.fallen).toBe(true);
+    expect(maxDispM).toBeLessThan(0.05);
+  } finally {
+    fleet.dispose();
+  }
+}, 180_000);

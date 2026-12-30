@@ -1,0 +1,7 @@
+# recorded
+#
+# The golden files of the nine artifacts of Appendix L, one row each (`NJL-07`).
+#
+# The Bead of an artifact enters its files here, with the milestone at which its script is due. A file whose
+# hash differs from its row fails `frob-golden check`. No artifact is entered yet.
+schema = "frob.golden-manifest/1"

@@ -18,6 +18,8 @@
 //! - `goals`: program goal register (`registries/goals.toml`, `frob.goals/1`, `GOAL-01`..`GOAL-43`),
 //!   traceability validator, pure D0 status computation (`goals::status`), and README goal-status
 //!   block generator (`goals::print::goal_table`) (`N00-22`, §6.1).
+//! - `golden`: golden files of Appendix L (`fixtures/golden/appendix-l/`), their identity map, field
+//!   classes and story facts, behind `frob-golden` (`NJL-07`).
 //! - `hypotheses`: hypothesis verdict register (`registry/hypotheses.toml`, `frob.hypothesis/1`),
 //!   append-only change rule, wording lint, scope binding, open disagreements, and
 //!   `frob.prove.effects.out/1` certificate-effect read-out (`N00-10`).
@@ -132,6 +134,7 @@ pub mod external_review;
 pub mod fixtures;
 pub mod gates_v0;
 pub mod goals;
+pub mod golden;
 pub mod harness;
 pub mod hypotheses;
 pub mod identifiers;

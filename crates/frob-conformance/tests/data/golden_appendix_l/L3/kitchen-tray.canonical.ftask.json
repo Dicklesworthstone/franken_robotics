@@ -1,0 +1,21 @@
+{
+  "requirements": {"atoms": [{"id": "upright", "scale": "12 deg"}, {"id": "tray-level", "scale": "8 deg"}]},
+  "randomization": {
+    "draws": [
+      {"id": "floor-friction"},
+      {"id": "film"},
+      {"id": "closer-torque"},
+      {"id": "tray-fill"},
+      {"id": "imu-bias"}
+    ]
+  },
+  "study": {
+    "default": {
+      "type": "fixed-n",
+      "n": 64,
+      "margin": "0.05",
+      "level": "0.05",
+      "rule": "paired-clopper-pearson/1"
+    }
+  }
+}

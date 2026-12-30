@@ -1109,6 +1109,39 @@ fn example_identities_agree() {
         check_identities_agree_with_appendix_l(&conflicting, &missing_path).expect("disagree"),
         IdentityAgreement::Disagreed(ref diffs) if !diffs.is_empty()
     ));
+
+    // The map of Appendix L writes the abbreviation with its ellipsis, as the specification does.
+    let printed = |full: &str| {
+        format!(
+            "schema = \"frob.golden-identities/1\"\n\n[[identity]]\nabbrev = \"b3:61f0…\"\nfull = \"{full}\"\n"
+        )
+    };
+    fs::write(&missing_path, printed(&format!("b3:{}", "61f0".repeat(16)))).expect("write");
+    assert_eq!(
+        check_identities_agree_with_appendix_l(&matching, &missing_path).expect("agree"),
+        IdentityAgreement::Agreed { shared_count: 1 }
+    );
+    assert!(matches!(
+        check_identities_agree_with_appendix_l(&conflicting, &missing_path).expect("disagree"),
+        IdentityAgreement::Disagreed(ref diffs) if diffs.len() == 1
+    ));
+    // Before it is blessed there is nothing to agree with.
+    fs::write(&missing_path, printed("")).expect("write");
+    assert_eq!(
+        check_identities_agree_with_appendix_l(&matching, &missing_path).expect("agree"),
+        IdentityAgreement::Agreed { shared_count: 0 }
+    );
+
+    // The two committed maps.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join("fixtures/verbs/identities.toml")).expect("read");
+    let committed = parse_identities_toml(&text).expect("the committed map");
+    let golden = root.join("fixtures/golden/appendix-l/IDENTITIES.toml");
+    let agreement = check_identities_agree_with_appendix_l(&committed, &golden).expect("compare");
+    assert!(
+        matches!(agreement, IdentityAgreement::Agreed { .. }),
+        "{agreement:?}"
+    );
 }
 
 fn sample_help_result(

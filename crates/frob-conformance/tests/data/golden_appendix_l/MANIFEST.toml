@@ -1,0 +1,156 @@
+# synthetic: the test tree of NJL-07, not golden files. It holds the fields that the eight facts of the
+# story read, with the values that Appendix L prints, and four specimens with their resolved files.
+schema = "frob.golden-manifest/1"
+
+[[file]]
+artifact = "L1"
+layer = "resolved"
+path = "L1/quad-tray.resolved.fbot.json"
+schema = "frob.golden-test/1"
+sha256 = "92d5c0cda4aaa74f290b62d22dfd36489b21d7f62e524446eaa938a57bc27610"
+bead = "NJL-07"
+milestone = "M1"
+
+[[file]]
+artifact = "L1"
+layer = "expect"
+path = "L1/derived.expect.json"
+schema = "none"
+sha256 = "8f54a0da961c896bc9746516a3c1fb1741501ea4f92a7b6e96fb889062ba13e2"
+bead = "NJL-07"
+milestone = "M1"
+
+[[file]]
+artifact = "L2"
+layer = "resolved"
+path = "L2/leg-3r-qdd.resolved.fmodule.json"
+schema = "frob.golden-test/1"
+sha256 = "6c6e5136ffefb6b2b09d6af2773fec46f28bbe0ddc839fd9e90eb81314f6389e"
+bead = "NJL-07"
+milestone = "M1"
+
+[[file]]
+artifact = "L3"
+layer = "expect"
+path = "L3/kitchen-tray.canonical.ftask.json"
+schema = "none"
+sha256 = "831d96c71405faefdb1c805ff8ae7b93a94e64135b856ea96f1617e39ce40021"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L4"
+layer = "expect"
+path = "L4/answer.refined.expect.json"
+schema = "none"
+sha256 = "28fafa49cf5abc0139df24261f806b21957b9f560fa431f241968fe12450f550"
+bead = "NJL-07"
+milestone = "M1"
+
+[[file]]
+artifact = "L5"
+layer = "resolved"
+path = "L5/pass_counter_stop.resolved.fenergy.json"
+schema = "frob.golden-test/1"
+sha256 = "4f4d67891588170646bd2f7640724a8d604f800b3e461712117ce647cadbeffe"
+bead = "NJL-07"
+milestone = "M4"
+
+[[file]]
+artifact = "L6"
+layer = "specimen"
+path = "L6/kitchen-tray.specimen.fmcw.json"
+schema = "frob.golden-test/1"
+sha256 = "12fc6c4cab37e3b1b826d7e9feb917e4d3df7b5269cd0458c8964383fe2618b3"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L6"
+layer = "resolved"
+path = "L6/kitchen-tray.resolved.fmcw.json"
+schema = "frob.golden-test/1"
+sha256 = "e35385c748208e16cb1be00fc05c144523c10246ac4a14921efe8436b44d810a"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L6"
+layer = "expect"
+path = "L6/invariants.expect.json"
+schema = "none"
+sha256 = "bffcda47fa2eec6642ab7502936805693dd538c22f9a3f5251385d246499540d"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L7"
+layer = "specimen"
+path = "L7/listing.specimen.json"
+schema = "frob.golden-test/1"
+sha256 = "3e0894b66cfd895194a71e0b6184841fc0a8c5e3b4ab79140036d32c159dd5ac"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L7"
+layer = "resolved"
+path = "L7/listing.resolved.json"
+schema = "frob.golden-test/1"
+sha256 = "afd3f543645fca96455df186aa8c85feba72398c4b59a6954a496f6711328962"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L7"
+layer = "specimen"
+path = "L7/e2.specimen.frobcert.json"
+schema = "frob.golden-test/1"
+sha256 = "ebc2b90004c6f638825f88f81e9612bb4b66ca7dd7d825d372aaaa1fa01070f0"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L7"
+layer = "resolved"
+path = "L7/e2.resolved.frobcert.json"
+schema = "frob.golden-test/1"
+sha256 = "129cfa772d0b3debc527aabf7f7a52f698678fecfc9e9a2b411af256a6db4be5"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L8"
+layer = "specimen"
+path = "L8/plan.specimen.json"
+schema = "frob.golden-test/1"
+sha256 = "404e1d07cb107ab96d35301f592d7a073c9e3985c93b08869bf30e8765aea441"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L8"
+layer = "resolved"
+path = "L8/plan.resolved.json"
+schema = "frob.golden-test/1"
+sha256 = "d87b575c0325d0740001996fe5dd29ea536d9c04be4b702a1f674cf63b8053c4"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L9"
+layer = "expect"
+path = "L9/session.expect.json"
+schema = "none"
+sha256 = "8a4016f58b1080eabc944d804f5f877b8b3f3413303a9764b72e2d3bcf485e6e"
+bead = "NJL-07"
+milestone = "M3"
+
+[[file]]
+artifact = "L8"
+layer = "fields"
+path = "L8/fields.toml"
+schema = "frob.golden-fields/1"
+sha256 = "a3d8d2c04ebe4efff6861a020e56e926a8ec448ac1d61e68fdf6be259abc2a14"
+bead = "NJL-07"
+milestone = "M3"

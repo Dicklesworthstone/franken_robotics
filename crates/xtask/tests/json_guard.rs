@@ -1295,8 +1295,8 @@ fn live_workspace_json_guard_is_clean_and_deterministic() {
     };
     assert_eq!(
         lines.len(),
-        11,
-        "expected all 11 core workspace binaries (frob, frob-e2e, frob-fsim-worker, frob-launch, frob-mcp, frob-surface-diff, frob-tenfold, frob-tenfold-score, frob-verify, pilot-coupling-budget, xtask), got: {lines:?}"
+        12,
+        "expected all 12 core workspace binaries (frob, frob-e2e, frob-fsim-worker, frob-golden, frob-launch, frob-mcp, frob-surface-diff, frob-tenfold, frob-tenfold-score, frob-verify, pilot-coupling-budget, xtask), got: {lines:?}"
     );
     // The referee worker is the one binary that links the library, and only through FrankenSim (`N33c-12`).
     let linking: Vec<&FactValue> = lines

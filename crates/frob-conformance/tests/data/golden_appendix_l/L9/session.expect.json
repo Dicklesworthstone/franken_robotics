@@ -1,0 +1,11 @@
+{
+  "task": "t:kitchen-tray@1e502133a80ca9648e60938d0a17f74b32296df5b6781b5989aaeaa25c985926",
+  "interventions": [
+    "scene./floor/patch[galley-2]/film := dry",
+    "scene./fixtures/door[pass]/closer_torque := 14 N·m",
+    "payload.tray.fill := 0.50"
+  ],
+  "refined_answer": {"bundle": "b3:30abd53625635207fed05da4329e17f40984b27c6ec7099a943bc23113068fef"},
+  "prove_bundle": {"bundle": "b3:30abd53625635207fed05da4329e17f40984b27c6ec7099a943bc23113068fef"},
+  "receipt": {"receipt": "b3:9d1455eaf81bbd2383b163520edd6b1f0c8ea9bb97d49c151229959ffb0cd952", "index": 1, "alpha_i": "0.05/2", "units": 200}
+}

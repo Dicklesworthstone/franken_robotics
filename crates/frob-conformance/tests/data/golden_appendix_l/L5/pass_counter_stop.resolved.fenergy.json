@@ -1,0 +1,4 @@
+{
+  "schema": "frob.golden-test/1",
+  "load_path": ["torso", "tray", "leg_fl", "leg_fr", "leg_rl", "leg_rr"]
+}

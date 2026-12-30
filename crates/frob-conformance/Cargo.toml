@@ -22,6 +22,10 @@ name = "frob-e2e"
 path = "src/bin/frob-e2e.rs"
 
 [[bin]]
+name = "frob-golden"
+path = "src/bin/frob-golden.rs"
+
+[[bin]]
 name = "frob-launch"
 path = "src/bin/frob-launch.rs"
 required-features = ["launch"]

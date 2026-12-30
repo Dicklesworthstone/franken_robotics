@@ -1,0 +1,18 @@
+{
+  "cells": [
+    {"label": "c:01", "lo": ["4", "1"], "hi": ["6", "3/2"], "status": "excluded"},
+    {"label": "c:02", "lo": ["4", "3/2"], "hi": ["6", "2"], "status": "unresolved"},
+    {"label": "c:03", "lo": ["4", "2"], "hi": ["6", "5/2"], "status": "inner"},
+    {"label": "c:04", "lo": ["6", "1"], "hi": ["8", "3/2"], "status": "excluded"},
+    {"label": "c:05", "lo": ["6", "3/2"], "hi": ["8", "2"], "status": "unresolved"},
+    {"label": "c:06a", "lo": ["6", "11/5"], "hi": ["8", "5/2"], "status": "inner"},
+    {"label": "c:06b", "lo": ["6", "2"], "hi": ["8", "11/5"], "status": "unresolved"},
+    {"label": "c:07", "lo": ["8", "1"], "hi": ["10", "3/2"], "status": "excluded"},
+    {"label": "c:08", "lo": ["8", "3/2"], "hi": ["10", "2"], "status": "excluded"},
+    {"label": "c:09", "lo": ["8", "2"], "hi": ["10", "5/2"], "status": "excluded"},
+    {"label": "c:10", "lo": ["10", "1"], "hi": ["12", "3/2"], "status": "excluded"},
+    {"label": "c:11", "lo": ["10", "3/2"], "hi": ["12", "2"], "status": "excluded"},
+    {"label": "c:12", "lo": ["10", "2"], "hi": ["12", "5/2"], "status": "excluded"}
+  ],
+  "witness": {"at": {"v": "8", "r": "11/5"}, "forces_n": ["88", "32", "40", "0"]}
+}

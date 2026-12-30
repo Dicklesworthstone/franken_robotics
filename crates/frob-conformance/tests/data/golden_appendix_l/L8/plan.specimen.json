@@ -1,0 +1,13 @@
+{
+  "schema": "frob.golden-test/1",
+  "designs": {"A": "d:7a3e…", "B": "d:c05b…"},
+  "task": "t:kitchen-tray@88c1…",
+  "study": {
+    "type": "fixed-n",
+    "n": 64,
+    "margin": "0.05",
+    "level": "0.05",
+    "rule": "paired-clopper-pearson/1"
+  },
+  "estimate": {"gpu_s": 96, "interval_90": [78, 121], "referee_cpu_core_s": 410}
+}

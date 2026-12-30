@@ -288,7 +288,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-shield` | library with tests, not reachable yet | — | — |
 | `frob-synth` | library with tests, not reachable yet | — | — |
 | `frob-tui` | library with tests, not reachable yet | — | — |
-| `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
+| `frob-conformance` | registry and tooling | `frob-e2e`, `frob-golden`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
 | `xtask` | registry and tooling | `xtask` | — |
 
 Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 46 default, 57 with `--features referee`)
@@ -1854,6 +1854,7 @@ derive/frob-derive/  bindings/frob-gymnasium/          symbolic derivation; opti
 kernels/  registries/  schemas/                        derived kernels; registries; generated schemas
 lean/  viewer/  demos/  receipts/  assets/             Lean project; viewer; release demos; templates
 tests/fixtures/oracle/  tools/oracle/                  pinned oracle captures and their capture scripts
+fixtures/golden/                                       golden files: the specification's and blessed output
 docs/delivery/                                         the delivery log (never in the plan)
 ```
 

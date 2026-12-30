@@ -1,0 +1,13 @@
+{
+  "schema": "frob.golden-test/1",
+  "designs": {"A": "d:f47860a4cf2c17df1c15907e361e8aa9e45fc6ce6d593e4c25922378c4f7bf6e", "B": "d:c5182b39575e063cd180b524503fde616dd0421b92e02ed3a5cb3640cf8d551c"},
+  "task": "t:kitchen-tray@1e502133a80ca9648e60938d0a17f74b32296df5b6781b5989aaeaa25c985926",
+  "study": {
+    "type": "fixed-n",
+    "n": 64,
+    "margin": "0.05",
+    "level": "0.05",
+    "rule": "paired-clopper-pearson/1"
+  },
+  "estimate": {"gpu_s": 96, "interval_90": [78, 121], "referee_cpu_core_s": 410}
+}

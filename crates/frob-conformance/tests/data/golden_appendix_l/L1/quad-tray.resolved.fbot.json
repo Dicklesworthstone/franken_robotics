@@ -1,0 +1,53 @@
+{
+  "schema": "frob.golden-test/1",
+  "name": "quad-tray",
+  "root": {"body": "torso", "ports": {"hip_mount": {"xyz": ["0.20 m", "1/7 m", "0 m"]}}},
+  "limbs": {
+    "mirror": "xz",
+    "of": {
+      "mirror": "yz",
+      "of": {
+        "attach": "torso.hip_mount",
+        "chain": [
+          {
+            "joint": {"class": "R", "axis": [1, 0, 0], "limits": ["-45 deg", "45 deg"]},
+            "actuator": "qdd-m",
+            "body": {
+              "region": {"capsule": ["0.03 m", "0.06 m"]},
+              "fill": "solid",
+              "material": "al-6061-t6"
+            }
+          },
+          {
+            "joint": {"class": "R", "axis": [0, 1, 0], "limits": ["-90 deg", "150 deg"]},
+            "actuator": "qdd-m",
+            "body": {
+              "region": {"capsule": ["0.025 m", "0.21 m"]},
+              "fill": {"shell": "2 mm"},
+              "material": "al-6061-t6"
+            }
+          },
+          {
+            "joint": {"class": "R", "axis": [0, 1, 0], "limits": ["-160 deg", "-30 deg"]},
+            "actuator": "qdd-l",
+            "transmission": {"belt": {"ratio": "2.35"}},
+            "body": {
+              "region": {"capsule": ["0.02 m", "0.21 m"]},
+              "fill": {"shell": "1.5 mm"},
+              "material": "cfrp-ud"
+            }
+          },
+          {
+            "foot": {
+              "region": {"sphere": "0.022 m"},
+              "fill": "solid",
+              "material": "rubber-60a",
+              "contact": {"law": "foot-patch", "interface": "rubber-60a/default", "torsion_radius": "8 mm"}
+            }
+          }
+        ]
+      }
+    }
+  },
+  "power_bus": {"sink": {"conductance": "1.6 W/K"}}
+}

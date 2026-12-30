@@ -1,0 +1,103 @@
+# synthetic: identities made up for the tests of NJL-07. None names a real object.
+schema = "frob.golden-identities/1"
+
+[[identity]]
+abbrev = "d:7a3e…"
+kind = "design"
+defined_by = "L1"
+used_by = ["L8"]
+full = "d:f47860a4cf2c17df1c15907e361e8aa9e45fc6ce6d593e4c25922378c4f7bf6e"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "d:c05b…"
+kind = "design"
+defined_by = "L1"
+used_by = ["L8"]
+full = "d:c5182b39575e063cd180b524503fde616dd0421b92e02ed3a5cb3640cf8d551c"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "t:kitchen-tray@88c1…"
+kind = "task"
+defined_by = "L3"
+used_by = ["L6", "L8"]
+full = "t:kitchen-tray@1e502133a80ca9648e60938d0a17f74b32296df5b6781b5989aaeaa25c985926"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "q:3c9d…"
+kind = "mission"
+defined_by = "L4"
+used_by = []
+full = "q:e4c05176244f9bff3812d45f362da7c3faa516484bab4ef02cf16470835627ad"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "b3:3c9d…"
+kind = "digest"
+defined_by = "L4"
+used_by = ["L7"]
+same_digest_as = "q:3c9d…"
+full = "b3:e4c05176244f9bff3812d45f362da7c3faa516484bab4ef02cf16470835627ad"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "b3:d4a9…"
+kind = "digest"
+defined_by = "L4"
+used_by = ["L7"]
+full = "b3:30abd53625635207fed05da4329e17f40984b27c6ec7099a943bc23113068fef"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "b3:e2a0…"
+kind = "digest"
+defined_by = "L9"
+used_by = ["L7"]
+full = "b3:9d1455eaf81bbd2383b163520edd6b1f0c8ea9bb97d49c151229959ffb0cd952"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[identity]]
+abbrev = "…the canonical bytes of L.4…"
+kind = "placeholder"
+defined_by = "L4"
+used_by = ["L7"]
+full = "{\"schema\":\"frob.mission/1\"}"
+blessed = { by = "test-reviewer", commit = "f1400193192ed9dfb1b21c3b20968954697f1c98", log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86" }
+
+[[blessing]]
+artifact = "L1"
+by = "test-reviewer"
+implemented_by = "test-author"
+commit = "f1400193192ed9dfb1b21c3b20968954697f1c98"
+log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86"
+set = ["d:7a3e…", "d:c05b…"]
+replaced = []
+
+[[blessing]]
+artifact = "L3"
+by = "test-reviewer"
+implemented_by = "test-author"
+commit = "f1400193192ed9dfb1b21c3b20968954697f1c98"
+log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86"
+set = ["t:kitchen-tray@88c1…"]
+replaced = []
+
+[[blessing]]
+artifact = "L4"
+by = "test-reviewer"
+implemented_by = "test-author"
+commit = "f1400193192ed9dfb1b21c3b20968954697f1c98"
+log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86"
+set = ["q:3c9d…", "b3:3c9d…", "b3:d4a9…", "…the canonical bytes of L.4…"]
+replaced = []
+
+[[blessing]]
+artifact = "L9"
+by = "test-reviewer"
+implemented_by = "test-author"
+commit = "f1400193192ed9dfb1b21c3b20968954697f1c98"
+log = "46beae78cc0241503d524903644db62fe7b2cdfcd93e16e437d45f110dcc4f86"
+set = ["b3:e2a0…"]
+replaced = []

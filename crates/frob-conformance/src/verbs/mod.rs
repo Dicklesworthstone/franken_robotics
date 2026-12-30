@@ -1198,6 +1198,8 @@ pub fn check_identities_agree_with_appendix_l(
     }
 }
 
+/// Abbreviation without its ellipsis, as the examples of the registry write it, and the blessed
+/// identity. A row that is not blessed yet says nothing and is left out.
 fn parse_appendix_l_identities(text: &str) -> Result<BTreeMap<String, String>, String> {
     let doc = toml::parse(text.as_bytes())
         .map_err(|e| format!("appendix-l IDENTITIES.toml parse error: {e}"))?;
@@ -1212,7 +1214,10 @@ fn parse_appendix_l_identities(text: &str) -> Result<BTreeMap<String, String>, S
                 .ok_or_else(|| format!("{ctx} must be a table"))?;
             let abbrev = req_str(tbl, "abbrev", &ctx)?;
             let full = req_str(tbl, "full", &ctx)?;
-            out.insert(abbrev, full);
+            if !full.is_empty() {
+                let abbrev = abbrev.strip_suffix('…').unwrap_or(&abbrev);
+                out.insert(abbrev.to_owned(), full);
+            }
         }
     }
     if let Some(tbl) = doc.get("identities").and_then(TomlValue::as_table) {

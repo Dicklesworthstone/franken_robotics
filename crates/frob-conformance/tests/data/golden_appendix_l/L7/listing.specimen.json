@@ -1,0 +1,41 @@
+{
+  "schema": "frob.golden-test/1",
+  "entries": [
+    {"entry": "e1", "claim_kind": "family-inclusion", "cells": ["c:03"]},
+    {"entry": "e2", "claim_kind": "family-inclusion", "cells": ["c:06a"]},
+    {"entry": "e3", "claim_kind": "family-exclusion", "cells": ["c:01", "c:04"]},
+    {
+      "entry": "e4",
+      "claim_kind": "family-exclusion",
+      "cells": ["c:07", "c:08", "c:09", "c:10", "c:11", "c:12"]
+    },
+    {
+      "entry": "e5",
+      "claim_kind": "partition",
+      "cells": [
+        "c:01",
+        "c:02",
+        "c:03",
+        "c:04",
+        "c:05",
+        "c:06a",
+        "c:06b",
+        "c:07",
+        "c:08",
+        "c:09",
+        "c:10",
+        "c:11",
+        "c:12"
+      ]
+    },
+    {
+      "entry": "e6",
+      "claim_kind": "qualification-receipt",
+      "cells": [],
+      "receipt": "b3:e2a0…",
+      "index": 1,
+      "alpha_i": "0.025",
+      "units": 200
+    }
+  ]
+}

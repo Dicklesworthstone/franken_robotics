@@ -716,6 +716,12 @@ pub const REPOSITORY_LAYOUT: &[LayoutRule] = &[
         summary: "resolution receipts named by the BLAKE3 hash of their canonical bytes",
     },
     LayoutRule {
+        path: "fixtures/golden/",
+        is_rust: false,
+        enforced_by: "frob-golden check",
+        summary: "golden files of the specification and of blessed output (appendix-l/, verbs/)",
+    },
+    LayoutRule {
         path: "tests/fixtures/oracle/",
         is_rust: false,
         enforced_by: "frob-conformance",

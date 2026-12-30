@@ -1,0 +1,328 @@
+# recorded
+#
+# The identities that the artifacts of Appendix L print abbreviated, one row each (`NJL-07`).
+#
+# `full` stays empty until `frob-golden bless` takes it from a passing end-to-end log of the artifact in
+# `defined_by`. `used_by` lists the other artifacts whose specimens print the abbreviation.
+schema = "frob.golden-identities/1"
+
+[[identity]]
+abbrev = "q:3c9d…"
+kind = "mission"
+defined_by = "L4"
+used_by = ["L1", "L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:3c9d…"
+kind = "digest"
+defined_by = "L4"
+used_by = ["L7"]
+same_digest_as = "q:3c9d…"
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:e17a…"
+kind = "world-set"
+defined_by = "L4"
+used_by = ["L7"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "a:0e51…"
+kind = "answer"
+defined_by = "L4"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "a:8b27…"
+kind = "answer"
+defined_by = "L4"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:61f0…"
+kind = "bundle"
+defined_by = "L4"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:d4a9…"
+kind = "bundle"
+defined_by = "L4"
+used_by = ["L7", "L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "d:7a3e…"
+kind = "design"
+defined_by = "L1"
+used_by = ["L8", "L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:9a4e…"
+kind = "module"
+defined_by = "L2"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "t:kitchen-tray@88c1…"
+kind = "task"
+defined_by = "L3"
+used_by = ["L6", "L8", "L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "split:b3:60d3…"
+kind = "scene-split"
+defined_by = "L3"
+used_by = ["L8"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "trace:b3:1c0a…"
+kind = "trace"
+defined_by = "L3"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "trace:b3:5d19…"
+kind = "trace"
+defined_by = "L3"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "trace:b3:77e2…"
+kind = "trace"
+defined_by = "L3"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "trace:b3:a04f…"
+kind = "trace"
+defined_by = "L3"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "m:5d20…"
+kind = "model"
+defined_by = "L6"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "c:2be8…"
+kind = "controller"
+defined_by = "L6"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "c:77e1…"
+kind = "controller"
+defined_by = "L6"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "p:6f1a…"
+kind = "policy"
+defined_by = "L6"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "s:kitchen-17@a4e0…"
+kind = "scene"
+defined_by = "L6"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "w:3fa9…"
+kind = "world"
+defined_by = "L6"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "w:51b0…"
+kind = "world"
+defined_by = "L6"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "w:e7c4…"
+kind = "world"
+defined_by = "L6"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "w:0a9d…"
+kind = "world"
+defined_by = "L6"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:0c55…"
+kind = "state-digests"
+defined_by = "L6"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:a9d2…"
+kind = "trace"
+defined_by = "L6"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "kitchen-commercial/default@b3:…"
+kind = "profile"
+defined_by = "L6"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "d:c05b…"
+kind = "design"
+defined_by = "L9"
+used_by = ["L8"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "w:9d04…"
+kind = "world"
+defined_by = "L9"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "r:19e2…"
+kind = "run"
+defined_by = "L9"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:e2a0…"
+kind = "receipt"
+defined_by = "L9"
+used_by = ["L7"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "s:2f6a…"
+kind = "session"
+defined_by = "L9"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "j:77c0…"
+kind = "job"
+defined_by = "L9"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "f:a41c…"
+kind = "finding"
+defined_by = "L9"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "template:quad-mammal@1#b3:8e02…"
+kind = "design-family"
+defined_by = "L9"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "plan:b3:52e8…"
+kind = "plan"
+defined_by = "L8"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "b3:5d10…"
+kind = "preanalysis"
+defined_by = "L8"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "…the canonical bytes of L.4…"
+kind = "placeholder"
+defined_by = "L4"
+used_by = ["L7"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "…the .fmission of L.4…"
+kind = "placeholder"
+defined_by = "L4"
+used_by = ["L9"]
+full = ""
+blessed = { by = "", commit = "", log = "" }
+
+[[identity]]
+abbrev = "…"
+kind = "placeholder"
+defined_by = "L7"
+used_by = []
+full = ""
+blessed = { by = "", commit = "", log = "" }

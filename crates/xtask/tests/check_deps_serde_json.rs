@@ -261,6 +261,7 @@ fn one_version_per_binary_clean_tree() {
             "frob",
             "frob-e2e",
             "frob-fsim-worker",
+            "frob-golden",
             "frob-launch",
             "frob-mcp",
             "frob-surface-diff",

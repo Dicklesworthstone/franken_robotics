@@ -1,0 +1,15 @@
+{
+  "schema": "frob.golden-test/1",
+  "task": "t:kitchen-tray@88c1…",
+  "edits": [
+    {"op": "set", "path": "/floor/patch[galley-2]/film", "from": "dry", "to": "grease"},
+    {
+      "op": "set",
+      "path": "/fixtures/door[pass]/closer_torque",
+      "from": "14 N·m",
+      "to": "19 N·m"
+    },
+    {"op": "set", "path": "/payloads/tray/fill", "from": "0.50", "to": "0.80"}
+  ],
+  "failure": {"class": "slip", "binding_atom": "upright", "margin": -0.42}
+}

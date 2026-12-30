@@ -1,0 +1,19 @@
+# synthetic: field classes for the tests of NJL-07; a field without a row is `exact`.
+schema = "frob.golden-fields/1"
+
+[[field]]
+file = "plan.resolved.json"
+pointer = "/designs/A"
+class = "identity"
+
+[[field]]
+file = "plan.resolved.json"
+pointer = "/estimate"
+class = "illustrative"
+
+[[field]]
+file = "plan.resolved.json"
+pointer = "/estimate/interval_90"
+class = "structural"
+min = "1"
+max = "1000"

@@ -386,8 +386,8 @@ while read -r _bname _bcnt _ball _bver; do
 done <<EOF
 ${_bin_rows}
 EOF
-# Eleven binaries of the main workspace, and frob-fsim-worker once more from its own workspace in worker/.
-e2e_assert_eq "clean_tree_binaries_reported" "${_n_bins}" "12"
+# Twelve binaries of the main workspace, and frob-fsim-worker once more from its own workspace in worker/.
+e2e_assert_eq "clean_tree_binaries_reported" "${_n_bins}" "13"
 
 e2e_cmd --name "pin_conflict_probe_offline_test" -- \
   bash "${E2E_REPO_ROOT}/scripts/admission/tests/pin_conflict_probe_test.sh"

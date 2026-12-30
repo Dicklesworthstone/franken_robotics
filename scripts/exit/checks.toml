@@ -20,6 +20,14 @@ since = "M0"
 after = ""
 
 [[check]]
+id = "appendix-l-story"
+owner = "NJL-07"
+step = 4
+command = "scripts/exit/appendix-l-story.sh"
+since = "M1"
+after = ""
+
+[[check]]
 id = "firewall"
 owner = "N40-07"
 step = 5

@@ -3699,7 +3699,13 @@ export class MealWorkcell {
         }
         route = approachCold?.length ? [...trafficVia, ...approachCold, point] : [...trafficVia, point];
       }
-      else if (traffic?.state !== "go" || !this.loadedAisles.has(worker.id)) {
+      // With the stockpot in both hands the cook takes a short step facing the range. The margin around a peer that has just
+      // made way can still reach over the cook's own feet. A way around it would be long enough for the cook to turn, and
+      // turning presses a thumb into the pot's handle. Traffic has cleared the straight step already.
+      else if (cook && approachFacing !== undefined && tool?.held && "leftTarget" in tool && tool.leftTarget &&
+        traffic?.state === "go" && route.length === 1) {
+        // Keep the step.
+      } else if (traffic?.state !== "go" || !this.loadedAisles.has(worker.id)) {
         route = this.routeAroundCrew(worker, route);
         if (!route.length) {
           this.holdBlockedRoute(worker);

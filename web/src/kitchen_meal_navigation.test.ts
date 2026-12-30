@@ -1174,6 +1174,54 @@ test("a traffic stop on the way to the griddle keeps both kettle grips and the m
   cell.dispose();
 }, 60_000);
 
+for (const hz of [30, 32]) test(`the P95 cook carries the full stockpot straight to the griddle after the arm-dog has made way at ${hz} Hz`, async () => {
+  const {cell, batch, props, fleet} = await storageWorkcell(), id = "chef-line", dt = 1 / hz;
+  const worker: MealWorker = {id, role: "cook", position: [0, 0], atDock: () => true, handReady: a => a.id !== "probe"};
+  for (let s = 0; s < 16000 && batch.assignments.get(id)?.id !== "probe"; s++) batch.advance(1, [worker]);
+  expect(batch.assignments.get(id)?.id).toBe("probe");
+  cell.start("hybrid", "minestrone", batch);
+  const parked = fleet.addRobot("quad-arm");
+  for (const robot of fleet.robots.filter(r => r.id !== parked)) fleet.removeRobot(robot.id);
+  props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
+  props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
+  props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
+  props.update(batch);
+  // Both ladles are put away and the cook stands in the aisle before the pot. Everything after that is the workcell's own work.
+  const crew = cell["crew"], transfer = props.soupTransfer, finish = transfer["finish"], kettle = finish.kettle;
+  transfer["active"] = {worker: id, step: "finish", last: -Infinity, preset: "p95"};
+  transfer["referenceKg"] = 3.68;
+  transfer.accept("stove-ladle-soup", transfer["parkingPose"]);
+  finish["preset"] = "p95";
+  finish["task"] = "front-kettle";
+  const stance = finish.plan("p95").stancePoint, at = {x: stance.x - .65, y: -stance.z, yaw: 0};
+  for (const who of crew.ids()) crew.release(who);
+  crew.dispatch({staff_id: id, preset: "p95", seq: ++cell["commandSeq"], at, goal: at, activity: "walk"});
+  cell["people"] = crew.frames();
+  const input = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0} as const;
+  const cook = () => cell["people"].find(p => p.staff_id === id)!.root, step = () => finish["task"];
+  let packet = fleet.snapshot(), last = -1, turned = 0, from = 0;
+  for (let i = 0; i < 60 * hz; i++) {
+    if (last < 0 && step() === "over-plate") {
+      // Recorded in a whole meal at 5289 s: the arm-dog has just cleared the cook's way and stands behind the cook.
+      fleet.addRobot("quad-arm", "dog", {position: [12.4822, 5.5674, 0], yaw: -2.6081});
+      fleet.removeRobot(parked);
+      packet = fleet.snapshot();
+      last = i;
+      from = cook().x;
+    }
+    if (last >= 0 && (cook().x > 14.1 || i > last + 12 * hz)) break;
+    cell.beforeStep(dt, packet);
+    packet = fleet.step(dt, input);
+    cell.afterStep(packet);
+    if (last >= 0) turned = Math.max(turned, Math.abs(cook().yaw));
+  }
+  // The last step, 0.6 m to the griddle: the pot arrives with the cook, who faces the range all the way.
+  expect(from).toBeCloseTo(13.51, 1);
+  expect(cook().x).toBeGreaterThan(14.1);
+  expect(turned).toBeLessThan(.01);
+  cell.dispose();
+}, 120_000);
+
 test("the loaded pasta pan turns past the parked oil bottle before entering the cabinet aisle", async () => {
   const {cell, props} = await storageWorkcell();
   const crew = cell["crew"], world = cell["contacts"].world;

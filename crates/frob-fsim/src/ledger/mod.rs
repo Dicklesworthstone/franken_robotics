@@ -135,6 +135,8 @@ pub enum TableId {
     Execution,
     /// One append-only receipt per completed, stopped or abandoned envelope token.
     EnvelopeMeter,
+    /// Addresses and records of evaluation cells (RC2-11). A row is written once.
+    Cell,
 }
 
 impl TableId {
@@ -145,6 +147,7 @@ impl TableId {
         Self::Episode,
         Self::Execution,
         Self::EnvelopeMeter,
+        Self::Cell,
     ];
 
     /// Stable canonical table name.
@@ -156,6 +159,7 @@ impl TableId {
             Self::Episode => "episode",
             Self::Execution => "execution",
             Self::EnvelopeMeter => "envelope_meter",
+            Self::Cell => "cell",
         }
     }
 
@@ -168,6 +172,7 @@ impl TableId {
             "episode" => Some(Self::Episode),
             "execution" => Some(Self::Execution),
             "envelope_meter" => Some(Self::EnvelopeMeter),
+            "cell" => Some(Self::Cell),
             _ => None,
         }
     }

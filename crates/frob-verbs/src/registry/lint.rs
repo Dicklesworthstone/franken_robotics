@@ -48,8 +48,12 @@ pub const PROCESS_FLAGS: &[(&str, bool)] = &[
 
 /// Registered FrankenRobotics identity prefixes admitted as abbreviated identities in RL-07.
 pub const REGISTERED_ID_PREFIXES: &[&str] = &[
-    "d", "m", "s", "k", "p", "e", "r", "j", "clm", "ev", "sr", "c", "b", "w", "wp", "wm",
+    "d", "m", "s", "k", "p", "e", "r", "j", "clm", "ev", "sr", "c", "b", "w", "wp", "wm", "cell",
 ];
+
+/// Verbs that retired names point to and that come at a later milestone than the first verb of their cluster, with that
+/// milestone (`VERBS-run`). RL-03 reports them as not due. A row leaves with the build that registers its verb.
+pub const DUE_LATER: &[(&str, &str)] = &[("run.fork", "M2")];
 
 /// Structured failure returned by [`lint_registry`] or [`parse_and_lint`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -912,9 +916,12 @@ pub fn lint_registry(reg: &ParsedRegistry, ctx: &LintContext) -> Result<LintRepo
             let cluster = target
                 .split_once('.')
                 .map_or("operator", |(cluster, _)| cluster);
+            let due_later = DUE_LATER.iter().find(|(verb, _)| verb == target);
             if validate_verb_name(target, cluster).is_err()
                 || retired_tools.contains_key(&tool_name(target))
-                || (clusters.contains(cluster) && !seen_names.contains(target.as_str()))
+                || (clusters.contains(cluster)
+                    && !seen_names.contains(target.as_str())
+                    && due_later.is_none())
             {
                 return Err(LintError::new(
                     &retired.name,
@@ -925,8 +932,14 @@ pub fn lint_registry(reg: &ParsedRegistry, ctx: &LintContext) -> Result<LintRepo
                 ));
             }
             if !seen_names.contains(target.as_str()) {
+                let why = match due_later {
+                    Some((_, milestone)) if clusters.contains(cluster) => {
+                        format!("it is due at {milestone}")
+                    }
+                    _ => format!("cluster `{cluster}` is absent"),
+                };
                 warnings.push(format!(
-                    "RL-03 not-due: `{}` uses `{target}`; cluster `{cluster}` is absent",
+                    "RL-03 not-due: `{}` uses `{target}`; {why}",
                     retired.name
                 ));
             }

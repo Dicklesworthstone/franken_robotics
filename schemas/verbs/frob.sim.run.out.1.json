@@ -1,302 +1,2995 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.sim.run.out/1",
-  "$comment": "The example is synthetic and makes no oracle or rollout claim.",
+  "$comment": "The examples are synthetic and make no oracle or rollout claim.",
   "type": "object",
   "$defs": {
     "document": {
       "type": "object",
-      "required": ["design_id", "contacts", "contacts_guessed", "loss", "assumptions"],
+      "required": [
+        "design_id",
+        "contacts",
+        "contacts_guessed",
+        "loss",
+        "assumptions"
+      ],
       "properties": {
-        "design_id": {"type": "string", "pattern": "^d:[0-9a-f]{64}$"},
-        "contacts": {"type": "array", "items": {
-          "type": "object",
-          "required": ["link", "kind"],
-          "properties": {
-            "link": {"type": "string"},
-            "kind": {"enum": ["wheel", "foot", "belt", "not covered"]}
-          },
-          "additionalProperties": false
-        }},
-        "contacts_guessed": {"type": "boolean"},
-        "loss": {"type": "array", "items": {"type": "string"}},
-        "current_loss": {"type": "array", "items": {"type": "string"}, "description": "Current loader findings when they differ from the recorded loss."},
-        "assumptions": {"type": "array", "items": {"type": "string"}}
-      },
-      "additionalProperties": false
-    },
-    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "match": {"enum": ["equal", "different", "no-fixture"]},
-    "design_id": {"type":"string","pattern":"^m:[0-9a-f]{64}$"},
-    "range": {"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},
-    "count": {"type":"integer","minimum":0},
-    "batch_row": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["design_id","seed","world","episode","status","first_bad_tick","reason","refusal","steps","contacts","first_floor_friction","friction_scale","mass_scale","initial_digest","terminal_digest","final_state_digest"],
-      "properties": {
-        "design_id":{"$ref":"#/$defs/design_id"},
-        "seed":{"type":"string","pattern":"^(0|[1-9][0-9]{0,19})$"},
-        "world":{"type":"integer","minimum":0,"maximum":4294967295},
-        "episode":{"const":0},
-        "status":{"enum":["completed","cancelled","quarantined","refused"]},
-        "first_bad_tick":{"type":["integer","null"],"minimum":1},
-        "reason":{"type":["string","null"],"minLength":1},
-        "refusal":{
-          "type":["object","null"],"additionalProperties":false,
-          "required":["code","pointer","observed","required","unit","repair"],
-          "properties":{
-            "code":{"const":"FROB-REF-802"},"pointer":{"const":"/design"},
-            "observed":{"type":"string"},"required":{"type":"string"},
-            "unit":{"type":"string"},"repair":{"type":"string","minLength":1}
-          }
-        },
-        "steps":{"$ref":"#/$defs/count"},
-        "contacts":{"$ref":"#/$defs/count"},
-        "first_floor_friction":{"type":["number","null"],"minimum":0},
-        "friction_scale":{"type":"number","minimum":0,"not":{"const":0}},
-        "mass_scale":{"type":"number","minimum":0,"not":{"const":0}},
-        "initial_digest":{"$ref":"#/$defs/digest"},
-        "terminal_digest":{"$ref":"#/$defs/digest"},
-        "final_state_digest":{"anyOf":[{"$ref":"#/$defs/digest"},{"type":"null"}]}
-      },
-      "allOf":[
-        {"if":{"properties":{"status":{"const":"completed"}}},
-         "then":{"properties":{"final_state_digest":{"$ref":"#/$defs/digest"},"steps":{"minimum":1}}},
-         "else":{"properties":{"final_state_digest":{"type":"null"}}}},
-        {"if":{"properties":{"status":{"enum":["quarantined","refused"]}}},
-         "then":{"properties":{"first_bad_tick":{"type":"integer"},"reason":{"type":"string"}}},
-         "else":{"properties":{"first_bad_tick":{"type":"null"},"reason":{"type":"null"}}}},
-        {"if":{"properties":{"status":{"const":"refused"}}},
-         "then":{"properties":{"refusal":{"type":"object"}}},
-         "else":{"properties":{"refusal":{"type":"null"}}}}
-      ]
-    }
-  },
-  "if": {"required":["batch"]},
-  "then":{"not":{"anyOf":[{"required":["scene"]},{"required":["t0"]}]}},
-  "else":{"properties":{"steps":{"minimum":1},"sim_seconds":{"items":{"minimum":1}}}},
-  "required": ["run", "final_state_digest", "chunks", "steps", "sim_seconds", "oracle_match", "rollout_match", "reproduced", "recorded_command", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
-  "properties": {
-    "run": {"type": "string", "pattern": "^r:[0-9a-f]{64}$"},
-    "controller_id": {"type": "string", "pattern": "^c:[0-9a-f]{64}$"},
-    "task": {"type": "string"},
-    "verdict": {"type": "object"},
-    "final_state_digest": {"$ref": "#/$defs/digest"},
-    "chunks": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "required": ["index", "tick_range", "state_digest"],
-        "properties": {
-          "index": {"type": "integer", "minimum": 0},
-          "tick_range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0}},
-          "state_digest": {"$ref": "#/$defs/digest"}
-        },
-        "additionalProperties": false
-      }
-    },
-    "steps": {"type": "integer", "minimum": 0, "description": "Completed steps, summed over all addressed worlds on batch-cpu."},
-    "sim_seconds": {"anyOf":[{"const":[0,1]},{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1}}]},
-    "batch": {
-      "type":"object","additionalProperties":false,
-      "description":"One row and one comparison chunk per design and address. Loading and stepping each measure wall time with at least one worker in that phase. They may overlap. Rate and one-minute load average are observations, null when unavailable.",
-      "required":["designs","population","completed","quarantined","refused","cancelled","worlds_per_design","step_s","ticks_per_world","workers","contacts","wall_s","loading_wall_s","stepping_wall_s","world_steps_per_second","load_average_1m","randomization","contact_profile","rows"],
-      "properties":{
-        "designs":{"type":"array","minItems":1,"items":{
-          "type":"object","additionalProperties":false,"required":["design","design_id"],
-          "properties":{"design":{"type":"string","minLength":1},"design_id":{"$ref":"#/$defs/design_id"}}
-        }},
-        "population":{"type":"integer","minimum":1},
-        "completed":{"$ref":"#/$defs/count"},"quarantined":{"$ref":"#/$defs/count"},
-        "refused":{"$ref":"#/$defs/count"},"cancelled":{"$ref":"#/$defs/count"},
-        "worlds_per_design":{"type":"integer","minimum":1},
-        "step_s":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1}},
-        "ticks_per_world":{"type":"integer","minimum":1},
-        "workers":{"type":"integer","minimum":1,"maximum":8},
-        "contacts":{"$ref":"#/$defs/count"},
-        "wall_s":{"type":"number","minimum":0},
-        "loading_wall_s":{"type":"number","minimum":0},
-        "stepping_wall_s":{"type":"number","minimum":0},
-        "world_steps_per_second":{"type":["number","null"],"minimum":0,"description":"Completed steps divided by stepping_wall_s."},
-        "load_average_1m":{"type":["number","null"],"minimum":0},
-        "randomization":{
-          "type":"object","additionalProperties":false,"required":["friction_scale","mass_scale","velocity_delta"],
-          "properties":{"friction_scale":{"$ref":"#/$defs/range"},"mass_scale":{"$ref":"#/$defs/range"},"velocity_delta":{"$ref":"#/$defs/range"}}
-        },
-        "contact_profile":{
-          "type":"object","additionalProperties":false,"required":["name","digest","failing_laws","defects"],
-          "properties":{"name":{"type":"string","minLength":1},"digest":{"$ref":"#/$defs/digest"},"failing_laws":{"type":"array","items":{"type":"string"}},"defects":{"type":"array","items":{"type":"string"}}}
-        },
-        "rows":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/batch_row"}}
-      }
-    },
-    "oracle_match": {"$ref": "#/$defs/match"},
-    "rollout_match": {"$ref": "#/$defs/match"},
-    "reproduced": {"type": "boolean"},
-    "trace": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
-    "outcome": {"enum": ["completed", "cancelled"]},
-    "oracle_fd_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
-    "oracle_rollout_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
-    "oracle_pin": {"type": "string"},
-    "wall_s_per_sim_s": {"type": "number", "minimum": 0},
-    "t0": {
-      "type": "object",
-      "required": ["links", "nq", "nv", "mass_kg", "gravity_m_s2", "com_drop_m", "vertical_momentum_kg_m_s", "forward_dynamics_digest"],
-      "properties": {
-        "links": {"type": "integer", "minimum": 1},
-        "nq": {"type": "integer", "minimum": 1},
-        "nv": {"type": "integer", "minimum": 1},
-        "mass_kg": {"type": "number", "minimum": 0},
-        "gravity_m_s2": {"type": "number", "minimum": 0},
-        "com_drop_m": {"type": "number"},
-        "vertical_momentum_kg_m_s": {"type": "number"},
-        "forward_dynamics_digest": {"$ref": "#/$defs/digest"}
-      },
-      "additionalProperties": false
-    },
-    "scene": {
-      "type": "object",
-      "description": "Present on runs with contact.",
-      "required": ["design", "links", "nq", "nv", "mass_kg", "gravity_m_s2", "step_s", "cone", "contact_profile", "ground", "servos", "control", "support", "base", "contacts", "energy_j"],
-      "properties": {
-        "design": {"type": "string", "description": "Catalog name, or file: and the BLAKE3 digest of the loaded robot source."},
-        "design_document": {"anyOf": [{"$ref": "#/$defs/document"}, {"type": "null"}]},
-        "links": {"type": "integer", "minimum": 1},
-        "nq": {"type": "integer", "minimum": 0},
-        "nv": {"type": "integer", "minimum": 0},
-        "mass_kg": {"type": "number", "minimum": 0},
-        "gravity_m_s2": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
-        "step_s": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
-        "cone": {"enum": ["elliptic", "pyramidal"], "description": "Shape of the friction limit in the contact solve."},
-        "contact_profile": {"type": "object", "description": "The contact profile of registries/contact_profiles.toml that the run was solved with: the default, since sim run names no laws.", "required": ["name", "digest", "failing_laws", "defects"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "BLAKE3 of every setting of the contact solve, the step included."}, "failing_laws": {"type": "array", "items": {"type": "string"}, "description": "Laws of the engine-truth battery the profile fails; the run's answer carries those errors."}, "defects": {"type": "array", "items": {"type": "string"}, "description": "Open defects of the profile that no law fails on, each naming its Bead."}}},
-        "ground": {
-          "description": "The floor that scene flat added.",
-          "type": ["object", "null"],
-          "required": ["height_m", "friction", "solved_friction", "decided_by"],
-          "if": {"properties": {"solved_friction": {"type": "null"}}},
-          "then": {"properties": {"decided_by": {"type": "null"}}},
-          "else": {"properties": {"decided_by": {"type": "string"}}},
-          "properties": {
-            "height_m": {"type": "number"},
-            "friction": {"type": "number", "minimum": 0, "description": "Requested sliding friction of the added floor."},
-            "solved_friction": {
-              "type": ["object", "null"],
-              "description": "Sliding friction across all solved contacts with the added floor, or null if there were none.",
-              "required": ["least", "most"],
-              "properties": {"least": {"type": "number", "minimum": 0}, "most": {"type": "number", "minimum": 0}},
-              "additionalProperties": false
-            },
-            "decided_by": {"enum": ["floor", "robot", "both", null], "description": "Material with higher priority. Both means equal priority or different winners during the run. Null means no floor contacts."}
-          },
-          "additionalProperties": false
-        },
-        "servos": {
-          "description": "The position servos that hold added: full effort of the joint at this error, and damping over stiffness.",
-          "type": ["object", "null"],
-          "required": ["full_effort_at", "damping_time_s"],
-          "properties": {"full_effort_at": {"type": "number"}, "damping_time_s": {"type": "number"}},
-          "additionalProperties": false
-        },
-        "control": {"type": "object", "description": "Constant value of every control input.", "additionalProperties": {"type": "number"}},
-        "support": {
-          "type": "object",
-          "description": "Upward force of fixed surroundings on everything that moves, averaged over the end of the run.",
-          "required": ["window_s", "mean_force_n", "weight_n", "share_of_weight"],
-          "properties": {
-            "window_s": {"type": "number", "minimum": 0},
-            "mean_force_n": {"type": "number"},
-            "weight_n": {"type": "number", "minimum": 0},
-            "share_of_weight": {"type": ["number", "null"]}
-          },
-          "additionalProperties": false
-        },
-        "base": {
-          "type": "object",
-          "description": "The first link of the robot. Heights are along the direction against gravity.",
-          "required": ["link", "height_start_m", "height_end_m", "rise_m", "tilt_change_deg"],
-          "properties": {
-            "link": {"type": "string"},
-            "height_start_m": {"type": "number"},
-            "height_end_m": {"type": "number"},
-            "rise_m": {"type": "number"},
-            "displacement_xy_m": {"type": "number", "minimum": 0, "description": "Distance from the initial position to the final position in the world xy plane."},
-            "tilt_change_deg": {"type": "number", "minimum": 0}
-          },
-          "additionalProperties": false
+        "design_id": {
+          "type": "string",
+          "pattern": "^d:[0-9a-f]{64}$"
         },
         "contacts": {
-          "type": "object",
-          "description": "Contact points solved in the last step and at most, and points merged into them over the run.",
-          "required": ["end", "most", "merged"],
-          "properties": {
-            "end": {"type": "integer", "minimum": 0},
-            "most": {"type": "integer", "minimum": 0},
-            "merged": {"type": "integer", "minimum": 0}
-          },
-          "additionalProperties": false
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "link",
+              "kind"
+            ],
+            "properties": {
+              "link": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "wheel",
+                  "foot",
+                  "belt",
+                  "not covered"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
         },
-        "energy_j": {
-          "type": "object",
-          "required": ["kinetic_end", "external_work", "dissipated", "numerical_loss", "largest_step_residual"],
-          "properties": {
-            "kinetic_end": {"type": "number"},
-            "external_work": {"type": "number"},
-            "dissipated": {"type": "number"},
-            "numerical_loss": {"type": "number"},
-            "largest_step_residual": {"type": "number", "minimum": 0}
+        "contacts_guessed": {
+          "type": "boolean"
+        },
+        "loss": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "current_loss": {
+          "type": "array",
+          "items": {
+            "type": "string"
           },
-          "additionalProperties": false
+          "description": "Current loader findings when they differ from the recorded loss."
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
     },
-    "import_loss": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "match": {
+      "enum": [
+        "equal",
+        "different",
+        "no-fixture"
+      ]
+    },
+    "design_id": {
+      "type": "string",
+      "pattern": "^m:[0-9a-f]{64}$"
+    },
+    "range": {
       "type": "array",
-      "description": "What loading the file changed, inferred or left out.",
+      "minItems": 2,
+      "maxItems": 2,
       "items": {
-        "type": "object",
-        "required": ["kind", "item", "detail"],
-        "properties": {"kind": {"type": "string"}, "item": {"type": "string"}, "detail": {"type": "string"}},
-        "additionalProperties": false
+        "type": "number"
       }
     },
-    "findings": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "controller": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Present with --controller auto: the baseline controller that drove the robot.",
+      "required": [
+        "id",
+        "class",
+        "timing",
+        "course",
+        "terrain",
+        "speed_m_s",
+        "note"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^c:[0-9a-f]{64}$",
+          "description": "The controller_id that control synth gives on a floor of the same friction."
+        },
+        "class": {
+          "enum": [
+            "wheeled",
+            "balancing",
+            "legged",
+            "biped"
+          ]
+        },
+        "timing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "period_s",
+            "delay_s",
+            "from"
+          ],
+          "properties": {
+            "period_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "delay_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "from": {
+              "enum": [
+                "design",
+                "default"
+              ]
+            }
+          }
+        },
+        "course": {
+          "enum": [
+            "ahead",
+            "goal"
+          ],
+          "description": "ahead: straight on from the start at speed_m_s until the run ends. goal: the same, and to a stop at the goal of the generated world."
+        },
+        "terrain": {
+          "enum": [
+            "level",
+            "known",
+            "unknown"
+          ],
+          "description": "What the controller was told about the floor: that it is level, where its steps are, or nothing."
+        },
+        "speed_m_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "drive": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Present with --controller auto: how the robot kept to its course until the run ended or it fell.",
+      "required": [
+        "fell",
+        "seconds",
+        "gone_m",
+        "mean_error_m",
+        "most_error_m",
+        "worst_tilt_rad"
+      ],
+      "properties": {
+        "fell": {
+          "type": "boolean"
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Simulated time of the last reading, or of the fall."
+        },
+        "gone_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mean_error_m": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Distance between the robot and its place on the course."
+        },
+        "most_error_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "worst_tilt_rad": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "world": {
+      "type": "object",
+      "description": "Present with --scene FILE.fscene: the generated world, and in a single run where it was put.",
+      "additionalProperties": false,
+      "required": [
+        "scene_id",
+        "family",
+        "seed",
+        "difficulty",
+        "goal_m",
+        "friction",
+        "least_edge_radius_m",
+        "bodies"
+      ],
+      "properties": {
+        "scene_id": {
+          "type": "string",
+          "pattern": "^s:[0-9a-f]{64}$",
+          "description": "Content address of the world file."
+        },
+        "family": {
+          "enum": [
+            "flat",
+            "slope",
+            "lip",
+            "stairs",
+            "rough",
+            "rubble",
+            "gaps",
+            "patches",
+            "course"
+          ]
+        },
+        "seed": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "difficulty": {
+          "type": "array",
+          "minItems": 1,
+          "description": "One number per segment, set by its geometry alone: a rise, height, gap or root-mean-square height in metres, a slope in degrees, or one over a friction.",
+          "items": {
+            "type": "object",
+            "required": [
+              "family",
+              "value",
+              "unit",
+              "from_m",
+              "to_m"
+            ],
+            "properties": {
+              "family": {
+                "enum": [
+                  "flat",
+                  "slope",
+                  "lip",
+                  "stairs",
+                  "rough",
+                  "rubble",
+                  "gaps",
+                  "patches"
+                ]
+              },
+              "value": {
+                "type": "number",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string"
+              },
+              "from_m": {
+                "type": "number"
+              },
+              "to_m": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "goal_m": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The way from the start to the middle of the free ground at the end, along x."
+        },
+        "friction": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of all ground that states no friction of its own."
+        },
+        "least_edge_radius_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The sharpest edge, or null for a world without edges."
+        },
+        "bodies": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Solid shapes the world is made of."
+        },
+        "origin_m": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          },
+          "description": "Place of the world's start: under the robot's first link, at the height of the robot's lowest point."
+        },
+        "priority": {
+          "type": "integer",
+          "description": "Contact priority of the world's shapes."
+        }
+      }
+    },
+    "batch_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "design_id",
+        "seed",
+        "world",
+        "episode",
+        "status",
+        "first_bad_tick",
+        "reason",
+        "refusal",
+        "steps",
+        "contacts",
+        "first_floor_friction",
+        "friction_scale",
+        "mass_scale",
+        "initial_digest",
+        "terminal_digest",
+        "final_state_digest"
+      ],
+      "properties": {
+        "design_id": {
+          "$ref": "#/$defs/design_id"
+        },
+        "seed": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "world": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "episode": {
+          "const": 0
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "cancelled",
+            "quarantined",
+            "refused"
+          ]
+        },
+        "first_bad_tick": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "refusal": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "pointer",
+            "observed",
+            "required",
+            "unit",
+            "repair"
+          ],
+          "properties": {
+            "code": {
+              "const": "FROB-REF-802"
+            },
+            "pointer": {
+              "const": "/design"
+            },
+            "observed": {
+              "type": "string"
+            },
+            "required": {
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "repair": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "steps": {
+          "$ref": "#/$defs/count"
+        },
+        "contacts": {
+          "$ref": "#/$defs/count"
+        },
+        "first_floor_friction": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "friction_scale": {
+          "type": "number",
+          "minimum": 0,
+          "not": {
+            "const": 0
+          }
+        },
+        "mass_scale": {
+          "type": "number",
+          "minimum": 0,
+          "not": {
+            "const": 0
+          }
+        },
+        "initial_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "terminal_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "final_state_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drive": {
+          "$ref": "#/$defs/drive"
+        },
+        "motors": {
+          "$ref": "#/$defs/energy_short",
+          "description": "Present for a robot with motor cards."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "final_state_digest": {
+                "$ref": "#/$defs/digest"
+              },
+              "steps": {
+                "minimum": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "final_state_digest": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "quarantined",
+                  "refused"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "first_bad_tick": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "first_bad_tick": {
+                "type": "null"
+              },
+              "reason": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "refused"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "refusal": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "refusal": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "completed",
+        "failed-task",
+        "quarantined",
+        "refused",
+        "unknown",
+        "not-run"
+      ],
+      "properties": {
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed-task": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quarantined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not-run": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "description": "Every cell of the request by what became of it. A share is of all cells that ran, failures of the solver included."
+    },
+    "margin": {
+      "type": "object",
+      "required": [
+        "requirement",
+        "truth",
+        "basis"
+      ],
+      "properties": {
+        "requirement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "truth": {
+          "enum": [
+            "satisfied",
+            "violated",
+            "unknown"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "run: judged over the whole run. extrapolated: from the rates of the run to a longer job. not judged: with what is missing."
+        },
+        "margin": {
+          "type": "number",
+          "description": "Distance from the bound over the scale of the requirement. Below 0 where it is violated."
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step that decided it."
+        },
+        "distance": {
+          "type": "number",
+          "description": "What was left up to the bound at that step, in the unit of the signal."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "mission": {
+      "type": "object",
+      "required": [
+        "name",
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the addresses of the cells say. Missions that differ only in their name or in their study share it, and so they share their cells."
+        },
+        "target_rate": {
+          "type": "number"
+        },
+        "error_level": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "drawn": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "What was drawn for this world from the ranges of the mission."
+    },
+    "requirements": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["code"],
+        "required": [
+          "requirement",
+          "satisfied",
+          "violated",
+          "unknown",
+          "least_margin"
+        ],
         "properties": {
-          "code": {"enum": ["oracle-match", "rollout-match", "digest-mismatch", "cancelled", "world-quarantined", "world-refused"]},
-          "count": {"type":"integer","minimum":1},
-          "match": {"$ref": "#/$defs/match"},
-          "chunk": {"type": "integer", "minimum": 0},
-          "last_completed_chunk": {"type": "integer", "minimum": 0},
-          "expected_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
-          "observed_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}
+          "requirement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "satisfied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "violated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "least_margin": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
         },
         "additionalProperties": false
-      }
+      },
+      "description": "How each requirement came out over all runs."
     },
-    "recorded_command": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-    "execution_authorized": {"const": false},
-    "hardware_safety_signoff": {"const": false},
-    "sim_to_real_certified": {"const": false}
+    "laws_kept": {
+      "type": "object",
+      "required": [
+        "name",
+        "digest",
+        "needs",
+        "failing_laws",
+        "defects"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Laws of the engine-truth battery that the ground of the mission needs, or none for a level one."
+        },
+        "failing_laws": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Laws the profile fails; none of them is in needs."
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "The contact profile. Unless it was named, the first one of registries/contact_profiles.toml that passes all laws in needs."
+    },
+    "run": {
+      "type": "object",
+      "if": {
+        "required": [
+          "batch"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "scene"
+              ]
+            },
+            {
+              "required": [
+                "t0"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "properties": {
+          "steps": {
+            "minimum": 1
+          },
+          "sim_seconds": {
+            "items": {
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "required": [
+        "run",
+        "final_state_digest",
+        "chunks",
+        "steps",
+        "sim_seconds",
+        "oracle_match",
+        "rollout_match",
+        "reproduced",
+        "recorded_command",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified"
+      ],
+      "properties": {
+        "run": {
+          "type": "string",
+          "pattern": "^r:[0-9a-f]{64}$"
+        },
+        "controller_id": {
+          "type": "string",
+          "pattern": "^c:[0-9a-f]{64}$"
+        },
+        "task": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "object"
+        },
+        "final_state_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "chunks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "index",
+              "tick_range",
+              "state_digest"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tick_range": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "state_digest": {
+                "$ref": "#/$defs/digest"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Completed steps, summed over all addressed worlds on batch-cpu."
+        },
+        "sim_seconds": {
+          "anyOf": [
+            {
+              "const": [
+                0,
+                1
+              ]
+            },
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          ]
+        },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "One row and one comparison chunk per design and address. Loading and stepping each measure wall time with at least one worker in that phase. They may overlap. Rate and one-minute load average are observations, null when unavailable.",
+          "required": [
+            "designs",
+            "population",
+            "completed",
+            "quarantined",
+            "refused",
+            "cancelled",
+            "worlds_per_design",
+            "step_s",
+            "ticks_per_world",
+            "workers",
+            "contacts",
+            "wall_s",
+            "loading_wall_s",
+            "stepping_wall_s",
+            "world_steps_per_second",
+            "load_average_1m",
+            "randomization",
+            "contact_profile",
+            "rows"
+          ],
+          "properties": {
+            "designs": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "design",
+                  "design_id"
+                ],
+                "properties": {
+                  "design": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "design_id": {
+                    "$ref": "#/$defs/design_id"
+                  },
+                  "controller": {
+                    "$ref": "#/$defs/controller"
+                  },
+                  "priority_raised": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Present if the robot's own contact priorities made those of the generated world rise."
+                  },
+                  "motors": {
+                    "$ref": "#/$defs/motor_cards",
+                    "description": "Present for a design with motor cards."
+                  }
+                }
+              }
+            },
+            "population": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "completed": {
+              "$ref": "#/$defs/count"
+            },
+            "quarantined": {
+              "$ref": "#/$defs/count"
+            },
+            "refused": {
+              "$ref": "#/$defs/count"
+            },
+            "cancelled": {
+              "$ref": "#/$defs/count"
+            },
+            "fell": {
+              "$ref": "#/$defs/count",
+              "description": "Present with --controller auto: worlds in which the robot fell."
+            },
+            "world": {
+              "$ref": "#/$defs/world"
+            },
+            "worlds_per_design": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "step_s": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "ticks_per_world": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "workers": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "contacts": {
+              "$ref": "#/$defs/count"
+            },
+            "wall_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "loading_wall_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "stepping_wall_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "world_steps_per_second": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Completed steps divided by stepping_wall_s."
+            },
+            "load_average_1m": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "randomization": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "friction_scale",
+                "mass_scale",
+                "velocity_delta"
+              ],
+              "properties": {
+                "friction_scale": {
+                  "$ref": "#/$defs/range"
+                },
+                "mass_scale": {
+                  "$ref": "#/$defs/range"
+                },
+                "velocity_delta": {
+                  "$ref": "#/$defs/range"
+                }
+              }
+            },
+            "contact_profile": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "digest",
+                "failing_laws",
+                "defects"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "digest": {
+                  "$ref": "#/$defs/digest"
+                },
+                "failing_laws": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "defects": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "rows": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/batch_row"
+              }
+            }
+          }
+        },
+        "oracle_match": {
+          "$ref": "#/$defs/match"
+        },
+        "rollout_match": {
+          "$ref": "#/$defs/match"
+        },
+        "reproduced": {
+          "type": "boolean"
+        },
+        "trace": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "cancelled"
+          ]
+        },
+        "oracle_fd_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oracle_rollout_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oracle_pin": {
+          "type": "string"
+        },
+        "wall_s_per_sim_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "t0": {
+          "type": "object",
+          "required": [
+            "links",
+            "nq",
+            "nv",
+            "mass_kg",
+            "gravity_m_s2",
+            "com_drop_m",
+            "vertical_momentum_kg_m_s",
+            "forward_dynamics_digest"
+          ],
+          "properties": {
+            "links": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "nq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "nv": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mass_kg": {
+              "type": "number",
+              "minimum": 0
+            },
+            "gravity_m_s2": {
+              "type": "number",
+              "minimum": 0
+            },
+            "com_drop_m": {
+              "type": "number"
+            },
+            "vertical_momentum_kg_m_s": {
+              "type": "number"
+            },
+            "forward_dynamics_digest": {
+              "$ref": "#/$defs/digest"
+            }
+          },
+          "additionalProperties": false
+        },
+        "scene": {
+          "type": "object",
+          "description": "Present on runs with contact.",
+          "required": [
+            "design",
+            "links",
+            "nq",
+            "nv",
+            "mass_kg",
+            "gravity_m_s2",
+            "step_s",
+            "cone",
+            "contact_profile",
+            "ground",
+            "servos",
+            "control",
+            "support",
+            "base",
+            "contacts",
+            "energy_j"
+          ],
+          "properties": {
+            "design": {
+              "type": "string",
+              "description": "Catalog name, or file: and the BLAKE3 digest of the loaded robot source."
+            },
+            "design_document": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/document"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "controller": {
+              "$ref": "#/$defs/controller"
+            },
+            "drive": {
+              "$ref": "#/$defs/drive"
+            },
+            "world": {
+              "$ref": "#/$defs/world"
+            },
+            "links": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "nq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "nv": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "mass_kg": {
+              "type": "number",
+              "minimum": 0
+            },
+            "gravity_m_s2": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            },
+            "step_s": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "cone": {
+              "enum": [
+                "elliptic",
+                "pyramidal"
+              ],
+              "description": "Shape of the friction limit in the contact solve."
+            },
+            "contact_profile": {
+              "type": "object",
+              "description": "The contact profile of registries/contact_profiles.toml that the run was solved with: the default, since sim run names no laws.",
+              "required": [
+                "name",
+                "digest",
+                "failing_laws",
+                "defects"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "BLAKE3 of every setting of the contact solve, the step included."
+                },
+                "failing_laws": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Laws of the engine-truth battery the profile fails; the run's answer carries those errors."
+                },
+                "defects": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Open defects of the profile that no law fails on, each naming its Bead."
+                }
+              }
+            },
+            "ground": {
+              "description": "The floor that scene flat added, or the ground of a generated world with everything on it.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "height_m",
+                "friction",
+                "solved_friction",
+                "decided_by"
+              ],
+              "if": {
+                "properties": {
+                  "solved_friction": {
+                    "type": "null"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "decided_by": {
+                    "type": "null"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "decided_by": {
+                    "type": "string"
+                  }
+                }
+              },
+              "properties": {
+                "height_m": {
+                  "type": "number"
+                },
+                "friction": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Requested sliding friction of the added floor. Patches of a world can have their own."
+                },
+                "solved_friction": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "Sliding friction across all solved contacts with the added floor, or null if there were none.",
+                  "required": [
+                    "least",
+                    "most"
+                  ],
+                  "properties": {
+                    "least": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "most": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "decided_by": {
+                  "enum": [
+                    "floor",
+                    "robot",
+                    "both",
+                    null
+                  ],
+                  "description": "Material with higher priority. Both means equal priority or different winners during the run. Null means no floor contacts."
+                }
+              },
+              "additionalProperties": false
+            },
+            "servos": {
+              "description": "The position servos that hold added: full effort of the joint at this error, and damping over stiffness.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "full_effort_at",
+                "damping_time_s"
+              ],
+              "properties": {
+                "full_effort_at": {
+                  "type": "number"
+                },
+                "damping_time_s": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            "control": {
+              "type": "object",
+              "description": "Constant value of every control input. Empty under a controller.",
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            "support": {
+              "type": "object",
+              "description": "Upward force of fixed surroundings on everything that moves, averaged over the end of the run.",
+              "required": [
+                "window_s",
+                "mean_force_n",
+                "weight_n",
+                "share_of_weight"
+              ],
+              "properties": {
+                "window_s": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "mean_force_n": {
+                  "type": "number"
+                },
+                "weight_n": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "share_of_weight": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "base": {
+              "type": "object",
+              "description": "The first link of the robot. Heights are along the direction against gravity.",
+              "required": [
+                "link",
+                "height_start_m",
+                "height_end_m",
+                "rise_m",
+                "tilt_change_deg"
+              ],
+              "properties": {
+                "link": {
+                  "type": "string"
+                },
+                "height_start_m": {
+                  "type": "number"
+                },
+                "height_end_m": {
+                  "type": "number"
+                },
+                "rise_m": {
+                  "type": "number"
+                },
+                "displacement_xy_m": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Distance from the initial position to the final position in the world xy plane."
+                },
+                "tilt_change_deg": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "contacts": {
+              "type": "object",
+              "description": "Contact points solved in the last step and at most, and points merged into them over the run.",
+              "required": [
+                "end",
+                "most",
+                "merged"
+              ],
+              "properties": {
+                "end": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "most": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "merged": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "energy_j": {
+              "type": "object",
+              "required": [
+                "kinetic_end",
+                "external_work",
+                "dissipated",
+                "numerical_loss",
+                "largest_step_residual"
+              ],
+              "properties": {
+                "kinetic_end": {
+                  "type": "number"
+                },
+                "external_work": {
+                  "type": "number"
+                },
+                "dissipated": {
+                  "type": "number"
+                },
+                "numerical_loss": {
+                  "type": "number"
+                },
+                "largest_step_residual": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "motors": {
+              "type": "object",
+              "required": [
+                "digest",
+                "motors",
+                "gear",
+                "battery",
+                "ambient_c",
+                "currents",
+                "start",
+                "account"
+              ],
+              "properties": {
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Of all cards together. It is part of what identifies a run."
+                },
+                "motors": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "joints",
+                      "card"
+                    ],
+                    "properties": {
+                      "joints": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "A joint or the last part of its name, or all."
+                      },
+                      "card": {
+                        "$ref": "#/$defs/motor_card",
+                        "description": "null is an ideal drive."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
+                },
+                "gear": {
+                  "$ref": "#/$defs/motor_card",
+                  "description": "The gear that replaces those of the motor cards."
+                },
+                "battery": {
+                  "$ref": "#/$defs/motor_card"
+                },
+                "ambient_c": {
+                  "type": "number"
+                },
+                "currents": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "What the currents of the answer are."
+                },
+                "start": {
+                  "type": "object",
+                  "required": [
+                    "charge",
+                    "hottest_c"
+                  ],
+                  "properties": {
+                    "charge": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "hottest_c": {
+                      "type": "number"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "account": {
+                  "$ref": "#/$defs/energy_account"
+                }
+              },
+              "additionalProperties": false,
+              "description": "Present for a robot with motor cards: the cards, how the run started, and where the energy went."
+            }
+          },
+          "additionalProperties": false
+        },
+        "import_loss": {
+          "type": "array",
+          "description": "What loading the file changed, inferred or left out.",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "item",
+              "detail"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "item": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "oracle-match",
+                  "rollout-match",
+                  "digest-mismatch",
+                  "cancelled",
+                  "world-quarantined",
+                  "world-refused"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "match": {
+                "$ref": "#/$defs/match"
+              },
+              "chunk": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "last_completed_chunk": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "expected_digest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "observed_digest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "recorded_command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "one_mission": {
+      "type": "object",
+      "required": [
+        "result_id",
+        "complete",
+        "cells",
+        "found",
+        "ran",
+        "counts",
+        "speed",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "mission",
+        "run_seed",
+        "contact_profile",
+        "designs",
+        "rows"
+      ],
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "pattern": "^result:[0-9a-f]{64}$",
+          "description": "Digest of the question, the cells in their order and what each gave."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether every cell has a result. If not, the exit code is 2 and finish is the command that runs the rest."
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that the ledger held before."
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that this request ran."
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "speed": {
+          "type": "object",
+          "required": [
+            "workers",
+            "steps",
+            "wall_s",
+            "steps_per_s",
+            "load_one_minute"
+          ],
+          "properties": {
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": "number"
+            },
+            "steps_per_s": {
+              "type": "number"
+            },
+            "load_one_minute": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        },
+        "mission": {
+          "$ref": "#/$defs/mission"
+        },
+        "run_seed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contact_profile": {
+          "$ref": "#/$defs/laws_kept"
+        },
+        "designs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "design",
+              "design_id",
+              "counts",
+              "completed_share",
+              "requirements"
+            ],
+            "properties": {
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "design_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "completed_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "requirements": {
+                "$ref": "#/$defs/requirements"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "cell",
+              "design",
+              "run_seed",
+              "world",
+              "status",
+              "drawn"
+            ],
+            "properties": {
+              "cell": {
+                "type": "string",
+                "pattern": "^cell:[0-9a-f]{64}$"
+              },
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "run_seed": {
+                "type": "string",
+                "minLength": 1
+              },
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "enum": [
+                  "completed",
+                  "failed-task",
+                  "quarantined",
+                  "refused",
+                  "unknown",
+                  "not-run"
+                ]
+              },
+              "drawn": {
+                "$ref": "#/$defs/drawn"
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "final_digest": {
+                "type": "string",
+                "minLength": 1
+              },
+              "failure": {
+                "type": "object",
+                "required": [
+                  "tick",
+                  "what"
+                ],
+                "properties": {
+                  "tick": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "what": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "margins": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/margin"
+                },
+                "description": "Every requirement of the mission, in its order."
+              },
+              "motors": {
+                "$ref": "#/$defs/energy_short",
+                "description": "Present for a robot with motor cards."
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "mission_in_many_worlds": {
+      "type": "object",
+      "required": [
+        "result_id",
+        "complete",
+        "cells",
+        "found",
+        "ran",
+        "counts",
+        "speed",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "mission",
+        "run_seed",
+        "contact_profile",
+        "designs",
+        "rows"
+      ],
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "pattern": "^result:[0-9a-f]{64}$",
+          "description": "Digest of the question, the cells in their order and what each gave."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether every cell has a result. If not, the exit code is 2 and finish is the command that runs the rest."
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that the ledger held before."
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that this request ran."
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "speed": {
+          "type": "object",
+          "required": [
+            "workers",
+            "steps",
+            "wall_s",
+            "steps_per_s",
+            "load_one_minute"
+          ],
+          "properties": {
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": "number"
+            },
+            "steps_per_s": {
+              "type": "number"
+            },
+            "load_one_minute": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        },
+        "mission": {
+          "$ref": "#/$defs/mission"
+        },
+        "run_seed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contact_profile": {
+          "$ref": "#/$defs/laws_kept"
+        },
+        "designs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "design",
+              "design_id",
+              "counts",
+              "completed_share",
+              "requirements"
+            ],
+            "properties": {
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "design_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "completed_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "requirements": {
+                "$ref": "#/$defs/requirements"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "cell",
+              "design",
+              "run_seed",
+              "world",
+              "status",
+              "drawn"
+            ],
+            "properties": {
+              "cell": {
+                "type": "string",
+                "pattern": "^cell:[0-9a-f]{64}$"
+              },
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "run_seed": {
+                "type": "string",
+                "minLength": 1
+              },
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "enum": [
+                  "completed",
+                  "failed-task",
+                  "quarantined",
+                  "refused",
+                  "unknown",
+                  "not-run"
+                ]
+              },
+              "drawn": {
+                "$ref": "#/$defs/drawn"
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "final_digest": {
+                "type": "string",
+                "minLength": 1
+              },
+              "failure": {
+                "type": "object",
+                "required": [
+                  "tick",
+                  "what"
+                ],
+                "properties": {
+                  "tick": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "what": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "decided": {
+                "$ref": "#/$defs/margin",
+                "description": "The requirement with the least margin: the one that failed, or that came nearest to it."
+              },
+              "motors": {
+                "$ref": "#/$defs/energy_short",
+                "description": "Present for a robot with motor cards."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "estimate": {
+      "type": "object",
+      "required": [
+        "estimate",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified"
+      ],
+      "properties": {
+        "estimate": {
+          "type": "object",
+          "required": [
+            "cells",
+            "distinct",
+            "stored",
+            "to_run",
+            "steps_at_most",
+            "workers",
+            "wall_s",
+            "never_run_here"
+          ],
+          "properties": {
+            "cells": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "distinct": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stored": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_run": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps_at_most": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A cell of the sill task ends as soon as the cart is across."
+            },
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "From the speed at which this computer ran the same robots before, or null if it never ran one of them."
+            },
+            "never_run_here": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "motor_event": {
+      "type": "object",
+      "required": [
+        "tick",
+        "kind",
+        "joint",
+        "bus"
+      ],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step in which it happened for the first time."
+        },
+        "kind": {
+          "enum": [
+            "brownout",
+            "derated",
+            "too-hot",
+            "current-limit"
+          ],
+          "description": "derated: the winding is so warm that the motor gives less current. too-hot: it gives none."
+        },
+        "joint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "bus": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "why",
+                "bus_v",
+                "current_a"
+              ],
+              "properties": {
+                "why": {
+                  "enum": [
+                    "empty",
+                    "current-limit",
+                    "lowest-voltage"
+                  ]
+                },
+                "bus_v": {
+                  "type": "number"
+                },
+                "current_a": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "motor_card": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "file",
+            "digest",
+            "unused"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "null for a card of the catalogue."
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "unused": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Fields of the card that no run uses yet."
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "motor_cards": {
+      "type": "object",
+      "required": [
+        "digest",
+        "motors",
+        "gear",
+        "battery",
+        "ambient_c",
+        "currents"
+      ],
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Of all cards together. It is part of what identifies a run."
+        },
+        "motors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "joints",
+              "card"
+            ],
+            "properties": {
+              "joints": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A joint or the last part of its name, or all."
+              },
+              "card": {
+                "$ref": "#/$defs/motor_card",
+                "description": "null is an ideal drive."
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "gear": {
+          "$ref": "#/$defs/motor_card",
+          "description": "The gear that replaces those of the motor cards."
+        },
+        "battery": {
+          "$ref": "#/$defs/motor_card"
+        },
+        "ambient_c": {
+          "type": "number"
+        },
+        "currents": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the currents of the answer are."
+        }
+      },
+      "additionalProperties": false
+    },
+    "energy_short": {
+      "type": "object",
+      "required": [
+        "drawn_j",
+        "moved_j",
+        "residual",
+        "made_by_contacts",
+        "doubt",
+        "hottest",
+        "battery",
+        "events"
+      ],
+      "properties": {
+        "drawn_j": {
+          "type": "number",
+          "description": "Taken from the battery, or from a supply where the design names no battery, less what went back."
+        },
+        "moved_j": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Half the sum of all amounts that were booked, step by step."
+        },
+        "residual": {
+          "type": "number",
+          "description": "What no line explains, as a share of moved_j."
+        },
+        "made_by_contacts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Energy that contacts gave and did not take, as a share of moved_j. A real contact gives none."
+        },
+        "doubt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Why nothing should be concluded from this account, or null."
+        },
+        "hottest": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "joint",
+                "c"
+              ],
+              "properties": {
+                "joint": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "c": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "battery": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "charge",
+                "lowest_bus_v"
+              ],
+              "properties": {
+                "charge": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "lowest_bus_v": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/motor_event"
+          },
+          "description": "The first time of each."
+        }
+      },
+      "additionalProperties": false
+    },
+    "energy_account": {
+      "type": "object",
+      "required": [
+        "drawn_j",
+        "moved_j",
+        "residual",
+        "made_by_contacts",
+        "doubt",
+        "hottest",
+        "battery",
+        "events",
+        "seconds",
+        "lines_j",
+        "heat_stored_j",
+        "integration",
+        "joints",
+        "ideal_joints"
+      ],
+      "properties": {
+        "drawn_j": {
+          "type": "number",
+          "description": "Taken from the battery, or from a supply where the design names no battery, less what went back."
+        },
+        "moved_j": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Half the sum of all amounts that were booked, step by step."
+        },
+        "residual": {
+          "type": "number",
+          "description": "What no line explains, as a share of moved_j."
+        },
+        "made_by_contacts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Energy that contacts gave and did not take, as a share of moved_j. A real contact gives none."
+        },
+        "doubt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Why nothing should be concluded from this account, or null."
+        },
+        "hottest": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "joint",
+                "c"
+              ],
+              "properties": {
+                "joint": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "c": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "battery": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "charge",
+                "lowest_bus_v"
+              ],
+              "properties": {
+                "charge": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "lowest_bus_v": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/motor_event"
+          },
+          "description": "The first time of each."
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lines_j": {
+          "type": "object",
+          "required": [
+            "battery",
+            "pack-resistance",
+            "brake-resistor",
+            "copper",
+            "core",
+            "gear",
+            "friction",
+            "contact",
+            "kinetic",
+            "potential",
+            "spring",
+            "integration",
+            "outside"
+          ],
+          "properties": {
+            "battery": {
+              "type": "number"
+            },
+            "pack-resistance": {
+              "type": "number"
+            },
+            "brake-resistor": {
+              "type": "number"
+            },
+            "copper": {
+              "type": "number"
+            },
+            "core": {
+              "type": "number"
+            },
+            "gear": {
+              "type": "number"
+            },
+            "friction": {
+              "type": "number"
+            },
+            "contact": {
+              "type": "number"
+            },
+            "kinetic": {
+              "type": "number"
+            },
+            "potential": {
+              "type": "number"
+            },
+            "spring": {
+              "type": "number"
+            },
+            "integration": {
+              "type": "number"
+            },
+            "outside": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Where the energy went. An amount below 0 came from there, so all lines add up to what residual says. integration is what the time step makes or takes, and outside what a push or an unnamed force gave."
+        },
+        "heat_stored_j": {
+          "type": "number",
+          "description": "The part of the losses that is still in the windings."
+        },
+        "integration": {
+          "type": "number",
+          "description": "What the time step makes or takes, as a share of moved_j. A smaller step lowers it."
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "joint",
+              "electrical_j",
+              "copper_j",
+              "core_j",
+              "gear_j",
+              "friction_j",
+              "shaft_j",
+              "peak_current_a",
+              "hottest_c"
+            ],
+            "properties": {
+              "joint": {
+                "type": "string",
+                "minLength": 1
+              },
+              "electrical_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "copper_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "core_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "gear_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "friction_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "shaft_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "peak_current_a": {
+                "type": "number",
+                "minimum": 0
+              },
+              "hottest_c": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "One entry per motor. A cell keeps no energy per motor, so there these are null."
+        },
+        "ideal_joints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Driven joints without a motor. What they take is on no line."
+        }
+      },
+      "additionalProperties": false
+    }
   },
-  "additionalProperties": false,
-  "examples": [{
-    "run": "r:0000000000000000000000000000000000000000000000000000000000000000",
-    "final_state_digest": "0000000000000000000000000000000000000000000000000000000000000000",
-    "chunks": [{"index": 0, "tick_range": [0, 1], "state_digest": "0000000000000000000000000000000000000000000000000000000000000000"}],
-    "steps": 1,
-    "sim_seconds": [1, 480],
-    "oracle_match": "no-fixture",
-    "rollout_match": "no-fixture",
-    "reproduced": false,
-    "recorded_command": ["frob", "sim", "run", "g1", "--tier", "referee", "--seconds", "1/480", "--seed", "0", "--worlds", "1", "--json"],
-    "execution_authorized": false,
-    "hardware_safety_signoff": false,
-    "sim_to_real_certified": false
-  }]
+  "anyOf": [
+    {
+      "$ref": "#/$defs/run"
+    },
+    {
+      "$ref": "#/$defs/one_mission"
+    },
+    {
+      "$ref": "#/$defs/mission_in_many_worlds"
+    },
+    {
+      "$ref": "#/$defs/estimate"
+    }
+  ],
+  "examples": [
+    {
+      "run": "r:0000000000000000000000000000000000000000000000000000000000000000",
+      "final_state_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "chunks": [
+        {
+          "index": 0,
+          "tick_range": [
+            0,
+            1
+          ],
+          "state_digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": 1,
+      "sim_seconds": [
+        1,
+        480
+      ],
+      "oracle_match": "no-fixture",
+      "rollout_match": "no-fixture",
+      "reproduced": false,
+      "recorded_command": [
+        "frob",
+        "sim",
+        "run",
+        "g1",
+        "--tier",
+        "referee",
+        "--seconds",
+        "1/480",
+        "--seed",
+        "0",
+        "--worlds",
+        "1",
+        "--json"
+      ],
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    },
+    {
+      "result_id": "result:0000000000000000000000000000000000000000000000000000000000000000",
+      "complete": true,
+      "cells": 1,
+      "found": 0,
+      "ran": 1,
+      "counts": {
+        "completed": 1,
+        "failed-task": 0,
+        "quarantined": 0,
+        "refused": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "speed": {
+        "workers": 1,
+        "steps": 2100,
+        "wall_s": 1,
+        "steps_per_s": 2100,
+        "load_one_minute": 1.5
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false,
+      "mission": {
+        "name": "cross-lip",
+        "task_id": "t:0000000000000000000000000000000000000000000000000000000000000000",
+        "run_id": "t:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "run_seed": "0",
+      "contact_profile": {
+        "name": "round-pgs-noslip-stiff",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "needs": [
+          "lip.front-0.4"
+        ],
+        "failing_laws": [],
+        "defects": []
+      },
+      "designs": [
+        {
+          "design": "cart.fbot",
+          "design_id": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "completed_share": 1,
+          "requirements": [
+            {
+              "requirement": "over",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 0.2
+            },
+            {
+              "requirement": "upright",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 2.5
+            }
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+          "design": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "run_seed": "0",
+          "world": 0,
+          "status": "completed",
+          "drawn": {
+            "friction": "0.75"
+          },
+          "steps": 2100,
+          "final_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "margins": [
+            {
+              "requirement": "over",
+              "truth": "satisfied",
+              "basis": "run",
+              "margin": 0.2,
+              "step": 2100,
+              "distance": 0.02,
+              "unit": "m"
+            },
+            {
+              "requirement": "upright",
+              "truth": "satisfied",
+              "basis": "run",
+              "margin": 2.5,
+              "step": 900,
+              "distance": 0.436,
+              "unit": "rad"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "result_id": "result:0000000000000000000000000000000000000000000000000000000000000000",
+      "complete": true,
+      "cells": 1,
+      "found": 0,
+      "ran": 1,
+      "counts": {
+        "completed": 1,
+        "failed-task": 0,
+        "quarantined": 0,
+        "refused": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "speed": {
+        "workers": 1,
+        "steps": 2100,
+        "wall_s": 1,
+        "steps_per_s": 2100,
+        "load_one_minute": 1.5
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false,
+      "mission": {
+        "name": "cross-lip",
+        "task_id": "t:0000000000000000000000000000000000000000000000000000000000000000",
+        "run_id": "t:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "run_seed": "0",
+      "contact_profile": {
+        "name": "round-pgs-noslip-stiff",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "needs": [
+          "lip.front-0.4"
+        ],
+        "failing_laws": [],
+        "defects": []
+      },
+      "designs": [
+        {
+          "design": "cart.fbot",
+          "design_id": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "completed_share": 1,
+          "requirements": [
+            {
+              "requirement": "over",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 0.2
+            },
+            {
+              "requirement": "upright",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 2.5
+            }
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+          "design": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "run_seed": "0",
+          "world": 0,
+          "status": "completed",
+          "drawn": {
+            "friction": "0.75"
+          },
+          "steps": 2100,
+          "final_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "decided": {
+            "requirement": "over",
+            "truth": "satisfied",
+            "basis": "run",
+            "margin": 0.2,
+            "step": 2100,
+            "distance": 0.02,
+            "unit": "m"
+          }
+        }
+      ]
+    }
+  ]
 }

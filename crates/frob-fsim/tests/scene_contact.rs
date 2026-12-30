@@ -348,6 +348,81 @@ fn every_step_closes_its_energy_balance() {
     }
 }
 
+/// Work of contacts, actuators and springs over a run (RC2-11), the highest point that the running sum of the springs'
+/// reached, and the speed at the end.
+fn work(xml: &str, control: &[f64], start_v: f64, steps: u32) -> ([f64; 3], f64, f64) {
+    let mut s = load(xml, FrictionCone::Elliptic);
+    let mut state = s.state();
+    state.v[0] = start_v;
+    s.start_from(&state).unwrap();
+    let (mut sum, mut highest) = ([0.0; 3], 0.0_f64);
+    for _ in 0..steps {
+        let w = s.step(control, H).unwrap().work;
+        for (sum, w) in sum.iter_mut().zip([w.contacts, w.actuators, w.springs]) {
+            *sum += w;
+        }
+        highest = highest.max(sum[2]);
+    }
+    (sum, highest, s.state().v[0])
+}
+
+/// A 2 kg body that slides along x without weight or friction.
+fn slider(joint: &str) -> String {
+    format!(
+        r#"<mujoco><option timestep="0.002" gravity="0 0 0"/>
+        <worldbody><body name="body"><joint name="x" type="slide" axis="1 0 0" {joint}/>
+          <geom type="box" size="0.1 0.1 0.05" mass="2"/></body></worldbody>
+        <actuator><motor joint="x" gear="1"/></actuator></mujoco>"#
+    )
+}
+
+#[test]
+fn the_work_of_a_run_is_booked_to_what_did_it() {
+    let (n, h) = (500, H.to_f64().unwrap());
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+    // A motor with 3 N: v = a·h·i after step i, and each step moves by h·v. The integration loses ½·m·(a·h)² a step.
+    let ([contacts, actuators, springs], _, v) = work(&slider(""), &[3.0], 0.0, n);
+    let (steps, a) = (f64::from(n), 3.0 / 2.0);
+    let way = a * h * h * steps * (steps + 1.0) / 2.0;
+    assert!(near(v, a * h * steps), "{v}");
+    assert!(contacts == 0.0 && near(actuators, 3.0 * way), "{actuators}");
+    assert!(
+        near(springs, -0.5 * 2.0 * (a * h).powi(2) * steps),
+        "{springs}"
+    );
+    assert!(near(actuators + springs, 0.5 * 2.0 * v * v));
+
+    // A damper alone takes what the body had.
+    let ([contacts, actuators, springs], highest, v) =
+        work(&slider(r#"damping="4""#), &[0.0], 1.0, n);
+    assert!(contacts == 0.0 && actuators == 0.0 && highest == 0.0);
+    assert!((0.0..0.2).contains(&v), "{v}");
+    assert!(near(springs, 0.5 * 2.0 * (v * v - 1.0)), "{springs}");
+
+    // A spring that starts 0.1 m from its rest swings for five periods and hands its energy back. A step uses the new
+    // speed with the old force, which keeps not E but E - h·k·x·v/2, so E swings by at most the share c = h·w/2.
+    let xml = slider(r#"stiffness="2000" springref="0.1""#);
+    let ([contacts, actuators, springs], highest, _) = work(&xml, &[0.0], 0.0, n);
+    assert!(contacts == 0.0 && actuators == 0.0);
+    let (stored, c) = (0.5 * 2000.0 * 0.01, h * (2000.0_f64 / 2.0).sqrt() / 2.0);
+    let (least, most) = (-stored * c / (1.0 + c), stored * c / (1.0 - c));
+    assert!(
+        highest <= most && (least..=most).contains(&springs),
+        "{springs} and at most {highest} of {stored} J, allowed {least} to {most}"
+    );
+
+    // A box that slides to rest: friction takes its kinetic energy.
+    let xml = box_xml(LEVEL, 0.4, 0.05, "");
+    let ([contacts, actuators, springs], _, v) = work(&xml, &[], 1.0, n);
+    assert!(actuators == 0.0 && v.abs() < 0.01, "{v}");
+    assert!(
+        (contacts + springs + 1.0).abs() < 0.02,
+        "{contacts} {springs}"
+    );
+    assert!(contacts < -0.95, "{contacts}");
+}
+
 #[test]
 fn refusals_name_what_is_wrong_and_leave_the_state_alone() {
     let import = |xml: &str| {

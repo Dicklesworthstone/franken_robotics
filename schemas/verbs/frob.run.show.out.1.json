@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.run.show.out/1",
+  "$comment": "The example is synthetic and makes no physical or release claim.",
+  "type": "object",
+  "required": [
+    "cell",
+    "address",
+    "results",
+    "execution_authorized",
+    "hardware_safety_signoff",
+    "sim_to_real_certified"
+  ],
+  "properties": {
+    "cell": {
+      "type": "string",
+      "pattern": "^cell:[0-9a-f]{64}$"
+    },
+    "address": {
+      "type": "object",
+      "required": [
+        "schema",
+        "design",
+        "world",
+        "controller",
+        "mission",
+        "sensing",
+        "motors",
+        "battery",
+        "winding",
+        "start",
+        "engine",
+        "address",
+        "edits",
+        "ticks",
+        "step",
+        "profile",
+        "runner"
+      ],
+      "properties": {
+        "schema": {
+          "const": "frob.cell/1"
+        },
+        "design": {
+          "type": "string",
+          "minLength": 1
+        },
+        "world": {
+          "type": "string",
+          "minLength": 1
+        },
+        "controller": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mission": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sensing": {
+          "type": "string",
+          "minLength": 1
+        },
+        "motors": {
+          "type": "string",
+          "minLength": 1
+        },
+        "battery": {
+          "type": "string",
+          "minLength": 1
+        },
+        "winding": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "type": "string",
+          "minLength": 1
+        },
+        "engine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "address": {
+          "type": "object",
+          "description": "Run seed, world and episode, which decide every random draw."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "at_tick",
+              "field",
+              "value"
+            ],
+            "properties": {
+              "at_tick": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,19})$"
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "ticks": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "step": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"
+        },
+        "profile": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "runner": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Everything that decides the episode. The cell id is its digest."
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "status",
+          "ticks",
+          "measures",
+          "margins",
+          "start_digest",
+          "final_digest",
+          "digest"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "completed",
+              "failed-task",
+              "quarantined",
+              "refused",
+              "unknown"
+            ]
+          },
+          "failure": {
+            "type": "object"
+          },
+          "ticks": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "measures": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "margins": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "For a cell of a mission: every requirement in its order."
+          },
+          "start_digest": {
+            "type": "string",
+            "minLength": 1
+          },
+          "final_digest": {
+            "type": "string",
+            "minLength": 1
+          },
+          "trace_digest": {
+            "type": "string",
+            "minLength": 1
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "description": "One, or several if the engine was not deterministic. Then the exit code is 2."
+    },
+    "execution_authorized": {
+      "const": false
+    },
+    "hardware_safety_signoff": {
+      "const": false
+    },
+    "sim_to_real_certified": {
+      "const": false
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+      "address": {
+        "schema": "frob.cell/1",
+        "design": "d:0000000000000000000000000000000000000000000000000000000000000000",
+        "world": "flat:0.8",
+        "controller": "none",
+        "mission": "none",
+        "sensing": "ideal",
+        "motors": "ideal",
+        "battery": "none",
+        "winding": "none",
+        "start": "none",
+        "engine": "synthetic",
+        "address": {
+          "episode": "0",
+          "run_seed": "1",
+          "world": "0"
+        },
+        "edits": [],
+        "ticks": "1000",
+        "step": "1/500",
+        "profile": "0000000000000000000000000000000000000000000000000000000000000000",
+        "runner": "2"
+      },
+      "results": [
+        {
+          "status": "completed",
+          "ticks": "1000",
+          "measures": {
+            "gone_m": 0.5,
+            "seconds": 2
+          },
+          "margins": [],
+          "start_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "final_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+          "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    }
+  ]
+}

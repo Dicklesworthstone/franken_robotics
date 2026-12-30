@@ -44,7 +44,7 @@ defined_in = "§14.4"
 exit = 3
 retry = "after-change"
 repairs = ["Supply a decimal with a unit of the required dimension", "List accepted units with frob design templates"]
-raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "design.check", "control.synth", "sim.run", "eval.run", "eval.compare"]
 
 [[refusal]]
 code = "FROB-REF-103"
@@ -53,7 +53,7 @@ defined_in = "§14.4"
 exit = 3
 retry = "after-change"
 repairs = ["Use the nearest known field", "Keep only one value for each field"]
-raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "design.check", "control.synth", "sim.run", "eval.run", "eval.compare"]
 
 [[refusal]]
 code = "FROB-REF-111"
@@ -62,7 +62,7 @@ defined_in = "§14.7"
 exit = 3
 retry = "after-change"
 repairs = ["Set the lever within the named range", "Unlock the field explicitly before editing it"]
-raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "design.check", "control.synth", "sim.run", "eval.run", "eval.compare"]
 
 [[refusal]]
 code = "FROB-REF-125"
@@ -71,7 +71,7 @@ defined_in = "§14.4"
 exit = 3
 retry = "after-change"
 repairs = ["Migrate the design to frob.design/1", "Use a compiler that reads the stated schema"]
-raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "sim.run", "eval.compare"]
+raised_by = ["design.new", "design.edit", "design.view", "design.diff", "design.import", "design.check", "control.synth", "sim.run", "eval.run", "eval.compare"]
 
 [[refusal]]
 code = "FROB-REF-161"
@@ -178,6 +178,15 @@ exit = 3
 retry = "after-change"
 repairs = ["Express the predicate in the exact-integer kernel class on quantized inputs", "Use a guarded kernel: an f32 residual with a derived error bound and an exact fallback", "If the requirement allows it, declare the comparison non-strict in the requirement (recorded as a requirement change)"]
 raised_by = ["BD-053"]
+
+[[refusal]]
+code = "FROB-REF-421"
+meaning = "No synthesis route exists for the detected morphology class and no fallback is admitted"
+defined_in = "§22.14"
+exit = 3
+retry = "after-change"
+repairs = ["Add the ports or sensors the class requires", "Leave out --require to read the class and the reason as a result"]
+raised_by = ["RC2-14", "BD-118", "N22a-21"]
 
 # Sensing precedes context containment for closed-loop reductions (INV-SENS-08).
 [[refusal]]
@@ -1181,6 +1190,15 @@ retry = "after-change"
 repairs = ["Request a comparison replay"]
 raised_by = ["BD-203", "BD-204", "BD-205", "BD-206", "N29a-18"]
 related = ["FROB-REF-247"]
+
+[[refusal]]
+code = "FROB-REF-902"
+meaning = "One address gave two results on the same engine pin and runner version; both are kept, and the plan stops"
+defined_in = "§35.11"
+exit = 9
+retry = "never"
+repairs = ["Read both results with frob run show <cell-id>", "Run the cell alone twice with frob sim replay <cell-id> --digest-every 1 and compare the digests to find the first step that differs", "Report the cell id and the host: the engine or this computer is not deterministic"]
+raised_by = ["sim.run", "eval.run", "eval.compare"]
 
 [[refusal]]
 code = "FROB-REF-990"

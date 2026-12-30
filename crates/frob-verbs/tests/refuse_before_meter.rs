@@ -105,6 +105,14 @@ fn bad_request_for(entry: &VerbEntry) -> Request {
                 ("world".to_owned(), Tree::Num("0".to_owned())),
             ]);
         }
+        "telemetry.energy" => {
+            let absent = Tree::Str(format!("r:{}", "0".repeat(64)));
+            set_field(&mut args, "run", absent);
+        }
+        "run.show" => {
+            let absent = Tree::Str(format!("cell:{}", "0".repeat(64)));
+            set_field(&mut args, "run", absent);
+        }
         "eval.run" => {
             set_field(
                 &mut args,
@@ -112,6 +120,22 @@ fn bad_request_for(entry: &VerbEntry) -> Request {
                 Tree::Str("fixture:rc2-47-unknown".to_owned()),
             );
             set_field(&mut args, "worlds", Tree::Num("1".to_owned()));
+        }
+        "task.new" => {
+            let sharp = Tree::Str("lip=0mm".to_owned());
+            set_field(&mut args, "set", Tree::Arr(vec![sharp]));
+        }
+        "task.check" => {
+            let missing = "nonexistent/rc2-47-missing-input.ftask";
+            set_field(&mut args, "task", Tree::Str(missing.to_owned()));
+        }
+        "scene.gen" => {
+            let sharp = Tree::Str("nosing_radius=0mm".to_owned());
+            set_field(&mut args, "set", Tree::Arr(vec![sharp]));
+        }
+        "control.synth" => {
+            let missing = "/nonexistent/rc2-47-missing-input.fbot";
+            set_field(&mut args, "design", Tree::Str(missing.to_owned()));
         }
         "eval.compare" => {
             set_field(

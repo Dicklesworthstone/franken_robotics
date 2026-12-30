@@ -22,6 +22,8 @@ A value in the Arena chapter (§24) that follows from a stated formula is a deri
 
 - Arena scorecards, task/fixture registry records, metric evaluations, anytime-valid or fixed-n study outcomes (`ADR-ARENA-07`), and blinded confirmation verdicts (`ADR-ARENA-08`) keeping every infeasible cell in the denominator (`ADR-ARENA-09`).
 
+- Cells (`cells`, RC2-11): the address of one episode and its id, the record kept of it, a planner that runs only the cells its `CellStore` does not have and stores each as it ends, counts whose denominator holds every cell that ran, and a ranking of designs over common worlds. The engine comes in as a function; `frob-chronicle` implements the store.
+
 ## Invariants
 
 - **INV-ARENA-03 (`ADR-ARENA-09`, owned by downstream scorecard beads):** An infeasible scenario is kept and counted as a failed cell, never excluded from the denominator (`GATE-ARENA-07`).

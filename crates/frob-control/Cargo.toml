@@ -23,6 +23,7 @@ frob-dyn = { path = "../frob-dyn" }
 frob-sense = { path = "../frob-sense" }
 
 [dev-dependencies]
+frob-design = { path = "../frob-design" }
 frob-core = { path = "../frob-core", features = ["test-support"] }
 
 [features]

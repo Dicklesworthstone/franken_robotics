@@ -22,6 +22,7 @@ compile_error!(
     "frob-arena: conformance and planted features are forbidden in release builds (N38b-04, RC2-43)"
 );
 
+pub mod cells;
 pub mod metrics;
 #[cfg(feature = "planted")]
 #[cfg(feature = "planted")]

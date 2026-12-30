@@ -4,6 +4,8 @@
 //! Enforces `ADR-SINEW-01`: zero hardcoded motor/battery physical constants in Rust source;
 //! every physical value enters from an authored `.fcard` document or caller-supplied card.
 
+pub mod run;
+
 use std::fmt;
 
 use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical};

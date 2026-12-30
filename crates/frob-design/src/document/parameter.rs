@@ -72,7 +72,9 @@ const CART: &[Parameter] = &[
     item("wheel_count", Kind::Count(&[3, 4, 5, 6]), "4"),
     q("wheelbase", "m", "0.06", "2", "320mm"),
     q("caster_radius", "m", "0.01", "0.3", "40mm"),
-    q("caster_trail", "m", "0.005", "0.15", "25mm"),
+    // A wheel with a flat tread scrubs while the cart turns. With a trail much shorter than its radius it takes so much
+    // force to swing round that the casters steer the cart and not its drives.
+    q("caster_trail", "m", "0.005", "0.15", "40mm"),
     q("swivel_friction", "Nms/rad", "0", "1", "0.002Nms/rad"),
     item("front_left", ROLE, "driven"),
     item("front_right", ROLE, "driven"),
@@ -227,14 +229,16 @@ impl Parameter {
                 .map(Atom::Count)
                 .ok_or_else(|| bad(format!("one of {choices:?}"))),
             Kind::Component => {
-                let list = self.name == "sensors";
+                let (list, needed) = match self.name {
+                    "sensors" => (true, "a comma-separated list of sensor names"),
+                    "motor_card" => (
+                        true,
+                        "a card name, ideal, or a list such as hip:qdd-m,knee:qdd-l",
+                    ),
+                    _ => (false, "a component name or ideal"),
+                };
                 if !value.split(',').all(identifier) || (!list && value.contains(',')) {
-                    return Err(bad(if list {
-                        "a comma-separated list of sensor names"
-                    } else {
-                        "a component name or ideal"
-                    }
-                    .into()));
+                    return Err(bad(needed.into()));
                 }
                 Ok(Atom::Symbol(value.into()))
             }

@@ -25,4 +25,5 @@ planted = { tier = "S", dev_only = true }
 [api.float_ok]
 "parser::SiUnit::to_si_scale" = "Dimensionless SI prefix conversion factor (e.g., 1e-3 for mm->m) applied during .fbot parsing (RCB-07A)."
 "parser::ParsedUnitQuantity" = "Raw parsed scalar magnitude paired with explicit SI unit enum before conversion into frob_core::qty (RCB-07A)."
+"document::Design::number" = "The value of a field by its name, in the SI unit that the parameter table gives for the field (RC2-10)."
 "lens::FieldValue" = "Typed editable scalar paired with explicit Dimension tag for algebraic GetPut/PutGet lens edits (RCB-07A)."

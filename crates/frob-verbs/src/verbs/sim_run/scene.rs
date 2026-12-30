@@ -2,12 +2,15 @@
 
 #[cfg(test)]
 #[path = "scene_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
+#[path = "motors.rs"]
+pub(in crate::handlers) mod motors;
 #[path = "trace.rs"]
 mod trace;
 pub(in crate::handlers) use trace::{
-    Restored, reconstruct_scene_kernel, replay_for_export, source_row,
+    Restored, access, motor_cards, reconstruct_scene_kernel, replay_for_export, retained_blob,
+    source_row,
 };
 
 use std::borrow::Cow;
@@ -15,14 +18,19 @@ use std::collections::VecDeque;
 #[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use frob_actuate::card::run::Cards;
 use frob_chronicle::m0::{self, SceneManifest};
 use frob_chronicle::replay::{RetainedDesign, SceneSource};
+use frob_control::baseline::Timing;
 use frob_core::canon::CanonicalBytes;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::stack::BUILT_UNDER;
-use frob_fsim::referee::batch::Draw;
+use frob_design::Design;
+use frob_fsim::motor::MotorStart;
+use frob_fsim::referee::batch::{BatchControl, Draw};
 #[cfg(test)]
 use frob_fsim::referee::profile::ContactProfile;
 use frob_fsim::referee::profile::{ContactProfiles, ProfileRow};
@@ -40,12 +48,68 @@ use super::stack_guard::{num, object, text, unmapped};
 use super::{HandlerFault, argument_fields, refused};
 use crate::dispatch::{DispatchCx, HandlerContext, Preflight, ResolvedRequest};
 use crate::envelope::{Envelope, Tree};
-use crate::handlers::design;
 #[cfg(test)]
 use crate::handlers::documents::{MAX_FILE_BYTES, MAX_PATH_BYTES};
+use crate::handlers::{
+    control::auto::{AUTO, Baseline, Control, Decides},
+    design,
+    scene::Terrain,
+};
 
 /// Friction of the floor that `--scene flat` adds.
-const FLOOR_FRICTION: f64 = 0.8;
+pub(in crate::handlers) const FLOOR_FRICTION: f64 = 0.8;
+
+/// What a run puts under a robot, in place of the surroundings of its own file.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::handlers) enum Floor {
+    /// A level floor at the height of the robot's lowest point, with this friction.
+    Level(f64),
+    /// A generated world, which starts below the robot's first link and leads along x.
+    World(Arc<Terrain>),
+}
+
+impl Floor {
+    /// What `--scene` names: `flat`, `flat:<friction>` or a world file below `root`.
+    pub(in crate::handlers) fn named(root: &Path, scene: &str) -> Result<Self, HandlerFault> {
+        if scene == "flat" {
+            return Ok(Self::Level(FLOOR_FRICTION));
+        }
+        let Some(value) = scene.strip_prefix("flat:") else {
+            return Ok(Self::World(Arc::new(Terrain::read(root, scene)?)));
+        };
+        // Reject overflow and a positive decimal that underflows to zero.
+        value
+            .parse::<f64>()
+            .ok()
+            .filter(|mu| mu.is_finite() && *mu >= 0.0)
+            .filter(|mu| *mu != 0.0 || value.bytes().all(|b| matches!(b, b'0' | b'.')))
+            .map(Self::Level)
+            .ok_or_else(|| {
+                bad_input(
+                    "scene",
+                    scene,
+                    "flat or flat:<finite non-negative friction>",
+                )
+            })
+    }
+
+    /// Of a world, that of the floor beside everything that states its own.
+    pub(in crate::handlers) fn friction(&self) -> f64 {
+        match self {
+            Self::Level(friction) => *friction,
+            Self::World(terrain) => terrain.world.friction(),
+        }
+    }
+}
+
+/// A generated world, and the place under the robot where it starts.
+type Placed = (Arc<Terrain>, [f64; 3]);
+
+fn recipe(world: Option<&Placed>) -> Option<&str> {
+    world.map(|(terrain, _)| terrain.recipe())
+}
+pub(in crate::handlers) const NO_HOLD: &str =
+    "no hold with --controller auto, which sets the robot's pose itself";
 /// The support force is averaged over this much time at the end of the run.
 const SUPPORT_WINDOW_S: f64 = 0.5;
 
@@ -59,9 +123,12 @@ struct CheckedScene {
     pin: String,
     hold: Option<String>,
     scene: RefereeScene,
-    control: Vec<f64>,
+    control: Control,
+    baseline: Option<Arc<Baseline>>,
     ground: Option<(f64, f64, i32)>,
+    world: Option<Placed>,
     servos: bool,
+    powered: Option<motors::Powered>,
     facts: SceneFacts,
     num_s: i64,
     den_s: i64,
@@ -126,8 +193,17 @@ fn prepare_at(
     }
     let design = string("design").unwrap_or_default();
     let robot = SceneRobot::ALL.into_iter().find(|r| r.as_str() == design);
-    let floor = string("scene").map(floor_friction).transpose()?;
+    let floor = string("scene")
+        .map(|scene| Floor::named(root, scene))
+        .transpose()?;
     let hold = string("hold");
+    let auto = string("controller") == Some(AUTO);
+    if auto && let Some(hold) = hold {
+        return Err(bad_input("hold", hold, NO_HOLD));
+    }
+    // A baseline controller is made for a robot on a level floor.
+    let floor = floor.or(auto.then_some(Floor::Level(FLOOR_FRICTION)));
+    let floor = floor.as_ref();
     let options = SceneOptions {
         profile: contact_profile(string("contact_profile"))?.profile.clone(),
         ..SceneOptions::default()
@@ -140,26 +216,28 @@ fn prepare_at(
             (RobotInput::document(opened, floor.is_some())?, document)
         }
     };
+    let baseline = match floor {
+        Some(floor) if auto => Some(Baseline::new(&input, floor, &options)?),
+        _ => None,
+    };
     let Prepared {
         mut scene,
         control,
         ground,
+        world,
         servos,
-    } = input.prepare(floor, hold, &options)?;
+    } = match baseline {
+        Some(_) => input.standing(floor, &options, None)?,
+        None => input.prepare(floor, hold, &options)?,
+    };
+    let powered = input.power(&mut scene, MotorStart::default())?;
+    let retained = input.retained()?;
     let RobotInput {
         name,
         model_id,
         is_mjcf,
-        body,
-        canonical,
+        ..
     } = input;
-    let retained = canonical.map(|document| RetainedDesign {
-        document,
-        meshes: match body {
-            Body::External(file) => file.assets,
-            Body::Xml { .. } => Default::default(),
-        },
-    });
 
     let facts = scene.facts().clone();
     // The contact profile fixes the step (RC2-12); a file that asks for another one gets an import
@@ -183,15 +261,12 @@ fn prepare_at(
         .first()
         .ok_or_else(|| bad_input("design", design, "a robot with at least one moving body"))?
         .clone();
+    let control = Control::new(&mut scene, control, baseline.as_ref(), steps as f64)
+        .map_err(|r| fault("design", &r))?;
+    let named = control.named(&facts.controls);
     let start = scene.link_motion(&base).map_err(|r| fault("design", &r))?;
 
     let start_digest = scene.state_digest();
-    let named: Vec<(String, f64)> = facts
-        .controls
-        .iter()
-        .cloned()
-        .zip(control.iter().copied())
-        .collect();
     let pin = foundation_pin()?;
     let manifest = SceneManifest {
         design: &name,
@@ -203,9 +278,12 @@ fn prepare_at(
         cone: facts.cone.as_str(),
         contact_profile: (&scene.profile().name, &profile_digest),
         ground,
+        world: recipe(world.as_ref()),
         start_digest: &start_digest,
         control: &named,
+        controller: control.identity(),
         servo: servos.then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+        motors: powered.as_ref().map(|p| p.digest.as_str()),
         stack: BUILT_UNDER,
     };
     let run_digest = manifest.digest().map_err(unmapped)?;
@@ -229,8 +307,11 @@ fn prepare_at(
         hold: hold.map(str::to_owned),
         scene,
         control,
+        baseline,
         ground,
+        world,
         servos,
+        powered,
         facts,
         num_s,
         den_s,
@@ -270,9 +351,12 @@ fn finish_scene_inner(
         pin,
         hold,
         mut scene,
-        control,
+        mut control,
+        baseline,
         ground,
+        world,
         servos,
+        powered,
         facts,
         num_s,
         den_s,
@@ -299,9 +383,12 @@ fn finish_scene_inner(
         cone: facts.cone.as_str(),
         contact_profile: (&profile_name, &profile_digest),
         ground,
+        world: recipe(world.as_ref()),
         start_digest: &start_digest,
         control: &named,
+        controller: baseline.as_deref().map(Baseline::identity),
         servo: servos.then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+        motors: powered.as_ref().map(|p| p.digest.as_str()),
         stack: BUILT_UNDER,
     };
     let run = RunIdentity {
@@ -336,7 +423,7 @@ fn finish_scene_inner(
             break;
         }
         for i in begin..end {
-            let step = scene.step(&control, h).map_err(|mut r| {
+            let step = control.step(&mut scene, h).map_err(|mut r| {
                 r.reason = format!("step {} of {steps}: {}", i + 1, r.reason);
                 fault("design", &r)
             })?;
@@ -380,12 +467,13 @@ fn finish_scene_inner(
     let cancelled = completed < steps;
     let wall_s = clock.elapsed().as_secs_f64();
     let end = scene.link_motion(&base).map_err(|r| fault("design", &r))?;
+    control.end(&mut scene).map_err(|r| fault("design", &r))?;
 
     let mean_force = support.iter().sum::<f64>() / support.len() as f64;
     let weight = facts.mass_kg * g;
     let (from, to) = (dot(start.position_m, up), dot(end.position_m, up));
     let cos_tilt = dot(into_body(start.quat_wxyz, up), into_body(end.quat_wxyz, up));
-    let observed = object([
+    let mut observed = object([
         ("design", text(&name)),
         ("design_document", document),
         ("links", num(facts.links)),
@@ -497,19 +585,36 @@ fn finish_scene_inner(
             ]),
         ),
     ]);
-    let import_loss = Tree::Arr(
-        scene
-            .import_notes()
-            .iter()
-            .map(|n| {
-                object([
-                    ("kind", text(n.kind)),
-                    ("item", text(&n.item)),
-                    ("detail", text(&n.detail)),
-                ])
-            })
-            .collect(),
-    );
+    if let (Tree::Obj(members), Some(baseline), Some((drive, _))) =
+        (&mut observed, &baseline, control.drive())
+    {
+        members.push(("controller".into(), baseline.describe()));
+        members.push(("drive".into(), drive));
+    }
+    if let (Tree::Obj(members), Some(powered), Some(account)) =
+        (&mut observed, &powered, scene.energy_account())
+    {
+        members.push(("motors".into(), powered.answer(account)));
+    }
+    let note = |kind: &str, item: &str, detail: &str| {
+        object([
+            ("kind", text(kind)),
+            ("item", text(item)),
+            ("detail", text(detail)),
+        ])
+    };
+    let mut notes: Vec<_> = scene
+        .import_notes()
+        .iter()
+        .map(|n| note(n.kind, &n.item, &n.detail))
+        .collect();
+    if let (Tree::Obj(members), Some((terrain, at)), Some((_, _, priority))) =
+        (&mut observed, &world, ground)
+    {
+        members.push(("world".into(), terrain.placed(*at, priority)));
+        notes.extend(raised(priority).map(|detail| note("priority-raised", "world", &detail)));
+    }
+    let import_loss = Tree::Arr(notes);
     let findings = if cancelled {
         vec![object([
             ("code", text("cancelled")),
@@ -529,6 +634,9 @@ fn finish_scene_inner(
     }
     if let Some(hold) = hold.as_deref() {
         argv.extend(["--hold", hold]);
+    }
+    if matches!(control, Control::Auto(_)) {
+        argv.extend(["--controller", AUTO]);
     }
     if let Some(name) = req.args.get("contact_profile").and_then(Tree::as_str) {
         argv.extend(["--contact-profile", name]);
@@ -600,7 +708,9 @@ struct Totals {
 
 /// The profile `--contact-profile` names, else the registry's default. `sim run` names no laws
 /// (RC2-12, step 4), so every profile of the registry may run; its answer lists the laws it fails.
-pub(super) fn contact_profile(named: Option<&str>) -> Result<&'static ProfileRow, HandlerFault> {
+pub(in crate::handlers) fn contact_profile(
+    named: Option<&str>,
+) -> Result<&'static ProfileRow, HandlerFault> {
     ContactProfiles::builtin()
         .resolve(named, &[])
         .map_err(|e| match named {
@@ -635,7 +745,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// `v` given in world axes, in the axes of a body with orientation `q`.
-fn into_body([w, x, y, z]: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+pub(in crate::handlers) fn into_body([w, x, y, z]: [f64; 4], v: [f64; 3]) -> [f64; 3] {
     let columns = [
         [
             1.0 - 2.0 * (y * y + z * z),
@@ -671,24 +781,14 @@ pub(in crate::handlers) fn step_length(step_s: f64) -> Result<(i64, i64, Rationa
         })
 }
 
-/// Reject overflow and a positive decimal that underflows to zero.
-pub(super) fn floor_friction(scene: &str) -> Result<f64, HandlerFault> {
-    if scene == "flat" {
-        return Ok(FLOOR_FRICTION);
-    }
-    let value = scene.strip_prefix("flat:").unwrap_or_default();
-    value
-        .parse::<f64>()
-        .ok()
-        .filter(|mu| mu.is_finite() && *mu >= 0.0)
-        .filter(|mu| *mu != 0.0 || value.bytes().all(|b| matches!(b, b'0' | b'.')))
-        .ok_or_else(|| {
-            bad_input(
-                "scene",
-                scene,
-                "flat or flat:<finite non-negative friction>",
-            )
-        })
+/// Says so if a robot's own contact priorities made those of its world rise.
+pub(super) fn raised(priority: i32) -> Option<String> {
+    (priority > FLOOR_PRIORITY).then(|| {
+        format!(
+            "the robot states contact priority {}, so the world has {priority} instead of {FLOOR_PRIORITY} and its friction decides",
+            priority - 1
+        )
+    })
 }
 
 enum Body {
@@ -702,12 +802,18 @@ enum Body {
 /// Run and replay derive both the model identity and scene from the same
 /// in-memory input. A file could change between two opens. A design may
 /// change without changing its compiled XML (for example a contact edit).
-pub(super) struct RobotInput {
+pub(in crate::handlers) struct RobotInput {
     name: String,
-    pub(super) model_id: String,
+    pub(in crate::handlers) model_id: String,
     is_mjcf: bool,
     body: Body,
     canonical: Option<CanonicalBytes>,
+    /// How often a baseline controller of this robot decides.
+    pub(in crate::handlers) decides: Decides,
+    /// Radius of a walker's feet, if its document states one.
+    pub(in crate::handlers) foot_radius_m: Option<f64>,
+    /// The cards of its motors. `None` if all its drives are ideal.
+    pub(in crate::handlers) motors: Option<Arc<Cards>>,
 }
 
 fn model_identity(hash: Blake3, mjcf: bool, id: Option<String>) -> Result<String, HandlerFault> {
@@ -723,7 +829,7 @@ fn model_identity(hash: Blake3, mjcf: bool, id: Option<String>) -> Result<String
 }
 
 impl RobotInput {
-    pub(super) fn catalog(robot: SceneRobot) -> Result<Self, HandlerFault> {
+    pub(in crate::handlers) fn catalog(robot: SceneRobot) -> Result<Self, HandlerFault> {
         let (xml, is_mjcf) = robot.file();
         Ok(Self {
             name: robot.as_str().to_owned(),
@@ -734,6 +840,9 @@ impl RobotInput {
                 stands: robot == SceneRobot::G1,
             },
             canonical: None,
+            decides: Decides::IMPORTED,
+            foot_radius_m: None,
+            motors: None,
         })
     }
 
@@ -749,38 +858,30 @@ impl RobotInput {
                 stands: false,
             },
             canonical: None,
+            decides: Decides::IMPORTED,
+            foot_radius_m: None,
+            motors: None,
         })
     }
 
-    pub(super) fn document(
+    pub(in crate::handlers) fn document(
         opened: design::Opened,
         world_supplied: bool,
     ) -> Result<Self, HandlerFault> {
         let id = opened.design.id().map_err(design::refuse)?;
         let canonical = opened.design.canonical_bytes().map_err(design::refuse)?;
-        let (hash, is_mjcf, body) = if let Some(file) = opened.external {
+        let foot_radius_m = opened.design.number("foot_radius");
+        let (hash, is_mjcf, body, decides) = if let Some(file) = opened.external {
             // The retained document includes any native surroundings. When a
             // named world replaces them, hash exactly the XML used by the solve.
             (
                 hash_blob(file.source.xml(world_supplied).as_bytes()),
                 file.source.format == "mjcf",
                 Body::External(Box::new(file)),
+                Decides::IMPORTED,
             )
         } else {
-            let xml = opened
-                .design
-                .compile(true)
-                .map_err(design::refuse)?
-                .mjcf()
-                .map_err(|e| bad_input("design", &e, "a physical model"))?;
-            (
-                hash_blob(xml.as_bytes()),
-                true,
-                Body::Xml {
-                    text: Cow::Owned(xml),
-                    stands: true,
-                },
-            )
+            return Self::template(&opened.design, &opened.cards);
         };
         Ok(Self {
             name: format!("file:{hash}"),
@@ -788,21 +889,118 @@ impl RobotInput {
             is_mjcf,
             body,
             canonical: Some(canonical),
+            decides,
+            foot_radius_m,
+            motors: motors::read(&opened.design, &opened.cards)?,
         })
+    }
+
+    /// A template with its rated payload on it. `cards` are the card files that it names.
+    pub(in crate::handlers) fn template(
+        design: &Design,
+        cards: &motors::Files,
+    ) -> Result<Self, HandlerFault> {
+        let robot = design.compile(true).map_err(design::refuse)?;
+        let id = design.id().map_err(design::refuse)?;
+        let xml = robot
+            .mjcf()
+            .map_err(|e| bad_input("design", &e, "a physical model"))?;
+        let hash = hash_blob(xml.as_bytes());
+        Ok(Self {
+            name: format!("file:{hash}"),
+            model_id: model_identity(hash, true, Some(id.to_string()))?,
+            is_mjcf: true,
+            body: Body::Xml {
+                text: Cow::Owned(xml),
+                stands: true,
+            },
+            canonical: Some(design.canonical_bytes().map_err(design::refuse)?),
+            decides: Decides::Design(Timing {
+                period_s: robot.components.control_period_s,
+                delay_s: robot.components.control_delay_s,
+            }),
+            foot_radius_m: design.number("foot_radius"),
+            motors: motors::read(design, cards)?,
+        })
+    }
+
+    pub(in crate::handlers) const fn is_mjcf(&self) -> bool {
+        self.is_mjcf
+    }
+
+    /// Whether the robot gets a level floor when no world is named. A file from elsewhere has its own surroundings.
+    pub(in crate::handlers) const fn stands_on_a_floor(&self) -> bool {
+        matches!(self.body, Body::Xml { .. }) && self.canonical.is_some()
+    }
+
+    /// The document and its meshes, as a ledger keeps them. A robot of the catalog comes with the program.
+    pub(in crate::handlers) fn retained(&self) -> Result<Option<RetainedDesign>, HandlerFault> {
+        let Some(document) = self.canonical.clone() else {
+            return Ok(None);
+        };
+        let cards = self.motors.as_deref().map(motors::retained).transpose()?;
+        Ok(Some(RetainedDesign {
+            document,
+            meshes: match &self.body {
+                Body::External(file) => file.assets.clone(),
+                Body::Xml { .. } => Default::default(),
+            },
+            cards: cards.flatten(),
+        }))
+    }
+
+    /// Gives the robot its motors, once its scene stands as the run starts and before a controller reads its limits. A
+    /// robot with ideal drives stays as it is.
+    pub(in crate::handlers) fn power(
+        &self,
+        scene: &mut RefereeScene,
+        start: MotorStart,
+    ) -> Result<Option<motors::Powered>, HandlerFault> {
+        let cards = self.motors.as_ref();
+        cards
+            .map(|cards| motors::Powered::new(cards, scene, start))
+            .transpose()
+    }
+
+    /// The robot in its `home` pose, or as its file sets it down if it has none, for a controller to start from.
+    pub(in crate::handlers) fn standing(
+        &self,
+        floor: Option<&Floor>,
+        options: &SceneOptions,
+        draw: Option<Draw>,
+    ) -> Result<Prepared, HandlerFault> {
+        let hold = Some("home");
+        let scene = match (&self.body, draw) {
+            (Body::Xml { text, .. }, None) => {
+                return prepare_with_options(text, self.is_mjcf, true, floor, hold, options);
+            }
+            (Body::Xml { text, .. }, Some(draw)) => draw
+                .load(text, self.is_mjcf, options)
+                .map_err(|r| fault("design", &r))?,
+            (Body::External(file), None) => file
+                .source
+                .load(true, &file.assets, options)
+                .map_err(|e| unloadable("design", &e))?,
+            (Body::External(file), Some(draw)) => file
+                .source
+                .load_draw(true, &file.assets, options, draw)
+                .map_err(|e| unloadable("design", &e))?,
+        };
+        prepare_loaded(scene, true, floor, hold, draw)
     }
 
     fn prepare(
         &self,
-        floor: Option<f64>,
+        floor: Option<&Floor>,
         hold: Option<&str>,
         options: &SceneOptions,
     ) -> Result<Prepared, HandlerFault> {
         self.prepare_draw(floor, hold, options, None)
     }
 
-    pub(super) fn prepare_draw(
+    pub(in crate::handlers) fn prepare_draw(
         &self,
-        floor: Option<f64>,
+        floor: Option<&Floor>,
         hold: Option<&str>,
         options: &SceneOptions,
         draw: Option<Draw>,
@@ -811,7 +1009,8 @@ impl RobotInput {
             Body::Xml { text, stands } => {
                 // A compiled family includes the rated payload and, absent a
                 // selected world, stands on a flat surface with default friction.
-                let floor = floor.or_else(|| self.canonical.is_some().then_some(FLOOR_FRICTION));
+                let flat = Floor::Level(FLOOR_FRICTION);
+                let floor = floor.or_else(|| self.stands_on_a_floor().then_some(&flat));
                 if let Some(draw) = draw {
                     let scene = draw
                         .load(text, self.is_mjcf, options)
@@ -836,13 +1035,21 @@ impl RobotInput {
 }
 
 /// A scene in its starting pose, and the constant control that goes with it.
-pub(super) struct Prepared {
-    pub(super) scene: RefereeScene,
-    pub(super) control: Vec<f64>,
+pub(in crate::handlers) struct Prepared {
+    pub(in crate::handlers) scene: RefereeScene,
+    pub(in crate::handlers) control: Vec<f64>,
     /// Height, friction and priority of the added floor.
-    ground: Option<(f64, f64, i32)>,
+    pub(super) ground: Option<(f64, f64, i32)>,
+    world: Option<Placed>,
     /// Whether servos were added, because the file has no controls of its own.
     servos: bool,
+}
+
+impl Prepared {
+    /// Where the generated world under the robot starts.
+    pub(in crate::handlers) fn origin(&self) -> Option<[f64; 3]> {
+        self.world.as_ref().map(|(_, at)| *at)
+    }
 }
 
 #[cfg(test)]
@@ -858,6 +1065,8 @@ fn prepare(
         profile: profile.clone(),
         ..SceneOptions::default()
     };
+    let floor = floor.map(Floor::Level);
+    let floor = floor.as_ref();
     prepare_with_options(file, is_mjcf, stands_as_loaded, floor, hold, &options)
 }
 
@@ -865,7 +1074,7 @@ fn prepare_with_options(
     file: &str,
     is_mjcf: bool,
     stands_as_loaded: bool,
-    floor: Option<f64>,
+    floor: Option<&Floor>,
     hold: Option<&str>,
     options: &SceneOptions,
 ) -> Result<Prepared, HandlerFault> {
@@ -881,7 +1090,7 @@ fn prepare_with_options(
 fn prepare_loaded(
     mut scene: RefereeScene,
     stands_as_loaded: bool,
-    floor: Option<f64>,
+    floor: Option<&Floor>,
     hold: Option<&str>,
     draw: Option<Draw>,
 ) -> Result<Prepared, HandlerFault> {
@@ -930,13 +1139,16 @@ fn prepare_loaded(
         draw.apply_velocity(&mut scene)
             .map_err(|r| fault("task", &r))?;
     }
-    let mut ground = None;
-    if let Some(friction) = floor {
-        let friction = friction * draw.map_or(1.0, Draw::friction_scale);
+    let (mut ground, mut world) = (None, None);
+    if let Some(floor) = floor {
+        let named = match floor {
+            Floor::Level(_) => "flat",
+            Floor::World(_) => "a generated world",
+        };
         if scene.has_fixed_shapes() {
             return Err(bad_input(
                 "scene",
-                "flat, for a file with its own surroundings",
+                &format!("{named}, for a file with its own surroundings"),
                 "no scene argument, because the file brings its own floor or obstacles",
             ));
         }
@@ -944,26 +1156,85 @@ fn prepare_loaded(
         let height = scene.lowest_point_m().map_err(refuse)?.ok_or_else(|| {
             bad_input(
                 "scene",
-                "flat, for a robot without shapes",
+                &format!("{named}, for a robot without shapes"),
                 "a robot whose file has collision shapes",
             )
         })?;
-        let priority = if frob_core::planted!(crate::planted::CATALOG, "nc-2692") {
-            0
-        } else {
-            FLOOR_PRIORITY
+        let scale = draw.map_or(1.0, Draw::friction_scale);
+        let friction = floor.friction() * scale;
+        let priority = match floor {
+            _ if frob_core::planted!(crate::planted::CATALOG, "nc-2692") => 0,
+            Floor::Level(_) => FLOOR_PRIORITY,
+            Floor::World(_) => scene.ground_priority(),
         };
-        scene
-            .add_ground_with_priority(height, friction, priority)
-            .map_err(refuse)?;
+        match floor {
+            Floor::Level(_) => scene.add_ground_with_priority(height, friction, priority),
+            Floor::World(terrain) => {
+                let at = start_of(&mut scene, terrain, height)?;
+                world = Some((Arc::clone(terrain), at));
+                scene.add_fixed(&terrain.bodies(at, scale), priority)
+            }
+        }
+        .map_err(refuse)?;
         ground = Some((height, friction, priority));
     }
     Ok(Prepared {
         scene,
         control,
         ground,
+        world,
         servos,
     })
+}
+
+/// Where a world starts under this robot: below its first link, at the height of its lowest point.
+fn start_of(
+    scene: &mut RefereeScene,
+    terrain: &Terrain,
+    height: f64,
+) -> Result<[f64; 3], HandlerFault> {
+    let refuse = |r: RefereeRefusal| fault("scene", &r);
+    let least = scene.profile().min_edge_radius_m;
+    let sharpest = terrain.world.edges_m().map(|[smallest, _]| smallest);
+    if let Some(radius) = sharpest.filter(|r| *r < least) {
+        return Err(bad_input(
+            "scene",
+            &format!("a world with an edge radius of {radius} m"),
+            &format!("at least {least} m at every edge, the limit of the contact profile"),
+        ));
+    }
+    let base = scene.facts().link_names.first().cloned().ok_or_else(|| {
+        bad_input(
+            "design",
+            "no moving body",
+            "a robot with at least one moving body",
+        )
+    })?;
+    let [x, y, _] = scene.link_motion(&base).map_err(refuse)?.position_m;
+    let ahead = scene.reach_m([1., 0., 0.]).map_err(refuse)?.unwrap_or(x) - x;
+    let free = terrain.world.approach_m();
+    if ahead > free {
+        return Err(bad_input(
+            "scene",
+            &format!("a robot that reaches {ahead} m ahead of `{base}`, where the world starts"),
+            &format!("a world with a longer approach than its {free} m"),
+        ));
+    }
+    Ok([x, y, height])
+}
+
+/// The one spelling of a hold: the joints by name, each value in its shortest form.
+pub(in crate::handlers) fn one_spelling(hold: &str) -> Result<String, HandlerFault> {
+    if hold == "home" {
+        return Ok(hold.to_owned());
+    }
+    let mut joints = joint_values(hold)?;
+    joints.sort_by_key(|(joint, _)| *joint);
+    // Adding 0 takes the sign off a zero.
+    let pairs = joints
+        .iter()
+        .map(|(joint, value)| format!("{joint}={}", value + 0.));
+    Ok(pairs.collect::<Vec<_>>().join(","))
 }
 
 /// `joint=value,joint=value`, each joint once.

@@ -218,6 +218,21 @@ pub fn resolve_mutation_route(
         ("NC-2874", "frob-fsim", "nc-2874") => {
             Some(("batch_equals_solo", "missed_pair_is_the_same"))
         }
+        ("NC-2903", "frob-verbs", "nc-2903") => {
+            Some(("cluster_sim", "a_cell_that_runs_out_of_time_has_no_record"))
+        }
+        ("NC-2907", "frob-fsim", "nc-2907") => {
+            Some(("scene_motors", "a_lift_accounts_for_all_it_takes"))
+        }
+        ("NC-2908", "frob-fsim", "nc-2908") => {
+            Some(("scene_motors", "what_comes_down_gives_energy_back"))
+        }
+        ("NC-2909", "frob-fsim", "nc-2909") => {
+            Some(("scene_motors", "a_lift_accounts_for_all_it_takes"))
+        }
+        ("NC-2910", "frob-fsim", "nc-2910") => {
+            Some(("scene_motors", "the_digest_covers_windings_and_battery"))
+        }
         _ => None,
     };
     if let Some((target, name)) = batch_law {
@@ -375,6 +390,21 @@ pub fn resolve_mutation_route(
     }
 
     if crate_name == "frob-control" {
+        let drive = match (control.id.as_str(), feature.as_str()) {
+            ("NC-2883", "nc-2883") | ("NC-2884", "nc-2884") => {
+                Some("a_balancer_gets_up_and_goes_back_to_its_place")
+            }
+            ("NC-2885", "nc-2885") => Some("a_cart_beside_its_line_goes_back_to_it"),
+            _ => None,
+        };
+        if let Some(name) = drive {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "control_baseline".to_owned(),
+                test_name: Some(name.to_owned()),
+            });
+        }
         let test = match feature.as_str() {
             "inekf-comparator-rank-linearization" => Some("unobservable_subspace_dim4"),
             "inekf-planted-accel-bias" => Some("planted_bias_sets_overconfident"),
@@ -408,6 +438,74 @@ pub fn resolve_mutation_route(
                 feature,
                 test_target: "preanalysis".to_owned(),
                 test_name: Some(test.to_owned()),
+            });
+        }
+    }
+
+    if crate_name == "frob-analyze" {
+        let test = match (control.id.as_str(), feature.as_str()) {
+            ("NC-2894", "nc-2894") => Some("a_knee_uses_its_torque_over_its_stated_limit"),
+            ("NC-2895", "nc-2895") => Some("the_weight_of_a_shank_relieves_its_knee"),
+            _ => None,
+        };
+        if let Some(name) = test {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "two_link_leg".to_owned(),
+                test_name: Some(name.to_owned()),
+            });
+        }
+    }
+
+    if crate_name == "frob-arena" {
+        let cells = match (control.id.as_str(), feature.as_str()) {
+            ("NC-2898", "nc-2898") => Some("everything_that_changes_a_run_changes_the_id"),
+            ("NC-2899", "nc-2899") => Some("every_draw_from_a_scene_is_a_cell"),
+            ("NC-2900", "nc-2900") => Some("two_missions_make_two_cells_of_one_run"),
+            ("NC-2901", "nc-2901") => Some("every_status_is_in_the_denominator"),
+            ("NC-2902", "nc-2902") => Some("equal_designs_rarely_have_a_better_leader"),
+            _ => None,
+        };
+        if let Some(name) = cells {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "cells".to_owned(),
+                test_name: Some(name.to_owned()),
+            });
+        }
+    }
+
+    if crate_name == "frob-spec" {
+        let mission = match (control.id.as_str(), feature.as_str()) {
+            ("NC-2904", "nc-2904") => Some("the_scale_picks_the_atom_that_decides"),
+            ("NC-2905", "nc-2905") => Some("an_unknown_is_not_a_pass"),
+            ("NC-2906", "nc-2906") => Some("a_requirement_means_what_its_operator_says"),
+            _ => None,
+        };
+        if let Some(name) = mission {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "mission".to_owned(),
+                test_name: Some(name.to_owned()),
+            });
+        }
+    }
+
+    if crate_name == "frob-scene" {
+        let world = match (control.id.as_str(), feature.as_str()) {
+            ("NC-2896", "nc-2896") => Some("every_edge_is_rounded"),
+            ("NC-2897", "nc-2897") => Some("rubble_never_touches_and_stands_where_it_stood"),
+            _ => None,
+        };
+        if let Some(name) = world {
+            return Ok(MutationRoute::LawSuite {
+                crate_name,
+                feature,
+                test_target: "terrain".to_owned(),
+                test_name: Some(name.to_owned()),
             });
         }
     }
@@ -1092,8 +1190,12 @@ fn route_build_spec(
             test_target,
             test_name,
         } => {
-            let scene_law = (crate_name == "frob-verbs" && test_target == "cluster_sim")
-                || (crate_name == "frob-fsim" && test_target == "batch_equals_solo");
+            // The controllers are driven in the referee, which `frob-control` may not use.
+            let drive = crate_name == "frob-control" && test_target == "control_baseline";
+            let scene_law = drive
+                || (crate_name == "frob-verbs" && test_target == "cluster_sim")
+                || (crate_name == "frob-fsim"
+                    && ["batch_equals_solo", "scene_motors"].contains(&test_target.as_str()));
             let file_probe = crate_name == "frob-fsim"
                 && test_target == "admission"
                 && matches!(
@@ -1124,13 +1226,12 @@ fn route_build_spec(
                 }
                 args.push(tn.clone());
             }
-            Some((
-                crate_name.as_str(),
-                test_target.as_str(),
-                feats,
-                args,
-                false,
-            ))
+            let package = if drive {
+                "frob-verbs"
+            } else {
+                crate_name.as_str()
+            };
+            Some((package, test_target.as_str(), feats, args, false))
         }
         MutationRoute::HostStandIn {
             crate_name,

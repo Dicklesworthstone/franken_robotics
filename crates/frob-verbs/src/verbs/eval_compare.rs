@@ -34,21 +34,31 @@ use frob_fsim::referee::profile::{ContactProfiles, NoProfile, ProfileRow};
 use frob_fsim::referee::sill::{self, Cart, SillOutcome, SillWorld};
 
 use super::design;
+use super::sim_run::scene::motors;
 use super::sim_run::stack_guard::{num, object, text, unmapped};
-use crate::dispatch::in_process::CheckedHandler;
+use crate::dispatch::in_process::{CheckedHandler, EstimatingHandler};
 use crate::dispatch::{DispatchCx, HandlerContext, HandlerTable, Preflight, ResolvedRequest};
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::operator::argument_fields;
 
 pub(super) fn register(table: &mut HandlerTable) {
-    table.register("eval.compare", Arc::new(CheckedHandler(prepare)));
+    let handler = EstimatingHandler(CheckedHandler(prepare), on_cells);
+    table.register("eval.compare", Arc::new(handler));
 }
 
-const TASK: &str = "sill-crossing";
+fn on_cells(req: &ResolvedRequest) -> bool {
+    ["design", "mission"]
+        .iter()
+        .any(|name| req.args.get(name).is_some())
+}
+
+pub(super) const TASK: &str = "sill-crossing";
+/// Against the sill, or half a metre before it.
+pub(super) const STARTS: [&str; 2] = ["rest", "run-up"];
 /// Two-sided level; each direction's e-process runs at half of it.
-const ALPHA: f64 = 0.05;
+pub(super) const ALPHA: f64 = 0.05;
 /// The world grid. Every factor is drawn independently for each address.
-const LIPS_MM: [u32; 9] = [6, 8, 10, 12, 14, 16, 18, 20, 22];
+pub(super) const LIPS_MM: [u32; 9] = [6, 8, 10, 12, 14, 16, 18, 20, 22];
 const FRICTIONS: [f64; 5] = [0.4, 0.55, 0.7, 0.85, 1.0];
 const PAYLOADS_KG: [f64; 5] = [2.0, 6.0, 10.0, 14.0, 18.0];
 const PAYLOAD_X_M: [f64; 3] = [-0.04, 0.0, 0.04];
@@ -79,9 +89,9 @@ fn bad_input(field: &str, observed: &str, required: &str) -> HandlerFault {
     refused("FROB-REF-802", fields)
 }
 
-/// `--contact-profile` named a profile that fails a law the sill task needs, or one the registry
-/// does not have (RC2-12, acceptance 5). The refusal names the law and a profile that passes it.
-fn profile_refused(name: &str, why: &NoProfile) -> HandlerFault {
+/// `--contact-profile` named a profile that fails a law the runs need, or one the registry does not
+/// have (RC2-12, acceptance 5). The refusal names the law and a profile that passes it.
+fn profile_refused(name: &str, laws: &[&str], why: &NoProfile) -> HandlerFault {
     let mut fields = argument_fields("contact_profile", &why.to_string());
     fields.observed = name.into();
     fields.repairs = vec![Repair::new(
@@ -96,7 +106,7 @@ fn profile_refused(name: &str, why: &NoProfile) -> HandlerFault {
                     0,
                     Repair::with_detail(
                         format!("--contact-profile {passing}"),
-                        format!("passes {}", sill::LAWS.join(", ")),
+                        format!("passes {}", laws.join(", ")),
                     ),
                 );
             }
@@ -106,7 +116,7 @@ fn profile_refused(name: &str, why: &NoProfile) -> HandlerFault {
     refused("FROB-REF-802", fields)
 }
 
-fn unavailable(field: &str, observed: &str, required: &str) -> HandlerFault {
+pub(super) fn unavailable(field: &str, observed: &str, required: &str) -> HandlerFault {
     let mut fields = argument_fields(field, "not implemented in this build");
     fields.observed = observed.into();
     fields.required = required.into();
@@ -138,22 +148,13 @@ struct Checked {
     only: Option<u64>,
 }
 
-fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFault> {
-    let path = req
-        .args
-        .get(field)
-        .and_then(Tree::as_str)
-        .unwrap_or_default();
-    if !super::sim_run::is_robot_file(path) {
-        return Err(unavailable(
-            field,
-            path,
-            "a relative path to a .fbot, MJCF or URDF cart",
-        ));
+/// The cart that a design makes for the sill task, and the file that it was made from.
+pub(super) fn cart(opened: &design::Opened, field: &str) -> Result<(String, Cart), HandlerFault> {
+    if motors::read(&opened.design, &opened.cards)?.is_some() {
+        let required = "ideal drives, which the sill task has; the mission cross-lip runs a robot with its motors";
+        return Err(bad_input(field, "a design with motor cards", required));
     }
-    let opened = design::open(root, path, field)?;
-    let document = design::metadata(&opened)?;
-    let file = if let Some(external) = opened.external {
+    let file = if let Some(external) = &opened.external {
         // SillWorld inserts the same payload into each arm at the named
         // site. Never guess a mount or silently invent rate actuators.
         if external.source.format != "mjcf" {
@@ -172,6 +173,32 @@ fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFa
             .mjcf()
             .map_err(|e| bad_input(field, &e, "a physical cart"))?
     };
+    let cart = Cart::from_mjcf(&file).map_err(|r| {
+        bad_input(
+            field,
+            &r.reason,
+            "a sill-task cart (frob_fsim::referee::sill)",
+        )
+    })?;
+    Ok((file, cart))
+}
+
+fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFault> {
+    let path = req
+        .args
+        .get(field)
+        .and_then(Tree::as_str)
+        .unwrap_or_default();
+    if !super::sim_run::is_robot_file(path) {
+        return Err(unavailable(
+            field,
+            path,
+            "a relative path to a .fbot, MJCF or URDF cart",
+        ));
+    }
+    let opened = design::open(root, path, field)?;
+    let document = design::metadata(&opened)?;
+    let (file, cart) = cart(&opened, field)?;
     let model = object([
         ("file", text(hash_blob(file.as_bytes()))),
         ("format", text("mjcf")),
@@ -184,13 +211,6 @@ fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFa
         "m:{}",
         hash_blob(model.to_canonical().map_err(unmapped)?.as_bytes())
     );
-    let cart = Cart::from_mjcf(&file).map_err(|r| {
-        bad_input(
-            field,
-            &r.reason,
-            "a sill-task cart (frob_fsim::referee::sill)",
-        )
-    })?;
     Ok(Arm {
         path: path.to_owned(),
         model_id,
@@ -199,7 +219,37 @@ fn arm(req: &ResolvedRequest, field: &str, root: &Path) -> Result<Arm, HandlerFa
     })
 }
 
-fn prepare(req: &ResolvedRequest, _: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
+/// The profile that runs depending on these laws are solved with: the one that is named, else the first of the registry's
+/// order that passes them all.
+pub(super) fn profile_for(
+    named: Option<&str>,
+    laws: &[&str],
+) -> Result<&'static ProfileRow, HandlerFault> {
+    ContactProfiles::builtin()
+        .resolve(named, laws)
+        .map_err(|e| match (named, e) {
+            (Some(name), e @ (NoProfile::FailsLaw { .. } | NoProfile::UnknownProfile(_))) => {
+                profile_refused(name, laws, &e)
+            }
+            (_, e) => unmapped(format!("no contact profile for these runs: {e}")),
+        })
+}
+
+pub(super) fn profile_tree(row: &ProfileRow, laws: &[&str]) -> Tree {
+    object([
+        ("name", text(&row.profile.name)),
+        ("digest", text(row.profile.digest())),
+        ("needs", strings(laws)),
+        ("failing_laws", strings(&row.failing_laws)),
+        ("defects", strings(&row.defects)),
+    ])
+}
+
+/// Two positional designs make the comparison of RC2-02. A list of designs makes one on cells (RC2-11), and so does a mission.
+fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
+    if on_cells(req) {
+        return super::cells::compare::prepare(req, ctx);
+    }
     let checked = check(req, Path::new("."))?;
     Ok(Preflight::Prepared(Box::new(move |cx, req, _, _| {
         finish(cx, req, &checked)
@@ -221,11 +271,11 @@ fn check(req: &ResolvedRequest, root: &Path) -> Result<Checked, HandlerFault> {
     }
     frob_fsim::require(&[frob_fsim::Group::Referee])
         .map_err(|r| refused("FROB-REF-790", RefusalFields::of(&r)))?;
-    let start = match string("start").unwrap_or("rest") {
-        "rest" => "rest",
-        "run-up" => "run-up",
-        other => return Err(bad_input("start", other, "rest or run-up")),
-    };
+    let start = string("start").unwrap_or(STARTS[0]);
+    let start = STARTS
+        .into_iter()
+        .find(|s| *s == start)
+        .ok_or_else(|| bad_input("start", start, "rest or run-up"))?;
     let seed_text = string("run_seed").unwrap_or("0");
     let seed = seed_text
         .parse()
@@ -247,15 +297,7 @@ fn check(req: &ResolvedRequest, root: &Path) -> Result<Checked, HandlerFault> {
     };
     let baseline = arm(req, "baseline", root)?;
     let candidate = arm(req, "candidate", root)?;
-    let named = string("contact_profile");
-    let profile = ContactProfiles::builtin()
-        .resolve(named, &sill::LAWS)
-        .map_err(|e| match (named, e) {
-            (Some(name), e @ (NoProfile::FailsLaw { .. } | NoProfile::UnknownProfile(_))) => {
-                profile_refused(name, &e)
-            }
-            (_, e) => unmapped(format!("the sill task has no contact profile: {e}")),
-        })?;
+    let profile = profile_for(string("contact_profile"), &sill::LAWS)?;
     let half = Rational::new(profile.profile.step.num(), 2 * profile.profile.step.den())
         .ok_or_else(|| unmapped("the contact profile's step has no half"))?;
     Ok(Checked {
@@ -271,7 +313,7 @@ fn check(req: &ResolvedRequest, root: &Path) -> Result<Checked, HandlerFault> {
 }
 
 /// The world at `(seed, index)`: each factor from its own eight bytes of one hash.
-fn world_at(seed: u64, index: u64, start: &str) -> (SillWorld, u32) {
+pub(super) fn world_at(seed: u64, index: u64, start: &str) -> (SillWorld, u32) {
     let mut bytes = b"frob.eval.compare/sill-crossing/1".to_vec();
     bytes.extend_from_slice(&WorldAddr::new(seed, index, 0).canonical_bytes());
     let hash = hash_blob(&bytes);
@@ -674,16 +716,7 @@ fn finish(cx: &DispatchCx, req: &ResolvedRequest, c: &Checked) -> Result<Envelop
             "outcome",
             text(if cancelled { "cancelled" } else { "completed" }),
         ),
-        (
-            "contact_profile",
-            object([
-                ("name", text(&c.profile.profile.name)),
-                ("digest", text(c.profile.profile.digest())),
-                ("needs", strings(&sill::LAWS)),
-                ("failing_laws", strings(&c.profile.failing_laws)),
-                ("defects", strings(&c.profile.defects)),
-            ]),
-        ),
+        ("contact_profile", profile_tree(c.profile, &sill::LAWS)),
         ("steps", Tree::Arr(steps)),
         ("horizon_s", num(frob_fsim::referee::sill::HORIZON_S)),
         ("baseline", arm_tree(&c.baseline, &rows, |r| &r.baseline)),
@@ -718,6 +751,16 @@ fn finish(cx: &DispatchCx, req: &ResolvedRequest, c: &Checked) -> Result<Envelop
         .with_seed(c.seed);
     let body = JsonBody::from_term(&result).map_err(unmapped)?;
     Envelope::completed(&req.verb, body, evidence, Cost::ZERO).map_err(unmapped)
+}
+
+/// The answer to a comparison of two designs whose files are in `root`.
+#[cfg(test)]
+pub(super) fn answer_at(req: &ResolvedRequest, root: &Path) -> Result<Tree, HandlerFault> {
+    let envelope = finish(&DispatchCx::new(), req, &check(req, root)?)?;
+    match envelope.outcome() {
+        crate::envelope::Outcome::Completed { result, .. } => Ok(result.tree().clone()),
+        other => Err(unmapped(format!("{other:?}"))),
+    }
 }
 
 #[cfg(test)]

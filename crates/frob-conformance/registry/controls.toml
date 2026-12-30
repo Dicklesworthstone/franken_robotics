@@ -9610,6 +9610,42 @@ feature = "frob-gait/skip-normality"
 due = "M4"
 
 [[control]]
+id = "NC-2883"
+seed = "GATE-REFLEX-01"
+gate = ["GATE-REFLEX-01"]
+kind = "mutation"
+target = "frob-control::baseline::balance::command"
+defect = "Answer a lean with no torque"
+expect = "RC2-14 the balancer falls from a lean of 8 degrees"
+feature = "frob-control/nc-2883"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2884"
+seed = "GATE-REFLEX-01"
+gate = ["GATE-REFLEX-01"]
+kind = "mutation"
+target = "frob-control::baseline::balance::command"
+defect = "Answer a distance from the course with no torque"
+expect = "RC2-14 the balancer does not go back to its place"
+feature = "frob-control/nc-2884"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2885"
+seed = "GATE-REFLEX-01"
+gate = ["GATE-REFLEX-01"]
+kind = "mutation"
+target = "frob-control::baseline::wheels::synthesize"
+defect = "Steer away from the line instead of towards it"
+expect = "RC2-14 the cart does not go back to its line"
+feature = "frob-control/nc-2885"
+due = "M1"
+state = "runnable"
+
+[[control]]
 id = "NC-2888"
 seed = "INV-SUITE-02"
 gate = ["INT-ASUP-01"]
@@ -9673,6 +9709,210 @@ fixture = "crates/frob-conformance/fixtures/gauntlet/admission.toml"
 due = "M0"
 state = "runnable"
 removed_check = "Refuse an edge from a shipped workspace into a standalone one"
+
+[[control]]
+id = "NC-2894"
+seed = "GATE-ATEL-02"
+gate = ["GATE-ATEL-02"]
+kind = "mutation"
+target = "frob-analyze::check::statics::limit"
+defect = "Take every drive for half as strong as its design states"
+expect = "RC2-13 the knee uses 0.981 of its limit where the hand calculation gives 0.490"
+feature = "frob-analyze/nc-2894"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2895"
+seed = "GATE-ATEL-02"
+gate = ["GATE-ATEL-02"]
+kind = "mutation"
+target = "frob-analyze::check::statics::balance"
+defect = "Swap the sign of the floor's row at the last joint"
+expect = "RC2-13 the knee holds 3.432 Nm where the hand calculation gives 2.452 Nm"
+feature = "frob-analyze/nc-2895"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2896"
+seed = "GATE-HAB-02"
+gate = ["GATE-HAB-02"]
+kind = "mutation"
+target = "frob-scene::terrain::floor"
+defect = "Leave the first edge of a world without its rounding"
+expect = "RC2-15 an edge of a generated world is sharp"
+feature = "frob-scene/nc-2896"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2897"
+seed = "GATE-HAB-02"
+gate = ["GATE-HAB-02"]
+kind = "mutation"
+target = "frob-scene::terrain::family"
+defect = "Let the size of the blocks into the key of their random draws"
+expect = "RC2-15 another block size moves the blocks"
+feature = "frob-scene/nc-2897"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2898"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-arena::cells::address"
+defect = "Leave the step length out of the address of a cell"
+expect = "RC2-11 a profile at its step and at half of it shares an id"
+feature = "frob-arena/nc-2898"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2899"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-arena::cells::address"
+defect = "Leave the index of the world out of the address of a cell"
+expect = "RC2-11 64 draws from one scene do not have 64 ids"
+feature = "frob-arena/nc-2899"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2900"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-arena::cells::address"
+defect = "Leave the mission out of the address of a cell"
+expect = "RC2-11 two missions share an id"
+feature = "frob-arena/nc-2900"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2901"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-arena::cells::record"
+defect = "Drop quarantined cells from the counts"
+expect = "RC2-11 a quarantined cell is missing in the denominator"
+feature = "frob-arena/nc-2901"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2902"
+seed = "GATE-QUAL-01"
+gate = ["GATE-QUAL-01"]
+kind = "mutation"
+target = "frob-arena::cells::rank"
+defect = "Test the leader against each other design at alpha / (k - 1)"
+expect = "RC2-11 equal designs have a better leader too often"
+feature = "frob-arena/nc-2902"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2903"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-verbs::handlers::cells::record"
+defect = "Store the record of an episode that was stopped before its end"
+expect = "RC2-11 half an episode has a record"
+feature = "frob-verbs/nc-2903"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2904"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-spec::eval"
+defect = "Leave the scale out of the margin of a requirement"
+expect = "RC2-22 the wrong requirement decides without the scales"
+feature = "frob-spec/nc-2904"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2905"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-spec::judge"
+defect = "Count a requirement that nobody could judge as met"
+expect = "RC2-22 an unknown requirement counts as met"
+feature = "frob-spec/nc-2905"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2906"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-spec::task"
+defect = "Read always as eventually, and eventually as always"
+expect = "RC2-22 always and eventually are swapped"
+feature = "frob-spec/nc-2906"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2907"
+seed = "GATE-CHRON-03"
+gate = ["GATE-CHRON-03"]
+kind = "mutation"
+target = "frob-fsim::referee::scene::motors::book"
+defect = "Leave the heat of the copper out of the account"
+expect = "RC2-16 the account of the lift misses energy"
+feature = "frob-fsim/nc-2907"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2908"
+seed = "GATE-CHRON-03"
+gate = ["GATE-CHRON-03"]
+kind = "mutation"
+target = "frob-fsim::referee::scene::motors::book"
+defect = "Book the energy that goes back into the battery with the wrong sign"
+expect = "RC2-16 the account of the load that comes down misses energy"
+feature = "frob-fsim/nc-2908"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2909"
+seed = "GATE-CHRON-03"
+gate = ["GATE-CHRON-03"]
+kind = "mutation"
+target = "frob-fsim::referee::scene::motors::spec"
+defect = "Give the gear no loss"
+expect = "RC2-16 the gear takes less than its efficiency says"
+feature = "frob-fsim/nc-2909"
+due = "M1"
+state = "runnable"
+
+[[control]]
+id = "NC-2910"
+seed = "GATE-ARENA-01"
+gate = ["GATE-ARENA-01"]
+kind = "mutation"
+target = "frob-fsim::referee::scene::motors::state"
+defect = "Leave the temperature of the windings out of the digest of a state"
+expect = "RC2-16 the digest says nothing about the windings"
+feature = "frob-fsim/nc-2910"
+due = "M1"
+state = "runnable"
 
 [[control]]
 id = "NC-2911"

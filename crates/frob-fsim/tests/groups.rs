@@ -655,7 +655,7 @@ fn every_group_feature_implies_inproc() {
         for item in &items {
             if let Some(dep_crate) = item.strip_prefix("dep:") {
                 let shared_referee_scene =
-                    desc.name == "referee" && matches!(dep_crate, "fs-io" | "fs-query");
+                    desc.name == "referee" && matches!(dep_crate, "fs-geom" | "fs-io" | "fs-query");
                 assert!(
                     desc.crates.contains(&dep_crate) || shared_referee_scene,
                     "group feature `{}` in Cargo.toml enables undocumented crate `{dep_crate}`",

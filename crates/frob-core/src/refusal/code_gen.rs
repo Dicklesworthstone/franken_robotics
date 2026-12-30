@@ -39,6 +39,8 @@ pub enum RefusalCode {
     FrobRef251 = 251,
     /// FROB-REF-252 (§35.11): Strict predicate in floating point without an exact form or certified guard (build time); pointer kernel and comparison; observed predicate class; required exact or guarded
     FrobRef252 = 252,
+    /// FROB-REF-421 (§22.14): No synthesis route exists for the detected morphology class and no fallback is admitted
+    FrobRef421 = 421,
     /// FROB-REF-443 (§20.18): A symmetry consumer names a group element outside the current observation-preserving subgroup Γ_obs or presents a stale subgroup
     FrobRef443 = 443,
     /// FROB-REF-461 (§22.14): A symmetric reduction requests a group outside Γ_use or the reduced and full models disagree at a mode switch
@@ -255,6 +257,8 @@ pub enum RefusalCode {
     FrobRef893 = 893,
     /// FROB-REF-894 (§29.17): A snapshot restored under another numerical profile was labelled a continuation. FROB-REF-247 concerns a determinism class unattainable on the requested placement at admission.
     FrobRef894 = 894,
+    /// FROB-REF-902 (§35.11): One address gave two results on the same engine pin and runner version; both are kept, and the plan stops
+    FrobRef902 = 902,
     /// FROB-REF-990 (§32.4): Internal fault (internal-fault): handler panicked, returned an error mapping to no refusal code, or serializer refused an out-of-range int53; one envelope is still written with pointer naming the verb and observed holding the diagnostic file path; never listed in any verb's refusals (RL-06; due M0)
     FrobRef990 = 990,
 }
@@ -277,6 +281,7 @@ impl RefusalCode {
         Self::FrobRef250,
         Self::FrobRef251,
         Self::FrobRef252,
+        Self::FrobRef421,
         Self::FrobRef443,
         Self::FrobRef461,
         Self::FrobRef464,
@@ -385,6 +390,7 @@ impl RefusalCode {
         Self::FrobRef892,
         Self::FrobRef893,
         Self::FrobRef894,
+        Self::FrobRef902,
         Self::FrobRef990,
     ];
 
@@ -424,6 +430,7 @@ impl RefusalCode {
             Self::FrobRef250 => "FROB-REF-250",
             Self::FrobRef251 => "FROB-REF-251",
             Self::FrobRef252 => "FROB-REF-252",
+            Self::FrobRef421 => "FROB-REF-421",
             Self::FrobRef443 => "FROB-REF-443",
             Self::FrobRef461 => "FROB-REF-461",
             Self::FrobRef464 => "FROB-REF-464",
@@ -532,6 +539,7 @@ impl RefusalCode {
             Self::FrobRef892 => "FROB-REF-892",
             Self::FrobRef893 => "FROB-REF-893",
             Self::FrobRef894 => "FROB-REF-894",
+            Self::FrobRef902 => "FROB-REF-902",
             Self::FrobRef990 => "FROB-REF-990",
         }
     }
@@ -555,6 +563,7 @@ impl RefusalCode {
             "FROB-REF-250" => Some(Self::FrobRef250),
             "FROB-REF-251" => Some(Self::FrobRef251),
             "FROB-REF-252" => Some(Self::FrobRef252),
+            "FROB-REF-421" => Some(Self::FrobRef421),
             "FROB-REF-443" => Some(Self::FrobRef443),
             "FROB-REF-461" => Some(Self::FrobRef461),
             "FROB-REF-464" => Some(Self::FrobRef464),
@@ -663,6 +672,7 @@ impl RefusalCode {
             "FROB-REF-892" => Some(Self::FrobRef892),
             "FROB-REF-893" => Some(Self::FrobRef893),
             "FROB-REF-894" => Some(Self::FrobRef894),
+            "FROB-REF-902" => Some(Self::FrobRef902),
             "FROB-REF-990" => Some(Self::FrobRef990),
             _ => None,
         }

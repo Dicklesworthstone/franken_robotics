@@ -7,7 +7,10 @@ mod wire;
 
 use frob_core::canon::{CanonicalBytes, to_canonical};
 use frob_core::id::{DesignId, SchemaName, identity};
-pub use frob_core::model::{Contact, Geometry, LEG_SERVO_KP, LEG_SERVO_KV, Robot};
+pub use frob_core::model::{
+    Contact, Geometry, LEG_SERVO_KP, LEG_SERVO_KV, Robot, WHEEL_ROTOR_KG_M2_PER_N_M,
+    WHEEL_SERVO_FULL_TORQUE_RAD_S,
+};
 use parameter::{Atom, Values, controls, identifier};
 pub use parameter::{Kind, Parameter};
 use std::collections::{BTreeMap, BTreeSet};
@@ -206,6 +209,22 @@ impl Design {
             .iter()
             .map(|(k, v)| (k.clone(), v.text()))
             .collect()
+    }
+
+    /// A quantity in SI units. `None` for a choice, a count, a component or an unknown name.
+    pub fn number(&self, field: &str) -> Option<f64> {
+        match self.values.get(field)? {
+            atom @ Atom::Quantity(..) => Some(atom.scalar()),
+            Atom::Count(_) | Atom::Symbol(_) => None,
+        }
+    }
+
+    /// The fields a search over this design may change: all of a template's, or the controls of an import.
+    pub fn parameters(&self) -> Vec<&'static Parameter> {
+        match self.family() {
+            Some(family) => family.parameters().collect(),
+            None => controls().collect(),
+        }
     }
 
     pub fn contacts(&self) -> Result<BTreeMap<String, Contact>> {

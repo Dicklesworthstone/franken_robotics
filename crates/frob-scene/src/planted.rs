@@ -8,6 +8,8 @@ pub const CATALOG: Catalog = Catalog::new(
         "clamp-on-encode",
         "halve-bound",
         "ignore-neighbour-brick",
+        "nc-2896",
+        "nc-2897",
         "reverse-interp-order",
     ],
     &[],

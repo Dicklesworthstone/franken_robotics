@@ -123,7 +123,8 @@ referee = [
     "dep:fs-ports",
     "dep:fs-runtime",
     "dep:fs-system",
-    # Robot files and shapes for `referee::scene`; both crates belong to `geometry`.
+    # Robot files, shapes and uneven ground for `referee::scene`; these crates belong to `geometry`.
+    "dep:fs-geom",
     "dep:fs-io",
     "dep:fs-query",
     "mode-inproc",
@@ -247,6 +248,11 @@ required-features = ["referee"]
 [[test]]
 name = "scene_contact"
 path = "tests/scene_contact.rs"
+required-features = ["referee"]
+
+[[test]]
+name = "scene_ground"
+path = "tests/scene_ground.rs"
 required-features = ["referee"]
 
 [[test]]

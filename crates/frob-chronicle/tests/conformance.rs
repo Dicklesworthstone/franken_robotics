@@ -56,9 +56,12 @@ fn scene_manifest_separates_every_field() {
         cone: "elliptic",
         contact_profile: ("round-newton", "profile-digest"),
         ground: Some((-0.8, 0.8, 1)),
+        world: None,
         start_digest: "start",
         control: &control,
+        controller: None,
         servo: Some((0.3, 0.03)),
+        motors: None,
         stack: BUILT_UNDER,
     };
     let changed = [
@@ -120,6 +123,34 @@ fn scene_manifest_separates_every_field() {
             servo: None,
             ..base()
         },
+        SceneManifest {
+            controller: Some(("c:one", "ahead")),
+            ..base()
+        },
+        SceneManifest {
+            controller: Some(("c:two", "ahead")),
+            ..base()
+        },
+        SceneManifest {
+            controller: Some(("c:one", "back")),
+            ..base()
+        },
+        SceneManifest {
+            world: Some("one"),
+            ..base()
+        },
+        SceneManifest {
+            world: Some("two"),
+            ..base()
+        },
+        SceneManifest {
+            motors: Some("one"),
+            ..base()
+        },
+        SceneManifest {
+            motors: Some("two"),
+            ..base()
+        },
     ];
     let digests: std::collections::BTreeSet<_> = changed
         .iter()
@@ -133,6 +164,9 @@ fn scene_manifest_separates_every_field() {
             .contains(r#""kernel":"frob-fsim/referee:scene-flat-v2""#)
     );
     assert!(flat.as_str().contains(r#""priority":1"#));
+    // Runs from before there were controllers and motors keep their identity.
+    assert!(!flat.as_str().contains("controller"));
+    assert!(!flat.as_str().contains("motors"));
     let own_floor = to_canonical(&SceneManifest {
         ground: None,
         ..base()
@@ -144,6 +178,17 @@ fn scene_manifest_separates_every_field() {
             .contains(r#""kernel":"frob-fsim/referee:scene""#)
     );
     assert!(!own_floor.as_str().contains(r#""ground":"#));
+    let terrain = to_canonical(&SceneManifest {
+        world: Some("recipe"),
+        ..base()
+    })
+    .unwrap();
+    assert!(
+        terrain
+            .as_str()
+            .contains(r#""kernel":"frob-fsim/referee:scene-terrain""#)
+    );
+    assert!(terrain.as_str().contains(r#""world":"recipe""#));
     let row = base().run_row("r:fixture", "completed").unwrap();
     let digest = base().digest().unwrap().to_hex().to_string();
     assert!(row.as_str().contains(&digest));

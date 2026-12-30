@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.task.new.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "template"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "template",
+    "out"
+  ],
+  "properties": {
+    "template": {
+      "enum": [
+        "cross-lip",
+        "follow-path",
+        "climb-stairs",
+        "carry-payload",
+        "stand-on-slope",
+        "return-with-charge"
+      ]
+    },
+    "set": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "One value of the world with its unit per item, for example lip=20mm or friction=0.5. Edit the file to change the requirements, the start, a path, a push or a range."
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative destination of the .ftask file. New files are private to the owner."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "template": "cross-lip",
+      "set": [
+        "lip=20mm"
+      ],
+      "out": "lip.ftask"
+    }
+  ]
+}

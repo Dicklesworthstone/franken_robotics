@@ -261,10 +261,10 @@ idempotent = false
 cost_model = "estimated: CPU core-seconds, GPU seconds, memory and disk with a conformal interval"
 first_milestone = "M2"
 task_clusters = ["simulate", "runs"]
-examples = ["frob sim replay --run r:19e2 --world 311 --key rp-1 --json"]
+examples = ["frob sim replay --run r:19e2 --world 311 --key rp-1 --json", "frob sim replay cell:19e2 --digest-every 100 --key rp-2 --json"]
 owner = "frob-chronicle"
-purpose = "Reproduce a world from its address and compare its recorded digests."
-use_when = "Checking whether a recorded episode reproduces."
+purpose = "Reproduce a world or a cell from its address and compare its recorded digests."
+use_when = "Checking whether a recorded episode reproduces, or finding the step at which two runs part."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
 [[verb]]
@@ -275,15 +275,15 @@ tier = "S"
 capabilities = ["sim:run"]
 input_schema = "frob.sim.run.in/1"
 output_schema = "frob.sim.run.out/1"
-refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816"]
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-421", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816", "FROB-REF-902"]
 idempotent = false
 cost_model = "estimated: CPU core-seconds, GPU seconds, memory and disk with a conformal interval"
 first_milestone = "M0"
 task_clusters = ["simulate"]
-examples = ["frob sim run g1 --tier referee --seconds 2 --key run-m0 --json", "frob sim run g1 --tier referee --scene flat --hold home --key stand-g1 --json"]
+examples = ["frob sim run g1 --tier referee --seconds 2 --key run-m0 --json", "frob sim run g1 --tier referee --scene flat --hold home --key stand-g1 --json", "frob sim run cart.fbot --tier referee --controller auto --seconds 5 --key drive-cart --json", "frob sim run quad.fbot --tier referee --scene stairs.fscene --controller auto --seconds 20 --key climb --json", "frob sim run cart.fbot --tier referee --mission lip.ftask --key lip-1 --json"]
 owner = "frob-dyn"
 purpose = "Run worlds under a selected tier, recording the outcome and state digests."
-use_when = "Stepping a built-in robot, a robot file on a floor, or an embedded controller fixture on the referee tier."
+use_when = "Stepping a built-in robot, a robot file on a floor or in a world of scene gen (with --controller auto it drives, balances or walks by itself), or an embedded controller fixture. With --mission the answer says whether the robot did what a mission asks, and by what margin."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 conformance_only = ["perturb_ulp"]
 
@@ -307,6 +307,26 @@ examples = ["frob telemetry divergence r:19e2 r:5c11 --json"]
 owner = "frob-chronicle"
 purpose = "First divergence between two runs, in exact mode along the digest chain or in tolerance mode"
 use_when = "Locating the first change in state or a task decision between two recorded runs."
+
+# RC2-16: the first form of VERBS-telemetry's energy ledger, for whole runs. Ranges, limbs, phases and tasks, and with them
+# FROB-REF-865 and -888, enter with N24a-37.
+[[verb]]
+name = "telemetry.energy"
+cluster = "telemetry"
+kind = "read"
+tier = "S"
+capabilities = ["telemetry:read"]
+input_schema = "frob.telemetry.energy.in/1"
+output_schema = "frob.telemetry.energy.out/1"
+refusals = ["FROB-REF-731", "FROB-REF-733", "FROB-REF-840"]
+idempotent = true
+cost_model = "static: one read of the ledger"
+first_milestone = "M1"
+task_clusters = ["diagnose"]
+examples = ["frob telemetry energy r:19e2 --json", "frob telemetry energy r:19e2 --world 3 --json", "frob telemetry energy cell:19e2 --json"]
+owner = "frob-chronicle"
+purpose = "Show where the energy of a run went: battery, motors, gears, contacts and motion, with what the account misses."
+use_when = "After a run of a robot with motor cards, to see what emptied the battery, heated a winding or reached a limit."
 
 # VERBS-telemetry. RC2-27 serves retained contact runs on both surfaces.
 [[verb]]
@@ -368,6 +388,25 @@ purpose = "Inspect mechanical and observed symmetry, task stabilizers and event 
 use_when = "Checking which symmetries survive the current context or a four-foot landing."
 
 [[verb]]
+name = "control.synth"
+cluster = "control"
+kind = "run"
+tier = "S"
+capabilities = ["control:run"]
+input_schema = "frob.control.synth.in/1"
+output_schema = "frob.control.synth.out/1"
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-421", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816"]
+idempotent = false
+cost_model = "static: under 5 s for a template-sized design, and about 40 short drives on one CPU core with the search for limits"
+first_milestone = "M1"
+task_clusters = ["author", "control"]
+examples = ["frob control synth cart.fbot --key ctl-1 --json", "frob control synth quad.fbot --limits skip --key ctl-2 --json"]
+owner = "frob-control"
+purpose = "Synthesize the baseline controller for a morphology class, with three outcomes."
+use_when = "After a design check, to see whether the robot drives, balances or walks under a controller made for it, and how much tilt, speed and slope it masters."
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+[[verb]]
 name = "eval.run"
 cluster = "eval"
 kind = "run"
@@ -375,15 +414,15 @@ tier = "S"
 capabilities = ["eval:run"]
 input_schema = "frob.eval.run.in/1"
 output_schema = "frob.eval.run.out/1"
-refusals = ["FROB-REF-790"]
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-421", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816", "FROB-REF-902"]
 idempotent = false
 cost_model = "estimated: CPU core-seconds and memory from the world count and task horizon"
 first_milestone = "M2"
 task_clusters = ["learn", "batteries"]
-examples = ["frob eval run two-latch --task two-latch --controller fixture:latch-in-law --worlds 256 --run-seed 1 --tier referee --key ev-1 --json"]
+examples = ["frob eval run two-latch --task two-latch --controller fixture:latch-in-law --worlds 256 --run-seed 1 --tier referee --key ev-1 --json", "frob eval run --cells plan.jsonl --workers 4 --key plan-1 --json", "frob eval run cart.fbot --mission lip.ftask --worlds 64 --key lip-64 --json", "frob eval run cart.fbot --mission lip.ftask --worlds 64 --verify --key lip-64-tested --json"]
 owner = "frob-arena"
-purpose = "Run a single task on addressed worlds and record verdicts."
-use_when = "Comparing fixture controllers on common worlds, with one verdict for each address."
+purpose = "Run a robot in many worlds of a mission, a fixture task on addressed worlds, or a plan of episodes, and record every result."
+use_when = "Asking how often a robot does what a mission asks and which requirement fails, or running many robots in many worlds. Only what the ledger does not hold yet is run, so a request can be stopped and repeated. With --verify all of it runs again, and an answer that comes out the same is tested, not estimated."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
 # RC2-02: the early CPU-referee form of the row VERBS-eval specifies, on one task
@@ -401,15 +440,15 @@ tier = "S"
 capabilities = ["eval:run"]
 input_schema = "frob.eval.compare.in/1"
 output_schema = "frob.eval.compare.out/1"
-refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816"]
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-421", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816", "FROB-REF-902"]
 idempotent = false
 cost_model = "estimated: CPU core-seconds, about 4 runs of up to 6 simulated seconds for each world"
 first_milestone = "M3"
 task_clusters = ["studies"]
-examples = ["frob eval compare fixtures/flagship/cart-60.xml fixtures/flagship/cart-75.xml --task sill-crossing --worlds 256 --run-seed 1 --tier referee --key cmp-1 --json"]
+examples = ["frob eval compare fixtures/flagship/cart-60.xml fixtures/flagship/cart-75.xml --task sill-crossing --worlds 256 --run-seed 1 --tier referee --key cmp-1 --json", "frob eval compare --design a.fbot --design b.fbot --design c.fbot --task sill-crossing --worlds 256 --run-seed 1 --key rank-1 --json", "frob eval compare --design a.fbot --design b.fbot --mission lip.ftask --worlds 256 --key best-1 --json"]
 owner = "frob-arena"
-purpose = "Run two designs over the same worlds and return a paired verdict and where each one wins."
-use_when = "Choosing between two cart designs on the sill task, with common worlds for both."
+purpose = "Run two or more designs over the same worlds and return a paired verdict and where each one wins."
+use_when = "Choosing between designs on a mission, or between carts on the sill task, with common worlds for all of them."
 wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
 
 # N24b-06: the fixed-n mode of the row VERBS-eval specifies. The cadence of a training run enters with N23b-34 and the plan
@@ -1058,6 +1097,24 @@ use_when = "Changing dimensions, mass, controls or an imported contact assignmen
 owner = "frob-design"
 
 [[verb]]
+name = "design.check"
+cluster = "design"
+kind = "read"
+tier = "S"
+capabilities = ["design:read"]
+input_schema = "frob.design.check.in/1"
+output_schema = "frob.design.check.out/1"
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-734", "FROB-REF-790", "FROB-REF-816"]
+idempotent = true
+cost_model = "static: balances of forces in the start pose and a search for single edits; about a second"
+first_milestone = "M1"
+task_clusters = ["author", "places"]
+examples = ["frob design check cart.fbot --json", "frob design check cart.fbot --mission ramp.ftask --json"]
+purpose = "Find what stops a robot before anything is simulated: tipping, slipping, weak or slow joints, lips, late control."
+use_when = "After a design changes and before a run, or to get the smallest single edit that removes a fault."
+owner = "frob-analyze"
+
+[[verb]]
 name = "design.diff"
 cluster = "design"
 kind = "read"
@@ -1092,3 +1149,81 @@ examples = ["frob design view cart.fbot --as svg --json"]
 purpose = "Draw top and side views of a robot or display the canonical design."
 use_when = "Inspecting dimensions, support and source before a run."
 owner = "frob-design"
+
+[[verb]]
+name = "scene.gen"
+cluster = "scene"
+kind = "run"
+tier = "S"
+capabilities = ["scene:run"]
+input_schema = "frob.scene.gen.in/1"
+output_schema = "frob.scene.gen.out/1"
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-734"]
+idempotent = false
+cost_model = "static: under a second for a world of default size, a few seconds for the largest"
+first_milestone = "M1"
+task_clusters = ["author"]
+examples = ["frob scene gen --family stairs --set rise=170mm --seed 7 --out stairs.fscene --key stairs-7 --json", "frob scene gen --family course --segment \"slope slope=8deg\" --segment \"stairs count=3\" --out course.fscene --key course-1 --json"]
+owner = "frob-scene"
+purpose = "Make a world to run robots in: a slope, lip, staircase, rough ground, rubble, gaps, slippery patches or a course of them."
+use_when = "Before a run or a comparison on anything but a level floor. The same family, parameters and seed give the same world on every machine."
+wait = { cli = "to-completion", mcp_ms = 5000, mcp_max_ms = 30000 }
+
+# RC2-11: the row that VERBS-run specifies, for cells. Runs (r:...) and the options --budget, --receipt and
+# --phase-ledger enter with BD-205.
+[[verb]]
+name = "run.show"
+cluster = "run"
+kind = "read"
+tier = "S"
+capabilities = ["run:read"]
+input_schema = "frob.run.show.in/1"
+output_schema = "frob.run.show.out/1"
+refusals = []
+idempotent = true
+cost_model = "static: one read of the ledger"
+first_milestone = "M1"
+task_clusters = ["runs"]
+examples = ["frob run show cell:19e2 --json"]
+owner = "frob-chronicle"
+purpose = "Show a stored cell: everything that decided the episode, and what it gave."
+use_when = "After eval run or eval compare, to see why a robot failed in one world."
+
+# RC2-22: missions as files. VERBS-task also gives both verbs a design, an overlay and a group element, labelled examples and the
+# mutation check. Those enter with BD-122.
+[[verb]]
+name = "task.new"
+cluster = "task"
+kind = "mutate"
+tier = "S"
+capabilities = ["task:write"]
+key_optional = true
+input_schema = "frob.task.new.in/1"
+output_schema = "frob.task.new.out/1"
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-734"]
+idempotent = false
+cost_model = "static: fill one template, build its ground at the ends of every range and write the file"
+first_milestone = "M1"
+task_clusters = ["tasks"]
+examples = ["frob task new cross-lip --set lip=20mm --out lip.ftask --json", "frob task new stand-on-slope --set slope=15deg --set friction=0.5 --out slope.ftask --json"]
+owner = "frob-spec"
+purpose = "Write a mission file: a world, what the robot has to do in it, and the limits it must keep."
+use_when = "Before a run or a comparison that should end in a verdict. Values carry their unit, and the file can be edited afterwards."
+
+[[verb]]
+name = "task.check"
+cluster = "task"
+kind = "read"
+tier = "S"
+capabilities = ["task:read"]
+input_schema = "frob.task.check.in/1"
+output_schema = "frob.task.check.out/1"
+refusals = ["FROB-REF-102", "FROB-REF-103", "FROB-REF-111", "FROB-REF-125", "FROB-REF-734"]
+idempotent = true
+cost_model = "static: read one mission and build its ground at the ends of every range"
+first_milestone = "M1"
+task_clusters = ["tasks"]
+examples = ["frob task check lip.ftask --json"]
+owner = "frob-spec"
+purpose = "Read a mission file back, and find what in it judges nothing or cannot run."
+use_when = "After a mission file was edited by hand and before it is run in many worlds."

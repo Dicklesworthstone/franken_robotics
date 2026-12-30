@@ -514,6 +514,23 @@ fn batch_demand_at(args: &Tree, per_simulated_s: u32) -> Demand {
     }
 }
 
+/// Cells run until the budget of their request is spent. Without one a plan stops by itself before the hour is over.
+#[cfg(feature = "referee")]
+fn cells_demand(r: &ResolvedRequest) -> Demand {
+    let budget = r.common.budget.as_ref().and_then(|b| b.get("wall_s"));
+    let cores = u32::try_from(batch_workers(&r.args)).unwrap_or(u32::MAX);
+    Demand {
+        scope: "adhoc".into(),
+        machine: machine(),
+        cores,
+        devices: vec![0],
+        memory_bytes: GIB.saturating_add(u64::from(cores).saturating_mul(BATCH_WORKER_BYTES)),
+        wall_s_upper: budget
+            .and_then(Tree::as_f64)
+            .map_or(3600, |s| 120 + s.clamp(0., 3480.).ceil() as u64),
+    }
+}
+
 /// Refuse an excessive width even on retries. A replay needs no new time
 /// reservation, so the wall estimate applies only when a solve is needed.
 #[cfg(feature = "referee")]
@@ -553,6 +570,13 @@ pub(crate) fn checked_batch_workers(args: &Tree, solving: bool) -> Result<usize,
 fn referee_demand(r: &ResolvedRequest) -> Demand {
     let duration = r.args.get("seconds").and_then(Tree::as_str).unwrap_or("2");
     #[cfg(feature = "referee")]
+    if r.args.get("mission").is_some()
+        || (r.verb == "eval.run" && r.args.get("cells").is_some())
+        || (r.verb == "eval.compare" && r.args.get("design").is_some())
+    {
+        return cells_demand(r);
+    }
+    #[cfg(feature = "referee")]
     if r.verb == "sim.run" && r.args.get("tier").and_then(Tree::as_str) == Some("batch-cpu") {
         return batch_demand(&r.args);
     }
@@ -560,6 +584,14 @@ fn referee_demand(r: &ResolvedRequest) -> Demand {
         // The four-contact Jacobian checks use at most 256 implicit
         // steps. Allow a full second per step after ledger setup.
         60 + 256
+    } else if r.verb == "control.synth" {
+        // One drive of about 13 simulated seconds, at a minute each. The
+        // search for limits drives about 40 more; it ends by itself just
+        // before the hour an E0 job is allowed.
+        match r.args.get("limits").and_then(Tree::as_str) {
+            Some("skip") => 60 + 13 * 60,
+            _ => 3600,
+        }
     } else if r.verb == "eval.run" || (r.verb == "sim.run" && r.args.get("task").is_some()) {
         // Single-task referee. Bound the setup plus all worlds, including
         // the mirrored contact replay and per-world ledger records. Unknown

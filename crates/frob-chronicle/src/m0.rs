@@ -14,6 +14,12 @@ use frob_fsim::ledger::{OpenOptions, SchemaVersion};
 pub const CHUNK_STEPS: i64 = 256;
 pub const TICKS_PER_SECOND: i64 = 480;
 pub const DEFAULT_STEPS: i64 = 2 * TICKS_PER_SECOND;
+/// Kernels of runs with contact: in the surroundings of the robot file, on a level floor, and in a generated world.
+pub const SCENE_KERNELS: [&str; 3] = [
+    "frob-fsim/referee:scene",
+    "frob-fsim/referee:scene-flat-v2",
+    "frob-fsim/referee:scene-terrain",
+];
 
 pub struct Manifest<'a> {
     pub model_id: &'a str,
@@ -78,12 +84,18 @@ pub struct SceneManifest<'a> {
     pub contact_profile: (&'a str, &'a str),
     /// Height in m, requested sliding friction and contact priority of an added floor.
     pub ground: Option<(f64, f64, i32)>,
+    /// The recipe of the generated world that `ground` belongs to, enough to make it again (RC2-15).
+    pub world: Option<&'a str>,
     /// Digest of the state at time 0.
     pub start_digest: &'a str,
-    /// Name and constant value of every control input.
+    /// Name and constant value of every control input. Empty under a controller.
     pub control: &'a [(String, f64)],
+    /// Identity of the controller that drives the robot, and the course that it is given (RC2-14).
+    pub controller: Option<(&'a str, &'a str)>,
     /// Error at full effort and damping time of the servos that `--hold` adds.
     pub servo: Option<(f64, f64)>,
+    /// Digest of the cards of its motors, if its design names any (RC2-16).
+    pub motors: Option<&'a str>,
     pub stack: StackIdentity,
 }
 
@@ -103,10 +115,11 @@ impl Canonical for SceneManifest<'_> {
             o.str("foundation_pin", self.foundation_pin)?;
             // A pre-RC2-49 floor used implicit priority zero. Never replay its answer as
             // a priority-one solve. Scenes with their own surroundings retain their identity.
-            let kernel = if self.ground.is_some() {
-                "frob-fsim/referee:scene-flat-v2"
-            } else {
-                "frob-fsim/referee:scene"
+            let [own, flat, terrain] = SCENE_KERNELS;
+            let kernel = match (self.world, self.ground) {
+                (Some(_), _) => terrain,
+                (None, Some(_)) => flat,
+                (None, None) => own,
             };
             o.str("kernel", kernel)?;
             o.str("cone", self.cone)?;
@@ -121,6 +134,9 @@ impl Canonical for SceneManifest<'_> {
                     g.int53("priority", i64::from(priority))
                 })?;
             }
+            if let Some(recipe) = self.world {
+                o.str("world", recipe)?;
+            }
             o.str("start_digest", self.start_digest)?;
             o.array("control", |a| {
                 for (name, value) in self.control {
@@ -131,11 +147,20 @@ impl Canonical for SceneManifest<'_> {
                 }
                 Ok(())
             })?;
+            if let Some((id, course)) = self.controller {
+                o.object("controller", |c| {
+                    c.str("id", id)?;
+                    c.str("course", course)
+                })?;
+            }
             if let Some((full_effort_at, damping_time)) = self.servo {
                 o.object("servo", |s| {
                     s.f64_shortest("full_effort_at", full_effort_at)?;
                     s.f64_shortest("damping_time_s", damping_time)
                 })?;
+            }
+            if let Some(digest) = self.motors {
+                o.str("motors", digest)?;
             }
             o.member_term("stack", &self.stack)?;
             o.str("stack_receipt", &self.stack.receipt.to_hex())?;

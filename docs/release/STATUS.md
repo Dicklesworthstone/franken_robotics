@@ -71,7 +71,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-ARENA-03 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-ARENA-04 | known-answer | open |  | 0 of 8 caught | — |
 | GATE-ARENA-05 | known-answer | open |  | 0 of 11 caught | — |
-| GATE-ATEL-02 | known-answer | open |  | 0 of 5 caught | — |
+| GATE-ATEL-02 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-ATEL-05 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-ATEL-06 | known-answer | open |  | 0 of 11 caught | — |
 | GATE-ATEL-11 | known-answer | open |  | 0 of 1 caught | — |
@@ -85,7 +85,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUGUR-07 | design-comparison | open |  | 0 of 4 caught | — |
 | GATE-AUGUR-31 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-AUGUR-32 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-CHRON-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-CHRON-03 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-04 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-10 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-11 | known-answer | open |  | 0 of 4 caught | — |
@@ -104,7 +104,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-MARROW-02 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-MARROW-06 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-PROG-SCHEDULE | known-answer | open |  | 0 of 1 caught | — |
-| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-REFLEX-03 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-SAFE-01 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-08 | known-answer | open |  | 0 of 1 caught | — |
@@ -165,7 +165,7 @@ This document is the gate-status half of the release rubric. For the full releas
 
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
-| GATE-ARENA-01 | known-answer | open |  | **none registered** | — |
+| GATE-ARENA-01 | known-answer | open |  | 0 of 9 caught | — |
 | GATE-ARENA-04 | known-answer | open |  | 0 of 8 caught | — |
 | GATE-ARENA-06 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-ARENA-08 | known-answer | open |  | **none registered** | — |
@@ -177,7 +177,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-AUTOPSY-07 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-01 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-02 | known-answer | open |  | **none registered** | — |
-| GATE-CHRON-03 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-CHRON-03 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-04 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-CHRON-05 | known-answer | open |  | **none registered** | — |
 | GATE-CHRON-06 | known-answer | open |  | **none registered** | — |
@@ -223,7 +223,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PHYLUM-03 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-04 | performance | open |  | **none registered** | — |
 | GATE-PHYLUM-09 | performance | blocked: claim reading |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-SAFE-06 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-SAFE-07 | known-answer | open |  | 0 of 2 caught | — |
 | GATE-SENS-01 | known-answer | open |  | 0 of 2 caught | — |
@@ -303,7 +303,7 @@ This document is the gate-status half of the release rubric. For the full releas
 
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
-| GATE-ARENA-01 | known-answer | open |  | **none registered** | — |
+| GATE-ARENA-01 | known-answer | open |  | 0 of 9 caught | — |
 | GATE-ARENA-02 | known-answer | open |  | **none registered** | — |
 | GATE-ARENA-07 | known-answer | open |  | **none registered** | — |
 | GATE-ARENA-09 | design-comparison | open |  | **none registered** | — |
@@ -350,7 +350,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-GAUNT-04 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-GAUNT-06 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-HAB-01 | known-answer | open |  | 0 of 1 caught | — |
-| GATE-HAB-02 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-HAB-02 | known-answer | open |  | 0 of 3 caught | — |
 | GATE-HAB-04 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-HAB-06 | known-answer | open |  | 0 of 1 caught | — |
@@ -370,9 +370,9 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-PHYLUM-01 | known-answer | open |  | **none registered** | — |
 | GATE-PHYLUM-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-PHYLUM-07 | known-answer | open |  | **none registered** | — |
-| GATE-QUAL-01 | known-answer | open |  | 0 of 5 caught | — |
+| GATE-QUAL-01 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-QUAL-02 | known-answer | open |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-REFLEX-02 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-04 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-05 | known-answer | open |  | 0 of 1 caught | — |
@@ -472,8 +472,8 @@ This document is the gate-status half of the release rubric. For the full releas
 
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
-| GATE-ARENA-01 | known-answer | open |  | **none registered** | — |
-| GATE-ATEL-02 | known-answer | open |  | 0 of 5 caught | — |
+| GATE-ARENA-01 | known-answer | open |  | 0 of 9 caught | — |
+| GATE-ATEL-02 | known-answer | open |  | 0 of 7 caught | — |
 | GATE-ATEL-03 | design-comparison | open |  | **none registered** | — |
 | GATE-ATEL-04 | known-answer | open |  | **none registered** | — |
 | GATE-ATEL-05 | known-answer | open |  | 0 of 4 caught | — |
@@ -521,7 +521,7 @@ This document is the gate-status half of the release rubric. For the full releas
 | GATE-NEMESIS-07 | known-answer | open |  | **none registered** | — |
 | GATE-PHYLUM-06 | design-comparison | open |  | **none registered** | — |
 | GATE-PHYLUM-08 | design-comparison | open |  | **none registered** | — |
-| GATE-REFLEX-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-REFLEX-01 | known-answer | open |  | 0 of 4 caught | — |
 | GATE-REFLEX-04 | design-comparison | open |  | 0 of 1 caught | — |
 | GATE-REFLEX-06 | design-comparison | open |  | 0 of 2 caught | — |
 | GATE-REFLEX-07 | known-answer | open |  | 0 of 2 caught | — |

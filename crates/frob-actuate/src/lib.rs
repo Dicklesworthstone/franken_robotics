@@ -6,7 +6,8 @@
 //! - [`port`]: typed power and signal ports (`ShaftPort`, `ElecPort`, `ThermalPort`,
 //!   `SignalPort`), [`PowerPort`](port::PowerPort), [`PortBalance`](port::PortBalance),
 //!   [`RationalSeconds`](port::RationalSeconds), and the [`Component`](port::Component) trait.
-//! - [`card`]: `.fcard` schema, provenance, canonical bytes, checks, and catalog loader (`BD-069`).
+//! - [`card`]: `.fcard` schema, provenance, canonical bytes, checks, and catalog loader (`BD-069`); [`card::run`]
+//!   reads the cards of a run and binds them to joints (RC2-16).
 //! - [`convention`]: current conventions and power-invariant dq normalization (`N15a-02`).
 //! - [`ladder`]: `ActuatorLevel` L0–L4 identity, options, and tier capability table (`N15a-04`).
 //! - [`phs`]: port-Hamiltonian elements on the referee tier (`N15a-05`, `N15a-06`).
@@ -40,7 +41,6 @@ pub mod convention;
 pub mod envelope;
 pub mod ladder;
 pub mod phs;
-#[cfg(feature = "planted")]
 #[cfg(feature = "planted")]
 pub mod planted;
 pub mod port;

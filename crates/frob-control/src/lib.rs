@@ -12,6 +12,7 @@ compile_error!(
 #[cfg(feature = "planted")]
 pub(crate) mod planted;
 
+pub mod baseline;
 pub mod cart_ctrl;
 pub mod estimate;
 pub mod iekf_se23;

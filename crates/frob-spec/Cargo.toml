@@ -14,6 +14,14 @@ rank = 1
 
 [dependencies]
 frob-core = { path = "../frob-core" }
+frob-scene = { path = "../frob-scene" }
+
+[features]
+default = []
+# Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
+conformance = []
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-spec/<id>.
+planted = ["conformance"]
 
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }

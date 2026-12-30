@@ -323,7 +323,10 @@ fn every_contact_profile_argument_lists_every_registry_profile() {
         assert_eq!(offered, registry, "{}", entry.name);
         verbs.push(entry.name);
     }
-    assert_eq!(verbs, ["eval.compare", "sim.run"]);
+    assert_eq!(
+        verbs,
+        ["control.synth", "eval.compare", "eval.run", "sim.run"]
+    );
 }
 
 /// One world through `check` and `finish`: the answer fits its schema, and the fixture carts get

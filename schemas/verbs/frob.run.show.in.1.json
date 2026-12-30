@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.run.show.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "run"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "run"
+  ],
+  "properties": {
+    "run": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A cell (cell:...). Runs (r:...) are refused until VERBS-run is built."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "run": "cell:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

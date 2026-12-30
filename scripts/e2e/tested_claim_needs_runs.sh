@@ -12,8 +12,8 @@
 #      Approach #4 / INV-GAUNT-04), and refusing tampered ledger copies (verdict,
 #      trace_digest, design_id) naming the exact offending row.
 #   3. Invented rows that call themselves a referee run: at most Estimated.
-# Not covered: a live Tested claim. Tested needs every episode run again, and no verb
-# records referee episodes with verdicts yet (RC2-11 brings the first).
+# Not covered here: a live Tested claim. mission_judges_runs.sh makes one with
+# `frob eval run --verify`, which runs every episode again.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

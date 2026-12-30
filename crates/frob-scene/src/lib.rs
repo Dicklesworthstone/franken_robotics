@@ -19,3 +19,4 @@ pub mod brick;
 #[cfg(feature = "planted")]
 #[cfg(feature = "planted")]
 pub mod planted;
+pub mod terrain;

@@ -407,21 +407,115 @@ fn design_mutations_are_wired_to_their_own_measurements() {
         .unwrap();
     let controls = parse_controls(&fs::read_to_string(root.join(CONTROLS_PATH)).unwrap());
     let gates = parse_gates(&fs::read_to_string(root.join(GATES_PATH)).unwrap());
-    for (id, gate, law) in [
+    let document = ("frob-design", "design_document");
+    let leg = ("frob-analyze", "two_link_leg");
+    let terrain = ("frob-scene", "terrain");
+    let cells = ("frob-arena", "cells");
+    let mission = ("frob-spec", "mission");
+    let drive = ("frob-verbs", "control_baseline");
+    for (id, gate, (owner, target), law) in [
         (
             "NC-2875",
             "GATE-SKEL-02",
+            document,
             "radius_metres_cannot_be_millimetres",
         ),
         (
             "NC-2876",
             "GATE-SKEL-02",
+            document,
             "unloaded_cart_chassis_principal_moments",
         ),
         (
             "NC-2877",
             "GATE-TRAC-01",
+            document,
             "chassis_edge_survives_compilation",
+        ),
+        (
+            "NC-2883",
+            "GATE-REFLEX-01",
+            drive,
+            "a_balancer_gets_up_and_goes_back_to_its_place",
+        ),
+        (
+            "NC-2884",
+            "GATE-REFLEX-01",
+            drive,
+            "a_balancer_gets_up_and_goes_back_to_its_place",
+        ),
+        (
+            "NC-2885",
+            "GATE-REFLEX-01",
+            drive,
+            "a_cart_beside_its_line_goes_back_to_it",
+        ),
+        (
+            "NC-2894",
+            "GATE-ATEL-02",
+            leg,
+            "a_knee_uses_its_torque_over_its_stated_limit",
+        ),
+        (
+            "NC-2895",
+            "GATE-ATEL-02",
+            leg,
+            "the_weight_of_a_shank_relieves_its_knee",
+        ),
+        ("NC-2896", "GATE-HAB-02", terrain, "every_edge_is_rounded"),
+        (
+            "NC-2897",
+            "GATE-HAB-02",
+            terrain,
+            "rubble_never_touches_and_stands_where_it_stood",
+        ),
+        (
+            "NC-2898",
+            "GATE-ARENA-01",
+            cells,
+            "everything_that_changes_a_run_changes_the_id",
+        ),
+        (
+            "NC-2899",
+            "GATE-ARENA-01",
+            cells,
+            "every_draw_from_a_scene_is_a_cell",
+        ),
+        (
+            "NC-2900",
+            "GATE-ARENA-01",
+            cells,
+            "two_missions_make_two_cells_of_one_run",
+        ),
+        (
+            "NC-2901",
+            "GATE-ARENA-01",
+            cells,
+            "every_status_is_in_the_denominator",
+        ),
+        (
+            "NC-2902",
+            "GATE-QUAL-01",
+            cells,
+            "equal_designs_rarely_have_a_better_leader",
+        ),
+        (
+            "NC-2904",
+            "GATE-ARENA-01",
+            mission,
+            "the_scale_picks_the_atom_that_decides",
+        ),
+        (
+            "NC-2905",
+            "GATE-ARENA-01",
+            mission,
+            "an_unknown_is_not_a_pass",
+        ),
+        (
+            "NC-2906",
+            "GATE-ARENA-01",
+            mission,
+            "a_requirement_means_what_its_operator_says",
         ),
     ] {
         let control = controls.all().iter().find(|c| c.id == id).unwrap();
@@ -431,14 +525,20 @@ fn design_mutations_are_wired_to_their_own_measurements() {
             resolve_mutation_route(root, control, &gate.id, "g5_convergence", false).unwrap();
         let args = inspect_cargo_args(root, &route, false);
         let args: Vec<_> = args.iter().map(String::as_str).collect();
+        // The controllers are driven in the referee.
+        let features = if owner == "frob-verbs" {
+            "planted,referee"
+        } else {
+            "planted"
+        };
         assert!(
             args.ends_with(&[
                 "-p",
-                "frob-design",
+                owner,
                 "--features",
-                "planted",
+                features,
                 "--test",
-                "design_document",
+                target,
                 "--",
                 law
             ]),
@@ -465,27 +565,58 @@ fn batch_controls_run_the_correct_laws_and_ignore_unrelated_panics() {
         .unwrap();
     let controls = parse_controls(&fs::read_to_string(root.join(CONTROLS_PATH)).unwrap());
     let gates = parse_gates(&fs::read_to_string(root.join(GATES_PATH)).unwrap());
-    let gate = gates.all().iter().find(|g| g.id == "GATE-KIN-05").unwrap();
-    for (id, owner, target, law) in [
+    for (gate, id, owner, target, law) in [
         (
+            "GATE-KIN-05",
             "NC-2872",
             "frob-verbs",
             "cluster_sim",
             "batch_cpu_permutation",
         ),
         (
+            "GATE-KIN-05",
             "NC-2873",
             "frob-verbs",
             "cluster_sim",
             "batch_cpu_quarantine_population",
         ),
         (
+            "GATE-KIN-05",
             "NC-2874",
             "frob-fsim",
             "batch_equals_solo",
             "missed_pair_is_the_same",
         ),
+        (
+            "GATE-CHRON-03",
+            "NC-2907",
+            "frob-fsim",
+            "scene_motors",
+            "a_lift_accounts_for_all_it_takes",
+        ),
+        (
+            "GATE-CHRON-03",
+            "NC-2908",
+            "frob-fsim",
+            "scene_motors",
+            "what_comes_down_gives_energy_back",
+        ),
+        (
+            "GATE-CHRON-03",
+            "NC-2909",
+            "frob-fsim",
+            "scene_motors",
+            "a_lift_accounts_for_all_it_takes",
+        ),
+        (
+            "GATE-ARENA-01",
+            "NC-2910",
+            "frob-fsim",
+            "scene_motors",
+            "the_digest_covers_windings_and_battery",
+        ),
     ] {
+        let gate = gates.all().iter().find(|g| g.id == gate).unwrap();
         let control = controls.all().iter().find(|c| c.id == id).unwrap();
         assert!(gate.controls.contains(&control.id));
         assert!(control.gate.contains(&gate.id));

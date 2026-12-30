@@ -10,6 +10,17 @@ pub type Point = [f64; 3];
 /// Stiffness is N m/rad, damping is N m s/rad.
 pub const LEG_SERVO_KP: u32 = 240;
 pub const LEG_SERVO_KV: u32 = 6;
+/// A driven wheel of the templates gets its whole torque once it is this much slower than told, in rad/s. A gain that does
+/// not grow with the motor leaves a heavy cart too little force to drag its wheels sideways, and it does not turn. Of 50
+/// random carts on four driven wheels 12 could turn with a gain of 0.4 N m s, 29 with 3 rad/s here and 44 with 2. With 1
+/// some turned faster than friction allows.
+pub const WHEEL_SERVO_FULL_TORQUE_RAD_S: f64 = 2.;
+const STEP_S: f64 = 0.002;
+/// Inertia of the rotor behind a driven wheel of the templates, in kg m^2 for each N m of its torque. A light wheel alone is
+/// thrown by one step of full torque from too slow to so much too fast that the servo then gives its full torque the other
+/// way, and so on: the wheel rattles and the cart stays where it is. With this much, one step changes the speed by at most
+/// twice [`WHEEL_SERVO_FULL_TORQUE_RAD_S`].
+pub const WHEEL_ROTOR_KG_M2_PER_N_M: f64 = STEP_S / (2. * WHEEL_SERVO_FULL_TORQUE_RAD_S);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
@@ -30,6 +41,17 @@ pub struct Part {
 pub enum Drive {
     Velocity { max_torque: f64 },
     Position,
+}
+
+impl Drive {
+    /// Inertia of the rotor about the joint, in kg m^2.
+    #[must_use]
+    pub fn rotor(&self) -> f64 {
+        match self {
+            Self::Velocity { max_torque } => max_torque * WHEEL_ROTOR_KG_M2_PER_N_M,
+            Self::Position => 0.,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -307,8 +329,8 @@ impl Robot {
                 ));
             }
         }
-        let mut out = String::from(
-            r#"<mujoco model="frob"><compiler angle="radian"/><option timestep="0.002"/><worldbody>"#,
+        let mut out = format!(
+            r#"<mujoco model="frob"><compiler angle="radian"/><option timestep="{STEP_S}"/><worldbody>"#
         );
         let mut actuators = String::new();
         self.emit_link(0, &mut out, &mut actuators);
@@ -334,17 +356,19 @@ impl Robot {
                 damping,
                 drive,
             } => {
+                let rotor = drive.as_ref().map_or(0., Drive::rotor);
                 let _ = write!(
                     out,
-                    r#"<joint name="{name}" type="hinge" axis="{}" damping="{damping}"/>"#,
+                    r#"<joint name="{name}" type="hinge" axis="{}" damping="{damping}" armature="{rotor}"/>"#,
                     vector(*axis)
                 );
                 match drive {
                     None => {}
                     Some(Drive::Velocity { max_torque }) => {
+                        let kv = max_torque / WHEEL_SERVO_FULL_TORQUE_RAD_S;
                         let _ = write!(
                             actuators,
-                            r#"<velocity name="{name}" joint="{name}" kv="0.4" forcelimited="true" forcerange="-{max_torque} {max_torque}"/>"#
+                            r#"<velocity name="{name}" joint="{name}" kv="{kv}" forcelimited="true" forcerange="-{max_torque} {max_torque}"/>"#
                         );
                     }
                     Some(Drive::Position) => {

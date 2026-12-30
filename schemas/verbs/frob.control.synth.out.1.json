@@ -1,0 +1,439 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.control.synth.out/1",
+  "type": "object",
+  "required": [
+    "design",
+    "document",
+    "model_id",
+    "tier",
+    "status",
+    "class",
+    "travels",
+    "outcome",
+    "reason",
+    "failure",
+    "mode",
+    "fallbacks",
+    "controller_id",
+    "controller",
+    "timing",
+    "contact_profile",
+    "gravity_m_s2",
+    "floor_friction",
+    "speed_m_s",
+    "trial",
+    "limits",
+    "note",
+    "execution_authorized",
+    "hardware_safety_signoff",
+    "sim_to_real_certified",
+    "digest",
+    "synthesis_s",
+    "wall_s"
+  ],
+  "properties": {
+    "design": {
+      "type": "string",
+      "minLength": 1
+    },
+    "document": {
+      "type": "object"
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tier": {
+      "enum": [
+        "referee"
+      ]
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "cancelled"
+      ]
+    },
+    "class": {
+      "enum": [
+        "wheeled",
+        "balancing",
+        "legged",
+        "biped",
+        null
+      ]
+    },
+    "travels": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "enum": [
+        "ok",
+        "synthesized-failed",
+        "not-synthesizable"
+      ]
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "failure": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "class",
+        "kind"
+      ],
+      "properties": {
+        "class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "physical",
+            "numerical",
+            "budget",
+            "protocol"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "mode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "fallbacks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "controller_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^c:[0-9a-f]{64}$"
+    },
+    "controller": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "length_m",
+        "rule"
+      ]
+    },
+    "timing": {
+      "type": "object",
+      "required": [
+        "period_s",
+        "delay_s",
+        "from"
+      ],
+      "properties": {
+        "period_s": {
+          "type": "number"
+        },
+        "delay_s": {
+          "type": "number"
+        },
+        "from": {
+          "enum": [
+            "design",
+            "default"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "contact_profile": {
+      "type": "object",
+      "required": [
+        "name",
+        "digest"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "gravity_m_s2": {
+      "type": "number"
+    },
+    "floor_friction": {
+      "type": "number"
+    },
+    "speed_m_s": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "trial": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "arrived",
+        "fell",
+        "seconds",
+        "gone_m",
+        "mean_error_m",
+        "most_error_m",
+        "end_error_m",
+        "end_speed_m_s",
+        "worst_tilt_rad"
+      ],
+      "properties": {
+        "arrived": {
+          "type": "boolean"
+        },
+        "fell": {
+          "type": "boolean"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "gone_m": {
+          "type": "number"
+        },
+        "mean_error_m": {
+          "type": "number"
+        },
+        "most_error_m": {
+          "type": "number"
+        },
+        "end_error_m": {
+          "type": "number"
+        },
+        "end_speed_m_s": {
+          "type": "number"
+        },
+        "worst_tilt_rad": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "tilt_rad",
+        "speed_m_s",
+        "slope_rad",
+        "runs"
+      ],
+      "properties": {
+        "tilt_rad": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "passed",
+            "failed"
+          ],
+          "properties": {
+            "passed": {
+              "type": "number"
+            },
+            "failed": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "speed_m_s": {
+          "type": "object",
+          "required": [
+            "passed",
+            "failed"
+          ],
+          "properties": {
+            "passed": {
+              "type": "number"
+            },
+            "failed": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "slope_rad": {
+          "type": "object",
+          "required": [
+            "passed",
+            "failed"
+          ],
+          "properties": {
+            "passed": {
+              "type": "number"
+            },
+            "failed": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "execution_authorized": {
+      "const": false
+    },
+    "hardware_safety_signoff": {
+      "const": false
+    },
+    "sim_to_real_certified": {
+      "const": false
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "synthesis_s": {
+      "type": "number"
+    },
+    "wall_s": {
+      "type": "number"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "class": "balancing",
+      "contact_profile": {
+        "digest": "5b87b8432091b457d76097cc27656950263b21f053c4c7bb8eb7aa2b512e9451",
+        "name": "round-newton"
+      },
+      "controller": {
+        "balance_lean_rad": 0,
+        "gain": [
+          [
+            -11.0119,
+            -20.7812,
+            3.449e-15,
+            -23.8785,
+            -2.20694,
+            -3.32404e-16
+          ],
+          [
+            1.98541e-14,
+            6.07958e-15,
+            2.54989,
+            7.51188e-16,
+            8.96049e-16,
+            -1.88878
+          ]
+        ],
+        "length_m": 0.189737,
+        "riccati_residual": 9.10659e-16,
+        "rule": "linear-quadratic regulator",
+        "state": [
+          "distance",
+          "tilt",
+          "heading",
+          "speed",
+          "tilt rate",
+          "turn rate"
+        ]
+      },
+      "controller_id": "c:159e33a4937cd9b1a480ccae232078e64777a54517439dca55930fa47c5de03c",
+      "design": "two.fbot",
+      "digest": "cba040c191e16287cc8ec825e8299358f5c5a3f2d66530a25b75657cead8d466",
+      "document": {
+        "assumptions": [],
+        "contacts": [
+          {
+            "kind": "wheel",
+            "link": "left"
+          },
+          {
+            "kind": "wheel",
+            "link": "right"
+          }
+        ],
+        "contacts_guessed": false,
+        "design_id": "d:9fc57b5626e7b39cec2f2dfe0f310e28e53528674e5c88e13dbd993f9b56a517",
+        "loss": []
+      },
+      "execution_authorized": false,
+      "failure": null,
+      "fallbacks": [],
+      "floor_friction": 0.8,
+      "gravity_m_s2": 9.81,
+      "hardware_safety_signoff": false,
+      "limits": null,
+      "mode": null,
+      "model_id": "m:2c25351d242935e7e248da73c7c1d8624feee3543ae91a30668b9798a64b3d25",
+      "note": "a failure under the baseline is not a verdict on the design",
+      "outcome": "ok",
+      "reason": null,
+      "sim_to_real_certified": false,
+      "speed_m_s": 0.27286,
+      "status": "completed",
+      "synthesis_s": 1.35274,
+      "tier": "referee",
+      "timing": {
+        "delay_s": 0,
+        "from": "design",
+        "period_s": 0.02
+      },
+      "travels": true,
+      "trial": {
+        "arrived": true,
+        "end_error_m": 6.07131e-06,
+        "end_speed_m_s": 1.90438e-05,
+        "fell": false,
+        "gone_m": 1.13843,
+        "mean_error_m": 0.0143433,
+        "most_error_m": 0.0715746,
+        "seconds": 8.38,
+        "worst_tilt_rad": 0.0771356
+      },
+      "wall_s": 39.3519
+    }
+  ]
+}

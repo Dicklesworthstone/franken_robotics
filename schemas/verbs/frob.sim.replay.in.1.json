@@ -2,14 +2,69 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.sim.replay.in/1",
   "type": "object",
-  "x-frob-cli": {"positional": ["episode"]},
-  "properties": {
-    "episode": {"type": "string", "minLength": 1},
-    "run": {"type": "string", "minLength": 1},
-    "world": {"type": "integer", "x-frob-int-type": "int53", "minimum": 0}
+  "x-frob-cli": {
+    "positional": [
+      "episode"
+    ]
   },
-  "dependentRequired": {"run": ["world"], "world": ["run"]},
-  "anyOf": [{"required": ["episode"]}, {"required": ["run", "world"]}],
+  "properties": {
+    "episode": {
+      "type": "string",
+      "minLength": 1,
+      "description": "An episode, or a cell (cell:...) of eval run or eval compare."
+    },
+    "run": {
+      "type": "string",
+      "minLength": 1
+    },
+    "world": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 0
+    },
+    "digest_every": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "description": "For a cell: also print the digest of the state every so many steps, at most 10,000 of them. Two runs part before the first digest that differs."
+    },
+    "dump_step": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "description": "For a cell: also print the whole state after this step."
+    }
+  },
+  "dependentRequired": {
+    "run": [
+      "world"
+    ],
+    "world": [
+      "run"
+    ]
+  },
+  "anyOf": [
+    {
+      "required": [
+        "episode"
+      ]
+    },
+    {
+      "required": [
+        "run",
+        "world"
+      ]
+    }
+  ],
   "additionalProperties": false,
-  "examples": [{"run": "r:19e2", "world": 311}]
+  "examples": [
+    {
+      "run": "r:19e2",
+      "world": 311
+    },
+    {
+      "episode": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+      "digest_every": 100
+    }
+  ]
 }

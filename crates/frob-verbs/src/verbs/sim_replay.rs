@@ -14,12 +14,15 @@ use frob_core::evidence::{
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_core::stack::{BUILT_UNDER, StackIdentity};
+use frob_fsim::referee::batch::BatchControl;
 use frob_fsim::referee::scene::RefereeScene;
 use frob_fsim::referee::{
     CatalogRobot, InProcRefereeDynamics, ModelFacts, Rational, RefereeDynamics, RefereeModel,
     digest, new_referee_dynamics,
 };
 
+use super::cells;
+use super::control::auto::Control;
 #[cfg(feature = "conformance")]
 use super::sim_run::referee::perturb_one_ulp;
 use super::sim_run::referee::{bad_input, chunk_ranges, foundation_pin, model_identity};
@@ -101,7 +104,7 @@ enum ReplayKernel {
     },
     ContactScene {
         scene: RefereeScene,
-        control: Vec<f64>,
+        control: Control,
         h: Rational,
     },
 }
@@ -374,6 +377,15 @@ fn verify_and_build_idempotent_replay(
 
 fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     let meter = ctx.meter();
+    let episode = req.args.get("episode").and_then(Tree::as_str);
+    if episode.is_some_and(cells::stored::is_cell) {
+        return cells::stored::replay(req, meter.path());
+    }
+    for name in ["digest_every", "dump_step"] {
+        if req.args.get(name).is_some() {
+            return Err(unavailable(name, "a run", "a cell (cell:…)"));
+        }
+    }
     match prepare_at(req, meter.path(), BUILT_UNDER)? {
         ReplayOrPrepared::Replay(env) => Ok(Preflight::Replay(env)),
         ReplayOrPrepared::Prepared(prepared) => {
@@ -576,7 +588,7 @@ fn prepare_at(
                 perturbed,
             }
         }
-        "frob-fsim/referee:scene" | "frob-fsim/referee:scene-flat-v2" => {
+        kernel if m0::SCENE_KERNELS.contains(&kernel) => {
             let recorded = reconstruct_scene_kernel(manifest, &model_id)?;
             let source = source_row(&ledger, &target.run_id)?;
             let Restored {
@@ -588,7 +600,10 @@ fn prepare_at(
             return Err(unavailable(
                 "run",
                 other,
-                "frob-fsim/referee:step_free, frob-fsim/referee:scene, or frob-fsim/referee:scene-flat-v2",
+                &format!(
+                    "frob-fsim/referee:step_free, {}",
+                    m0::SCENE_KERNELS.join(", ")
+                ),
             ));
         }
     };
@@ -766,13 +781,13 @@ fn finish(
         }
         ReplayKernel::ContactScene {
             mut scene,
-            control,
+            mut control,
             h,
         } => {
             for (index, (begin, end)) in chunk_ranges(steps).enumerate() {
                 let mut step_refusal = None;
                 for tick in begin..end {
-                    if let Err(r) = scene.step(&control, h) {
+                    if let Err(r) = control.step(&mut scene, h) {
                         // `tick` is 0-based, so exactly `tick` steps completed before the refusal.
                         step_refusal = Some((tick, r.reason));
                         break;

@@ -98,6 +98,9 @@ fn a_contact_profile_is_refused_by_the_runs_that_would_ignore_it() {
     );
     assert_eq!(applies(&[("design", "quadruped-12"), profile]), Ok(()));
     assert_eq!(applies(&[("design", "robot.xml"), profile]), Ok(()));
+    let auto = ("controller", "auto");
+    assert_eq!(applies(&[("design", "g1"), auto, profile]), Ok(()));
+    assert_eq!(applies(&[("design", "robot.fbot"), auto, profile]), Ok(()));
     assert_eq!(applies(&[("design", "g1")]), Ok(()), "no profile named");
 }
 
@@ -188,13 +191,15 @@ fn registry_row_from_verbs_sim() {
     );
     assert!(crate::handlers::handler_table().contains(row.name));
     use frob_core::refusal::RefusalCode::{
-        FrobRef102, FrobRef103, FrobRef111, FrobRef125, FrobRef734, FrobRef790, FrobRef816,
+        FrobRef102, FrobRef103, FrobRef111, FrobRef125, FrobRef421, FrobRef734, FrobRef790,
+        FrobRef816, FrobRef902,
     };
-    // 102, 103, 111, 125 and 816 come with robot files.
+    // 102, 103, 111, 125 and 816 come with robot files, 421 with `--controller auto`, 902 with `--mission`.
     assert_eq!(
         row.refusals,
         &[
-            FrobRef102, FrobRef103, FrobRef111, FrobRef125, FrobRef734, FrobRef790, FrobRef816
+            FrobRef102, FrobRef103, FrobRef111, FrobRef125, FrobRef421, FrobRef734, FrobRef790,
+            FrobRef816, FrobRef902
         ]
     );
 }

@@ -21,7 +21,6 @@
 //!   are converted on loading.
 
 use fs_contact::broad_phase::MAX_SWEEP_ITEMS;
-use fs_contact::impedance::combine_contact_materials_with_policy;
 use fs_contact::primal_proximal::ContactDim;
 use fs_ga::{Quat, Se3, So3, Vec3};
 use fs_io::mjcf::{MjcfDocument, MjcfKeyframe, MjcfOption, MjcfSolRef, parse_mjcf_str};
@@ -33,16 +32,23 @@ use fs_runtime::robotics_import::{
     LoadedRoboticsScene, RoboticsImportOptions, RoboticsSceneCheckpoint,
 };
 use fs_runtime::robotics_world::{
-    ContactMaterial, ContactOutcome, ContactPairOverride, ContactRegime, SolverImp, SolverRef,
-    WorldCommand, WorldGeom, WorldShape, WorldStepReport,
+    ContactOutcome, ContactRegime, SolverImp, SolverRef, WorldCommand, WorldGeom, WorldShape,
+    WorldStepReport,
 };
 use std::collections::BTreeMap;
 
 use super::profile::ContactProfile;
 pub use super::profile::FrictionCone;
 use super::{Rational, RefereeRefusal, RefereeRefusalKind, RefereeState, digest};
+pub use ground::{FixedBody, FixedShape};
+pub use motors::MotorReading;
 
 pub mod document;
+pub mod drive;
+pub mod errand;
+mod ground;
+mod mechanism;
+mod motors;
 pub mod replay;
 // Each batch worker loads and steps its own scene through the solo API.
 #[path = "batch.rs"]
@@ -215,6 +221,23 @@ pub struct StepEnergy {
     pub residual: f64,
 }
 
+/// Where the mechanical energy of one step came from, in joules; negative where it went.
+///
+/// Together with the work of gravity the three add up to the change of the kinetic energy and of the energy in springs.
+/// Contacts and springs only hand back what they were given, so over a whole run neither gives any. If one does, the
+/// simulation made that energy. While a spring of angular frequency `w` swings, the error of the integration swings with
+/// it, by up to the share `h·w/2` of the energy in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepWork {
+    /// By contacts, joint stops and loop closures.
+    pub contacts: f64,
+    /// By actuators on joints, their damping included.
+    pub actuators: f64,
+    /// By springs beyond the energy they stored, by dampers and other passive forces, by actuators on tendons, and by
+    /// the error of the integration.
+    pub springs: f64,
+}
+
 /// Outcome of one step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SceneStep {
@@ -224,6 +247,7 @@ pub struct SceneStep {
     /// Contact points merged into those, see [`SceneCapacity::contacts_per_pair`].
     pub contacts_merged: usize,
     pub energy: StepEnergy,
+    pub work: StepWork,
 }
 
 /// World pose and velocity of one link.
@@ -244,9 +268,14 @@ struct Servo {
     kd: f64,
 }
 
-/// Complete state of a scene, for an exact restart. The second part is the refusal it carried.
+/// Complete state of a scene, for an exact restart. The second part is the refusal it carried, the
+/// third the state of its motors.
 #[derive(Debug, Clone)]
-pub struct SceneCheckpoint(RoboticsSceneCheckpoint, Option<RefereeRefusal>);
+pub struct SceneCheckpoint(
+    RoboticsSceneCheckpoint,
+    Option<RefereeRefusal>,
+    Option<motors::Book>,
+);
 
 /// A loaded, steppable scene.
 pub struct RefereeScene {
@@ -254,10 +283,13 @@ pub struct RefereeScene {
     // URDF effort and position limits are independent. The engine has no
     // position-limit record for a continuous wheel, even when it has a drive.
     urdf_effort: Option<BTreeMap<usize, f64>>,
+    urdf_speed: BTreeMap<usize, f64>,
+    /// In ascending order.
     ground_geoms: Vec<usize>,
     facts: SceneFacts,
     notes: Vec<ImportNote>,
     servos: Vec<Servo>,
+    motors: Option<motors::Motors>,
     fault: Option<RefereeRefusal>,
     profile: ContactProfile,
 }
@@ -331,18 +363,25 @@ impl RefereeScene {
         apply_profile(&mut imported.option, &options.profile, &mut Vec::new())?;
         let scene = LoadedRoboticsScene::from_imported(&imported, colliders)
             .map_err(|e| import_refusal("urdf", &e))?;
-        let efforts = doc
+        let mut stated = (BTreeMap::new(), BTreeMap::new());
+        for j in doc
             .joints
             .iter()
             .filter(|j| j.joint_type != UrdfJointType::Fixed)
-            .filter_map(|j| {
-                let effort = j.limit?.effort.filter(|e| *e > 0.)?;
-                let link = *scene.joint_link_by_name.get(&j.name)?;
-                Some((link, effort))
-            })
-            .collect();
+        {
+            let (Some(limit), Some(&link)) = (j.limit, scene.joint_link_by_name.get(&j.name))
+            else {
+                continue;
+            };
+            stated
+                .0
+                .extend(limit.effort.filter(|e| *e > 0.).map(|e| (link, e)));
+            stated
+                .1
+                .extend(limit.velocity.filter(|v| *v > 0.).map(|v| (link, v)));
+        }
         let mut loaded = Self::finish(scene, &options.profile, file_step_s, Vec::new())?;
-        loaded.urdf_effort = Some(efforts);
+        (loaded.urdf_effort, loaded.urdf_speed) = (Some(stated.0), stated.1);
         Ok(loaded)
     }
 
@@ -378,10 +417,12 @@ impl RefereeScene {
         Ok(Self {
             scene,
             urdf_effort: None,
+            urdf_speed: BTreeMap::new(),
             ground_geoms: Vec::new(),
             facts,
             notes,
             servos: Vec::new(),
+            motors: None,
             fault: None,
             profile: profile.clone(),
         })
@@ -412,149 +453,6 @@ impl RefereeScene {
         }
     }
 
-    /// Add a horizontal ground plane at height `z_m`. Its material is fixed when added.
-    /// For a different friction, start a fresh scene: mixed soles may require explicit
-    /// contact pairs whose coefficients a later edit to just the plane would not change.
-    pub fn add_ground(&mut self, z_m: f64, friction: f64) -> Result<(), RefereeRefusal> {
-        self.add_ground_with_priority(z_m, friction, FLOOR_PRIORITY)
-    }
-
-    /// Add a plane with a stated material priority. Equal priorities use the engine's mix rule.
-    /// Like [`Self::add_ground`], changing friction requires a fresh scene.
-    pub fn add_ground_with_priority(
-        &mut self,
-        z_m: f64,
-        friction: f64,
-        priority: i32,
-    ) -> Result<(), RefereeRefusal> {
-        finite("ground.z_m", &[z_m])?;
-        finite("ground.friction", &[friction])?;
-        if friction < 0.0 {
-            return Err(RefereeRefusal::new(
-                RefereeRefusalKind::InvalidParameter {
-                    field: "ground.friction",
-                },
-                format!("ground friction must be non-negative, got {friction}"),
-            ));
-        }
-        let pose = Se3::from_parts(So3::identity(), Vec3::new(0.0, 0.0, z_m)).map_err(upstream)?;
-        let plane = WorldGeom::new(
-            None,
-            pose,
-            WorldShape::Primitive(ColliderShape::Plane),
-            friction,
-        );
-        // A priority selects the whole material. Keep the profile's normal solve and retain
-        // spin and roll from the old equal-priority mix for each foot independently.
-        let slide = ContactMaterial::from_sliding_mu(friction)
-            .with_priority(priority)
-            .with_condim(ContactDim::Slide3)
-            .with_solref(SolverRef::Standard {
-                timeconst_s: self.profile.contact_timeconst_s,
-                dampratio: 1.0,
-            })
-            .with_solimp(SolverImp::default());
-        let world = &mut self.scene.world;
-        let policy = world.config().contact_mix_policy();
-        let mut material = slide;
-        let mut pairs = Vec::new();
-        let mut losses = std::collections::BTreeMap::new();
-        for id in 0..world.geom_count() {
-            let Some(g) = world.geom(id) else { continue };
-            // Explicit pairs bypass collision masks, so never create one for a filtered shape.
-            if !g.enabled
-                || g.link.is_none()
-                || (g.contype & plane.conaffinity == 0 && plane.contype & g.conaffinity == 0)
-            {
-                continue;
-            }
-            let foot = g.material.unwrap_or_else(|| {
-                ContactMaterial::from_sliding_mu(g.friction_mu)
-                    .with_condim(g.condim)
-                    .with_margin_m(g.margin_m)
-            });
-            let mut pair = combine_contact_materials_with_policy(&foot, &slide, None, policy)
-                .map_err(upstream)?;
-            if foot.priority < priority {
-                let old = combine_contact_materials_with_policy(
-                    &foot,
-                    &slide.with_priority(0),
-                    None,
-                    policy,
-                )
-                .map_err(upstream)?;
-                pair.condim = old.condim;
-                if matches!(old.condim, ContactDim::Spin4 | ContactDim::Roll6) {
-                    pair.friction[2..].copy_from_slice(&old.friction[2..]);
-                }
-                pair.adhesion_n = old.adhesion_n;
-                if foot.solimp != slide.solimp {
-                    losses.insert(id, foot.solimp);
-                }
-            }
-            if pair.condim as usize > material.condim as usize {
-                material.condim = pair.condim;
-                material.friction[2..].copy_from_slice(&pair.friction[2..]);
-            }
-            pairs.push((id, foot, pair));
-        }
-        let id = world
-            .add_geom(plane.with_material(material))
-            .map_err(upstream)?;
-        for (other, foot, pair) in pairs {
-            // Homogeneous feet use the plane directly. Don't transfer a six-dimensional
-            // foot's drag to a three-dimensional foot or a different six-dimensional foot.
-            let common = combine_contact_materials_with_policy(&foot, &material, None, policy)
-                .map_err(upstream)?;
-            if common != pair {
-                let exact = ContactPairOverride {
-                    condim: pair.condim,
-                    friction: pair.friction,
-                    solref: pair.solref,
-                    solref_friction: pair.solref_friction,
-                    solimp: pair.solimp,
-                    margin_m: pair.margin_m,
-                    gap_m: pair.gap_m,
-                    adhesion_n: pair.adhesion_n,
-                };
-                world
-                    .add_pair_override(id, other, exact)
-                    .map_err(upstream)?;
-            }
-        }
-        if !losses.is_empty() {
-            let names: std::collections::BTreeMap<_, _> = self
-                .scene
-                .geom_id_by_name
-                .iter()
-                .map(|(name, id)| (*id, name))
-                .collect();
-            let values = |imp: SolverImp| {
-                format!(
-                    "{} {} {} {} {}",
-                    imp.dmin, imp.dmax, imp.width_m, imp.midpoint, imp.power
-                )
-            };
-            for (shape, imp) in losses {
-                let item = names
-                    .get(&shape)
-                    .map_or_else(|| format!("geom[{shape}]"), |s| s.to_string());
-                self.notes.push(ImportNote {
-                    kind: "floor-solimp",
-                    item,
-                    detail: format!(
-                        "floor priority {priority} replaces geom[{shape}] solimp [{}] with [{}] at floor contacts",
-                        values(imp),
-                        values(slide.solimp)
-                    ),
-                });
-            }
-        }
-        self.ground_geoms.push(id);
-        self.facts.geoms += 1;
-        Ok(())
-    }
-
     /// Read the solver's last contact records. Robot self-contacts and static shapes imported
     /// from a file are not evidence of a contact with an added plane.
     #[must_use]
@@ -570,8 +468,8 @@ impl RefereeScene {
             .filter_map(|c| {
                 let (a, b) = (c.geom_a?, c.geom_b?);
                 let (floor, robot) = match (
-                    self.ground_geoms.contains(&a),
-                    self.ground_geoms.contains(&b),
+                    self.ground_geoms.binary_search(&a).is_ok(),
+                    self.ground_geoms.binary_search(&b).is_ok(),
                 ) {
                     (true, false) => (a, b),
                     (false, true) => (b, a),
@@ -690,43 +588,6 @@ impl RefereeScene {
             .any(|g| g.link.is_none())
     }
 
-    /// Height of the lowest point of everything that moves, in its present pose. `None` if nothing
-    /// that moves has a shape.
-    pub fn lowest_point_m(&mut self) -> Result<Option<f64>, RefereeRefusal> {
-        let mut lowest: Option<f64> = None;
-        for id in 0..self.scene.world.geom_count() {
-            let Some(geom) = self.scene.world.geom(id).filter(|g| g.link.is_some()) else {
-                continue;
-            };
-            let shape = geom.shape.clone();
-            let pose = self.scene.world.geom_pose(id).map_err(upstream)?;
-            let down = pose
-                .inverse()
-                .and_then(|p| p.transform_vector(Vec3::new(0.0, 0.0, -1.0)))
-                .map_err(upstream)?;
-            let down = [down.x, down.y, down.z];
-            let point = match &shape {
-                WorldShape::Primitive(s) => s.support_local(down),
-                WorldShape::Hull(h) => Some(h.brute_force_support(down).1),
-                _ => None,
-            };
-            let Some([x, y, z]) = point else {
-                return Err(RefereeRefusal::new(
-                    RefereeRefusalKind::InvalidParameter { field: "scene" },
-                    format!(
-                        "shape {id} is neither a solid primitive nor a convex hull, so its lowest point is unknown"
-                    ),
-                ));
-            };
-            let z = pose
-                .transform_point(Vec3::new(x, y, z))
-                .map_err(upstream)?
-                .z;
-            lowest = Some(lowest.map_or(z, |l| l.min(z)));
-        }
-        Ok(lowest)
-    }
-
     /// Advance by `h` seconds with one value per entry of [`SceneFacts::controls`].
     ///
     /// On a refusal before the step the state is unchanged. If the engine could not collide some
@@ -750,9 +611,15 @@ impl RefereeScene {
             )
         })?;
         let before = self.scene.world.narrowphase_error_count();
+        self.command_motors(control)?;
         let report = self.advance(control, h);
         let report = self.unless_missed(before, report)?;
-        Ok(convert_step(&report))
+        self.book_motors(&report, h)?;
+        // The engine books the work of every force at the speed that the step ends with.
+        let world = &self.scene.world;
+        let power = world.last_qfrc_actuator().iter().zip(world.qvel());
+        let actuators = h * power.map(|(force, speed)| force * speed).sum::<f64>();
+        Ok(convert_step(&report, actuators))
     }
 
     /// `report`, unless the engine missed a pair since it had missed `before`. Asked before the
@@ -767,6 +634,13 @@ impl RefereeScene {
             return Err(fault);
         }
         report
+    }
+
+    /// The largest force or torque that an actuator put on a joint in the last step, in N or N·m.
+    #[must_use]
+    pub fn most_effort(&self) -> f64 {
+        let efforts = self.scene.world.last_qfrc_actuator().iter();
+        efforts.fold(0.0, |most, effort| effort.abs().max(most))
     }
 
     fn advance(&mut self, control: &[f64], h: f64) -> Result<WorldStepReport, RefereeRefusal> {
@@ -789,7 +663,7 @@ impl RefereeScene {
             cmd.act_displacement[s.dof] = q[s.qpos] - target;
             cmd.act_damping[s.dof] = s.kd;
         }
-        self.scene.step(h, &cmd).map_err(upstream)
+        self.step_servos(h, &cmd)
     }
 
     /// Generalized position and velocity in the engine's own coordinates.
@@ -892,7 +766,7 @@ impl RefereeScene {
             .reset_state(0.0, &q, &v)
             .map_err(upstream)?;
         self.fault = None;
-        Ok(())
+        self.start_motors()
     }
 
     /// Start at time 0 from a state in the coordinates of [`Self::state`]. Joint ranges are not
@@ -913,7 +787,7 @@ impl RefereeScene {
             .reset_state(0.0, &state.q, &state.v)
             .map_err(upstream)?;
         self.fault = None;
-        Ok(())
+        self.start_motors()
     }
 
     /// Link, position index and velocity index of a hinge or slide joint.
@@ -942,23 +816,28 @@ impl RefereeScene {
     pub fn apply_keyframe(&mut self, name: &str) -> Result<(), RefereeRefusal> {
         self.scene.reset_to_keyframe(name).map_err(upstream)?;
         self.fault = None;
-        Ok(())
+        self.start_motors()
     }
 
     #[must_use]
     pub fn checkpoint(&self) -> SceneCheckpoint {
-        SceneCheckpoint(self.scene.checkpoint_full(), self.fault.clone())
+        let book = self.motors.as_ref().map(|m| m.book.clone());
+        SceneCheckpoint(self.scene.checkpoint_full(), self.fault.clone(), book)
     }
 
     /// Return to a checkpoint of this scene. Clears a refusal that happened after it; one from
     /// before it comes back, because that state already misses a contact.
     pub fn restore(&mut self, checkpoint: &SceneCheckpoint) -> Result<(), RefereeRefusal> {
         self.scene.restore_full(&checkpoint.0).map_err(upstream)?;
+        if let (Some(motors), Some(book)) = (&mut self.motors, &checkpoint.2) {
+            motors.book = book.clone();
+        }
         self.fault.clone_from(&checkpoint.1);
         Ok(())
     }
 
-    /// BLAKE3 of time, positions, velocities and actuator activations, as 64 hex digits.
+    /// BLAKE3 of time, positions, velocities and actuator activations, as 64 hex digits. With motors, also of their
+    /// rotors, currents and windings, and of the battery.
     #[must_use]
     pub fn state_digest(&self) -> String {
         scene_state_digest(&self.scene)
@@ -1039,6 +918,13 @@ fn scene_state_digest(scene: &LoadedRoboticsScene) -> String {
     ] {
         bytes.extend_from_slice(&(part.len() as u64).to_le_bytes());
         for x in part {
+            bytes.extend_from_slice(&x.to_bits().to_le_bytes());
+        }
+    }
+    if let Some(motors) = RefereeScene::motor_state(scene) {
+        bytes.extend_from_slice(b"motors");
+        bytes.extend_from_slice(&(motors.len() as u64).to_le_bytes());
+        for x in motors {
             bytes.extend_from_slice(&x.to_bits().to_le_bytes());
         }
     }
@@ -1277,8 +1163,9 @@ fn convert_contact(c: &ContactOutcome) -> SceneContact {
     }
 }
 
-fn convert_step(r: &WorldStepReport) -> SceneStep {
+fn convert_step(r: &WorldStepReport, actuators: f64) -> SceneStep {
     let e = &r.metric_receipt.energy;
+    let gained = e.kinetic_change_j + e.spring_passive_change_j - e.bias_work_j;
     SceneStep {
         time_s: r.time_s,
         contacts: r.contact_count,
@@ -1291,6 +1178,11 @@ fn convert_step(r: &WorldStepReport) -> SceneStep {
             dissipated: e.physical_dissipation_j,
             numerical_loss: e.numerical_loss_j,
             residual: e.energy_residual_j,
+        },
+        work: StepWork {
+            contacts: e.constraint_work_j,
+            actuators,
+            springs: gained - e.constraint_work_j - actuators,
         },
     }
 }

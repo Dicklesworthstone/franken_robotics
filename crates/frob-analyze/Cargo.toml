@@ -17,6 +17,8 @@ frob-core = { path = "../frob-core" }
 frob-actuate = { path = "../frob-actuate" }
 frob-design = { path = "../frob-design" }
 frob-model = { path = "../frob-model" }
+frob-scene = { path = "../frob-scene" }
+frob-spec = { path = "../frob-spec" }
 frob-dyn = { path = "../frob-dyn", optional = true }
 
 [features]
@@ -24,6 +26,10 @@ frob-dyn = { path = "../frob-dyn", optional = true }
 # command may link just the common-frame, exact kinematic analyses.
 default = ["physics"]
 physics = ["dep:frob-dyn"]
+# Conformance-only mutation guard (N38b-04): refused under release builds via compile_error!.
+conformance = []
+# Runtime-selected negative-control defects (RC2-43): selected via FROB_PLANTED=frob-analyze/<id>.
+planted = ["conformance"]
 
 [[test]]
 name = "design_check"

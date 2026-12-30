@@ -8,13 +8,16 @@ use std::sync::Arc;
 use frob_core::refusal::{Repair, RetryPolicy};
 
 use crate::dispatch::{
-    HandlerContext, HandlerTable, Preflight, ResolvedRequest, in_process::CheckedHandler,
+    HandlerContext, HandlerTable, Preflight, ResolvedRequest,
+    in_process::{CheckedHandler, EstimatingHandler},
 };
 use crate::envelope::{HandlerFault, RefusalFields};
 use crate::operator::argument_fields;
 
 pub(super) fn register(table: &mut HandlerTable) {
-    table.register("sim.run", Arc::new(CheckedHandler(prepare)));
+    let mission = |req: &ResolvedRequest| req.args.get("mission").is_some();
+    let handler = EstimatingHandler(CheckedHandler(prepare), mission);
+    table.register("sim.run", Arc::new(handler));
 }
 
 #[cfg(feature = "referee")]
@@ -56,9 +59,12 @@ fn contact_profile_applies(req: &ResolvedRequest) -> Result<(), HandlerFault> {
     let Some(name) = string("contact_profile") else {
         return Ok(());
     };
-    let fixture = string("controller").is_some() || string("task").is_some();
-    let g1_alone =
-        string("design") == Some("g1") && string("scene").is_none() && string("hold").is_none();
+    let auto = string("controller") == Some("auto");
+    let fixture = (string("controller").is_some() && !auto) || string("task").is_some();
+    let g1_alone = string("design") == Some("g1")
+        && !auto
+        && string("scene").is_none()
+        && string("hold").is_none();
     if !(fixture || g1_alone) {
         return Ok(());
     }
@@ -74,6 +80,22 @@ fn contact_profile_applies(req: &ResolvedRequest) -> Result<(), HandlerFault> {
 
 fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight, HandlerFault> {
     let string = |name| req.args.get(name).and_then(crate::envelope::Tree::as_str);
+    // A mission says where the robot runs and what it has to do there, and its runs are evaluation cells (RC2-22).
+    #[cfg(feature = "referee")]
+    if string("mission").is_some() {
+        let tier = string("tier").unwrap_or_default();
+        if !matches!(tier, "referee" | "batch-cpu") {
+            return Err(unavailable("tier", tier, "referee or batch-cpu"));
+        }
+        return super::cells::study::prepare(req, ctx);
+    }
+    #[cfg(not(feature = "referee"))]
+    if string("mission").is_some() {
+        return Err(refused(
+            "FROB-REF-790",
+            RefusalFields::of(&referee_group_absent()),
+        ));
+    }
     // Every batch member uses the contact solver, including g1 without a pose.
     // Its optional task specifies draws, not a controller fixture.
     if string("tier") == Some("batch-cpu") {
@@ -90,7 +112,9 @@ fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight,
         ));
     }
     contact_profile_applies(req)?;
-    if string("controller").is_some() || string("task").is_some() {
+    // `auto` drives a robot scene (RC2-14). Every other controller is a fixture with its own world.
+    let auto = string("controller") == Some("auto") && string("task").is_none();
+    if (string("controller").is_some() && !auto) || string("task").is_some() {
         #[cfg(feature = "referee")]
         return super::control::prepare(req, ctx);
         #[cfg(not(feature = "referee"))]
@@ -125,7 +149,7 @@ fn prepare(req: &ResolvedRequest, ctx: &HandlerContext<'_>) -> Result<Preflight,
     frob_fsim::require(&[frob_fsim::Group::Referee])
         .map_err(|r| refused("FROB-REF-790", RefusalFields::of(&r)))?;
     #[cfg(feature = "referee")]
-    return if design == "g1" && string("scene").is_none() && string("hold").is_none() {
+    return if design == "g1" && !auto && string("scene").is_none() && string("hold").is_none() {
         referee::prepare(req, ctx)
     } else {
         scene::prepare_run(req, ctx)
@@ -657,7 +681,7 @@ pub(super) mod stack_guard {
 
 #[cfg(feature = "referee")]
 #[path = "sim_run/batch.rs"]
-mod batch;
+pub(super) mod batch;
 #[cfg(feature = "referee")]
 #[path = "sim_run/scene.rs"]
 pub(super) mod scene;
@@ -713,7 +737,7 @@ pub(super) mod referee {
     }
 
     /// Number of steps of length `step` (a fraction of a second) in `seconds`, if it is whole.
-    pub(super) fn steps_of(seconds: &str, step: (u128, u128)) -> Option<i64> {
+    pub(in crate::handlers) fn steps_of(seconds: &str, step: (u128, u128)) -> Option<i64> {
         let (n, d) = exact_fraction(seconds)?;
         let (p, q) = reduced(step.0, step.1)?;
         // n/d divided by p/q; reducing crosswise first keeps the products small.

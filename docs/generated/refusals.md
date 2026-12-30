@@ -12,12 +12,12 @@ Sorted by family (`1xx`..`9xx`), then numerically; codes are compared as whole t
 | `1xx` | Design and model | 3 | 42 | 5 | 0 | ok (55 free 3-digit) |
 | `2xx` | Numerics and integrator admission | 3 | 26 | 10 | 0 | ok (72 free 3-digit) |
 | `3xx` | Scene | 3 | 22 | 0 | 0 | ok (77 free 3-digit) |
-| `4xx` | Control and estimation | 3 | 17 | 3 | 0 | ok (82 free 3-digit) |
+| `4xx` | Control and estimation | 3 | 17 | 4 | 0 | ok (82 free 3-digit) |
 | `5xx` | Learning and evaluation protocol | 3 | 56 | 36 | 0 | ok (2 free 3-digit) |
 | `6xx` | Backend and device | 6 | 18 | 18 | 0 | ok (80 free 3-digit) |
 | `7xx` | Budget and capability | 4 | 19 | 16 | 0 | ok (77 free 3-digit) |
 | `8xx` | Evidence and protocol | 3 | 94 | 35 | 8 | over capacity (4 free 3-digit; continues at FROB-REF-8100 per ADR-NUM-refusal-8xx) |
-| `9xx` | Internal | 9 | 0 | 1 | 0 | ok (97 free 3-digit) |
+| `9xx` | Internal | 9 | 0 | 2 | 0 | ok (96 free 3-digit) |
 
 ## Family `1xx` — Design and model
 
@@ -52,6 +52,7 @@ _No rows registered yet at current milestone._
 
 | Code | Meaning | Defined in | Exit |
 |---|---|---|---:|
+| `FROB-REF-421` | No synthesis route exists for the detected morphology class and no fallback is admitted | §22.14 | 3 |
 | `FROB-REF-443` | A symmetry consumer names a group element outside the current observation-preserving subgroup Γ_obs or presents a stale subgroup | §20.18 | 3 |
 | `FROB-REF-461` | A symmetric reduction requests a group outside Γ_use or the reduced and full models disagree at a mode switch | §22.14 | 3 |
 | `FROB-REF-464` | An estimator was scored with a fitted scale, or an estimated-state run lacks a sensor the filter needs | §22.14 | 3 |
@@ -185,6 +186,7 @@ _No rows registered yet at current milestone._
 
 | Code | Meaning | Defined in | Exit |
 |---|---|---|---:|
+| `FROB-REF-902` | One address gave two results on the same engine pin and runner version; both are kept, and the plan stops | §35.11 | 9 |
 | `FROB-REF-990` | Internal fault (internal-fault): handler panicked, returned an error mapping to no refusal code, or serializer refused an out-of-range int53; one envelope is still written with pointer naming the verb and observed holding the diagnostic file path; never listed in any verb's refusals (RL-06; due M0) | §32.4 | 9 |
 
 ## Unsettled Allocation Requests & Interim Map

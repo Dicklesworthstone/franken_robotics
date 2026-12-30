@@ -778,3 +778,14 @@ family = 5
 interim = "none"
 assigned = "FROB-REF-598"
 status = "assigned"
+
+[[request]]
+request = "cell-nondeterministic"
+requested_by = "RC2-11"
+defined_in = "§35.11"
+order_hint = 1
+condition = "One address gave two results on the same engine pin and runner version"
+family = 9
+interim = "none"
+assigned = "FROB-REF-902"
+status = "assigned"

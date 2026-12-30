@@ -77,6 +77,7 @@ struct ArgumentDefault {
     name: String,
     value: Tree,
     when_present: Option<String>,
+    unless_present: Option<String>,
 }
 
 impl InputSchema {
@@ -206,25 +207,29 @@ impl InputSchema {
                 {
                     delivery_only.insert(name.clone());
                 }
-                let condition = "x-frob-default-if-present";
-                let when_present = prop_schema
-                    .get(condition)
-                    .map(|key| {
-                        key.as_str()
-                            .filter(|&other| {
-                                other != name
-                                    && props.iter().any(|(key, _)| key == other)
-                                    && prop_schema.get("default").is_some()
-                            })
-                            .map(str::to_owned)
-                            .ok_or_else(|| invalid(condition))
-                    })
-                    .transpose()?;
+                let other = |condition: &str| {
+                    prop_schema
+                        .get(condition)
+                        .map(|key| {
+                            key.as_str()
+                                .filter(|&other| {
+                                    other != name
+                                        && props.iter().any(|(key, _)| key == other)
+                                        && prop_schema.get("default").is_some()
+                                })
+                                .map(str::to_owned)
+                                .ok_or_else(|| invalid(condition))
+                        })
+                        .transpose()
+                };
+                let when_present = other("x-frob-default-if-present")?;
+                let unless_present = other("x-frob-default-unless-present")?;
                 if let Some(def) = prop_schema.get("default") {
                     defaults.push(ArgumentDefault {
                         name: name.clone(),
                         value: def.clone(),
                         when_present,
+                        unless_present,
                     });
                 }
             }
@@ -760,8 +765,9 @@ impl Pipeline {
             let def_name = &default.name;
             // Evaluate against the submitted object. Defaults cannot enable
             // other defaults or depend on the schema's property order.
-            if let Some(key) = &default.when_present
-                && arguments.get(key).is_none()
+            let given = |key: &String| arguments.get(key).is_some();
+            if default.when_present.as_ref().is_some_and(|key| !given(key))
+                || default.unless_present.as_ref().is_some_and(given)
             {
                 continue;
             }
@@ -1288,7 +1294,8 @@ mod tests {
                 "parallelism":{"type":"integer","x-frob-delivery-only":true},
                 "workers":{"type":"integer","x-frob-operator-only":true},
                 "body":{"type":"object"},
-                "count":{"type":"integer","default":1,"x-frob-default-if-present":"body"}
+                "count":{"type":"integer","default":1,"x-frob-default-if-present":"body"},
+                "length":{"type":"integer","default":2,"x-frob-default-unless-present":"body"}
             }}"#,
             &pipe.refusals,
         )
@@ -1310,9 +1317,12 @@ mod tests {
             Some(4)
         );
         assert!(delivered.args.get("count").is_none());
+        let length = |request: &ResolvedRequest| request.args.get("length").cloned();
+        assert_eq!(length(&plain).and_then(|n| n.as_int53()), Some(2));
         assert_ne!(plain.digest, prepare(r#"{"workers":4}"#).digest);
         let nested = prepare(r#"{"body":{"parallelism":1}}"#);
         assert_eq!(nested.args.get("count").and_then(Tree::as_int53), Some(1));
+        assert!(length(&nested).is_none());
         assert_eq!(
             nested.digest,
             prepare(r#"{"body":{"parallelism":1},"count":1}"#).digest
@@ -1330,6 +1340,7 @@ mod tests {
             r#"{"properties":{"a":{"default":1,"x-frob-default-if-present":"missing"}}}"#,
             r#"{"properties":{"a":{"default":1,"x-frob-default-if-present":"a"}}}"#,
             r#"{"properties":{"a":{"x-frob-default-if-present":"b"},"b":{}}}"#,
+            r#"{"properties":{"a":{"default":1,"x-frob-default-unless-present":"missing"}}}"#,
         ] {
             assert!(matches!(
                 InputSchema::compile_for(entry, bad, &pipe.refusals),

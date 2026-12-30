@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.check.out/1",
+  "type": "object",
+  "required": [
+    "design_id",
+    "verdict",
+    "stages",
+    "findings",
+    "mission"
+  ],
+  "properties": {
+    "design_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "fails",
+        "undecided",
+        "warns",
+        "passes"
+      ]
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "stage",
+          "status"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "well-formed",
+              "standing",
+              "strength",
+              "speed",
+              "obstacles",
+              "control",
+              "symmetry",
+              "energy"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "refused",
+              "undecided",
+              "not-run"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "stage",
+          "severity",
+          "code",
+          "what",
+          "margin",
+          "fields",
+          "links",
+          "edits",
+          "no_single_edit",
+          "missing",
+          "used"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "well-formed",
+              "standing",
+              "strength",
+              "speed",
+              "obstacles",
+              "control",
+              "symmetry",
+              "energy"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "fails",
+              "warns",
+              "unknown"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1
+          },
+          "margin": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "has",
+              "needs",
+              "unit",
+              "short_by"
+            ],
+            "properties": {
+              "has": {
+                "type": "number"
+              },
+              "needs": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "short_by": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "field",
+                "before",
+                "after",
+                "command"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "before": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "after": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "no_single_edit": {
+            "type": "boolean"
+          },
+          "missing": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "value",
+                "from"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "from": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "mission": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "path",
+        "payload",
+        "not_judged"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "description": "The heaviest payload that the mission states. null: it states none, and the check loads the robot with the rated_payload of its design.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "not_judged": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "design_id": "d:8888888888888888888888888888888888888888888888888888888888888888",
+      "verdict": "undecided",
+      "stages": [
+        {
+          "stage": "well-formed",
+          "status": "passed"
+        },
+        {
+          "stage": "standing",
+          "status": "passed"
+        },
+        {
+          "stage": "strength",
+          "status": "passed"
+        },
+        {
+          "stage": "speed",
+          "status": "passed"
+        },
+        {
+          "stage": "obstacles",
+          "status": "passed"
+        },
+        {
+          "stage": "control",
+          "status": "passed"
+        },
+        {
+          "stage": "symmetry",
+          "status": "passed"
+        },
+        {
+          "stage": "energy",
+          "status": "undecided"
+        }
+      ],
+      "findings": [
+        {
+          "stage": "energy",
+          "severity": "unknown",
+          "code": "battery-not-stated",
+          "what": "how long the battery lasts is open: the battery `ideal` states no energy",
+          "margin": null,
+          "fields": [
+            "battery"
+          ],
+          "links": [],
+          "edits": [],
+          "no_single_edit": false,
+          "missing": "a battery with its energy, and the losses of the motors",
+          "used": []
+        }
+      ],
+      "mission": null
+    }
+  ]
+}

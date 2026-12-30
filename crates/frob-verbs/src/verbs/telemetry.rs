@@ -26,7 +26,11 @@ use crate::operator::argument_fields;
 const EXAMPLE: &str =
     "frob sim run quadruped-12 --tier referee --hold home --seconds 2 --key replay-short --json";
 
+#[path = "telemetry/energy.rs"]
+pub(super) mod energy;
+
 pub(super) fn register(table: &mut HandlerTable) {
+    table.register("telemetry.energy", Arc::new(FnHandler(energy::energy)));
     table.register("telemetry.export-html", Arc::new(FnHandler(export_html)));
 }
 

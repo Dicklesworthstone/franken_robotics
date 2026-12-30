@@ -49,7 +49,7 @@ pub mod harness;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 
-pub use frob_core::model;
+pub use frob_core::{mechanism, model, motor};
 pub use groups::{
     BUILT_WITH, BUILT_WITH_OPTIMIZE_RACE, GROUP_REGISTRY, Group, GroupAbsent, GroupDescriptor,
     all_group_descriptors, built_with_names, group_descriptor,

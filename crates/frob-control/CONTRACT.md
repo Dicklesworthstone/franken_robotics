@@ -8,6 +8,8 @@ BD-114 estimates the pose of an IMU, its velocity, its bias and up to four plant
 
 `frob-control` implements the Right-Invariant Extended Kalman Filter on $SE_2(3)$ with $\chi^2$ Normalized Innovation Squared (NIS) foot-slip rejection (`iekf_se23.rs`), the Galois-Connection Actuator Safety Shield certifying `Proposed<TorqueCmd>` into `Checked<TorqueCmd>` via `frob-actuate` limits (`shield.rs`), deterministic Threshold Cart & Quadruped controllers (`synth.rs`, `cart_ctrl.rs`, `quad_ctrl.rs`), and warm-started log-domain Sinkhorn–Knopp Schrödinger-Bridge policy morphing (`schrodinger_morph.rs`, Lever M18).
 
+`baseline` (RC2-14) works a controller out from the mechanism alone: a linear-quadratic regulator for a robot balancing on one axle, path following for wheels, and stance forces with a trot for legs. The class follows from what touches the floor and what drives it, never from a name.
+
 ## Inputs
 
 - The model specifies gravity, IMU lever, sensor-card provenance, noise and bias walks, prior, contact capacity and slip parameters. `at_rest` obtains tilt from specific force and starts at zero position and yaw. The contact stream supplies stable identities, body levers, derivatives and encoder covariance after switch hysteresis. Wheel measurements supply body velocity, covariance and slip speed.
@@ -16,6 +18,8 @@ BD-114 estimates the pose of an IMU, its velocity, its bias and up to four plant
 - Biped replay takes contiguous IMU intervals and zero, one, or two loaded sole-centre positions in the IMU frame. The instrumented kitchen adapter derives those positions from encoder angles and the robot model. It uses simulated base poses only to check kinematics, derive specific force and supply the separate scoring stream.
 - Actuator electrical/thermal envelopes from `frob-actuate` and controller `Proposed<TorqueCmd>` outputs.
 - Source and target discrete policy distributions plus transport cost matrices and entropic regularization $\varepsilon > 0$ for log-domain Sinkhorn morphing.
+
+- `baseline` takes a `frob_core::mechanism::Mechanism`, its actuator inputs, the control period and delay, gravity, friction, and a `Plant` that advances the robot's simulation by one control period.
 
 ## Outputs
 
@@ -26,7 +30,11 @@ BD-114 estimates the pose of an IMU, its velocity, its bias and up to four plant
 - Sealed `Checked<TorqueCmd>` envelopes certified by `frob_core::m1_contracts::ShieldGate`.
 - Converged doubly-stochastic Schrödinger-Bridge transport plans (`MorphOutcome::Converged`) or fail-closed `MorphOutcome::CbfSafeStopFallback` when Sinkhorn iteration budget `K` is insufficient.
 
+- `baseline::pilot::synthesize` returns a class with its controller, or a reason and the mode that no rule here can hold. `run` returns the errors of a drive, and `limits` the largest lean, speed and slope it came back from.
+
 ## Invariants
+
+- One table of dimensionless weights serves every robot of a class. No design has weights of its own. The balance gains come from a discrete Riccati equation at the robot's control period, over a model measured on its own simulation.
 
 - For right error $\hat X X^{-1}$ the attitude-to-velocity block is $g^\wedge$. A common translation of position and feet, and a rotation about gravity, leave every observation unchanged. The observer retains all covariance cross terms under the adjoint. It corrects simultaneous contacts from one prior with one Joseph update and exponential. Touchdown adds a correlated landmark and liftoff takes a marginal. Slip inflates process and measurement variance together.
 - A trajectory gets one initial yaw and translation. The score removes this same gauge from the covariance using the propagated cross-covariance with the anchor. Only tilt and body velocity enter the terminal consistency test. Innovations may be pooled over time. Terminal errors may be pooled only over independent seeds.
@@ -74,6 +82,7 @@ The quaternion comparator and estimator scores are `Tested` on synthetic recordi
 
 ## Oracles
 
+- `crates/frob-verbs/tests/control_baseline.rs` drives the `baseline` controllers in the referee, which this crate may not link. It checks that names, step length, handedness and size change nothing, and carries the controls NC-2883, NC-2884 and NC-2885. `scripts/e2e/control_synth.sh` runs whole drives.
 - `tests/inekf.rs` checks KA-553 and KA-555 on 1,000 excited fixed-support windows and 50 independent 20-second trots. It also checks the D.7 rational Cayley recursion, finite differences, a batch least-squares update, 10,000 covariance transports and a two-lap wheel fixture. `scripts/e2e/reflex_inekf.sh` records measured thresholds and positive and adverse controls. Only the designated downstream gate owner can register GATE-REFLEX-03.
 - `tests/symmetry_parity.rs` compares the acquired screw and gear maps with a 15-coordinate coupled torso and point-foot step at stance. Both uniform-sign mutations must fail. The `symmetry::parity` doctest checks that a design mirror cannot become an SE(3) frame.
 - `tests/equivariance_in_law.rs` enumerates the two-latch conditional distribution, checks shared and independent Philox draws in 10,000 worlds and compares 64 paired slippery-strip worlds. The strip trial uses a planar body, four simultaneous diagonal contact blocks and a common straight-ahead command. Each foot sees the local world field. The control receives equal traction estimates at all four feet. The score integrates squared velocity error and yaw rate over one second. Neither this comparison nor the exact latch plant authorizes hardware commands.

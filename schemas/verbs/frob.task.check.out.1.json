@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.task.check.out/1",
+  "$comment": "The example is synthetic and makes no physical or release claim.",
+  "type": "object",
+  "required": [
+    "name",
+    "task_id",
+    "run_id",
+    "horizon_s",
+    "course",
+    "requirements",
+    "findings",
+    "document"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Of the whole file."
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Of what decides a run. Missions that differ only in their name or in their study share it, and so they share their runs."
+    },
+    "horizon_s": {
+      "type": "number"
+    },
+    "course": {
+      "enum": [
+        "stands",
+        "to-the-goal",
+        "path"
+      ],
+      "description": "What a robot with the controller auto does: it stays where it starts, goes straight on past the goal of the world, or follows the path of the mission."
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "channel",
+          "operator",
+          "comparator",
+          "threshold",
+          "scale",
+          "window_ticks",
+          "what"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The signal of the run that is judged."
+          },
+          "operator": {
+            "enum": [
+              "always",
+              "eventually"
+            ]
+          },
+          "comparator": {
+            "enum": [
+              "<=",
+              "<",
+              ">=",
+              ">"
+            ]
+          },
+          "threshold": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scale": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The distance from the threshold that counts as a margin of 1."
+          },
+          "window_ticks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Ticks of the clock of the mission, from its start."
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the signal measures."
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "field",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "judges-nothing",
+              "not-judged",
+              "cannot-run"
+            ],
+            "description": "judges-nothing: it comes out the same in every run. not-judged: nothing measures its signal yet. cannot-run: a run would refuse the file."
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "With any of them task check ends with exit code 2."
+    },
+    "document": {
+      "type": "object",
+      "description": "The mission in canonical form, with every default written out."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "name": "stand",
+      "task_id": "t:0000000000000000000000000000000000000000000000000000000000000000",
+      "run_id": "t:1111111111111111111111111111111111111111111111111111111111111111",
+      "horizon_s": 10,
+      "course": "stands",
+      "requirements": [
+        {
+          "channel": "body.moved",
+          "comparator": "<=",
+          "name": "still",
+          "operator": "always",
+          "scale": "0.02m",
+          "threshold": "0.02m",
+          "window_ticks": 500,
+          "what": "synthetic"
+        }
+      ],
+      "findings": [],
+      "document": {
+        "clock_den_hz": 1,
+        "clock_num_hz": 50,
+        "ends": "horizon",
+        "execution_authorized": false,
+        "hardware_safety_signoff": false,
+        "horizon_ticks": 500,
+        "name": "stand",
+        "requirements": [
+          {
+            "channel": "body.moved",
+            "comparator": "<=",
+            "name": "still",
+            "operator": "always",
+            "scale": "0.02m",
+            "threshold": "0.02m",
+            "window_ticks": 500
+          }
+        ],
+        "schema": "frob.task/1",
+        "sim_to_real_certified": false,
+        "world": {
+          "family": "flat",
+          "friction": "0.8"
+        }
+      }
+    }
+  ]
+}

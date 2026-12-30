@@ -2,6 +2,7 @@
 //! claiming another. File actuators and added servos take the same solo step.
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -12,8 +13,9 @@ use frob_core::streams::{SCENE_FIELD, key};
 
 use super::{
     ContactDim, LoadedRoboticsScene, Rational, RefereeRefusal, RefereeRefusalKind, RefereeScene,
-    SceneOptions, finite, scale_friction, upstream,
+    SceneOptions, SceneStep, finite, scale_friction, upstream,
 };
+use crate::motor::EnergyAccount;
 
 /// Maximum concurrency for this reference tier under E0.
 pub const MAX_WORKERS: usize =
@@ -120,6 +122,17 @@ impl Draw {
         self.mass
     }
 
+    /// The same draw with its friction multiplied once more, for a neighbour of a drawn world.
+    pub fn times_friction(self, times: f64) -> Result<Self, RefereeRefusal> {
+        let friction = self.friction * times;
+        finite("friction_scale", &[friction])?;
+        if friction <= 0.0 {
+            let reason = format!("a friction of {friction} times that of the file");
+            return Err(invalid("friction_scale", reason));
+        }
+        Ok(Self { friction, ..self })
+    }
+
     /// Rescale the file's materials *before* an optional floor is paired with them.
     /// Preserve each link's center of mass and radius of gyration.
     pub fn load(
@@ -182,16 +195,35 @@ impl Draw {
             *x += sample(self.address, "batch.velocity", component, self.velocity)?;
         }
         finite("velocity", &v)?;
-        world.reset_state(0.0, &q, &v).map_err(upstream)
+        world.reset_state(0.0, &q, &v).map_err(upstream)?;
+        scene.start_motors()
     }
 }
 
-/// One independent scene and the control held at every tick.
-pub struct BatchInput {
+/// What acts on the robot of one world, step by step.
+pub trait BatchControl: Send {
+    /// Decide from the scene as it is, and step it.
+    fn step(&mut self, scene: &mut RefereeScene, h: Rational) -> Result<SceneStep, RefereeRefusal>;
+
+    /// Called once after the last step of a world that completed.
+    fn end(&mut self, _scene: &mut RefereeScene) -> Result<(), RefereeRefusal> {
+        Ok(())
+    }
+}
+
+/// The same values at every tick.
+impl BatchControl for Vec<f64> {
+    fn step(&mut self, scene: &mut RefereeScene, h: Rational) -> Result<SceneStep, RefereeRefusal> {
+        scene.step(self, h)
+    }
+}
+
+/// One independent scene and what controls it.
+pub struct BatchInput<C = Vec<f64>> {
     pub design_id: String,
     pub address: WorldAddr,
     pub scene: RefereeScene,
-    pub control: Vec<f64>,
+    pub control: C,
 }
 
 /// A bad row remains part of the population. Bad ticks are one-based.
@@ -215,10 +247,12 @@ pub struct BatchRow {
     pub first_floor_friction: Option<f64>,
     pub initial_digest: String,
     pub terminal_digest: String,
+    /// What the motors did, if the robot has any.
+    pub energy: Option<EnergyAccount>,
 }
 
 impl BatchRow {
-    fn new(input: &BatchInput) -> Self {
+    fn new<C>(input: &BatchInput<C>) -> Self {
         let initial_digest = input.scene.state_digest();
         Self {
             design_id: input.design_id.clone(),
@@ -229,7 +263,13 @@ impl BatchRow {
             first_floor_friction: None,
             terminal_digest: initial_digest.clone(),
             initial_digest,
+            energy: None,
         }
+    }
+
+    fn close(&mut self, scene: &RefereeScene) {
+        self.terminal_digest = scene.state_digest();
+        self.energy = scene.energy_account().cloned();
     }
 
     fn active(&self) -> bool {
@@ -275,8 +315,10 @@ impl BatchRow {
 /// The two durations measure wall time with at least one worker in that phase.
 /// They can overlap when one worker loads while another steps.
 #[derive(Debug)]
-pub struct BatchRun {
+pub struct BatchRun<C = Vec<f64>> {
     pub rows: Vec<BatchRow>,
+    /// The control of each row's world after its last step.
+    pub controls: Vec<C>,
     pub loading: Duration,
     pub stepping: Duration,
 }
@@ -289,9 +331,10 @@ pub enum BatchError<E> {
     Referee(RefereeRefusal),
 }
 
-struct TimedRow {
+struct TimedRow<C> {
     index: usize,
     row: BatchRow,
+    control: C,
     loading: (Instant, Instant),
     stepping: (Instant, Instant),
 }
@@ -352,26 +395,26 @@ impl RefereeBatch {
 
     /// Return every admitted address in input order, even on cancellation.
     /// Only a loader or worker failure aborts the whole operation.
-    pub fn run<E: Send>(
+    pub fn run<E: Send, C: BatchControl>(
         self,
         h: Rational,
         ticks: u64,
-        load: impl Fn(usize) -> Result<BatchInput, E> + Sync,
+        load: impl Fn(usize) -> Result<BatchInput<C>, E> + Sync,
         cancelled: impl Fn() -> bool + Sync,
-    ) -> Result<BatchRun, BatchError<E>> {
+    ) -> Result<BatchRun<C>, BatchError<E>> {
         self.run_with_progress(h, ticks, load, cancelled, |_| {})
     }
 
     /// Like [`Self::run`], additionally reporting each loaded world's exact [`BatchRow::steps`]
     /// once after stepping finishes, before any sibling load error discards partial rows.
-    pub fn run_with_progress<E: Send>(
+    pub fn run_with_progress<E: Send, C: BatchControl>(
         self,
         h: Rational,
         ticks: u64,
-        load: impl Fn(usize) -> Result<BatchInput, E> + Sync,
+        load: impl Fn(usize) -> Result<BatchInput<C>, E> + Sync,
         cancelled: impl Fn() -> bool + Sync,
         on_world_steps: impl Fn(u64) + Sync,
-    ) -> Result<BatchRun, BatchError<E>> {
+    ) -> Result<BatchRun<C>, BatchError<E>> {
         if h.to_f64().is_none() {
             return Err(BatchError::Referee(RefereeRefusal::new(
                 RefereeRefusalKind::InvalidStep,
@@ -406,13 +449,15 @@ impl RefereeBatch {
                 let loaded = Instant::now();
                 let mut row = BatchRow::new(&input);
                 let stepping = Instant::now();
-                step_world(&mut input, &mut row, h, ticks, &cancelled);
+                let unseen = |_, _: &mut RefereeScene, _: &SceneStep| ControlFlow::Continue(());
+                step_world(&mut input, &mut row, h, ticks, &cancelled, unseen);
                 let stopped = Instant::now();
                 on_world_steps(row.steps);
-                row.terminal_digest = input.scene.state_digest();
+                row.close(&input.scene);
                 mine.push(TimedRow {
                     index,
                     row,
+                    control: input.control,
                     loading: (started, loaded),
                     stepping: (stepping, stopped),
                 });
@@ -460,28 +505,53 @@ impl RefereeBatch {
                 )));
             }
         }
+        let loading = busy_time(timed.iter().map(|r| r.loading).collect());
+        let stepping = busy_time(timed.iter().map(|r| r.stepping).collect());
+        let (rows, controls) = timed.into_iter().map(|r| (r.row, r.control)).unzip();
         Ok(BatchRun {
-            loading: busy_time(timed.iter().map(|r| r.loading).collect()),
-            stepping: busy_time(timed.iter().map(|r| r.stepping).collect()),
-            rows: timed.into_iter().map(|r| r.row).collect(),
+            rows,
+            controls,
+            loading,
+            stepping,
         })
     }
 }
 
-fn step_world(
-    input: &mut BatchInput,
+/// Runs one scene on this thread, exactly as a [`RefereeBatch`] would. `see` gets every step that went well, counted from
+/// 1, and ends the run early by breaking off. The scene stays with the caller.
+pub fn run_alone<C: BatchControl>(
+    input: &mut BatchInput<C>,
+    h: Rational,
+    ticks: u64,
+    cancelled: &(impl Fn() -> bool + ?Sized),
+    see: impl FnMut(u64, &mut RefereeScene, &SceneStep) -> ControlFlow<()>,
+) -> BatchRow {
+    let mut row = BatchRow::new(input);
+    step_world(input, &mut row, h, ticks, cancelled, see);
+    row.close(&input.scene);
+    row
+}
+
+fn step_world<C: BatchControl>(
+    input: &mut BatchInput<C>,
     row: &mut BatchRow,
     h: Rational,
     ticks: u64,
-    cancelled: &(impl Fn() -> bool + Sync),
+    cancelled: &(impl Fn() -> bool + ?Sized),
+    mut see: impl FnMut(u64, &mut RefereeScene, &SceneStep) -> ControlFlow<()>,
 ) {
     for tick in 1..=ticks {
         if cancelled() {
             row.status = BatchStatus::Cancelled;
             break;
         }
-        match input.scene.step(&input.control, h) {
-            Ok(report) => row.observe(&input.scene.scene, tick, report.contacts),
+        match input.control.step(&mut input.scene, h) {
+            Ok(report) => {
+                row.observe(&input.scene.scene, tick, report.contacts);
+                if row.active() && see(tick, &mut input.scene, &report).is_break() {
+                    break;
+                }
+            }
             Err(error)
                 if matches!(error.kind, RefereeRefusalKind::ContactPair { .. })
                     && frob_core::planted!(crate::planted::CATALOG, "nc-2874") =>
@@ -493,6 +563,11 @@ fn step_world(
         if !row.active() {
             break;
         }
+    }
+    if row.active()
+        && let Err(error) = input.control.end(&mut input.scene)
+    {
+        row.stop(ticks, error);
     }
 }
 

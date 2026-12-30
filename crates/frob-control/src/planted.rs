@@ -14,6 +14,9 @@ pub const CATALOG: Catalog = Catalog::new(
         "inekf-trust-slipping-contact",
         "inekf-drop-slipping-contact",
         "inekf-flip-gravity-skew",
+        "nc-2883",
+        "nc-2884",
+        "nc-2885",
     ],
     &[],
 );

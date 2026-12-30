@@ -27,12 +27,28 @@ pub fn blob_key(digest: &str) -> String {
     format!("sim.run/robot-blob/1/{digest}")
 }
 
+/// The key of the card files of a robot's motors. `digest` is the identity of those motors.
+#[must_use]
+pub fn cards_key(digest: &str) -> String {
+    format!("sim.run/motor-cards/1/{digest}")
+}
+
+/// The card files that a design names. The design knows only their names, so they are kept beside it.
+#[derive(Clone)]
+pub struct MotorCards {
+    pub digest: String,
+    /// An object with the text of each file under its name.
+    pub files: CanonicalBytes,
+}
+
 /// A self-contained design as admitted by the design loader. The canonical
 /// document itself binds the mesh paths to their digests. Neither a filesystem
 /// root nor a filename from the command line belongs in the retained source.
+#[derive(Clone)]
 pub struct RetainedDesign {
     pub document: CanonicalBytes,
     pub meshes: BTreeMap<String, Vec<u8>>,
+    pub cards: Option<MotorCards>,
 }
 
 pub struct SceneSource<'a> {
@@ -59,7 +75,10 @@ impl Canonical for SceneSource<'_> {
 }
 
 fn put_blob(txn: &mut Txn<'_>, bytes: &[u8]) -> Result<(), String> {
-    let key = blob_key(&hash_blob(bytes).to_hex());
+    put_once(txn, &blob_key(&hash_blob(bytes).to_hex()), bytes)
+}
+
+fn put_once(txn: &mut Txn<'_>, key: &str, bytes: &[u8]) -> Result<(), String> {
     match txn
         .get(TableId::Meta, key.as_bytes())
         .map_err(|e| e.to_string())?
@@ -79,6 +98,9 @@ impl SceneSource<'_> {
             put_blob(txn, source.document.as_bytes())?;
             for mesh in source.meshes.values() {
                 put_blob(txn, mesh)?;
+            }
+            if let Some(cards) = &source.cards {
+                put_once(txn, &cards_key(&cards.digest), cards.files.as_bytes())?;
             }
         }
         let row = to_canonical(self).map_err(|e| e.to_string())?;

@@ -8,12 +8,21 @@
       "candidate"
     ]
   },
-  "required": [
-    "baseline",
-    "candidate",
-    "task",
-    "worlds",
-    "run_seed"
+  "anyOf": [
+    {
+      "required": [
+        "baseline",
+        "candidate",
+        "task",
+        "worlds",
+        "run_seed"
+      ]
+    },
+    {
+      "required": [
+        "design"
+      ]
+    }
   ],
   "properties": {
     "baseline": {
@@ -40,7 +49,8 @@
         "rest",
         "run-up"
       ],
-      "default": "rest"
+      "default": "rest",
+      "x-frob-default-unless-present": "mission"
     },
     "worlds": {
       "type": "integer",
@@ -68,7 +78,46 @@
         "round-newton-impratio100-stiff",
         "round-pgs-noslip-stiff"
       ],
-      "description": "Contact settings to solve every world with, a profile of registries/contact_profiles.toml. Without it, the first profile of the registry's order that passes the lip laws the sill task needs. A profile that fails one of them is refused, naming the law and a profile that passes."
+      "description": "Contact settings to solve every world with, a profile of registries/contact_profiles.toml. Without it, the first profile of the registry's order that passes the laws that the task or the ground of the mission needs. A profile that fails one of them is refused, naming the law and a profile that passes."
+    },
+    "design": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 2,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "description": "Two designs or more (.fbot, MJCF or URDF), instead of baseline and candidate. Every design meets every world once, and the leader is tested against each of the others. What the ledger holds is not run again."
+    },
+    "workers": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 512,
+      "x-frob-operator-only": true,
+      "x-frob-delivery-only": true,
+      "description": "Threads that step cells, at most 8 on this tier. They never change a result."
+    },
+    "mission": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A .ftask file of frob task new, instead of a task. Every design runs in the same worlds, drawn from the ranges of the mission, and success is to meet all of its requirements."
+    },
+    "scene": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "description": "Refused. A mission states its world."
+    },
+    "controller": {
+      "type": "string",
+      "minLength": 1,
+      "description": "With a mission: auto, which is the default, or none. The sill task has its own."
     }
   },
   "additionalProperties": false,
@@ -80,6 +129,24 @@
       "worlds": 256,
       "run_seed": "1",
       "tier": "referee"
+    },
+    {
+      "design": [
+        "a.fbot",
+        "b.fbot",
+        "c.fbot"
+      ],
+      "task": "sill-crossing",
+      "worlds": 256,
+      "run_seed": "1"
+    },
+    {
+      "design": [
+        "a.fbot",
+        "b.fbot"
+      ],
+      "mission": "lip.ftask",
+      "worlds": 256
     }
   ]
 }

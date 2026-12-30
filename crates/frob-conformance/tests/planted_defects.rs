@@ -582,15 +582,18 @@ fn all_converted_crates_fail_release_build_with_planted_and_load_catalogs() {
     let converted_crates = [
         ("frob-actuate", 1usize),
         ("frob-algebra", 24),
-        ("frob-arena", 22),
+        ("frob-analyze", 2),
+        ("frob-arena", 27),
         ("frob-cert", 6),
         ("frob-conformance", 64),
+        ("frob-control", 8),
         ("frob-core", 12),
         ("frob-design", 4),
         ("frob-kir", 16),
         ("frob-lie", 28),
-        ("frob-scene", 4),
-        ("frob-verbs", 6),
+        ("frob-scene", 6),
+        ("frob-spec", 3),
+        ("frob-verbs", 7),
         ("frob-worldmodel", 1),
     ];
 

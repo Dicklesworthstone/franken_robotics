@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.control.synth.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "design"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "design"
+  ],
+  "properties": {
+    "design": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .fbot, MJCF or URDF path."
+    },
+    "tier": {
+      "enum": [
+        "referee"
+      ],
+      "default": "referee"
+    },
+    "limits": {
+      "enum": [
+        "search",
+        "skip"
+      ],
+      "default": "search",
+      "description": "search finds the largest tilt, speed and slope from which the robot still arrives. skip leaves it at one drive ahead."
+    },
+    "require": {
+      "type": "boolean",
+      "default": false,
+      "description": "Refuse with FROB-REF-421 when no rule covers the robot, instead of answering not-synthesizable."
+    },
+    "contact_profile": {
+      "enum": [
+        "mjcf-silent",
+        "round-newton",
+        "round-newton-impratio100",
+        "round-pgs-noslip",
+        "round-newton-impratio100-stiff",
+        "round-pgs-noslip-stiff"
+      ],
+      "description": "Contact settings to solve with, a profile of registries/contact_profiles.toml. Without it, the registry's default."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "design": "cart.fbot"
+    }
+  ]
+}

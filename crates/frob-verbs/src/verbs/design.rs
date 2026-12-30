@@ -1,5 +1,7 @@
 //! RC2-10 file verbs. The CLI and MCP share exactly this handler table.
 #![allow(clippy::result_large_err)]
+#[path = "design/check.rs"]
+mod check;
 #[path = "design/files.rs"]
 mod files;
 
@@ -13,6 +15,8 @@ use crate::{
     operator::argument_fields,
 };
 #[cfg(feature = "referee")]
+pub(super) use check::real;
+#[cfg(feature = "referee")]
 pub(super) use files::{External, retained, supplied};
 pub(super) use files::{Opened, open};
 use frob_core::{
@@ -24,7 +28,10 @@ use frob_core::{
 };
 use frob_design::{
     Design, DesignError, Family,
-    document::{Change, Geometry, Kind, LEG_SERVO_KP, LEG_SERVO_KV, Measures, svg},
+    document::{
+        Change, Geometry, Kind, LEG_SERVO_KP, LEG_SERVO_KV, Measures, WHEEL_ROTOR_KG_M2_PER_N_M,
+        WHEEL_SERVO_FULL_TORQUE_RAD_S, svg,
+    },
 };
 use std::{path::Path, sync::Arc, time::Instant};
 
@@ -37,6 +44,7 @@ pub(super) fn register(table: &mut HandlerTable) {
     table.register("design.edit", Arc::new(FnHandler(execute)));
     table.register("design.diff", Arc::new(FnHandler(execute)));
     table.register("design.import", Arc::new(FnHandler(execute)));
+    table.register("design.check", Arc::new(FnHandler(execute)));
     table.register("design.view", Arc::new(FnHandler(execute)));
 }
 
@@ -129,6 +137,17 @@ fn templates() -> Tree {
                     ("torque_limit_nm", Tree::Null),
                 ]),
             ));
+        } else {
+            row.push((
+                "speed_servo".into(),
+                obj([
+                    (
+                        "full_torque_error_rad_s",
+                        number(WHEEL_SERVO_FULL_TORQUE_RAD_S),
+                    ),
+                    ("rotor_kg_m2_per_n_m", number(WHEEL_ROTOR_KG_M2_PER_N_M)),
+                ]),
+            ));
         }
         Tree::Obj(row)
     });
@@ -136,22 +155,22 @@ fn templates() -> Tree {
 }
 
 fn assignments(req: &ResolvedRequest) -> Result<Vec<(String, String)>> {
+    let set = req.args.get("set").and_then(Tree::as_array);
+    pairs(set.unwrap_or_default())
+}
+
+fn pairs(set: &[Tree]) -> Result<Vec<(String, String)>> {
     let mut result: Vec<(String, String)> = Vec::new();
-    for arg in req
-        .args
-        .get("set")
-        .and_then(Tree::as_array)
-        .unwrap_or_default()
-    {
+    for arg in set {
         let s = arg
             .as_str()
             .ok_or_else(|| bad("set", "non-text", "field=value"))?;
         if let Some((k, v)) = s.split_once('=') {
             result.push((k.into(), v.into()));
         } else if let Some((key, last)) = result.last_mut()
-            && key == "sensors"
+            && matches!(key.as_str(), "sensors" | "motor_card")
         {
-            // The CLI also accepts comma-separated array values.
+            // The CLI also accepts comma-separated array values, so that it parts the lists of these two fields.
             last.push(',');
             last.push_str(s);
         } else {
@@ -274,6 +293,10 @@ fn answer(req: &ResolvedRequest, root: &Path) -> Result<Tree> {
             Design::new(Family::parse(arg("template")?).map_err(refuse)?).map_err(refuse)?,
         ),
         "design.edit" => read("design")?,
+        "design.check" => {
+            let task = req.args.get("mission").and_then(Tree::as_str);
+            return check::check(root, arg("design")?, &read("design")?, task);
+        }
         "design.diff" => return compare(read("baseline")?, read("candidate")?),
         "design.import" => {
             let imported = read("source")?;
@@ -358,12 +381,18 @@ fn execute(
     cx.checkpoint().map_err(unmapped)?;
     let body = answer(req, Path::new("."))?;
     let digest = hash_blob(body.to_canonical().map_err(unmapped)?.as_bytes());
+    // The check computes in floating point, everything else here in exact decimals.
+    let checked = req.verb == "design.check";
     let product = ClaimProduct::estimated(
         ClaimKind::DesignComparison,
         InputRef::new(digest, "/result"),
         Scope::default(),
         TierMeet::Static,
-        DetClass::D0Exact,
+        if checked {
+            DetClass::D2PerBackend
+        } else {
+            DetClass::D0Exact
+        },
         RealityScope::NoClaim,
         FlagSet::new(),
     );
@@ -371,11 +400,48 @@ fn execute(
         EvidenceBlock::from_claim_product(&product, &format!("m:{digest}")).map_err(unmapped)?;
     let mut cost = Cost::ZERO;
     cost.wall_ms = started.elapsed().as_millis() as u64;
-    Envelope::completed(
+    let findings = body.get("findings").and_then(Tree::as_array);
+    let finish = if checked && findings.is_some_and(|f| !f.is_empty()) {
+        Envelope::completed_with_findings
+    } else {
+        Envelope::completed
+    };
+    finish(
         &req.verb,
         JsonBody::from_term(&body).map_err(unmapped)?,
         evidence,
         cost,
     )
     .map_err(unmapped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_that_the_command_line_parted_is_one_value_again() {
+        let read = |raw: &str| {
+            let set: Vec<Tree> = raw.split(',').map(text).collect();
+            pairs(&set).map_err(|fault| match fault {
+                HandlerFault::Refused { code, .. } => code,
+                HandlerFault::Unmapped(why) => why,
+            })
+        };
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(
+            read("motor_card=front_left:hub-motor,front_right:hub-motor,battery=li-ion-24v"),
+            Ok(vec![
+                pair("motor_card", "front_left:hub-motor,front_right:hub-motor"),
+                pair("battery", "li-ion-24v"),
+            ])
+        );
+        assert_eq!(
+            read("sensors=imu,encoder"),
+            Ok(vec![pair("sensors", "imu,encoder")])
+        );
+        // Every other field has one value.
+        assert_eq!(read("track=80mm,90mm"), Err("FROB-REF-802".to_owned()));
+        assert_eq!(read("hub-motor"), Err("FROB-REF-802".to_owned()));
+    }
 }

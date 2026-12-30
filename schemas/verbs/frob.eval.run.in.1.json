@@ -2,16 +2,167 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.eval.run.in/1",
   "type": "object",
-  "x-frob-cli": {"positional": ["design"]},
-  "required": ["design", "controller", "task", "worlds", "run_seed"],
+  "x-frob-cli": {
+    "positional": [
+      "design"
+    ]
+  },
+  "anyOf": [
+    {
+      "required": [
+        "design",
+        "controller",
+        "task",
+        "worlds",
+        "run_seed"
+      ]
+    },
+    {
+      "required": [
+        "cells"
+      ]
+    },
+    {
+      "required": [
+        "design",
+        "mission"
+      ]
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "contact_profile"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "mission"
+            ]
+          },
+          {
+            "required": [
+              "cells"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "verify"
+        ],
+        "properties": {
+          "verify": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "mission"
+            ]
+          },
+          {
+            "required": [
+              "cells"
+            ]
+          }
+        ]
+      }
+    }
+  ],
   "properties": {
-    "design": {"type": "string", "minLength": 1},
-    "task": {"type": "string", "minLength": 1},
-    "controller": {"type": "string", "minLength": 1},
-    "tier": {"enum": ["referee"], "default": "referee"},
-    "worlds": {"type": "integer", "x-frob-int-type": "int53", "minimum": 1, "maximum": 10000},
-    "run_seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str"}
+    "design": {
+      "type": "string",
+      "minLength": 1
+    },
+    "task": {
+      "type": "string",
+      "minLength": 1
+    },
+    "controller": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A fixture for a task. On a mission auto, which is the default, or none."
+    },
+    "tier": {
+      "enum": [
+        "referee"
+      ],
+      "default": "referee"
+    },
+    "worlds": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 10000,
+      "description": "Worlds 0 up to this number of the seed. A mission that says how many worlds its study has needs none here."
+    },
+    "run_seed": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "x-frob-int-type": "u64str"
+    },
+    "cells": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A plan: a workspace-relative .jsonl file. Each line is an object with a design and, where they are not the defaults, scene, controller (auto), hold, task, mission, start, seconds, run_seed, world, worlds, episode, contact_profile and half_step; or a whole address as run show prints it. None of the other options can stand beside it but workers."
+    },
+    "workers": {
+      "type": "integer",
+      "x-frob-int-type": "int53",
+      "minimum": 1,
+      "maximum": 512,
+      "x-frob-operator-only": true,
+      "x-frob-delivery-only": true,
+      "description": "Threads that step cells, at most 8 on this tier. They never change a result."
+    },
+    "mission": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A .ftask file of frob task new. The design, a robot file, runs in every world that is drawn from the ranges of the mission. Leave out task, which it replaces."
+    },
+    "contact_profile": {
+      "enum": [
+        "mjcf-silent",
+        "round-newton",
+        "round-newton-impratio100",
+        "round-pgs-noslip",
+        "round-newton-impratio100-stiff",
+        "round-pgs-noslip-stiff"
+      ],
+      "description": "With a mission: contact settings to solve every world with, a profile of registries/contact_profiles.toml. Without it, the first profile that passes the laws which the ground of the mission needs. A profile that fails one of them is refused, naming the law and a profile that passes."
+    },
+    "verify": {
+      "type": "boolean",
+      "description": "Run every cell once more, those from the ledger too, and compare all bits. If all agree, the evidence class of the answer is tested instead of estimated. Every cell needs a mission. Both rounds have to fit into the hour of a request and into its budget, and the second starts anew each time."
+    }
   },
   "additionalProperties": false,
-  "examples": [{"design": "two-latch", "task": "two-latch", "controller": "fixture:latch-in-law", "worlds": 256, "run_seed": "1", "tier": "referee"}]
+  "examples": [
+    {
+      "design": "two-latch",
+      "task": "two-latch",
+      "controller": "fixture:latch-in-law",
+      "worlds": 256,
+      "run_seed": "1",
+      "tier": "referee"
+    },
+    {
+      "cells": "plan.jsonl",
+      "workers": 4
+    },
+    {
+      "design": "cart.fbot",
+      "mission": "lip.ftask",
+      "worlds": 64
+    }
+  ]
 }

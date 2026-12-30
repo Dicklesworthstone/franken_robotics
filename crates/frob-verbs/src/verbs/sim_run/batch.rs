@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use frob_chronicle::m0;
@@ -13,6 +13,7 @@ use frob_core::addr::WorldAddr;
 use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::INT53_MAX;
 use frob_core::stack::BUILT_UNDER;
+use frob_fsim::motor::MotorStart;
 use frob_fsim::referee::batch::{
     BatchError, BatchInput, BatchRow, BatchStatus, Draw, Randomization, RefereeBatch,
 };
@@ -26,12 +27,13 @@ use super::referee::{
     Begun, Produced, RunIdentity, bad_input, begin, finish_outcome, foundation_pin, peek_existing,
     reduced, steps_of,
 };
-use super::scene;
+use super::scene::{self, Floor, motors};
 use super::stack_guard::{num, object, stack_identity_tree, text, unmapped};
 use super::{DESIGNS, HandlerFault, is_robot_file, unavailable};
 use crate::dispatch::{DispatchCx, HandlerContext, Preflight, ResolvedRequest};
 use crate::envelope::{Envelope, RefusalFields, Tree};
 use crate::envelope_meter::local::checked_batch_workers;
+use crate::handlers::control::auto::{AUTO, Baseline, Control};
 use crate::handlers::documents;
 
 struct Model {
@@ -39,6 +41,10 @@ struct Model {
     id: String,
     body: scene::RobotInput,
     g1: bool,
+    /// One controller, made for the design as it is written, drives it in every world.
+    baseline: Option<Arc<Baseline>>,
+    /// Contact priority of the floor under it.
+    priority: Option<i32>,
 }
 
 impl Model {
@@ -57,21 +63,36 @@ impl Model {
             id: body.model_id.clone(),
             body,
             g1: robot == Some(SceneRobot::G1),
+            baseline: None,
+            priority: None,
         })
+    }
+
+    fn options(profile: &ProfileRow) -> SceneOptions {
+        SceneOptions {
+            profile: profile.profile.clone(),
+            ..SceneOptions::default()
+        }
     }
 
     fn load(
         &self,
-        floor: Option<f64>,
+        floor: Option<&Floor>,
         hold: Option<&str>,
         draw: Draw,
         profile: &ProfileRow,
     ) -> Result<scene::Prepared, HandlerFault> {
-        let options = SceneOptions {
-            profile: profile.profile.clone(),
-            ..SceneOptions::default()
+        let options = Self::options(profile);
+        let mut prepared = match self.baseline {
+            Some(_) => self.body.standing(floor, &options, Some(draw))?,
+            None => {
+                let body = &self.body;
+                body.prepare_draw(floor, hold, &options, Some(draw))?
+            }
         };
-        self.body.prepare_draw(floor, hold, &options, Some(draw))
+        self.body
+            .power(&mut prepared.scene, MotorStart::default())?;
+        Ok(prepared)
     }
 }
 
@@ -83,7 +104,7 @@ fn interval(v: [f64; 2]) -> Tree {
     Tree::Arr(v.into_iter().map(num).collect())
 }
 
-fn settings(r: Randomization) -> Tree {
+pub(in crate::handlers) fn settings(r: Randomization) -> Tree {
     object([
         ("friction_scale", interval(r.friction_scale)),
         ("mass_scale", interval(r.mass_scale)),
@@ -93,7 +114,10 @@ fn settings(r: Randomization) -> Tree {
 
 /// The batch accepts only the randomization subset of frob.task/1. In particular
 /// it must never accept and silently discard another task's success conditions.
-fn read_task(root: &Path, task: Option<&str>) -> Result<(Randomization, Tree), HandlerFault> {
+pub(in crate::handlers) fn read_task(
+    root: &Path,
+    task: Option<&str>,
+) -> Result<(Randomization, Tree), HandlerFault> {
     let Some(path) = task else {
         return Ok((Randomization::default(), Tree::Null));
     };
@@ -104,7 +128,10 @@ fn read_task(root: &Path, task: Option<&str>) -> Result<(Randomization, Tree), H
     parse_task(path, file.as_bytes())
 }
 
-fn parse_task(path: &str, file: &[u8]) -> Result<(Randomization, Tree), HandlerFault> {
+pub(in crate::handlers) fn parse_task(
+    path: &str,
+    file: &[u8],
+) -> Result<(Randomization, Tree), HandlerFault> {
     let expected = "frob.task/1, the three false authorization flags and a randomization block";
     let invalid = |why: &str| bad_input("task", why, expected);
     let doc = Tree::parse(file).map_err(|e| invalid(&e.message))?;
@@ -166,7 +193,7 @@ struct Plan {
     first: u32,
     per: u32,
     workers: usize,
-    floor: Option<f64>,
+    floor: Option<Floor>,
     hold: Option<String>,
     ranges: Randomization,
     profile: &'static ProfileRow,
@@ -218,7 +245,7 @@ fn command(
     if let Some(world) = args.get("world_addr").and_then(Tree::as_int53) {
         argv.extend([text("--world-addr"), text(world)]);
     }
-    for key in ["task", "scene", "hold"] {
+    for key in ["task", "scene", "hold", "controller"] {
         if let Some(value) = args.get(key).and_then(Tree::as_str) {
             argv.extend([text(format!("--{key}")), text(value)]);
         }
@@ -296,8 +323,15 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
     }
     let workers = checked_batch_workers(args, !ledger.exists())
         .map_err(|r| super::refused("FROB-REF-761", RefusalFields::of(&r)))?;
-    let floor = string("scene").map(scene::floor_friction).transpose()?;
+    let floor = string("scene")
+        .map(|scene| Floor::named(root, scene))
+        .transpose()?;
     let hold = string("hold").map(str::to_owned);
+    let auto = string("controller") == Some(AUTO);
+    if auto && let Some(hold) = &hold {
+        return Err(bad_input("hold", hold, scene::NO_HOLD));
+    }
+    let floor = floor.or(auto.then_some(Floor::Level(scene::FLOOR_FRICTION)));
     let (ranges, task_id) = read_task(root, string("task"))?;
     let mut ids = BTreeSet::new();
     let mut models = Vec::new();
@@ -306,7 +340,7 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
         .draw(WorldAddr::recorded(seed, first, 0))
         .map_err(unmapped)?;
     for name in names {
-        let model = Model::read(root, name, floor.is_some())?;
+        let mut model = Model::read(root, name, floor.is_some())?;
         if !ids.insert(model.id.clone()) {
             return Err(bad_input(
                 "designs",
@@ -314,7 +348,12 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
                 "distinct robot contents and import formats",
             ));
         }
-        let prepared = model.load(floor, hold.as_deref(), initial, selected)?;
+        if auto && let Some(floor) = &floor {
+            let options = Model::options(selected);
+            model.baseline = Some(Baseline::new(&model.body, floor, &options)?);
+        }
+        let prepared = model.load(floor.as_ref(), hold.as_deref(), initial, selected)?;
+        model.priority = prepared.ground.map(|(_, _, priority)| priority);
         if prepared.scene.facts().links == 0 {
             return Err(bad_input("design", name, "a robot with a moving link"));
         }
@@ -323,10 +362,20 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
                 "batch scene disagrees with the selected contact profile",
             ));
         }
-        descriptors.push(object([
-            ("design_id", text(&model.id)),
-            ("catalog_g1", Tree::Bool(model.g1)),
-        ]));
+        let mut descriptor = vec![
+            ("design_id".to_owned(), text(&model.id)),
+            ("catalog_g1".to_owned(), Tree::Bool(model.g1)),
+        ];
+        // Batches without a controller keep the identity they had before there were controllers.
+        if let Some(baseline) = &model.baseline {
+            let (id, course) = baseline.identity();
+            let controller = object([("id", text(id)), ("course", text(course))]);
+            descriptor.push(("controller".to_owned(), controller));
+        }
+        if let Some(cards) = &model.body.motors {
+            descriptor.push(("motors".to_owned(), text(cards.digest())));
+        }
+        descriptors.push(Tree::Obj(descriptor));
         models.push(model);
     }
     let argv = command(args, &models, per, seed, seconds, &profile.name);
@@ -353,7 +402,7 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
     let mutation = frob_core::planted::active_spec().map_or(Tree::Null, text);
     #[cfg(not(feature = "planted"))]
     let mutation = Tree::Null;
-    let manifest = object([
+    let mut manifest = object([
         ("schema", text("frob.cpu-batch/1")),
         ("tier", text("batch-cpu")),
         ("designs", Tree::Arr(descriptors)),
@@ -367,7 +416,10 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
         ("hold", hold.as_ref().map_or(Tree::Null, text)),
         ("servo_full_effort_at", num(SERVO_FULL_EFFORT_AT)),
         ("servo_damping_time_s", num(SERVO_DAMPING_TIME_S)),
-        ("floor", floor.map_or(Tree::Null, num)),
+        (
+            "floor",
+            floor.as_ref().map_or(Tree::Null, |f| num(f.friction())),
+        ),
         ("floor_priority", num(FLOOR_PRIORITY)),
         ("seed", text(seed)),
         ("first_world", num(first)),
@@ -381,6 +433,9 @@ fn plan(args: &Tree, root: &Path, ledger: &Path) -> Result<Plan, HandlerFault> {
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
+    if let (Tree::Obj(members), Some(Floor::World(terrain))) = (&mut manifest, &floor) {
+        members.push(("world".to_owned(), text(terrain.recipe())));
+    }
     let run_digest = digest(&manifest)?;
     Ok(Plan {
         models,
@@ -422,7 +477,7 @@ pub(super) fn prepare(
     })))
 }
 
-fn host_load_one_minute() -> Option<f64> {
+pub(in crate::handlers) fn host_load_one_minute() -> Option<f64> {
     #[cfg(target_os = "macos")]
     let raw = {
         let out = std::process::Command::new("/usr/sbin/sysctl")
@@ -465,19 +520,29 @@ fn load_input(
     plan: &Plan,
     index: usize,
     (address, draw): (WorldAddr, Draw),
-) -> Result<BatchInput, HandlerFault> {
+) -> Result<BatchInput<Control>, HandlerFault> {
     let model = &plan.models[index / plan.per as usize];
-    let prepared = model.load(plan.floor, plan.hold.as_deref(), draw, plan.profile)?;
-    let mut control = prepared.control;
+    let floor = plan.floor.as_ref();
+    let mut prepared = model.load(floor, plan.hold.as_deref(), draw, plan.profile)?;
+    let mut control = Control::new(
+        &mut prepared.scene,
+        prepared.control,
+        model.baseline.as_ref(),
+        plan.ticks as f64,
+    )
+    .map_err(|r| scene::fault("design", &r))?;
     if plan.bad_control == Some(index) {
-        let first = control.first_mut().ok_or_else(|| {
+        let first = match &mut control {
+            Control::Constant(values) => values.first_mut(),
+            Control::Auto(_) => None,
+        };
+        *first.ok_or_else(|| {
             bad_input(
                 "FROB_BATCH_NONFINITE_AT",
-                "empty control",
-                "a scene with an actuator",
+                "no constant input",
+                "a scene with an actuator and without a controller",
             )
-        })?;
-        *first = f64::NAN;
+        })? = f64::NAN;
     }
     Ok(BatchInput {
         design_id: model.id.clone(),
@@ -487,7 +552,7 @@ fn load_input(
     })
 }
 
-fn world_answer(row: &BatchRow, draw: Draw) -> Tree {
+fn world_answer(row: &BatchRow, draw: Draw, drive: Option<Tree>) -> Tree {
     let (status, bad_tick, reason, refusal) = match &row.status {
         BatchStatus::Completed => ("completed", Tree::Null, Tree::Null, Tree::Null),
         BatchStatus::Cancelled => ("cancelled", Tree::Null, Tree::Null, Tree::Null),
@@ -525,7 +590,7 @@ fn world_answer(row: &BatchRow, draw: Draw) -> Tree {
             )
         }
     };
-    object([
+    let mut answer = object([
         ("design_id", text(&row.design_id)),
         ("seed", text(row.address.run_seed)),
         ("world", num(row.address.world)),
@@ -552,7 +617,14 @@ fn world_answer(row: &BatchRow, draw: Draw) -> Tree {
                 Tree::Null
             },
         ),
-    ])
+    ]);
+    if let (Tree::Obj(members), Some(drive)) = (&mut answer, drive) {
+        members.push(("drive".to_owned(), drive));
+    }
+    if let (Tree::Obj(members), Some(account)) = (&mut answer, &row.energy) {
+        members.push(("motors".to_owned(), motors::summary(account)));
+    }
+    answer
 }
 
 fn chunk(index: usize, steps: u64, answer: &Tree) -> Result<Tree, HandlerFault> {
@@ -615,6 +687,8 @@ pub(super) fn verify_replay(args: &Tree, result: &Tree) -> Result<(), HandlerFau
     {
         return Err(invalid());
     }
+    let auto = args.get("controller").and_then(Tree::as_str) == Some(AUTO);
+    let mut fell = 0_usize;
     let states = ["completed", "quarantined", "refused", "cancelled"];
     let mut totals = [0_usize; 4];
     let mut steps = 0_u64;
@@ -644,6 +718,14 @@ pub(super) fn verify_replay(args: &Tree, result: &Tree) -> Result<(), HandlerFau
             .position(|s| *s == status)
             .ok_or_else(invalid)?;
         totals[bucket] += 1;
+        let drive = row.get("drive").map(|d| d.get("fell"));
+        if drive.is_some() != auto
+            || model.get("controller").is_some() != auto
+            || row.get("motors").is_some() != model.get("motors").is_some()
+        {
+            return Err(invalid());
+        }
+        fell += usize::from(drive == Some(Some(&Tree::Bool(true))));
         steps = steps.checked_add(n).ok_or_else(invalid)?;
         // Members come back from the store in canonical order.
         if !part.same_value(&chunk(i, n, row)?) {
@@ -655,6 +737,7 @@ pub(super) fn verify_replay(args: &Tree, result: &Tree) -> Result<(), HandlerFau
             .iter()
             .zip(totals)
             .any(|(k, v)| batch.get(k) != Some(&num(v)))
+        || batch.get("fell") != auto.then(|| num(fell)).as_ref()
     {
         return Err(invalid());
     }
@@ -683,7 +766,7 @@ fn finish_with_guard(
     req: &ResolvedRequest,
     plan: &Plan,
     before_load: impl Fn(usize) + Sync,
-    load: impl Fn(usize, (WorldAddr, Draw)) -> Result<BatchInput, HandlerFault> + Sync,
+    load: impl Fn(usize, (WorldAddr, Draw)) -> Result<BatchInput<Control>, HandlerFault> + Sync,
 ) -> Result<Envelope, HandlerFault> {
     let run = plan.run_identity();
     let mut record = match begin(cx, req, &plan.ledger, &run)? {
@@ -756,7 +839,7 @@ fn finish_with_guard(
     let load = load_avg;
     let elapsed = wall.elapsed().as_secs_f64();
     let stepping = measured.stepping.as_secs_f64();
-    let rows = measured.rows;
+    let (rows, controls) = (measured.rows, measured.controls);
     if rows.len() != draws.len() || rows.is_empty() {
         return Err(unmapped(
             "batch returned a different population than it admitted",
@@ -769,10 +852,12 @@ fn finish_with_guard(
     let mut quarantined = 0_usize;
     let mut refused = 0_usize;
     let mut cancelled = 0_usize;
+    let mut fell = 0_usize;
     let mut answers = Vec::new();
     let mut episodes = Vec::new();
     let mut chunks = Vec::new();
-    for (i, (row, (address, draw))) in rows.iter().zip(draws).enumerate() {
+    let driven = rows.iter().zip(&controls);
+    for (i, ((row, control), (address, draw))) in driven.zip(draws).enumerate() {
         if row.address != address || row.design_id != plan.models[i / plan.per as usize].id {
             return Err(unmapped("batch reordered the requested design or address"));
         }
@@ -784,12 +869,16 @@ fn finish_with_guard(
             BatchStatus::Quarantined { .. } => quarantined += 1,
             BatchStatus::Cancelled => cancelled += 1,
         }
-        let answer = world_answer(row, draw);
+        let drive = control.drive().map(|(drive, down)| {
+            fell += usize::from(down);
+            drive
+        });
+        let answer = world_answer(row, draw, drive);
         let key = format!(
             "{run_id}/{}/{}/{}",
             row.design_id, row.address.world, row.address.episode
         );
-        let episode = object([
+        let mut episode = object([
             ("run_id", text(&run_id)),
             ("model_id", text(&row.design_id)),
             ("world", num(row.address.world)),
@@ -797,10 +886,12 @@ fn finish_with_guard(
             ("seed", text(row.address.run_seed)),
             ("stack", stack_identity_tree(&run.stack)),
             ("result", answer.clone()),
-        ])
-        .to_canonical()
-        .map_err(unmapped)?;
-        episodes.push((key, episode));
+        ]);
+        // The answer has the short form of it.
+        if let (Tree::Obj(members), Some(account)) = (&mut episode, &row.energy) {
+            members.push(("motors".to_owned(), motors::tree(account, true)));
+        }
+        episodes.push((key, episode.to_canonical().map_err(unmapped)?));
         // One chunk per addressed world. Include the terminal status in the
         // comparison digest so a missing solve cannot reproduce a success.
         chunks.push(chunk(i, row.steps, &answer)?);
@@ -831,10 +922,28 @@ fn finish_with_guard(
     let designs = plan
         .models
         .iter()
-        .map(|m| object([("design", text(&m.name)), ("design_id", text(&m.id))]))
+        .map(|m| {
+            let mut design = vec![
+                ("design".to_owned(), text(&m.name)),
+                ("design_id".to_owned(), text(&m.id)),
+            ];
+            if let Some(baseline) = &m.baseline {
+                design.push(("controller".to_owned(), baseline.describe()));
+            }
+            if let Some(cards) = &m.body.motors {
+                let motors = Tree::Obj(motors::described(cards));
+                design.push(("motors".to_owned(), motors));
+            }
+            if let (Some(Floor::World(_)), Some(note)) =
+                (&plan.floor, m.priority.and_then(scene::raised))
+            {
+                design.push(("priority_raised".to_owned(), text(note)));
+            }
+            Tree::Obj(design)
+        })
         .collect();
     let rate = (stepping > 0.0).then(|| num(steps as f64 / stepping));
-    let batch = object([
+    let mut batch = object([
         ("designs", Tree::Arr(designs)),
         ("population", num(population)),
         ("completed", num(completed)),
@@ -866,6 +975,14 @@ fn finish_with_guard(
         ),
         ("rows", Tree::Arr(answers)),
     ]);
+    if let Tree::Obj(members) = &mut batch {
+        if plan.models.iter().any(|m| m.baseline.is_some()) {
+            members.push(("fell".to_owned(), num(fell)));
+        }
+        if let Some(Floor::World(terrain)) = &plan.floor {
+            members.push(("world".to_owned(), Tree::Obj(terrain.describe())));
+        }
+    }
     let produced = Produced {
         source: None,
         trace,
@@ -967,7 +1084,7 @@ mod tests {
         for (row, (_, draw)) in rows.iter().zip(draws) {
             assert_eq!(row.design_id, original.id);
             let mut solo = original
-                .load(first.floor, None, draw, first.profile)
+                .load(first.floor.as_ref(), None, draw, first.profile)
                 .unwrap();
             assert_eq!(row.initial_digest, solo.scene.state_digest());
             for _ in 0..first.ticks {
@@ -1001,6 +1118,197 @@ mod tests {
             (&*fields.observed, &*fields.required, &*fields.unit),
             ("65537", "at most 65536", "bodies")
         );
+    }
+
+    #[test]
+    fn one_controller_drives_its_design_in_every_world_whoever_steps_it() {
+        use frob_design::{Design, Family};
+        use std::fs;
+        let trace = m0::new_trace(m0::unix_ms()).unwrap();
+        let root = std::env::temp_dir().join(format!("frob-batch-auto-{trace}"));
+        fs::create_dir(&root).unwrap();
+        let design = Design::new(Family::Balancer).unwrap();
+        fs::write(
+            root.join("two.fbot"),
+            design.canonical_bytes().unwrap().as_bytes(),
+        )
+        .unwrap();
+        let task = TASK
+            .replace("[1,1]", "[0.8,1.2]")
+            .replace("[0.25,0.75]", "[0.5,1]")
+            .replace(
+                r#""randomization":{"#,
+                r#""randomization":{"velocity_delta":[-0.05,0.05],"#,
+            );
+        fs::write(root.join("draws.ftask"), task).unwrap();
+        let args = |more: &str| {
+            let text = format!(
+                r#"{{"tier":"batch-cpu","design":"two.fbot","worlds":3,"seed":"7","seconds":"1","controller":"auto","task":"draws.ftask"{more}}}"#
+            );
+            Tree::parse(text.as_bytes()).unwrap()
+        };
+        let ledger = root.join("test.db");
+        let ran = |workers: usize| {
+            let plan = plan(&args(&format!(r#","workers":{workers}"#)), &root, &ledger).unwrap();
+            assert_eq!(plan.floor, Some(Floor::Level(scene::FLOOR_FRICTION)));
+            let draws = draws(&plan).unwrap();
+            let run = RefereeBatch::new(draws.len(), plan.workers)
+                .unwrap()
+                .run(
+                    plan.h,
+                    plan.ticks,
+                    |i| load_input(&plan, i, draws[i]),
+                    || false,
+                )
+                .unwrap();
+            let drives = run.controls.iter().map(|c| c.drive().unwrap());
+            let answers: Vec<_> = run
+                .rows
+                .iter()
+                .zip(draws.iter())
+                .zip(drives)
+                .map(|((row, (_, draw)), (drive, fell))| {
+                    assert_eq!(row.status, BatchStatus::Completed);
+                    assert!(!fell, "world {} fell: {drive:?}", row.address.world);
+                    world_answer(row, *draw, Some(drive))
+                })
+                .collect();
+            (plan.run_digest, answers)
+        };
+        let (one, three) = (ran(1), ran(3));
+        assert_eq!(one, three);
+        let mut ends: Vec<_> = one.1.iter().map(|a| a.get("terminal_digest")).collect();
+        ends.dedup();
+        assert_eq!(ends.len(), 3, "every world has a robot of its own");
+
+        let hold = plan(&args(r#","hold":"home""#), &root, &ledger);
+        assert!(
+            matches!(hold, Err(HandlerFault::Refused { fields, .. }) if fields.pointer == "/hold")
+        );
+    }
+
+    #[test]
+    fn every_world_of_a_batch_keeps_the_whole_account_of_its_motors() {
+        use super::scene::tests::{refusal, resolved, result};
+        use crate::envelope::Schema;
+        use crate::handlers::telemetry::energy::energy_at;
+        use crate::registry::lookup_schema;
+        use frob_design::{Design, Family};
+        use std::fs;
+        let trace = m0::new_trace(m0::unix_ms()).unwrap();
+        let root = std::env::temp_dir().join(format!("frob-batch-energy-{trace}"));
+        fs::create_dir(&root).unwrap();
+        let cart = [
+            ("rear_left", "driven"),
+            ("rear_right", "driven"),
+            ("motor_card", "hub-motor"),
+            ("battery", "li-ion-24v"),
+        ];
+        let cart = Design::new(Family::Cart).unwrap().edited(&cart).unwrap().0;
+        fs::write(
+            root.join("cart.fbot"),
+            cart.canonical_bytes().unwrap().as_bytes(),
+        )
+        .unwrap();
+        let args = r#"{"tier":"batch-cpu","design":"cart.fbot","worlds":2,"seed":"3","seconds":"0.3","controller":"auto"}"#;
+        let request = resolved(Tree::parse(args.as_bytes()).unwrap(), None);
+        let ledger = root.join("test.db");
+        let plan = plan(&request.args, &root, &ledger).unwrap();
+        let answer = finish(&DispatchCx::new(), &request, &plan).unwrap();
+        let schema = |name| {
+            let schema = lookup_schema(name).unwrap();
+            Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap()
+        };
+        schema("frob.sim.run.out/1")
+            .validate(result(&answer))
+            .unwrap();
+        let ask = |more: &[(&str, Tree)]| {
+            let mut args = vec![("run", result(&answer).get("run").unwrap().clone())];
+            args.extend(more.iter().cloned());
+            let args = args.into_iter().map(|(k, v)| (k.to_owned(), v));
+            energy_at(&Tree::Obj(args.collect()), &ledger)
+        };
+        let batch = result(&answer).get("batch").unwrap();
+        let rows = batch.get("rows").and_then(Tree::as_array).unwrap();
+        let accounts = rows.iter().enumerate().map(|(world, row)| {
+            let answer = ask(&[("world", num(world))]).unwrap();
+            let told = result(&answer);
+            schema("frob.telemetry.energy.out/1")
+                .validate(told)
+                .unwrap();
+            let account = told.get("account").unwrap().clone();
+            // The row of the answer has the short form of the same account.
+            let Some(Tree::Obj(short)) = row.get("motors") else {
+                panic!("world {world} says nothing of its motors: {row:?}");
+            };
+            for (name, value) in short {
+                assert_eq!(account.get(name), Some(value), "world {world}: {name}");
+            }
+            let joints = account.get("joints").and_then(Tree::as_array).unwrap();
+            assert_eq!(joints.len(), 4);
+            let copper = |joint: &Tree| joint.get("copper_j").and_then(Tree::as_f64);
+            assert!(joints.iter().all(|joint| copper(joint) > Some(0.)));
+            account
+        });
+        let accounts: Vec<_> = accounts.collect();
+        assert_ne!(accounts[0], accounts[1], "each world has its own draw");
+        for (more, pointer) in [
+            (vec![], "/world"),
+            (vec![("world", num(2))], "/world"),
+            (vec![("world", num(0)), ("design", text("d:0"))], "/design"),
+        ] {
+            assert_eq!(refusal(ask(&more)).1, pointer);
+        }
+    }
+
+    #[test]
+    fn every_drawn_world_scales_the_friction_of_the_same_terrain() {
+        use frob_scene::terrain::{Family, World};
+        use std::fs;
+        let trace = m0::new_trace(m0::unix_ms()).unwrap();
+        let root = std::env::temp_dir().join(format!("frob-batch-world-{trace}"));
+        fs::create_dir(&root).unwrap();
+        let slider = include_str!("../../../tests/fixtures/slider.xml");
+        fs::write(root.join("slider.xml"), slider).unwrap();
+        fs::write(root.join("draws.ftask"), TASK).unwrap();
+        let save = |height| {
+            let set = [("height", height)];
+            let world = World::new(Family::Rubble, 5, &set, &[]).unwrap();
+            let bytes = world.canonical_bytes().unwrap();
+            fs::write(root.join("rubble.fscene"), bytes.as_bytes()).unwrap();
+        };
+        save("40mm");
+        let args = Tree::parse(br#"{"tier":"batch-cpu","design":"slider.xml","worlds":3,"seed":"1","seconds":"0.1","scene":"rubble.fscene","task":"draws.ftask","workers":2}"#).unwrap();
+        let ledger = root.join("test.db");
+        let planned = plan(&args, &root, &ledger).unwrap();
+        save("41mm");
+        let higher = plan(&args, &root, &ledger).unwrap();
+        assert_ne!(planned.run_digest, higher.run_digest);
+        let draws = draws(&planned).unwrap();
+        let rows = RefereeBatch::new(draws.len(), planned.workers)
+            .unwrap()
+            .run(
+                planned.h,
+                planned.ticks,
+                |i| load_input(&planned, i, draws[i]),
+                || false,
+            )
+            .unwrap()
+            .rows;
+        for (row, (_, draw)) in rows.iter().zip(draws) {
+            assert_eq!(row.status, BatchStatus::Completed);
+            let friction = row
+                .first_floor_friction
+                .expect("the box lies on the ground");
+            assert!((friction - 0.8 * draw.friction_scale()).abs() < 1e-12);
+            let mut solo = planned.models[0]
+                .load(planned.floor.as_ref(), None, draw, planned.profile)
+                .unwrap();
+            for _ in 0..planned.ticks {
+                solo.scene.step(&solo.control, planned.h).unwrap();
+            }
+            assert_eq!(row.terminal_digest, solo.scene.state_digest());
+        }
     }
 
     #[test]
@@ -1160,7 +1468,7 @@ mod tests {
                 &AdmissionControl,
                 usize,
                 (WorldAddr, Draw),
-            ) -> Result<BatchInput, HandlerFault>
+            ) -> Result<BatchInput<Control>, HandlerFault>
             + Sync
             + 'a;
 

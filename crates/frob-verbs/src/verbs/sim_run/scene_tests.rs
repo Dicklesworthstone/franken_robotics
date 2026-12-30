@@ -14,6 +14,12 @@ const QUADRUPED_URDF: &str = include_str!("../../../../frob-fsim/assets/quadrupe
 const SLIDER: &str = include_str!("../../../tests/fixtures/slider.xml");
 
 fn request(args: &[(&str, &str)], key: Option<&str>) -> ResolvedRequest {
+    let mut members = vec![("tier".to_owned(), text("referee"))];
+    members.extend(args.iter().map(|(k, v)| ((*k).to_owned(), text(v))));
+    resolved(Tree::Obj(members), key)
+}
+
+pub(in crate::handlers::sim_run) fn resolved(args: Tree, key: Option<&str>) -> ResolvedRequest {
     let entry = lookup("sim.run").unwrap();
     let refusals = embedded_registry().unwrap();
     let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
@@ -24,9 +30,7 @@ fn request(args: &[(&str, &str)], key: Option<&str>) -> ResolvedRequest {
         [("sim.run".to_owned(), schema)].into(),
         refusals.clone(),
     );
-    let mut members = vec![("tier".to_owned(), text("referee"))];
-    members.extend(args.iter().map(|(k, v)| ((*k).to_owned(), text(v))));
-    let request = Request::new("sim.run", Tree::Obj(members)).with_common(CommonArgs {
+    let request = Request::new("sim.run", args).with_common(CommonArgs {
         idempotency_key: key.map(str::to_owned),
         ..Default::default()
     });
@@ -47,7 +51,7 @@ fn try_run(dir: &Path, args: &[(&str, &str)]) -> Result<Envelope, HandlerFault> 
 }
 
 #[track_caller]
-fn result(envelope: &Envelope) -> &Tree {
+pub(in crate::handlers::sim_run) fn result(envelope: &Envelope) -> &Tree {
     match envelope.outcome() {
         Outcome::Completed { result, .. } => Ok(result.tree()),
         other => Err(other),
@@ -77,7 +81,9 @@ fn string<'a>(tree: &'a Tree, path: &str) -> &'a str {
 
 /// Code, pointer, observed value and message of a refusal.
 #[track_caller]
-fn refusal(outcome: Result<Envelope, HandlerFault>) -> (String, String, String, String) {
+pub(in crate::handlers::sim_run) fn refusal(
+    outcome: Result<Envelope, HandlerFault>,
+) -> (String, String, String, String) {
     match outcome.expect_err("expected the scene to be refused") {
         HandlerFault::Refused { code, fields } => {
             Ok((code, fields.pointer, fields.observed, fields.message))
@@ -458,7 +464,7 @@ fn an_old_flat_episode_is_preserved_without_a_determinism_finding() {
     .to_canonical()
     .unwrap();
     for _ in 0..50 {
-        old.scene.step(&old.control, current.h).unwrap();
+        old.control.step(&mut old.scene, current.h).unwrap();
     }
     let end = old.scene.state_digest();
     let chunk = object([
@@ -1078,11 +1084,14 @@ fn pre_document_run_replays_with_the_byte_and_format_model_id() {
         cone: facts.cone.as_str(),
         contact_profile: (&profile.name, &digest),
         ground: initial.ground,
+        world: None,
         start_digest: &start,
         control: &controls,
+        controller: None,
         servo: initial
             .servos
             .then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+        motors: None,
         stack: BUILT_UNDER,
     };
     let run = format!("r:{}", manifest.digest().unwrap());
@@ -1135,6 +1144,352 @@ fn pre_document_run_replays_with_the_byte_and_format_model_id() {
     ));
     assert_eq!(wrong.1, "/source");
     assert!(!dir.join("exports/other.html").exists());
+}
+
+/// Writes `robot.fbot` and drives it with the baseline controller (RC2-14).
+fn drive(
+    dir: &Path,
+    family: frob_design::Family,
+    edits: &[(&str, &str)],
+    more: &[(&str, &str)],
+) -> Result<Envelope, HandlerFault> {
+    let design = frob_design::Design::new(family).expect("template");
+    let design = design.edited(edits).expect("edits").0;
+    let bytes = design.canonical_bytes().expect("canonical document");
+    fs::write(dir.join("robot.fbot"), bytes.as_bytes()).expect("design file");
+    let mut args = vec![("design", "robot.fbot"), ("controller", "auto")];
+    args.extend(more);
+    try_run(dir, &args)
+}
+
+const FOUR_DRIVEN: [(&str, &str); 2] = [("rear_left", "driven"), ("rear_right", "driven")];
+
+#[test]
+fn a_robot_drives_by_itself_and_its_replay_and_export_repeat_the_drive() {
+    let dir = scratch();
+    let go = |seconds| {
+        let more = [("seconds", seconds)];
+        drive(&dir, frob_design::Family::Cart, &FOUR_DRIVEN, &more).expect("a cart that steers")
+    };
+    let answer = go("1.5");
+    let driven = result(&answer);
+    let entry = lookup("sim.run").unwrap();
+    let schema = lookup_schema(entry.output_schema.as_str()).unwrap();
+    let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
+    schema.validate(driven).unwrap();
+    assert_eq!(string(driven, "scene/controller/class"), "wheeled");
+    assert_eq!(string(driven, "scene/controller/timing/from"), "design");
+    assert_eq!(at(driven, "scene/drive/fell"), &Tree::Bool(false));
+    assert_eq!(number(driven, "scene/ground/friction"), FLOOR_FRICTION);
+    let speed = number(driven, "scene/controller/speed_m_s");
+    let gone = number(driven, "scene/drive/gone_m");
+    assert!(
+        speed > 0. && gone > 0.1 && gone < speed,
+        "{gone} m at {speed} m/s"
+    );
+    assert!(number(driven, "scene/drive/most_error_m") < 0.02);
+
+    // The same drive again, and one that is longer.
+    let run = string(driven, "run");
+    let again = go("1.5");
+    assert_eq!(string(result(&again), "run"), run);
+    let digest = |answer: &Envelope| at(result(answer), "final_state_digest").clone();
+    assert_eq!(digest(&again), digest(&answer));
+    let longer = go("1.6");
+    assert_ne!(string(result(&longer), "run"), run);
+    assert_ne!(digest(&longer), digest(&answer));
+
+    let replay = replay_retained_scene(&dir, run, "replay-drive");
+    assert_eq!(string(&replay, "result/result"), "Bitwise");
+    assert_eq!(at(&replay, "result/to"), at(driven, "steps"));
+    export(&dir, run, "drive.html", &[]).expect("the drive as a page");
+    assert!(dir.join("exports/drive.html").exists());
+}
+
+/// The payload is 20 mm ahead of the axle, which tips the robot over unless a controller leans it back.
+#[test]
+fn a_balancer_stays_up_under_its_controller_and_falls_without_it() {
+    let dir = scratch();
+    let more = [("seconds", "1.5")];
+    let ahead = [("rated_payload", "1kg"), ("payload_x", "20mm")];
+    let answer = drive(&dir, frob_design::Family::Balancer, &ahead, &more).expect("a balancer");
+    let driven = result(&answer);
+    assert_eq!(string(driven, "scene/controller/class"), "balancing");
+    assert_eq!(at(driven, "scene/drive/fell"), &Tree::Bool(false));
+    assert!(number(driven, "scene/drive/worst_tilt_rad") < 0.2);
+    let alone = [("design", "robot.fbot"), ("seconds", "1.5")];
+    let alone = try_run(&dir, &alone).expect("the same robot by itself");
+    let alone = result(&alone);
+    assert!(alone.get("scene").unwrap().get("controller").is_none());
+    // The first link turns about the axle, so its height says nothing.
+    let tilt = |answer| number(answer, "scene/base/tilt_change_deg");
+    assert!(
+        tilt(alone) > 30. && tilt(driven) < 12.,
+        "{} degrees without a controller, {} with one",
+        tilt(alone),
+        tilt(driven)
+    );
+}
+
+#[test]
+fn a_drive_without_a_controller_is_refused_before_the_ledger_opens() {
+    let dir = scratch();
+    // Two driven wheels against two fixed ones do not steer.
+    let fixed = refusal(drive(&dir, frob_design::Family::Cart, &[], &[]));
+    assert_eq!(
+        (fixed.0.as_str(), fixed.1.as_str()),
+        ("FROB-REF-421", "/controller")
+    );
+    let hold = [("hold", "home")];
+    let hold = refusal(drive(&dir, frob_design::Family::Cart, &FOUR_DRIVEN, &hold));
+    assert_eq!(
+        (hold.0.as_str(), hold.1.as_str()),
+        ("FROB-REF-802", "/hold")
+    );
+    assert!(!dir.join("ledger.db").exists());
+}
+
+/// Writes a generated world for `--scene`.
+fn save_world(dir: &Path, name: &str, family: &str, set: &[(&str, &str)]) {
+    use frob_scene::terrain::{Family, World};
+    let family = Family::parse(family, "family").expect("family");
+    let world = World::new(family, 3, set, &[]).expect("world");
+    let bytes = world.canonical_bytes().expect("recipe");
+    fs::write(dir.join(name), bytes.as_bytes()).expect("world file");
+}
+
+/// A level world stops a sliding box where `--scene flat` stops it, and even where the robot states a priority.
+#[test]
+fn a_world_decides_the_friction_and_says_when_its_priority_rose() {
+    let dir = scratch();
+    fs::write(dir.join("slider.xml"), SLIDER).unwrap();
+    let rubber = SLIDER.replace(
+        "<geom ",
+        r#"<geom priority="2" friction="0.9 0.005 0.0001" "#,
+    );
+    fs::write(dir.join("rubber.xml"), rubber).unwrap();
+    save_world(&dir, "level.fscene", "flat", &[("friction", "0.4")]);
+    let expected = 2. * 2. / (2. * 0.4 * 9.81);
+    for (design, scene, priority) in [
+        ("slider.xml", "flat:0.4", None),
+        ("slider.xml", "level.fscene", Some(1.)),
+        ("rubber.xml", "level.fscene", Some(3.)),
+    ] {
+        let args = [
+            ("design", design),
+            ("scene", scene),
+            ("hold", "home"),
+            ("seconds", "1.5"),
+        ];
+        let answer = try_run(&dir, &args).expect("a run");
+        let result = result(&answer);
+        let entry = lookup("sim.run").unwrap();
+        let schema = lookup_schema(entry.output_schema.as_str()).unwrap();
+        let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
+        schema.validate(result).unwrap();
+        let way = number(result, "scene/base/displacement_xy_m");
+        assert!(
+            (way / expected - 1.).abs() < 0.02,
+            "{design} on {scene}: {way} m, expected {expected} m"
+        );
+        check_floor(result, 0.4, 0.4, 0.4, "floor");
+        let world = at(result, "scene").get("world");
+        assert_eq!(world.map(|w| number(w, "priority")), priority);
+        if let Some(world) = world {
+            assert_eq!(string(world, "family"), "flat");
+            let origin = at(world, "origin_m").as_array().unwrap();
+            let origin: Vec<_> = origin.iter().map(|v| v.as_f64().unwrap()).collect();
+            assert_eq!(origin, [0., 0., -0.05]);
+        }
+        let notes = at(result, "import_loss").as_array().unwrap();
+        let raised = notes
+            .iter()
+            .find(|n| string(n, "kind") == "priority-raised");
+        assert_eq!(raised.is_some(), priority == Some(3.));
+        if let Some(note) = raised {
+            let detail = string(note, "detail");
+            assert!(
+                detail.contains("priority 2") && detail.contains("3 instead of 1"),
+                "{detail}"
+            );
+        }
+    }
+}
+
+/// The recipe is part of the run, so its replay and its page need no world file.
+#[test]
+fn a_robot_drives_in_a_world_and_the_replay_makes_the_world_again() {
+    let dir = scratch();
+    let lip = |height| {
+        let set = [("height", height), ("approach", "400mm"), ("length", "1m")];
+        save_world(&dir, "lip.fscene", "lip", &set);
+    };
+    lip("5mm");
+    let more = [("seconds", "3"), ("scene", "lip.fscene")];
+    let go = || drive(&dir, frob_design::Family::Cart, &FOUR_DRIVEN, &more).expect("a drive");
+    let answer = go();
+    let driven = result(&answer);
+    assert_eq!(string(driven, "scene/controller/course"), "goal");
+    assert_eq!(string(driven, "scene/controller/terrain"), "unknown");
+    assert_eq!(string(driven, "scene/world/family"), "lip");
+    on_the_lip(driven);
+    let run = string(driven, "run");
+    assert_eq!(string(result(&go()), "run"), run);
+
+    lip("6mm");
+    let other = go();
+    let other = result(&other);
+    assert_ne!(string(other, "run"), run);
+    let world = "scene/world/scene_id";
+    assert_ne!(string(other, world), string(driven, world));
+
+    let replay = replay_retained_scene(&dir, run, "replay-in-a-world");
+    assert_eq!(string(&replay, "result/result"), "Bitwise");
+    assert_eq!(at(&replay, "result/to"), at(driven, "steps"));
+    export(&dir, run, "lip.html", &[]).expect("the drive as a page");
+    assert!(dir.join("exports/lip.html").exists());
+}
+
+/// Both carts of the sill task climb a generated lip from rest to within 3 mm of the static limit that
+/// `crates/frob-fsim/tests/threshold_cart.rs` states for them with 6 kg, under the default contact profile, and as fast as the
+/// sill of that test. No run can start there: a robot stands wholly before the lip, and the way to it adds height.
+#[test]
+fn the_sill_carts_climb_a_generated_lip_to_their_static_limit() {
+    use frob_fsim::referee::sill::{Cart, SillWorld};
+    let dir = scratch();
+    // The first step after which the front axle is on top, within 2 s.
+    let climbs = |cart: &Cart, friction: f64, height_mm: f64, generated: bool| {
+        let sill = SillWorld {
+            lip_m: height_mm / 1e3,
+            edge_m: 0.002,
+            mu: friction,
+            payload_kg: 6.,
+            payload_x_m: 0.,
+            gap_m: 0.0002,
+        };
+        let file = cart.compose(&sill).expect("a loaded cart");
+        let source = Source::resolve(&file, |_| Ok(None)).expect("one file");
+        // As in every run with a world, the ground in the file is left out.
+        let mut scene = source
+            .load(generated, &Default::default(), &SceneOptions::default())
+            .expect("a scene");
+        if generated {
+            let (height, friction) = (format!("{height_mm:.2}mm"), friction.to_string());
+            let set = [("height", height.as_str()), ("friction", &friction)];
+            save_world(&dir, "lip.fscene", "lip", &set);
+            let lip = Terrain::read(&dir, "lip.fscene").expect("a lip");
+            let start = [cart.sill_x_m(&sill) - lip.world.approach_m(), 0., 0.];
+            scene
+                .add_fixed(&lip.bodies(start, 1.), scene.ground_priority())
+                .expect("the lip");
+        }
+        let control = vec![cart.target_rate_rad_s(); scene.facts().controls.len()];
+        let top = cart.front_radius_m + 0.75 * sill.lip_m;
+        let step = scene.profile().step;
+        (0..1000_u32).find(|_| {
+            scene.step(&control, step).expect("a step");
+            scene.link_motion("front_left").expect("a wheel").position_m[2] > top
+        })
+    };
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/flagship");
+    for (name, limits) in [
+        ("cart-60", [(0.4, 4.43), (0.7, 11.21), (1., 18.16)]),
+        ("cart-75", [(0.4, 5.51), (0.7, 13.92), (1., 16.97)]),
+    ] {
+        let xml = fs::read_to_string(fixtures.join(format!("{name}.xml"))).expect("a cart");
+        let cart = Cart::from_mjcf(&xml).expect("a cart");
+        for (friction, limit_mm) in limits {
+            // A lip is higher than the 2 mm radius of its edge.
+            let low = f64::max(limit_mm - 3., 2.25);
+            let [here, there] = [true, false].map(|g| climbs(&cart, friction, low, g));
+            let same = here.zip(there).is_some_and(|(a, b)| a.abs_diff(b) <= 2);
+            assert!(
+                same,
+                "{name}, {friction}: {low} mm in {here:?} steps, not {there:?}"
+            );
+            let high = limit_mm + 3.;
+            let up = climbs(&cart, friction, high, true);
+            assert_eq!(up, None, "{name}, {friction}: {high} mm");
+        }
+    }
+}
+
+/// The robot stands on the lip of 5 mm, but for the 0.3 mm that its wheels sink in.
+fn on_the_lip(driven: &Tree) {
+    let rise = number(driven, "scene/base/rise_m");
+    assert!((rise - 0.005).abs() < 0.0005, "it rose by {rise} m");
+}
+
+/// The way through a world leads along its x axis. A cart that looks along y turns before it sets off, and does not pass
+/// the lip by.
+#[test]
+fn a_robot_that_looks_aside_meets_the_lip_all_the_same() {
+    let dir = scratch();
+    let wheel = |name: &str, x: f64, y: f64| {
+        format!(
+            r#"<body name="{name}" pos="{x} {y} 0"><joint name="{name}" axis="0 1 0"/>
+            <geom type="cylinder" size="0.06 0.02" quat="0.70710678 0.70710678 0 0" mass="0.5"/></body>"#
+        )
+    };
+    let names = ["fl", "fr", "rl", "rr"];
+    let places = [(0.15, 0.15), (0.15, -0.15), (-0.15, 0.15), (-0.15, -0.15)];
+    let wheels = names.iter().zip(places).map(|(n, (x, y))| wheel(n, x, y));
+    let drives = names
+        .map(|n| format!(r#"<velocity joint="{n}" kv="2" ctrlrange="-20 20" forcerange="-3 3"/>"#));
+    let xml = format!(
+        r#"<mujoco><option timestep="0.002"/><worldbody>
+        <body name="cart" pos="0 0 0.06" euler="0 0 90"><freejoint/>
+        <geom type="box" size="0.18 0.1 0.03" mass="4"/>{}</body></worldbody>
+        <actuator>{}</actuator></mujoco>"#,
+        wheels.collect::<String>(),
+        drives.concat()
+    );
+    fs::write(dir.join("aside.xml"), xml).unwrap();
+    let set = [("height", "5mm"), ("approach", "400mm"), ("length", "2m")];
+    save_world(&dir, "lip.fscene", "lip", &set);
+    let args = [
+        ("design", "aside.xml"),
+        ("controller", "auto"),
+        ("seconds", "8"),
+        ("scene", "lip.fscene"),
+    ];
+    let answer = try_run(&dir, &args).expect("a drive");
+    let driven = result(&answer);
+    assert_eq!(string(driven, "scene/controller/course"), "goal");
+    on_the_lip(driven);
+}
+
+#[test]
+fn a_world_that_does_not_fit_is_refused_before_the_ledger_opens() {
+    let dir = scratch();
+    let long = r#"<mujoco><worldbody><body name="beam"><freejoint/>
+      <geom type="box" size="1.2 0.1 0.05" mass="2"/></body></worldbody></mujoco>"#;
+    for (name, xml) in [
+        ("slider.xml", SLIDER.to_owned()),
+        ("long.xml", long.to_owned()),
+    ] {
+        fs::write(dir.join(name), xml).unwrap();
+    }
+    save_world(&dir, "lip.fscene", "lip", &[("height", "20mm")]);
+    save_world(&dir, "sharp.fscene", "lip", &[("edge_radius", "1mm")]);
+    let recipe = fs::read_to_string(dir.join("lip.fscene")).unwrap();
+    let edited = recipe.replacen("20mm", "21mm", 1);
+    assert_ne!(edited, recipe);
+    fs::write(dir.join("edited.fscene"), edited).unwrap();
+    for (design, scene, part) in [
+        ("slider.xml", "missing.fscene", ""),
+        ("slider.xml", "edited.fscene", "shapes_digest"),
+        ("slider.xml", "sharp.fscene", "0.001"),
+        ("long.xml", "lip.fscene", "1.2"),
+        ("quadruped-12", "lip.fscene", "own surroundings"),
+    ] {
+        let args = [("design", design), ("scene", scene), ("seconds", "0.1")];
+        let (code, pointer, observed, _) = refusal(try_run(&dir, &args));
+        let refused = (code.as_str(), pointer.as_str());
+        assert_eq!(refused, ("FROB-REF-802", "/scene"), "{design} {scene}");
+        assert!(observed.contains(part), "{design} {scene}: {observed}");
+    }
+    assert!(!dir.join("ledger.db").exists());
 }
 
 fn replay_retained_scene(dir: &Path, run: &str, key: &str) -> Tree {
@@ -1434,4 +1789,78 @@ fn different_friction_and_escaping_output_paths_are_refused() {
     }
     assert!(!outside.join("escape.html").exists());
     assert!(!dir.join("escape.html").exists());
+}
+
+/// `frob telemetry energy` on a run in this folder.
+fn energy_of(dir: &Path, run: &str, more: &[(&str, Tree)]) -> Result<Envelope, HandlerFault> {
+    let mut args = vec![("run".to_owned(), text(run))];
+    args.extend(more.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+    crate::handlers::telemetry::energy::energy_at(&Tree::Obj(args), &dir.join("ledger.db"))
+}
+
+#[test]
+fn a_run_with_motor_cards_says_later_where_its_energy_went() {
+    let dir = scratch();
+    let absent = format!("r:{}", "0".repeat(64));
+    assert_eq!(refusal(energy_of(&dir, &absent, &[])).1, "/run");
+    assert!(
+        !dir.join("ledger.db").exists(),
+        "a question makes no ledger"
+    );
+
+    let cards = [("motor_card", "hub-motor"), ("battery", "li-ion-24v")];
+    let edits = [&FOUR_DRIVEN[..], &cards].concat();
+    // The baseline course waits for half a second before it sets off.
+    let seconds = [("seconds", "1.5")];
+    let answer = drive(&dir, frob_design::Family::Cart, &edits, &seconds).expect("a cart");
+    let driven = result(&answer);
+    let entry = lookup("sim.run").unwrap();
+    let schema = lookup_schema(entry.output_schema.as_str()).unwrap();
+    let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
+    schema.validate(driven).unwrap();
+
+    let asked = energy_of(&dir, string(driven, "run"), &[]).expect("its account");
+    let told = result(&asked);
+    let schema = lookup_schema("frob.telemetry.energy.out/1").unwrap();
+    let schema = Schema::compile(Tree::parse(schema.as_bytes()).unwrap()).unwrap();
+    schema.validate(told).unwrap();
+    assert_eq!(string(told, "kind"), "run");
+    let account = at(told, "account");
+    assert_eq!(account, at(driven, "scene/motors/account"));
+    assert_eq!(at(told, "note"), &Tree::Null);
+    assert_eq!(at(told, "findings"), &Tree::Arr(Vec::new()));
+
+    // The battery gave what the lines say went somewhere else, up to the residual.
+    let Tree::Obj(lines) = at(account, "lines_j") else {
+        panic!("{account:?}");
+    };
+    let sum: f64 = lines.iter().map(|(_, v)| v.as_f64().unwrap()).sum();
+    let moved = number(account, "moved_j");
+    assert!(moved > 0. && number(account, "drawn_j") > 0.);
+    assert!(
+        sum.abs() <= 0.01 * moved,
+        "{sum} J of {moved} J are missing"
+    );
+    assert_eq!(at(account, "joints").as_array().unwrap().len(), 4);
+    let lowest = number(account, "battery/lowest_bus_v");
+    assert!(lowest < 29.4, "{lowest} V under a load: {account:?}");
+
+    let world = refusal(energy_of(&dir, string(driven, "run"), &[("world", num(0))]));
+    assert_eq!(
+        (world.0.as_str(), world.1.as_str()),
+        ("FROB-REF-802", "/world")
+    );
+    for unknown in [&absent, "r:19e2", "cell:19e2", "slider"] {
+        let unknown = refusal(energy_of(&dir, unknown, &[]));
+        assert_eq!(
+            (unknown.0.as_str(), unknown.1.as_str()),
+            ("FROB-REF-802", "/run")
+        );
+    }
+
+    let ideal = slider_run(&dir, "flat");
+    let ideal = energy_of(&dir, &ideal, &[]).expect("nothing to account for");
+    schema.validate(result(&ideal)).unwrap();
+    assert_eq!(at(result(&ideal), "account"), &Tree::Null);
+    assert!(string(result(&ideal), "note").contains("ideal"));
 }

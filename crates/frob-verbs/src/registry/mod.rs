@@ -23,9 +23,9 @@ pub use entry::{
     VERBS_REGISTRY_SCHEMA, VerbEntry, WaitDefault,
 };
 pub use lint::{
-    LintContext, LintError, LintReport, MAX_DESCRIPTION_CHARS, MAX_MCP_WAIT_MS, MAX_PURPOSE_CHARS,
-    MAX_TOOLS_PER_TASK_CLUSTER, REGISTERED_ID_PREFIXES, RESERVED_RL_INT, RESERVED_RL11,
-    lint_registry, parse_and_lint,
+    DUE_LATER, LintContext, LintError, LintReport, MAX_DESCRIPTION_CHARS, MAX_MCP_WAIT_MS,
+    MAX_PURPOSE_CHARS, MAX_TOOLS_PER_TASK_CLUSTER, REGISTERED_ID_PREFIXES, RESERVED_RL_INT,
+    RESERVED_RL11, lint_registry, parse_and_lint,
 };
 pub use names::{BASE_TOOLS, BASE_VERB_NAMES, NameError, cli_path, is_valid_segment, tool_name};
 pub use schema_id::{OwnedSchemaId, SchemaId, SchemaIdError, schema_file_name};

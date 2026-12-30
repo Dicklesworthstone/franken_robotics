@@ -83,8 +83,8 @@ fn schemas_and_refusal_lists() {
         let raw = lookup_schema(row.input_schema.as_str()).unwrap();
         let expected = if row.name == "sim.run" {
             &[
-                102, 103, 111, 125, 701, 702, 703, 704, 720, 723, 724, 734, 761, 790, 802, 803,
-                805, 808, 816,
+                102, 103, 111, 125, 421, 701, 702, 703, 704, 720, 723, 724, 734, 761, 790, 802,
+                803, 805, 808, 816, 902,
             ][..]
         } else if row.kind == Kind::Run {
             &[701, 702, 703, 704, 720, 723, 724, 761, 802, 803, 805, 808][..]
@@ -178,6 +178,7 @@ fn m0_run_input_contract() {
         r#"{"design":"g1","tier":"referee","scene":"flat:0"}"#,
         r#"{"design":"g1","tier":"referee","scene":"flat:0.4"}"#,
         r#"{"design":"g1","tier":"referee","scene":"flat:1.25"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"worlds/stairs.fscene"}"#,
         r#"{"design":"g1","tier":"batch-cpu"}"#,
         r#"{"design":"g1","tier":"batch-cpu","workers":8,"world_addr":4294967295}"#,
         r#"{"design":"g1","tier":"batch-cpu","workers":9}"#,
@@ -190,6 +191,8 @@ fn m0_run_input_contract() {
         r#"{"design":"g1","tier":"refere"}"#,
         r#"{"design":"g1","tier":"referee","seconds":"0"}"#,
         r#"{"design":"g1","tier":"referee","scene":"flat:"}"#,
+        r#"{"design":"g1","tier":"referee","scene":"stairs"}"#,
+        r#"{"design":"g1","tier":"referee","scene":".fscene"}"#,
         r#"{"design":"g1","tier":"referee","scene":"flat:-1"}"#,
         r#"{"design":"g1","tier":"referee","scene":"flat:NaN"}"#,
         r#"{"design":"g1","tier":"referee","scene":"flat:1e2"}"#,
@@ -224,9 +227,16 @@ fn ground_reports_a_decision_only_with_a_solved_friction() {
     let row = lookup("sim.run").unwrap();
     let raw = lookup_schema(row.output_schema.as_str()).unwrap();
     let doc = Tree::parse(raw.as_bytes()).unwrap();
-    let ground = ["properties", "scene", "properties", "ground"]
-        .into_iter()
-        .fold(&doc, |tree, key| tree.get(key).unwrap());
+    let ground = [
+        "$defs",
+        "run",
+        "properties",
+        "scene",
+        "properties",
+        "ground",
+    ]
+    .into_iter()
+    .fold(&doc, |tree, key| tree.get(key).unwrap());
     let schema = Schema::compile(ground.clone()).unwrap();
     schema.validate(&Tree::Null).unwrap();
     let solved = r#"{"least":0.4,"most":0.4}"#;
@@ -387,13 +397,49 @@ fn batch_store() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("frob-batch-{trace}.db"))
 }
 
+/// An hour of a sliding box does not fit into five seconds.
+#[cfg(feature = "referee")]
+#[test]
+fn a_cell_that_runs_out_of_time_has_no_record() {
+    let store = batch_store();
+    let plan = "target/half-an-episode.jsonl";
+    let line = r#"{"design":"tests/fixtures/slider.xml","scene":"flat:0.4","seconds":"3600"}"#;
+    std::fs::create_dir_all("target").unwrap();
+    std::fs::write(plan, line).unwrap();
+    let body = format!(r#"{{"cells":"{plan}"}}"#);
+    let budget = Tree::parse(br#"{"wall_s":5}"#).unwrap();
+    let (code, answer) = call(&store, "eval.run", &body, "half", Some(budget));
+    let result = answer.get("result").unwrap();
+    let row = &result.get("rows").and_then(Tree::as_array).unwrap()[0];
+    let status = row.get("status").and_then(Tree::as_str);
+    assert!(
+        status == Some("not-run"),
+        "RC2-11 half an episode has a record"
+    );
+    assert_eq!(result.get("complete"), Some(&Tree::Bool(false)));
+    assert_eq!(code, 2);
+}
+
 #[cfg(feature = "referee")]
 fn batch_call(store: &std::path::Path, body: &str, key: &str, code: u8) -> Tree {
+    let (got, answer) = call(store, "sim.run", body, key, None);
+    assert_eq!(got, code, "{answer:?}");
+    answer
+}
+
+#[cfg(feature = "referee")]
+fn call(
+    store: &std::path::Path,
+    verb: &str,
+    body: &str,
+    key: &str,
+    budget: Option<Tree>,
+) -> (u8, Tree) {
     use frob_verbs::dispatch::{
         CommonArgs, Dispatch, DispatchCx, InProcess, InputSchema, Pipeline, Request,
     };
     use frob_verbs::handlers::handler_table;
-    let entry = lookup("sim.run").unwrap();
+    let entry = lookup(verb).unwrap();
     let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
     let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
     let registry = embedded_registry().unwrap();
@@ -407,6 +453,7 @@ fn batch_call(store: &std::path::Path, body: &str, key: &str, code: u8) -> Tree 
     let req =
         Request::new(entry.name, Tree::parse(body.as_bytes()).unwrap()).with_common(CommonArgs {
             idempotency_key: Some(key.to_owned()),
+            budget,
             ..Default::default()
         });
     let (_, env) = runner
@@ -414,8 +461,7 @@ fn batch_call(store: &std::path::Path, body: &str, key: &str, code: u8) -> Tree 
         .unwrap()
         .into_parts()
         .unwrap();
-    assert_eq!(env.exit().code(), code, "{}", env.as_str());
-    env.tree().clone()
+    (env.exit().code(), env.tree().clone())
 }
 
 #[cfg(feature = "referee")]

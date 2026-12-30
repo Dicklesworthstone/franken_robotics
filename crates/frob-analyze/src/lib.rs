@@ -3,12 +3,23 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(
+    any(feature = "conformance", feature = "planted"),
+    not(debug_assertions)
+))]
+compile_error!(
+    "frob-analyze: conformance / planted features are forbidden in release builds (N38b-04, RC2-43)"
+);
+
 #[cfg(feature = "physics")]
 pub mod cegis_repair;
+pub mod check;
 #[cfg(feature = "physics")]
 pub mod design_check;
 pub mod explain;
 pub mod mobility;
+#[cfg(feature = "planted")]
+pub mod planted;
 pub mod tda_reach;
 
 #[cfg(feature = "physics")]

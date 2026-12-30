@@ -124,6 +124,12 @@ pub trait VerbHandler: Send + Sync {
         self.preflight(req, ctx)
     }
 
+    /// Whether [`Self::preflight`] answers an estimate of this request, as a [`Preflight::Replay`].
+    /// All others are refused before they get here.
+    fn estimates(&self, _req: &ResolvedRequest) -> bool {
+        false
+    }
+
     /// Execute one resolved request, emitting zero or more progress frames to `sink` and
     /// returning the terminal [`Envelope`] (or a [`HandlerFault`]).
     fn run(
@@ -216,6 +222,36 @@ where
     ) -> Result<Envelope, HandlerFault> {
         CheckedHandler(|r: &ResolvedRequest, h: &HandlerContext<'_>| (self.0)(cx, r, h))
             .run(cx, req, ctx, sink)
+    }
+}
+
+/// A [`CheckedHandler`] that answers an estimate of the requests that the second field accepts.
+pub struct EstimatingHandler<P>(pub CheckedHandler<P>, pub fn(&ResolvedRequest) -> bool);
+
+impl<P> VerbHandler for EstimatingHandler<P>
+where
+    CheckedHandler<P>: VerbHandler,
+{
+    fn preflight(
+        &self,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+    ) -> Result<Preflight, HandlerFault> {
+        self.0.preflight(req, ctx)
+    }
+
+    fn estimates(&self, req: &ResolvedRequest) -> bool {
+        (self.1)(req)
+    }
+
+    fn run(
+        &self,
+        cx: &DispatchCx,
+        req: &ResolvedRequest,
+        ctx: &HandlerContext<'_>,
+        sink: &mut dyn ProgressEmit,
+    ) -> Result<Envelope, HandlerFault> {
+        self.0.run(cx, req, ctx, sink)
     }
 }
 
@@ -835,7 +871,10 @@ impl Dispatch for InProcess {
         };
 
         // An estimate shares a digest with the run, but must never submit that job.
-        // Until N32a-15 links estimators, refuse before either execution route.
+        // A handler without an estimator (N32a-15) is refused before either execution route.
+        if resolved.common.estimate_only && handler.estimates(&resolved) {
+            return self.execute_local(cx, &resolved, handler.as_ref(), false, None);
+        }
         if resolved.common.estimate_only {
             let entry = lookup_in(self.pipeline.verbs(), &resolved.verb).ok_or_else(|| {
                 DispatchError::Protocol("resolved verb missing from the dispatch registry".into())

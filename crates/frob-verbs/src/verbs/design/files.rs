@@ -7,6 +7,7 @@ use std::path::Path;
 
 #[cfg(feature = "referee")]
 use {
+    frob_actuate::card::run::{EXTENSION, MOST_BYTES},
     frob_core::id::hash_blob,
     frob_design::{
         DesignError,
@@ -27,6 +28,9 @@ pub(in crate::handlers) struct Opened {
     pub assumptions: Vec<String>,
     #[cfg(feature = "referee")]
     pub external: Option<External>,
+    /// The card files that the design names and that lie beside it. Only a run minds a missing one.
+    #[cfg(feature = "referee")]
+    pub cards: BTreeMap<String, Vec<u8>>,
 }
 
 impl Opened {
@@ -46,7 +50,26 @@ impl Opened {
             assumptions: vec![],
             #[cfg(feature = "referee")]
             external: None,
+            #[cfg(feature = "referee")]
+            cards: BTreeMap::new(),
         }
+    }
+
+    #[cfg(feature = "referee")]
+    fn with_cards(mut self, root: &documents::Project, name: &str, arg: &str) -> Self {
+        let fields = self.design.fields();
+        let named = ["motor_card", "gear", "battery"].map(|field| fields.get(field));
+        let entries = named.into_iter().flatten().flat_map(|v| v.split(','));
+        for entry in entries {
+            let file = entry.split_once(':').map_or(entry, |(_, card)| card);
+            if file.ends_with(EXTENSION)
+                && let Ok(card) =
+                    documents::bytes(root, &beside(name, file), arg, MOST_BYTES as u64)
+            {
+                self.cards.insert(file.to_owned(), card);
+            }
+        }
+        self
     }
     pub(super) fn geometry(&self) -> Result<Geometry, HandlerFault> {
         #[cfg(feature = "referee")]
@@ -85,6 +108,13 @@ impl Files<'_> {
     }
 }
 
+/// The path of a file that lies beside the document `name`.
+#[cfg(feature = "referee")]
+fn beside(name: &str, file: &str) -> String {
+    let folder = Path::new(name).parent().unwrap_or(Path::new(""));
+    folder.join(file).to_string_lossy().into_owned()
+}
+
 #[cfg(feature = "referee")]
 impl External {
     fn mapping(&self) -> Mapping {
@@ -107,14 +137,7 @@ impl External {
         xml: &str,
         embedded: Option<&Import>,
     ) -> Result<Self, HandlerFault> {
-        let relative = |file: &str| {
-            Path::new(name)
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(file)
-                .to_string_lossy()
-                .into_owned()
-        };
+        let relative = |file: &str| beside(name, file);
         let mut problem = None;
         let source = Source::resolve(xml, |path| {
             if embedded.is_some() {
@@ -209,7 +232,8 @@ pub(in crate::handlers) fn supplied(
     arg: &str,
     text: &str,
 ) -> Result<Opened, HandlerFault> {
-    open_text(Files::Project(root), name, arg, text)
+    let opened = open_text(Files::Project(root), name, arg, text)?;
+    Ok(opened.with_cards(root, name, arg))
 }
 
 #[cfg(feature = "referee")]
@@ -240,13 +264,10 @@ pub(in crate::handlers) fn open(
 ) -> Result<Opened, HandlerFault> {
     let project = documents::project(root, arg)?;
     let text = documents::read_from(&project, name, arg)?;
-    open_text(
-        #[cfg(feature = "referee")]
-        Files::Project(&project),
-        name,
-        arg,
-        &text,
-    )
+    #[cfg(feature = "referee")]
+    return supplied(&project, name, arg, &text);
+    #[cfg(not(feature = "referee"))]
+    open_text(name, arg, &text)
 }
 
 fn open_text(
@@ -280,6 +301,7 @@ fn open_text(
                 design,
                 assumptions: vec![],
                 external: Some(file),
+                cards: BTreeMap::new(),
             });
         }
     }
@@ -316,6 +338,7 @@ fn open_text(
             design,
             assumptions: vec![],
             external,
+            cards: BTreeMap::new(),
         })
     }
     #[cfg(not(feature = "referee"))]

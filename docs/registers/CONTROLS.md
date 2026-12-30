@@ -777,13 +777,33 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-2880 | CX-034 | GATE-GAIT-01 | mutation | M4 | runnable | — | SPEC-C-10:cx-034 |
 | NC-2881 | CX-035 | GATE-GAIT-02 | mutation | M4 | runnable | — | SPEC-C-10:cx-035 |
 | NC-2882 | GATE-ATEL-02 | GATE-ATEL-02 | mutation | M4 | runnable | — | SPEC-C-10:skip-normality |
+| NC-2883 | GATE-REFLEX-01 | GATE-REFLEX-01 | mutation | M1 | runnable | — | frob-control::baseline::balance::command |
+| NC-2884 | GATE-REFLEX-01 | GATE-REFLEX-01 | mutation | M1 | runnable | — | frob-control::baseline::balance::command |
+| NC-2885 | GATE-REFLEX-01 | GATE-REFLEX-01 | mutation | M1 | runnable | — | frob-control::baseline::wheels::synthesize |
 | NC-2888 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2889 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2890 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2891 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
 | NC-2892 | INV-SUITE-02 | INT-ASUP-01 | planted-input | M0 | runnable | — | frob-conformance::control_runner::admission::evaluate |
+| NC-2894 | GATE-ATEL-02 | GATE-ATEL-02 | mutation | M1 | runnable | — | frob-analyze::check::statics::limit |
+| NC-2895 | GATE-ATEL-02 | GATE-ATEL-02 | mutation | M1 | runnable | — | frob-analyze::check::statics::balance |
+| NC-2896 | GATE-HAB-02 | GATE-HAB-02 | mutation | M1 | runnable | — | frob-scene::terrain::floor |
+| NC-2897 | GATE-HAB-02 | GATE-HAB-02 | mutation | M1 | runnable | — | frob-scene::terrain::family |
+| NC-2898 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-arena::cells::address |
+| NC-2899 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-arena::cells::address |
+| NC-2900 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-arena::cells::address |
+| NC-2901 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-arena::cells::record |
+| NC-2902 | GATE-QUAL-01 | GATE-QUAL-01 | mutation | M1 | runnable | — | frob-arena::cells::rank |
+| NC-2903 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-verbs::handlers::cells::record |
+| NC-2904 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-spec::eval |
+| NC-2905 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-spec::judge |
+| NC-2906 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-spec::task |
+| NC-2907 | GATE-CHRON-03 | GATE-CHRON-03 | mutation | M1 | runnable | — | frob-fsim::referee::scene::motors::book |
+| NC-2908 | GATE-CHRON-03 | GATE-CHRON-03 | mutation | M1 | runnable | — | frob-fsim::referee::scene::motors::book |
+| NC-2909 | GATE-CHRON-03 | GATE-CHRON-03 | mutation | M1 | runnable | — | frob-fsim::referee::scene::motors::spec |
+| NC-2910 | GATE-ARENA-01 | GATE-ARENA-01 | mutation | M1 | runnable | — | frob-fsim::referee::scene::motors::state |
 | NC-2911 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::study::clopper_pearson::upper |
 | NC-2912 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::study::rule::Rule::tail |
 | NC-2913 | GATE-ARENA-05 | GATE-ARENA-05 | mutation | M1 | runnable | — | frob-arena::study::clopper_pearson::upper |
 
-Summary: 780 controls (obligation: 421, runnable: 359; history records: 0).
+Summary: 800 controls (obligation: 421, runnable: 379; history records: 0).

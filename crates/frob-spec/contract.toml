@@ -19,7 +19,15 @@ on_budget = "refuse:FROB-REF-702"
 on_calibration = "reference-path"
 
 [features]
+conformance = { tier = "S", dev_only = true }
+planted = { tier = "S", dev_only = true }
 
 [api.float_ok]
 "ast" = "Dimensionless normalized requirement thresholds and unit scales in the typed AST (RCB-07D, ADR-ARENA-03)."
+"job" = "SI rates of a finished run (seconds, metres, joules, newtons, watts) for a job longer than the run (RC2-22)."
+"judge" = "Dimensionless margins, distances in the unit of their signal, and SI rates of a run (RC2-22)."
+"signal" = "Domains and values of run signals in the unit each names (RC2-22)."
+"task" = "Mission values read from text with a unit and held in SI (RC2-22)."
+"unit" = "The reader and writer of numbers with a unit; it returns SI values (RC2-22)."
+"way" = "Positions and lengths along the path of a mission, in metres (RC2-22)."
 "eval" = "Dimensionless robustness margins and Kleene evaluation thresholds over normalized requirement signals (RCB-07D, ADR-ARENA-05)."

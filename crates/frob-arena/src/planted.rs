@@ -29,6 +29,11 @@ pub const CATALOG: Catalog = Catalog::new(
         "nc-2911",
         "nc-2912",
         "nc-2913",
+        "nc-2898",
+        "nc-2899",
+        "nc-2900",
+        "nc-2901",
+        "nc-2902",
     ],
     &[],
 );

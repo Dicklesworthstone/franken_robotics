@@ -4,6 +4,7 @@
 use frob_chronicle::m0::{FsqliteLedger, TableId};
 use frob_chronicle::replay::{self, Clock, Signals};
 use frob_core::refusal::{Repair, RetryPolicy};
+use frob_fsim::referee::batch::BatchControl;
 use frob_fsim::referee::scene::SceneContact;
 use frob_fsim::referee::scene::replay::{Geometry, JointReadings, Pose, SceneShape};
 
@@ -62,7 +63,8 @@ fn exportable(row: &Tree) -> Result<(), HandlerFault> {
     Ok(())
 }
 
-fn access(row: &Tree) -> Result<(), HandlerFault> {
+/// Refuses to show a record that is private, sealed, or not to be passed on.
+pub(in crate::handlers) fn access(row: &Tree) -> Result<(), HandlerFault> {
     for (key, allowed, code, reason) in [
         ("private", false, "FROB-REF-731", "missing-scope"),
         (
@@ -152,7 +154,7 @@ struct Source {
     legacy: bool,
 }
 
-fn retained_blob(
+pub(in crate::handlers) fn retained_blob(
     ledger: &FsqliteLedger,
     digest: &str,
     limit: u64,
@@ -256,8 +258,11 @@ fn load_source(
             if src.get("document").is_some() {
                 let digest = string(src, "document")?;
                 let bytes = retained_blob(ledger, digest, MAX_DOCUMENT_BYTES)?;
-                let opened =
+                let mut opened =
                     design::retained(&bytes, &|key, limit| retained_blob(ledger, key, limit))?;
+                if manifest.get("motors").is_some() {
+                    opened.cards = motor_cards(ledger, string(manifest, "motors")?)?;
+                }
                 RobotInput::document(opened, manifest.get("ground").is_some())?
             } else {
                 // Raw robot-file/1 rows written without a design document.
@@ -308,6 +313,20 @@ fn load_source(
     })
 }
 
+/// The card files of the motors with this digest. A robot whose cards all come with the program has none.
+pub(in crate::handlers) fn motor_cards(
+    ledger: &FsqliteLedger,
+    digest: &str,
+) -> Result<motors::Files, HandlerFault> {
+    let row = ledger
+        .get_committed(TableId::Meta, replay::cards_key(digest).as_bytes())
+        .map_err(|_| mismatch("unreadable motor cards", digest))?;
+    let Some(row) = row else {
+        return Ok(motors::Files::new());
+    };
+    motors::restored(&row).ok_or_else(|| mismatch("damaged motor cards", digest))
+}
+
 fn legacy_targets(manifest: &Tree) -> Option<String> {
     manifest.get("servo")?;
     let mut targets = Vec::new();
@@ -323,7 +342,7 @@ fn legacy_targets(manifest: &Tree) -> Option<String> {
 pub(in crate::handlers) struct Restored {
     pub(in crate::handlers) scene: RefereeScene,
     profile: &'static ProfileRow,
-    pub(in crate::handlers) control: Vec<f64>,
+    pub(in crate::handlers) control: Control,
     pub(in crate::handlers) h: Rational,
     step: (i64, i64),
     steps: i64,
@@ -409,20 +428,28 @@ fn restore(
     let seed = string(manifest, "seed")?
         .parse::<u64>()
         .map_err(|_| mismatch("invalid seed", "decimal u64"))?;
-    let floor = manifest
-        .get("ground")
-        .map(|g| {
-            required(g, "friction")?
-                .as_f64()
-                .filter(|&v| v >= 0.)
-                .ok_or_else(|| mismatch("invalid floor", "non-negative friction"))
-        })
-        .transpose()?;
+    let floor = match (manifest.get("world"), manifest.get("ground")) {
+        (Some(world), _) => {
+            let recipe = world
+                .as_str()
+                .ok_or_else(|| mismatch("invalid world", "the text of its recipe"))?;
+            Some(Floor::World(Arc::new(Terrain::from_recipe(recipe)?)))
+        }
+        (None, Some(ground)) => {
+            let friction = required(ground, "friction")?.as_f64().filter(|&v| v >= 0.);
+            Some(Floor::Level(friction.ok_or_else(|| {
+                mismatch("invalid floor", "non-negative friction")
+            })?))
+        }
+        (None, None) => None,
+    };
+    let floor = floor.as_ref();
     let pin = foundation_pin()?;
     let options = SceneOptions {
         profile: profile_row.profile.clone(),
         ..SceneOptions::default()
     };
+    let auto = manifest.get("controller").is_some();
     let mut holds = vec![source.hold];
     if source.legacy {
         holds.push(Some("home".to_owned()));
@@ -431,17 +458,30 @@ fn restore(
         }
     }
     for hold in holds {
+        let floor_or_none = || mismatch("no floor", "a controller on its floor");
+        let baseline = auto
+            .then(|| Baseline::new(&source.robot, floor.ok_or_else(floor_or_none)?, &options))
+            .transpose()?;
+        let prepared = match baseline {
+            Some(_) => source.robot.standing(floor, &options, None),
+            None => source.robot.prepare(floor, hold.as_deref(), &options),
+        };
         let Prepared {
             mut scene,
             control,
             ground,
+            world,
             servos,
-        } = match source.robot.prepare(floor, hold.as_deref(), &options) {
+        } = match prepared {
             Ok(p) => p,
             Err(_) if source.legacy => continue,
             Err(fault) => return Err(fault),
         };
+        let powered = source.robot.power(&mut scene, MotorStart::default())?;
         let facts = scene.facts().clone();
+        let control = Control::new(&mut scene, control, baseline.as_ref(), steps as f64)
+            .map_err(|r| fault("run", &r))?;
+        let named = control.named(&facts.controls);
         let base = facts
             .link_names
             .first()
@@ -451,11 +491,6 @@ fn restore(
         let profile = scene.profile();
         let profile_digest = profile.digest();
         let start_digest = scene.state_digest();
-        let named: Vec<_> = facts
-            .controls
-            .into_iter()
-            .zip(control.iter().copied())
-            .collect();
         let restored = SceneManifest {
             design,
             model_id: &model_id,
@@ -466,9 +501,12 @@ fn restore(
             cone: facts.cone.as_str(),
             contact_profile: (&profile.name, &profile_digest),
             ground,
+            world: recipe(world.as_ref()),
             start_digest: &start_digest,
             control: &named,
+            controller: control.identity(),
             servo: servos.then_some((SERVO_FULL_EFFORT_AT, SERVO_DAMPING_TIME_S)),
+            motors: powered.as_ref().map(|p| p.digest.as_str()),
             stack: BUILT_UNDER,
         };
         if format!("r:{}", restored.digest().map_err(unmapped)?) == run {
@@ -757,7 +795,7 @@ fn capture(
             return Err(mismatch("export cancelled", "completed replay"));
         }
         for tick in begin + 1..=end {
-            let report = scene.step(control, *h).map_err(|r| fault("run", &r))?;
+            let report = control.step(scene, *h).map_err(|r| fault("run", &r))?;
             let contacts = scene.contacts();
             let joints = scene.replay_joints();
             out.observe(tick, &contacts, joints);
@@ -812,10 +850,7 @@ pub(in crate::handlers) fn replay_for_export(
     let manifest = required(&record, "manifest")?;
     access(manifest)?;
     exportable(manifest)?;
-    if !matches!(
-        string(manifest, "kernel")?,
-        "frob-fsim/referee:scene" | "frob-fsim/referee:scene-flat-v2"
-    ) {
+    if !m0::SCENE_KERNELS.contains(&string(manifest, "kernel")?) {
         return Err(unsupported("a run outside the referee contact kernel"));
     }
     let hash = hash_blob(manifest.to_canonical().map_err(unmapped)?.as_bytes());

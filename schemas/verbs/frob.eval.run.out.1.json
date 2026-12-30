@@ -1,39 +1,1229 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.eval.run.out/1",
-  "$comment": "The example is synthetic and makes no physical or release claim.",
+  "$comment": "The examples are synthetic and make no physical or release claim.",
   "type": "object",
-  "required": ["run", "run_digest", "controller_id", "task", "worlds", "run_seed", "successes", "counts", "scorecard", "verdicts", "execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"],
-  "properties": {
-    "run": {"type": "string", "pattern": "^r:[0-9a-f]{64}$"},
-    "run_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "controller_id": {"type": "string", "pattern": "^c:[0-9a-f]{64}$"},
-    "task": {"type": "string"},
-    "worlds": {"type": "integer", "minimum": 1, "maximum": 10000},
-    "run_seed": {"type": "string"},
-    "successes": {"type": "integer", "minimum": 0},
-    "counts": {"type": "object", "required": ["satisfied", "violated", "invalid", "undetermined", "infeasible-for-candidate", "infeasible-for-class", "refused"]},
-    "scorecard": {"type": "string"},
-    "verdicts": {
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "required": [
+        "completed",
+        "failed-task",
+        "quarantined",
+        "refused",
+        "unknown",
+        "not-run"
+      ],
+      "properties": {
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed-task": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quarantined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not-run": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "description": "Every cell of the request by what became of it. A share is of all cells that ran, failures of the solver included."
+    },
+    "worlds_of_a_fixture": {
+      "type": "object",
+      "required": [
+        "run",
+        "run_digest",
+        "controller_id",
+        "task",
+        "worlds",
+        "run_seed",
+        "successes",
+        "counts",
+        "scorecard",
+        "verdicts",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified"
+      ],
+      "properties": {
+        "run": {
+          "type": "string",
+          "pattern": "^r:[0-9a-f]{64}$"
+        },
+        "run_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controller_id": {
+          "type": "string",
+          "pattern": "^c:[0-9a-f]{64}$"
+        },
+        "task": {
+          "type": "string"
+        },
+        "worlds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "run_seed": {
+          "type": "string"
+        },
+        "successes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "satisfied",
+            "violated",
+            "invalid",
+            "undetermined",
+            "infeasible-for-candidate",
+            "infeasible-for-class",
+            "refused"
+          ]
+        },
+        "scorecard": {
+          "type": "string"
+        },
+        "verdicts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "schema",
+              "world",
+              "episode",
+              "outcome",
+              "return",
+              "trace_digest"
+            ],
+            "properties": {
+              "schema": {
+                "const": "frob.verdict/1"
+              },
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "episode": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outcome": {
+                "enum": [
+                  "satisfied",
+                  "violated"
+                ]
+              },
+              "return": {
+                "type": "number"
+              },
+              "trace_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "result_id",
+        "complete",
+        "cells",
+        "found",
+        "ran",
+        "counts",
+        "speed",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "designs",
+        "rows"
+      ],
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "pattern": "^result:[0-9a-f]{64}$",
+          "description": "Digest of the question, the cells in their order and what each gave."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether every cell has a result. If not, or if verify was asked for and its second round is not whole, the exit code is 2 and finish is the command that runs the rest."
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that the ledger held before."
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that this request ran because the ledger did not hold them. The second round of verify counts in verified."
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "speed": {
+          "type": "object",
+          "required": [
+            "workers",
+            "steps",
+            "wall_s",
+            "steps_per_s",
+            "load_one_minute"
+          ],
+          "properties": {
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": "number"
+            },
+            "steps_per_s": {
+              "type": "number"
+            },
+            "load_one_minute": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verified": {
+          "$ref": "#/$defs/verified"
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        },
+        "designs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "design",
+              "counts",
+              "completed_share"
+            ],
+            "properties": {
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "completed_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "cell",
+              "design",
+              "run_seed",
+              "world",
+              "status"
+            ],
+            "properties": {
+              "cell": {
+                "type": "string",
+                "pattern": "^cell:[0-9a-f]{64}$"
+              },
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "run_seed": {
+                "type": "string",
+                "minLength": 1
+              },
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "enum": [
+                  "completed",
+                  "failed-task",
+                  "quarantined",
+                  "refused",
+                  "unknown",
+                  "not-run"
+                ]
+              },
+              "drawn": {
+                "$ref": "#/$defs/drawn"
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "final_digest": {
+                "type": "string",
+                "minLength": 1
+              },
+              "failure": {
+                "type": "object",
+                "required": [
+                  "tick",
+                  "what"
+                ],
+                "properties": {
+                  "tick": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "what": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "decided": {
+                "$ref": "#/$defs/margin",
+                "description": "The requirement with the least margin: the one that failed, or that came nearest to it."
+              },
+              "motors": {
+                "$ref": "#/$defs/energy_short",
+                "description": "Present for a robot with motor cards."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "The cells in the order of the plan."
+        }
+      },
+      "additionalProperties": false
+    },
+    "margin": {
+      "type": "object",
+      "required": [
+        "requirement",
+        "truth",
+        "basis"
+      ],
+      "properties": {
+        "requirement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "truth": {
+          "enum": [
+            "satisfied",
+            "violated",
+            "unknown"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "run: judged over the whole run. extrapolated: from the rates of the run to a longer job. not judged: with what is missing."
+        },
+        "margin": {
+          "type": "number",
+          "description": "Distance from the bound over the scale of the requirement. Below 0 where it is violated."
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step that decided it."
+        },
+        "distance": {
+          "type": "number",
+          "description": "What was left up to the bound at that step, in the unit of the signal."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "mission": {
+      "type": "object",
+      "required": [
+        "name",
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the addresses of the cells say. Missions that differ only in their name or in their study share it, and so they share their cells."
+        },
+        "target_rate": {
+          "type": "number"
+        },
+        "error_level": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "drawn": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "What was drawn for this world from the ranges of the mission."
+    },
+    "requirements": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["schema", "world", "episode", "outcome", "return", "trace_digest"],
+        "required": [
+          "requirement",
+          "satisfied",
+          "violated",
+          "unknown",
+          "least_margin"
+        ],
         "properties": {
-          "schema": {"const": "frob.verdict/1"},
-          "world": {"type": "integer", "minimum": 0},
-          "episode": {"type": "integer", "minimum": 0},
-          "outcome": {"enum": ["satisfied", "violated"]},
-          "return": {"type": "number"},
-          "trace_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-        }
-      }
+          "requirement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "satisfied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "violated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "least_margin": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "How each requirement came out over all runs."
     },
-    "execution_authorized": {"const": false},
-    "hardware_safety_signoff": {"const": false},
-    "sim_to_real_certified": {"const": false}
+    "laws_kept": {
+      "type": "object",
+      "required": [
+        "name",
+        "digest",
+        "needs",
+        "failing_laws",
+        "defects"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Laws of the engine-truth battery that the ground of the mission needs, or none for a level one."
+        },
+        "failing_laws": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Laws the profile fails; none of them is in needs."
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "The contact profile. Unless it was named, the first one of registries/contact_profiles.toml that passes all laws in needs."
+    },
+    "mission_in_many_worlds": {
+      "type": "object",
+      "required": [
+        "result_id",
+        "complete",
+        "cells",
+        "found",
+        "ran",
+        "counts",
+        "speed",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "mission",
+        "run_seed",
+        "contact_profile",
+        "designs",
+        "rows"
+      ],
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "pattern": "^result:[0-9a-f]{64}$",
+          "description": "Digest of the question, the cells in their order and what each gave."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether every cell has a result. If not, or if verify was asked for and its second round is not whole, the exit code is 2 and finish is the command that runs the rest."
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that the ledger held before."
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that this request ran because the ledger did not hold them. The second round of verify counts in verified."
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "speed": {
+          "type": "object",
+          "required": [
+            "workers",
+            "steps",
+            "wall_s",
+            "steps_per_s",
+            "load_one_minute"
+          ],
+          "properties": {
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": "number"
+            },
+            "steps_per_s": {
+              "type": "number"
+            },
+            "load_one_minute": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verified": {
+          "$ref": "#/$defs/verified"
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        },
+        "mission": {
+          "$ref": "#/$defs/mission"
+        },
+        "run_seed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contact_profile": {
+          "$ref": "#/$defs/laws_kept"
+        },
+        "designs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "design",
+              "design_id",
+              "counts",
+              "completed_share",
+              "requirements"
+            ],
+            "properties": {
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "design_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "completed_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "requirements": {
+                "$ref": "#/$defs/requirements"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "cell",
+              "design",
+              "run_seed",
+              "world",
+              "status",
+              "drawn"
+            ],
+            "properties": {
+              "cell": {
+                "type": "string",
+                "pattern": "^cell:[0-9a-f]{64}$"
+              },
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "run_seed": {
+                "type": "string",
+                "minLength": 1
+              },
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "enum": [
+                  "completed",
+                  "failed-task",
+                  "quarantined",
+                  "refused",
+                  "unknown",
+                  "not-run"
+                ]
+              },
+              "drawn": {
+                "$ref": "#/$defs/drawn"
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "final_digest": {
+                "type": "string",
+                "minLength": 1
+              },
+              "failure": {
+                "type": "object",
+                "required": [
+                  "tick",
+                  "what"
+                ],
+                "properties": {
+                  "tick": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "what": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "decided": {
+                "$ref": "#/$defs/margin",
+                "description": "The requirement with the least margin: the one that failed, or that came nearest to it."
+              },
+              "motors": {
+                "$ref": "#/$defs/energy_short",
+                "description": "Present for a robot with motor cards."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "estimate": {
+      "type": "object",
+      "required": [
+        "estimate",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified"
+      ],
+      "properties": {
+        "estimate": {
+          "type": "object",
+          "required": [
+            "cells",
+            "distinct",
+            "stored",
+            "to_run",
+            "steps_at_most",
+            "workers",
+            "wall_s",
+            "never_run_here"
+          ],
+          "properties": {
+            "cells": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "distinct": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stored": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_run": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_run_again": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Present with verify: cells of its second round."
+            },
+            "steps_at_most": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A cell of the sill task ends as soon as the cart is across."
+            },
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "From the speed at which this computer ran the same robots before, or null if it never ran one of them."
+            },
+            "never_run_here": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "motor_event": {
+      "type": "object",
+      "required": [
+        "tick",
+        "kind",
+        "joint",
+        "bus"
+      ],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step in which it happened for the first time."
+        },
+        "kind": {
+          "enum": [
+            "brownout",
+            "derated",
+            "too-hot",
+            "current-limit"
+          ],
+          "description": "derated: the winding is so warm that the motor gives less current. too-hot: it gives none."
+        },
+        "joint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "bus": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "why",
+                "bus_v",
+                "current_a"
+              ],
+              "properties": {
+                "why": {
+                  "enum": [
+                    "empty",
+                    "current-limit",
+                    "lowest-voltage"
+                  ]
+                },
+                "bus_v": {
+                  "type": "number"
+                },
+                "current_a": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "energy_short": {
+      "type": "object",
+      "required": [
+        "drawn_j",
+        "moved_j",
+        "residual",
+        "made_by_contacts",
+        "doubt",
+        "hottest",
+        "battery",
+        "events"
+      ],
+      "properties": {
+        "drawn_j": {
+          "type": "number",
+          "description": "Taken from the battery, or from a supply where the design names no battery, less what went back."
+        },
+        "moved_j": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Half the sum of all amounts that were booked, step by step."
+        },
+        "residual": {
+          "type": "number",
+          "description": "What no line explains, as a share of moved_j."
+        },
+        "made_by_contacts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Energy that contacts gave and did not take, as a share of moved_j. A real contact gives none."
+        },
+        "doubt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Why nothing should be concluded from this account, or null."
+        },
+        "hottest": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "joint",
+                "c"
+              ],
+              "properties": {
+                "joint": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "c": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "battery": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "charge",
+                "lowest_bus_v"
+              ],
+              "properties": {
+                "charge": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "lowest_bus_v": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/motor_event"
+          },
+          "description": "The first time of each."
+        }
+      },
+      "additionalProperties": false
+    },
+    "verified": {
+      "type": "object",
+      "required": [
+        "cells",
+        "steps",
+        "wall_s"
+      ],
+      "properties": {
+        "cells": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that gave the same bits a second time. The claim needs all of them."
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wall_s": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Present with verify: what its second round ran."
+    }
   },
-  "additionalProperties": false,
-  "examples": [{"run": "r:0000000000000000000000000000000000000000000000000000000000000000", "run_digest": "0000000000000000000000000000000000000000000000000000000000000000", "controller_id": "c:0000000000000000000000000000000000000000000000000000000000000000", "task": "two-latch", "worlds": 1, "run_seed": "1", "successes": 0, "counts": {"satisfied":0,"violated":1,"undetermined":0,"invalid":0,"refused":0,"infeasible-for-candidate":0,"infeasible-for-class":0}, "scorecard": "synthetic", "verdicts": [{"schema":"frob.verdict/1","world":0,"episode":0,"outcome":"violated","return":0,"trace_digest":"0000000000000000000000000000000000000000000000000000000000000000"}], "execution_authorized": false, "hardware_safety_signoff": false, "sim_to_real_certified": false}]
+  "anyOf": [
+    {
+      "$ref": "#/$defs/worlds_of_a_fixture"
+    },
+    {
+      "$ref": "#/$defs/plan"
+    },
+    {
+      "$ref": "#/$defs/mission_in_many_worlds"
+    },
+    {
+      "$ref": "#/$defs/estimate"
+    }
+  ],
+  "examples": [
+    {
+      "run": "r:0000000000000000000000000000000000000000000000000000000000000000",
+      "run_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "controller_id": "c:0000000000000000000000000000000000000000000000000000000000000000",
+      "task": "two-latch",
+      "worlds": 1,
+      "run_seed": "1",
+      "successes": 0,
+      "counts": {
+        "satisfied": 0,
+        "violated": 1,
+        "undetermined": 0,
+        "invalid": 0,
+        "refused": 0,
+        "infeasible-for-candidate": 0,
+        "infeasible-for-class": 0
+      },
+      "scorecard": "synthetic",
+      "verdicts": [
+        {
+          "schema": "frob.verdict/1",
+          "world": 0,
+          "episode": 0,
+          "outcome": "violated",
+          "return": 0,
+          "trace_digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    },
+    {
+      "result_id": "result:0000000000000000000000000000000000000000000000000000000000000000",
+      "complete": true,
+      "cells": 1,
+      "found": 0,
+      "ran": 1,
+      "counts": {
+        "completed": 1,
+        "failed-task": 0,
+        "quarantined": 0,
+        "refused": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "speed": {
+        "workers": 1,
+        "steps": 1000,
+        "wall_s": 0.5,
+        "steps_per_s": 2000,
+        "load_one_minute": 1.5
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false,
+      "designs": [
+        {
+          "design": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "completed_share": 1
+        }
+      ],
+      "rows": [
+        {
+          "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+          "design": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "run_seed": "1",
+          "world": 0,
+          "status": "completed",
+          "steps": 1000,
+          "final_digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "estimate": {
+        "cells": 256,
+        "distinct": 256,
+        "stored": 0,
+        "to_run": 256,
+        "steps_at_most": 256000,
+        "workers": 4,
+        "wall_s": null,
+        "never_run_here": [
+          "d:0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    },
+    {
+      "result_id": "result:0000000000000000000000000000000000000000000000000000000000000000",
+      "complete": true,
+      "cells": 1,
+      "found": 0,
+      "ran": 1,
+      "counts": {
+        "completed": 1,
+        "failed-task": 0,
+        "quarantined": 0,
+        "refused": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "speed": {
+        "workers": 1,
+        "steps": 2100,
+        "wall_s": 1,
+        "steps_per_s": 2100,
+        "load_one_minute": 1.5
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false,
+      "mission": {
+        "name": "cross-lip",
+        "task_id": "t:0000000000000000000000000000000000000000000000000000000000000000",
+        "run_id": "t:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "run_seed": "0",
+      "contact_profile": {
+        "name": "round-pgs-noslip-stiff",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "needs": [
+          "lip.front-0.4"
+        ],
+        "failing_laws": [],
+        "defects": []
+      },
+      "designs": [
+        {
+          "design": "cart.fbot",
+          "design_id": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "completed_share": 1,
+          "requirements": [
+            {
+              "requirement": "over",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 0.2
+            },
+            {
+              "requirement": "upright",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 2.5
+            }
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+          "design": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "run_seed": "0",
+          "world": 0,
+          "status": "completed",
+          "drawn": {
+            "friction": "0.75"
+          },
+          "steps": 2100,
+          "final_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "decided": {
+            "requirement": "over",
+            "truth": "satisfied",
+            "basis": "run",
+            "margin": 0.2,
+            "step": 2100,
+            "distance": 0.02,
+            "unit": "m"
+          }
+        }
+      ]
+    }
+  ]
 }

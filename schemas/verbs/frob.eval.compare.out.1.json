@@ -1,315 +1,314 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "frob.eval.compare.out/1",
-  "$comment": "The example is synthetic and makes no physical or release claim.",
+  "$comment": "The examples are synthetic and make no physical or release claim.",
+  "type": "object",
   "$defs": {
     "document": {
       "type": "object",
-      "required": ["design_id", "contacts", "contacts_guessed", "loss", "assumptions"],
+      "required": [
+        "design_id",
+        "contacts",
+        "contacts_guessed",
+        "loss",
+        "assumptions"
+      ],
       "properties": {
-        "design_id": {"type": "string", "pattern": "^d:[0-9a-f]{64}$"},
-        "contacts": {"type": "array", "items": {
-          "type": "object",
-          "required": ["link", "kind"],
-          "properties": {
-            "link": {"type": "string"},
-            "kind": {"enum": ["wheel", "foot", "belt", "not covered"]}
+        "design_id": {
+          "type": "string",
+          "pattern": "^d:[0-9a-f]{64}$"
+        },
+        "contacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "link",
+              "kind"
+            ],
+            "properties": {
+              "link": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "wheel",
+                  "foot",
+                  "belt",
+                  "not covered"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "contacts_guessed": {
+          "type": "boolean"
+        },
+        "loss": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "current_loss": {
+          "type": "array",
+          "items": {
+            "type": "string"
           },
-          "additionalProperties": false
-        }},
-        "contacts_guessed": {"type": "boolean"},
-        "loss": {"type": "array", "items": {"type": "string"}},
-        "current_loss": {"type": "array", "items": {"type": "string"}, "description": "Current loader findings when they differ from the recorded loss."},
-        "assumptions": {"type": "array", "items": {"type": "string"}}
+          "description": "Current loader findings when they differ from the recorded loss."
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "additionalProperties": false
-    }
-  },
-  "type": "object",
-  "required": [
-    "task",
-    "tier",
-    "start",
-    "run_seed",
-    "worlds",
-    "worlds_run",
-    "outcome",
-    "contact_profile",
-    "steps",
-    "horizon_s",
-    "baseline",
-    "candidate",
-    "pairs",
-    "verdict",
-    "answer",
-    "by_lip",
-    "by_payload_friction",
-    "rows",
-    "refusals",
-    "digest",
-    "wall_s",
-    "execution_authorized",
-    "hardware_safety_signoff",
-    "sim_to_real_certified"
-  ],
-  "properties": {
-    "task": {
-      "const": "sill-crossing"
     },
-    "tier": {
-      "const": "referee"
-    },
-    "start": {
-      "enum": [
-        "rest",
-        "run-up"
-      ]
-    },
-    "run_seed": {
-      "type": "string"
-    },
-    "worlds": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 4096
-    },
-    "worlds_run": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 4096
-    },
-    "outcome": {
-      "enum": [
+    "counts": {
+      "type": "object",
+      "required": [
         "completed",
-        "cancelled"
-      ]
-    },
-    "contact_profile": {
-      "type": "object",
-      "description": "The first profile of the order of registries/contact_profiles.toml that fails none of the laws in needs (RC2-12).",
-      "required": [
-        "name",
-        "digest",
-        "needs",
-        "failing_laws",
-        "defects"
+        "failed-task",
+        "quarantined",
+        "refused",
+        "unknown",
+        "not-run"
       ],
       "properties": {
-        "name": {
-          "type": "string"
+        "completed": {
+          "type": "integer",
+          "minimum": 0
         },
-        "digest": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+        "failed-task": {
+          "type": "integer",
+          "minimum": 0
         },
-        "needs": {
-          "description": "Laws of the engine-truth battery that the answer depends on.",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string"
-          }
+        "quarantined": {
+          "type": "integer",
+          "minimum": 0
         },
-        "failing_laws": {
-          "description": "Laws the profile fails; none of them is in needs.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "refused": {
+          "type": "integer",
+          "minimum": 0
         },
-        "defects": {
-          "description": "Open defects of the profile that no law fails on, each naming its Bead.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not-run": {
+          "type": "integer",
+          "minimum": 0
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Every cell of the request by what became of it. A share is of all cells that ran, failures of the solver included."
     },
-    "steps": {
-      "type": "array",
-      "minItems": 2,
-      "maxItems": 2,
-      "items": {
-        "type": "string",
-        "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"
-      }
-    },
-    "horizon_s": {
-      "type": "number",
-      "minimum": 1
-    },
-    "baseline": {
+    "two_designs": {
       "type": "object",
       "required": [
-        "design",
-        "model_id",
-        "front_radius_m",
-        "mass_kg",
-        "counts"
-      ],
-      "properties": {
-        "design_document": {"$ref": "#/$defs/document"},
-        "design": {
-          "type": "string"
-        },
-        "model_id": {
-          "type": "string",
-          "pattern": "^m:[0-9a-f]{64}$"
-        },
-        "front_radius_m": {
-          "type": "number"
-        },
-        "mass_kg": {
-          "type": "number"
-        },
-        "counts": {
-          "type": "object",
-          "required": [
-            "crossed",
-            "stuck",
-            "tipped",
-            "unresolved",
-            "unknown"
-          ],
-          "additionalProperties": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "candidate": {
-      "type": "object",
-      "required": [
-        "design",
-        "model_id",
-        "front_radius_m",
-        "mass_kg",
-        "counts"
-      ],
-      "properties": {
-        "design_document": {"$ref": "#/$defs/document"},
-        "design": {
-          "type": "string"
-        },
-        "model_id": {
-          "type": "string",
-          "pattern": "^m:[0-9a-f]{64}$"
-        },
-        "front_radius_m": {
-          "type": "number"
-        },
-        "mass_kg": {
-          "type": "number"
-        },
-        "counts": {
-          "type": "object",
-          "required": [
-            "crossed",
-            "stuck",
-            "tipped",
-            "unresolved",
-            "unknown"
-          ],
-          "additionalProperties": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "pairs": {
-      "type": "object",
-      "required": [
-        "both",
-        "baseline_only",
-        "candidate_only",
-        "neither",
-        "excluded"
-      ],
-      "additionalProperties": {
-        "type": "integer",
-        "minimum": 0
-      }
-    },
-    "verdict": {
-      "type": "object",
-      "required": [
+        "task",
+        "tier",
+        "start",
+        "run_seed",
+        "worlds",
+        "worlds_run",
+        "outcome",
+        "contact_profile",
+        "steps",
+        "horizon_s",
+        "baseline",
+        "candidate",
+        "pairs",
+        "verdict",
         "answer",
-        "alpha",
-        "pairs_used",
-        "e_candidate",
-        "e_baseline",
-        "threshold",
-        "statistic"
+        "by_lip",
+        "by_payload_friction",
+        "rows",
+        "refusals",
+        "digest",
+        "wall_s",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified"
       ],
       "properties": {
-        "answer": {
+        "task": {
+          "const": "sill-crossing"
+        },
+        "tier": {
+          "const": "referee"
+        },
+        "start": {
           "enum": [
-            "baseline",
-            "candidate",
-            "inconclusive"
+            "rest",
+            "run-up"
           ]
         },
-        "alpha": {
-          "type": "number"
-        },
-        "pairs_used": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "e_candidate": {
-          "type": "number",
-          "minimum": 0
-        },
-        "e_baseline": {
-          "type": "number",
-          "minimum": 0
-        },
-        "threshold": {
-          "type": "number"
-        },
-        "statistic": {
+        "run_seed": {
           "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
-    "answer": {
-      "type": "object",
-      "required": [
-        "baseline_wins",
-        "candidate_wins",
-        "baseline_wins_at_lips_mm",
-        "candidate_wins_at_lips_mm",
-        "at_12_mm"
-      ],
-      "properties": {
-        "baseline_wins": {
-          "type": "integer",
-          "minimum": 0
         },
-        "candidate_wins": {
+        "worlds": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1,
+          "maximum": 4096
         },
-        "baseline_wins_at_lips_mm": {
+        "worlds_run": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "cancelled"
+          ]
+        },
+        "contact_profile": {
+          "type": "object",
+          "description": "The first profile of the order of registries/contact_profiles.toml that fails none of the laws in needs (RC2-12).",
+          "required": [
+            "name",
+            "digest",
+            "needs",
+            "failing_laws",
+            "defects"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "needs": {
+              "description": "Laws of the engine-truth battery that the answer depends on.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "failing_laws": {
+              "description": "Laws the profile fails; none of them is in needs.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "defects": {
+              "description": "Open defects of the profile that no law fails on, each naming its Bead.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "steps": {
           "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
           "items": {
-            "type": "integer"
+            "type": "string",
+            "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"
           }
         },
-        "candidate_wins_at_lips_mm": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
+        "horizon_s": {
+          "type": "number",
+          "minimum": 1
         },
-        "at_12_mm": {
+        "baseline": {
+          "type": "object",
+          "required": [
+            "design",
+            "model_id",
+            "front_radius_m",
+            "mass_kg",
+            "counts"
+          ],
+          "properties": {
+            "design_document": {
+              "$ref": "#/$defs/document"
+            },
+            "design": {
+              "type": "string"
+            },
+            "model_id": {
+              "type": "string",
+              "pattern": "^m:[0-9a-f]{64}$"
+            },
+            "front_radius_m": {
+              "type": "number"
+            },
+            "mass_kg": {
+              "type": "number"
+            },
+            "counts": {
+              "type": "object",
+              "required": [
+                "crossed",
+                "stuck",
+                "tipped",
+                "unresolved",
+                "unknown"
+              ],
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "candidate": {
+          "type": "object",
+          "required": [
+            "design",
+            "model_id",
+            "front_radius_m",
+            "mass_kg",
+            "counts"
+          ],
+          "properties": {
+            "design_document": {
+              "$ref": "#/$defs/document"
+            },
+            "design": {
+              "type": "string"
+            },
+            "model_id": {
+              "type": "string",
+              "pattern": "^m:[0-9a-f]{64}$"
+            },
+            "front_radius_m": {
+              "type": "number"
+            },
+            "mass_kg": {
+              "type": "number"
+            },
+            "counts": {
+              "type": "object",
+              "required": [
+                "crossed",
+                "stuck",
+                "tipped",
+                "unresolved",
+                "unknown"
+              ],
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "pairs": {
           "type": "object",
           "required": [
             "both",
@@ -322,126 +321,1194 @@
             "type": "integer",
             "minimum": 0
           }
+        },
+        "verdict": {
+          "type": "object",
+          "required": [
+            "answer",
+            "alpha",
+            "pairs_used",
+            "e_candidate",
+            "e_baseline",
+            "threshold",
+            "statistic"
+          ],
+          "properties": {
+            "answer": {
+              "enum": [
+                "baseline",
+                "candidate",
+                "inconclusive"
+              ]
+            },
+            "alpha": {
+              "type": "number"
+            },
+            "pairs_used": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "e_candidate": {
+              "type": "number",
+              "minimum": 0
+            },
+            "e_baseline": {
+              "type": "number",
+              "minimum": 0
+            },
+            "threshold": {
+              "type": "number"
+            },
+            "statistic": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "answer": {
+          "type": "object",
+          "required": [
+            "baseline_wins",
+            "candidate_wins",
+            "baseline_wins_at_lips_mm",
+            "candidate_wins_at_lips_mm",
+            "at_12_mm"
+          ],
+          "properties": {
+            "baseline_wins": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "candidate_wins": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "baseline_wins_at_lips_mm": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "candidate_wins_at_lips_mm": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "at_12_mm": {
+              "type": "object",
+              "required": [
+                "both",
+                "baseline_only",
+                "candidate_only",
+                "neither",
+                "excluded"
+              ],
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_lip": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "lip_mm",
+              "both",
+              "baseline_only",
+              "candidate_only",
+              "neither",
+              "excluded"
+            ]
+          }
+        },
+        "by_payload_friction": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "payload_kg",
+              "mu",
+              "both",
+              "baseline_only",
+              "candidate_only",
+              "neither",
+              "excluded"
+            ]
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "world",
+              "lip_mm",
+              "mu",
+              "payload_kg",
+              "payload_x_m",
+              "baseline",
+              "candidate",
+              "digest"
+            ],
+            "properties": {
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lip_mm": {
+                "type": "integer"
+              },
+              "mu": {
+                "type": "number"
+              },
+              "payload_kg": {
+                "type": "number"
+              },
+              "payload_x_m": {
+                "type": "number"
+              },
+              "baseline": {
+                "enum": [
+                  "crossed",
+                  "stuck",
+                  "tipped",
+                  "unresolved",
+                  "unknown"
+                ]
+              },
+              "candidate": {
+                "enum": [
+                  "crossed",
+                  "stuck",
+                  "tipped",
+                  "unresolved",
+                  "unknown"
+                ]
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "refusals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "world",
+              "arm",
+              "reason"
+            ]
+          }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "wall_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
         }
       },
       "additionalProperties": false
     },
-    "by_lip": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "lip_mm",
-          "both",
-          "baseline_only",
-          "candidate_only",
-          "neither",
-          "excluded"
-        ]
-      }
+    "any_designs": {
+      "type": "object",
+      "required": [
+        "result_id",
+        "complete",
+        "cells",
+        "found",
+        "ran",
+        "counts",
+        "speed",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "task",
+        "tier",
+        "start",
+        "run_seed",
+        "worlds",
+        "contact_profile",
+        "horizon_s",
+        "designs",
+        "ranking",
+        "by_lip",
+        "rows"
+      ],
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "pattern": "^result:[0-9a-f]{64}$",
+          "description": "Digest of the question, the cells in their order and what each gave."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether every cell has a result. If not, the exit code is 2 and finish is the command that runs the rest."
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that the ledger held before."
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that this request ran."
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "speed": {
+          "type": "object",
+          "required": [
+            "workers",
+            "steps",
+            "wall_s",
+            "steps_per_s",
+            "load_one_minute"
+          ],
+          "properties": {
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": "number"
+            },
+            "steps_per_s": {
+              "type": "number"
+            },
+            "load_one_minute": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        },
+        "task": {
+          "const": "sill-crossing"
+        },
+        "tier": {
+          "const": "referee"
+        },
+        "start": {
+          "enum": [
+            "rest",
+            "run-up"
+          ]
+        },
+        "run_seed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "worlds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "contact_profile": {
+          "type": "object",
+          "description": "The first profile of the order of registries/contact_profiles.toml that fails none of the laws in needs (RC2-12).",
+          "required": [
+            "name",
+            "digest",
+            "needs",
+            "failing_laws",
+            "defects"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "needs": {
+              "description": "Laws of the engine-truth battery that the answer depends on.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "failing_laws": {
+              "description": "Laws the profile fails; none of them is in needs.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "defects": {
+              "description": "Open defects of the profile that no law fails on, each naming its Bead.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "horizon_s": {
+          "type": "number",
+          "minimum": 1
+        },
+        "designs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "design",
+              "design_id",
+              "front_radius_m",
+              "mass_kg",
+              "counts",
+              "crossed_share"
+            ],
+            "properties": {
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "design_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "front_radius_m": {
+                "type": "number"
+              },
+              "mass_kg": {
+                "type": "number"
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "crossed_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 2
+        },
+        "ranking": {
+          "type": "object",
+          "required": [
+            "order",
+            "worlds_used",
+            "leader",
+            "leader_better_than_all",
+            "duels",
+            "alpha",
+            "level_of_a_duel",
+            "threshold",
+            "statistic"
+          ],
+          "properties": {
+            "order": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "design",
+                  "crossed"
+                ],
+                "properties": {
+                  "design": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "crossed": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "description": "The designs by how often they crossed, the leader first."
+            },
+            "worlds_used": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Worlds from the first on that every design was run in, up to the first gap. The ranking counts no other."
+            },
+            "leader": {
+              "type": "string",
+              "minLength": 1
+            },
+            "leader_better_than_all": {
+              "type": "boolean",
+              "description": "Whether the test against every other design came out for the leader."
+            },
+            "duels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "other",
+                  "leader_only",
+                  "other_only",
+                  "e_leader",
+                  "e_other",
+                  "answer"
+                ],
+                "properties": {
+                  "other": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "leader_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "other_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "e_leader": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "e_other": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "answer": {
+                    "enum": [
+                      "leader",
+                      "other",
+                      "inconclusive"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "alpha": {
+              "type": "number"
+            },
+            "level_of_a_duel": {
+              "type": "number"
+            },
+            "threshold": {
+              "type": "number"
+            },
+            "statistic": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_lip": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "lip_mm",
+              "worlds",
+              "crossed"
+            ],
+            "properties": {
+              "lip_mm": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "worlds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "crossed": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "For each height of the sill the worlds that all designs were run in, and how many each design crossed."
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "world",
+              "lip_mm",
+              "mu",
+              "payload_kg",
+              "payload_x_m",
+              "cells"
+            ],
+            "properties": {
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lip_mm": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "mu": {
+                "type": "number"
+              },
+              "payload_kg": {
+                "type": "number"
+              },
+              "payload_x_m": {
+                "type": "number"
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "cell",
+                    "status"
+                  ],
+                  "properties": {
+                    "cell": {
+                      "type": "string",
+                      "pattern": "^cell:[0-9a-f]{64}$"
+                    },
+                    "status": {
+                      "enum": [
+                        "completed",
+                        "failed-task",
+                        "quarantined",
+                        "refused",
+                        "unknown",
+                        "not-run"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     },
-    "by_payload_friction": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "payload_kg",
-          "mu",
-          "both",
-          "baseline_only",
-          "candidate_only",
-          "neither",
-          "excluded"
-        ]
-      }
+    "margin": {
+      "type": "object",
+      "required": [
+        "requirement",
+        "truth",
+        "basis"
+      ],
+      "properties": {
+        "requirement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "truth": {
+          "enum": [
+            "satisfied",
+            "violated",
+            "unknown"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "run: judged over the whole run. extrapolated: from the rates of the run to a longer job. not judged: with what is missing."
+        },
+        "margin": {
+          "type": "number",
+          "description": "Distance from the bound over the scale of the requirement. Below 0 where it is violated."
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step that decided it."
+        },
+        "distance": {
+          "type": "number",
+          "description": "What was left up to the bound at that step, in the unit of the signal."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
     },
-    "rows": {
+    "mission": {
+      "type": "object",
+      "required": [
+        "name",
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the addresses of the cells say. Missions that differ only in their name or in their study share it, and so they share their cells."
+        },
+        "target_rate": {
+          "type": "number"
+        },
+        "error_level": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "drawn": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "What was drawn for this world from the ranges of the mission."
+    },
+    "requirements": {
       "type": "array",
       "items": {
         "type": "object",
         "required": [
-          "world",
-          "lip_mm",
-          "mu",
-          "payload_kg",
-          "payload_x_m",
-          "baseline",
-          "candidate",
-          "digest"
+          "requirement",
+          "satisfied",
+          "violated",
+          "unknown",
+          "least_margin"
         ],
         "properties": {
-          "world": {
+          "requirement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "satisfied": {
             "type": "integer",
             "minimum": 0
           },
-          "lip_mm": {
-            "type": "integer"
+          "violated": {
+            "type": "integer",
+            "minimum": 0
           },
-          "mu": {
-            "type": "number"
+          "unknown": {
+            "type": "integer",
+            "minimum": 0
           },
-          "payload_kg": {
-            "type": "number"
-          },
-          "payload_x_m": {
-            "type": "number"
-          },
-          "baseline": {
-            "enum": [
-              "crossed",
-              "stuck",
-              "tipped",
-              "unresolved",
-              "unknown"
+          "least_margin": {
+            "type": [
+              "number",
+              "null"
             ]
-          },
-          "candidate": {
-            "enum": [
-              "crossed",
-              "stuck",
-              "tipped",
-              "unresolved",
-              "unknown"
-            ]
-          },
-          "digest": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "additionalProperties": false
-      }
+      },
+      "description": "How each requirement came out over all runs."
     },
-    "refusals": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "world",
-          "arm",
-          "reason"
-        ]
-      }
+    "laws_kept": {
+      "type": "object",
+      "required": [
+        "name",
+        "digest",
+        "needs",
+        "failing_laws",
+        "defects"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Laws of the engine-truth battery that the ground of the mission needs, or none for a level one."
+        },
+        "failing_laws": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Laws the profile fails; none of them is in needs."
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "The contact profile. Unless it was named, the first one of registries/contact_profiles.toml that passes all laws in needs."
     },
-    "digest": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{64}$"
+    "designs_on_a_mission": {
+      "type": "object",
+      "required": [
+        "result_id",
+        "complete",
+        "cells",
+        "found",
+        "ran",
+        "counts",
+        "speed",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified",
+        "mission",
+        "tier",
+        "run_seed",
+        "worlds",
+        "contact_profile",
+        "designs",
+        "ranking",
+        "rows"
+      ],
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "pattern": "^result:[0-9a-f]{64}$",
+          "description": "Digest of the question, the cells in their order and what each gave."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether every cell has a result. If not, the exit code is 2 and finish is the command that runs the rest."
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that the ledger held before."
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cells that this request ran."
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "speed": {
+          "type": "object",
+          "required": [
+            "workers",
+            "steps",
+            "wall_s",
+            "steps_per_s",
+            "load_one_minute"
+          ],
+          "properties": {
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": "number"
+            },
+            "steps_per_s": {
+              "type": "number"
+            },
+            "load_one_minute": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "finish": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        },
+        "mission": {
+          "$ref": "#/$defs/mission"
+        },
+        "tier": {
+          "const": "referee"
+        },
+        "run_seed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "worlds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "contact_profile": {
+          "$ref": "#/$defs/laws_kept"
+        },
+        "designs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "design",
+              "design_id",
+              "counts",
+              "completed_share",
+              "requirements"
+            ],
+            "properties": {
+              "design": {
+                "type": "string",
+                "minLength": 1
+              },
+              "design_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "completed_share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "requirements": {
+                "$ref": "#/$defs/requirements"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 2
+        },
+        "ranking": {
+          "type": "object",
+          "required": [
+            "order",
+            "worlds_used",
+            "leader",
+            "leader_better_than_all",
+            "duels",
+            "alpha",
+            "level_of_a_duel",
+            "threshold",
+            "statistic"
+          ],
+          "properties": {
+            "order": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "design",
+                  "completed"
+                ],
+                "properties": {
+                  "design": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "completed": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "description": "The designs by how often they met the whole mission, the leader first."
+            },
+            "worlds_used": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Worlds from the first on that every design was run in, up to the first gap. The ranking counts no other."
+            },
+            "leader": {
+              "type": "string",
+              "minLength": 1
+            },
+            "leader_better_than_all": {
+              "type": "boolean",
+              "description": "Whether the test against every other design came out for the leader."
+            },
+            "duels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "other",
+                  "leader_only",
+                  "other_only",
+                  "e_leader",
+                  "e_other",
+                  "answer"
+                ],
+                "properties": {
+                  "other": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "leader_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "other_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "e_leader": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "e_other": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "answer": {
+                    "enum": [
+                      "leader",
+                      "other",
+                      "inconclusive"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "alpha": {
+              "type": "number"
+            },
+            "level_of_a_duel": {
+              "type": "number"
+            },
+            "threshold": {
+              "type": "number"
+            },
+            "statistic": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "world",
+              "drawn",
+              "cells"
+            ],
+            "properties": {
+              "world": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "drawn": {
+                "$ref": "#/$defs/drawn"
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "cell",
+                    "status"
+                  ],
+                  "properties": {
+                    "cell": {
+                      "type": "string",
+                      "pattern": "^cell:[0-9a-f]{64}$"
+                    },
+                    "status": {
+                      "enum": [
+                        "completed",
+                        "failed-task",
+                        "quarantined",
+                        "refused",
+                        "unknown",
+                        "not-run"
+                      ]
+                    },
+                    "decided": {
+                      "$ref": "#/$defs/margin"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     },
-    "wall_s": {
-      "type": "number",
-      "minimum": 0
-    },
-    "execution_authorized": {
-      "const": false
-    },
-    "hardware_safety_signoff": {
-      "const": false
-    },
-    "sim_to_real_certified": {
-      "const": false
+    "estimate": {
+      "type": "object",
+      "required": [
+        "estimate",
+        "execution_authorized",
+        "hardware_safety_signoff",
+        "sim_to_real_certified"
+      ],
+      "properties": {
+        "estimate": {
+          "type": "object",
+          "required": [
+            "cells",
+            "distinct",
+            "stored",
+            "to_run",
+            "steps_at_most",
+            "workers",
+            "wall_s",
+            "never_run_here"
+          ],
+          "properties": {
+            "cells": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "distinct": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stored": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_run": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps_at_most": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A cell of the sill task ends as soon as the cart is across."
+            },
+            "workers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_s": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "From the speed at which this computer ran the same robots before, or null if it never ran one of them."
+            },
+            "never_run_here": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "execution_authorized": {
+          "const": false
+        },
+        "hardware_safety_signoff": {
+          "const": false
+        },
+        "sim_to_real_certified": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
     }
   },
-  "additionalProperties": false,
+  "anyOf": [
+    {
+      "$ref": "#/$defs/two_designs"
+    },
+    {
+      "$ref": "#/$defs/any_designs"
+    },
+    {
+      "$ref": "#/$defs/designs_on_a_mission"
+    },
+    {
+      "$ref": "#/$defs/estimate"
+    }
+  ],
   "examples": [
     {
       "task": "sill-crossing",
@@ -563,6 +1630,324 @@
       "execution_authorized": false,
       "hardware_safety_signoff": false,
       "sim_to_real_certified": false
+    },
+    {
+      "result_id": "result:0000000000000000000000000000000000000000000000000000000000000000",
+      "complete": true,
+      "cells": 2,
+      "found": 0,
+      "ran": 2,
+      "counts": {
+        "completed": 2,
+        "failed-task": 0,
+        "quarantined": 0,
+        "refused": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "speed": {
+        "workers": 1,
+        "steps": 1000,
+        "wall_s": 0.5,
+        "steps_per_s": 2000,
+        "load_one_minute": 1.5
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false,
+      "task": "sill-crossing",
+      "tier": "referee",
+      "start": "rest",
+      "run_seed": "1",
+      "worlds": 1,
+      "contact_profile": {
+        "name": "round-pgs-noslip-stiff",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "needs": [
+          "lip.front-0.4",
+          "lip.front-0.7",
+          "lip.front-1.0"
+        ],
+        "failing_laws": [],
+        "defects": [
+          "RC2-48: every lip is climbed 2.25 to 2.75 mm higher than friction allows, inside the 3 mm allowance"
+        ]
+      },
+      "horizon_s": 6,
+      "designs": [
+        {
+          "design": "a.fbot",
+          "design_id": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "front_radius_m": 0.06,
+          "mass_kg": 5.8,
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "crossed_share": 1
+        },
+        {
+          "design": "b.fbot",
+          "design_id": "d:1111111111111111111111111111111111111111111111111111111111111111",
+          "front_radius_m": 0.06,
+          "mass_kg": 5.8,
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "crossed_share": 1
+        }
+      ],
+      "ranking": {
+        "order": [
+          {
+            "design": "a.fbot",
+            "crossed": 1
+          },
+          {
+            "design": "b.fbot",
+            "crossed": 1
+          }
+        ],
+        "worlds_used": 1,
+        "leader": "a.fbot",
+        "leader_better_than_all": false,
+        "duels": [
+          {
+            "other": "b.fbot",
+            "leader_only": 0,
+            "other_only": 0,
+            "e_leader": 1,
+            "e_other": 1,
+            "answer": "inconclusive"
+          }
+        ],
+        "alpha": 0.05,
+        "level_of_a_duel": 0.05,
+        "threshold": 40,
+        "statistic": "synthetic"
+      },
+      "by_lip": [
+        {
+          "lip_mm": 12,
+          "worlds": 1,
+          "crossed": [
+            1,
+            1
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "world": 0,
+          "lip_mm": 12,
+          "mu": 0.7,
+          "payload_kg": 6,
+          "payload_x_m": 0,
+          "cells": [
+            {
+              "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+              "status": "completed"
+            },
+            {
+              "cell": "cell:1111111111111111111111111111111111111111111111111111111111111111",
+              "status": "completed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "estimate": {
+        "cells": 256,
+        "distinct": 256,
+        "stored": 0,
+        "to_run": 256,
+        "steps_at_most": 256000,
+        "workers": 4,
+        "wall_s": null,
+        "never_run_here": [
+          "d:0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    },
+    {
+      "result_id": "result:0000000000000000000000000000000000000000000000000000000000000000",
+      "complete": true,
+      "cells": 2,
+      "found": 0,
+      "ran": 2,
+      "counts": {
+        "completed": 2,
+        "failed-task": 0,
+        "quarantined": 0,
+        "refused": 0,
+        "unknown": 0,
+        "not-run": 0
+      },
+      "speed": {
+        "workers": 1,
+        "steps": 2100,
+        "wall_s": 1,
+        "steps_per_s": 2100,
+        "load_one_minute": 1.5
+      },
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false,
+      "mission": {
+        "name": "cross-lip",
+        "task_id": "t:0000000000000000000000000000000000000000000000000000000000000000",
+        "run_id": "t:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "run_seed": "0",
+      "contact_profile": {
+        "name": "round-pgs-noslip-stiff",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "needs": [
+          "lip.front-0.4"
+        ],
+        "failing_laws": [],
+        "defects": []
+      },
+      "tier": "referee",
+      "worlds": 1,
+      "designs": [
+        {
+          "design": "a.fbot",
+          "design_id": "d:0000000000000000000000000000000000000000000000000000000000000000",
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "completed_share": 1,
+          "requirements": [
+            {
+              "requirement": "over",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 0.2
+            },
+            {
+              "requirement": "upright",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 2.5
+            }
+          ]
+        },
+        {
+          "design": "b.fbot",
+          "design_id": "d:1111111111111111111111111111111111111111111111111111111111111111",
+          "counts": {
+            "completed": 1,
+            "failed-task": 0,
+            "quarantined": 0,
+            "refused": 0,
+            "unknown": 0,
+            "not-run": 0
+          },
+          "completed_share": 1,
+          "requirements": [
+            {
+              "requirement": "over",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 0.2
+            },
+            {
+              "requirement": "upright",
+              "satisfied": 1,
+              "violated": 0,
+              "unknown": 0,
+              "least_margin": 2.5
+            }
+          ]
+        }
+      ],
+      "ranking": {
+        "order": [
+          {
+            "design": "a.fbot",
+            "completed": 1
+          },
+          {
+            "design": "b.fbot",
+            "completed": 1
+          }
+        ],
+        "worlds_used": 1,
+        "leader": "a.fbot",
+        "leader_better_than_all": false,
+        "duels": [
+          {
+            "other": "b.fbot",
+            "leader_only": 0,
+            "other_only": 0,
+            "e_leader": 1,
+            "e_other": 1,
+            "answer": "inconclusive"
+          }
+        ],
+        "alpha": 0.05,
+        "level_of_a_duel": 0.05,
+        "threshold": 40,
+        "statistic": "synthetic"
+      },
+      "rows": [
+        {
+          "world": 0,
+          "drawn": {
+            "friction": "0.75"
+          },
+          "cells": [
+            {
+              "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+              "status": "completed",
+              "decided": {
+                "requirement": "over",
+                "truth": "satisfied",
+                "basis": "run",
+                "margin": 0.2,
+                "step": 2100,
+                "distance": 0.02,
+                "unit": "m"
+              }
+            },
+            {
+              "cell": "cell:1111111111111111111111111111111111111111111111111111111111111111",
+              "status": "completed",
+              "decided": {
+                "requirement": "over",
+                "truth": "satisfied",
+                "basis": "run",
+                "margin": 0.2,
+                "step": 2100,
+                "distance": 0.02,
+                "unit": "m"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

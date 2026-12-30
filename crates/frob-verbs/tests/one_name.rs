@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use frob_verbs::registry::{
-    LintContext, LintError, LintReport, ParsedRegistry, RETIRED_VERBS, VERBS, lint_registry,
-    lookup, lookup_retired_verb, lookup_tool, schema_file_name, tool_name,
+    DUE_LATER, LintContext, LintError, LintReport, ParsedRegistry, RETIRED_VERBS, VERBS,
+    lint_registry, lookup, lookup_retired_verb, lookup_tool, schema_file_name, tool_name,
 };
 
 const RETIRED: &str = r#"schema = "frob.verbs/1"
@@ -86,9 +86,21 @@ fn retired_targets_exist() {
             .iter()
             .any(|s| s.contains("not-due") && s.contains("`run`"))
     );
-    let err = lint(&format!("{RETIRED}{}", row("run.show", "run.show"))).unwrap_err();
+    // The first verb of a cluster does not wait for one that is due at a later milestone.
+    let early = lint(&format!("{RETIRED}{}", row("run.show", "run.show"))).unwrap();
+    assert!(
+        early
+            .warnings
+            .iter()
+            .any(|s| s.contains("not-due") && s.contains("`run.fork`; it is due at M2"))
+    );
+    let telemetry = RETIRED
+        .replace("autopsy.fork", "autopsy.diverge")
+        .replace("run.fork", "telemetry.divergence");
+    let other = row("telemetry.summary", "telemetry.summary");
+    let err = lint(&format!("{telemetry}{other}")).unwrap_err();
     assert_eq!(err.slug, "retired-target");
-    assert!(err.to_string().contains("run.fork"));
+    assert!(err.to_string().contains("telemetry.divergence"));
     assert!(lint(&format!("{RETIRED}{}", row("run.fork", "run.fork"))).is_ok());
 }
 
@@ -126,7 +138,10 @@ fn mechanisms_have_one_name() {
     let mut not_due = BTreeSet::new();
     for name in mechanisms {
         let (cluster, _) = name.split_once('.').unwrap();
-        if clusters.contains(cluster) {
+        if DUE_LATER.iter().any(|(verb, _)| *verb == name) {
+            assert!(lookup(name).is_none(), "`{name}` is still in DUE_LATER");
+            not_due.insert(name);
+        } else if clusters.contains(cluster) {
             assert!(
                 lookup(name).is_some(),
                 "missing `{name}` in active cluster `{cluster}`"
@@ -135,8 +150,8 @@ fn mechanisms_have_one_name() {
             not_due.insert(cluster);
         }
     }
-    for cluster in not_due {
-        println!("not-due: cluster {cluster}");
+    for name in not_due {
+        println!("not-due: {name}");
     }
     for row in RETIRED_VERBS {
         assert!(lookup(row.name).is_none(), "retired CLI name {}", row.name);

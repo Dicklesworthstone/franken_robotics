@@ -13,6 +13,9 @@ use crate::{
 #[path = "verbs/algebra.rs"]
 mod algebra;
 #[cfg(feature = "referee")]
+#[path = "verbs/cells.rs"]
+mod cells;
+#[cfg(feature = "referee")]
 #[path = "verbs/control.rs"]
 mod control;
 #[path = "verbs/design.rs"]
@@ -28,6 +31,8 @@ mod eval_preanalyze;
 mod eval_rank_agreement;
 #[path = "verbs/mission.rs"]
 mod mission;
+#[path = "verbs/scene.rs"]
+mod scene;
 #[path = "verbs/session.rs"]
 mod session;
 #[path = "verbs/sim_estimate.rs"]
@@ -37,6 +42,8 @@ mod sim_estimate;
 mod sim_replay;
 #[path = "verbs/sim_run.rs"]
 mod sim_run;
+#[path = "verbs/task.rs"]
+mod task;
 #[cfg(feature = "referee")]
 #[path = "verbs/telemetry.rs"]
 mod telemetry;
@@ -67,6 +74,8 @@ pub fn handler_table() -> HandlerTable {
     operator::register(&mut table);
     algebra::register(&mut table);
     #[cfg(feature = "referee")]
+    cells::register(&mut table);
+    #[cfg(feature = "referee")]
     control::register(&mut table);
     design::register(&mut table);
     #[cfg(feature = "referee")]
@@ -74,11 +83,13 @@ pub fn handler_table() -> HandlerTable {
     eval_preanalyze::register(&mut table);
     eval_rank_agreement::register(&mut table);
     mission::register(&mut table);
+    scene::register(&mut table);
     session::register(&mut table);
     sim_estimate::register(&mut table);
     #[cfg(feature = "referee")]
     sim_replay::register(&mut table);
     sim_run::register(&mut table);
+    task::register(&mut table);
     #[cfg(feature = "referee")]
     telemetry::register(&mut table);
     #[cfg(feature = "referee")]

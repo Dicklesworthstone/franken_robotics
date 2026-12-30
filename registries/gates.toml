@@ -2135,7 +2135,7 @@ section = "19.19"
 threshold = "Per archetype, 1,000 seeds yield valid scenes: all constraints satisfied; each tagged `witnessed`, `impossible` or `unresolved` (at most 5% `unresolved`); `impossible: intended` within one percentage point of quota; none resampled; one seed gives one `SceneId` on Linux and macOS."
 milestone = "M3"
 tier = ["G1:host", "G5:host"]
-controls = ["NC-0434"]
+controls = ["NC-0434", "NC-2896", "NC-2897"]
 
 [[gate.part]]
 milestone = "M3"
@@ -3097,7 +3097,7 @@ section = "22.18"
 threshold = "Each archetype stands for 10 s and traverses 5 m of flat ground under its baseline controller: at M1 the first archetypes, on `referee` only, restricted to those whose contact law exists at M1 and whose contact count fits the referee's 21-contact cap (§16.6); at M2 the same set on `batch-cpu`; at M3 all eighteen on `batch-cpu`, except tracked and hybrid archetypes, which follow at M4 with their contact laws."
 milestone = "M1"
 tier = ["G1:referee", "G1:lockstep"]
-controls = ["NC-2597"]
+controls = ["NC-2597", "NC-2883", "NC-2884", "NC-2885"]
 
 [[gate.part]]
 milestone = "M1"
@@ -3752,7 +3752,7 @@ section = "24.17"
 threshold = "Every task is reproducible inside its determinism class from its `TaskId`, `SceneId`, `ModelId` and seed; reference-robot baseline scorecards are recorded."
 milestone = "M2"
 tier = ["unassigned"]
-controls = []
+controls = ["NC-2898", "NC-2899", "NC-2900", "NC-2901", "NC-2903", "NC-2904", "NC-2905", "NC-2906", "NC-2910"]
 
 [[gate.part]]
 milestone = "M2"
@@ -3895,7 +3895,7 @@ section = "24.17"
 threshold = "Over 2,000 simulated no-signal campaigns at α = 0.05, each with 500 adaptive retries by a scripted adversary that sees every receipt and all discovery data: a false promotion in at most 123 campaigns; a planted true gain of the declared size promoted within 10 requests in at least 80% of campaigns."
 milestone = "M3"
 tier = ["G0:host"]
-controls = ["NC-0508", "NC-0509", "NC-0517", "NC-0521", "NC-1869"]
+controls = ["NC-0508", "NC-0509", "NC-0517", "NC-0521", "NC-1869", "NC-2902"]
 
 [[gate.part]]
 milestone = "M3"
@@ -4711,7 +4711,7 @@ section = "28.23"
 threshold = "Each analysis A-01 to A-14 passes its known-answer tests; `design check` finishes in under 2 s at the 95th percentile on templates."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0463", "NC-0467", "NC-2878", "NC-2879", "NC-2882"]
+controls = ["NC-0463", "NC-0467", "NC-2878", "NC-2879", "NC-2882", "NC-2894", "NC-2895"]
 
 [[gate.part]]
 milestone = "M1"
@@ -5094,7 +5094,7 @@ section = "29.20"
 threshold = "The energy ledger closes: residual below 10⁻⁹ relative on the referee and 10⁻³ on single-precision tiers; a damped pendulum's ledger matches the hand calculation."
 milestone = "M1"
 tier = ["G1:host"]
-controls = ["NC-0535"]
+controls = ["NC-0535", "NC-2907", "NC-2908", "NC-2909"]
 
 [[gate.part]]
 milestone = "M1"

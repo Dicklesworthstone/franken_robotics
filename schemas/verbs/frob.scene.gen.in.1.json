@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.scene.gen.in/1",
+  "x-frob-cli": {
+    "positional": []
+  },
+  "type": "object",
+  "required": [
+    "family",
+    "out"
+  ],
+  "properties": {
+    "family": {
+      "enum": [
+        "flat",
+        "slope",
+        "lip",
+        "stairs",
+        "rough",
+        "rubble",
+        "gaps",
+        "patches",
+        "course"
+      ]
+    },
+    "set": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "One parameter with its unit per item, for example rise=170mm. Every parameter has a default. A name that the family does not have is refused with the names it has."
+    },
+    "segment": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "For a course: one segment per item, in order. A family, then its parameters with spaces between them, for example 'stairs rise=170mm count=3'."
+    },
+    "seed": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "default": "0",
+      "description": "Decides every irregularity. A parameter scales the irregularities and never draws new ones."
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative destination of the .fscene file."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "family": "stairs",
+      "set": [
+        "rise=170mm"
+      ],
+      "seed": "7",
+      "out": "stairs.fscene"
+    },
+    {
+      "family": "course",
+      "segment": [
+        "slope slope=8deg",
+        "stairs count=3"
+      ],
+      "out": "course.fscene"
+    }
+  ]
+}

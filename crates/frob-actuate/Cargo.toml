@@ -20,6 +20,7 @@ planted = ["conformance"]
 
 [dependencies]
 frob-core = { path = "../frob-core" }
+# Only the plain motor and battery types; no FrankenSim crate comes with them (RC2-16).
 
 [dev-dependencies]
 frob-core = { path = "../frob-core", features = ["test-support"] }

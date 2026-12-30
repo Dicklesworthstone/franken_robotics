@@ -23,6 +23,7 @@ conformance = { tier = "S", dev_only = true }
 planted = { tier = "S", dev_only = true }
 
 [api.float_ok]
+"cells" = "Measures and margins whose name or unit field states the unit, dimensionless shares, and betting wealth (RC2-11)."
 "metrics" = "Dimensionless pass rates, robustness margins, and empirical time-to-verdict quantiles (RCB-07D)."
 "qual" = "Dimensionless blinded confirmation pass rates and required qualification thresholds (RCB-07D, GATE-QUAL-01)."
 "scorecard" = "Dimensionless aggregate pass rates over denominator-preserving task scorecards (RCB-07D, INV-ARENA-03)."

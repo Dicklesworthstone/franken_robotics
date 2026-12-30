@@ -312,7 +312,7 @@ fn ext_table(table: TableId) -> ExtensionTable {
     match table {
         TableId::Meta => ExtensionTable::Requirements,
         TableId::Run | TableId::Execution | TableId::EnvelopeMeter => ExtensionTable::Scenarios,
-        TableId::Episode => ExtensionTable::Constraints,
+        TableId::Episode | TableId::Cell => ExtensionTable::Constraints,
     }
 }
 
@@ -1816,10 +1816,12 @@ pub struct Txn<'a> {
 impl Txn<'_> {
     /// Stage canonical `row` bytes under `(table, key)`.
     pub fn put(&mut self, table: TableId, key: &[u8], row: &[u8]) -> Result<(), LedgerRefusal> {
-        if table == TableId::EnvelopeMeter && self.get(table, key)?.is_some() {
+        if matches!(table, TableId::EnvelopeMeter | TableId::Cell)
+            && self.get(table, key)?.is_some()
+        {
             return Err(LedgerRefusal::invalid_input(
-                "envelope_meter",
-                "receipt is append-only",
+                table.as_str(),
+                "a row of this table is written once",
             ));
         }
         let receipt = self

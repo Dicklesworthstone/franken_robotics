@@ -21,6 +21,11 @@ fn point(v: Vec3) -> Point {
 fn support(shape: &WorldShape, pose: fs_ga::Se3, axis: usize, sign: f64) -> Result<f64, String> {
     let mut u = [0.; 3];
     u[axis] = sign;
+    Ok(farthest(shape, pose, u)?[axis])
+}
+
+/// The point of a shape in this pose that lies farthest along `u`.
+pub fn farthest(shape: &WorldShape, pose: fs_ga::Se3, u: Point) -> Result<Point, String> {
     let dir = pose
         .inverse()
         .and_then(|p| p.transform_vector(Vec3::new(u[0], u[1], u[2])))
@@ -64,7 +69,7 @@ fn support(shape: &WorldShape, pose: fs_ga::Se3, axis: usize, sign: f64) -> Resu
     let w = pose
         .transform_point(Vec3::new(x, y, z))
         .map_err(|e| format!("{e:?}"))?;
-    Ok(point(w)[axis])
+    Ok(point(w))
 }
 
 fn ancestor(

@@ -4,12 +4,18 @@
 // Refusals cross the handler ABI by value, matching sim.run.
 #![allow(clippy::result_large_err)]
 
+#[path = "control/auto.rs"]
+pub(super) mod auto;
 #[path = "control/episodes.rs"]
 mod episodes;
+#[path = "control/plant.rs"]
+mod plant;
 #[path = "control/run.rs"]
 mod run;
 #[path = "control/symmetry.rs"]
 pub(super) mod symmetry;
+#[path = "control/synth.rs"]
+mod synth;
 #[cfg(test)]
 #[path = "control/tests.rs"]
 mod tests;
@@ -22,7 +28,7 @@ use std::sync::Arc;
 use super::sim_run::stack_guard::unmapped;
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, Preflight, ProgressEmit, ResolvedRequest,
-    in_process::{CheckedHandler, FnHandler},
+    in_process::{CheckedHandler, EstimatingHandler, FnHandler},
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::operator::argument_fields;
@@ -33,7 +39,13 @@ pub(super) fn register(table: &mut HandlerTable) {
         "control.symmetry",
         Arc::new(CheckedHandler(symmetry::prepare)),
     );
-    table.register("eval.run", Arc::new(CheckedHandler(prepare)));
+    table.register("control.synth", Arc::new(CheckedHandler(synth::prepare)));
+    let plan = |req: &ResolvedRequest| {
+        let given = |name| req.args.get(name).is_some();
+        given("cells") || given("mission")
+    };
+    let handler = EstimatingHandler(CheckedHandler(prepare), plan);
+    table.register("eval.run", Arc::new(handler));
 }
 
 fn invalid(field: &str, observed: &str, required: &str) -> HandlerFault {
@@ -127,6 +139,12 @@ pub(super) fn prepare(
         code: "FROB-REF-790".into(),
         fields: RefusalFields::of(&r),
     })?;
+    if req.args.get("cells").is_some() {
+        return super::cells::prepare(req, ctx);
+    }
+    if req.args.get("mission").is_some() {
+        return super::cells::study::prepare(req, ctx);
+    }
     let meter = ctx.meter();
     run::prepare_at(req, meter.path())
 }

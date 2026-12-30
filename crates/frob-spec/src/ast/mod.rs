@@ -18,11 +18,14 @@ pub enum CompareOp {
 /// discrete-time temporal operators `Always[a, b]` and `Eventually[a, b]`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReqExpr {
-    /// Atomic predicate `signal <op> bound` (margin positive when satisfied).
+    /// Atomic predicate `signal <op> bound`. Its margin is the distance to the bound over `scale`, positive when satisfied,
+    /// so that a margin in metres and one in kelvin can be compared.
     Atom {
         signal: String,
         op: CompareOp,
         bound: f64,
+        /// In the unit of the signal; above zero.
+        scale: f64,
     },
     /// Logical conjunction (`min` over margins).
     And(Vec<ReqExpr>),
@@ -48,22 +51,70 @@ pub enum ReqExpr {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AstError {
     EmptySignalName,
-    NonFiniteBound { signal: String },
+    NonFiniteBound {
+        signal: String,
+    },
+    BadScale {
+        signal: String,
+    },
     EmptyConnective,
-    InvertedWindow { start_tick: usize, end_tick: usize },
+    InvertedWindow {
+        start_tick: usize,
+        end_tick: usize,
+    },
+    /// A window that ends farther ahead than a monitor can follow.
+    TooFarAhead {
+        end_tick: usize,
+    },
 }
+
+impl std::fmt::Display for AstError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptySignalName => f.write_str("a name for every signal"),
+            Self::NonFiniteBound { signal } => write!(f, "a finite bound for `{signal}`"),
+            Self::BadScale { signal } => write!(f, "a scale above zero for `{signal}`"),
+            Self::EmptyConnective => f.write_str("at least one part in every `and` and `or`"),
+            Self::InvertedWindow {
+                start_tick,
+                end_tick,
+            } => write!(
+                f,
+                "a window that ends after it starts, not {start_tick}..{end_tick}"
+            ),
+            Self::TooFarAhead { end_tick } => {
+                write!(
+                    f,
+                    "a window shorter than one that ends {end_tick} steps ahead"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for AstError {}
 
 impl ReqExpr {
     /// Validate that every atomic bound is finite, signal names are non-empty,
     /// connectives are non-empty, and temporal windows satisfy `start_tick <= end_tick`.
     pub fn validate(&self) -> Result<(), AstError> {
         match self {
-            Self::Atom { signal, bound, .. } => {
+            Self::Atom {
+                signal,
+                bound,
+                scale,
+                ..
+            } => {
                 if signal.trim().is_empty() {
                     return Err(AstError::EmptySignalName);
                 }
                 if !bound.is_finite() {
                     return Err(AstError::NonFiniteBound {
+                        signal: signal.clone(),
+                    });
+                }
+                if !(scale.is_finite() && *scale > 0.) {
+                    return Err(AstError::BadScale {
                         signal: signal.clone(),
                     });
                 }

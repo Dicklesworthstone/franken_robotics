@@ -6,7 +6,11 @@ Layer 2, Rank 5 — Compute plane — Tier Solid (`N19b-01`, §19.4, §19.2, §1
 
 `frob-scene` owns FrankenRobotics's Habitat scene representation for static geometry signed-distance fields (`φ`, metres, positive outside solids). In `N19b-01` it defines the byte-level codec of a band brick (`8^3` fine samples per coarse cell within truncation distance `T`), the four-entry region palette and packed two-bit selectors, the parallel four-byte metadata word carrying the per-brick error bound and overflow flag, the `BrickDirectory` trait, and the deterministic fixed-order manual trilinear CPU reference sampler against which host consumers and the device kernel `K-np-sdf` are verified.
 
+`terrain` (RC2-15) makes worlds to run robots in from a family, its parameters and a seed: a flat floor, slope, lip, stairs, rough ground, rubble, gaps, patches of another friction, or a course of several. A world is a recipe with its own content address and a list of solid shapes.
+
 ## Inputs
+
+- `terrain::World::new` takes a `Family`, a seed, exact quantities with units, and for a course its segments in order. `World::from_bytes` takes a `.fscene` file.
 
 - Parametric field parameters `FieldParams { fine_spacing_m: s, coarse_spacing_m: S, truncation_m: T }` with `s > 0`, `S = 8*s`, `T > 0` (`OPEN-HAB-3`; M2 default `s = 0.02 m`, `S = 0.16 m`, `T = 0.08 m`).
 - Finite signed-distance samples `φ ∈ [-T, +T]` (metres) for `encode`, or arbitrary finite distances for the explicit `truncate(φ, T)` operator.
@@ -15,6 +19,8 @@ Layer 2, Rank 5 — Compute plane — Tier Solid (`N19b-01`, §19.4, §19.2, §1
 - World query coordinates `x ∈ R^3` (or explicit cell coordinates `(coarse, fine, frac)`) evaluated through a `BrickDirectory` and parallel brick record/metadata pool.
 
 ## Outputs
+
+- `World::solids` (boxes, rods, height fields and the ground, each with its friction), `steps` where the height changes only in steps, one `Difficulty` per segment, the way to the goal, and the canonical bytes with their `SceneId`.
 
 - **Band-brick record (`1,160` bytes, `KA-428`):**
   1. `[0..1024]`: `512` `u16` little-endian distance samples, `x` fastest, then `y`, then `z` (`idx = i + 8*j + 64*k`, `1,024` bytes).
@@ -27,6 +33,8 @@ Layer 2, Rank 5 — Compute plane — Tier Solid (`N19b-01`, §19.4, §19.2, §1
 
 ## Invariants
 
+- **Worlds:** every edge is rounded by a stated radius of at least 0.1 mm. Blocks of rubble never touch. The start and the goal are level and free. A parameter scales the irregularities of a seed and never draws new ones. The same recipe gives the same shapes, bit for bit, on every machine, and `from_bytes` refuses a file whose recorded digest its recipe does not give.
+
 - **Range rule (no silent clamping on encode):** With stated range `±T` and step `Δq = 2T / 65,535`, `encode` computes `q = round_ties_even((φ + T) / Δq)` ONLY for `-T ≤ φ ≤ +T` and returns `Err(BrickError::OutOfStatedRange)` for any value outside `±T`. Truncation is exclusively the separate named operator `truncate(φ, T) -> (clamp(φ, -T, +T), was_clamped)`.
 - **Quantization error bound (`KA-427`, `CX-188`):** `decode(q, T) = -T + q * Δq` satisfies `|decode(encode(φ, T), T) - φ| ≤ Δq / 2` (`Δq ≈ 2.4414 µm`, half-step `1.2207 µm`, contact ripple `≈ 0.122 N` at `10^5 N/m` for `T = 0.08 m`, compared against the withdrawn `±10 m` range with `0.305 mm` step and `30.5 N` ripple).
 - **Bound formula (`KA-426`, `PO-HAB-01`):** Each brick records `bound = ε_chart + ε_tri + Δq/2`, rounded up into `bound_um: u16` micrometres. A-priori Lipschitz-1 worst case for any unit-Lipschitz SDF on a fine cell of spacing `s` is `|f(x) - Σ w_i f(x_i)| ≤ Σ w_i ||x - x_i|| ≤ (√3 / 2) * s` (`17.3205 mm` at `s = 0.02 m`, attained at the centre of a fine cell around a point obstacle; on a flat wall `ε_tri = 0` and only `Δq/2 = 1.22 µm` remains — demonstrating `ADR-HAB-02` why sub-voxel features must be analytic overlays).
@@ -38,6 +46,8 @@ Layer 2, Rank 5 — Compute plane — Tier Solid (`N19b-01`, §19.4, §19.2, §1
 - **Release mutation guard (`N38b-04`):** Enabling `conformance` or any negative-control feature (`halve-bound`, `clamp-on-encode`, `reverse-interp-order`, `ignore-neighbour-brick`) fails compilation under release builds (`not(debug_assertions)`).
 
 ## Refusals
+
+- `TerrainError` names the parameter, what was given and what is required: an unknown name, a missing or wrong unit, a value outside its range, an edge radius that does not fit its edge, a world that is too large, soft ground, or a file that this generator did not write. `scene.gen` and `sim.run` turn it into `FROB-REF-802`. Nothing is clamped.
 
 - `BrickError::OutOfStatedRange`: returned by `encode` when `|φ| > T`; never clamps.
 - `BrickError::BoundOverflow`: returned when `ceil(bound_m * 1e6) > 65,535 µm` (`> 65.535 mm`); never saturates to `65,535`. Maps to the Habitat ranged-field compile refusal `FROB-REF-303` (registered by `BD-162`).

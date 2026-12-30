@@ -3,6 +3,7 @@
 //! caller supplies a different world. No filesystem access in the airlock.
 mod contacts;
 pub use contacts::Inspection;
+pub(super) use contacts::farthest;
 
 use super::batch::Draw;
 use super::{ImportNote, RefereeRefusal, RefereeScene, SceneOptions, import_refusal};

@@ -3,10 +3,11 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
 use frob_core::addr::WorldAddr;
 use frob_fsim::referee::batch::{
-    BatchError, BatchInput, BatchRow, BatchStatus, Randomization, RefereeBatch,
+    BatchError, BatchInput, BatchRow, BatchStatus, Randomization, RefereeBatch, run_alone,
 };
 use frob_fsim::referee::profile::ContactProfile;
 use frob_fsim::referee::scene::document::Source;
@@ -103,6 +104,35 @@ fn each_of_24_worlds_matches_independent_solo_at_one_four_eight_workers_and_afte
             );
         }
     }
+}
+
+/// RC2-11: a cell runs alone and is watched, and its row is that of the batch.
+#[test]
+fn a_watched_run_is_the_same_run_and_can_end_early() {
+    let rows = run(6, 4, box_at);
+    for (i, row) in rows.into_iter().enumerate() {
+        let (mut input, mut steps) = (box_at(i), Vec::new());
+        let alone = run_alone(&mut input, H, N, &|| false, |tick, scene, step| {
+            steps.push((tick, step.contacts as u64, scene.state_digest()));
+            ControlFlow::Continue(())
+        });
+        assert_eq!(alone, row);
+        assert!(steps.iter().map(|s| s.0).eq(1..=N));
+        assert_eq!(steps.iter().map(|s| s.1).sum::<u64>(), row.contacts);
+        assert_eq!(steps.last().unwrap().2, row.terminal_digest);
+
+        let ended = run_alone(&mut box_at(i), H, N, &|| false, |tick, _, _| {
+            if tick == 50 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert_eq!((ended.status, ended.steps), (BatchStatus::Completed, 50));
+        assert_eq!(ended.terminal_digest, steps[49].2);
+    }
+    let stopped = run_alone(&mut box_at(0), H, N, &|| true, |_, _, _| unreachable!());
+    assert_eq!((stopped.status, stopped.steps), (BatchStatus::Cancelled, 0));
 }
 
 #[test]

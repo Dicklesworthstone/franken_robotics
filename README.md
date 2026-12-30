@@ -163,12 +163,73 @@ and a higher priority wins. In `result.scene.ground`, compare the requested `fri
 floor, the robot or both. With no floor contacts, `solved_friction` and `decided_by` are null.
 Omit `--scene` for a file with its own floor. In that case `ground` is null.
 
+`frob scene gen` makes other ground: a `slope`, `lip`, `stairs`, `rough`, `rubble`, `gaps`, `patches` of
+another friction, or a `course` of several. The same parameters and seed give the same world on every machine.
+
+```sh
+frob design new legged --out quad.fbot --json
+frob scene gen --family stairs --set rise=60mm --set count=3 --out stairs.fscene --key stairs-1 --json
+frob sim run quad.fbot --tier referee --scene stairs.fscene --controller auto --seconds 20 --key climb-1 --json
+```
+
+Many episodes go into a plan with one line per robot. Each episode is a cell with its own address, and the ledger
+keeps its result. A plan that was stopped goes on where it was, and one that ran before costs nothing.
+
+```sh
+echo '{"design": "quad.fbot", "scene": "stairs.fscene", "controller": "auto", "seconds": "20", "worlds": 32}' > plan.jsonl
+frob eval run --cells plan.jsonl --estimate --json
+frob eval run --cells plan.jsonl --workers 4 --key plan-1 --json
+```
+
+`frob run show CELL` prints what decided one episode and what came of it. `frob sim replay CELL --key again-1` runs
+it again and compares every number.
+
+A mission says what a robot has to do. It is a file with a world, limits to keep and, if you like, ranges to draw
+the world from. There are six templates to start with, for example to cross a lip or to stand on a slope:
+
+```sh
+frob task new cross-lip --set lip=20mm --out lip.ftask --json
+frob sim run quad.fbot --tier referee --mission lip.ftask --key lip-1 --json
+frob eval compare --design quad.fbot --design two.fbot --mission lip.ftask --worlds 64 --key better-1 --json
+```
+
+For each requirement the answer says whether it was met, by what margin and at which step that was decided. What
+nobody could measure stays `unknown` and does not count as met. `frob task check FILE` finds such requirements first.
+
+A robot has ideal drives until its design names motors. With them the simulation knows the losses in windings and
+gears, the heat, the voltage that a battery still gives, and the limits of all these:
+
+```sh
+frob design edit quad.fbot --set motor_card=qdd-m --set battery=li-ion-24v --out strong.fbot --json
+frob sim run strong.fbot --tier referee --scene flat --controller auto --seconds 10 --key walk-1 --json
+frob telemetry energy r:RUN_ID --json
+```
+
+The last command shows where every joule went, what the account misses, the hottest winding, the lowest voltage and
+each limit that was reached. The cards that come with FrankenRobotics are generic. For a real motor, write a `.fcard`
+file beside the design and name it instead.
+
+The answer's `result.scene.world` names the world by its content address and gives its difficulty, for
+example the rise in metres. `result.scene.drive` says how far the robot came and whether it fell.
+
 `g1` and `quadruped-12` are built in. A robot file is MJCF (`.xml`) or URDF (`.urdf`), named by a path
 inside the working directory. In the answer, `result.scene.support` compares the force the floor
 carries with the robot's weight, `result.scene.base` says how far the body moved and leaned, and
 `result.import_loss` lists what loading the file changed or left out. The
-[contact test](scripts/e2e/sim_run_contact.sh) stands the G1 and a quadruped for 2 s each. Holding a
-pose is not walking: no controller for that is built in.
+[contact test](scripts/e2e/sim_run_contact.sh) stands the G1 and a quadruped for 2 s each.
+
+Holding a pose is not moving. `--controller auto` works a controller out from the robot itself and drives it
+straight ahead: path following for wheels, balancing for two wheels, a trot for four or more legs.
+`frob control synth` makes the same controller, tries it out and says how far it goes:
+
+```sh
+frob design new balancer --out two.fbot --json
+frob control synth two.fbot --key synth-1 --json
+frob sim run two.fbot --tier referee --controller auto --seconds 5 --key drive-1 --json
+```
+
+The answer names what kind of controller it is and what the trial drive did. A robot that no such controller
+fits gets `not-synthesizable` with the reason. A failure under this baseline is not a verdict on the design.
 
 ## Honest status
 
@@ -190,13 +251,13 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 |---|---|---|---|
 | `frob-actuate` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-algebra` | runs from frob | `frob`, `frob-mcp` | `algebra.irreps` |
-| `frob-analyze` | runs from frob | `frob`, `frob-mcp` | `analyze.symmetry` (referee) |
+| `frob-analyze` | runs from frob | `frob`, `frob-mcp` | `analyze.symmetry` (referee), `design.check` |
 | `frob-arena` | runs from frob | `frob`, `frob-mcp` | `eval.compare` (referee), `eval.preanalyze`, `eval.run` (referee) |
 | `frob-cert` | runs from frob | `frob`, `frob-mcp` | — |
-| `frob-chronicle` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `sim.replay` (referee), `telemetry.export-html` (referee) |
+| `frob-chronicle` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `run.show` (referee), `sim.replay` (referee), `telemetry.energy` (referee), `telemetry.export-html` (referee) |
 | `frob-cli` | runs from frob | `frob` | — |
 | `frob-contact` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
-| `frob-control` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `control.show` (referee), `control.symmetry` (referee) |
+| `frob-control` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `control.show` (referee), `control.symmetry` (referee), `control.synth` (referee) |
 | `frob-core` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-design` | runs from frob | `frob`, `frob-mcp` | `design.edit`, `design.import`, `design.new`, `design.templates`, `design.view` |
 | `frob-dyn` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | `sim.estimate`, `sim.run` |
@@ -208,9 +269,9 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-mission` | runs from frob | `frob`, `frob-mcp` | `mission.check`, `mission.new`, `mission.refute`, `mission.separate`, `mission.show`, `mission.synthesize` |
 | `frob-model` | runs from frob | `frob`, `frob-mcp` | — |
 | `frob-opt` | runs from frob | `frob`, `frob-mcp` | `design.diff`, `eval.rank-agreement` |
-| `frob-scene` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-scene` | runs from frob | `frob`, `frob-mcp` | `scene.gen` |
 | `frob-sense` | runs from frob | `frob --features referee`, `frob-mcp --features referee` | — |
-| `frob-spec` | runs from frob | `frob`, `frob-mcp` | — |
+| `frob-spec` | runs from frob | `frob`, `frob-mcp` | `task.check`, `task.new` |
 | `frob-verbs` | runs from frob | `frob`, `frob-mcp` | `capabilities`, `doctor`, `robot-docs`, `schema`, `session.close`, `session.focus`, `session.open`, `session.show` |
 | `frob-weights` | runs from frob | `frob`, `frob-mcp` | `weights.bisect`, `weights.compose`, `weights.diff`, `weights.dormant`, `weights.inspect`, `weights.patch`, `weights.xray` |
 | `frob-worldmodel` | runs from frob | `frob`, `frob-mcp` | `wm.audit-physics`, `wm.decode-check`, `wm.dream-vs-referee`, `wm.export-audit`, `wm.head-refine`, `wm.infer`, `wm.load`, `wm.probe-latent`, `wm.render-set`, `wm.rollout` |
@@ -230,7 +291,7 @@ generated from `cargo metadata` and the linked verb handlers in `frob-verbs` by
 | `frob-conformance` | registry and tooling | `frob-e2e`, `frob-launch`, `frob-surface-diff`, `frob-tenfold`, `frob-tenfold-score`, `pilot-coupling-budget` | — |
 | `xtask` | registry and tooling | `xtask` | — |
 
-Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 42 default, 50 with `--features referee`)
+Crates summary: 41 workspace members (runs from frob: 26, library with tests, not reachable yet: 13, registry and tooling: 2; linked verbs: 46 default, 57 with `--features referee`)
 <!-- crates:end -->
 
 The generated tables below give the current gate results and bet verdicts. Every artifact carries
@@ -274,7 +335,7 @@ say what a gate has recorded.
 <!-- status:begin -->
 | Gate                      | Claim             | Milestone                           | Status                 | Measured     | Controls            | Recorded     |
 | ------------------------- | ----------------- | ----------------------------------- | ---------------------- | ------------ | ------------------- | ------------ |
-| GATE-ARENA-01             | known-answer      | M2 (M2, M3, M4)                     | open                   |              | **none registered** | —            |
+| GATE-ARENA-01             | known-answer      | M2 (M2, M3, M4)                     | open                   |              | 0 of 9 caught       | —            |
 | GATE-ARENA-02             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-ARENA-03             | known-answer      | M1                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-ARENA-04             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 8 caught       | —            |
@@ -290,7 +351,7 @@ say what a gate has recorded.
 | GATE-ARENA-14             | design-comparison | M2 (M2, M3)                         | blocked: claim reading |              | **none registered** | —            |
 | GATE-ARENA-15             | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-ATEL-01              | design-comparison | M3                                  | open                   |              | **none registered** | —            |
-| GATE-ATEL-02              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 5 caught       | —            |
+| GATE-ATEL-02              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 7 caught       | —            |
 | GATE-ATEL-03              | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-ATEL-04              | known-answer      | M3 (M3, M4)                         | open                   |              | **none registered** | —            |
 | GATE-ATEL-05              | known-answer      | M1 (M1, M4)                         | open                   |              | 0 of 4 caught       | —            |
@@ -354,7 +415,7 @@ say what a gate has recorded.
 | GATE-AUTOPSY-09           | design-comparison | M3                                  | blocked: claim reading |              | **none registered** | —            |
 | GATE-CHRON-01             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-02             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
-| GATE-CHRON-03             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 1 caught       | —            |
+| GATE-CHRON-03             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-CHRON-04             | known-answer      | M1 (M1, M2)                         | open                   |              | 0 of 4 caught       | —            |
 | GATE-CHRON-05             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
 | GATE-CHRON-06             | known-answer      | M2                                  | open                   |              | **none registered** | —            |
@@ -440,7 +501,7 @@ say what a gate has recorded.
 | GATE-GROUND-10            | reality           | M5                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-GROUND-11            | known-answer      | M5                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-HAB-01               | known-answer      | M2 (M2, M3)                         | open                   |              | 0 of 1 caught       | —            |
-| GATE-HAB-02               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
+| GATE-HAB-02               | known-answer      | M3                                  | open                   |              | 0 of 3 caught       | —            |
 | GATE-HAB-03               | reality           | M5                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-HAB-04               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-HAB-05               | known-answer      | M3                                  | open                   |              | 0 of 1 caught       | —            |
@@ -499,10 +560,10 @@ say what a gate has recorded.
 | GATE-PHYLUM-08            | design-comparison | M4                                  | open                   |              | **none registered** | —            |
 | GATE-PHYLUM-09            | performance       | M2                                  | blocked: claim reading |              | **none registered** | —            |
 | GATE-PROG-SCHEDULE        | known-answer      | M1                                  | open                   |              | 0 of 1 caught       | —            |
-| GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | 0 of 5 caught       | —            |
+| GATE-QUAL-01              | known-answer      | M3                                  | open                   |              | 0 of 6 caught       | —            |
 | GATE-QUAL-02              | known-answer      | M3                                  | open                   |              | **none registered** | —            |
 | GATE-QUAL-03              | known-answer      | M5                                  | open                   |              | **none registered** | —            |
-| GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | 0 of 1 caught       | —            |
+| GATE-REFLEX-01            | known-answer      | M1 (M1, M2, M3, M4)                 | open                   |              | 0 of 4 caught       | —            |
 | GATE-REFLEX-02            | design-comparison | M3                                  | open                   |              | 0 of 1 caught       | —            |
 | GATE-REFLEX-03            | known-answer      | M1                                  | open                   |              | 0 of 6 caught       | —            |
 | GATE-REFLEX-04            | design-comparison | M3 (M3, M4)                         | open                   |              | 0 of 1 caught       | —            |
@@ -852,7 +913,7 @@ say what a gate has recorded.
 | KILL-WM-NATIVE ✖          | —                 | M6                                  | open                   | —            | —                   | —            |
 | KILL-WSP-BRICK ✖          | —                 | M3                                  | open                   | —            | —                   | —            |
 
-Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 123)
+Summary: 577 gates (open: 570, pass: 0, fail: 0, killed: 0, blocked: 7, no-claim: 0, superseded: 0; no registered control: 122)
 <!-- status:end -->
 
 The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).

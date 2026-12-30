@@ -34,9 +34,11 @@ Its read verbs (first milestone M1) are `actuator.list`, `actuator.show`, `actua
 - Actuator, battery, and transmission cards (`.fcard`) carrying typed SI quantities with per-field provenance and uncertainty (`BD-069`).
 - Typed port inputs (`PortInputs`): electrical (`ElecPort { v: Voltage, i: Current }`), mechanical shaft (`ShaftPort { torque: Torque, omega: AngularVelocity }`), thermal (`ThermalPort { t: Temperature, q_dot: Power }`), and information-only signals (`SignalPort<M>`). All physical quantities use `frob_core::qty` types; no bare `f64` crosses any public function signature (rule L-6).
 - Strictly positive exact rational step duration `RationalSeconds` wrapping `frob_core::perf::workload::Rational`.
+- Names of motor, gear and battery cards for a run, and the bytes of the files among them (`card::run`, `RC2-16`). Each used field states a value, an uncertainty and its provenance; a missing or unknown field is refused by name and never filled in. The six cards of the catalogue in `assets/cards/` are generic.
 
 ## Outputs
 
+- `card::run::Cards::on` gives each driven joint the plain numbers of its motor (`frob_core::motor`), as those of the direct-current motor that draws the same power, and lists the joints that stay ideal.
 - Instantaneous port power in watts via `PowerPort::power_in(&self) -> Power`, signed positive into the component across electrical, shaft, and thermal ports (`SignalPort<M>` carries zero power and does not implement `PowerPort`).
 - Closed per-step energy balances (`PortBalance`) computed solely through `PortBalance::close` and composed across element networks through `PortBalance::compose`: `residual = Σ work_in - d_stored - dissipated - heat_to_ambient`.
 - Updated component state and nonnegative stored energy `H(x) -> Energy` through `Component::step` and `Component::stored_energy`, plus static envelope, thermal, and bus feasibility results added by downstream Sinew beads.

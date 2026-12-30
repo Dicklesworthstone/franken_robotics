@@ -8,6 +8,8 @@ Identify M0 referee runs and encode durable records for the BD-009 ledger.
 
 Catalog model identity, stack receipt, foundation pin, integer step count, seed and optional conformance perturbation. For runs with contact also the step length, friction cone, floor, starting state digest, control values and servo rule.
 
+`cells::ChronicleCells` (RC2-11) takes evaluation cells with their records, and the bytes of every input that an address names: designs with their meshes, worlds, tasks and the ids of baseline controllers.
+
 ## Outputs
 
 Canonical run manifest and BLAKE3 run identity, canonical run rows, and independent execution records.
@@ -15,6 +17,8 @@ Canonical run manifest and BLAKE3 run identity, canonical run rows, and independ
 ## Invariants
 
 Wall-clock execution times, traces and idempotency keys stay out of content identities. The caller publishes the run, episode, execution and key binding in one adapter transaction.
+
+A cell and its record are written once, in one transaction with the other cells of a batch. A second record that differs is kept beside the first and reported. An input has one content for good.
 
 ## Refusals
 

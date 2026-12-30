@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.design.check.in/1",
+  "x-frob-cli": {
+    "positional": [
+      "design"
+    ]
+  },
+  "type": "object",
+  "required": [
+    "design"
+  ],
+  "properties": {
+    "design": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .fbot, MJCF or URDF path."
+    },
+    "mission": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace-relative .ftask file (frob.task/1). Its world and randomization sections replace the documented defaults, each at the hard end of its range."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "design": "cart.fbot"
+    }
+  ]
+}

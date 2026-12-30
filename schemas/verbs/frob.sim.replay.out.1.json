@@ -3,15 +3,132 @@
   "$id": "frob.sim.replay.out/1",
   "$comment": "The example is synthetic and illustrates the report layout.",
   "type": "object",
-  "required": ["class", "from", "to", "start", "compared_points", "result", "captured"],
+  "required": [
+    "class",
+    "from",
+    "to",
+    "start",
+    "compared_points",
+    "result",
+    "captured"
+  ],
   "properties": {
-    "class": {"type": "string", "minLength": 1},
-    "from": {"type": "integer", "minimum": 0},
-    "to": {"type": "integer", "minimum": 0},
-    "start": {"type": "string", "minLength": 1},
-    "compared_points": {"type": "integer", "minimum": 0},
-    "result": {"type": ["string", "object"]},
-    "captured": {"type": "array"}
+    "class": {
+      "type": "string",
+      "minLength": 1
+    },
+    "from": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "to": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start": {
+      "type": "string",
+      "minLength": 1
+    },
+    "compared_points": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "result": {
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "captured": {
+      "type": "array"
+    },
+    "cell": {
+      "type": "string",
+      "pattern": "^cell:[0-9a-f]{64}$"
+    },
+    "digests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "tick",
+          "digest"
+        ],
+        "properties": {
+          "tick": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": [
+        "tick",
+        "digest",
+        "q",
+        "v"
+      ],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "q": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "v": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
   },
-  "examples": [{"class": "D2", "from": 0, "to": 256, "start": "tick-zero", "compared_points": 1, "result": "Bitwise", "captured": []}]
+  "examples": [
+    {
+      "class": "D2",
+      "from": 0,
+      "to": 256,
+      "start": "tick-zero",
+      "compared_points": 1,
+      "result": "Bitwise",
+      "captured": []
+    },
+    {
+      "cell": "cell:0000000000000000000000000000000000000000000000000000000000000000",
+      "class": "D2",
+      "from": 0,
+      "to": 200,
+      "start": "tick-zero",
+      "compared_points": 8,
+      "result": "Bitwise",
+      "captured": [],
+      "digests": [
+        {
+          "tick": 100,
+          "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "tick": 200,
+          "digest": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ]
+    }
+  ]
 }

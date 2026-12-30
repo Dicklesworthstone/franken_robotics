@@ -274,6 +274,36 @@ impl Cart {
         Ok(xml)
     }
 
+    /// The cart at rest in this world, and the value of each of its drive controls.
+    pub fn start(
+        &self,
+        w: &SillWorld,
+        profile: &ContactProfile,
+    ) -> Result<(RefereeScene, Vec<f64>), RefereeRefusal> {
+        let options = SceneOptions {
+            profile: profile.clone(),
+            ..SceneOptions::default()
+        };
+        let scene = RefereeScene::from_mjcf(&self.compose(w)?, &options)?;
+        Ok((scene, vec![self.target_rate_rad_s(); self.controls]))
+    }
+
+    /// What the state of `scene` decides, `at_s` after [`Self::start`].
+    pub fn decided(
+        &self,
+        w: &SillWorld,
+        scene: &mut RefereeScene,
+        at_s: f64,
+    ) -> Result<Option<SillOutcome>, RefereeRefusal> {
+        let tilt = tilt_deg(scene.link_motion("chassis")?.quat_wxyz);
+        let rear = [
+            scene.link_motion("rear_left")?.position_m[0],
+            scene.link_motion("rear_right")?.position_m[0],
+        ];
+        let past = self.sill_x_m(w) + SILL_LENGTH_M;
+        Ok(SillOutcome::after_step(at_s, tilt, rear, past))
+    }
+
     /// Run the world from rest for [`HORIZON_S`] at step `h`.
     pub fn run(
         &self,
@@ -281,15 +311,9 @@ impl Cart {
         profile: &ContactProfile,
         h: Rational,
     ) -> Result<SillRun, RefereeRefusal> {
-        let options = SceneOptions {
-            profile: profile.clone(),
-            ..SceneOptions::default()
-        };
-        let mut scene = RefereeScene::from_mjcf(&self.compose(w)?, &options)?;
-        let control = vec![self.target_rate_rad_s(); self.controls];
+        let (mut scene, control) = self.start(w, profile)?;
         let dt = h.num() as f64 / h.den() as f64;
         let steps = (HORIZON_S / dt).round() as u64;
-        let past = self.sill_x_m(w) + SILL_LENGTH_M;
         let mut outcome = Ok(SillOutcome::Stuck);
         let mut taken = 0;
         for i in 1..=steps {
@@ -298,12 +322,7 @@ impl Cart {
                 outcome = Err(refusal);
                 break;
             }
-            let tilt = tilt_deg(scene.link_motion("chassis")?.quat_wxyz);
-            let rear = [
-                scene.link_motion("rear_left")?.position_m[0],
-                scene.link_motion("rear_right")?.position_m[0],
-            ];
-            if let Some(decided) = SillOutcome::after_step(i as f64 * dt, tilt, rear, past) {
+            if let Some(decided) = self.decided(w, &mut scene, i as f64 * dt)? {
                 outcome = Ok(decided);
                 break;
             }

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.telemetry.energy.in/1",
+  "type": "object",
+  "x-frob-cli": {
+    "positional": [
+      "run"
+    ]
+  },
+  "required": [
+    "run"
+  ],
+  "properties": {
+    "run": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The complete identifier of a run (r:) or of a cell (cell:), as sim run, eval run and run show give it."
+    },
+    "design": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "For a batch of several designs: the design_id of one of them."
+    },
+    "world": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "For a batch: the number of the world."
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "run": "r:19e2"
+    },
+    {
+      "run": "r:19e2",
+      "world": 3
+    }
+  ]
+}

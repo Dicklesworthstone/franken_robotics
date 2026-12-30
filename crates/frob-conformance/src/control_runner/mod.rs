@@ -631,6 +631,12 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     // setup, a refusal, a test name or a quoted input number cannot kill a mutant.
     if exp.starts_with("RC2-03 ")
         || exp.starts_with("N24b-06 ")
+        || exp.starts_with("RC2-13 ")
+        || exp.starts_with("RC2-14 ")
+        || exp.starts_with("RC2-15 ")
+        || exp.starts_with("RC2-11 ")
+        || exp.starts_with("RC2-22 ")
+        || exp.starts_with("RC2-16 ")
         || matches!(
             exp,
             "The 75m wheel escapes its range check"

@@ -16,6 +16,7 @@ fn requirement_ast_validates_and_evaluates_three_valued_temporal_margins() {
                 signal: "torque_nm".to_owned(),
                 op: CompareOp::Le,
                 bound: 1.2,
+                scale: 1.0,
             }),
         },
         ReqExpr::Eventually {
@@ -25,6 +26,7 @@ fn requirement_ast_validates_and_evaluates_three_valued_temporal_margins() {
                 signal: "lip_cleared".to_owned(),
                 op: CompareOp::Ge,
                 bound: 1.0,
+                scale: 1.0,
             }),
         },
     ]);
@@ -72,6 +74,7 @@ fn requirement_ast_validates_and_evaluates_three_valued_temporal_margins() {
             signal: "x".to_owned(),
             op: CompareOp::Ge,
             bound: 0.0,
+            scale: 1.0,
         }),
     };
     assert_eq!(
@@ -88,29 +91,23 @@ fn ftask_and_fmission_parse_canonically_with_deterministic_ids() {
     use frob_spec::mission::{MissionSpec, QuantifierKind};
     use frob_spec::task::TaskSpec;
 
-    let ftask_src = r#"
-schema = "frob.task/1"
-name = "threshold-cart-lip-12mm"
-robot_family = "cart-2wd"
-clock_num_hz = 1000
-clock_den_hz = 1
-horizon_ticks = 2000
-
-[[requirement]]
-name = "climb-clear"
-channel = "lip_cleared"
-comparator = ">="
-threshold = "1.0"
-scale = "1.0"
-window_ticks = 2000
-"#;
-    let task_a = TaskSpec::parse_toml(ftask_src).expect("parse .ftask");
-    let task_b = TaskSpec::parse_toml(ftask_src).expect("parse .ftask again");
+    let ftask_src = br#"{
+"schema": "frob.task/1",
+"execution_authorized": false, "hardware_safety_signoff": false, "sim_to_real_certified": false,
+"name": "threshold-cart-lip-12mm",
+"robot_family": "cart-2wd",
+"clock_num_hz": 1000, "horizon_ticks": 2000,
+"requirements": [{"name": "climb-clear", "channel": "goal.distance", "operator": "eventually",
+  "comparator": "<=", "threshold": "0mm", "scale": "10cm", "window_ticks": 2000}],
+"world": {"family": "lip", "lip": "12mm"}
+}"#;
+    let task_a = TaskSpec::read(ftask_src).expect("read .ftask");
+    let task_b = TaskSpec::read(ftask_src).expect("read .ftask again");
     assert_eq!(
         task_a.task_id().expect("id a"),
         task_b.task_id().expect("id b")
     );
-    assert!(TaskSpec::parse_toml("schema = \"wrong/0\"\n").is_err());
+    assert!(TaskSpec::read(br#"{"schema": "wrong/0"}"#).is_err());
 
     let fmission_src = r#"
 schema = "frob.mission/1"
@@ -135,11 +132,13 @@ fn eval_expr_computes_commutative_worst_margins_and_fails_closed_on_unvalidated_
         signal: "x".to_owned(),
         op: CompareOp::Le,
         bound: 1.0,
+        scale: 1.0,
     };
     let severe = ReqExpr::Atom {
         signal: "x".to_owned(),
         op: CompareOp::Le,
         bound: -3.9,
+        scale: 1.0,
     };
     let ab = eval_expr(&ReqExpr::And(vec![mild.clone(), severe.clone()]), &trace, 0);
     let ba = eval_expr(&ReqExpr::And(vec![severe, mild]), &trace, 0);
@@ -156,6 +155,7 @@ fn eval_expr_computes_commutative_worst_margins_and_fails_closed_on_unvalidated_
             signal: "x".to_owned(),
             op: CompareOp::Le,
             bound: 1.0,
+            scale: 1.0,
         }),
     };
     let aw = eval_expr(&always, &trace, 0);
@@ -167,6 +167,7 @@ fn eval_expr_computes_commutative_worst_margins_and_fails_closed_on_unvalidated_
         signal: "x".to_owned(),
         op: CompareOp::Le,
         bound: f64::NAN,
+        scale: 1.0,
     };
     assert_eq!(eval_expr(&nan_atom, &trace, 0).truth, ThreeValued::Unknown);
     assert!(eval_expr(&nan_atom, &trace, 0).margin.is_none());
@@ -178,6 +179,7 @@ fn eval_expr_computes_commutative_worst_margins_and_fails_closed_on_unvalidated_
             signal: "x".to_owned(),
             op: CompareOp::Ge,
             bound: 0.0,
+            scale: 1.0,
         }),
     };
     assert_eq!(
@@ -198,16 +200,19 @@ fn kleene_unknown_outcomes_never_emit_misleading_margins_and_int53_never_truncat
         signal: "ok_sig".to_owned(),
         op: CompareOp::Le,
         bound: 1.0,
+        scale: 1.0,
     };
     let viol = ReqExpr::Atom {
         signal: "bad_sig".to_owned(),
         op: CompareOp::Le,
         bound: 1.0,
+        scale: 1.0,
     };
     let unk = ReqExpr::Atom {
         signal: "missing_sig".to_owned(),
         op: CompareOp::Le,
         bound: 1.0,
+        scale: 1.0,
     };
 
     // And(Satisfied(+0.8), Unknown) -> (Unknown, None), never Some(+0.8)
@@ -278,11 +283,13 @@ fn overflowing_margins_are_never_masked_by_mild_finite_siblings() {
             signal: "mild".to_owned(),
             op: CompareOp::Le,
             bound: 1.0,
+            scale: 1.0,
         },
         ReqExpr::Atom {
             signal: "catastrophic".to_owned(),
             op: CompareOp::Le,
             bound: -1.0e308,
+            scale: 1.0,
         },
     ]);
     let and_res = eval_expr(&and_expr, &trace, 0);
@@ -302,6 +309,7 @@ fn overflowing_margins_are_never_masked_by_mild_finite_siblings() {
             signal: "s".to_owned(),
             op: CompareOp::Le,
             bound: -1.0e308,
+            scale: 1.0,
         }),
     };
     let aw_res = eval_expr(&always_expr, &always_trace, 0);
@@ -314,11 +322,13 @@ fn overflowing_margins_are_never_masked_by_mild_finite_siblings() {
             signal: "mild".to_owned(),
             op: CompareOp::Ge,
             bound: 1.0,
+            scale: 1.0,
         },
         ReqExpr::Atom {
             signal: "catastrophic".to_owned(),
             op: CompareOp::Ge,
             bound: -1.0e308,
+            scale: 1.0,
         },
     ]);
     let or_res = eval_expr(&or_expr, &trace, 0);
@@ -332,6 +342,7 @@ fn overflowing_margins_are_never_masked_by_mild_finite_siblings() {
             signal: "catastrophic".to_owned(),
             op: CompareOp::Ge,
             bound: -1.0e308,
+            scale: 1.0,
         }),
     };
     let ev_res = eval_expr(&ev_expr, &trace, 0);

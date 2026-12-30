@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.scene.gen.out/1",
+  "type": "object",
+  "required": [
+    "scene_id",
+    "family",
+    "seed",
+    "difficulty",
+    "goal_m",
+    "friction",
+    "least_edge_radius_m",
+    "bodies",
+    "document",
+    "out_path"
+  ],
+  "properties": {
+    "scene_id": {
+      "type": "string",
+      "pattern": "^s:[0-9a-f]{64}$",
+      "description": "Content address of the world file."
+    },
+    "family": {
+      "enum": [
+        "flat",
+        "slope",
+        "lip",
+        "stairs",
+        "rough",
+        "rubble",
+        "gaps",
+        "patches",
+        "course"
+      ]
+    },
+    "seed": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "difficulty": {
+      "type": "array",
+      "minItems": 1,
+      "description": "One number per segment, set by its geometry alone: a rise, height, gap or root-mean-square height in metres, a slope in degrees, or one over a friction.",
+      "items": {
+        "type": "object",
+        "required": [
+          "family",
+          "value",
+          "unit",
+          "from_m",
+          "to_m"
+        ],
+        "properties": {
+          "family": {
+            "enum": [
+              "flat",
+              "slope",
+              "lip",
+              "stairs",
+              "rough",
+              "rubble",
+              "gaps",
+              "patches"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unit": {
+            "type": "string"
+          },
+          "from_m": {
+            "type": "number"
+          },
+          "to_m": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "goal_m": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The way from the start to the middle of the free ground at the end, along x."
+    },
+    "friction": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Of all ground that states no friction of its own."
+    },
+    "least_edge_radius_m": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "The sharpest edge, or null for a world without edges."
+    },
+    "bodies": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Solid shapes the world is made of."
+    },
+    "document": {
+      "type": "object",
+      "description": "The world file: its recipe and the digest of its shapes."
+    },
+    "out_path": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "scene_id": "s:5d9251066cde1f8761db8d27ca5a966b36ed1af60224cdb7e17521be7479f79a",
+      "family": "stairs",
+      "seed": "7",
+      "difficulty": [
+        {
+          "family": "stairs",
+          "from_m": 1,
+          "to_m": 2.131899,
+          "unit": "m",
+          "value": 0.171958
+        }
+      ],
+      "goal_m": 3.131899,
+      "friction": 0.8,
+      "least_edge_radius_m": 0.002,
+      "bodies": 16,
+      "document": {
+        "execution_authorized": false,
+        "family": "stairs",
+        "generator": "frob.terrain/1",
+        "hardware_safety_signoff": false,
+        "parameters": {
+          "approach": "1000mm",
+          "body": "600mm",
+          "friction": "0.8",
+          "runout": "2000mm",
+          "width": "2000mm"
+        },
+        "schema": "frob.scene/1",
+        "seed": "7",
+        "segments": [
+          {
+            "family": "stairs",
+            "parameters": {
+              "count": "5",
+              "going": "280mm",
+              "going_spread": "5mm",
+              "nosing_radius": "2mm",
+              "rise": "170mm",
+              "rise_spread": "3mm"
+            }
+          }
+        ],
+        "shapes_digest": "1d0a1d73f3f7ec396ba5027f817d2311a091b3bd258e59638a9090b27fa80bdb",
+        "sim_to_real_certified": false
+      },
+      "out_path": "stairs.fscene"
+    }
+  ]
+}

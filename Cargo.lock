@@ -692,6 +692,8 @@ dependencies = [
  "frob-design",
  "frob-dyn",
  "frob-model",
+ "frob-scene",
+ "frob-spec",
 ]
 
 [[package]]
@@ -758,6 +760,7 @@ dependencies = [
  "frob-nemesis",
  "frob-scene",
  "frob-shield",
+ "frob-spec",
  "frob-verbs",
  "frob-weights",
  "frob-worldmodel",
@@ -784,6 +787,7 @@ dependencies = [
  "frob-algebra",
  "frob-contact",
  "frob-core",
+ "frob-design",
  "frob-dyn",
  "frob-lie",
  "frob-model",
@@ -1063,6 +1067,7 @@ name = "frob-spec"
 version = "0.0.1"
 dependencies = [
  "frob-core",
+ "frob-scene",
 ]
 
 [[package]]
@@ -1089,6 +1094,7 @@ name = "frob-verbs"
 version = "0.0.1"
 dependencies = [
  "cap-std",
+ "frob-actuate",
  "frob-algebra",
  "frob-analyze",
  "frob-arena",
@@ -1102,6 +1108,8 @@ dependencies = [
  "frob-lemma",
  "frob-mission",
  "frob-opt",
+ "frob-scene",
+ "frob-spec",
  "frob-weights",
  "frob-worldmodel",
 ]

@@ -284,6 +284,16 @@ impl DispatchCx {
         self.admission.as_ref().is_some_and(|a| a.is_expired())
     }
 
+    /// When this call ends at the latest: at the caller's deadline or at the admitted run's wall limit. A handler that
+    /// wants to answer with what it has must stop before this moment, because the answer of a run past its wall limit
+    /// is replaced by a refusal.
+    #[cfg(feature = "referee")]
+    #[must_use]
+    pub(crate) fn ends_at(&self) -> Option<Instant> {
+        let admitted = self.admission.as_ref().map(|a| a.deadline);
+        self.deadline.into_iter().chain(admitted).min()
+    }
+
     /// Record that the handler durably published (or replayed) a completed or cancelled result.
     #[cfg(all(feature = "meter", feature = "handlers"))]
     pub(crate) fn record_published(&self, cancelled: bool) {

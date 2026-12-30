@@ -1,0 +1,60 @@
+{
+  "kind": "synthetic",
+  "about": [
+    "RC2-13: forty robots with one planted defect each, ten carts, ten quadrupeds, ten hexapods and ten imported files.",
+    "`base` makes the healthy robot from the template or file `robot`, `plant` adds the defect. An import is changed by",
+    "`replace`: text, its replacement and how often it occurs. The healthy robot has no finding `fails` and not the",
+    "finding `code`. The first finding about the defect has `code`, and its first field, or for an import its first link,",
+    "is one of `names`: the planted one first, then those that enter the same balance."
+  ],
+  "missions": {
+    "ramp": { "family": "slope", "slope": "15deg", "friction": 0.7 },
+    "hall": { "family": "lip", "lip": "10mm", "slope": "2deg", "friction": 0.7, "edge_radius": "2mm" },
+    "step": { "family": "stairs", "rise": "150mm", "rise_spread": "0mm", "friction": 0.7 }
+  },
+  "defects": [
+    { "id": "cart-weak-axle", "robot": "cart", "plant": ["axle_torque=0.1Nm"], "code": "too-weak-to-stand", "names": ["axle_torque"] },
+    { "id": "cart-heavy-payload", "robot": "cart", "plant": ["rated_payload=60kg"], "code": "too-weak-to-stand", "names": ["rated_payload", "axle_torque", "wheel_radius"] },
+    { "id": "cart-heavy-body", "robot": "cart", "plant": ["body_mass=60kg"], "code": "too-weak-to-stand", "names": ["body_mass", "axle_torque", "wheel_radius"] },
+    { "id": "cart-large-wheels", "robot": "cart", "base": ["wheelbase=700mm", "track=700mm", "rated_payload=5kg"], "plant": ["wheel_radius=300mm"], "code": "too-weak-to-stand", "names": ["wheel_radius", "axle_torque"] },
+    { "id": "cart-no-drive", "robot": "cart", "plant": ["front_left=passive", "front_right=passive"], "code": "rolls-away", "names": ["front_left", "front_right"] },
+    { "id": "cart-payload-ahead", "robot": "cart", "base": ["rated_payload=20kg"], "plant": ["payload_x=190mm"], "code": "tips-over", "names": ["payload_x", "rated_payload", "wheelbase"] },
+    { "id": "cart-payload-aside", "robot": "cart", "base": ["rated_payload=10kg"], "plant": ["payload_y=60mm"], "code": "not-mirrored", "names": ["payload_y"] },
+    { "id": "cart-narrow-track", "robot": "cart", "base": ["rated_payload=40kg", "axle_torque=5Nm", "rear_left=driven", "rear_right=driven", "wheel_width=10mm"], "plant": ["track=80mm"], "mission": "ramp", "code": "tips-over", "names": ["track", "rated_payload"] },
+    { "id": "cart-one-drive-missing", "robot": "cart", "plant": ["front_left=passive"], "code": "not-mirrored", "names": ["front_left"] },
+    { "id": "cart-small-wheels", "robot": "cart", "base": ["rear_left=driven", "rear_right=driven"], "plant": ["wheel_radius=12mm"], "mission": "hall", "code": "lip-too-high", "names": ["wheel_radius"] },
+
+    { "id": "quadruped-narrow-stance", "robot": "quadruped", "base": ["rated_payload=8kg"], "plant": ["hip_width=120mm"], "mission": "ramp", "code": "tips-over", "names": ["hip_width", "standing_height"] },
+    { "id": "quadruped-short-body", "robot": "quadruped", "base": ["rated_payload=8kg"], "plant": ["hip_spacing=200mm"], "mission": "ramp", "code": "tips-over", "names": ["hip_spacing", "payload_x", "standing_height"] },
+    { "id": "quadruped-payload-ahead", "robot": "quadruped", "base": ["rated_payload=10kg"], "plant": ["payload_x=150mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_x", "rated_payload", "hip_spacing", "standing_height"] },
+    { "id": "quadruped-payload-behind", "robot": "quadruped", "base": ["rated_payload=10kg"], "plant": ["payload_x=-150mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_x", "rated_payload", "hip_spacing", "standing_height"] },
+    { "id": "quadruped-payload-left", "robot": "quadruped", "base": ["rated_payload=40kg"], "plant": ["payload_y=60mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_y", "rated_payload", "hip_width", "standing_height"] },
+    { "id": "quadruped-payload-right", "robot": "quadruped", "base": ["rated_payload=40kg"], "plant": ["payload_y=-60mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_y", "rated_payload", "hip_width", "standing_height"] },
+    { "id": "quadruped-heavy-payload", "robot": "quadruped", "base": ["payload_y=60mm", "rated_payload=2kg"], "plant": ["rated_payload=40kg"], "mission": "ramp", "code": "tips-over", "names": ["rated_payload", "payload_y", "hip_width", "standing_height"] },
+    { "id": "quadruped-too-tall", "robot": "quadruped", "base": ["thigh=400mm", "shank=400mm", "hip_spacing=500mm", "standing_height=500mm"], "plant": ["standing_height=780mm"], "mission": "ramp", "code": "tips-over", "names": ["standing_height", "hip_width"] },
+    { "id": "quadruped-short-shank", "robot": "quadruped", "base": ["standing_height=200mm"], "plant": ["shank=60mm"], "mission": "step", "code": "step-out-of-reach", "names": ["shank"] },
+    { "id": "quadruped-short-thigh", "robot": "quadruped", "base": ["standing_height=250mm"], "plant": ["thigh=80mm"], "mission": "step", "code": "step-out-of-reach", "names": ["thigh"] },
+
+    { "id": "hexapod-narrow-stance", "robot": "hexapod", "base": ["rated_payload=8kg"], "plant": ["hip_width=120mm"], "mission": "ramp", "code": "tips-over", "names": ["hip_width", "standing_height"] },
+    { "id": "hexapod-short-body", "robot": "hexapod", "base": ["rated_payload=20kg", "payload_x=150mm"], "plant": ["hip_spacing=160mm"], "mission": "ramp", "code": "tips-over", "names": ["hip_spacing", "payload_x", "rated_payload"] },
+    { "id": "hexapod-payload-ahead", "robot": "hexapod", "base": ["rated_payload=40kg"], "plant": ["payload_x=310mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_x", "rated_payload", "hip_spacing"] },
+    { "id": "hexapod-payload-behind", "robot": "hexapod", "base": ["rated_payload=40kg"], "plant": ["payload_x=-310mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_x", "rated_payload", "hip_spacing"] },
+    { "id": "hexapod-payload-left", "robot": "hexapod", "base": ["rated_payload=20kg"], "plant": ["payload_y=80mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_y", "rated_payload", "hip_width", "standing_height"] },
+    { "id": "hexapod-payload-right", "robot": "hexapod", "base": ["rated_payload=20kg"], "plant": ["payload_y=-80mm"], "mission": "ramp", "code": "tips-over", "names": ["payload_y", "rated_payload", "hip_width", "standing_height"] },
+    { "id": "hexapod-heavy-payload", "robot": "hexapod", "base": ["payload_y=60mm", "rated_payload=2kg"], "plant": ["rated_payload=40kg"], "mission": "ramp", "code": "tips-over", "names": ["rated_payload", "payload_y", "hip_width", "standing_height"] },
+    { "id": "hexapod-too-tall", "robot": "hexapod", "base": ["thigh=400mm", "shank=400mm", "hip_spacing=500mm", "standing_height=500mm"], "plant": ["standing_height=780mm"], "mission": "ramp", "code": "tips-over", "names": ["standing_height", "hip_width"] },
+    { "id": "hexapod-short-shank", "robot": "hexapod", "base": ["standing_height=200mm"], "plant": ["shank=60mm"], "mission": "step", "code": "step-out-of-reach", "names": ["shank"] },
+    { "id": "hexapod-short-thigh", "robot": "hexapod", "base": ["standing_height=250mm"], "plant": ["thigh=80mm"], "mission": "step", "code": "step-out-of-reach", "names": ["thigh"] },
+
+    { "id": "import-weak-calves", "robot": "quadruped12.xml", "replace": [["_calf\" kp=\"100\" kv=\"3\" forcelimited=\"true\" forcerange=\"-30 30\"", "_calf\" kp=\"100\" kv=\"3\" forcelimited=\"true\" forcerange=\"-1 1\"", 4]], "code": "too-weak-to-stand", "names": ["FL_calf_link", "FR_calf_link", "RL_calf_link", "RR_calf_link"] },
+    { "id": "import-one-weak-thigh", "robot": "quadruped12.xml", "replace": [["joint=\"FL_thigh\" kp=\"100\" kv=\"3\" forcelimited=\"true\" forcerange=\"-30 30\"", "joint=\"FL_thigh\" kp=\"100\" kv=\"3\" forcelimited=\"true\" forcerange=\"-0.1 0.1\"", 1]], "code": "too-weak-on-half-the-feet", "names": ["FL_thigh_link"] },
+    { "id": "import-reversed-axis", "robot": "quadruped12.xml", "replace": [["<joint name=\"FR_hip\" type=\"hinge\" axis=\"1 0 0\"", "<joint name=\"FR_hip\" type=\"hinge\" axis=\"-1 0 0\"", 1]], "code": "axis-reversed", "names": ["FR_hip_link", "FL_hip_link"] },
+    { "id": "import-heavy-trunk", "robot": "quadruped12.xml", "replace": [["mass=\"8\" diaginertia=\"0.0333 0.0931 0.1131\"", "mass=\"120\" diaginertia=\"0.4995 1.3965 1.6965\"", 1]], "code": "too-weak-to-stand", "names": ["FL_calf_link", "FR_calf_link", "RL_calf_link", "RR_calf_link", "FL_thigh_link", "FR_thigh_link", "RL_thigh_link", "RR_thigh_link"] },
+    { "id": "import-narrow-stance", "robot": "quadruped12.xml", "replace": [["0.08 0\">\n        <joint name=\"FL_hip\"", "0.01 0\">\n        <joint name=\"FL_hip\"", 1], ["-0.08 0\">\n        <joint name=\"FR_hip\"", "-0.01 0\">\n        <joint name=\"FR_hip\"", 1], ["0.08 0\">\n        <joint name=\"RL_hip\"", "0.01 0\">\n        <joint name=\"RL_hip\"", 1], ["-0.08 0\">\n        <joint name=\"RR_hip\"", "-0.01 0\">\n        <joint name=\"RR_hip\"", 1]], "mission": "ramp", "code": "tips-over", "names": ["FL_calf_link", "FR_calf_link", "RL_calf_link", "RR_calf_link"] },
+    { "id": "import-trunk-off-centre", "robot": "quadruped12.xml", "replace": [["<inertial pos=\"0 0 0\" mass=\"8\"", "<inertial pos=\"0.35 0 0\" mass=\"8\"", 1]], "code": "tips-over", "names": ["FL_calf_link", "FR_calf_link"] },
+    { "id": "import-short-shanks", "robot": "quadruped12.xml", "replace": [["pos=\"0 0 -0.2\" size=\"0.02\"", "pos=\"0 0 -0.06\" size=\"0.02\"", 4]], "mission": "step", "code": "step-out-of-reach", "names": ["FL_calf_link", "FR_calf_link", "RL_calf_link", "RR_calf_link"] },
+    { "id": "import-motor-missing", "robot": "quadruped12.xml", "replace": [["<position name=\"RL_calf\" joint=\"RL_calf\" kp=\"100\" kv=\"3\" forcelimited=\"true\" forcerange=\"-30 30\"/>", "", 1], ["ctrl=\"0 0.8 -1.6 0 0.8 -1.6 0 0.8 -1.6 0 0.8 -1.6\"", "ctrl=\"0 0.8 -1.6 0 0.8 -1.6 0 0.8 0 0.8 -1.6\"", 1]], "code": "slips", "names": ["RL_calf_link"] },
+    { "id": "import-slow-motors", "robot": "quadruped12.urdf", "replace": [["effort=\"30\" velocity=\"30\"", "effort=\"30\" velocity=\"0.3\"", 12]], "code": "too-slow", "names": ["FL_calf_link", "FR_calf_link", "RL_calf_link", "RR_calf_link", "FL_thigh_link", "FR_thigh_link", "RL_thigh_link", "RR_thigh_link"] },
+    { "id": "import-weak-thighs", "robot": "quadruped12.urdf", "replace": [["upper=\"2.6\" effort=\"30\"", "upper=\"2.6\" effort=\"0.4\"", 4]], "code": "too-weak-to-stand", "names": ["FL_thigh_link", "FR_thigh_link", "RL_thigh_link", "RR_thigh_link"] }
+  ]
+}

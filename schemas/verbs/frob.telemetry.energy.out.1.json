@@ -1,0 +1,482 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frob.telemetry.energy.out/1",
+  "$comment": "The example is synthetic and makes no physical or release claim.",
+  "type": "object",
+  "$defs": {
+    "motor_event": {
+      "type": "object",
+      "required": [
+        "tick",
+        "kind",
+        "joint",
+        "bus"
+      ],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step in which it happened for the first time."
+        },
+        "kind": {
+          "enum": [
+            "brownout",
+            "derated",
+            "too-hot",
+            "current-limit"
+          ],
+          "description": "derated: the winding is so warm that the motor gives less current. too-hot: it gives none."
+        },
+        "joint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "bus": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "why",
+                "bus_v",
+                "current_a"
+              ],
+              "properties": {
+                "why": {
+                  "enum": [
+                    "empty",
+                    "current-limit",
+                    "lowest-voltage"
+                  ]
+                },
+                "bus_v": {
+                  "type": "number"
+                },
+                "current_a": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "energy_account": {
+      "type": "object",
+      "required": [
+        "drawn_j",
+        "moved_j",
+        "residual",
+        "made_by_contacts",
+        "doubt",
+        "hottest",
+        "battery",
+        "events",
+        "seconds",
+        "lines_j",
+        "heat_stored_j",
+        "integration",
+        "joints",
+        "ideal_joints"
+      ],
+      "properties": {
+        "drawn_j": {
+          "type": "number",
+          "description": "Taken from the battery, or from a supply where the design names no battery, less what went back."
+        },
+        "moved_j": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Half the sum of all amounts that were booked, step by step."
+        },
+        "residual": {
+          "type": "number",
+          "description": "What no line explains, as a share of moved_j."
+        },
+        "made_by_contacts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Energy that contacts gave and did not take, as a share of moved_j. A real contact gives none."
+        },
+        "doubt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Why nothing should be concluded from this account, or null."
+        },
+        "hottest": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "joint",
+                "c"
+              ],
+              "properties": {
+                "joint": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "c": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "battery": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "charge",
+                "lowest_bus_v"
+              ],
+              "properties": {
+                "charge": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "lowest_bus_v": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/motor_event"
+          },
+          "description": "The first time of each."
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lines_j": {
+          "type": "object",
+          "required": [
+            "battery",
+            "pack-resistance",
+            "brake-resistor",
+            "copper",
+            "core",
+            "gear",
+            "friction",
+            "contact",
+            "kinetic",
+            "potential",
+            "spring",
+            "integration",
+            "outside"
+          ],
+          "properties": {
+            "battery": {
+              "type": "number"
+            },
+            "pack-resistance": {
+              "type": "number"
+            },
+            "brake-resistor": {
+              "type": "number"
+            },
+            "copper": {
+              "type": "number"
+            },
+            "core": {
+              "type": "number"
+            },
+            "gear": {
+              "type": "number"
+            },
+            "friction": {
+              "type": "number"
+            },
+            "contact": {
+              "type": "number"
+            },
+            "kinetic": {
+              "type": "number"
+            },
+            "potential": {
+              "type": "number"
+            },
+            "spring": {
+              "type": "number"
+            },
+            "integration": {
+              "type": "number"
+            },
+            "outside": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Where the energy went. An amount below 0 came from there, so all lines add up to what residual says. integration is what the time step makes or takes, and outside what a push or an unnamed force gave."
+        },
+        "heat_stored_j": {
+          "type": "number",
+          "description": "The part of the losses that is still in the windings."
+        },
+        "integration": {
+          "type": "number",
+          "description": "What the time step makes or takes, as a share of moved_j. A smaller step lowers it."
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "joint",
+              "electrical_j",
+              "copper_j",
+              "core_j",
+              "gear_j",
+              "friction_j",
+              "shaft_j",
+              "peak_current_a",
+              "hottest_c"
+            ],
+            "properties": {
+              "joint": {
+                "type": "string",
+                "minLength": 1
+              },
+              "electrical_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "copper_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "core_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "gear_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "friction_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "shaft_j": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "peak_current_a": {
+                "type": "number",
+                "minimum": 0
+              },
+              "hottest_c": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "One entry per motor. A cell keeps no energy per motor, so there these are null."
+        },
+        "ideal_joints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Driven joints without a motor. What they take is on no line."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "run",
+    "kind",
+    "design",
+    "world",
+    "account",
+    "note",
+    "findings",
+    "execution_authorized",
+    "hardware_safety_signoff",
+    "sim_to_real_certified"
+  ],
+  "properties": {
+    "run": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "run",
+        "world",
+        "cell"
+      ],
+      "description": "world is one world of a batch."
+    },
+    "design": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "world": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "account": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/energy_account"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is no account."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "const": "energy-not-known"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "With one the exit code is 2."
+    },
+    "execution_authorized": {
+      "const": false
+    },
+    "hardware_safety_signoff": {
+      "const": false
+    },
+    "sim_to_real_certified": {
+      "const": false
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "run": "r:0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "run",
+      "design": null,
+      "world": null,
+      "account": {
+        "drawn_j": 10,
+        "moved_j": 10,
+        "residual": 0,
+        "made_by_contacts": 0,
+        "doubt": null,
+        "hottest": {
+          "joint": "lift",
+          "c": 26.5
+        },
+        "battery": {
+          "charge": 0.75,
+          "lowest_bus_v": 25.5
+        },
+        "events": [
+          {
+            "tick": 12,
+            "kind": "current-limit",
+            "joint": "lift",
+            "bus": null
+          }
+        ],
+        "seconds": 1,
+        "lines_j": {
+          "battery": -10,
+          "pack-resistance": 0.5,
+          "brake-resistor": 0,
+          "copper": 3,
+          "core": 0.25,
+          "gear": 0.5,
+          "friction": 0.75,
+          "contact": 0,
+          "kinetic": 0,
+          "potential": 5,
+          "spring": 0,
+          "integration": 0,
+          "outside": 0
+        },
+        "heat_stored_j": 2.5,
+        "integration": 0,
+        "joints": [
+          {
+            "joint": "lift",
+            "electrical_j": 9.5,
+            "copper_j": 3,
+            "core_j": 0.25,
+            "gear_j": 0.5,
+            "friction_j": 0.75,
+            "shaft_j": 5,
+            "peak_current_a": 40,
+            "hottest_c": 26.5
+          }
+        ],
+        "ideal_joints": []
+      },
+      "note": null,
+      "findings": [],
+      "execution_authorized": false,
+      "hardware_safety_signoff": false,
+      "sim_to_real_certified": false
+    }
+  ]
+}

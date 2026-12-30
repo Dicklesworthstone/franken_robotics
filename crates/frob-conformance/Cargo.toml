@@ -195,6 +195,8 @@ gauntlet-mutations = [
     "frob-actuate/conformance",
     "dep:frob-algebra",
     "frob-algebra/conformance",
+    "dep:frob-analyze",
+    "frob-analyze/conformance",
     "dep:frob-arena",
     "frob-arena/conformance",
     "frob-cert/conformance",
@@ -214,6 +216,8 @@ gauntlet-mutations = [
     "frob-lie/conformance",
     "dep:frob-scene",
     "frob-scene/conformance",
+    "dep:frob-spec",
+    "frob-spec/conformance",
     "dep:frob-verbs",
     "frob-verbs/conformance",
     "dep:frob-worldmodel",
@@ -228,6 +232,7 @@ planted = [
     "conformance",
     "frob-actuate/planted",
     "frob-algebra/planted",
+    "frob-analyze/planted",
     "frob-arena/planted",
     "frob-cert/planted",
     "frob-core/planted",
@@ -250,6 +255,7 @@ oracle-fsci = []
 docking_exact = { path = "../../tools/pilots/docking_exact", optional = true }
 frob-actuate = { path = "../frob-actuate" }
 frob-algebra = { path = "../frob-algebra", default-features = false, optional = true }
+frob-analyze = { path = "../frob-analyze", optional = true }
 frob-arena = { path = "../frob-arena", optional = true }
 frob-cert = { path = "../frob-cert" }
 frob-control = { path = "../frob-control", optional = true }
@@ -261,6 +267,7 @@ frob-kir = { path = "../frob-kir", default-features = false, optional = true }
 frob-lie = { path = "../frob-lie", optional = true }
 frob-mission = { path = "../frob-mission" }
 frob-scene = { path = "../frob-scene", optional = true }
+frob-spec = { path = "../frob-spec", optional = true }
 frob-verbs = { path = "../frob-verbs", default-features = false, optional = true }
 frob-weights = { path = "../frob-weights" }
 frob-worldmodel = { path = "../frob-worldmodel", optional = true }

@@ -1,0 +1,7 @@
+# The pins before the change are kept after adoption (BD-037).
+upstream = "FD-ASUP-01"
+observed_at = "a6633996dbf760bef8ff164f0538180fd8b51eb8"
+assertion = "consumers_agree_on_one_asupersync"
+observed = "frankensim a6633996dbf7: constellation.lock 0.5.0, Cargo.lock 0.4.11 and 0.5.0; frankentorch d138a752cf7f: requires 0.6.2, Cargo.lock 0.6.2; fastmcp_rust 83e918637222: requires =0.6.2, Cargo.lock 0.6.2"
+expected = "0.7.0"
+before_tree_d_blake3 = "4ebf4feaaf16c93dcd540792b1f99a3605a23ae2916f88213f1df756caf9b731"

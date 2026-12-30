@@ -33,7 +33,7 @@ Layer 2, Rank 5 — Compute plane — Tier Solid (`N19b-01`, §19.4, §19.2, §1
 
 ## Invariants
 
-- **Worlds:** every edge is rounded by a stated radius of at least 0.1 mm. Blocks of rubble never touch. The start and the goal are level and free. A parameter scales the irregularities of a seed and never draws new ones. The same recipe gives the same shapes, bit for bit, on every machine, and `from_bytes` refuses a file whose recorded digest its recipe does not give.
+- **Worlds:** every edge is rounded by a stated radius of at least 0.1 mm. Blocks of rubble never touch, and every other column of them is moved to the side by half a place, so that no track runs between them. The start and the goal are level and free. A parameter scales the irregularities of a seed and never draws new ones. The same recipe gives the same shapes, bit for bit, on every machine, and `from_bytes` refuses a file whose recorded digest its recipe does not give.
 
 - **Range rule (no silent clamping on encode):** With stated range `±T` and step `Δq = 2T / 65,535`, `encode` computes `q = round_ties_even((φ + T) / Δq)` ONLY for `-T ≤ φ ≤ +T` and returns `Err(BrickError::OutOfStatedRange)` for any value outside `±T`. Truncation is exclusively the separate named operator `truncate(φ, T) -> (clamp(φ, -T, +T), was_clamped)`.
 - **Quantization error bound (`KA-427`, `CX-188`):** `decode(q, T) = -T + q * Δq` satisfies `|decode(encode(φ, T), T) - φ| ≤ Δq / 2` (`Δq ≈ 2.4414 µm`, half-step `1.2207 µm`, contact ripple `≈ 0.122 N` at `10^5 N/m` for `T = 0.08 m`, compared against the withdrawn `±10 m` range with `0.305 mm` step and `30.5 N` ripple).

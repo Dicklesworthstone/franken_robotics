@@ -28,6 +28,10 @@ if [[ "${1:-}" != --dry-run ]]; then
   export FROB_MCP_BIN="${FROB_MCP_BIN:-${FROB_BIN%/*}/frob-mcp}"
 fi
 e2e_init mission_judges_runs RC2-22 "$@"
+if [[ "${E2E_DRY_RUN:-0}" == 1 ]]; then
+  printf '[dry-run] %s.sh\n' "$E2E_SCRIPT"
+  exit 77
+fi
 cd "$E2E_WORK_DIR" || exit 1
 export FROB_STORE="$E2E_WORK_DIR/cli.db"
 parts=" ${FROB_MISSION_PARTS:-refusals templates memory worlds compare} "

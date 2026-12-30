@@ -27,6 +27,10 @@ if [[ "${1:-}" != --dry-run ]]; then
   export FROB_MCP_BIN="${FROB_MCP_BIN:-${FROB_BIN%/*}/frob-mcp}"
 fi
 e2e_init cell_executor RC2-11 "$@"
+if [[ "${E2E_DRY_RUN:-0}" == 1 ]]; then
+  printf '[dry-run] %s.sh\n' "$E2E_SCRIPT"
+  exit 77
+fi
 cd "$E2E_WORK_DIR" || exit 1
 export FROB_STORE="$E2E_WORK_DIR/whole.db"
 cp "$E2E_REPO_ROOT"/fixtures/flagship/cart-{60,75}.xml "$E2E_REPO_ROOT/crates/frob-verbs/tests/fixtures/slider.xml" .
@@ -62,7 +66,8 @@ rows() {
 e2e_step controls "What the address of a cell holds, who is counted, how strict a ranking is, and no result for half an episode"
 box='{"design":"slider.xml","scene":"flat:0.4"'
 if [[ -z "${E2E_PLANT_FAILURE:-}" ]] || e2e_plant nc-2898; then
-  count step "$box}" "$box,\"half_step\":true}"
+  # Half of the time in half steps: as many steps, so that only the step tells the two cells apart.
+  count step "$box,\"seconds\":\"4\"}" "$box,\"half_step\":true,\"seconds\":\"2\"}"
   e2e_assert_num "half_the_step_is_another_cell:nc-2898" "$distinct" == 2 cells
 fi
 if [[ -z "${E2E_PLANT_FAILURE:-}" ]] || e2e_plant nc-2899; then

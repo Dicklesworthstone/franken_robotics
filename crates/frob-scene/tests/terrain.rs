@@ -312,7 +312,7 @@ fn a_thousand_seeds_leave_start_and_goal_free_and_give_the_recorded_worlds() {
 }
 
 /// Over the digests of the worlds of the test above, as this generator first gave them.
-const RECORDED: &str = "2bfdcee9ba757e87730ed0b3db0470d2854f43af41013d336da24adcabaaba1b";
+const RECORDED: &str = "c5ba6baed9bac763223d97c8660d1ed1695d681f4d14e93e6ebbb1bfd3f11e71";
 
 /// Where two upright faces would meet in a sharp edge, the rounding has taken at least (√2 - 1) of its radius away.
 #[test]
@@ -491,6 +491,9 @@ fn blocks(w: &World) -> Vec<Upright> {
     upright.collect()
 }
 
+/// In the default field: 13 columns, of 9 and 8 places in turn.
+const PLACES: usize = 7 * 9 + 6 * 8;
+
 #[test]
 fn rubble_never_touches_and_stands_where_it_stood() {
     let set = |size, height| {
@@ -498,14 +501,15 @@ fn rubble_never_touches_and_stands_where_it_stood() {
         world(Family::Rubble, 11, &all)
     };
     let largest = blocks(&set("120mm", "200mm"));
-    // 13 by 9 places, and three boxes to a block.
-    assert_eq!(largest.len(), 3 * 13 * 9);
+    // Three boxes to a block.
+    assert_eq!(largest.len(), 3 * PLACES);
     let reach = |half: [f64; 3]| (half[0] * half[0] + half[1] * half[1]).sqrt();
     for i in (0..largest.len()).step_by(3) {
         // The longer of the two lower boxes with the width of the other one is the block.
         let size = |i: usize| [largest[i + 1].1[0], largest[i + 2].1[1], 0.];
         let ([x, y, _], ..) = largest[i];
         assert!(x - reach(size(i)) >= 1. && x + reach(size(i)) <= 4.);
+        assert!(y.abs() + reach(size(i)) <= 1., "over the side of the floor");
         for j in (0..i).step_by(3) {
             let ([u, v, _], ..) = largest[j];
             let apart = ((x - u).powi(2) + (y - v).powi(2)).sqrt();
@@ -529,6 +533,25 @@ fn rubble_never_touches_and_stands_where_it_stood() {
     assert!(more.iter().all(|b| long.contains(b)));
 }
 
+/// Rubble in straight rows left a lane from start to goal for wheels 240 mm apart, the track of the cart template.
+#[test]
+fn no_track_runs_between_the_blocks() {
+    for seed in 0..40 {
+        let set = [("share", "1"), ("length", "6m")];
+        let all = blocks(&world(Family::Rubble, seed, &set));
+        for track_mm in (100..=600).step_by(20) {
+            let half = f64::from(track_mm) / 2000.;
+            // A wheel 30 mm wide meets what is inside the block at any turn.
+            let meets =
+                |([_, y, _], [a, b, _], _): &Upright| (y.abs() - half).abs() < a.min(*b) + 0.015;
+            assert!(
+                all.iter().step_by(3).any(meets),
+                "RC2-15 wheels {track_mm} mm apart cross rubble {seed} and touch no block"
+            );
+        }
+    }
+}
+
 /// Every turn is as likely, so rubble favours neither side.
 #[test]
 fn blocks_turn_evenly() {
@@ -543,7 +566,7 @@ fn blocks_turn_evenly() {
             all += 1;
         }
     }
-    assert_eq!(all, 60 * 13 * 9);
+    assert_eq!(all, 60 * PLACES as u32);
     // Four standard deviations of the share are 0.023.
     for n in thirds {
         let share = f64::from(n) / f64::from(all);

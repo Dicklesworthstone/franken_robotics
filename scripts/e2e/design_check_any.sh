@@ -28,6 +28,10 @@ if [[ "${1:-}" != --dry-run ]]; then
   export FROB_MCP_BIN="${FROB_MCP_BIN:-${FROB_BIN%/*}/frob-mcp}"
 fi
 e2e_init design_check_any RC2-13 "$@"
+if [[ "${E2E_DRY_RUN:-0}" == 1 ]]; then
+  printf '[dry-run] %s.sh\n' "$E2E_SCRIPT"
+  exit 77
+fi
 cd "$E2E_WORK_DIR" || exit 1
 export FROB_STORE="$E2E_WORK_DIR/cli.db"
 table="$E2E_REPO_ROOT/crates/frob-verbs/tests/fixtures/design_check_defects.json"
@@ -105,7 +109,8 @@ control() {
   e2e_cmd --name "$nc" --expect-exit 2 -- "${driver[@]}" design check hand.xml --mission ice.ftask --json --no-daemon
   yes_if "${nc}_knee_named" '.result.findings[0]|.code=="too-weak-to-stand" and (.links[0]|endswith("_shank"))'
   case "$nc" in
-    nc-2894) e2e_assert_close "${nc}_stated_limit" "$(e2e_get /result/findings/0/margin/has)" 2 abs 0.00001 Nm ;;
+    # Not from the first finding, which repeats the limit of the file: from one that works it out from the share in use.
+    nc-2894) e2e_assert_close "${nc}_stated_limit" "$(jq -r '[.result.findings[]|select(.code=="too-weak-on-the-step")|.margin.has]|first' "$E2E_LAST_STDOUT")" 2 abs 0.00001 Nm ;;
     nc-2895) e2e_assert_close "${nc}_torque_by_hand" "$(e2e_get /result/findings/0/margin/needs)" 2.6477955 abs 0.00001 Nm ;;
   esac
 }

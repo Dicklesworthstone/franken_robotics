@@ -28,6 +28,10 @@ if [[ "${1:-}" != --dry-run ]]; then
   export FROB_MCP_BIN="${FROB_MCP_BIN:-${FROB_BIN%/*}/frob-mcp}"
 fi
 e2e_init scene_terrain RC2-15 "$@"
+if [[ "${E2E_DRY_RUN:-0}" == 1 ]]; then
+  printf '[dry-run] %s.sh\n' "$E2E_SCRIPT"
+  exit 77
+fi
 cd "$E2E_WORK_DIR" || exit 1
 export FROB_STORE="$E2E_WORK_DIR/cli.db"
 parts=" ${FROB_TERRAIN_PARTS:-families lip wheels blocks} "
@@ -191,6 +195,10 @@ if [[ "$parts" == *" families "* ]]; then
     e2e_assert_eq "drive_${family}_course" "$(e2e_get /result/scene/controller/course)" goal
     e2e_metric "drive_${family}_gone" "$(e2e_get /result/scene/drive/gone_m)" m --observe
     e2e_metric "drive_${family}_fell" "$(jq '.result.scene.drive.fell|if . then 1 else 0 end' "$E2E_LAST_STDOUT")" 1 --observe
+    # Patches change the friction only. Everywhere else a cart that stays level has missed what the world consists of.
+    if [[ "$family" != flat && "$family" != patches ]]; then
+      e2e_assert_num "drive_${family}_feels_the_ground" "$(e2e_get /result/scene/drive/worst_tilt_rad)" ">" 0.001 rad
+    fi
     if [[ "$family" == flat ]]; then
       e2e_assert_num drive_flat_most_error "$(e2e_get /result/scene/drive/most_error_m)" "<" 0.02 m
     fi

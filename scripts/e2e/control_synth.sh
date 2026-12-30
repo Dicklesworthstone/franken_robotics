@@ -29,6 +29,10 @@ if [[ "${1:-}" != --dry-run ]]; then
   export FROB_MCP_BIN="${FROB_MCP_BIN:-${FROB_BIN%/*}/frob-mcp}"
 fi
 e2e_init control_synth RC2-14 "$@"
+if [[ "${E2E_DRY_RUN:-0}" == 1 ]]; then
+  printf '[dry-run] %s.sh\n' "$E2E_SCRIPT"
+  exit 77
+fi
 cd "$E2E_WORK_DIR" || exit 1
 export FROB_STORE="$E2E_WORK_DIR/cli.db"
 parts=" ${FROB_SYNTH_PARTS:-robots drive limits templates stairs survey} "
@@ -90,12 +94,28 @@ control() {
   e2e_assert_num "${nc}_end_error" "$(e2e_get /result/trial/end_error_m)" "<" 0.01 m
 }
 
+# On level ground a cart stays on its line whatever it does about an error. Rough ground pushes it off, and steering the
+# wrong way then takes it further away.
+steered() {
+  local nc="$1" file="$2"
+  local -a driver=("$FROB_BIN")
+  if e2e_plant "$nc"; then driver=(env "FROB_PLANTED=frob-control/$nc" "${FROB_SYNTH_MUTANT:?supply the planted referee CLI}"); fi
+  e2e_cmd --name "${nc}_ground" -- "$FROB_BIN" scene gen --family rough --set rms=8mm --set length=8m --seed 3 --out rough.fscene --key "e2e-ground-$nc" --json --no-daemon
+  e2e_cmd --name "$nc" -- "${driver[@]}" sim run "$file" --scene rough.fscene --tier referee --controller auto --seconds 20 --key "e2e-$nc" --json --no-daemon
+  e2e_assert_eq "${nc}_fell" "$(e2e_get /result/scene/drive/fell)" false
+  e2e_assert_num "${nc}_most_error" "$(e2e_get /result/scene/drive/most_error_m)" "<" 0.05 m
+}
+
 e2e_step controls "One drive each, on which a controller without its feedback fails"
 design two balancer
 design cart4 cart rear_left=driven rear_right=driven
 for defect in nc-2883:two nc-2884:two nc-2885:cart4; do
   if [[ -z "${E2E_PLANT_FAILURE:-}" ]] || e2e_plant "${defect%:*}"; then
-    control "${defect%:*}" "${defect#*:}.fbot"
+    if [[ "$defect" == nc-2885:* ]]; then
+      steered "${defect%:*}" "${defect#*:}.fbot"
+    else
+      control "${defect%:*}" "${defect#*:}.fbot"
+    fi
     if e2e_plant "${defect%:*}"; then exit 0; fi
   fi
 done

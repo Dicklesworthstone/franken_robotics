@@ -480,9 +480,17 @@ impl Family {
                 values.below("edge_radius", v("height") / 2, "half of `height`")?;
                 values.below("edge_radius", v("size") * 3 / 10, "0.3 of `size`")?;
                 let beside = (floor.width() / PITCH - 1) / 2;
+                let pairs = floor.width() / PITCH / 2;
                 let mut highest = 0;
                 for column in 0..v("length") / PITCH {
-                    for row in -beside..=beside {
+                    // Every other column is moved to the side by half a cell, like bricks. In straight rows, wheels that run
+                    // between two of them would cross the whole field on level ground.
+                    let (rows, aside) = if column % 2 == 0 {
+                        (-beside..=beside, 0)
+                    } else {
+                        (-pairs..=pairs - 1, PITCH / 2)
+                    };
+                    for row in rows {
                         // The same place keeps its block when the field gets longer or wider.
                         let place = ((column << 8) | (row + 128)) as u32;
                         if !draws.happens("place", place, v("share")) {
@@ -501,7 +509,7 @@ impl Family {
                                 + column * PITCH
                                 + PITCH / 2
                                 + draws.around("x", place, JITTER),
-                            y: row * PITCH + draws.around("y", place, JITTER),
+                            y: row * PITCH + aside + draws.around("y", place, JITTER),
                             half: [half("length"), half("width")],
                             height,
                             turn: draws.between("turn", place, 0, 90 * ONE),

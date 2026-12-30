@@ -413,7 +413,25 @@ fn process_usage() -> ProcessUsage {
     }
 }
 
-fn duration_wall_s_upper(duration: &str) -> u64 {
+/// Wall seconds an unoptimized build is allowed per simulated second of one world.
+const DEBUG_WALL_S_PER_SIMULATED_S: u32 = 60;
+
+/// The same for an optimized build. On 2026-12-26 one core stepped a standing G1 in 0.34 s per
+/// simulated second, and in 1.9 s under the stiffest contact profile (`round-pgs-noslip-stiff`).
+/// The rest is room for heavier robots and slower hosts. A run that needs more is not cut off
+/// here: an E0 job may use its whole hour whatever its estimate was.
+const OPTIMIZED_WALL_S_PER_SIMULATED_S: u32 = 10;
+
+/// As elsewhere in this workspace, a build without debug assertions counts as an optimized one. Where
+/// that is wrong, the estimate is too low, and the run still has its hour.
+const WALL_S_PER_SIMULATED_S: u32 = if cfg!(debug_assertions) {
+    DEBUG_WALL_S_PER_SIMULATED_S
+} else {
+    OPTIMIZED_WALL_S_PER_SIMULATED_S
+};
+
+/// One minute of setup, then `per_simulated_s` wall seconds for each simulated second.
+fn duration_wall_s_upper(duration: &str, per_simulated_s: u32) -> u64 {
     let parsed = duration
         .split_once('/')
         .and_then(|(n, d)| {
@@ -431,7 +449,7 @@ fn duration_wall_s_upper(duration: &str) -> u64 {
     match parsed {
         Some(s) if s.is_infinite() && s.is_sign_positive() => u64::MAX,
         Some(s) if s.is_finite() && s >= 0.0 => {
-            let scaled = (s * 60.0).ceil();
+            let scaled = (s * f64::from(per_simulated_s)).ceil();
             if !scaled.is_finite() || scaled >= u64::MAX as f64 {
                 u64::MAX
             } else {
@@ -440,7 +458,7 @@ fn duration_wall_s_upper(duration: &str) -> u64 {
         }
         // Malformed, negative, or zero-denominator durations are rejected by the handler;
         // fall back to the 2s default upper bound rather than masking NaN to 0s.
-        _ => 60_u64.saturating_add(120),
+        _ => 60 + 2 * u64::from(per_simulated_s),
     }
 }
 
@@ -466,6 +484,11 @@ fn batch_workers(args: &Tree) -> usize {
 /// the number of rows before we allocate the output.
 #[cfg(feature = "referee")]
 fn batch_demand(args: &Tree) -> Demand {
+    batch_demand_at(args, WALL_S_PER_SIMULATED_S)
+}
+
+#[cfg(feature = "referee")]
+fn batch_demand_at(args: &Tree, per_simulated_s: u32) -> Demand {
     let designs = args.get("designs").and_then(Tree::as_array);
     let field = if designs.is_some() {
         "worlds_per_design"
@@ -478,7 +501,7 @@ fn batch_demand(args: &Tree) -> Demand {
     let cores = u32::try_from(batch_workers(args)).unwrap_or(u32::MAX);
     let waves = total.div_ceil(u64::from(cores.max(1)));
     let seconds = args.get("seconds").and_then(Tree::as_str).unwrap_or("2");
-    let wave_s = duration_wall_s_upper(seconds)
+    let wave_s = duration_wall_s_upper(seconds, per_simulated_s)
         .saturating_sub(60)
         .saturating_add(1);
     Demand {
@@ -525,8 +548,8 @@ pub(crate) fn checked_batch_workers(args: &Tree, solving: bool) -> Result<usize,
 }
 
 // Until the device estimator arrives the one-world M0 referee reserves
-// two cores, one device and 1 GiB. Allow one minute of setup and one minute
-// per simulated second. Never round the upper end down to a point estimate.
+// two cores, one device and 1 GiB. Allow one minute of setup and
+// `WALL_S_PER_SIMULATED_S`. Never round the upper end down to a point estimate.
 fn referee_demand(r: &ResolvedRequest) -> Demand {
     let duration = r.args.get("seconds").and_then(Tree::as_str).unwrap_or("2");
     #[cfg(feature = "referee")]
@@ -555,7 +578,7 @@ fn referee_demand(r: &ResolvedRequest) -> Demand {
         };
         60_u64.saturating_add(allowance)
     } else {
-        duration_wall_s_upper(duration)
+        duration_wall_s_upper(duration, WALL_S_PER_SIMULATED_S)
     };
     Demand {
         scope: "adhoc".into(),
@@ -675,7 +698,8 @@ impl LocalRun {
 #[cfg(test)]
 mod tests {
     use super::{
-        CpuSample, ProcStatusMemory, ProcessUsage, cached_linux_clock_ticks, duration_wall_s_upper,
+        CpuSample, DEBUG_WALL_S_PER_SIMULATED_S, OPTIMIZED_WALL_S_PER_SIMULATED_S,
+        ProcStatusMemory, ProcessUsage, cached_linux_clock_ticks, duration_wall_s_upper,
         parse_linux_auxv_clk_tck, parse_proc_stat_cpu_ticks, parse_proc_status_memory,
         parse_ps_time_seconds, ps_seconds_to_micros, resolve_linux_clock_ticks,
         sample_linux_proc_usage, ticks_to_micros,
@@ -1257,14 +1281,39 @@ mod tests {
 
     #[test]
     fn duration_wall_s_upper_handles_fractions_overflow_and_invalid_inputs() {
-        assert_eq!(duration_wall_s_upper("2"), 180);
-        assert_eq!(duration_wall_s_upper("1/2"), 90);
-        assert_eq!(duration_wall_s_upper("0/0"), 180);
-        assert_eq!(duration_wall_s_upper("1/0"), 180);
-        assert_eq!(duration_wall_s_upper("NaN"), 180);
-        assert_eq!(duration_wall_s_upper("-10"), 180);
-        assert_eq!(duration_wall_s_upper("1e308"), u64::MAX);
-        assert_eq!(duration_wall_s_upper("1e308/1e-10"), u64::MAX);
+        for (per_s, two, half) in [
+            (DEBUG_WALL_S_PER_SIMULATED_S, 180, 90),
+            (OPTIMIZED_WALL_S_PER_SIMULATED_S, 80, 65),
+        ] {
+            assert_eq!(duration_wall_s_upper("2", per_s), two);
+            assert_eq!(duration_wall_s_upper("1/2", per_s), half);
+            for invalid in ["0/0", "1/0", "NaN", "-10"] {
+                assert_eq!(duration_wall_s_upper(invalid, per_s), two, "{invalid}");
+            }
+            assert_eq!(duration_wall_s_upper("1e308", per_s), u64::MAX);
+            assert_eq!(duration_wall_s_upper("1e308/1e-10", per_s), u64::MAX);
+        }
+    }
+
+    #[cfg(feature = "referee")]
+    #[test]
+    fn an_optimized_build_admits_a_thousand_robots_for_two_seconds() {
+        let args = |worlds: u32| {
+            let json = format!(
+                r#"{{"designs":["g1"],"worlds_per_design":{worlds},"workers":8,"seconds":"2"}}"#
+            );
+            super::Tree::parse(json.as_bytes()).expect("batch arguments")
+        };
+        let hour = frob_core::envelope_escrow::EnvelopeLimits::e0_default().wall_s_per_run;
+        // 125 waves of 21 s: 2 s at 10 each and one for loading.
+        let optimized = super::batch_demand_at(&args(1000), OPTIMIZED_WALL_S_PER_SIMULATED_S);
+        assert_eq!(optimized.wall_s_upper, 60 + 125 * 21);
+        assert!(optimized.wall_s_upper <= hour);
+        // Still bounded: ten times as many do not fit, and neither does the thousand in a debug build.
+        let more = super::batch_demand_at(&args(10_000), OPTIMIZED_WALL_S_PER_SIMULATED_S);
+        assert!(more.wall_s_upper > hour);
+        let debug = super::batch_demand_at(&args(1000), DEBUG_WALL_S_PER_SIMULATED_S);
+        assert!(debug.wall_s_upper > hour);
     }
 
     #[cfg(feature = "referee")]
